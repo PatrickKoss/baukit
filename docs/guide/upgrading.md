@@ -149,6 +149,17 @@ records the new hashes, and fails on a template-owned file the re-render did not
 from today; re-rendering never touches those files, because the product owns them, and keeps any `Policy` or `Canonical` lines you added. A product
 created before `security.txt` existed gets the files from the re-render. Keep unrelated dependency bumps out of this change.
 
+A product created before `make/baukit.mk` existed gets the file from `baukit check template-files
+--update`, but its own `Makefile` does not include it. Add this line once, at the end of the
+`Makefile`, so the targets baukit adds later reach the product without a merge:
+
+```make
+include make/baukit.mk
+```
+
+Then run `make architecture`, link `architecture.md` from `docs/README.md` and commit both.
+`baukit check architecture` fails until the file exists and matches the product's files.
+
 ## Move from ingress to HTTPRoutes
 
 Chart 0.40 routes through the product Gateways `traefik/<app>-testing` and

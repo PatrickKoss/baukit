@@ -1,4 +1,3 @@
-use jiff_sqlx::ToSqlx;
 use std::{
     collections::{BTreeMap, HashSet},
     sync::Arc,
@@ -15,7 +14,7 @@ use uuid::Uuid;
 use super::{
     DataSubjectError, DataSubjectExportProduct, DataSubjectProduct, ERASURE_JOB_TYPE,
     EXPORT_JOB_TYPE, FINALIZATION_JOB_TYPE, LocalSubject, NoExport, PostgresDataSubjectStore,
-    store::load_for_execution,
+    store::{load_for_execution, worker as store_worker},
 };
 use crate::{
     CONTRACT_VERSION, OperationKind, OperationResource, OperationStatus, RECEIPT_TYPE,
@@ -96,10 +95,7 @@ where
         {
             return Err(DataSubjectError::Jobs);
         }
-        sqlx::query("DELETE FROM job_outbox WHERE id = $1")
-            .bind(job.id)
-            .execute(&mut *transaction)
-            .await?;
+        store_worker::delete_job(&mut transaction, job.id).await?;
         if let Some(deadline) = identity_deadline {
             self.schedule_finalization(&jobs, &mut transaction, id, check_count, deadline)
                 .await?;
@@ -169,12 +165,15 @@ where
             operation.restrictions.extend(report.restrictions);
         }
         if waiting {
-            let started_at: jiff_sqlx::Timestamp = sqlx::query_scalar("UPDATE data_subject_operations SET categories = $2, restrictions = $3, identity_deletion_started_at = clock_timestamp() WHERE id = $1 RETURNING identity_deletion_started_at")
-                .bind(id).bind(serde_json::to_value(operation.categories)?)
-                .bind(serde_json::to_value(operation.restrictions)?)
-                .fetch_one(&mut **transaction).await?;
+            let started_at = store_worker::start_identity_deletion(
+                transaction,
+                id,
+                serde_json::to_value(operation.categories)?,
+                serde_json::to_value(operation.restrictions)?,
+            )
+            .await?;
             return Ok(Some(
-                started_at.to_jiff() + self.store.config.identity_deletion_timeout,
+                started_at + self.store.config.identity_deletion_timeout,
             ));
         }
         operation.status = result_status(subjects.is_empty(), &operation);
@@ -199,8 +198,7 @@ where
         if identity.status != ErasureState::Pending {
             return Ok(false);
         }
-        sqlx::query("INSERT INTO data_subject_identity_operations (operation_id, identity_operation_id) VALUES ($1, $2)")
-            .bind(id).bind(identity.operation_id).execute(&mut **transaction).await?;
+        store_worker::link_identity_operation(transaction, id, identity.operation_id).await?;
         Ok(true)
     }
 
@@ -210,22 +208,15 @@ where
         id: Uuid,
         mut operation: OperationResource,
     ) -> Result<Option<Timestamp>, DataSubjectError> {
-        let started_at: Option<jiff_sqlx::Timestamp> = sqlx::query_scalar(
-            "SELECT identity_deletion_started_at FROM data_subject_operations WHERE id = $1",
-        )
-        .bind(id)
-        .fetch_one(&mut **transaction)
-        .await?;
-        let deadline = started_at.ok_or(DataSubjectError::Result)?.to_jiff()
+        let started_at = store_worker::identity_deletion_started_at(transaction, id).await?;
+        let deadline = started_at.ok_or(DataSubjectError::Result)?
             + self.store.config.identity_deletion_timeout;
-        let states: Vec<String> = sqlx::query_scalar("SELECT identity_operation.state FROM erasure_operations AS identity_operation JOIN data_subject_identity_operations AS dependency ON dependency.identity_operation_id = identity_operation.id WHERE dependency.operation_id = $1")
-            .bind(id).fetch_all(&mut **transaction).await?;
+        let states = store_worker::identity_operation_states(transaction, id).await?;
         if states.is_empty() {
             return Err(DataSubjectError::Result);
         }
         if states.iter().any(|state| state == "failed") || Timestamp::now() >= deadline {
-            sqlx::query("UPDATE data_subject_operations SET status = 'failed', completed_at = now(), error_code = $2 WHERE id = $1")
-                .bind(id).bind(codes::OPERATION_FAILED).execute(&mut **transaction).await?;
+            store_worker::fail_operation(transaction, id, codes::OPERATION_FAILED).await?;
             return Ok(None);
         }
         if states.iter().any(|state| state != "completed") {
@@ -288,9 +279,12 @@ where
             Ok(result) => result,
             Err(DataSubjectError::ExportRecordTooLarge) => {
                 execution.rollback().await?;
-                sqlx::query("UPDATE data_subject_operations SET status = 'failed', completed_at = now(), error_code = $2 WHERE id = $1")
-                    .bind(operation.operation_id).bind(codes::EXPORT_RECORD_TOO_LARGE)
-                    .execute(&mut **transaction).await?;
+                store_worker::fail_operation(
+                    transaction,
+                    operation.operation_id,
+                    codes::EXPORT_RECORD_TOO_LARGE,
+                )
+                .await?;
                 return Ok(());
             }
             Err(error) => return Err(error),
@@ -304,10 +298,15 @@ where
             .checked_add(self.store.config.export_retention)
             .map_err(|_| DataSubjectError::Configuration)?;
         for part in parts {
-            sqlx::query("INSERT INTO data_subject_export_parts (operation_id, part_number, json_bytes, sha256, bytes, expires_at) VALUES ($1, $2, $3, $4, $5, $6)")
-                .bind(operation.operation_id).bind(i64::from(part.metadata.part_number))
-                .bind(part.bytes).bind(part.metadata.sha256).bind(i64::try_from(part.metadata.bytes).map_err(|_| DataSubjectError::Result)?).bind(expires_at.to_sqlx())
-                .execute(&mut *execution).await?;
+            let row = store_worker::ExportPartRow {
+                operation_id: operation.operation_id,
+                part_number: i64::from(part.metadata.part_number),
+                json_bytes: part.bytes,
+                sha256: &part.metadata.sha256,
+                bytes: i64::try_from(part.metadata.bytes).map_err(|_| DataSubjectError::Result)?,
+                expires_at,
+            };
+            store_worker::insert_export_part(&mut execution, row).await?;
         }
         let exported_at = completed_at;
         let operation_id = operation.operation_id;
@@ -373,15 +372,29 @@ where
                 parts: operation.parts.clone(),
             })
             .map_err(|_| DataSubjectError::Result)?;
-        sqlx::query("UPDATE data_subject_operations SET status = $2, completed_at = $3, categories = $4, restrictions = $5, receipt = $6, parts = $7, export_expires_at = $8 WHERE id = $1")
-            .bind(operation.operation_id).bind(serde_json::to_value(operation.status)?.as_str().ok_or(DataSubjectError::Result)?)
-            .bind(completed_at.to_sqlx()).bind(serde_json::to_value(operation.categories)?)
-            .bind(serde_json::to_value(operation.restrictions)?).bind(serde_json::to_value(receipt)?)
-            .bind(serde_json::to_value(operation.parts)?)
-            .bind((if operation.kind == OperationKind::Export && operation.status == OperationStatus::Completed {
-                Some(completed_at.checked_add(self.store.config.export_retention).map_err(|_| DataSubjectError::Configuration)?)
-            } else { None }).map(ToSqlx::to_sqlx))
-            .execute(connection).await?;
+        let export_expires_at = if operation.kind == OperationKind::Export
+            && operation.status == OperationStatus::Completed
+        {
+            Some(
+                completed_at
+                    .checked_add(self.store.config.export_retention)
+                    .map_err(|_| DataSubjectError::Configuration)?,
+            )
+        } else {
+            None
+        };
+        let status = serde_json::to_value(operation.status)?;
+        let row = store_worker::ResultRow {
+            operation_id: operation.operation_id,
+            status: status.as_str().ok_or(DataSubjectError::Result)?,
+            completed_at,
+            categories: serde_json::to_value(operation.categories)?,
+            restrictions: serde_json::to_value(operation.restrictions)?,
+            receipt: serde_json::to_value(receipt)?,
+            parts: serde_json::to_value(operation.parts)?,
+            export_expires_at,
+        };
+        store_worker::write_result(connection, row).await?;
         Ok(())
     }
 }

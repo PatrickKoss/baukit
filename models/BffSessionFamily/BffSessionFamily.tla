@@ -116,6 +116,7 @@ CommitStore(t, delivered) ==
 \* IdP rotated. The future is dropped and the transaction rolls back. In the
 \* fixed design the store runs in a detached task and retries the commit with
 \* the new token, so this step does not exist.
+\* trace: not observed (current design only; the trace checks the fixed design, which has no such step)
 CancelAfterRotate(t) ==
     /\ pc[t] = "rotated"
     /\ Unlock(t)

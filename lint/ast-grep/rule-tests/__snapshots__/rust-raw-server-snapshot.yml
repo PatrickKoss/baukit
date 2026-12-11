@@ -1,0 +1,42 @@
+id: rust-raw-server
+snapshots:
+  "async fn f() { axum::serve(listener, app).await; }\n":
+    labels:
+    - source: axum::serve(listener, app)
+      style: primary
+      start: 15
+      end: 41
+  "async fn f() { axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await; }\n":
+    labels:
+    - source: axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
+      style: primary
+      start: 15
+      end: 93
+  "fn f() { let service = app.into_make_service(); }\n":
+    labels:
+    - source: app.into_make_service()
+      style: primary
+      start: 23
+      end: 46
+  "fn f() { let service = app.into_make_service_with_connect_info::<SocketAddr>(); }\n":
+    labels:
+    - source: app.into_make_service_with_connect_info::<SocketAddr>()
+      style: primary
+      start: 23
+      end: 78
+  "use axum::serve;\nasync fn f() { serve(listener, app).await; }\n":
+    labels:
+    - source: serve(listener, app)
+      style: primary
+      start: 32
+      end: 52
+    - source: use axum::serve;
+      style: secondary
+      start: 0
+      end: 16
+    - source: |
+        use axum::serve;
+        async fn f() { serve(listener, app).await; }
+      style: secondary
+      start: 0
+      end: 62

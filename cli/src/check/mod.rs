@@ -1,4 +1,5 @@
 mod agent_docs;
+mod architecture;
 mod bulk;
 mod bulk_eslint;
 mod bulk_gitleaks;
@@ -141,6 +142,7 @@ fn all_rules() -> Vec<Box<dyn Rule>> {
         Box::new(models::ModelTraces),
         Box::new(proofs::Proofs),
         Box::new(runbooks::Runbooks),
+        Box::new(architecture::Architecture),
     ]
 }
 

@@ -1,0 +1,48 @@
+id: rust-raw-db
+language: rust
+severity: error
+message: Raw SQL outside a Postgres adapter. Put the query in an adapter under adapters/ or in the *-postgres crate.
+note: The adapter is the port boundary that traces each database call. sqlx queries or pool construction in services, routes or wiring leave database calls untraced and tie domain code to Postgres.
+ignores:
+  - "**/adapters/**"
+  - "**/*-postgres/**"
+  - "**/migrations/**"
+  - "**/postgres.rs"
+  - "**/postgres_*.rs"
+  - "**/postgres/**"
+  - "**/store.rs"
+  - "**/store/**"
+  - "**/baukit-sync/src/pull.rs"
+  - "**/baukit-sync/src/purge.rs"
+  - "**/baukit-sync/src/revision.rs"
+  - "**/baukit-suite/src/platform/inbox_trace.rs"
+  - "**/baukit-trace/src/database.rs"
+  - "**/baukit-test/**"
+  - "**/*-test-support/**"
+  - "**/test-support/**"
+  - "**/tests/**"
+  - "**/benches/**"
+  - "**/examples/**"
+  - "**/*_test.rs"
+  - "**/*_tests.rs"
+  - "**/tests.rs"
+  - "**/tests_*.rs"
+rule:
+  any:
+    - kind: scoped_identifier
+      regex: '^(::)?sqlx::query(_as|_scalar|_with|_as_with|_scalar_with|_builder)?$'
+    - kind: macro_invocation
+      regex: '^(::)?(sqlx::)?query(_as|_scalar|_file|_file_as)?(_unchecked)?!'
+    - pattern: PgPool::connect($$$)
+    - pattern: PgPool::connect_with($$$)
+    - pattern: PgPool::connect_lazy($$$)
+    - pattern: PgPool::connect_lazy_with($$$)
+    - pattern: PgPoolOptions::new()
+    - pattern: sqlx::postgres::PgPoolOptions::new()
+  not:
+    inside:
+      stopBy: end
+      kind: mod_item
+      follows:
+        kind: attribute_item
+        regex: 'cfg\(test\)'

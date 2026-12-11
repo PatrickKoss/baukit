@@ -60,6 +60,22 @@ pub enum Commands {
     },
     /// Read-only, redacted queries against Alertmanager, Prometheus, Loki and Tempo for triage.
     Observe(crate::observe::ObserveCommand),
+    /// Render docs/architecture.md from the manifest, data inventory, deploy values, network
+    /// policies, OpenAPI schema and models; exits 1 with `--check` when the file is stale.
+    Architecture(ArchitectureCommand),
+}
+
+#[derive(Debug, Args)]
+pub struct ArchitectureCommand {
+    /// Product root.
+    #[arg(long, default_value = ".")]
+    pub root: PathBuf,
+    /// Output file, relative to the root.
+    #[arg(long, default_value = crate::architecture::ARCHITECTURE_PATH)]
+    pub out: String,
+    /// Compare the file with a fresh render instead of writing it.
+    #[arg(long)]
+    pub check: bool,
 }
 
 #[derive(Debug, Args)]

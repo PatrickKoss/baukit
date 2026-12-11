@@ -25,6 +25,7 @@ observability = [
   "dep:opentelemetry",
   "dep:opentelemetry_sdk",
 ]
+jobs = ["observability", "dep:baukit-jobs", "dep:baukit-runtime"]
 
 [dependencies]
 axum.workspace = true
@@ -37,9 +38,11 @@ baukit-erasure.workspace = true
 baukit-trace.workspace = true
 baukit-http.workspace = true
 baukit-integrations.workspace = true
+baukit-jobs = { workspace = true, optional = true }
 baukit-openapi.workspace = true
 baukit-telemetry = { workspace = true, optional = true }
 baukit-ops.workspace = true
+baukit-runtime = { workspace = true, optional = true }
 jiff.workspace = true
 jiff-sqlx = { workspace = true, optional = true }
 jsonschema.workspace = true
@@ -62,10 +65,12 @@ tracing-subscriber.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+baukit-egress.workspace = true
 baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
 metrics.workspace = true
 metrics-exporter-prometheus.workspace = true
 rustls = { version = "0.23.45", default-features = false, features = ["std"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
+url.workspace = true
 utoipa.workspace = true

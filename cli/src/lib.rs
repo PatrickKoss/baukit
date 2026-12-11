@@ -1,3 +1,4 @@
+pub mod architecture;
 pub mod check;
 pub mod cli;
 pub mod compliance;

@@ -90,6 +90,7 @@ Sweep ==
     /\ UNCHANGED <<attempts, leaseLive, cancelReq, held, writes>>
 
 \* Time passes past locked_until (a stalled handler, a GC pause).
+\* trace: not observed (no emission point: time passes locked_until; the trace spec takes it silently)
 Expire ==
     /\ status = "running" /\ leaseLive
     /\ leaseLive' = FALSE
@@ -158,6 +159,7 @@ Release(s) == Complete(s) \/ (\E r \in BOOLEAN : Fail(s, r)) \/ Cancel(s)
 \* The store call that records the outcome failed (PostgreSQL down), so the
 \* slot drops its attempt without a write: runner/attempt.rs `process_in_span`,
 \* `Unsettled::Store`. The row keeps its lease until it expires.
+\* trace: not observed (no emission point: the attempt is dropped when the store call that records its outcome fails; the trace spec takes it silently)
 Abandon(s) ==
     /\ held[s] # 0
     /\ held' = [held EXCEPT ![s] = 0]

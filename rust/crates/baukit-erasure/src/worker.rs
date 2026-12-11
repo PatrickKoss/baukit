@@ -245,9 +245,8 @@ impl<D: IdentityAccountDeleter> IdentityDeletionHandler<D> {
             .complete(&mut transaction, payload.operation_id)
             .await
             .map_err(|_| JobError::retryable("erasure completion receipt unavailable"))?;
-        sqlx::query("DELETE FROM job_outbox WHERE id = $1")
-            .bind(job.id)
-            .execute(&mut *transaction)
+        self.store
+            .delete_job(&mut transaction, job.id)
             .await
             .map_err(|_| JobError::retryable("erasure completed job cleanup unavailable"))?;
         let completed = Saga::COMPLETED;

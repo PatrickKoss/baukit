@@ -42,6 +42,7 @@ cargo run --manifest-path cli/Cargo.toml --bin baukit -- doctor
 | `baukit models check [NAME...]` | Model-checks every TLA+ model under `models/`. |
 | `baukit models trace` | Checks the golden traces, or with `--collect DIR` the traces every process of a run wrote under `DIR`. |
 | `baukit observe alerts\|query\|runbook\|trace\|triage` | Read-only, redacted queries against Alertmanager, Prometheus, Loki and Tempo, driven by the runbooks' `triage` blocks. See [`baukit observe`](#baukit-observe). |
+| `baukit architecture` | Renders `docs/architecture.md` from the product's files. See [`baukit architecture`](#baukit-architecture). |
 
 `new`, `doctor`, `generate`, `compliance` and `evidence` exit 0 on success and 1 on any error. `check` and
 `policy check` have their own exit codes, listed below. `models check` exits 1 on a wrong verdict and
@@ -273,8 +274,9 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `compliance` | `compliance/controls.toml` is malformed, maps a control to an undeclared framework, or has an `enforced_by` entry that does not resolve: a `step` that neither `scripts/ci-gate.sh` nor `scripts/quality-gate.sh` defines as `step_<name>()`, a `file` that does not exist, or a `test` file that defines no `fn`, `def` or quoted test with that `name`. It also fails when the committed OSCAL file is missing or stale. Without a catalog it passes. See [the control catalog](#the-control-catalog). |
 | `data-inventory` | `data-inventory.toml` misses a migrated column, names one no migration creates, leaves a personal table without erasure or export, gives a column an unknown `class`, leaves a `confidential-prototype` column without `read_audit`, names a delete text or route the product lacks, or misses an egress destination; a migration uses a statement the reader does not follow; or `mobile/privacy-manifest.json` is stale. See [Compliance](compliance.md). |
 | `continuity` | `baukit.toml` has `capabilities.backend = true` but no `[continuity]` table, or `[continuity]` lacks `rto` or `rpo`, has an unknown key, a duration without a unit of `s`, `m`, `h` or `d`, or an `rto` of zero. See [`[continuity]`](manifest.md#continuity). Without `baukit.toml` it passes. |
+| `architecture` | `docs/architecture.md` is missing or differs from what `baukit architecture` renders. The message names the command to run. Without `baukit.toml` it passes. |
 | `trace-build` | A `Dockerfile*` or a `.github/workflows/*.yml` sets `BAUKIT_TRACE_VALIDATION` to `1` or `true`. That arg builds the `trace-validation` feature, which refuses to start in staging and production. Compose files may set it. |
-| `model-traces` | A `models/<Name>/<Name>Trace.tla` has no emitter, no test that writes its traces, or an `IsEvent("<event>")` in the spec names an event whose literal no emitter file holds. An emitter is a Rust file that calls `trace_event!` or `TraceRecord::new(` and holds the literal `"<Name>"`, or a `*.test.ts` file that imports `@baukit/trace-validation`, calls `.emit(` and holds `'<Name>'` or `"<Name>"`. A test writes traces when it creates a `TraceRun`, or calls a function that does such as `ModelTrace::to_dir(`, and belongs to the emitter's crate or package or to a crate that depends on it. A Rust test belongs to a crate when it sits under the crate's `tests/`, or is a `[[test]]` target the crate declares, such as `path = "../../tests/flows.rs"`, or a module in that target's directory. A renamed event in code fails here before TLC runs. Without trace specs it passes. |
+| `model-traces` | A `models/<Name>/<Name>Trace.tla` has no emitter, no test that writes its traces, or an `IsEvent("<event>")` in the spec names an event whose literal no emitter file holds. An emitter is a Rust file that calls `trace_event!`, `protocol_event!` or `TraceRecord::new(` and holds the literal `"<Name>"`, or a `*.test.ts` file that imports `@baukit/trace-validation`, calls `.emit(` and holds `'<Name>'` or `"<Name>"`. A test writes traces when it creates a `TraceRun`, or calls a function that does such as `ModelTrace::to_dir(`, and belongs to the emitter's crate or package or to a crate that depends on it. A Rust test belongs to a crate when it sits under the crate's `tests/`, or is a `[[test]]` target the crate declares, such as `path = "../../tests/flows.rs"`, or a module in that target's directory. An emitter argument is read as tokens, and a `const` string in the same file counts. An event an emitter sends that no `IsEvent` matches also fails. When `models/<Name>/<Name>.tla` exists, every action its `Next` names needs a trace-spec definition with `IsEvent(` that names it, directly or through the actions it is defined from, or a `\* trace: not observed (reason)` comment directly above its definition. A renamed event in code fails here before TLC runs. Without trace specs it passes. |
 
 `security` reads non-test Rust, YAML and TOML files. It reports:
 
@@ -436,6 +438,33 @@ expected verdict, 1 on the first rejected file, which it prints with the offendi
 2 when `DIR` is missing or a line lacks a merge field. The
 [models README](../../models/README.md#collecting-traces-from-several-processes) gives the merge order
 and the tie rule, and [jobs](jobs.md#check-a-multi-process-run-against-the-model) shows a compose run.
+
+## `baukit architecture`
+
+```sh
+baukit architecture [--root DIR] [--out docs/architecture.md] [--check]
+```
+
+Renders `docs/architecture.md` from files the product already has: `baukit.toml`,
+`data-inventory.toml`, `deploy/values.yaml`, the NetworkPolicies under `deploy/gitops/`,
+`backend/openapi.json` and `models/`. The baukit TLA+ models of the capabilities in use label the
+edges they cover. The file holds a context view and a container view in Mermaid, and tables for
+data flows, hosts, network policies, interfaces and protocols. Runtime traces stay out, so the same
+inputs always give the same bytes.
+
+An input that is missing shows up under `## Gaps` instead of failing the render. Name who runs the
+product in `baukit.toml`; without it the context view shows `operator: TODO`:
+
+```toml
+[architecture.operator]
+name = "Example GmbH"
+location = "EU"
+hosting = "Hetzner Falkenstein" # optional
+```
+
+`--check` writes nothing and exits 1 when the file is missing or stale, like
+`baukit check architecture`. `make architecture` runs the command through `make/baukit.mk`, which
+the template owns.
 
 ## The control catalog
 

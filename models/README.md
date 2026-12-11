@@ -100,7 +100,9 @@ ids. The converter rejects null, floats, duplicate keys, empty lines and any `v`
 line. TLC integers are 32-bit, so values outside that range convert but fail in TLC.
 
 Each step either matches the line at the cursor and moves the cursor, or takes a silent action the code
-cannot log, such as lease expiry, and leaves the cursor where it is.
+cannot log, such as lease expiry, and leaves the cursor where it is. `baukit check model-traces` fails
+on an action of `Next` that no trace-spec definition with `IsEvent(` names, unless a
+`\* trace: not observed (reason)` comment sits directly above its definition.
 
 Acceptance is an inverted invariant, because 1.7.4 has no `POSTCONDITION`. `TraceIncomplete` is violated
 exactly when a behavior moved the cursor past the last line, so TLC reporting that violation (exit code

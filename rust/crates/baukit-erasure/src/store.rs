@@ -434,6 +434,41 @@ impl PostgresErasureStore {
             .transpose()
             .map_err(Into::into)
     }
+    /// Locks the outbox row of `job_id` and returns its status.
+    pub(crate) async fn lock_job_status(
+        &self,
+        transaction: &mut Transaction<'_, Postgres>,
+        job_id: Uuid,
+    ) -> Result<Option<String>, sqlx::Error> {
+        sqlx::query_scalar("SELECT status FROM job_outbox WHERE id = $1 FOR UPDATE")
+            .bind(job_id)
+            .fetch_optional(&mut **transaction)
+            .await
+    }
+
+    /// Makes a still pending job claimable now.
+    pub(crate) async fn release_job(&self, job_id: Uuid) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE job_outbox SET run_after = LEAST(run_after, now()) WHERE id = $1 AND status = 'pending'",
+        )
+        .bind(job_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Deletes the outbox row of a job that finished in `transaction`.
+    pub(crate) async fn delete_job(
+        &self,
+        transaction: &mut Transaction<'_, Postgres>,
+        job_id: Uuid,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query("DELETE FROM job_outbox WHERE id = $1")
+            .bind(job_id)
+            .execute(&mut **transaction)
+            .await?;
+        Ok(())
+    }
     pub(crate) async fn complete(
         &self,
         transaction: &mut Transaction<'_, Postgres>,

@@ -16,12 +16,14 @@ use baukit_suite::{
     compose::{PostgresSuite, SuiteSettings},
     config::SuiteConfig,
     domain::SuiteEvent,
-    ports::{SuiteIdentity, SuiteIdentitySource, SuiteReplaySource, SuiteStoreError},
+    ports::{SuiteReplaySource, SuiteStoreError},
     services::{SuiteLinkTrace, SuiteUser},
 };
 use serde::Deserialize;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
+
+use crate::adapters::suite_identity::{Identities, user_id_for_subject};
 
 const PEERS: &str = include_str!("../../fixtures/suite-events/v1/peers.json");
 const CATALOG: &str = include_str!("../../fixtures/suite-events/v1/catalog.json");
@@ -32,47 +34,6 @@ struct LinkSettings {
     app_id: String,
     cipher_keys: String,
     suite: SuiteConfig,
-}
-
-struct Identities(PgPool);
-
-fn identity(subject: Option<String>) -> Result<SuiteIdentity, SuiteStoreError> {
-    Ok(SuiteIdentity {
-        subject: subject.ok_or(SuiteStoreError::NotFound)?,
-        display_name: None,
-    })
-}
-
-fn storage(error: &sqlx::Error) -> SuiteStoreError {
-    SuiteStoreError::Storage(error.to_string())
-}
-
-const SUBJECT_SQL: &str = "SELECT subject FROM user_identities WHERE user_id = $1";
-
-impl SuiteIdentitySource for Identities {
-    async fn identity(&self, owner: Uuid) -> Result<SuiteIdentity, SuiteStoreError> {
-        let query = sqlx::query_scalar(SUBJECT_SQL).bind(owner);
-        identity(
-            query
-                .fetch_optional(&self.0)
-                .await
-                .map_err(|error| storage(&error))?,
-        )
-    }
-
-    async fn identity_in_transaction(
-        &self,
-        connection: &mut PgConnection,
-        owner: Uuid,
-    ) -> Result<SuiteIdentity, SuiteStoreError> {
-        let query = sqlx::query_scalar(SUBJECT_SQL).bind(owner);
-        identity(
-            query
-                .fetch_optional(connection)
-                .await
-                .map_err(|error| storage(&error))?,
-        )
-    }
 }
 
 struct NoHistory;
@@ -92,10 +53,7 @@ impl SuiteReplaySource for NoHistory {
 /// bearer token and pass through.
 async fn suite_user(State(pool): State<PgPool>, mut request: Request, next: Next) -> Response {
     if let Some(principal) = request.extensions().get::<Principal>() {
-        let user = sqlx::query_scalar("SELECT user_id FROM user_identities WHERE subject = $1")
-            .bind(principal.subject())
-            .fetch_optional(&pool)
-            .await;
+        let user = user_id_for_subject(&pool, principal.subject()).await;
         let Ok(Some(id)) = user else {
             return ApiError::unauthenticated().into_response();
         };
