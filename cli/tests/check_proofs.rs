@@ -146,7 +146,9 @@ fn a_ninth_harness_fails() -> Result<()> {
 }
 
 fn model(name: &str) -> String {
-    format!("---- MODULE {name} ----\nEXTENDS Naturals\nVARIABLES x\nInit == x = 0\nNext == x' = x\n====\n")
+    format!(
+        "---- MODULE {name} ----\nEXTENDS Naturals\nVARIABLES x\nInit == x = 0\nNext == x' = x\n====\n"
+    )
 }
 
 fn trace(name: &str) -> String {
@@ -164,8 +166,16 @@ fn other_kinds_have_caps_too() -> Result<()> {
         )?;
     }
     for name in ["Jobs", "Sync", "Orders"] {
-        write(root.path(), &format!("models/{name}/{name}.tla"), &model(name))?;
-        write(root.path(), &format!("models/{name}/{name}Trace.tla"), &trace(name))?;
+        write(
+            root.path(),
+            &format!("models/{name}/{name}.tla"),
+            &model(name),
+        )?;
+        write(
+            root.path(),
+            &format!("models/{name}/{name}Trace.tla"),
+            &trace(name),
+        )?;
     }
     assert_finding(root.path(), "7 fuzz targets, at most 6 are allowed")?;
     assert_finding(root.path(), "3 TLA+ models, at most 2 are allowed")
@@ -176,14 +186,22 @@ fn other_kinds_have_caps_too() -> Result<()> {
 fn protocols_bundled_in_one_directory_count_one_by_one() -> Result<()> {
     let root = product("")?;
     for name in ["Imports", "Refunds", "Sync"] {
-        write(root.path(), &format!("models/Writes/{name}.tla"), &model(name))?;
+        write(
+            root.path(),
+            &format!("models/Writes/{name}.tla"),
+            &model(name),
+        )?;
     }
     write(
         root.path(),
         "models/Writes/Writes.tla",
         "---- MODULE Writes ----\nVARIABLES a, b\nImport == INSTANCE Imports\nRefund == INSTANCE Refunds\nSync == INSTANCE Sync WITH x <- b\n====\n",
     )?;
-    write(root.path(), "models/Writes/WritesTrace.tla", &trace("Writes"))?;
+    write(
+        root.path(),
+        "models/Writes/WritesTrace.tla",
+        &trace("Writes"),
+    )?;
     assert_finding(root.path(), "3 TLA+ models, at most 2 are allowed")
 }
 
@@ -191,7 +209,11 @@ fn protocols_bundled_in_one_directory_count_one_by_one() -> Result<()> {
 fn a_raised_cap_with_a_reason_admits_more_and_is_named() -> Result<()> {
     let root = product("")?;
     for name in ["Jobs", "Sync", "Orders"] {
-        write(root.path(), &format!("models/{name}/{name}.tla"), &model(name))?;
+        write(
+            root.path(),
+            &format!("models/{name}/{name}.tla"),
+            &model(name),
+        )?;
     }
     write(
         root.path(),
@@ -201,7 +223,9 @@ fn a_raised_cap_with_a_reason_admits_more_and_is_named() -> Result<()> {
     let (code, stdout) = check(root.path())?;
     assert_eq!(code, CLEAN_EXIT, "{stdout}");
     assert!(
-        stdout.contains("`[proofs.caps] tla_models = 3` (default 2): three independent payment protocols"),
+        stdout.contains(
+            "`[proofs.caps] tla_models = 3` (default 2): three independent payment protocols"
+        ),
         "{stdout}"
     );
     Ok(())
