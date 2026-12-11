@@ -139,6 +139,19 @@ below 1.07 GiB per day (about 12.7 KiB/s). On the 2 Gi local PVC it leaves
 9 KiB/s). `local-footprint.md` records no log or trace ingest rates, so these
 are budgets, not measurements.
 
+## Agent access
+
+`make observe-forward` (`deploy/platform/observe-forward.sh`) port-forwards Prometheus, Alertmanager,
+Loki, Tempo and Grafana to localhost and prints the environment that `baukit observe` and
+mcp-grafana read. Grafana access uses the service account `baukit-agent` with the Viewer role. The
+script creates it through Grafana's admin API with the `grafana-admin` credentials and stores its
+token in Secret `observability/grafana-agent-viewer` (key `token`). Grafana keeps its database on an
+emptyDir, so the script checks the stored token on each start and mints a new one when Grafana
+rejects it. `platform-up.sh up` runs `observe-forward.sh provision` once the platform is Ready. The
+e2e suite `tests/observe-access` checks that the Viewer token reads and that Grafana refuses an
+annotation and a dashboard write with 403. [The triage guide](../../../docs/guide/triage.md#reach-the-platform-stack)
+covers mcp-grafana as the optional route.
+
 ## Dropped histograms
 
 The apiserver and kubelet ServiceMonitors drop the `_bucket` series of

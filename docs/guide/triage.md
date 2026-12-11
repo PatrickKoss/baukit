@@ -16,8 +16,47 @@ a person and an agent start from the same evidence.
 4. Go on with the untagged blocks and shell commands of the runbook, then its `## Fix` list.
 
 `baukit observe` only reads. Silences, restarts and rollbacks stay with a person. The commands and
-flags are in [the CLI reference](cli.md#baukit-observe). Port-forward Prometheus to
-`127.0.0.1:9090` and Loki to `127.0.0.1:3100`, or point `--prometheus-url` and `--loki-url` at them.
+flags are in [the CLI reference](cli.md#baukit-observe).
+
+## Reach the platform stack
+
+On a baukit platform cluster, `make observe-forward` port-forwards Prometheus, Alertmanager, Loki,
+Tempo and Grafana to localhost and prints the environment `baukit observe` reads:
+
+```sh
+make observe-forward
+export BAUKIT_PROMETHEUS_URL=http://127.0.0.1:9090
+export BAUKIT_ALERTMANAGER_URL=http://127.0.0.1:9093
+export BAUKIT_LOKI_URL=http://127.0.0.1:3100
+export BAUKIT_TEMPO_URL=http://127.0.0.1:3200
+export GRAFANA_URL=http://127.0.0.1:3000
+export GRAFANA_SERVICE_ACCOUNT_TOKEN_FILE=~/.local/state/baukit-observe/grafana-token
+```
+
+It keeps the forwards open until you stop it. `--free-ports` picks unused ports, and `--env-file
+PATH` writes the lines to a file. Run it with a kubeconfig that can read Secrets in
+`observability`.
+
+Grafana access goes through the service account `baukit-agent` with the Viewer role. It reads
+dashboards and queries the datasources, and Grafana answers 403 to any write. The script creates the
+account and its token on first use and keeps the token in Secret `observability/grafana-agent-viewer`.
+Grafana keeps its database on an emptyDir, so after a Grafana restart the script mints a new token.
+`platform-up.sh up` provisions it too. The token reaches you only as a 0600 file; the script never
+prints it.
+
+`baukit observe` is the default route for agents: it redacts every result. An agent that needs
+Grafana's own queries, such as a dashboard panel, may use [mcp-grafana](https://github.com/grafana/mcp-grafana)
+as an optional route. `deploy/tools.toml` pins it, and `scripts/install-deploy-tools.sh --only
+mcp-grafana` installs it into `.tools/bin`. Start it with writes off and the Viewer token:
+
+```sh
+GRAFANA_URL=http://127.0.0.1:3000 \
+GRAFANA_SERVICE_ACCOUNT_TOKEN_FILE=~/.local/state/baukit-observe/grafana-token \
+  .tools/bin/mcp-grafana --disable-write
+```
+
+mcp-grafana does not redact, so log lines it returns can carry personal data, and it cannot query
+Alertmanager. Use it only where `baukit observe` has no command for the question.
 
 ## Write a triage block
 

@@ -174,6 +174,7 @@ status() {
   printf '\nLocal credentials (values are not printed):\n'
   printf '  All generated values: %s (mode 0600)\n' "$secrets_file"
   printf '  Grafana:              Secret observability/grafana-admin (admin-user, admin-password)\n'
+  printf '  Grafana Viewer token: Secret observability/grafana-agent-viewer (token), make observe-forward\n'
   printf '  RustFS:               Secret postgres/rustfs-root (username, password, credentials)\n'
   printf '  Product database:     Secret postgres/product-db-credentials (username, password)\n'
 }
@@ -222,6 +223,7 @@ up() {
     exit 1
   fi
   printf 'Local platform is Ready.\n'
+  "$platform_dir/observe-forward.sh" provision
   status
 }
 
