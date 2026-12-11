@@ -214,17 +214,3 @@ spec:
       port: 4318
       targetPort: otlp-http
       protocol: TCP
----
-apiVersion: monitoring.coreos.com/v1
-kind: PodMonitor
-metadata:
-  name: otel-collector
-  namespace: observability
-  labels:
-    app.kubernetes.io/part-of: baukit-platform
-spec:
-  selector:
-    matchLabels:
-      app.kubernetes.io/name: otel-collector
-  podMetricsEndpoints:
-    - port: metrics

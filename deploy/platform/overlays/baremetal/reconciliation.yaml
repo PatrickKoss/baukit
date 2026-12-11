@@ -239,3 +239,23 @@ spec:
   sourceRef:
     kind: GitRepository
     name: baukit
+---
+# The monitors need the prometheus-operator CRDs that baremetal-observability installs.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: baremetal-observability-monitors
+  namespace: flux-system
+spec:
+  serviceAccountName: kustomize-controller
+  dependsOn:
+    - name: baremetal-observability
+  interval: 10m
+  retryInterval: 30s
+  timeout: 5m
+  path: ./deploy/platform/observability-monitors
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: baukit

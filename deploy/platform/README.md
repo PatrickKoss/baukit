@@ -160,6 +160,12 @@ admits those workloads on a fresh cluster. `kyverno-monitoring` comes after
 both the policies and the observability stack. `lint/check_admission_order.py`
 checks this offline.
 
+`observability-stack` installs the prometheus-operator CRDs, so it ships no
+ServiceMonitor, PodMonitor or PrometheusRule of its own. Its monitors live in
+`observability-monitors`, which every overlay applies in a Kustomization that
+depends on the observability one. `lint/check_monitor_order.py` fails when
+`observability-stack` renders a monitor.
+
 For application namespaces, include
 `cluster-baseline/app-namespace-policy` as a Kustomize component, set the target
 namespace, patch its quota when needed, and supply explicit ingress/egress
