@@ -4,6 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from process_runner import run_process
+
 ROOT = Path(__file__).resolve().parent.parent
 INSTALLER = ROOT / "agent-skills" / "install.sh"
 SKILLS = ROOT / "agent-skills" / "skills"
@@ -11,7 +13,7 @@ RENDERED = "baukit-plan"
 
 
 def install(target: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
+    return run_process(
         ["bash", str(INSTALLER), "--target", str(target), "--claude"],
         capture_output=True,
         text=True,
