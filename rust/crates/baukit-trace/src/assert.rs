@@ -80,12 +80,33 @@ impl AssertionKind {
     }
 }
 
+/// The id of an assertion: the string literal of its macro call.
+///
+/// Only the macros build one, so its values are bounded by the source and are
+/// safe as a metric label.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AssertionId(&'static str);
+
+impl AssertionId {
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn __from_literal(id: &'static str) -> Self {
+        Self(id)
+    }
+
+    /// The literal id.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        self.0
+    }
+}
+
 /// Where an assertion sits in the source.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy)]
 pub struct Site {
     pub kind: AssertionKind,
-    pub id: &'static str,
+    pub id: AssertionId,
     pub file: &'static str,
     pub line: u32,
 }
@@ -132,16 +153,16 @@ pub fn __record(site: Site, passed: bool) -> bool {
 fn report_failure(site: Site) {
     metrics::counter!(
         ASSERTION_FAILURES_METRIC,
-        "id" => site.id,
+        "id" => site.id.as_str(),
         "kind" => site.kind.as_str()
     )
     .increment(1);
     let mut guard = failures().lock().unwrap_or_else(PoisonError::into_inner);
     guard
-        .entry((site.kind, site.id))
+        .entry((site.kind, site.id.as_str()))
         .or_insert(AssertionFailure {
             kind: site.kind,
-            id: site.id,
+            id: site.id.as_str(),
             file: site.file,
             line: site.line,
             count: 0,
@@ -178,7 +199,7 @@ fn write_output(site: Site, passed: bool) {
         .written
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .insert((site.kind, site.id, passed));
+        .insert((site.kind, site.id.as_str(), passed));
     if !first {
         return;
     }
@@ -202,7 +223,7 @@ fn encode(site: Site, passed: bool) -> String {
     let mut line = String::from("{\"kind\":\"");
     line.push_str(site.kind.as_str());
     line.push_str("\",\"id\":");
-    crate::encode::write_string(&mut line, site.id);
+    crate::encode::write_string(&mut line, site.id.as_str());
     line.push_str(",\"passed\":");
     line.push_str(if passed { "true" } else { "false" });
     line.push_str(",\"file\":");
@@ -219,7 +240,7 @@ macro_rules! __assertion {
     ($kind:ident, $passed:expr, $id:literal, { $($fk:ident : $fv:expr),* $(,)? }) => {{
         let site = $crate::assert::Site {
             kind: $crate::assert::AssertionKind::$kind,
-            id: concat!($id),
+            id: $crate::assert::AssertionId::__from_literal(concat!($id)),
             file: file!(),
             line: line!(),
         };
@@ -234,7 +255,7 @@ macro_rules! __assertion {
                 name: "assertion.failed",
                 target: "baukit::assert",
                 $crate::assert::__tracing::Level::ERROR,
-                assertion.id = %site.id,
+                assertion.id = %site.id.as_str(),
                 assertion.kind = %site.kind.as_str(),
                 code.filepath = %site.file,
                 code.lineno = site.line,
@@ -294,7 +315,7 @@ mod tests {
     fn encodes_one_json_line_per_outcome() {
         let site = Site {
             kind: AssertionKind::Sometimes,
-            id: "job.\"retried\"",
+            id: AssertionId::__from_literal("job.\"retried\""),
             file: "src/lib.rs",
             line: 7,
         };

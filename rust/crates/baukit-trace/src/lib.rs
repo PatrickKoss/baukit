@@ -21,7 +21,8 @@ mod tracestate;
 mod value;
 
 pub use assert::{
-    ASSERT_OUTPUT_ENV, ASSERTION_FAILURES_METRIC, AssertionFailure, AssertionKind, take_failures,
+    ASSERT_OUTPUT_ENV, ASSERTION_FAILURES_METRIC, AssertionFailure, AssertionId, AssertionKind,
+    take_failures,
 };
 pub use clock::{LamportClock, SeqCounter};
 pub use encode::encode_line;
