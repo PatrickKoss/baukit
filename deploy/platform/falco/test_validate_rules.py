@@ -824,6 +824,34 @@ class ProtectedExecTest(unittest.TestCase):
 
         self.assertFalse(self.fires(event))
 
+    def test_backup_children_with_a_lost_parent_are_not_execs(self) -> None:
+        # Lab, 2026-12-11: after a Falco restart, barman-cloud-backup in the plugin sidecar and
+        # pg_controldata in postgres, both children of their container's main process.
+        events = {
+            "pg_controldata": {
+                **INSTANCE_MANAGER_CHILD,
+                "proc.name": "pg_controldata",
+                "proc.cmdline": "pg_controldata /var/lib/postgresql/data/pgdata",
+                "proc.pid": "3120",
+                "proc.vpid": "3120",
+            },
+            "barman-cloud-backup": {
+                **POSTGRES_PROCESS,
+                "container.name": "plugin-barman-cloud",
+                "container.image.repository": "ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar",
+                "proc.name": "barman-cloud-ba",
+                "proc.cmdline": "barman-cloud-ba /venv/bin/barman-cloud-backup --name backup-1",
+                "proc.pid": "3188",
+                "proc.pgid": "2702",
+                "proc.vpgid": "1",
+                "proc.vpid": "3188",
+            },
+        }
+
+        for name, event in events.items():
+            with self.subTest(name):
+                self.assertFalse(self.fires(event))
+
     def test_a_child_whose_parent_falco_names_runc_is_not_an_exec(self) -> None:
         event = {**INSTANCE_MANAGER_CHILD, **PG_CTL_STOP, "proc.vpid": "88", "proc.pname": "runc"}
 
