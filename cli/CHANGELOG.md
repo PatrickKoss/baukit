@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `baukit check proofs` counts every bundled TLA+ module that declares its own state as one model, so a product can no longer fit several protocols under the model cap by keeping them in one directory. `baukit.toml` takes `[proofs.caps]` with `kani_harnesses`, `verus_twins`, `fuzz_targets`, `tla_models` and a `reason`, which a cap above its default requires.
+- In baukit, `baukit check proofs` also requires a header with an `M-` or `S-` plan id, `Guards:` and `Mutant:` on every TLA+ model and SMT policy check, the same grammar `scripts/list-proofs.py --check` applies.
 - New `baukit observe` with `alerts`, `query --template`, `runbook`, `trace` and `triage`. It sends only GET requests to Alertmanager, Prometheus, Loki and Tempo, runs the `triage` blocks of a runbook for an alert name or an Alertmanager webhook payload, redacts personal data and tokens from its output, and appends each query to an NDJSON evidence log. `--raw` works only on a terminal.
 - New `baukit check runbooks` rule. It reports alerts without a runbook, runbooks without the five sections or a `triage` block, query blocks that do not parse, and triage blocks with a missing or repeated id, a bad `expect` or a placeholder outside `<service>`, `<environment>`, `<namespace>` and `<window>`. Its findings are notes in this release. `[observability]` and its packs take `runbooks` and `runbook-rules`.
 - New products render the factory skills, `baukit-correct` and `baukit-docs` from `agent-skills/skills/` into `.claude/skills/` and `.agents/skills/` as template-owned files. A test fails when a rendered skill differs from its source, and another checks every skill's front matter, links, argument table and the `baukit` subcommands, flags and check rules it names.

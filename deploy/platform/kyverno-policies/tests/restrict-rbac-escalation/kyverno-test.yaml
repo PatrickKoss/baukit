@@ -16,6 +16,7 @@ results:
   - reader
   - kyverno-internal
   - platform-secret-lister
+  - wildcard-verb-configmaps
   result: pass
 - isValidatingPolicy: true
   policy: restrict-rbac-escalation
@@ -31,6 +32,10 @@ results:
   - binder
   - secret-lister
   - wildcard-group-secret-watcher
+  - wildcard-verb-secret-reader
+  - wildcard-resource-lister
+  - wildcard-verb-role-editor
+  - admin
   result: fail
 - isValidatingPolicy: true
   policy: restrict-rbac-escalation

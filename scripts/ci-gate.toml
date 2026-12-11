@@ -121,6 +121,11 @@ memory_gb = 5
 cores = 4
 memory_gb = 5
 
+# models-inductive: Apalache runs one JVM with -Xmx4g and Z3 beside it.
+[quality.step_costs.models-inductive]
+cores = 2
+memory_gb = 5
+
 [quality.step_costs.kani]
 cores = 2
 memory_gb = 4
@@ -149,7 +154,7 @@ memory_gb = 4
 # selects them through [quality.affected], or a change forces the full gate; `--tier release`
 # runs them always. The nightly scheduled ci.yml run on main runs every job, these included.
 [quality.tiers]
-release_only = ["runbook-queries", "platform-e2e", "native-android", "expo-sqlite", "expo-notifications", "platform-images", "kani", "verus", "fuzz"]
+release_only = ["models-inductive", "runbook-queries", "platform-e2e", "native-android", "expo-sqlite", "expo-notifications", "platform-images", "kani", "verus", "fuzz"]
 
 [quality.gate_budget_minutes]
 full = 30
@@ -256,11 +261,11 @@ migrations = 30
 "rust/.cargo/mutants.toml" = ["mutants"]
 "rust/verus/**" = ["verus", "proof-mutants"]
 # The CLI embeds models/ and the trace converter for `baukit models`.
-"models/**" = ["models", "model-traces", "cli", "fixtures", "native-android"]
+"models/**" = ["models", "models-inductive", "model-traces", "cli", "fixtures", "native-android"]
 # Code each TLA+ model describes; a change there re-checks the models and the
 # traces its paired tests write.
-"rust/crates/baukit-sync/**" = ["models", "model-traces"]
-"rust/crates/baukit-jobs/**" = ["models", "model-traces"]
+"rust/crates/baukit-sync/**" = ["models", "models-inductive", "model-traces"]
+"rust/crates/baukit-jobs/**" = ["models", "models-inductive", "model-traces"]
 "rust/crates/baukit-auth/src/browser_session/**" = ["models", "model-traces"]
 "rust/crates/baukit-suite/**" = ["models", "model-traces"]
 "rust/crates/baukit-erasure/**" = ["models", "model-traces"]
@@ -330,16 +335,19 @@ migrations = 30
 "scripts/platform-images.sh" = ["platform-images"]
 # Every run includes platform-validate, the observability steps and media-grants, so
 # these paths add only the lanes that render or run them beyond that.
-"deploy/platform/**" = ["platform-e2e", "platform-images"]
+"deploy/platform/**" = ["platform-e2e", "platform-images", "policy-smt"]
 "deploy/observability/**" = ["platform-e2e"]
 # cli/src/check/observability/promql.rs include_str!s the metric-name linter.
 "deploy/observability/lint/**" = ["cli", "fixtures", "native-android"]
 "deploy/observability-platform/**" = ["platform-e2e"]
-"deploy/chart/**" = ["platform-e2e", "platform-images", "fixtures", "kyverno-policies"]
+"deploy/chart/**" = ["platform-e2e", "platform-images", "fixtures", "kyverno-policies", "policy-smt"]
 # Matching globs add up, so these policy paths also get deploy/platform/**'s lanes: platform-e2e
 # enforces the policies at admission.
 "deploy/platform/kyverno-policies/**" = ["kyverno-policies"]
 "deploy/platform/lint/ci-policies/**" = ["kyverno-policies"]
+# policy-smt proves the egress address policy from the tables policy.rs exports to fixtures/egress.
+"rust/crates/baukit-egress/src/policy.rs" = ["policy-smt"]
+"deploy/platform/lint/policy-smt/**" = ["policy-smt"]
 # cli/src/policy/embedded.rs include_dir!s these for `baukit policy check`.
 "deploy/platform/kyverno-policies/policies/**" = ["cli", "fixtures", "native-android"]
 "deploy/platform/lint/ci-policies/bundle/**" = ["cli", "fixtures", "native-android"]

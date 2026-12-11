@@ -33,6 +33,7 @@ jobs:
       notifications: ${{ github.event_name == 'schedule' && 'true' || steps.filter.outputs.notifications }}
       platform: ${{ github.event_name == 'schedule' && 'true' || steps.filter.outputs.platform }}
       runbooks: ${{ github.event_name == 'schedule' && 'true' || steps.filter.outputs.runbooks }}
+      models: ${{ github.event_name == 'schedule' && 'true' || steps.filter.outputs.models }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -101,6 +102,12 @@ jobs:
               - 'deploy/observability-platform/loki-rules/**'
               - 'scripts/runbook-queries.sh'
               - 'scripts/runbook_queries.py'
+            models:
+              - '.github/workflows/ci.yml'
+              - 'deploy/tools.toml'
+              - 'models/**'
+              - 'rust/crates/baukit-sync/**'
+              - 'rust/crates/baukit-jobs/**'
             platform:
               - '**/Cargo.lock'
               - '**/pnpm-lock.yaml'
@@ -361,6 +368,7 @@ jobs:
       - run: scripts/ci-gate.sh --step platform-images
       - run: scripts/ci-gate.sh --step observability-tests
       - run: scripts/ci-gate.sh --step observability-rules
+      - run: scripts/ci-gate.sh --step policy-smt
 
   kyverno-policies:
     name: Kyverno policies
@@ -684,6 +692,28 @@ jobs:
           distribution: temurin
           java-version: "25.0.4+101.0.LTS"
       - run: scripts/ci-gate.sh --step models
+
+  models-inductive:
+    name: TLA+ inductive invariants
+    needs: native-changes
+    if: needs.native-changes.outputs.models == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools
+          key: deploy-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/tools.toml') }}
+      # mise lists this Temurin build as 25.0.4.1+1.0.LTS and cannot resolve the mise.toml pin on a fresh runner.
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version: "25.0.4+101.0.LTS"
+      - run: scripts/install-deploy-tools.sh
+      - run: scripts/ci-gate.sh --step models-inductive
 
   model-traces:
     name: TLA+ trace validation

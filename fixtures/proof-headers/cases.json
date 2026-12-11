@@ -395,5 +395,48 @@
       "K-01 bounded [none.]"
     ],
     "errors": []
+  },
+  {
+    "name": "a complete model and SMT header",
+    "files": {
+      "src/lease.rs": "pub fn take(held: u32) -> bool {\n    held == 0\n}\n",
+      "models/Lease/Lease.tla": "---- MODULE Lease ----\n\\* M-01: one lease.\n\\* Guards: src/lease.rs\n\\* Mutant: models/Lease/Lease.tla: `held = 0` -> `TRUE`\nVARIABLES held\nInit == held = 0\n====\n",
+      "deploy/platform/lint/policy-smt/rbac.py": "\"\"\"Prove the RBAC.\n\nS-01: tenant RBAC.\nGuards: src/lease.rs\nMutant: src/lease.rs: `held == 0` -> `held != 0`\n\"\"\"\n",
+      "deploy/platform/lint/policy-smt/test_rbac.py": "\"\"\"Not a check.\"\"\"\n"
+    },
+    "proofs": [
+      "M-01 models/Lease/Lease.tla",
+      "S-01 deploy/platform/lint/policy-smt/rbac.py"
+    ],
+    "errors": []
+  },
+  {
+    "name": "a model without a header",
+    "files": {
+      "models/Lease/Lease.tla": "---- MODULE Lease ----\nVARIABLES held\n====\n"
+    },
+    "proofs": [
+      "- models/Lease/Lease.tla"
+    ],
+    "errors": [
+      "models/Lease/Lease.tla: no plan id such as M-01 or S-01",
+      "models/Lease/Lease.tla: no `Guards:` line",
+      "models/Lease/Lease.tla: no `Mutant:` line"
+    ]
+  },
+  {
+    "name": "an SMT header naming a missing file and an absent mutant",
+    "files": {
+      "src/lease.rs": "pub fn take(held: u32) -> bool {\n    held == 0\n}\n",
+      "deploy/platform/lint/policy-smt/rbac.py": "\"\"\"Prove the RBAC.\n\nS-01: tenant RBAC.\nGuards: src/gone.rs\nMutant: src/lease.rs: `held > 0` -> `true`\nGuards src/lease.rs\nMutant: lease.rs: `held`\n\"\"\"\n"
+    },
+    "proofs": [
+      "S-01 deploy/platform/lint/policy-smt/rbac.py"
+    ],
+    "errors": [
+      "deploy/platform/lint/policy-smt/rbac.py: malformed header line `Mutant: lease.rs: `held``",
+      "deploy/platform/lint/policy-smt/rbac.py: `Guards: src/gone.rs` names no file",
+      "deploy/platform/lint/policy-smt/rbac.py: mutant text `held > 0` occurs 0 times in src/lease.rs"
+    ]
   }
 ]

@@ -34,6 +34,8 @@ REQUIRED_TOOLS = {
     "yamllint",
     "kubectl",
     "tla2tools",
+    "apalache",
+    "z3",
     "ktlint",
     "detekt",
     "oasdiff",
@@ -338,10 +340,12 @@ class ManifestTest(unittest.TestCase):
         self.assertTrue(set(self.manifest["platforms"]) >= REQUIRED_PLATFORMS)
         for name, tool in tools.items():
             with self.subTest(tool=name):
-                self.assertRegex(tool["version"], r"^[0-9]+\.[0-9]+\.[0-9]+$")
                 if "requirements" in tool:
+                    # z3-solver releases carry four version parts, such as 5.5.0.0.
+                    self.assertRegex(tool["version"], r"^[0-9]+(\.[0-9]+){2,3}$")
                     self.assertTrue(all("--hash=sha256:" in line for line in tool["requirements"]))
                     continue
+                self.assertRegex(tool["version"], r"^[0-9]+\.[0-9]+\.[0-9]+$")
                 self.assertEqual(set(tool["sha256"]), set(self.manifest["platforms"]))
                 self.assertTrue(all(SHA256.fullmatch(value) for value in tool["sha256"].values()))
 

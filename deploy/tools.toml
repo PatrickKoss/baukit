@@ -121,6 +121,23 @@ version = "1.7.4"
 url = "https://github.com/tlaplus/tlaplus/releases/download/v{version}/tla2tools.jar"
 sha256 = { linux-amd64 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88", linux-arm64 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88", darwin-arm64 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88" }
 
+# Apalache for the models-inductive gate step: it proves IndInv inductive with Z3, which the jar
+# bundles. The jar is platform-independent and runs with `java -jar` on the JVM TLC uses. It installs
+# as .tools/bin/apalache (still a jar).
+[tools.apalache]
+version = "0.63.0"
+url = "https://github.com/apalache-mc/apalache/releases/download/v{version}/apalache-{version}.tgz"
+member = "apalache-{version}/lib/apalache.jar"
+sha256 = { linux-amd64 = "a756e96af249bf33cd7629667a49472cb26ac8227c48583da139b414834d59df", linux-arm64 = "a756e96af249bf33cd7629667a49472cb26ac8227c48583da139b414834d59df", darwin-arm64 = "a756e96af249bf33cd7629667a49472cb26ac8227c48583da139b414834d59df" }
+
+# Z3's Python bindings for the policy-smt gate step, from PyPI wheels with `pip --require-hashes`.
+# One wheel per platform; the step imports the package from .tools/lib/z3.
+[tools.z3]
+version = "5.5.0.0"
+requirements = [
+  "z3-solver==5.5.0.0 --hash=sha256:fd14a8733748c4e5a6f8aa458ab592753436c97ee0900a17bcfd6f618bc7d060 --hash=sha256:c5b8e9128dc835a341ab603541e8439af2c8643ee90900f77dc37e8edd6442f4 --hash=sha256:e891d3a0e31f5899d3beed8345b4565787cb59d9e2bb205ec86a776674096e89",
+]
+
 # The native-lint step of generated mobile products runs ktlint and detekt on Kotlin sources. Both are
 # platform-independent jars: ktlint starts itself, detekt runs with `java -jar`.
 [tools.ktlint]

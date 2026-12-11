@@ -2,9 +2,10 @@
 """List the Kani harnesses under rust/ with the bounds their doc comments state.
 
 Prints a markdown table (plan ID, crate, harness, bounds). `--check` fails when a Kani harness has
-no `Bounds:` line, or when any proof lacks a valid `Guards:` and `Mutant:` line. The grammar is in
-proof_headers.py. `--kani-log CRATE LOG` fails when the `cargo kani` run in LOG missed a harness of
-CRATE, or did not reach every `kani::cover!` in it.
+no `Bounds:` line, or when any proof lacks a valid `Guards:` and `Mutant:` line. TLA+ models and the
+SMT checks in deploy/platform/lint/policy-smt carry the same lines with repo paths, under a plan id
+such as `M-01` or `S-01`. The grammar is in proof_headers.py. `--kani-log CRATE LOG` fails when the
+`cargo kani` run in LOG missed a harness of CRATE, or did not reach every `kani::cover!` in it.
 """
 
 from __future__ import annotations
@@ -29,14 +30,19 @@ def table(harnesses: list[Proof]) -> str:
     return "\n".join(rows)
 
 
-def check(proofs: list[Proof], misplaced: list[str], root: Path) -> int:
+def check(proofs: list[Proof], misplaced: list[str], root: Path, repo: Path) -> int:
+    artifacts = proof_headers.collect_artifacts(repo)
     errors = [
         *misplaced,
         *(error for proof in proofs for error in proof_headers.header_errors(proof, root)),
+        *(error for found in artifacts for error in proof_headers.artifact_errors(found, repo)),
     ]
     for error in errors:
         print(f"ERROR: {error}", file=sys.stderr)
-    print(f"list-proofs: {len(proofs)} proofs, {len(errors)} header errors")
+    print(
+        f"list-proofs: {len(proofs)} proofs, {len(artifacts)} models and SMT checks,"
+        f" {len(errors)} header errors"
+    )
     return 1 if errors else 0
 
 
@@ -60,10 +66,11 @@ def main(argv: list[str] | None = None) -> int:
         help="fail on a harness of CRATE that LOG does not show as verified and reached",
     )
     parser.add_argument("--root", type=Path, default=ROOT / "rust")
+    parser.add_argument("--repo", type=Path, default=ROOT, help="where models/ and deploy/ live")
     args = parser.parse_args(argv)
     proofs, misplaced = proof_headers.collect(args.root)
     if args.check:
-        return check(proofs, misplaced, args.root)
+        return check(proofs, misplaced, args.root, args.repo)
     harnesses = [proof for proof in proofs if proof.is_kani]
     if args.kani_log:
         return check_kani_log(harnesses, *args.kani_log)
