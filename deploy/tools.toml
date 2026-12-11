@@ -126,6 +126,8 @@ sha256 = { linux-amd64 = "3afe89a11120303c73c9bdda3d8fe558dd9070a6937d27819ddc04
 # Images run by validators, pinned by digest.
 [images]
 prometheus = "prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06"
+# scripts/runbook-queries.sh checks the runbook triage blocks with format_query on both servers.
+loki = "grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e"
 falco = "falcosecurity/falco:0.45.2@sha256:1562a643953f938e02f47319b5214d93a235f11f646d60e9b8a516fd5a64698e"
 # deploy/smoke/run-load-smoke.sh runs the load smoke with it. k6 ships macOS builds only as zip, which
 # the tool installer does not unpack, so it runs as an image.

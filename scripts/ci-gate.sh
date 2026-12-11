@@ -32,6 +32,7 @@ observability-tests fast - always -
 observability-rules fast - always -
 platform-validate platform-validate - always -
 kyverno-policies kyverno - selected -
+runbook-queries runbooks - selected -
 platform-images images - selected -
 media-grants fast - always -
 scripts-tests fast ts-install always -
@@ -145,6 +146,7 @@ step_kyverno_policies() {
   scripts/install-deploy-tools.sh --only flux,helm,kubeconform,kustomize,kyverno
   sh scripts/kyverno-policies.sh all
 }
+step_runbook_queries() { scripts/runbook-queries.sh; }
 step_platform_e2e() {
   scripts/install-deploy-tools.sh --only chainsaw,flux,helm,k3d,kubectl,kustomize,tla2tools
   ./deploy/platform/e2e/run.sh
