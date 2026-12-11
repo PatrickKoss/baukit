@@ -314,6 +314,8 @@ jobs:
         run: scripts/ci-gate.sh --step ts-check
       - name: Check packed npm dependencies
         run: scripts/ci-gate.sh --step package-dependencies
+      - name: Restore an empty Ubuntu apt source
+        run: bash scripts/ci-apt-sources.sh
       - name: Test Dexie conformance in Chromium and WebKit
         working-directory: typescript
         env:

@@ -31,7 +31,7 @@ AFFECTED = {
     "web/**": ["web", "playwright:@smoke"],
 }
 SHARED = ["Cargo.lock"]
-INPUTS = results.InputMap(AFFECTED, SHARED, gate.glob_pattern, gate.base_token)
+INPUTS = gate.input_map({"quality": {"affected": AFFECTED, "shared": SHARED}})
 STEPS = [
     results.StepSpec("rust-tests", "selected", frozenset({"rust-tests", "backend"})),
     results.StepSpec("playwright", "selected", frozenset({"playwright", "web"})),

@@ -224,11 +224,10 @@ class BuildInputTests(unittest.TestCase):
         settings = gate.load_settings(REPOSITORY / "scripts/ci-gate.toml")
         cls.results = results
         cls.glob = staticmethod(gate.glob_pattern)
-        cls.inputs = results.InputMap(
-            settings["quality"]["affected"],
-            gate.shared_paths(settings),
-            gate.glob_pattern,
-            gate.base_token,
+        cls.inputs = gate.input_map(settings)
+        docs_only = [gate.glob_pattern(glob) for glob in gate.docs_only_paths(settings)]
+        cls.docs_only = staticmethod(
+            lambda path: any(pattern.fullmatch(path) for pattern in docs_only)
         )
         cls.specs = {
             step.name: results.StepSpec(step.name, step.mode, step.tokens)
@@ -287,9 +286,13 @@ class BuildInputTests(unittest.TestCase):
         return steps if package in self.trace_packages else steps - {"model-traces"}
 
     def package_inputs(self, package: str) -> dict[str, bool]:
-        """Each file the package's build reads, mapped to whether only its tests read it."""
+        """Each file the package's build reads, mapped to whether only its tests read it.
+
+        Every file under the package directory counts, except the docs_only markdown no build
+        reads; a docs_only file an include macro names still counts.
+        """
         files = self.packages.files_of(package) if package != "rust" else ["rust/Cargo.toml"]
-        inputs = {path: is_test_only(package, path) for path in files}
+        inputs = {path: is_test_only(package, path) for path in files if not self.docs_only(path)}
         for source in files:
             if not source.endswith(".rs"):
                 continue

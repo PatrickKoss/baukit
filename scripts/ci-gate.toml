@@ -240,7 +240,7 @@ migrations = 30
 "rust/crates/*/tests/**" = ["rust", "proof-mutants"]
 "rust/crates/baukit-events/tests/**" = ["vectors"]
 # cli tests and render.rs read the crate migrations, data_inventory.rs the crate sources.
-"rust/crates/*/migrations/**" = ["migrations", "cli", "rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
+"rust/crates/*/migrations/**" = ["migrations", "cli", "rust", "fixtures", "native-android", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
 "rust/crates/*/src/**/*.rs" = ["cli"]
 "rust/migrations.toml" = ["migrations"]
 "scripts/check-migrations.py" = ["migrations"]
@@ -274,14 +274,16 @@ migrations = 30
 # rust/crates/baukit-egress/tests/host_allowlist.rs include_str!s the EU egress profile.
 "docs/guide/tr-03161.md" = ["rust", "model-traces", "proof-mutants"]
 "agent-skills/**" = ["cli", "fixtures"]
-# Only scripts-tests runs the script unit tests and only the release workflow runs the release
-# scripts; scripts-tests, python-lint and shell-lint cover them in the fast lane.
+# Only scripts-tests runs the script unit tests, only the release workflow runs the release
+# scripts and only hosted CI runs ci-apt-sources.sh; scripts-tests, python-lint and shell-lint
+# cover them in the fast lane.
 "scripts/test_*.py" = []
 "scripts/release-train.sh" = []
 "scripts/release_packages.py" = []
 "scripts/publish-crates.sh" = []
 "scripts/publish-packages.sh" = []
 "scripts/aggregate-release-notes.sh" = []
+"scripts/ci-apt-sources.sh" = []
 "scripts/check-version-coherence.py" = ["version-coherence"]
 "scripts/check-release-shape.py" = ["workflows"]
 # Scripts only the generated-fixture gates run; scripts-tests covers their tests in the fast lane.

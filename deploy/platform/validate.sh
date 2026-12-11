@@ -7,6 +7,8 @@ cache_dir="$platform_dir/.helm-cache"
 
 # shellcheck source=deploy/lib/tools.sh
 . "$repo_root/deploy/lib/tools.sh"
+# shellcheck source=deploy/lib/chart-pull.sh
+. "$repo_root/deploy/lib/chart-pull.sh"
 if ! command -v python3 >/dev/null 2>&1; then
   printf 'ERROR: required platform validation tool is missing: python3\n' >&2
   exit 2
@@ -267,7 +269,7 @@ fetch_chart() {
   pull_log="$pull_dir.log"
   mkdir -p "$pull_dir"
   printf '==> %s: cache miss; fetching %s %s\n' "$release_label" "$chart_reference" "$chart_version"
-  if ! helm pull "$chart_reference" --version "$chart_version" --destination "$pull_dir" >"$pull_log" 2>&1; then
+  if ! baukit_pull_chart "$chart_reference" "$chart_version" "$pull_dir" "$pull_log"; then
     printf 'ERROR: %s chart %s %s is not cached and could not be fetched\n' \
       "$release_label" "$chart_reference" "$chart_version" >&2
     return 1

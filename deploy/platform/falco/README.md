@@ -94,6 +94,15 @@ Every process a runtime exec starts first shows up as runc's own init, `6 init` 
 sometimes as the memfd clone `/proc/self/fd/6`. The `baukit_runc_init` macro matches exactly that
 event; process rules on app containers exclude it so the exec'd command, not runc, raises the alert.
 
+`baukit_runtime_exec` decides that a process came from kubectl exec or attach by its process group, not
+by its parent. runc calls `setsid()` before it starts an exec'd command, so that command leads its own
+process group (`proc.is_pgid_leader`), and the group is not the container's init group
+(`proc.vpgid != 1`). Falco reads both from the execve event itself. It reads the parent name from its
+thread table, and in k3d, where Falco does not run in the root PID namespace, that table loses parents
+or names the wrong one. A child of the container's main process keeps that process's group, so it no
+longer counts as an exec when its parent is lost. The protected-namespace rule prints `parent`, `ppid`,
+`pid`, `pgid`, `vpid` and `vpgid` so a later false positive shows which of these Falco got wrong.
+
 ## Adding an exception macro
 
 Exceptions are macros, appended to the upstream rule with `override`. The comment above the macro

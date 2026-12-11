@@ -10,8 +10,9 @@ spec:
     rollout="canary". A new pod template whose metrics stay healthy is promoted to the primary. The
     echo-faulty image answers 500 and counts only 500s, so the error-percent gate fails twice and
     Flagger rolls it back, leaving the primary on the healthy image. The release attaches to its product
-    Gateway (components/product-gateway), Flagger's route keeps it after promotion, and a burst on the
-    canary host past the entrypoint rate limit leaves a route on the platform Gateway at 200.
+    Gateway (components/product-gateway) and Flagger's route keeps it after promotion. One client that
+    floods the canary host over two connections gets 429s from the entrypoint rate limit and no more
+    than one client's budget, while a route on the platform Gateway answers it 200.
   namespaceTemplate:
     metadata:
       labels:
@@ -136,22 +137,7 @@ spec:
                 [ "$(date +%s)" -lt "$deadline" ] || { echo "Traefik never served $other" >&2; exit 1; }
                 sleep 1
               done
-              # While one client floods $host past the entrypoint rate limit, it asks $host and $other for one more.
-              curl -ks --parallel --parallel-max 200 --resolve "$host:$port:127.0.0.1" -o /dev/null \
-                -w '%{http_code}\n' "https://$host:$port/?n=[1-30000]" >"$dir/burst" &
-              burst=$!
-              samples=
-              for _ in 1 2 3 4 5 6 7 8 9 10; do
-                kill -0 "$burst" 2>/dev/null || break
-                same=$(curl -ksS -o /dev/null -w '%{http_code}' --resolve "$host:$port:127.0.0.1" "https://$host:$port/")
-                sibling=$(curl -ksS -o /dev/null -w '%{http_code}' --resolve "$other:$port:127.0.0.1" "https://$other:$port$other_path")
-                samples="$samples $same/$sibling"
-                sleep 0.2
-              done
-              wait "$burst" || true
-              echo "burst on $host: $(sort "$dir/burst" | uniq -c | tr -s ' \n' ' '), samples $host/$other:$samples"
-              case "$samples" in *' 429/'*) ;; *) echo "$host never answered 429 during the burst" >&2; exit 1 ;; esac
-              case "$samples" in *'/429'*|*'/0'*|'') echo "$other was limited or unsampled while $host was over its budget" >&2; exit 1 ;; esac
+              bash rate-budget.sh "$port" "$host" "$other" "$other_path"
               kubectl -n "$NAMESPACE" delete httproute platform
     - name: rollout-label
       try:

@@ -7,7 +7,7 @@ PYTHONDONTWRITEBYTECODE=1
 export PYTHONDONTWRITEBYTECODE
 
 usage() {
-  echo "usage: sh scripts/quality-gate.sh [--affected BASE | --tier full|release] [--plan] [--no-cache]" >&2
+  echo "usage: sh scripts/quality-gate.sh [--affected BASE | --tier full|release] [--only STEP[,STEP...]] [--plan] [--no-cache] | --list-steps | --step NAME" >&2
   exit 2
 }
 
@@ -927,6 +927,12 @@ step_lint_audit() {
   . ./scripts/quality-gate.local.sh
 fi
 
+uncached_step_note() {
+  if [ -z "${BAUKIT_GATE_RUN_ID:-}" ] && [ -z "${CI:-}" ]; then
+    echo "gate: --step $1 neither reads nor stores the result cache; sh scripts/quality-gate.sh --only $1 does" >&2
+  fi
+}
+
 case "${1:-}" in
   --list-steps)
     list_steps
@@ -938,9 +944,10 @@ case "${1:-}" in
       echo "gate: unknown step $2; no $step_function in scripts/quality-gate.sh or scripts/quality-gate.local.sh" >&2
       exit 2
     }
+    uncached_step_note "$2"
     "$step_function"
     ;;
-  "" | --affected | --tier | --plan | --no-cache)
+  "" | --affected | --tier | --only | --plan | --no-cache)
     exec python3 scripts/gate.py run --script "sh scripts/quality-gate.sh" --settings baukit.toml \
       --log-dir "${BAUKIT_GATE_LOG_DIR:-.quality-gate}"{% if context.backend %} --cargo-workspace backend/Cargo.toml{% endif %} "$@"
     ;;
