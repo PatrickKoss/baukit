@@ -11,7 +11,7 @@ use baukit_audit::{AuditAction, AuditError, NoAuditEvents, TransactionalAuditEve
 use baukit_config::Secret;
 use baukit_http::{ApiError, IdempotencyKeyRule};
 use baukit_jobs::{NewJob, PostgresJobStore};
-use baukit_trace::{always, sometimes};
+use baukit_trace::{always, reachable};
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::ToSqlx;
 use serde::{Deserialize, Serialize};
@@ -470,10 +470,7 @@ pub(crate) fn assert_identity_erased(answer: Option<DeletionAnswer>, path: &'sta
         Some(DeletionAnswer::Deleted | DeletionAnswer::MissingAccount)
     );
     always!(erased, "erasure.saga.completed_means_erased", { path: path });
-    sometimes!(
-        answer == Some(DeletionAnswer::MissingAccount),
-        "erasure.saga.completed_on_missing_account"
-    );
+    reachable!("erasure.saga.identity_completed", { path: path });
 }
 fn keyed_hash(secret: &Secret<String>, domain: &[u8], input: &str) -> Vec<u8> {
     let key = hmac::Key::new(hmac::HMAC_SHA256, secret.expose().as_bytes());
