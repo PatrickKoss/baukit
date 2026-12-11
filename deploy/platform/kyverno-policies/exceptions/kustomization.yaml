@@ -9,6 +9,7 @@ resources:
   - cnpg-tenant-pods.yaml
   - cnpg-tenant-roles.yaml
   - falco.yaml
+  - hcloud-csi-node.yaml
   - falcosidekick-env-config.yaml
   - flagger-rbac.yaml
   - k3s-coredns.yaml

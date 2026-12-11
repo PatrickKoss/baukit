@@ -18,4 +18,6 @@
 #     credentials from env only (SECRET_KEY, POSTHOG_DB_PASSWORD, CLICKHOUSE_PASSWORD, ...).
 # 24: falcosidekick-env-config. falcosidekick chart 0.14.1 loads its config Secret via envFrom
 #     and has no file option; the Secret holds no credential.
-policy_exceptions = 24
+# 25: hcloud-csi-node. The Hetzner CSI node plugin mounts volumes on the host as a privileged
+#     root container with host paths; chart 2.25.0 has no value to change that.
+policy_exceptions = 25
