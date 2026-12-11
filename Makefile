@@ -182,7 +182,7 @@ ts-check: ts-install
 	node $(TS_DIR)/packages/eslint-config/lint-audit.js $(TS_DIR) deploy examples
 
 # Verification lanes. Each target runs one ci-gate step, the same command CI runs.
-.PHONY: contract-fuzz skill-evals kani kani-full verus proof-mutants mutants mutants-diff ts-mutants ts-mutants-diff models model-traces fuzz fuzz-long migrations-check workflows-audit vectors vectors-check proofs-list verify
+.PHONY: contract-fuzz skill-evals kani kani-full verus proof-mutants mutants mutants-diff ts-mutants ts-mutants-diff models model-traces sim-long fuzz fuzz-long migrations-check workflows-audit vectors vectors-check proofs-list verify
 FUZZ_SECONDS ?= 1800
 
 kani:
@@ -217,6 +217,9 @@ models:
 
 model-traces:
 	sh scripts/ci-gate.sh --step model-traces
+
+sim-long:
+	sh scripts/ci-gate.sh --step sim-long
 
 fuzz:
 	sh scripts/ci-gate.sh --step fuzz
