@@ -345,8 +345,9 @@ migrations = 30
 # enforces the policies at admission.
 "deploy/platform/kyverno-policies/**" = ["kyverno-policies"]
 "deploy/platform/lint/ci-policies/**" = ["kyverno-policies"]
-# policy-smt proves the egress address policy from the tables policy.rs exports.
+# policy-smt proves the egress address policy from the tables policy.rs exports to fixtures/egress.
 "rust/crates/baukit-egress/src/policy.rs" = ["policy-smt"]
+"deploy/platform/lint/policy-smt/**" = ["policy-smt"]
 # cli/src/policy/embedded.rs include_dir!s these for `baukit policy check`.
 "deploy/platform/kyverno-policies/policies/**" = ["cli", "fixtures", "native-android"]
 "deploy/platform/lint/ci-policies/bundle/**" = ["cli", "fixtures", "native-android"]

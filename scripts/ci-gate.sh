@@ -166,6 +166,7 @@ step_policy_smt() {
     z3_lib="${BAUKIT_TOOLS_DIR:-$repository_root/.tools}/lib/z3"
     env PYTHONPATH="$z3_lib" python3 -m unittest discover -s deploy/platform/lint/policy-smt -p 'test_*.py'
     env PYTHONPATH="$z3_lib" python3 deploy/platform/lint/policy-smt/check.py
+    env PYTHONPATH="$z3_lib" python3 deploy/platform/lint/policy-smt/egress.py
   )
 }
 step_runbook_queries() { scripts/runbook-queries.sh; }

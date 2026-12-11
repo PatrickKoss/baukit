@@ -41,3 +41,7 @@ command = ["rust/target/vectors/debug/examples/gen_vectors"]
 [[generator]]
 output = "fixtures/trace/generated-v1.json"
 command = ["python3", "fixtures/trace/generate.py"]
+
+[[generator]]
+output = "fixtures/egress/generated-v1.json"
+command = ["env", "BAUKIT_UPDATE_FIXTURES=1", "cargo", "test", "--locked", "--manifest-path", "rust/Cargo.toml", "--target-dir", "rust/target/vectors", "-p", "baukit-egress", "--lib", "policy::export"]

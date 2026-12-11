@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 import check
+import egress
 
 KNOWN_BAD = Path(__file__).resolve().parent / "known-bad"
 
@@ -25,6 +26,17 @@ class PolicySmtTest(unittest.TestCase):
         self.assertIn("sat aggregated-roles", errors)
         self.assertIn("baukit-tenant-known-bad-edit", errors)
         self.assertIn("secrets", errors)
+
+
+class EgressSmtTest(unittest.TestCase):
+    def test_generated_tables_keep_private_space_behind_allow_private(self) -> None:
+        self.assertEqual(egress.findings(egress.load(egress.TABLES)), [])
+
+    def test_tables_without_the_shared_range_are_sat(self) -> None:
+        found = egress.findings(egress.load(KNOWN_BAD / "egress-without-shared-range.json"))
+        self.assertIn("PublicOnly permits", found[0])
+        self.assertTrue(any("shared 100.64.0.0/10" in finding for finding in found))
+        self.assertTrue(any(" 64:ff9b::" in finding for finding in found))
 
 
 if __name__ == "__main__":

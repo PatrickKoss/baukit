@@ -505,6 +505,9 @@ mod proofs {
 }
 
 #[cfg(test)]
+mod export;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
