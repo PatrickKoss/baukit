@@ -1,6 +1,6 @@
 ---
 name: baukit-localization
-description: Add, extend, or review localization in a Baukit web or native product while preserving safe preference resolution, local-first persistence, Metro resource loading, catalog parity, backend-code coverage, accessible document language, and localized formatting. Use for adding locales, translating catalogs or stable API/reason codes, changing language settings, or diagnosing locale fallback and persistence behavior.
+description: Add, extend, or review localization in a Baukit web or native product while preserving safe preference resolution, local-first persistence, Metro resource loading, catalog parity, backend-code coverage, accessible document language, and localized formatting. Use when adding locales, translating catalogs or stable API/reason codes, changing language settings, or diagnosing locale fallback and persistence behavior.
 ---
 
 # Localize a Baukit product

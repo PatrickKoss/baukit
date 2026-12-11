@@ -5,7 +5,7 @@ description: Move a generated product to a newer coordinated Baukit release trai
 
 # Upgrade a Baukit product
 
-Upgrade every Baukit component as one release train. Do not invent or call a `baukit upgrade` command; the implemented CLI validates the result with `doctor` and regenerates OpenAPI TypeScript declarations.
+Upgrade every Baukit component as one release train. The CLI has no upgrade subcommand, so do not invent or call one; the implemented CLI validates the result with `doctor` and regenerates OpenAPI TypeScript declarations.
 
 ## Prepare
 
@@ -27,7 +27,7 @@ Upgrade every Baukit component as one release train. Do not invent or call a `ba
    Read every `templates/common/CHANGELOG.md` entry after the current version and the target's section in `docs/platform/compatibility-matrix.md` first. Apply release-note migrations to template-owned files deliberately; preserve product-owned behavior and surface conflicts for review.
    Preserve `[quality]` thresholds, critical paths, the full-stack E2E opt-in, and every `openapi.consumers` entry. Add generated strict-profile scripts only when the product selects `profile = "strict"`.
    `baukit generate scaffolds` adds `models/README.md` and `compliance/controls.toml` when the product lacks them.
-4. Refresh the managed agent-rules block at the end of `CLAUDE.md` from the target checkout. There is no `baukit upgrade` command for it; `check agent-docs --fix` rewrites the block and turns a copied `AGENTS.md` into the symlink to `CLAUDE.md`:
+4. Refresh the managed agent-rules block at the end of `CLAUDE.md` from the target checkout. The CLI has no upgrade subcommand for it; `check agent-docs --fix` rewrites the block and turns a copied `AGENTS.md` into the symlink to `CLAUDE.md`:
 
    ```sh
    cargo run --manifest-path <target-baukit>/cli/Cargo.toml --bin baukit -- check agent-docs --fix --root .

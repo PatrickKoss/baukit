@@ -28,6 +28,14 @@ create.
 Links follow the checkout, so pulling baukit updates the skills. Copies stay at the version you
 installed until you run the installer again.
 
+Products from `baukit new` already hold `baukit-plan`, `baukit-orchestrate`, `baukit-review`,
+`baukit-fix-review`, `baukit-ship`, `baukit-factory`, `baukit-correct` and `baukit-docs` in both
+`.claude/skills` and `.agents/skills`. The CLI copies them byte for byte from `agent-skills/skills/`
+as template-owned files, so `baukit check template-files` flags a local edit and an upgrade brings
+the new version. The installer keeps a rendered skill that matches the checkout and links the
+rest. When a rendered skill differs from the checkout, it stops without changing anything;
+re-render the product as [upgrading.md](upgrading.md) describes to bring the skills to the new version.
+
 ## Pick a skill
 
 | Skill | Use it when |
