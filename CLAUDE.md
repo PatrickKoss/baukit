@@ -83,8 +83,8 @@ files `--affected` would send to it, the same gate scripts and settings, the sam
 node, corepack, Docker, Playwright browsers, the Android SDK). A pass in an affected run
 counts for a full run on the same inputs. Steps that narrow their work in an affected run
 (`rust-tests`, `kani`, `proof-mutants`) also key on the mode, base and packages. Passes do
-not expire. `cargo-deny`, `osv`, `secret-scan`, `platform-images`, `migrations` and
-`ts-duplicates` never come from the cache (`[quality.cache] never`). The run ends with
+not expire. `cargo-deny`, `osv`, `secret-scan`, `platform-images`, `migrations`,
+`ts-duplicates`, `mutants` and `ts-mutants` never come from the cache (`[quality.cache] never`). The run ends with
 the number of cached steps and writes `.ci-gate/cache-stats.json`. A wrong cached pass
 is a bug in the key: fix the key. Hosted CI sets `CI`, which turns the cache off, so
 every push still gets an uncached run.

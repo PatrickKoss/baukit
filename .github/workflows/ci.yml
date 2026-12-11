@@ -581,6 +581,45 @@ jobs:
       - env:
           BAUKIT_GATE_BASE: ${{ github.event.pull_request.base.sha }}
         run: scripts/ci-gate.sh --step proof-mutants
+  mutants:
+    name: Mutants of changed code
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read # checkout
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.0"
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          version: 2026.8.11
+          cache: true
+          install_args: rust node cargo:cargo-mutants cargo:cargo-nextest
+      # The newest nightly timing per language; without one the steps defer.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci-gate/mutants/timing.json
+          key: mutants-timing-rust-main-${{ github.run_id }}
+          restore-keys: mutants-timing-rust-main-
+      - env:
+          BAUKIT_GATE_BASE: ${{ github.event.pull_request.base.sha }}
+        run: scripts/ci-gate.sh --step mutants
+      - run: rm -f .ci-gate/mutants/timing.json
+      - run: corepack pnpm --dir typescript install --frozen-lockfile
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci-gate/mutants/timing.json
+          key: mutants-timing-ts-main-${{ github.run_id }}
+          restore-keys: mutants-timing-ts-main-
+      - env:
+          BAUKIT_GATE_BASE: ${{ github.event.pull_request.base.sha }}
+        run: scripts/ci-gate.sh --step ts-mutants
   models:
     name: TLA+ models
     runs-on: ubuntu-latest

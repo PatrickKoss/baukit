@@ -39,10 +39,10 @@ docs_only = [
 
 # gate.py skips a step that passed on the same inputs. These steps read data that changes
 # without a commit: advisory databases (cargo-deny, osv, trivy in platform-images), the
-# git history (secret-scan, ts-duplicates) and the last release tag (migrations), so they
-# always run.
+# git history (secret-scan, ts-duplicates), the last release tag (migrations) and the timing of
+# the last full mutation run (mutants, ts-mutants), so they always run.
 [quality.cache]
-never = ["cargo-deny", "osv", "secret-scan", "platform-images", "migrations", "ts-duplicates"]
+never = ["cargo-deny", "osv", "secret-scan", "platform-images", "migrations", "ts-duplicates", "mutants", "ts-mutants"]
 
 # A pass has no expiry; these probes put the host tools in every step's key instead.
 # mise.toml and deploy/tools.toml pin the rest and are tracked inputs already.
@@ -189,9 +189,9 @@ migrations = 30
 # The workspace manifest sets versions, lints and profiles that every path dependency on
 # rust/crates inherits: fuzz, verus, examples-test, the --baukit-path fixtures, and trace-e2e.sh
 # (platform-e2e) and mcp-remote-smoke.py (fixtures) build the workspace itself.
-"rust/Cargo.toml" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants", "migrations", "platform-e2e"]
-"rust/Cargo.lock" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants", "migrations", "platform-e2e"]
-"cli/Cargo.lock" = ["cli", "fixtures", "native-android"]
+"rust/Cargo.toml" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants", "migrations", "platform-e2e", "mutants"]
+"rust/Cargo.lock" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants", "migrations", "platform-e2e", "mutants"]
+"cli/Cargo.lock" = ["cli", "fixtures", "native-android", "mutants"]
 "rust/fuzz/Cargo.lock" = ["fuzz"]
 "rust/verus/**/Cargo.lock" = ["verus", "proof-mutants"]
 "examples/minimal-api/Cargo.lock" = ["examples-test"]
@@ -218,7 +218,7 @@ migrations = 30
 "renovate*.json" = []
 # The fast lane always runs workflow-lint and workflows. ci.yml runs every step, so it stays
 # shared; the other workflows add the lanes of the steps they call.
-".github/workflows/nightly.yml" = ["workflow-lint", "fuzz", "kani", "proof-mutants"]
+".github/workflows/nightly.yml" = ["workflow-lint", "fuzz", "kani", "proof-mutants", "mutants", "ts-mutants"]
 ".github/workflows/release.yml" = ["workflow-lint", "ts"]
 "**/*.md" = ["docs-links"]
 ".gitleaks.toml" = []
@@ -229,15 +229,15 @@ migrations = 30
 # baukit-ratelimit, whose normal dependencies reach most crates.
 # Every crate path but tests/: fixtures, fuzz targets and proofs build a
 # crate's library, never its integration tests. An unlisted directory runs the full gate.
-"rust/crates/*/*" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
-"rust/crates/*/src/**" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
+"rust/crates/*/*" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants", "mutants"]
+"rust/crates/*/src/**" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants", "mutants"]
 "rust/crates/*/examples/**" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
 "rust/crates/*/schema/**" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
 "rust/crates/*/consumer-recipe/**" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
 "rust/crates/*/proptest-regressions/**" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
 # Integration tests run in the rust lane, and proof-mutants runs those that are test proofs. The trace tests of baukit-sync, -jobs, -suite and -erasure
 # get models and model-traces from their crate globs below; vectors runs baukit-events' generated test.
-"rust/crates/*/tests/**" = ["rust", "proof-mutants"]
+"rust/crates/*/tests/**" = ["rust", "proof-mutants", "mutants"]
 "rust/crates/baukit-events/tests/**" = ["vectors"]
 # cli tests and render.rs read the crate migrations, data_inventory.rs the crate sources.
 "rust/crates/*/migrations/**" = ["migrations", "cli", "rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
@@ -249,6 +249,9 @@ migrations = 30
 "scripts/proof_headers.py" = ["kani", "verus", "proof-mutants"]
 "scripts/proof_kani.py" = ["kani", "verus", "proof-mutants"]
 "scripts/proof-mutants.py" = ["proof-mutants"]
+"scripts/mutants.py" = ["mutants", "ts-mutants"]
+"scripts/mutant-survivors.py" = ["mutants", "ts-mutants"]
+"rust/.cargo/mutants.toml" = ["mutants"]
 "rust/verus/**" = ["verus", "proof-mutants"]
 # The CLI embeds models/ and the trace converter for `baukit models`.
 "models/**" = ["models", "model-traces", "cli", "fixtures", "native-android"]
@@ -267,7 +270,7 @@ migrations = 30
 "rust/fuzz/**" = ["fuzz"]
 "scripts/fuzz.sh" = ["fuzz"]
 "scripts/cli-tests.sh" = ["cli"]
-"cli/**" = ["cli", "fixtures", "native-android"]
+"cli/**" = ["cli", "fixtures", "native-android", "mutants"]
 "templates/**" = ["cli", "fixtures", "native-android"]
 # rust/crates/baukit-openapi/tests/naming.rs include_str!s the template OpenAPI documents.
 "templates/backend/**/openapi.json" = ["rust", "model-traces", "proof-mutants"]
@@ -306,7 +309,7 @@ migrations = 30
 # The CLI embeds lint/ (agent rules, Rust lint tables, ast-grep rules) into generated products.
 "lint/**" = ["cli", "fixtures", "native-android"]
 "baukit-check.toml" = ["cli", "fixtures", "native-android"]
-"typescript/**" = ["ts", "fixtures", "android"]
+"typescript/**" = ["ts", "fixtures", "android", "ts-mutants"]
 "examples/minimal-api/**" = ["examples-test"]
 "examples/expo-sqlite-conformance/**" = ["ts", "expo-sqlite"]
 "examples/expo-notifications-conformance/**" = ["ts", "expo-notifications"]

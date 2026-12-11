@@ -1,0 +1,12 @@
+packages:
+  - .
+
+minimumReleaseAge: 1440
+minimumReleaseAgeStrict: true
+
+# Same pins as typescript/pnpm-workspace.yaml for the advisories osv reports here.
+overrides:
+  glob@13: 14.0.7
+  minimatch@10: 11.0.10
+  minimatch@11: 11.0.10
+  qs@6: 6.17.2

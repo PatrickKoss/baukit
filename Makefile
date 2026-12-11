@@ -182,7 +182,7 @@ ts-check: ts-install
 	node $(TS_DIR)/packages/eslint-config/lint-audit.js $(TS_DIR) deploy examples
 
 # Verification lanes. Each target runs one ci-gate step, the same command CI runs.
-.PHONY: kani kani-full verus proof-mutants models model-traces fuzz fuzz-long migrations-check workflows-audit vectors vectors-check proofs-list verify
+.PHONY: kani kani-full verus proof-mutants mutants mutants-diff ts-mutants ts-mutants-diff models model-traces fuzz fuzz-long migrations-check workflows-audit vectors vectors-check proofs-list verify
 FUZZ_SECONDS ?= 1800
 
 kani:
@@ -196,6 +196,21 @@ verus:
 
 proof-mutants:
 	sh scripts/ci-gate.sh --step proof-mutants-full
+
+# Full mutation runs lease a docker-heavy slot when BAUKIT_HEAVY_SLOT_DIR is set.
+GATE_LEASE = PYTHONPATH=templates/common/scripts python3 templates/common/__strict__/scripts/gate_locks.py lease docker-heavy --
+
+mutants:
+	$(GATE_LEASE) sh scripts/ci-gate.sh --step mutants-full
+
+mutants-diff:
+	python3 scripts/mutants.py rust-diff --no-budget
+
+ts-mutants:
+	$(GATE_LEASE) sh scripts/ci-gate.sh --step ts-mutants-full
+
+ts-mutants-diff:
+	python3 scripts/mutants.py ts-diff --no-budget
 
 models:
 	sh scripts/ci-gate.sh --step models

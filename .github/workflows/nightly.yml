@@ -60,6 +60,58 @@ jobs:
           distribution: temurin
           java-version: "25.0.4+101.0.LTS"
       - run: scripts/ci-gate.sh --step proof-mutants-full
+  mutants-full:
+    name: Every cargo mutant, shard ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    permissions:
+      contents: read # checkout
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.0"
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          version: 2026.8.11
+          cache: true
+          install_args: rust cargo:cargo-mutants cargo:cargo-nextest
+      - env:
+          BAUKIT_MUTANTS_SHARD: ${{ matrix.shard }}
+        run: scripts/ci-gate.sh --step mutants-full
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && github.ref == 'refs/heads/main' && hashFiles('.ci-gate/mutants/timing.json') != ''
+        with:
+          path: .ci-gate/mutants/timing.json
+          key: mutants-timing-rust-main-${{ github.run_id }}-shard-${{ matrix.shard }}
+  ts-mutants-full:
+    name: Every Stryker mutant
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    permissions:
+      contents: read # checkout
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          version: 2026.8.11
+          cache: true
+          install_args: node
+      - run: corepack pnpm --dir typescript install --frozen-lockfile
+      - run: scripts/ci-gate.sh --step ts-mutants-full
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && github.ref == 'refs/heads/main' && hashFiles('.ci-gate/mutants/timing.json') != ''
+        with:
+          path: .ci-gate/mutants/timing.json
+          key: mutants-timing-ts-main-${{ github.run_id }}
   cli-image-matrix:
     name: Every generated backend image stage
     runs-on: ubuntu-latest

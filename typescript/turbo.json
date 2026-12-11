@@ -18,6 +18,11 @@
     "format:check": {
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/eslint-config/prettier.js"],
       "outputs": []
+    },
+    "mutate": {
+      "dependsOn": ["^build"],
+      "cache": false,
+      "outputs": []
     }
   }
 }
