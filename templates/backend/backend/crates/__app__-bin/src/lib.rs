@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 {% endif %}
 mod compose;
 mod config;
+mod flags;
 mod memory;
 {% if context.platform %}pub mod platform;
 {% endif %}mod probe;
@@ -42,6 +43,7 @@ pub use compose::{
 };
 
 pub use config::config_loader;
+pub use flags::{FlagsConfig, feature_flags};
 pub use memory::InMemoryItemRepository;
 pub use probe::{PROBE_READINESS_FLAG, probe_readiness};
 pub use rate_limits::{RateLimits, {% if context.auth_enabled %}protect_routes, {% endif %}rate_limited};
@@ -61,7 +63,8 @@ const PRODUCT: &str = "{{ context.app_name }}";
 
 {% endif %}#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
-{% if context.auth_enabled or context.worker or context.platform %}pub struct ProductConfig {
+pub struct ProductConfig {
+    pub flags: FlagsConfig,
 {% if context.auth_enabled %}    pub auth: AuthConfig,
     pub consent: ConsentConfig,
 {% if context.mcp %}    pub mcp: baukit_mcp::McpConfig,
@@ -69,8 +72,7 @@ const PRODUCT: &str = "{{ context.app_name }}";
 {% endif %}{% if context.platform %}    pub platform: baukit_suite::platform::PlatformConfig,
     pub platform_hub: {{ context.app_crate }}_api::PlatformHubConfig,
 {% endif %}}
-{% else %}pub struct ProductConfig {}
-{% endif %}
+
 impl Validate for ProductConfig {
     fn validate(&self) -> Result<(), ValidationErrors> {
 {% if context.auth_enabled or context.worker or context.platform %}        let mut errors = Vec::new();

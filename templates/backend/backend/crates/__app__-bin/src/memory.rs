@@ -14,18 +14,22 @@ use {{ context.app_crate }}_domain::SyncCursor;
 use {{ context.app_crate }}_ports::ItemRepository;
 use {{ context.app_crate }}_ports::RepositoryError;
 
-/// An item and the revision of its last write. A deleted item keeps its entry as a tombstone.
+/// An item, the order it was created in and the revision of its last write. A deleted item
+/// keeps its entry as a tombstone.
 #[derive(Clone)]
 struct Stored {
     item: Item,
+    created: u64,
     revision: i64,
     deleted: bool,
 }
 
+/// Items keyed by owner and id, like the `(owner_id, id)` primary key in Postgres.
 #[derive(Default)]
 struct State {
-    items: BTreeMap<Uuid, Stored>,
+    items: BTreeMap<(String, Uuid), Stored>,
     revisions: BTreeMap<String, i64>,
+    created: u64,
 }
 
 impl State {
@@ -37,8 +41,14 @@ impl State {
 
     fn live(&self, owner_id: &str, id: Uuid) -> Option<&Stored> {
         self.items
-            .get(&id)
-            .filter(|stored| stored.item.owner_id == owner_id && !stored.deleted)
+            .get(&(owner_id.to_owned(), id))
+            .filter(|stored| !stored.deleted)
+    }
+
+    fn owned<'a>(&'a self, owner_id: &'a str) -> impl Iterator<Item = &'a Stored> + 'a {
+        self.items
+            .values()
+            .filter(move |stored| stored.item.owner_id == owner_id)
     }
 }
 
@@ -75,12 +85,12 @@ fn change(stored: &Stored) -> ItemChange {
 impl ItemRepository for InMemoryItemRepository {
     async fn list(&self, owner_id: &str) -> Result<Vec<Item>, RepositoryError> {
         let state = self.read();
-        Ok(state
-            .items
-            .values()
-            .filter(|stored| stored.item.owner_id == owner_id && !stored.deleted)
-            .map(|stored| stored.item.clone())
-            .collect())
+        let mut live: Vec<&Stored> = state
+            .owned(owner_id)
+            .filter(|stored| !stored.deleted)
+            .collect();
+        live.sort_by_key(|stored| (stored.created, stored.item.id));
+        Ok(live.into_iter().map(|stored| stored.item.clone()).collect())
     }
 
     async fn get(&self, owner_id: &str, id: Uuid) -> Result<Option<Item>, RepositoryError> {
@@ -92,31 +102,38 @@ impl ItemRepository for InMemoryItemRepository {
 
     async fn create(&self, item: Item) -> Result<Item, RepositoryError> {
         let mut state = self.write();
-        if state.items.contains_key(&item.id) {
+        let key = (item.owner_id.clone(), item.id);
+        if state.items.contains_key(&key) {
             return Err(RepositoryError::Conflict);
         }
         let revision = state.next_revision(&item.owner_id);
+        state.created += 1;
         let stored = Stored {
             item: item.clone(),
+            created: state.created,
             revision,
             deleted: false,
         };
-        state.items.insert(item.id, stored);
+        state.items.insert(key, stored);
         Ok(item)
     }
 
     async fn update(&self, item: Item) -> Result<Option<Item>, RepositoryError> {
         let mut state = self.write();
-        if state.live(&item.owner_id, item.id).is_none() {
+        let Some(created) = state
+            .live(&item.owner_id, item.id)
+            .map(|stored| stored.created)
+        else {
             return Ok(None);
-        }
+        };
         let revision = state.next_revision(&item.owner_id);
         let stored = Stored {
             item: item.clone(),
+            created,
             revision,
             deleted: false,
         };
-        state.items.insert(item.id, stored);
+        state.items.insert((item.owner_id.clone(), item.id), stored);
         Ok(Some(item))
     }
 
@@ -126,7 +143,7 @@ impl ItemRepository for InMemoryItemRepository {
             return Ok(false);
         }
         let revision = state.next_revision(owner_id);
-        if let Some(stored) = state.items.get_mut(&id) {
+        if let Some(stored) = state.items.get_mut(&(owner_id.to_owned(), id)) {
             stored.revision = revision;
             stored.deleted = true;
         }
@@ -143,9 +160,7 @@ impl ItemRepository for InMemoryItemRepository {
             });
         }
         let mut changes: Vec<ItemChange> = state
-            .items
-            .values()
-            .filter(|stored| stored.item.owner_id == owner_id)
+            .owned(owner_id)
             .filter(|stored| pull.after < cursor_of(stored))
             .map(change)
             .collect();

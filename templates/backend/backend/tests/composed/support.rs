@@ -14,6 +14,7 @@ use axum::{
 use serde_json::Value;
 use tower::ServiceExt as _;
 
+use crate::openapi_responses::conforming;
 use crate::ports::InMemoryPorts;
 {% if context.auth_enabled %}use crate::ports::test_consent;
 {% endif %}
@@ -305,8 +306,11 @@ pub fn request(
     Ok(request)
 }
 
+/// Sends `request` and checks a response to a documented operation against the OpenAPI document.
 pub async fn send(router: &Router, request: Request<Body>) -> Result<Reply, Box<dyn Error>> {
-    let response = router.clone().oneshot(request).await?;
+    let response = conforming(router.clone(), openapi()?)
+        .oneshot(request)
+        .await?;
     let status = response.status();
     let headers = response.headers().clone();
     to_bytes(response.into_body(), RESPONSE_LIMIT).await?;

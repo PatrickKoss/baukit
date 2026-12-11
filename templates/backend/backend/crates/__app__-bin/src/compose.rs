@@ -24,7 +24,9 @@ use {{ context.app_crate }}_postgres::PostgresUserRepository;
 {% if context.auth_enabled %}use crate::IdentityDeleter;
 use crate::{BrowserSessionDependencies, browser_session_router, protect_routes};
 {% endif %}{% if not context.auth_enabled and not context.platform %}use crate::ItemStore;
-{% endif %}use crate::{ProductConfig, RateLimits, SECURITY_TXT_ROUTE, rate_limited, security_txt_router};
+{% endif %}use crate::{
+    ProductConfig, RateLimits, SECURITY_TXT_ROUTE, feature_flags, rate_limited, security_txt_router,
+};
 {% if context.mcp %}use crate::{mcp_policy, mcp_verifier};
 {% endif %}{% if context.auth_enabled %}
 const HSTS_MAX_AGE: Duration = Duration::from_secs(365 * 24 * 60 * 60);
@@ -179,7 +181,11 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
 {% endif %}{% if context.platform %}    let api = api
         .merge(rate_limited(platform.router, limits.as_ref()))
         .layer(axum::Extension(platform.entitlements));
-{% endif %}    Ok(ComposedApi {
+{% endif %}    let api = api.layer(axum::Extension(Arc::new(feature_flags(
+        &config.product.flags,
+        std::env::vars(),
+    )?)));
+    Ok(ComposedApi {
         router: finalize_with_options(api, http),
         late_routes,
     })
@@ -252,7 +258,11 @@ pub fn compose_api<P: ApiPorts>(
         (Method::GET, SECURITY_TXT_ROUTE),
         (Method::POST, CLIENT_TELEMETRY_ROUTE),
     ];
-{% endif %}    Ok(ComposedApi {
+{% endif %}    let api = api.layer(axum::Extension(std::sync::Arc::new(feature_flags(
+        &config.product.flags,
+        std::env::vars(),
+    )?)));
+    Ok(ComposedApi {
         router: finalize_api(api, &config.http, config.environment)?,
         late_routes,
     })

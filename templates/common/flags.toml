@@ -1,0 +1,17 @@
+# Feature flags this product evaluates. `baukit check flags` holds this file and the code equal:
+# every key the code evaluates is declared here, every declared key is evaluated, and an expired
+# release flag fails. `baukit generate flags` writes the outputs listed under [output].
+#
+# [output]
+# rust = "backend/crates/<product>-bin/src/flag_keys.rs"
+# typescript = ["web/src/flag-keys.ts"]
+# flagd = "deploy/flags.json"
+#
+# [[flag]]
+# key = "new-checkout"
+# type = "boolean"
+# default = false
+# owner = "team-checkout"
+# expires = "2027-03-31"
+# kind = "release"
+# description = "Serves the new checkout flow."

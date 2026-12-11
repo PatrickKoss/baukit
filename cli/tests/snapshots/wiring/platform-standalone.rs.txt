@@ -197,7 +197,9 @@ use snapshot_app_api::{ApiPorts, ApiState};
 use snapshot_app_postgres::PostgresItemRepository;
 use snapshot_app_services::ItemService;
 
-use crate::{ProductConfig, RateLimits, SECURITY_TXT_ROUTE, rate_limited, security_txt_router};
+use crate::{
+    ProductConfig, RateLimits, SECURITY_TXT_ROUTE, feature_flags, rate_limited, security_txt_router,
+};
 const PLATFORM_INBOUND_ROUTE: &str = "/platform/inbound";
 
 /// The adapters the binary runs the API on. It only names types and has no values.
@@ -267,6 +269,10 @@ pub fn compose_api<P: ApiPorts>(
     let api = api
         .merge(rate_limited(platform.router, limits.as_ref()))
         .layer(axum::Extension(platform.entitlements));
+    let api = api.layer(axum::Extension(std::sync::Arc::new(feature_flags(
+        &config.product.flags,
+        std::env::vars(),
+    )?)));
     Ok(ComposedApi {
         router: finalize_api(api, &config.http, config.environment)?,
         late_routes,
@@ -309,6 +315,7 @@ use serde::{Deserialize, Serialize};
 
 mod compose;
 mod config;
+mod flags;
 mod memory;
 pub mod platform;
 mod probe;
@@ -320,6 +327,7 @@ pub use compose::{
 };
 
 pub use config::config_loader;
+pub use flags::{FlagsConfig, feature_flags};
 pub use memory::InMemoryItemRepository;
 pub use probe::{PROBE_READINESS_FLAG, probe_readiness};
 pub use rate_limits::{RateLimits, rate_limited};
@@ -328,6 +336,7 @@ pub use security_txt::{SECURITY_TXT_ROUTE, security_txt_router};
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ProductConfig {
+    pub flags: FlagsConfig,
     pub platform: baukit_suite::platform::PlatformConfig,
     pub platform_hub: snapshot_app_api::PlatformHubConfig,
 }

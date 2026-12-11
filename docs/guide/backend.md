@@ -186,6 +186,34 @@ Add names a standard fixes, such as `access_token`, to `STANDARD_DEFINED_NAMES` 
 Each path in `openapi.consumers` gets declarations from `baukit generate openapi-client`. The
 product's `docs/openapi-drift.md` covers the CI job.
 
+## Response contract
+
+`backend/tests/support/openapi_responses.rs` holds `conforming(router, document)`. It wraps a
+router so that every response to a documented operation goes through
+`baukit_test::assert_response_matches_openapi`, error envelopes, 413 and 429 included. It closes
+every object schema that does not set `additionalProperties`, so a field the document does not
+declare fails the test. The composed suites in `backend/tests/composed/` and
+`backend/tests/conformance.rs` send their requests through it. Wrap the routers of your own API
+tests the same way; routes outside the document pass through.
+
+## In-memory store against PostgreSQL
+
+`backend/tests/adapter_vs_fake.rs` runs the same random command sequences against
+`PostgresItemRepository` and `InMemoryItemRepository` with `baukit_test::assert_differential`
+and fails on the first result that differs, with the shrunk sequence. It needs Docker and runs
+under `--include-ignored`. When you add a repository method, add a command for it; when you add
+an in-memory port, give it a test of the same shape.
+
+## Feature flags
+
+`flags.toml` starts empty. The backend reads flags through `feature_flags`, which returns a
+`baukit_flags::Flags` and puts it into the router as an `Extension<Arc<Flags>>`. With
+`flags.ofrep_url` (`<PREFIX>__FLAGS__OFREP_URL`, which the chart sets) it asks flagd over OFREP.
+Without it, `BAUKIT_FLAG_<KEY>` environment variables override the code default. The web and
+mobile apps wrap the tree in `AppFlags` from `src/flags.tsx`, so `useFlag` from
+`@baukit/flags-core` works in any component. Declare each flag in `flags.toml`, run
+`baukit generate flags`, and `baukit check flags` keeps code and file in step.
+
 ## Outbound calls
 
 Outbound HTTP goes through `baukit-egress`. Do not build a raw `reqwest::Client`.

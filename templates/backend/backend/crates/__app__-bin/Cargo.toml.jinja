@@ -19,6 +19,7 @@ baukit-audit.workspace = true
 baukit-data-subject.workspace = true
 baukit-erasure.workspace = true
 {% endif %}baukit-egress.workspace = true
+baukit-flags.workspace = true
 baukit-http.workspace = true
 baukit-ratelimit = { workspace = true{% if context.auth_enabled %}, features = ["browser-session"]{% endif %} }
 {% if context.mcp %}baukit-mcp.workspace = true
@@ -92,6 +93,10 @@ path = "../../tests/conformance.rs"
 [[test]]
 name = "openapi_drift"
 path = "../../tests/openapi_drift.rs"
+
+[[test]]
+name = "adapter_vs_fake"
+path = "../../tests/adapter_vs_fake.rs"
 
 [[test]]
 name = "postgres_integration"

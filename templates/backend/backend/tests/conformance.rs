@@ -2,6 +2,8 @@
 mod erasure;
 {% endif %}#[path = "support/failing.rs"]
 mod failing;
+#[path = "support/openapi_responses.rs"]
+mod openapi_responses;
 {% if context.worker %}#[path = "support/outbound_job.rs"]
 mod outbound_job;
 {% endif %}#[path = "support/owner_scoping.rs"]
@@ -35,6 +37,7 @@ use serde_json::Value;
 use tower::ServiceExt as _;
 
 use failing::{FailingItemRepository, FailingPorts};
+use openapi_responses::conforming;
 use ports::InMemoryPorts;
 {% if context.auth_enabled %}use ports::test_consent;
 {% endif %}
@@ -103,6 +106,7 @@ static CAPTURE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         &HttpConfig::default(),
         baukit_config::Environment::Local,
     )?;
+    let api = conforming(api, api_document()?);
     let request = Request::builder().method(Method::GET).uri("/items");
 {% if context.auth_enabled %}    let claims = issuer.claims("conformance-user", AUDIENCE, Duration::from_secs(60))?;
     let token = issuer.mint(&claims)?;
@@ -159,6 +163,7 @@ static CAPTURE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         &config,
         baukit_config::Environment::Local,
     )?;
+    let app = conforming(app, api_document()?);
 
     let oversized_name = "x".repeat(64);
     let oversized_body = [r#"{"name":""#, &oversized_name, r#""}"#].concat();
@@ -261,13 +266,15 @@ async fn in_memory_items_are_owner_scoped() -> Result<(), Box<dyn Error>> {
 async fn item_routes_deny_other_tenants_and_invalid_tokens() -> Result<(), Box<dyn Error>> {
     let fixture = erasure::erasure_fixture().await?;
     let issuer = baukit_test::MockOidcServer::start().await?;
-    let api = composed_router(&issuer, fixture.erasure.clone()).await?;
+    let api = conforming(
+        composed_router(&issuer, fixture.erasure.clone()).await?,
+        api_document()?,
+    );
     let token = |subject: &str| -> Result<String, Box<dyn Error>> {
         Ok(issuer.mint(&issuer.claims(subject, AUDIENCE, Duration::from_secs(60))?)?)
     };
     let item_id = create_item(&api, &token("alice")?, "alice-private-item").await?;
-    let openapi = {{ context.app_crate }}_api::openapi_document();
-    let document = serde_json::to_value(openapi)?;
+    let document = api_document()?;
     let target = baukit_test::SecurityTarget::router(api);
     let fixtures = baukit_test::OperationFixtures::new()
         .path_value("id", &item_id)
@@ -415,6 +422,10 @@ fn unreachable_pool() -> Result<sqlx::PgPool, sqlx::Error> {
 }
 
 {% endif %}/// The OpenAPI document trimmed to the routes `router` serves.
+fn api_document() -> Result<Value, serde_json::Error> {
+    serde_json::to_value({{ context.app_crate }}_api::openapi_document())
+}
+
 fn product_routes_document() -> Result<Value, Box<dyn Error>> {
 {% if context.platform %}    let mut document = serde_json::to_value({{ context.app_crate }}_api::openapi_document())?;
     // baukit-suite serves `/platform/inbound`, and `compose_api` mounts it only when a hub is configured.
@@ -486,7 +497,10 @@ fn product_routes_document() -> Result<Value, Box<dyn Error>> {
         &product_routes_document()?,
         &capture,
         &fixtures,
-        &RouteObservabilityCase::new(healthy, failing),
+        &RouteObservabilityCase::new(
+            conforming(healthy, api_document()?),
+            conforming(failing, api_document()?),
+        ),
     )
     .await;
     assert_eq!(
@@ -517,6 +531,7 @@ async fn every_documented_route_is_traced() -> Result<(), Box<dyn Error>> {
         &HttpConfig::default(),
         baukit_config::Environment::Local,
     )?;
+    let app = conforming(app, api_document()?);
     let traced =
         baukit_test::assert_routes_traced(&app, &product_routes_document()?, &capture).await;
     assert!(
