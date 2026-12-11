@@ -1,6 +1,6 @@
 ---
 name: baukit-add-integration
-description: Design, implement, or review a reliable product-owned external integration in a Baukit product. Use for outbound provider APIs, OAuth-backed connections, webhooks, import/export workers, notification delivery, provider fakes, retry behavior, or integration observability where durable execution should compose with baukit-jobs.
+description: Design, implement, or review a reliable product-owned external integration in a Baukit product. Use when working on outbound provider APIs, OAuth-backed connections, webhooks, import/export workers, notification delivery, provider fakes, retry behavior, or integration observability where durable execution should compose with baukit-jobs.
 ---
 
 # Add a reliable integration

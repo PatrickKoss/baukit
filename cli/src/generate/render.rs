@@ -18,6 +18,7 @@ use crate::{
     generate::NewOptions,
     generate::gitops::remove_release_files,
     generate::manifest_source::render_manifest,
+    generate::skills::add_agent_skills,
     generate::template_files::add_template_files_manifest,
     manifest::AuthProvider,
     manifest::Manifest,
@@ -199,6 +200,7 @@ pub(crate) fn render_product(
     let mut renderer = Renderer::new(context);
     renderer.directory(&COMMON_TEMPLATE)?;
     add_common_files(&mut renderer.rendered)?;
+    add_agent_skills(&mut renderer.rendered)?;
     if components.backend() {
         renderer.component(&BACKEND_TEMPLATE)?;
         renderer.rendered.insert(

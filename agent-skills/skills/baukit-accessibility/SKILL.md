@@ -1,6 +1,6 @@
 ---
 name: baukit-accessibility
-description: Implement or review accessible Baukit web and React Native screens using the platform contract, generated lint and axe gates, native semantic test seams, and recorded VoiceOver/TalkBack release evidence. Use for overlays, focus behavior, announcements, reduced motion, forms, touch targets, data graphics, accessibility regressions, or native release-readiness reviews.
+description: Implement or review accessible Baukit web and React Native screens using the platform contract, generated lint and axe gates, native semantic test seams, and recorded VoiceOver/TalkBack release evidence. Use when working on overlays, focus behavior, announcements, reduced motion, forms, touch targets, data graphics, accessibility regressions, or native release-readiness reviews.
 ---
 
 # Implement and review accessible screens
