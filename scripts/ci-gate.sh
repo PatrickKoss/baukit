@@ -378,6 +378,7 @@ step_model_traces() {
   trap 'rm -rf "$traces"' EXIT
   features=
   filter=
+  lib_selected=
   set --
   for pair in $trace_tests; do
     crate=${pair%%:*}
@@ -391,7 +392,8 @@ step_model_traces() {
     esac
     case $target in
       lib/*)
-        set -- "$@" --lib
+        [ -n "$lib_selected" ] || set -- "$@" --lib
+        lib_selected=1
         selected="package($crate) & kind(lib) & test(${target#lib/})"
         ;;
       */*)

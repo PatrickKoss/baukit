@@ -152,7 +152,8 @@ impl<I: SuiteIdentitySource, C: Clock> PostgresSuiteEventOutbox<I, C> {
         replay: Option<Timestamp>,
         test: bool,
     ) -> Result<u64, SuiteEmissionError> {
-        if !link.can_enqueue() || self.registry.active_peer(&link.peer_app).is_none() {
+        let admitted = link.can_enqueue() || link.probe_due(self.clock.now());
+        if !admitted || self.registry.active_peer(&link.peer_app).is_none() {
             return Ok(0);
         }
         let mut count = 0;
