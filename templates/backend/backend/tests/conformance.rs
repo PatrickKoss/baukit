@@ -415,10 +415,13 @@ fn plain_http_cors_origins_are_accepted_only_in_local() {
     assert!(http_options(&config, baukit_config::Environment::Production).is_err());
 }
 
-{% if context.auth_enabled %}/// No server listens on port 1, so the failing wiring's erasure store errors on every call.
+{% if context.auth_enabled or (context.worker and context.platform) %}/// No server listens on port 1, so a pool aimed there fails on refusal; a longer wait only retries.
+const UNREACHABLE_POOL_ACQUIRE_TIMEOUT: Duration = Duration::from_millis(50);
+
+{% endif %}{% if context.auth_enabled %}/// No server listens on port 1, so the failing wiring's erasure store errors on every call.
 fn unreachable_pool() -> Result<sqlx::PgPool, sqlx::Error> {
     sqlx::postgres::PgPoolOptions::new()
-        .acquire_timeout(Duration::from_secs(1))
+        .acquire_timeout(UNREACHABLE_POOL_ACQUIRE_TIMEOUT)
         .connect_lazy("postgres://unused:unused@127.0.0.1:1/unused")
 }
 
@@ -688,7 +691,7 @@ async fn every_job_kind_is_traced() -> Result<(), Box<dyn Error>> {
     let _global = prometheus_handle()?;
     let capture = TraceCapture::install();
 {% if context.platform or context.auth_enabled %}    let pool = sqlx::postgres::PgPoolOptions::new()
-        .acquire_timeout(Duration::from_secs(1))
+        .acquire_timeout(UNREACHABLE_POOL_ACQUIRE_TIMEOUT)
         .connect_lazy("postgres://unused:unused@127.0.0.1:1/unused")?;
     let handler = Arc::new(RetentionJobHandler::new(
         pool.clone(),
