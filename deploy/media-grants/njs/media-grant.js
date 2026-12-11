@@ -40,10 +40,15 @@ const FIRST_ERROR_STATUS = 400;
 const MILLISECONDS_PER_SECOND = 1000;
 const HTTP_VERSION_SEPARATOR = ' HTTP/';
 
-function configurationError(code) {
+function configurationError(code, cause) {
   const error = new Error(code);
   error.code = code;
+  if (cause !== undefined) error.cause = cause;
   return error;
+}
+
+function keyErrorText(error) {
+  return error.cause ? `${error.code} (${error.cause.message})` : error.code;
 }
 
 // njs's native engine uses PCRE, where `$` also matches before a final "\n".
@@ -139,7 +144,7 @@ function keySetting(env, name, readFile) {
   try {
     return readFile(path);
   } catch (error) {
-    throw configurationError('unreadable_key_file');
+    throw configurationError('unreadable_key_file', error);
   }
 }
 
@@ -286,7 +291,7 @@ async function authorize(r) {
     r.variables[CACHE_CONTROL_VARIABLE] =
       `private, max-age=${result.expires - now}, must-revalidate`;
   } catch (error) {
-    if (error.code) r.error(`media grant keys are invalid: ${error.code}`);
+    if (error.code) r.error(`media grant keys are invalid: ${keyErrorText(error)}`);
     r.return(FORBIDDEN);
   }
 }
