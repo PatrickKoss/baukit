@@ -1,5 +1,6 @@
 #![cfg(test)]
 #![cfg(feature = "platform")]
+use baukit_core::clock::Clock;
 use baukit_suite::platform::*;
 use jiff::Timestamp;
 use proptest::prelude::*;
@@ -15,9 +16,12 @@ const STUDIO: Uuid = Uuid::from_u128(0x0a);
 const START: i64 = 1_800_000_000;
 
 struct TestClock(AtomicI64);
-impl PlatformClock for TestClock {
+impl Clock for TestClock {
     fn now(&self) -> Timestamp {
         Timestamp::from_second(self.0.load(Ordering::SeqCst)).expect("in range")
+    }
+    fn instant(&self) -> std::time::Instant {
+        std::time::Instant::now()
     }
 }
 

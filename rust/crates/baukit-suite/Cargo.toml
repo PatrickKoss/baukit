@@ -70,7 +70,7 @@ proptest-state-machine.workspace = true
 metrics-util.workspace = true
 baukit-core = { path = "../baukit-core", features = ["webhook-signature"] }
 baukit-suite = { path = ".", features = ["postgres", "http", "jobs", "delivery", "platform", "hub-stand-in"] }
-baukit-test = { path = "../baukit-test", features = ["suite"] }
+baukit-test = { path = "../baukit-test", features = ["suite", "test-support"] }
 baukit-runtime = { path = "../baukit-runtime" }
 baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
 tempfile.workspace = true

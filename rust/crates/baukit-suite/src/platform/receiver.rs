@@ -1,3 +1,4 @@
+use baukit_core::clock::{Clock, SystemClock};
 use std::sync::Arc;
 
 use axum::{
@@ -17,7 +18,7 @@ use crate::domain::{SUITE_MAX_BODY_BYTES, signature_timestamp_valid};
 
 const MAX_DELIVERY_ID_BYTES: usize = 256;
 
-pub struct PlatformReceiver<I, H, K = SystemPlatformClock> {
+pub struct PlatformReceiver<I, H, K = SystemClock> {
     decoder: PlatformEventDecoder,
     current_secret: Secret<String>,
     previous_secret: Option<Secret<String>>,
@@ -63,14 +64,14 @@ impl<I: PlatformInbox, H: PlatformEventHandler> PlatformReceiver<I, H> {
             previous_secret,
             inbox,
             handler,
-            clock: Arc::new(SystemPlatformClock),
+            clock: Arc::new(SystemClock),
             body_limit: SUITE_MAX_BODY_BYTES,
         })
     }
 }
-impl<I: PlatformInbox, H: PlatformEventHandler, K: PlatformClock> PlatformReceiver<I, H, K> {
+impl<I: PlatformInbox, H: PlatformEventHandler, K: Clock> PlatformReceiver<I, H, K> {
     #[must_use]
-    pub fn with_clock<C: PlatformClock>(self, clock: Arc<C>) -> PlatformReceiver<I, H, C> {
+    pub fn with_clock<C: Clock>(self, clock: Arc<C>) -> PlatformReceiver<I, H, C> {
         PlatformReceiver {
             decoder: self.decoder,
             current_secret: self.current_secret,
@@ -93,7 +94,7 @@ impl<I: PlatformInbox, H: PlatformEventHandler, K: PlatformClock> PlatformReceiv
     }
 }
 
-pub fn router<I: PlatformInbox, H: PlatformEventHandler, K: PlatformClock>(
+pub fn router<I: PlatformInbox, H: PlatformEventHandler, K: Clock>(
     state: PlatformReceiver<I, H, K>,
 ) -> Router {
     Router::new()
@@ -129,7 +130,7 @@ pub struct PlatformOpenApi;
     ),
     tag = "platform"
 )]
-async fn inbound<I: PlatformInbox, H: PlatformEventHandler, K: PlatformClock>(
+async fn inbound<I: PlatformInbox, H: PlatformEventHandler, K: Clock>(
     State(state): State<PlatformReceiver<I, H, K>>,
     headers: HeaderMap,
     body: Body,

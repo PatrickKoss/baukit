@@ -1,3 +1,4 @@
+use baukit_core::clock::{Clock, SystemClock};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -235,7 +236,7 @@ struct HubAnswer {
     role: Option<OrganizationRole>,
     trace_clock: Option<u64>,
 }
-impl<G: OrganizationGrants, C: EntitlementCache, K: PlatformClock> HubOrganizationPlans<G, C, K> {
+impl<G: OrganizationGrants, C: EntitlementCache, K: Clock> HubOrganizationPlans<G, C, K> {
     pub(crate) fn new(product_id: String, grants: Arc<G>, cache: Arc<C>, clock: Arc<K>) -> Self {
         Self {
             product_id,
@@ -252,10 +253,7 @@ impl<G: OrganizationGrants, C: EntitlementCache, K: PlatformClock> HubOrganizati
         self
     }
 
-    pub(crate) fn with_clock<N: PlatformClock>(
-        self,
-        clock: Arc<N>,
-    ) -> HubOrganizationPlans<G, C, N> {
+    pub(crate) fn with_clock<N: Clock>(self, clock: Arc<N>) -> HubOrganizationPlans<G, C, N> {
         HubOrganizationPlans {
             product_id: self.product_id,
             grants: self.grants,
@@ -532,7 +530,7 @@ impl<P: AccountPlan, N: PlatformEventHandler> PlatformEventHandler
 {
     type Prepared = N::Prepared;
     async fn prepare(&self, event: &PlatformEvent) -> Result<Option<N::Prepared>, PlatformError> {
-        self.prepare_at(event, SystemPlatformClock.now()).await
+        self.prepare_at(event, SystemClock.now()).await
     }
     async fn prepare_at(
         &self,

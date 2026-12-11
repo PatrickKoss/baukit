@@ -1,6 +1,7 @@
 #![cfg(test)]
 #![cfg(feature = "platform")]
 
+use baukit_core::clock::Clock;
 use baukit_core::webhook_signature::{sign_webhook_hmac_sha256, verify_webhook_hmac_sha256};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -64,10 +65,13 @@ use jiff::Timestamp;
 use std::sync::Arc;
 use tower::ServiceExt;
 
-struct Clock(i64);
-impl PlatformClock for Clock {
+struct FixedClock(i64);
+impl Clock for FixedClock {
     fn now(&self) -> Timestamp {
         jiff::Timestamp::from_second(self.0).expect("time")
+    }
+    fn instant(&self) -> std::time::Instant {
+        std::time::Instant::now()
     }
 }
 struct Handler;
@@ -106,7 +110,7 @@ async fn router_verifies_fixture_headers_and_rejects_malformed_delivery_headers(
             Arc::new(Handler),
         )
         .expect("receiver")
-        .with_clock(Arc::new(Clock(vector.timestamp)));
+        .with_clock(Arc::new(FixedClock(vector.timestamp)));
         let app = router(receiver);
         let response = app
             .clone()

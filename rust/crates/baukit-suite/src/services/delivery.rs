@@ -309,7 +309,7 @@ impl<P: SuitePorts> SuiteProfileRevoker for SuiteDeliveryService<P> {
         for link in links {
             let result = tokio::time::timeout(
                 Duration::from_millis(SUITE_ERASURE_REVOKE_TIMEOUT_MILLIS),
-                self.revoke_link(link, Timestamp::now()),
+                self.revoke_link(link, self.context.clock.now()),
             )
             .await;
             match result {

@@ -1,6 +1,5 @@
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use jiff::SignedDuration;
-use rand::RngCore as _;
 use sha2::{Digest as _, Sha256};
 use url::Url;
 
@@ -60,8 +59,8 @@ impl<P: SuitePorts> SuiteLinkService<P> {
         now: Timestamp,
     ) -> Result<LinkStartResponse, SuiteServiceError> {
         let peer = validate_link_start(&self.context.registry, &input)?;
-        let state = random_secret();
-        let verifier = random_secret();
+        let state = random_secret(&*self.context.secret_rng)?;
+        let verifier = random_secret(&*self.context.secret_rng)?;
         let id = Uuid::now_v7();
         let request = LinkRequest {
             id,
@@ -264,7 +263,10 @@ impl<P: SuitePorts> SuiteLinkService<P> {
             Some(exchange) => exchange,
             None => {
                 let mut secret = [0_u8; 32];
-                rand::rng().fill_bytes(&mut secret);
+                self.context
+                    .secret_rng
+                    .fill_secret(&mut secret)
+                    .map_err(|_| SuiteServiceError::Cipher)?;
                 let exchange = PreparedExchange {
                     link_id: Uuid::now_v7(),
                     secret: self
@@ -401,7 +403,7 @@ impl<P: SuitePorts> SuiteLinkService<P> {
             user.suite_subject.as_deref(),
             None,
         );
-        let code = random_secret();
+        let code = random_secret(&*self.context.secret_rng)?;
         let stored = LinkCode {
             code_hash: hash(&code),
             user_id: user.id,
@@ -762,10 +764,11 @@ fn exchange_response(
         initiator_sends: link.receives.clone(),
     }
 }
-fn random_secret() -> String {
+fn random_secret(rng: &impl SecretRng) -> Result<String, SuiteServiceError> {
     let mut bytes = [0u8; 32];
-    rand::rng().fill_bytes(&mut bytes);
-    URL_SAFE_NO_PAD.encode(bytes)
+    rng.fill_secret(&mut bytes)
+        .map_err(|_| SuiteServiceError::Cipher)?;
+    Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 pub(super) fn hash(s: &str) -> [u8; 32] {
     Sha256::digest(s.as_bytes()).into()

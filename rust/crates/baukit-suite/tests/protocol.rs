@@ -19,12 +19,14 @@ use jiff::SignedDuration;
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
 
+use baukit_core::rng::SecretRng as _;
 use baukit_ratelimit::InMemoryRateLimitStore;
 use baukit_suite::adapters::peer::ReqwestSuitePeerClient;
 use baukit_suite::adapters::postgres::*;
 use baukit_suite::domain::*;
 use baukit_suite::ports::*;
 use baukit_suite::services::*;
+use baukit_test::SeededSecretRng;
 
 struct TestPorts;
 impl SuitePorts for TestPorts {
@@ -34,7 +36,11 @@ impl SuitePorts for TestPorts {
     type Limiter = TestLimiter;
     type Replay = History;
     type Identities = Identities;
+    type Clock = baukit_core::clock::SystemClock;
+    type SecretRng = SeededSecretRng;
 }
+
+static NEXT_SECRET_SEED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 type SuiteContext = baukit_suite::services::SuiteContext<TestPorts>;
 type SuiteLinkService = baukit_suite::services::SuiteLinkService<TestPorts>;
 type SuiteDeliveryService = baukit_suite::services::SuiteDeliveryService<TestPorts>;
@@ -950,6 +956,45 @@ async fn codes_subjects_supersession_and_expiry_follow_fixtures() -> TestResult 
             .fetch_one(&db.pool)
             .await?;
     assert_eq!(linked_replays, 2);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn link_start_state_comes_from_the_context_secret_rng() -> TestResult {
+    const SEED: u64 = 0x5eed;
+    let db = common::postgres_database().await?;
+    let owner = user(&db.pool, "seeded-owner").await?;
+    let context = make_seeded_context(
+        &db.pool,
+        registry_with_hebkit()?,
+        TestPeer::Http(Box::new(ReqwestSuitePeerClient::new(true)?)),
+        SeededSecretRng::with_seed(SEED),
+    );
+    let started = SuiteLinkService::new(context)
+        .start(
+            SuiteUser {
+                id: owner,
+                ..SuiteUser::default()
+            },
+            LinkStartRequest {
+                peer_app: "beta".to_owned(),
+                return_url: "http://127.0.0.1:12340/suite/linked".to_owned(),
+                state_nonce: "nonce".to_owned(),
+            },
+            Timestamp::now(),
+        )
+        .await?;
+    let mut expected = [0_u8; 32];
+    SeededSecretRng::with_seed(SEED).fill_secret(&mut expected)?;
+    let state = url::Url::parse(&started.authorize_url)?
+        .query_pairs()
+        .find_map(|(key, value)| (key == "state").then(|| value.into_owned()))
+        .ok_or("authorize URL has no state")?;
+    assert_eq!(
+        state,
+        base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, expected)
+    );
     Ok(())
 }
 
@@ -2016,6 +2061,15 @@ fn make_context_with(
     registry: Arc<PeerRegistry>,
     peer: TestPeer,
 ) -> Arc<SuiteContext> {
+    let seed = NEXT_SECRET_SEED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    make_seeded_context(pool, registry, peer, SeededSecretRng::with_seed(seed))
+}
+fn make_seeded_context(
+    pool: &PgPool,
+    registry: Arc<PeerRegistry>,
+    peer: TestPeer,
+    secret_rng: SeededSecretRng,
+) -> Arc<SuiteContext> {
     let catalog = Arc::new(PayloadCatalog::from_json(CATALOG).expect("catalog"));
     let identities = Arc::new(Identities(pool.clone()));
     Arc::new(SuiteContext::new(
@@ -2034,6 +2088,8 @@ fn make_context_with(
             limiter: TestLimiter::Memory(Arc::new(InMemoryRateLimitStore::default())),
             replay: Arc::new(History::default()),
             identities,
+            clock: baukit_core::clock::SystemClock,
+            secret_rng,
         },
         SuiteServiceConfig {
             cipher: Some(cipher()),
@@ -4820,5 +4876,41 @@ async fn link_store_writes_by_id_deny_a_second_principal() -> TestResult {
         .fetch_one(&db.pool)
         .await?;
     assert_eq!(status, "active");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn disabled_links_receive_events_once_the_outbox_clock_reaches_the_probe() -> TestResult {
+    let (db, context, owner) = authorizer_fixture().await?;
+    let service = SuiteLinkService::new(Arc::clone(&context));
+    let (link, _) = exchange_link(&service, owner, None, None).await?;
+    let now = Timestamp::now();
+    for _ in 0..SUITE_CIRCUIT_FAILURES {
+        context
+            .store
+            .record_delivery(owner, link.id, DeliveryAction::Retry { after: None }, now)
+            .await?;
+    }
+    let due = service
+        .get(owner, link.id)
+        .await?
+        .next_probe_at
+        .ok_or("probe scheduled")?;
+    let enqueued_at = |at: Timestamp| {
+        let outbox = make_outbox(db.pool.clone(), &context, true)
+            .with_clock(baukit_test::SimClock::starting_at(at));
+        let context = Arc::clone(&context);
+        async move {
+            let mut tx = context.store.begin_transaction().await?;
+            let count = outbox
+                .enqueue_in_transaction(&mut tx, owner, &[activity(3, None)])
+                .await?;
+            context.store.commit_transaction(tx).await?;
+            Ok::<_, Box<dyn Error>>(count)
+        }
+    };
+    assert_eq!(enqueued_at(now).await?, 0);
+    assert_eq!(enqueued_at(due).await?, 1);
     Ok(())
 }
