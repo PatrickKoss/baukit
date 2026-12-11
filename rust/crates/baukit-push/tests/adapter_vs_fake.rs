@@ -165,7 +165,7 @@ enum Observed {
 #[derive(Debug, PartialEq, Eq)]
 struct DeviceView {
     owner_id: Uuid,
-    token: String,
+    token_index: Option<usize>,
     platform: DevicePlatform,
     created_at: Timestamp,
     last_registered_at: Timestamp,
@@ -175,7 +175,9 @@ impl DeviceView {
     fn of(device: &RegisteredDevice) -> Self {
         Self {
             owner_id: device.owner_id,
-            token: device.token.expose().to_owned(),
+            token_index: TOKENS
+                .iter()
+                .position(|token| *token == device.token.expose()),
             platform: device.platform,
             created_at: device.created_at,
             last_registered_at: device.last_registered_at,
