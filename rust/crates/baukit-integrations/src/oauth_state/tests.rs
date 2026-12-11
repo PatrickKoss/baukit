@@ -221,3 +221,21 @@ proptest! {
         prop_assert!(outcome.is_err());
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn complete_reads_expiry_from_the_service_clock() {
+    let service = service().with_clock(baukit_test::SimClock::from_seed(11));
+    let fresh = service.start(input(Pkce::S256)).await.expect("start");
+    tokio::time::advance(std::time::Duration::from_secs(599)).await;
+    service
+        .complete(&fresh.state, &fresh.binding)
+        .await
+        .expect("within ttl");
+    let stale = service.start(input(Pkce::S256)).await.expect("start");
+    tokio::time::advance(std::time::Duration::from_secs(601)).await;
+    let error = service
+        .complete(&stale.state, &stale.binding)
+        .await
+        .expect_err("expired");
+    assert!(matches!(error, OAuthStateError::Expired));
+}

@@ -18,7 +18,10 @@ pub mod postgres;
 use jiff::SignedDuration;
 use std::{fmt, future::Future, sync::Arc, time::Duration};
 
-use aws_lc_rs::rand::SystemRandom;
+use baukit_core::{
+    clock::{Clock, SystemClock},
+    rng::{OsSecretRng, SecretRng},
+};
 use jiff::Timestamp;
 use thiserror::Error;
 
@@ -197,16 +200,20 @@ pub struct CompletedOAuthFlow {
 }
 
 /// Starts and completes flows against an [`OAuthStateStore`].
-pub struct OAuthStateService<S> {
+///
+/// `C` dates flows and `R` generates states, bindings and PKCE verifiers.
+pub struct OAuthStateService<S, C = SystemClock, R = OsSecretRng> {
     store: Arc<S>,
-    random: SystemRandom,
+    clock: C,
+    random: R,
     ttl: Duration,
 }
 
-impl<S> Clone for OAuthStateService<S> {
+impl<S, C: Clone, R: Clone> Clone for OAuthStateService<S, C, R> {
     fn clone(&self) -> Self {
         Self {
             store: Arc::clone(&self.store),
+            clock: self.clock.clone(),
             random: self.random.clone(),
             ttl: self.ttl,
         }
@@ -219,8 +226,33 @@ impl<S: OAuthStateStore> OAuthStateService<S> {
     pub fn new(store: Arc<S>) -> Self {
         Self {
             store,
-            random: SystemRandom::new(),
+            clock: SystemClock,
+            random: OsSecretRng,
             ttl: DEFAULT_OAUTH_STATE_TTL,
+        }
+    }
+}
+
+impl<S: OAuthStateStore, C: Clock, R: SecretRng> OAuthStateService<S, C, R> {
+    /// Dates flows with `clock`.
+    #[must_use]
+    pub fn with_clock<D: Clock>(self, clock: D) -> OAuthStateService<S, D, R> {
+        OAuthStateService {
+            store: self.store,
+            clock,
+            random: self.random,
+            ttl: self.ttl,
+        }
+    }
+
+    /// Generates states, bindings and PKCE verifiers with `random`.
+    #[must_use]
+    pub fn with_secret_rng<Q: SecretRng>(self, random: Q) -> OAuthStateService<S, C, Q> {
+        OAuthStateService {
+            store: self.store,
+            clock: self.clock,
+            random,
+            ttl: self.ttl,
         }
     }
 
@@ -230,13 +262,13 @@ impl<S: OAuthStateStore> OAuthStateService<S> {
         Self { ttl, ..self }
     }
 
-    /// Starts a flow now.
+    /// Starts a flow at the time of the service clock.
     ///
     /// # Errors
     ///
     /// [`OAuthStateError::Random`], [`OAuthStateError::InvalidTtl`] or a store error.
     pub async fn start(&self, input: StartOAuthFlow) -> Result<StartedOAuthFlow, OAuthStateError> {
-        self.start_at(input, Timestamp::now()).await
+        self.start_at(input, self.clock.now()).await
     }
 
     /// Starts a flow at `now`.
@@ -279,7 +311,7 @@ impl<S: OAuthStateStore> OAuthStateService<S> {
         })
     }
 
-    /// Completes a flow now.
+    /// Completes a flow at the time of the service clock.
     ///
     /// # Errors
     ///
@@ -289,7 +321,7 @@ impl<S: OAuthStateStore> OAuthStateService<S> {
         state: &OAuthState,
         binding: &BrowserBinding,
     ) -> Result<CompletedOAuthFlow, OAuthStateError> {
-        self.complete_at(state, binding, Timestamp::now()).await
+        self.complete_at(state, binding, self.clock.now()).await
     }
 
     /// Consumes the flow, then checks expiry and the browser binding. A failed
@@ -325,7 +357,7 @@ impl<S: OAuthStateStore> OAuthStateService<S> {
     }
 }
 
-impl<S> fmt::Debug for OAuthStateService<S> {
+impl<S, C, R> fmt::Debug for OAuthStateService<S, C, R> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("OAuthStateService")
