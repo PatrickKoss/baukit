@@ -7,7 +7,7 @@ use std::{
 use anyhow::Result;
 use baukit_cli::{
     NewOptions, architecture,
-    check::{CheckOptions, CheckRequest, run_check},
+    check::{CheckOptions, CheckRequest, GitHistory, model_drift, run_check},
     cli::{
         CheckCommand, Cli, Commands, ComplianceCommand, EvidenceCommand, GenerateCommand,
         InventoryCommand, ModelsCommand, NewCommand, PolicyCheckCommand, PolicyCommand,
@@ -63,6 +63,9 @@ fn main() -> ExitCode {
                     out,
                 },
         } => models_trace(dir, models, out),
+        Commands::Models {
+            command: ModelsCommand::Stale { root },
+        } => report(model_drift(&root, &GitHistory { root: &root })),
         Commands::Observe(command) => report(baukit_cli::observe::run(&command)),
         Commands::Architecture(command) => findings_report(architecture::run(
             &command.root,

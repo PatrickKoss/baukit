@@ -3,11 +3,14 @@ mod calls;
 mod caps;
 mod headers;
 mod source;
+mod stale;
 mod tree;
 
 use std::{collections::BTreeSet, path::Path};
 
 use anyhow::Result;
+
+pub use self::stale::{GitHistory, History, drift as model_drift};
 
 use self::{
     artifacts::ArtifactParser,

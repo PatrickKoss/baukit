@@ -2,6 +2,7 @@
 \* M-06: one subject's erasure saga.
 \* Guards: rust/crates/baukit-erasure/src/keycloak.rs
 \* Mutant: models/ErasureSaga/ErasureSaga.tla: ` /\ Accept404 = "any"` -> ``
+\* Synced: 9e8376f60b1ede4589a89ada8c29132e4b862ce6
 (* One subject's erasure: the erase transaction, the identity-deletion job
    with an inline attempt and a worker, a product request path, logins, and an
    IdP that may answer 404 for an account it still has. See README.md for the

@@ -2,6 +2,7 @@
 \* M-07: account switching and erasure on one device.
 \* Guards: typescript/packages/data-contracts
 \* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `IF Design = "fixed" THEN s ELSE lastSel` -> `IF Design = "fixed" THEN lastSel ELSE lastSel`
+\* Synced: 9e8376f60b1ede4589a89ada8c29132e4b862ce6
 (* One device, several tabs sharing a session token, a lifecycle in the tab
    under test, per-subject partitions with an outbox, and server-side erasure.
    See README.md for the mapping to the TypeScript packages. *)

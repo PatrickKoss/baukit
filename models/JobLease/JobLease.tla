@@ -2,6 +2,7 @@
 \* M-02: the lease and attempt fence of one job_outbox row.
 \* Guards: rust/crates/baukit-jobs/src/lease.rs
 \* Mutant: models/JobLease/JobLease.tla: `/\ Design = "fixed" => attempts = held[s]` -> `/\ TRUE`
+\* Synced: 9e8376f60b1ede4589a89ada8c29132e4b862ce6
 (* One job_outbox row, runner slots that share a worker id, lease expiry,
    cancellation. See README.md for the mapping to baukit-jobs. *)
 EXTENDS Naturals, FiniteSets

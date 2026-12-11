@@ -14,6 +14,7 @@ updated to match.
 
 Guards: deploy/platform/kyverno-policies/policies/restrict-rbac-escalation.yaml
 Mutant: deploy/platform/kyverno-policies/policies/restrict-rbac-escalation.yaml: `== ""` -> `!= ""`
+Synced: 9e8376f60b1ede4589a89ada8c29132e4b862ce6
 """
 
 from __future__ import annotations
