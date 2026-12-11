@@ -24,13 +24,21 @@ spec:
       expression: >-
         object.metadata.?namespace.orValue("") in
           ["kube-system", "kube-public", "kube-node-lease", "kyverno", "flux-system"] ||
-        object.metadata.name.startsWith("system:") ||
-        object.metadata.name in ["cluster-admin", "admin", "edit", "view"]
+        (object.metadata.?namespace.orValue("") == "" &&
+          (object.metadata.name.startsWith("system:") ||
+            object.metadata.name in ["cluster-admin", "admin", "edit", "view"]))
     - name: rules
       expression: object.?rules.orValue([])
     - name: escalating
       expression: >-
         variables.rules.filter(r, r.?verbs.orValue([]).exists(v, v in ["escalate", "bind", "impersonate"]))
+    - name: tenantWildcardEscalating
+      expression: >-
+        variables.rules.filter(r,
+          r.?verbs.orValue([]).exists(v, v == "*") &&
+          r.?apiGroups.orValue([]).exists(g, g in ["", "rbac.authorization.k8s.io", "authentication.k8s.io", "*"]) &&
+          r.?resources.orValue([]).exists(s, s in
+            ["roles", "clusterroles", "users", "groups", "serviceaccounts", "userextras", "uids", "*"]))
     - name: nodeProxy
       expression: >-
         variables.rules.filter(r,
@@ -44,13 +52,17 @@ spec:
       expression: >-
         variables.rules.filter(r,
           r.?apiGroups.orValue([]).exists(g, g in ["", "*"]) &&
-          r.?resources.orValue([]).exists(s, s == "secrets") &&
-          r.?verbs.orValue([]).exists(v, v in ["list", "watch"]))
+          r.?resources.orValue([]).exists(s, s in ["secrets", "*"]) &&
+          r.?verbs.orValue([]).exists(v, v in ["list", "watch", "*"]))
   validations:
     - expression: variables.exempt || size(variables.escalating) == 0
       message: >-
         Roles may not grant the escalate, bind or impersonate verbs. They let the holder grant
         itself rights it does not have. Bind an existing role from a platform-owned binding instead.
+    - expression: "!variables.tenant || variables.exempt || size(variables.tenantWildcardEscalating) == 0"
+      message: >-
+        Tenant Roles may not grant the * verb on roles, service accounts, users or groups. It includes
+        escalate, bind and impersonate. List the verbs the component needs.
     - expression: variables.exempt || size(variables.nodeProxy) == 0
       message: >-
         Roles may not grant nodes/proxy. It reaches the kubelet API, which runs commands in any pod
