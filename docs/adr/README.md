@@ -86,3 +86,4 @@ noticing. It is a candidate for a new check or for the `Proposed` status.
 | 0035 | [A product's docs are an index, current pages and ADRs, and baukit check docs keeps them that way](0035-product-documentation-policy.md) | Accepted |
 | 0036 | [Agents work from a plan through fixed skills, and a person decides at two checkpoints](0036-agent-workflow-and-human-checkpoints.md) | Accepted |
 | 0037 | [Each product's architecture description is generated from its inputs and checked for drift](0037-generated-architecture-description.md) | Accepted |
+| 0038 | [Products declare feature flags in one file and read them from flagd through OFREP](0038-feature-flags-through-flagd.md) | Accepted |
