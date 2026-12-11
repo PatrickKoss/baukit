@@ -50,7 +50,8 @@ uuid.workspace = true
 {% endif %}{% if context.auth_enabled or context.platform %}jiff-sqlx.workspace = true
 {% endif %}{% if not context.auth_enabled and not context.platform %}jiff.workspace = true
 {% endif %}{% if context.auth_enabled %}jsonschema = { version = "0.58.5", default-features = false }
-{% endif %}baukit-test = { workspace = true, features = ["observability", "sqlx-postgres", "test-support"{% if context.worker %}, "jobs"{% endif %}] }
+{% endif %}baukit-sim.workspace = true
+baukit-test = { workspace = true, features = ["observability", "sqlx-postgres", "test-support"{% if context.worker %}, "jobs"{% endif %}] }
 proptest = "1.12.0"
 serde_json.workspace = true
 tempfile = "3.27.0"
@@ -97,6 +98,10 @@ path = "../../tests/openapi_drift.rs"
 [[test]]
 name = "adapter_vs_fake"
 path = "../../tests/adapter_vs_fake.rs"
+
+[[test]]
+name = "simulation"
+path = "../../tests/simulation.rs"
 
 [[test]]
 name = "postgres_integration"

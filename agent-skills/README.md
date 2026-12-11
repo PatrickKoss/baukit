@@ -43,6 +43,7 @@ create.
 | [`baukit-metrics-analysis`](skills/baukit-metrics-analysis/SKILL.md) | a metric needs a RED or USE breakdown, a burn rate or a comparison with last week |
 | [`baukit-postmortem`](skills/baukit-postmortem/SKILL.md) | an incident is over and needs a blameless postmortem with roles, timeline and legal clocks |
 | [`baukit-model-based-testing`](skills/baukit-model-based-testing/SKILL.md) | a stateful component needs random call sequences compared against a reference model |
+| [`baukit-simulation`](skills/baukit-simulation/SKILL.md) | a service needs seeded simulations with crashes and clock jumps, or a failing seed needs a replay |
 | [`baukit-flags`](skills/baukit-flags/SKILL.md) | adding a feature flag, flipping a kill switch or deleting a flag at expiry |
 | [`qa`](skills/qa/SKILL.md) | auditing a running app through its UI before a release |
 

@@ -33,6 +33,7 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 - [Local platform](local-platform.md): run the platform on k3d.
 - [Quality gates](quality-gates.md): standard and strict gates, lanes and budgets.
 - [Simulation](simulation.md): seeded simulations with crashes and clock jumps, replaying a seed, and traces checked against TLA+.
+- [Runtime assertions](assertions.md): `always!`, `sometimes!`, `reachable!` and `unreachable!`, in tests, the gate and production.
 - [Snapshots and contracts](snapshots-and-contracts.md): when to snapshot, how to bless, and OpenAPI response and breaking checks.
 - [Security](security.md): what the gates and inherited suites check, and what a product still owns.
 - [Upgrading](upgrading.md): move a product to a new baukit release.

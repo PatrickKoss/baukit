@@ -613,6 +613,56 @@ One of:
 Add a better evidence or acceptance command if the given one is weak.
 ```
 
+=== 3937 .agents/skills/baukit-simulation/SKILL.md
+---
+name: baukit-simulation
+description: Write or extend a deterministic simulation with baukit-sim, where seeded schedules of steps, crashes and clock jumps run a service against in-memory fakes and check invariants after every choice, then replay a failing seed with BAUKIT_SIM_SEED. Use when a service has rules that must hold across interleavings, crashes or time (leases, sync cursors, retries, expiry), when `make sim` fails, or when a new store needs a fake the simulation can use.
+---
+
+# Simulate a service with baukit-sim
+
+A simulation drives a service through many seeded schedules. Each choice steps an actor, crashes one or moves paused tokio time, and after every choice the simulation checks its invariants. One seed always makes the same choices, so a failure replays from its seed alone. The full reference is `docs/guide/simulation.md` in the Baukit checkout; this skill is the working order.
+
+A generated product already has one: `backend/tests/simulation.rs` runs `ItemService` on `InMemoryItemRepository` with writers and sync clients, and `make sim` runs it. Read it before you write a second one.
+
+## 1. Write an invariant
+
+- Name what must hold after any interleaving, in one sentence a reviewer can check: "a client that pulled to the end holds the owner's items", "at most one live lease per job", "a terminal row stays terminal".
+- Keep the expected state in the simulation itself, updated only when a call succeeds, and compare the store against it in `check`. Do not read the expectation back from the code under test.
+- A rule that a single call breaks (a write accepted after its lease ran out, a pull change at or before the cursor) is a `Violation` from `step`. A rule over the whole store goes in `check`, which runs after every choice.
+- Use `baukit_sim::ensure(holds, || message)` and put the values that differ into the message.
+
+## 2. Add a fake
+
+The simulation trusts the fake, so the fake must agree with the real adapter first.
+
+- Implement the port in memory next to the existing fake (`backend/crates/<app>-bin/src/memory.rs` holds `InMemoryItemRepository`). Key it the way the database keys it, owner first.
+- Hold it equal to PostgreSQL with a differential test like `backend/tests/adapter_vs_fake.rs`: one generated command stream against both, every output compared.
+- Take time from a `baukit_core::clock::Clock` port and randomness from `baukit_core::rng::Rng`. Inside a simulation pass `SimContext::clock()`, and take ids and random choices from `SimContext` (`below`, `index`, `chance`, `next_u64`). The system clock or `Uuid::now_v7` only stay safe where the order of the values never changes an answer.
+
+## 3. Wire the simulation
+
+- Implement `baukit_sim::Simulation`: `actors`, `setup`, `step(actor)`, `crash(actor)` (drop what the actor holds in memory, as a restart would) and `check`.
+- Run it from a `#[test]` with `run_env_seeds(&SimConfig::new("<name>"), 200, |_| MySim::new())`.
+- Register the file as a `[[test]]` of the `-bin` crate and add it to `make sim` when it is not `simulation.rs`.
+- Prove it bites: plant a bug in the fake (a delete that does not bump the revision, a filter with `<=` instead of `<`), run `make sim`, see it fail with a seed, then revert.
+
+## 4. Reproduce a seed
+
+A failure prints the step, the violation and the last choices, and ends in `reproduce with BAUKIT_SIM_SEED=<n>`.
+
+```sh
+BAUKIT_SIM_SEED=<n> make sim
+```
+
+Only that seed runs, with the same choices and times. Add a print or a breakpoint and run it again as often as needed. Fix the code, not the seed: when the fix lands, the same command passes. `BAUKIT_SIM_SEEDS=10000 make sim` runs more seeds before a release.
+
+## Verify
+
+- `make sim` passes, and a planted bug fails it with a seed that replays.
+- `cargo clippy --manifest-path backend/Cargo.toml --all-targets -- -D warnings` stays clean.
+- The differential test of every fake the simulation uses passes with `--include-ignored`.
+
 === 32 .cargo/config.toml
 [net]
 git-fetch-with-cli = true
@@ -1232,6 +1282,56 @@ One of:
 Add a better evidence or acceptance command if the given one is weak.
 ```
 
+=== 3937 .claude/skills/baukit-simulation/SKILL.md
+---
+name: baukit-simulation
+description: Write or extend a deterministic simulation with baukit-sim, where seeded schedules of steps, crashes and clock jumps run a service against in-memory fakes and check invariants after every choice, then replay a failing seed with BAUKIT_SIM_SEED. Use when a service has rules that must hold across interleavings, crashes or time (leases, sync cursors, retries, expiry), when `make sim` fails, or when a new store needs a fake the simulation can use.
+---
+
+# Simulate a service with baukit-sim
+
+A simulation drives a service through many seeded schedules. Each choice steps an actor, crashes one or moves paused tokio time, and after every choice the simulation checks its invariants. One seed always makes the same choices, so a failure replays from its seed alone. The full reference is `docs/guide/simulation.md` in the Baukit checkout; this skill is the working order.
+
+A generated product already has one: `backend/tests/simulation.rs` runs `ItemService` on `InMemoryItemRepository` with writers and sync clients, and `make sim` runs it. Read it before you write a second one.
+
+## 1. Write an invariant
+
+- Name what must hold after any interleaving, in one sentence a reviewer can check: "a client that pulled to the end holds the owner's items", "at most one live lease per job", "a terminal row stays terminal".
+- Keep the expected state in the simulation itself, updated only when a call succeeds, and compare the store against it in `check`. Do not read the expectation back from the code under test.
+- A rule that a single call breaks (a write accepted after its lease ran out, a pull change at or before the cursor) is a `Violation` from `step`. A rule over the whole store goes in `check`, which runs after every choice.
+- Use `baukit_sim::ensure(holds, || message)` and put the values that differ into the message.
+
+## 2. Add a fake
+
+The simulation trusts the fake, so the fake must agree with the real adapter first.
+
+- Implement the port in memory next to the existing fake (`backend/crates/<app>-bin/src/memory.rs` holds `InMemoryItemRepository`). Key it the way the database keys it, owner first.
+- Hold it equal to PostgreSQL with a differential test like `backend/tests/adapter_vs_fake.rs`: one generated command stream against both, every output compared.
+- Take time from a `baukit_core::clock::Clock` port and randomness from `baukit_core::rng::Rng`. Inside a simulation pass `SimContext::clock()`, and take ids and random choices from `SimContext` (`below`, `index`, `chance`, `next_u64`). The system clock or `Uuid::now_v7` only stay safe where the order of the values never changes an answer.
+
+## 3. Wire the simulation
+
+- Implement `baukit_sim::Simulation`: `actors`, `setup`, `step(actor)`, `crash(actor)` (drop what the actor holds in memory, as a restart would) and `check`.
+- Run it from a `#[test]` with `run_env_seeds(&SimConfig::new("<name>"), 200, |_| MySim::new())`.
+- Register the file as a `[[test]]` of the `-bin` crate and add it to `make sim` when it is not `simulation.rs`.
+- Prove it bites: plant a bug in the fake (a delete that does not bump the revision, a filter with `<=` instead of `<`), run `make sim`, see it fail with a seed, then revert.
+
+## 4. Reproduce a seed
+
+A failure prints the step, the violation and the last choices, and ends in `reproduce with BAUKIT_SIM_SEED=<n>`.
+
+```sh
+BAUKIT_SIM_SEED=<n> make sim
+```
+
+Only that seed runs, with the same choices and times. Add a print or a breakpoint and run it again as often as needed. Fix the code, not the seed: when the fix lands, the same command passes. `BAUKIT_SIM_SEEDS=10000 make sim` runs more seeds before a release.
+
+## Verify
+
+- `make sim` passes, and a planted bug fails it with a seed that replays.
+- `cargo clippy --manifest-path backend/Cargo.toml --all-targets -- -D warnings` stays clean.
+- The differential test of every fake the simulation uses passes with `--include-ignored`.
+
 === 168 .dockerignore
 .git
 backend/target
@@ -1380,8 +1480,8 @@ paths = ['''^\.baukit/template-files\.toml$''']
 external-sources=true
 source-path=SCRIPTDIR
 
-=== 1697 Makefile
-.PHONY: setup preflight fmt lint test test-scripts check lockfiles mutants mutants-diff models-inductive contract-breaking run run-worker migrate openapi openapi-client db-up db-down
+=== 1803 Makefile
+.PHONY: setup preflight fmt lint test test-scripts check lockfiles sim mutants mutants-diff models-inductive contract-breaking run run-worker migrate openapi openapi-client db-up db-down
 
 BACKEND_MANIFEST := backend/Cargo.toml
 PLAYWRIGHT_BROWSERS_PATH ?= $(abspath web/.playwright-browsers)
@@ -1432,6 +1532,9 @@ db-up:
 
 db-down:
 	docker compose down
+
+sim: preflight
+	cargo test --manifest-path $(BACKEND_MANIFEST) -p snapshot-app-bin --test simulation
 
 lockfiles: preflight
 	sh scripts/lockfiles.sh
@@ -1506,7 +1609,7 @@ priority = 50
 target
 .git
 
-=== 2812 backend/Cargo.toml
+=== 2834 backend/Cargo.toml
 [workspace]
 resolver = "2"
 members = [
@@ -1538,6 +1641,7 @@ baukit-openapi = "0.41.1"
 baukit-ops = "0.41.1"
 baukit-ratelimit = "0.41.1"
 baukit-runtime = "0.41.1"
+baukit-sim = "0.41.1"
 baukit-sync = "0.41.1"
 baukit-telemetry = "0.41.1"
 baukit-test = "0.41.1"
@@ -1699,7 +1803,7 @@ serde_json.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
 
-=== 2794 backend/crates/snapshot-app-bin/Cargo.toml
+=== 2887 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -1739,6 +1843,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 jiff.workspace = true
+baukit-sim.workspace = true
 baukit-test = { workspace = true, features = ["observability", "sqlx-postgres", "test-support", "jobs"] }
 proptest = "1.12.0"
 serde_json.workspace = true
@@ -1786,6 +1891,10 @@ path = "../../tests/openapi_drift.rs"
 [[test]]
 name = "adapter_vs_fake"
 path = "../../tests/adapter_vs_fake.rs"
+
+[[test]]
+name = "simulation"
+path = "../../tests/simulation.rs"
 
 [[test]]
 name = "postgres_integration"
@@ -4213,7 +4322,7 @@ async fn worker_binary_starts_with_defaults_and_drains_on_sigterm() -> Result<()
     Ok(())
 }
 
-=== 786 baukit-check.toml
+=== 916 baukit-check.toml
 # Settings for `baukit check`. Limits may only go down.
 
 [file_size]
@@ -4244,6 +4353,8 @@ dashboards = ["deploy/observability/dashboards"]
 rules = ["deploy/observability/rules"]
 sources = ["backend/crates"]
 metric-prefix = "snapshot_app_"
+# `baukit check runbooks`: every alert has a runbook here, and each runbook has a tagged triage block.
+runbooks = "docs/runbooks"
 
 === 752 baukit.toml
 schema_version = 1
@@ -4830,7 +4941,7 @@ worker:
 serviceMonitor:
   enabled: false
 
-=== 2501 docs/README.md
+=== 2654 docs/README.md
 # snapshot-app docs
 
 Every file under `docs/` is linked from this page or from an index it links to. `baukit check docs`
@@ -4841,6 +4952,7 @@ done.
 ## Operators
 
 - [Incident response](incident-response.md) says who reports what to whom, and by when.
+- [Incidents](incidents/README.md) hold one blameless postmortem per incident, started from the [postmortem template](incidents/postmortem-template.md).
 - [Runbooks](runbooks/) hold one page per alert in `deploy/observability/rules/`.
   - [ApiHighErrorRatio](runbooks/api-high-error-ratio.md)
   - [Disaster recovery](runbooks/disaster-recovery.md)
@@ -5187,6 +5299,79 @@ key, so they do not create a second next-slot row.
 Worker metrics label the handler type with `job_kind`. Prometheus uses `job`
 for the scrape target, so worker queries must group by `job_kind`.
 
+=== 530 docs/incidents/README.md
+# Incidents
+
+One postmortem per incident, named `<date>-<slug>.md`, for example `2027-03-14-api-error-ratio.md`.
+Copy [the postmortem template](postmortem-template.md) to start one, or run the
+`baukit-postmortem` skill, which writes the same sections from the triage report and the
+`baukit observe` evidence log. Link each postmortem from the list below so `baukit check docs`
+reaches it.
+
+[Incident response](../incident-response.md) says who reports what to whom, and by when, while an
+incident runs.
+
+## Postmortems
+
+None yet.
+
+=== 1474 docs/incidents/postmortem-template.md
+# <short title>, <date>
+
+Status: draft. Severity: <the product's scale>. Duration: <start> to <end> UTC.
+
+The postmortem is blameless: it describes the system, the decisions and what people knew at the
+time, never who was careless. Every number cites its source. Copy no raw log lines, personal data
+or tokens; use the redacted `baukit observe` output and counts.
+
+## Summary
+
+<Three sentences: what users saw, for how long, and the cause.>
+
+## Roles
+
+One person each, even if one person held all three. A role nobody held is a finding.
+
+| Role | Person | From | To |
+|---|---|---|---|
+| Incident commander | | | |
+| Operations lead | | | |
+| Communications lead | | | |
+
+## Impact
+
+<Users, tenants (a count), requests or jobs that failed, error budget spent, data affected.>
+
+## Legal clocks
+
+<The awareness time, and each clock from [incident response](../incident-response.md) that ran,
+with its due and sent dates. Write "none ran" and the reason when no clock started.>
+
+## Timeline
+
+| Time (UTC) | Event | Source |
+|---|---|---|
+| | | alert, evidence record, commit or message |
+
+## Detection
+
+<How the incident was found, how long after it started, and what would have found it sooner.>
+
+## Contributing causes
+
+<Each condition that had to hold for the incident, with its evidence. Stop at causes a task can
+change.>
+
+## What went well
+
+## Where we were lucky
+
+## Follow-up tasks
+
+| Task | Owner | Due | Kind (prevent, detect, mitigate) |
+|---|---|---|---|
+| | | | |
+
 === 2701 docs/observability-lint.md
 # Observability metric-name lint
 
@@ -5310,7 +5495,7 @@ regenerate only the consumer that broke. If the change was not intended, the
 failure is telling you the code changed the public API by accident, which is the
 whole reason the gate exists.
 
-=== 1773 docs/runbooks/api-high-error-ratio.md
+=== 2092 docs/runbooks/api-high-error-ratio.md
 # ApiHighErrorRatio
 
 Alert rules in `deploy/observability/rules/` point their `runbook_url` at a file in this directory,
@@ -5330,6 +5515,12 @@ Users get server errors on a large share of requests. This is an outage for the 
 
 ## First checks
 
+The alert's own signal, the 5xx share of requests:
+
+```promql triage id=error-ratio expect="> 0.05"
+sum(rate(http_requests_total{product="snapshot-app", environment="<environment>", status=~"5.."}[5m])) / sum(rate(http_requests_total{product="snapshot-app", environment="<environment>"}[5m]))
+```
+
 Failing routes and status codes:
 
 ```promql
@@ -5345,7 +5536,7 @@ kubectl -n <namespace> rollout history deployment/<release>-api
 
 Error logs:
 
-```logql
+```logql triage id=error-logs
 {service="snapshot-app-api", environment="<environment>", level="error"} | json
 ```
 

@@ -15,7 +15,7 @@ Read them from `$ARGUMENTS` (Claude Code passes the text after `/baukit-postmort
 |---|---|---|
 | incident | none | The alert name and date, or the path of a triage report from `baukit-alert-triage`. |
 | `--evidence FILE` | `.observe/evidence.ndjson` | The evidence log of the incident. |
-| `--out FILE` | `docs/postmortems/<date>-<slug>.md` | Where the postmortem goes. A new `docs/postmortems/README.md` index links each one, and `docs/README.md` links the index, so `baukit check docs` reaches it. |
+| `--out FILE` | `docs/incidents/<date>-<slug>.md` | Where the postmortem goes. A generated product has `docs/incidents/README.md`, an index that lists each postmortem, and `docs/incidents/postmortem-template.md` with the sections of step 4. Add the new file to the index so `baukit check docs` reaches it. Without the index, create it and link it from `docs/README.md`. |
 
 ## 1. Collect the facts
 

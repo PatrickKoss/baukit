@@ -8,6 +8,7 @@ done.
 ## Operators
 
 - [Incident response](incident-response.md) says who reports what to whom, and by when.
+- [Incidents](incidents/README.md) hold one blameless postmortem per incident, started from the [postmortem template](incidents/postmortem-template.md).
 {% if context.backend %}- [Runbooks](runbooks/) hold one page per alert in `deploy/observability/rules/`.
   - [ApiHighErrorRatio](runbooks/api-high-error-ratio.md)
   - [Disaster recovery](runbooks/disaster-recovery.md)
