@@ -44,6 +44,34 @@ ONES = [
 TENS = ("twenty", "thirty", "forty")
 
 
+CLAIM_PAGES = ("README.md", "docs/guide/**/*.md")
+QUALIFIED_CLAIMS = (
+    r"\bcertified (?:for|against|to|by|under)\b",
+    r"\b(?:is|are|gets?|being|been) certified\b",
+    r"\bcompliant with\b",
+    r"\b(?:fully|100%) compliant\b",
+    r"\bformally verified\b",
+    r"(?-i:\bSLSA\b)(?! (?:v1 )?provenance\b)",
+)
+UNQUALIFIED_CLAIMS = (
+    r"\bproduction[- ](?:ready|grade|stable)\b",
+    r"\benterprise[- ](?:grade|ready)\b",
+    r"\bbattle[- ](?:tested|hardened)\b",
+    r"\bblazing(?:ly)?\b",
+    r"\bseamless(?:ly)?\b",
+    r"\bbulletproof\b",
+    r"\bworld[- ]class\b",
+    r"\bstate[- ]of[- ]the[- ]art\b",
+    r"\bcutting[- ]edge\b",
+    r"\bmilitary[- ]grade\b",
+    r"\bunbreakable\b",
+)
+QUALIFIED_CLAIM = re.compile("|".join(QUALIFIED_CLAIMS), re.IGNORECASE)
+UNQUALIFIED_CLAIM = re.compile("|".join(UNQUALIFIED_CLAIMS), re.IGNORECASE)
+NEGATION = re.compile(r"\b(?:not|no|never|nothing|without)\b|n't\b", re.IGNORECASE)
+SENTENCE_END = re.compile(r"[.!?](?:\s|$)")
+
+
 def number_words() -> list[str]:
     words = list(ONES)
     for ten in TENS:
@@ -146,6 +174,32 @@ def count_failures(root: Path) -> set[str]:
     return failures
 
 
+def negated(line: str, position: int) -> bool:
+    starts = [end.end() for end in SENTENCE_END.finditer(line, 0, position)]
+    sentence_start = starts[-1] if starts else 0
+    return NEGATION.search(line, sentence_start, position) is not None
+
+
+def line_claims(line: str) -> list[str]:
+    claims = [match.group() for match in UNQUALIFIED_CLAIM.finditer(line)]
+    claims.extend(
+        match.group()
+        for match in QUALIFIED_CLAIM.finditer(line)
+        if not negated(line, match.start())
+    )
+    return claims
+
+
+def claim_failures(root: Path) -> set[str]:
+    pages = sorted({p.relative_to(root).as_posix() for g in CLAIM_PAGES for p in root.glob(g)})
+    return {
+        f"{page}:{number}: {claim}"
+        for page in pages
+        for number, line in enumerate((read(root, page) or "").splitlines(), start=1)
+        for claim in line_claims(line)
+    }
+
+
 def adr_status(text: str) -> str:
     after = text.partition("\n## Status")[2]
     lines = [line.strip() for line in after.splitlines()[1:]]
@@ -202,6 +256,9 @@ class DocsInventoryTests(unittest.TestCase):
     def test_readme_and_guide_state_no_unit_counts(self):
         self.assertEqual(sorted(count_failures(ROOT)), [])
 
+    def test_readme_and_guide_make_no_unbacked_claims(self):
+        self.assertEqual(sorted(claim_failures(ROOT)), [])
+
     def test_adrs_are_indexed_with_status_and_sections(self):
         self.assertEqual(sorted(adr_failures(ROOT)), [])
 
@@ -241,6 +298,42 @@ class DocsInventoryCheckTests(unittest.TestCase):
     def test_counts_cover_nested_guide_pages(self):
         self.write("docs/guide/deep/page.md", "the two packages\n")
         self.assertEqual(count_failures(self.root), {"docs/guide/deep/page.md:1: two packages"})
+
+    def test_claims_fail_unless_a_negation_qualifies_them(self):
+        self.write(
+            "README.md",
+            "baukit is certified for ISO 27001.\n"
+            "It is compliant with SOC 2. It meets SLSA level 3.\n"
+            "The core is formally verified and production-ready.\n"
+            "Enterprise-grade, battle-tested, blazing fast and seamless.\n",
+        )
+        self.write(
+            "docs/guide/ok.md",
+            "baukit does not certify anything, and no release is compliant with a standard.\n"
+            "Nothing here is formally verified beyond the stated bounds. No SLSA level is claimed.\n"
+            "It attests a SLSA v1 provenance predicate. Tie the evidence to the certified version.\n"
+            "Your provider is PCI DSS compliant. Use a standards-compliant issuer.\n",
+        )
+        self.assertEqual(
+            claim_failures(self.root),
+            {
+                "README.md:1: is certified",
+                "README.md:2: compliant with",
+                "README.md:2: SLSA",
+                "README.md:3: formally verified",
+                "README.md:3: production-ready",
+                "README.md:4: Enterprise-grade",
+                "README.md:4: battle-tested",
+                "README.md:4: blazing",
+                "README.md:4: seamless",
+            },
+        )
+
+    def test_a_negation_in_an_earlier_sentence_does_not_qualify_a_claim(self):
+        self.write("docs/guide/deep/page.md", "It is not slow. It is formally verified.\n")
+        self.assertEqual(
+            claim_failures(self.root), {"docs/guide/deep/page.md:1: formally verified"}
+        )
 
     def test_layout_names_expand_braces_and_crate_prefixes(self):
         names = layout_names(
