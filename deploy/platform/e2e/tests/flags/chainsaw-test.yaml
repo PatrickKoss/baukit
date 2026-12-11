@@ -1,0 +1,71 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/kyverno/chainsaw/v0.2.15/.schemas/json/test-chainsaw-v1alpha1.json
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: flags
+spec:
+  description: >-
+    The baukit-app chart with flags.enabled runs flagd with the flag file from flags.config. OFREP
+    answers new-checkout=false. Patching the ConfigMap to serve the on variant changes the OFREP
+    answer to true within the kubelet's ConfigMap sync, from the same flagd pod with no container
+    restart, which is how a kill switch flips without a rollout.
+  timeouts:
+    exec: 5m
+  steps:
+    - name: install
+      try:
+        - script:
+            timeout: 6m
+            content: |
+              set -eu
+              helm install echo ../../../../chart/baukit-app --namespace "$NAMESPACE" \
+                --values values.yaml --wait --timeout 4m
+        - assert:
+            resource:
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: echo-flagd
+              status:
+                readyReplicas: 1
+    - name: flip-without-restart
+      try:
+        - script:
+            timeout: 4m
+            content: |
+              set -eu
+              dir=$(mktemp -d)
+              kubectl -n "$NAMESPACE" port-forward svc/echo-flagd :8016 >"$dir/pf.log" 2>&1 &
+              pf=$!
+              trap 'kill "$pf" 2>/dev/null; rm -rf "$dir"' EXIT
+              deadline=$(($(date +%s) + 30))
+              until port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$dir/pf.log" | head -n 1) && [ -n "$port" ]; do
+                [ "$(date +%s)" -lt "$deadline" ] || { echo 'port-forward to flagd never started' >&2; cat "$dir/pf.log" >&2; exit 1; }
+                sleep 1
+              done
+              evaluate() {
+                curl -fsS -X POST -H 'content-type: application/json' -d '{"context":{}}' \
+                  "http://127.0.0.1:$port/ofrep/v1/evaluate/flags/new-checkout" |
+                  python3 -c 'import json, sys; print(json.dumps(json.load(sys.stdin)["value"]))'
+              }
+              pod_state() {
+                kubectl -n "$NAMESPACE" get pods -l baukit.dev/process=flagd \
+                  -o 'jsonpath={range .items[*]}{.metadata.uid} {.status.containerStatuses[0].restartCount}{"\n"}{end}'
+              }
+              [ "$(evaluate)" = false ] || { echo "new-checkout did not start false" >&2; exit 1; }
+              before=$(pod_state)
+              echo "PASS: OFREP serves new-checkout=false from $before"
+              kubectl -n "$NAMESPACE" patch configmap echo-flagd --type merge -p \
+                '{"data":{"flags.json":"{\"flags\": {\"new-checkout\": {\"state\": \"ENABLED\", \"variants\": {\"on\": true, \"off\": false}, \"defaultVariant\": \"on\"}}}"}}'
+              deadline=$(($(date +%s) + 180))
+              until [ "$(evaluate)" = true ]; do
+                [ "$(date +%s)" -lt "$deadline" ] || { echo 'flagd never served the patched ConfigMap' >&2; exit 1; }
+                sleep 2
+              done
+              after=$(pod_state)
+              [ "$before" = "$after" ] || { echo "flagd pod changed: $before -> $after" >&2; exit 1; }
+              case "$after" in
+                *" 0") ;;
+                *) echo "flagd restarted: $after" >&2; exit 1 ;;
+              esac
+              echo "PASS: new-checkout=true from the same pod with no restart ($after)"
