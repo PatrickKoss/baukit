@@ -1,8 +1,6 @@
 //! Regenerates the golden trees in `tests/snapshots/`. Run with `cargo run --example bless_snapshots`.
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+//! Prints every added, removed and changed path, with a line diff where a body is stored.
+use std::{fs, path::PathBuf};
 
 use anyhow::{Context, Result};
 use baukit_cli::{NewOptions, generate_new};
@@ -21,14 +19,28 @@ mod snapshot_compliance;
 
 use snapshot_compliance::{COMPLIANCE_FLAVORS, compliance_snapshot_dir, render_compliance};
 use snapshot_flavors::snapshot_flavors;
-use snapshot_tree::{read_tree, render_hash_snapshot};
+use snapshot_tree::{
+    bodies_snapshot_path, read_tree, render_bodies, render_hash_snapshot, tree_report,
+    tree_snapshot_path,
+};
 use snapshot_wiring::{render_wiring_snapshot, wiring_snapshot_path};
 
+#[expect(
+    clippy::print_stdout,
+    reason = "developer tool output: shows what the re-bless changed before it is committed"
+)]
 fn bless(name: &str, options: &NewOptions) -> Result<PathBuf> {
     let root = generate_new(options)?;
-    let snapshot = render_hash_snapshot(&read_tree(&root)?);
-    let target = snapshot_path(name);
-    fs::write(&target, snapshot).with_context(|| format!("write {}", target.display()))?;
+    let tree = read_tree(&root)?;
+    if let Some(report) = tree_report(name, &tree)? {
+        print!("{report}");
+    }
+    let target = tree_snapshot_path(name);
+    fs::write(&target, render_hash_snapshot(&tree))
+        .with_context(|| format!("write {}", target.display()))?;
+    let bodies = bodies_snapshot_path(name);
+    fs::write(&bodies, render_bodies(&tree))
+        .with_context(|| format!("write {}", bodies.display()))?;
     if let Some(wiring) = render_wiring_snapshot(&root)? {
         let path = wiring_snapshot_path(name);
         fs::write(&path, wiring).with_context(|| format!("write {}", path.display()))?;
@@ -57,22 +69,15 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn snapshot_path(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/snapshots")
-        .join(format!("{name}.tree"))
-}
-
 #[test]
-fn snapshot_path_uses_the_cli_manifest_directory() {
-    let target = snapshot_path("backend");
-    assert!(target.is_absolute());
+fn snapshot_paths_use_the_cli_manifest_directory() {
+    let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots");
     assert_eq!(
-        target.parent(),
-        Some(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/snapshots")
-                .as_path()
-        )
+        tree_snapshot_path("backend"),
+        directory.join("backend.tree")
+    );
+    assert_eq!(
+        bodies_snapshot_path("backend"),
+        directory.join("backend.bodies")
     );
 }
