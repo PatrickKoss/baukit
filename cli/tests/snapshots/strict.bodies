@@ -1345,7 +1345,7 @@ web/dist
 web/playwright-report
 web/test-results
 
-=== 2821 .github/workflows/nightly.yml
+=== 3331 .github/workflows/nightly.yml
 name: Nightly verification
 
 on:
@@ -1434,6 +1434,23 @@ jobs:
       - env:
           BAUKIT_FUZZ_SECONDS: 600
         run: sh scripts/quality-gate.sh --step fuzz
+
+  simulation:
+    name: Every simulation seed up to 100000
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read # checkout
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.0"
+      - env:
+          BAUKIT_SIM_SEEDS: 100000
+        run: make sim-long
 
 === 1477 .github/workflows/promote.yml
 name: Promote
@@ -1558,156 +1575,6 @@ paths = ['''^\.baukit/template-files\.toml$''']
 === 44 .shellcheckrc
 external-sources=true
 source-path=SCRIPTDIR
-
-=== 4003 Makefile
-.PHONY: setup preflight fmt lint test test-scripts check ci check-web check-mobile qa-setup qa-android-setup qa-ios-setup qa-android-build qa-ios-build qa-android qa-ios e2e-mobile e2e-mobile-live e2e-android e2e-android-live e2e-ios e2e-ios-live qa-android-down qa-ios-down qa-down lockfiles sim mutants mutants-diff ts-mutants models-inductive contract-breaking run migrate openapi openapi-client db-up db-down
-
-BACKEND_MANIFEST := backend/Cargo.toml
-PLAYWRIGHT_BROWSERS_PATH ?= $(abspath web/.playwright-browsers)
-export PLAYWRIGHT_BROWSERS_PATH
-
-setup:
-	sh scripts/setup.sh
-
-preflight:
-	sh scripts/preflight.sh
-
-fmt: preflight
-	cargo fmt --manifest-path $(BACKEND_MANIFEST) --all --check
-
-lint: preflight
-	cargo clippy --manifest-path $(BACKEND_MANIFEST) --all-targets -- -D warnings
-
-test: preflight
-	cargo test --manifest-path $(BACKEND_MANIFEST) -- --include-ignored
-
-test-scripts:
-	python3 scripts/reconcile-env.test.py
-	python3 scripts/lockfiles.test.py
-	python3 scripts/mutants.test.py
-	python3 scripts/contract-breaking.test.py
-
-	python3 scripts/check-markdown-links.test.py
-
-ci:
-	sh scripts/quality-gate.sh
-
-check: preflight fmt lint test test-scripts check-web check-mobile
-
-check-web: preflight
-	cd web && corepack pnpm install --frozen-lockfile
-	cd web && corepack pnpm build
-	cd web && corepack pnpm lint
-	cd web && corepack pnpm test
-
-check-mobile: preflight
-	cd mobile && corepack pnpm install --frozen-lockfile
-	cd mobile && corepack pnpm run typecheck
-	cd mobile && corepack pnpm lint
-	cd mobile && corepack pnpm test
-
-qa-setup: qa-android-setup
-
-qa-android-setup:
-	bash mobile/scripts/qa/android-sdk.sh
-
-qa-ios-setup:
-	bash mobile/scripts/qa/ios-simulator.sh prepare
-
-qa-android-build: qa-android-setup
-	bash mobile/scripts/qa/build-android.sh
-
-qa-ios-build: qa-ios-setup
-	bash mobile/scripts/qa/build-ios.sh
-
-qa-android: qa-android-setup
-	bash mobile/scripts/qa/android-env.sh start
-
-qa-ios: qa-ios-setup
-	bash mobile/scripts/qa/ios-env.sh start
-
-e2e-android-live:
-	bash mobile/scripts/qa/run-maestro.sh android
-
-e2e-ios-live:
-	bash mobile/scripts/qa/run-maestro.sh ios
-
-e2e-mobile-live: e2e-android-live
-
-e2e-android:
-	@set -eu; \
-		cleanup() { status=$$?; $(MAKE) --no-print-directory qa-android-down || status=$$?; exit "$$status"; }; \
-		trap cleanup EXIT; \
-		trap 'exit 130' INT; \
-		trap 'exit 143' TERM; \
-		$(MAKE) --no-print-directory qa-android; \
-		$(MAKE) --no-print-directory e2e-android-live
-
-e2e-ios:
-	@set -eu; \
-		cleanup() { $(MAKE) --no-print-directory qa-ios-down; }; \
-		trap cleanup EXIT INT TERM; \
-		$(MAKE) --no-print-directory qa-ios; \
-		$(MAKE) --no-print-directory e2e-ios-live
-
-e2e-mobile: e2e-android
-
-qa-android-down:
-	bash mobile/scripts/qa/android-env.sh stop
-
-qa-ios-down:
-	bash mobile/scripts/qa/ios-env.sh stop
-
-qa-down:
-	@bash mobile/scripts/qa/android-env.sh stop
-	@bash mobile/scripts/qa/ios-env.sh stop
-
-run: preflight
-	cargo run --manifest-path $(BACKEND_MANIFEST) -p snapshot-app-bin --bin api
-
-
-migrate: preflight
-	cargo run --manifest-path $(BACKEND_MANIFEST) -p snapshot-app-bin --bin migrate
-
-openapi: preflight
-	sh scripts/openapi.sh
-
-openapi-client:
-	sh scripts/openapi-client.sh
-
-db-up:
-	docker compose up -d postgres
-
-
-db-down:
-	docker compose down
-
-sim: preflight
-	cargo test --manifest-path $(BACKEND_MANIFEST) -p snapshot-app-bin --test simulation
-
-lockfiles: preflight
-	sh scripts/lockfiles.sh
-
-# cargo-mutants on the whole backend, or on the lines changed since origin/main with no time budget.
-mutants:
-	python3 scripts/mutants.py full
-
-mutants-diff:
-	python3 scripts/mutants.py diff --no-budget
-
-STRYKER = corepack pnpm --package=@stryker-mutator/core@10.1.1 --package=@stryker-mutator/$(1)-runner@10.1.1 dlx stryker run
-
-ts-mutants:
-	cd web && corepack pnpm install --frozen-lockfile && $(call STRYKER,vitest)
-	cd mobile && corepack pnpm install --frozen-lockfile && $(call STRYKER,jest)
-
-models-inductive:
-	sh scripts/models-inductive.sh
-
-contract-breaking:
-	python3 scripts/contract-breaking.py
-
-include make/baukit.mk
 
 === 1436 SECURITY.md
 # Security policy
