@@ -21,7 +21,6 @@ keycloak = ["dep:baukit-egress", "dep:url"]
 # Emits ErasureSaga trace events into baukit_trace_events (see src/trace.rs).
 # Tests and local e2e trace builds only, never a release build.
 trace-validation = [
-    "dep:baukit-trace",
     "baukit-trace/trace-validation",
     "baukit-trace/postgres",
     "baukit-jobs/trace-validation",
@@ -36,7 +35,7 @@ baukit-config.workspace = true
 baukit-egress = { workspace = true, optional = true }
 baukit-http.workspace = true
 baukit-jobs.workspace = true
-baukit-trace = { workspace = true, optional = true }
+baukit-trace = { workspace = true, default-features = false }
 jiff.workspace = true
 jiff-sqlx.workspace = true
 aws-lc-rs.workspace = true
@@ -54,6 +53,7 @@ baukit-audit = { path = "../baukit-audit", default-features = false, features = 
 metrics-util.workspace = true
 baukit-auth = { path = "../baukit-auth" }
 baukit-runtime = { path = "../baukit-runtime" }
+baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
 baukit-test = { path = "../baukit-test" }
 baukit-trace = { path = "../baukit-trace" }
 reqwest = { workspace = true, features = ["form"] }

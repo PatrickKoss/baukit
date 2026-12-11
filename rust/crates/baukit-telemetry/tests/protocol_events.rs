@@ -29,6 +29,16 @@ fn protocol_events_reach_the_span_and_not_the_logs() {
             .any(|event| event.name == "baukit.protocol")
     );
 
+    assert_eq!(
+        capture.protocol_events(),
+        [[
+            ("protocol.attempt".to_owned(), "1".to_owned()),
+            ("protocol.event".to_owned(), "Claim".to_owned()),
+            ("protocol.model".to_owned(), "JobLease".to_owned()),
+            ("protocol.node".to_owned(), "w1".to_owned()),
+        ]]
+    );
+
     let lines = capture.log_lines();
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(

@@ -19,7 +19,11 @@
 use crate::IdentityDeletionError;
 use crate::kernel::{DeletionAnswer, deletion_answer, deletion_status_outcome};
 
-pub(crate) use imp::{Event, Saga, observing};
+use baukit_trace::protocol_event;
+
+pub(crate) use imp::observing;
+
+const MODEL: &str = "ErasureSaga";
 
 /// The ErasureSaga trace output of one process. Attach it with
 /// [`crate::PostgresErasureStore::with_trace`].
@@ -102,56 +106,145 @@ pub(crate) const fn answer_of(
     }
 }
 
+/// The saga state a line logs: `op` and `job` as the model names them.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Saga {
+    op: &'static str,
+    job: &'static str,
+}
+
+impl Saga {
+    pub(crate) const PENDING: Self = Self {
+        op: "pending",
+        job: "pending",
+    };
+    pub(crate) const COMPLETED: Self = Self {
+        op: "completed",
+        job: "done",
+    };
+    pub(crate) const FAILED: Self = Self {
+        op: "failed",
+        job: "failed",
+    };
+}
+
+/// One model step.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Event {
+    EraseLock,
+    EraseProduct,
+    EraseCommit,
+    /// `state` is `None` when the inline attempt found its job claimed.
+    Inline {
+        answer: DeletionAnswer,
+        state: Option<Saga>,
+    },
+    Claim {
+        attempts: u32,
+    },
+    WorkerDelete {
+        answer: DeletionAnswer,
+        state: Saga,
+    },
+    RequestGuarded,
+    RequestRejected,
+}
+
+impl Event {
+    pub(crate) const fn erase_lock() -> Self {
+        Self::EraseLock
+    }
+    pub(crate) const fn erase_product() -> Self {
+        Self::EraseProduct
+    }
+    pub(crate) const fn erase_commit() -> Self {
+        Self::EraseCommit
+    }
+    pub(crate) const fn inline(answer: DeletionAnswer, state: Option<Saga>) -> Self {
+        Self::Inline { answer, state }
+    }
+    pub(crate) const fn claim(attempts: u32) -> Self {
+        Self::Claim { attempts }
+    }
+    pub(crate) const fn worker_delete(answer: DeletionAnswer, state: Saga) -> Self {
+        Self::WorkerDelete { answer, state }
+    }
+    pub(crate) const fn request_guarded() -> Self {
+        Self::RequestGuarded
+    }
+    pub(crate) const fn request_rejected() -> Self {
+        Self::RequestRejected
+    }
+}
+
+impl Event {
+    /// The model node of the step: a role, never a subject.
+    const fn node(self) -> &'static str {
+        match self {
+            Self::EraseLock | Self::EraseProduct | Self::EraseCommit => "erase",
+            Self::Inline { .. } => "inline",
+            Self::Claim { .. } | Self::WorkerDelete { .. } => "worker",
+            Self::RequestGuarded | Self::RequestRejected => "request",
+        }
+    }
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::EraseLock => "EraseLock",
+            Self::EraseProduct => "EraseProduct",
+            Self::EraseCommit => "EraseCommit",
+            Self::Inline { .. } => "Inline",
+            Self::Claim { .. } => "Claim",
+            Self::WorkerDelete { .. } => "WorkerDelete",
+            Self::RequestGuarded => "RequestGuarded",
+            Self::RequestRejected => "RequestRejected",
+        }
+    }
+}
+
+/// The always-on half of every ErasureSaga step: one `baukit::protocol` span
+/// event with the provider's answer and the saga state, never the subject.
+fn protocol(event: Event) {
+    let (node, name) = (event.node(), event.name());
+    match event {
+        Event::EraseCommit => {
+            protocol_event!(MODEL, node, name, { job: Saga::PENDING.job, op: Saga::PENDING.op });
+        }
+        Event::Inline {
+            answer,
+            state: Some(state),
+        }
+        | Event::WorkerDelete { answer, state } => {
+            protocol_event!(MODEL, node, name, {
+                answer: answer.model_name(), job: state.job, op: state.op
+            });
+        }
+        Event::Inline {
+            answer,
+            state: None,
+        } => {
+            protocol_event!(MODEL, node, name, { answer: answer.model_name() });
+        }
+        Event::Claim { attempts } => {
+            protocol_event!(MODEL, node, name, { attempts: attempts });
+        }
+        Event::EraseLock | Event::EraseProduct | Event::RequestGuarded | Event::RequestRejected => {
+            protocol_event!(MODEL, node, name);
+        }
+    }
+}
+
 #[cfg(not(feature = "trace-validation"))]
 mod imp {
     use std::future::{Future, ready};
 
     use sqlx::{PgConnection, PgPool};
 
+    use super::{Event, protocol};
     use crate::{ErasureError, kernel::DeletionAnswer};
 
     #[derive(Clone, Debug, Default)]
     pub(crate) struct Tracer;
-
-    /// Without the feature a step carries nothing.
-    #[derive(Clone, Copy, Debug)]
-    pub(crate) struct Saga;
-
-    impl Saga {
-        pub(crate) const PENDING: Self = Self;
-        pub(crate) const COMPLETED: Self = Self;
-        pub(crate) const FAILED: Self = Self;
-    }
-
-    #[derive(Clone, Copy, Debug)]
-    pub(crate) struct Event;
-
-    impl Event {
-        pub(crate) const fn erase_lock() -> Self {
-            Self
-        }
-        pub(crate) const fn erase_product() -> Self {
-            Self
-        }
-        pub(crate) const fn erase_commit() -> Self {
-            Self
-        }
-        pub(crate) const fn inline(_answer: DeletionAnswer, _state: Option<Saga>) -> Self {
-            Self
-        }
-        pub(crate) const fn claim(_attempts: u32) -> Self {
-            Self
-        }
-        pub(crate) const fn worker_delete(_answer: DeletionAnswer, _state: Saga) -> Self {
-            Self
-        }
-        pub(crate) const fn request_guarded() -> Self {
-            Self
-        }
-        pub(crate) const fn request_rejected() -> Self {
-            Self
-        }
-    }
 
     pub(super) const fn record_answer(_answer: DeletionAnswer) {}
 
@@ -180,8 +273,9 @@ mod imp {
             &self,
             _conn: &mut PgConnection,
             _subject: &str,
-            _event: Event,
+            event: Event,
         ) -> impl Future<Output = Result<(), ErasureError>> + Send {
+            protocol(event);
             ready(Ok(()))
         }
 
@@ -189,8 +283,9 @@ mod imp {
             &self,
             _pool: &PgPool,
             _subject: &str,
-            _event: Event,
+            event: Event,
         ) -> impl Future<Output = Result<(), ErasureError>> + Send {
+            protocol(event);
             ready(Ok(()))
         }
     }
@@ -205,80 +300,8 @@ mod imp {
     };
     use sqlx::{PgConnection, PgPool};
 
+    use super::{Event, MODEL, Saga, protocol};
     use crate::{ErasureError, kernel::DeletionAnswer};
-
-    const MODEL: &str = "ErasureSaga";
-
-    /// The saga state a line logs: `op` and `job` as the model names them.
-    #[derive(Clone, Copy, Debug)]
-    pub(crate) struct Saga {
-        op: &'static str,
-        job: &'static str,
-    }
-
-    impl Saga {
-        pub(crate) const PENDING: Self = Self {
-            op: "pending",
-            job: "pending",
-        };
-        pub(crate) const COMPLETED: Self = Self {
-            op: "completed",
-            job: "done",
-        };
-        pub(crate) const FAILED: Self = Self {
-            op: "failed",
-            job: "failed",
-        };
-    }
-
-    /// One model step.
-    #[derive(Clone, Copy, Debug)]
-    pub(crate) enum Event {
-        EraseLock,
-        EraseProduct,
-        EraseCommit,
-        /// `state` is `None` when the inline attempt found its job claimed.
-        Inline {
-            answer: DeletionAnswer,
-            state: Option<Saga>,
-        },
-        Claim {
-            attempts: u32,
-        },
-        WorkerDelete {
-            answer: DeletionAnswer,
-            state: Saga,
-        },
-        RequestGuarded,
-        RequestRejected,
-    }
-
-    impl Event {
-        pub(crate) const fn erase_lock() -> Self {
-            Self::EraseLock
-        }
-        pub(crate) const fn erase_product() -> Self {
-            Self::EraseProduct
-        }
-        pub(crate) const fn erase_commit() -> Self {
-            Self::EraseCommit
-        }
-        pub(crate) const fn inline(answer: DeletionAnswer, state: Option<Saga>) -> Self {
-            Self::Inline { answer, state }
-        }
-        pub(crate) const fn claim(attempts: u32) -> Self {
-            Self::Claim { attempts }
-        }
-        pub(crate) const fn worker_delete(answer: DeletionAnswer, state: Saga) -> Self {
-            Self::WorkerDelete { answer, state }
-        }
-        pub(crate) const fn request_guarded() -> Self {
-            Self::RequestGuarded
-        }
-        pub(crate) const fn request_rejected() -> Self {
-            Self::RequestRejected
-        }
-    }
 
     tokio::task_local! {
         static ANSWER: Cell<Option<DeletionAnswer>>;
@@ -337,6 +360,16 @@ mod imp {
             subject: &str,
             event: Event,
         ) -> Result<(), ErasureError> {
+            protocol(event);
+            self.record(conn, subject, event).await
+        }
+
+        async fn record(
+            &self,
+            conn: &mut PgConnection,
+            subject: &str,
+            event: Event,
+        ) -> Result<(), ErasureError> {
             let Some(trace) = self.0.as_deref() else {
                 return Ok(());
             };
@@ -354,12 +387,13 @@ mod imp {
             subject: &str,
             event: Event,
         ) -> Result<(), ErasureError> {
+            protocol(event);
             if self.0.is_none() {
                 return Ok(());
             }
             self.prepare(pool).await?;
             let mut conn = pool.acquire().await?;
-            self.emit(&mut conn, subject, event).await
+            self.record(&mut conn, subject, event).await
         }
     }
 
@@ -368,17 +402,7 @@ mod imp {
     }
 
     fn record(subject: &str, event: Event) -> TraceRecord {
-        let (node, name) = match event {
-            Event::EraseLock => ("erase", "EraseLock"),
-            Event::EraseProduct => ("erase", "EraseProduct"),
-            Event::EraseCommit => ("erase", "EraseCommit"),
-            Event::Inline { .. } => ("inline", "Inline"),
-            Event::Claim { .. } => ("worker", "Claim"),
-            Event::WorkerDelete { .. } => ("worker", "WorkerDelete"),
-            Event::RequestGuarded => ("request", "RequestGuarded"),
-            Event::RequestRejected => ("request", "RequestRejected"),
-        };
-        let line = TraceRecord::new(MODEL, node, name).arg("subject", subject);
+        let line = TraceRecord::new(MODEL, event.node(), event.name()).arg("subject", subject);
         match event {
             Event::EraseCommit => saga(line, Saga::PENDING),
             Event::Inline { answer, state } => {
@@ -472,12 +496,10 @@ impl crate::PostgresErasureStore {
 
 #[cfg(all(test, not(feature = "trace-validation")))]
 mod disabled_tests {
-    use super::{ErasureTrace, Event, Saga};
+    use super::ErasureTrace;
 
     #[test]
-    fn without_the_feature_the_trace_types_hold_nothing() {
+    fn without_the_feature_the_trace_holds_nothing() {
         assert_eq!(size_of::<ErasureTrace>(), 0);
-        assert_eq!(size_of::<Event>(), 0);
-        assert_eq!(size_of::<Saga>(), 0);
     }
 }

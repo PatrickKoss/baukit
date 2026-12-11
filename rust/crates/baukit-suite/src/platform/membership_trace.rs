@@ -83,6 +83,7 @@ impl MembershipTrace {
         subject: &str,
         role: OrganizationRole,
     ) {
+        protocol::cached(role);
         self.0.cached(organization_id, subject, role).await;
     }
 
@@ -93,6 +94,7 @@ impl MembershipTrace {
         answer: Option<OrganizationRole>,
         hub_clock: Option<u64>,
     ) {
+        protocol::read_started(answer);
         self.0
             .read_started(organization_id, subject, answer, hub_clock)
             .await;
@@ -104,6 +106,7 @@ impl MembershipTrace {
         subject: &str,
         stored: Option<OrganizationRole>,
     ) {
+        protocol::read_finished(stored);
         self.0.read_finished(organization_id, subject, stored).await;
     }
 
@@ -114,6 +117,7 @@ impl MembershipTrace {
         subject: &str,
         hub_clock: Option<u64>,
     ) {
+        protocol::delivered();
         self.0
             .delivered(event_id, organization_id, subject, hub_clock)
             .await;
@@ -159,12 +163,14 @@ impl MembershipHubTrace {
     /// The member was removed: logs `Remove` and returns the clock for the
     /// delivery's `tracestate`.
     pub async fn removed(&self, organization_id: Uuid, subject: &str) -> Option<u64> {
+        protocol::changed("Remove");
         self.0.change("Remove", organization_id, subject).await
     }
 
     /// The member's role changed from Member to Billing: logs `ChangeRole` and
     /// returns the clock for the delivery's `tracestate`.
     pub async fn role_changed(&self, organization_id: Uuid, subject: &str) -> Option<u64> {
+        protocol::changed("ChangeRole");
         self.0.change("ChangeRole", organization_id, subject).await
     }
 
@@ -174,6 +180,55 @@ impl MembershipHubTrace {
     /// [`MembershipTraceError::Write`] when a line was lost.
     pub async fn finish(&self) -> Result<(), MembershipTraceError> {
         self.0.finish().await
+    }
+}
+
+/// One `baukit.protocol` span event per step, in every build. Nodes are roles
+/// and fields are model states, never organization ids or subjects.
+mod protocol {
+    use baukit_trace::protocol_event;
+
+    use super::OrganizationRole;
+
+    const MODEL: &str = "MembershipCache";
+    const REPLICA: &str = "replica";
+    const HUB: &str = "hub";
+
+    /// The model has two roles. Owner and Admin pass `require_role(Member)`
+    /// like Member does, so they map to `member`; Billing does not.
+    pub(super) fn model_role(role: OrganizationRole) -> &'static str {
+        if role.satisfies(OrganizationRole::Member) {
+            "member"
+        } else {
+            "billing"
+        }
+    }
+
+    pub(super) fn model_answer(role: Option<OrganizationRole>) -> &'static str {
+        role.map_or("none", model_role)
+    }
+
+    pub(super) fn cached(role: OrganizationRole) {
+        protocol_event!(MODEL, REPLICA, "CachedRequest", { role: model_role(role) });
+    }
+
+    pub(super) fn read_started(answer: Option<OrganizationRole>) {
+        protocol_event!(MODEL, REPLICA, "StartRead", {
+            member: answer.is_some(),
+            role: model_answer(answer),
+        });
+    }
+
+    pub(super) fn read_finished(stored: Option<OrganizationRole>) {
+        protocol_event!(MODEL, REPLICA, "FinishRead", { role: model_answer(stored) });
+    }
+
+    pub(super) fn delivered() {
+        protocol_event!(MODEL, REPLICA, "DeliverEvent");
+    }
+
+    pub(super) fn changed(event: &'static str) {
+        protocol_event!(MODEL, HUB, event);
     }
 }
 
@@ -282,11 +337,14 @@ mod imp {
     };
 
     use baukit_trace::{
-        LamportClock, SelectedTraceSink, TRACE_DIR_ENV, TraceRun, TraceSink as _, trace_event,
+        LamportClock, SelectedTraceSink, TRACE_DIR_ENV, TraceRecord, TraceRun, TraceSink as _,
     };
     use uuid::Uuid;
 
-    use super::{MembershipTraceError, OrganizationRole};
+    use super::{
+        MembershipTraceError, OrganizationRole,
+        protocol::{model_answer, model_role},
+    };
 
     const MODEL: &str = "MembershipCache";
     const HUB_NODE: &str = "hub";
@@ -316,20 +374,6 @@ mod imp {
             key.extend(char::from_digit(u32::from(byte & 0x0f), 16));
         }
         key
-    }
-
-    /// The model has two roles. Owner and Admin pass `require_role(Member)`
-    /// like Member does, so they map to `member`; Billing does not.
-    pub(super) fn model_role(role: OrganizationRole) -> &'static str {
-        if role.satisfies(OrganizationRole::Member) {
-            "member"
-        } else {
-            "billing"
-        }
-    }
-
-    fn model_answer(role: Option<OrganizationRole>) -> &'static str {
-        role.map_or("none", model_role)
     }
 
     fn hub_seq(clock: u64) -> u64 {
@@ -404,9 +448,11 @@ mod imp {
             let Some(inner) = &self.0 else { return };
             let seq = inner.observe(None);
             let (replica, member) = (inner.replica.as_str(), member_key(organization_id, subject));
-            trace_event!(inner.sink, seq: seq, model: MODEL, node: replica, event: "CachedRequest",
-                args: { member: member, replica: replica },
-                state: { role: model_role(role) });
+            let record = TraceRecord::new(MODEL, replica, "CachedRequest")
+                .arg("member", member)
+                .arg("replica", replica)
+                .state("role", model_role(role));
+            inner.sink.emit_with_seq(record, seq).await;
         }
 
         pub(super) async fn read_started(
@@ -420,18 +466,15 @@ mod imp {
             let local = inner.observe(hub_clock);
             let seq = hub_clock.map_or(local, replica_seq);
             let (replica, member) = (inner.replica.as_str(), member_key(organization_id, subject));
-            match answer {
-                Some(role) => {
-                    trace_event!(inner.sink, seq: seq, model: MODEL, node: replica, event: "StartRead",
-                        args: { member: member, replica: replica },
-                        state: { member: true, role: model_role(role) });
-                }
-                None => {
-                    trace_event!(inner.sink, seq: seq, model: MODEL, node: replica, event: "StartRead",
-                        args: { member: member, replica: replica },
-                        state: { member: false });
-                }
-            }
+            let record = TraceRecord::new(MODEL, replica, "StartRead")
+                .arg("member", member)
+                .arg("replica", replica)
+                .state("member", answer.is_some());
+            let record = match answer {
+                Some(role) => record.state("role", model_role(role)),
+                None => record,
+            };
+            inner.sink.emit_with_seq(record, seq).await;
         }
 
         pub(super) async fn read_finished(
@@ -443,9 +486,11 @@ mod imp {
             let Some(inner) = &self.0 else { return };
             let seq = inner.observe(None);
             let (replica, member) = (inner.replica.as_str(), member_key(organization_id, subject));
-            trace_event!(inner.sink, seq: seq, model: MODEL, node: replica, event: "FinishRead",
-                args: { member: member, replica: replica },
-                state: { role: model_answer(stored) });
+            let record = TraceRecord::new(MODEL, replica, "FinishRead")
+                .arg("member", member)
+                .arg("replica", replica)
+                .state("role", model_answer(stored));
+            inner.sink.emit_with_seq(record, seq).await;
         }
 
         pub(super) async fn delivered(
@@ -461,9 +506,10 @@ mod imp {
             }
             let seq = inner.observe(hub_clock);
             let (replica, member) = (inner.replica.as_str(), member_key(organization_id, subject));
-            trace_event!(inner.sink, seq: seq, model: MODEL, node: replica, event: "DeliverEvent",
-                args: { member: member, replica: replica },
-                state: {});
+            let record = TraceRecord::new(MODEL, replica, "DeliverEvent")
+                .arg("member", member)
+                .arg("replica", replica);
+            inner.sink.emit_with_seq(record, seq).await;
         }
     }
 
@@ -501,9 +547,8 @@ mod imp {
             let inner = self.0.as_ref()?;
             let clock = self.tick()?;
             let member = member_key(organization_id, subject);
-            trace_event!(inner.sink, seq: hub_seq(clock), model: MODEL, node: HUB_NODE, event: event,
-                args: { member: member },
-                state: {});
+            let record = TraceRecord::new(MODEL, HUB_NODE, event).arg("member", member);
+            inner.sink.emit_with_seq(record, hub_seq(clock)).await;
             Some(clock)
         }
 
@@ -547,3 +592,7 @@ mod imp {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "membership_protocol_tests.rs"]
+mod protocol_tests;

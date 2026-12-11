@@ -149,6 +149,21 @@ impl SyncTrace {
         pass_horizon: Option<i64>,
         isolation: PullIsolation,
     ) -> Result<PullWindow, PullGuardError> {
+        let window = self
+            .traced_pull_window(transaction, owner_id, after, pass_horizon, isolation)
+            .await;
+        protocol::begin(isolation, &window);
+        window
+    }
+
+    async fn traced_pull_window(
+        &self,
+        transaction: &mut Transaction<'_, Postgres>,
+        owner_id: Uuid,
+        after: PullCursor,
+        pass_horizon: Option<i64>,
+        isolation: PullIsolation,
+    ) -> Result<PullWindow, PullGuardError> {
         if !self.0.enabled() {
             return open_pull_window(transaction, owner_id, after, pass_horizon).await;
         }
@@ -187,6 +202,7 @@ impl SyncTrace {
     ) -> Result<(), sqlx::Error> {
         let _order = self.0.order().await;
         transaction.commit().await?;
+        protocol::write(rows);
         self.0.write(owner_id, revision, rows).await;
         Ok(())
     }
@@ -201,6 +217,7 @@ impl SyncTrace {
         limit: NonZeroUsize,
         rows: &[(TracedRow, i64)],
     ) -> impl Future<Output = ()> + Send {
+        protocol::read_table(table, limit, rows.len());
         self.0.read(owner_id, table, limit, rows)
     }
 
@@ -212,6 +229,7 @@ impl SyncTrace {
         next: &PullCursor,
         more: bool,
     ) -> impl Future<Output = ()> + Send {
+        protocol::finish(more);
         self.0.finish_pull(owner_id, window, *next, more)
     }
 
@@ -223,6 +241,7 @@ impl SyncTrace {
         revision: i64,
         rows: &[TracedRow],
     ) -> impl Future<Output = ()> + Send {
+        protocol::write(rows);
         self.0.write(owner_id, revision, rows)
     }
 
@@ -232,6 +251,7 @@ impl SyncTrace {
     /// `FOR UPDATE`, so the line falls between the pulls that lock waited for
     /// and the pulls that wait for it.
     pub fn erased(&self, owner_id: Uuid, revision: i64) -> impl Future<Output = ()> + Send {
+        protocol::erase();
         self.0.erase(owner_id, revision)
     }
 
@@ -248,7 +268,74 @@ impl SyncTrace {
         cutoff: Timestamp,
         limit: NonZeroU32,
     ) -> Result<Vec<PurgedTable>, PurgeError> {
-        purge_tombstones_with(pool, tables, cutoff, limit, &self.0).await
+        let purged = purge_tombstones_with(pool, tables, cutoff, limit, &self.0).await?;
+        protocol::purge(purged.iter().map(|table| table.deleted).sum());
+        Ok(purged)
+    }
+}
+
+/// The always-on half of every SyncPull step: one `baukit::protocol` span
+/// event with enum states and counts, never an owner, client or row id.
+mod protocol {
+    use std::num::NonZeroUsize;
+
+    use baukit_trace::protocol_event;
+
+    use super::{PullGuardError, PullIsolation, PullWindow, TracedRow};
+
+    const MODEL: &str = "SyncPull";
+
+    pub(super) const fn isolation_name(isolation: PullIsolation) -> &'static str {
+        match isolation {
+            PullIsolation::ReadCommitted => "RC",
+            PullIsolation::RepeatableRead => "RR",
+        }
+    }
+
+    /// A guard that failed on its database logs nothing: no model step ran.
+    pub(super) fn begin(isolation: PullIsolation, window: &Result<PullWindow, PullGuardError>) {
+        let resync = match window {
+            Ok(_) => false,
+            Err(PullGuardError::Cursor(_)) => true,
+            Err(PullGuardError::Database(_)) => return,
+        };
+        protocol_event!(MODEL, "client", "Begin", {
+            isolation: isolation_name(isolation),
+            resync: resync,
+        });
+    }
+
+    pub(super) fn read_table(table: usize, limit: NonZeroUsize, rows: usize) {
+        protocol_event!(MODEL, "client", "ReadTable", {
+            limit: limit.get(),
+            rows: rows,
+            table: table,
+        });
+    }
+
+    pub(super) fn finish(more: bool) {
+        protocol_event!(MODEL, "client", "Finish", { more: more });
+    }
+
+    /// The model writes one row, or two live rows at one revision.
+    pub(super) fn write(rows: &[TracedRow]) {
+        match rows {
+            [_] => protocol_event!(MODEL, "writer", "WriteOne"),
+            [first, second] if first.live && second.live => {
+                protocol_event!(MODEL, "writer", "WriteSameRev");
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn erase() {
+        protocol_event!(MODEL, "eraser", "Erase");
+    }
+
+    pub(super) fn purge(count: u64) {
+        if count > 0 {
+            protocol_event!(MODEL, "purger", "Purge", { count: count });
+        }
     }
 }
 
@@ -699,10 +786,10 @@ mod imp {
 /// One trace line per model step, shared by [`SyncTrace`] and the driver.
 #[cfg(feature = "trace-validation")]
 mod lines {
-    use baukit_trace::{TraceRecord, TraceSink, trace_event};
+    use baukit_trace::{TraceRecord, TraceSink};
     use uuid::Uuid;
 
-    use super::PullIsolation;
+    use super::{PullIsolation, protocol::isolation_name};
 
     const MODEL: &str = "SyncPull";
     /// `NoPass` in `SyncPull.tla`: the page returned no `horizonRevision`.
@@ -734,13 +821,6 @@ mod lines {
         }
     }
 
-    const fn isolation_name(isolation: PullIsolation) -> &'static str {
-        match isolation {
-            PullIsolation::ReadCommitted => "RC",
-            PullIsolation::RepeatableRead => "RR",
-        }
-    }
-
     /// `rows` are `(row, table, live)` in id order.
     pub(super) async fn write<S: TraceSink + Sync>(
         sink: &S,
@@ -751,14 +831,23 @@ mod lines {
         let owner = owner.to_string();
         match rows {
             [(row, table, live)] => {
-                trace_event!(sink, model: MODEL, node: "writer", event: "WriteOne",
-                    args: { live: *live, owner: owner, row: *row, table: *table },
-                    state: { counter: counter });
+                let record = TraceRecord::new(MODEL, "writer", "WriteOne")
+                    .arg("live", *live)
+                    .arg("owner", owner)
+                    .arg("row", *row)
+                    .arg("table", *table)
+                    .state("counter", counter);
+                sink.emit(record).await;
             }
             [(row1, table1, true), (row2, table2, true)] => {
-                trace_event!(sink, model: MODEL, node: "writer", event: "WriteSameRev",
-                    args: { owner: owner, row1: *row1, row2: *row2, table1: *table1, table2: *table2 },
-                    state: { counter: counter });
+                let record = TraceRecord::new(MODEL, "writer", "WriteSameRev")
+                    .arg("owner", owner)
+                    .arg("row1", *row1)
+                    .arg("row2", *row2)
+                    .arg("table1", *table1)
+                    .arg("table2", *table2)
+                    .state("counter", counter);
+                sink.emit(record).await;
             }
             _ => {
                 tracing::error!(%owner, rows = rows.len(), "SyncPull has no write of these rows");
@@ -767,9 +856,11 @@ mod lines {
     }
 
     pub(super) async fn erase<S: TraceSink + Sync>(sink: &S, owner: Uuid, revision: i64) {
-        trace_event!(sink, model: MODEL, node: "eraser", event: "Erase",
-            args: { owner: owner.to_string() },
-            state: { counter: revision, horizon: revision });
+        let record = TraceRecord::new(MODEL, "eraser", "Erase")
+            .arg("owner", owner.to_string())
+            .state("counter", revision)
+            .state("horizon", revision);
+        sink.emit(record).await;
     }
 
     /// `rows` in revision order; the horizon goes on the last line.
@@ -783,12 +874,15 @@ mod lines {
         let Some((last, earlier)) = rows.split_last() else {
             return;
         };
+        let purge = |row: i64| {
+            TraceRecord::new(MODEL, "purger", "Purge")
+                .arg("owner", owner.as_str())
+                .arg("row", row)
+        };
         for row in earlier {
-            trace_event!(sink, model: MODEL, node: "purger", event: "Purge",
-                args: { owner: owner.as_str(), row: *row }, state: {});
+            sink.emit(purge(*row)).await;
         }
-        trace_event!(sink, model: MODEL, node: "purger", event: "Purge",
-            args: { owner: owner.as_str(), row: *last }, state: { horizon: horizon });
+        sink.emit(purge(*last).state("horizon", horizon)).await;
     }
 
     /// `hi` is `None` when the guard answered `resync_required`.

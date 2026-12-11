@@ -5,6 +5,7 @@ All notable changes to `baukit-trace` are documented here.
 ## [Unreleased]
 
 - `trace_event!` emits a `tracing` event with target `baukit::protocol` on the current span in every build, carrying the model, node, event and the fields of a new optional `otel: { … }` section. `args` and `state` stay sink-only. The crate now depends on `tracing`.
+- New `protocol_event!(model, node, event, { key: value })` emits the same `baukit.protocol` span event as `trace_event!` without a sink, for code that runs in every build. Call it once per step and keep `trace_event!` out of that step.
 
 ## [0.41.1] - 2026-12-08
 
