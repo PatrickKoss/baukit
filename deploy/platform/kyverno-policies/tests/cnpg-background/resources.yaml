@@ -1,0 +1,127 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: db-1
+  namespace: shop
+  labels:
+    cnpg.io/cluster: db
+  ownerReferences:
+  - apiVersion: postgresql.cnpg.io/v1
+    kind: Cluster
+    name: db
+    uid: 00000000-0000-0000-0000-000000000001
+    controller: true
+spec:
+  serviceAccountName: db
+  containers:
+  - name: postgres
+    image: ghcr.io/cloudnative-pg/postgresql:18
+  volumes:
+  - name: plugins
+    emptyDir: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: db-1-initdb-abcde
+  namespace: shop
+  labels:
+    cnpg.io/cluster: db
+    cnpg.io/jobRole: initdb
+  ownerReferences:
+  - apiVersion: batch/v1
+    kind: Job
+    name: db-1-initdb
+    uid: 00000000-0000-0000-0000-000000000002
+    controller: true
+spec:
+  serviceAccountName: db
+  restartPolicy: Never
+  containers:
+  - name: initdb
+    image: ghcr.io/cloudnative-pg/postgresql:18
+  volumes:
+  - name: plugins
+    emptyDir: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: db-forged
+  namespace: shop
+  labels:
+    cnpg.io/cluster: db
+spec:
+  serviceAccountName: db
+  containers:
+  - name: postgres
+    image: ghcr.io/cloudnative-pg/postgresql:18
+  volumes:
+  - name: plugins
+    emptyDir: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: db-forged-initdb
+  namespace: shop
+  labels:
+    cnpg.io/cluster: db
+    cnpg.io/jobRole: initdb
+spec:
+  serviceAccountName: db
+  restartPolicy: Never
+  containers:
+  - name: initdb
+    image: ghcr.io/cloudnative-pg/postgresql:18
+  volumes:
+  - name: plugins
+    emptyDir: {}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-1-initdb
+  namespace: shop
+  labels:
+    cnpg.io/cluster: db
+    cnpg.io/jobRole: initdb
+  ownerReferences:
+  - apiVersion: postgresql.cnpg.io/v1
+    kind: Cluster
+    name: db
+    uid: 00000000-0000-0000-0000-000000000001
+    controller: true
+spec:
+  template:
+    metadata:
+      labels:
+        cnpg.io/cluster: db
+        cnpg.io/jobRole: initdb
+    spec:
+      serviceAccountName: db
+      restartPolicy: Never
+      containers:
+      - name: initdb
+        image: ghcr.io/cloudnative-pg/postgresql:18
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-forged-job
+  namespace: shop
+  labels:
+    cnpg.io/cluster: db
+    cnpg.io/jobRole: initdb
+spec:
+  template:
+    metadata:
+      labels:
+        cnpg.io/cluster: db
+        cnpg.io/jobRole: initdb
+    spec:
+      serviceAccountName: db
+      restartPolicy: Never
+      containers:
+      - name: initdb
+        image: ghcr.io/cloudnative-pg/postgresql:18
