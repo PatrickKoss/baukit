@@ -197,7 +197,7 @@ fn a_trace_spec_without_an_emitter_fails() -> Result<()> {
     let (code, stdout) = check(root.path())?;
     assert_eq!(code, FINDINGS_EXIT, "{stdout}");
     assert!(
-        stdout.contains("no Rust file calls trace_event! or TraceRecord::new( and no TypeScript test emits through @baukit/trace-validation for model \"Lease\""),
+        stdout.contains("no Rust file calls trace_event!, protocol_event! or TraceRecord::new( and no TypeScript test emits through @baukit/trace-validation for model \"Lease\""),
         "{stdout}"
     );
     Ok(())
@@ -287,6 +287,57 @@ fn the_baukit_models_pass() -> Result<()> {
         .context("cli has a parent")?
         .to_path_buf();
     let (code, stdout) = check(&repo)?;
+    assert_eq!(code, CLEAN_EXIT, "{stdout}");
+    Ok(())
+}
+
+#[test]
+fn an_emitted_event_the_trace_spec_does_not_match_fails() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    lease_repo(root.path())?;
+    let emitter = EMITTER.replace(
+        "}\n",
+        "    trace_event!(sink, model: MODEL, node: \"n\", event: \"Steal\", args: {}, state: {});\n}\n",
+    );
+    write(root.path(), "crates/lease/src/lib.rs", &emitter)?;
+    let (code, stdout) = check(root.path())?;
+    assert_eq!(code, FINDINGS_EXIT, "{stdout}");
+    assert!(stdout.contains("crates/lease/src/lib.rs:5:"), "{stdout}");
+    assert!(
+        stdout.contains("Lease event \"Steal\" is emitted but no IsEvent"),
+        "{stdout}"
+    );
+    Ok(())
+}
+
+const MAIN_SPEC: &str = "---- MODULE Lease ----\nGrab ==\n    /\\ held' = TRUE\n\nDrop ==\n    /\\ held' = FALSE\n\nExpire ==\n    /\\ held' = FALSE\n\nNext == Grab \\/ Drop \\/ Expire\n====\n";
+const MAPPED_SPEC: &str = "---- MODULE LeaseTrace ----\nIsGrab ==\n    /\\ IsEvent(\"Grab\")\n    /\\ Grab\nIsDrop ==\n    /\\ IsEvent(\"Drop\")\n    /\\ Drop\n====\n";
+
+#[test]
+fn a_next_action_without_a_mapping_fails() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    lease_repo(root.path())?;
+    write(root.path(), "models/Lease/Lease.tla", MAIN_SPEC)?;
+    write(root.path(), "models/Lease/LeaseTrace.tla", MAPPED_SPEC)?;
+    let (code, stdout) = check(root.path())?;
+    assert_eq!(code, FINDINGS_EXIT, "{stdout}");
+    assert!(stdout.contains("models/Lease/Lease.tla:8:"), "{stdout}");
+    assert!(stdout.contains("action Expire of Next"), "{stdout}");
+    assert!(!stdout.contains("action Grab"), "{stdout}");
+    Ok(())
+}
+
+#[test]
+fn a_next_action_marked_not_observed_passes() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    lease_repo(root.path())?;
+    let spec = MAIN_SPEC.replace(
+        "Expire ==",
+        "\\* trace: not observed (time passes the lease)\nExpire ==",
+    );
+    write(root.path(), "models/Lease/Lease.tla", &spec)?;
+    write(root.path(), "models/Lease/LeaseTrace.tla", MAPPED_SPEC)?;
+    let (code, stdout) = check(root.path())?;
     assert_eq!(code, CLEAN_EXIT, "{stdout}");
     Ok(())
 }

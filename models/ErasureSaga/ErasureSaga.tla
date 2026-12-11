@@ -165,6 +165,7 @@ WorkerDelete(ans) ==
 
 \* The worker stalls and its lease expires: claim's sweep fails an exhausted
 \* job, otherwise the job is claimable again.
+\* trace: not observed (only a killed worker process lets the lease expire, which the driver does not do)
 LeaseExpiry ==
     /\ job = "running"
     /\ IF attempts >= MaxAttempts
@@ -181,6 +182,7 @@ Write ==
 
 \* Lock-free: reject_fenced_subject reads the fence, then a later transaction
 \* inserts (get-or-create profile, push registration).
+\* trace: not observed (lock-free design only; the trace checks the guarded design)
 RequestCheck ==
     /\ Requests = "lockFree"
     /\ rPc = "idle"
@@ -189,6 +191,7 @@ RequestCheck ==
     /\ UNCHANGED <<now, rows, account, op, erasedAt, job, attempts, authAt,
                    ePc, eDeleted, lockHeld, staleAdmit, crashed>>
 
+\* trace: not observed (lock-free design only; the trace checks the guarded design)
 RequestWrite ==
     /\ rPc = "checked"
     /\ Write
