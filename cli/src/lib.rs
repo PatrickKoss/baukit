@@ -1,6 +1,7 @@
 pub mod architecture;
 pub mod check;
 pub mod cli;
+mod clock;
 pub mod compliance;
 mod components;
 pub mod continuity;

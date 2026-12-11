@@ -62,6 +62,7 @@ mod label;
 mod redaction;
 mod sampler;
 
+use baukit_core::clock::{Clock as _, SystemClock};
 use std::{
     collections::BTreeMap,
     env, fmt,
@@ -727,7 +728,7 @@ where
     let mut fields = Map::new();
     fields.insert(
         "timestamp".to_owned(),
-        Value::String(format!("{:.9}", jiff::Timestamp::now())),
+        Value::String(format!("{:.9}", SystemClock.now())),
     );
     fields.insert(
         "level".to_owned(),

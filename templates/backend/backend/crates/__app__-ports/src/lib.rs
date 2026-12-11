@@ -11,6 +11,11 @@ use {{ context.app_crate }}_domain::ItemPullPage;
 use thiserror::Error;
 use uuid::Uuid;
 
+/// Time and randomness. Services read them only through these ports, so tests can pass
+/// `baukit_test::SimClock` and seeded generators; the bin crate passes the system ones.
+pub use baukit_core::clock::Clock;
+pub use baukit_core::rng::{Rng, SecretRng, SecretRngError};
+
 /// Item storage. Every read and write is scoped to the owner, so one owner never sees another's items.
 pub trait ItemRepository: Send + Sync + 'static {
     fn list<'a>(

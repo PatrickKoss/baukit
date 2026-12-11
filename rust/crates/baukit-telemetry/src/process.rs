@@ -1,8 +1,9 @@
+use baukit_core::clock::{Clock as _, SystemClock};
 use std::{
     fs,
     sync::mpsc::{self, RecvTimeoutError, Sender},
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 /// Gauge metric for user plus system CPU seconds used by this process.
@@ -121,7 +122,7 @@ pub fn record_process_metrics() {
 }
 
 fn record_start_time() {
-    if let Ok(since_epoch) = SystemTime::now().duration_since(UNIX_EPOCH) {
+    if let Ok(since_epoch) = Duration::try_from(SystemClock.now().as_duration()) {
         metrics::gauge!(PROCESS_START_TIME_SECONDS).set(since_epoch.as_secs_f64());
     }
 }

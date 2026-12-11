@@ -27,8 +27,7 @@ use {{ context.app_crate }}_bin::InMemoryItemRepository;
 {% endif %}use {{ context.app_crate }}_bin::ProductConfig;
 use {{ context.app_crate }}_bin::compose_api;
 {% if context.auth_enabled %}use {{ context.app_crate }}_postgres::PostgresProfileErasure;
-{% endif %}use {{ context.app_crate }}_services::ItemService;
-{% if context.auth_enabled %}use {{ context.app_crate }}_services::UserService;
+{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_services::UserService;
 {% endif %}
 {% if context.auth_enabled %}const WEB_ORIGIN: &str = "http://localhost:5173";
 pub const AUDIENCE: &str = "{{ context.app_name }}-backend";
@@ -138,7 +137,7 @@ pub async fn compose_with<V: IdentityVerifier>(
         Some(erasure) => erasure,
         None => unreachable_erasure(pool.clone())?,
     };
-    let items = ItemService::new(Arc::new(InMemoryItemRepository::new()));
+    let items = crate::ports::sim_item_service(Arc::new(InMemoryItemRepository::new()));
     let deps = ApiDependencies {
         pool,
         item_service: items.clone(),
@@ -182,7 +181,9 @@ pub fn compose(quota: &Quota) -> Result<Composed, Box<dyn Error>> {
     let config = config(quota);
     let deps = ApiDependencies::<InMemoryPorts> {
 {% if context.platform %}        pool: sqlx::PgPool::connect_lazy(UNREACHABLE_DATABASE)?,
-{% endif %}        item_service: ItemService::new(std::sync::Arc::new(InMemoryItemRepository::new())),
+{% endif %}        item_service: crate::ports::sim_item_service(std::sync::Arc::new(
+            InMemoryItemRepository::new(),
+        )),
         rate_limit_store: Some(SharedRateLimitStore::new(InMemoryRateLimitStore::default())),
     };
     Ok(Composed {
@@ -306,7 +307,8 @@ pub fn request(
     Ok(request)
 }
 
-/// Sends `request` and checks a response to a documented operation against the OpenAPI document.
+/// Sends `request` and checks a response to a documented operation against the OpenAPI document,
+/// then fails on any `always!` the request broke.
 pub async fn send(router: &Router, request: Request<Body>) -> Result<Reply, Box<dyn Error>> {
     let response = conforming(router.clone(), openapi()?)
         .oneshot(request)
@@ -314,6 +316,7 @@ pub async fn send(router: &Router, request: Request<Body>) -> Result<Reply, Box<
     let status = response.status();
     let headers = response.headers().clone();
     to_bytes(response.into_body(), RESPONSE_LIMIT).await?;
+    baukit_test::assertions::check();
     Ok(Reply { status, headers })
 }
 

@@ -21,6 +21,7 @@
 //! # }
 //! ```
 
+use baukit_core::clock::{Clock as _, SystemClock};
 use std::{sync::Arc, time::Duration};
 
 use axum::{
@@ -163,5 +164,5 @@ async fn record_change(audit: &impl AuditEvents) -> Result<(), baukit_audit::Aud
         actor: Some(ADMIN_PRINCIPAL),
         key: &key,
     };
-    audit.record(action, jiff::Timestamp::now()).await
+    audit.record(action, SystemClock.now()).await
 }

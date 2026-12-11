@@ -20,9 +20,11 @@ use baukit_config::{Validate{% if context.auth_enabled or context.worker %}, Val
 {% endif %}{% if not context.auth_enabled and not context.platform %}use {{ context.app_crate }}_domain::Item;
 use {{ context.app_crate }}_domain::ItemPull;
 use {{ context.app_crate }}_domain::ItemPullPage;
-{% endif %}use {{ context.app_crate }}_ports::ItemRepository;
+{% endif %}use {{ context.app_crate }}_ports::Clock;
+use {{ context.app_crate }}_ports::ItemRepository;
 {% if context.auth_enabled or not context.platform %}use {{ context.app_crate }}_ports::RepositoryError;
-{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_ports::UserRepository;
+{% endif %}use {{ context.app_crate }}_ports::SecretRng;
+{% if context.auth_enabled %}use {{ context.app_crate }}_ports::UserRepository;
 {% endif %}
 use {{ context.app_crate }}_services::ItemService;
 
@@ -412,8 +414,8 @@ pub fn sync_trace(role: &str) -> Result<SyncTrace, SyncTraceError> {
     SyncTrace::from_env(&trace_process(role))
 }
 
-pub fn operations_router<R: ItemRepository>(
-    service: ItemService<R>,
+pub fn operations_router<R: ItemRepository, C: Clock, S: SecretRng + 'static>(
+    service: ItemService<R, C, S>,
     identity: ServiceIdentity,
     metrics: PrometheusHandle,
     exemplars: baukit_ops::ExemplarStore,

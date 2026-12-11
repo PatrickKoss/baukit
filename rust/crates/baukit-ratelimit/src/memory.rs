@@ -1,3 +1,4 @@
+use baukit_core::clock::{Clock as _, SystemClock};
 use std::{
     collections::HashMap,
     sync::Mutex,
@@ -74,7 +75,7 @@ impl InMemoryRateLimitStore {
         Self {
             inner: std::sync::Arc::new(Mutex::new(State::default())),
             max_entries,
-            epoch: Instant::now(),
+            epoch: SystemClock.instant(),
         }
     }
 
@@ -246,7 +247,7 @@ impl RateLimitStore for InMemoryRateLimitStore {
         key: &str,
         quota: Quota,
     ) -> Result<RateLimitDecision, RateLimitStoreError> {
-        self.check_at(key, quota, Instant::now())
+        self.check_at(key, quota, SystemClock.instant())
     }
 }
 

@@ -18,6 +18,8 @@ pub enum FailingPorts {}
 
 impl ApiPorts for FailingPorts {
     type Items = FailingItemRepository;
+    type Clock = baukit_test::SimClock;
+    type SecretRng = baukit_test::SeededSecretRng;
 {% if context.auth_enabled %}    type Users = FailingUserRepository;
     type IdentityDeleter = Arc<FakeIdentityAccountDeleter>;
     type ProductErasure = PostgresProfileErasure;

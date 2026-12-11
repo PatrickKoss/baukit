@@ -2,16 +2,36 @@
 
 use baukit_test::FakeIdentityAccountDeleter;
 
-{% endif %}use {{ context.app_crate }}_api::ApiPorts;
+{% endif %}use baukit_test::{SeededSecretRng, SimClock};
+
+use {{ context.app_crate }}_api::ApiPorts;
 use {{ context.app_crate }}_bin::InMemoryItemRepository;
 {% if context.auth_enabled %}use {{ context.app_crate }}_bin::InMemoryUserRepository;
-use {{ context.app_crate }}_postgres::PostgresProfileErasure;
-{% endif %}
+{% endif %}use {{ context.app_crate }}_ports::ItemRepository;
+{% if context.auth_enabled %}use {{ context.app_crate }}_postgres::PostgresProfileErasure;
+{% endif %}use {{ context.app_crate }}_services::ItemService;
+
 /// In-memory repositories{% if context.auth_enabled %} and a fake identity deleter{% endif %} for API tests.
 pub enum InMemoryPorts {}
 
+/// Seed for the test clock and generators, so item ids repeat across runs.
+pub const TEST_SEED: u64 = 7;
+
+/// An item service on a simulated clock and a seeded generator.
+pub fn sim_item_service<R: ItemRepository>(
+    repository: std::sync::Arc<R>,
+) -> ItemService<R, SimClock, SeededSecretRng> {
+    ItemService::new(
+        repository,
+        SimClock::from_seed(TEST_SEED),
+        SeededSecretRng::with_seed(TEST_SEED),
+    )
+}
+
 impl ApiPorts for InMemoryPorts {
     type Items = InMemoryItemRepository;
+    type Clock = SimClock;
+    type SecretRng = SeededSecretRng;
 {% if context.auth_enabled %}    type Users = InMemoryUserRepository;
     type IdentityDeleter = Arc<FakeIdentityAccountDeleter>;
     type ProductErasure = PostgresProfileErasure;

@@ -9,7 +9,7 @@ use crate::{
     generate::NewOptions,
 };
 
-const BASE_CRATES: [&str; 12] = [
+const BASE_CRATES: [&str; 13] = [
     "baukit-core",
     "baukit-config",
     "baukit-egress",
@@ -22,6 +22,7 @@ const BASE_CRATES: [&str; 12] = [
     "baukit-sync",
     "baukit-telemetry",
     "baukit-test",
+    "baukit-trace",
 ];
 
 /// Unreleased `@baukit/*` packages that other Baukit packages depend on. A `file:` install

@@ -9,6 +9,7 @@ use std::{
 
 use axum::Router;
 use baukit_config::{BaukitConfig, Environment};
+use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 use baukit_ops::{PoolMetricsSampler, TrafficGate, spawn_pool_metrics_sampler};
 use baukit_runtime::{
     DrainBudget, ProcessKind, ServiceInfo, ShutdownOrder, ShutdownToken, build_info,
@@ -113,7 +114,7 @@ impl Backend {
         };
         Ok(Self {
             api: ApiDependencies {
-                item_service: ItemService::new(Arc::new(repository)),
+                item_service: ItemService::new(Arc::new(repository), SystemClock, OsSecretRng),
                 rate_limit_store: None,
             },
             pool_metrics,
@@ -188,14 +189,13 @@ use std::error::Error;
 
 use axum::{Router, http::Method};
 use baukit_config::BaukitConfig;
+use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 use baukit_http::{CLIENT_TELEMETRY_ROUTE, ClientTelemetryOptions, client_telemetry_router};
 use baukit_ratelimit::{InMemoryRateLimitStore, RateLimitOptions, SharedRateLimitStore};
 
 use snapshot_app_api::finalize_api;
 use snapshot_app_api::routes;
-use snapshot_app_api::{ApiPorts, ApiState};
-
-use snapshot_app_services::ItemService;
+use snapshot_app_api::{ApiItemService, ApiPorts, ApiState};
 
 use crate::ItemStore;
 use crate::{
@@ -206,6 +206,8 @@ use crate::{
 pub enum ProductPorts {}
 
 impl ApiPorts for ProductPorts {
+    type Clock = SystemClock;
+    type SecretRng = OsSecretRng;
     type Items = ItemStore;
 }
 
@@ -223,7 +225,7 @@ fn client_telemetry() -> Router {
 
 /// Everything [`compose_api`] needs besides configuration.
 pub struct ApiDependencies<P: ApiPorts> {
-    pub item_service: ItemService<P::Items>,
+    pub item_service: ApiItemService<P>,
     /// Replaces the configured rate-limit store. Tests pass an in-memory store here.
     pub rate_limit_store: Option<SharedRateLimitStore>,
 }
@@ -302,8 +304,10 @@ use baukit_sync::trace::{SyncTrace, SyncTraceError};
 use snapshot_app_domain::Item;
 use snapshot_app_domain::ItemPull;
 use snapshot_app_domain::ItemPullPage;
+use snapshot_app_ports::Clock;
 use snapshot_app_ports::ItemRepository;
 use snapshot_app_ports::RepositoryError;
+use snapshot_app_ports::SecretRng;
 
 use snapshot_app_services::ItemService;
 
@@ -425,8 +429,8 @@ pub fn sync_trace(role: &str) -> Result<SyncTrace, SyncTraceError> {
     SyncTrace::from_env(&trace_process(role))
 }
 
-pub fn operations_router<R: ItemRepository>(
-    service: ItemService<R>,
+pub fn operations_router<R: ItemRepository, C: Clock, S: SecretRng + 'static>(
+    service: ItemService<R, C, S>,
     identity: ServiceIdentity,
     metrics: PrometheusHandle,
     exemplars: baukit_ops::ExemplarStore,

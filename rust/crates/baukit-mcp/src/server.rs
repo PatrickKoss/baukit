@@ -1,3 +1,4 @@
+use baukit_core::clock::{Clock as _, SystemClock};
 use std::{borrow::Cow, collections::BTreeSet, future::Future, sync::Arc};
 
 use rmcp::{
@@ -537,7 +538,7 @@ impl<T: ToolService, R: ResourceService, P: PromptService> ProductServer<T, R, P
         request: CallToolRequestParams,
         context: &RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let started = std::time::Instant::now();
+        let started = SystemClock.instant();
         let _request =
             self.0
                 .catalog

@@ -4,11 +4,12 @@
 //! latest exemplar per histogram bucket in an [`ExemplarStore`]. [`ExemplarStore::render_openmetrics`]
 //! turns the exporter's text into OpenMetrics and appends each bucket's exemplar.
 
+use baukit_core::clock::{Clock as _, SystemClock};
 use std::{
     borrow::Cow,
     collections::HashMap,
     sync::{Arc, Mutex, PoisonError, RwLock},
-    time::{SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 use metrics::{
@@ -54,8 +55,7 @@ impl Series {
             .iter()
             .position(|bound| value <= *bound)
             .unwrap_or(self.bounds.len());
-        let timestamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
+        let timestamp = Duration::try_from(SystemClock.now().as_duration())
             .map_or(0.0, |elapsed| elapsed.as_secs_f64());
         let mut buckets = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(slot) = buckets.get_mut(index) {

@@ -1,0 +1,144 @@
+id: rust-ambient-time-rng
+snapshots:
+  "fn f() -> String { format!(\"{}\", jiff::Timestamp::now()) }\n":
+    labels:
+    - source: format!("{}", jiff::Timestamp::now())
+      style: primary
+      start: 19
+      end: 56
+    - source: ("{}", jiff::Timestamp::now())
+      style: secondary
+      start: 26
+      end: 56
+  "fn f() -> chrono::DateTime<chrono::Utc> { chrono::Utc::now() }\n":
+    labels:
+    - source: chrono::Utc::now
+      style: primary
+      start: 42
+      end: 58
+  "fn f() -> jiff::Timestamp { jiff::Timestamp::now() }\n":
+    labels:
+    - source: jiff::Timestamp::now
+      style: primary
+      start: 28
+      end: 48
+  "fn f() -> std::time::Instant { std::time::Instant::now() }\n":
+    labels:
+    - source: std::time::Instant::now
+      style: primary
+      start: 31
+      end: 54
+  "fn f() -> std::time::SystemTime { std::time::SystemTime::now() }\n":
+    labels:
+    - source: std::time::SystemTime::now
+      style: primary
+      start: 34
+      end: 60
+  "fn f() -> u64 { rand::rng().next_u64() }\n":
+    labels:
+    - source: rand::rng
+      style: primary
+      start: 16
+      end: 25
+  "fn f() -> u64 { rand::thread_rng().next_u64() }\n":
+    labels:
+    - source: rand::thread_rng
+      style: primary
+      start: 16
+      end: 32
+  "use chrono::Utc;\nfn f() -> chrono::DateTime<Utc> { Utc::now() }\n":
+    labels:
+    - source: Utc::now
+      style: primary
+      start: 51
+      end: 59
+  "use jiff::Timestamp;\nfn f() -> Timestamp { Timestamp::now() }\n":
+    labels:
+    - source: Timestamp::now
+      style: primary
+      start: 43
+      end: 57
+  "use rand::thread_rng;\nfn f() -> u64 { thread_rng().next_u64() }\n":
+    labels:
+    - source: rand::thread_rng
+      style: primary
+      start: 4
+      end: 20
+  "use rand::{Rng, rng};\nfn f() -> u64 { rng().random() }\n":
+    labels:
+    - source: rng
+      style: primary
+      start: 38
+      end: 41
+    - source: rng()
+      style: secondary
+      start: 38
+      end: 43
+    - source: use rand::{Rng, rng};
+      style: secondary
+      start: 0
+      end: 21
+    - source: |
+        use rand::{Rng, rng};
+        fn f() -> u64 { rng().random() }
+      style: secondary
+      start: 0
+      end: 55
+  "use std::time::Instant;\nfn f() { tracing::info!(at = ?Instant::now()); }\n":
+    labels:
+    - source: tracing::info!(at = ?Instant::now())
+      style: primary
+      start: 33
+      end: 69
+    - source: (at = ?Instant::now())
+      style: secondary
+      start: 47
+      end: 69
+    - source: use std::time::Instant;
+      style: secondary
+      start: 0
+      end: 23
+    - source: |
+        use std::time::Instant;
+        fn f() { tracing::info!(at = ?Instant::now()); }
+      style: secondary
+      start: 0
+      end: 73
+  "use std::time::SystemTime;\nfn f() -> SystemTime { SystemTime::now() }\n":
+    labels:
+    - source: SystemTime::now
+      style: primary
+      start: 50
+      end: 65
+  "use std::time::{Duration, Instant};\nfn f() -> Instant { Instant::now() }\n":
+    labels:
+    - source: Instant::now
+      style: primary
+      start: 56
+      end: 68
+    - source: use std::time::{Duration, Instant};
+      style: secondary
+      start: 0
+      end: 35
+    - source: |
+        use std::time::{Duration, Instant};
+        fn f() -> Instant { Instant::now() }
+      style: secondary
+      start: 0
+      end: 73
+  "use std::{sync::Arc, time::{Duration, Instant}};\nfn f() -> Instant { Instant::now() }\n":
+    labels:
+    - source: Instant::now
+      style: primary
+      start: 69
+      end: 81
+    - source: use std::{sync::Arc, time::{Duration, Instant}};
+      style: secondary
+      start: 0
+      end: 48
+    - source: |
+        use std::{sync::Arc, time::{Duration, Instant}};
+        fn f() -> Instant { Instant::now() }
+      style: secondary
+      start: 0
+      end: 86

@@ -45,8 +45,10 @@ use {{ context.app_crate }}_domain::{
     DomainError, Item, ItemChange, ItemPull, ItemPullPage, SyncCursor, limits::LimitError,
     pull_limit,
 };
+use {{ context.app_crate }}_ports::Clock;
 use {{ context.app_crate }}_ports::ItemRepository;
 use {{ context.app_crate }}_ports::RepositoryError;
+use {{ context.app_crate }}_ports::SecretRng;
 {% if context.auth_enabled %}use {{ context.app_crate }}_ports::UserRepository;
 {% endif %}use {{ context.app_crate }}_services::ItemService;
 use {{ context.app_crate }}_services::ServiceError;
@@ -59,6 +61,8 @@ pub const LOCAL_OWNER: &str = "local";
 /// names the state with a type alias, so handlers take one type parameter.
 pub trait ApiPorts: Send + Sync + 'static {
     type Items: ItemRepository;
+    type Clock: Clock;
+    type SecretRng: SecretRng + 'static;
 {% if context.auth_enabled %}    type Users: UserRepository;
     type IdentityDeleter: IdentityAccountDeleter + Clone;
     type ProductErasure: ProductErasure;
@@ -66,8 +70,12 @@ pub trait ApiPorts: Send + Sync + 'static {
     type Consent: ConsentStore + Clone + 'static;
 {% endif %}}
 
+/// The item service over the ports' repository, clock and secret generator.
+pub type ApiItemService<P> =
+    ItemService<<P as ApiPorts>::Items, <P as ApiPorts>::Clock, <P as ApiPorts>::SecretRng>;
+
 pub struct ApiState<P: ApiPorts> {
-    pub items: ItemService<P::Items>,
+    pub items: ApiItemService<P>,
 {% if context.auth_enabled %}    pub users: UserService<P::Users>,
     pub auth: AuthState<ProviderVerifier>,
     pub erasure: ErasureApi<P::IdentityDeleter, P::ProductErasure, P::AuditEvents>,
@@ -652,6 +660,7 @@ fn map_service_error(error: ServiceError) -> ApiError {
             baukit_telemetry::tracing::error!(%error, "repository unavailable");
             ApiError::unavailable(REPOSITORY_RETRY_AFTER)
         }
+        error @ (ServiceError::Clock | ServiceError::Random(_)) => ApiError::internal(error),
     }
 }
 

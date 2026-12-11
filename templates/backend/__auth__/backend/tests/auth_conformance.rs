@@ -28,7 +28,6 @@ use {{ context.app_crate }}_api::router;
 use {{ context.app_crate }}_api::routes;
 use {{ context.app_crate }}_bin::InMemoryItemRepository;
 use {{ context.app_crate }}_bin::InMemoryUserRepository;
-use {{ context.app_crate }}_services::ItemService;
 use {{ context.app_crate }}_services::UserService;
 
 const AUDIENCE: &str = "{{ context.app_name }}-backend";
@@ -82,7 +81,7 @@ async fn protected_route_conforms_and_maps_subject_to_internal_user() -> Result<
     let repository = Arc::new(InMemoryItemRepository::new());
     let app = router(
         ApiState::<InMemoryPorts> {
-            items: ItemService::new(repository),
+            items: ports::sim_item_service(repository),
             users: UserService::new(Arc::new(InMemoryUserRepository::new())),
             auth: AuthState::new(verifier.into()),
             erasure: fixture.erasure.clone(),
@@ -249,7 +248,7 @@ async fn authentication_runs_before_identity_rate_limiting() -> Result<(), Box<d
     .await?;
     let auth = AuthState::new(baukit_auth::ProviderVerifier::from(verifier));
     let app = routes(ApiState::<InMemoryPorts> {
-        items: ItemService::new(Arc::new(InMemoryItemRepository::new())),
+        items: ports::sim_item_service(Arc::new(InMemoryItemRepository::new())),
         users: UserService::new(Arc::new(InMemoryUserRepository::new())),
         auth: auth.clone(),
         erasure: fixture.erasure.clone(),

@@ -1,3 +1,4 @@
+use baukit_core::clock::{Clock as _, SystemClock};
 use std::{
     any::Any,
     fmt,
@@ -323,7 +324,7 @@ async fn lifecycle_inner(
     let route_label = MetricLabel::bounded(route);
 
     async move {
-        let started = Instant::now();
+        let started = SystemClock.instant();
         let in_flight = metrics::gauge!(
             HTTP_REQUESTS_IN_FLIGHT,
             "method" => method_label.as_label(),

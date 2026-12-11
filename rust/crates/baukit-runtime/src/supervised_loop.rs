@@ -1,10 +1,7 @@
 //! A background loop that records a heartbeat on every successful iteration.
 
-use std::{
-    fmt,
-    future::Future,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use baukit_core::clock::{Clock as _, SystemClock};
+use std::{fmt, future::Future, time::Duration};
 
 use thiserror::Error;
 use tokio::time::MissedTickBehavior;
@@ -99,7 +96,7 @@ where
 }
 
 fn record_success(spec: &LoopSpec) {
-    let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) else {
+    let Ok(now) = Duration::try_from(SystemClock.now().as_duration()) else {
         return;
     };
     metrics::gauge!(LAST_SUCCESS_METRIC, "loop" => baukit_telemetry::MetricLabel::fixed(spec.name).as_label()).set(now.as_secs_f64());

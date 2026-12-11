@@ -1,8 +1,6 @@
+use baukit_core::clock::{Clock as _, SystemClock};
 use baukit_telemetry::MetricLabel;
-use std::{
-    collections::BTreeMap,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::{collections::BTreeMap, time::Duration};
 
 use aws_lc_rs::digest;
 use axum::http::{HeaderMap, HeaderValue, header};
@@ -230,8 +228,7 @@ impl KeycloakIntrospectionPolicy {
         {
             return Err(PolicyDenial::Inactive);
         }
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
+        let now = std::time::Duration::try_from(SystemClock.now().as_duration())
             .map_err(|_| PolicyDenial::Unavailable)?;
         let expires = Duration::from_secs(result.exp.ok_or(PolicyDenial::Unavailable)?);
         if expires <= now {
@@ -335,7 +332,7 @@ mod tests {
     }
 
     fn active() -> Value {
-        json!({"active":true,"sub":"alice","client_id":"client","scope":"read injected", "exp":SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_secs()+300})
+        json!({"active":true,"sub":"alice","client_id":"client","scope":"read injected", "exp":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("clock").as_secs()+300})
     }
 
     struct Harness {

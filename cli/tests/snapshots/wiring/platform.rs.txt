@@ -10,6 +10,7 @@ use std::{
 use axum::Router;
 use baukit_auth::AuthState;
 use baukit_config::{BaukitConfig, Environment};
+use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 use baukit_data_subject::consent::ConsentService;
 use baukit_jobs::{PostgresJobStore, WorkerConfig, WorkerRunner};
 use baukit_ops::{PoolMetricsSampler, TrafficGate, spawn_pool_metrics_sampler};
@@ -133,7 +134,7 @@ impl Backend {
         let items = PostgresItemRepository::new(pool.clone())
             .with_job_trace(job_trace("api")?)
             .with_sync_trace(sync_trace.clone());
-        let item_service = ItemService::new(Arc::new(items));
+        let item_service = ItemService::new(Arc::new(items), SystemClock, OsSecretRng);
         let users = UserService::new(Arc::new(PostgresUserRepository::new(
             pool.clone(),
             erasure_service.store().clone(),
@@ -255,19 +256,19 @@ use std::time::Duration;
 use axum::{Router, http::Method};
 use baukit_auth::{AuthState, IdentityVerifier, ProviderVerifier};
 use baukit_config::{BaukitConfig, Environment};
+use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 use baukit_http::{CLIENT_TELEMETRY_ROUTE, ClientTelemetryOptions, client_telemetry_router};
 use baukit_ratelimit::{RateLimitOptions, RedisRateLimitStore, SharedRateLimitStore};
 use sqlx::PgPool;
 
 use snapshot_app_api::account_layers;
 use snapshot_app_api::routes;
-use snapshot_app_api::{ApiPorts, ApiState};
+use snapshot_app_api::{ApiItemService, ApiPorts, ApiState};
 use snapshot_app_api::{finalize_with_options, http_options};
 
 use snapshot_app_postgres::PostgresItemRepository;
 use snapshot_app_postgres::PostgresProfileErasure;
 use snapshot_app_postgres::PostgresUserRepository;
-use snapshot_app_services::ItemService;
 
 use crate::IdentityDeleter;
 use crate::{BrowserSessionDependencies, browser_session_router, protect_routes};
@@ -287,6 +288,8 @@ const PLATFORM_INBOUND_ROUTE: &str = "/platform/inbound";
 pub enum ProductPorts {}
 
 impl ApiPorts for ProductPorts {
+    type Clock = SystemClock;
+    type SecretRng = OsSecretRng;
     type Items = PostgresItemRepository;
     type Users = PostgresUserRepository;
     type IdentityDeleter = Arc<IdentityDeleter>;
@@ -310,7 +313,7 @@ fn client_telemetry() -> Router {
 /// Everything [`compose_api`] needs besides configuration.
 pub struct ApiDependencies<P: ApiPorts, V = ProviderVerifier> {
     pub pool: PgPool,
-    pub item_service: ItemService<P::Items>,
+    pub item_service: ApiItemService<P>,
     pub api_state: ApiState<P>,
     pub auth: AuthState<V>,
     /// Replaces the configured rate-limit store. Tests pass an in-memory store here.
@@ -860,8 +863,10 @@ use baukit_runtime::{DrainBudget, DrainBudgetError};
 use baukit_sync::trace::{SyncTrace, SyncTraceError};
 
 use snapshot_app_domain::InternalUser;
+use snapshot_app_ports::Clock;
 use snapshot_app_ports::ItemRepository;
 use snapshot_app_ports::RepositoryError;
+use snapshot_app_ports::SecretRng;
 use snapshot_app_ports::UserRepository;
 
 use snapshot_app_services::ItemService;
@@ -1158,8 +1163,8 @@ pub fn sync_trace(role: &str) -> Result<SyncTrace, SyncTraceError> {
     SyncTrace::from_env(&trace_process(role))
 }
 
-pub fn operations_router<R: ItemRepository>(
-    service: ItemService<R>,
+pub fn operations_router<R: ItemRepository, C: Clock, S: SecretRng + 'static>(
+    service: ItemService<R, C, S>,
     identity: ServiceIdentity,
     metrics: PrometheusHandle,
     exemplars: baukit_ops::ExemplarStore,
