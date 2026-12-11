@@ -269,13 +269,13 @@ async fn item_routes_deny_other_tenants_and_invalid_tokens() -> Result<(), Box<d
     let issuer = baukit_test::MockOidcServer::start().await?;
     let api = conforming(
         composed_router(&issuer, fixture.erasure.clone()).await?,
-        api_document()?,
+        composed_routes_document()?,
     );
     let token = |subject: &str| -> Result<String, Box<dyn Error>> {
         Ok(issuer.mint(&issuer.claims(subject, AUDIENCE, Duration::from_secs(60))?)?)
     };
     let item_id = create_item(&api, &token("alice")?, "alice-private-item").await?;
-    let document = api_document()?;
+    let document = composed_routes_document()?;
     let target = baukit_test::SecurityTarget::router(api);
     let fixtures = baukit_test::OperationFixtures::new()
         .path_value("id", &item_id)
@@ -320,11 +320,7 @@ async fn item_routes_deny_other_tenants_and_invalid_tokens() -> Result<(), Box<d
         &document,
         &target,
         &fixtures,
-        &baukit_test::AuthNegativeCase::new(&issuer, AUDIENCE){% if context.platform %}.public(
-            "post",
-            "/platform/inbound",
-            "hub deliveries authenticate with the receiver HMAC signature, not a bearer token",
-        ){% endif %},
+        &baukit_test::AuthNegativeCase::new(&issuer, AUDIENCE),
     )
     .await;
     assert!(!negative.probed.is_empty(), "{negative}");
@@ -430,7 +426,22 @@ fn api_document() -> Result<Value, serde_json::Error> {
     serde_json::to_value({{ context.app_crate }}_api::openapi_document())
 }
 
-fn product_routes_document() -> Result<Value, Box<dyn Error>> {
+{% if context.platform %}/// Served by baukit-suite only when a hub is configured, which the conformance wiring never does.
+const PLATFORM_INBOUND_PATH: &str = "/platform/inbound";
+
+{% endif %}{% if context.auth_enabled %}/// The OpenAPI document trimmed to the routes [`composed_router`] serves.
+fn composed_routes_document() -> Result<Value, Box<dyn Error>> {
+{% if context.platform %}    let mut document = api_document()?;
+    document
+        .get_mut("paths")
+        .and_then(Value::as_object_mut)
+        .ok_or("the OpenAPI document has no paths")?
+        .remove(PLATFORM_INBOUND_PATH);
+    Ok(document)
+{% else %}    Ok(api_document()?)
+{% endif %}}
+
+{% endif %}fn product_routes_document() -> Result<Value, Box<dyn Error>> {
 {% if context.platform %}    let mut document = serde_json::to_value({{ context.app_crate }}_api::openapi_document())?;
     // baukit-suite serves `/platform/inbound`, and `compose_api` mounts it only when a hub is configured.
 {% if context.auth_enabled %}    // It also merges the organization route; organization_membership.rs runs the same check on it.
@@ -438,7 +449,7 @@ fn product_routes_document() -> Result<Value, Box<dyn Error>> {
         .get_mut("paths")
         .and_then(Value::as_object_mut)
         .ok_or("the OpenAPI document has no paths")?;
-    paths.remove("/platform/inbound");
+    paths.remove(PLATFORM_INBOUND_PATH);
 {% if context.auth_enabled %}    paths.remove("/organizations/{organizationId}/membership");
 {% endif %}    Ok(document)
 {% else %}    let document = {{ context.app_crate }}_api::openapi_document();
