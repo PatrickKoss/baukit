@@ -57,7 +57,8 @@ def scanned_files() -> list[Path]:
             if path.suffix not in SCANNED_SUFFIXES or not path.is_file():
                 continue
             relative = path.relative_to(REPO)
-            if SKIPPED_PARTS.intersection(relative.parts) or relative.is_relative_to(POLICY_TEST_CASES):
+            skipped = SKIPPED_PARTS.intersection(relative.parts)
+            if skipped or relative.is_relative_to(POLICY_TEST_CASES):
                 continue
             files.append(path)
     return files
@@ -73,8 +74,7 @@ class FastShutdownTest(unittest.TestCase):
 
     def test_smart_wait_is_reported(self) -> None:
         text = (
-            "apiVersion: postgresql.cnpg.io/v1\nkind: Cluster\nspec:\n"
-            "  smartShutdownTimeout: 180\n"
+            "apiVersion: postgresql.cnpg.io/v1\nkind: Cluster\nspec:\n  smartShutdownTimeout: 180\n"
         )
         self.assertEqual(clusters_without_fast_shutdown(text), [2])
 
