@@ -4,6 +4,7 @@ All notable changes to `baukit-test` are documented here.
 
 ## [Unreleased]
 
+- `assertions::check()` fails a test on the `always!` and `unreachable!` failures of `baukit-trace` the process recorded, and `assertions::failures()` returns them.
 - `BAUKIT_TEST_POSTGRES_SERVER_URL` (`SHARED_SERVER_URL_VAR`) names a shared PostgreSQL server. `PostgresTestOptions::start` then creates, prepares and later drops one database per fixture on it instead of starting a container. `BAUKIT_TEST_DATABASE_URL` still wins when both are set.
 - `PostgresTestOptions::with_own_container` keeps a container for fixtures that pause, stop or network their server, or change roles. `with_stable_host_port` implies it.
 

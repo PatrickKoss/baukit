@@ -7,6 +7,7 @@
 //! call's `otel` fields, so production builds export protocol steps as span
 //! events. The sinks stay test-only.
 
+pub mod assert;
 mod clock;
 #[cfg(feature = "postgres")]
 pub mod database;
@@ -19,6 +20,9 @@ mod sink;
 mod tracestate;
 mod value;
 
+pub use assert::{
+    ASSERT_OUTPUT_ENV, ASSERTION_FAILURES_METRIC, AssertionFailure, AssertionKind, take_failures,
+};
 pub use clock::{LamportClock, SeqCounter};
 pub use encode::encode_line;
 pub use error::TraceError;

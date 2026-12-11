@@ -243,5 +243,6 @@ pub use webhook::{
 #[cfg(doctest)]
 struct ReadmeDoctests;
 
+pub mod assertions;
 #[cfg(feature = "suite")]
 pub mod suite;
