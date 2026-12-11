@@ -24,7 +24,7 @@ components: []
       - op: replace
         path: /spec/parentRefs/0/name
         value: {{ context.app_name }}-production
-  - target:
+{% if not context.platform %}  - target:
       group: gateway.networking.k8s.io
       version: v1
       kind: HTTPRoute
@@ -33,7 +33,7 @@ components: []
       - op: replace
         path: /spec/hostnames/0
         value: {{ context.app_name }}.{{ context.gitops.domain }}
-{% if context.web %}  - target:
+{% endif %}{% if context.web %}  - target:
       group: gateway.networking.k8s.io
       version: v1
       kind: HTTPRoute

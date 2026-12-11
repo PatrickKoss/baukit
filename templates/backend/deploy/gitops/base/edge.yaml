@@ -1,6 +1,7 @@
 # The product Gateway traefik/<namespace> holds the certificate; Traefik's entrypoint adds the security
 # headers, limits and retry. Each overlay names its environment's Gateway.
-apiVersion: gateway.networking.k8s.io/v1
+{% if context.platform %}# Flagger writes the API route from the chart's route values, see the canary in environment.yaml.
+{% endif %}{% if not context.platform %}apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
   name: {{ context.app_name }}
@@ -18,8 +19,8 @@ spec:
     - backendRefs:
         - name: {{ context.app_name }}
           port: 80
-{% if context.web %}---
-apiVersion: gateway.networking.k8s.io/v1
+{% endif %}{% if context.web %}{% if not context.platform %}---
+{% endif %}apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
   name: {{ context.app_name }}-web

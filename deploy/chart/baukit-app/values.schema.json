@@ -1282,6 +1282,14 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 100
+            },
+            "stepWeights": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              }
             }
           }
         },

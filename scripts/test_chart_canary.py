@@ -232,6 +232,18 @@ class CanaryTest(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(message, result.stderr)
 
+    def test_step_weights_replace_the_linear_steps(self) -> None:
+        [linear] = find(render(*CANARY), "Canary", API)
+        self.assertEqual(
+            (linear["spec"]["analysis"]["stepWeight"], linear["spec"]["analysis"]["maxWeight"]),
+            (10, 50),
+        )
+        docs = render(*CANARY, "canary.analysis.stepWeights={1,5,10,25,50}")
+        analysis = find(docs, "Canary", API)[0]["spec"]["analysis"]
+        self.assertEqual(analysis["stepWeights"], [1, 5, 10, 25, 50])
+        self.assertNotIn("stepWeight", analysis)
+        self.assertNotIn("maxWeight", analysis)
+
     def test_schema_rejects_a_zero_step_weight(self) -> None:
         result = render_raw(*CANARY, "canary.analysis.stepWeight=0")
         self.assertNotEqual(result.returncode, 0)

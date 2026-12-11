@@ -7,7 +7,23 @@ spec:
     deploymentEnvironment: production
     podLabels:
       baukit.dev/environment: production
-    api:
+{% if context.platform %}    route:
+      enabled: true
+      parentRef:
+        name: {{ context.app_name }}-production
+      hosts:
+        - host: {{ context.app_name }}.{{ context.gitops.domain }}
+          paths:
+            - path: /
+              pathType: Prefix
+    canary:
+      analysis:
+        stepWeights: [1, 5, 10, 25, 50]
+    # Flagger runs one primary pod unless the HPA sets the count.
+    autoscaling:
+      enabled: true
+      minReplicas: 2
+{% endif %}    api:
       replicas: 2
 {% if context.auth_enabled %}      env:
 {% if context.auth_oidc %}        - name: {{ context.app_env }}__AUTH__ISSUER

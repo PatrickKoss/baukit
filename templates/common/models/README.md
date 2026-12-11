@@ -45,5 +45,14 @@ baukit models trace --collect .traces
 
 The CLI installs the TLC jar Baukit pins, checked by sha256, into `.tools/bin` (or
 `$BAUKIT_TOOLS_DIR/bin`) and needs Java 11 or later. `TLA2TOOLS_JAR` points it at another jar.
+A model may also declare an inductive invariant, `IndInv ==`, next to `CInit` (the constants),
+`IndInit` (every typed state that satisfies `IndInv`), `Safety` and `IndInitIsEmpty` (a predicate
+some `IndInit` state violates). `scripts/models-inductive.sh` describes each.
+TLC checks only the small instance, while Apalache proves for any state that `IndInv` holds after
+`Init`, survives every `Next` step and implies `Safety`. `sh scripts/models-inductive.sh` runs those
+checks for each model that declares `IndInv` and does nothing otherwise. On first use it
+downloads the Apalache 0.63.0 jar, checked by sha256, into `.tools/bin` and needs Java 17 or
+later. `APALACHE_JAR` points it at another jar.
+
 `BaukitTrace.tla`, the trace converter and the specs of Baukit's own models are built into the CLI, so do
 not copy them here.

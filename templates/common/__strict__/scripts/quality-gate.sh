@@ -153,11 +153,14 @@ preflight fast - always -
 baukit-doctor fast - always -
 baukit-check fast - always -
 models fast - always -
+models-inductive fast - always -
 workflow-lint fast - always -
 secret-scan fast - always -
 osv fast - always -
 {% if context.backend %}cargo-deny fast - always -
 deploy-values fast - selected -
+contract-breaking fast - always -
+mutants mutants - always -
 {% endif %}python-lint fast - always -
 shell-lint fast - always -
 metric-names fast - always -
@@ -221,7 +224,9 @@ step_scripts_tests() {
   python3 scripts/gate_locks.test.py
   python3 scripts/gate_results.test.py
   python3 scripts/gate_timing.test.py
-{% if context.web %}  python3 scripts/with-loopback-network.test.py
+{% if context.backend %}  python3 scripts/mutants.test.py
+  python3 scripts/contract-breaking.test.py
+{% endif %}{% if context.web %}  python3 scripts/with-loopback-network.test.py
   python3 scripts/web-image-entrypoint.test.py
 {% endif %}}
 
@@ -260,6 +265,10 @@ step_models() {
   export BAUKIT_TOOLS_DIR
   run_baukit_cli models check
   run_baukit_cli models trace
+}
+
+step_models_inductive() {
+  sh scripts/models-inductive.sh
 }
 
 step_workflow_lint() {
@@ -598,6 +607,21 @@ step_proof_mutants() {
   use_baukit_root
   use_kani
   python3 "$baukit_root/scripts/proof-mutants.py" --root backend
+}
+
+# mutants runs cargo-mutants on the branch diff when the estimate fits 60 seconds and defers to
+# the nightly workflow otherwise. mutants-full is not in --list-steps: the nightly workflow runs it.
+step_mutants() {
+  use_base_revision
+  python3 scripts/mutants.py diff --base "$base_revision"
+}
+
+step_mutants_full() {
+  python3 scripts/mutants.py full ${BAUKIT_MUTANTS_SHARD:+--shard "$BAUKIT_MUTANTS_SHARD"}
+}
+
+step_contract_breaking() {
+  python3 scripts/contract-breaking.py
 }
 {% if context.mcp %}
 step_mcp_drift() {

@@ -26,6 +26,8 @@ ENVIRONMENTS = ("testing", "production")
 # Every other Deployment runs one.
 SCALED_PROCESSES = ("api", "worker", "web")
 SCALED_REPLICAS = {"testing": 1, "production": 2}
+# The Flagger traffic steps of a platform product's API canary.
+CANARY_STEPS = {"testing": [25, 50], "production": [1, 5, 10, 25, 50]}
 PLACEHOLDER = "REPLACE_ME"
 # The vendor keys the web image accepts; the template ships PLACEHOLDER in their place.
 VENDOR_KEYS = {
@@ -325,12 +327,12 @@ def check_environment(root: Path, manifest: dict, environment: str) -> tuple[lis
         for document in documents
         if document["kind"] == "HTTPRoute"
     }
-    route = routes[app]
-    errors.extend(
-        check_route(route, environment, expected_host, product_listener(app, environment, "api"))
-    )
     release = next(document for document in documents if document["kind"] == "HelmRelease")
     values = release["spec"]["values"]
+    canary = values.get("canary", {}).get("enabled", False)
+    listener = product_listener(app, environment, "api")
+    if not canary:
+        errors.extend(check_route(routes[app], environment, expected_host, listener))
     if values["deploymentEnvironment"] != environment:
         errors.append(f"{environment}: deploymentEnvironment is {values['deploymentEnvironment']}")
     mcp = manifest["capabilities"].get("mcp", False)
@@ -346,7 +348,9 @@ def check_environment(root: Path, manifest: dict, environment: str) -> tuple[lis
     errors.extend(check_web(routes, values, rendered, manifest, environment))
     errors.extend(check_api_origins(documents, values, rendered, manifest, environment))
     errors.extend(check_vendor_auth(values, manifest, environment))
-    errors.extend(check_replicas(app, rendered, environment))
+    if canary:
+        errors.extend(check_canary(app, rendered, environment, expected_host, listener))
+    errors.extend(check_replicas(app, rendered, environment, canary))
     return errors, placeholders(values, environment)
 
 
@@ -355,20 +359,54 @@ def expected_replicas(app: str, name: str, environment: str) -> int:
     return SCALED_REPLICAS[environment] if name in scaled else 1
 
 
-def check_replicas(app: str, rendered: list[dict], environment: str) -> list[str]:
+def check_canary(
+    app: str, rendered: list[dict], environment: str, expected_host: str, listener: dict
+) -> list[str]:
+    """Flagger writes the API route from the Canary, so its hosts and Gateway must match."""
+    canary = find(rendered, "Canary", f"{app}-api")
+    if canary is None:
+        return [f"{environment}: canary.enabled renders no Canary {app}-api"]
+    service = canary["spec"]["service"]
+    errors = []
+    if service.get("hosts") != [expected_host]:
+        errors.append(f"{environment}: Canary serves {service.get('hosts')}, want {expected_host}")
+    if service.get("gatewayRefs") != [listener]:
+        errors.append(
+            f"{environment}: Canary attaches to {service.get('gatewayRefs')}, want {listener}"
+        )
+    weights = canary["spec"]["analysis"].get("stepWeights")
+    if weights != CANARY_STEPS[environment]:
+        errors.append(f"{environment}: Canary steps {weights}, want {CANARY_STEPS[environment]}")
+    return errors
+
+
+def autoscaled_replicas(rendered: list[dict]) -> dict[str, int]:
+    """minReplicas per Deployment that an HPA scales."""
+    return {
+        document["spec"]["scaleTargetRef"]["name"]: document["spec"].get("minReplicas", 1)
+        for document in rendered
+        if document["kind"] == "HorizontalPodAutoscaler"
+    }
+
+
+def check_replicas(app: str, rendered: list[dict], environment: str, canary: bool) -> list[str]:
     errors = []
     budgets = {
         document["metadata"]["name"]
         for document in rendered
         if document["kind"] == "PodDisruptionBudget"
     }
+    scaled = autoscaled_replicas(rendered)
+    errors.extend(
+        f"{environment}: renders an HPA for {name}; only a canaried API has one"
+        for name in scaled
+        if not (canary and name == f"{app}-api")
+    )
     for document in rendered:
-        if document["kind"] == "HorizontalPodAutoscaler":
-            errors.append(f"{environment}: renders an HPA")
         if document["kind"] != "Deployment":
             continue
         name = document["metadata"]["name"]
-        replicas = document["spec"].get("replicas", 1)
+        replicas = scaled.get(name, document["spec"].get("replicas", 1))
         expected = expected_replicas(app, name, environment)
         if replicas != expected:
             errors.append(f"{environment}: {name} runs {replicas} replicas, expected {expected}")
