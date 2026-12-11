@@ -12,6 +12,12 @@ also does not meet the policy it claims to enforce.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=failing-results expect="> 0"
+sum by (policy) (policy_report_result{status="fail"})
+```
+
 ```bash
 kubectl get policyreports -A -o json | jq -r '.items[] | .results[]? | select(.policy=="<policy>" and .result=="fail") | .resources[]? | "\(.namespace)/\(.kind)/\(.name)"'
 kubectl get validatingpolicy <policy> -o yaml

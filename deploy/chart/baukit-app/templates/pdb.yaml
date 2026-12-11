@@ -1,9 +1,12 @@
-{{- range $process := list "api" "worker" "web" "redis" }}
+{{- range $process := list "api" "worker" "web" "redis" "flagd" }}
 {{- $context := dict "root" $ "process" $process }}
 {{- $running := eq $process "api" }}
 {{- $budget := dict }}
 {{- if eq $process "redis" }}
 {{- $running = include "baukit-app.redisEnabled" $ }}
+{{- else if eq $process "flagd" }}
+{{- $budget = $.Values.flags.podDisruptionBudget }}
+{{- $running = $.Values.flags.enabled }}
 {{- else }}
 {{- $workload := index $.Values $process }}
 {{- $budget = $workload.podDisruptionBudget }}

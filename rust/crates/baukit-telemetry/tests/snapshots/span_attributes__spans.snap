@@ -1,0 +1,35 @@
+---
+source: crates/baukit-telemetry/tests/span_attributes.rs
+expression: spans
+---
+- name: job
+  attributes:
+    busy_ns: "[duration]"
+    idle_ns: "[duration]"
+    job.attempt: "2"
+    job.kind: email
+    target: span_attributes
+  events:
+    - name: baukit.protocol
+      attributes:
+        level: INFO
+        protocol.attempt: "2"
+        protocol.event: Claim
+        protocol.model: JobLease
+        protocol.node: w1
+        target: "baukit::protocol"
+    - name: job claimed
+      attributes:
+        level: INFO
+        outcome: claimed
+        target: span_attributes
+- name: request
+  attributes:
+    busy_ns: "[duration]"
+    http.request.method: POST
+    http.response.status_code: "201"
+    http.route: "/items/{id}"
+    idle_ns: "[duration]"
+    request_id: req-1
+    target: span_attributes
+  events: []

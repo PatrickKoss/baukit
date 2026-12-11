@@ -7,7 +7,7 @@ use std::{
 use anyhow::{Context, Result, bail};
 use baukit_cli::{
     Component, Components, NewOptions, QualityProfile, RENDERED_SKILLS, SKILL_ROOTS,
-    check::rule_names, cli::command, generate_new,
+    UNRENDERED_SKILL_DIRS, check::rule_names, cli::command, generate_new,
 };
 
 const SKILL_FILE: &str = "SKILL.md";
@@ -64,6 +64,13 @@ fn product_options(directory: &Path) -> NewOptions {
     }
 }
 
+fn is_unrendered(file: &Path) -> bool {
+    file.components()
+        .next()
+        .and_then(|first| first.as_os_str().to_str())
+        .is_some_and(|first| UNRENDERED_SKILL_DIRS.contains(&first))
+}
+
 #[test]
 fn every_rendered_skill_matches_its_source_byte_for_byte() -> Result<()> {
     let parent = tempfile::tempdir()?;
@@ -71,7 +78,10 @@ fn every_rendered_skill_matches_its_source_byte_for_byte() -> Result<()> {
     let mut differences = Vec::new();
     for skill in RENDERED_SKILLS {
         let source = skills_root().join(skill);
-        let source_files = files_under(&source)?;
+        let source_files: BTreeSet<PathBuf> = files_under(&source)?
+            .into_iter()
+            .filter(|file| !is_unrendered(file))
+            .collect();
         for root in SKILL_ROOTS {
             let rendered = product.join(root).join(skill);
             let rendered_files = files_under(&rendered)

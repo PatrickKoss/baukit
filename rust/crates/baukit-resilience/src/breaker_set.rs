@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use crate::breaker::{Admission, BreakerMachine, BreakerPolicy, BreakerState, Outcome, Permit};
 use crate::clock::{Clock, SystemClock};
-use crate::jitter::{JitterSource, SplitMixJitter};
+use crate::jitter::{Rng, SplitMixRng};
 
 /// Keys a [`BreakerSet`] tracks before it evicts one.
 pub const DEFAULT_MAX_KEYS: usize = 256;
@@ -30,7 +30,7 @@ struct Entries<K, J> {
 ///
 /// When a new key arrives at capacity, the longest-idle closed breaker is
 /// evicted. If none is closed, the longest-idle breaker of any state goes.
-pub struct BreakerSet<K, C = SystemClock, J = SplitMixJitter> {
+pub struct BreakerSet<K, C = SystemClock, J = SplitMixRng> {
     policy: BreakerPolicy,
     max_keys: usize,
     clock: C,
@@ -62,11 +62,11 @@ impl<K: Hash + Eq + Clone> BreakerSet<K> {
     /// A set on the system clock with entropy-seeded jitter and [`DEFAULT_MAX_KEYS`].
     #[must_use]
     pub fn new(policy: BreakerPolicy) -> Self {
-        Self::with_parts(policy, SystemClock, SplitMixJitter::from_entropy())
+        Self::with_parts(policy, SystemClock, SplitMixRng::from_entropy())
     }
 }
 
-impl<K: Hash + Eq + Clone, C: Clock, J: JitterSource> BreakerSet<K, C, J> {
+impl<K: Hash + Eq + Clone, C: Clock, J: Rng> BreakerSet<K, C, J> {
     /// A set on the given clock and jitter source.
     #[must_use]
     pub fn with_parts(policy: BreakerPolicy, clock: C, jitter: J) -> Self {
@@ -98,7 +98,7 @@ impl<K: Hash + Eq + Clone, C: Clock, J: JitterSource> BreakerSet<K, C, J> {
     /// Decides whether a call to `key` may go ahead now.
     #[must_use]
     pub fn admit(&self, key: &K) -> Admission {
-        let now = self.clock.now();
+        let now = self.clock.instant();
         let mut entries = self.lock();
         let Entries {
             breakers,
@@ -126,7 +126,7 @@ impl<K: Hash + Eq + Clone, C: Clock, J: JitterSource> BreakerSet<K, C, J> {
     /// Records the outcome of the call to `key` admitted with `permit`.
     /// Unknown keys (never admitted or evicted since) are ignored.
     pub fn record(&self, key: &K, permit: Permit, outcome: Outcome) {
-        let now = self.clock.now();
+        let now = self.clock.instant();
         let mut entries = self.lock();
         let fraction = entries.jitter.next_fraction();
         let Some(tracked) = entries.breakers.get_mut(key) else {

@@ -146,18 +146,20 @@ list_steps() {
 {% if context.backend %}openapi fast - always -
 rust-fmt fast - always -
 migrations fast - always -
-{% if context.mcp %}mcp-drift fast openapi affected -
-{% endif %}{% endif %}scripts-tests fast - always -
+{% endif %}scripts-tests fast - always -
 markdown-links fast - always -
 preflight fast - always -
 baukit-doctor fast - always -
 baukit-check fast - always -
 models fast - always -
+models-inductive fast - always -
 workflow-lint fast - always -
 secret-scan fast - always -
 osv fast - always -
 {% if context.backend %}cargo-deny fast - always -
 deploy-values fast - selected -
+contract-breaking fast - always -
+mutants mutants - always -
 {% endif %}python-lint fast - always -
 shell-lint fast - always -
 metric-names fast - always -
@@ -221,7 +223,9 @@ step_scripts_tests() {
   python3 scripts/gate_locks.test.py
   python3 scripts/gate_results.test.py
   python3 scripts/gate_timing.test.py
-{% if context.web %}  python3 scripts/with-loopback-network.test.py
+{% if context.backend %}  python3 scripts/mutants.test.py
+  python3 scripts/contract-breaking.test.py
+{% endif %}{% if context.web %}  python3 scripts/with-loopback-network.test.py
   python3 scripts/web-image-entrypoint.test.py
 {% endif %}}
 
@@ -251,7 +255,7 @@ step_baukit_check() {
     BAUKIT_TOOLS_DIR=$deploy_tools "$baukit_root/scripts/install-deploy-tools.sh" --only helm,kustomize,kyverno
   fi
   PATH="$deploy_tools/bin:$PATH" BAUKIT_ROOT=$baukit_root run_baukit_cli \
-    check agent-docs file-size suppressions lints patterns operability observability template-files fuzz-lockfile security security-txt policy trace-build proofs data-inventory compliance --root .
+    check agent-docs file-size suppressions lints patterns operability observability template-files fuzz-lockfile security security-txt policy trace-build proofs data-inventory compliance runbooks --root .
 }
 
 step_models() {
@@ -260,6 +264,10 @@ step_models() {
   export BAUKIT_TOOLS_DIR
   run_baukit_cli models check
   run_baukit_cli models trace
+}
+
+step_models_inductive() {
+  sh scripts/models-inductive.sh
 }
 
 step_workflow_lint() {
@@ -396,8 +404,7 @@ step_rust_tests() {
       set -- --workspace
     fi
     cargo nextest run --manifest-path backend/Cargo.toml "$@" --all-targets \
-      --run-ignored all --test-threads "$workers"{% if context.mcp %} \
-      -E 'not binary_id({{ context.app_name }}-mcp::tool_drift)'{% endif %}
+      --run-ignored all --test-threads "$workers"
     return
   fi
   coverage_lines=$(manifest_value quality.backend_coverage_lines)
@@ -599,12 +606,22 @@ step_proof_mutants() {
   use_kani
   python3 "$baukit_root/scripts/proof-mutants.py" --root backend
 }
-{% if context.mcp %}
-step_mcp_drift() {
-  cargo nextest run --manifest-path backend/Cargo.toml \
-    --package {{ context.app_name }}-mcp --test tool_drift --test-threads "$workers"
+
+# mutants runs cargo-mutants on the branch diff when the estimate fits 60 seconds and defers to
+# the nightly workflow otherwise. mutants-full is not in --list-steps: the nightly workflow runs it.
+step_mutants() {
+  use_base_revision
+  python3 scripts/mutants.py diff --base "$base_revision"
 }
-{% endif %}
+
+step_mutants_full() {
+  python3 scripts/mutants.py full ${BAUKIT_MUTANTS_SHARD:+--shard "$BAUKIT_MUTANTS_SHARD"}
+}
+
+step_contract_breaking() {
+  python3 scripts/contract-breaking.py
+}
+
 step_migrations() {
   sh scripts/check-migrations-immutable.test.sh
   if [ "$has_git_history" = false ]; then
@@ -616,11 +633,6 @@ step_migrations() {
 }
 
 step_openapi() {
-  committed_schema=$(mktemp)
-  temporary_paths="$temporary_paths $committed_schema"
-  cp "$(manifest_value openapi.schema)" "$committed_schema"
-  sh scripts/openapi.sh
-  diff -u "$committed_schema" "$(manifest_value openapi.schema)"
   openapi_compatibility=$(manifest_value quality.openapi_compatibility off)
   case "$openapi_compatibility" in
     off) ;;

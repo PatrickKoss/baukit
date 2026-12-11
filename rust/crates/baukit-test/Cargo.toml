@@ -26,6 +26,10 @@ observability = [
   "dep:opentelemetry_sdk",
 ]
 jobs = ["observability", "dep:baukit-jobs", "dep:baukit-runtime"]
+# `check_job_store_conformance` for `JobStore` implementations.
+job-conformance = ["dep:baukit-jobs"]
+# `SeededSecretRng`, a predictable `SecretRng` that production code must never get.
+test-support = []
 
 [dependencies]
 axum.workspace = true
@@ -35,6 +39,7 @@ baukit-auth.workspace = true
 baukit-core.workspace = true
 baukit-data-subject = { workspace = true, default-features = false, optional = true }
 baukit-erasure.workspace = true
+baukit-trace.workspace = true
 baukit-http.workspace = true
 baukit-integrations.workspace = true
 baukit-jobs = { workspace = true, optional = true }

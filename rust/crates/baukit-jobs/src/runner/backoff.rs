@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use baukit_resilience::{Backoff, JitterSource, SplitMixJitter};
+use baukit_resilience::{Backoff, Rng, SplitMixRng};
 
 const STORE_RETRY_CAP: Duration = Duration::from_secs(30);
 
@@ -35,15 +35,15 @@ impl StoreHealth {
 
 /// The runner's jitter source, shared by the loop and every attempt.
 #[derive(Clone)]
-pub(super) struct SharedJitter(Arc<Mutex<Box<dyn JitterSource>>>);
+pub(super) struct SharedJitter(Arc<Mutex<Box<dyn Rng>>>);
 
 impl SharedJitter {
-    pub(super) fn new(source: impl JitterSource + 'static) -> Self {
+    pub(super) fn new(source: impl Rng + 'static) -> Self {
         Self(Arc::new(Mutex::new(Box::new(source))))
     }
 
     pub(super) fn from_entropy() -> Self {
-        Self::new(SplitMixJitter::from_entropy())
+        Self::new(SplitMixRng::from_entropy())
     }
 
     pub(super) fn delay(&self, backoff: &Backoff, attempt: u32) -> Duration {
@@ -114,7 +114,11 @@ mod tests {
 
     struct FixedJitter(f64);
 
-    impl JitterSource for FixedJitter {
+    impl Rng for FixedJitter {
+        fn next_u64(&mut self) -> u64 {
+            0
+        }
+
         fn next_fraction(&mut self) -> f64 {
             self.0
         }

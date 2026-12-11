@@ -4,8 +4,8 @@ use crate::trace::{Event, Saga, answer_of, observing};
 use crate::{
     IDENTITY_DELETE_JOB_TYPE, IdentityAccountDeleter, IdentityDeletionError, PostgresErasureStore,
 };
+use baukit_core::clock::{Clock, SystemClock};
 use baukit_jobs::{ClaimedJob, JobCancellation, JobError, JobHandler, PostgresJobStore};
-use jiff::Timestamp;
 
 use serde::Deserialize;
 use uuid::Uuid;
@@ -42,14 +42,14 @@ pub fn parse_payload(value: &serde_json::Value, provider_id: &str) -> Result<Pay
 
 /// Lease-aware identity deletion handler. WorkerRunner supplies retry backoff.
 #[derive(Clone)]
-pub struct IdentityDeletionHandler<D> {
-    store: PostgresErasureStore,
+pub struct IdentityDeletionHandler<D, C = SystemClock> {
+    store: PostgresErasureStore<C>,
     provider_id: String,
     deleter: D,
 }
-impl<D: IdentityAccountDeleter> IdentityDeletionHandler<D> {
-    /// Registers the provider used by the producer.
-    pub fn new(store: PostgresErasureStore, provider_id: String, deleter: D) -> Self {
+impl<D: IdentityAccountDeleter, C: Clock> IdentityDeletionHandler<D, C> {
+    /// Registers the provider used by the producer. The handler reads time from the store's clock.
+    pub fn new(store: PostgresErasureStore<C>, provider_id: String, deleter: D) -> Self {
         Self {
             store,
             provider_id,
@@ -57,7 +57,7 @@ impl<D: IdentityAccountDeleter> IdentityDeletionHandler<D> {
         }
     }
 }
-impl<D: IdentityAccountDeleter> IdentityDeletionHandler<D> {
+impl<D: IdentityAccountDeleter, C: Clock> IdentityDeletionHandler<D, C> {
     /// Fails the operation of a payload the worker will never run, so nothing waits on it.
     /// A store failure is retryable, so a later attempt records the failure again.
     async fn reject_payload(&self, job: &ClaimedJob, error: JobError) -> JobError {
@@ -105,7 +105,7 @@ impl<D: IdentityAccountDeleter> IdentityDeletionHandler<D> {
     }
 }
 
-impl<D> IdentityDeletionHandler<D> {
+impl<D, C: Clock> IdentityDeletionHandler<D, C> {
     /// `Claim` and `WorkerDelete` for an attempt whose request reached the provider, on
     /// `conn` when the attempt's outcome commits there. The claim is logged with the answer,
     /// because a deferred job consumes no attempt and the model has no step for it.
@@ -141,7 +141,7 @@ fn recoverable_operation_id(value: &serde_json::Value) -> Option<Uuid> {
     value.get("operationId")?.as_str()?.parse().ok()
 }
 
-impl<D: IdentityAccountDeleter> JobHandler for IdentityDeletionHandler<D> {
+impl<D: IdentityAccountDeleter, C: Clock> JobHandler for IdentityDeletionHandler<D, C> {
     fn job_types(&self) -> &'static [&'static str] {
         &[IDENTITY_DELETE_JOB_TYPE]
     }
@@ -155,7 +155,7 @@ impl<D: IdentityAccountDeleter> JobHandler for IdentityDeletionHandler<D> {
     }
 }
 
-impl<D: IdentityAccountDeleter> IdentityDeletionHandler<D> {
+impl<D: IdentityAccountDeleter, C: Clock> IdentityDeletionHandler<D, C> {
     async fn delete_identity(
         &self,
         job: &ClaimedJob,
@@ -234,12 +234,17 @@ impl<D: IdentityAccountDeleter> IdentityDeletionHandler<D> {
             .await
             .map_err(|_| JobError::retryable("erasure completion database unavailable"))?;
         let owned = PostgresJobStore::new(self.store.pool().clone())
-            .complete_lease_in_transaction(&mut transaction, cancellation.lease(), Timestamp::now())
+            .complete_lease_in_transaction(
+                &mut transaction,
+                cancellation.lease(),
+                self.store.clock().now(),
+            )
             .await
             .map_err(|_| JobError::retryable("erasure completion job store unavailable"))?;
         if !owned {
             return Err(JobError::retryable("erasure completion lease lost"));
         }
+        crate::store::assert_identity_erased(answer, "worker");
         self.store
             .complete(&mut transaction, payload.operation_id)
             .await

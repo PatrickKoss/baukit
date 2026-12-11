@@ -13,6 +13,13 @@ come from the application.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=error-ratio expect="> 0.05"
+sum by (backend) (rate(traefik_service_requests_total{code=~"5.."}[5m]))
+/ sum by (backend) (rate(traefik_service_requests_total[5m]))
+```
+
 ```bash
 kubectl -n <namespace> get pods,endpoints <name>
 kubectl -n <namespace> logs deploy/<name> --since=15m

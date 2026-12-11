@@ -1,9 +1,6 @@
 //! RFC 9116 `security.txt`: the `Expires` window `baukit new` writes and `baukit check` enforces.
 
-use std::{
-    fmt,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::fmt;
 
 use anyhow::{Context, Result, ensure};
 
@@ -60,10 +57,7 @@ impl CivilDate {
     ///
     /// Fails when the system clock is before 1970.
     pub fn today() -> Result<Self> {
-        let seconds = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .context("system clock is before 1970")?
-            .as_secs();
+        let seconds = crate::clock::unix_seconds()?;
         let days = i64::try_from(seconds / SECONDS_PER_DAY).context("system clock overflow")?;
         Ok(Self::from_days(days))
     }

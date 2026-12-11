@@ -1,4 +1,8 @@
 --------------------------- MODULE MembershipCache ---------------------------
+\* M-08: organization membership cached per replica.
+\* Guards: rust/crates/baukit-suite/src/platform/plan_organization.rs
+\* Mutant: models/MembershipCache/MembershipCache.tla: `(Design # "fixed" \/ x.epoch = epoch[r])` -> `(Design # "fixed" \/ TRUE)`
+\* Synced: 9e8376f60b1ede4589a89ada8c29132e4b862ce6
 (* Organization membership cached per replica, a hub that removes members or
    changes their role, and optional event delivery. See README.md for the
    mapping to baukit-suite plan_organization.rs. *)

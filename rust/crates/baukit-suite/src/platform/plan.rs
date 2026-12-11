@@ -416,7 +416,7 @@ impl<T: TicketSource, J: TicketJwksSource, K: Clock + Clone + 'static> Entitleme
 
 /// Hub mode: `refresh` verifies a fresh ticket and stores it in the cache,
 /// `current` reads through the cache, and credits come from the hub wallet.
-pub struct HubAccountPlan<C, V, R, G = NoOrganizationGrants, K = SystemPlatformClock> {
+pub struct HubAccountPlan<C, V, R, G = NoOrganizationGrants, K = SystemClock> {
     product_id: String,
     source: Arc<V>,
     cache: Arc<C>,
@@ -461,12 +461,12 @@ impl<C: EntitlementCache, V: ClaimsSource, R: Credits> HubAccountPlan<C, V, R> {
             credits,
             plans_url: plans_url.into(),
             organizations: None,
-            clock: Arc::new(SystemPlatformClock),
+            clock: Arc::new(SystemClock),
             membership_trace: MembershipTrace::disabled(),
         })
     }
 }
-impl<C: EntitlementCache, V: ClaimsSource, R: Credits, G: OrganizationGrants, K: PlatformClock>
+impl<C: EntitlementCache, V: ClaimsSource, R: Credits, G: OrganizationGrants, K: Clock>
     HubAccountPlan<C, V, R, G, K>
 {
     /// Enables organization subjects. `HubOrganizations` needs `organizations:read`.
@@ -497,7 +497,7 @@ impl<C: EntitlementCache, V: ClaimsSource, R: Credits, G: OrganizationGrants, K:
     }
     /// Replaces the clock behind organization cache expiry and free snapshots.
     #[must_use]
-    pub fn with_clock<N: PlatformClock>(self, clock: Arc<N>) -> HubAccountPlan<C, V, R, G, N> {
+    pub fn with_clock<N: Clock>(self, clock: Arc<N>) -> HubAccountPlan<C, V, R, G, N> {
         HubAccountPlan {
             organizations: self
                 .organizations
@@ -528,7 +528,7 @@ impl<C: EntitlementCache, V: ClaimsSource, R: Credits, G: OrganizationGrants, K:
             .ok_or(PlanError::OrganizationNotAccessible)
     }
 }
-impl<C: EntitlementCache, V: ClaimsSource, R: Credits, G: OrganizationGrants, K: PlatformClock>
+impl<C: EntitlementCache, V: ClaimsSource, R: Credits, G: OrganizationGrants, K: Clock>
     HubAccountPlan<C, V, R, G, K>
 {
     /// A free answer supersedes a cached paid snapshot, so it takes the next
@@ -588,8 +588,8 @@ impl<C: EntitlementCache, V: ClaimsSource, R: Credits, G: OrganizationGrants, K:
         ))
     }
 }
-impl<C: EntitlementCache, V: ClaimsSource, R: Credits, G: OrganizationGrants, K: PlatformClock>
-    AccountPlan for HubAccountPlan<C, V, R, G, K>
+impl<C: EntitlementCache, V: ClaimsSource, R: Credits, G: OrganizationGrants, K: Clock> AccountPlan
+    for HubAccountPlan<C, V, R, G, K>
 {
     fn mode(&self) -> PlanMode {
         PlanMode::Hub

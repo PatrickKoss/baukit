@@ -7,7 +7,7 @@ use std::{
 use anyhow::Result;
 use baukit_cli::{
     NewOptions, architecture,
-    check::{CheckOptions, CheckRequest, run_check},
+    check::{CheckOptions, CheckRequest, GitHistory, model_drift, run_check},
     cli::{
         CheckCommand, Cli, Commands, ComplianceCommand, EvidenceCommand, GenerateCommand,
         InventoryCommand, ModelsCommand, NewCommand, PolicyCheckCommand, PolicyCommand,
@@ -15,7 +15,7 @@ use baukit_cli::{
     compliance::{inventory::init as init_inventory, render as render_compliance, write_oscal},
     doctor,
     evidence::{CosignSigner, EvidenceRequest, GhReleaseAssets},
-    generate_dockerfile, generate_gitops, generate_new, generate_openapi_client,
+    generate_dockerfile, generate_flags, generate_gitops, generate_new, generate_openapi_client,
     generate_scaffolds,
     models::{
         CollectRequest, ModelCheckRequest, TlcSource, check as check_models, check_golden, collect,
@@ -63,6 +63,10 @@ fn main() -> ExitCode {
                     out,
                 },
         } => models_trace(dir, models, out),
+        Commands::Models {
+            command: ModelsCommand::Stale { root },
+        } => report(model_drift(&root, &GitHistory { root: &root })),
+        Commands::Observe(command) => report(baukit_cli::observe::run(&command)),
         Commands::Architecture(command) => findings_report(architecture::run(
             &command.root,
             &command.out,
@@ -228,6 +232,14 @@ fn generate(command: &GenerateCommand) -> Result<Vec<String>> {
     match *command {
         GenerateCommand::Dockerfile { check } => {
             let paths = generate_dockerfile(&env::current_dir()?, check)?;
+            let verb = if check { "checked" } else { "generated" };
+            Ok(paths
+                .iter()
+                .map(|path| format!("{verb} {}", path.display()))
+                .collect())
+        }
+        GenerateCommand::Flags { check } => {
+            let paths = generate_flags(&env::current_dir()?, check)?;
             let verb = if check { "checked" } else { "generated" };
             Ok(paths
                 .iter()

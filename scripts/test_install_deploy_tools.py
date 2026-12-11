@@ -34,8 +34,12 @@ REQUIRED_TOOLS = {
     "yamllint",
     "kubectl",
     "tla2tools",
+    "apalache",
+    "z3",
     "ktlint",
     "detekt",
+    "oasdiff",
+    "mcp-grafana",
 }
 REQUIRED_PLATFORMS = {"linux-amd64", "linux-arm64", "darwin-arm64"}
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -154,6 +158,22 @@ class InstallDeployToolsTest(InstallerFixture):
         self.assertIn("installed demo 1.2.3", result.stdout)
         self.assertEqual(self.installed_output("demo"), "fake 1.2.3\n")
         self.assertTrue((self.tools_dir / "markers" / "demo").read_text().startswith("1.2.3 "))
+
+    def test_platform_names_map_the_whole_platform_into_the_url(self) -> None:
+        url, digest = self.publish("demo-linux_all.tar.gz", tarball("demo", fake_tool("1.2.3")))
+        self.write_manifest(
+            "[tools.demo]\n"
+            'version = "1.2.3"\n'
+            f'url = "{url.replace("linux_all", "{platform}")}"\n'
+            'member = "demo"\n'
+            f'platform_names = {{ {PLATFORM} = "linux_all" }}\n'
+            f'sha256 = {{ {PLATFORM} = "{digest}" }}\n'
+        )
+
+        result = self.run_installer()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.installed_output("demo"), "fake 1.2.3\n")
 
     def test_installs_bare_binary(self) -> None:
         url, digest = self.publish("raw", fake_tool("9.9.9"))
@@ -321,10 +341,12 @@ class ManifestTest(unittest.TestCase):
         self.assertTrue(set(self.manifest["platforms"]) >= REQUIRED_PLATFORMS)
         for name, tool in tools.items():
             with self.subTest(tool=name):
-                self.assertRegex(tool["version"], r"^[0-9]+\.[0-9]+\.[0-9]+$")
                 if "requirements" in tool:
+                    # z3-solver releases carry four version parts, such as 5.5.0.0.
+                    self.assertRegex(tool["version"], r"^[0-9]+(\.[0-9]+){2,3}$")
                     self.assertTrue(all("--hash=sha256:" in line for line in tool["requirements"]))
                     continue
+                self.assertRegex(tool["version"], r"^[0-9]+\.[0-9]+\.[0-9]+$")
                 self.assertEqual(set(tool["sha256"]), set(self.manifest["platforms"]))
                 self.assertTrue(all(SHA256.fullmatch(value) for value in tool["sha256"].values()))
 

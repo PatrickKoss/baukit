@@ -12,6 +12,12 @@ longer. If attempts run out, the retries turn into failures.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=retry-rate expect="> 1"
+sum by (job_kind) (baukit:worker_job_runs:rate5m{service="<service>", environment="<environment>", outcome="retry"})
+```
+
 Retry rate next to success rate:
 
 ```promql

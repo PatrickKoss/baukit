@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## 0.43.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.43.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/a11y-core@0.43.0
+  - @baukit/ui-tokens@0.43.0
+
 ## 0.42.0
 
 ### Minor Changes

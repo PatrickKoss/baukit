@@ -23,6 +23,23 @@ data:
         check_interval: 1s
         limit_percentage: 80
         spike_limit_percentage: 20
+      # Spans come straight from the app pods, so the connection's source IP names the pod.
+      # baukit.workload is the pod's baukit.dev/workload label: <app>-api-primary on Flagger's
+      # primary, <app>-api on the canary. It runs before tail_sampling, which regroups spans by trace.
+      k8sattributes:
+        auth_type: serviceAccount
+        extract:
+          metadata:
+            - k8s.namespace.name
+            - k8s.pod.name
+            - k8s.deployment.name
+          labels:
+            - tag_name: baukit.workload
+              key: baukit.dev/workload
+              from: pod
+        pod_association:
+          - sources:
+              - from: connection
       # Sampling contract: docs/adr/0029-observability-contract.md. Policies are OR'd, and both
       # probabilistic policies hash the trace id with the same salt, so a production trace with
       # protocol events is kept at 25%, not 25% plus 10%.
@@ -95,8 +112,50 @@ data:
       pipelines:
         traces:
           receivers: [otlp]
-          processors: [memory_limiter, tail_sampling, batch]
+          processors: [memory_limiter, k8sattributes, tail_sampling, batch]
           exporters: [otlp]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: otel-collector
+  namespace: observability
+  labels:
+    app.kubernetes.io/name: otel-collector
+    app.kubernetes.io/part-of: baukit-platform
+---
+# k8sattributes watches pods to map a span's source IP to its pod, and replicasets to name the
+# pod's Deployment. Tenant pods live in every namespace, so the role is cluster wide.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: otel-collector
+  labels:
+    app.kubernetes.io/name: otel-collector
+    app.kubernetes.io/part-of: baukit-platform
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: otel-collector
+  labels:
+    app.kubernetes.io/name: otel-collector
+    app.kubernetes.io/part-of: baukit-platform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: otel-collector
+subjects:
+  - kind: ServiceAccount
+    name: otel-collector
+    namespace: observability
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -122,7 +181,7 @@ spec:
         app.kubernetes.io/part-of: baukit-platform
     spec:
       priorityClassName: platform-standard
-      automountServiceAccountToken: false
+      serviceAccountName: otel-collector
       terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true

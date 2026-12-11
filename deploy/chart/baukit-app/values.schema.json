@@ -1121,6 +1121,111 @@
       },
       "additionalProperties": false
     },
+    "slo": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "runbookBaseUrl": {
+          "type": "string"
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "availability": {
+          "type": "object",
+          "properties": {
+            "objective": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "exclusiveMaximum": 1
+            }
+          },
+          "required": [
+            "objective"
+          ],
+          "additionalProperties": false
+        },
+        "latency": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]+)?$"
+            },
+            "objective": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "exclusiveMaximum": 1
+            }
+          },
+          "required": [
+            "target",
+            "objective"
+          ],
+          "additionalProperties": false
+        },
+        "routeClasses": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$"
+              },
+              "routes": {
+                "type": "string",
+                "minLength": 1
+              },
+              "availability": {
+                "type": "object",
+                "properties": {
+                  "objective": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "exclusiveMaximum": 1
+                  }
+                },
+                "required": [
+                  "objective"
+                ],
+                "additionalProperties": false
+              },
+              "latency": {
+                "type": "object",
+                "properties": {
+                  "target": {
+                    "type": "string",
+                    "pattern": "^[0-9]+(\\.[0-9]+)?$"
+                  },
+                  "objective": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "exclusiveMaximum": 1
+                  }
+                },
+                "required": [
+                  "target",
+                  "objective"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "name",
+              "routes"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "serviceMonitor": {
       "type": "object",
       "properties": {
@@ -1177,6 +1282,14 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 100
+            },
+            "stepWeights": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              }
             }
           }
         },
@@ -1187,6 +1300,10 @@
             "interval": {
               "type": "string",
               "pattern": "^[0-9]+(ms|s|m|h)$"
+            },
+            "maxBurnRate": {
+              "type": "number",
+              "exclusiveMinimum": 0
             },
             "maxErrorPercent": {
               "type": "number",
@@ -1462,6 +1579,60 @@
             }
           },
           "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "flags": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "replicas": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "podDisruptionBudget": {
+          "$ref": "#/$defs/pdb"
+        },
+        "config": {
+          "type": "string",
+          "minLength": 2
+        },
+        "image": {
+          "$ref": "#/$defs/image"
+        },
+        "ports": {
+          "type": "object",
+          "properties": {
+            "ofrep": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "management": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            }
+          },
+          "required": [
+            "ofrep",
+            "management"
+          ],
+          "additionalProperties": false
+        },
+        "resources": {
+          "$ref": "#/$defs/resources"
+        },
+        "terminationGracePeriodSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "preStopSleepSeconds": {
+          "type": "integer",
+          "minimum": 0
         }
       },
       "additionalProperties": false

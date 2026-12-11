@@ -277,7 +277,7 @@ impl<S: KeySource, C: Clock + Clone + 'static> Inner<S, C> {
     async fn fetch_noting_unknown(&self, key_id: &str) -> Result<Arc<S::Set>, S::Error> {
         let set = self.fetch().await?;
         if set.key(key_id).is_none() {
-            self.lock_unknown().remember(key_id, self.clock.now());
+            self.lock_unknown().remember(key_id, self.clock.instant());
         }
         Ok(set)
     }
@@ -298,7 +298,7 @@ impl<S: KeySource, C: Clock + Clone + 'static> Inner<S, C> {
     }
 
     fn is_known_unknown(&self, key_id: &str) -> bool {
-        self.lock_unknown().contains(key_id, self.clock.now())
+        self.lock_unknown().contains(key_id, self.clock.instant())
     }
 
     fn record(&self, result: LookupResult) {

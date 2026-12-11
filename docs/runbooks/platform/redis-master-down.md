@@ -13,6 +13,12 @@ quotas are not enforced. Reads from replicas still work for clients that use the
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=roles
+count by (role) (redis_instance_info{namespace="platform-redis"})
+```
+
 ```bash
 kubectl -n platform-redis get pods -o wide
 for pod in redis-0 redis-1 redis-2; do

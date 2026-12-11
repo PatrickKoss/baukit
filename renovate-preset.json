@@ -385,6 +385,18 @@
     },
     {
       "customType": "regex",
+      "description": "z3-solver wheels pinned in deploy/tools.toml",
+      "managerFilePatterns": [
+        "/^deploy/tools\\.toml$/"
+      ],
+      "matchStrings": [
+        "\\[tools\\.(?<depName>z3)\\]\\nversion = \"(?<currentValue>[^\"]+)\""
+      ],
+      "packageNameTemplate": "z3-solver",
+      "datasourceTemplate": "pypi"
+    },
+    {
+      "customType": "regex",
       "description": "detekt jar pinned in deploy/tools.toml",
       "managerFilePatterns": [
         "/^deploy/tools\\.toml$/"

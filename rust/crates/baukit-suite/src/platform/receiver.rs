@@ -1,3 +1,4 @@
+use baukit_core::clock::{Clock, SystemClock};
 use std::sync::Arc;
 
 use axum::{
@@ -9,7 +10,7 @@ use axum::{
 };
 use baukit_config::Secret;
 use baukit_core::webhook_signature::verify_webhook_hmac_sha256;
-use baukit_http::ApiError;
+use baukit_http::{ApiError, ErrorEnvelope};
 use sha2::{Digest, Sha256};
 
 use super::*;
@@ -17,7 +18,7 @@ use crate::domain::{SUITE_MAX_BODY_BYTES, signature_timestamp_valid};
 
 const MAX_DELIVERY_ID_BYTES: usize = 256;
 
-pub struct PlatformReceiver<I, H, K = SystemPlatformClock> {
+pub struct PlatformReceiver<I, H, K = SystemClock> {
     decoder: PlatformEventDecoder,
     current_secret: Secret<String>,
     previous_secret: Option<Secret<String>>,
@@ -63,14 +64,14 @@ impl<I: PlatformInbox, H: PlatformEventHandler> PlatformReceiver<I, H> {
             previous_secret,
             inbox,
             handler,
-            clock: Arc::new(SystemPlatformClock),
+            clock: Arc::new(SystemClock),
             body_limit: SUITE_MAX_BODY_BYTES,
         })
     }
 }
-impl<I: PlatformInbox, H: PlatformEventHandler, K: PlatformClock> PlatformReceiver<I, H, K> {
+impl<I: PlatformInbox, H: PlatformEventHandler, K: Clock> PlatformReceiver<I, H, K> {
     #[must_use]
-    pub fn with_clock<C: PlatformClock>(self, clock: Arc<C>) -> PlatformReceiver<I, H, C> {
+    pub fn with_clock<C: Clock>(self, clock: Arc<C>) -> PlatformReceiver<I, H, C> {
         PlatformReceiver {
             decoder: self.decoder,
             current_secret: self.current_secret,
@@ -93,7 +94,7 @@ impl<I: PlatformInbox, H: PlatformEventHandler, K: PlatformClock> PlatformReceiv
     }
 }
 
-pub fn router<I: PlatformInbox, H: PlatformEventHandler, K: PlatformClock>(
+pub fn router<I: PlatformInbox, H: PlatformEventHandler, K: Clock>(
     state: PlatformReceiver<I, H, K>,
 ) -> Router {
     Router::new()
@@ -120,16 +121,16 @@ pub struct PlatformOpenApi;
     ),
     responses(
         (status = 204, description = "Applied, duplicate or unknown event"),
-        (status = 401, description = "Invalid signature headers"),
-        (status = 409, description = "Event ID reused with changed bytes"),
-        (status = 413, description = "Body too large"),
-        (status = 415, description = "JSON content type required"),
-        (status = 422, description = "Invalid event"),
-        (status = 503, description = "Retry after handler or storage failure")
+        (status = 401, description = "Invalid signature headers", body = ErrorEnvelope),
+        (status = 409, description = "Event ID reused with changed bytes", body = ErrorEnvelope),
+        (status = 413, description = "Body too large", body = ErrorEnvelope),
+        (status = 415, description = "JSON content type required", body = ErrorEnvelope),
+        (status = 422, description = "Invalid event", body = ErrorEnvelope),
+        (status = 503, description = "Retry after handler or storage failure", body = ErrorEnvelope)
     ),
     tag = "platform"
 )]
-async fn inbound<I: PlatformInbox, H: PlatformEventHandler, K: PlatformClock>(
+async fn inbound<I: PlatformInbox, H: PlatformEventHandler, K: Clock>(
     State(state): State<PlatformReceiver<I, H, K>>,
     headers: HeaderMap,
     body: Body,

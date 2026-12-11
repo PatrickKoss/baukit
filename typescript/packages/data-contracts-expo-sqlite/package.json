@@ -1,6 +1,6 @@
 {
   "name": "@baukit/data-contracts-expo-sqlite",
-  "version": "0.42.0",
+  "version": "0.43.0",
   "description": "Expo SQLite implementation of the @baukit/data-contracts base storage contracts.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -44,7 +44,8 @@
     "prepare": "pnpm run build",
     "test": "tsc -p tsconfig.test.json && vitest run --config ../../vitest.config.ts && node ../../scripts/test-packed-exports.mjs",
     "lint": "eslint . --max-warnings=0",
-    "format:check": "prettier --check src package.json tsconfig.json tsconfig.test.json"
+    "format:check": "prettier --check src package.json tsconfig.json tsconfig.test.json",
+    "mutate": "../../tools/mutation/node_modules/.bin/stryker run ../../stryker.config.json"
   },
   "devDependencies": {
     "@baukit/data-contracts": "workspace:*",
@@ -53,7 +54,7 @@
     "typescript": "6.0.3"
   },
   "peerDependencies": {
-    "@baukit/data-contracts": "^0.42.0",
+    "@baukit/data-contracts": "^0.43.0",
     "expo-sqlite": "^57.0.3"
   }
 }

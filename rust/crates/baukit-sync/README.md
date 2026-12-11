@@ -20,7 +20,7 @@ should. The clock orders timestamps. It does not choose which record wins.
 A backend that allocates revisions or purges tombstones enables the feature:
 
 ```toml
-baukit-sync = { version = "0.42", features = ["sqlx-postgres"] }
+baukit-sync = { version = "0.43", features = ["sqlx-postgres"] }
 ```
 
 A crate that only needs the clock uses the plain dependency and pulls in no database driver.
@@ -386,6 +386,10 @@ cargo test --manifest-path rust/Cargo.toml -p baukit-sync -- --include-ignored
 They cover monotonic allocation, isolation between owners, rollback returning a revision,
 concurrent writers never sharing one, a tombstoned row pulling back in revision order, and the
 purge-horizon conformance, table ordering, batch limits, skipped busy owners, and the pull guard.
+
+## Runtime assertions
+
+`HybridLogicalClock` checks that each step moves past the previous one (`sync.hlc.never_back`), and `merge_pull_page` checks that the next cursor is not below the window's cursor (`sync.pull.cursor_never_regresses`). A failed `always!` increments `baukit_assertion_failures_total` and logs an error, and the call goes on as before. Tests call `baukit_test::assertions::check()` to fail on it.
 
 ## Metrics
 

@@ -152,3 +152,34 @@ async fn a_failed_inline_attempt_makes_the_job_claimable_at_once() -> Result<(),
     );
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn inline_timeout_schedules_the_released_job_at_the_store_clock() -> Result<(), Box<dyn Error>>
+{
+    let (_container, pool, store, _fake, _service) = fixture().await?;
+    let epoch: jiff::Timestamp = "2031-03-01T00:00:00Z".parse()?;
+    let service = ErasureService::new(
+        store.with_clock(baukit_test::SimClock::starting_at(epoch)),
+        IdentityRetention::Delete {
+            deleter: Arc::new(BlockedDeleter),
+            provider_id: "test".into(),
+            inline_timeout: Duration::from_millis(50),
+            max_attempts: 2,
+        },
+    )?;
+    service
+        .erase("alice", None, "inline-timeout-clock", &Product)
+        .await?;
+    let run_after: jiff_sqlx::Timestamp =
+        sqlx::query_scalar("SELECT run_after FROM job_outbox WHERE status = 'pending'")
+            .fetch_one(&pool)
+            .await?;
+    let run_after = run_after.to_jiff();
+    assert!(run_after >= epoch, "{run_after}");
+    assert!(
+        run_after < epoch.checked_add(jiff::SignedDuration::from_secs(60))?,
+        "{run_after}"
+    );
+    Ok(())
+}

@@ -32,6 +32,8 @@ jobs:
       sqlite: ${{ github.event_name == 'schedule' && 'true' || steps.filter.outputs.sqlite }}
       notifications: ${{ github.event_name == 'schedule' && 'true' || steps.filter.outputs.notifications }}
       platform: ${{ github.event_name == 'schedule' && 'true' || steps.filter.outputs.platform }}
+      runbooks: ${{ github.event_name == 'schedule' && 'true' || steps.filter.outputs.runbooks }}
+      models: ${{ github.event_name == 'schedule' && 'true' || steps.filter.outputs.models }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -91,6 +93,21 @@ jobs:
               - 'typescript/packages/localization-core/**'
               - 'typescript/packages/notifications-core/**'
               - 'typescript/packages/notifications-expo/**'
+            runbooks:
+              - '.github/workflows/ci.yml'
+              - 'deploy/tools.toml'
+              - 'docs/runbooks/**'
+              - 'deploy/observability/alerts/**'
+              - 'deploy/observability-platform/alerts/**'
+              - 'deploy/observability-platform/loki-rules/**'
+              - 'scripts/runbook-queries.sh'
+              - 'scripts/runbook_queries.py'
+            models:
+              - '.github/workflows/ci.yml'
+              - 'deploy/tools.toml'
+              - 'models/**'
+              - 'rust/crates/baukit-sync/**'
+              - 'rust/crates/baukit-jobs/**'
             platform:
               - '**/Cargo.lock'
               - '**/pnpm-lock.yaml'
@@ -354,6 +371,7 @@ jobs:
       - run: scripts/ci-gate.sh --step platform-images
       - run: scripts/ci-gate.sh --step observability-tests
       - run: scripts/ci-gate.sh --step observability-rules
+      - run: scripts/ci-gate.sh --step policy-smt
 
   kyverno-policies:
     name: Kyverno policies
@@ -368,6 +386,40 @@ jobs:
           key: deploy-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/tools.toml') }}
       - run: scripts/install-deploy-tools.sh
       - run: scripts/ci-gate.sh --step kyverno-policies
+
+  runbook-queries:
+    name: Runbook queries
+    needs: native-changes
+    if: needs.native-changes.outputs.runbooks == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/ci-gate.sh --step runbook-queries
+
+  openapi-breaking:
+    name: Breaking OpenAPI changes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools
+          key: deploy-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/tools.toml') }}
+      - run: scripts/install-deploy-tools.sh
+      - run: scripts/ci-gate.sh --step openapi-breaking
+      - name: Upload the breaking-change report
+        if: ${{ always() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: openapi-breaking
+          if-no-files-found: warn
+          retention-days: 7
+          path: .ci-gate/openapi-breaking.md
 
   platform-e2e:
     name: Platform e2e
@@ -584,6 +636,51 @@ jobs:
       - env:
           BAUKIT_GATE_BASE: ${{ github.event.pull_request.base.sha }}
         run: scripts/ci-gate.sh --step proof-mutants
+  mutants:
+    name: Mutants of changed code
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read # checkout
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.0"
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          version: 2026.8.11
+          cache: true
+          install_args: rust node cargo:cargo-mutants cargo:cargo-nextest
+      # The newest nightly timing per language; without one the steps defer.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci-gate/mutants/timing.json
+          key: mutants-timing-rust-main-${{ github.run_id }}
+          restore-keys: mutants-timing-rust-main-
+      - env:
+          BAUKIT_GATE_BASE: ${{ github.event.pull_request.base.sha }}
+        run: scripts/ci-gate.sh --step mutants
+      - run: rm -f .ci-gate/mutants/timing.json
+      - name: Enable pinned pnpm
+        working-directory: typescript
+        run: |
+          npm install --global corepack@0.36.0
+          corepack enable
+          corepack install
+      - run: corepack pnpm --dir typescript install --frozen-lockfile
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci-gate/mutants/timing.json
+          key: mutants-timing-ts-main-${{ github.run_id }}
+          restore-keys: mutants-timing-ts-main-
+      - env:
+          BAUKIT_GATE_BASE: ${{ github.event.pull_request.base.sha }}
+        run: scripts/ci-gate.sh --step ts-mutants
   models:
     name: TLA+ models
     runs-on: ubuntu-latest
@@ -598,6 +695,28 @@ jobs:
           distribution: temurin
           java-version: "25.0.4+101.0.LTS"
       - run: scripts/ci-gate.sh --step models
+
+  models-inductive:
+    name: TLA+ inductive invariants
+    needs: native-changes
+    if: needs.native-changes.outputs.models == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools
+          key: deploy-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/tools.toml') }}
+      # mise lists this Temurin build as 25.0.4.1+1.0.LTS and cannot resolve the mise.toml pin on a fresh runner.
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version: "25.0.4+101.0.LTS"
+      - run: scripts/install-deploy-tools.sh
+      - run: scripts/ci-gate.sh --step models-inductive
 
   model-traces:
     name: TLA+ trace validation

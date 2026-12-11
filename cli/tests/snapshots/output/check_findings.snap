@@ -1,0 +1,15 @@
+---
+source: tests/check_output.rs
+expression: output
+---
+exit: 1
+--- stdout
+file-size: src/big.rs: 1001 lines exceeds the limit of 1000; split the file
+suppressions: src/lib.rs:1: `#[allow]` without `reason = "..."`
+suppressions: baukit-check.toml: rust-allow count 1 exceeds max 0; remove suppressions instead of raising the max
+agent-docs: CLAUDE.md: managed agent-rules block is missing; run `baukit check agent-docs --fix`
+agent-docs: AGENTS.md: missing; it must be a symlink to CLAUDE.md
+file-size: 1 finding
+suppressions: 2 findings
+agent-docs: 2 findings
+--- stderr

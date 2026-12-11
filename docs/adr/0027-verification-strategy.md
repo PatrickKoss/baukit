@@ -23,6 +23,8 @@ of property instead, and a proof that no gate runs does not count.
 | A pure kernel holds for every input within stated bounds, with no panic or overflow | Kani | `#[kani::proof]` harnesses under `cfg(kani)` in the crate that owns the kernel | `kani` |
 | A kernel holds over traces of any length | Verus, on a twin of the production kernel | `rust/verus`, linked to production by `rust/verus/equivalence` | `verus` |
 | A protocol invariant holds over every interleaving | TLA+ checked by TLC | `models/<Name>/` | `models` |
+| An invariant holds for any trace length | Apalache, proving the invariant inductive | `IndInv` in `models/<Name>/<Name>.tla`, run by `models/apalache.sh` | `models-inductive` |
+| A declarative policy admits no forbidden request | Z3, on an encoding of the policy and the objects it governs | `deploy/platform/lint/policy-smt` | `policy-smt` |
 | A store or cache with I/O matches a reference on random inputs | proptest | crate `tests/` | `rust-tests` |
 | A TypeScript lifecycle or client holds on random inputs and async interleavings | fast-check | `*.property.test.ts` in the package | `ts-check` |
 | A decoder of untrusted bytes never panics | cargo-fuzz | `rust/fuzz/fuzz_targets` | `fuzz` |
@@ -64,6 +66,16 @@ the production function it checks in a `Guards:` line, and at least one change
 to that function it must catch in a `Mutant:` line. The grammar is in
 [verification targets](../verification.md#proof-headers).
 
+TLA+ models and SMT checks carry the same lines under an `M-` or `S-` plan id,
+with repo paths in place of function paths.
+
+TLC checks a model only up to its constants. Apalache shows that `IndInv`
+holds in the initial states and is kept by every step, so it holds at any
+depth. A model whose invariant needs that proof states `IndInv`. The SMT checks
+read the committed YAML and the Rust address tables, so a changed policy or a
+new role is checked as written. A check pins the policies it encodes by hash,
+and a changed policy fails it until the encoding is updated.
+
 The current list of harnesses, twins and models with their bounds is in
 [verification targets](../verification.md) and [`models/README.md`](../../models/README.md).
 
@@ -71,8 +83,9 @@ The current list of harnesses, twins and models with their bounds is in
 
 Products pick tools from the same table, for their critical kernels only. A
 product has at most 8 Kani harnesses, 2 Verus twins, 6 fuzz targets and 2 TLA+
-models. Baukit owns these caps and a product cannot raise them. A higher cap is
-a baukit change that names the threat the extra proof covers.
+models. A product may raise a cap in `[proofs.caps]` of `baukit.toml` with a
+`reason` that names the threat the extra proof covers. `baukit check proofs`
+counts every bundled TLA+ module that declares its own state as one model.
 
 The PR proof lane of a product stays under 5 minutes: 60 seconds per Kani
 harness and 20 to 30 seconds per fuzz target. Longer runs are nightly. Most
@@ -91,6 +104,12 @@ needed, because ..." in the product's threat model is a valid answer.
   proptests and the equivalence Kani harnesses.
 - The `models` step runs `models/check.sh`, which fails when a fixed config
   finds a violation or a `_current` config finds none.
+- The `models-inductive` step runs `models/apalache.sh`. It fails when an
+  `IndInv` is not inductive or does not imply the safety invariant, when the
+  inductive initial states are empty, or when a weakened `IndInv` still passes.
+- The `policy-smt` step runs the Z3 checks and their known-bad fixtures. It
+  fails when a query is satisfiable, that is when a role or policy admits a
+  forbidden request.
 - The `vectors` step runs `scripts/regenerate-vectors.py --check`.
 - The `fuzz` step runs every target through `scripts/fuzz.sh` for 30
   seconds, or for its seconds in `rust/fuzz/budgets.txt`: 20 for targets that
@@ -108,8 +127,24 @@ Maintainers know which tool to reach for and what it proves. Formal steps add
 pinned toolchains (Kani, Verus, a TLA+ jar from `deploy/tools.toml`) and run
 time, so the gate selects them by changed paths. A twin can drift from
 production in ways the equivalence tests miss, and a model can drift from the
-code it abstracts. Creusot and Aeneas are not used: they cover the same ground
-as Verus here with less tooling.
+code it abstracts. Creusot is not used: it covers the same ground as Verus
+here with less tooling.
+
+Rejected tools:
+
+- Lean and Rocq: a proof assistant proves more, but every lemma is written by
+  hand and the proofs sit apart from the Rust. Verus proves the kernels baukit
+  has at a fraction of that cost.
+- Aeneas: it translates Rust to Lean, so it brings the Lean cost, and it
+  handles a smaller part of Rust than Verus.
+- TLAPS: hand-written TLA+ proofs. Apalache proves the same inductive
+  invariants with a solver and no proof script.
+- hax: it extracts Rust to F* or Rocq for cryptographic code. Baukit uses
+  audited crates for cryptography and has no such kernel to prove.
+
+Revisit this choice when baukit adopts a central authorization policy language,
+such as Cedar, whose analysis wants its own SMT encoding or proof tool, or when
+a kernel needs a property Verus cannot express.
 
 ## History
 
@@ -124,3 +159,6 @@ as Verus here with less tooling.
   `Guards:` and `Mutant:` lines.
 - 2026-12-11: protocol events reach production traces as span events in every build;
   the NDJSON sinks stay test-only, and sampling follows ADR 0029.
+- 2026-12-11: Apalache proves the JobLease and SyncPull invariants inductive,
+  Z3 checks the platform RBAC and egress policies, models and SMT checks carry
+  proof headers, and products may raise the caps with a reason.

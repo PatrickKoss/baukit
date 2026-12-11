@@ -230,3 +230,37 @@ async fn provider_failure_never_produces_a_completed_data_subject_receipt() -> T
     );
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn operation_purge_time_follows_the_store_clock() -> TestResult {
+    let f = Fixture::new(false).await?;
+    let epoch: Timestamp = "2031-03-01T00:00:00Z".parse()?;
+    let store = f.store_on_clock(baukit_test::SimClock::starting_at(epoch))?;
+    let request = normalize_request(
+        &serde_json::from_value(request_body(&["erase@example.invalid"]))?,
+        &Limits::default(),
+        &[IdentifierType::Email],
+    )?;
+    let operation = store
+        .start_erasure(
+            "privacy",
+            "clock-purge-key-0001",
+            &request,
+            f.product.as_ref(),
+        )
+        .await?;
+    let purge_after: jiff_sqlx::Timestamp =
+        sqlx::query_scalar("SELECT purge_after FROM data_subject_operations WHERE id = $1")
+            .bind(operation.operation_id)
+            .fetch_one(&f.pool)
+            .await?;
+    let expected = epoch.checked_add(SignedDuration::from_hours(24 * 400))?;
+    let purge_after = purge_after.to_jiff();
+    assert!(purge_after >= expected, "{purge_after}");
+    assert!(
+        purge_after < expected.checked_add(SignedDuration::from_secs(60))?,
+        "{purge_after}"
+    );
+    Ok(())
+}

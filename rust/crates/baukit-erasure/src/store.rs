@@ -1,4 +1,4 @@
-use crate::kernel::{ReplayDecision, replay_decision};
+use crate::kernel::{DeletionAnswer, ReplayDecision, replay_decision};
 use crate::metrics::{Step, record_result};
 use crate::trace::{ErasureTrace, Event};
 use crate::{IDENTITY_DELETE_JOB_TYPE, IdentityAccountDeleter, IdentityDeletionError};
@@ -9,8 +9,10 @@ use axum::{
 };
 use baukit_audit::{AuditAction, AuditError, NoAuditEvents, TransactionalAuditEvents};
 use baukit_config::Secret;
+use baukit_core::clock::{Clock, SystemClock};
 use baukit_http::{ApiError, IdempotencyKeyRule};
 use baukit_jobs::{NewJob, PostgresJobStore};
+use baukit_trace::{always, reachable};
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::ToSqlx;
 use serde::{Deserialize, Serialize};
@@ -195,8 +197,9 @@ impl ProductErasure for dyn DynProductErasure {
 }
 /// PostgreSQL receipt and fence store. Products apply the reference migration.
 #[derive(Clone)]
-pub struct PostgresErasureStore {
+pub struct PostgresErasureStore<C = SystemClock> {
     pool: PgPool,
+    clock: C,
     hash_key: Arc<Secret<String>>,
     /// Keys from before a rotation, read until every row moved to `hash_key`.
     retired_keys: Arc<[Secret<String>]>,
@@ -234,10 +237,39 @@ impl PostgresErasureStore {
         crate::metrics::describe();
         Ok(Self {
             pool,
+            clock: SystemClock,
             hash_key: Arc::new(hash_key),
             retired_keys: Arc::from(retired),
             trace: ErasureTrace::disabled(),
         })
+    }
+}
+impl<C: Clock> PostgresErasureStore<C> {
+    /// Reads completion times, fence times and job schedules from `clock`.
+    #[must_use]
+    pub fn with_clock<D: Clock>(self, clock: D) -> PostgresErasureStore<D> {
+        PostgresErasureStore {
+            pool: self.pool,
+            clock,
+            hash_key: self.hash_key,
+            retired_keys: self.retired_keys,
+            trace: self.trace,
+        }
+    }
+    pub(crate) const fn clock(&self) -> &C {
+        &self.clock
+    }
+    async fn write_fence(
+        &self,
+        connection: &mut PgConnection,
+        subject_hash: &[u8],
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query("INSERT INTO erasure_fences (subject_hash, erased_at) VALUES ($1, $2) ON CONFLICT (subject_hash) DO UPDATE SET erased_at = $2")
+            .bind(subject_hash)
+            .bind(self.clock.now().to_sqlx())
+            .execute(connection)
+            .await?;
+        Ok(())
     }
     /// Emits ErasureSaga trace events for every erase, identity deletion and guarded write
     /// that goes through this store. Without the `trace-validation` feature it changes nothing.
@@ -448,9 +480,10 @@ impl PostgresErasureStore {
     /// Makes a still pending job claimable now.
     pub(crate) async fn release_job(&self, job_id: Uuid) -> Result<(), sqlx::Error> {
         sqlx::query(
-            "UPDATE job_outbox SET run_after = LEAST(run_after, now()) WHERE id = $1 AND status = 'pending'",
+            "UPDATE job_outbox SET run_after = LEAST(run_after, $2) WHERE id = $1 AND status = 'pending'",
         )
         .bind(job_id)
+        .bind(self.clock.now().to_sqlx())
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -476,12 +509,17 @@ impl PostgresErasureStore {
         let outcome = ErasureOutcome {
             status: ErasureState::Completed,
             operation_id,
-            completed_at: Some(Timestamp::now()),
+            completed_at: Some(self.clock.now()),
         };
         let response: Value = sqlx::query_scalar("UPDATE erasure_operations SET state = 'completed', completed_at = COALESCE(completed_at, $2), response = CASE WHEN state = 'completed' THEN response ELSE $3 END WHERE id = $1 RETURNING response")
             .bind(operation_id).bind(outcome.completed_at.map(ToSqlx::to_sqlx)).bind(serde_json::to_value(&outcome)?)
             .fetch_one(&mut **transaction).await?;
-        Ok(serde_json::from_value(response)?)
+        let completed: ErasureOutcome = serde_json::from_value(response)?;
+        always!(
+            completed.status == ErasureState::Completed && completed.operation_id == operation_id,
+            "erasure.saga.steps_forward"
+        );
+        Ok(completed)
     }
     pub(crate) async fn fail(&self, operation_id: Uuid) -> Result<bool, ErasureError> {
         let failed = sqlx::query("UPDATE erasure_operations SET state = 'failed', response = jsonb_build_object('status', 'failed', 'operationId', id) WHERE id = $1 AND state = 'pending'")
@@ -490,6 +528,16 @@ impl PostgresErasureStore {
             .await?;
         Ok(failed.rows_affected() > 0)
     }
+}
+/// `CompletedMeansErased` of `models/ErasureSaga`: an operation completes
+/// only on a provider answer that says the account is gone.
+pub(crate) fn assert_identity_erased(answer: Option<DeletionAnswer>, path: &'static str) {
+    let erased = matches!(
+        answer,
+        Some(DeletionAnswer::Deleted | DeletionAnswer::MissingAccount)
+    );
+    always!(erased, "erasure.saga.completed_means_erased", { path: path });
+    reachable!("erasure.saga.identity_completed", { path: path });
 }
 fn keyed_hash(secret: &Secret<String>, domain: &[u8], input: &str) -> Vec<u8> {
     let key = hmac::Key::new(hmac::HMAC_SHA256, secret.expose().as_bytes());
@@ -535,7 +583,7 @@ async fn lock_all(
 /// [`ErasureError::ProfileErased`] when the session is fenced, and
 /// [`ErasureError::Database`] when the fence query fails.
 pub async fn reject_fenced_subject(
-    store: &PostgresErasureStore,
+    store: &PostgresErasureStore<impl Clock>,
     subject: &str,
     authenticated_at: Option<Timestamp>,
 ) -> Result<(), ErasureError> {
@@ -571,15 +619,18 @@ pub enum IdentityRetention<D> {
 /// `A` records a `subject_erased` audit entry in the erasure transaction; see
 /// [`Self::with_audit_events`].
 #[derive(Clone)]
-pub struct ErasureService<D, A = NoAuditEvents> {
-    store: PostgresErasureStore,
+pub struct ErasureService<D, A = NoAuditEvents, C = SystemClock> {
+    store: PostgresErasureStore<C>,
     identity_retention: IdentityRetention<D>,
     audit: A,
 }
-impl<D, A> ErasureService<D, A> {
+impl<D, A, C> ErasureService<D, A, C> {
     /// Records every erasure through `audit`, in the same transaction as the erasure.
     #[must_use]
-    pub fn with_audit_events<B: TransactionalAuditEvents>(self, audit: B) -> ErasureService<D, B> {
+    pub fn with_audit_events<B: TransactionalAuditEvents>(
+        self,
+        audit: B,
+    ) -> ErasureService<D, B, C> {
         ErasureService {
             store: self.store,
             identity_retention: self.identity_retention,
@@ -591,7 +642,13 @@ impl<D, A> ErasureService<D, A> {
         &self.audit
     }
 }
-impl<D: IdentityAccountDeleter> ErasureService<D> {
+impl<D, A, C: Clock> ErasureService<D, A, C> {
+    /// The clock the service and its store read time from.
+    pub const fn clock(&self) -> &C {
+        self.store.clock()
+    }
+}
+impl<D: IdentityAccountDeleter, C: Clock> ErasureService<D, NoAuditEvents, C> {
     /// Builds a service with an explicit identity retention mode.
     /// Delete mode requires a nonempty provider id, nonzero timeout and attempts.
     ///
@@ -600,7 +657,7 @@ impl<D: IdentityAccountDeleter> ErasureService<D> {
     /// [`ErasureError::Configuration`] in delete mode with a blank provider id, zero inline
     /// timeout, or zero max attempts.
     pub fn new(
-        store: PostgresErasureStore,
+        store: PostgresErasureStore<C>,
         identity_retention: IdentityRetention<D>,
     ) -> Result<Self, ErasureError> {
         if let IdentityRetention::Delete {
@@ -620,9 +677,9 @@ impl<D: IdentityAccountDeleter> ErasureService<D> {
         })
     }
 }
-impl<D: IdentityAccountDeleter, A: TransactionalAuditEvents> ErasureService<D, A> {
+impl<D: IdentityAccountDeleter, A: TransactionalAuditEvents, C: Clock> ErasureService<D, A, C> {
     /// Receipt and fence store for status handlers and subject resolution.
-    pub fn store(&self) -> &PostgresErasureStore {
+    pub fn store(&self) -> &PostgresErasureStore<C> {
         &self.store
     }
     /// Readiness check for the identity provider in delete mode. Register it with the
@@ -681,8 +738,7 @@ impl<D: IdentityAccountDeleter, A: TransactionalAuditEvents> ErasureService<D, A
             .bind(outcome.operation_id).bind(&subject_hash).bind(key_hash)
             .bind(serde_json::to_value(&outcome)?)
             .execute(&mut **transaction).await?;
-        sqlx::query("INSERT INTO erasure_fences (subject_hash, erased_at) VALUES ($1, now()) ON CONFLICT (subject_hash) DO UPDATE SET erased_at = now()")
-            .bind(subject_hash).execute(&mut **transaction).await?;
+        self.store.write_fence(transaction, &subject_hash).await?;
         self.record_erased(transaction, subject, outcome.operation_id, false)
             .await?;
         if let IdentityRetention::Delete {
@@ -693,10 +749,11 @@ impl<D: IdentityAccountDeleter, A: TransactionalAuditEvents> ErasureService<D, A
         {
             PostgresJobStore::new(self.store.pool.clone()).enqueue_in_transaction(
                 transaction,
-                NewJob::new(
+                NewJob::new_at(
                     IDENTITY_DELETE_JOB_TYPE,
                     serde_json::json!({"subject": subject, "providerId": provider_id, "operationId": outcome.operation_id}),
                     *max_attempts,
+                    self.store.clock().now(),
                 ).idempotency_key(outcome.operation_id.to_string()),
             ).await?;
             Ok(outcome)
@@ -790,10 +847,9 @@ impl<D: IdentityAccountDeleter, A: TransactionalAuditEvents> ErasureService<D, A
             sqlx::query("INSERT INTO erasure_operations (id, subject_hash, key_hash, state, response) VALUES ($1, $2, $3, 'pending', $4)")
             .bind(outcome.operation_id).bind(&subject_hash).bind(key_hash).bind(serde_json::to_value(&outcome)?)
             .execute(&mut *transaction).await?;
-            sqlx::query("INSERT INTO erasure_fences (subject_hash, erased_at) VALUES ($1, now()) ON CONFLICT (subject_hash) DO UPDATE SET erased_at = now()")
-            .bind(subject_hash)
-            .execute(&mut *transaction)
-            .await?;
+            self.store
+                .write_fence(&mut transaction, &subject_hash)
+                .await?;
             self.record_erased(&mut transaction, subject, outcome.operation_id, true)
                 .await?;
             let IdentityRetention::Delete {
@@ -811,12 +867,13 @@ impl<D: IdentityAccountDeleter, A: TransactionalAuditEvents> ErasureService<D, A
                 return Ok(completed);
             };
             let payload = serde_json::json!({"subject": subject, "providerId": provider_id, "operationId": outcome.operation_id});
+            let now = self.store.clock().now();
             let job = PostgresJobStore::new(self.store.pool.clone())
                 .enqueue_in_transaction(
                     &mut transaction,
-                    NewJob::new(IDENTITY_DELETE_JOB_TYPE, payload, *max_attempts)
+                    NewJob::new_at(IDENTITY_DELETE_JOB_TYPE, payload, *max_attempts, now)
                         .idempotency_key(outcome.operation_id.to_string())
-                        .run_after(reservation_end(*inline_timeout)?),
+                        .run_after(reservation_end(now, *inline_timeout)?),
                 )
                 .await?
                 .job;
@@ -851,19 +908,18 @@ impl<D: IdentityAccountDeleter, A: TransactionalAuditEvents> ErasureService<D, A
         };
         Ok(self
             .audit
-            .record_in(connection, action, Timestamp::now())
+            .record_in(connection, action, self.store.clock().now())
             .await?)
     }
 }
 
 /// Keeps workers off a job while its inline attempt runs without a database lock.
-fn reservation_end(inline_timeout: Duration) -> Result<Timestamp, ErasureError> {
+fn reservation_end(now: Timestamp, inline_timeout: Duration) -> Result<Timestamp, ErasureError> {
     let reserved = inline_timeout
         .checked_add(INLINE_RESERVATION_MARGIN)
         .and_then(|reserved| SignedDuration::try_from(reserved).ok())
         .ok_or(ErasureError::Configuration)?;
-    Timestamp::now()
-        .checked_add(reserved)
+    now.checked_add(reserved)
         .map_err(|_| ErasureError::Configuration)
 }
 

@@ -11,6 +11,12 @@ Kernel and library security updates are installed but not running.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=reboot-required expect="> 0"
+max by (node) (kured_reboot_required)
+```
+
 ```bash
 kubectl -n kured logs -l app.kubernetes.io/name=kured --since=48h | grep -iE 'reboot|blocked|lock'
 kubectl -n kured get ds kured -o jsonpath='{.metadata.annotations}'

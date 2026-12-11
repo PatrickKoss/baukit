@@ -11,6 +11,12 @@ Clients fail TLS for that host when the certificate expires.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=days-left expect="< 7"
+(min by (cn) (traefik_tls_certs_not_after) - time()) / 86400
+```
+
 ```bash
 echo | openssl s_client -connect <host>:443 -servername <cn> 2>/dev/null | openssl x509 -noout -enddate
 kubectl get certificates -A -o wide | grep '<cn>'

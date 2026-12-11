@@ -493,14 +493,14 @@ impl<K: Clock> HubClient<K> {
             .get_or_refresh(|| self.fetch_token(grant, clock.as_ref()))
             .await
             .map_err(token_error)?;
-        if !read.value.needs_refresh(clock.now()) {
+        if !read.value.needs_refresh(clock.instant()) {
             return Ok(read.value.value.clone());
         }
         let read = cache
             .force_refresh(|| self.fetch_token(grant, clock.as_ref()))
             .await
             .map_err(token_error)?;
-        usable_token(&read, clock.now())
+        usable_token(&read, clock.instant())
     }
     /// A new token after the API refused `rejected`. Concurrent callers share
     /// one token request. Within the cooldown after the last token request the
@@ -518,7 +518,7 @@ impl<K: Clock> HubClient<K> {
             .force_refresh(|| self.fetch_token(grant, clock.as_ref()))
             .await
             .map_err(token_error)?;
-        let token = usable_token(&read, clock.now())?;
+        let token = usable_token(&read, clock.instant())?;
         if token.expose() == rejected.expose() {
             return Err(HubError::Unauthorized);
         }
@@ -529,7 +529,7 @@ impl<K: Clock> HubClient<K> {
         grant: &TokenGrant,
         clock: &K,
     ) -> Result<Arc<CachedToken>, HubError> {
-        let requested_at = clock.now();
+        let requested_at = clock.instant();
         let body = url::form_urlencoded::Serializer::new(String::new())
             .append_pair("grant_type", "client_credentials")
             .append_pair("client_id", &grant.client_id)

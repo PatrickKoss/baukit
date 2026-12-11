@@ -5,4 +5,5 @@ rules:
   adhoc-packages:
     ignore:
       - ci.yml
+      - nightly.yml
       - release.yml

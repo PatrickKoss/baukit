@@ -1,0 +1,82 @@
+rule_files:
+  - ../recording-rules/baukit-red.rules.yml
+  - ../alerts/baukit.rules.yml
+evaluation_interval: 1m
+group_eval_order:
+  - baukit-assertions
+  - baukit-assertion-alerts
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="fixture",job="scrape-api"}'
+        values: '1x60'
+      - series: 'up{namespace="fixture",job="scrape-worker"}'
+        values: '1x60'
+      # The series appears with its first failure, as the metrics crate exports it.
+      - series: 'baukit_assertion_failures_total{product="fixture",service="fixture-api",environment="test",namespace="fixture",job="scrape-api",kind="always",id="jobs.one_live_lease"}'
+        values: '_x20 1x40'
+      # Old failures that stopped: the series exists from the start, stays flat and is not recorded.
+      - series: 'baukit_assertion_failures_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker",kind="unreachable",id="sync.cursor_regressed"}'
+        values: '2x60'
+    promql_expr_test:
+      - expr: baukit:assertion_failures:increase15m
+        eval_time: 21m
+        exp_samples:
+          - labels: 'baukit:assertion_failures:increase15m{product="fixture",service="fixture-api",environment="test",namespace="fixture",kind="always",id="jobs.one_live_lease"}'
+            value: 1
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: BaukitAssertionFailed
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: BaukitAssertionFailed
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-api
+              environment: test
+              namespace: fixture
+              kind: always
+              id: jobs.one_live_lease
+              severity: critical
+            exp_annotations:
+              summary: A runtime assertion failed
+              description: 'always!("jobs.one_live_lease") failed in fixture-api in fixture in the last 15 minutes. An invariant the code relies on did not hold.'
+              runbook_url: RUNBOOK_BASE_URL/assertion-failed
+      - eval_time: 50m
+        alertname: BaukitAssertionFailed
+        exp_alerts: []
+  # Prometheus started after the failure: no alert without the scrape job 15 minutes earlier.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="fixture",job="scrape-api"}'
+        values: '1x10'
+      - series: 'baukit_assertion_failures_total{product="fixture",service="fixture-api",environment="test",namespace="fixture",job="scrape-api",kind="always",id="jobs.one_live_lease"}'
+        values: '3x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: BaukitAssertionFailed
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'baukit_assertion_failures_total{product="fixture",service="fixture-api",environment="test",namespace="fixture",job="scrape-api",kind="always",id="jobs.one_live_lease"}'
+        values: '1x20 2x20'
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: BaukitAssertionFailed
+        exp_alerts: []
+      - eval_time: 22m
+        alertname: BaukitAssertionFailed
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-api
+              environment: test
+              namespace: fixture
+              kind: always
+              id: jobs.one_live_lease
+              severity: critical
+            exp_annotations:
+              summary: A runtime assertion failed
+              description: 'always!("jobs.one_live_lease") failed in fixture-api in fixture in the last 15 minutes. An invariant the code relies on did not hold.'
+              runbook_url: RUNBOOK_BASE_URL/assertion-failed

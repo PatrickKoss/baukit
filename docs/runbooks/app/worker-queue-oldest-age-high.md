@@ -11,6 +11,12 @@ Background work lags. Users see delayed notifications, syncs and exports.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=oldest-job-age expect="> 300"
+max by (queue) (worker_queue_oldest_age_seconds{service="<service>", environment="<environment>"})
+```
+
 Age per queue and worker throughput:
 
 ```promql

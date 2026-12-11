@@ -127,6 +127,17 @@ class CheckDashboardsTest(unittest.TestCase):
         document["panels"][2]["targets"] = []
         self.assert_fails(document, "panel 'Up' has no targets")
 
+    def test_quantile_of_an_exemplar_histogram_needs_exemplars(self) -> None:
+        document = valid_dashboard()
+        document["panels"][2]["targets"][0]["expr"] = (
+            "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[5m])))"
+        )
+        self.assert_fails(document, "panel 'Up' charts a quantile of a histogram with trace")
+
+        document["panels"][2]["targets"][0]["exemplar"] = True
+        self.directory.write(document)
+        self.assertEqual(self.check()[0], 0)
+
     def test_hard_coded_datasource_uid_fails(self) -> None:
         document = valid_dashboard()
         document["panels"][2]["targets"][0]["datasource"] = {"uid": "prometheus"}

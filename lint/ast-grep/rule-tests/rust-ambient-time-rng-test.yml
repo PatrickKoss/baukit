@@ -1,0 +1,56 @@
+id: rust-ambient-time-rng
+valid:
+  - |
+    fn f(clock: &impl Clock) -> Timestamp { clock.now() }
+  - |
+    use tokio::time::Instant;
+    fn f() -> Instant { Instant::now() }
+  - |
+    fn f() -> tokio::time::Instant { tokio::time::Instant::now() }
+  - |
+    fn f(rng: &mut impl Rng) -> u64 { rng.next_u64() }
+  - |
+    fn rng() -> u8 { 4 }
+    fn f() -> u8 { rng() }
+  - |
+    #[cfg(test)]
+    mod tests { fn f() -> jiff::Timestamp { jiff::Timestamp::now() } }
+invalid:
+  - |
+    fn f() -> jiff::Timestamp { jiff::Timestamp::now() }
+  - |
+    use jiff::Timestamp;
+    fn f() -> Timestamp { Timestamp::now() }
+  - |
+    fn f() -> std::time::SystemTime { std::time::SystemTime::now() }
+  - |
+    use std::time::SystemTime;
+    fn f() -> SystemTime { SystemTime::now() }
+  - |
+    fn f() -> std::time::Instant { std::time::Instant::now() }
+  - |
+    use std::time::{Duration, Instant};
+    fn f() -> Instant { Instant::now() }
+  - |
+    use std::{sync::Arc, time::{Duration, Instant}};
+    fn f() -> Instant { Instant::now() }
+  - |
+    fn f() -> chrono::DateTime<chrono::Utc> { chrono::Utc::now() }
+  - |
+    use chrono::Utc;
+    fn f() -> chrono::DateTime<Utc> { Utc::now() }
+  - |
+    fn f() -> u64 { rand::thread_rng().next_u64() }
+  - |
+    use rand::thread_rng;
+    fn f() -> u64 { thread_rng().next_u64() }
+  - |
+    fn f() -> u64 { rand::rng().next_u64() }
+  - |
+    use rand::{Rng, rng};
+    fn f() -> u64 { rng().random() }
+  - |
+    fn f() -> String { format!("{}", jiff::Timestamp::now()) }
+  - |
+    use std::time::Instant;
+    fn f() { tracing::info!(at = ?Instant::now()); }

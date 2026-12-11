@@ -3,7 +3,7 @@
 `baukit-resilience` holds the retry and failure-handling logic that the egress
 client, the job runner and the auth caches share. It has no HTTP, database or
 runtime dependency. Time comes from a `Clock` port and randomness from a
-`JitterSource` port, so every decision can be replayed in a test.
+`Rng` port, so every decision can be replayed in a test.
 
 ```rust,ignore
 use baukit_resilience::{Admission, BreakerPolicy, CircuitBreaker, Outcome};
@@ -25,7 +25,8 @@ breaker.record(permit, outcome);
 
 | Module | What it does |
 |---|---|
-| `clock` | `Clock` port, `SystemClock`, and `ManualClock` behind the `test-support` feature. |
+| `clock` | Re-exports the `baukit-core` `Clock` port and `SystemClock`. `ManualClock` sits behind the `test-support` feature and moves wall and monotonic time together. |
+| `jitter` | Re-exports the `baukit-core` `Rng` port and `SplitMixRng`. |
 | `backoff` | `Backoff::delay(attempt, fraction)` with full jitter (default) or a stateless decorrelated jitter. Pure, whole milliseconds. |
 | `breaker` | `BreakerMachine` (pure), `CircuitBreaker` (mutex and clock around it), `BreakerPolicy`, `Outcome`, `Admission`, `BreakerState`. |
 | `breaker_set` | `BreakerSet<K>`: one breaker per key, at most 256 keys, evicting the longest-idle closed key first. `worst_state()` feeds a gauge. |

@@ -11,6 +11,7 @@ components:
   platform: true
   falco: true
   flux: true
+  flagger: true
   cert-manager: true
   cnpg: true
   traefik: true

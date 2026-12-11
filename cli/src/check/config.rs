@@ -20,6 +20,29 @@ pub struct CheckConfig {
     pub policy: PolicyConfig,
     #[serde(default)]
     pub docs: DocsConfig,
+    #[serde(default)]
+    pub mutants: MutantsConfig,
+    #[serde(default)]
+    pub patterns: PatternsConfig,
+}
+
+/// Settings for `baukit check patterns`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct PatternsConfig {
+    /// Directory names under `backend/crates/` that hold adapters, such as a bank or protocol
+    /// client. `rust-ambient-time-rng` skips them. Each must exist.
+    #[serde(default)]
+    pub adapter_crates: Vec<String>,
+}
+
+/// The budget of `exclude_re` and `exclude_globs` entries across the cargo-mutants configs.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct MutantsConfig {
+    /// How many entries may exist. It only goes down.
+    #[serde(default)]
+    pub max_excludes: usize,
 }
 
 /// Exceptions to `baukit check docs`.
@@ -135,6 +158,11 @@ pub struct ObservabilityConfig {
     /// Further packs, each checked alone against its own metric lists.
     #[serde(default)]
     pub packs: Vec<ObservabilityPack>,
+    /// Directory holding `<slug>.md` for each `runbook_url: RUNBOOK_BASE_URL/<slug>` in `rules`.
+    pub runbooks: Option<String>,
+    /// Further rule files or directories whose alerts need runbooks but are not PromQL, such as Loki rules.
+    #[serde(default)]
+    pub runbook_rules: Vec<String>,
 }
 
 /// A pack of dashboards and rules with its own allowed metrics, such as one over third-party metrics.
@@ -151,6 +179,11 @@ pub struct ObservabilityPack {
     /// Whether the pack may query Baukit's metric catalog; `false` matches `--no-catalog`.
     #[serde(default = "default_catalog")]
     pub catalog: bool,
+    /// Directory holding `<slug>.md` for each `runbook_url: RUNBOOK_BASE_URL/<slug>` in `rules`.
+    pub runbooks: Option<String>,
+    /// Further rule files or directories whose alerts need runbooks but are not PromQL.
+    #[serde(default)]
+    pub runbook_rules: Vec<String>,
 }
 
 const fn default_catalog() -> bool {

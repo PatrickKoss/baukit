@@ -17,7 +17,7 @@ workspace = true
 [features]
 default = []
 # Single-use, browser-bound OAuth state with an in-memory store.
-oauth-state = ["dep:aws-lc-rs", "dep:base64", "dep:subtle"]
+oauth-state = ["dep:baukit-core", "dep:aws-lc-rs", "dep:base64", "dep:subtle"]
 # PostgreSQL OAuth state store.
 postgres = ["oauth-state", "dep:sqlx", "dep:jiff-sqlx"]
 # Cookie helpers for axum routes.
@@ -27,6 +27,7 @@ axum = ["oauth-state", "dep:axum"]
 aws-lc-rs = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
 base64 = { workspace = true, optional = true }
+baukit-core = { workspace = true, optional = true }
 baukit-http.workspace = true
 jiff.workspace = true
 jiff-sqlx = { workspace = true, optional = true }
@@ -42,4 +43,4 @@ baukit-jobs = { path = "../baukit-jobs" }
 baukit-integrations = { path = ".", features = ["oauth-state", "postgres", "axum"] }
 baukit-test = { path = "../baukit-test" }
 proptest = "1.12.0"
-tokio.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

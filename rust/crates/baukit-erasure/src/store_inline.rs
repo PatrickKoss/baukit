@@ -10,8 +10,9 @@ use crate::metrics::{Outcome, Step, record};
 use crate::trace::{Event, Saga, answer_of, observing};
 use crate::{IdentityAccountDeleter, IdentityDeletionError};
 use baukit_audit::TransactionalAuditEvents;
+use baukit_core::clock::Clock;
 
-impl<D: IdentityAccountDeleter, A: TransactionalAuditEvents> ErasureService<D, A> {
+impl<D: IdentityAccountDeleter, A: TransactionalAuditEvents, C: Clock> ErasureService<D, A, C> {
     /// Acceptance is already durable. The worker also reconciles a provider success whose
     /// receipt update failed.
     pub(super) async fn attempt_inline(
@@ -103,6 +104,7 @@ impl<D: IdentityAccountDeleter, A: TransactionalAuditEvents> ErasureService<D, A
                 .await?
                 .unwrap_or_else(|| outcome.clone()));
         }
+        super::assert_identity_erased(Some(answer), "inline");
         let completed = self
             .store
             .complete(&mut transaction, outcome.operation_id)

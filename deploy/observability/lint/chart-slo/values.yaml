@@ -1,0 +1,15 @@
+product: fixture
+deploymentEnvironment: testing
+slo:
+  enabled: true
+  runbookBaseUrl: RUNBOOK_BASE_URL
+  availability:
+    objective: 0.999
+  latency:
+    target: "0.25"
+    objective: 0.99
+  routeClasses:
+    - name: checkout
+      routes: "/checkout.*"
+      availability:
+        objective: 0.9999

@@ -299,6 +299,17 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The request body is too large; every route caps bodies. */
+            413: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description The rate limit was exceeded; wait for Retry-After. */
             429: {
                 headers: {
@@ -406,7 +417,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The request body is too large. */
+            /** @description The request body is too large; every route caps bodies. */
             413: {
                 headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
@@ -545,6 +556,17 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The request body is too large; every route caps bodies. */
+            413: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description The rate limit was exceeded; wait for Retry-After. */
             429: {
                 headers: {
@@ -655,7 +677,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The request body is too large. */
+            /** @description The request body is too large; every route caps bodies. */
             413: {
                 headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
@@ -792,6 +814,17 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The request body is too large; every route caps bodies. */
+            413: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description The rate limit was exceeded; wait for Retry-After. */
             429: {
                 headers: {
@@ -865,6 +898,17 @@ export interface operations {
                 headers: {
                     /** @description Bearer authentication challenge. */
                     "WWW-Authenticate"?: string;
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request body is too large; every route caps bodies. */
+            413: {
+                headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
                     "X-Request-Id"?: string;
                     [name: string]: unknown;
@@ -992,6 +1036,17 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The request body is too large; every route caps bodies. */
+            413: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description The rate limit was exceeded; wait for Retry-After. */
             429: {
                 headers: {
@@ -1076,6 +1131,17 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The request body is too large; every route caps bodies. */
+            413: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description The rate limit was exceeded; wait for Retry-After. */
             429: {
                 headers: {
@@ -1149,6 +1215,17 @@ export interface operations {
                 headers: {
                     /** @description Bearer authentication challenge. */
                     "WWW-Authenticate"?: string;
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request body is too large; every route caps bodies. */
+            413: {
+                headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
                     "X-Request-Id"?: string;
                     [name: string]: unknown;
@@ -1281,7 +1358,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The request body is too large. */
+            /** @description The request body is too large; every route caps bodies. */
             413: {
                 headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
@@ -1419,6 +1496,17 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The request body is too large; every route caps bodies. */
+            413: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description The rate limit was exceeded; wait for Retry-After. */
             429: {
                 headers: {
@@ -1492,6 +1580,17 @@ export interface operations {
                 headers: {
                     /** @description Bearer authentication challenge. */
                     "WWW-Authenticate"?: string;
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request body is too large; every route caps bodies. */
+            413: {
+                headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
                     "X-Request-Id"?: string;
                     [name: string]: unknown;
@@ -1605,6 +1704,17 @@ export interface operations {
             };
             /** @description resync_required: pull again from revision 0; details.horizonRevision names the horizon */
             409: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request body is too large; every route caps bodies. */
+            413: {
                 headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
                     "X-Request-Id"?: string;

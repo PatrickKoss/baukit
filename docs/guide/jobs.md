@@ -263,6 +263,14 @@ drain goes back to pending and runs again on another pod, so keep handlers idemp
 `baukit generate dockerfile` builds the `worker` stage when `capabilities.worker` is true. See
 [deploying](deploying.md) for images and releases.
 
+## Test against the in-memory store
+
+The `test-support` feature adds `MemoryJobStore`, a `JobStore` in memory for unit tests of
+services that enqueue or run jobs. `tests/adapter_vs_fake.rs` replays generated command streams
+against it and the PostgreSQL store and fails on the first different result. Its doc comment lists
+what it leaves out: concurrent claims, microsecond timestamps and duplicate ids. A store of your
+own can run `check_job_store_conformance` from `baukit-test` (feature `job-conformance`).
+
 ## Watch it
 
 The runner emits the worker metric families from section 2.4 of the

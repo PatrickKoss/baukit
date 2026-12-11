@@ -1,0 +1,6 @@
+# cargo-mutants settings for the backend workspace. scripts/mutants.py runs it: `make mutants-diff`
+# and the gate's mutants step on the branch diff, `make mutants` and the nightly workflow on all of it.
+# Every exclude_re or exclude_globs entry needs a `# reason` and counts against
+# `[mutants] max-excludes` in baukit-check.toml.
+test_tool = "nextest"
+timeout_multiplier = 3.0

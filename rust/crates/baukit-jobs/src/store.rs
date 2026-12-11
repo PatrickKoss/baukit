@@ -1,6 +1,7 @@
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use std::{future::Future, num::NonZeroU32, time::Duration};
 
+use baukit_core::clock::{Clock as _, SystemClock};
 use jiff::Timestamp;
 use serde_json::Value;
 use sqlx::{PgConnection, PgPool, Postgres, Row as _, Transaction};
@@ -16,6 +17,8 @@ mod claim;
 mod enqueue;
 mod lease;
 mod listener;
+#[cfg(feature = "test-support")]
+mod memory;
 mod queue;
 mod requeue;
 mod trace;
@@ -24,6 +27,8 @@ mod validation;
 use claim::{ClaimRequest, claim_on};
 use enqueue::{enqueue_deduplicated_on, enqueue_on};
 pub use listener::{JOB_ENQUEUED_CHANNEL, spawn_enqueue_listener};
+#[cfg(feature = "test-support")]
+pub use memory::MemoryJobStore;
 pub use requeue::MAX_REQUEUE_BATCH_SIZE;
 use requeue::{requeue_failed_on, validate_requeue};
 pub use trace::JobTrace;
@@ -520,9 +525,24 @@ impl PostgresJobStore {
         job_type: &str,
         ids: &[Uuid],
     ) -> Result<Vec<Uuid>, StoreError> {
+        self.requeue_failed_at(job_type, ids, SystemClock.now())
+            .await
+    }
+
+    /// Like [`Self::requeue_failed`], with the jobs ready to run from `now`.
+    ///
+    /// # Errors
+    ///
+    /// Fails like [`Self::requeue_failed`].
+    pub async fn requeue_failed_at(
+        &self,
+        job_type: &str,
+        ids: &[Uuid],
+        now: Timestamp,
+    ) -> Result<Vec<Uuid>, StoreError> {
         validate_requeue(job_type, ids)?;
         let mut transaction = self.pool.begin().await.map_err(StoreError::database)?;
-        let requeued = requeue_failed_on(&mut transaction, job_type, ids, Timestamp::now()).await?;
+        let requeued = requeue_failed_on(&mut transaction, job_type, ids, now).await?;
         transaction.commit().await.map_err(StoreError::database)?;
         Ok(requeued)
     }
@@ -819,7 +839,7 @@ impl JobStore for PostgresJobStore {
             sqlx::query(
                 "SELECT id FROM job_outbox WHERE attempts < max_attempts AND cancel_requested_at IS NULL AND job_type = ANY($2) AND ((status = 'pending' AND run_after <= $1) OR (status = 'running' AND locked_until <= $1)) ORDER BY run_after, created_at, id FOR UPDATE SKIP LOCKED LIMIT 0",
             )
-            .bind(jiff_sqlx::ToSqlx::to_sqlx(Timestamp::now()))
+            .bind(jiff_sqlx::ToSqlx::to_sqlx(SystemClock.now()))
             .bind(no_job_types)
             .fetch_all(&mut *transaction)
             .await

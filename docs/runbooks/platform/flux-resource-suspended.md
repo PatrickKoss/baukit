@@ -12,6 +12,12 @@ cluster, and hand edits in the cluster stay in place without drift correction.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=suspended expect="> 0"
+max by (customresource_kind, exported_namespace, name) (gotk_resource_info{suspended="true"})
+```
+
 ```bash
 flux get all -A | grep -i 'suspended.*true'
 kubectl -n <namespace> get <kind> <name> -o jsonpath='{.spec.suspend}{"\n"}'

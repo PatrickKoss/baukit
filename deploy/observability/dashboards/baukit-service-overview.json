@@ -240,10 +240,11 @@
         },
         {
           "editorMode": "code",
-          "expr": "baukit:http_request_duration_seconds:p95_5m{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"}",
+          "expr": "histogram_quantile(0.95, sum by (route, le) (rate(http_request_duration_seconds_bucket{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"}[5m])))",
           "legendFormat": "p95 {{route}}",
           "range": true,
-          "refId": "B"
+          "refId": "B",
+          "exemplar": true
         },
         {
           "editorMode": "code",
@@ -1048,12 +1049,59 @@
       "type": "timeseries"
     },
     {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 70
+      },
+      "id": 62,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "sum by (service, kind, id) (increase(baukit_assertion_failures_total{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"}[1h]))",
+          "legendFormat": "{{service}} {{kind}} {{id}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Failed runtime assertions (1h)",
+      "type": "timeseries"
+    },
+    {
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 70
+        "y": 78
       },
       "id": 53,
       "panels": [],
@@ -1078,7 +1126,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 71
+        "y": 79
       },
       "id": 6,
       "options": {
@@ -1139,7 +1187,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 71
+        "y": 79
       },
       "id": 7,
       "options": {
@@ -1162,7 +1210,8 @@
           "expr": "histogram_quantile(0.95, sum by (service, le) (rate(db_pool_acquire_duration_seconds_bucket{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"}[5m])))",
           "legendFormat": "p95 {{service}}",
           "range": true,
-          "refId": "A"
+          "refId": "A",
+          "exemplar": true
         }
       ],
       "title": "Database acquire p95",
@@ -1186,7 +1235,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 71
+        "y": 79
       },
       "id": 8,
       "options": {
@@ -1221,7 +1270,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 79
+        "y": 87
       },
       "id": 54,
       "panels": [],
@@ -1246,7 +1295,7 @@
         "h": 8,
         "w": 10,
         "x": 0,
-        "y": 80
+        "y": 88
       },
       "id": 9,
       "options": {
@@ -1293,7 +1342,7 @@
         "h": 8,
         "w": 7,
         "x": 10,
-        "y": 80
+        "y": 88
       },
       "id": 10,
       "options": {
@@ -1316,7 +1365,8 @@
           "expr": "histogram_quantile(0.95, sum by (job_kind, le) (rate(worker_job_duration_seconds_bucket{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"}[5m])))",
           "legendFormat": "p95 {{job_kind}}",
           "range": true,
-          "refId": "A"
+          "refId": "A",
+          "exemplar": true
         }
       ],
       "title": "Worker duration p95",
@@ -1357,7 +1407,7 @@
         "h": 8,
         "w": 7,
         "x": 17,
-        "y": 80
+        "y": 88
       },
       "id": 11,
       "options": {
@@ -1406,7 +1456,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 88
+        "y": 96
       },
       "id": 31,
       "options": {
@@ -1455,7 +1505,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 88
+        "y": 96
       },
       "id": 32,
       "options": {
@@ -1504,7 +1554,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 88
+        "y": 96
       },
       "id": 33,
       "options": {
@@ -1539,7 +1589,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 96
+        "y": 104
       },
       "id": 55,
       "panels": [],
@@ -1564,7 +1614,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 97
+        "y": 105
       },
       "id": 17,
       "options": {
@@ -1611,7 +1661,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 97
+        "y": 105
       },
       "id": 18,
       "options": {
@@ -1634,7 +1684,8 @@
           "expr": "histogram_quantile(0.95, sum by (destination, le) (rate(egress_request_duration_seconds_bucket{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"}[5m])))",
           "legendFormat": "p95 {{destination}}",
           "range": true,
-          "refId": "A"
+          "refId": "A",
+          "exemplar": true
         }
       ],
       "title": "Outbound p95 by destination",
@@ -1658,7 +1709,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 97
+        "y": 105
       },
       "id": 19,
       "options": {
@@ -1707,7 +1758,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 105
+        "y": 113
       },
       "id": 34,
       "options": {
@@ -1742,7 +1793,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 111
+        "y": 119
       },
       "id": 56,
       "panels": [],
@@ -1769,7 +1820,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 112
+        "y": 120
       },
       "id": 35,
       "options": {
@@ -1818,7 +1869,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 112
+        "y": 120
       },
       "id": 36,
       "options": {
@@ -1853,7 +1904,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 120
+        "y": 128
       },
       "id": 57,
       "panels": [
@@ -1877,7 +1928,7 @@
             "h": 8,
             "w": 8,
             "x": 0,
-            "y": 121
+            "y": 129
           },
           "id": 37,
           "options": {
@@ -1926,7 +1977,7 @@
             "h": 8,
             "w": 8,
             "x": 8,
-            "y": 121
+            "y": 129
           },
           "id": 38,
           "options": {
@@ -1975,7 +2026,7 @@
             "h": 8,
             "w": 8,
             "x": 16,
-            "y": 121
+            "y": 129
           },
           "id": 39,
           "options": {
@@ -2031,7 +2082,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 129
+            "y": 137
           },
           "id": 40,
           "options": {
@@ -2080,7 +2131,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 129
+            "y": 137
           },
           "id": 41,
           "options": {
@@ -2119,7 +2170,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 121
+        "y": 129
       },
       "id": 58,
       "panels": [
@@ -2143,7 +2194,7 @@
             "h": 8,
             "w": 8,
             "x": 0,
-            "y": 122
+            "y": 130
           },
           "id": 42,
           "options": {
@@ -2192,7 +2243,7 @@
             "h": 8,
             "w": 8,
             "x": 8,
-            "y": 122
+            "y": 130
           },
           "id": 43,
           "options": {
@@ -2241,7 +2292,7 @@
             "h": 8,
             "w": 8,
             "x": 16,
-            "y": 122
+            "y": 130
           },
           "id": 44,
           "options": {
@@ -2280,7 +2331,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 122
+        "y": 130
       },
       "id": 59,
       "panels": [
@@ -2304,7 +2355,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 123
+            "y": 131
           },
           "id": 45,
           "options": {
@@ -2353,7 +2404,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 123
+            "y": 131
           },
           "id": 46,
           "options": {
@@ -2392,7 +2443,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 123
+        "y": 131
       },
       "id": 60,
       "panels": [
@@ -2416,7 +2467,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 124
+            "y": 132
           },
           "id": 47,
           "options": {
@@ -2465,7 +2516,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 124
+            "y": 132
           },
           "id": 48,
           "options": {
@@ -2514,7 +2565,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 132
+            "y": 140
           },
           "id": 49,
           "options": {
@@ -2563,7 +2614,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 132
+            "y": 140
           },
           "id": 50,
           "options": {
@@ -2602,7 +2653,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 124
+        "y": 132
       },
       "id": 61,
       "panels": [],
@@ -2618,7 +2669,7 @@
         "h": 12,
         "w": 24,
         "x": 0,
-        "y": 125
+        "y": 133
       },
       "id": 12,
       "options": {
@@ -2655,7 +2706,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 137
+        "y": 145
       },
       "id": 20,
       "options": {
@@ -2683,6 +2734,53 @@
       "title": "CSP violation reports",
       "type": "logs",
       "description": "Reports browsers send to /csp-reports on the web component, logged by its nginx. Web pods export no metrics, so this panel selects them by product instead of by service."
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 153
+      },
+      "id": 63,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "sum by (service, key, variant, reason) (rate(baukit_feature_flag_evaluations_total{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"}[$__rate_interval]))",
+          "legendFormat": "{{service}} {{key}} {{variant}} {{reason}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Feature flag evaluations",
+      "type": "timeseries"
     }
   ],
   "refresh": "30s",

@@ -34,6 +34,7 @@ nolint = 0
 dashboards = ["deploy/observability/dashboards"]
 rules = ["deploy/observability/alerts", "deploy/observability/recording-rules"]
 sources = ["rust/crates"]
+runbooks = "docs/runbooks/app"
 
 # The platform pack queries third-party metrics only, from its exact allowlist.
 [[observability.packs]]
@@ -41,3 +42,10 @@ dashboards = ["deploy/observability-platform/dashboards"]
 rules = ["deploy/observability-platform/alerts", "deploy/observability-platform/recording-rules"]
 metrics = ["deploy/observability-platform/metrics.txt"]
 catalog = false
+runbooks = "docs/runbooks/platform"
+runbook-rules = ["deploy/observability-platform/loki-rules"]
+
+# `baukit check mutants`: exclude_re and exclude_globs entries across the cargo-mutants configs.
+# The count may only go down.
+[mutants]
+max-excludes = 0

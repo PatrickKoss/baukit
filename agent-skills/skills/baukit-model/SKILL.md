@@ -104,7 +104,57 @@ baukit models trace                       # golden traces
 baukit models trace --collect .traces     # traces of a run
 ```
 
-## 7. Finish
+## 7. Prove the invariant inductive with Apalache
+
+TLC checks every state up to its constants. Apalache can prove that a safety property holds for traces of any length, if you find an inductive invariant: a predicate that holds initially, survives every step, and implies the property. Baukit proves JobLease and SyncPull this way with `models/apalache.sh` (gate step `models-inductive`); read their `IndInv` blocks first.
+
+Define, in `<Name>.tla`:
+
+| Name | What it is |
+|---|---|
+| `CInit` | the constants, as in `<Name>.cfg` |
+| `IndInv` | the type invariant, the safety property and the lemmas that make them inductive |
+| `IndInit` | every typed state that satisfies `IndInv` |
+| `Safety` | the invariants of `<Name>.cfg` |
+| `IndInitIsEmpty` | a predicate some `IndInit` state violates, so the proof is not about an empty set |
+| `IndInvWeakened`, `IndInitWeakened` | optional: `IndInv` with one lemma dropped, which must fail |
+
+Then run four checks with the Apalache jar at the version `deploy/tools.toml` in the Baukit checkout pins:
+
+```sh
+java -jar apalache.jar check --cinit=CInit --init=Init --inv=IndInv --length=0 <Name>.tla
+java -jar apalache.jar check --cinit=CInit --init=IndInit --next=Next --inv=IndInv --length=1 <Name>.tla
+java -jar apalache.jar check --cinit=CInit --init=IndInit --inv=Safety --length=0 <Name>.tla
+java -jar apalache.jar check --cinit=CInit --init=IndInit --inv=IndInitIsEmpty --length=0 <Name>.tla
+```
+
+The first three must pass and the last must report a violation. Product gates have no step for this yet, so run them by hand and record the commands in `models/<Name>/README.md`.
+
+When consecution fails, Apalache prints a state that satisfies `IndInv` and a step that breaks it. Either the state is unreachable, so add the lemma that rules it out to `IndInv`, or it is reachable, so TLC missed a bug at its constants. Rerun TLC with that state in mind before you add a lemma. Each lemma names the code fact it encodes, such as "a running row has an owner".
+
+## 8. Keep the model in sync with the code
+
+The model guards the files in its `Guards:` header and the files that emit its trace events. Code moves on without failing any model test, so check after every change to them:
+
+```sh
+baukit models stale
+```
+
+It lists, per model and per SMT check, the commits since its `Synced:` sha that touched those files. It always exits 0. For each listed commit, read the diff and decide which case it is:
+
+1. It leaves the model true: a rename, a log line, a refactor that keeps every statement's effect.
+2. The model now describes old code: a new column, a changed `WHERE`, a new step. Update the model from the code before you rerun anything.
+3. It changes the promise on purpose: the property itself must change. Cite the evidence (an ADR, an issue, a threat-model row) in the model's README.
+4. It may break the promise. Treat it as a bug until the model says otherwise.
+
+Then:
+
+- Run `baukit models check <Name>` and `baukit models trace`, and the Apalache checks if the model has them.
+- After a pass, show that the model still sees the new code: apply a mutant to the new code (the `Mutant:` header, or a fresh one on the lines the commit changed) and see the paired test or trace check fail. Restore the code.
+- When the model fails, replay the counterexample against the code step by step. If every step can happen in the code, it is a code bug, not drift: fix the code and keep the property.
+- Move `Synced:` to the commit you checked only after all of that passes. Never move it to make `baukit models stale` quiet.
+
+## 9. Finish
 
 - `baukit models check` and `baukit models trace` pass. A strict product's `models` gate step runs both.
 - Revert the fix in the code, run the paired test with `BAUKIT_TRACE_DIR` set, and see the trace rejected. Then restore the fix.

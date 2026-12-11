@@ -6,6 +6,25 @@
 apiVersion: flagger.app/v1beta1
 kind: MetricTemplate
 metadata:
+  name: {{ $name }}-error-budget-burn
+  labels:
+    {{- include "baukit-app.processLabels" (dict "root" . "process" "api") | nindent 4 }}
+spec:
+  provider:
+    type: prometheus
+    address: {{ include "baukit-app.canaryPrometheusAddress" . | quote }}
+  # The query of flagger-system/baukit-http-error-budget-burn with the release's identity and
+  # slo.availability.objective.
+  query: |
+    (
+      sum(rate(http_requests_total{ {{- $selector }}, status=~"5.."}[{{ $interval }}]))
+      /
+      clamp_min(sum(rate(http_requests_total{ {{- $selector }}}[{{ $interval }}])), 0.001)
+    ) / (1 - {{ .Values.slo.availability.objective }})
+---
+apiVersion: flagger.app/v1beta1
+kind: MetricTemplate
+metadata:
   name: {{ $name }}-error-percent
   labels:
     {{- include "baukit-app.processLabels" (dict "root" . "process" "api") | nindent 4 }}
@@ -72,9 +91,19 @@ spec:
   analysis:
     interval: {{ .Values.canary.analysis.interval }}
     threshold: {{ .Values.canary.analysis.threshold }}
+    {{- with .Values.canary.analysis.stepWeights }}
+    stepWeights: {{ toJson . }}
+    {{- else }}
     stepWeight: {{ .Values.canary.analysis.stepWeight }}
     maxWeight: {{ .Values.canary.analysis.maxWeight }}
+    {{- end }}
     metrics:
+      - name: error-budget-burn
+        templateRef:
+          name: {{ $name }}-error-budget-burn
+        thresholdRange:
+          max: {{ .Values.canary.metrics.maxBurnRate }}
+        interval: {{ .Values.canary.metrics.interval }}
       - name: error-percent
         templateRef:
           name: {{ $name }}-error-percent

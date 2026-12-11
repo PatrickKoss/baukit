@@ -499,6 +499,11 @@ The import-envelope suite uses caller-supplied fixtures and a fresh harness. It 
 files, a write-free preview, field filtering, rollback after a halfway failure, and cursor or sync
 state changes after commit.
 
+`describeStorageDifferentialContract(makeDatabase)` runs seeded command streams of key/value,
+record, schema and transaction calls against `InMemoryStore` and the adapter, and fails with the
+shortest stream on which they disagree. `checkStorageDifferential` from
+`@baukit/data-contracts/differential` is the same check without Vitest, for a device app.
+
 Persistence adapters and product-specific migration logic belong in product or future adapter packages. The production entry point has no runtime dependencies; only the `/vitest` subpath expects the consumer's Vitest installation.
 
 ## Profile erasure

@@ -12,6 +12,11 @@ usage() {
 gate_mode=${BAUKIT_GATE_MODE:-full}
 workers=${BAUKIT_GATE_WORKERS:-2}
 msrv=1.95
+gate_log_dir=${BAUKIT_GATE_LOG_DIR:-.ci-gate}
+case $gate_log_dir in
+  /*) assertion_output=$gate_log_dir/assertions ;;
+  *) assertion_output=$repository_root/$gate_log_dir/assertions ;;
+esac
 generated_flavors="backend web mobile mobile-pwa mobile-pwa-auth combined mcp auth clerk workos"
 
 list_steps() {
@@ -32,12 +37,16 @@ observability-tests fast - always -
 observability-rules fast - always -
 platform-validate platform-validate - always -
 kyverno-policies kyverno - selected -
+policy-smt kyverno kyverno-policies selected -
+runbook-queries runbooks - selected -
 platform-images images - selected -
+openapi-breaking fast - selected -
 media-grants fast - always -
 scripts-tests fast ts-install always -
 scripts-slow-tests scripts-slow - always -
 rust-clippy rust - always -
 rust-tests rust rust-clippy selected -
+assertion-coverage rust rust-tests selected -
 rust-check rust rust-tests selected -
 suite-features rust rust-check selected -
 rust-msrv rust suite-features selected -
@@ -65,12 +74,16 @@ expo-notifications android expo-sqlite,ts-check selected -
 fuzz fuzz - selected -
 workflows fast - always -
 models models - selected -
+models-inductive models models selected -
 model-traces model-traces - selected -
 kani kani - selected -
 verus verus - selected -
 proof-mutants proof-mutants - selected -
+mutants mutants - selected -
+ts-mutants ts-mutants ts-check selected -
 migrations migrations - selected -
 vectors vectors - selected -
+twin-diff vectors ts-check selected -
 platform-e2e platform-e2e - selected -
 STEPS
 }
@@ -106,7 +119,7 @@ step_secret_scan() { gitleaks git --no-banner --redact --config .gitleaks.toml -
 step_osv() {
   resolved=$(mktemp -d)
   trap 'rm -rf "$resolved"' EXIT
-  set -- -L typescript/pnpm-lock.yaml -L pnpm-lock.yaml
+  set -- -L typescript/pnpm-lock.yaml -L typescript/tools/mutation/pnpm-lock.yaml -L pnpm-lock.yaml
   for manifest in rust/Cargo.toml cli/Cargo.toml examples/*/Cargo.toml; do
     directory="$resolved/$(dirname "$manifest")"
     python3 scripts/osv-resolved-lock.py "$manifest" "$directory"
@@ -153,6 +166,19 @@ step_kyverno_policies() {
   scripts/install-deploy-tools.sh --only flux,helm,kubeconform,kustomize,kyverno
   sh scripts/kyverno-policies.sh all
 }
+step_policy_smt() {
+  scripts/install-deploy-tools.sh --only helm,z3
+  (
+    # shellcheck source=deploy/lib/tools.sh
+    . deploy/lib/tools.sh
+    baukit_use_tools "$repository_root" helm
+    z3_lib="${BAUKIT_TOOLS_DIR:-$repository_root/.tools}/lib/z3"
+    env PYTHONPATH="$z3_lib" python3 -m unittest discover -s deploy/platform/lint/policy-smt -p 'test_*.py'
+    env PYTHONPATH="$z3_lib" python3 deploy/platform/lint/policy-smt/check.py
+    env PYTHONPATH="$z3_lib" python3 deploy/platform/lint/policy-smt/egress.py
+  )
+}
+step_runbook_queries() { scripts/runbook-queries.sh; }
 step_platform_e2e() {
   scripts/install-deploy-tools.sh --only chainsaw,flux,helm,k3d,kubectl,kustomize,tla2tools
   ./deploy/platform/e2e/run.sh
@@ -160,6 +186,10 @@ step_platform_e2e() {
 step_platform_images() {
   scripts/install-deploy-tools.sh --only kustomize,kubeconform,helm,flux,kyverno,trivy
   scripts/platform-images.sh
+}
+step_openapi_breaking() {
+  scripts/install-deploy-tools.sh --only oasdiff
+  sh scripts/openapi-breaking.sh
 }
 step_media_grants() { make media-grants-test media-grants-njs-test; }
 step_scripts_tests() {
@@ -181,7 +211,20 @@ step_rust_tests() {
     done
   fi
   [ "$#" -gt 0 ] || set -- --workspace
-  BAUKIT_GATE_WORKERS=$workers scripts/rust-tests.sh "$@"
+  rm -rf "$assertion_output"
+  mkdir -p "$assertion_output"
+  BAUKIT_ASSERT_OUTPUT=$assertion_output BAUKIT_GATE_WORKERS=$workers scripts/rust-tests.sh "$@"
+}
+
+# Reads the JSONL files rust-tests left in $assertion_output; it runs no tests.
+step_assertion_coverage() {
+  set --
+  if [ "$gate_mode" = affected ]; then
+    for package in ${BAUKIT_GATE_RUST_PACKAGES:-}; do
+      set -- "$@" --package "$package"
+    done
+  fi
+  python3 scripts/assertion-coverage.py "$assertion_output" "$@"
 }
 
 step_rust_check() {
@@ -197,7 +240,7 @@ step_fuzz() {
   sh scripts/fuzz.sh all ${BAUKIT_FUZZ_SECONDS:+"$BAUKIT_FUZZ_SECONDS"}
 }
 
-# kani-full, proof-mutants-full, fuzz-nightly and cli-image-matrix are not in --list-steps: the nightly workflow calls them with
+# kani-full, proof-mutants-full, mutants-full, ts-mutants-full, fuzz-nightly, contract-fuzz, cli-image-matrix, skill-evals and sim-long are not in --list-steps: the nightly workflow calls them with
 # --step, and the full gate would otherwise spend hours on them.
 kani_crates() {
   grep -rl --include='*.rs' 'cfg(kani)' rust/crates 2>/dev/null | cut -d/ -f3 | sort -u
@@ -296,6 +339,13 @@ run_proof_mutants() {
   jar=$(tla2tools_jar)
   TLA2TOOLS_JAR="$jar" python3 scripts/proof-mutants.py "$@"
 }
+# Mutate the lines changed since BAUKIT_GATE_BASE, or else the merge base with origin/main, when the
+# estimate from the last full run fits 60 seconds; otherwise defer to the nightly full run.
+step_mutants() { python3 scripts/mutants.py rust-diff ${BAUKIT_GATE_BASE:+--base "$BAUKIT_GATE_BASE"}; }
+step_ts_mutants() { python3 scripts/mutants.py ts-diff ${BAUKIT_GATE_BASE:+--base "$BAUKIT_GATE_BASE"}; }
+# BAUKIT_MUTANTS_SHARD (1 or 2) runs one shard, as the nightly matrix does; unset runs both side by side.
+step_mutants_full() { python3 scripts/mutants.py rust-full ${BAUKIT_MUTANTS_SHARD:+--shard "$BAUKIT_MUTANTS_SHARD"}; }
+step_ts_mutants_full() { python3 scripts/mutants.py ts-full; }
 # Prints TLA2TOOLS_JAR, or installs the deploy/tools.toml pin and prints its path.
 tla2tools_jar() {
   if [ -n "${TLA2TOOLS_JAR:-}" ]; then
@@ -310,9 +360,14 @@ step_models() {
   JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:--Xmx4g}" TLC_WORKERS="${TLC_WORKERS:-4}" \
     TLA2TOOLS_JAR="$jar" sh models/check.sh
 }
+step_models_inductive() {
+  scripts/install-deploy-tools.sh --only apalache >&2
+  APALACHE_JAR="${BAUKIT_TOOLS_DIR:-$repository_root/.tools}/bin/apalache" sh models/apalache.sh
+}
 # Paired tests (crate:test, crate:test/filter, or crate:lib/filter for unit
-# tests, plus the TypeScript C-02 test) write traces under BAUKIT_TRACE_DIR/<Model>/; models/trace-check.sh checks them against models/<Model>, then checks the golden traces.
-trace_tests="baukit-jobs:postgres_state_machine baukit-jobs:postgres_trace_two_workers baukit-sync:pull_trace baukit-suite:membership_trace baukit-suite:membership_hub_trace baukit-auth:lib/trace_tests baukit-suite:protocol/link_trace baukit-suite:link_trace baukit-suite:inbox_trace baukit-erasure:saga_trace baukit-erasure:saga_production_trace"
+# tests, plus the TypeScript C-02 test) write traces under BAUKIT_TRACE_DIR/<Model>/; models/trace-check.sh checks them against models/<Model>, then checks the golden traces,
+# one TLC per core of the step's grant (BAUKIT_GATE_WORKERS), or per online core under --step.
+trace_tests="baukit-jobs:postgres_state_machine baukit-jobs:postgres_trace_two_workers baukit-sync:pull_trace baukit-suite:membership_trace baukit-suite:membership_hub_trace baukit-auth:lib/trace_tests baukit-suite:protocol/link_trace baukit-suite:link_trace baukit-suite:inbox_trace baukit-erasure:saga_trace baukit-erasure:saga_production_trace baukit-erasure:saga_model baukit-sync:sync_model baukit-sim:job_lease/job_lease_holds_on_every_seed baukit-sim:erasure_saga/erasure_saga_holds_on_every_seed baukit-suite:inbox_model baukit-auth:lib/session_family_model"
 # One nextest call builds the paired test targets once into their own target dir and runs the
 # paired tests in parallel; `crate:test/filter` and `crate:lib/filter` pairs narrow it with a
 # filterset. The tests mostly wait on their PostgreSQL containers, so the thread count does not
@@ -324,6 +379,7 @@ step_model_traces() {
   trap 'rm -rf "$traces"' EXIT
   features=
   filter=
+  lib_selected=
   set --
   for pair in $trace_tests; do
     crate=${pair%%:*}
@@ -337,7 +393,8 @@ step_model_traces() {
     esac
     case $target in
       lib/*)
-        set -- "$@" --lib
+        [ -n "$lib_selected" ] || set -- "$@" --lib
+        lib_selected=1
         selected="package($crate) & kind(lib) & test(${target#lib/})"
         ;;
       */*)
@@ -358,8 +415,9 @@ step_model_traces() {
   corepack pnpm --dir typescript install --frozen-lockfile
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/data-contracts exec \
     vitest run --config ../../vitest.config.ts src/scoped-lifecycle.property.test.ts
-  TLA2TOOLS_JAR="$jar" TRACE_CHECK_JOBS=8 sh models/trace-check.sh "$traces"/*
-  TLA2TOOLS_JAR="$jar" TRACE_CHECK_JOBS=8 sh models/trace-check.sh
+  trace_check_jobs=${BAUKIT_GATE_WORKERS:-$(getconf _NPROCESSORS_ONLN)}
+  TLA2TOOLS_JAR="$jar" TRACE_CHECK_JOBS=$trace_check_jobs sh models/trace-check.sh "$traces"/*
+  TLA2TOOLS_JAR="$jar" TRACE_CHECK_JOBS=$trace_check_jobs sh models/trace-check.sh
 }
 step_migrations() {
   python3 scripts/check-migrations.py lint
@@ -373,9 +431,27 @@ step_workflows() {
 }
 step_vectors() { python3 scripts/regenerate-vectors.py --check; }
 step_vectors_regenerate() { python3 scripts/regenerate-vectors.py; }
+step_twin_diff() {
+  typescript_built ts-check
+  if [ "${BAUKIT_TYPESCRIPT_BUILT:-0}" != 1 ]; then
+    corepack pnpm --dir typescript install --frozen-lockfile
+    corepack pnpm --dir typescript exec turbo run build --filter @baukit/sync-client --filter @baukit/api-runtime
+  fi
+  cargo run --locked --manifest-path rust/Cargo.toml --target-dir rust/target/vectors -p baukit-twin-diff
+}
+step_sim_long() {
+  BAUKIT_SIM_SEEDS="${BAUKIT_SIM_SEEDS:-100000}" cargo test --locked --release --manifest-path rust/Cargo.toml \
+    --target-dir rust/target/sim-long -p baukit-sim --test job_lease --test erasure_saga --test sync_pull
+}
 step_fuzz_nightly() {
   cargo fmt --manifest-path rust/fuzz/Cargo.toml --all --check
   sh scripts/fuzz.sh "${BAUKIT_FUZZ_TARGET:-all}" "${BAUKIT_FUZZ_SECONDS:-1800}"
+}
+
+step_contract_fuzz() { sh scripts/schemathesis-nightly.sh; }
+step_skill_evals() {
+  cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target
+  python3 scripts/skill_evals.py --baukit cli/target/debug/baukit
 }
 
 step_examples_test() {
@@ -388,7 +464,7 @@ step_cli_clippy() {
 # The fixture lanes run this CLI. It builds once here, before they start, instead of in each lane.
 step_fixture_cli() { cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target; }
 step_cli_tests() {
-  sh scripts/cli-tests.sh -E 'not test(policy_check_)' --test-threads "$workers"
+  BAUKIT_INSTA_UNREFERENCED=reject sh scripts/cli-tests.sh -E 'not test(policy_check_)' --test-threads "$workers"
 }
 step_cli_image_matrix() {
   BAUKIT_FULL_IMAGE_MATRIX=1 cargo test --manifest-path cli/Cargo.toml --test dockerfile -- --include-ignored buildkit_checks_and_builds_every_binary
@@ -483,11 +559,12 @@ step_target_dirs() {
   case "$1" in
     rust-* | suite-features | kani | kani-full) echo rust/target ;;
     model-traces) echo rust/target/model-traces ;;
-    vectors) echo rust/target/vectors ;;
+    vectors | twin-diff) echo rust/target/vectors ;;
     cli-* | baukit-check | fixture-cli) echo cli/target ;;
     examples-test) echo examples/minimal-api/target ;;
     fuzz | fuzz-nightly) echo rust/fuzz/target ;;
     proof-mutants | proof-mutants-full) echo rust/target/proof-mutants/build ;;
+    mutants | mutants-full) echo rust/target/mutants cli/target/mutants ;;
     verus) echo rust/verus/target rust/verus/equivalence/target ;;
   esac
 }

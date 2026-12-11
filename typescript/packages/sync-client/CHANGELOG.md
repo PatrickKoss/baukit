@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.43.0
+
+- Tests: an `fc.commands` model test runs a client loop built on `rankPushBatch` and the pull-pass helpers over Dexie and memory stores.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.43.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.43.0
+
 ## 0.42.0
 
 ### Minor Changes

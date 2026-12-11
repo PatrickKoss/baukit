@@ -5,6 +5,8 @@ use jiff_sqlx::ToSqlx;
 use sqlx::{PgConnection, Row as _, postgres::PgRow};
 use uuid::Uuid;
 
+use baukit_trace::{always, sometimes};
+
 use crate::{ClaimedJob, StoreError};
 
 use super::trace::{TraceSeq, trace_seq_column};
@@ -153,5 +155,23 @@ async fn take(
         .bind(id)
         .fetch_one(connection)
         .await?;
-    Ok((row_to_job(&row)?, TraceSeq::of(&row)?))
+    let job = row_to_job(&row)?;
+    assert_claimed_lease(&job, request);
+    Ok((job, TraceSeq::of(&row)?))
+}
+
+/// `AttemptsBounded` and the single live lease of `models/JobLease`, checked
+/// on the row the claim returned.
+fn assert_claimed_lease(job: &ClaimedJob, request: &ClaimRequest<'_>) {
+    always!(
+        job.attempts >= 1 && job.attempts <= job.max_attempts,
+        "jobs.lease.attempts_bounded",
+        { attempts: job.attempts, max_attempts: job.max_attempts }
+    );
+    always!(
+        job.locked_by.as_deref() == Some(request.worker_id)
+            && job.locked_until.is_some_and(|until| until > request.now),
+        "jobs.lease.at_most_one_live"
+    );
+    sometimes!(job.attempts > 1, "jobs.lease.reclaimed_attempt");
 }

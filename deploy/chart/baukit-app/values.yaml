@@ -288,6 +288,36 @@ redis:
     timeoutSeconds: 2
     failureThreshold: 3
 
+# Feature flags served by flagd over OFREP (baukit-flags). The API and worker get
+# <PREFIX>__FLAGS__OFREP_URL. config is the flagd flag file that `baukit generate flags`
+# writes; a change rolls out as a ConfigMap update that flagd reloads without a restart.
+flags:
+  enabled: false
+  replicas: 1
+  config: |
+    {"$schema": "https://flagd.dev/schema/v0/flags.json", "flags": {}}
+  image:
+    repository: ghcr.io/open-feature/flagd
+    tag: v0.19.0
+    digest: "sha256:ff8a3331927805db001af431d27580a404e3dbcdcc1b94426984c46f7564d808"
+    pullPolicy: IfNotPresent
+  ports:
+    ofrep: 8016
+    management: 8014
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+      ephemeral-storage: 16Mi
+    limits:
+      memory: 64Mi
+      ephemeral-storage: 64Mi
+  podDisruptionBudget:
+    minAvailable: ""
+    maxUnavailable: ""
+  terminationGracePeriodSeconds: 30
+  preStopSleepSeconds: 5
+
 migration:
   enabled: true
   image:
@@ -401,6 +431,29 @@ autoscaling:
           value: 100
           periodSeconds: 60
 
+# Per-product SLOs for the API: a PrometheusRule with multiwindow burn-rate alerts against the
+# objectives below. Needs the PrometheusRule CRD. Off by default, so the generic rules of the
+# baukit-observability pack stay the only ones.
+slo:
+  enabled: false
+  # Alert runbook_url annotations become <runbookBaseUrl>/<slug>. Required when enabled.
+  runbookBaseUrl: ""
+  labels: {}
+  # Share of requests that must not answer 5xx.
+  availability:
+    objective: 0.999
+  # Share of requests that must finish within target seconds. target is an le bucket bound of
+  # http_request_duration_seconds, written as the service exports it.
+  latency:
+    target: "0.5"
+    objective: 0.99
+  # Extra objectives for groups of routes, each matched by a regex on the route label. A class
+  # without availability or latency takes the defaults above. Example:
+  #   - name: checkout
+  #     routes: "/checkout.*"
+  #     latency: {target: "0.25", objective: 0.995}
+  routeClasses: []
+
 serviceMonitor:
   enabled: false
   interval: 30s
@@ -421,9 +474,13 @@ canary:
     threshold: 5
     stepWeight: 10
     maxWeight: 50
+    # Explicit traffic weights, such as [1, 5, 10, 25, 50]. Set, they replace stepWeight and maxWeight.
+    stepWeights: []
   metrics:
     # Range of the rate() windows in the error and p95 queries.
     interval: 1m
+    # Burn rate of the slo.availability.objective error budget, the fast-burn page threshold.
+    maxBurnRate: 14.4
     maxErrorPercent: 1
     # The 0.5 s latency SLI target in deploy/observability.
     maxP95Seconds: 0.5

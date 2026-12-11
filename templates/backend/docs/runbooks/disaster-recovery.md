@@ -11,6 +11,17 @@ rpo = "15m"  # longest window of committed writes we accept to lose
 
 Change them there when the business agrees to different numbers, and keep this page in step.
 
+## Meaning
+
+The dedicated database of `{{ context.app_name }}` is down or has lost data, and CNPG did not bring it
+back on its own. `BaukitCnpgInstanceNotReady`, `BaukitCnpgWalArchivingFailing` or
+`BaukitCnpgBackupStale` usually fire first.
+
+## Impact
+
+Every API call that reads or writes the database fails, so the product is down for all users.
+Writes committed after the last archived WAL segment are lost once you restore.
+
 ## What can fail
 
 | Failure | What happens without anyone acting | Section |
@@ -20,7 +31,7 @@ Change them there when the business agrees to different numbers, and keep this p
 | The cluster object or its namespace is deleted | Nothing; `kustomize.toolkit.fluxcd.io/prune: disabled` keeps Flux from doing it, so a person did | [Restore from backup](#restore-from-backup) |
 | The object store is lost | The database keeps running, but WAL archiving fails and `BaukitCnpgWalArchivingFailing` fires | Point the ObjectStore at a new bucket, then take a new base backup |
 
-## Who declares a disaster
+## Escalation
 
 The on-call engineer declares it when the database is down longer than the failover window
 (5 minutes) or data is missing. They write down the declaration time, because the RTO counts from
@@ -49,6 +60,12 @@ cluster={{ context.app_name }}-postgres
 
 ## First checks
 
+Instances whose metrics exporter is down (`0` means the instance is not serving):
+
+```promql triage id=cnpg-instance-up expect="== 0"
+min by (pod) (cnpg_collector_up{namespace="<namespace>"})
+```
+
 ```sh
 kubectl -n "$ns" get cluster.postgresql.cnpg.io "$cluster"
 kubectl -n "$ns" get cluster.postgresql.cnpg.io "$cluster" -o jsonpath='{.status.currentPrimary}{"\n"}'
@@ -59,7 +76,12 @@ kubectl -n "$ns" get backups.postgresql.cnpg.io --sort-by=.metadata.creationTime
 The last `completed` backup and a working WAL archive bound the data you can get back. The
 `BaukitCnpgBackupStale` and `BaukitCnpgWalArchiveStale` alerts fire when either falls behind.
 
-## Failover
+## Fix
+
+Wait for a failover when the volume is intact, restore from a backup when it is not, verify, then
+record what was achieved.
+
+### Failover
 
 With one instance, CNPG recreates a deleted or crashed primary pod on its PVC. The API reconnects
 on its own, because every connection goes to the `$cluster-rw` Service. The platform e2e suite
@@ -78,7 +100,7 @@ data-loss window is zero.
 
 When the cluster does not turn `Ready` within 10 minutes, or the logs show corruption, restore.
 
-## Restore from backup
+### Restore from backup
 
 Never delete the broken cluster's PVCs before the restore is verified. Restore into a new cluster
 next to it, as the platform restore proof does:
@@ -133,7 +155,7 @@ change in `deploy/gitops/<environment>`, and let Flux roll the API out. Then ren
 `backing/postgres-dedicated/postgres.yaml` to the restored cluster, add its `plugins` entry with a new
 `serverName` so its archive does not mix with the old one, and delete the broken cluster.
 
-## Verify
+### Verify
 
 On the restored cluster:
 
@@ -147,7 +169,7 @@ The first query prints the commit time of the last transaction the restore repla
 shows that the migrated schema is there. After the switch, the API's readiness probe passes and
 `http_requests_total` shows 2xx traffic again.
 
-## Record what was achieved
+### Record what was achieved
 
 Write one entry per drill or incident into the incident record:
 

@@ -4,6 +4,13 @@ All notable changes to `baukit-test` are documented here.
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-11
+
+- `SimClock` implements the `baukit-core` `Clock` on tokio's paused clock, and `SeededSecretRng` (feature `test-support`) is a repeatable `SecretRng`.
+- `check_differential` and `assert_differential` run one seeded command stream against two implementations of a port, step by step, and on the first disagreement print the shortest failing stream with what each side returned.
+- `check_job_store_conformance` and `assert_job_store_conformance` (new feature `job-conformance`) check a `JobStore` for claim order, idempotency keys, lease expiry, retries, cancellation, heartbeats and per-key limits.
+- `assertions::check()` fails a test on the `always!` and `unreachable!` failures of `baukit-trace` the process recorded, and `assertions::failures()` returns them.
+
 ## [0.42.0] - 2026-12-11
 
 - `assert_routes_traced` and `check_routes_traced` (feature `observability`) send one request per OpenAPI operation, with `PLACEHOLDER_PATH_VALUE` in path parameters, and fail on an operation without an `http.request` span carrying its `http.route`. A 401 passes when the span exists.

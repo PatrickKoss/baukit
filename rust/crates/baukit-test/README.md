@@ -64,6 +64,20 @@ opted into:
   replays the stored result after a lost response or a restart, rejects a reused key with other
   input, leaves nothing after a rollback, and expires, cleans up, and erases its replay records.
 
+- `check_job_store_conformance` (feature `job-conformance`): a `JobStore` claims in order, honors
+  idempotency keys, expires leases, retries, cancels, heartbeats and enforces per-key limits.
+
+## Fakes held equal to the adapters
+
+`check_differential` runs one seeded command stream against two implementations of a port, step by
+step, and compares what each returns. On the first disagreement it drops commands one at a time
+while the streams still disagree and reports the shortest stream, each step with both results. The
+`adapter_vs_fake.rs` tests of `baukit-jobs`, `baukit-sync`, `baukit-ratelimit`, `baukit-push` and
+`baukit-audit` use it to hold each in-memory fake equal to its PostgreSQL or Redis adapter, so a
+unit test against the fake tests what production does. A fake documents what it does not copy,
+such as concurrency or clock precision, on its type, and the generator leaves that out instead of
+loosening the comparison.
+
 A contract stated only in a document decays. Someone renames a metric, someone adds a route without
 auth, someone changes an error envelope, and nothing fails until an alert stops firing months later.
 These turn the document into a test. Each has a non-panicking `check_*` form returning a typed error
@@ -240,6 +254,28 @@ the same `OpenApiContractError`. Parameters and headers are not checked.
 
 Build the document with `serde_json::to_value(openapi_document())` or read the committed
 `openapi.json`, so the test checks the same document clients see.
+
+## Simulated time and seeded secrets
+
+`SimClock` implements the `baukit-core` `Clock` port. Its wall time is a fixed epoch plus the time
+tokio's clock has moved since the `SimClock` was made, so under `#[tokio::test(start_paused = true)]`
+`tokio::time::advance` moves `now()` and `instant()` together. `SimClock::from_seed(seed)` picks an
+epoch between 2020 and 2040 from the seed, and `SimClock::starting_at(timestamp)` names one.
+
+```rust
+use baukit_core::clock::Clock;
+use baukit_test::SimClock;
+
+# tokio::runtime::Builder::new_current_thread().enable_time().start_paused(true).build().unwrap().block_on(async {
+let clock = SimClock::from_seed(7);
+let before = clock.now();
+tokio::time::advance(std::time::Duration::from_secs(90)).await;
+assert_eq!(clock.now().duration_since(before).as_secs(), 90);
+# });
+```
+
+`SeededSecretRng` is a repeatable `SecretRng` behind the `test-support` feature. Enable that
+feature only in `[dev-dependencies]`, so production code can only reach `OsSecretRng`.
 
 ## Container fixtures
 

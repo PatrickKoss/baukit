@@ -15,6 +15,14 @@ Inbound requests that call it synchronously answer `503` while the circuit is op
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=egress-error-ratio expect="> 0.1"
+baukit:egress_requests_failed:rate5m{service="<service>", environment="<environment>"}
+/
+baukit:egress_requests:rate5m{service="<service>", environment="<environment>"}
+```
+
 Outcomes and statuses over time:
 
 ```promql

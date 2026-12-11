@@ -1,3 +1,4 @@
+use baukit_core::clock::{Clock, SystemClock};
 use std::{
     collections::{BTreeMap, HashSet},
     sync::Arc,
@@ -40,12 +41,12 @@ struct FinalizationPayload {
 /// Register with the product's `baukit_jobs::WorkerRunner`.
 ///
 /// `P` is the product adapter, `D` and `X` the deleter and export product of the store.
-pub struct DataSubjectHandler<P, D, X = NoExport, A = NoAuditEvents> {
-    store: PostgresDataSubjectStore<D, X, A>,
+pub struct DataSubjectHandler<P, D, X = NoExport, A = NoAuditEvents, C = SystemClock> {
+    store: PostgresDataSubjectStore<D, X, A, C>,
     product: Arc<P>,
 }
 
-impl<P, D, X, A> Clone for DataSubjectHandler<P, D, X, A> {
+impl<P, D, X, A, C> Clone for DataSubjectHandler<P, D, X, A, C> {
     fn clone(&self) -> Self {
         Self {
             store: self.store.clone(),
@@ -54,15 +55,16 @@ impl<P, D, X, A> Clone for DataSubjectHandler<P, D, X, A> {
     }
 }
 
-impl<P, D, X, A> DataSubjectHandler<P, D, X, A>
+impl<P, D, X, A, C> DataSubjectHandler<P, D, X, A, C>
 where
     P: DataSubjectProduct,
     D: IdentityAccountDeleter,
     X: DataSubjectExportProduct,
     A: TransactionalAuditEvents + 'static,
+    C: Clock,
 {
     /// Uses the same store and product adapter as the authenticated router.
-    pub fn new(store: PostgresDataSubjectStore<D, X, A>, product: Arc<P>) -> Self {
+    pub fn new(store: PostgresDataSubjectStore<D, X, A, C>, product: Arc<P>) -> Self {
         Self { store, product }
     }
 
@@ -80,7 +82,7 @@ where
             .check_lease_held_in_transaction(
                 &mut transaction,
                 cancellation.lease(),
-                Timestamp::now(),
+                self.store.config.erasure.clock().now(),
             )
             .await?
         {
@@ -90,7 +92,11 @@ where
             .advance_operation(&mut transaction, job, id, subjects)
             .await?;
         if !jobs
-            .complete_lease_in_transaction(&mut transaction, cancellation.lease(), Timestamp::now())
+            .complete_lease_in_transaction(
+                &mut transaction,
+                cancellation.lease(),
+                self.store.config.erasure.clock().now(),
+            )
             .await?
         {
             return Err(DataSubjectError::Jobs);
@@ -170,6 +176,7 @@ where
                 id,
                 serde_json::to_value(operation.categories)?,
                 serde_json::to_value(operation.restrictions)?,
+                self.store.config.erasure.clock().now(),
             )
             .await?;
             return Ok(Some(
@@ -215,7 +222,9 @@ where
         if states.is_empty() {
             return Err(DataSubjectError::Result);
         }
-        if states.iter().any(|state| state == "failed") || Timestamp::now() >= deadline {
+        if states.iter().any(|state| state == "failed")
+            || self.store.config.erasure.clock().now() >= deadline
+        {
             store_worker::fail_operation(transaction, id, codes::OPERATION_FAILED).await?;
             return Ok(None);
         }
@@ -236,13 +245,14 @@ where
         deadline: Timestamp,
     ) -> Result<(), DataSubjectError> {
         let delay = SignedDuration::from_secs((1_i64 << check_count.min(6)).min(60));
-        let run_after = (Timestamp::now() + delay).min(deadline);
+        let run_after = (self.store.config.erasure.clock().now() + delay).min(deadline);
         jobs.enqueue_in_transaction(
             transaction,
-            NewJob::new(
+            NewJob::new_at(
                 FINALIZATION_JOB_TYPE,
                 serde_json::json!({"operationId": id, "checkCount": check_count}),
                 self.store.config.max_attempts,
+                self.store.config.erasure.clock().now(),
             )
             .idempotency_key(id.to_string())
             .run_after(run_after),
@@ -292,7 +302,7 @@ where
         operation.categories = categories;
         operation.status = result_status(subjects.is_empty(), &operation);
         operation.parts = parts.iter().map(|part| part.metadata.clone()).collect();
-        let completed_at = now_in_micros()?;
+        let completed_at = now_in_micros(self.store.config.erasure.clock().now())?;
         operation.completed_at = Some(completed_at);
         let expires_at = completed_at
             .checked_add(self.store.config.export_retention)
@@ -351,7 +361,7 @@ where
     ) -> Result<(), DataSubjectError> {
         let completed_at = match operation.completed_at {
             Some(completed_at) => completed_at,
-            None => now_in_micros()?,
+            None => now_in_micros(self.store.config.erasure.clock().now())?,
         };
         let receipt = self
             .store
@@ -400,14 +410,13 @@ where
 }
 
 /// The current time at PostgreSQL's microsecond precision, so signed receipts match stored rows.
-fn now_in_micros() -> Result<Timestamp, DataSubjectError> {
-    Timestamp::now()
-        .round(
-            TimestampRound::new()
-                .smallest(Unit::Microsecond)
-                .mode(RoundMode::Trunc),
-        )
-        .map_err(|_| DataSubjectError::Result)
+fn now_in_micros(now: Timestamp) -> Result<Timestamp, DataSubjectError> {
+    now.round(
+        TimestampRound::new()
+            .smallest(Unit::Microsecond)
+            .mode(RoundMode::Trunc),
+    )
+    .map_err(|_| DataSubjectError::Result)
 }
 
 fn result_status(not_found: bool, operation: &OperationResource) -> OperationStatus {
@@ -420,12 +429,13 @@ fn result_status(not_found: bool, operation: &OperationResource) -> OperationSta
     }
 }
 
-impl<P, D, X, A> JobHandler for DataSubjectHandler<P, D, X, A>
+impl<P, D, X, A, C> JobHandler for DataSubjectHandler<P, D, X, A, C>
 where
     P: DataSubjectProduct,
     D: IdentityAccountDeleter,
     X: DataSubjectExportProduct,
     A: TransactionalAuditEvents + 'static,
+    C: Clock,
 {
     fn job_types(&self) -> &'static [&'static str] {
         &[ERASURE_JOB_TYPE, EXPORT_JOB_TYPE, FINALIZATION_JOB_TYPE]

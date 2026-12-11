@@ -18,6 +18,12 @@ Users of that service see errors right now.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=burn-rate-1h expect="> 14.4"
+baukit:traefik_service_requests_5xx:ratio1h / 0.001
+```
+
 ```bash
 kubectl -n <namespace> get pods,endpointslices -l kubernetes.io/service-name=<name>
 kubectl -n <namespace> describe deploy <name>

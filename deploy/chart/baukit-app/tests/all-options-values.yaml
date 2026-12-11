@@ -163,3 +163,8 @@ web:
     enabled: true
     hosts:
       - host: web.example.com
+
+flags:
+  enabled: true
+  config: |
+    {"flags": {"new-checkout": {"state": "ENABLED", "variants": {"on": true, "off": false}, "defaultVariant": "off"}}}

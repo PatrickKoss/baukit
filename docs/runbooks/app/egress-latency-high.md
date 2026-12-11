@@ -14,6 +14,12 @@ Slow calls also hold in-flight slots, so `saturated` may follow.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=egress-p95 expect="> 2"
+baukit:egress_request_duration_seconds:p95_5m{service="<service>", environment="<environment>"}
+```
+
 Latency per destination:
 
 ```promql

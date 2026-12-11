@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use baukit_resilience::{Backoff, SplitMixJitter};
+use baukit_resilience::{Backoff, SplitMixRng};
 use baukit_runtime::ShutdownToken;
 use sqlx::{PgPool, postgres::PgListener};
 use tokio::task::JoinHandle;
@@ -41,7 +41,7 @@ pub fn spawn_enqueue_listener(
 
 async fn listen_forever(pool: &PgPool, wakeup: &JobWakeup) {
     let backoff = Backoff::new(RECONNECT_INITIAL, RECONNECT_MAX);
-    let mut jitter = SplitMixJitter::from_entropy();
+    let mut jitter = SplitMixRng::from_entropy();
     let mut failures = 0_u32;
     loop {
         if let Err(error) = listen_until_lost(pool, wakeup, &mut failures).await {

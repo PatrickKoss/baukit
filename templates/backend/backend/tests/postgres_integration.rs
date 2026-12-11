@@ -1,6 +1,7 @@
 #[path = "support/owner_scoping.rs"]
 mod owner_scoping;
 
+use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 use std::{
     error::Error,
     num::{NonZeroU32, NonZeroUsize},
@@ -64,7 +65,7 @@ async fn postgres_pull_pages_tombstones_and_guards_the_purge_horizon() -> Result
 {
     let (fixture, pool) = start_pool().await?;
     let repository = PostgresItemRepository::new(pool.clone());
-    let service = ItemService::new(Arc::new(repository.clone()));
+    let service = ItemService::new(Arc::new(repository.clone()), SystemClock, OsSecretRng);
     let kept = service.create(SYNC_OWNER, "kept".to_owned()).await?;
     let second = service.create(SYNC_OWNER, "second".to_owned()).await?;
     let purged = service.create(SYNC_OWNER, "purged".to_owned()).await?;
@@ -128,7 +129,11 @@ async fn postgres_adapter_crud() -> Result<(), Box<dyn Error>> {
     let owner_url = fixture.owner_connection_url().ok_or("missing owner URL")?;
     let pool = sqlx::PgPool::connect(owner_url).await?;
     let repository = Arc::new(PostgresItemRepository::new(pool.clone()));
-    let service = ItemService::new(Arc::<PostgresItemRepository>::clone(&repository));
+    let service = ItemService::new(
+        Arc::<PostgresItemRepository>::clone(&repository),
+        SystemClock,
+        OsSecretRng,
+    );
 {% if context.auth_enabled %}    let users = UserService::new(Arc::new(PostgresUserRepository::new(
         pool.clone(),
         baukit_erasure::PostgresErasureStore::new(

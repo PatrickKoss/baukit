@@ -1,12 +1,14 @@
 mod dependencies;
+pub mod flags;
 mod gitops;
 mod manifest_source;
 mod render;
 mod skills;
 mod template_files;
 
+pub use flags::generate_flags;
 pub use gitops::{generate_gitops, generate_scaffolds};
-pub use skills::{RENDERED_SKILLS, SKILL_ROOTS};
+pub use skills::{RENDERED_SKILLS, SKILL_ROOTS, UNRENDERED_SKILL_DIRS};
 pub(crate) use template_files::{render_template_owned, render_template_owned_at};
 
 use std::{

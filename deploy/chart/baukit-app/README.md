@@ -77,7 +77,7 @@ Only the API and web Services are route backends. The private ops Service expose
 
 Annotation discovery is enabled on ops Services by default. Set `opsService.prometheusScrape.enabled=false` (and the worker equivalent) if the collector does not use annotations. `serviceMonitor.enabled=true` offers an alternative for Prometheus Operator installations; the template is emitted only when the cluster advertises `monitoring.coreos.com/v1/ServiceMonitor`. Those monitors attach the bounded `product`, `<product>-<process>` `service`, and `environment` discovery labels required by the shared dashboards. They set `honorLabels: false`, so an application label that clashes with a target label, such as `namespace`, arrives as `exported_<name>`; the platform's tenant policy refuses `honorLabels: true`. Worker metrics use `job_kind` for the handler type, separate from the Prometheus scrape `job`. The chart ships no CRDs.
 
-NetworkPolicy is enabled by default and selects every process in the release. It denies all ingress and egress, then allows the configured Traefik pods to the API port, configured Prometheus pods to ops ports, DNS to CoreDNS, and the release-wide `networkPolicy.additionalEgress` rules. When Redis is enabled, a separate rule permits only this release's API pods, and its worker pods with `worker.redis.enabled`, to reach Redis on TCP port `6379`; HA mode also permits their access to Sentinel on `26379` and Redis pods to communicate with each other on both ports for replication and Sentinel gossip. No other Redis ingress is admitted by the chart. Each process also has `networkPolicy.additionalEgress`; those rules select only that process, so worker Git access need not open the API.
+NetworkPolicy is enabled by default and selects every process in the release. It denies all ingress and egress, then allows the configured Traefik pods to the API port, configured Prometheus pods to ops ports, DNS to CoreDNS, and the release-wide `networkPolicy.additionalEgress` rules. When Redis is enabled, a separate rule permits only this release's API pods, and its worker pods with `worker.redis.enabled`, to reach Redis on TCP port `6379`; HA mode also permits their access to Sentinel on `26379` and Redis pods to communicate with each other on both ports for replication and Sentinel gossip. No other Redis ingress is admitted by the chart. With `flags.enabled`, the same pattern admits the API and an enabled worker to flagd on the OFREP port and nothing else. Each process also has `networkPolicy.additionalEgress`; those rules select only that process, so worker Git access need not open the API.
 
 Ingress beyond Traefik and Prometheus goes in `networkPolicy.additionalIngress`, a raw NetworkPolicy ingress-rule list. The release-wide list admits its sources to every process; `api.networkPolicy.additionalIngress` and `worker.networkPolicy.additionalIngress` admit them to that process only. Each non-empty list renders its own policy, so an agent namespace reaching a gRPC listener on the API opens nothing on the worker:
 
@@ -233,6 +233,13 @@ Migration uses `helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded`
 | `redis.startupProbe.*` | `2s` period, `2s` timeout, `30` failures | `redis-cli ping` startup probe in front of liveness. |
 | `redis.livenessProbe.*` | `5s` initial delay, `10s` period, `2s` timeout, `3` failures | `redis-cli ping` liveness settings. |
 | `redis.readinessProbe.*` | `2s` initial delay, `5s` period, `2s` timeout, `3` failures | `redis-cli ping` readiness settings. |
+| `flags.enabled` | `false` | Run flagd in the release and set `<PREFIX>__FLAGS__OFREP_URL` on the API and worker to `http://<release>-flagd:<flags.ports.ofrep>`. |
+| `flags.config` | an empty flag file | The flagd flag file that `baukit generate flags` writes, rendered into ConfigMap `<release>-flagd`. flagd reloads a changed ConfigMap without a restart. |
+| `flags.image.repository` / `tag` / `digest` / `pullPolicy` | `ghcr.io/open-feature/flagd` / `v0.19.0` / `sha256:ff8a3331927805db001af431d27580a404e3dbcdcc1b94426984c46f7564d808` / `IfNotPresent` | flagd image, pinned by digest. |
+| `flags.ports.ofrep` / `management` | `8016` / `8014` | OFREP port behind the Service, and the port of the `/healthz` and `/readyz` probes. |
+| `flags.resources.requests.cpu` / `memory` / `ephemeral-storage` | `10m` / `64Mi` / `16Mi` | flagd requests; the memory limit equals the request. |
+| `flags.replicas` | `1` | flagd pods. Above one, flagd gets the node spread and a PodDisruptionBudget (`flags.podDisruptionBudget`, same fields as `api`). |
+| `flags.terminationGracePeriodSeconds` / `preStopSleepSeconds` | `30` / `5` | Grace period and the `preStop` sleep. |
 
 Redis uses a fixed image-specific UID/GID security context (`999:1000`), drops all capabilities, and keeps a read-only root filesystem. Writable data, Sentinel configuration, and `/tmp` paths are `emptyDir` volumes. Both RDB snapshots and append-only files are disabled; there is no persistent storage contract, and a full restart resets all buckets.
 
@@ -262,11 +269,11 @@ Redis uses a fixed image-specific UID/GID security context (`999:1000`), drops a
 | `serviceMonitor.labels` | `{}` | Extra labels used by the Prometheus Operator's monitor selector. |
 | `backing.postgres.shared.poolerName` | `""` | PgBouncer Pooler the API may reach in shared mode. Empty means `<clusterName>-pooler-rw`. |
 | `backing.postgres.shared.directUrlSecretRef.name` / `key` | `""` / `uri` | Secret holding a URL to `<clusterName>-rw`. When set, the worker, migrate and seed processes read `<PREFIX>__DATABASE__URL` from it and get no egress to the pooler; only the API keeps the pooled URL from `config.existingSecretRefs`. Transaction pooling drops the worker's `statement_timeout` and the pooler's 35 s `query_timeout` cuts longer jobs. Without it the worker's `LISTEN` for enqueue wakeups runs through the pooler, never hears a `NOTIFY`, and the worker falls back to idle polling. |
-| `canary.enabled` | `false` | Render a Flagger `Canary` for the API Deployment, its two `MetricTemplate`s and no API `HTTPRoute`, which Flagger writes. See "Progressive delivery". |
+| `canary.enabled` | `false` | Render a Flagger `Canary` for the API Deployment, its three `MetricTemplate`s and no API `HTTPRoute`, which Flagger writes. See "Progressive delivery". |
 | `canary.prometheusAddress` | `""` | Prometheus API the `MetricTemplate`s query. Empty means `http://tenant-metrics-proxy.<namespace>.svc.cluster.local:8080`, which tenant namespaces require. |
 | `canary.progressDeadlineSeconds` | `600` | Flagger's progress deadline for the canary Deployment. |
 | `canary.analysis.interval` / `threshold` / `stepWeight` / `maxWeight` | `1m` / `5` / `10` / `50` | Flagger analysis schedule; `threshold` failed checks roll back. |
-| `canary.metrics.interval` / `maxErrorPercent` / `maxP95Seconds` | `1m` / `1` / `0.5` | `rate()` window and the gates on the canary's 5xx percentage and p95 latency. |
+| `canary.metrics.interval` / `maxBurnRate` / `maxErrorPercent` / `maxP95Seconds` | `1m` / `14.4` / `1` / `0.5` | `rate()` window and the gates on the canary's error budget burn, 5xx percentage and p95 latency. The burn rate divides the 5xx share by the budget of `slo.availability.objective`. |
 
 ### NetworkPolicy
 
@@ -283,6 +290,26 @@ Redis uses a fixed image-specific UID/GID security context (`999:1000`), drops a
 | `networkPolicy.additionalIngress` | `[]` | Raw NetworkPolicy ingress-rule list admitted to every process. |
 | `networkPolicy.additionalEgress` | `[]` | Raw NetworkPolicy egress-rule list appended after TCP/UDP DNS. |
 
+## Service level objectives
+
+`slo.enabled=true` renders a PrometheusRule with the product's own objectives for the API. It needs the PrometheusRule CRD and `slo.runbookBaseUrl`. Without it the chart renders no rule, and the generic alerts of the `baukit-observability` pack stay the only ones.
+
+`slo.availability.objective` is the share of requests that must not answer 5xx. `slo.latency.objective` is the share that must finish within `slo.latency.target` seconds. The target has to be an `le` bound of `http_request_duration_seconds` as the service exports it, such as `"0.25"`. Each entry of `slo.routeClasses` adds a class with a `name`, a `routes` regex on the `route` label and its own `availability` or `latency`; a class without one takes the defaults. The `default` class covers every route.
+
+For each class the rule records `baukit:http_requests_5xx:slo_burn_rate<window>` and `baukit:http_request_latency:slo_burn_rate<window>` over 5m, 30m, 1h and 6h with an `slo_class` label. `BaukitSloAvailabilityBurnFast` and `BaukitSloLatencyBurnFast` page when the 5m and 1h windows both burn more than 14.4 times the budget. The `Slow` alerts warn on 30m and 6h above 6 times. Every alert needs 100 requests of the class in its long window and links the `slo-burn` runbook.
+
+```yaml
+slo:
+  enabled: true
+  runbookBaseUrl: https://example.com/runbooks
+  availability: {objective: 0.999}
+  latency: {target: "0.5", objective: 0.99}
+  routeClasses:
+    - name: checkout
+      routes: "/checkout.*"
+      availability: {objective: 0.9999}
+```
+
 ## Progressive delivery
 
 The API and worker Deployments select on `baukit.dev/workload: <fullname>-<process>`, the label the
@@ -297,9 +324,10 @@ Flagger creates its own only after the primary is ready. The API answers 404 in 
 canary with the first install or in a maintenance window.
 
 The API ServiceMonitor sets `rollout="primary"` on series from pods whose workload label ends in
-`-primary` and `rollout="canary"` on the others. The two `MetricTemplate`s filter on
-`rollout="canary"`, so the gates see only the canary: the 5xx share of `http_requests_total` and the p95
-of `http_request_duration_seconds`. A gate with no data counts as a failed check, so the canary needs
+`-primary` and `rollout="canary"` on the others. The three `MetricTemplate`s filter on
+`rollout="canary"`, so the gates see only the canary: the error budget burn against
+`slo.availability.objective`, the 5xx share of `http_requests_total` and the p95
+of `http_request_duration_seconds`. Flagger checks the burn rate first, so a failing canary halts on it. A gate with no data counts as a failed check, so the canary needs
 traffic during the analysis. Set `serviceMonitor.enabled=true` with the canary. The worker is not
 promoted. With a canary or an HPA the API Deployment has no `replicas` field, so a Helm upgrade never
 scales the idle canary Deployment back up. Flagger 1.45 creates the primary with the target's
@@ -307,6 +335,10 @@ replica count, 1 when the field is absent, and runs the canary at the primary's 
 (`pkg/canary/deployment_controller.go`). Without `autoscaling.enabled` the primary therefore runs
 one pod and `api.replicas` has no effect; enable autoscaling to run more, and Flagger copies the
 HPA to `<fullname>-api-primary`.
+
+On the baukit platform the OTel Collector tags each span with the sending pod's workload label as the
+resource attribute `baukit.workload`, so Tempo tells the tracks apart the same way:
+`<fullname>-api-primary` on the primary, `<fullname>-api` on the canary.
 
 ## Web app
 

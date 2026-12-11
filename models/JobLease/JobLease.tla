@@ -1,13 +1,22 @@
 ------------------------------ MODULE JobLease ------------------------------
+\* M-02: the lease and attempt fence of one job_outbox row.
+\* Guards: rust/crates/baukit-jobs/src/lease.rs
+\* Mutant: models/JobLease/JobLease.tla: `/\ Design = "fixed" => attempts = held[s]` -> `/\ TRUE`
+\* Synced: 9e8376f60b1ede4589a89ada8c29132e4b862ce6
 (* One job_outbox row, runner slots that share a worker id, lease expiry,
    cancellation. See README.md for the mapping to baukit-jobs. *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
-    Slots,       \* runner concurrency slots; "s3" belongs to a second runner
+    \* Runner concurrency slots; "s3" belongs to a second runner.
+    \* @type: Set(Str);
+    Slots,
+    \* @type: Int;
     MaxAttempts,
-    Design       \* "current": lease predicate is worker id + expiry
-                 \* "fixed":   the attempt number is part of every terminal write
+    \* "current": lease predicate is worker id + expiry.
+    \* "fixed":   the attempt number is part of every terminal write.
+    \* @type: Str;
+    Design
 
 ASSUME Design \in {"current", "fixed"} /\ MaxAttempts \in Nat \ {0}
 
@@ -18,13 +27,27 @@ None == "none"
 Terminal == {"succeeded", "failed", "cancelled"}
 
 VARIABLES
-    status,     \* pending, running, succeeded, failed, cancelled
-    attempts,   \* job_outbox.attempts
-    lockedBy,   \* worker id or None
-    leaseLive,  \* locked_until > now
-    cancelReq,  \* cancel_requested_at IS NOT NULL
-    held,       \* slot -> attempt number it is running, 0 when idle
-    writes      \* owned writes so far: set of [slot, attempt, latest, kind]
+    \* pending, running, succeeded, failed, cancelled
+    \* @type: Str;
+    status,
+    \* job_outbox.attempts
+    \* @type: Int;
+    attempts,
+    \* worker id or None
+    \* @type: Str;
+    lockedBy,
+    \* locked_until > now
+    \* @type: Bool;
+    leaseLive,
+    \* cancel_requested_at IS NOT NULL
+    \* @type: Bool;
+    cancelReq,
+    \* slot -> attempt number it is running, 0 when idle
+    \* @type: Str -> Int;
+    held,
+    \* owned writes so far: set of [slot, attempt, latest, kind]
+    \* @type: Set({ slot: Str, attempt: Int, latest: Int, kind: Str });
+    writes
 
 vars == <<status, attempts, lockedBy, leaseLive, cancelReq, held, writes>>
 
@@ -170,6 +193,78 @@ OneTerminalWritePerLease ==
         (w1.attempt = w2.attempt /\ w1.kind # "retry" /\ w2.kind # "retry") => w1 = w2
 
 AttemptsBounded == attempts <= MaxAttempts
+
+(* Inductive invariant, checked by models/apalache.sh for any trace length at
+   the constants of CInit. *)
+
+\* The constants of JobLease.cfg.
+CInit ==
+    /\ Slots = {"s1", "s2", "s3"}
+    /\ MaxAttempts = 3
+    /\ Design = "fixed"
+
+WriteKinds == {"succeeded", "failed", "cancelled", "retry"}
+
+TypeInv ==
+    /\ TypeOK
+    /\ lockedBy \in {None, "w1", "w2"}
+    /\ writes \subseteq [slot : Slots, attempt : 0..MaxAttempts,
+                         latest : 0..MaxAttempts, kind : WriteKinds]
+
+\* A terminal write ends the job: no status leaves Terminal, so no slot owns
+\* the lease again and no second terminal write can follow.
+TerminalWriteEndsJob ==
+    \A w \in writes : w.kind # "retry" => status \in Terminal
+
+IndInv ==
+    /\ TypeInv
+    /\ WriteByLatestAttempt
+    /\ OneTerminalWritePerLease
+    /\ AttemptsBounded
+    /\ TerminalWriteEndsJob
+
+\* Known bad: without TerminalWriteEndsJob the invariant is not inductive, so
+\* models/apalache.sh must find a counterexample to induction.
+IndInvWeakened ==
+    /\ TypeInv
+    /\ WriteByLatestAttempt
+    /\ OneTerminalWritePerLease
+    /\ AttemptsBounded
+
+\* Every state of the types above that satisfies IndInv.
+IndInit ==
+    /\ status \in {"pending", "running"} \cup Terminal
+    /\ attempts \in 0..MaxAttempts
+    /\ lockedBy \in {None, "w1", "w2"}
+    /\ leaseLive \in BOOLEAN
+    /\ cancelReq \in BOOLEAN
+    /\ held \in [Slots -> 0..MaxAttempts]
+    /\ writes \in SUBSET [slot : Slots, attempt : 0..MaxAttempts,
+                          latest : 0..MaxAttempts, kind : WriteKinds]
+    /\ IndInv
+
+IndInitWeakened ==
+    /\ status \in {"pending", "running"} \cup Terminal
+    /\ attempts \in 0..MaxAttempts
+    /\ lockedBy \in {None, "w1", "w2"}
+    /\ leaseLive \in BOOLEAN
+    /\ cancelReq \in BOOLEAN
+    /\ held \in [Slots -> 0..MaxAttempts]
+    /\ writes \in SUBSET [slot : Slots, attempt : 0..MaxAttempts,
+                          latest : 0..MaxAttempts, kind : WriteKinds]
+    /\ IndInvWeakened
+
+\* The safety invariants of JobLease.cfg follow from IndInv.
+Safety ==
+    /\ TypeOK
+    /\ WriteByLatestAttempt
+    /\ OneTerminalWritePerLease
+    /\ AttemptsBounded
+
+\* Apalache must find an IndInit state that violates this, so IndInit is not
+\* empty and reaches a running job with earlier writes and a busy slot.
+IndInitIsEmpty ==
+    ~(status = "running" /\ writes # {} /\ \E s \in Slots : held[s] > 0)
 
 (* Liveness: a pending job is eventually claimed or cancelled. *)
 PendingEventuallyClaimed == (status = "pending") ~> (status # "pending")

@@ -14,6 +14,12 @@ For an `Audit` policy non-compliant objects keep entering the cluster.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=failures-by-policy expect="> 10"
+sum by (policy_name) (increase(kyverno_validating_policy_results_total{result="fail"}[30m]))
+```
+
 ```bash
 kubectl get validatingpolicy <policy_name> -o yaml
 kubectl get events -A --field-selector reason=PolicyViolation | grep '<policy_name>'

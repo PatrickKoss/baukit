@@ -12,6 +12,12 @@ limit, so abuse and quota protection are off. With `closed`, requests in that sc
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=store-errors expect="> 0"
+sum by (scope) (rate(http_rate_limit_decisions_total{service="<service>", environment="<environment>", outcome="error"}[5m]))
+```
+
 Error rate and the scopes affected:
 
 ```promql

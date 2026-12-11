@@ -1,3 +1,4 @@
+use baukit_core::clock::{Clock as _, SystemClock};
 use std::{
     collections::HashMap,
     sync::Mutex,
@@ -14,6 +15,14 @@ const DEFAULT_MAX_ENTRIES: usize = 10_000;
 const PRUNE_INTERVAL: u64 = 256;
 
 /// A bounded, process-local token-bucket adapter.
+///
+/// `tests/adapter_vs_fake.rs` holds it equal to [`crate::RedisRateLimitStore`] on generated
+/// streams of checks and amount-budget calls. Two differences stay out of those streams:
+///
+/// - Buckets refill by this process's monotonic clock, while Redis refills by the server's
+///   `TIME`. The two clocks never agree to the millisecond, so `retry_after` is compared only
+///   as zero or non-zero, and quotas are slow enough that no whole token refills mid-stream.
+/// - Amounts and limits above `i64::MAX` are accepted here but rejected by Redis.
 #[derive(Clone, Debug)]
 pub struct InMemoryRateLimitStore {
     inner: std::sync::Arc<Mutex<State>>,
@@ -66,7 +75,7 @@ impl InMemoryRateLimitStore {
         Self {
             inner: std::sync::Arc::new(Mutex::new(State::default())),
             max_entries,
-            epoch: Instant::now(),
+            epoch: SystemClock.instant(),
         }
     }
 
@@ -238,7 +247,7 @@ impl RateLimitStore for InMemoryRateLimitStore {
         key: &str,
         quota: Quota,
     ) -> Result<RateLimitDecision, RateLimitStoreError> {
-        self.check_at(key, quota, Instant::now())
+        self.check_at(key, quota, SystemClock.instant())
     }
 }
 

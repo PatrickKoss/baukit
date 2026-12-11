@@ -1,3 +1,4 @@
+use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 use std::{
     error::Error,
     path::PathBuf,
@@ -37,6 +38,8 @@ enum PostgresPorts {}
 
 impl ApiPorts for PostgresPorts {
     type Items = PostgresItemRepository;
+    type Clock = SystemClock;
+    type SecretRng = OsSecretRng;
 }
 {% endif %}
 async fn start_postgres() -> Result<PostgresTestContainer, Box<dyn Error>> {
@@ -84,7 +87,11 @@ fn prometheus_handle() -> Result<PrometheusHandle, Box<dyn Error>> {
 }
 
 fn ops_router(pool: &PgPool) -> Result<Router, Box<dyn Error>> {
-    let service = ItemService::new(Arc::new(PostgresItemRepository::new(pool.clone())));
+    let service = ItemService::new(
+        Arc::new(PostgresItemRepository::new(pool.clone())),
+        SystemClock,
+        OsSecretRng,
+    );
     let (router, _readiness) = operations_router(
         service,
         service_info().telemetry_identity().clone(),
@@ -122,7 +129,11 @@ async fn a_postgres_outage_fails_readiness_and_recovers_without_a_restart()
     let database = database_config(&postgres)?;
     let pool = baukit_ops::connect_with_backoff(&database, STARTUP_BUDGET).await?;
     let ops = ops_router(&pool)?;
-    let service = ItemService::new(Arc::new(PostgresItemRepository::new(pool.clone())));
+    let service = ItemService::new(
+        Arc::new(PostgresItemRepository::new(pool.clone())),
+        SystemClock,
+        OsSecretRng,
+    );
     assert_eq!(status(&ops, "/readyz").await?, StatusCode::OK);
 
     postgres.fault()?.stop().await?;

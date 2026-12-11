@@ -1,5 +1,5 @@
 # Every optional feature on: all processes, dedicated backing services with Sentinel Redis, both
-# Ingresses with TLS, MCP, browser sessions, the platform receiver, the HPA with a canary,
+# Ingresses with TLS, MCP, browser sessions, flagd, the platform receiver, the HPA with a canary,
 # ServiceMonitors, a priority class and a multi-node spread.
 product: ci-all-options
 deploymentEnvironment: staging
@@ -95,3 +95,7 @@ route:
           pathType: Prefix
 serviceMonitor:
   enabled: true
+
+flags:
+  enabled: true
+  replicas: 2

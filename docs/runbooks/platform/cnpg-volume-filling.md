@@ -16,6 +16,14 @@ an outage.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=volume-usage expect="> 0.8"
+max by (namespace, persistentvolumeclaim) (
+  kubelet_volume_stats_used_bytes{namespace="<namespace>"} / kubelet_volume_stats_capacity_bytes{namespace="<namespace>"}
+)
+```
+
 ```bash
 kubectl -n <namespace> get pvc <pod> <pod>-wal
 kubectl -n <namespace> exec <pod> -c postgres -- du -sh /var/lib/postgresql/data/pgdata/pg_wal

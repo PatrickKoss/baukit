@@ -12,6 +12,12 @@ Middlewares and TLS options do not take effect until the provider recovers.
 
 ## First checks
 
+The alert's own signal first:
+
+```logql triage id=provider-errors
+{namespace="traefik"} |= "Provider error, retrying in"
+```
+
 ```bash
 kubectl -n traefik logs deploy/traefik --since=30m | grep 'Provider error'
 kubectl auth can-i list httproutes.gateway.networking.k8s.io --as=system:serviceaccount:traefik:traefik -A

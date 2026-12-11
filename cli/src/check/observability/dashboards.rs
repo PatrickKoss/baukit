@@ -10,6 +10,15 @@ const BUILTIN_DATASOURCE_UIDS: &[&str] = &[
     "__expr__",
 ];
 
+/// Histograms whose buckets carry trace exemplars, as listed in `METRIC_BUCKETS` of
+/// rust/crates/baukit-telemetry/src/lib.rs.
+const EXEMPLAR_HISTOGRAMS: &[&str] = &[
+    "http_request_duration_seconds_bucket",
+    "egress_request_duration_seconds_bucket",
+    "db_pool_acquire_duration_seconds_bucket",
+    "worker_job_duration_seconds_bucket",
+];
+
 /// Every string `expr` in a dashboard, with its JSON path in check-metric-names.py's notation.
 pub fn expressions(document: &Value, location: &str) -> Vec<(String, String)> {
     let mut found = Vec::new();
@@ -50,6 +59,52 @@ pub fn datasource_problems(
         }
     });
     problems
+}
+
+/// Panels that chart a quantile of an exemplar histogram without `"exemplar": true` on a target,
+/// so Grafana shows no trace links on them.
+pub fn exemplar_problems(document: &Value, location: &str) -> Vec<(String, String)> {
+    let mut problems = Vec::new();
+    visit(document, location, &mut |key, child, path| {
+        if key == "targets"
+            && let Value::Array(targets) = child
+            && exemplars_missing(targets)
+        {
+            problems.push((
+                path.to_owned(),
+                "the panel charts a quantile of a histogram with trace exemplars; set \"exemplar\": true on one of its targets".to_owned(),
+            ));
+        }
+    });
+    problems
+}
+
+fn exemplars_missing(targets: &[Value]) -> bool {
+    let charts_quantile = targets
+        .iter()
+        .filter_map(|target| target.get("expr").and_then(Value::as_str))
+        .any(charts_exemplar_quantile);
+    charts_quantile
+        && !targets
+            .iter()
+            .any(|target| target.get("exemplar") == Some(&Value::Bool(true)))
+}
+
+fn charts_exemplar_quantile(expression: &str) -> bool {
+    let Some(quantile) = expression
+        .find("histogram_quantile(")
+        .and_then(|start| expression.get(start..))
+    else {
+        return false;
+    };
+    EXEMPLAR_HISTOGRAMS.iter().any(|name| {
+        quantile.match_indices(name).any(|(start, _)| {
+            !quantile
+                .get(..start)
+                .and_then(|before| before.chars().next_back())
+                .is_some_and(|previous| previous.is_alphanumeric() || previous == '_')
+        })
+    })
 }
 
 fn uid_problem(
@@ -155,6 +210,26 @@ mod tests {
                     "datasource reference needs a variable or a fixed uid".to_owned()
                 ),
             ]
+        );
+    }
+
+    #[test]
+    fn a_quantile_of_an_exemplar_histogram_needs_an_exemplar_target() {
+        let quantile = "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[5m])))";
+        let dashboard = json!({"panels": [
+            {"targets": [{"expr": quantile}]},
+            {"targets": [{"expr": quantile, "exemplar": true}]},
+            {"targets": [{"expr": "rate(http_request_duration_seconds_bucket[5m])"}]},
+            {"targets": [{"expr": "histogram_quantile(0.95, rate(shop_http_request_duration_seconds_bucket[5m]))"}]},
+            {"type": "row", "panels": [{"targets": [{"expr": quantile, "exemplar": false}]}]}
+        ]});
+        let paths: Vec<String> = exemplar_problems(&dashboard, "d")
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect();
+        assert_eq!(
+            paths,
+            vec!["d.panels[0].targets", "d.panels[4].panels[0].targets"]
         );
     }
 }

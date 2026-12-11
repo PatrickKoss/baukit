@@ -53,6 +53,7 @@ async fn postgres_idempotency_returns_the_original_job() -> Result<(), Box<dyn E
 
     pool.close().await;
     drop(fixture);
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -104,6 +105,7 @@ async fn postgres_claim_is_concurrent_skip_locked_and_increments_attempts()
 
     pool.close().await;
     drop(fixture);
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -184,6 +186,7 @@ async fn postgres_expired_lease_is_reclaimed_without_a_sweep_process() -> Result
 
     pool.close().await;
     drop(fixture);
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -259,6 +262,7 @@ async fn postgres_retry_is_bounded_by_attempts_and_has_terminal_failure()
 
     pool.close().await;
     drop(fixture);
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -355,6 +359,7 @@ async fn postgres_completion_is_atomic_lease_owned_and_not_duplicated() -> Resul
 
     pool.close().await;
     drop(fixture);
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -374,6 +379,7 @@ async fn postgres_readiness_executes_the_claim_query_shape() -> Result<(), Box<d
 
     pool.close().await;
     drop(fixture);
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -528,6 +534,7 @@ async fn postgres_terminal_cleanup_retains_kinds_in_every_terminal_status()
 
     pool.close().await;
     drop(fixture);
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -592,6 +599,7 @@ async fn postgres_terminal_cleanup_retained_kinds_do_not_consume_the_batch_limit
 
     pool.close().await;
     drop(fixture);
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -655,6 +663,7 @@ async fn postgres_terminal_cleanup_combines_all_status_and_failed_only_retention
         pool.close().await;
         drop(fixture);
     }
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -704,6 +713,7 @@ async fn postgres_terminal_cleanup_is_one_bounded_batch_and_repeated_calls_conve
 
     pool.close().await;
     drop(fixture);
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -773,6 +783,7 @@ async fn postgres_terminal_cleanup_skips_concurrent_claim_and_completion()
 
     pool.close().await;
     drop(fixture);
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -835,6 +846,7 @@ async fn postgres_recurring_slot_enqueue_is_restart_safe_and_failure_keeps_curre
 
     pool.close().await;
     drop(fixture);
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -924,6 +936,7 @@ async fn postgres_v051_schema_upgrades_to_failure_reasons() -> Result<(), Box<dy
 
     pool.close().await;
     drop(fixture);
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -958,6 +971,7 @@ async fn terminal_cleanup_retains_failed_identity_deletions_only() -> Result<(),
     assert!(!remaining.contains(&successful_identity));
     pool.close().await;
     drop(fixture);
+    baukit_test::assertions::check();
     Ok(())
 }
 

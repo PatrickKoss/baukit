@@ -1,0 +1,22 @@
+# Changelog
+
+All notable changes to `baukit-sim` are documented here.
+
+## [Unreleased]
+
+## [0.43.0] - 2026-12-11
+
+### Added
+
+- `run_seed`, `run_seeds` and `run_env_seeds`: a seeded driver on a paused current-thread tokio runtime that
+  steps, crashes or moves time for a `Simulation` and checks its invariants after every choice.
+- `SeedPlan` with `BAUKIT_SIM_SEED` to replay one seed and `BAUKIT_SIM_SEEDS` to run more.
+- `SimFailure`, whose message ends in `BAUKIT_SIM_SEED=<n>` for the failing seed.
+- `SimTrace`: schema v1 NDJSON trace lines per seed, written to `BAUKIT_TRACE_DIR` with the
+  `trace-validation` feature for `models/trace-check.sh`.
+- `SimClock`, re-exported from `baukit-test`.
+- Simulations of JobLease against `MemoryJobStore` and of SyncPull over HTTP on a turmoil network.
+- An ErasureSaga simulation: the erase request, its inline attempt and three identity-deletion
+  workers on `MemoryJobStore` with stalls, crashes, lease expiry and IdP failures. It checks that
+  the saga only moves forward and completes only after every deleter finished, and its traces pass
+  the ErasureSaga trace spec, which now maps `LeaseExpiry`.

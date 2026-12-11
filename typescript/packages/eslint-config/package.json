@@ -1,6 +1,6 @@
 {
   "name": "@baukit/eslint-config",
-  "version": "0.42.0",
+  "version": "0.43.0",
   "description": "Shared ESLint flat configs for Baukit packages and the products built on them.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -60,7 +60,7 @@
     "format:check": "prettier --check *.js rules *.d.ts tsconfig *.json README.md"
   },
   "dependencies": {
-    "@baukit/ui-tokens": "^0.42.0",
+    "@baukit/ui-tokens": "^0.43.0",
     "@eslint-community/eslint-plugin-eslint-comments": "4.8.1",
     "@eslint-react/eslint-plugin": "5.30.8",
     "@eslint/compat": "2.1.1",

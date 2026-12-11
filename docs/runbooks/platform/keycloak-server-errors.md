@@ -13,6 +13,14 @@ that cached the JWKS keep verifying tokens until the keys rotate.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=server-error-ratio expect="> 0.05"
+sum by (namespace, pod) (rate(http_server_requests_seconds_count{container="keycloak", outcome="SERVER_ERROR"}[5m]))
+/
+sum by (namespace, pod) (rate(http_server_requests_seconds_count{container="keycloak"}[5m]))
+```
+
 ```bash
 kubectl -n keycloak get pods -o wide
 kubectl -n keycloak logs statefulset/keycloak --since=15m | grep -E '"level":"(ERROR|WARN)"'

@@ -47,6 +47,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
+name = "ar_archive_writer"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "523e5e187fff36fcb8d1d19ccf0ca4ca43ec3d158316057f66dc6f72716bc5ec"
+dependencies = [
+ "object",
+]
+
+[[package]]
 name = "arc-swap"
 version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -296,8 +305,10 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "baukit-audit"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
+ "baukit-audit",
+ "baukit-core",
  "baukit-jobs",
  "baukit-runtime",
  "baukit-telemetry",
@@ -317,7 +328,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-auth"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -340,6 +351,7 @@ dependencies = [
  "metrics",
  "metrics-util",
  "proptest",
+ "proptest-state-machine",
  "psl",
  "reqwest",
  "serde",
@@ -358,7 +370,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-config"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "baukit-core",
  "config",
@@ -371,11 +383,13 @@ dependencies = [
 
 [[package]]
 name = "baukit-core"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
  "baukit-core",
+ "getrandom 0.4.4",
+ "jiff 1.0.0",
  "proptest",
  "serde",
  "serde_json",
@@ -386,7 +400,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-credential-vault"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -403,7 +417,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-data-subject"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -411,6 +425,7 @@ dependencies = [
  "baukit-audit",
  "baukit-auth",
  "baukit-config",
+ "baukit-core",
  "baukit-erasure",
  "baukit-http",
  "baukit-jobs",
@@ -438,9 +453,10 @@ dependencies = [
 
 [[package]]
 name = "baukit-egress"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "axum",
+ "baukit-core",
  "baukit-http",
  "baukit-resilience",
  "baukit-telemetry",
@@ -464,13 +480,14 @@ dependencies = [
 
 [[package]]
 name = "baukit-erasure"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
  "baukit-audit",
  "baukit-auth",
  "baukit-config",
+ "baukit-core",
  "baukit-egress",
  "baukit-http",
  "baukit-jobs",
@@ -483,6 +500,7 @@ dependencies = [
  "metrics",
  "metrics-util",
  "proptest",
+ "proptest-state-machine",
  "reqwest",
  "serde",
  "serde_json",
@@ -500,7 +518,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-events"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "jiff 1.0.0",
  "serde",
@@ -508,8 +526,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "baukit-flags"
+version = "0.43.0"
+dependencies = [
+ "baukit-egress",
+ "baukit-telemetry",
+ "baukit-test",
+ "http",
+ "metrics",
+ "metrics-util",
+ "serde",
+ "serde_json",
+ "testcontainers",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+]
+
+[[package]]
 name = "baukit-http"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "axum",
  "baukit-config",
@@ -518,6 +556,7 @@ dependencies = [
  "baukit-resilience",
  "baukit-telemetry",
  "baukit-test",
+ "insta",
  "metrics",
  "metrics-util",
  "opentelemetry",
@@ -539,11 +578,12 @@ dependencies = [
 
 [[package]]
 name = "baukit-integrations"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
  "base64 0.23.1",
+ "baukit-core",
  "baukit-http",
  "baukit-integrations",
  "baukit-jobs",
@@ -562,9 +602,11 @@ dependencies = [
 
 [[package]]
 name = "baukit-jobs"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
+ "baukit-core",
  "baukit-egress",
+ "baukit-jobs",
  "baukit-resilience",
  "baukit-runtime",
  "baukit-telemetry",
@@ -574,6 +616,8 @@ dependencies = [
  "jiff-sqlx",
  "metrics-exporter-prometheus",
  "metrics-util",
+ "proptest",
+ "proptest-state-machine",
  "serde",
  "serde_json",
  "sqlx",
@@ -588,13 +632,14 @@ dependencies = [
 
 [[package]]
 name = "baukit-mcp"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
  "base64 0.23.1",
  "baukit-auth",
  "baukit-config",
+ "baukit-core",
  "baukit-egress",
  "baukit-mcp",
  "baukit-ratelimit",
@@ -622,7 +667,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-openapi"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "http",
  "serde",
@@ -634,7 +679,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-ops"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "axum",
  "baukit-audit",
@@ -662,7 +707,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-push"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -690,11 +735,12 @@ dependencies = [
 
 [[package]]
 name = "baukit-ratelimit"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "axum",
  "baukit-auth",
  "baukit-config",
+ "baukit-core",
  "baukit-http",
  "baukit-resilience",
  "baukit-telemetry",
@@ -702,6 +748,7 @@ dependencies = [
  "metrics",
  "metrics-util",
  "proptest",
+ "proptest-state-machine",
  "redis",
  "serde_json",
  "thiserror",
@@ -712,9 +759,11 @@ dependencies = [
 
 [[package]]
 name = "baukit-resilience"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
+ "baukit-core",
  "baukit-resilience",
+ "jiff 1.0.0",
  "proptest",
  "serde",
  "serde_json",
@@ -723,7 +772,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-runtime"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "axum",
  "baukit-config",
@@ -743,8 +792,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "baukit-sim"
+version = "0.43.0"
+dependencies = [
+ "baukit-core",
+ "baukit-erasure",
+ "baukit-jobs",
+ "baukit-sync",
+ "baukit-test",
+ "baukit-trace",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "jiff 1.0.0",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "turmoil",
+ "uuid",
+]
+
+[[package]]
 name = "baukit-suite"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -770,6 +840,7 @@ dependencies = [
  "metrics",
  "metrics-util",
  "proptest",
+ "proptest-state-machine",
  "rand 0.9.5",
  "reqwest",
  "serde",
@@ -788,7 +859,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-sync"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "axum",
  "baukit-http",
@@ -802,6 +873,7 @@ dependencies = [
  "metrics",
  "metrics-util",
  "proptest",
+ "proptest-state-machine",
  "serde",
  "serde_json",
  "sqlx",
@@ -813,11 +885,12 @@ dependencies = [
 
 [[package]]
 name = "baukit-telemetry"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "baukit-core",
  "baukit-telemetry",
  "baukit-trace",
+ "insta",
  "jiff 1.0.0",
  "metrics",
  "metrics-exporter-prometheus",
@@ -837,7 +910,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-test"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -855,6 +928,7 @@ dependencies = [
  "baukit-runtime",
  "baukit-suite",
  "baukit-telemetry",
+ "baukit-trace",
  "jiff 1.0.0",
  "jiff-sqlx",
  "jsonschema",
@@ -884,8 +958,10 @@ dependencies = [
 
 [[package]]
 name = "baukit-trace"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
+ "metrics",
+ "metrics-util",
  "opentelemetry",
  "opentelemetry_sdk",
  "serde_json",
@@ -900,10 +976,22 @@ dependencies = [
 
 [[package]]
 name = "baukit-trace-consumer-recipe"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "baukit-trace",
  "tempfile",
+]
+
+[[package]]
+name = "baukit-twin-diff"
+version = "0.43.0"
+dependencies = [
+ "baukit-erasure",
+ "baukit-sync",
+ "baukit-test",
+ "jiff 1.0.0",
+ "serde_json",
+ "uuid",
 ]
 
 [[package]]
@@ -1153,7 +1241,7 @@ dependencies = [
  "iana-time-zone",
  "num-traits",
  "serde",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -1219,6 +1307,17 @@ name = "conquer-util"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e763eef8846b13b380f37dfecda401770b0ca4e56e95170237bd7c25c7db3582"
+
+[[package]]
+name = "console"
+version = "0.16.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dd750a4de70c5061be919fd94fc5a79d6edb134ca5c1b18e0826c8de9e4f72f3"
+dependencies = [
+ "encode_unicode",
+ "libc",
+ "windows-link 0.101.0",
+]
 
 [[package]]
 name = "const-oid"
@@ -1541,6 +1640,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "encode_unicode"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "34aa73646ffb006b8f5147f3dc182bd4bcb190227ce861fc4a4844bf8e3cb2c0"
+
+[[package]]
 name = "encoding_rs"
 version = "0.8.42"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1831,7 +1936,7 @@ dependencies = [
  "libc",
  "log",
  "rustversion",
- "windows-link",
+ "windows-link 0.2.1",
  "windows-result",
 ]
 
@@ -1874,14 +1979,14 @@ dependencies = [
 
 [[package]]
 name = "getrandom"
-version = "0.4.3"
+version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
+checksum = "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f"
 dependencies = [
  "cfg-if",
  "js-sys",
  "libc",
- "r-efi 6.0.0",
+ "r-efi 7.2.0",
  "rand_core 0.10.1",
  "wasm-bindgen",
 ]
@@ -2315,6 +2420,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "insta"
+version = "1.49.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b67d3d2e287e4b86c10b3f3b641033d1f89b74bdb39d05f34952e2b9a6fe21cd"
+dependencies = [
+ "console",
+ "once_cell",
+ "pest",
+ "pest_derive",
+ "serde",
+ "similar",
+ "tempfile",
+]
+
+[[package]]
 name = "ipnet"
 version = "2.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2349,7 +2469,7 @@ dependencies = [
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -2365,7 +2485,7 @@ dependencies = [
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -2465,7 +2585,7 @@ dependencies = [
  "simd_cesu8",
  "thiserror",
  "walkdir",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -2506,7 +2626,7 @@ version = "0.1.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c00acbd29eabad4a2392fa0e921c874934dbbf4194312ad20f04a0ed67a3cb3"
 dependencies = [
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "libc",
 ]
 
@@ -2606,6 +2726,12 @@ name = "libc"
 version = "0.2.190"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ce5d3ddc6d3fa000eb1536d85e147bfe31aacaba692ed6a876f95cb7c855be78"
+
+[[package]]
+name = "libm"
+version = "0.2.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "libredox"
@@ -2902,6 +3028,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841"
 dependencies = [
  "autocfg",
+ "libm",
 ]
 
 [[package]]
@@ -2930,6 +3057,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7216bd11cbda54ccabcab84d523dc93b858ec75ecfb3a7d89513fa22464da396"
 dependencies = [
  "objc2-core-foundation",
+]
+
+[[package]]
+name = "object"
+version = "0.39.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2e5a6c098c7a3b6547378093f5cc30bc54fd361ce711e05293a5cc589562739b"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]
@@ -3065,7 +3201,7 @@ dependencies = [
  "libc",
  "redox_syscall",
  "smallvec",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -3120,6 +3256,59 @@ name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
+
+[[package]]
+name = "pest"
+version = "2.9.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "44cf434b793f79ab490e99ae3b2f9acce4ef02cdac3eee541a69de78c1aadd7c"
+dependencies = [
+ "memchr",
+ "pest_stack_guard",
+ "ucd-trie",
+]
+
+[[package]]
+name = "pest_derive"
+version = "2.9.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "082f5f21b49230a02b9ee78a8a39d5771fd0ed6dc4d88ecc9fd583cb781e5751"
+dependencies = [
+ "pest",
+ "pest_generator",
+]
+
+[[package]]
+name = "pest_generator"
+version = "2.9.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5e4725db179c5bc5ea719d3312ce518f4b70d368139d630f4c9309d9117a3ac1"
+dependencies = [
+ "pest",
+ "pest_meta",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.6",
+]
+
+[[package]]
+name = "pest_meta"
+version = "2.9.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8363b5d48f0960fc3db68b1c8aa0bdc1a370d465a8c74287172ed5093a4cf293"
+dependencies = [
+ "pest",
+]
+
+[[package]]
+name = "pest_stack_guard"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ac6154fd4418b8f0b82532c59c26f303f9ca59a64c883e8ce3971fd82733439"
+dependencies = [
+ "psm",
+ "stacker",
+]
 
 [[package]]
 name = "pin-project"
@@ -3231,6 +3420,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "proptest-state-machine"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "76fe42bc434fdb72020f41a6e9dbc6d29fdcc3ac43fb3470dba5147039cf5220"
+dependencies = [
+ "proptest",
+]
+
+[[package]]
 name = "prost"
 version = "0.14.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3276,6 +3474,16 @@ name = "psl-types"
 version = "2.0.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "33cb294fe86a74cbcf50d4445b37da762029549ebeea341421c7c70370f86cac"
+
+[[package]]
+name = "psm"
+version = "0.1.32"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4dcd034599e63b970727f70d79e02d62390a4a84f7c6b827c27c46d5ac3fa622"
+dependencies = [
+ "ar_archive_writer",
+ "cc",
+]
 
 [[package]]
 name = "quanta"
@@ -3326,7 +3534,7 @@ checksum = "0e750cca55fe4f0439a15d0bb529da9651e79993e8e72c61a899a36d462befbe"
 dependencies = [
  "aws-lc-rs",
  "bytes",
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "lru-slab",
  "rand 0.10.3",
  "rand_pcg",
@@ -3372,9 +3580,9 @@ checksum = "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f"
 
 [[package]]
 name = "r-efi"
-version = "6.0.0"
+version = "7.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "radix_trie"
@@ -3403,7 +3611,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65c9fb96cbc91e3478eaae79a69fcd3f1ae4ad052e471fe6732fff548984b4af"
 dependencies = [
  "chacha20",
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "rand_core 0.10.1",
 ]
 
@@ -3431,6 +3639,16 @@ name = "rand_core"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
+
+[[package]]
+name = "rand_distr"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a8615d50dcf34fa31f7ab52692afec947c4dd0ab803cc87cb3b0b4570ff7463"
+dependencies = [
+ "num-traits",
+ "rand 0.9.5",
+]
 
 [[package]]
 name = "rand_pcg"
@@ -4177,6 +4395,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
+name = "similar"
+version = "2.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbbb5d9659141646ae647b42fe094daf6c6192d1620870b449d9557f748b2daa"
+
+[[package]]
 name = "sketches-ddsketch"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4412,6 +4636,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
+name = "stacker"
+version = "0.1.25"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "707f49d46706bacf8a2b00d51dace3f9de527c13eec3778f570c411f89e69967"
+dependencies = [
+ "cc",
+ "cfg-if",
+ "libc",
+ "psm",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "stringprep"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4538,7 +4775,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
@@ -4993,6 +5230,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
+name = "turmoil"
+version = "0.7.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0061c28f1469e94771bb8aa626ce6b29265c2fb5034115046a170b0cba2e33d2"
+dependencies = [
+ "bytes",
+ "indexmap 2.14.2",
+ "rand 0.9.5",
+ "rand_distr",
+ "scoped-tls",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "typeid"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5117,7 +5369,7 @@ version = "1.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "97277d36b9c3ace13e58fa6e753f8b0bbbf302a18dd193240d70f9e29681059a"
 dependencies = [
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "js-sys",
  "serde_core",
  "sha1_smol",
@@ -5359,7 +5611,7 @@ checksum = "b8e83a14d34d0623b51dce9581199302a221863196a1dde71a7663a4c2be9deb"
 dependencies = [
  "windows-implement",
  "windows-interface",
- "windows-link",
+ "windows-link 0.2.1",
  "windows-result",
  "windows-strings",
 ]
@@ -5393,12 +5645,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
 
 [[package]]
+name = "windows-link"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
+
+[[package]]
 name = "windows-result"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -5407,7 +5665,7 @@ version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7837d08f69c77cf6b07689544538e017c1bfcf57e34b4c0ff58e6c2cd3b37091"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -5425,7 +5683,7 @@ version = "0.61.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]

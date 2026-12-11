@@ -1,6 +1,6 @@
 {
   "name": "@baukit/suite-client",
-  "version": "0.42.0",
+  "version": "0.43.0",
   "description": "Headless suite linking, authorization state and connected app clients.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -59,7 +59,8 @@
     "prepare": "pnpm run build",
     "test": "tsc -p tsconfig.test.json && vitest run --config ../../vitest.config.ts --maxWorkers=4 && node --test scripts/peers.test.cjs && node ../../scripts/test-packed-exports.mjs --load ./peers --load ./entitlements",
     "lint": "eslint . --max-warnings=0",
-    "format:check": "prettier --check src scripts package.json turbo.json tsconfig.json tsconfig.test.json tsconfig.cjs.json"
+    "format:check": "prettier --check src scripts package.json turbo.json tsconfig.json tsconfig.test.json tsconfig.cjs.json",
+    "mutate": "../../tools/mutation/node_modules/.bin/stryker run ../../stryker.config.json"
   },
   "devDependencies": {
     "@baukit/integrations-client": "workspace:*",
@@ -70,12 +71,12 @@
     "vitest": "5.0.5"
   },
   "peerDependencies": {
-    "@baukit/integrations-client": "^0.42.0",
-    "@baukit/localization-core": "^0.42.0"
+    "@baukit/integrations-client": "^0.43.0",
+    "@baukit/localization-core": "^0.43.0"
   },
   "dependencies": {
-    "@baukit/async": "^0.42.0",
-    "@baukit/type-guards": "^0.42.0",
+    "@baukit/async": "^0.43.0",
+    "@baukit/type-guards": "^0.43.0",
     "@noble/curves": "1.9.7"
   }
 }

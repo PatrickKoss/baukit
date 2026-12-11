@@ -14,6 +14,12 @@ the history again.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=skipped-by-reason expect="> 0"
+sum by (reason) (increase(suite_emission_skipped_total{service="<service>", environment="<environment>"}[<window>]))
+```
+
 Skips by reason:
 
 ```promql

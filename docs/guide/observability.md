@@ -61,6 +61,13 @@ collector samples at the tail: it keeps every error trace (a request answered wi
 trace outside `production`. In `production` it keeps 25% of the traces with protocol events and
 10% of the rest. Leave the head sampler at its default 1.0 so the collector sees whole traces.
 
+The collector adds the sending pod's `k8s.namespace.name`, `k8s.pod.name` and `k8s.deployment.name`
+to every span's resource, and its `baukit.dev/workload` label as `baukit.workload`. It finds the pod
+by the connection's source IP, so export straight to the collector, not through another collector or
+a proxy. Under a Flagger canary, `baukit.workload` is `<fullname>-api-primary` on the primary and
+`<fullname>-api` on the canary, so TraceQL such as `{ resource.baukit.workload = "shop-api" }`
+selects the canary's traces and `=~ ".*-primary"` the primary's.
+
 `baukit-http` records `http_requests_total`, `http_request_duration_seconds`
 and `http_requests_in_flight` once per request. `baukit-ops` adds the pool
 gauges when the database feature is on, and the worker runtime adds the
@@ -148,7 +155,9 @@ with `Accept: application/openmetrics-text` gets lines such as
 Prometheus 3 asks for OpenMetrics first, so every scrape of a template service goes through this
 conversion. Prometheus stores the exemplars only with `--enable-feature=exemplar-storage`, and
 Grafana shows them on a panel once the Prometheus datasource has an exemplar link to the trace
-datasource. The local platform sets both. The worker's operations listener serves the same
+datasource. The local platform sets both. The service overview dashboard turns exemplars on for its p95
+panels of these histograms, so a dot on the panel opens the trace in Tempo. `check-dashboards.py`
+fails a panel that charts a quantile of one of them without `"exemplar": true` on a target. `baukit check observability` applies the same rule to a product's dashboards, and the generated API dashboard passes it. The worker's operations listener serves the same
 exemplars for `worker_job_duration_seconds` and mounts the same log-level route.
 
 For logs, both packs can provision a Loki datasource whose `trace_id` field links to the trace
@@ -203,6 +212,11 @@ metrics.
 
 Every alert gets a `runbook_url` and a runbook file. The runbook says what the
 alert means and what to check first.
+Set `runbooks = "docs/runbooks"` under `[observability]` (and on a pack) and
+`baukit check runbooks` checks that every alert's runbook exists, has the five
+sections and has at least one `triage` block that `baukit observe triage` can run.
+List Loki rule directories under `runbook-rules`, so their alerts need runbooks
+without being read as PromQL.
 
 ## Run the checks
 
@@ -261,10 +275,15 @@ ConfigMaps, and a `PrometheusRule` when the cluster serves
 The shipped alerts cover error budget burn, p95 and p99 latency, scrape and
 target absence, missing `build_info`, database pool saturation and acquire
 timeouts, rate-limit store errors, MCP errors, failed privacy operations, worker
-failure, retry, queue age and failed jobs, and egress error ratio, latency and
-open circuits. The
+failure, retry, queue age and failed jobs, egress error ratio, latency and
+open circuits, and failed runtime assertions (`always!` and `unreachable!` from
+`baukit-trace`). The
 thresholds and the 99.9% SLO they assume are described in the pack README.
 Change them there, then run `promtool check rules`.
+
+A product with its own objectives sets `slo:` in its baukit-app release instead of editing the pack.
+The chart then renders a PrometheusRule with availability and latency objectives, optional per route
+class, and burn-rate alerts that link the `slo-burn` runbook. The chart README lists the values.
 
 ## Scrape the service
 

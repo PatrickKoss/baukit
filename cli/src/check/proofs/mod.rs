@@ -1,13 +1,19 @@
+mod artifacts;
 mod calls;
+mod caps;
 mod headers;
 mod source;
+mod stale;
 mod tree;
 
 use std::{collections::BTreeSet, path::Path};
 
 use anyhow::Result;
 
+pub use self::stale::{GitHistory, History, drift as model_drift};
+
 use self::{
+    artifacts::ArtifactParser,
     calls::CallFinder,
     headers::{HeaderParser, Proof},
     tree::Tree,
@@ -23,15 +29,12 @@ const TWIN_BLOCK: &str = "verus!";
 const PROVER: &str = "cargo kani";
 const PROVER_ADMIN: [&str; 2] = ["setup", "--version"];
 
-/// The most a product may keep of each kind (ADR 0027). A product cannot raise them.
-const KANI_HARNESS_CAP: usize = 8;
-const TWIN_CAP: usize = 2;
-const FUZZ_TARGET_CAP: usize = 6;
-const MODEL_CAP: usize = 2;
-
 /// Every proof has a header that names production code it really runs, every Verus twin has an
 /// equivalence test, and a script or workflow runs `cargo kani` once a harness exists. A product
-/// also stays under the caps of ADR 0027. The rule reads source text and runs no prover.
+/// also stays under the caps of ADR 0027, which `[proofs.caps]` in `baukit.toml` may raise with a
+/// reason. In baukit, every TLA+ model and SMT check under `models/` and
+/// `deploy/platform/lint/policy-smt` has a header that names the files it guards. The rule reads
+/// source text and runs no prover.
 pub struct Proofs;
 
 impl Rule for Proofs {
@@ -79,18 +82,22 @@ impl Rule for Proofs {
                 format!("no script or workflow runs `{PROVER}` for the {harnesses} Kani harnesses"),
             ));
         }
+        if !is_product {
+            findings.extend(artifact_findings(context.root)?);
+        }
         if is_product {
             let fuzz_targets = tree
                 .sources
                 .values()
                 .filter(|source| parser.is_fuzz_target(source))
                 .count();
-            findings.extend(cap_findings(&[
-                ("Kani harnesses", harnesses, KANI_HARNESS_CAP),
-                ("Verus twins", twins.len(), TWIN_CAP),
-                ("fuzz targets", fuzz_targets, FUZZ_TARGET_CAP),
-                ("TLA+ models", models(context.root)?, MODEL_CAP),
-            ]));
+            let counts = caps::Counts {
+                kani_harnesses: harnesses,
+                verus_twins: twins.len(),
+                fuzz_targets,
+                tla_models: caps::tla_models(context.root, &context.root.join(MODELS_DIR))?,
+            };
+            findings.extend(caps::findings(&caps::read(context.root)?, &counts));
         }
         Ok(findings)
     }
@@ -109,6 +116,16 @@ fn proof_findings(proof: &Proof, tree: &Tree, calls: &CallFinder, path: &str) ->
             Finding::error(NAME, path, format!("{}: {error}", proof.name)).at_line(proof.line)
         })
         .collect()
+}
+
+fn artifact_findings(root: &Path) -> Result<Vec<Finding>> {
+    let mut findings = Vec::new();
+    for artifact in ArtifactParser::new()?.collect(root)? {
+        for error in ArtifactParser::errors(&artifact, root)? {
+            findings.push(Finding::error(NAME, &artifact.path, error));
+        }
+    }
+    Ok(findings)
 }
 
 /// Files whose code sits in a `verus!` block.
@@ -178,32 +195,6 @@ fn runs_prover(line: &str) -> bool {
         })
 }
 
-fn models(root: &Path) -> Result<usize> {
-    let models = root.join(MODELS_DIR);
-    let specs = walk::files_under(root, &models, |path| {
-        path.extension().is_some_and(|extension| extension == "tla")
-    })?;
-    Ok(specs
-        .iter()
-        .filter_map(|path| path.parent())
-        .collect::<BTreeSet<_>>()
-        .len())
-}
-
-fn cap_findings(counts: &[(&str, usize, usize)]) -> Vec<Finding> {
-    counts
-        .iter()
-        .filter(|(_, count, cap)| count > cap)
-        .map(|(kind, count, cap)| {
-            Finding::error(
-                NAME,
-                PRODUCT_MANIFEST,
-                format!("{count} {kind}, at most {cap} are allowed: merge two or delete the least useful"),
-            )
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -241,6 +232,16 @@ mod tests {
                     tree.header_errors(proof)
                         .into_iter()
                         .map(|error| format!("{}: {}: {error}", proof.path, proof.name)),
+                );
+            }
+            let mut names = names;
+            for artifact in ArtifactParser::new()?.collect(root.path())? {
+                let plan_id = artifact.plan_id.as_deref().unwrap_or("-");
+                names.push(format!("{plan_id} {}", artifact.path));
+                errors.extend(
+                    ArtifactParser::errors(&artifact, root.path())?
+                        .into_iter()
+                        .map(|error| format!("{}: {error}", artifact.path)),
                 );
             }
             assert_eq!(names, case.proofs, "{}", case.name);

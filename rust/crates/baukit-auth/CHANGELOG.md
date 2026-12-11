@@ -4,6 +4,11 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-11
+
+- Breaking: the browser session and key set cache use the `baukit-core` `Clock`. `ApiTokenService` gains a clock type parameter and `with_clock`. See `docs/migrations/clock-and-rng-ports.md`.
+- Tests: a model-based test drives refreshes, lost refreshes and waits against the PostgreSQL session store and writes BffSessionFamily traces.
+
 ## [0.42.0] - 2026-12-11
 
 - `baukit-trace` is a required dependency without default features. The browser session emits `BffSessionFamily` protocol span events for each refresh step (begin, IdP refresh, grace replay, grace lapse, head recovery, store commit) and an `ErasureSaga` `Login` on sign-in, in every build. Fields are outcome flags only, never session or family ids.

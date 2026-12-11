@@ -4,6 +4,10 @@ All notable changes to `baukit-trace` are documented here.
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-11
+
+- Runtime assertions `always!`, `sometimes!`, `reachable!` and `unreachable!` return `bool` and never panic. A failed `always!` or reached `unreachable!` increments `baukit_assertion_failures_total{id, kind}` and logs `assertion failed` (span event `assertion.failed`). With `BAUKIT_ASSERT_OUTPUT` set, each process writes its outcomes as JSONL for the `assertion-coverage` gate step. The crate now depends on `metrics`.
+
 ## [0.42.0] - 2026-12-11
 
 - `trace_event!` emits a `tracing` event with target `baukit::protocol` on the current span in every build, carrying the model, node, event and the fields of a new optional `otel: { … }` section. `args` and `state` stay sink-only. The crate now depends on `tracing`.

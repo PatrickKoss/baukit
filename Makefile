@@ -1,4 +1,4 @@
-.PHONY: toolchain fmt lint test check ci platform-validate policies policies-test platform-e2e platform-up platform-down platform-nuke platform-recreate platform-status ts-install ts-build ts-fmt ts-lint ts-test ts-browser-deps ts-browser-test ts-check cli-fmt cli-lint cli-test cli-check cli-ci scripts-test example-lockfiles-check examples-test mcp-fixture-gate affected-fixture-gate ci-gate generated-fixture-gate platform-fixture-gate install-skills android-sdk-setup native-android-gate expo-sqlite-conformance expo-sqlite-conformance-prepare expo-notifications-conformance expo-notifications-conformance-prepare media-grants-test media-grants-njs-test load-smoke sbom
+.PHONY: toolchain fmt lint test check ci platform-validate policies policies-test platform-e2e observe-forward platform-up platform-down platform-nuke platform-recreate platform-status ts-install ts-build ts-fmt ts-lint ts-test ts-browser-deps ts-browser-test ts-check cli-fmt cli-lint cli-test cli-check cli-ci scripts-test example-lockfiles-check examples-test mcp-fixture-gate affected-fixture-gate ci-gate generated-fixture-gate platform-fixture-gate install-skills android-sdk-setup native-android-gate expo-sqlite-conformance expo-sqlite-conformance-prepare expo-notifications-conformance expo-notifications-conformance-prepare media-grants-test media-grants-njs-test load-smoke sbom
 
 RUST_MANIFEST := rust/Cargo.toml
 TS_DIR := typescript
@@ -45,6 +45,9 @@ platform-validate:
 
 platform-e2e:
 	./deploy/platform/e2e/run.sh
+
+observe-forward:
+	./deploy/platform/observe-forward.sh
 
 policies:
 	sh scripts/kyverno-policies.sh all
@@ -182,7 +185,7 @@ ts-check: ts-install
 	node $(TS_DIR)/packages/eslint-config/lint-audit.js $(TS_DIR) deploy examples
 
 # Verification lanes. Each target runs one ci-gate step, the same command CI runs.
-.PHONY: kani kani-full verus proof-mutants models model-traces fuzz fuzz-long migrations-check workflows-audit vectors vectors-check proofs-list verify
+.PHONY: contract-fuzz skill-evals kani kani-full verus proof-mutants mutants mutants-diff ts-mutants ts-mutants-diff models model-traces sim-long fuzz fuzz-long migrations-check workflows-audit vectors vectors-check proofs-list verify
 FUZZ_SECONDS ?= 1800
 
 kani:
@@ -197,14 +200,38 @@ verus:
 proof-mutants:
 	sh scripts/ci-gate.sh --step proof-mutants-full
 
+# Full mutation runs lease a docker-heavy slot when BAUKIT_HEAVY_SLOT_DIR is set.
+GATE_LEASE = PYTHONPATH=templates/common/scripts python3 templates/common/__strict__/scripts/gate_locks.py lease docker-heavy --
+
+mutants:
+	$(GATE_LEASE) sh scripts/ci-gate.sh --step mutants-full
+
+mutants-diff:
+	python3 scripts/mutants.py rust-diff --no-budget
+
+ts-mutants:
+	$(GATE_LEASE) sh scripts/ci-gate.sh --step ts-mutants-full
+
+ts-mutants-diff:
+	python3 scripts/mutants.py ts-diff --no-budget
+
 models:
 	sh scripts/ci-gate.sh --step models
 
 model-traces:
 	sh scripts/ci-gate.sh --step model-traces
 
+sim-long:
+	sh scripts/ci-gate.sh --step sim-long
+
 fuzz:
 	sh scripts/ci-gate.sh --step fuzz
+
+contract-fuzz:
+	sh scripts/ci-gate.sh --step contract-fuzz
+
+skill-evals:
+	sh scripts/ci-gate.sh --step skill-evals
 
 fuzz-long:
 	BAUKIT_FUZZ_SECONDS=$(FUZZ_SECONDS) sh scripts/ci-gate.sh --step fuzz-nightly

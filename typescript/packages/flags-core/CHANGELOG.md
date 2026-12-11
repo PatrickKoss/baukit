@@ -1,0 +1,19 @@
+# @baukit/flags-core
+
+## Unreleased
+
+## 0.43.0
+
+### Minor Changes
+
+- Add `@baukit/flags-core`: an OFREP fetch provider, an in-memory flag store bootstrapped by the server, and the
+  `useFlag(key, default)` hook in `@baukit/flags-core/react`.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.43.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/type-guards@0.43.0

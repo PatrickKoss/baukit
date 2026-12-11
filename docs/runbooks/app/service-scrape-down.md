@@ -12,6 +12,12 @@ down. A scrape that fails because the pod is gone usually comes with user-visibl
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=targets-up expect="== 0"
+min by (instance) (up{service="<service>", environment="<environment>"})
+```
+
 Which targets are down:
 
 ```promql

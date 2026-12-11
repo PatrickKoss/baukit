@@ -12,6 +12,13 @@ containers on that node raise no events and no alerts.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=pods-not-ready expect="> 0"
+kube_daemonset_status_desired_number_scheduled{namespace="falco", daemonset="falco"}
+- kube_daemonset_status_number_ready{namespace="falco", daemonset="falco"}
+```
+
 ```bash
 kubectl -n falco get daemonset falco
 kubectl -n falco get pods -l app.kubernetes.io/name=falco -o wide

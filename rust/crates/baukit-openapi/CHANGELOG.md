@@ -4,6 +4,8 @@ All notable changes to `baukit-openapi` are documented here.
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-11
+
 ## [0.42.0] - 2026-12-11
 
 ## [0.41.1] - 2026-12-08

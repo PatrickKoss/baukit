@@ -1,4 +1,8 @@
 ----------------------------- MODULE SuiteInbox -----------------------------
+\* M-05: the hub-to-product platform event inbox.
+\* Guards: rust/crates/baukit-suite/src/platform/postgres.rs
+\* Mutant: models/SuiteInbox/SuiteInbox.tla: `IF RevOf[e] > stateRev` -> `IF TRUE`
+\* Synced: 9e8376f60b1ede4589a89ada8c29132e4b862ce6
 (* Hub-to-product platform event inbox: at-least-once redelivery, prepare
    outside the transaction, cancellation, receipt purge. See README.md for the
    mapping to baukit-suite platform/postgres.rs. *)

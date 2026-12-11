@@ -166,6 +166,8 @@ These cases back the reliability claims in the hardening plan (R1, R2) and the r
   trace, found by its `traceparent`, with the 409 span and the SyncPull `Begin` protocol event.
 - The Flagger rollback is `tests/canary`: the `echo-faulty` image fails the error gate twice and
   Flagger leaves the primary on the healthy image.
+- `tests/flags` installs the chart with `flags.enabled`, patches the flagd ConfigMap to flip
+  `new-checkout`, and reads the new value over OFREP from the same flagd pod with no restart.
 
 ## Continuity records
 

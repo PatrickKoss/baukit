@@ -4,6 +4,8 @@ use std::{sync::Arc, time::Duration};
 
 use crate::domain::*;
 use crate::ports::*;
+use baukit_core::clock::Clock;
+use baukit_core::rng::SecretRng;
 use baukit_credential_vault::CredentialCipher;
 use baukit_events::IngestOutcome;
 use baukit_ratelimit::{Quota, RateLimitStore};
@@ -108,6 +110,10 @@ pub trait SuitePorts: Send + Sync + 'static {
     type Limiter: RateLimitStore;
     type Replay: SuiteReplaySource;
     type Identities: SuiteIdentitySource;
+    /// Time of link views, revocations and deliveries.
+    type Clock: Clock;
+    /// Source of link secrets, OAuth states and PKCE verifiers.
+    type SecretRng: SecretRng;
 }
 
 pub struct SuiteContext<P: SuitePorts> {
@@ -119,6 +125,8 @@ pub struct SuiteContext<P: SuitePorts> {
     pub catalog: Arc<PayloadCatalog>,
     pub replay: Arc<P::Replay>,
     pub identities: Arc<P::Identities>,
+    pub clock: Arc<P::Clock>,
+    pub secret_rng: Arc<P::SecretRng>,
     cipher: SecretCipher,
     link_trace: SuiteLinkTrace,
     pub initial_replay_days: u32,
@@ -138,6 +146,8 @@ where
             catalog: Arc::clone(&self.catalog),
             replay: Arc::clone(&self.replay),
             identities: Arc::clone(&self.identities),
+            clock: Arc::clone(&self.clock),
+            secret_rng: Arc::clone(&self.secret_rng),
             cipher: self.cipher.clone(),
             link_trace: self.link_trace.clone(),
             initial_replay_days: self.initial_replay_days,
@@ -193,6 +203,8 @@ impl<P: SuitePorts> SuiteContext<P> {
             limiter: dependencies.limiter,
             replay: dependencies.replay,
             identities: dependencies.identities,
+            clock: Arc::new(dependencies.clock),
+            secret_rng: Arc::new(dependencies.secret_rng),
             cipher: SecretCipher::new(config.cipher),
             link_trace: SuiteLinkTrace::disabled(),
             initial_replay_days: config.initial_replay_days,
@@ -244,6 +256,8 @@ pub struct SuiteDependencies<P: SuitePorts> {
     pub limiter: P::Limiter,
     pub replay: Arc<P::Replay>,
     pub identities: Arc<P::Identities>,
+    pub clock: P::Clock,
+    pub secret_rng: P::SecretRng,
 }
 
 pub struct SuiteServiceConfig {
@@ -448,7 +462,7 @@ impl<P: SuitePorts, A: SuiteEventApplier> SuiteApi for SuiteModule<P, A> {
     }
     #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn list(&self, u: Uuid) -> Result<Vec<SuiteLinkView>, SuiteServiceError> {
-        let now = Timestamp::now();
+        let now = self.links.context.clock.now();
         self.links.list(u).await.map(|links| {
             links
                 .into_iter()
@@ -461,7 +475,7 @@ impl<P: SuitePorts, A: SuiteEventApplier> SuiteApi for SuiteModule<P, A> {
         self.links
             .get(u, id)
             .await
-            .map(|link| SuiteLinkView::new(link, Timestamp::now()))
+            .map(|link| SuiteLinkView::new(link, self.links.context.clock.now()))
     }
     #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn update(

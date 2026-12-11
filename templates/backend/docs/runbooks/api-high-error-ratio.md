@@ -17,6 +17,12 @@ Users get server errors on a large share of requests. This is an outage for the 
 
 ## First checks
 
+The alert's own signal, the 5xx share of requests:
+
+```promql triage id=error-ratio expect="> 0.05"
+sum(rate(http_requests_total{product="{{ context.app_name }}", environment="<environment>", status=~"5.."}[5m])) / sum(rate(http_requests_total{product="{{ context.app_name }}", environment="<environment>"}[5m]))
+```
+
 Failing routes and status codes:
 
 ```promql
@@ -32,7 +38,7 @@ kubectl -n <namespace> rollout history deployment/<release>-api
 
 Error logs:
 
-```logql
+```logql triage id=error-logs
 {service="{{ context.app_name }}-api", environment="<environment>", level="error"} | json
 ```
 

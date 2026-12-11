@@ -1,0 +1,24 @@
+{
+  "batches": [
+    {
+      "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "orders-api"}}]},
+      "scopeSpans": [
+        {
+          "spans": [
+            {
+              "traceId": "S/kvNXezTaajzpKdDg5HNg==",
+              "name": "POST /orders",
+              "status": {"code": "STATUS_CODE_ERROR", "message": "payment for erin@example.com failed"},
+              "attributes": [
+                {"key": "enduser.id", "value": {"stringValue": "u-1001"}},
+                {"key": "http.request.header.authorization", "value": {"stringValue": "Bearer abc.def"}},
+                {"key": "http.route", "value": {"stringValue": "/orders"}}
+              ]
+            },
+            {"name": "egress payments", "status": {"code": "STATUS_CODE_OK"}}
+          ]
+        }
+      ]
+    }
+  ]
+}

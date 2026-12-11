@@ -65,7 +65,9 @@ class SecurityContextTest(unittest.TestCase):
 
     def test_every_container_meets_restricted(self) -> None:
         docs = render("--set", "redis.enabled=true")
-        self.assertEqual(set(workloads(docs)), {"api", "worker", "migrate", "seed", "web", "redis"})
+        self.assertEqual(
+            set(workloads(docs)), {"api", "worker", "migrate", "seed", "web", "redis", "flagd"}
+        )
         self.assert_restricted(docs)
 
     def test_sentinel_containers_meet_restricted(self) -> None:

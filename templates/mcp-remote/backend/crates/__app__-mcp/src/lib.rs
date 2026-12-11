@@ -6,7 +6,7 @@ use baukit_mcp::{JwtOnlyPolicy, McpServices, Principal, ScopedTool, ToolError, T
 use serde_json::{Value, json};
 
 use {{ context.app_crate }}_domain::Item;
-use {{ context.app_crate }}_ports::ItemRepository;
+use {{ context.app_crate }}_ports::{Clock, ItemRepository, SecretRng};
 use {{ context.app_crate }}_services::{ItemService, ServiceError};
 
 pub fn authentication_policy() -> JwtOnlyPolicy {
@@ -32,7 +32,7 @@ pub trait ItemReadService: Send + Sync + 'static {
     ) -> impl Future<Output = Result<Vec<Item>, ServiceError>> + Send + 'a;
 }
 
-impl<R: ItemRepository> ItemReadService for ItemService<R> {
+impl<R: ItemRepository, C: Clock, S: SecretRng + 'static> ItemReadService for ItemService<R, C, S> {
     fn list<'a>(
         &'a self,
         subject: &'a str,

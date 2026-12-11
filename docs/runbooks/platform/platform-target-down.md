@@ -14,6 +14,14 @@ metrics are blind until the scrape works again.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=down-targets
+(up == 0)
+and on (namespace)
+kube_namespace_labels{label_app_kubernetes_io_part_of="baukit-platform"}
+```
+
 All failing platform targets:
 
 ```promql

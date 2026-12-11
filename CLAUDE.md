@@ -15,13 +15,13 @@ free of product-specific logic.
 
 ```text
 rust/crates/        baukit-audit, -auth, -config, -core, -credential-vault, -data-subject, -egress, -erasure,
-                    -events, -http, -integrations, -jobs, -mcp, -openapi, -ops, -push, -ratelimit,
-                    -resilience, -runtime, -suite, -sync, -telemetry, -test, -trace
+                    -events, -flags, -http, -integrations, -jobs, -mcp, -openapi, -ops, -push, -ratelimit,
+                    -resilience, -runtime, -sim, -suite, -sync, -telemetry, -test, -trace
 rust/fuzz           cargo-fuzz targets for decoders of untrusted bytes
 rust/verus          Verus proofs on twins of production kernels
 typescript/packages/ a11y-core, analytics-core, analytics-posthog-{web,native},
                     api-runtime, async, auth-{native,node,web}, csp,
-                    data-contracts{,-dexie,-expo-sqlite}, eslint-config, events,
+                    data-contracts{,-dexie,-expo-sqlite}, eslint-config, events, flags-core,
                     integrations-client, localization-core, navigation,
                     notifications-{core,expo}, preferences-core,
                     purchases-{core,revenuecat}, pwa-web, suite-client,
@@ -86,8 +86,8 @@ files `--affected` would send to it, the same gate scripts and settings, the sam
 node, corepack, Docker, Playwright browsers, the Android SDK). A pass in an affected run
 counts for a full run on the same inputs. Steps that narrow their work in an affected run
 (`rust-tests`, `kani`, `proof-mutants`) also key on the mode, base and packages. Passes do
-not expire. `cargo-deny`, `osv`, `secret-scan`, `platform-images`, `migrations` and
-`ts-duplicates` never come from the cache (`[quality.cache] never`). The run ends with
+not expire. `cargo-deny`, `osv`, `secret-scan`, `platform-images`, `migrations`,
+`ts-duplicates`, `mutants` and `ts-mutants` never come from the cache (`[quality.cache] never`). The run ends with
 the number of cached steps and writes `.ci-gate/cache-stats.json`. A wrong cached pass
 is a bug in the key: fix the key. Hosted CI sets `CI`, which turns the cache off, so
 every push still gets an uncached run.
@@ -136,14 +136,22 @@ iframe never reports ready. The script needs unprivileged user namespaces.
 
 ### Golden snapshot trees
 
-`cli/tests/snapshots/*.tree` pins a SHA-256 per generated file. Any template or
-generator change makes those tests fail. Regenerate them, then read the diff and
-confirm every changed path is one you meant to touch:
+`cli/tests/snapshots/*.tree` pins a SHA-256 per generated file, and
+`*.bodies` next to it stores every text file under 4 KiB. Any template or
+generator change makes those tests fail with the changed paths and a line diff
+for each stored body. `bless_snapshots` prints the same report while it
+rewrites them. Read it and confirm every changed path is one you meant to touch:
 
 ```bash
 cargo run --manifest-path cli/Cargo.toml --example bless_snapshots
 git diff --stat cli/tests/snapshots/
 ```
+
+Other snapshots use insta (`cli/tests/snapshots/output/`, `tests/snapshots/` in
+`rust/crates`). The gate runs them with `INSTA_UPDATE=no`, so a missing or
+changed snapshot fails, and a whole-workspace `rust-tests` or `cli-tests` run
+fails on a `.snap` file no test read. Review changes with `cargo insta review`
+(cargo-insta is pinned in `mise.toml`), never by accepting them unread.
 
 ### Generated-fixture check
 

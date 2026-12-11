@@ -160,6 +160,29 @@ fn adrs_without_an_adr_index_fail() -> Result<()> {
 }
 
 #[test]
+fn a_missing_adr_index_still_reports_each_adr_in_the_same_run() -> Result<()> {
+    let product = Product::new()?;
+    product.write(
+        DOCS_INDEX,
+        "- [Threat](threat-model.md)\n- [ADR](adr/0002-loose.md)\n",
+    )?;
+    product.write(
+        "docs/adr/0002-loose.md",
+        "# ADR 0002: Loose\n\n## Status\n\naccepted\n\n## Decision\n\nLoose.\n",
+    )?;
+    assert_eq!(
+        product.findings()?,
+        [
+            "docs: docs/adr/README.md: adr: missing; list every ADR with its status and keep the format there",
+            "docs: docs/adr/0002-loose.md: adr: the `## Status` line must start with Proposed, Accepted, Amended YYYY-MM-DD, Superseded by NNNN or Deferred",
+            "docs: docs/adr/0002-loose.md: adr: no `## Enforced by` section",
+            "docs: docs/adr/0002-loose.md: adr: no `## History` section",
+        ]
+    );
+    Ok(())
+}
+
+#[test]
 fn status_vocabulary_accepts_dates_and_successors_only() {
     for status in [
         "Accepted",

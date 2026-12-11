@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+baukit-trace.workspace = true
 {% if context.platform %}baukit-suite = { workspace = true, features = ["platform"] }
 baukit-telemetry.workspace = true
 {% endif %}{% if context.auth_enabled %}jiff.workspace = true

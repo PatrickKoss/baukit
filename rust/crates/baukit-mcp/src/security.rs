@@ -1,5 +1,6 @@
+use baukit_core::clock::{Clock as _, SystemClock};
 use baukit_telemetry::MetricLabel;
-use std::{sync::Arc, time::Instant};
+use std::sync::Arc;
 
 use axum::{
     Json, Router,
@@ -196,7 +197,7 @@ async fn authorize<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPoli
     request: Request,
     next: Next,
 ) -> Response {
-    let started = Instant::now();
+    let started = SystemClock.instant();
     let response = authorize_inner(&state, request, next).await;
     metrics::counter!(MCP_REQUESTS_TOTAL, "status" => MetricLabel::bounded(response.status().as_u16().to_string()).as_label())
         .increment(1);
@@ -420,7 +421,7 @@ async fn apply_policy<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationP
     verified: &VerifiedPrincipal,
     token: &str,
 ) -> Result<Principal, Box<Response>> {
-    let started = Instant::now();
+    let started = SystemClock.instant();
     let result = state.policy.authenticate(verified, token).await;
     let outcome = match &result {
         Ok(_) => "allowed",

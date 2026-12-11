@@ -6,7 +6,7 @@ use std::{
 };
 
 use baukit_resilience::{
-    Backoff, JitterSource, SplitMixJitter,
+    Backoff, Rng, SplitMixRng,
     startup::{RetryAttempt, StartupError, retry_within},
 };
 use redis::{ErrorKind, RedisError, ServerErrorKind};
@@ -108,11 +108,11 @@ impl RedisRateLimitStore {
 
 async fn reconnect(slot: Weak<OnceCell<StoreConnection>>, redis_url: String) {
     let backoff = Backoff::new(RECONNECT_INITIAL, RECONNECT_MAX);
-    let mut jitter = SplitMixJitter::from_entropy();
+    let mut jitter = SplitMixRng::from_entropy();
     let mut attempt = 0_u32;
     loop {
         let delay = backoff
-            .next_delay(attempt, &mut jitter as &mut dyn JitterSource)
+            .next_delay(attempt, &mut jitter as &mut dyn Rng)
             .max(RECONNECT_INITIAL);
         tokio::time::sleep(delay).await;
         if slot.strong_count() == 0 {

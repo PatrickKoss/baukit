@@ -1,3 +1,4 @@
+use baukit_core::clock::{Clock as _, SystemClock};
 use std::{
     future::Future,
     sync::{
@@ -116,7 +117,7 @@ pub(crate) struct JwksCache {
 impl JwksCache {
     pub(crate) fn new(policy: JwksPolicy) -> Self {
         Self {
-            origin: Instant::now(),
+            origin: SystemClock.instant(),
             policy,
             snapshot: RwLock::new(None),
             last_attempt: Mutex::new(None),

@@ -34,6 +34,35 @@ jobs:
         run: sh scripts/quality-gate.sh --step kani
       - run: sh scripts/quality-gate.sh --step proof-mutants
 
+  mutants:
+    name: Every cargo mutant, shard {% raw %}${{ matrix.shard }}{% endraw %}
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    permissions:
+      contents: read # checkout
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["0/2", "1/2"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.0"
+      - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2.90.2
+        with:
+          tool: cargo-nextest,cargo-mutants@27.1.0
+      - env:
+          BAUKIT_MUTANTS_SHARD: {% raw %}${{ matrix.shard }}{% endraw %}
+        run: sh scripts/quality-gate.sh --step mutants-full
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: {% raw %}always() && github.ref == 'refs/heads/main' && hashFiles('.mutants/timing.json') != ''{% endraw %}
+        with:
+          path: .mutants/timing.json
+          key: {% raw %}mutants-timing-main-${{ github.run_id }}-${{ strategy.job-index }}{% endraw %}
+
   fuzz:
     name: Fuzz every target for 10 minutes
     runs-on: ubuntu-latest
@@ -57,3 +86,20 @@ jobs:
       - env:
           BAUKIT_FUZZ_SECONDS: 600
         run: sh scripts/quality-gate.sh --step fuzz
+
+  simulation:
+    name: Every simulation seed up to 100000
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read # checkout
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.0"
+      - env:
+          BAUKIT_SIM_SEEDS: 100000
+        run: make sim-long

@@ -1,0 +1,36 @@
+rule_files:
+  - ../alerts/flagger.rules.yml
+evaluation_interval: 1m
+tests:
+  - name: a failed canary fires BaukitCanaryRolledBack
+    interval: 1m
+    input_series:
+      - series: 'flagger_canary_status{exported_namespace="shop-production",name="shop-api",namespace="flagger-system"}'
+        values: '0x5 2x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: BaukitCanaryRolledBack
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: BaukitCanaryRolledBack
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: flagger
+              exported_namespace: shop-production
+              name: shop-api
+            exp_annotations:
+              summary: Canary shop-production/shop-api failed its analysis and rolled back
+              description: >-
+                Flagger set the canary of shop-production/shop-api to Failed and
+                routed all traffic back to the primary. The new release is not live.
+              runbook_url: RUNBOOK_BASE_URL/canary-aborted
+  - name: a progressing or succeeded canary stays quiet
+    interval: 1m
+    input_series:
+      - series: 'flagger_canary_status{exported_namespace="shop-production",name="shop-api",namespace="flagger-system"}'
+        values: '0x5 1x10'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: BaukitCanaryRolledBack
+        exp_alerts: []

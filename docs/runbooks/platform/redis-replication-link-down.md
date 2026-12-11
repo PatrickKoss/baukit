@@ -13,6 +13,12 @@ left, a second failure means no master.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=master-link expect="== 0"
+min by (pod) (redis_master_link_up{namespace="platform-redis"})
+```
+
 ```bash
 kubectl -n platform-redis exec <pod> -c redis -- redis-cli info replication
 kubectl -n platform-redis logs <pod> -c redis --since=30m | grep -iE 'master|sync|replica'

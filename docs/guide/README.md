@@ -25,9 +25,16 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 - [Frontend](frontend.md): tokens, accessibility, navigation, localization, analytics, PWA and CSP.
 - [Navigation](navigation.md): `@baukit/navigation`, routes, back buttons, focus and reduced motion.
 - [Observability](observability.md): metrics, dashboards, alerts and runbook URLs.
+- [Alert triage](triage.md): run a runbook's triage queries and write new ones.
+- [Feature flags](feature-flags.md): declare a flag, read it in Rust and TypeScript, flip it with flagd and delete it at expiry.
+- [Flip a feature flag](feature-flag-flip.md): change the value flagd serves, through Git or in an incident.
 - [Deploying](deploying.md): images, release workflows, GitOps and the Helm chart.
+- [Promote a canary by hand](canary-manual-promotion.md): ship a release whose canary analysis cannot pass, with `skipAnalysis`.
 - [Local platform](local-platform.md): run the platform on k3d.
 - [Quality gates](quality-gates.md): standard and strict gates, lanes and budgets.
+- [Simulation](simulation.md): seeded simulations with crashes and clock jumps, replaying a seed, and traces checked against TLA+.
+- [Runtime assertions](assertions.md): `always!`, `sometimes!`, `reachable!` and `unreachable!`, in tests, the gate and production.
+- [Snapshots and contracts](snapshots-and-contracts.md): when to snapshot, how to bless, and OpenAPI response and breaking checks.
 - [Security](security.md): what the gates and inherited suites check, and what a product still owns.
 - [Upgrading](upgrading.md): move a product to a new baukit release.
 - [Agent skills](agent-skills.md): install the skills and what each one does.
@@ -51,6 +58,7 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 | [`baukit-events`](../../rust/crates/baukit-events/README.md) | Versioned event envelope with stable validation codes. | [Suite and platform](suite-and-platform.md) |
 | [`baukit-integrations`](../../rust/crates/baukit-integrations/README.md) | Connector contract for cursor-paged imports, verified webhooks and connection health. | [Integrations](integrations.md) |
 | [`baukit-credential-vault`](../../rust/crates/baukit-credential-vault/README.md) | Versioned AES-256-GCM encryption behind a storage-neutral port. | [Integrations](integrations.md) |
+| [`baukit-flags`](../../rust/crates/baukit-flags/README.md) | Typed feature flags behind a port, with a static adapter and a flagd OFREP adapter. | [baukit-flags](../../rust/crates/baukit-flags/README.md) |
 | [`baukit-push`](../../rust/crates/baukit-push/README.md) | Provider-neutral push delivery with an Expo adapter, a device registry and daily delivery claims. | [Push and notifications](push-and-notifications.md) |
 | [`baukit-erasure`](../../rust/crates/baukit-erasure/README.md) | Transactional profile erasure, keyed receipts and fences, and durable identity account deletion. | [Privacy](privacy.md) |
 | [`baukit-data-subject`](../../rust/crates/baukit-data-subject/README.md) | Data-subject wire types, identifier normalization and Ed25519 DSSE receipts. | [Privacy](privacy.md) |
@@ -59,6 +67,7 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 | [`baukit-resilience`](../../rust/crates/baukit-resilience/README.md) | Circuit breaker, jittered backoff, deadlines and a stale-on-error cache. | [Outbound HTTP and limits](outbound-and-limits.md) |
 | [`baukit-ratelimit`](../../rust/crates/baukit-ratelimit/README.md) | Redis token buckets keyed by identity or client IP. | [Outbound HTTP and limits](outbound-and-limits.md) |
 | [`baukit-test`](../../rust/crates/baukit-test/README.md) | Docker PostgreSQL, Redis and Keycloak fixtures, a mock OIDC issuer and conformance suites. | [Backend](backend.md) |
+| [`baukit-sim`](../../rust/crates/baukit-sim/README.md) | Seeded simulation driver on paused tokio time with crashes, clock jumps, replayable seeds and NDJSON traces. | [Simulation](simulation.md) |
 | [`baukit-trace`](../../rust/crates/baukit-trace/README.md) | Trace events for TLA+ trace validation, written by tests and absent from production builds. | [Quality gates](quality-gates.md) |
 
 ## TypeScript packages
@@ -88,6 +97,7 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 | [`@baukit/a11y-core`](../../typescript/packages/a11y-core/README.md) | Focus traps, inert backgrounds, announcements and reduced motion on web and native. | [Frontend](frontend.md) |
 | [`@baukit/navigation`](../../typescript/packages/navigation/README.md) | Collapsible navigation for React DOM and React Native with product-owned routes and tokens. | [Frontend](frontend.md) |
 | [`@baukit/localization-core`](../../typescript/packages/localization-core/README.md) | Locale resolution, formatting policy and time-zone-safe civil-date math. | [Frontend](frontend.md) |
+| [`@baukit/flags-core`](../../typescript/packages/flags-core/README.md) | OFREP fetch provider, in-memory flag store bootstrapped by the server, and `useFlag`. | [baukit-flags](../../rust/crates/baukit-flags/README.md) |
 | [`@baukit/preferences-core`](../../typescript/packages/preferences-core/README.md) | Identity-guarded preference controller. | [Frontend](frontend.md) |
 | [`@baukit/pwa-web`](../../typescript/packages/pwa-web/README.md) | Request classification and cache strategies for a service worker you own. | [Frontend](frontend.md) |
 | [`@baukit/csp`](../../typescript/packages/csp/README.md) | Content Security Policy builder and security headers for web builds. | [Frontend](frontend.md) |

@@ -12,18 +12,22 @@ mod continuity;
 mod data_inventory;
 mod docs;
 mod file_size;
+mod flags;
 mod fuzz_lockfile;
 mod hash_comments;
 mod lints;
 mod markup_comments;
 mod models;
+mod mutants;
 mod observability;
 mod operability;
 mod patterns;
 mod policy;
 mod proofs;
+mod runbooks;
 mod security;
 mod security_txt;
+mod snapshots;
 mod suppressions;
 mod template_files;
 mod trace_build;
@@ -38,6 +42,7 @@ use std::{
 use anyhow::{Result, bail};
 
 pub use config::{CONFIG_FILE, CheckConfig};
+pub use proofs::{GitHistory, History, model_drift};
 pub(crate) use template_files::{
     MANIFEST_PATH as TEMPLATE_FILES_MANIFEST, render_manifest, sha256_hex,
 };
@@ -140,7 +145,11 @@ fn all_rules() -> Vec<Box<dyn Rule>> {
         Box::new(trace_build::TraceBuild),
         Box::new(models::ModelTraces),
         Box::new(proofs::Proofs),
+        Box::new(runbooks::Runbooks),
         Box::new(architecture::Architecture),
+        Box::new(flags::Flags),
+        Box::new(mutants::Mutants),
+        Box::new(snapshots::Snapshots),
     ]
 }
 

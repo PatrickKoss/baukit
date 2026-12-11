@@ -6,7 +6,7 @@ use std::{
     },
 };
 
-use jiff::SignedDuration;
+use jiff::{SignedDuration, Timestamp};
 use metrics_exporter_prometheus::{Matcher, PrometheusBuilder};
 use serde_json::json;
 use tokio::sync::Notify;
@@ -17,6 +17,7 @@ use crate::{
     ReleaseReason, StoreError,
 };
 
+mod clock;
 mod future_size;
 mod lifecycle;
 mod reliability;
@@ -366,8 +367,9 @@ fn attempt_context<H: JobHandler>(
     store: Arc<FakeStore>,
     handler: Arc<H>,
     config: WorkerConfig,
-) -> Arc<AttemptContext<H, FakeStore>> {
+) -> Arc<AttemptContext<H, FakeStore, SystemClock>> {
     Arc::new(AttemptContext {
+        clock: SystemClock,
         store,
         handler,
         config,

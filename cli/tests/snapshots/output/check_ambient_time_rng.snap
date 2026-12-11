@@ -1,0 +1,10 @@
+---
+source: tests/check_output.rs
+expression: output
+---
+exit: 1
+--- stdout
+patterns: backend/crates/shop-domain/src/lib.rs:2: rust-ambient-time-rng: Ambient clock or randomness outside an adapter. Take a baukit_core::Clock, Rng or SecretRng port and read time and randomness through it.
+patterns: backend/crates/shop-services/src/lib.rs:2: `ast-grep-ignore` without ` -- reason`
+patterns: 2 findings
+--- stderr

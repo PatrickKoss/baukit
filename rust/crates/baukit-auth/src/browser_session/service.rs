@@ -33,27 +33,7 @@ const LOST_RESPONSE_CAP: Duration = Duration::from_secs(5 * 60);
 const STORE_ATTEMPTS: u32 = 3;
 const STORE_RETRY_DELAY: Duration = Duration::from_millis(50);
 
-/// Wall clock of the browser session service.
-pub trait Clock: Send + Sync + 'static {
-    /// Returns the current instant.
-    fn now(&self) -> Timestamp;
-}
-
-impl<C: Clock + ?Sized> Clock for Arc<C> {
-    fn now(&self) -> Timestamp {
-        C::now(self)
-    }
-}
-
-/// [`Clock`] backed by [`Timestamp::now`].
-#[derive(Clone, Copy, Debug, Default)]
-pub struct SystemClock;
-
-impl Clock for SystemClock {
-    fn now(&self) -> Timestamp {
-        Timestamp::now()
-    }
-}
+pub use baukit_core::clock::{Clock, SystemClock};
 
 /// An access token for the browser, with the cookie to set when one rotated.
 pub(crate) struct Issued {
@@ -126,6 +106,10 @@ struct Lifetimes {
 impl<S, P, C> SessionService<S, P, C> {
     pub(crate) fn set_trace(&mut self, trace: SessionTrace) {
         self.trace = trace;
+    }
+
+    pub(crate) const fn clock(&self) -> &C {
+        &self.clock
     }
 }
 

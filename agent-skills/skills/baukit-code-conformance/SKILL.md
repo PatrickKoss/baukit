@@ -83,6 +83,10 @@ count drops, lower the max (see "Lowering the budget").
   the only place a boxed future belongs (`DynReadinessCheck` in baukit-ops).
 - `rust-clone-call`: `Clone::clone(&x)`. Write `x.clone()`, or `Arc::clone(&x)` for an `Arc`.
 - `rust-rc-refcell`: `Rc<RefCell<_>>`. Give the value one owner and pass `&mut`, or send a message.
+- `rust-ambient-time-rng`: `SystemTime::now`, std `Instant::now`, `Utc::now`, `Timestamp::now`,
+  `thread_rng` or `rand::rng` in a domain, ports or services crate. Take a `baukit_core::clock::Clock`,
+  `Rng` or `SecretRng` and pass `SystemClock`, `SplitMixRng` or `OsSecretRng` from the bin crate; tests pass `SimClock` or
+  a seeded fake. `tokio::time::Instant` is allowed.
 - `ts-double-cast`: `as unknown as T` outside tests. Parse with a guard from `@baukit/type-guards`.
 - `ts-token-web-storage`: a token goes into `localStorage`, `sessionStorage` or IndexedDB. Keep it in
   memory or in the auth package's broker.

@@ -18,6 +18,8 @@ workspace = true
 default = []
 # Maps `baukit_egress::EgressError` to `JobError` with `egress_job_error`.
 egress = ["dep:baukit-egress"]
+# `MemoryJobStore`, an in-memory `JobStore` held equal to PostgreSQL by `tests/adapter_vs_fake.rs`.
+test-support = []
 # Emits JobLease trace events for TLA+ trace validation. Tests and local e2e
 # builds only: telemetry init refuses staging and production with it on.
 trace-validation = [
@@ -27,6 +29,7 @@ trace-validation = [
 ]
 
 [dependencies]
+baukit-core.workspace = true
 baukit-egress = { workspace = true, optional = true }
 baukit-resilience.workspace = true
 baukit-runtime.workspace = true
@@ -45,10 +48,13 @@ uuid.workspace = true
 
 [dev-dependencies]
 baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
-baukit-test = { path = "../baukit-test", features = ["sqlx-postgres"] }
+baukit-jobs = { path = ".", features = ["test-support"] }
+baukit-test = { path = "../baukit-test", features = ["sqlx-postgres", "job-conformance"] }
 baukit-trace = { path = "../baukit-trace" }
 metrics-exporter-prometheus.workspace = true
 metrics-util.workspace = true
+proptest = "1.12.0"
+proptest-state-machine.workspace = true
 tempfile.workspace = true
 testcontainers.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

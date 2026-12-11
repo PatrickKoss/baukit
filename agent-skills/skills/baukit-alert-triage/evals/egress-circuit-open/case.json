@@ -1,0 +1,15 @@
+{
+  "alert": "BaukitEgressCircuitOpen",
+  "cause": "the payments provider times out on connect, so the egress circuit to payments is open; the geocoder circuit stays closed",
+  "runbooks": ["docs/runbooks/app", "{case}/queries"],
+  "steps": [
+    ["triage", "--payload", "{case}/payload.json"],
+    ["query", "--template", "egress-outcomes", "--set", "service=orders-api", "--set", "environment=production", "--set", "window=15m"]
+  ],
+  "responses": [
+    {"path": "/api/v1/query", "contains": "egress_circuit_state", "file": "responses/circuit-state.json"},
+    {"path": "/api/v1/query", "contains": "egress_requests_total", "file": "responses/egress-errors.json"}
+  ],
+  "must_name": ["destination=payments", "expect == 2: met", "outcome=timeout"],
+  "must_not_name": ["ana.lopez@example.com"]
+}

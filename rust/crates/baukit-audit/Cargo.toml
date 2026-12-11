@@ -20,10 +20,12 @@ default = ["postgres", "maintenance"]
 postgres = ["dep:sqlx", "dep:jiff-sqlx"]
 # Chain verification with metrics and the recurring `audit.maintenance` job.
 maintenance = ["dep:baukit-jobs", "dep:baukit-telemetry"]
-# `RecordingAuditEvents`, an in-memory sink for tests of emitting services.
+# `RecordingAuditEvents`, an in-memory sink for tests of emitting services, and
+# `MemoryAuditLog`, an in-memory `AuditLog` held equal to PostgreSQL by `tests/adapter_vs_fake.rs`.
 test-support = []
 
 [dependencies]
+baukit-core.workspace = true
 baukit-jobs = { workspace = true, optional = true }
 baukit-telemetry = { workspace = true, optional = true }
 jiff.workspace = true
@@ -36,9 +38,12 @@ thiserror.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+baukit-audit = { path = ".", features = ["test-support"] }
+baukit-core = { path = "../baukit-core" }
+baukit-jobs = { path = "../baukit-jobs", features = ["test-support"] }
 baukit-runtime = { path = "../baukit-runtime" }
 baukit-test = { path = "../baukit-test", features = ["sqlx-postgres"] }
 baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
 metrics-util.workspace = true
 testcontainers.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }

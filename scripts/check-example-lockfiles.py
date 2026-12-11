@@ -45,12 +45,16 @@ def linked_examples(root: Path) -> list[Path]:
     return sorted(directories)
 
 
+NESTED_CARGO_LOCKFILES = (("rust", "*/**/Cargo.lock"), ("examples", "**/Cargo.lock"))
+SKIPPED_DIRECTORIES = {"target", "node_modules"}
+
+
 def nested_cargo_manifests(root: Path) -> list[Path]:
-    rust = root / "rust"
     return sorted(
         lockfile.with_name("Cargo.toml")
-        for lockfile in rust.glob("*/**/Cargo.lock")
-        if "target" not in lockfile.relative_to(rust).parts
+        for base, pattern in NESTED_CARGO_LOCKFILES
+        for lockfile in (root / base).glob(pattern)
+        if SKIPPED_DIRECTORIES.isdisjoint(lockfile.relative_to(root / base).parts)
     )
 
 
@@ -81,7 +85,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description=(
             "Check lockfiles for examples linked to local TypeScript packages"
-            " and for the cargo workspaces nested under rust/."
+            " and for the cargo workspaces nested under rust/ and examples/."
         )
     )
     parser.add_argument(

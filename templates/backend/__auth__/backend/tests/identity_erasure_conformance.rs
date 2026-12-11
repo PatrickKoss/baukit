@@ -1,3 +1,4 @@
+use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 use std::{error::Error, future::Future, path::PathBuf, sync::Arc, time::Duration};
 
 use axum::{
@@ -44,6 +45,8 @@ enum DeletingPorts {}
 
 impl ApiPorts for DeletingPorts {
     type Items = PostgresItemRepository;
+    type Clock = SystemClock;
+    type SecretRng = OsSecretRng;
     type Users = PostgresUserRepository;
     type IdentityDeleter = Arc<FakeIdentityAccountDeleter>;
     type ProductErasure = PostgresProfileErasure;
@@ -56,6 +59,8 @@ enum RetainingPorts {}
 
 impl ApiPorts for RetainingPorts {
     type Items = PostgresItemRepository;
+    type Clock = SystemClock;
+    type SecretRng = OsSecretRng;
     type Users = PostgresUserRepository;
     type IdentityDeleter = NoAccountDeleter;
     type ProductErasure = PostgresProfileErasure;
@@ -162,9 +167,11 @@ impl IdentityErasureAdapter for EndpointAdapter {
             ));
             let app = router(
                 ApiState::<DeletingPorts> {
-                    items: ItemService::new(Arc::new(PostgresItemRepository::new(
-                        self.pool.clone(),
-                    ))),
+                    items: ItemService::new(
+                        Arc::new(PostgresItemRepository::new(self.pool.clone())),
+                        SystemClock,
+                        OsSecretRng,
+                    ),
                     users,
                     auth: AuthState::new(verifier.into()),
                     erasure: ErasureApi {
@@ -455,7 +462,11 @@ async fn retaining_adapter()
         ErasureService::new(store.clone(), IdentityRetention::<NoAccountDeleter>::Retain)?;
     let app = router(
         ApiState::<RetainingPorts> {
-            items: ItemService::new(Arc::new(PostgresItemRepository::new(pool.clone()))),
+            items: ItemService::new(
+                Arc::new(PostgresItemRepository::new(pool.clone())),
+                SystemClock,
+                OsSecretRng,
+            ),
             users: UserService::new(Arc::new(PostgresUserRepository::new(
                 pool.clone(),
                 store.clone(),

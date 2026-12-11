@@ -31,11 +31,12 @@ Apply these steps in order and write down why each candidate stays or goes.
 | Integer arithmetic on money or quotas, panic freedom within bounds | Kani harness with a `Bounds:` line |
 | Small loop-free kernel that must hold over traces of any length | Verus twin plus an equivalence crate, as a last resort |
 | Protocol across transactions, processes or devices | TLA+ model and trace validation, with `baukit-model` |
+| Access policy over every request and every object it admits: RBAC, admission or egress rules | SMT check with Z3, like `deploy/platform/lint/policy-smt/check.py` (S-01, RBAC) and `egress.py` (S-02) in the Baukit checkout: encode the policy, ask for a counterexample, pin the policy's hash, and keep a known-bad fixture that must fail |
 | Tenant isolation in SQL | no proof; the second-principal denial test from `baukit-security-testing` covers it |
 
 Never on the list: CRUD handlers, DTO mapping, adapters, config loading, UI components, and code that only calls a Baukit kernel. A parser of untrusted bytes counts as a parser wherever it lives, including in an adapter or in vendored code. Baukit already proves the kernels of `baukit-ratelimit`, `-sync`, `-auth`, `-jobs` and `-egress`.
 
-A product has at most 8 Kani harnesses, 2 Verus twins, 6 fuzz targets and 2 TLA+ models. `baukit check proofs` fails above that, and no product setting raises it. At the cap, replace the least valuable proof.
+A product has at most 8 Kani harnesses, 2 Verus twins, 6 fuzz targets and 2 TLA+ models. `baukit check proofs` fails above that. `[proofs.caps]` in `baukit.toml` raises a cap only together with a `reason` that says why the product needs more (see the manifest guide). At the cap, replace the least valuable proof before you raise it.
 
 ## 2. Extract the kernel
 

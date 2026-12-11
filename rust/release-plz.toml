@@ -109,6 +109,11 @@ version_group = "baukit-release-train"
 publish = false
 
 [[package]]
+name = "baukit-flags"
+version_group = "baukit-release-train"
+publish = false
+
+[[package]]
 name = "baukit-push"
 version_group = "baukit-release-train"
 publish = false
@@ -135,5 +140,10 @@ publish = false
 
 [[package]]
 name = "baukit-suite"
+version_group = "baukit-release-train"
+publish = false
+
+[[package]]
+name = "baukit-sim"
 version_group = "baukit-release-train"
 publish = false

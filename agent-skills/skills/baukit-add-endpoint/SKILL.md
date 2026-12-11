@@ -134,3 +134,36 @@ cargo test --manifest-path backend/Cargo.toml
 ```
 
 `baukit generate openapi-client` writes the schema path and `generated/openapi.d.ts` declared in `baukit.toml`, using pnpm or npx. Update mobile/web call sites against those declarations and commit both generated artifacts. Never edit `backend/openapi.json` or `generated/openapi.d.ts` manually.
+
+## Check for breaking changes
+
+The drift test proves `backend/openapi.json` matches the code. It does not say whether the change breaks a client that already ships. Diff the committed document against the base branch with oasdiff, at the version `deploy/tools.toml` in the Baukit checkout pins:
+
+```sh
+git show origin/main:backend/openapi.json > /tmp/openapi-base.json
+oasdiff breaking /tmp/openapi-base.json backend/openapi.json --fail-on ERR
+```
+
+A removed path, a removed response field, a new required request field, a narrowed enum or a changed type is breaking. Mobile clients stay installed for months, so prefer an additive change: a new optional field, a new route, a new enum value the client ignores. When a break is the only way, version the route and keep the old one until no supported client calls it. Name each break in the pull request.
+
+## Check that responses match the document
+
+A handler can return a body the document does not describe; utoipa only documents what you annotate. In the route's integration tests, check each response against the exported document with `baukit_test::assert_response_matches_openapi`, and each request body the test sends with `assert_request_matches_openapi`:
+
+```rust
+let document: serde_json::Value = serde_json::from_str(include_str!("../../../openapi.json"))?;
+baukit_test::assert_response_matches_openapi(
+    &document,
+    &baukit_test::ObservedResponse {
+        method: "POST",
+        path: "/widgets/{id}",
+        status: 201,
+        content_type: Some("application/json"),
+        body: &body,
+    },
+);
+```
+
+`path` is the documented path template, not the request URL. Cover one success and each documented error status of the route. A failure names the operation, the status and the JSON pointer that does not match.
+
+A generated backend already does this for every route its tests send through the app: `backend/tests/support/openapi_responses.rs` has `conforming(router, document)`, a layer that checks every response to a documented operation, error envelopes included, and treats object schemas as closed, so an undeclared field fails. `tests/conformance.rs` and `tests/composed/support.rs` wrap the router with it. Send the new route's requests through those routers, or wrap your own test router with `conforming`, instead of calling the assertion by hand for each response.

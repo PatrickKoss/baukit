@@ -1,0 +1,6 @@
+{"status": "success", "data": {"resultType": "streams", "result": [
+  {"stream": {"service": "orders-api", "environment": "production", "level": "error"}, "values": [
+    ["1765361000000000000", "level=error msg=\"export query exceeded statement_timeout\" route=/exports user_email=dave@example.com trace_id=4bf92f3577b34da6a3ce929d0e0e4736"],
+    ["1765360990000000000", "level=error msg=\"pool timed out while waiting for an open connection\" route=/orders trace_id=00f067aa0ba902b700f067aa0ba902b7"]
+  ]}
+]}}

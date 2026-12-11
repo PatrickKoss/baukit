@@ -12,6 +12,7 @@
 //! `BAUKIT_TRACE_DIR` set, every seed writes
 //! `MembershipCache/membership_trace-<seed>.ndjson`, and
 //! `models/trace-check.sh` checks it against `MembershipCacheTrace.tla`.
+use baukit_core::clock::Clock;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicI64, Ordering},
@@ -38,9 +39,12 @@ const SEEDS: u64 = 12;
 const STEPS: usize = 40;
 
 struct TestClock(AtomicI64);
-impl PlatformClock for TestClock {
+impl Clock for TestClock {
     fn now(&self) -> Timestamp {
         Timestamp::from_second(self.0.load(Ordering::SeqCst)).expect("in range")
+    }
+    fn instant(&self) -> std::time::Instant {
+        std::time::Instant::now()
     }
 }
 

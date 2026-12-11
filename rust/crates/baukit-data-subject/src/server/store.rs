@@ -1,5 +1,6 @@
 pub(super) mod worker;
 
+use baukit_core::clock::{Clock, SystemClock};
 use jiff_sqlx::ToSqlx;
 use std::sync::Arc;
 
@@ -26,12 +27,12 @@ use crate::{
 /// PostgreSQL operation storage. Products apply the published migration first.
 ///
 /// `D` and `X` are the deleter and export product of its [`DataSubjectConfig`].
-pub struct PostgresDataSubjectStore<D, X = NoExport, A = NoAuditEvents> {
+pub struct PostgresDataSubjectStore<D, X = NoExport, A = NoAuditEvents, C = SystemClock> {
     pub(super) pool: PgPool,
-    pub(super) config: SharedConfig<D, X, A>,
+    pub(super) config: SharedConfig<D, X, A, C>,
 }
 
-impl<D, X, A> Clone for PostgresDataSubjectStore<D, X, A> {
+impl<D, X, A, C> Clone for PostgresDataSubjectStore<D, X, A, C> {
     fn clone(&self) -> Self {
         Self {
             pool: self.pool.clone(),
@@ -40,15 +41,18 @@ impl<D, X, A> Clone for PostgresDataSubjectStore<D, X, A> {
     }
 }
 
-impl<D, X, A> PostgresDataSubjectStore<D, X, A> {
+impl<D, X, A, C: Clock> PostgresDataSubjectStore<D, X, A, C> {
     /// Validates all configuration before accepting work.
     /// The erasure service must use the same PostgreSQL database as this pool.
     ///
     /// # Errors
     ///
     /// [`DataSubjectError::Configuration`] when `config` fails validation.
-    pub fn new(pool: PgPool, config: DataSubjectConfig<D, X, A>) -> Result<Self, DataSubjectError> {
-        config.validate()?;
+    pub fn new(
+        pool: PgPool,
+        config: DataSubjectConfig<D, X, A, C>,
+    ) -> Result<Self, DataSubjectError> {
+        config.validate(config.erasure.clock().now())?;
         super::metrics::describe();
         Ok(Self {
             pool,
@@ -184,17 +188,19 @@ impl<D, X, A> PostgresDataSubjectStore<D, X, A> {
         });
         subjects.dedup();
         let id = Uuid::now_v7();
+        let now = self.config.erasure.clock().now();
         let row = sqlx::query("INSERT INTO data_subject_operations (id, kind, client_id, key_hash, request_hash, subject_reference, status, purge_after) VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7) RETURNING id, kind, status, subject_reference, created_at, completed_at, categories, restrictions, parts, receipt, error_code")
             .bind(id).bind(kind).bind(client_id).bind(key_hash).bind(request_hash).bind(request.subject_reference())
-            .bind((Timestamp::now().checked_add(self.config.operation_retention).map_err(|_| DataSubjectError::Configuration)?).to_sqlx())
+            .bind((now.checked_add(self.config.operation_retention).map_err(|_| DataSubjectError::Configuration)?).to_sqlx())
             .fetch_one(&mut *transaction).await?;
         PostgresJobStore::new(self.pool.clone())
             .enqueue_in_transaction(
                 &mut transaction,
-                NewJob::new(
+                NewJob::new_at(
                     job_type,
                     serde_json::json!({"operationId": id, "subjects": subjects}),
                     self.config.max_attempts,
+                    now,
                 )
                 .idempotency_key(id.to_string()),
             )

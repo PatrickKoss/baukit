@@ -136,16 +136,30 @@ require_tools() {
   fi
 }
 
-# True when a selected suite deploys the trace fixture.
-needs_trace_fixture() {
+# Usage: selects_suite SUITE... True when the run includes one of the suites.
+selects_suite() {
   local test_dir suite
   for test_dir in "${test_dirs[@]}"; do
     [[ $test_dir == "$e2e_dir/tests" ]] && return 0
-    for suite in "${trace_suites[@]}"; do
+    for suite in "$@"; do
       [[ ${test_dir%/} == */tests/$suite ]] && return 0
     done
   done
   return 1
+}
+
+# True when a selected suite deploys the trace fixture.
+needs_trace_fixture() {
+  selects_suite "${trace_suites[@]}"
+}
+
+# tests/observe-access runs `baukit observe` from this checkout against the cluster.
+build_observe_cli() {
+  selects_suite observe-access || return 0
+  printf 'Building the baukit CLI for tests/observe-access\n'
+  cargo build --quiet --manifest-path "$repo_root/cli/Cargo.toml" --bin baukit
+  export BAUKIT_CLI=${CARGO_TARGET_DIR:-$repo_root/cli/target}/debug/baukit
+  export BAUKIT_E2E_REPO_ROOT=$repo_root
 }
 
 take_cluster_lock() {
@@ -600,6 +614,7 @@ main() {
     "$e2e_dir/trace-fixture.sh" build "$state_dir"
     export TLA2TOOLS_JAR=$tla2tools_jar
   fi
+  build_observe_cli
   started=$SECONDS
   create_cluster
   sample_stats &

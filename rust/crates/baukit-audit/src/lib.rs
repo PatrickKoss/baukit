@@ -9,6 +9,8 @@ mod error;
 mod event;
 #[cfg(feature = "maintenance")]
 mod job;
+#[cfg(feature = "test-support")]
+mod memory;
 mod port;
 #[cfg(feature = "postgres")]
 mod postgres;
@@ -35,6 +37,8 @@ pub use event::{
 };
 #[cfg(feature = "maintenance")]
 pub use job::{AuditMaintenanceJob, MAINTENANCE_JOB_TYPE};
+#[cfg(feature = "test-support")]
+pub use memory::MemoryAuditLog;
 pub use port::AuditLog;
 #[cfg(feature = "postgres")]
 pub use postgres::{PostgresAuditLog, append_in_transaction};

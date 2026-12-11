@@ -118,6 +118,29 @@ class NetworkPolicyTest(unittest.TestCase):
         [rule] = redis["ingress"]
         self.assertEqual(rule["from"][0]["podSelector"]["matchLabels"]["baukit.dev/process"], "api")
 
+    def test_flagd_admits_only_api_and_worker_on_the_ofrep_port(self) -> None:
+        policies = render()
+        flagd = policies[f"{RELEASE}-flagd-ingress"]
+        self.assertEqual(process_of(flagd), "flagd")
+        [rule] = flagd["ingress"]
+        sources = [
+            peer["podSelector"]["matchLabels"]["baukit.dev/process"] for peer in rule["from"]
+        ]
+        self.assertEqual(sources, ["api", "worker"])
+        self.assertEqual(rule["ports"], [{"port": 8016, "protocol": "TCP"}])
+        for process in ("api", "worker"):
+            with self.subTest(process=process):
+                egress = policies[f"{RELEASE}-flagd-{process}-egress"]
+                self.assertEqual(process_of(egress), process)
+                [target] = egress["egress"][0]["to"]
+                self.assertEqual(
+                    target["podSelector"]["matchLabels"]["baukit.dev/process"], "flagd"
+                )
+
+    def test_disabled_flags_render_no_flagd_policy(self) -> None:
+        policies = render("--set", "flags.enabled=false")
+        self.assertFalse([name for name in policies if "flagd" in name])
+
     def test_disabled_network_policy_renders_nothing(self) -> None:
         self.assertEqual(render("--set", "networkPolicy.enabled=false"), {})
 

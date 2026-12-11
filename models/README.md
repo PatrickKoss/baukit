@@ -51,6 +51,39 @@ java -XX:+UseParallelGC -cp ~/.local/share/tla/tla2tools.jar tlc2.TLC -workers 4
   -config JobLease_current.cfg JobLease.tla
 ```
 
+## Inductive invariants
+
+`models/apalache.sh` proves with Apalache that the `IndInv` of JobLease and SyncPull holds at any
+depth, not only up to the TLC constants. For each model it checks that `Init` implies `IndInv`, that
+`IndInit` (all states where `IndInv` holds) and one step of `Next` keep it, and that `IndInv` implies
+`Safety`. Two checks guard the proof itself: `IndInit` must reach a non-trivial state, and
+`IndInvWeakened`, with one lemma dropped, must fail. `$APALACHE_JAR` names the launcher and
+`$APALACHE_HEAP` the JVM heap (default `4g`). The gate step is `models-inductive`.
+
+## Proof headers
+
+Each model starts with a header that names its plan id, the code it guards and a change TLC must
+catch:
+
+```tla
+\* M-02: the lease and attempt fence of one job_outbox row.
+\* Guards: rust/crates/baukit-jobs/src/lease.rs
+\* Mutant: models/JobLease/JobLease.tla: `old` -> `new`
+\* Synced: 9e8376f60b1ede4589a89ada8c29132e4b862ce6
+```
+
+`python3 scripts/list-proofs.py --check` and `baukit check proofs` check the header. The grammar is
+in [verification targets](../docs/verification.md#proof-headers).
+
+`Synced:` names the commit where the model last matched the code. A test run ties a model to the
+code only through the traces it happens to write, so a model can keep passing after the code
+moved on. `baukit models stale` and `python3 scripts/list-proofs.py --stale` list, per model and
+SMT check, the commits since that sha that touched a `Guards:` path or a file that emits the
+model's trace events. The report never fails: most such commits leave the model true. For each
+listed commit, decide whether the model still holds, update the model from the code if it
+describes old code, and move `Synced:` only after the model passes again. In a shallow clone that
+lacks the sha, the report says so and lists nothing for that model.
+
 ## Trace validation
 
 A model says what the protocol may do. A trace says what one run of the real code did. Trace validation
@@ -156,6 +189,29 @@ A model of one entity can still check a trace that mixes many. When `<Name>/<Nam
 (`scripts/trace_to_tla.py --project`), checks every part as a trace of its own, and reports the part
 that fails first at its line in the whole trace. The model's README must say why the split is sound;
 see `JobLease/README.md`.
+
+### Model-based tests
+
+A model-based test generates a random sequence of operations, runs it against a plain reference model
+in the test and against the real store, and compares every answer and the stored state after each
+step. A mismatch shrinks to the shortest sequence that still fails, and the test prints it as
+`minimal sequence: [...]`. Rust tests build on `proptest-state-machine` (a `ReferenceStateMachine`
+whose `sequential_strategy` a `TestRunner` drives), TypeScript tests on `fc.commands` from fast-check.
+
+| Test | Real store | Traced model |
+|---|---|---|
+| `baukit-jobs/tests/postgres_state_machine.rs` | `PostgresJobStore` | JobLease |
+| `baukit-auth/src/browser_session/session_family_model.rs` | `PostgresSessionStore` | BffSessionFamily |
+| `baukit-erasure/tests/saga_model.rs` | `PostgresErasureStore` with the identity worker | ErasureSaga |
+| `baukit-sync/tests/sync_model.rs` | the pull window, page merge and tombstone purge | SyncPull |
+| `baukit-suite/tests/inbox_model.rs` | `PostgresPlatformInbox` | SuiteInbox |
+| `baukit-ratelimit/tests/state_machine.rs` | the memory and Redis stores | none |
+| `@baukit/sync-client` `src/sync-model.test.ts` | a client loop over Dexie and over memory | none |
+
+The PostgreSQL and Redis tests are `#[ignore]` and need Docker. The traced ones write NDJSON under
+`BAUKIT_TRACE_DIR` and are listed in `trace_tests`, so `model-traces` checks every generated
+sequence against the TLA+ model as well. The session family test sits inside the crate because the
+store it drives is crate-private.
 
 ### Collecting traces from several processes
 

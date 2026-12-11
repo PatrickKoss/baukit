@@ -1,0 +1,59 @@
+---
+source: tests/check_output.rs
+expression: selection
+---
+exit: 0
+--- stdout
+gate: mode affected against HEAD
+gate: docs/guide/page.md matches docs/**: docs-links
+gate: docs/guide/page.md matches **/*.md: docs-links
+gate: rust/crates/baukit-core/src/lib.rs matches rust/crates/*/src/**: rust, fixtures, fuzz, kani, model-traces, vectors, twin-diff, verus, proof-mutants, mutants
+gate: rust/crates/baukit-core/src/lib.rs matches rust/crates/*/src/**/*.rs: cli
+gate: steps
+gate:   fast/version-coherence (fast check)
+gate:   fast/docs-links (fast check)
+gate:   fast/example-lockfiles (fast check)
+gate:   fast/rust-fmt (fast check)
+gate:   fast/cli-fmt (fast check)
+gate:   fast/cargo-deny (fast check)
+gate:   fast/workflow-lint (fast check)
+gate:   fast/secret-scan (fast check)
+gate:   fast/osv (fast check)
+gate:   fast/python-lint (fast check)
+gate:   fast/shell-lint (fast check)
+gate:   fast/metric-names (fast check)
+gate:   fast/observability-tests (fast check)
+gate:   fast/observability-rules (fast check)
+gate:   platform-validate/platform-validate (fast check)
+gate:   fast/media-grants (fast check)
+gate:   fast/scripts-tests (fast check)
+gate:   scripts-slow/scripts-slow-tests (fast check)
+gate:   rust/rust-clippy (fast check)
+gate:   rust/rust-tests (selected by rust)
+gate:   rust/assertion-coverage (selected by rust)
+gate:   rust/rust-check (selected by rust)
+gate:   rust/suite-features (selected by rust)
+gate:   rust/rust-msrv (selected by rust)
+gate:   rust/examples-test (selected by rust)
+gate:   cli/fixture-cli (selected by cli, fixtures)
+gate:   cli/cli-clippy (fast check)
+gate:   cli/cli-tests (selected by cli)
+gate:   cli/cli-policy-tests (selected by cli)
+gate:   cli/cli-check (selected by cli)
+gate:   cli/baukit-check (selected by cli)
+gate:   ts/ts-install (fast check)
+gate:   ts/fixture-ts-packages (selected by fixtures)
+gate:   fixtures-1/fixture-1 (selected by fixtures)
+gate:   fixtures-2/fixture-2 (selected by fixtures)
+gate:   fixtures-3/fixture-3 (selected by fixtures)
+gate:   fixtures-2/affected-fixture (selected by fixtures)
+gate:   fuzz/fuzz (selected by fuzz)
+gate:   fast/workflows (fast check)
+gate:   model-traces/model-traces (selected by model-traces)
+gate:   kani/kani (selected by kani)
+gate:   verus/verus (selected by verus)
+gate:   proof-mutants/proof-mutants (selected by proof-mutants)
+gate:   mutants/mutants (selected by mutants)
+gate:   vectors/vectors (selected by vectors)
+gate:   vectors/twin-diff (selected by twin-diff, vectors)
+--- stderr

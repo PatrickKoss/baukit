@@ -14,7 +14,7 @@ cd "$repo_root"
 ORDER=(
   type-guards async trace-validation ui-tokens eslint-config csp
   a11y-core analytics-core api-runtime events localization-core
-  preferences-core navigation data-contracts auth-native auth-node auth-web
+  flags-core preferences-core navigation data-contracts auth-native auth-node auth-web
   pwa-web sync-client integrations-client suite-client
   analytics-posthog-native analytics-posthog-web
   data-contracts-dexie data-contracts-expo-sqlite

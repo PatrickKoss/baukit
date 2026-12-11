@@ -28,6 +28,9 @@ case "$1 $2" in
   "nextest --version") echo "cargo-nextest ${FAKE_NEXTEST_VERSION} (abc 2026-01-01)" ;;
   "nextest run")
     echo "nextest $BAUKIT_TEST_POSTGRES_SERVER_URL" >> "$FAKE_LOG"
+    echo "insta update=$INSTA_UPDATE" >> "$FAKE_LOG"
+    references=$INSTA_SNAPSHOT_REFERENCES_FILE
+    [ -z "${FAKE_SNAPSHOT_REFERENCE:-}" ] || echo "$FAKE_SNAPSHOT_REFERENCE" >> "$references"
     mkdir -p "$FAKE_TARGET/nextest/gate"
     echo "<testsuites/>" > "$FAKE_TARGET/nextest/gate/junit.xml"
     if [ -n "${FAKE_NEXTEST_SLEEP:-}" ]; then
@@ -63,6 +66,8 @@ class RustTestsScriptTests(unittest.TestCase):
         self.target = self.scratch / "target"
         self.reports = self.scratch / "reports"
         self.reports.mkdir()
+        self.snapshots = self.scratch / "crate" / "tests" / "snapshots"
+        self.snapshots.mkdir(parents=True)
         self.environment = {
             **os.environ,
             "PATH": f"{bin_directory}:{os.environ['PATH']}",
@@ -70,11 +75,12 @@ class RustTestsScriptTests(unittest.TestCase):
             "FAKE_TARGET": str(self.target),
             "FAKE_NEXTEST_VERSION": pinned_nextest(),
             "BAUKIT_GATE_TEST_REPORT_DIR": str(self.reports),
+            "BAUKIT_INSTA_SNAPSHOT_ROOT": str(self.scratch / "crate"),
         }
 
-    def run_script(self, **extra: str) -> subprocess.CompletedProcess:
+    def run_script(self, *selection: str, **extra: str) -> subprocess.CompletedProcess:
         return run_process(
-            ["sh", str(SCRIPT), "--workspace"],
+            ["sh", str(SCRIPT), *(selection or ("--workspace",))],
             env={**self.environment, **extra},
             capture_output=True,
             text=True,
@@ -91,6 +97,29 @@ class RustTestsScriptTests(unittest.TestCase):
         self.assertEqual(lines[-1], "rm --force --volumes shared-postgres")
         self.assertTrue(any(line.startswith("doctests ") for line in lines))
         self.assertTrue((self.reports / "rust-tests.xml").is_file())
+
+    def test_snapshots_are_never_written_by_the_run(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        self.assertIn("insta update=no", self.logged())
+
+    def test_a_snapshot_no_test_read_fails_a_workspace_run(self):
+        stray = self.snapshots / "stray__case.snap"
+        stray.write_text("---\nsource: x\n---\nvalue\n", encoding="utf-8")
+        result = self.run_script()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(str(stray.resolve()), result.stderr)
+        self.assertEqual(self.logged()[-1], "rm --force --volumes shared-postgres")
+
+    def test_a_snapshot_a_test_read_passes(self):
+        read = self.snapshots / "read__case.snap"
+        read.write_text("---\nsource: x\n---\nvalue\n", encoding="utf-8")
+        result = self.run_script(FAKE_SNAPSHOT_REFERENCE=str(read))
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_package_run_skips_the_unreferenced_check(self):
+        (self.snapshots / "other__case.snap").write_text("value\n", encoding="utf-8")
+        result = self.run_script("--package", "baukit-http")
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_a_failing_run_still_removes_the_server_and_fails(self):
         result = self.run_script(FAKE_NEXTEST_STATUS="3")

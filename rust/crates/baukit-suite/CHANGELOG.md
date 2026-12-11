@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-11
+
+- Fix: `PostgresSuiteEventOutbox` enqueues events for a disabled link once its probe is due, so the next event becomes the probe delivery. Since 0.32.0 `can_enqueue` rejected the link the SQL had admitted, and a disabled link never got a probe.
+- The `postgres` feature enables `baukit-core`, which the event outbox reads its clock from, so `--no-default-features --features postgres` builds again.
+- `PlatformOpenApi` documents the `ErrorEnvelope` body of every `/platform/inbound` error response.
+- Breaking: `PlatformClock` and `SystemPlatformClock` are removed in favour of the `baukit-core` `Clock`. `SuitePorts` adds `type Clock` and `type SecretRng`, and `SuiteDependencies` adds `clock` and `secret_rng`. Link secrets come from the `SecretRng`. `PostgresSuiteEventOutbox` gains a clock type parameter and `with_clock`. See `docs/migrations/clock-and-rng-ports.md`.
+- Tests: a model-based test drives sends, commits, cancels and purges against the PostgreSQL inbox and writes SuiteInbox traces.
+- Runtime assertion from `models/SuiteInbox`: `PostgresPlatformInbox` checks `suite.inbox.exactly_one_effect` before it hands an event to the handler. A failure increments `baukit_assertion_failures_total` and logs an error; it does not change the result.
+
 ## [0.42.0] - 2026-12-11
 
 - `baukit-trace` is a required dependency without default features. SuiteLink steps and MembershipCache replica and hub steps emit protocol span events in every build. SuiteLink carries the `ok` and `returned` flags, MembershipCache the model role and membership flag. Request hashes, link ids, organizations and subjects stay in the trace file.

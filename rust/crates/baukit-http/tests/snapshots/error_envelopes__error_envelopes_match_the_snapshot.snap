@@ -1,0 +1,191 @@
+---
+source: crates/baukit-http/tests/error_envelopes.rs
+expression: envelopes
+---
+- case: bad_request
+  status: 400
+  retry_after: ~
+  body:
+    error:
+      code: bad_request
+      details: {}
+      message: The cursor is invalid
+      requestId: "[request-id]"
+- case: validation
+  status: 400
+  retry_after: ~
+  body:
+    error:
+      code: validation_failed
+      details:
+        limit: too large
+      message: The request is invalid
+      requestId: "[request-id]"
+- case: validation_field
+  status: 400
+  retry_after: ~
+  body:
+    error:
+      code: validation_failed
+      details:
+        name: must not be empty
+      message: The request is invalid
+      requestId: "[request-id]"
+- case: validation_fields
+  status: 400
+  retry_after: ~
+  body:
+    error:
+      code: validation_failed
+      details:
+        age: must be positive
+        name: must not be empty
+      message: The request is invalid
+      requestId: "[request-id]"
+- case: unauthorized
+  status: 401
+  retry_after: ~
+  body:
+    error:
+      code: unauthorized
+      details: {}
+      message: The token expired
+      requestId: "[request-id]"
+- case: unauthenticated
+  status: 401
+  retry_after: ~
+  body:
+    error:
+      code: unauthenticated
+      details: {}
+      message: Authentication is required
+      requestId: "[request-id]"
+- case: forbidden
+  status: 403
+  retry_after: ~
+  body:
+    error:
+      code: forbidden
+      details: {}
+      message: The item belongs to someone else
+      requestId: "[request-id]"
+- case: permission_denied
+  status: 403
+  retry_after: ~
+  body:
+    error:
+      code: permission_denied
+      details: {}
+      message: Permission denied
+      requestId: "[request-id]"
+- case: not_found
+  status: 404
+  retry_after: ~
+  body:
+    error:
+      code: not_found
+      details: {}
+      message: The item does not exist
+      requestId: "[request-id]"
+- case: conflict
+  status: 409
+  retry_after: ~
+  body:
+    error:
+      code: conflict
+      details: {}
+      message: The item changed
+      requestId: "[request-id]"
+- case: method_not_allowed
+  status: 405
+  retry_after: ~
+  body:
+    error:
+      code: method_not_allowed
+      details: {}
+      message: Method not allowed
+      requestId: "[request-id]"
+- case: rate_limited
+  status: 429
+  retry_after: ~
+  body:
+    error:
+      code: rate_limited
+      details: {}
+      message: Too many requests
+      requestId: "[request-id]"
+- case: unavailable
+  status: 503
+  retry_after: "30"
+  body:
+    error:
+      code: unavailable
+      details: {}
+      message: The service is temporarily unavailable
+      requestId: "[request-id]"
+- case: internal
+  status: 500
+  retry_after: ~
+  body:
+    error:
+      code: internal
+      details: {}
+      message: An internal error occurred
+      requestId: "[request-id]"
+- case: custom_with_details
+  status: 422
+  retry_after: ~
+  body:
+    error:
+      code: item_locked
+      details:
+        until: tomorrow
+      message: The item is locked
+      requestId: "[request-id]"
+- case: route_not_found
+  status: 404
+  retry_after: ~
+  body:
+    error:
+      code: not_found
+      details: {}
+      message: Route not found
+      requestId: "[request-id]"
+- case: route_method_not_allowed
+  status: 405
+  retry_after: ~
+  body:
+    error:
+      code: method_not_allowed
+      details: {}
+      message: Method not allowed
+      requestId: "[request-id]"
+- case: json_syntax
+  status: 400
+  retry_after: ~
+  body:
+    error:
+      code: invalid_json
+      details:
+        body: must contain valid JSON
+      message: The request is invalid
+      requestId: "[request-id]"
+- case: json_data_shape
+  status: 422
+  retry_after: ~
+  body:
+    error:
+      code: validation_failed
+      details:
+        body: must match the request schema
+      message: The request is invalid
+      requestId: "[request-id]"
+- case: json_content_type
+  status: 415
+  retry_after: ~
+  body:
+    error:
+      code: unsupported_media_type
+      details: {}
+      message: The request content type is unsupported
+      requestId: "[request-id]"

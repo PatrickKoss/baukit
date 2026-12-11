@@ -9,8 +9,8 @@ use axum::{
     routing::get,
 };
 use baukit_auth::{HasAuthState, Principal};
+use baukit_core::clock::{Clock as _, SystemClock};
 use baukit_http::{ApiError, ApiJson, ApiPath, ErrorEnvelope};
-use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -150,7 +150,7 @@ pub async fn record_global_privacy_control<S: ConsentStore>(
     if has_signal(request.headers())
         && let Some(principal) = request.extensions().get::<Principal>()
         && let Err(error) = service
-            .honour_global_privacy_control(principal.subject(), Timestamp::now())
+            .honour_global_privacy_control(principal.subject(), SystemClock.now())
             .await
     {
         return api_error(error).into_response();
@@ -211,7 +211,7 @@ where
 {
     if has_signal(&headers) {
         service
-            .honour_global_privacy_control(principal.subject(), Timestamp::now())
+            .honour_global_privacy_control(principal.subject(), SystemClock.now())
             .await
             .map_err(api_error)?;
     }
@@ -295,7 +295,7 @@ where
             decision,
             version,
             has_signal(&headers),
-            Timestamp::now(),
+            SystemClock.now(),
         )
         .await
         .map_err(api_error)?;

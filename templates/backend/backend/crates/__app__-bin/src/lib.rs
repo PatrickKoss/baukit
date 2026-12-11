@@ -20,9 +20,11 @@ use baukit_config::{Validate{% if context.auth_enabled or context.worker %}, Val
 {% endif %}{% if not context.auth_enabled and not context.platform %}use {{ context.app_crate }}_domain::Item;
 use {{ context.app_crate }}_domain::ItemPull;
 use {{ context.app_crate }}_domain::ItemPullPage;
-{% endif %}use {{ context.app_crate }}_ports::ItemRepository;
+{% endif %}use {{ context.app_crate }}_ports::Clock;
+use {{ context.app_crate }}_ports::ItemRepository;
 {% if context.auth_enabled or not context.platform %}use {{ context.app_crate }}_ports::RepositoryError;
-{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_ports::UserRepository;
+{% endif %}use {{ context.app_crate }}_ports::SecretRng;
+{% if context.auth_enabled %}use {{ context.app_crate }}_ports::UserRepository;
 {% endif %}
 use {{ context.app_crate }}_services::ItemService;
 
@@ -31,6 +33,7 @@ use serde::{Deserialize, Serialize};
 {% endif %}
 mod compose;
 mod config;
+mod flags;
 mod memory;
 {% if context.platform %}pub mod platform;
 {% endif %}mod probe;
@@ -42,6 +45,7 @@ pub use compose::{
 };
 
 pub use config::config_loader;
+pub use flags::{FlagsConfig, feature_flags};
 pub use memory::InMemoryItemRepository;
 pub use probe::{PROBE_READINESS_FLAG, probe_readiness};
 pub use rate_limits::{RateLimits, {% if context.auth_enabled %}protect_routes, {% endif %}rate_limited};
@@ -61,7 +65,8 @@ const PRODUCT: &str = "{{ context.app_name }}";
 
 {% endif %}#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
-{% if context.auth_enabled or context.worker or context.platform %}pub struct ProductConfig {
+pub struct ProductConfig {
+    pub flags: FlagsConfig,
 {% if context.auth_enabled %}    pub auth: AuthConfig,
     pub consent: ConsentConfig,
 {% if context.mcp %}    pub mcp: baukit_mcp::McpConfig,
@@ -69,8 +74,7 @@ const PRODUCT: &str = "{{ context.app_name }}";
 {% endif %}{% if context.platform %}    pub platform: baukit_suite::platform::PlatformConfig,
     pub platform_hub: {{ context.app_crate }}_api::PlatformHubConfig,
 {% endif %}}
-{% else %}pub struct ProductConfig {}
-{% endif %}
+
 impl Validate for ProductConfig {
     fn validate(&self) -> Result<(), ValidationErrors> {
 {% if context.auth_enabled or context.worker or context.platform %}        let mut errors = Vec::new();
@@ -410,8 +414,8 @@ pub fn sync_trace(role: &str) -> Result<SyncTrace, SyncTraceError> {
     SyncTrace::from_env(&trace_process(role))
 }
 
-pub fn operations_router<R: ItemRepository>(
-    service: ItemService<R>,
+pub fn operations_router<R: ItemRepository, C: Clock, S: SecretRng + 'static>(
+    service: ItemService<R, C, S>,
     identity: ServiceIdentity,
     metrics: PrometheusHandle,
     exemplars: baukit_ops::ExemplarStore,

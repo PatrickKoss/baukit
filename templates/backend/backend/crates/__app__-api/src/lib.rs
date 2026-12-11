@@ -45,8 +45,10 @@ use {{ context.app_crate }}_domain::{
     DomainError, Item, ItemChange, ItemPull, ItemPullPage, SyncCursor, limits::LimitError,
     pull_limit,
 };
+use {{ context.app_crate }}_ports::Clock;
 use {{ context.app_crate }}_ports::ItemRepository;
 use {{ context.app_crate }}_ports::RepositoryError;
+use {{ context.app_crate }}_ports::SecretRng;
 {% if context.auth_enabled %}use {{ context.app_crate }}_ports::UserRepository;
 {% endif %}use {{ context.app_crate }}_services::ItemService;
 use {{ context.app_crate }}_services::ServiceError;
@@ -59,6 +61,8 @@ pub const LOCAL_OWNER: &str = "local";
 /// names the state with a type alias, so handlers take one type parameter.
 pub trait ApiPorts: Send + Sync + 'static {
     type Items: ItemRepository;
+    type Clock: Clock;
+    type SecretRng: SecretRng + 'static;
 {% if context.auth_enabled %}    type Users: UserRepository;
     type IdentityDeleter: IdentityAccountDeleter + Clone;
     type ProductErasure: ProductErasure;
@@ -66,8 +70,12 @@ pub trait ApiPorts: Send + Sync + 'static {
     type Consent: ConsentStore + Clone + 'static;
 {% endif %}}
 
+/// The item service over the ports' repository, clock and secret generator.
+pub type ApiItemService<P> =
+    ItemService<<P as ApiPorts>::Items, <P as ApiPorts>::Clock, <P as ApiPorts>::SecretRng>;
+
 pub struct ApiState<P: ApiPorts> {
-    pub items: ItemService<P::Items>,
+    pub items: ApiItemService<P>,
 {% if context.auth_enabled %}    pub users: UserService<P::Users>,
     pub auth: AuthState<ProviderVerifier>,
     pub erasure: ErasureApi<P::IdentityDeleter, P::ProductErasure, P::AuditEvents>,
@@ -652,6 +660,7 @@ fn map_service_error(error: ServiceError) -> ApiError {
             baukit_telemetry::tracing::error!(%error, "repository unavailable");
             ApiError::unavailable(REPOSITORY_RETRY_AFTER)
         }
+        error @ (ServiceError::Clock | ServiceError::Random(_)) => ApiError::internal(error),
     }
 }
 
@@ -689,19 +698,25 @@ pub fn openapi_document() -> utoipa::openapi::OpenApi {
 {% endif %}{% if context.auth_enabled and context.platform %}    document.merge(OrganizationMembershipOpenApi::openapi());
 {% endif %}    metadata.apply_to(&mut document);
     error_response_rules().apply(&mut document);
-{% if context.platform %}    document.merge(baukit_suite::platform::PlatformOpenApi::openapi());
+{% if context.platform %}    let mut platform = baukit_suite::platform::PlatformOpenApi::openapi();
+    layer_error_rules(ErrorResponseRules::new()).apply(&mut platform);
+    document.merge(platform);
 {% endif %}    document
 }
 
 fn error_response_rules() -> ErrorResponseRules {
-    ErrorResponseRules::new()
+    let rules = ErrorResponseRules::new()
         .status(When::HasPathParameter, 400, "The path is invalid.")
         .status(
             When::HasRequestBody,
             400,
             "The request body is not valid JSON.",
         )
-        .status(When::HasRequestBody, 413, "The request body is too large.")
+        .status(
+            When::Always,
+            413,
+            "The request body is too large; every route caps bodies.",
+        )
         .status(
             When::HasRequestBody,
             415,
@@ -712,18 +727,23 @@ fn error_response_rules() -> ErrorResponseRules {
             422,
             "The request body does not match the schema.",
         )
-        .status(When::HasPathParameter, 404, "The resource was not found.")
-{% if context.auth_enabled %}        .status(
+        .status(When::HasPathParameter, 404, "The resource was not found."){% if context.auth_enabled %}
+        .status(
             When::Secured,
             401,
             "A valid bearer credential is required; profile_erased rejects fenced subjects.",
-        )
+        ){% endif %};
+    layer_error_rules(rules)
+}
+
+fn layer_error_rules(rules: ErrorResponseRules) -> ErrorResponseRules {
+    rules
         .status(
             When::Always,
             429,
             "The rate limit was exceeded; wait for Retry-After.",
         )
-{% endif %}        .status(When::Always, 500, "An internal error occurred.")
+        .status(When::Always, 500, "An internal error occurred.")
         .status(
             When::Always,
             503,

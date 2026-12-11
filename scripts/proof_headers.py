@@ -353,3 +353,110 @@ def header_errors(proof: Proof, root: Path) -> list[str]:
     ]
     errors += [error for mutant in proof.mutants if (error := _mutant_error(mutant, proof, root))]
     return [f"{proof.path}: {proof.name}: {error}" for error in errors]
+
+
+ARTIFACT_PLAN_ID = re.compile(r"^(?P<id>[MS]-\d{2,})\b")
+ARTIFACT_GUARDS = re.compile(r"^Guards: (?P<path>[\w.-]+(?:/[\w.-]+)*)$")
+ARTIFACT_MUTANT = re.compile(
+    r"^Mutant: (?P<file>[\w.-]+(?:/[\w.-]+)*): `(?P<old>[^`]+)` -> `(?P<new>[^`]*)`$"
+)
+TLA_COMMENT = re.compile(r"^\s*\\\*\s?(?P<text>.*)$")
+DOCSTRING = re.compile(r'\A(?:#[^\n]*\n)*"""(?P<body>.*?)"""', re.DOTALL)
+SMT_DIRECTORY = "deploy/platform/lint/policy-smt"
+MODELS_DIRECTORY = "models"
+
+
+@dataclass(frozen=True)
+class Artifact:
+    """A TLA+ model or an SMT check. Its header names the code it guards with repo paths:
+
+    M-01: or S-01: plan id at the start of a comment line of a model, or a docstring line of a check
+    Guards: path/to/guarded/file-or-directory
+    Mutant: path/to/FILE: `old text` -> `new text`
+
+    `old text` occurs exactly once in FILE, not counting `Mutant:` lines.
+    """
+
+    path: str
+    plan_id: str | None
+    guards: tuple[str, ...]
+    mutants: tuple[Mutant, ...]
+    malformed: tuple[str, ...]
+
+
+def artifact_files(root: Path) -> list[Path]:
+    """`models/<Name>/<Name>.tla` and the checks in deploy/platform/lint/policy-smt."""
+    models = [
+        path
+        for directory in sorted((root / MODELS_DIRECTORY).glob("*/"))
+        if (path := directory / f"{directory.name}.tla").is_file()
+    ]
+    checks = [
+        path
+        for path in sorted((root / SMT_DIRECTORY).glob("*.py"))
+        if not path.name.startswith("test_")
+    ]
+    return models + checks
+
+
+def _artifact_lines(path: Path) -> list[str]:
+    text = path.read_text(encoding="utf-8")
+    if path.suffix == ".tla":
+        lines = text.split("\n")
+        return [found["text"].strip() for line in lines if (found := TLA_COMMENT.match(line))]
+    docstring = DOCSTRING.match(text)
+    return [line.strip() for line in docstring["body"].split("\n")] if docstring else []
+
+
+def artifact(path: Path, root: Path) -> Artifact:
+    lines = _artifact_lines(path)
+    directives = [line for line in lines if DIRECTIVE.search(line)]
+    plan_ids = [found["id"] for line in lines if (found := ARTIFACT_PLAN_ID.match(line))]
+    guards = [found["path"] for line in directives if (found := ARTIFACT_GUARDS.match(line))]
+    mutants = [
+        Mutant(**found.groupdict()) for line in directives if (found := ARTIFACT_MUTANT.match(line))
+    ]
+    malformed = [
+        line
+        for line in directives
+        if not ARTIFACT_GUARDS.match(line) and not ARTIFACT_MUTANT.match(line)
+    ]
+    return Artifact(
+        path.relative_to(root).as_posix(),
+        plan_ids[0] if plan_ids else None,
+        tuple(guards),
+        tuple(mutants),
+        tuple(malformed),
+    )
+
+
+def collect_artifacts(root: Path) -> list[Artifact]:
+    return [artifact(path, root) for path in artifact_files(root)]
+
+
+def _artifact_mutant_error(mutant: Mutant, root: Path) -> str | None:
+    if mutant.old == mutant.new:
+        return f"mutant `{mutant.old}` changes nothing"
+    path = root / mutant.file
+    if not path.is_file():
+        return f"`Mutant: {mutant.file}` names no file"
+    lines = path.read_text(encoding="utf-8").split("\n")
+    count = "\n".join(line for line in lines if "Mutant: " not in line).count(mutant.old)
+    if count == 1:
+        return None
+    return f"mutant text `{mutant.old}` occurs {count} times in {mutant.file}"
+
+
+def artifact_errors(found: Artifact, root: Path) -> list[str]:
+    errors = [f"malformed header line `{line}`" for line in found.malformed]
+    if found.plan_id is None:
+        errors.append("no plan id such as M-01 or S-01")
+    if not found.guards:
+        errors.append("no `Guards:` line")
+    if not found.mutants:
+        errors.append("no `Mutant:` line")
+    errors += [
+        f"`Guards: {guard}` names no file" for guard in found.guards if not (root / guard).exists()
+    ]
+    errors += [error for mutant in found.mutants if (error := _artifact_mutant_error(mutant, root))]
+    return [f"{found.path}: {error}" for error in errors]

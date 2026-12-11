@@ -22,11 +22,13 @@ trace-validation = []
 postgres = ["trace-validation", "dep:sqlx"]
 
 [dependencies]
+metrics.workspace = true
 sqlx = { workspace = true, optional = true }
 thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+metrics-util.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true }

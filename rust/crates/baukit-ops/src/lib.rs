@@ -75,6 +75,7 @@
 
 #![deny(missing_docs)]
 
+use baukit_core::clock::{Clock as _, SystemClock};
 use std::{
     collections::HashMap,
     fmt,
@@ -84,7 +85,7 @@ use std::{
         Arc, RwLock,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use axum::{
@@ -770,7 +771,7 @@ async fn run_check<R: DynReadinessCheck + ?Sized>(
     index: usize,
     registered: Arc<R>,
 ) -> (usize, bool, CheckResult) {
-    let started = Instant::now();
+    let started = SystemClock.instant();
     let outcome = tokio::time::timeout(registered.timeout(), registered.check()).await;
     let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let (status, error) = match outcome {

@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, fs, path::Path};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
@@ -77,6 +77,47 @@ pub struct Manifest {
     pub continuity: Option<ContinuityManifest>,
     #[serde(default, skip_serializing_if = "ReleaseManifest::is_default")]
     pub release: ReleaseManifest,
+    #[serde(default, skip_serializing_if = "ProofsManifest::is_default")]
+    pub proofs: ProofsManifest,
+}
+
+/// Proof settings that `baukit check proofs` reads.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProofsManifest {
+    #[serde(default)]
+    pub caps: ProofCaps,
+}
+
+impl ProofsManifest {
+    fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+/// The most proofs of each kind a product keeps (ADR 0027). A cap above its default needs a
+/// `reason`.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ProofCaps {
+    pub kani_harnesses: usize,
+    pub verus_twins: usize,
+    pub fuzz_targets: usize,
+    pub tla_models: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl Default for ProofCaps {
+    fn default() -> Self {
+        Self {
+            kani_harnesses: 8,
+            verus_twins: 2,
+            fuzz_targets: 6,
+            tla_models: 2,
+            reason: None,
+        }
+    }
 }
 
 /// Where the product stands on its way to production.
@@ -454,9 +495,49 @@ pub struct OpenApiPaths {
     pub consumers: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub typescript: Option<String>,
+    /// Breaking changes `make contract-breaking` lets pass once the product is live or 1.0.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub breaking_waivers: Vec<BreakingWaiver>,
+}
+
+/// One oasdiff breaking change, named by rule id and operation, that a product accepts on purpose.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BreakingWaiver {
+    /// The oasdiff rule id, such as `response-property-removed`.
+    pub id: String,
+    /// The method and path, such as `GET /v1/items`.
+    pub operation: String,
+    pub reason: String,
+    /// The day the waiver was granted, as `YYYY-MM-DD`.
+    pub date: String,
 }
 
 impl OpenApiPaths {
+    fn validate(&self) -> Result<()> {
+        for waiver in &self.breaking_waivers {
+            if waiver.id.trim().is_empty() || waiver.operation.trim().is_empty() {
+                bail!("[openapi] breaking_waivers entries need an id and an operation");
+            }
+            if waiver.reason.trim().is_empty() {
+                bail!(
+                    "[openapi] breaking_waivers entry {} {} needs a reason",
+                    waiver.id,
+                    waiver.operation
+                );
+            }
+            if !is_iso_date(&waiver.date) {
+                bail!(
+                    "[openapi] breaking_waivers entry {} {} needs date = \"YYYY-MM-DD\", got {:?}",
+                    waiver.id,
+                    waiver.operation,
+                    waiver.date
+                );
+            }
+        }
+        Ok(())
+    }
+
     pub fn consumers(&self) -> Vec<&str> {
         if self.consumers.is_empty() {
             self.typescript.iter().map(String::as_str).collect()
@@ -485,8 +566,23 @@ pub fn read_manifest(root: &Path) -> Result<Manifest> {
     dockerfile::validate(&manifest)?;
     dockerfile::validate_web_image(&manifest)?;
     manifest.gate.validate()?;
+    manifest.openapi.validate()?;
     if let Some(continuity) = &manifest.continuity {
         continuity.validate()?;
     }
     Ok(manifest)
+}
+
+fn is_iso_date(text: &str) -> bool {
+    let parts: Vec<&str> = text.split('-').collect();
+    let [year, month, day] = parts.as_slice() else {
+        return false;
+    };
+    let digits = |part: &str, width: usize| {
+        part.len() == width && part.bytes().all(|byte| byte.is_ascii_digit())
+    };
+    if !(digits(year, 4) && digits(month, 2) && digits(day, 2)) {
+        return false;
+    }
+    matches!(month.parse::<u8>(), Ok(1..=12)) && matches!(day.parse::<u8>(), Ok(1..=31))
 }

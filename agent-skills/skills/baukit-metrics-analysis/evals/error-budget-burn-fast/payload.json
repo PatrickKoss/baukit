@@ -1,0 +1,21 @@
+{
+  "version": "4",
+  "status": "firing",
+  "receiver": "triage",
+  "groupLabels": {"alertname": "BaukitHighErrorBudgetBurnFast"},
+  "commonLabels": {"alertname": "BaukitHighErrorBudgetBurnFast"},
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": {
+        "alertname": "BaukitHighErrorBudgetBurnFast",
+        "severity": "critical",
+        "service": "orders-api",
+        "environment": "production",
+        "user_id": "u-4711"
+      },
+      "annotations": {"summary": "Fast 5xx error-budget burn", "description": "reported by carol@example.net"},
+      "startsAt": "2026-12-10T09:12:00Z"
+    }
+  ]
+}

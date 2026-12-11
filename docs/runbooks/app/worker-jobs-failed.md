@@ -14,6 +14,12 @@ misses events or revocations.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=failed-jobs-growth expect="> 0"
+max by (queue) (delta(worker_queue_depth{service="<service>", environment="<environment>", status="failed"}[15m]))
+```
+
 Failed rows per queue:
 
 ```promql

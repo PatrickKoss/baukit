@@ -1020,8 +1020,24 @@ class WaitsForTests(unittest.TestCase):
     def waits(self, settings=None, steps=STEPS):
         return gate.step_waits(steps, gate.waits_for_settings(settings or {}))
 
-    def test_android_e2e_waits_for_the_compile_and_image_lanes_by_default(self):
-        self.assertEqual(self.waits(), {"android-e2e": ("rust-clippy", "rust-tests", "images")})
+    def test_android_e2e_waits_for_the_compile_heavy_steps_by_default(self):
+        self.assertEqual(self.waits(), {"android-e2e": ("rust-clippy", "rust-tests")})
+
+    def test_android_e2e_does_not_wait_for_images_or_light_backend_steps(self):
+        steps = gate.parse_steps(
+            "rust-clippy backend - always -\n"
+            "rust-msrv backend rust-clippy selected -\n"
+            "rust-tests backend rust-msrv selected -\n"
+            "rust-doctests backend rust-tests selected -\n"
+            "fuzz fuzz - selected -\n"
+            "kani kani - always -\n"
+            "images images - selected -\n"
+            "android-e2e mobile - selected -\n"
+        )
+        self.assertEqual(
+            self.waits(steps=steps),
+            {"android-e2e": ("rust-clippy", "rust-tests", "fuzz", "kani")},
+        )
 
     def test_android_boot_waits_like_android_e2e(self):
         steps = gate.parse_steps(
@@ -1645,30 +1661,32 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("grant android-boot 4", ran)
         self.assertIn("grant b none", ran)
 
-    def test_android_e2e_starts_after_the_waited_lanes_finish(self):
+    def test_android_e2e_starts_after_the_waited_steps_finish(self):
         body = textwrap.dedent("""\
-            case "$2" in build|fuzz) sleep 0.5 ;; esac
+            case "$2" in rust-clippy|fuzz) sleep 0.5 ;; esac
             echo "end $2" >> "$(dirname "$0")/ran"
         """)
         steps = [
             "a fast - always -",
-            "build backend - selected -",
+            "rust-clippy backend - selected -",
             "fuzz fuzz - selected -",
             "android-e2e mobile a selected -",
         ]
-        for failing in ([], ["build"]):
+        for failing in ([], ["rust-clippy"]):
             with self.subTest(failing=failing):
                 result, ran, _, _ = self.run_gate(steps, failing, script_body=body)
-                self.assertIn("gate: waits: android-e2e starts after build, fuzz", result.stdout)
+                self.assertIn(
+                    "gate: waits: android-e2e starts after rust-clippy, fuzz", result.stdout
+                )
                 self.assertRegex(
                     result.stdout,
-                    r"gate: \[mobile\] android-e2e waits for (build, )?fuzz to finish",
+                    r"gate: \[mobile\] android-e2e waits for (rust-clippy, )?fuzz to finish",
                 )
                 self.assertRegex(result.stdout, r"android-e2e stopped waiting after \d+ s")
                 started = ran.index("ran android-e2e")
                 self.assertLess(ran.index("ran fuzz"), started)
                 self.assertLess(ran.index("end fuzz"), started)
-                self.assertLess(ran.index("ran build"), started)
+                self.assertLess(ran.index("ran rust-clippy"), started)
                 self.assertIn("end android-e2e", ran)
 
     def test_a_failed_heavy_step_prints_the_worst_host_sample(self):

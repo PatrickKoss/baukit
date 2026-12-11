@@ -8,11 +8,13 @@ spec:
     The baukit-app chart with canary.enabled hands its API Deployment to Flagger. Flagger creates
     echo-api-primary, and the ServiceMonitor labels its series rollout="primary" and the canary's
     rollout="canary". A new pod template whose metrics stay healthy is promoted to the primary. The
-    echo-faulty image answers 500 and counts only 500s, so the error-percent gate fails twice and
-    Flagger rolls it back, leaving the primary on the healthy image. The release attaches to its product
-    Gateway (components/product-gateway) and Flagger's route keeps it after promotion. One client that
-    floods the canary host over two connections gets 429s from the entrypoint rate limit and no more
-    than one client's budget, while a route on the platform Gateway answers it 200.
+    echo-faulty image answers 500 and counts only 500s, so the error-budget-burn gate, checked
+    first, halts the analysis twice and Flagger rolls it back, leaving the primary on the healthy image.
+    The release attaches to its product Gateway (components/product-gateway) and Flagger's route keeps
+    it after promotion. One client that floods the canary host over two connections gets 429s from the
+    entrypoint rate limit and no more than one client's budget, while a route on the platform Gateway
+    answers it 200. A request to the canary pod and one to the primary each leave a Tempo trace whose
+    resource carries that pod's track as baukit.workload (echo-api, echo-api-primary).
   namespaceTemplate:
     metadata:
       labels:
@@ -29,11 +31,34 @@ spec:
       cleanup:
         - script:
             content: kubectl -n traefik delete gateway "$NAMESPACE" --ignore-not-found
+        - script:
+            content: kubectl -n observability delete networkpolicy "otlp-from-$NAMESPACE" --ignore-not-found
       try:
         - script:
             timeout: 8m
             content: |
               set -eu
+              # The test namespace is not a tenant; admit its echo pods to the collector's OTLP port.
+              kubectl -n observability apply -f - <<YAML
+              apiVersion: networking.k8s.io/v1
+              kind: NetworkPolicy
+              metadata:
+                name: otlp-from-$NAMESPACE
+                labels:
+                  app.kubernetes.io/part-of: baukit-platform
+              spec:
+                podSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: otel-collector
+                policyTypes: [Ingress]
+                ingress:
+                  - from:
+                      - namespaceSelector:
+                          matchLabels:
+                            kubernetes.io/metadata.name: $NAMESPACE
+                    ports:
+                      - {protocol: TCP, port: 4318}
+              YAML
               bash ../../product-gateway.sh "$NAMESPACE" echo-canary.localhost echo-canary-web.localhost
               helm install echo ../../../../chart/baukit-app --namespace "$NAMESPACE" \
                 --values values.yaml --wait --timeout 4m
@@ -166,6 +191,9 @@ spec:
               bash ../api-disruption/edge-load.sh start promote echo-canary.localhost 200
               helm upgrade echo ../../../../chart/baukit-app --namespace "$NAMESPACE" \
                 --values values.yaml --set podAnnotations.revision=healthy --wait --timeout 4m
+        - script:
+            timeout: 4m
+            content: bash canary-trace.sh "$NAMESPACE"
         - assert:
             resource:
               apiVersion: flagger.app/v1beta1
@@ -221,6 +249,16 @@ spec:
                 name: echo-api
               status:
                 phase: Failed
+        - script:
+            content: |
+              set -eu
+              events=$(kubectl -n "$NAMESPACE" get events --field-selector involvedObject.kind=Canary \
+                -o jsonpath='{range .items[*]}{.message}{"\n"}{end}')
+              echo "$events" | grep -E 'advancement error-budget-burn [0-9.]+ > 14.4' || {
+                echo 'the error-budget-burn gate never halted the faulty canary' >&2
+                echo "$events" >&2
+                exit 1
+              }
         - assert:
             resource:
               apiVersion: apps/v1

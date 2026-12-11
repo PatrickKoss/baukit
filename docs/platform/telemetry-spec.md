@@ -17,7 +17,7 @@ Every process sets, via `baukit-telemetry`:
 | `deployment.environment.name` | `production` | one of `local`, `testing`, `staging`, `production` |
 | `product` (custom) | `example` | product identity, stable across all its processes |
 
-Kubernetes attributes (`k8s.namespace.name`, workload, pod, cluster) are added by the collector (Alloy) at collection time, never by the application.
+The OTel Collector adds the Kubernetes attributes `k8s.namespace.name`, `k8s.pod.name`, `k8s.deployment.name` and `baukit.workload` (the pod's `baukit.dev/workload` label) to spans at collection time. The application never sets them.
 
 ## 2. Metrics
 
@@ -246,6 +246,28 @@ your loop. A failed iteration logs `background loop iteration failed` at
 `ChainVerification::verify_all` adds one sample per tenant and then sets the gauge to the number of
 broken chains. A break logs `audit chain broken` at `error` with the reason and the first failing
 `seq`; the tenant id goes to `debug`. Tenant ids are never labels.
+
+### 2.19 Runtime assertions (owned by `baukit-trace`)
+
+| Metric | Type | Labels |
+|---|---|---|
+| `baukit_assertion_failures_total` | counter | `kind` (`always`, `unreachable`), `id` |
+
+A false `always!` or a reached `unreachable!` adds one sample and logs `assertion failed` at `error`
+with target `baukit::assert`, which is also the span event `assertion.failed`. `id` is the string
+literal of the macro call, so its values are bounded by the source, never by runtime data. The
+counter appears with its first failure; `baukit:assertion_failures:increase15m` counts that first
+sample too.
+
+### 2.20 Feature flags (owned by `baukit-flags`)
+
+| Metric | Type | Labels |
+|---|---|---|
+| `baukit_feature_flag_evaluations_total` | counter | `key`, `variant` (empty when the provider names none), `reason` (`STATIC`, `DEFAULT`, `TARGETING_MATCH`, `SPLIT`, `CACHED`, `DISABLED`, `UNKNOWN`, `ERROR`) |
+
+Every evaluation through `baukit_flags::Flags` adds one sample and the span event
+`feature_flag.evaluation` with the OpenTelemetry feature-flag attributes. Keys come from the product's
+`flags.toml` and variants from its flag file, so both are bounded by the source.
 
 ## 3. Logs
 

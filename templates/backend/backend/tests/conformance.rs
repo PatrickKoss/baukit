@@ -2,6 +2,8 @@
 mod erasure;
 {% endif %}#[path = "support/failing.rs"]
 mod failing;
+#[path = "support/openapi_responses.rs"]
+mod openapi_responses;
 {% if context.worker %}#[path = "support/outbound_job.rs"]
 mod outbound_job;
 {% endif %}#[path = "support/owner_scoping.rs"]
@@ -9,6 +11,7 @@ mod owner_scoping;
 #[path = "support/ports.rs"]
 mod ports;
 
+use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 use std::{
     error::Error,
     path::PathBuf,
@@ -35,6 +38,7 @@ use serde_json::Value;
 use tower::ServiceExt as _;
 
 use failing::{FailingItemRepository, FailingPorts};
+use openapi_responses::conforming;
 use ports::InMemoryPorts;
 {% if context.auth_enabled %}use ports::test_consent;
 {% endif %}
@@ -87,7 +91,7 @@ static CAPTURE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 {% endif %}async fn health_and_metrics_conform_to_baukit() -> Result<(), Box<dyn Error>> {
     let prometheus = prometheus_handle()?;
     let repository = Arc::new(InMemoryItemRepository::new());
-    let items = ItemService::new(Arc::<InMemoryItemRepository>::clone(&repository));
+    let items = ports::sim_item_service(Arc::<InMemoryItemRepository>::clone(&repository));
 {% if context.auth_enabled %}    let fixture = erasure::erasure_fixture().await?;
     let users = UserService::new(Arc::new(InMemoryUserRepository::new()));
     let issuer = baukit_test::MockOidcServer::start().await?;
@@ -103,6 +107,7 @@ static CAPTURE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         &HttpConfig::default(),
         baukit_config::Environment::Local,
     )?;
+    let api = conforming(api, api_document()?);
     let request = Request::builder().method(Method::GET).uri("/items");
 {% if context.auth_enabled %}    let claims = issuer.claims("conformance-user", AUDIENCE, Duration::from_secs(60))?;
     let token = issuer.mint(&claims)?;
@@ -150,7 +155,7 @@ static CAPTURE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     };
     let app = router(
         ApiState::<InMemoryPorts> {
-            items: ItemService::new(repository),
+            items: ports::sim_item_service(repository),
 {% if context.auth_enabled %}            users,
             auth: AuthState::new(verifier.into()),
             erasure: fixture.erasure.clone(),
@@ -159,6 +164,7 @@ static CAPTURE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         &config,
         baukit_config::Environment::Local,
     )?;
+    let app = conforming(app, api_document()?);
 
     let oversized_name = "x".repeat(64);
     let oversized_body = [r#"{"name":""#, &oversized_name, r#""}"#].concat();
@@ -261,13 +267,15 @@ async fn in_memory_items_are_owner_scoped() -> Result<(), Box<dyn Error>> {
 async fn item_routes_deny_other_tenants_and_invalid_tokens() -> Result<(), Box<dyn Error>> {
     let fixture = erasure::erasure_fixture().await?;
     let issuer = baukit_test::MockOidcServer::start().await?;
-    let api = composed_router(&issuer, fixture.erasure.clone()).await?;
+    let api = conforming(
+        composed_router(&issuer, fixture.erasure.clone()).await?,
+        composed_routes_document()?,
+    );
     let token = |subject: &str| -> Result<String, Box<dyn Error>> {
         Ok(issuer.mint(&issuer.claims(subject, AUDIENCE, Duration::from_secs(60))?)?)
     };
     let item_id = create_item(&api, &token("alice")?, "alice-private-item").await?;
-    let openapi = {{ context.app_crate }}_api::openapi_document();
-    let document = serde_json::to_value(openapi)?;
+    let document = composed_routes_document()?;
     let target = baukit_test::SecurityTarget::router(api);
     let fixtures = baukit_test::OperationFixtures::new()
         .path_value("id", &item_id)
@@ -312,11 +320,7 @@ async fn item_routes_deny_other_tenants_and_invalid_tokens() -> Result<(), Box<d
         &document,
         &target,
         &fixtures,
-        &baukit_test::AuthNegativeCase::new(&issuer, AUDIENCE){% if context.platform %}.public(
-            "post",
-            "/platform/inbound",
-            "hub deliveries authenticate with the receiver HMAC signature, not a bearer token",
-        ){% endif %},
+        &baukit_test::AuthNegativeCase::new(&issuer, AUDIENCE),
     )
     .await;
     assert!(!negative.probed.is_empty(), "{negative}");
@@ -339,7 +343,7 @@ async fn composed_router(
     let verifier = Arc::new(baukit_auth::ProviderVerifier::from(
         OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?,
     ));
-    let items = ItemService::new(Arc::new(InMemoryItemRepository::new()));
+    let items = ports::sim_item_service(Arc::new(InMemoryItemRepository::new()));
     let deps = ApiDependencies {
         pool: sqlx::PgPool::connect_lazy("postgres://unused:unused@127.0.0.1:1/unused")?,
         item_service: items.clone(),
@@ -407,15 +411,37 @@ fn plain_http_cors_origins_are_accepted_only_in_local() {
     assert!(http_options(&config, baukit_config::Environment::Production).is_err());
 }
 
-{% if context.auth_enabled %}/// No server listens on port 1, so the failing wiring's erasure store errors on every call.
+{% if context.auth_enabled or (context.worker and context.platform) %}/// No server listens on port 1, so a pool aimed there fails on refusal; a longer wait only retries.
+const UNREACHABLE_POOL_ACQUIRE_TIMEOUT: Duration = Duration::from_millis(50);
+
+{% endif %}{% if context.auth_enabled %}/// No server listens on port 1, so the failing wiring's erasure store errors on every call.
 fn unreachable_pool() -> Result<sqlx::PgPool, sqlx::Error> {
     sqlx::postgres::PgPoolOptions::new()
-        .acquire_timeout(Duration::from_secs(1))
+        .acquire_timeout(UNREACHABLE_POOL_ACQUIRE_TIMEOUT)
         .connect_lazy("postgres://unused:unused@127.0.0.1:1/unused")
 }
 
 {% endif %}/// The OpenAPI document trimmed to the routes `router` serves.
-fn product_routes_document() -> Result<Value, Box<dyn Error>> {
+fn api_document() -> Result<Value, serde_json::Error> {
+    serde_json::to_value({{ context.app_crate }}_api::openapi_document())
+}
+
+{% if context.platform %}/// Served by baukit-suite only when a hub is configured, which the conformance wiring never does.
+const PLATFORM_INBOUND_PATH: &str = "/platform/inbound";
+
+{% endif %}{% if context.auth_enabled %}/// The OpenAPI document trimmed to the routes [`composed_router`] serves.
+fn composed_routes_document() -> Result<Value, Box<dyn Error>> {
+{% if context.platform %}    let mut document = api_document()?;
+    document
+        .get_mut("paths")
+        .and_then(Value::as_object_mut)
+        .ok_or("the OpenAPI document has no paths")?
+        .remove(PLATFORM_INBOUND_PATH);
+    Ok(document)
+{% else %}    Ok(api_document()?)
+{% endif %}}
+
+{% endif %}fn product_routes_document() -> Result<Value, Box<dyn Error>> {
 {% if context.platform %}    let mut document = serde_json::to_value({{ context.app_crate }}_api::openapi_document())?;
     // baukit-suite serves `/platform/inbound`, and `compose_api` mounts it only when a hub is configured.
 {% if context.auth_enabled %}    // It also merges the organization route; organization_membership.rs runs the same check on it.
@@ -423,7 +449,7 @@ fn product_routes_document() -> Result<Value, Box<dyn Error>> {
         .get_mut("paths")
         .and_then(Value::as_object_mut)
         .ok_or("the OpenAPI document has no paths")?;
-    paths.remove("/platform/inbound");
+    paths.remove(PLATFORM_INBOUND_PATH);
 {% if context.auth_enabled %}    paths.remove("/organizations/{organizationId}/membership");
 {% endif %}    Ok(document)
 {% else %}    let document = {{ context.app_crate }}_api::openapi_document();
@@ -446,7 +472,7 @@ fn product_routes_document() -> Result<Value, Box<dyn Error>> {
         issuer.mint(&issuer.claims("observed-user", AUDIENCE, Duration::from_secs(60))?)?;
 {% endif %}    let healthy = router(
         ApiState::<InMemoryPorts> {
-            items: ItemService::new(Arc::new(InMemoryItemRepository::new())),
+            items: ports::sim_item_service(Arc::new(InMemoryItemRepository::new())),
 {% if context.auth_enabled %}            users: UserService::new(Arc::new(InMemoryUserRepository::new())),
             auth: auth.clone(),
             erasure: fixture.erasure.clone(),
@@ -457,7 +483,7 @@ fn product_routes_document() -> Result<Value, Box<dyn Error>> {
     )?;
     let failing = router(
         ApiState::<FailingPorts> {
-            items: ItemService::new(Arc::new(FailingItemRepository)),
+            items: ports::sim_item_service(Arc::new(FailingItemRepository)),
 {% if context.auth_enabled %}            users: UserService::new(Arc::new(failing::FailingUserRepository)),
             auth,
             erasure: erasure::erasure_api(unreachable_pool()?)?,
@@ -486,7 +512,10 @@ fn product_routes_document() -> Result<Value, Box<dyn Error>> {
         &product_routes_document()?,
         &capture,
         &fixtures,
-        &RouteObservabilityCase::new(healthy, failing),
+        &RouteObservabilityCase::new(
+            conforming(healthy, api_document()?),
+            conforming(failing, api_document()?),
+        ),
     )
     .await;
     assert_eq!(
@@ -508,7 +537,7 @@ async fn every_documented_route_is_traced() -> Result<(), Box<dyn Error>> {
     let verifier = OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?;
 {% endif %}    let app = router(
         ApiState::<InMemoryPorts> {
-            items: ItemService::new(Arc::new(InMemoryItemRepository::new())),
+            items: ports::sim_item_service(Arc::new(InMemoryItemRepository::new())),
 {% if context.auth_enabled %}            users: UserService::new(Arc::new(InMemoryUserRepository::new())),
             auth: AuthState::new(verifier.into()),
             erasure: erasure::erasure_api(unreachable_pool()?)?,
@@ -517,6 +546,7 @@ async fn every_documented_route_is_traced() -> Result<(), Box<dyn Error>> {
         &HttpConfig::default(),
         baukit_config::Environment::Local,
     )?;
+    let app = conforming(app, api_document()?);
     let traced =
         baukit_test::assert_routes_traced(&app, &product_routes_document()?, &capture).await;
     assert!(
@@ -551,9 +581,11 @@ async fn owner_pool(postgres: &PostgresTestContainer) -> Result<sqlx::PgPool, Bo
 async fn readiness_names_the_item_repository_through_a_postgres_outage()
 -> Result<(), Box<dyn Error>> {
     let postgres = start_postgres().await?;
-    let items = ItemService::new(Arc::new(PostgresItemRepository::new(
-        owner_pool(&postgres).await?,
-    )));
+    let items = ItemService::new(
+        Arc::new(PostgresItemRepository::new(owner_pool(&postgres).await?)),
+        SystemClock,
+        OsSecretRng,
+    );
     let (ops, _readiness) = operations_router(
         items,
         service_info().telemetry_identity().clone(),
@@ -575,6 +607,8 @@ enum PostgresItemPorts {}
 
 impl {{ context.app_crate }}_api::ApiPorts for PostgresItemPorts {
     type Items = PostgresItemRepository;
+    type Clock = SystemClock;
+    type SecretRng = OsSecretRng;
 {% if context.auth_enabled %}    type Users = InMemoryUserRepository;
     type IdentityDeleter = Arc<baukit_test::FakeIdentityAccountDeleter>;
     type ProductErasure = PostgresProfileErasure;
@@ -602,7 +636,11 @@ async fn an_item_request_traces_into_its_job_and_the_outbound_call() -> Result<(
     let token = issuer.mint(&issuer.claims("traced-user", AUDIENCE, Duration::from_secs(60))?)?;
 {% endif %}    let api = router(
         ApiState::<PostgresItemPorts> {
-            items: ItemService::new(Arc::new(PostgresItemRepository::new(pool.clone()))),
+            items: ItemService::new(
+                Arc::new(PostgresItemRepository::new(pool.clone())),
+                SystemClock,
+                OsSecretRng,
+            ),
 {% if context.auth_enabled %}            users: UserService::new(Arc::new(InMemoryUserRepository::new())),
             auth: AuthState::new(verifier.into()),
             erasure: erasure::erasure_api(pool.clone())?,
@@ -664,7 +702,7 @@ async fn every_job_kind_is_traced() -> Result<(), Box<dyn Error>> {
     let _global = prometheus_handle()?;
     let capture = TraceCapture::install();
 {% if context.platform or context.auth_enabled %}    let pool = sqlx::postgres::PgPoolOptions::new()
-        .acquire_timeout(Duration::from_secs(1))
+        .acquire_timeout(UNREACHABLE_POOL_ACQUIRE_TIMEOUT)
         .connect_lazy("postgres://unused:unused@127.0.0.1:1/unused")?;
     let handler = Arc::new(RetentionJobHandler::new(
         pool.clone(),

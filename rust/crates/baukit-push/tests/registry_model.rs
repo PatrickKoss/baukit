@@ -10,7 +10,7 @@ use baukit_test::PostgresTestContainer;
 use jiff::{SignedDuration, Timestamp};
 use proptest::{
     prelude::*,
-    test_runner::{Config, TestCaseError, TestRunner},
+    test_runner::{Config, RngAlgorithm, TestCaseError, TestRng, TestRunner},
 };
 use sqlx::{PgPool, postgres::PgConnectOptions};
 use uuid::Uuid;
@@ -284,10 +284,13 @@ fn postgres_registry_matches_the_memory_registry() -> Result<(), TestError> {
         postgres: PostgresDeviceRegistry::new(pool.clone()).with_devices_per_owner(CAP),
         owners,
     };
-    let mut runner = TestRunner::new(Config {
-        failure_persistence: None,
-        ..Config::with_cases(48)
-    });
+    let mut runner = TestRunner::new_with_rng(
+        Config {
+            failure_persistence: None,
+            ..Config::with_cases(48)
+        },
+        TestRng::deterministic_rng(RngAlgorithm::ChaCha),
+    );
     runner.run(&prop::collection::vec(action(), 1..24), |actions| {
         runtime.block_on(async {
             sqlx::query("DELETE FROM push_devices")
@@ -414,10 +417,13 @@ fn concurrent_pollers_take_every_ticket_once() -> Result<(), TestError> {
         owners[0],
     ))?;
     let store = PostgresPendingReceiptStore::new(pool.clone());
-    let mut runner = TestRunner::new(Config {
-        failure_persistence: None,
-        ..Config::with_cases(24)
-    });
+    let mut runner = TestRunner::new_with_rng(
+        Config {
+            failure_persistence: None,
+            ..Config::with_cases(24)
+        },
+        TestRng::deterministic_rng(RngAlgorithm::ChaCha),
+    );
     runner.run(
         &(1_usize..40, 2_usize..8, 1_u32..5),
         |(tickets, pollers, batch)| {

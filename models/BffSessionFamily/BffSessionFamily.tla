@@ -1,4 +1,8 @@
 -------------------------- MODULE BffSessionFamily --------------------------
+\* M-03: one BFF session family and its refresh rotation.
+\* Guards: rust/crates/baukit-auth/src/browser_session/service.rs
+\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `THEN "detached" ELSE "rotated"` -> `THEN "rotated" ELSE "rotated"`
+\* Synced: 9e8376f60b1ede4589a89ada8c29132e4b862ce6
 (* One BFF session family, the IdP's refresh-token family with reuse
    detection, and an honest browser with several tabs sharing one cookie jar.
    See README.md for the mapping to baukit-auth browser_session. *)

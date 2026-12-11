@@ -53,6 +53,7 @@ mod data_subject;
 #[cfg(feature = "data-subject")]
 mod data_subject_conformance;
 mod dependency_readiness;
+mod differential;
 mod erasure;
 mod fault;
 #[cfg(test)]
@@ -63,6 +64,8 @@ mod identity_erasure;
 mod inbox;
 #[cfg(feature = "observability")]
 mod job_observability;
+#[cfg(feature = "job-conformance")]
+mod job_store_conformance;
 #[cfg(feature = "jobs")]
 mod job_tracing;
 mod jwt;
@@ -85,6 +88,9 @@ mod route_observability;
 #[cfg(feature = "observability")]
 mod route_tracing;
 mod security_probe;
+#[cfg(feature = "test-support")]
+mod seeded_secret_rng;
+mod sim_clock;
 mod toxiproxy;
 #[cfg(feature = "observability")]
 mod trace_continuity;
@@ -141,6 +147,10 @@ pub use dependency_readiness::{
     DependencyFault, DependencyReadinessCase, DependencyReadinessError,
     assert_dependency_readiness, check_dependency_readiness,
 };
+pub use differential::{
+    DifferentialConfig, DifferentialError, DifferentialRng, DifferentialSubject, DivergentStep,
+    assert_differential, check_differential,
+};
 pub use erasure::{
     CleanupKind, ErasureConformanceError, OwnedResourceCheck, ProductProfileErasureAdapter,
     check_product_profile_erasure_conformance,
@@ -161,6 +171,10 @@ pub use inbox::{
 #[cfg(feature = "observability")]
 pub use job_observability::{
     JobObservabilityError, assert_job_observability, check_job_observability,
+};
+#[cfg(feature = "job-conformance")]
+pub use job_store_conformance::{
+    JobStoreConformanceError, assert_job_store_conformance, check_job_store_conformance,
 };
 #[cfg(feature = "jobs")]
 pub use job_tracing::{JobsTracedError, assert_jobs_traced, check_jobs_traced};
@@ -235,6 +249,9 @@ pub use route_tracing::{
     PLACEHOLDER_PATH_VALUE, RoutesTracedError, assert_routes_traced, check_routes_traced,
 };
 pub use security_probe::{OperationFixtures, RouteExclusion, SecurityTarget};
+#[cfg(feature = "test-support")]
+pub use seeded_secret_rng::SeededSecretRng;
+pub use sim_clock::SimClock;
 pub use toxiproxy::{
     Toxic, ToxicDirection, Toxiproxy, ToxiproxyError, ToxiproxyProxy, start_toxiproxy,
 };
@@ -253,5 +270,6 @@ pub use webhook::{
 #[cfg(doctest)]
 struct ReadmeDoctests;
 
+pub mod assertions;
 #[cfg(feature = "suite")]
 pub mod suite;

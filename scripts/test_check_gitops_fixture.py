@@ -510,7 +510,7 @@ class ReplicaTest(unittest.TestCase):
             "metadata": {"name": "demo-web"},
             "spec": {"replicas": 1},
         }
-        errors = check.check_replicas("demo", [deployment], "production")
+        errors = check.check_replicas("demo", [deployment], "production", canary=False)
         self.assertEqual(
             errors,
             [
@@ -520,7 +520,59 @@ class ReplicaTest(unittest.TestCase):
         )
         deployment["spec"]["replicas"] = 2
         budget = {"kind": "PodDisruptionBudget", "metadata": {"name": "demo-web"}}
-        self.assertEqual(check.check_replicas("demo", [deployment, budget], "production"), [])
+        self.assertEqual(
+            check.check_replicas("demo", [deployment, budget], "production", canary=False), []
+        )
+
+    def test_only_a_canaried_api_may_scale_through_an_hpa(self) -> None:
+        api = {"kind": "Deployment", "metadata": {"name": "demo-api"}, "spec": {"replicas": 1}}
+        budget = {"kind": "PodDisruptionBudget", "metadata": {"name": "demo-api"}}
+        hpa = {
+            "kind": "HorizontalPodAutoscaler",
+            "metadata": {"name": "demo-api"},
+            "spec": {"scaleTargetRef": {"name": "demo-api"}, "minReplicas": 2},
+        }
+        rendered = [api, budget, hpa]
+        self.assertEqual(check.check_replicas("demo", rendered, "production", canary=True), [])
+        self.assertEqual(
+            check.check_replicas("demo", rendered, "production", canary=False),
+            ["production: renders an HPA for demo-api; only a canaried API has one"],
+        )
+
+
+def canary(hosts: list[str], weights: list[int]) -> dict:
+    return {
+        "kind": "Canary",
+        "metadata": {"name": "demo-api"},
+        "spec": {
+            "service": {"hosts": hosts, "gatewayRefs": [LISTENER]},
+            "analysis": {"stepWeights": weights},
+        },
+    }
+
+
+LISTENER = {"name": "demo-production", "namespace": "traefik", "sectionName": "api"}
+HOST = "demo.lab.example.com"
+
+
+class CanaryTest(unittest.TestCase):
+    def run_check(self, rendered: list[dict]) -> list[str]:
+        return check.check_canary("demo", rendered, "production", HOST, LISTENER)
+
+    def test_the_canary_serves_the_api_host_on_the_product_gateway_in_steps(self) -> None:
+        self.assertEqual(self.run_check([canary([HOST], [1, 5, 10, 25, 50])]), [])
+
+    def test_a_missing_canary_wrong_host_or_steps_fail(self) -> None:
+        self.assertEqual(
+            self.run_check([]), ["production: canary.enabled renders no Canary demo-api"]
+        )
+        self.assertEqual(
+            self.run_check([canary(["demo-testing.lab.example.com"], [25, 50])]),
+            [
+                "production: Canary serves ['demo-testing.lab.example.com'], want " + HOST,
+                "production: Canary steps [25, 50], want [1, 5, 10, 25, 50]",
+            ],
+        )
 
 
 if __name__ == "__main__":

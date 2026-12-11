@@ -20,7 +20,9 @@ jobs:
       - run: python3 scripts/lockfiles.test.py
       - run: python3 scripts/repo-lint.test.py
       - run: python3 scripts/rust-toolchain-pin.test.py
-{% if context.backend and not context.gitops.external_release %}      - run: python3 scripts/gitops-pins.test.py
+{% if context.backend %}      - run: python3 scripts/mutants.test.py
+      - run: python3 scripts/contract-breaking.test.py
+{% endif %}{% if context.backend and not context.gitops.external_release %}      - run: python3 scripts/gitops-pins.test.py
       - run: python3 scripts/release-dry-run.test.py
 {% endif %}{% if context.quality_strict %}      - run: python3 scripts/check-markdown-links.test.py
       - run: python3 scripts/check-markdown-links.py README.md CLAUDE.md AGENTS.md docs
@@ -81,8 +83,8 @@ jobs:
         run: |
           BAUKIT_TOOLS_DIR="$RUNNER_TEMP/deploy-tools" "$RUNNER_TEMP/baukit/scripts/install-deploy-tools.sh" --only helm,kustomize,kyverno
           echo "$RUNNER_TEMP/deploy-tools/bin" >> "$GITHUB_PATH"
-{% endif %}      - name: Check agent docs, file sizes, suppressions, lints, patterns, observability, template files, the fuzz lockfile, the chart policies, the data inventory, the product controls and the architecture description with baukit check
-        run: cargo run --quiet --locked --manifest-path "$RUNNER_TEMP/baukit/cli/Cargo.toml" --bin baukit -- check agent-docs file-size suppressions lints patterns operability observability template-files fuzz-lockfile security security-txt policy trace-build proofs data-inventory compliance architecture --root .
+{% endif %}      - name: Check agent docs, file sizes, suppressions, lints, patterns, observability, template files, the fuzz lockfile, the chart policies, the data inventory, the product controls, the runbooks and the architecture description with baukit check
+        run: cargo run --quiet --locked --manifest-path "$RUNNER_TEMP/baukit/cli/Cargo.toml" --bin baukit -- check agent-docs file-size suppressions lints patterns operability observability template-files fuzz-lockfile security security-txt policy trace-build proofs data-inventory compliance runbooks architecture --root .
       - name: Check the TLA+ models and their golden traces
         run: |
           cargo run --quiet --locked --manifest-path "$RUNNER_TEMP/baukit/cli/Cargo.toml" --bin baukit -- models check
@@ -117,10 +119,16 @@ jobs:
           components: rustfmt, clippy, llvm-tools-preview
       - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2.90.2
         with:
-          tool: cargo-llvm-cov,cargo-nextest,cargo-fuzz@0.13.2
+          tool: cargo-llvm-cov,cargo-nextest,cargo-fuzz@0.13.2,cargo-mutants@27.1.0
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: backend -> target
+      # The per-mutant time of the newest nightly run; without it the mutants step defers.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .mutants/timing.json
+          key: {% raw %}mutants-timing-main-${{ github.run_id }}{% endraw %}
+          restore-keys: mutants-timing-main-
 {% endif %}{% if context.backend or context.web or context.mobile %}      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 26.10.0

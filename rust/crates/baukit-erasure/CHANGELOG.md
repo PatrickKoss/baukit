@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-11
+
+- Breaking: `PostgresErasureStore`, `ErasureService` and `IdentityDeletionHandler` gain a clock type parameter that defaults to `SystemClock`. `PostgresErasureStore::with_clock` sets it, and fence, release and completion times come from it instead of SQL `now()`. See `docs/migrations/clock-and-rng-ports.md`.
+- Tests: a model-based test drives logins, guarded writes, erase requests and identity worker attempts against PostgreSQL and writes ErasureSaga traces.
+- Runtime assertions from `models/ErasureSaga`: completing an operation checks `erasure.saga.completed_means_erased` (the provider answer was deleted or missing account) and `erasure.saga.steps_forward` (the stored response is completed). A failure increments `baukit_assertion_failures_total` and logs an error; it does not change the result.
+
 ## [0.42.0] - 2026-12-11
 
 - `baukit-trace` is a required dependency without default features. Each erasure saga step emits an `ErasureSaga` protocol span event in every build, with the job and operation states, the worker answer and the claim attempt as fields. Subjects stay in the trace file.

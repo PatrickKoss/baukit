@@ -22,6 +22,11 @@
 {{- printf "%s-redis" .Release.Name | trunc 63 | trimSuffix "-" -}}
 {{- end }}
 
+{{/* Stable flagd name: the OFREP endpoint is http://<release>-flagd:<flags.ports.ofrep>. */}}
+{{- define "baukit-app.flagdName" -}}
+{{- printf "%s-flagd" .Release.Name | trunc 63 | trimSuffix "-" -}}
+{{- end }}
+
 {{/* Chart label. */}}
 {{- define "baukit-app.chart" -}}
 {{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" -}}
@@ -210,6 +215,8 @@ priorityClassName: {{ . }}
 {{- define "baukit-app.podCount" -}}
 {{- if eq .process "redis" -}}
 {{- int .root.Values.redis.replicas -}}
+{{- else if eq .process "flagd" -}}
+{{- int .root.Values.flags.replicas -}}
 {{- else if and (eq .process "api") .root.Values.autoscaling.enabled -}}
 {{- int .root.Values.autoscaling.minReplicas -}}
 {{- else -}}

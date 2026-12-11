@@ -1,10 +1,11 @@
+use baukit_core::clock::{Clock as _, SystemClock};
 use std::{
     borrow::Cow,
     error::Error as StdError,
     fmt,
     net::{IpAddr, SocketAddr},
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header::CONTENT_TYPE};
@@ -431,7 +432,7 @@ impl GuardedClient {
         let client = self.client_for(&request.url)?;
         let (timeout, judged) = self.request_timeout()?;
         let admitted = self.guard.admit(&request.url)?;
-        let started = Instant::now();
+        let started = SystemClock.instant();
         let sent = client
             .request(request.method, request.url)
             .headers(with_trace_headers(request.headers))
@@ -488,7 +489,7 @@ impl GuardedClient {
         let Some(deadline) = deadline::current() else {
             return Ok((own, true));
         };
-        let remaining = deadline.remaining(Instant::now());
+        let remaining = deadline.remaining(SystemClock.instant());
         if remaining < MIN_DEADLINE_REMAINING {
             return Err(EgressError::Timeout);
         }

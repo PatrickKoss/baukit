@@ -4,6 +4,8 @@ All notable changes to `baukit-http` are documented here.
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-11
+
 ## [0.42.0] - 2026-12-11
 
 - A request answered with a 5xx sets `otel.status_code = ERROR` on its span, so the collector's tail sampling keeps the trace. 4xx responses leave the status unset.

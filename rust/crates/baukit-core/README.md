@@ -2,7 +2,7 @@
 
 `baukit-core` holds the handful of types that more than one Baukit crate needs to agree on:
 deployment environment, log format, process kind, service identity, build info, resource-budget
-measurements, and a CSV export encoder. By default it depends on `serde`, `serde_json`, and `thiserror` and nothing else. The
+measurements, a CSV export encoder, and the `Clock`, `Rng` and `SecretRng` ports. By default it depends on `serde`, `serde_json`, `thiserror`, `jiff` and `getrandom` and nothing else. The
 optional `pagination` feature adds keyset pagination and pulls in `base64`, `ring`, and `uuid`. The
 optional `media-grants` feature adds signed media grants and pulls in `base64`, `ring`, and
 `zeroize`. The optional `webhook-signature` feature adds the `baukit-webhook-v1` signature and
@@ -152,7 +152,7 @@ Enable the `pagination` feature to use `baukit_core::pagination` from domain and
 without depending on Axum:
 
 ```toml
-baukit-core = { version = "0.42", features = ["pagination"] }
+baukit-core = { version = "0.43", features = ["pagination"] }
 ```
 
 `PageParams` validates `limit` and carries the still-encoded cursor. `Page::from_rows` truncates an
@@ -179,7 +179,7 @@ Enable the `media-grants` feature to sign short-lived URLs for media that an edg
 from object storage:
 
 ```toml
-baukit-core = { version = "0.42", features = ["media-grants"] }
+baukit-core = { version = "0.43", features = ["media-grants"] }
 ```
 
 A grant is the query `expires=<unix seconds>&keyId=<id>&mode=playback&signature=<base64url>`. The
@@ -246,7 +246,7 @@ Enable the `webhook-signature` feature to sign outbound webhooks and verify them
 side:
 
 ```toml
-baukit-core = { version = "0.42", features = ["webhook-signature"] }
+baukit-core = { version = "0.43", features = ["webhook-signature"] }
 ```
 
 `webhook_signature::sign_webhook_hmac_sha256` signs the delivery with HMAC-SHA256 over the version
@@ -276,6 +276,33 @@ its rotation overlap, compares in constant time, and returns `false` for a missi
 hex, or a truncated tag. The timestamp window and delivery ID dedupe are receiver policy and are
 not checked here. `fixtures/webhooks/signature-v1.json` pins the signing bytes, signatures, and
 verification results for other runtimes.
+
+## Time and randomness ports
+
+Code that reads the time or draws random numbers takes a port, so a test can drive it.
+
+- `Clock` returns wall time (`now`, a `jiff::Timestamp`) and monotonic time (`instant`).
+  `SystemClock` is the production adapter. `baukit_test::SimClock` follows tokio's paused clock, so
+  `tokio::time::advance` moves both readings.
+- `Rng` feeds jitter, backoff and scheduling. `SplitMixRng::from_entropy()` is the production
+  adapter, and `SplitMixRng::with_seed` gives a repeatable sequence anywhere.
+- `SecretRng` feeds tokens, OAuth states and link secrets. `OsSecretRng`, the operating system
+  CSPRNG, is the only adapter in production crates. `SplitMixRng` does not implement it. The seeded
+  `baukit_test::SeededSecretRng` exists only behind the `test-support` feature of `baukit-test`.
+
+```rust
+use baukit_core::clock::{Clock, SystemClock};
+use baukit_core::rng::{OsSecretRng, SecretRng};
+
+let mut secret = [0_u8; 32];
+OsSecretRng.fill_secret(&mut secret).expect("the OS CSPRNG is available");
+assert!(SystemClock.now() > baukit_core::clock::Timestamp::UNIX_EPOCH);
+```
+
+Services that read the time take a `C: Clock` type parameter that defaults to `SystemClock` and
+a `with_clock` builder. Queries that decide a lease, an expiry, a purge or a schedule bind the
+clock's time as a parameter instead of calling SQL `now()`. Audit columns such as `created_at` and
+`updated_at` keep `now()`.
 
 ## Scope
 

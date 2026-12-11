@@ -20,6 +20,9 @@ def parse(files):
         proofs, errors = proof_headers.collect(root)
         errors += [error for proof in proofs for error in proof_headers.header_errors(proof, root)]
         names = [f"{proof.plan_id or '-'} {proof.name} [{proof.bounds or '-'}]" for proof in proofs]
+        for found in proof_headers.collect_artifacts(root):
+            names.append(f"{found.plan_id or '-'} {found.path}")
+            errors += proof_headers.artifact_errors(found, root)
         return names, [error.removeprefix(f"{root}/") for error in errors]
 
 

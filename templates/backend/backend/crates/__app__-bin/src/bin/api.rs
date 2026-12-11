@@ -9,6 +9,7 @@ use std::{
 use axum::Router;
 {% if context.auth_enabled %}use baukit_auth::AuthState;
 {% endif %}use baukit_config::{BaukitConfig, Environment};
+use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 {% if context.auth_enabled %}use baukit_data_subject::consent::ConsentService;
 {% endif %}{% if context.auth_enabled %}use baukit_jobs::{PostgresJobStore, WorkerConfig, WorkerRunner};
 {% endif %}use baukit_ops::{PoolMetricsSampler, TrafficGate, spawn_pool_metrics_sampler};
@@ -134,9 +135,9 @@ impl Backend {
 {% if context.worker %}        let items = PostgresItemRepository::new(pool.clone())
             .with_job_trace(job_trace("api")?)
             .with_sync_trace(sync_trace.clone());
-        let item_service = ItemService::new(Arc::new(items));
+        let item_service = ItemService::new(Arc::new(items), SystemClock, OsSecretRng);
 {% else %}        let items = PostgresItemRepository::new(pool.clone()).with_sync_trace(sync_trace.clone());
-        let item_service = ItemService::new(Arc::new(items));
+        let item_service = ItemService::new(Arc::new(items), SystemClock, OsSecretRng);
 {% endif %}        let users = UserService::new(Arc::new(PostgresUserRepository::new(
             pool.clone(),
             erasure_service.store().clone(),
@@ -181,7 +182,7 @@ impl Backend {
             Arc::new(PostgresItemRepository::new(pool.clone()).with_sync_trace(sync_trace("api")?));
 {% endif %}        Ok(Self {
             api: ApiDependencies {
-                item_service: ItemService::new(repository),
+                item_service: ItemService::new(repository, SystemClock, OsSecretRng),
                 pool,
                 rate_limit_store: None,
             },
@@ -210,7 +211,7 @@ impl Backend {
         };
         Ok(Self {
             api: ApiDependencies {
-                item_service: ItemService::new(Arc::new(repository)),
+                item_service: ItemService::new(Arc::new(repository), SystemClock, OsSecretRng),
                 rate_limit_store: None,
             },
             pool_metrics,

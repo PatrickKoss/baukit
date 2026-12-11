@@ -71,6 +71,7 @@ async fn stale_attempt_of_the_same_worker_loses_the_lease() -> Result<(), Box<dy
     );
     pool.close().await;
     drop(fixture);
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -136,6 +137,7 @@ async fn sql_lease_predicate_agrees_with_the_mirror() -> Result<(), Box<dyn Erro
     }
     pool.close().await;
     drop(fixture);
+    baukit_test::assertions::check();
     Ok(())
 }
 

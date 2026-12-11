@@ -1,0 +1,15 @@
+# Changelog
+
+All notable changes to `baukit-flags` are documented here.
+
+## [Unreleased]
+
+## [0.43.0] - 2026-12-11
+
+### Added
+
+- `FlagPort` with typed defaults, an `EvaluationContext` and OpenFeature-shaped `FlagResult` details.
+- `StaticFlags` (pairs, a flagd flag file, `BAUKIT_FLAG_*` overrides) and `FlagdOfrep` (flagd's OFREP endpoint
+  through `baukit-egress`), selected by the `Flags` enum.
+- A `feature_flag.evaluation` span event and the `baukit_feature_flag_evaluations_total{key,variant,reason}` counter
+  for every evaluation.

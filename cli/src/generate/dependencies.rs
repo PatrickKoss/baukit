@@ -9,18 +9,21 @@ use crate::{
     generate::NewOptions,
 };
 
-const BASE_CRATES: [&str; 11] = [
+const BASE_CRATES: [&str; 14] = [
     "baukit-core",
     "baukit-config",
     "baukit-egress",
+    "baukit-flags",
     "baukit-http",
     "baukit-openapi",
     "baukit-ops",
     "baukit-ratelimit",
     "baukit-runtime",
+    "baukit-sim",
     "baukit-sync",
     "baukit-telemetry",
     "baukit-test",
+    "baukit-trace",
 ];
 
 /// Unreleased `@baukit/*` packages that other Baukit packages depend on. A `file:` install
@@ -31,6 +34,9 @@ const LOCAL_TRANSITIVE_PACKAGES: [&str; 4] = [
     "@baukit/telemetry-web",
     "@baukit/ui-tokens",
 ];
+
+/// Feature flags for each generated client.
+const FLAGS_PACKAGE: &str = "@baukit/flags-core";
 
 /// Client error reporting for each generated client.
 const WEB_TELEMETRY_PACKAGE: &str = "@baukit/telemetry-web";
@@ -74,7 +80,7 @@ impl BaukitPackages {
         let (mobile, web, pwa) = (components.mobile(), components.web(), components.pwa());
         let auth_enabled = options.auth.is_some();
         let mut web_packages = typescript_packages(false, false, web && auth_enabled);
-        web_packages.extend([WEB_TELEMETRY_PACKAGE, TYPE_GUARDS_PACKAGE]);
+        web_packages.extend([WEB_TELEMETRY_PACKAGE, TYPE_GUARDS_PACKAGE, FLAGS_PACKAGE]);
         if web && auth_enabled {
             web_packages.push(ASYNC_PACKAGE);
         }
@@ -83,7 +89,12 @@ impl BaukitPackages {
         }
         let mut mobile_packages = typescript_packages(mobile, mobile && auth_enabled, false);
         if mobile {
-            mobile_packages.extend([MOBILE_TELEMETRY_PACKAGE, ASYNC_PACKAGE, TYPE_GUARDS_PACKAGE]);
+            mobile_packages.extend([
+                MOBILE_TELEMETRY_PACKAGE,
+                ASYNC_PACKAGE,
+                TYPE_GUARDS_PACKAGE,
+                FLAGS_PACKAGE,
+            ]);
         }
         if pwa && mobile && !web {
             mobile_packages.push("@baukit/pwa-web");

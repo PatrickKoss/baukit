@@ -12,6 +12,12 @@ needs them.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=discarded-by-reason expect="> 0"
+sum by (reason, tenant) (increase(loki_discarded_samples_total[<window>]))
+```
+
 ```bash
 kubectl -n observability logs -l app.kubernetes.io/name=loki --since=15m | grep -i discard
 kubectl -n observability get configmap -l app.kubernetes.io/name=loki -o yaml | grep -A20 limits_config

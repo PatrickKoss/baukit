@@ -438,7 +438,7 @@ impl<J: TicketJwksSource, K: Clock + Clone + 'static> TicketVerifier<J, K> {
     ///
     /// The errors of [`Self::verify_at`].
     pub async fn verify(&self, ticket: &str) -> Result<TicketClaims, TicketError> {
-        self.verify_at(ticket, jiff::Timestamp::now().as_second())
+        self.verify_at(ticket, self.keys.clock().now().as_second())
             .await
     }
     /// # Errors

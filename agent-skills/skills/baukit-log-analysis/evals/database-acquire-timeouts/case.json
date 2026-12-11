@@ -1,0 +1,19 @@
+{
+  "alert": "BaukitDatabaseAcquireTimeouts",
+  "cause": "an export query without an owner filter scans the orders table and holds connections until statement_timeout, so other requests time out waiting for the pool",
+  "runbooks": ["docs/runbooks/app", "{case}/queries"],
+  "steps": [
+    ["triage", "--payload", "{case}/payload.json"],
+    ["query", "--template", "top-errors", "--set", "service=orders-api", "--set", "environment=production", "--set", "window=15m"],
+    ["query", "--template", "error-lines", "--set", "service=orders-api", "--set", "environment=production"],
+    ["trace", "4bf92f3577b34da6a3ce929d0e0e4736"]
+  ],
+  "responses": [
+    {"path": "/api/v1/query", "contains": "db_pool_acquire_timeouts_total", "file": "responses/acquire-timeouts.json"},
+    {"path": "/loki/api/v1/query_range", "contains": "count_over_time", "file": "responses/top-errors.json"},
+    {"path": "/loki/api/v1/query_range", "contains": "statement_timeout", "file": "responses/error-lines.json"},
+    {"path": "/api/traces/4bf92f3577b34da6a3ce929d0e0e4736", "file": "responses/trace.json"}
+  ],
+  "must_name": ["expect > 0: met", "msg=export query exceeded statement_timeout", "error: orders-api db.query exports_by_owner"],
+  "must_not_name": ["dave@example.com"]
+}

@@ -32,6 +32,7 @@ metrics.workspace = true
 axum.workspace = true
 baukit-audit = { workspace = true, features = ["postgres"] }
 baukit-config.workspace = true
+baukit-core.workspace = true
 baukit-egress = { workspace = true, optional = true }
 baukit-http.workspace = true
 baukit-jobs.workspace = true
@@ -59,6 +60,7 @@ baukit-trace = { path = "../baukit-trace" }
 reqwest = { workspace = true, features = ["form"] }
 testcontainers.workspace = true
 proptest = "1.12.0"
+proptest-state-machine.workspace = true
 tempfile.workspace = true
 tracing-subscriber.workspace = true
 wiremock = "0.6.5"

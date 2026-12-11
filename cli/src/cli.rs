@@ -58,6 +58,8 @@ pub enum Commands {
         #[command(subcommand)]
         command: ModelsCommand,
     },
+    /// Read-only, redacted queries against Alertmanager, Prometheus, Loki and Tempo for triage.
+    Observe(crate::observe::ObserveCommand),
     /// Render docs/architecture.md from the manifest, data inventory, deploy values, network
     /// policies, OpenAPI schema and models; exits 1 with `--check` when the file is stale.
     Architecture(ArchitectureCommand),
@@ -140,6 +142,13 @@ pub enum ModelsCommand {
         /// Where the split files go; emptied first. Default: `<collect>.split` next to it.
         #[arg(long, requires = "collect")]
         out: Option<PathBuf>,
+    },
+    /// List, per model and SMT check, the commits since its `Synced:` sha that touched the files it
+    /// guards or emits trace events from. A report: it always exits 0 once the history is readable.
+    Stale {
+        /// The repository root.
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
     },
 }
 
@@ -307,6 +316,12 @@ pub enum GenerateCommand {
     },
     /// Generate TypeScript declarations from the committed OpenAPI schema.
     OpenapiClient,
+    /// Render the Rust flag constants, TypeScript flag types and flagd flag file from flags.toml.
+    Flags {
+        /// Fail if a committed file differs from the render.
+        #[arg(long)]
+        check: bool,
+    },
     /// Add the deploy/gitops overlays and the release and promote workflows that are missing.
     Gitops,
     /// Add models/README.md and compliance/controls.toml when they are missing.

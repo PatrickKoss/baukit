@@ -1,7 +1,8 @@
 # Pinned validator tools for deploy/. scripts/install-deploy-tools.sh installs them into .tools/bin.
 #
 # Each tool key is the installed binary name. `url` and `member` are templates with {version}, {os}
-# and {arch}; `os_names` and `arch_names` map the platform parts to the names upstream uses. `member`
+# {arch} and {platform}; `os_names` and `arch_names` map the platform parts to the names upstream uses,
+# and `platform_names` maps a whole platform for a release that names one build per OS. `member`
 # is the path inside a tar.gz; a tool without `member` downloads a bare binary. Every sha256 comes from
 # the upstream checksum file of that release, not from hashing a local download.
 #
@@ -72,6 +73,16 @@ arch_names = { amd64 = "64bit", arm64 = "ARM64" }
 version_args = ["--version"]
 sha256 = { linux-amd64 = "bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf", linux-arm64 = "ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3", darwin-arm64 = "ae7ea358326960406b703c77b2ac490190797d80b306b5b50c2a27221da0a5b8" }
 
+# openapi-breaking diffs the template OpenAPI documents with it. Upstream ships one universal
+# macOS build.
+[tools.oasdiff]
+version = "1.43.0"
+url = "https://github.com/oasdiff/oasdiff/releases/download/v{version}/oasdiff_{version}_{platform}.tar.gz"
+member = "oasdiff"
+platform_names = { linux-amd64 = "linux_amd64", linux-arm64 = "linux_arm64", darwin-arm64 = "darwin_all" }
+version_args = ["--version"]
+sha256 = { linux-amd64 = "bbea2c3c731e5f68fca65d459a239cc8cd55b2e9a0b67322c001c0c2d1ffb4c5", linux-arm64 = "486ec62e9bbd2c8e4f4223c873f5bac8348440bfb25e8c0b3cb8046e25745817", darwin-arm64 = "fa712c8034ed9acef1c38c14210369e1e5713ba7d9baadc2a94bf95a99973455" }
+
 [tools.k3d]
 version = "5.9.0"
 url = "https://github.com/k3d-io/k3d/releases/download/v{version}/k3d-{os}-{arch}"
@@ -93,6 +104,17 @@ url = "https://dl.k8s.io/release/v{version}/bin/{os}/{arch}/kubectl"
 version_args = ["version", "--client"]
 sha256 = { linux-amd64 = "c04487523e7aa7d1493f7808174c899db93d7a9cf57531420cd76b9bd415f8f4", linux-arm64 = "fcc16f63186659d9722014b7e02d5fdd2d4e669cb8c0ab66365d7d3b8ba03509", darwin-arm64 = "55701af0d51815ee335f240e48acf0959c3c23017ed3fa816e880c4a92bae581" }
 
+# Optional MCP route to Grafana for agents: run it with --disable-write and the Viewer token from
+# `make observe-forward` (GRAFANA_SERVICE_ACCOUNT_TOKEN_FILE). No gate step runs it.
+[tools.mcp-grafana]
+version = "2.7.0"
+url = "https://github.com/grafana/mcp-grafana/releases/download/v{version}/mcp-grafana_{os}_{arch}.tar.gz"
+member = "mcp-grafana"
+os_names = { linux = "Linux", darwin = "Darwin" }
+arch_names = { amd64 = "x86_64" }
+version_args = ["--version"]
+sha256 = { linux-amd64 = "7effe16905cfae78590bea387109fe26cfc0a1d03e79ad2dd260f8b1f0ab9025", linux-arm64 = "2a5032d79419fd6fd5d84a3ebd3c83400ebc6da6dd5d0ba95ca060b0f22b67b4", darwin-arm64 = "8a8c11443634f365e0ed49206fab6d8079a77db993476d8753a3cb347c47ca26" }
+
 [tools.yamllint]
 version = "1.38.0"
 version_args = ["--version"]
@@ -110,6 +132,23 @@ version = "1.7.4"
 url = "https://github.com/tlaplus/tlaplus/releases/download/v{version}/tla2tools.jar"
 sha256 = { linux-amd64 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88", linux-arm64 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88", darwin-arm64 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88" }
 
+# Apalache for the models-inductive gate step: it proves IndInv inductive with Z3, which the jar
+# bundles. The jar is platform-independent and runs with `java -jar` on the JVM TLC uses. It installs
+# as .tools/bin/apalache (still a jar).
+[tools.apalache]
+version = "0.63.0"
+url = "https://github.com/apalache-mc/apalache/releases/download/v{version}/apalache-{version}.tgz"
+member = "apalache-{version}/lib/apalache.jar"
+sha256 = { linux-amd64 = "a756e96af249bf33cd7629667a49472cb26ac8227c48583da139b414834d59df", linux-arm64 = "a756e96af249bf33cd7629667a49472cb26ac8227c48583da139b414834d59df", darwin-arm64 = "a756e96af249bf33cd7629667a49472cb26ac8227c48583da139b414834d59df" }
+
+# Z3's Python bindings for the policy-smt gate step, from PyPI wheels with `pip --require-hashes`.
+# One wheel per platform; the step imports the package from .tools/lib/z3.
+[tools.z3]
+version = "5.5.0.0"
+requirements = [
+  "z3-solver==5.5.0.0 --hash=sha256:fd14a8733748c4e5a6f8aa458ab592753436c97ee0900a17bcfd6f618bc7d060 --hash=sha256:c5b8e9128dc835a341ab603541e8439af2c8643ee90900f77dc37e8edd6442f4 --hash=sha256:e891d3a0e31f5899d3beed8345b4565787cb59d9e2bb205ec86a776674096e89",
+]
+
 # The native-lint step of generated mobile products runs ktlint and detekt on Kotlin sources. Both are
 # platform-independent jars: ktlint starts itself, detekt runs with `java -jar`.
 [tools.ktlint]
@@ -126,6 +165,8 @@ sha256 = { linux-amd64 = "3afe89a11120303c73c9bdda3d8fe558dd9070a6937d27819ddc04
 # Images run by validators, pinned by digest.
 [images]
 prometheus = "prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06"
+# scripts/runbook-queries.sh checks the runbook triage blocks with format_query on both servers.
+loki = "grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e"
 falco = "falcosecurity/falco:0.45.2@sha256:1562a643953f938e02f47319b5214d93a235f11f646d60e9b8a516fd5a64698e"
 # deploy/smoke/run-load-smoke.sh runs the load smoke with it. k6 ships macOS builds only as zip, which
 # the tool installer does not unpack, so it runs as an image.

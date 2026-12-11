@@ -13,6 +13,12 @@ Secret or the egress path to the heartbeat service is broken.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=watchdog-firing expect="== 1"
+ALERTS{alertname="Watchdog", alertstate="firing"}
+```
+
 ```bash
 kubectl -n observability get alertmanager,statefulset,pods -l app.kubernetes.io/name=alertmanager
 kubectl -n observability describe pod alertmanager-kube-prometheus-stack-alertmanager-0 | grep -A5 Events

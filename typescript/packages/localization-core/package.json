@@ -1,6 +1,6 @@
 {
   "name": "@baukit/localization-core",
-  "version": "0.42.0",
+  "version": "0.43.0",
   "description": "Dependency-free locale resolution, catalog key comparison, stable-code localization, and explicit-locale Intl formatter factories.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -44,10 +44,11 @@
     "prepare": "pnpm run build",
     "test": "tsc -p tsconfig.test.json && vitest run --config ../../vitest.config.ts && node ../../scripts/test-packed-exports.mjs",
     "lint": "eslint . --max-warnings=0",
-    "format:check": "prettier --check src package.json tsconfig.json tsconfig.test.json"
+    "format:check": "prettier --check src package.json tsconfig.json tsconfig.test.json",
+    "mutate": "../../tools/mutation/node_modules/.bin/stryker run ../../stryker.config.json"
   },
   "devDependencies": {
-    "@baukit/type-guards": "^0.42.0",
+    "@baukit/type-guards": "^0.43.0",
     "@types/node": "26.6.4",
     "typescript": "6.0.3",
     "vitest": "5.0.5"

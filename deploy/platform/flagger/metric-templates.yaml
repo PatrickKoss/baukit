@@ -33,6 +33,41 @@ spec:
 apiVersion: flagger.app/v1beta1
 kind: MetricTemplate
 metadata:
+  name: baukit-http-error-budget-burn
+  namespace: flagger-system
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+    baukit.dev/component: progressive-delivery
+spec:
+  provider:
+    type: prometheus
+    address: http://kube-prometheus-stack-prometheus.observability.svc.cluster.local:9090
+  # How many times faster than the availability objective allows the canary spends its error
+  # budget. 14.4 is the fast-burn page threshold of the shared SLO alerts.
+  query: |
+    (
+      sum(rate(http_requests_total{
+        product="{{ variables.product }}",
+        service="{{ variables.product }}-api",
+        environment="{{ variables.environment }}",
+        rollout="canary",
+        status=~"5.."
+      }[{{ interval }}]))
+      /
+      clamp_min(
+        sum(rate(http_requests_total{
+          product="{{ variables.product }}",
+          service="{{ variables.product }}-api",
+          environment="{{ variables.environment }}",
+          rollout="canary"
+        }[{{ interval }}])),
+        0.001
+      )
+    ) / (1 - {{ variables.objective }})
+---
+apiVersion: flagger.app/v1beta1
+kind: MetricTemplate
+metadata:
   name: baukit-http-p95-seconds
   namespace: flagger-system
   labels:

@@ -13,6 +13,12 @@ realm cannot sign in. A client sending stale credentials looks the same and brea
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=failed-logins-per-minute expect="> 10"
+sum by (namespace, realm, error) (rate(keycloak_user_events_total{event="login", error!=""}[10m])) * 60
+```
+
 ```bash
 kubectl -n keycloak logs statefulset/keycloak --since=15m | grep -i 'type="LOGIN_ERROR"'
 ```

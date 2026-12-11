@@ -1,3 +1,6 @@
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+
+import { isRecord, parseJson } from '@baukit/type-guards';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import receiptVectors from '../../../../fixtures/erasure/receipts-v1.json' with { type: 'json' };
@@ -9,6 +12,28 @@ import {
   createProfileErasureClient,
   type ProfileErasureRoutes,
 } from './erasure.js';
+
+type ReceiptVectors = typeof receiptVectors;
+
+const regressionsUrl = new URL('../../../../fixtures/erasure/regressions/', import.meta.url);
+const isReceiptVectors = (value: unknown): value is ReceiptVectors =>
+  isRecord(value) && Array.isArray(value['cases']);
+
+function loadRegression(name: string): ReceiptVectors {
+  const vectors = parseJson(readFileSync(new URL(name, regressionsUrl), 'utf8'), isReceiptVectors);
+  if (vectors === undefined) throw new Error(`${name} has an unexpected shape`);
+  return vectors;
+}
+
+/** The shared receipts and the counterexamples scripts/twin-diff found. */
+const receiptCases = [
+  receiptVectors,
+  ...(existsSync(regressionsUrl)
+    ? readdirSync(regressionsUrl)
+        .filter((name) => name.startsWith('erasure-') && name.endsWith('.json'))
+        .map(loadRegression)
+    : []),
+].flatMap((vectors) => vectors.cases);
 
 const operationId = 'c6417b1e-4092-4ab8-8dce-e16222c160f3';
 const key = 'b7e64cbd-4521-4515-b4c7-3ffb1c7a72b7';
@@ -59,7 +84,7 @@ afterEach(() => {
 });
 
 describe('profile erasure transport', () => {
-  it.each(receiptVectors.cases)('matches the shared $name contract', async (vector) => {
+  it.each(receiptCases)('matches the shared $name contract', async (vector) => {
     const persisted = storage();
     const { client, transport } = setup(persisted);
     transport.enqueueJson(vector.receipt, { status: vector.httpStatus });

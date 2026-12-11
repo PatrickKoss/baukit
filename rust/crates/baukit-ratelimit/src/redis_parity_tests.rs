@@ -5,7 +5,7 @@ use std::{
 
 use proptest::{
     prelude::*,
-    test_runner::{Config, TestCaseError, TestRunner},
+    test_runner::{Config, RngAlgorithm, TestCaseError, TestRng, TestRunner},
 };
 
 use crate::{
@@ -59,34 +59,35 @@ fn lua_token_bucket_matches_the_rust_kernel() {
         .expect("connection");
     let cases = AtomicU64::new(0);
 
-    let result = TestRunner::new(Config::with_cases(CASES)).run(
-        &trace(),
-        |(requests, burst, period_ms, steps)| {
-            let key = format!("parity:{}", cases.fetch_add(1, Ordering::Relaxed));
-            let mut connection = connection.clone();
-            let quota = Quota::new(requests, Duration::from_millis(period_ms), burst)
+    let result = TestRunner::new_with_rng(
+        Config::with_cases(CASES),
+        TestRng::deterministic_rng(RngAlgorithm::ChaCha),
+    )
+    .run(&trace(), |(requests, burst, period_ms, steps)| {
+        let key = format!("parity:{}", cases.fetch_add(1, Ordering::Relaxed));
+        let mut connection = connection.clone();
+        let quota = Quota::new(requests, Duration::from_millis(period_ms), burst)
+            .map_err(|error| TestCaseError::fail(error.to_string()))?;
+        let scaled = ScaledQuota::from_quota(quota);
+        let (mut tokens, mut last_ms, mut now_ms) = (scaled.capacity, START_MS, START_MS);
+        for step in steps {
+            now_ms += step;
+            let (allowed, after, retry_ms) = admit(
+                tokens,
+                last_ms,
+                now_ms,
+                scaled.rate,
+                scaled.capacity,
+                scaled.cost,
+            );
+            (tokens, last_ms) = (after, now_ms.max(last_ms));
+            let lua = runtime
+                .block_on(lua_step(&mut connection, &key, scaled, now_ms))
                 .map_err(|error| TestCaseError::fail(error.to_string()))?;
-            let scaled = ScaledQuota::from_quota(quota);
-            let (mut tokens, mut last_ms, mut now_ms) = (scaled.capacity, START_MS, START_MS);
-            for step in steps {
-                now_ms += step;
-                let (allowed, after, retry_ms) = admit(
-                    tokens,
-                    last_ms,
-                    now_ms,
-                    scaled.rate,
-                    scaled.capacity,
-                    scaled.cost,
-                );
-                (tokens, last_ms) = (after, now_ms.max(last_ms));
-                let lua = runtime
-                    .block_on(lua_step(&mut connection, &key, scaled, now_ms))
-                    .map_err(|error| TestCaseError::fail(error.to_string()))?;
-                prop_assert_eq!(lua, (i64::from(allowed), after / scaled.cost, retry_ms));
-            }
-            Ok(())
-        },
-    );
+            prop_assert_eq!(lua, (i64::from(allowed), after / scaled.cost, retry_ms));
+        }
+        Ok(())
+    });
     runtime.block_on(async move { drop(fixture) });
     result.expect("Lua and Rust token buckets agree");
 }

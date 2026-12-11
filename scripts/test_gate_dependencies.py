@@ -45,6 +45,7 @@ LINKED_TABLES = ("dependencies", "build-dependencies", "workspace.dependencies")
 LIBRARY_ONLY_STEPS = {
     "kani",  # `cargo kani -p <crate>` compiles the library with cfg(kani).
     "vectors",  # Generators run examples and the one baukit-events test they name.
+    "twin-diff",  # `cargo run -p baukit-twin-diff` builds its binary and the libraries.
     "examples-test",  # Builds examples/minimal-api against the libraries only.
 }
 

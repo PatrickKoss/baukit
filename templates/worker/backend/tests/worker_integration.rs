@@ -1,3 +1,4 @@
+use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 use std::{
     error::Error,
     path::PathBuf,
@@ -38,7 +39,11 @@ async fn durable_outbox_runs_the_generated_demo_handler() -> Result<(), Box<dyn 
     .await?;
     let owner_url = fixture.owner_connection_url().ok_or("missing owner URL")?;
     let pool = sqlx::PgPool::connect(owner_url).await?;
-    let service = ItemService::new(Arc::new(PostgresItemRepository::new(pool.clone())));
+    let service = ItemService::new(
+        Arc::new(PostgresItemRepository::new(pool.clone())),
+        SystemClock,
+        OsSecretRng,
+    );
     let item = service
         .create("worker-owner", "worker fixture".to_owned())
         .await?;
@@ -382,7 +387,11 @@ async fn a_paused_postgres_marks_the_worker_unready_and_the_job_still_finishes()
         "a paused store must mark the worker unhealthy"
     );
 
-    let service = ItemService::new(Arc::new(PostgresItemRepository::new(pool.clone())));
+    let service = ItemService::new(
+        Arc::new(PostgresItemRepository::new(pool.clone())),
+        SystemClock,
+        OsSecretRng,
+    );
     let item = service
         .create("paused-owner", "paused fixture".to_owned())
         .await?;

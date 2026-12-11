@@ -13,6 +13,12 @@ monthly budget.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=burn-rate-1h expect="> 14.4"
+baukit:http_requests_5xx:error_budget_burn_rate1h{service="<service>", environment="<environment>"}
+```
+
 Which routes fail, and how badly:
 
 ```promql

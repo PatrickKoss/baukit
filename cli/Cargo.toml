@@ -1,6 +1,6 @@
 [package]
 name = "baukit-cli"
-version = "0.42.0"
+version = "0.43.0"
 edition = "2024"
 rust-version = "1.95"
 publish = false
@@ -71,4 +71,6 @@ tempfile = "3.27.0"
 toml = "1.1.6"
 
 [dev-dependencies]
+insta = { version = "1.49.0", features = ["filters", "json", "yaml"] }
+similar = "3.2.1"
 jsonschema = { version = "0.58.5", default-features = false }

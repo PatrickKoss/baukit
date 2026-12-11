@@ -10,17 +10,55 @@ with `TLA2TOOLS_JAR`. [ADR 0027](adr/0027-verification-strategy.md) says which t
 | `make kani-full` | `kani-full` | The same for every crate at once. Runs nightly. |
 | `make verus` | `verus` | The Verus proofs in `rust/verus` (V-01 to V-03, below), the proptests that compare each twin with production, and the Kani harnesses that prove the HLC and bucket twins equal to production. |
 | `make proof-mutants` | `proof-mutants-full` | Every [declared mutant](#declared-mutants) makes its proof fail. Runs nightly. |
+| `make mutants` | `mutants-full` | cargo-mutants in `rust/` and `cli/`, in two shards: no [survivor](#survivor-policy) in a proof-guarded or `kernels/` file. Runs nightly and refreshes the timing file. |
+| `make mutants-diff` | none | cargo-mutants on the lines this branch changed since its merge base with `origin/main`, with no time budget. |
+| `make ts-mutants` | `ts-mutants-full` | Stryker in every TypeScript package with a `mutate` script, with the same survivor policy. Runs nightly. |
+| `make ts-mutants-diff` | none | Stryker on the changed TypeScript lines, with no time budget. |
 | `make models` | `models` | `models/check.sh`: each `models/<Name>/<Name>.cfg` passes TLC (deadlock checking off), and each `<Name>*_current.cfg`, which reproduces a bug in today's code, reports a violation. |
+| `sh models/apalache.sh` | `models-inductive` | Apalache proves `IndInv` of JobLease and SyncPull inductive: it holds initially, every step keeps it, it implies the safety invariant, and a weakened `IndInv` fails. Runs nightly, and on pull requests that change `models/` or the guarded crates. |
+| none | `policy-smt` | Z3 proves that no tenant Role admitted by the Kyverno RBAC policies, and no platform or chart role, grants a forbidden request, and that only `AllowPrivate` and operator endpoints reach private address space. Each check has a known-bad fixture that must fail. |
 | `make fuzz` | `fuzz` | No fuzz target crashes within its `rust/fuzz/budgets.txt` seconds, else 30 s. |
 | `make fuzz-long` | `fuzz-nightly` | The same for `FUZZ_SECONDS` per target (default 1800), growing the corpus. |
+| `make contract-fuzz` | `contract-fuzz` | Schemathesis runs the stateless phases with every check and a fixed seed against the generated platform fixture backend, signed in as the Keycloak test user. Needs Docker. Runs nightly. `BAUKIT_CONTRACT_FUZZ_SEED`, `BAUKIT_CONTRACT_FUZZ_EXAMPLES` and `BAUKIT_CONTRACT_FUZZ_PHASES` override the defaults, and the reports land in `.ci-gate/contract-fuzz/`. |
+| `make skill-evals` | `skill-evals` | Replays the `evals/` cases of the triage skills through `baukit observe` against a local server that plays the recorded Alertmanager, Prometheus, Loki and Tempo answers. Each report must name the planted cause and hold none of the planted personal data. Needs no cluster. Runs nightly. |
+| `make sim-long` | `sim-long` | The `baukit-sim` JobLease and SyncPull simulations hold their invariants on `BAUKIT_SIM_SEEDS` seeds (100000 by default), and a failing seed prints the `BAUKIT_SIM_SEED` that replays it. Runs nightly. [Simulation](guide/simulation.md) shows how to write one. |
 | `make migrations-check` | `migrations` | New migrations pass squawk, cross-crate order matches `rust/migrations.toml`, every new file reruns cleanly, and the previous release's store tests pass on HEAD's schema. |
 | `make workflows-audit` | `workflows` | actionlint and zizmor (auditor persona) report nothing of low severity or above, and every OIDC job is gated and publish-only. |
 | `make vectors` | `vectors-regenerate` | Rewrites every `fixtures/**/generated-v1.json` from `scripts/vector-generators.toml`. |
 | `make vectors-check` | `vectors` | The committed vectors match what the generators produce. |
+| none | `twin-diff` | Each Rust kernel and its TypeScript twin return the same output for seeded random inputs, and every [regression fixture](#twin-differential-tests) still holds on both sides. |
 | `make proofs-list` | none | Prints the Kani harness table with each harness's bounds. |
 | `make verify` | kani, models, vectors, migrations, workflows | The pre-push set. `make ci` includes it. |
 
 A proof covers only what its harness or model states. Read the bounds column before relying on one.
+
+## Twin differential tests
+
+`scripts/twin-diff` is a workspace crate that pairs Rust kernels with their TypeScript twins:
+
+| Twin | Rust | TypeScript | Fixture format |
+|---|---|---|---|
+| `hlc` | `baukit_sync::hlc` `now_step`, `observe_step` | `@baukit/sync-client` `nowStep`, `observeStep` | `fixtures/sync/hlc-generated-v1.json` |
+| `pull` | `baukit_sync::horizon` `check_pass_cursor`, `page_pass_horizon` | `@baukit/sync-client` `checkPassCursor`, `pagePassHorizon` | `fixtures/sync/pull-pass-v1.json` |
+| `erasure` | `baukit_erasure::ErasureOutcome` and its status code | `@baukit/api-runtime/erasure` `erase()` | `fixtures/erasure/receipts-v1.json` |
+
+The binary generates cases from a fixed seed, computes the Rust output, and pipes the inputs to
+`scripts/twin-diff/replay.mjs`, which runs them through the built packages' `dist/`. On the first
+difference it shrinks the case, prints the seed with both outputs, writes the case to
+`fixtures/<area>/regressions/<twin>-seed-<seed>-case-<index>.json` in the twin's fixture format and
+exits 1. Commit that file with the fix: the step replays every regression fixture through both
+sides before the random cases, and the crate's tests and the twins' vitest suites replay it too.
+
+Run it with `sh scripts/ci-gate.sh --step twin-diff`. It builds `@baukit/sync-client` and
+`@baukit/api-runtime` unless the gate's `ts-check` already did. To try more inputs, run the binary
+with other values:
+
+```sh
+cargo run --manifest-path rust/Cargo.toml -p baukit-twin-diff -- --seed 7 --cases 100000
+```
+
+A new twin implements the `Twin` trait in `scripts/twin-diff/src`, adds a branch to `replay.mjs`, and
+has its vector test load `fixtures/<area>/regressions/<twin>-*.json` next to its shared vectors.
 
 ## Protocol events in production
 
@@ -62,7 +100,13 @@ its equivalence tests catch them, not Verus.
 `python3 scripts/list-proofs.py --check` fails on a missing or malformed line, on a `Guards:` path
 that names no function, and on a mutant whose `old` text is gone or no longer unique.
 `scripts/proof_headers.py` is the parser. `baukit check proofs` applies the same grammar to products,
-where paths are relative to `backend/`. Both test suites read `fixtures/proof-headers/cases.json`, so
+where paths are relative to `backend/`.
+
+Each `models/<Name>/<Name>.tla` and each check in `deploy/platform/lint/policy-smt` carries the same
+header with an `M-` or `S-` plan id. Paths there are relative to the repo root, `Guards:` names a
+file or directory, and `Mutant:` names a change to the model, the policy or the guarded code. A
+model puts the header in `\*` comments, a check in its module docstring. Both parsers report a
+missing header. Both test suites read `fixtures/proof-headers/cases.json`, so
 add a case there when you change the grammar.
 
 ## Declared mutants
@@ -82,6 +126,45 @@ mutant doesn't compile, when no test matches the proof, and when a run times out
 Every Kani harness needs a `kani::cover!` on a case the proof is about. The `kani` and `verus` steps
 fail when a harness has none, or when Kani can't reach one, because the assumptions then rule out
 the inputs the proof should check.
+
+## Mutation testing
+
+`scripts/mutants.py` runs cargo-mutants (pinned in `mise.toml`) and Stryker (pinned in
+`typescript/tools/mutation`, a project with its own lockfile, because Stryker's Babel 8 would
+otherwise satisfy the Babel 7 peers of the React Native tooling in the workspace). `rust/.cargo/mutants.toml` and `cli/.cargo/mutants.toml` set the test
+tool to nextest and the timeout multiplier. `typescript/stryker.config.json` sets the Vitest runner
+and incremental mode; each package with a `mutate` script runs it through the turbo task `mutate`.
+
+The gate steps `mutants` and `ts-mutants` run on every change in their workspaces:
+
+1. They list the mutants of the lines changed since the base of `--affected`, the pull request, or
+   else the merge base with `origin/main`. cargo-mutants lists them with `--in-diff`. Stryker has no
+   listing, so the TypeScript estimate multiplies the changed source lines by the mutants per line of
+   the last full run.
+2. They multiply the count by the seconds per mutant that the last full run stored in
+   `.ci-gate/mutants/timing.json`.
+3. An estimate of 60 seconds or less runs those mutants. A larger estimate, or no timing file, runs
+   nothing, prints `deferred to nightly` with the make target that runs the diff by hand, and passes.
+
+The nightly jobs on main save their timing file to the Actions cache, and the pull request job
+restores the newest one, so hosted runs use the last nightly's timing. Before the first nightly
+there is no cache entry and the steps defer. Locally the file comes from `make mutants` or
+`make ts-mutants`; the gate deletes only the top-level logs in `.ci-gate/`, so it survives runs.
+
+cargo-mutants runs in a copy of the repository under `<workspace>/target/mutants`, because tests read
+`fixtures/`, `models/` and `templates/` outside the Cargo workspace. Each shard has its own copy and
+build directory. `make mutants` and `make ts-mutants` lease a `docker-heavy` slot when
+`BAUKIT_HEAVY_SLOT_DIR` is set. Results land in `.ci-gate/mutants/`, Stryker reports in each
+package's `reports/mutation/`.
+
+### Survivor policy
+
+`scripts/mutant-survivors.py` reads the cargo-mutants `outcomes.json` and Stryker `mutation.json`
+files of a run. A survivor is a mutant no test caught: missed by cargo-mutants, `Survived` or
+`NoCoverage` in Stryker. Timeouts count as caught. The run fails on a survivor in a file that holds a
+function some [proof header](#proof-headers) guards, or in a file under a `kernels/` directory. Every
+other survivor is listed and passes. There is no score threshold, because `exclude_re` entries would
+game it.
 
 ## Verus
 
