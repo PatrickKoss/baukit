@@ -111,3 +111,4 @@ redis_master_link_up
 redis_evicted_keys_total
 redis_memory_used_bytes
 redis_memory_max_bytes
+cnpg_pgbouncer_pools_cl_waiting

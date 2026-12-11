@@ -88,10 +88,14 @@ groups:
         expr: |
           (
             (
-              label_replace(
-                kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes,
-                "pod", "$1", "persistentvolumeclaim", "(.+?)(-wal)?"
-              ) > 0.8
+              kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes
+              * on (namespace, persistentvolumeclaim) group_left (pod)
+              max by (namespace, persistentvolumeclaim, pod) (
+                kube_pod_spec_volumes_persistentvolumeclaims_info
+                * on (namespace, pod) group_left ()
+                max by (namespace, pod) (kube_pod_info{created_by_kind="Cluster"})
+              )
+              > 0.8
             )
             unless on (namespace, persistentvolumeclaim)
             (
@@ -99,30 +103,29 @@ groups:
               * on (storageclass) group_left ()
               max by (storageclass) (kube_storageclass_info{provisioner=~"rancher.io/local-path|openebs.io/local"})
             )
-            or
-            (
-              (
-                sum by (namespace, pod) (cnpg_pg_database_size_bytes)
-                + on (namespace, pod)
-                max by (namespace, pod) (cnpg_collector_pg_wal{value="size"})
-              )
-              / on (namespace, pod)
-              sum by (namespace, pod) (
-                label_replace(
-                  kube_persistentvolumeclaim_resource_requests_storage_bytes
-                  * on (namespace, persistentvolumeclaim) group_left ()
-                  max by (namespace, persistentvolumeclaim) (
-                    kube_persistentvolumeclaim_info
-                    * on (storageclass) group_left ()
-                    max by (storageclass) (kube_storageclass_info{provisioner=~"rancher.io/local-path|openebs.io/local"})
-                  ),
-                  "pod", "$1", "persistentvolumeclaim", "(.+?)(-wal)?"
-                )
-              )
-              > 0.8
-            )
           )
-          and on (namespace, pod) cnpg_collector_up
+          or
+          (
+            (
+              sum by (namespace, pod) (cnpg_pg_database_size_bytes)
+              + on (namespace, pod)
+              max by (namespace, pod) (cnpg_collector_pg_wal{value="size"})
+            )
+            / on (namespace, pod)
+            sum by (namespace, pod) (
+              label_replace(
+                kube_persistentvolumeclaim_resource_requests_storage_bytes
+                * on (namespace, persistentvolumeclaim) group_left ()
+                max by (namespace, persistentvolumeclaim) (
+                  kube_persistentvolumeclaim_info
+                  * on (storageclass) group_left ()
+                  max by (storageclass) (kube_storageclass_info{provisioner=~"rancher.io/local-path|openebs.io/local"})
+                ),
+                "pod", "$1", "persistentvolumeclaim", "(.+?)(-wal)?"
+              )
+            )
+            > 0.8
+          )
         for: 15m
         labels:
           severity: warning
@@ -135,6 +138,231 @@ groups:
             capacity, such as local-path, this compares database size plus WAL with the PVC request.
             PostgreSQL stops accepting writes when a capacity-enforcing volume fills.
           runbook_url: RUNBOOK_BASE_URL/cnpg-volume-filling
+      - alert: BaukitCnpgVolumeFull
+        expr: |
+          (
+            (
+              kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes
+              * on (namespace, persistentvolumeclaim) group_left (pod)
+              max by (namespace, persistentvolumeclaim, pod) (
+                kube_pod_spec_volumes_persistentvolumeclaims_info
+                * on (namespace, pod) group_left ()
+                max by (namespace, pod) (kube_pod_info{created_by_kind="Cluster"})
+              )
+              > 0.9
+            )
+            unless on (namespace, persistentvolumeclaim)
+            (
+              kube_persistentvolumeclaim_info
+              * on (storageclass) group_left ()
+              max by (storageclass) (kube_storageclass_info{provisioner=~"rancher.io/local-path|openebs.io/local"})
+            )
+          )
+          or
+          (
+            (
+              sum by (namespace, pod) (cnpg_pg_database_size_bytes)
+              + on (namespace, pod)
+              max by (namespace, pod) (cnpg_collector_pg_wal{value="size"})
+            )
+            / on (namespace, pod)
+            sum by (namespace, pod) (
+              label_replace(
+                kube_persistentvolumeclaim_resource_requests_storage_bytes
+                * on (namespace, persistentvolumeclaim) group_left ()
+                max by (namespace, persistentvolumeclaim) (
+                  kube_persistentvolumeclaim_info
+                  * on (storageclass) group_left ()
+                  max by (storageclass) (kube_storageclass_info{provisioner=~"rancher.io/local-path|openebs.io/local"})
+                ),
+                "pod", "$1", "persistentvolumeclaim", "(.+?)(-wal)?"
+              )
+            )
+            > 0.9
+          )
+        for: 5m
+        labels:
+          severity: critical
+          component: cnpg
+        annotations:
+          summary: PostgreSQL storage of {{ $labels.namespace }}/{{ $labels.pod }} is over 90% full
+          description: >-
+            The CNPG instance {{ $labels.namespace }}/{{ $labels.pod }} has filled
+            {{ $value | humanizePercentage }} of its volume. PostgreSQL stops when the data volume
+            fills and cannot write WAL when the WAL volume fills.
+          runbook_url: RUNBOOK_BASE_URL/cnpg-volume-full
+      - alert: BaukitCnpgVolumeFullIn24h
+        expr: |
+          (
+            predict_linear(kubelet_volume_stats_available_bytes[6h], 86400)
+            * on (namespace, persistentvolumeclaim) group_left (pod)
+            max by (namespace, persistentvolumeclaim, pod) (
+              kube_pod_spec_volumes_persistentvolumeclaims_info
+              * on (namespace, pod) group_left ()
+              max by (namespace, pod) (kube_pod_info{created_by_kind="Cluster"})
+            )
+            < 0
+          )
+          and on (namespace, persistentvolumeclaim)
+          (kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes > 0.5)
+          unless on (namespace, persistentvolumeclaim)
+          (
+            kube_persistentvolumeclaim_info
+            * on (storageclass) group_left ()
+            max by (storageclass) (kube_storageclass_info{provisioner=~"rancher.io/local-path|openebs.io/local"})
+          )
+        for: 30m
+        labels:
+          severity: critical
+          component: cnpg
+        annotations:
+          summary: PostgreSQL volume {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} fills within 24 hours
+          description: >-
+            The volume {{ $labels.persistentvolumeclaim }} of CNPG instance
+            {{ $labels.namespace }}/{{ $labels.pod }} is over half full, and the growth of the last
+            6 hours fills it within a day.
+          runbook_url: RUNBOOK_BASE_URL/cnpg-volume-full-in-24h
+      - alert: BaukitCnpgVolumeInodesFilling
+        expr: |
+          (
+            kubelet_volume_stats_inodes_used / kubelet_volume_stats_inodes
+            * on (namespace, persistentvolumeclaim) group_left (pod)
+            max by (namespace, persistentvolumeclaim, pod) (
+              kube_pod_spec_volumes_persistentvolumeclaims_info
+              * on (namespace, pod) group_left ()
+              max by (namespace, pod) (kube_pod_info{created_by_kind="Cluster"})
+            )
+            > 0.8
+          )
+          unless on (namespace, persistentvolumeclaim)
+          (
+            kube_persistentvolumeclaim_info
+            * on (storageclass) group_left ()
+            max by (storageclass) (kube_storageclass_info{provisioner=~"rancher.io/local-path|openebs.io/local"})
+          )
+        for: 15m
+        labels:
+          severity: warning
+          component: cnpg
+        annotations:
+          summary: PostgreSQL volume {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} uses over 80% of its inodes
+          description: >-
+            The volume {{ $labels.persistentvolumeclaim }} of CNPG instance
+            {{ $labels.namespace }}/{{ $labels.pod }} has used {{ $value | humanizePercentage }}
+            of its inodes. PostgreSQL cannot create files once they run out, even with free space.
+          runbook_url: RUNBOOK_BASE_URL/cnpg-volume-inodes-filling
+      - alert: BaukitCnpgWalLarge
+        expr: |
+          max by (namespace, pod) (cnpg_collector_pg_wal{value="size"})
+          / on (namespace, pod)
+          (
+            max by (namespace, pod) (
+              label_replace(
+                kube_persistentvolumeclaim_resource_requests_storage_bytes{persistentvolumeclaim=~".+-wal"},
+                "pod", "$1", "persistentvolumeclaim", "(.+)-wal"
+              )
+            )
+            or
+            max by (namespace, pod) (
+              label_replace(
+                kube_persistentvolumeclaim_resource_requests_storage_bytes,
+                "pod", "$1", "persistentvolumeclaim", "(.+)"
+              )
+            )
+          )
+          > 0.3
+        for: 15m
+        labels:
+          severity: warning
+          component: cnpg
+        annotations:
+          summary: WAL of {{ $labels.namespace }}/{{ $labels.pod }} takes over 30% of its volume
+          description: >-
+            pg_wal of CNPG instance {{ $labels.namespace }}/{{ $labels.pod }} holds
+            {{ $value | humanizePercentage }} of the volume that stores it. WAL grows like this when
+            archiving fails or a replication slot holds segments.
+          runbook_url: RUNBOOK_BASE_URL/cnpg-wal-large
+      - alert: BaukitCnpgXidAgeHigh
+        expr: |
+          max by (namespace, pod, datname) (cnpg_pg_database_xid_age) > 1e9
+        for: 15m
+        labels:
+          severity: warning
+          component: cnpg
+        annotations:
+          summary: Database {{ $labels.datname }} on {{ $labels.namespace }}/{{ $labels.pod }} is over 1 billion transactions old
+          description: >-
+            The oldest unfrozen transaction ID of database {{ $labels.datname }} is {{ $value }}
+            transactions old. PostgreSQL stops accepting writes near 2.1 billion to prevent
+            wraparound.
+          runbook_url: RUNBOOK_BASE_URL/cnpg-xid-age-high
+      - alert: BaukitCnpgXidWraparoundImminent
+        expr: |
+          max by (namespace, pod, datname) (cnpg_pg_database_xid_age) > 1.5e9
+        for: 5m
+        labels:
+          severity: critical
+          component: cnpg
+        annotations:
+          summary: Database {{ $labels.datname }} on {{ $labels.namespace }}/{{ $labels.pod }} nears transaction ID wraparound
+          description: >-
+            The oldest unfrozen transaction ID of database {{ $labels.datname }} is {{ $value }}
+            transactions old. PostgreSQL stops accepting writes near 2.1 billion.
+          runbook_url: RUNBOOK_BASE_URL/cnpg-xid-wraparound-imminent
+      - alert: BaukitCnpgLongTransaction
+        expr: |
+          max by (namespace, pod, datname) (cnpg_backends_max_tx_duration_seconds) > 1800
+        for: 5m
+        labels:
+          severity: warning
+          component: cnpg
+        annotations:
+          summary: A transaction on {{ $labels.namespace }}/{{ $labels.pod }} has run for over 30 minutes
+          description: >-
+            The oldest open transaction in database {{ $labels.datname }} has run for
+            {{ $value | humanizeDuration }}. It holds back vacuum and may hold locks other sessions wait on.
+          runbook_url: RUNBOOK_BASE_URL/cnpg-long-transaction
+      - alert: BaukitCnpgDeadlocks
+        expr: |
+          sum by (namespace, pod, datname) (increase(cnpg_pg_stat_database_deadlocks[15m])) > 5
+        labels:
+          severity: warning
+          component: cnpg
+        annotations:
+          summary: Database {{ $labels.datname }} on {{ $labels.namespace }}/{{ $labels.pod }} hit over 5 deadlocks in 15 minutes
+          description: >-
+            PostgreSQL aborted {{ $value }} transactions in database {{ $labels.datname }} to break
+            deadlocks in the last 15 minutes.
+          runbook_url: RUNBOOK_BASE_URL/cnpg-deadlocks
+      - alert: BaukitCnpgPoolerClientsWaiting
+        expr: |
+          max by (namespace, pod, database) (cnpg_pgbouncer_pools_cl_waiting) > 0
+        for: 5m
+        labels:
+          severity: warning
+          component: cnpg
+        annotations:
+          summary: Clients wait for a server connection on PgBouncer {{ $labels.namespace }}/{{ $labels.pod }}
+          description: >-
+            {{ $value }} clients of database {{ $labels.database }} have waited for a server
+            connection on PgBouncer {{ $labels.namespace }}/{{ $labels.pod }} for 5 minutes.
+          runbook_url: RUNBOOK_BASE_URL/cnpg-pooler-clients-waiting
+      - alert: BaukitCnpgExporterAbsent
+        expr: |
+          max by (namespace, pod) (kube_pod_info{created_by_kind="Cluster"})
+          unless on (namespace, pod)
+          cnpg_collector_up
+        for: 10m
+        labels:
+          severity: critical
+          component: cnpg
+        annotations:
+          summary: Prometheus gets no CNPG metrics from {{ $labels.namespace }}/{{ $labels.pod }}
+          description: >-
+            The CNPG instance pod {{ $labels.namespace }}/{{ $labels.pod }} exists, but Prometheus
+            has had no cnpg_collector_up from it for 10 minutes. Every other PostgreSQL alert for
+            this instance is blind until the scrape works again.
+          runbook_url: RUNBOOK_BASE_URL/cnpg-exporter-absent
       - alert: BaukitPostgresRestoreTestStale
         expr: |
           (time() - baukit_restore_test_last_success_timestamp_seconds > 3024000)
