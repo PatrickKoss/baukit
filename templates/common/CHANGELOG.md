@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-11
+
 {% if context.backend %}- The dedicated CNPG `Cluster` in `deploy/gitops/{production,testing}/backing/postgres-dedicated/postgres.yaml` sets `smartShutdownTimeout: 0`. The CNPG default of 180 seconds made a deleted or restarted primary refuse new connections for three minutes while it waited for pooled sessions that never end. A fast shutdown rolls back open transactions and keeps every committed one (https://github.com/cloudnative-pg/cloudnative-pg/blob/v1.30.2/docs/src/instance_manager.md#shutdown-control). Add the line under `spec:` of your Cluster.
 {% endif %}{% if context.backend %}- `tests/conformance.rs` gains `every_documented_route_is_traced`{% if context.worker %} and `every_job_kind_is_traced`{% endif %}, which call `baukit_test::assert_routes_traced`{% if context.worker %} and `baukit_test::assert_jobs_traced`{% endif %}. Copy them from a fresh render{% if context.worker %} and add the `jobs` feature to the `baukit-test` dev-dependency of the `-bin` crate{% endif %}.
 {% endif %}- `baukit check docs` runs in every product. Copy `docs/README.md` and `docs/adr/README.md` from a fresh render, link every doc you keep from `docs/README.md`, and bring each ADR to the format in `docs/adr/README.md`.{% if context.backend %} Copy `docs/adr/0001-backend-boundaries.md` too.{% endif %} The `baukit-docs` agent skill walks through the cleanup.

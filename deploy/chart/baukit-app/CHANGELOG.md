@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-11
+
 - `config.tracesSampler` and `config.tracesSamplerArg` set `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG`.
 
 ## [0.41.1] - 2026-12-08

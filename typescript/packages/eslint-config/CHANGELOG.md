@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.42.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.42.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/ui-tokens@0.42.0
+
 ## 0.41.1
 
 - `jsx-a11y/no-noninteractive-tabindex` lets an element with `role="region"` take `tabIndex={0}`, so a scrollable region with an accessible name can get keyboard focus, as axe's `scrollable-region-focusable` rule requires.

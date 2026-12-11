@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-11
+
 - `baukit-trace` is a required dependency without default features. Each erasure saga step emits an `ErasureSaga` protocol span event in every build, with the job and operation states, the worker answer and the claim attempt as fields. Subjects stay in the trace file.
 
 ## [0.41.1] - 2026-12-08

@@ -4,6 +4,8 @@ All notable changes to `baukit-resilience` are documented here.
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-11
+
 ### Added
 
 - `startup::ErrorChain` and `RetryAttempt::error_chain` display an error with every source below it.

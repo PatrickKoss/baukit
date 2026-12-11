@@ -4,6 +4,8 @@ All notable changes to `baukit-test` are documented here.
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-11
+
 - `assert_routes_traced` and `check_routes_traced` (feature `observability`) send one request per OpenAPI operation, with `PLACEHOLDER_PATH_VALUE` in path parameters, and fail on an operation without an `http.request` span carrying its `http.route`. A 401 passes when the span exists.
 - `assert_jobs_traced` and `check_jobs_traced` (new feature `jobs`) run each registered job kind once and fail on a kind without a `job {kind}` span.
 - `check_credential_probe_conformance` requires an `egress.request` span in every case. An adapter that calls the provider without `baukit_egress::GuardedClient` now fails.
