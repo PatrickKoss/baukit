@@ -247,6 +247,18 @@ your loop. A failed iteration logs `background loop iteration failed` at
 broken chains. A break logs `audit chain broken` at `error` with the reason and the first failing
 `seq`; the tenant id goes to `debug`. Tenant ids are never labels.
 
+### 2.19 Runtime assertions (owned by `baukit-trace`)
+
+| Metric | Type | Labels |
+|---|---|---|
+| `baukit_assertion_failures_total` | counter | `kind` (`always`, `unreachable`), `id` |
+
+A false `always!` or a reached `unreachable!` adds one sample and logs `assertion failed` at `error`
+with target `baukit::assert`, which is also the span event `assertion.failed`. `id` is the string
+literal of the macro call, so its values are bounded by the source, never by runtime data. The
+counter appears with its first failure; `baukit:assertion_failures:increase15m` counts that first
+sample too.
+
 ## 3. Logs
 
 - JSON to stdout in deployed environments; human-readable format in local development. The switch follows `deployment.environment.name`.

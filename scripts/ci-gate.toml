@@ -42,6 +42,8 @@ docs_only = [
 # git history (secret-scan, ts-duplicates), the last release tag (migrations) and the timing of
 # the last full mutation run (mutants, ts-mutants), so they always run.
 [quality.cache]
+# assertion-coverage reads BAUKIT_GATE_RUST_PACKAGES like rust-tests, so its key carries the scope.
+scoped = ["assertion-coverage"]
 never = ["cargo-deny", "osv", "secret-scan", "platform-images", "migrations", "ts-duplicates", "mutants", "ts-mutants"]
 
 # A pass has no expiry; these probes put the host tools in every step's key instead.
@@ -286,6 +288,7 @@ migrations = 30
 "scripts/publish-packages.sh" = []
 "scripts/aggregate-release-notes.sh" = []
 "scripts/check-version-coherence.py" = ["version-coherence"]
+"scripts/assertion-coverage.py" = ["assertion-coverage"]
 "scripts/check-release-shape.py" = ["workflows"]
 # Scripts only the generated-fixture gates run; scripts-tests covers their tests in the fast lane.
 # The platform fixtures run it, and platform-e2e builds its traced backend with it.
