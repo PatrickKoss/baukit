@@ -90,6 +90,25 @@ fn check_findings() -> Result<()> {
     Ok(())
 }
 
+/// A product reads the clock in its domain, in its Postgres adapter, and behind a suppression
+/// without a reason: only the adapter passes.
+#[test]
+fn check_ambient_time_rng() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let now = "pub fn now() -> jiff::Timestamp {\n    jiff::Timestamp::now()\n}\n";
+    write(root.path(), "backend/crates/shop-domain/src/lib.rs", now)?;
+    write(root.path(), "backend/crates/shop-postgres/src/lib.rs", now)?;
+    write(
+        root.path(),
+        "backend/crates/shop-services/src/lib.rs",
+        "pub fn seed() -> u64 {\n    // ast-grep-ignore: rust-ambient-time-rng\n    rand::random_from(rand::rng())\n}\n",
+    )?;
+    let root_text = root.path().display().to_string();
+    let output = baukit(root.path(), &["check", "patterns", "--root", &root_text])?;
+    snapshot_settings(root.path()).bind(|| insta::assert_snapshot!(output));
+    Ok(())
+}
+
 #[test]
 fn check_errors() -> Result<()> {
     let root = tempfile::tempdir()?;

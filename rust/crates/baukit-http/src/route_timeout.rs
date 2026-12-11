@@ -1,8 +1,9 @@
+use baukit_core::clock::{Clock as _, SystemClock};
 use std::{
     future::Future,
     pin::Pin,
     task::{Context, Poll},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use axum::{
@@ -68,7 +69,7 @@ where
 
     fn call(&mut self, request: Request) -> Self::Future {
         let timeout = self.timeout;
-        let deadline = Deadline::after(Instant::now(), timeout);
+        let deadline = Deadline::after(SystemClock.instant(), timeout);
         let response = self.inner.call(request);
         Box::pin(async move {
             let bounded = tokio::time::timeout(timeout, response);

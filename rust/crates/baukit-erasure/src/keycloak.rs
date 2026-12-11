@@ -5,6 +5,7 @@ use crate::egress::{
 use crate::{IdentityAccountDeleter, IdentityDeletionError};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use baukit_config::Secret;
+use baukit_core::clock::{Clock as _, SystemClock};
 use baukit_egress::{EgressRequest, GuardedClient};
 use serde::Deserialize;
 use std::{
@@ -90,7 +91,7 @@ impl KeycloakAccountDeleter {
     async fn token(&self) -> Result<String, IdentityDeletionError> {
         let mut cached = self.token.lock().await;
         if let Some(token) = &*cached
-            && Instant::now() < token.expiry
+            && SystemClock.instant() < token.expiry
         {
             return Ok(token.value.expose().clone());
         }
@@ -119,7 +120,8 @@ impl KeycloakAccountDeleter {
         if token.access_token.is_empty() {
             return Err(IdentityDeletionError::Retryable);
         }
-        let expiry = Instant::now() + Duration::from_secs(token.expires_in.saturating_sub(30));
+        let expiry =
+            SystemClock.instant() + Duration::from_secs(token.expires_in.saturating_sub(30));
         *cached = Some(CachedToken {
             value: Secret::new(token.access_token.clone()),
             expiry,

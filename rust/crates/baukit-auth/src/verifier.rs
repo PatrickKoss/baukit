@@ -1,9 +1,9 @@
+use baukit_core::clock::{Clock as _, SystemClock};
 use std::{
     collections::{BTreeMap, BTreeSet, btree_map::Entry},
     future::Future,
     pin::Pin,
     sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -769,8 +769,7 @@ impl OidcVerifier {
         token: &str,
         verification: TokenVerification<'_>,
     ) -> Result<Principal, VerificationError> {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
+        let now = std::time::Duration::try_from(SystemClock.now().as_duration())
             .map_err(|_| VerificationError::Clock)?
             .as_secs();
         self.verify_token_at(token, verification, now).await

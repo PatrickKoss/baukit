@@ -20,7 +20,6 @@ use std::{
     sync::Arc,
     task::{Context, Poll, Wake},
     thread::{self, Thread},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context as _, Result, bail};
@@ -114,10 +113,7 @@ pub fn run(command: &ObserveCommand) -> Result<Vec<String>> {
         port: &port,
         redactor: Redactor::new()?,
         runbooks: load_runbooks(&runbook_dirs(command))?,
-        now: SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .context("system clock is before 1970")?
-            .as_secs(),
+        now: crate::clock::unix_seconds()?,
         raw: command.raw,
         window: command.window.clone(),
     };

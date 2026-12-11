@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Breaking: `baukit check patterns` fails on `SystemTime::now`, `std::time::Instant::now`, `Utc::now`, `Timestamp::now`, `thread_rng` and `rand::rng` outside adapter crates and modules and tests (`rust-ambient-time-rng`). Read time and randomness through the `baukit_core` `Clock`, `Rng` and `SecretRng` ports. `tokio::time::Instant` stays allowed.
 - `baukit observe` prints a LogQL metric query (`count_over_time`, `rate`) as one line per series with its labels, like a PromQL result. Before, it printed the sample values as log lines and dropped the labels.
 - New skills `baukit-alert-triage`, `baukit-log-analysis`, `baukit-metrics-analysis`, `baukit-postmortem`, `baukit-model-based-testing` and `baukit-flags`. The triage skills carry recorded `evals/` cases, and the nightly `skill-evals` step replays them through `baukit observe` against a local server that plays Alertmanager, Prometheus, Loki and Tempo.
 - `baukit-model` covers Apalache inductive invariants and the upkeep after `baukit models stale` lists a commit; `baukit-quality-gates` covers blessing snapshots; `baukit-add-endpoint` covers the oasdiff breaking check and `assert_response_matches_openapi`; `qa` keeps a feature map in `docs/qa/` and writes its report to `.qa/` instead of `docs/`.

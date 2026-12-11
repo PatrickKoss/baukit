@@ -1,0 +1,79 @@
+id: rust-ambient-time-rng
+language: rust
+severity: error
+message: Ambient clock or randomness outside an adapter. Take a baukit_core::Clock, Rng or SecretRng port and read time and randomness through it.
+note: "A domain or service that reads the system clock or a thread-local generator cannot run under SimClock or a seeded fake, so a test cannot replay it. The system implementations belong in adapter crates and modules (adapters/, the api, bin, postgres, worker and mcp crates). tokio::time::Instant is allowed: it follows paused test time."
+ignores:
+  - "**/adapters/**"
+  - "**/adapters.rs"
+  - "**/crates/*-api/**"
+  - "**/crates/*-bin/**"
+  - "**/crates/*-postgres/**"
+  - "**/crates/*-worker/**"
+  - "**/crates/*-mcp/**"
+  - "**/baukit-core/src/clock.rs"
+  - "cli/src/clock.rs"
+  - "**/baukit-test/**"
+  - "**/*-test-support/**"
+  - "**/tests/**"
+  - "**/benches/**"
+  - "**/examples/**"
+  - "**/*_test.rs"
+  - "**/*_tests.rs"
+  - "**/tests.rs"
+  - "**/tests_*.rs"
+utils:
+  std-instant-imported:
+    inside:
+      kind: source_file
+      stopBy: end
+      has:
+        kind: use_declaration
+        regex: '\bstd::(time::|\{[^;]*\btime::)(\{[^}]*)?\bInstant\b'
+  rand-rng-imported:
+    inside:
+      kind: source_file
+      stopBy: end
+      has:
+        kind: use_declaration
+        regex: 'rand::(\{[^}]*\b)?rng\b'
+rule:
+  any:
+    - kind: scoped_identifier
+      regex: '^(::)?((std::time|jiff|chrono|chrono::Utc|rand)::)?(SystemTime::now|Timestamp::now|Utc::now|thread_rng|rng)$'
+    - kind: scoped_identifier
+      regex: '^(::)?std::time::Instant::now$'
+    - all:
+        - kind: scoped_identifier
+          regex: '^Instant::now$'
+        - matches: std-instant-imported
+    - all:
+        - kind: identifier
+          regex: '^thread_rng$'
+          inside:
+            kind: call_expression
+            field: function
+    - all:
+        - kind: identifier
+          regex: '^rng$'
+          inside:
+            kind: call_expression
+            field: function
+        - matches: rand-rng-imported
+    - kind: macro_invocation
+      has:
+        kind: token_tree
+        regex: '\b((SystemTime|Timestamp|Utc)::now|std::time::Instant::now|rand::(thread_)?rng)\b|\bthread_rng\s*\('
+    - all:
+        - kind: macro_invocation
+          has:
+            kind: token_tree
+            regex: '(^|[^:\w])Instant::now\b'
+        - matches: std-instant-imported
+  not:
+    inside:
+      stopBy: end
+      kind: mod_item
+      follows:
+        kind: attribute_item
+        regex: 'cfg\(test\)'
