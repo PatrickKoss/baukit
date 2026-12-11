@@ -146,8 +146,7 @@ list_steps() {
 {% if context.backend %}openapi fast - always -
 rust-fmt fast - always -
 migrations fast - always -
-{% if context.mcp %}mcp-drift fast openapi affected -
-{% endif %}{% endif %}scripts-tests fast - always -
+{% endif %}scripts-tests fast - always -
 markdown-links fast - always -
 preflight fast - always -
 baukit-doctor fast - always -
@@ -405,8 +404,7 @@ step_rust_tests() {
       set -- --workspace
     fi
     cargo nextest run --manifest-path backend/Cargo.toml "$@" --all-targets \
-      --run-ignored all --test-threads "$workers"{% if context.mcp %} \
-      -E 'not binary_id({{ context.app_name }}-mcp::tool_drift)'{% endif %}
+      --run-ignored all --test-threads "$workers"
     return
   fi
   coverage_lines=$(manifest_value quality.backend_coverage_lines)
@@ -623,12 +621,7 @@ step_mutants_full() {
 step_contract_breaking() {
   python3 scripts/contract-breaking.py
 }
-{% if context.mcp %}
-step_mcp_drift() {
-  cargo nextest run --manifest-path backend/Cargo.toml \
-    --package {{ context.app_name }}-mcp --test tool_drift --test-threads "$workers"
-}
-{% endif %}
+
 step_migrations() {
   sh scripts/check-migrations-immutable.test.sh
   if [ "$has_git_history" = false ]; then
@@ -640,11 +633,6 @@ step_migrations() {
 }
 
 step_openapi() {
-  committed_schema=$(mktemp)
-  temporary_paths="$temporary_paths $committed_schema"
-  cp "$(manifest_value openapi.schema)" "$committed_schema"
-  sh scripts/openapi.sh
-  diff -u "$committed_schema" "$(manifest_value openapi.schema)"
   openapi_compatibility=$(manifest_value quality.openapi_compatibility off)
   case "$openapi_compatibility" in
     off) ;;

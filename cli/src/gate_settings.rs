@@ -357,9 +357,6 @@ fn known_tokens(capabilities: &Capabilities, quality: &QualityManifest) -> Vec<&
             "images",
             "kani",
         ]);
-        if capabilities.components.mcp() {
-            tokens.push("mcp-drift");
-        }
     }
     if capabilities.components.web() {
         tokens.extend([

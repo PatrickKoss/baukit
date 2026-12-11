@@ -1503,8 +1503,8 @@ paths = ['''^\.baukit/template-files\.toml$''']
 external-sources=true
 source-path=SCRIPTDIR
 
-=== 3129 Makefile
-.PHONY: setup preflight fmt lint test test-scripts check check-web lockfiles sim mutants mutants-diff ts-mutants models-inductive contract-breaking run run-worker migrate openapi openapi-client db-up db-down dev keycloak-policy keycloak-reconcile keycloak-test keycloak-theme-test keycloak-theme-browser-test
+=== 3317 Makefile
+.PHONY: setup preflight fmt lint test test-scripts check check-web lockfiles sim sim-long mutants mutants-diff ts-mutants models-inductive contract-breaking run run-worker migrate openapi openapi-client db-up db-down dev keycloak-policy keycloak-reconcile keycloak-test keycloak-theme-test keycloak-theme-browser-test
 
 BACKEND_MANIFEST := backend/Cargo.toml
 PLAYWRIGHT_BROWSERS_PATH ?= $(abspath web/.playwright-browsers)
@@ -1589,6 +1589,10 @@ db-down:
 
 sim: preflight
 	cargo test --manifest-path $(BACKEND_MANIFEST) -p snapshot-app-bin --test simulation
+
+sim-long: preflight
+	BAUKIT_SIM_SEEDS="$${BAUKIT_SIM_SEEDS:-100000}" cargo test --locked --release \
+	  --manifest-path $(BACKEND_MANIFEST) -p snapshot-app-bin --test simulation
 
 lockfiles: preflight
 	sh scripts/lockfiles.sh
