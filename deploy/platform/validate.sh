@@ -619,6 +619,11 @@ if ! PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_scrape_ports.py
   status=1
 fi
 
+printf '==> dropped series\n'
+if ! PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_dropped_series.py" --rendered "$rendered_dir"; then
+  status=1
+fi
+
 printf '==> helm test network policies\n'
 if ! PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_helm_test_netpol.py" --rendered "$rendered_dir"; then
   status=1

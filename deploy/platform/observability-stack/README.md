@@ -139,6 +139,35 @@ below 1.07 GiB per day (about 12.7 KiB/s). On the 2 Gi local PVC it leaves
 9 KiB/s). `local-footprint.md` records no log or trace ingest rates, so these
 are budgets, not measurements.
 
+## Agent access
+
+`make observe-forward` (`deploy/platform/observe-forward.sh`) port-forwards Prometheus, Alertmanager,
+Loki, Tempo and Grafana to localhost and prints the environment that `baukit observe` and
+mcp-grafana read. Grafana access uses the service account `baukit-agent` with the Viewer role. The
+script creates it through Grafana's admin API with the `grafana-admin` credentials and stores its
+token in Secret `observability/grafana-agent-viewer` (key `token`). Grafana keeps its database on an
+emptyDir, so the script checks the stored token on each start and mints a new one when Grafana
+rejects it. `platform-up.sh up` runs `observe-forward.sh provision` once the platform is Ready. The
+e2e suite `tests/observe-access` checks that the Viewer token reads and that Grafana refuses an
+annotation and a dashboard write with 403. [The triage guide](../../../docs/guide/triage.md#reach-the-platform-stack)
+covers mcp-grafana as the optional route.
+
+## Dropped histograms
+
+The apiserver and kubelet ServiceMonitors drop the `_bucket` series of
+`apiserver_request_body_size`, `apiserver_response_sizes`, `apiserver_storage_list`,
+`apiserver_watch_cache_initialization`, `apiserver_watch_cache_read_wait`,
+`apiserver_watch_events_dispatch`, `apiserver_watch_list` and `etcd_request_duration`. The Kyverno
+ServiceMonitors in `kyverno-monitoring` drop the buckets of
+`kyverno_validating_policy_execution_duration`. K3s serves the apiserver's metrics on the kubelet
+endpoint too, so both monitors carry the drop. No rule, alert or dashboard reads these buckets, and
+the `_sum` and `_count` series stay, so a rate or a mean still works; a quantile does not.
+
+`deploy/platform/lint/check_dropped_series.py` runs in `validate.sh`. It collects every
+`metricRelabelings` drop by `__name__` from the stack values and the Kyverno monitoring values, then
+fails when a metric name in the rendered charts or in `deploy/`, `templates/` or `docs/` matches
+one. To read a dropped bucket again, remove it from the drop regex in the same change.
+
 ## Signal ownership
 
 There is one owner per signal. Alloy collects **logs only** from the K3s

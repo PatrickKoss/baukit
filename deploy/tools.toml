@@ -104,6 +104,17 @@ url = "https://dl.k8s.io/release/v{version}/bin/{os}/{arch}/kubectl"
 version_args = ["version", "--client"]
 sha256 = { linux-amd64 = "c04487523e7aa7d1493f7808174c899db93d7a9cf57531420cd76b9bd415f8f4", linux-arm64 = "fcc16f63186659d9722014b7e02d5fdd2d4e669cb8c0ab66365d7d3b8ba03509", darwin-arm64 = "55701af0d51815ee335f240e48acf0959c3c23017ed3fa816e880c4a92bae581" }
 
+# Optional MCP route to Grafana for agents: run it with --disable-write and the Viewer token from
+# `make observe-forward` (GRAFANA_SERVICE_ACCOUNT_TOKEN_FILE). No gate step runs it.
+[tools.mcp-grafana]
+version = "2.7.0"
+url = "https://github.com/grafana/mcp-grafana/releases/download/v{version}/mcp-grafana_{os}_{arch}.tar.gz"
+member = "mcp-grafana"
+os_names = { linux = "Linux", darwin = "Darwin" }
+arch_names = { amd64 = "x86_64" }
+version_args = ["--version"]
+sha256 = { linux-amd64 = "7effe16905cfae78590bea387109fe26cfc0a1d03e79ad2dd260f8b1f0ab9025", linux-arm64 = "2a5032d79419fd6fd5d84a3ebd3c83400ebc6da6dd5d0ba95ca060b0f22b67b4", darwin-arm64 = "8a8c11443634f365e0ed49206fab6d8079a77db993476d8753a3cb347c47ca26" }
+
 [tools.yamllint]
 version = "1.38.0"
 version_args = ["--version"]

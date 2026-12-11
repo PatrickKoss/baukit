@@ -1,0 +1,80 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/kyverno/chainsaw/v0.2.15/.schemas/json/test-chainsaw-v1alpha1.json
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: observe-access
+spec:
+  description: >-
+    deploy/platform/observe-forward.sh provisions the Grafana Viewer service account, forwards the
+    stack to localhost and writes the environment. The Viewer token reads dashboards and queries
+    Prometheus through Grafana, and Grafana answers 403 to an annotation or dashboard write. An alert
+    posted into Alertmanager shows in `baukit observe alerts`, and `baukit observe runbook` and
+    `baukit observe triage` run against it through the forwarded ports. run.sh builds the CLI and
+    exports BAUKIT_CLI and BAUKIT_E2E_REPO_ROOT.
+  timeouts:
+    exec: 5m
+  steps:
+    - name: viewer-reads-and-cannot-write
+      try:
+        - script:
+            timeout: 4m
+            content: |
+              set -eu
+              root=${BAUKIT_E2E_REPO_ROOT:?run.sh exports BAUKIT_E2E_REPO_ROOT}
+              cli=${BAUKIT_CLI:?run.sh exports BAUKIT_CLI}
+              work=$(mktemp -d)
+              env_file=$work/env
+              BAUKIT_OBSERVE_STATE_DIR=$work/state "$root/deploy/platform/observe-forward.sh" \
+                --free-ports --env-file "$env_file" >"$work/forward.log" 2>&1 &
+              forward=$!
+              trap 'kill "$forward" 2>/dev/null || true; rm -rf -- "$work"' EXIT
+              deadline=$(($(date +%s) + 180))
+              until [ -s "$env_file" ]; do
+                if ! kill -0 "$forward" 2>/dev/null || [ "$(date +%s)" -ge "$deadline" ]; then
+                  cat "$work/forward.log" >&2
+                  exit 1
+                fi
+                sleep 2
+              done
+              . "$env_file"
+              if grep -qF "$(cat "$GRAFANA_SERVICE_ACCOUNT_TOKEN_FILE")" "$env_file" "$work/forward.log"; then
+                printf 'observe-forward.sh printed the Viewer token\n' >&2
+                exit 1
+              fi
+              [ "$(stat -c %a "$GRAFANA_SERVICE_ACCOUNT_TOKEN_FILE")" = 600 ]
+              printf 'header = "Authorization: Bearer %s"\n' "$(cat "$GRAFANA_SERVICE_ACCOUNT_TOKEN_FILE")" >"$work/token.curl"
+              status() {
+                curl -sS -o /dev/null -w '%{http_code}' -K "$work/token.curl" "$@"
+              }
+              expect() {
+                if [ "$1" != "$2" ]; then
+                  printf '%s: got HTTP %s, want %s\n' "$3" "$1" "$2" >&2
+                  exit 1
+                fi
+              }
+              expect "$(status "$GRAFANA_URL/api/search")" 200 "Viewer dashboard search"
+              expect "$(status "$GRAFANA_URL/api/datasources/uid/prometheus/resources/api/v1/query?query=up")" 200 \
+                "Viewer Prometheus query through Grafana"
+              expect "$(status -X POST -H 'Content-Type: application/json' \
+                --data-binary '{"text":"baukit e2e","tags":["e2e"]}' "$GRAFANA_URL/api/annotations")" 403 \
+                "Viewer annotation write"
+              expect "$(status -X POST -H 'Content-Type: application/json' \
+                --data-binary '{"dashboard":{"title":"baukit e2e viewer write"},"overwrite":false}' \
+                "$GRAFANA_URL/api/dashboards/db")" 403 "Viewer dashboard write"
+
+              pod=alertmanager-kube-prometheus-stack-alertmanager-0
+              alert=BaukitPrometheusStorageNearRetentionSize
+              kubectl -n observability exec "$pod" -c alertmanager -- \
+                amtool alert add --alertmanager.url=http://127.0.0.1:9093 \
+                --end="$(date -u -d '+5 minutes' +%Y-%m-%dT%H:%M:%SZ)" \
+                --annotation=summary=e2e "alertname=$alert" severity=none component=e2e-observe
+              cd "$work"
+              observe() {
+                "$cli" observe --runbooks "$root/docs/runbooks/platform" --evidence "$work/evidence.ndjson" "$@"
+              }
+              observe alerts | tee "$work/alerts.txt"
+              grep -q "$alert" "$work/alerts.txt"
+              observe runbook "$alert" | grep -q "^# $alert$"
+              observe triage --alert "$alert" | tee "$work/triage.txt"
+              grep -q 'storage-usage' "$work/triage.txt"
+              [ -s "$work/evidence.ndjson" ]
