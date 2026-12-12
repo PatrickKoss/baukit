@@ -7,7 +7,7 @@ mod assertion;
 mod error;
 mod reread;
 
-use std::{fmt, path::PathBuf, sync::Arc};
+use std::{error::Error as _, fmt, path::PathBuf, sync::Arc, time::Duration};
 
 use axum::http::{
     HeaderMap, HeaderValue,
@@ -16,8 +16,9 @@ use axum::http::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use baukit_config::{LiveSecret, PollOutcome, SecretVersion};
 use baukit_core::clock::{Clock, SystemClock};
-use baukit_egress::{EgressRequest, EgressResponse, GuardedClient};
+use baukit_egress::{EgressError, EgressRequest, EgressResponse, GuardedClient};
 use serde::Deserialize;
+use tokio::time::Instant;
 use url::{Url, form_urlencoded};
 use zeroize::Zeroizing;
 
@@ -107,10 +108,16 @@ impl ClientAuth {
     /// `client_secret_basic` (RFC 8414, section 2). `client_assertion_file` needs
     /// `private_key_jwt` in the list.
     ///
+    /// `none` always passes. Servers accept public clients without naming `none`, so a missing
+    /// entry says nothing about them.
+    ///
     /// # Errors
     ///
     /// [`ClientAuthError::UnsupportedMethod`] when the server does not list the method.
     pub fn check_supported(&self, supported: Option<&[String]>) -> Result<(), ClientAuthError> {
+        if matches!(self, Self::None) {
+            return Ok(());
+        }
         let required = self.registered_method();
         let listed = match supported {
             Some(methods) => methods.iter().any(|method| method == required),
@@ -123,6 +130,26 @@ impl ClientAuth {
             method: self.method(),
             required,
         })
+    }
+
+    /// Checks that the method proves the client's identity, which the `client_credentials` grant
+    /// and token introspection need.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientAuthError::PublicClient`] for `none` and [`ClientAuthError::EmptySecret`] when the
+    /// secret is empty.
+    pub fn check_confidential(&self) -> Result<(), ClientAuthError> {
+        if matches!(self, Self::None) {
+            return Err(ClientAuthError::PublicClient);
+        }
+        if self
+            .secret()
+            .is_some_and(|secret| secret.current().expose().is_empty())
+        {
+            return Err(ClientAuthError::EmptySecret);
+        }
+        Ok(())
     }
 
     const fn secret(&self) -> Option<&LiveSecret> {
@@ -221,8 +248,11 @@ impl<K: Clock> OAuthClient<K> {
     /// `fields` must not contain `client_id`, `client_secret` or a `client_assertion` parameter.
     ///
     /// When the server refuses a client secret with `invalid_client`, the call rereads the
-    /// secret files and sends the request once more, but only if the secret changed. Each
-    /// attempt has the full request timeout of the [`GuardedClient`].
+    /// secret files and sends the request once more, but only if the secret changed. The reread
+    /// and the second request get what the first one left of the request timeout of the
+    /// [`GuardedClient`], so the whole call stays within one timeout.
+    ///
+    /// A credential fault and a refused client are logged as warnings, without the credential.
     ///
     /// # Errors
     ///
@@ -235,6 +265,28 @@ impl<K: Clock> OAuthClient<K> {
         endpoint: &Url,
         fields: &[(&str, &str)],
     ) -> Result<EgressResponse, OAuthClientError> {
+        let outcome = self.post_authenticated(endpoint, fields).await;
+        if let Err(
+            error @ (OAuthClientError::Credential(_) | OAuthClientError::ClientRefused { .. }),
+        ) = &outcome
+        {
+            tracing::warn!(
+                client_id = %self.client_id,
+                method = self.auth.method(),
+                %error,
+                cause = error.source().map(tracing::field::display),
+                "OAuth client authentication failed"
+            );
+        }
+        outcome
+    }
+
+    async fn post_authenticated(
+        &self,
+        endpoint: &Url,
+        fields: &[(&str, &str)],
+    ) -> Result<EgressResponse, OAuthClientError> {
+        let started = Instant::now();
         let credential = self.credential().await?;
         let outcome = self.send(endpoint, fields, &credential).await;
         let (Err(OAuthClientError::ClientRefused { .. }), Some(refused)) =
@@ -242,11 +294,25 @@ impl<K: Clock> OAuthClient<K> {
         else {
             return outcome;
         };
-        if !self.secret_changed_since(refused).await {
-            return outcome;
+        let remaining = self.request_timeout().saturating_sub(started.elapsed());
+        let retry = async {
+            if !self.secret_changed_since(refused).await {
+                return None;
+            }
+            Some(match self.credential().await {
+                Ok(credential) => self.send(endpoint, fields, &credential).await,
+                Err(fault) => Err(fault.into()),
+            })
+        };
+        match tokio::time::timeout(remaining, retry).await {
+            Ok(None) => outcome,
+            Ok(Some(second)) => second,
+            Err(_) => Err(OAuthClientError::Request(EgressError::Timeout)),
         }
-        let credential = self.credential().await?;
-        self.send(endpoint, fields, &credential).await
+    }
+
+    const fn request_timeout(&self) -> Duration {
+        self.client.options().request_timeout()
     }
 
     async fn credential(&self) -> Result<Credential, ClientAuthError> {

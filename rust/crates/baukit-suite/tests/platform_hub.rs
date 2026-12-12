@@ -8,7 +8,10 @@ use axum::{
     response::{IntoResponse, Response},
     routing::post,
 };
-use baukit_config::{Secret, Validate};
+use baukit_auth::client_auth::ClientAuth;
+use baukit_config::{
+    BaukitConfig, ConfigLoader, Environment, LiveSecret, PollOutcome, Secret, Validate,
+};
 use baukit_egress::{AddressPolicy, EgressOptions, GuardedClient};
 use baukit_resilience::ManualClock;
 use baukit_suite::platform::*;
@@ -162,13 +165,13 @@ impl MockHub {
             token: None,
             token_url: Some(format!("{}{TOKEN_PATH}", self.base)),
             client_id: None,
-            client_secret: Some(Secret::new(SECRET.into())),
+            client_auth: Some(secret_post(SECRET)),
         }
     }
     fn static_config(&self, token: &str) -> HubClientConfig {
         HubClientConfig {
             api_url: format!("{}/api", self.base),
-            token: Some(Secret::new(token.into())),
+            token: Some(LiveSecret::fixed(Secret::new(token.into()))),
             ..HubClientConfig::default()
         }
     }
@@ -191,6 +194,12 @@ impl MockHub {
             Arc::new(Arc::<ManualClock>::clone(&clock)),
         )?;
         Ok((Arc::new(client), clock))
+    }
+}
+
+fn secret_post(secret: &str) -> ClientAuth {
+    ClientAuth::ClientSecretPost {
+        client_secret: LiveSecret::fixed(Secret::new(secret.to_owned())),
     }
 }
 
@@ -601,7 +610,15 @@ async fn hub_client_settings_are_validated() -> TestResult {
             ..hub.config()
         },
         HubClientConfig {
-            client_secret: Some(Secret::new(String::new())),
+            client_auth: Some(secret_post("")),
+            ..hub.config()
+        },
+        HubClientConfig {
+            client_auth: Some(ClientAuth::None),
+            ..hub.config()
+        },
+        HubClientConfig {
+            client_auth: None,
             ..hub.config()
         },
         HubClientConfig {
@@ -644,6 +661,34 @@ async fn static_service_token_is_the_bearer_without_a_token_request() -> TestRes
 }
 
 #[tokio::test]
+async fn a_rotated_service_token_is_the_next_bearer() -> TestResult {
+    let hub = MockHub::start().await?;
+    let directory = tempfile::TempDir::new()?;
+    let token_file = directory.path().join("HUB_APP__TOKEN");
+    std::fs::write(&token_file, "sbsvc_old")?;
+    std::fs::write(
+        directory.path().join("HUB_APP__API_URL"),
+        format!("{}/api", hub.base),
+    )?;
+    let (config, reloader): (BaukitConfig<HubClientConfig>, _) =
+        ConfigLoader::new("hub-app", Environment::Production)?
+            .secrets_dir(directory.path())
+            .load_reloadable()?;
+    let client = HubClient::new(&config.product, "hebkit", guarded()?)?;
+    let credits = HubCredits::new(Arc::new(client));
+    hub.state.script(&["creditBalance", "creditBalance"]);
+    for token in ["sbsvc_old", "sbsvc_new"] {
+        std::fs::write(&token_file, token)?;
+        let changed = matches!(reloader.poll(), PollOutcome::Changed(_));
+        assert_eq!(changed, token == "sbsvc_new");
+        credits.balance(SUBJECT).await?;
+        let bearer = hub.state.requests().pop().and_then(|r| r.authorization);
+        assert_eq!(bearer, Some(format!("Bearer {token}")));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn static_service_token_maps_401_to_unauthorized_without_retry() -> TestResult {
     let hub = MockHub::start().await?;
     let token = placeholder_service_token();
@@ -674,7 +719,7 @@ async fn hub_client_requires_exactly_one_credential_mode() -> TestResult {
     assert!(hub.static_config(&token).validate().is_ok());
     assert!(HubClient::new(&hub.static_config(&token), "hebkit", guarded()?).is_ok());
     let both = HubClientConfig {
-        token: Some(Secret::new(token.clone())),
+        token: Some(LiveSecret::fixed(Secret::new(token.clone()))),
         ..hub.config()
     };
     let neither = HubClientConfig {

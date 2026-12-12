@@ -649,7 +649,6 @@ version = "0.44.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
- "base64 0.23.1",
  "baukit-auth",
  "baukit-config",
  "baukit-core",

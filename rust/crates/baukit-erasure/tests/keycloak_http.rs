@@ -6,9 +6,10 @@ use axum::{
     extract::State,
     http::{StatusCode, header},
     response::IntoResponse,
-    routing::post,
+    routing::{get, post},
 };
-use baukit_config::Secret;
+use baukit_auth::client_auth::ClientAuth;
+use baukit_config::{LiveSecret, Secret};
 use baukit_erasure::{
     IdentityAccountDeleter, IdentityDeletionError, KeycloakAccountDeleter, KeycloakDeletionConfig,
 };
@@ -99,7 +100,9 @@ fn adapter(server: &Server) -> Result<KeycloakAccountDeleter, IdentityDeletionEr
         base_url: server.base.clone(),
         realm: "test".into(),
         client_id: "backend".into(),
-        client_secret: Secret::new("test-secret".into()),
+        client_auth: ClientAuth::ClientSecretPost {
+            client_secret: LiveSecret::fixed(Secret::new("test-secret".into())),
+        },
         allow_local_http: true,
     })
 }
@@ -269,5 +272,39 @@ async fn unexplained_not_found_and_failed_probe_never_count_as_deleted()
     );
     assert!(adapter.probe().await.is_err());
     assert_eq!(provider.delete_calls.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_probe_fails_when_keycloak_does_not_list_the_client_auth_method()
+-> Result<(), Box<dyn Error>> {
+    for (methods, expected) in [
+        (json!(["client_secret_basic", "client_secret_post"]), Ok(())),
+        (
+            json!(["client_secret_basic"]),
+            Err(IdentityDeletionError::Permanent),
+        ),
+    ] {
+        let provider = Arc::new(Provider::default());
+        let document = json!({"token_endpoint_auth_methods_supported": methods});
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let base = format!("http://{}", listener.local_addr()?);
+        let router = Router::new()
+            .route("/realms/test/protocol/openid-connect/token", post(token))
+            .route(
+                "/realms/test/.well-known/openid-configuration",
+                get(move || async move { Json(document) }),
+            )
+            .with_state(Arc::clone(&provider));
+        let server = Server {
+            base,
+            task: tokio::spawn(async move { axum::serve(listener, router).await }),
+        };
+        assert_eq!(adapter(&server)?.probe().await, expected);
+        assert_eq!(
+            provider.token_calls.load(Ordering::SeqCst),
+            usize::from(expected.is_ok())
+        );
+    }
     Ok(())
 }

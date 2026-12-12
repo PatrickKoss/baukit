@@ -8,13 +8,13 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
     time::Duration,
 };
 
-use axum::http::StatusCode;
+use axum::{Router, http::StatusCode, routing::post};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use baukit_auth::client_auth::{
     ClientAuth, ClientAuthError, OAuthClient, OAuthClientError, OAuthErrorCode,
@@ -170,6 +170,10 @@ struct Deployment {
 
 impl Deployment {
     fn start(secret: &str) -> Self {
+        Self::start_with(secret, client)
+    }
+
+    fn start_with(secret: &str, client: impl FnOnce(ClientAuth) -> OAuthClient) -> Self {
         let directory = TempDir::new().expect("directory");
         write_secret(directory.path(), secret);
         fs::write(directory.path().join(METHOD_FILE), "client_secret_post").expect("method");
@@ -326,12 +330,11 @@ fn the_method_must_be_in_the_discovery_document() {
         methods.iter().map(|method| (*method).to_owned()).collect()
     };
     let all = list(&[
-        "none",
         "client_secret_basic",
         "client_secret_post",
         "private_key_jwt",
     ]);
-    for auth in [&ClientAuth::None, &basic, &post, &assertion] {
+    for auth in [&basic, &post, &assertion] {
         let name = auth.method();
         assert!(auth.check_supported(Some(&all)).is_ok(), "{name}");
         assert!(auth.check_supported(Some(&[])).is_err(), "{name}");
@@ -341,11 +344,79 @@ fn the_method_must_be_in_the_discovery_document() {
             "{name}"
         );
     }
+    for supported in [None, Some([].as_slice()), Some(all.as_slice())] {
+        assert!(ClientAuth::None.check_supported(supported).is_ok());
+    }
     let own_name_only = list(&["client_assertion_file"]);
     let error = assertion
         .check_supported(Some(&own_name_only))
         .expect_err("not a registered method");
     assert!(error.to_string().contains("private_key_jwt"), "{error}");
+}
+
+#[test]
+fn only_a_client_with_a_credential_is_confidential() {
+    let (_directory, assertion) = assertion_file(ASSERTION);
+    for auth in [
+        ClientAuth::ClientSecretBasic {
+            client_secret: fixed(SECRET),
+        },
+        ClientAuth::ClientSecretPost {
+            client_secret: fixed(SECRET),
+        },
+        assertion,
+    ] {
+        assert!(auth.check_confidential().is_ok(), "{}", auth.method());
+    }
+    assert!(matches!(
+        ClientAuth::None.check_confidential(),
+        Err(ClientAuthError::PublicClient)
+    ));
+    let empty = ClientAuth::ClientSecretPost {
+        client_secret: fixed(""),
+    };
+    assert!(matches!(
+        empty.check_confidential(),
+        Err(ClientAuthError::EmptySecret)
+    ));
+}
+
+#[tokio::test]
+async fn both_attempts_share_one_request_timeout() {
+    const TIMEOUT: Duration = Duration::from_secs(2);
+    const ANSWER_DELAY: Duration = Duration::from_millis(1200);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&calls);
+    let refuse_slowly = post(move || async move {
+        seen.fetch_add(1, Ordering::SeqCst);
+        tokio::time::sleep(ANSWER_DELAY).await;
+        (StatusCode::UNAUTHORIZED, INVALID_CLIENT)
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let address = listener.local_addr().expect("address");
+    let endpoint = Url::parse(&format!("http://{address}/token")).expect("url");
+    let app = Router::new().route("/token", refuse_slowly);
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    let deployment = Deployment::start_with("old", |auth| {
+        let options = EgressOptions::default()
+            .with_policy(AddressPolicy::AllowLoopback)
+            .with_request_timeout(TIMEOUT)
+            .and_then(|options| options.with_error_body_limit(4096))
+            .expect("options");
+        let egress = GuardedClient::new("idp", options).expect("client");
+        OAuthClient::new(egress, CLIENT_ID, auth).expect("OAuth client")
+    });
+    deployment.rotate("new");
+    let error = deployment
+        .client
+        .post_form(&endpoint, GRANT)
+        .await
+        .expect_err("the second attempt runs out of time");
+    assert!(
+        matches!(error, OAuthClientError::Request(EgressError::Timeout)),
+        "{error:?}"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]

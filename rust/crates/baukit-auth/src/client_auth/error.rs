@@ -15,6 +15,12 @@ pub enum ClientAuthError {
     /// The egress client drops error bodies, so `invalid_client` cannot be recognized.
     #[error("the egress client of an OAuth client needs an error body limit")]
     ErrorBodiesDisabled,
+    /// The request needs a client that proves its identity, and the method is `none`.
+    #[error("the client authentication method none does not prove the client's identity")]
+    PublicClient,
+    /// The client secret is empty.
+    #[error("the OAuth client secret is empty")]
+    EmptySecret,
     /// The authorization server does not list the configured method.
     #[error(
         "the authorization server does not support the client authentication method {method}: \

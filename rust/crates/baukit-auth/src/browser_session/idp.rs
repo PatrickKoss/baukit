@@ -1,15 +1,12 @@
 use std::{fmt, sync::Arc, time::Duration};
 
-use axum::http::{
-    HeaderMap, HeaderValue, StatusCode,
-    header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE},
-};
-use base64::{Engine as _, engine::general_purpose::STANDARD};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header::ACCEPT};
 use baukit_egress::{EgressError, EgressRequest, GuardedClient};
 use serde::Deserialize;
-use url::{Url, form_urlencoded};
+use url::Url;
 use zeroize::Zeroizing;
 
+use crate::client_auth::{ClientAuthError, OAuthClient, OAuthClientError, OAuthErrorCode};
 use crate::startup::{RetryFailure, loggable_url, retry_within};
 use crate::{OidcConfig, OidcVerifier, VerificationError};
 
@@ -80,6 +77,9 @@ pub enum IdpError {
     InvalidGrant,
     #[error("the IdP is unavailable")]
     Unavailable(#[source] EgressError),
+    /// The client's credential or registration is at fault, not the grant.
+    #[error("the IdP did not accept this OAuth client")]
+    ClientRefused(#[source] OAuthClientError),
     #[error("the IdP signing keys are unavailable")]
     KeysUnavailable(#[source] VerificationError),
     #[error("the IdP response is invalid: {0}")]
@@ -125,6 +125,7 @@ struct DiscoveryDocument {
     jwks_uri: String,
     revocation_endpoint: Option<String>,
     end_session_endpoint: Option<String>,
+    token_endpoint_auth_methods_supported: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -138,11 +139,9 @@ struct TokenResponse {
 
 /// OIDC token client that sends every request through [`GuardedClient`].
 pub struct OidcTokenClient {
-    client: GuardedClient,
+    client: OAuthClient,
     id_tokens: IdTokenVerifier,
     issuer: String,
-    client_id: String,
-    client_secret: Option<Zeroizing<String>>,
     token_endpoint: Url,
     revocation_endpoint: Option<Url>,
     end_session_endpoint: Option<Url>,
@@ -154,7 +153,7 @@ impl fmt::Debug for OidcTokenClient {
         formatter
             .debug_struct("OidcTokenClient")
             .field("issuer", &self.issuer)
-            .field("client_id", &self.client_id)
+            .field("client", &self.client)
             .finish_non_exhaustive()
     }
 }
@@ -178,6 +177,9 @@ pub enum IdpDiscoveryError {
     /// The discovery document names another issuer.
     #[error("OIDC discovery document names another issuer")]
     IssuerMismatch,
+    /// The IdP does not support the configured client authentication method.
+    #[error(transparent)]
+    ClientAuth(#[from] ClientAuthError),
     /// Discovery kept failing with transient errors until the startup budget ran out.
     #[error("OIDC discovery at {discovery_url} did not succeed within the startup budget")]
     BudgetExhausted {
@@ -235,6 +237,9 @@ impl OidcTokenClient {
         if document.issuer != config.issuer_text {
             return Err(IdpDiscoveryError::IssuerMismatch);
         }
+        config
+            .client_auth
+            .check_supported(document.token_endpoint_auth_methods_supported.as_deref())?;
         let parse =
             |value: String| Url::parse(&value).map_err(|_| IdpDiscoveryError::InvalidDocument);
         let jwks_uri = parse(document.jwks_uri)?;
@@ -248,11 +253,9 @@ impl OidcTokenClient {
             config.request_timeout,
         )?;
         Ok(Arc::new(Self {
-            client,
+            client: OAuthClient::new(client, &config.client_id, config.client_auth.clone())?,
             id_tokens,
             issuer: document.issuer,
-            client_id: config.client_id.clone(),
-            client_secret: config.client_secret.clone(),
             token_endpoint: parse(document.token_endpoint)?,
             revocation_endpoint: document.revocation_endpoint.map(parse).transpose()?,
             end_session_endpoint: document.end_session_endpoint.map(parse).transpose()?,
@@ -260,42 +263,12 @@ impl OidcTokenClient {
         }))
     }
 
-    fn form_request(&self, url: Url, fields: &[(&str, &str)]) -> EgressRequest {
-        let mut body = form_urlencoded::Serializer::new(String::new());
-        for (name, value) in fields {
-            body.append_pair(name, value);
-        }
-        body.append_pair("client_id", &self.client_id);
-        let mut headers = json_accept();
-        headers.insert(
-            CONTENT_TYPE,
-            HeaderValue::from_static("application/x-www-form-urlencoded"),
-        );
-        if let Some(authorization) = self.basic_authorization() {
-            headers.insert(AUTHORIZATION, authorization);
-        }
-        EgressRequest::post(url)
-            .with_headers(headers)
-            .with_body(Zeroizing::new(body.finish()).as_bytes().to_vec())
-    }
-
-    fn basic_authorization(&self) -> Option<HeaderValue> {
-        let secret = self.client_secret.as_ref()?;
-        let encode =
-            |value: &str| form_urlencoded::byte_serialize(value.as_bytes()).collect::<String>();
-        let credentials = Zeroizing::new(format!("{}:{}", encode(&self.client_id), encode(secret)));
-        let mut value = HeaderValue::from_str(&format!(
-            "Basic {}",
-            STANDARD.encode(credentials.as_bytes())
-        ))
-        .ok()?;
-        value.set_sensitive(true);
-        Some(value)
-    }
-
     async fn token_request(&self, fields: &[(&str, &str)]) -> Result<TokenSet, IdpError> {
-        let request = self.form_request(self.token_endpoint.clone(), fields);
-        let response = self.client.execute(request).await.map_err(token_error)?;
+        let response = self
+            .client
+            .post_form(&self.token_endpoint, fields)
+            .await
+            .map_err(request_error)?;
         let tokens: TokenResponse = serde_json::from_slice(response.body())
             .map_err(|_| IdpError::InvalidResponse("token response is not valid JSON"))?;
         if tokens.access_token.is_empty() || tokens.expires_in == 0 {
@@ -322,12 +295,25 @@ fn json_accept() -> HeaderMap {
     headers
 }
 
-fn token_error(error: EgressError) -> IdpError {
-    match &error {
-        EgressError::Status { status, .. } if *status == StatusCode::BAD_REQUEST => {
-            IdpError::InvalidGrant
+/// A `400` ends the session, except when its error code blames the client.
+fn request_error(error: OAuthClientError) -> IdpError {
+    match error {
+        OAuthClientError::Rejected {
+            error: OAuthErrorCode::UnauthorizedClient | OAuthErrorCode::UnsupportedGrantType,
+            ..
+        } => IdpError::ClientRefused(error),
+        OAuthClientError::Rejected {
+            status: StatusCode::BAD_REQUEST,
+            ..
         }
-        _ => IdpError::Unavailable(error),
+        | OAuthClientError::Request(EgressError::Status {
+            status: StatusCode::BAD_REQUEST,
+            ..
+        }) => IdpError::InvalidGrant,
+        OAuthClientError::Request(error) => IdpError::Unavailable(error),
+        OAuthClientError::Rejected { .. }
+        | OAuthClientError::Credential(_)
+        | OAuthClientError::ClientRefused { .. } => IdpError::ClientRefused(error),
     }
 }
 
@@ -356,20 +342,19 @@ impl IdentityProvider for OidcTokenClient {
     }
 
     async fn revoke(&self, refresh_token: &str) -> Result<(), IdpError> {
-        let Some(endpoint) = self.revocation_endpoint.clone() else {
+        let Some(endpoint) = &self.revocation_endpoint else {
             return Ok(());
         };
-        let request = self.form_request(
-            endpoint,
-            &[
-                ("token", refresh_token),
-                ("token_type_hint", "refresh_token"),
-            ],
-        );
         self.client
-            .execute(request)
+            .post_form(
+                endpoint,
+                &[
+                    ("token", refresh_token),
+                    ("token_type_hint", "refresh_token"),
+                ],
+            )
             .await
-            .map_err(IdpError::Unavailable)?;
+            .map_err(request_error)?;
         Ok(())
     }
 
@@ -381,7 +366,7 @@ impl IdentityProvider for OidcTokenClient {
         let mut url = self.end_session_endpoint.clone()?;
         {
             let mut query = url.query_pairs_mut();
-            query.append_pair("client_id", &self.client_id);
+            query.append_pair("client_id", self.client.client_id());
             if let Some(id_token) = id_token {
                 query.append_pair("id_token_hint", id_token);
             }

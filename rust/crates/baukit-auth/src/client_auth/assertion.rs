@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{io, path::Path};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use baukit_core::clock::Timestamp;
@@ -16,7 +16,7 @@ pub(super) struct Assertion {
 
 impl Assertion {
     pub(super) async fn read(path: &Path) -> Result<Self, ClientAuthError> {
-        let content = tokio::fs::read_to_string(path)
+        let content = read_published(path)
             .await
             .map(Zeroizing::new)
             .map_err(|error| ClientAuthError::AssertionFile {
@@ -40,6 +40,17 @@ impl Assertion {
 
     pub(super) const fn unverified_expiry(&self) -> Timestamp {
         self.unverified_expiry
+    }
+}
+
+/// The kubelet replaces a projected volume by swapping a symlink and then deletes the old
+/// directory. A lookup that followed the old link ends in `NotFound`, so it starts over once.
+async fn read_published(path: &Path) -> io::Result<String> {
+    match tokio::fs::read_to_string(path).await {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            tokio::fs::read_to_string(path).await
+        }
+        outcome => outcome,
     }
 }
 

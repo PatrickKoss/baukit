@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Breaking: `KeycloakDeletionConfig::client_auth` replaces `client_secret` and takes any `baukit_auth::client_auth::ClientAuth` but `none`. The old field sent the secret in the form, which is `client_secret_post`. The probe returns `IdentityDeletionError::Permanent` when the realm's discovery document does not list the method. The `keycloak` feature enables `baukit-auth/client-auth`. See `docs/migrations/oauth-client-auth.md`.
+- Breaking: `ApiDeletionConfig::api_key` is a `LiveSecret`. The Clerk and WorkOS deleters read it for each request, so a rotated key needs no restart.
+
 ## [0.44.0] - 2026-12-12
 
 - Breaking: `ErasureService` drives the saga through the new `ErasureStore` port, with an associated `UnitOfWork` that the receipt, fence, lock and job calls share. `ErasureService<D, A, S>` takes the store last and defaults it to `PostgresErasureStore`; `PostgresErasureService<D, A, C>` names the PostgreSQL service with a clock. `ProductErasure::erase` takes `&mut PgUnitOfWork` instead of `&mut PgConnection`; call `work.connection()` for the transaction. `ProductErasure<U>` and `DynProductErasure<U>` take the unit of work type. `IdentityDeletionHandler` is generic over the store.

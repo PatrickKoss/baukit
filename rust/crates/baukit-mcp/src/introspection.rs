@@ -3,10 +3,8 @@ use baukit_telemetry::MetricLabel;
 use std::{collections::BTreeMap, time::Duration};
 
 use aws_lc_rs::digest;
-use axum::http::{HeaderMap, HeaderValue, header};
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-use baukit_config::Secret;
-use baukit_egress::{AddressPolicy, AllowedEndpoint, EgressOptions, EgressRequest, GuardedClient};
+use baukit_auth::client_auth::{ClientAuth, OAuthClient};
+use baukit_egress::{AddressPolicy, AllowedEndpoint, EgressOptions, GuardedClient};
 use serde::Deserialize;
 use tokio::{sync::Mutex, time::Instant};
 use url::Url;
@@ -21,12 +19,7 @@ const MAX_CACHE_TTL: Duration = Duration::from_secs(30);
 const MAX_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_CACHE_CAPACITY: usize = 4096;
 const MAX_RESPONSE_BYTES: usize = 32 * 1024;
-
-fn encode_client_credential(value: &str) -> String {
-    let mut encoded = url::form_urlencoded::Serializer::new(String::new());
-    encoded.append_key_only(value);
-    encoded.finish()
-}
+const ERROR_BODY_LIMIT: usize = 4096;
 
 fn introspection_client(
     endpoint: &Url,
@@ -38,6 +31,7 @@ fn introspection_client(
         .with_policy(AddressPolicy::OnlyEndpoint(allowed))
         .with_request_timeout(timeout)
         .and_then(|options| options.with_max_response_bytes(MAX_RESPONSE_BYTES))
+        .and_then(|options| options.with_error_body_limit(ERROR_BODY_LIMIT))
         .map_err(|_| McpConfigError::Invalid("invalid introspection egress options"))?;
     GuardedClient::new("mcp-introspection", options)
         .map_err(|_| McpConfigError::Invalid("cannot build introspection client"))
@@ -47,7 +41,10 @@ fn introspection_client(
 pub struct KeycloakIntrospectionConfig {
     pub issuer: String,
     pub client_id: String,
-    pub client_secret: Secret<String>,
+    /// How that client authenticates. `none` is refused, because Keycloak answers only
+    /// confidential clients.
+    pub client_auth: ClientAuth,
+    /// Bounds the whole check, including a repetition with a rotated client secret.
     pub timeout: Duration,
     /// Zero disables caching for per-request revocation checks. Maximum: 30 seconds.
     pub cache_ttl: Duration,
@@ -58,12 +55,12 @@ impl KeycloakIntrospectionConfig {
     pub fn new(
         issuer: impl Into<String>,
         client_id: impl Into<String>,
-        client_secret: Secret<String>,
+        client_auth: ClientAuth,
     ) -> Self {
         Self {
             issuer: issuer.into(),
             client_id: client_id.into(),
-            client_secret,
+            client_auth,
             timeout: DEFAULT_TIMEOUT,
             cache_ttl: DEFAULT_CACHE_TTL,
             cache_capacity: DEFAULT_CACHE_CAPACITY,
@@ -82,7 +79,7 @@ impl KeycloakIntrospectionConfig {
 pub struct KeycloakIntrospectionPolicy {
     config: KeycloakIntrospectionConfig,
     endpoint: Url,
-    client: GuardedClient,
+    client: OAuthClient,
     cache: Mutex<BTreeMap<[u8; 32], CacheEntry>>,
 }
 
@@ -105,12 +102,12 @@ impl KeycloakIntrospectionPolicy {
     /// # Errors
     ///
     /// [`McpConfigError::Invalid`] for an issuer that is not HTTPS (or loopback HTTP) without
-    /// credentials, query or fragment, empty client credentials, a timeout, cache TTL or
+    /// credentials, query or fragment, an empty client id or secret, the method `none`, a timeout, cache TTL or
     /// capacity outside the documented bounds, or when the egress client cannot be built.
     pub fn new(config: KeycloakIntrospectionConfig) -> Result<Self, McpConfigError> {
         crate::config::endpoint(&config.issuer)?;
         if config.client_id.is_empty()
-            || config.client_secret.expose().is_empty()
+            || config.client_auth.check_confidential().is_err()
             || config.timeout.is_zero()
             || config.timeout > MAX_TIMEOUT
             || config.cache_ttl > MAX_CACHE_TTL
@@ -125,7 +122,12 @@ impl KeycloakIntrospectionPolicy {
             "{}/protocol/openid-connect/token/introspect",
             config.issuer.trim_end_matches('/')
         ))?;
-        let client = introspection_client(&endpoint, config.timeout)?;
+        let client = OAuthClient::new(
+            introspection_client(&endpoint, config.timeout)?,
+            &config.client_id,
+            config.client_auth.clone(),
+        )
+        .map_err(|_| McpConfigError::Invalid("cannot build introspection client"))?;
         Ok(Self {
             endpoint,
             config,
@@ -135,31 +137,11 @@ impl KeycloakIntrospectionPolicy {
     }
 
     async fn fetch(&self, token: &str) -> Result<Introspection, PolicyDenial> {
-        let credentials = format!(
-            "{}:{}",
-            encode_client_credential(&self.config.client_id),
-            encode_client_credential(self.config.client_secret.expose())
-        );
-        let mut authorization =
-            HeaderValue::from_str(&format!("Basic {}", STANDARD.encode(credentials)))
-                .map_err(|_| PolicyDenial::Unavailable)?;
-        authorization.set_sensitive(true);
-        let mut headers = HeaderMap::new();
-        headers.insert(header::AUTHORIZATION, authorization);
-        headers.insert(
-            header::CONTENT_TYPE,
-            HeaderValue::from_static("application/x-www-form-urlencoded"),
-        );
-        let body = url::form_urlencoded::Serializer::new(String::new())
-            .append_pair("token", token)
-            .append_pair("token_type_hint", "access_token")
-            .finish();
         let response = self
             .client
-            .execute(
-                EgressRequest::post(self.endpoint.clone())
-                    .with_headers(headers)
-                    .with_body(body),
+            .post_form(
+                &self.endpoint,
+                &[("token", token), ("token_type_hint", "access_token")],
             )
             .await
             .map_err(|_| PolicyDenial::Unavailable)?;
@@ -268,11 +250,12 @@ mod tests {
     use axum::{
         Router,
         extract::State,
-        http::{HeaderMap, StatusCode},
+        http::{HeaderMap, StatusCode, header},
         response::IntoResponse,
         routing::post,
     };
     use baukit_auth::OidcVerifier;
+    use baukit_config::{LiveSecret, Secret};
     use baukit_test::MockOidcServer;
     use serde_json::{Value, json};
     use std::{
@@ -300,6 +283,12 @@ mod tests {
         assert!(form.contains_key("token"));
         state.calls.fetch_add(1, Ordering::SeqCst);
         state.response.lock().await.clone()
+    }
+
+    fn basic(secret: &str) -> ClientAuth {
+        ClientAuth::ClientSecretBasic {
+            client_secret: LiveSecret::fixed(Secret::new(secret.to_owned())),
+        }
     }
 
     async fn principal() -> Result<VerifiedPrincipal, Box<dyn Error>> {
@@ -351,7 +340,7 @@ mod tests {
         let mut config = KeycloakIntrospectionConfig::new(
             format!("http://{}", listener.local_addr()?),
             "resource",
-            Secret::new("secret".to_owned()),
+            basic("secret"),
         );
         config.cache_ttl = Duration::ZERO;
         let policy = KeycloakIntrospectionPolicy::new(config)?;
@@ -470,7 +459,7 @@ mod tests {
         let mut config = KeycloakIntrospectionConfig::new(
             format!("http://{}", listener.local_addr()?),
             "resource",
-            Secret::new("secret".to_owned()),
+            basic("secret"),
         );
         let ttl = Duration::from_secs(5);
         config.cache_ttl = ttl;
@@ -523,11 +512,8 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn cache_is_bounded_expires_without_sliding_and_can_be_disabled()
     -> Result<(), Box<dyn Error>> {
-        let mut config = KeycloakIntrospectionConfig::new(
-            "http://127.0.0.1",
-            "resource",
-            Secret::new("secret".to_owned()),
-        );
+        let mut config =
+            KeycloakIntrospectionConfig::new("http://127.0.0.1", "resource", basic("secret"));
         config.cache_capacity = 2;
         let policy = KeycloakIntrospectionPolicy::new(config)?;
         let result: Introspection = serde_json::from_value(active())?;
@@ -565,7 +551,7 @@ mod tests {
         let policy = KeycloakIntrospectionPolicy::new(KeycloakIntrospectionConfig::new(
             format!("http://{}", listener.local_addr()?),
             "resource",
-            Secret::new("secret".into()),
+            basic("secret"),
         ))?;
         let (_, tokens) = InMemoryApiTokenStore::with_service();
         let issued = tokens
@@ -610,7 +596,7 @@ mod tests {
         let config = KeycloakIntrospectionConfig::new(
             format!("http://{}", listener.local_addr()?),
             "resource:client",
-            Secret::new("secret +%".to_owned()),
+            basic("secret +%"),
         );
         let policy = KeycloakIntrospectionPolicy::new(config)?;
         let app = Router::new().route(
@@ -645,7 +631,7 @@ mod tests {
         let mut config = KeycloakIntrospectionConfig::new(
             format!("http://{}", listener.local_addr()?),
             "resource",
-            Secret::new("secret".to_owned()),
+            basic("secret"),
         );
         config.timeout = Duration::from_millis(20);
         let policy = KeycloakIntrospectionPolicy::new(config)?;
@@ -681,7 +667,7 @@ mod tests {
         let config = KeycloakIntrospectionConfig::new(
             format!("http://{}", listener.local_addr()?),
             "resource",
-            Secret::new("secret".to_owned()),
+            basic("secret"),
         );
         let policy = KeycloakIntrospectionPolicy::new(config)?;
         let counted = Arc::clone(&calls);
@@ -738,12 +724,17 @@ mod tests {
                 MAX_CACHE_CAPACITY + 1,
             ),
         ] {
-            let mut config =
-                KeycloakIntrospectionConfig::new(issuer, id, Secret::new(secret.to_owned()));
+            let mut config = KeycloakIntrospectionConfig::new(issuer, id, basic(secret));
             config.timeout = Duration::from_secs(timeout);
             config.cache_ttl = Duration::from_secs(ttl);
             config.cache_capacity = capacity;
             assert!(KeycloakIntrospectionPolicy::new(config).is_err());
         }
+        let public = KeycloakIntrospectionConfig::new(
+            "https://identity.example",
+            "resource",
+            ClientAuth::None,
+        );
+        assert!(KeycloakIntrospectionPolicy::new(public).is_err());
     }
 }

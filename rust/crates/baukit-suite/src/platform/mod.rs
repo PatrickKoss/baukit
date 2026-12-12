@@ -13,6 +13,7 @@ mod hub;
 mod hub_request;
 #[cfg(feature = "hub-stand-in")]
 pub mod hub_stand_in;
+mod hub_token;
 #[cfg(feature = "postgres")]
 mod inbox_trace;
 mod membership_trace;

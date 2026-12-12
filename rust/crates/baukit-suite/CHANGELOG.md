@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Breaking: `HubClientConfig::client_auth` replaces `client_secret` and takes any `baukit_auth::client_auth::ClientAuth` but `none`. The old field sent the secret in the form, which is `client_secret_post`. The `platform` feature enables `baukit-auth/client-auth`. See `docs/migrations/oauth-client-auth.md`.
+- Breaking: `HubClientConfig::token` is a `LiveSecret`. Each request reads the current value, so a rotated service token needs no restart.
+
 ## [0.44.0] - 2026-12-12
 
 ## [0.43.2] - 2026-12-12

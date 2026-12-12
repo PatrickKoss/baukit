@@ -721,12 +721,17 @@ The egress client needs an error body limit, because the OAuth error code is in 
 
 When the server answers `invalid_client` to a secret, the client rereads the secret files and sends
 the request once more if the secret changed. Requests that the server refuses at the same time share
-the reread. An unchanged secret is not sent again, and neither is an assertion.
+the reread. An unchanged secret is not sent again, and neither is an assertion. Both attempts share one
+request timeout, so a caller never waits longer than the egress client's `request_timeout`. A refused
+client and a credential that cannot be used are logged as warnings with the client id, the method and
+the reason.
 
 `client_assertion_file` reads the file for each request, so a renewed token needs no reload. An
 expired assertion is not sent and gives `ClientAuthError::AssertionExpired`. The check compares the
 `exp` claim with the local clock and allows no difference. It does not verify the token; the server
-does that. A missing or broken file fails the first request that needs it, not the startup.
+does that. A missing or broken file fails the first request that needs it, not the startup. A missing
+file is looked up a second time, because the kubelet deletes the old directory of a projected volume
+while a reader may still follow the old link.
 
 The client sends `client_id` along with the assertion. RFC 7521 makes it optional because the subject
 of the assertion names the client. The subject of a Kubernetes token is the ServiceAccount and not the
@@ -735,6 +740,17 @@ client id, so the request states both.
 If you read the server's discovery document, pass its `token_endpoint_auth_methods_supported` to
 `ClientAuth::check_supported` at startup. Without that list, RFC 8414 allows only
 `client_secret_basic`. `client_assertion_file` needs `private_key_jwt` in the list.
+
+`none` always passes that check. Servers accept public clients without naming `none`: Keycloak lists it
+only with its CIMD feature on. A strict check would stop web logins that work.
+
+`ClientAuth::check_confidential` refuses `none` and an empty secret. Call it where the endpoint serves
+only confidential clients, such as introspection and the `client_credentials` grant.
+
+The browser session uses this client for its token requests. Set the method with
+`BrowserSessionConfig::with_client_auth`; the default is `none`. Discovery fails with
+`IdpDiscoveryError::ClientAuth` when the IdP does not list the method. When the IdP refuses the client,
+a refresh answers 503 and keeps the session, because the user's grant is still good.
 
 ## ID tokens and secret comparisons
 

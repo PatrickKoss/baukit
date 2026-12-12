@@ -29,6 +29,7 @@ trace-validation = [
     "baukit-telemetry/trace-validation",
 ]
 browser-session = [
+  "client-auth",
   "sqlx-postgres",
   "dep:baukit-credential-vault",
   "dep:psl",

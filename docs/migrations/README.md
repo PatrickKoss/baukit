@@ -7,6 +7,8 @@ crates and packages your product uses.
 
 1. Code that matches on `StartupError::BudgetExhausted { first, .. }` gets `Option<Box<E>>` instead of
    `Option<E>`. See [startup-budget-and-postgres-timeouts.md](startup-budget-and-postgres-timeouts.md).
+2. Replace the client secret settings of the browser session, Keycloak deletion, MCP introspection and
+   the hub client with a client authentication method. See [oauth-client-auth.md](oauth-client-auth.md).
 
 ## Upgrading 0.34 to the next release
 
