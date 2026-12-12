@@ -135,8 +135,8 @@ image's digest-pinned nginx base; k3d imports it, so it has no registry digest o
 These cases back the reliability claims in the hardening plan (R1, R2) and the reliability plan (FX3).
 
 - `tests/api-disruption` installs two echo API replicas behind Traefik. `edge-load.sh` starts a loader
-  pod (the echo image, with `hostAliases` pointing the ingress host at the Traefik ClusterIP) that
-  requests the host over HTTPS about eight times a second and prints a summary. An image tag change
+  pod (the echo image, with the Traefik ClusterIP as `EDGE_IP`) that requests the host over HTTPS about
+  eight times a second and prints a summary. An image tag change
   from `echo:local` to `echo:next` (both tags `run.sh` imports) must finish with zero failed
   requests. A force-deleted replica skips the preStop drain, so up to `kill_shed_budget` (12)
   requests may fail before Traefik drops its endpoint, and the replacement must become ready.
