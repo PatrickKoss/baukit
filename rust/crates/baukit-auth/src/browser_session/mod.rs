@@ -19,13 +19,13 @@
 //! use baukit_auth::browser_session::{
 //!     self, BrowserSessionConfig, BrowserSessionRateLimiter, BrowserSessionState,
 //! };
-//! use baukit_credential_vault::CredentialCipher;
+//! use baukit_credential_vault::managed::{ManagedKeys, PostgresKeyRingStore};
 //! use baukit_http::HttpOptions;
 //! use sqlx::PgPool;
 //!
 //! # async fn example(
 //! #     pool: PgPool,
-//! #     cipher: CredentialCipher,
+//! #     keys: ManagedKeys<PostgresKeyRingStore>,
 //! #     limiter: impl BrowserSessionRateLimiter,
 //! # ) -> Result<(), Box<dyn std::error::Error>> {
 //! let mut http = HttpOptions::default().with_allowed_origins(["https://app.example.com"])?;
@@ -35,10 +35,9 @@
 //!     "orders-web",
 //!     "orders-session",
 //!     "https://api.example.com",
-//!     cipher,
 //! )?
 //! .with_redirect_uris(["https://app.example.com/auth/callback"]);
-//! let state = BrowserSessionState::discover(config, &http, pool, limiter).await?;
+//! let state = BrowserSessionState::discover(config, &http, pool, keys, limiter).await?;
 //! let _app: Router = Router::new().merge(browser_session::router(state));
 //! # Ok(())
 //! # }
@@ -55,6 +54,7 @@ mod rate_limit;
 #[cfg(test)]
 mod redirect_tests;
 mod router;
+mod rows;
 mod service;
 mod store;
 mod trace;
@@ -66,6 +66,8 @@ pub mod fuzzing;
 mod protocol_tests;
 #[cfg(test)]
 mod record_tests;
+#[cfg(test)]
+mod ring_tests;
 #[cfg(test)]
 mod tests;
 
@@ -79,6 +81,7 @@ pub use router::{
     BROWSER_SESSION_HEADER, BROWSER_SESSION_PATH_PREFIX, BrowserSessionError, BrowserSessionState,
     router,
 };
+pub use rows::BrowserSessionRows;
 pub use store::{erase_subject_browser_sessions, purge_browser_sessions};
 pub use trace::{SessionTrace, SessionTraceError};
 
@@ -92,3 +95,17 @@ pub const POSTGRES_BROWSER_SESSIONS_MIGRATION_SQL: &str =
 /// [`POSTGRES_BROWSER_SESSIONS_MIGRATION_SQL`].
 pub const POSTGRES_BROWSER_SESSION_RECORD_IDS_MIGRATION_SQL: &str =
     include_str!("../../migrations/0003_baukit_auth_browser_session_record_ids.sql");
+
+/// Adds the managed data key to each row and drops the tokens of ended rows. Copy it after
+/// [`POSTGRES_BROWSER_SESSION_RECORD_IDS_MIGRATION_SQL`] and after the data key table of
+/// baukit-credential-vault.
+pub const POSTGRES_BROWSER_SESSION_DATA_KEYS_MIGRATION_SQL: &str =
+    include_str!("../../migrations/0004_baukit_auth_browser_session_data_keys.sql");
+
+/// Validates the constraints of [`POSTGRES_BROWSER_SESSION_DATA_KEYS_MIGRATION_SQL`].
+pub const POSTGRES_BROWSER_SESSION_DATA_KEYS_VALIDATE_MIGRATION_SQL: &str =
+    include_str!("../../migrations/0005_baukit_auth_browser_session_data_keys_validate.sql");
+
+/// Creates the index of the rows of each data key, outside a transaction.
+pub const POSTGRES_BROWSER_SESSION_DATA_KEY_INDEX_MIGRATION_SQL: &str =
+    include_str!("../../migrations/0006_baukit_auth_browser_session_data_key_index.sql");

@@ -132,7 +132,7 @@ struct Machine<'a> {
 
 impl<'a> Machine<'a> {
     async fn new(seed: u64, sink: &'a SelectedTraceSink) -> Result<Self, TestError> {
-        let store = Arc::new(MemoryStore::default());
+        let store = Arc::new(MemoryStore::new().await?);
         let idp = Arc::new(ReuseDetectingIdp::default());
         let state = BrowserSessionState::from_parts(
             local_config()?.with_insecure_local_cookie(true),
@@ -304,7 +304,7 @@ struct Browser3 {
 
 impl Browser3 {
     async fn new(seed: u64, trace: SessionTrace) -> Result<Self, TestError> {
-        let store = Arc::new(MemoryStore::default());
+        let store = Arc::new(MemoryStore::new().await?);
         let idp = Arc::new(ReuseDetectingIdp::default());
         let clock = Arc::new(FakeClock::new());
         let state = BrowserSessionState::from_parts(

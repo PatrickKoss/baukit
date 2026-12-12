@@ -4,8 +4,9 @@ use aws_lc_rs::{
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use baukit_credential_vault::{
-    CredentialCipher, CredentialSecrets, CredentialVaultError, EncryptedCredentials,
-    EncryptedField, NONCE_LENGTH, SealedCredentials,
+    CredentialCipher, CredentialSecrets, CredentialVaultError, EncryptedField, NONCE_LENGTH,
+    SealedCredentials,
+    managed::{ManagedKeyError, RingKeys},
 };
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -85,98 +86,116 @@ pub(crate) fn aad_scope(row_id: Uuid, subject: &str) -> Uuid {
     Uuid::from_bytes(scope)
 }
 
-/// Secrets of one row, sealed as one vault v2 record.
-pub(crate) struct SealedRow {
+/// The tokens of one row before they are sealed.
+#[derive(Clone, Copy)]
+pub(crate) struct Tokens<'a> {
+    pub(crate) refresh_token: &'a str,
+    pub(crate) id_token: Option<&'a str>,
+    pub(crate) grace_access_token: Option<&'a str>,
+}
+
+/// The tokens of one row, sealed as one vault record. Each holds its nonce and ciphertext.
+#[derive(Clone)]
+pub(crate) struct SealedTokens {
     pub(crate) key_version: i32,
     pub(crate) record_id: Uuid,
-    pub(crate) fields: BTreeMap<&'static str, Vec<u8>>,
+    pub(crate) refresh_token: Vec<u8>,
+    pub(crate) id_token: Option<Vec<u8>>,
+    pub(crate) grace_access_token: Option<Vec<u8>>,
+}
+
+impl SealedTokens {
+    fn from_record(record: &SealedCredentials) -> Result<Self, CryptoError> {
+        let packed = |name: &'static str| record.fields.get(name).map(pack);
+        Ok(Self {
+            key_version: record.key_version,
+            record_id: record.record_id,
+            refresh_token: packed(REFRESH_TOKEN_FIELD)
+                .ok_or(CryptoError::MissingField(REFRESH_TOKEN_FIELD))?,
+            id_token: packed(ID_TOKEN_FIELD),
+            grace_access_token: packed(GRACE_ACCESS_TOKEN_FIELD),
+        })
+    }
+
+    fn record(&self, row_id: Uuid, subject: &str) -> Result<SealedCredentials, CryptoError> {
+        let mut fields = BTreeMap::new();
+        for (name, packed) in [
+            (REFRESH_TOKEN_FIELD, Some(&self.refresh_token)),
+            (ID_TOKEN_FIELD, self.id_token.as_ref()),
+            (GRACE_ACCESS_TOKEN_FIELD, self.grace_access_token.as_ref()),
+        ] {
+            if let Some(packed) = packed {
+                fields.insert(name.to_owned(), unpack(packed)?);
+            }
+        }
+        Ok(SealedCredentials {
+            scope_id: aad_scope(row_id, subject),
+            record_id: self.record_id,
+            fields,
+            key_version: self.key_version,
+        })
+    }
 }
 
 pub(crate) fn seal(
     cipher: &CredentialCipher,
     row_id: Uuid,
     subject: &str,
-    fields: &[(&'static str, &str)],
-) -> Result<SealedRow, CryptoError> {
+    tokens: Tokens<'_>,
+) -> Result<SealedTokens, CryptoError> {
     let mut secrets = CredentialSecrets::new();
-    for (name, value) in fields {
-        secrets
-            .insert(*name, value.as_bytes().to_vec())
-            .map_err(CryptoError::Vault)?;
+    for (name, token) in [
+        (REFRESH_TOKEN_FIELD, Some(tokens.refresh_token)),
+        (ID_TOKEN_FIELD, tokens.id_token),
+        (GRACE_ACCESS_TOKEN_FIELD, tokens.grace_access_token),
+    ] {
+        if let Some(token) = token {
+            secrets
+                .insert(name, token.as_bytes().to_vec())
+                .map_err(CryptoError::Vault)?;
+        }
     }
     let record = cipher
         .seal_record(aad_scope(row_id, subject), &secrets)
         .map_err(CryptoError::Vault)?;
-    let mut sealed = BTreeMap::new();
-    for (name, _) in fields {
-        let field = record.fields.get(*name).ok_or(CryptoError::Vault(
-            CredentialVaultError::InvalidConfiguration,
-        ))?;
-        let mut packed = field.nonce.clone();
-        packed.extend_from_slice(&field.ciphertext);
-        sealed.insert(*name, packed);
-    }
-    Ok(SealedRow {
-        key_version: record.key_version,
-        record_id: record.record_id,
-        fields: sealed,
-    })
+    SealedTokens::from_record(&record)
 }
 
-/// Opens one token of a row. Rows with a record id open as one v2 record, so a
-/// dropped or replaced column fails; rows without one use the v1 per-field path.
+/// Seals the tokens of a row with the active key. `None` when they do not open.
+pub(crate) fn seal_again(
+    keys: &RingKeys,
+    row_id: Uuid,
+    subject: &str,
+    tokens: &SealedTokens,
+) -> Result<Option<SealedTokens>, ManagedKeyError> {
+    let Ok(record) = tokens.record(row_id, subject) else {
+        return Ok(None);
+    };
+    Ok(keys
+        .seal_again(&record)?
+        .and_then(|record| SealedTokens::from_record(&record).ok()))
+}
+
+/// Opens one token of a row. The tokens open as one record, so a dropped or replaced column fails.
 pub(crate) fn open(
     cipher: &CredentialCipher,
     row: &SessionRow,
     name: &'static str,
 ) -> Result<Zeroizing<String>, CryptoError> {
-    let scope_id = aad_scope(row.id, &row.subject);
-    let secrets = match row.record_id {
-        Some(record_id) => cipher.open_record(&SealedCredentials {
-            scope_id,
-            record_id,
-            fields: unpack_all(row)?,
-            key_version: row.key_version,
-        }),
-        None => cipher.decrypt(&EncryptedCredentials {
-            scope_id,
-            fields: BTreeMap::from([(name.to_owned(), unpack(column(row, name)?)?)]),
-            key_version: row.key_version,
-        }),
-    }
-    .map_err(CryptoError::Vault)?;
-    let value = secrets
-        .get(name)
-        .ok_or(CryptoError::Vault(CredentialVaultError::DecryptionFailed))?;
+    let tokens = row.tokens.as_ref().ok_or(CryptoError::MissingField(name))?;
+    let secrets = cipher
+        .open_record(&tokens.record(row.id, &row.subject)?)
+        .map_err(CryptoError::Vault)?;
+    let value = secrets.get(name).ok_or(CryptoError::MissingField(name))?;
     let text = std::str::from_utf8(value)
         .map_err(|_| CryptoError::Vault(CredentialVaultError::DecryptionFailed))?;
     Ok(Zeroizing::new(text.to_owned()))
 }
 
-fn columns(row: &SessionRow) -> [(&'static str, Option<&[u8]>); 3] {
-    [
-        (REFRESH_TOKEN_FIELD, Some(row.refresh_token.as_slice())),
-        (ID_TOKEN_FIELD, row.id_token.as_deref()),
-        (GRACE_ACCESS_TOKEN_FIELD, row.grace_access_token.as_deref()),
-    ]
-}
-
-fn column<'a>(row: &'a SessionRow, name: &'static str) -> Result<&'a [u8], CryptoError> {
-    columns(row)
-        .into_iter()
-        .find(|(field, _)| *field == name)
-        .and_then(|(_, packed)| packed)
-        .ok_or(CryptoError::MissingField(name))
-}
-
-fn unpack_all(row: &SessionRow) -> Result<BTreeMap<String, EncryptedField>, CryptoError> {
-    let mut fields = BTreeMap::new();
-    for (name, packed) in columns(row) {
-        if let Some(packed) = packed {
-            fields.insert(name.to_owned(), unpack(packed)?);
-        }
-    }
-    Ok(fields)
+fn pack(field: &EncryptedField) -> Vec<u8> {
+    let mut packed = field.nonce.clone();
+    packed.extend_from_slice(&field.ciphertext);
+    packed
 }
 
 fn unpack(packed: &[u8]) -> Result<EncryptedField, CryptoError> {

@@ -28,7 +28,7 @@ fn family(node: &str, name: &str, otel: &[(&str, &str)]) -> Vec<(String, String)
 #[tokio::test]
 async fn sign_in_rotations_and_a_revoking_replay_export_their_steps() -> TestResult {
     let capture = TraceCapture::install();
-    let harness = harness(FakeIdp::default())?;
+    let harness = harness(FakeIdp::default()).await?;
     async {
         let first = signed_in(&harness).await?;
         let second = rotated_cookie(&harness, &first).await?;
@@ -75,7 +75,7 @@ async fn sign_in_rotations_and_a_revoking_replay_export_their_steps() -> TestRes
 #[tokio::test]
 async fn a_lost_rotation_recovers_the_unused_head() -> TestResult {
     let capture = TraceCapture::install();
-    let harness = harness(FakeIdp::default())?;
+    let harness = harness(FakeIdp::default()).await?;
     async {
         let first = signed_in(&harness).await?;
         rotated_cookie(&harness, &first).await?;

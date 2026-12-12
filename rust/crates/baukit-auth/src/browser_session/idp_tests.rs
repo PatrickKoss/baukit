@@ -12,8 +12,6 @@ use axum::{
     response::IntoResponse,
     routing::{get, post},
 };
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-use baukit_credential_vault::CredentialCipher;
 use baukit_egress::EgressError;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
@@ -39,16 +37,9 @@ fn config_for_issuer(
     issuer: &str,
     internal_origin: Option<&str>,
 ) -> Result<BrowserSessionConfig, TestError> {
-    let cipher = CredentialCipher::parse(&format!("1:{}", STANDARD.encode([9_u8; 32])))?;
-    let config = BrowserSessionConfig::new(
-        issuer,
-        "web",
-        "acme-session",
-        "http://localhost:8080",
-        cipher,
-    )?
-    .with_insecure_local_cookie(true)
-    .with_redirect_uris(["http://localhost:5173/"]);
+    let config = BrowserSessionConfig::new(issuer, "web", "acme-session", "http://localhost:8080")?
+        .with_insecure_local_cookie(true)
+        .with_redirect_uris(["http://localhost:5173/"]);
     match internal_origin {
         Some(origin) => Ok(config.with_internal_issuer(&format!("{origin}/realms/test"))?),
         None => Ok(config),
