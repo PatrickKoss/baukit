@@ -3,6 +3,7 @@ kind: Kustomization
 resources:
   - pod-security-oci-repository.yaml
   - pod-security-release.yaml
+  - policies/copy-database-credentials.yaml
   - policies/disallow-default-namespace.yaml
   - policies/disallow-latest-image-tag.yaml
   - policies/disallow-sa-token-automount.yaml
@@ -11,12 +12,14 @@ resources:
   - policies/generate-tenant-defaults.yaml
   - policies/restrict-tenant-container-max.yaml
   - policies/protect-operations-ports.yaml
+  - policies/protect-platform-database-credentials.yaml
   - policies/protect-tenant-metrics-proxy.yaml
   - policies/require-baukit-labels.yaml
   - policies/require-container-resources.yaml
   - policies/require-image-digest.yaml
   - policies/require-probes.yaml
   - policies/require-psa-labels.yaml
+  - policies/resync-database-credentials.yaml
   - policies/restrict-cluster-admin-binding.yaml
   - policies/restrict-image-registries-tenants.yaml
   - policies/restrict-image-registries.yaml

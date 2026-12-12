@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 import yaml
+from test_flux_tenancy import by_kind, rendered
 
 PLATFORM = Path(__file__).resolve().parent.parent
 POSTGRES = PLATFORM / "postgres-cluster"
@@ -32,11 +33,6 @@ def documents(path: Path) -> list[dict]:
     return [doc for doc in yaml.safe_load_all(path.read_text()) if isinstance(doc, dict)]
 
 
-def uncommented(path: Path) -> str:
-    example = path.read_text().split("\n#\n", 1)[1]
-    return "\n".join(line.removeprefix("#").removeprefix(" ") for line in example.splitlines())
-
-
 class PostgresTenantIsolationTest(unittest.TestCase):
     def test_cluster_rejects_tenants_outside_their_database(self) -> None:
         (cluster,) = documents(POSTGRES / "cluster.yaml")
@@ -50,11 +46,10 @@ class PostgresTenantIsolationTest(unittest.TestCase):
         kustomization = yaml.safe_load((POSTGRES / "kustomization.yaml").read_text())
         self.assertIn("tenant-group.yaml", kustomization["resources"])
 
-    def test_example_owner_joins_the_group_and_its_database_role(self) -> None:
-        example = uncommented(POSTGRES / "product-database.example.yaml")
-        docs = [doc for doc in yaml.safe_load_all(example) if doc]
-        (database,) = [doc for doc in docs if doc["kind"] == "Database"]
-        roles = {doc["spec"]["name"]: doc["spec"] for doc in docs if doc["kind"] == "DatabaseRole"}
+    def test_component_owner_joins_the_group_and_its_database_role(self) -> None:
+        docs = rendered(PLATFORM / "lint/tenant-database-universe")
+        (database,) = by_kind(docs, "Database")
+        roles = {doc["spec"]["name"]: doc["spec"] for doc in by_kind(docs, "DatabaseRole")}
         name = database["spec"]["name"]
         self.assertFalse(roles[name]["login"])
         owner = roles[database["spec"]["owner"]]
@@ -94,10 +89,10 @@ class PostgresTenantIsolationTest(unittest.TestCase):
         ]
         self.assertEqual(initdb["postInitApplicationSQL"], expected)
 
-    def test_example_documents_the_same_owner_timeouts(self) -> None:
-        example = (POSTGRES / "product-database.example.yaml").read_text()
+    def test_component_documents_the_same_owner_timeouts(self) -> None:
+        readme = (PLATFORM / "components/tenant-database/README.md").read_text()
         for name, seconds in config_timeouts().items():
-            self.assertIn(f"ALTER ROLE product_owner SET {name} = '{seconds}s'", example)
+            self.assertIn(f"ALTER ROLE shop_owner SET {name} = '{seconds}s'", readme)
 
     def test_pooler_timeouts_sit_above_the_role_timeouts(self) -> None:
         (pooler,) = documents(POSTGRES / "pooler.yaml")

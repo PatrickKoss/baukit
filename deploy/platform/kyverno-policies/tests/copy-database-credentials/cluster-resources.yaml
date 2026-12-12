@@ -1,0 +1,52 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: ClusterResource
+metadata:
+  name: postgres
+spec:
+  crds:
+  - crds/databaserole.yaml
+  resources:
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: shop-owner-password
+      namespace: postgres
+      resourceVersion: '41'
+    type: kubernetes.io/basic-auth
+    data:
+      username: c2hvcA==
+      password: czI=
+      pgpass: YWxs
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: news-owner-password
+      namespace: postgres
+      resourceVersion: '51'
+    type: kubernetes.io/basic-auth
+    data:
+      username: bmV3cw==
+      password: bjI=
+      pgpass: YWxs
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: late-owner-password
+      namespace: postgres
+      resourceVersion: '61'
+    type: kubernetes.io/basic-auth
+    data:
+      username: bGF0ZQ==
+      password: bDI=
+      pgpass: YWxs
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: stray-owner-password
+      namespace: postgres
+      resourceVersion: '71'
+    type: kubernetes.io/basic-auth
+    data:
+      username: c3RyYXk=
+      password: eDI=
+      pgpass: YWxs

@@ -31,7 +31,7 @@ spec:
       owner: product_owner
       secret:
         name: product-db-credentials
-      # Tenant role settings, as in product-database.example.yaml. PgBouncer drops the
+      # Tenant role settings, as in components/tenant-database/README.md. PgBouncer drops the
       # client's startup options, so the role carries baukit-config's default timeouts.
       postInitApplicationSQL:
         - ALTER ROLE product_owner CONNECTION LIMIT 25

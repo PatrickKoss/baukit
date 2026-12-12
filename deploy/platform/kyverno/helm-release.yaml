@@ -130,6 +130,10 @@ spec:
     backgroundController:
       image:
         tag: "v1.20.0@sha256:c72df38320a48fc9de10f9d23d087a117853bb08207b7f60f6d1e8457fb3ddb7"
+      # The longest wait for a database password whose copy was missed (resync-database-credentials).
+      extraEnvVars:
+        - name: BACKGROUND_SCAN_INTERVAL
+          value: 10m
       replicas: 1
       podDisruptionBudget:
         enabled: true

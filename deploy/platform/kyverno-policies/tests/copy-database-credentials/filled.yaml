@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: platform-db-shop-owner
+  namespace: shop
+type: Opaque
+data:
+  username: c2hvcA==
+  password: czI=
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: platform-db-news-owner
+  namespace: news
+type: Opaque
+data:
+  username: bmV3cw==
+  password: bjI=

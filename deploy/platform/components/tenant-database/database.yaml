@@ -1,0 +1,55 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: product-database
+  namespace: postgres
+spec:
+  cluster:
+    name: postgres-cluster
+  name: product
+  login: false
+  superuser: false
+  createdb: false
+  createrole: false
+  databaseRoleReclaimPolicy: retain
+---
+# The owner joins baukit_tenants and the role named like the database, so the cluster's pg_hba
+# admits it to that database and rejects it on every other one. connectionLimit caps the owner at 25
+# connections: 12 through the pooler (max_db_connections) and 13 direct ones for the worker,
+# migrations and LISTEN.
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: product-owner
+  namespace: postgres
+  annotations:
+    baukit.dev/credentials-namespace: product
+spec:
+  cluster:
+    name: postgres-cluster
+  name: product_owner
+  login: true
+  superuser: false
+  createdb: false
+  createrole: false
+  connectionLimit: 25
+  inRoles:
+    - baukit_tenants
+    - product
+  databaseRoleReclaimPolicy: retain
+  password:
+    mode: generate
+    duration: 720h
+    renewBefore: 168h
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: product
+  namespace: postgres
+spec:
+  cluster:
+    name: postgres-cluster
+  name: product
+  owner: product_owner
+  databaseReclaimPolicy: retain

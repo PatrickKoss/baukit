@@ -1,0 +1,13 @@
+# copy-database-credentials reads the DatabaseRole that names a password's version and its tenant.
+# Rights on Secrets come only from components/tenant-database, one Role per Secret.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: baukit-kyverno-database-role-view
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+    rbac.kyverno.io/aggregate-to-background-controller: "true"
+rules:
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [databaseroles]
+    verbs: [get, list, watch]

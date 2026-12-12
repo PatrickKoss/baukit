@@ -1,0 +1,37 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: shop-owner
+  namespace: postgres
+  annotations:
+    baukit.dev/credentials-namespace: shop
+status:
+  secretResourceVersion: '41'
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: news-owner
+  namespace: postgres
+  annotations:
+    baukit.dev/credentials-namespace: news
+status:
+  secretResourceVersion: '51'
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: late-owner
+  namespace: postgres
+  annotations:
+    baukit.dev/credentials-namespace: late
+status:
+  secretResourceVersion: '60'
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: stray-owner
+  namespace: postgres
+status:
+  secretResourceVersion: '71'

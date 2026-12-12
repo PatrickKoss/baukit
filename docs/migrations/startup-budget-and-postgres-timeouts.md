@@ -93,7 +93,7 @@ psql "host=postgres-cluster-rw.postgres dbname=product user=product_owner sslmod
 ```
 
 Set `connectionLimit: 25` on the owner's `DatabaseRole`, as
-`deploy/platform/postgres-cluster/product-database.example.yaml` shows. The pooler takes at most 12 of
+`deploy/platform/components/tenant-database` does. The pooler takes at most 12 of
 them (`max_db_connections`), which leaves 13 direct connections for one worker pod, migrations and an
 operator.
 

@@ -78,7 +78,7 @@ on different nodes with a PDB of `maxUnavailable: 1`.
 | PgBouncer `reserve_pool_size` | 2 | `pooler.yaml` |
 | PgBouncer `max_db_connections` per database | 12 | `pooler.yaml` |
 | PgBouncer `max_client_conn` | 500 | `pooler.yaml` |
-| Tenant owner `connectionLimit` | 25 | `product-database.example.yaml` |
+| Tenant owner `connectionLimit` | 25 | `components/tenant-database` |
 | Keycloak pool (`KC_DB_POOL_MAX_SIZE`) | 10 | `keycloak/statefulset.yaml` |
 | Keycloak owner `connectionLimit` | 12 | `keycloak/database.yaml` |
 | PostgreSQL `max_connections` | 150 | `cluster.yaml` |
@@ -104,7 +104,7 @@ cannot forward those to a shared server connection, so the pooler lists
 `options` in `ignore_startup_parameters` and the owner role carries the same
 values through `ALTER ROLE ... SET`. `cluster.yaml` sets them for the bootstrap
 owner in `postInitApplicationSQL`; every other tenant owner sets them on itself
-once over a direct connection, as `product-database.example.yaml` shows, so
+once over a direct connection, as the README of `components/tenant-database` shows, so
 nothing execs into the `postgres` namespace. An API that overrides a
 timeout in its config gets the role's value through the pooler. The worker and
 migrations run on direct connections to `postgres-cluster-rw`, where startup
@@ -180,9 +180,9 @@ that must be replaced.
 
 The initial `Cluster.spec.bootstrap.initdb` pair encodes the convention as the
 placeholder database `product`, owner `product_owner`, and overlay-owned
-`product-db-credentials` Secret. For every subsequent product, copy
-`product-database.example.yaml` into the overlay and create two `DatabaseRole`
-objects plus one `Database`. Standalone `DatabaseRole` resources are CNPG's
+`product-db-credentials` Secret. For every subsequent product, stamp
+[`components/tenant-database`](../components/tenant-database/README.md), which creates two `DatabaseRole`
+objects, one `Database` and the copy of the password. Standalone `DatabaseRole` resources are CNPG's
 GitOps-oriented role API; retain policies keep deleting a Kubernetes object from
 silently deleting a production role or database. Application migrations still
 own schemas and tables.
@@ -210,13 +210,38 @@ host all      +baukit_tenants all reject
 
 A member of `baukit_tenants` (`tenant-group.yaml`) gets in only where the
 database name equals a role it belongs to, and is rejected everywhere else.
-That is why the example creates a `NOLOGIN` role named like the database and
+That is why the component creates a `NOLOGIN` role named like the database and
 lists both it and `baukit_tenants` in the owner's `inRoles`. An owner without
 `baukit_tenants` falls through to CNPG's default line and reaches every
 database that still admits `PUBLIC`, so consumers should check the pair in CI.
 The bootstrap `product_owner`, `keycloak_owner`, `streaming_replica` and the local `postgres`
 superuser are not tenants and keep their access. CNPG reloads `pg_hba` without
 a restart.
+
+## Password rotation
+
+CNPG generates the password of every owner that `components/tenant-database` creates. It sets a new one
+30 days after the last, 7 days before the old one expires, and Kyverno copies it into the product's
+namespace. No one writes these passwords into Git. The component's README has the copy, its longest
+waits and the steps for offboarding. Rotate at once with the annotation
+`cnpg.io/rotatePassword` on the `DatabaseRole`.
+
+A rotation is not free of errors. Open connections survive it, but PostgreSQL refuses new logins until the pods
+have the new file, which took 33 to 87 seconds in a measurement through the pooler.
+
+Two logins stay static. The bootstrap owner's `product-db-credentials` also creates the cluster and logs
+in to the restored one, so an `initdb` and a restore need it before any `DatabaseRole` exists. Keycloak reads
+`keycloak-db-credentials` only when it starts. Change either in the overlay.
+
+### Another PostgreSQL
+
+baukit's services need none of this to follow a rotation. They need the login in two files,
+`<PREFIX>__DATABASE__CREDENTIALS__USERNAME` and `__PASSWORD`, and something that replaces the files. For a
+managed PostgreSQL that is the provider's rotation plus External Secrets Operator, for a self-hosted one
+your own job, and outside Kubernetes a process that writes the directory. The app chart takes any Secret
+with the keys `username` and `password` in `backing.postgres.passwordSecretRef.name`. Keep the old password
+valid until every pod has read the new one, or switch between two roles that take turns. Otherwise new
+connections fail in between.
 
 ## Restore proof
 

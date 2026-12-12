@@ -545,6 +545,14 @@ else
   status=1
 fi
 
+# The database, owner role and credential copy a platform repository stamps per product.
+printf '==> tenant database universe: kustomize build\n'
+if kustomize build "$platform_dir/lint/tenant-database-universe" >"$rendered_dir/overlay-tenant-database-universe.yaml"; then
+  ((rendered_overlays += 1))
+else
+  status=1
+fi
+
 # The image scan and the image-digest convention rule read the Flux install platform-up applies.
 # shellcheck source=deploy/platform/flux-lockdown.sh
 . "$platform_dir/flux-lockdown.sh"

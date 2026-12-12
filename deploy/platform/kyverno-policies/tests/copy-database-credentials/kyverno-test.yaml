@@ -1,0 +1,24 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: copy-database-credentials
+policies:
+  - ../../policies/copy-database-credentials.yaml
+resources:
+  - roles.yaml
+targetResources:
+  - copies.yaml
+clusterResources:
+  - cluster-resources.yaml
+results:
+  - isMutatingPolicy: true
+    policy: copy-database-credentials
+    kind: Secret
+    resources: [shop/platform-db-shop-owner, news/platform-db-news-owner]
+    patchedResources: filled.yaml
+    result: pass
+  - isMutatingPolicy: true
+    policy: copy-database-credentials
+    kind: Secret
+    resources: [late/platform-db-late-owner, news/platform-db-stray-owner]
+    result: skip
