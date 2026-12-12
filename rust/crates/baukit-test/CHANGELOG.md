@@ -10,6 +10,7 @@ All notable changes to `baukit-test` are documented here.
 - `MockOidcServer` serves an introspection endpoint and lists it in discovery.
 - `MockOidcServer::trust_assertion_issuer` accepts client assertions of another issuer. The server checks the signature, issuer, audience, subject and expiry.
 - `rotate_client_secret`, `rotate_client_secret_with_overlap` and `retire_previous_client_secret` rotate a registered secret. `set_wrong_secret_answer` makes the token endpoint answer a wrong secret as Keycloak does, with 401 and `unauthorized_client`.
+- `KeycloakTestContainer::set_client_secret` changes a client secret in the running realm. `KeycloakTestError::UnknownClient` is new.
 - `REDIS_IMAGE_TAG` and `reserve_host_port` are public, for tests that start their own Redis topology.
 
 ### Changed
