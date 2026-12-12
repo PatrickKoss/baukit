@@ -3,7 +3,7 @@ use crate::{
     domain::{SUITE_JOB_TYPES, SuiteLink},
     ports::{SuiteErasureLinks, SuiteStoreError},
 };
-use baukit_erasure::ProductErasure;
+use baukit_erasure::{PgUnitOfWork, ProductErasure};
 use sqlx::PgConnection;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -47,7 +47,8 @@ impl<O: SuiteErasureOwnerLookup, E: ProductErasure> PostgresSuiteErasure<O, E> {
 }
 impl<O: SuiteErasureOwnerLookup, E: ProductErasure> ProductErasure for PostgresSuiteErasure<O, E> {
     #[tracing::instrument(skip_all, err(level = "warn"))]
-    async fn erase(&self, connection: &mut PgConnection, subject: &str) -> Result<(), sqlx::Error> {
+    async fn erase(&self, work: &mut PgUnitOfWork, subject: &str) -> Result<(), sqlx::Error> {
+        let connection = work.connection();
         if let Some(owner) = self
             .owners
             .owner_in_transaction(connection, subject)
@@ -61,7 +62,7 @@ impl<O: SuiteErasureOwnerLookup, E: ProductErasure> ProductErasure for PostgresS
                 .await?;
             self.store.erase_owner(connection, owner).await?;
         }
-        self.product.erase(connection, subject).await
+        self.product.erase(work, subject).await
     }
 }
 impl<O: SuiteErasureOwnerLookup, E: ProductErasure> SuiteErasureLinks

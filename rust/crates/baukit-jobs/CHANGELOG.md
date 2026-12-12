@@ -4,6 +4,8 @@ All notable changes to `baukit-jobs` are documented here.
 
 ## [Unreleased]
 
+- `MemoryJobStore::delete`, `release_pending` and `owns_lease` let an in-memory erasure store delete a reserved job, return it to pending and check a lease inside its own unit of work.
+
 ## [0.43.1] - 2026-12-12
 
 ## [0.43.0] - 2026-12-11

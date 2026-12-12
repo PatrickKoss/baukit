@@ -165,7 +165,7 @@ port implementations and catalog constants:
 # impl ProductErasure for PostgresProfileErasure {
 #     async fn erase(
 #         &self,
-#         _connection: &mut PgConnection,
+#         _work: &mut baukit_erasure::PgUnitOfWork,
 #         _subject: &str,
 #     ) -> Result<(), sqlx::Error> {
 #         Ok(())

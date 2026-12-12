@@ -204,7 +204,7 @@ impl Event {
 
 /// The always-on half of every ErasureSaga step: one `baukit::protocol` span
 /// event with the provider's answer and the saga state, never the subject.
-fn protocol(event: Event) {
+pub(crate) fn protocol(event: Event) {
     let (node, name) = (event.node(), event.name());
     match event {
         Event::EraseCommit => {

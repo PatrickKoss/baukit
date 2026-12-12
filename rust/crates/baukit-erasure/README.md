@@ -56,12 +56,43 @@ let service = ErasureService::new(
 ```
 
 `ErasureService::erase` calls the product's `ProductErasure` implementation on
-that transaction, writes a keyed receipt and fence, and enqueues
+the store's unit of work, writes a keyed receipt and fence, and enqueues
 `identity.account.delete`. After commit it tries the provider once with a bounded
 timeout. Keep `inline_timeout` short: the call holds a job row lock and one pool
 connection. Its budget includes token acquisition and deletion. Inline failure
 warnings contain the operation ID and error class without the subject.
 Success returns a completed receipt; failure returns durable acceptance.
+
+## Storage port
+
+`ErasureService` drives the saga through the `ErasureStore` port. Its associated
+`UnitOfWork` is the transaction that the receipt, fence, subject lock and job writes
+share, and `ProductErasure::erase` gets it too. `PostgresErasureStore` uses
+`PgUnitOfWork`, whose `connection()` is the sqlx transaction:
+
+```rust
+# use baukit_erasure::{PgUnitOfWork, ProductErasure};
+struct Profiles;
+impl ProductErasure for Profiles {
+    async fn erase(&self, work: &mut PgUnitOfWork, subject: &str) -> Result<(), sqlx::Error> {
+        sqlx::query("DELETE FROM profiles WHERE subject = $1")
+            .bind(subject)
+            .execute(work.connection())
+            .await?;
+        Ok(())
+    }
+}
+```
+
+The `test-support` feature adds `MemoryErasureStore`, which stages writes in a
+`MemoryUnitOfWork` and applies them at commit. A product's memory rows change in
+`MemoryUnitOfWork::on_commit`. `tests/adapter_vs_fake.rs` runs generated streams of
+erase requests, same-key replays, concurrent erases and identity jobs against both stores
+and requires equal results and equal stored rows. The `MemoryErasureStore` docs list what
+the fake does not model.
+
+A failed operation is terminal: `complete` refuses it with `ErasureError::OperationFailed`,
+as `models/ErasureSaga` allows no step out of a failed job.
 
 ## Migrations
 

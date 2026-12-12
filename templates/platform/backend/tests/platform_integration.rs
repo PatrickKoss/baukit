@@ -233,17 +233,17 @@ async fn signed_fixture_event_reads_entitlements_and_retains_receipts() -> Resul
         .await?;
     assert_eq!(receipts, 2);
 {% if context.auth_enabled %}    use baukit_erasure::ProductErasure;
-    let mut tx = pool.begin().await?;
+    let mut tx = baukit_erasure::PgUnitOfWork::new(pool.begin().await?);
     {{ context.app_crate }}_postgres::PostgresProfileErasure::default()
         .erase(&mut tx, SUBJECT)
         .await?;
-    tx.rollback().await?;
+    tx.into_transaction().rollback().await?;
     assert_eq!(cache.revision(SUBJECT, PRODUCT).await?, 7);
-    let mut tx = pool.begin().await?;
+    let mut tx = baukit_erasure::PgUnitOfWork::new(pool.begin().await?);
     {{ context.app_crate }}_postgres::PostgresProfileErasure::default()
         .erase(&mut tx, SUBJECT)
         .await?;
-    tx.commit().await?;
+    tx.into_transaction().commit().await?;
     assert_eq!(cache.revision(SUBJECT, PRODUCT).await?, 0);
     assert!(cache.get(SUBJECT, PRODUCT, now).await?.is_none());
 {% endif %}    pool.close().await;

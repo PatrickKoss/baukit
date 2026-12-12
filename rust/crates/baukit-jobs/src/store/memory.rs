@@ -54,6 +54,34 @@ impl MemoryJobStore {
         self.rows().clone()
     }
 
+    /// Deletes the row of `job_id`, as a handler deletes a finished job's outbox row.
+    /// Returns whether the row existed.
+    pub fn delete(&self, job_id: Uuid) -> bool {
+        let mut rows = self.rows();
+        let before = rows.len();
+        rows.retain(|row| row.id != job_id);
+        rows.len() != before
+    }
+
+    /// Moves a pending job's `run_after` back to `at`, so a worker can claim it now.
+    /// Running and finished jobs keep theirs.
+    pub fn release_pending(&self, job_id: Uuid, at: Timestamp) {
+        let mut rows = self.rows();
+        if let Some(row) = rows
+            .iter_mut()
+            .find(|row| row.id == job_id && row.status == JobStatus::Pending)
+        {
+            row.run_after = row.run_after.min(at);
+        }
+    }
+
+    /// Whether `lease` still owns a running job that has no cancellation request.
+    pub fn owns_lease(&self, lease: &JobLease, now: Timestamp) -> bool {
+        self.rows()
+            .iter()
+            .any(|row| row.id == lease.job_id && owns(row, lease, now, false))
+    }
+
     fn rows(&self) -> MutexGuard<'_, Vec<Job>> {
         self.jobs.lock().unwrap_or_else(PoisonError::into_inner)
     }

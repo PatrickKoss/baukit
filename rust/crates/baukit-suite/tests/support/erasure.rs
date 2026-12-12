@@ -48,7 +48,12 @@ impl SuiteErasureOwnerLookup for SubjectOwners {
 struct SubjectDeletion;
 
 impl ProductErasure for SubjectDeletion {
-    async fn erase(&self, connection: &mut PgConnection, subject: &str) -> Result<(), sqlx::Error> {
+    async fn erase(
+        &self,
+        work: &mut baukit_erasure::PgUnitOfWork,
+        subject: &str,
+    ) -> Result<(), sqlx::Error> {
+        let connection = work.connection();
         sqlx::query("DELETE FROM users WHERE subject = $1")
             .bind(subject)
             .execute(connection)

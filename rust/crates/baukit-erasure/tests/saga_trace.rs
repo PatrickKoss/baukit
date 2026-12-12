@@ -35,7 +35,7 @@ use baukit_runtime::ShutdownToken;
 use baukit_trace::{SelectedTraceSink, TraceRun, TraceSink as _, trace_event};
 use jiff::Timestamp;
 use postgres_database::database;
-use sqlx::{PgConnection, PgPool};
+use sqlx::PgPool;
 use tokio::{
     sync::{mpsc, oneshot},
     task::JoinHandle,
@@ -137,7 +137,12 @@ impl GatedProduct {
 }
 
 impl ProductErasure for GatedProduct {
-    async fn erase(&self, connection: &mut PgConnection, subject: &str) -> Result<(), sqlx::Error> {
+    async fn erase(
+        &self,
+        work: &mut baukit_erasure::PgUnitOfWork,
+        subject: &str,
+    ) -> Result<(), sqlx::Error> {
+        let connection = work.connection();
         self.wait(Stage::Locked).await?;
         let deleted =
             sqlx::query_scalar("DELETE FROM product_rows WHERE subject = $1 RETURNING tag")
