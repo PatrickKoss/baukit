@@ -4,6 +4,14 @@ All notable changes to `baukit-credential-vault` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- The `managed-keys` feature keeps the data keys of a ring in PostgreSQL, wrapped by a root key, and
+  rotates them without a deploy. `ManagedKeys` seals and opens rows, `KeyRotation` is the loop, and
+  `SealedRows` and `KeyChangeLog` are the ports a product implements. The reference migration creates
+  `baukit_key_rings` and `baukit_data_keys`.
+- The `test-support` feature adds `MemoryKeyRingStore`, `MemorySealedRows` and `MemoryKeyChangeLog`.
+
 ## [0.44.0] - 2026-12-12
 
 ## [0.43.2] - 2026-12-12

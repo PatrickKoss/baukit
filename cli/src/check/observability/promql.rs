@@ -71,6 +71,12 @@ pub const CATALOG_METRICS: &[&str] = &[
     "secret_reloads_total",
     "secret_reload_rejected",
     "secret_reload_last_success_timestamp_seconds",
+    "data_key_age_seconds",
+    "data_key_rotation_overdue_seconds",
+    "data_key_rows",
+    "data_key_state_changes_total",
+    "data_key_unopenable_keys",
+    "data_key_unopenable_rows",
 ];
 
 /// `HISTOGRAM_METRICS` in check-metric-names.py.

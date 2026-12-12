@@ -53,7 +53,7 @@ impl Validate for ProductConfig {
 
 Generate a key with `openssl rand -base64 32` and set it through your app prefix, for example `ORDERS__CREDENTIAL_VAULT__KEYRING=1:<key>`. A malformed ring fails validation at startup.
 
-Then implement `CredentialVault` over your own table. `store` and `delete` take `owner_id` so the SQL can check ownership in the same statement. Use `seal_record` and `open_record` when an access token and refresh token must always open together, and store the returned `record_id` next to the fields. The crate README has the port skeleton and the rotation steps. Never derive `Debug` on a type that holds a decrypted field. `CredentialSecrets` implements neither `Debug` nor `Display`.
+Then implement `CredentialVault` over your own table. `store` and `delete` take `owner_id` so the SQL can check ownership in the same statement. Use `seal_record` and `open_record` when an access token and refresh token must always open together, and store the returned `record_id` next to the fields. The crate README has the port skeleton and the rotation steps. With the `managed-keys` feature the keys live in PostgreSQL and rotate without a deploy, see [Managed keys](../../rust/crates/baukit-credential-vault/README.md#managed-keys). Never derive `Debug` on a type that holds a decrypted field. `CredentialSecrets` implements neither `Debug` nor `Display`.
 
 ## Step 2: link the account with OAuth state
 

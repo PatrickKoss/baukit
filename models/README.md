@@ -15,7 +15,7 @@ interleaving of a small instance.
 | M-06 | [ErasureSaga](ErasureSaga/README.md) | `rust/crates/baukit-erasure` | F-40, F-42 | P-14, K-22, K-23 |
 | M-07 | [ClientAccountSwitch](ClientAccountSwitch/README.md) | `typescript/packages/data-contracts`, `api-runtime` | F-38, F-53, F-54 | C-02 |
 | M-08 | [MembershipCache](MembershipCache/README.md) | `rust/crates/baukit-suite/src/platform/plan_organization.rs` | F-39 | P-15 |
-| M-09 | [KeyRotation](KeyRotation/README.md) | `rust/crates/baukit-credential-vault`, not built yet | none | none yet |
+| M-09 | [KeyRotation](KeyRotation/README.md) | `rust/crates/baukit-credential-vault/src/managed` | none | credential vault tests |
 
 ## Config convention
 
@@ -24,7 +24,7 @@ The `models` CI step depends on file names, so keep to them.
 - `models/<Name>/<Name>.cfg` models the fixed design. TLC must finish with "No error has been found".
 - `models/<Name>/<Name>*_current.cfg` models today's code. TLC must report a violated invariant or
   property. A model may have several, one per finding, so each counterexample stays short. For a protocol
-  without code, such as KeyRotation, it models a design that must not be built.
+  that was modelled before its code, such as KeyRotation, it models a rejected design.
 - Anything else, such as `models/<Name>/residual/*.cfg`, is a reproduction kept for reference. CI does not
   run it. The model's README says what it shows.
 

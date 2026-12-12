@@ -14,17 +14,59 @@ readme = "README.md"
 [lints]
 workspace = true
 
+[features]
+default = []
+# Data keys in PostgreSQL, wrapped by a root key, and the loop that rotates them.
+managed-keys = [
+    "dep:baukit-core",
+    "dep:baukit-runtime",
+    "dep:baukit-telemetry",
+    "dep:baukit-trace",
+    "dep:jiff-sqlx",
+    "dep:sqlx",
+    "dep:tokio",
+]
+# `MemoryKeyRingStore`, held equal to PostgreSQL by `tests/adapter_vs_fake.rs`.
+test-support = ["managed-keys"]
+
 [dependencies]
 metrics.workspace = true
 tracing.workspace = true
 base64.workspace = true
 baukit-config.workspace = true
+baukit-core = { workspace = true, optional = true }
+baukit-runtime = { workspace = true, optional = true }
+baukit-telemetry = { workspace = true, optional = true }
+baukit-trace = { workspace = true, optional = true }
 aws-lc-rs.workspace = true
+jiff-sqlx = { workspace = true, optional = true }
 serde.workspace = true
+sqlx = { workspace = true, optional = true }
 thiserror.workspace = true
+tokio = { workspace = true, optional = true }
 uuid.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+baukit-core = { path = "../baukit-core" }
+baukit-runtime = { path = "../baukit-runtime" }
+baukit-test = { path = "../baukit-test", features = ["sqlx-postgres"] }
+jiff.workspace = true
+jiff-sqlx.workspace = true
 metrics-util.workspace = true
 proptest = "1.12.0"
+sqlx.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
+[[test]]
+name = "adapter_vs_fake"
+required-features = ["test-support"]
+
+[[test]]
+name = "managed_keys"
+required-features = ["test-support"]
+
+[[test]]
+name = "managed_keys_postgres"
+required-features = ["managed-keys"]

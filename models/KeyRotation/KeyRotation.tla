@@ -1,8 +1,11 @@
 ----------------------------- MODULE KeyRotation -----------------------------
 \* M-09: the data keys of one ring, rotated in PostgreSQL by any instance.
-\* Guards: rust/crates/baukit-credential-vault/src
+\* Guards: rust/crates/baukit-credential-vault/src/managed/keys.rs
+\* Guards: rust/crates/baukit-credential-vault/src/managed/rotation.rs
+\* Guards: rust/crates/baukit-credential-vault/src/managed/postgres.rs
+\* Guards: rust/crates/baukit-credential-vault/migrations/0001_baukit_data_keys.sql
 \* Mutant: models/KeyRotation/KeyRotation.tla: `![Active] = "retiring", ![plan.key] = "active"` -> `![plan.key] = "active"`
-\* Synced: e28cb26221bb223be57fd3933c11e62a6a4ac09e
+\* Synced: 4b9e4b02d5a2d367dd77eed90af50af48a36094f
 (* One key ring, instances that cache its keys, a rotation loop that any
    instance runs under the ring's row lock, writers that pause between
    choosing a key and storing a row. See README.md for the transactions an
@@ -83,6 +86,7 @@ Refresh(i) ==
     /\ UNCHANGED <<keys, rowKey, chosen, loop>>
 
 \* A writer picks the key its instance believes is active, then pauses.
+\* trace: not observed (sealing happens inside the writer, and StoreRow logs the key it chose)
 ChooseKey(i) ==
     /\ chosen[i] = None
     /\ chosen' = [chosen EXCEPT ![i] = cache[i].active]
@@ -111,6 +115,7 @@ Crash(i) ==
 (* Rotation *)
 
 \* The schedule finds the active key too old. A key on its way answers that.
+\* trace: not observed (the commit that prepares the key also finds that it is due)
 ScheduleRotation ==
     /\ lockedBy = NoInstance
     /\ ~requested
@@ -131,6 +136,7 @@ RequestRotation ==
 \* Enough time passed since the key entered its state: 5 minutes for a
 \* prepared key, 24 hours for a retiring one. Only RefreshKeepsUp ties that to
 \* the caches. Without it an instance may miss every refresh in between.
+\* trace: not observed (time has no emission point)
 PassWait(k) ==
     /\ keyState[k] \in {"prepared", "retiring"}
     /\ ~waited[k]
@@ -157,6 +163,7 @@ Allowed(op, k) ==
 
 \* A loop locks the ring's row and reads what to do next. Writers do not take
 \* this lock, so rows may change until the commit.
+\* trace: not observed (a step logs only its commit)
 BeginStep(i) ==
     /\ lockedBy = NoInstance
     /\ \E op \in Operations, k \in Versions :

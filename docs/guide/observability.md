@@ -278,7 +278,8 @@ The shipped alerts cover error budget burn, p95 and p99 latency, scrape and
 target absence, missing `build_info`, database pool saturation and acquire
 timeouts, rate-limit store errors, MCP errors, failed privacy operations, worker
 failure, retry, queue age and failed jobs, egress error ratio, latency and
-open circuits, rejected secret reloads, credentials close to expiry, and failed runtime assertions (`always!` and `unreachable!` from
+open circuits, rejected secret reloads, credentials close to expiry, data keys that are
+too old, stuck or do not open, and failed runtime assertions (`always!` and `unreachable!` from
 `baukit-trace`). The
 thresholds and the 99.9% SLO they assume are described in the pack README.
 Change them there, then run `promtool check rules`.
