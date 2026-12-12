@@ -1,0 +1,25 @@
+# The echo app with a ServiceAccount token for Keycloak's e2e realm. The realm's client e2e-assertion
+# trusts the ServiceAccount assertion of the namespace keycloak-client-assertion.
+fullnameOverride: assertion
+product: e2e-assertion
+deploymentEnvironment: local
+serviceAccount:
+  projectedToken:
+    enabled: true
+    audience: http://keycloak.keycloak.svc.cluster.local:8080/realms/e2e
+    expirationSeconds: 600
+api:
+  image:
+    repository: localhost/baukit-e2e/echo
+    tag: local
+    pullPolicy: Never
+  command:
+    - nginx
+    - -g
+    - daemon off;
+  terminationGracePeriodSeconds: 11
+migration:
+  enabled: false
+networkPolicy:
+  dns:
+    k3sCompatible: true

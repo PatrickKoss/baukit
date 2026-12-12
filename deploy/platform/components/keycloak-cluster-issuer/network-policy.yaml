@@ -1,0 +1,23 @@
+# The node-cidr component writes the node CIDR. k3s translates 10.43.0.1:443 to a node address on 6443
+# before kube-router filters, so this one rule admits the API server under both names.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-keycloak-issuer-egress
+  namespace: keycloak
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+    baukit.dev/node-cidr-peer: egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: keycloak
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 192.0.2.0/32
+      ports:
+        - protocol: TCP
+          port: 6443

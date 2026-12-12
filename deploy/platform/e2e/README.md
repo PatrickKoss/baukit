@@ -63,7 +63,8 @@ memory of a hosted CI runner, and as there, four suites run at once.
 - `components/keycloak`: the keycloak base with the in-cluster URL as `KC_HOSTNAME` and an `e2e`
   realm that passes `keycloak_policy.py --environment-class lab`. `run.sh` creates its database,
   admin and realm Secrets, and `tests/keycloak` imports the realm and fetches its discovery
-  document.
+  document. It adds `../components/keycloak-cluster-issuer`, so the realm's client `e2e-assertion`
+  authenticates with a ServiceAccount token.
 
 `redis` is left out because it and `redis-ha` own the same objects in `platform-redis`; the overlay
 composes `redis-ha`. `emulator-slots` is left out because it mounts `/dev/kvm` from the node, which
@@ -199,6 +200,21 @@ timing:` line of the CronJob: restore start to verified sentinel is the recovery
 every record with `continuity.py sign` after the suites pass, for `baukit evidence`
 (`BAUKIT_EVIDENCE_SIGNING_CONFIG` adds a signing config). `test_continuity.py` covers the measurement and runs in
 `platform-validate`.
+
+## Keycloak client assertions
+
+`tests/keycloak-client-assertion` installs the app chart with `serviceAccount.projectedToken` and runs
+`client_assertion.py` from the host, with that token and a port-forward to Keycloak. It gets client
+credentials, signs `e2e-user` in and exchanges the code, and introspects both access tokens. Then it
+reads every Secret and ConfigMap of the cluster, realm files included, and fails if one holds a client
+secret. Three steps require `invalid_client`: for a token of another ServiceAccount, for one with another
+audience and for an expired one. Each sends an accepted token first, and the first two check that the
+refused token differs from it in that one claim.
+
+Kubernetes issues no token for less than ten minutes, so the last step waits up to eleven minutes and
+the suite holds one of the four parallel slots for that long. The echo app serves the projected token on
+its ops port at `/projected-token`, because Falco reports a process that `kubectl exec` starts in an app
+container. `test_client_assertion.py` runs the checks against a fake Keycloak in `platform-validate`.
 
 ## Tenant policies in Deny
 

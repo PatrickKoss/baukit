@@ -1,0 +1,14 @@
+# Lets Keycloak accept the cluster's ServiceAccount tokens as client assertions. "ServiceAccount tokens
+# as client assertions" in ../../keycloak/README.md describes the realm side.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - service-account.yaml
+  - network-policy.yaml
+patches:
+  - path: statefulset-token.yaml
+    target:
+      group: apps
+      version: v1
+      kind: StatefulSet
+      name: keycloak

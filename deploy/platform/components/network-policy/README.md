@@ -14,6 +14,10 @@ pod ports, because policies match after Service translation.
 | `internet-https` | `allow-internet-https` | Egress to public addresses on 443. Private ranges and `169.254.0.0/16` are excluded. Bases narrow the pod selector. |
 | `node-cidr` | none | Overlay component that writes the node CIDR into policies labelled `baukit.dev/node-cidr-peer`. |
 
+`apiserver-egress` selects every pod of the namespace. When one workload needs the API server, as with
+`../keycloak-cluster-issuer`, write a policy that selects only that workload and label it
+`baukit.dev/node-cidr-peer: egress`.
+
 ## Node CIDR
 
 Bases ship the placeholder `192.0.2.0/32`, which matches no node, so a base
