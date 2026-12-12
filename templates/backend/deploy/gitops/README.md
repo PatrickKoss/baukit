@@ -216,6 +216,9 @@ new image gets a share of the traffic in steps and Flagger rolls it back when th
 the 5xx share or the p95 latency fails a check. `canary.analysis.stepWeights` sets the steps:
 testing moves 25 then 50 percent before promotion, production 1, 5, 10, 25 and 50 percent. The
 platform must run Flagger with its Gateway API provider and the Prometheus the checks query.
+A check without requests to the canary fails. When the service has little traffic, set
+`canary.traffic.enabled: true` next to `canary.enabled`: the chart then runs a loadtester that sends
+requests to the canary pods during the analysis.
 {% endif %}
 ## Releases
 
