@@ -133,7 +133,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: backend -> target
-      # The per-mutant time of the newest nightly run; without it the mutants step defers.
+      # The per-mutant time of the newest nightly run; without it the mutants step tests what its budget allows.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .mutants/timing.json

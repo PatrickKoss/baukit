@@ -143,12 +143,20 @@ The gate steps `mutants` and `ts-mutants` run on every change in their workspace
    the last full run.
 2. They multiply the count by the seconds per mutant that the last full run stored in
    `.ci-gate/mutants/timing.json`.
-3. An estimate of 60 seconds or less runs those mutants. A larger estimate, or no timing file, runs
-   nothing, prints `deferred to nightly` with the make target that runs the diff by hand, and passes.
+3. An estimate within `later` of `[quality.mutants_budget_seconds]` in `scripts/ci-gate.toml` runs
+   those mutants. A larger estimate runs nothing, prints `deferred to nightly` with the make target
+   that runs the diff by hand, and passes.
+
+Without the timing of a full run, the steps test changed lines until the budget is used up, build
+included: `first_run` until a run has tested a mutant, then `later`. Proof-guarded and `kernels/`
+files go first. The run stores the timing it measured, prints how many are left, and keeps what it
+tested in `.ci-gate/mutants/progress.json`, so the next run continues with the rest. `ts-mutants`
+counts in files, because Stryker has no listing. A run that ends before the first mutant prints
+`0 mutants tested` as its last line and passes. The second such run in a row fails.
 
 The nightly jobs on main save their timing file to the Actions cache, and the pull request job
 restores the newest one, so hosted runs use the last nightly's timing. Before the first nightly
-there is no cache entry and the steps defer. Locally the file comes from `make mutants` or
+there is no cache entry and the steps work within the budget. Locally the file comes from `make mutants` or
 `make ts-mutants`; the gate deletes only the top-level logs in `.ci-gate/`, so it survives runs.
 
 cargo-mutants runs in a copy of the repository under `<workspace>/target/mutants`, because tests read
@@ -161,7 +169,7 @@ package's `reports/mutation/`.
 
 `scripts/mutant-survivors.py` reads the cargo-mutants `outcomes.json` and Stryker `mutation.json`
 files of a run. A survivor is a mutant no test caught: missed by cargo-mutants, `Survived` or
-`NoCoverage` in Stryker. Timeouts count as caught. The run fails on a survivor in a file that holds a
+`NoCoverage` in Stryker. A timeout is listed as a timeout and fails nothing. The run fails on a survivor in a file that holds a
 function some [proof header](#proof-headers) guards, or in a file under a `kernels/` directory. Every
 other survivor is listed and passes. There is no score threshold, because `exclude_re` entries would
 game it.
