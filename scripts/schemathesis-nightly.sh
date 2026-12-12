@@ -10,7 +10,6 @@ name=platform-fixture
 api_port=8080
 ops_port=9090
 ready_timeout_seconds=120
-unreached_requests=1000000
 hub_url=https://hub.invalid
 
 seed=${BAUKIT_CONTRACT_FUZZ_SEED:-20261208}
@@ -20,14 +19,13 @@ phases=${BAUKIT_CONTRACT_FUZZ_PHASES:-examples,coverage,fuzzing}
 env_prefix=$(printf %s "$name" | tr '[:lower:]-' '[:upper:]_')
 database=$(printf %s "$name" | tr - _)
 
-# Rate limits no run reaches, because a 429 hides what the operation answers, and hub mode, because
+# No rate limits, because a 429 hides what the operation answers, and hub mode, because
 # only a configured hub mounts the documented /platform/inbound route.
 backend_environment() {
   export "${env_prefix}__DATABASE__URL=postgres://app:app@postgres:5432/$database"
   export "${env_prefix}__RATE_LIMIT__REDIS_URL=redis://redis:6379/"
   for scope in IDENTITY IP; do
-    export "${env_prefix}__RATE_LIMIT__${scope}__REQUESTS_PER_PERIOD=$unreached_requests"
-    export "${env_prefix}__RATE_LIMIT__${scope}__BURST=$unreached_requests"
+    export "${env_prefix}__RATE_LIMIT__${scope}__ENABLED=false"
   done
   export "${env_prefix}__PLATFORM__HUB_ISSUER=$hub_url"
   export "${env_prefix}__PLATFORM__JWKS_URL=$hub_url/keys"
