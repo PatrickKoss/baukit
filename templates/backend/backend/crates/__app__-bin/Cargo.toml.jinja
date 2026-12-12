@@ -175,7 +175,7 @@ path = "../../tests/identity_erasure_conformance.rs"
 name = "provider_config"
 path = "../../tests/provider_config.rs"
 {% endif -%}
-{% if context.auth_clerk or context.auth_workos %}
+{% if context.auth_enabled %}
 [[test]]
 name = "local_realm"
 path = "../../tests/local_realm.rs"

@@ -13,6 +13,8 @@
 {% endif %}{% if context.platform %}- `platform_hub.service_token` is a `LiveSecret`, and the ticket source reads it for each request. Copy `backend/crates/<app>-api/src/platform.rs`.
 {% endif %}{% if context.backend and (context.auth_enabled or context.platform) %}- Every `[egress.*]` entry of `data-inventory.toml` names its calling processes in `callers`. Add the key to each entry, with `api`, `worker` or `migration-job`, then run `make architecture`.
 {% endif %}{% if context.mobile and context.auth_enabled %}- `erasure-marker.ts`, `delete-profile.ts` and `local-data.ts` in `mobile/src` write to SecureStore with `keychainAccessible: WHEN_UNLOCKED_THIS_DEVICE_ONLY`, as `auth-storage.ts` does, and `baukit/secure-store-accessible` fails on a write without it. Copy the three files and their tests.
+{% endif %}{% if context.backend and context.auth_oidc %}- The ignored `backend/tests/local_realm.rs` imports `keycloak/realm.json` into a real Keycloak and deletes the `test` user through the backend's service account, twice. It fails when a Keycloak upgrade or a realm change breaks account deletion. Copy it with its `[[test]]` entry in the `-bin` crate and its override in `backend/.config/nextest.toml`, and split `identity_deleter` out of `identity_erasure` in `crates/<app>-bin/src/lib.rs`. A product without the bundled realm leaves the test out.
+{% endif %}{% if context.backend and (context.auth_clerk or context.auth_workos) %}- `identity_deleter` in `crates/<app>-bin/src/lib.rs` builds the account deleter that `identity_erasure` uses. Nothing changes at run time.
 {% endif %}
 ## [0.44.0] - 2026-12-12
 
