@@ -1708,7 +1708,7 @@ fn export_error(error: PortableExportError) -> ApiError {
     ApiError::internal(error)
 }
 
-=== 3273 backend/crates/snapshot-app-bin/Cargo.toml
+=== 3415 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -1755,6 +1755,7 @@ uuid.workspace = true
 [dev-dependencies]
 base64 = "0.22.1"
 jiff-sqlx.workspace = true
+baukit-erasure = { workspace = true, features = ["test-support"] }
 jsonschema = { version = "0.58.5", default-features = false }
 baukit-sim.workspace = true
 baukit-test = { workspace = true, features = ["observability", "sqlx-postgres", "test-support"] }
@@ -1828,6 +1829,10 @@ path = "../../tests/consent_conformance.rs"
 [[test]]
 name = "browser_session_erasure"
 path = "../../tests/browser_session_erasure.rs"
+
+[[test]]
+name = "profile_erasure"
+path = "../../tests/profile_erasure.rs"
 
 [[test]]
 name = "identity_erasure_conformance"
@@ -3259,6 +3264,35 @@ CREATE OR REPLACE TRIGGER consent_records_no_update BEFORE UPDATE ON consent_rec
     FOR EACH ROW EXECUTE FUNCTION consent_records_append_only();
 CREATE OR REPLACE TRIGGER consent_records_no_truncate BEFORE TRUNCATE ON consent_records
     FOR EACH STATEMENT EXECUTE FUNCTION consent_records_append_only();
+
+=== 1290 backend/migrations/0020_identity_erasure_operation_requeue.sql
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+CREATE OR REPLACE FUNCTION erasure_job_failed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.job_type = 'identity.account.delete'
+        AND NEW.payload->>'operationId' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
+        IF NEW.status = 'failed' THEN
+            UPDATE erasure_operations SET state = 'failed',
+                response = jsonb_build_object('status', 'failed', 'operationId', id)
+            WHERE id = (NEW.payload->>'operationId')::uuid AND state <> 'completed';
+        ELSIF OLD.status = 'failed' AND NEW.status = 'pending' THEN
+            UPDATE erasure_operations SET state = 'pending',
+                response = jsonb_build_object('status', 'pending', 'operationId', id)
+            WHERE id = (NEW.payload->>'operationId')::uuid AND state = 'failed';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+UPDATE erasure_operations AS operation SET state = 'pending',
+    response = jsonb_build_object('status', 'pending', 'operationId', operation.id)
+FROM job_outbox AS job
+WHERE operation.state = 'failed'
+    AND job.job_type = 'identity.account.delete'
+    AND job.status IN ('pending', 'running')
+    AND lower(job.payload->>'operationId') = operation.id::text;
 
 === 2141 backend/tests/browser_session_erasure.rs
 use std::{error::Error, path::PathBuf};

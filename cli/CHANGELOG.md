@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - The `rust-raw-server` finding names `baukit_runtime::serve_tls` for a listener that terminates TLS itself. The rule matches the same code as before.
+- The auth template adds `0020_identity_erasure_operation_requeue.sql`, so new platform products get `backend/migrations/0021_platform.sql`. Existing products keep the path recorded in `baukit.toml`.
 - `baukit check runbooks` reports errors instead of notes. baukit's own runbooks tag a triage block each.
 - Doctor accepts `[quality.cache] opt_in_probes` and rejects a name in it that `[quality.cache.probes]` does not define.
 - `baukit_http::capture::CaptureLayer` records requests that carry `x-baukit-capture: 1` into redacted NDJSON cassettes when `[replay] capture = true`, and refuses to start with capture on in production. Cassettes live in a 0700 directory as 0600 files, one per request id, and the layer purges them after 7 days. Secret headers become a marker, JSON fields on `redact_fields` and query values become keyed HMAC-SHA256 hashes, and other bodies keep only their length and hash. `baukit_core::capture` holds the cassette format, and `baukit_test::replay::load` refuses an unknown format or another key.

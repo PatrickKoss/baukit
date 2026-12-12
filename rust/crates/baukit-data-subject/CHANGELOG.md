@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `ConsentService<S, C = SystemClock>` holds the clock its HTTP routes record decisions at. `ConsentService::with_clock` sets another one, `consent_routes_with_clock` and `record_global_privacy_control_with_clock` mount it. `ConsentService::new`, `consent_routes` and `record_global_privacy_control` keep the system clock and their signatures.
+
 ## [0.43.1] - 2026-12-12
 
 ## [0.43.0] - 2026-12-11
