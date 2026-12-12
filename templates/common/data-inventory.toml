@@ -34,10 +34,6 @@ store = "app-functionality"
 description = "Run background jobs reliably."
 store = "app-functionality"
 {% endif %}{% if context.backend %}
-[purposes.replay]
-description = "Outside production only, and only with replay.capture on: record a request that sends x-baukit-capture, redacted, to reproduce a bug. Cassettes stay 7 days, and erasure deletes the subject's cassettes."
-store = "app-functionality"
-
 [tables.items]
 purpose = "service"
 retention = "until the user deletes the item{% if context.auth_enabled %} or the account{% endif %}"

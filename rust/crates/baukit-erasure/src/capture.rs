@@ -14,6 +14,17 @@ use crate::ProductErasure;
 /// off and only the product erasure runs. The cassettes go after the product
 /// rows, before the transaction commits, so a retried erasure deletes any
 /// cassette a failed run left.
+///
+/// # Same directory, same key
+///
+/// This deletes only cassettes in the directory its own process sees, matched by
+/// the subject hash under its own key. The erasing process needs the same
+/// `[replay]` directory and key as the process that captures. A worker on another
+/// pod or disk, or with another key, finds nothing and the erasure still
+/// succeeds. Only the purge after [`CASSETTE_RETENTION`] then removes the
+/// cassettes, and it runs in the capturing process.
+///
+/// [`CASSETTE_RETENTION`]: baukit_http::capture::CASSETTE_RETENTION
 pub struct CassetteErasure<E> {
     product: E,
     capture: Option<CaptureLayer>,

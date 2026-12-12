@@ -60,8 +60,10 @@ ASCII letters, digits, `-` and `_` and is at most 64 bytes, otherwise from a new
 never replaces a cassette: a second request with the same id gets no cassette and a warning in the
 log.
 
-Cassettes older than 7 days are deleted when the layer starts and once a day after that. To delete
-a subject's cassettes when its account is erased, wrap the product erasure:
+The layer deletes cassettes older than 7 days when it starts. After that it checks once a day, when
+it writes a new cassette. With capture turned off nothing purges the directory, so delete it when
+you turn capture off. To delete a subject's cassettes when its account is erased, wrap the product
+erasure:
 
 ```rust,ignore
 use baukit_erasure::CassetteErasure;
@@ -70,7 +72,22 @@ let product = CassetteErasure::new(ProductRows, capture);
 service.erase(subject, organization, idempotency_key, &product).await?;
 ```
 
-`CaptureLayer::erase_subject(subject)` does the same outside an erasure run.
+The process that runs the erasure needs the same `directory` and the same `key` as the process that
+captures. If the API writes cassettes and a worker erases accounts, mount one volume in both and
+give both the same `[replay]` section. A worker that sees another directory or holds another key
+deletes nothing, and the erasure still reports success. Only the 7-day purge in the API then removes
+the cassettes. Changing the key has the same effect on cassettes written under the old one.
+
+`CaptureLayer::erase_subject(subject)` does the same outside an erasure run, with the same limits.
+
+`baukit new` wires neither the capture layer nor `CassetteErasure`. When you add them, describe the
+processing in `data-inventory.toml`, and mention erasure only if the product erasure is wrapped:
+
+```toml
+[purposes.replay]
+description = "Record redacted requests outside production to reproduce bugs. Cassettes expire after 7 days."
+store = "app-functionality"
+```
 
 ## Replay a cassette in a test
 

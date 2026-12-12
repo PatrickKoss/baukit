@@ -7,8 +7,8 @@
 - `baukit check replay-redaction` fails when `[replay] redact_fields` in a `config/*.toml` file misses a column `data-inventory.toml` classifies as personal or as a credential.
 - The cassette store refuses a request id that is not a file stem and never replaces an existing cassette; a reused `x-request-id` gets no cassette and a warning.
 - `baukit_test::replay::run` replays a cassette's inbound request against an app built with the cassette's egress answers and a `SimClock` at the recorded time, and compares status and redacted body hash.
-- `baukit-auth` records the verified subject in the cassette. `baukit_erasure::CassetteErasure` and `CaptureLayer::erase_subject` delete a subject's cassettes in the erasure run.
-- Generated products list the `replay` purpose in `data-inventory.toml`. The guide gains `docs/guide/replay.md`, and the `baukit-simulation` skill gains "reproduce from a cassette".
+- `baukit-auth` records the verified subject in the cassette. `baukit_erasure::CassetteErasure` deletes a subject's cassettes in the erasure run and `CaptureLayer::erase_subject` outside one. Both need the directory and key the capturing process uses.
+- The guide gains `docs/guide/replay.md`, and the `baukit-simulation` skill gains "reproduce from a cassette".
 
 ## [0.43.1] - 2026-12-12
 

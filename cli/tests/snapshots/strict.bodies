@@ -3765,7 +3765,7 @@ rpo = "15m"
 # enforced_by = [{ file = "deploy/backup.yaml" }]
 # mappings = { gdpr = ["Art. 32(1)(c)"], iso27001 = ["8.13"] }
 
-=== 3113 data-inventory.toml
+=== 2848 data-inventory.toml
 # Data inventory: every column the migrations create, classified. `baukit check data-inventory`
 # fails on an unclassified or stale column, a personal table without erasure and export
 # coverage, or an egress destination missing from [egress]. `baukit compliance render` turns this
@@ -3778,10 +3778,6 @@ data_subjects = "people using snapshot-app"
 
 [purposes.service]
 description = "Store and return the items a user saves."
-store = "app-functionality"
-
-[purposes.replay]
-description = "Outside production only, and only with replay.capture on: record a request that sends x-baukit-capture, redacted, to reproduce a bug. Cassettes stay 7 days, and erasure deletes the subject's cassettes."
 store = "app-functionality"
 
 [tables.items]
