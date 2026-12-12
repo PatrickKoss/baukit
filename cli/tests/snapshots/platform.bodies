@@ -1866,7 +1866,7 @@ fn export_error(error: PortableExportError) -> ApiError {
     ApiError::internal(error)
 }
 
-=== 3967 backend/crates/snapshot-app-bin/Cargo.toml
+=== 4024 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -2000,6 +2000,10 @@ path = "../../tests/worker_process.rs"
 [[test]]
 name = "worker_integration"
 path = "../../tests/worker_integration.rs"
+
+[[test]]
+name = "replay"
+path = "../../tests/replay.rs"
 
 [[test]]
 name = "auth_conformance"
