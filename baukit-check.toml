@@ -53,3 +53,8 @@ max-excludes = 0
 [patterns.global-tables]
 job_outbox = "Only the worker asks about a job, with the id from the lease it holds."
 suite_links = "The caller proves the link by a signature made with the secret in the row, or holds its id from a delivery job."
+
+# Manifests that pass secrets through the environment. `baukit check security` reports every other one.
+[security.env-secrets]
+"deploy/platform/cnpg/plugin-barman-cloud-v0.16.0.yaml" = "The plugin's release manifest, unchanged. The Secret holds the name of an image."
+"deploy/platform/posthog/dependencies.yaml" = "The cluster config of ClickHouse reads its password with `from_env`."
