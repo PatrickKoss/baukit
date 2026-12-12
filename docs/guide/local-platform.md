@@ -107,6 +107,13 @@ Traefik, the API server and the snapshot server bind to loopback or the k3d netw
 
 `make platform-e2e` runs `deploy/platform/e2e/run.sh`. It builds a throwaway k3d cluster from a snapshot of your working tree, runs the chainsaw suites in `deploy/platform/e2e/tests/`, and deletes the cluster on exit. It does not touch your lifecycle cluster or your default kubeconfig. Pick suites with `--suite NAME` and keep the cluster with `--keep`. The [e2e README](../../deploy/platform/e2e/README.md) has the flags and the locks it takes.
 
+## Upgrade notes
+
+The [platform CHANGELOG](../../deploy/platform/CHANGELOG.md) lists every upgrade step. Two of them catch products and clusters that move ahead of each other:
+
+- Platform 0.42 added `BaukitCnpgExporterAbsent`, which fires for every CNPG instance pod that Prometheus gets no `cnpg_collector_up` from. A product on an older template has no metrics Service or ServiceMonitor for its own CNPG cluster, so the alert fires for it until the product copies them from `templates/backend/deploy/gitops/production/backing/postgres-dedicated/postgres.yaml` and `templates/backend/deploy/gitops/testing/backing/postgres-dedicated/postgres.yaml`: the Service `<app>-postgres-metrics` on port 9187 and the ServiceMonitor `<app>-postgres`. Regenerating the product from the current template brings both.
+- The flux-system Kustomization applies the Flux ClusterRoles, and it is the root that creates the `kyverno-policies` Kustomization, so it cannot depend on it. When an upgrade changes both the Flux version and the PolicyException `delivery-controller-rbac`, reconcile the overlay's kyverno-policies Kustomization first with `flux reconcile kustomization <overlay>-kyverno-policies --with-source`. Otherwise `restrict-wildcard-rbac` rejects the new ClusterRoles until it lands, and `BaukitKyvernoPolicyFailuresRising` can fire once.
+
 ## Reference
 
 - [platform bases README](../../deploy/platform/README.md)
