@@ -452,7 +452,7 @@ fn rate_limit_environment_helper() {
         .expect("valid rate-limit config");
 
     assert_eq!(
-        config.rate_limit.redis_url.expose(),
+        config.rate_limit.redis_url.current().expose(),
         "redis://redis.internal:6379/"
     );
     assert_eq!(

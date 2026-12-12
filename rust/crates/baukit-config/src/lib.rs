@@ -761,7 +761,7 @@ mod secret_files;
 mod startup;
 pub use startup::StartupConfig;
 mod rate_limit;
-pub use rate_limit::{RateLimitConfig, RateLimitFailMode, RateLimitScopeConfig};
+pub use rate_limit::{RateLimitConfig, RateLimitFailMode, RateLimitScopeConfig, RedisCredentials};
 mod redis_namespace;
 pub use redis_namespace::validate_redis_key_namespace;
 

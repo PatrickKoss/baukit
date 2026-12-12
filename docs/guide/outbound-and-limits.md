@@ -246,7 +246,8 @@ and the fail mode semantics. See the crate README for releases and windows.
 disabled and opens no connection. With a scope enabled it takes the startup budget and retries the connection
 within it. If Redis is still down after the budget, the process starts with a
 degraded store that reconnects in the background, and `is_connected()` reports
-which state it is in. A `redis://` URL selects a single node. A `redis+sentinel://` URL
+which state it is in. The store follows a changed login or CA file without a restart, see
+[changed credentials](../../rust/crates/baukit-ratelimit/README.md#changed-credentials). A `redis://` URL selects a single node. A `redis+sentinel://` URL
 selects Sentinel mode, with the master name as the only path segment. `rediss://` and
 `rediss+sentinel://` do the same over TLS, with a private CA from `redis_ca_file`. The
 [crate README](../../rust/crates/baukit-ratelimit/README.md#tls) says which names the server certificates need.
@@ -316,6 +317,7 @@ The keys live under `rate_limit` in `BaukitConfig`, read from
 | Key | Default | Local | Testing, staging, production |
 |---|---|---|---|
 | `redis_url` | `redis://127.0.0.1/` | compose Redis, `redis://redis:6379/` in `templates/backend/compose.yaml` | from `config.existingSecretRefs` or `backing.redis` |
+| `redis_credentials.method` | `url`, the login is in `redis_url` | default | `password` or `client_certificate`, see the [crate README](../../rust/crates/baukit-ratelimit/README.md#login) |
 | `redis_ca_file` | unset, trusts the Mozilla roots | unset | PEM file of the private CA when the URL uses TLS |
 | `identity.enabled` | `true` | `true` | `true` |
 | `identity.requests_per_period` | `60` | default | tune per product |

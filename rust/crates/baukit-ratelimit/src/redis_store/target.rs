@@ -91,6 +91,35 @@ pub(super) fn parse_redis_target(redis_url: &str) -> Result<RedisTarget<'_>, Rat
     }
 }
 
+/// Builds the URL for Sentinel nodes without TLS or credentials.
+pub(super) fn sentinel_url<I, S>(
+    sentinels: I,
+    master_name: &str,
+) -> Result<String, RateLimitStoreError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    validate_master_name(master_name)?;
+    let sentinels = sentinels
+        .into_iter()
+        .map(|endpoint| {
+            let endpoint = endpoint.as_ref();
+            normalize_sentinel_endpoint(endpoint, Transport::Plain)?;
+            Ok(endpoint.to_owned())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if sentinels.is_empty() {
+        return Err(configuration_error(
+            "Redis Sentinel configuration requires at least one sentinel host",
+        ));
+    }
+    Ok(format!(
+        "redis+sentinel://{}/{master_name}",
+        sentinels.join(",")
+    ))
+}
+
 fn parse_sentinel_url(
     remainder: &str,
     transport: Transport,
@@ -220,7 +249,7 @@ pub(super) fn normalize_sentinel_endpoint(
     Ok(format!("{}://{endpoint}/", transport.url_scheme()))
 }
 
-pub(super) fn validate_master_name(master_name: &str) -> Result<(), RateLimitStoreError> {
+fn validate_master_name(master_name: &str) -> Result<(), RateLimitStoreError> {
     if master_name.is_empty() {
         return Err(configuration_error(
             "Redis Sentinel master name must not be empty",
@@ -272,6 +301,23 @@ mod tests {
                 credentials: None,
             })
         );
+        Ok(())
+    }
+
+    #[test]
+    fn sentinel_urls_hold_only_valid_endpoints() -> Result<(), RateLimitStoreError> {
+        let url = sentinel_url(["s1:26379", "[::1]:26380"], "mymaster")?;
+        assert_eq!(url, "redis+sentinel://s1:26379,[::1]:26380/mymaster");
+        parse_redis_target(&url)?;
+
+        for sentinels in [
+            vec![],
+            vec!["user:secret@s1:26379"],
+            vec!["s1:26379,s2:26379"],
+        ] {
+            sentinel_url(&sentinels, "mymaster").expect_err("invalid endpoints");
+        }
+        sentinel_url(["s1:26379"], "a/b").expect_err("invalid master name");
         Ok(())
     }
 

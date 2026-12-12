@@ -1,26 +1,12 @@
 //! Startup connects with backoff and the degraded fallback.
 
-use std::{
-    error::Error,
-    io,
-    sync::{Arc, Weak},
-    time::Duration,
-};
+use std::{error::Error, io, sync::Arc, time::Duration};
 
-use baukit_resilience::{
-    Backoff, Rng, SplitMixRng,
-    startup::{RetryAttempt, StartupError, retry_within},
-};
+use baukit_resilience::startup::{RetryAttempt, StartupError, retry_within};
 use redis::{ErrorKind, RedisError, ServerErrorKind};
-use tokio::sync::OnceCell;
-use tracing::Instrument as _;
 
-use super::{RedisConnectionSettings, RedisRateLimitStore, StoreConnection, open_connection};
+use super::{DEPENDENCY, RedisConnectionSettings, RedisRateLimitStore, link::Link};
 use crate::{RateLimitOptions, RateLimitStoreError};
-
-const DEPENDENCY: &str = "redis";
-const RECONNECT_INITIAL: Duration = Duration::from_millis(500);
-const RECONNECT_MAX: Duration = Duration::from_secs(30);
 
 impl RedisRateLimitStore {
     /// Connects like [`Self::connect`], retrying transient failures within `budget`.
@@ -40,10 +26,10 @@ impl RedisRateLimitStore {
     ) -> Result<Self, StartupError<RateLimitStoreError>> {
         let settings = settings.into();
         retry_within(DEPENDENCY, budget, is_transient, log_retry, || {
-            open_connection(&settings)
+            Link::connect(&settings)
         })
         .await
-        .map(Self::from_connection)
+        .map(Self::from_link)
     }
 
     /// Like [`Self::connect_with_backoff`], but returns a degraded store when
@@ -52,8 +38,7 @@ impl RedisRateLimitStore {
     /// The degraded store fails every decision with [`RateLimitStoreError`],
     /// so the rate-limit layer applies its fail mode, and a background task
     /// keeps connecting with backoff (500 ms up to 30 s) until Redis answers.
-    /// The task stops when the last clone of the store drops. Call it inside a
-    /// Tokio runtime.
+    /// Every attempt uses the current credentials and CA file.
     ///
     /// # Errors
     ///
@@ -70,7 +55,7 @@ impl RedisRateLimitStore {
                     error = %error,
                     "starting with a degraded rate-limit store"
                 );
-                Ok(Self::degraded(settings))
+                Ok(Self::from_link(Link::degraded(settings)))
             }
             result => result,
         }
@@ -99,50 +84,6 @@ impl RedisRateLimitStore {
             .with_key_namespace(options.redis_key_namespace())
             .map(Some)
             .map_err(StartupError::Permanent)
-    }
-
-    fn degraded(settings: RedisConnectionSettings) -> Self {
-        let slot = Arc::new(OnceCell::new());
-        tokio::spawn(reconnect(Arc::downgrade(&slot), settings).in_current_span());
-        Self {
-            connection: slot,
-            namespace: None,
-        }
-    }
-}
-
-async fn reconnect(slot: Weak<OnceCell<StoreConnection>>, settings: RedisConnectionSettings) {
-    let backoff = Backoff::new(RECONNECT_INITIAL, RECONNECT_MAX);
-    let mut jitter = SplitMixRng::from_entropy();
-    let mut attempt = 0_u32;
-    loop {
-        let delay = backoff
-            .next_delay(attempt, &mut jitter as &mut dyn Rng)
-            .max(RECONNECT_INITIAL);
-        tokio::time::sleep(delay).await;
-        if slot.strong_count() == 0 {
-            return;
-        }
-        attempt = attempt.saturating_add(1);
-        match open_connection(&settings).await {
-            Ok(connection) => {
-                if let Some(slot) = slot.upgrade() {
-                    let _ = slot.set(connection);
-                    tracing::info!(
-                        dependency = DEPENDENCY,
-                        attempt,
-                        "rate-limit store connected"
-                    );
-                }
-                return;
-            }
-            Err(error) => tracing::warn!(
-                dependency = DEPENDENCY,
-                attempt,
-                error = %error,
-                "rate-limit store still unavailable"
-            ),
-        }
     }
 }
 

@@ -13,9 +13,14 @@ All notable changes to `baukit-config` are documented here.
   reload.
 - `ConfigLoader::secrets_dir` sets the secrets directory without the environment variable.
 - `RateLimitConfig::redis_ca_file` names the CA file for a Redis TLS URL.
+- `RateLimitConfig::redis_credentials` logs in to Redis with a user and password or with a client
+  certificate that are kept apart from the URL.
 
 ### Changed
 
+- Breaking: `RateLimitConfig::redis_url` is a `LiveSecret`. Configuration files and variables do not
+  change, except that a blank value stops the process even when both scopes are disabled. Leave the
+  key out instead.
 - Breaking: `OpsConfig::admin_token` is an `Option<LiveSecret>`. An empty or blank token stops the
   process at startup. Before, it loaded and refused every request.
 - The loader reads a mounted Kubernetes volume through one version of it, so startup cannot mix files

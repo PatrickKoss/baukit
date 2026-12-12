@@ -775,6 +775,7 @@ dependencies = [
  "rcgen",
  "redis",
  "rustls",
+ "serde",
  "serde_json",
  "tempfile",
  "testcontainers",
@@ -783,6 +784,7 @@ dependencies = [
  "tokio-rustls",
  "tower",
  "tracing",
+ "x509-parser",
 ]
 
 [[package]]

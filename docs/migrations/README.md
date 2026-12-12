@@ -20,6 +20,11 @@ crates and packages your product uses.
    older one rejects the key. Then run `make architecture` and commit the file. The protocols table can
    lose rows: `JobLease` without sign-in and worker, `MembershipCache` without sign-in, and `SuiteLink`
    without an `[egress.suite-peer]` entry.
+5. `RateLimitConfig::redis_url` is a `LiveSecret`. Read it with `redis_url.current().expose()`, and build
+   it in tests with `LiveSecret::fixed(Secret::new(url))`. A blank value stops the process at startup,
+   also with both rate-limit scopes disabled, so remove the setting instead. Replace
+   `RateLimitOptions::redis_url()` with `redis_connection_settings()`. Struct literals that do not end in
+   `..` add `redis_credentials: RedisCredentials::Url`. The store needs Redis 6 or later.
 
 ## Upgrading 0.34 to the next release
 
