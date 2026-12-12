@@ -707,6 +707,7 @@ dependencies = [
  "baukit-audit",
  "baukit-config",
  "baukit-core",
+ "baukit-credential-vault",
  "baukit-http",
  "baukit-jobs",
  "baukit-ops",

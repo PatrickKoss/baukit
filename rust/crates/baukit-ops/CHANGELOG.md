@@ -4,6 +4,12 @@ All notable changes to `baukit-ops` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- The `data-keys` feature adds `keys_admin::rotate_keys_router`, which serves
+  `POST /admin/keys/rotate` on the operations listener. The body names a ring of managed data keys.
+  A second call while a rotation runs changes nothing and says so.
+
 ### Changed
 
 - Breaking: `log_level_router`, `audited_log_level_router` and `requeue_failed_jobs_router` take the
