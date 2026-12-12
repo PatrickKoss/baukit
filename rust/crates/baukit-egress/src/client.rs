@@ -154,12 +154,24 @@ impl fmt::Debug for EgressRequest {
 }
 
 /// A successful or opted-in redirect response. The body stays within the
-/// configured limit, or is dropped under [`ResponseBody::Discard`].
-#[derive(Clone, Debug)]
+/// configured limit, or is dropped under [`ResponseBody::Discard`]. `Debug` shows the status, the
+/// header names and the body length.
+#[derive(Clone)]
 pub struct EgressResponse {
     status: StatusCode,
     headers: HeaderMap,
     body: Vec<u8>,
+}
+
+impl fmt::Debug for EgressResponse {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("EgressResponse")
+            .field("status", &self.status)
+            .field("headers", &self.headers.keys().collect::<Vec<_>>())
+            .field("body_len", &self.body.len())
+            .finish()
+    }
 }
 
 impl EgressResponse {

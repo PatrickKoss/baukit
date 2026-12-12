@@ -751,7 +751,7 @@ mod reload;
 use layers::Layers;
 use secret_files::SecretsDirectory;
 
-pub use database::DatabaseConfig;
+pub use database::{DatabaseConfig, DatabaseCredentials};
 pub use http::{DEFAULT_HSTS_MAX_AGE, HttpConfig};
 pub use live_secret::{
     LiveSecret, LiveSecretGroup, SecretGroupError, SecretGroupVersion, SecretVersion,
@@ -761,7 +761,7 @@ mod secret_files;
 mod startup;
 pub use startup::StartupConfig;
 mod rate_limit;
-pub use rate_limit::{RateLimitConfig, RateLimitFailMode, RateLimitScopeConfig};
+pub use rate_limit::{RateLimitConfig, RateLimitFailMode, RateLimitScopeConfig, RedisCredentials};
 mod redis_namespace;
 pub use redis_namespace::validate_redis_key_namespace;
 

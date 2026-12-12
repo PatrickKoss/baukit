@@ -1700,7 +1700,7 @@ fn export_error(error: PortableExportError) -> ApiError {
     ApiError::internal(error)
 }
 
-=== 3379 backend/crates/snapshot-app-bin/Cargo.toml
+=== 3464 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -1774,6 +1774,10 @@ path = "src/bin/openapi.rs"
 [[test]]
 name = "config_loader"
 path = "../../tests/config_loader.rs"
+
+[[test]]
+name = "database_credentials"
+path = "../../tests/database_credentials.rs"
 
 [[test]]
 name = "composed"
@@ -3767,6 +3771,118 @@ fn random_requests_fail_closed_without_server_errors() -> Result<(), Box<dyn Err
             Ok(())
         })
         .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+=== 4093 backend/tests/database_credentials.rs
+use std::{error::Error, io, net::Ipv4Addr, path::Path, time::Duration};
+
+use baukit_config::{BaukitConfig, Environment, SecretReloader};
+use baukit_runtime::{ShutdownToken, TaskSupervisor};
+use tokio::{
+    io::{AsyncReadExt as _, AsyncWriteExt as _},
+    net::{TcpListener, TcpStream},
+    sync::mpsc,
+};
+
+use snapshot_app_bin::connect_database;
+use snapshot_app_bin::spawn_secret_reload;
+use snapshot_app_bin::{ProductConfig, config_loader};
+
+const ENV_PREFIX: &str = "SNAPSHOT_APP";
+const OLD_PASSWORD: &str = "old:p@ss/?";
+const NEW_PASSWORD: &str = "new:p@ss/?";
+const STEP_LIMIT: Duration = Duration::from_secs(60);
+const ASK_FOR_PASSWORD: &[u8] = b"R\0\0\0\x08\0\0\0\x03";
+const LOGIN_ACCEPTED: &[u8] = b"R\0\0\0\x08\0\0\0\0Z\0\0\0\x05I";
+
+fn load(directory: &Path) -> Result<(BaukitConfig<ProductConfig>, SecretReloader), Box<dyn Error>> {
+    Ok(config_loader(Environment::Local)?
+        .without_local_file()
+        .without_dotenv()
+        .secrets_dir(directory)
+        .load_reloadable::<ProductConfig>()?)
+}
+
+async fn read_frame(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
+    let length = stream.read_u32().await?;
+    let body = usize::try_from(length).map_err(io::Error::other)?;
+    let mut frame = vec![0; body.saturating_sub(size_of::<u32>())];
+    stream.read_exact(&mut frame).await?;
+    Ok(frame)
+}
+
+/// Accepts one PostgreSQL login, returns its password, and drops the session.
+async fn accept_login(listener: &TcpListener) -> io::Result<String> {
+    let (mut stream, _) = listener.accept().await?;
+    let _startup = read_frame(&mut stream).await?;
+    stream.write_all(ASK_FOR_PASSWORD).await?;
+    let _message_type = stream.read_u8().await?;
+    let password = read_frame(&mut stream).await?;
+    stream.write_all(LOGIN_ACCEPTED).await?;
+    Ok(String::from_utf8_lossy(&password)
+        .trim_end_matches('\0')
+        .to_owned())
+}
+
+async fn next_password(
+    passwords: &mut mpsc::UnboundedReceiver<String>,
+) -> Result<String, Box<dyn Error>> {
+    let password = tokio::time::timeout(STEP_LIMIT, passwords.recv()).await?;
+    password.ok_or_else(|| "the login server stopped".into())
+}
+
+#[tokio::test]
+async fn a_rotated_database_password_works_without_a_restart() -> Result<(), Box<dyn Error>> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+    let port = listener.local_addr()?.port();
+    let (sender, mut passwords) = mpsc::unbounded_channel();
+    let server = tokio::spawn(async move {
+        while let Ok(password) = accept_login(&listener).await {
+            if sender.send(password).is_err() {
+                return;
+            }
+        }
+    });
+
+    let secrets_dir = tempfile::tempdir()?;
+    let write = |key: &str, value: &str| {
+        std::fs::write(
+            secrets_dir.path().join(format!("{ENV_PREFIX}__{key}")),
+            value,
+        )
+    };
+    write(
+        "DATABASE__URL",
+        &format!("postgres://127.0.0.1:{port}/app?sslmode=disable"),
+    )?;
+    write("DATABASE__CREDENTIALS__METHOD", "password")?;
+    write("DATABASE__CREDENTIALS__USERNAME", "app")?;
+    write("DATABASE__CREDENTIALS__PASSWORD", OLD_PASSWORD)?;
+    let (config, secrets) = load(secrets_dir.path())?;
+    let database = config.database.ok_or("database section")?;
+
+    let shutdown = ShutdownToken::new(STEP_LIMIT);
+    let mut tasks = TaskSupervisor::new(shutdown.clone());
+    spawn_secret_reload(&mut tasks, secrets, &shutdown);
+    let pool = connect_database(&mut tasks, &database, STEP_LIMIT, &shutdown).await?;
+    assert_eq!(next_password(&mut passwords).await?, OLD_PASSWORD);
+
+    write("DATABASE__CREDENTIALS__PASSWORD", NEW_PASSWORD)?;
+    let rotated = async {
+        loop {
+            let _dropped_session = pool.acquire().await;
+            if next_password(&mut passwords).await? == NEW_PASSWORD {
+                return Ok::<(), Box<dyn Error>>(());
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    };
+    tokio::time::timeout(STEP_LIMIT, rotated).await??;
+
+    shutdown.trigger();
+    tasks.join().await?;
+    server.abort();
     Ok(())
 }
 
@@ -9548,7 +9664,7 @@ it('erases the server profile partition while authorizing deletion with the auth
   expect(deleteProfile).toHaveBeenCalledWith(expect.objectContaining({ subject: 'subject' }));
 });
 
-=== 2142 mobile/src/erasure-marker.test.ts
+=== 2332 mobile/src/erasure-marker.test.ts
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { InMemoryScopedPersistenceRegistryStore } from '@baukit/data-contracts';
 
@@ -9563,8 +9679,10 @@ jest.mock('expo-crypto', () => {
   };
 });
 jest.mock('expo-secure-store', () => ({
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'device-only',
   getItemAsync: (key: string) => Promise.resolve(mockKeys.get(key) ?? null),
-  setItemAsync: (key: string, value: string) => {
+  setItemAsync: (key: string, value: string, options?: { keychainAccessible?: string }) => {
+    if (options?.keychainAccessible !== 'device-only') throw new Error('Item leaves the device');
     mockKeys.set(key, value);
     return Promise.resolve();
   },
@@ -9609,7 +9727,7 @@ describe('profile erasure marker', () => {
   });
 });
 
-=== 900 mobile/src/erasure-marker.ts
+=== 979 mobile/src/erasure-marker.ts
 import * as Crypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import type { ProfileErasureMarkerStore } from '@baukit/data-contracts';
@@ -9624,7 +9742,9 @@ async function markerKey(subject: string): Promise<string> {
 /** Survives a crash between the server erase and the local wipe; the lifecycle finishes the wipe. */
 export const profileErasureMarker: ProfileErasureMarkerStore = {
   mark: async (subject) => {
-    await SecureStore.setItemAsync(await markerKey(subject), '1');
+    await SecureStore.setItemAsync(await markerKey(subject), '1', {
+      keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+    });
   },
   isMarked: async (subject) => (await SecureStore.getItemAsync(await markerKey(subject))) !== null,
   clear: async (subject) => {
@@ -9687,7 +9807,7 @@ export function AppFlags({ values = NO_FLAG_VALUES, children }: AppFlagsProps): 
   return <FlagStoreProvider store={store}>{children}</FlagStoreProvider>;
 }
 
-=== 3433 mobile/src/local-data.ts
+=== 3608 mobile/src/local-data.ts
 import {
   createContext,
   createElement,
@@ -9721,7 +9841,13 @@ function digest(value: string): Promise<string> {
 }
 
 const registry = new SecureStoreScopedPersistenceRegistryStore(
-  SecureStore,
+  {
+    ...SecureStore,
+    setItemAsync: (key, value) =>
+      SecureStore.setItemAsync(key, value, {
+        keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+      }),
+  },
   `${PRODUCT_NAME}.local-data-registry.v1`,
 );
 

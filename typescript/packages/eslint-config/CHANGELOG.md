@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The new rule `baukit/secure-store-accessible` fails on a write to `expo-secure-store` that does not set
+  `keychainAccessible`, and on code that hands the whole module over. It follows options through a
+  `const` and accepts options that come from a parameter or another module.
+- `baukit/no-utc-day` takes the option `today`, which also reports the day cut from
+  `new Date().toISOString()`, direct or through a variable. `mobileApp` turns it on.
+
 ## 0.44.0
 
 ### Minor Changes

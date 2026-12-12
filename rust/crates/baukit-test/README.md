@@ -840,7 +840,47 @@ register a machine client. Send HTTP Basic authentication or the form's
 `client_id` and `client_secret` with `grant_type=client_credentials`. The
 response has a signed five-minute access token with the supplied audience,
 client ID as its subject, and `azp` and `client_id` claims. It has no refresh
-token. Unknown clients and incorrect secrets return `invalid_client`.
+token. Unknown clients and incorrect secrets return `invalid_client`. The other
+grants do not ask such a client for its secret.
+
+Use `register_client(client_id, auth, audience)` for a client that must
+authenticate for every grant and for introspection. `MockClientAuth` names the
+one method the server accepts from it. Another method, a wrong secret or no
+credential gets `invalid_client`.
+
+```rust,no_run
+# async fn example() -> Result<(), Box<dyn std::error::Error>> {
+use baukit_test::{MockClientAuth, MockOidcServer};
+
+let server = MockOidcServer::start().await?;
+let cluster = MockOidcServer::start().await?;
+server.trust_assertion_issuer(cluster.issuer(), cluster.jwks_url())?;
+server.register_client(
+    "orders-api",
+    MockClientAuth::ClientAssertion {
+        issuer: cluster.issuer().to_owned(),
+        subject: "system:serviceaccount:shop:orders-api".to_owned(),
+    },
+    "orders",
+)?;
+# Ok(())
+# }
+```
+
+A second `MockOidcServer` plays the issuer of the assertions. Mint one with
+`cluster.claims(subject, server.issuer(), lifetime)` and `cluster.mint`. The
+server checks the signature, issuer, audience, subject and expiry, and allows no
+clock difference.
+
+`rotate_client_secret` replaces a secret and refuses the old one at once.
+`rotate_client_secret_with_overlap` accepts both until
+`retire_previous_client_secret`. Keycloak's token endpoint answers a wrong secret
+with 401 and `unauthorized_client`. `set_wrong_secret_answer` makes the fake do
+the same.
+
+The introspection endpoint reports a refresh token as inactive after
+`revoke_session` or `reject_refresh`, and an access token once it expired. An
+access token stays active after its session was revoked.
 
 ## Suite peers
 

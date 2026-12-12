@@ -1,67 +1,146 @@
-//! What the store needs to open a connection, and the TLS files it names.
+//! What the store needs to open a connection, read again for each one.
 
 use std::{
     fmt,
     path::{Path, PathBuf},
 };
 
+use baukit_config::{LiveSecret, LiveSecretGroup, RedisCredentials, Secret};
 use redis::TlsCertificates;
 use rustls::{
     crypto::{CryptoProvider, aws_lc_rs},
     pki_types::{CertificateDer, pem::PemObject as _},
 };
 
-use super::configuration_error;
+use super::{client_certificate::ClientCertificate, configuration_error};
 use crate::RateLimitStoreError;
 
-/// Where Redis is and how to verify it.
+/// Where Redis is, how to log in and how to verify it.
 ///
-/// A plain URL converts into settings without a CA file, so every connect
+/// A plain URL converts into settings that never change, so every connect
 /// function of [`RedisRateLimitStore`](crate::RedisRateLimitStore) also takes
 /// a `&str`.
 #[derive(Clone)]
 pub struct RedisConnectionSettings {
-    url: String,
-    tls: RedisTlsFiles,
+    url: LiveSecret,
+    credentials: RedisCredentials,
+    ca_file: Option<PathBuf>,
 }
 
 impl RedisConnectionSettings {
     /// Uses `url` and, for a TLS URL, the bundled Mozilla root certificates.
     #[must_use]
     pub fn new(url: impl Into<String>) -> Self {
-        Self {
-            url: url.into(),
-            tls: RedisTlsFiles::default(),
-        }
+        Self::from(LiveSecret::fixed(Secret::new(url.into())))
+    }
+
+    /// Logs in with `credentials` instead of the user part of the URL.
+    ///
+    /// The store reconnects when one of them changes. They must come from the
+    /// same loaded configuration as the URL, or be fixed values.
+    #[must_use]
+    pub fn with_credentials(mut self, credentials: RedisCredentials) -> Self {
+        self.credentials = credentials;
+        self
     }
 
     /// Trusts only the PEM certificates in `path` instead of the bundled roots.
     ///
-    /// Every new connection attempt reads the file again. Connecting fails when
-    /// the file has no certificate, or when the URL is not a `rediss://` or
+    /// The store reconnects when the file changes. Connecting fails when the
+    /// file has no certificate, or when the URL is not a `rediss://` or
     /// `rediss+sentinel://` URL.
     #[must_use]
     pub fn with_ca_file(mut self, path: impl Into<PathBuf>) -> Self {
-        self.tls.ca_file = Some(path.into());
+        self.ca_file = Some(path.into());
         self
     }
 
-    pub(super) fn url(&self) -> &str {
-        &self.url
+    /// Number of the reload that last changed the URL or the credentials.
+    pub(super) fn generation(&self) -> u64 {
+        let generation = |secret: &LiveSecret| secret.current().generation();
+        let credentials = match &self.credentials {
+            RedisCredentials::Url => 0,
+            RedisCredentials::Password { username, password } => {
+                generation(username).max(generation(password))
+            }
+            RedisCredentials::ClientCertificate {
+                username,
+                cert,
+                key,
+            } => generation(username)
+                .max(generation(cert))
+                .max(generation(key)),
+        };
+        generation(&self.url).max(credentials)
     }
 
-    pub(super) fn tls(&self) -> &RedisTlsFiles {
-        &self.tls
+    /// Reads everything a new connection needs, from one reload and with the CA file as it is now.
+    pub(super) async fn view(&self) -> Result<SettingsView, RateLimitStoreError> {
+        let ca = match &self.ca_file {
+            Some(path) => Some(read_ca_file(path).await?),
+            None => None,
+        };
+        let (url, login, generation) = match &self.credentials {
+            RedisCredentials::Url => {
+                let url = self.url.current();
+                (url.expose().to_owned(), Login::Url, url.generation())
+            }
+            RedisCredentials::Password { username, password } => {
+                let secrets = group([&self.url, username, password])?.current();
+                let [url, username, password] = secrets.expose();
+                let login = Login::Password {
+                    username: username.to_owned(),
+                    password: password.to_owned(),
+                };
+                (url.to_owned(), login, secrets.generation())
+            }
+            RedisCredentials::ClientCertificate {
+                username,
+                cert,
+                key,
+            } => {
+                let secrets = group([&self.url, username, cert, key])?.current();
+                let [url, username, cert, key] = secrets.expose();
+                let certificate = ClientCertificate::new(username, cert, key)?;
+                (
+                    url.to_owned(),
+                    Login::ClientCertificate(certificate),
+                    secrets.generation(),
+                )
+            }
+        };
+        Ok(SettingsView {
+            url,
+            login,
+            version: SettingsVersion { generation, ca },
+        })
     }
+}
+
+fn group<const N: usize>(
+    secrets: [&LiveSecret; N],
+) -> Result<LiveSecretGroup<N>, RateLimitStoreError> {
+    LiveSecretGroup::new(secrets.map(LiveSecret::clone)).map_err(RateLimitStoreError::new)
 }
 
 impl fmt::Debug for RedisConnectionSettings {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("RedisConnectionSettings")
-            .field("url", &"[redacted]")
-            .field("tls", &self.tls)
+            .field("url", &self.url)
+            .field("credentials", &self.credentials)
+            .field("ca_file", &self.ca_file)
             .finish()
+    }
+}
+
+impl From<LiveSecret> for RedisConnectionSettings {
+    fn from(url: LiveSecret) -> Self {
+        Self {
+            url,
+            credentials: RedisCredentials::Url,
+            ca_file: None,
+        }
     }
 }
 
@@ -83,27 +162,50 @@ impl From<String> for RedisConnectionSettings {
     }
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(super) struct RedisTlsFiles {
-    ca_file: Option<PathBuf>,
+/// The values of [`RedisConnectionSettings`] at one point in time.
+pub(super) struct SettingsView {
+    pub(super) url: String,
+    pub(super) login: Login,
+    pub(super) version: SettingsVersion,
 }
 
-impl RedisTlsFiles {
-    pub(super) fn is_empty(&self) -> bool {
-        *self == Self::default()
+pub(super) enum Login {
+    Url,
+    Password { username: String, password: String },
+    ClientCertificate(ClientCertificate),
+}
+
+impl Login {
+    /// Reports the client certificate that is now in use.
+    pub(super) fn record_lifetime(&self) {
+        if let Self::ClientCertificate(certificate) = self {
+            certificate.record_lifetime();
+        }
+    }
+}
+
+/// Differs when a new connection would use other values.
+#[derive(Eq, PartialEq)]
+pub(super) struct SettingsVersion {
+    generation: u64,
+    ca: Option<Vec<u8>>,
+}
+
+impl SettingsView {
+    pub(super) fn needs_tls(&self) -> bool {
+        self.version.ca.is_some() || matches!(self.login, Login::ClientCertificate(_))
     }
 
-    /// Reads the files and makes sure rustls has a crypto provider for the handshake.
-    pub(super) async fn load(&self) -> Result<TlsCertificates, RateLimitStoreError> {
+    /// Also makes sure rustls has a crypto provider for the handshake.
+    pub(super) fn tls_certificates(&self) -> TlsCertificates {
         ensure_crypto_provider();
-        let root_cert = match &self.ca_file {
-            Some(path) => Some(read_ca_file(path).await?),
-            None => None,
-        };
-        Ok(TlsCertificates {
-            client_tls: None,
-            root_cert,
-        })
+        TlsCertificates {
+            client_tls: match &self.login {
+                Login::ClientCertificate(certificate) => Some(certificate.tls_config()),
+                Login::Url | Login::Password { .. } => None,
+            },
+            root_cert: self.version.ca.clone(),
+        }
     }
 }
 
@@ -137,38 +239,4 @@ fn ensure_crypto_provider() {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn debug_hides_the_url() {
-        let settings = RedisConnectionSettings::new("rediss://user:s3cret@redis.internal/");
-        assert!(!format!("{settings:?}").contains("s3cret"));
-    }
-
-    #[tokio::test]
-    async fn ca_file_without_a_certificate_is_refused() {
-        let file = tempfile::NamedTempFile::new().expect("temporary file");
-        let settings =
-            RedisConnectionSettings::new("rediss://localhost/").with_ca_file(file.path());
-
-        let error = settings
-            .tls()
-            .load()
-            .await
-            .err()
-            .expect("an empty CA file trusts nobody");
-
-        assert!(error.to_string().contains("no PEM certificate"), "{error}");
-    }
-
-    #[tokio::test]
-    async fn loading_tls_files_leaves_a_process_crypto_provider() {
-        RedisTlsFiles::default()
-            .load()
-            .await
-            .expect("bundled roots");
-
-        assert!(CryptoProvider::get_default().is_some());
-    }
-}
+mod tests;

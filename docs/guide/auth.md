@@ -231,6 +231,116 @@ in against the local Keycloak realm through the same `/auth/session` routes, whi
 `config/local.toml` enables the browser session for every provider. Hosted-session providers are
 out of scope for the backend-for-frontend in production, as ADR 0006 section 6 explains.
 
+## Authenticate to the provider and rotate the credential
+
+A backend is an OAuth client itself when it redeems codes, introspects MCP tokens or deletes accounts.
+Each of those clients names its method in configuration:
+
+- `auth.browser_session.client_auth` for the browser session. The default is `none`.
+- `mcp.introspection_client_auth` for `KeycloakIntrospectionPolicy`.
+- `auth.identity_admin_client_auth` for `KeycloakAccountDeleter`.
+
+The [migration page](../migrations/oauth-client-auth.md#configuration) lists the keys that each method
+needs. Use `none` only for a public client with PKCE. Introspection and account deletion refuse it.
+
+Clerk and WorkOS account deletion uses the provider's API with an API key instead, set in
+`auth.identity_admin_client_secret`.
+
+| Provider | Method to pick | Credential that remains | Rotate with overlap |
+| --- | --- | --- | --- |
+| Clerk | `client_secret_basic`. Clerk's [sample metadata](https://clerk.com/docs/guides/configure/auth-strategies/oauth/how-clerk-implements-oauth) lists it and `none`. | The OAuth application's client secret, and the Secret Key for account deletion. | Secret Key: yes, Clerk [supports multiple active Secret Keys](https://clerk.com/docs/guides/secure/rotate-api-keys). Client secret: [`rotateSecret()`](https://clerk.com/docs/reference/backend/oauth-applications/rotate-secret) replaces it and its page names no overlap, so plan for a gap. |
+| WorkOS | `client_secret_post`. The [token endpoint](https://workos.com/docs/reference/workos-connect/token) reads the secret from the body, and the [metadata](https://workos.com/docs/reference/workos-connect/metadata) also lists `client_secret_basic` and `none`. | The Connect application's client secret, and the API key for account deletion. | Client secret: yes, an application can have [up to 5 credentials](https://workos.com/docs/authkit/connect), which do not expire. [Create and delete them](https://workos.com/docs/reference/workos-connect/applications/client-secrets) in the API. API key: yes, you can [generate additional keys and revoke or expire old ones](https://workos.com/changelog/api-key-management). |
+| Keycloak | `client_assertion_file` when Keycloak trusts the cluster's ServiceAccount tokens. Otherwise `client_secret_basic`. Keycloak [accepts the secret in the header or the body](https://www.keycloak.org/docs/26.8.2/server_admin/#_client-credentials). | With the assertion file, no stored client secret. With a secret method, the client secret. | Assertion file: nothing to rotate by hand. Client secret: only with a [rotation policy](https://www.keycloak.org/docs/26.8.2/server_admin/#_secret_rotation), which keeps up to two secrets active. Without it there is a gap. |
+| Other OIDC issuers | A method from `token_endpoint_auth_methods_supported` in the issuer's discovery document. Without that list, [RFC 8414](https://www.rfc-editor.org/rfc/rfc8414.html#section-2) means `client_secret_basic`. `client_assertion_file` needs `private_key_jwt` in the list and an issuer that trusts the token in the file. | The client secret, unless you use an assertion file. | Read the issuer's documentation. Plan for a gap when it does not promise two valid secrets. |
+
+### Let Keycloak accept two secrets
+
+Client secret rotation is a [supported feature, enabled by default](https://www.keycloak.org/server/features)
+in Keycloak 26.8.2, not a preview. It does nothing until the realm has a client policy with the
+`secret-rotation` executor. Set these values in the executor:
+
+- `Rotated secret expiration` is how long the old secret still works. Make it longer than your Secret
+  needs to reach the pods. With `0`, Keycloak removes the old secret at once.
+- `Secret expiration` gives every new secret an end date too. Rotate before that date. Keycloak does
+  not rotate in the background.
+
+Update an existing client once after you create the policy, because
+[the policy applies to it only then](https://www.keycloak.org/docs/26.8.2/server_admin/#rules-for-client-secret-rotation).
+
+### Rotate with overlap
+
+1. Create the second secret or key at the provider. For Keycloak, choose `Regenerate Secret`.
+2. Write the new value into the runtime Secret under the same key. With the default
+   `config.secretDelivery: files` the API and the worker load it without a restart. With `env` they
+   need one.
+3. [Check the rotation](#check-a-rotation).
+4. Delete the old secret or key at the provider. Keycloak expires it for you.
+
+### Rotate without overlap
+
+The client fails from the moment the provider drops the old secret until the new file is in the pod.
+That takes as long as your Secret needs to reach the cluster, plus the
+[kubelet's sync period and cache delay](https://kubernetes.io/docs/concepts/configuration/secret/).
+Writing the Secret first does not help, because the provider then refuses the new value. Change the
+provider, then the Secret right after it, at a quiet time.
+
+During the gap:
+
+- The browser session answers 503 for code exchange and refresh. Sessions stay, and refresh works again
+  afterwards. A user whose sign-in failed has to start it again.
+- MCP requests answer 503 `authentication_policy_unavailable`, except for tokens in the introspection
+  cache.
+- Keycloak account deletion goes on until the cached admin token runs out. After that the worker retries
+  the jobs, up to `max_attempts`.
+- Clerk and WorkOS answer a deletion with a refused API key with a 401. baukit counts that as permanent
+  and does not retry. [The erasure README](../../rust/crates/baukit-erasure/README.md) says how to rerun
+  a failed job. Rotate these keys with overlap.
+- Outside `local`, the `identity_provider` readiness check uses the deletion credential. While the
+  provider refuses it, the API pods are not ready and get no traffic.
+
+Once the pod has the new file, the next OAuth request recovers by itself. When the provider refuses the
+client, baukit rereads the secret files and sends the request once more if the secret changed. It does
+not wait for the 10 second reload. API keys have no such retry and follow the reload. With
+`config.secretDelivery: env` the gap lasts until the restart.
+
+### Check a rotation
+
+The reload shows that the pods have the new value. Each API and worker pod logs `secrets reloaded` with
+the file names and raises `secret_reloads_total{outcome="changed"}`. `secret_reload_rejected` is `1`
+while a pod refuses its files, and the
+[runbook](../runbooks/app/secret-reload-rejected.md) covers that case.
+
+The reload does not show that the provider accepts the value. Use it once:
+
+- Sign in and reload the page for the browser session, or call an MCP tool with a fresh token for
+  introspection.
+- For account deletion, check that the `identity_provider` readiness check passes. Its probe calls the
+  provider with the credential. Keycloak's deleter reuses its admin token until shortly before that
+  token expires, so wait for one token lifetime.
+- Search the logs for `OAuth client authentication failed`. The line has the `client_id`, the `method`
+  and the provider's `error`. No metric counts these failures.
+- Clerk shows when each Secret Key was [last used](https://clerk.com/docs/guides/secure/rotate-api-keys),
+  and WorkOS returns
+  [`last_used_at`](https://workos.com/docs/reference/workos-connect/applications/client-secrets) for
+  each client secret. Delete the old one only when its time stops moving.
+
+### What stays after a move to `client_assertion_file`
+
+The method removes the client secret, not every credential:
+
+- The token file is a credential. Anyone who copies it can use it until it expires. The chart mounts one
+  with `serviceAccount.projectedToken`, and the kubelet renews it. baukit reads the file on each request.
+- The Clerk Secret Key and the WorkOS API key stay, because account deletion calls their APIs and not
+  an OAuth token endpoint.
+- The Keycloak deletion client needs no secret, but it keeps its `realm-management` role. Whoever holds
+  its token can delete users.
+- `auth.browser_session.credential_keys` stays. It encrypts the refresh tokens in PostgreSQL, and a new
+  keyring needs a restart.
+
+The Keycloak side is in "ServiceAccount tokens as client assertions" in the
+[Keycloak base README](../../deploy/platform/keycloak/README.md#serviceaccount-tokens-as-client-assertions).
+[ADR 0040](../adr/0040-oauth-client-authentication.md) has the reasons.
+
 ## Sign in native apps and command-line tools
 
 Mobile apps use `@baukit/auth-native`. `createExpoOidcClient` runs authorization code with PKCE
@@ -302,11 +412,13 @@ production Keycloak deployment, so a deployed product points at an external issu
 - [`@baukit/auth-node` README](../../typescript/packages/auth-node/README.md)
 - [ADR 0006: browser token handling](../adr/0006-browser-token-handling.md)
 - [ADR 0017: identity providers and bearer verification](../adr/0017-identity-providers-and-bearer-verification.md)
+- [ADR 0040: OAuth client authentication](../adr/0040-oauth-client-authentication.md)
 - [Template provider setup](../../templates/backend/__auth__/docs/auth-providers.md)
 - [Template browser session module](../../templates/backend/__auth__/backend/crates/__app__-bin/src/browser_session.rs)
 - [Template local configuration](../../templates/backend/__auth__/config/local.toml)
 - [Chart values](../../deploy/chart/baukit-app/values.yaml)
 - [Authoring SQL migrations](../migrations/authoring-sql-migrations.md)
 - [Auth verifier hardening migration](../migrations/auth-verifier-hardening.md)
+- [OAuth client authentication migration](../migrations/oauth-client-auth.md)
 - [The MCP guide](mcp.md)
 - [The privacy guide](privacy.md)

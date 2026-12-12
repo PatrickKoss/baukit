@@ -1,12 +1,12 @@
-use baukit_suite::platform::{
+{% if not context.auth_enabled %}use baukit_suite::platform::{ErasureRequested, PlatformEventKind, PostgresEntitlementCache};
+{% endif %}use baukit_suite::platform::{
     EventContext, PlatformError, PlatformEvent, PlatformEventHandler, Unprepared,
 };
-use {{ context.app_crate }}_ports::PlatformEvents;
-{% if not context.auth_enabled %}
-use baukit_suite::platform::{ErasureRequested, PlatformEventKind, PostgresEntitlementCache};
-use sqlx::{PgConnection, PgPool};
+{% if not context.auth_enabled %}use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 {% endif %}
+use {{ context.app_crate }}_ports::PlatformEvents;
+
 pub struct ProductPlatformHandler<E>(pub E);
 
 impl<E: PlatformEvents> PlatformEventHandler for ProductPlatformHandler<E> {

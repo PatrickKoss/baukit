@@ -43,6 +43,13 @@ const ASSERTION: &str = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJzeXN0ZW06c2VydmljZWFjY2
 const ASSERTION_EXPIRY: i64 = 1_900_000_000;
 const GRANT: &[(&str, &str)] = &[("grant_type", "client_credentials"), ("scope", "a b")];
 const INVALID_CLIENT: &str = r#"{"error":"invalid_client"}"#;
+/// The answer of Keycloak's token endpoint to a wrong client secret, with status 401.
+const UNAUTHORIZED_CLIENT: &str = r#"{"error":"unauthorized_client","error_description":"Invalid client or Invalid client credentials"}"#;
+const REFUSALS: [(u16, &str); 3] = [
+    (400, INVALID_CLIENT),
+    (401, INVALID_CLIENT),
+    (401, UNAUTHORIZED_CLIENT),
+];
 
 const METHOD_FILE: &str = "OAUTH_APP__IDP__METHOD";
 const SECRET_FILE: &str = "OAUTH_APP__IDP__CLIENT_SECRET";
@@ -421,12 +428,12 @@ async fn both_attempts_share_one_request_timeout() {
 
 #[tokio::test]
 async fn a_rotated_secret_is_reread_and_sent_once_more() {
-    for status in [400, 401] {
+    for (status, body) in REFUSALS {
         let server = Server::start(move |request| {
             if request.ends_with("client_secret=new") {
                 accept(request)
             } else {
-                (status, INVALID_CLIENT.to_owned())
+                (status, body.to_owned())
             }
         })
         .await;
@@ -450,20 +457,20 @@ async fn a_rotated_secret_is_reread_and_sent_once_more() {
 
 #[tokio::test]
 async fn an_unchanged_secret_is_not_sent_again() {
-    let server = Server::start(refuse).await;
-    let deployment = Deployment::start("wrong");
-    let error = deployment
-        .client
-        .post_form(&server.endpoint, GRANT)
-        .await
-        .expect_err("refused");
-    assert!(matches!(
-        error,
-        OAuthClientError::ClientRefused {
-            status: StatusCode::UNAUTHORIZED
-        }
-    ));
-    assert_eq!(server.requests().len(), 1);
+    for (status, body) in REFUSALS {
+        let server = Server::start(move |_| (status, body.to_owned())).await;
+        let deployment = Deployment::start("wrong");
+        let error = deployment
+            .client
+            .post_form(&server.endpoint, GRANT)
+            .await
+            .expect_err("refused");
+        assert!(
+            matches!(error, OAuthClientError::ClientRefused { status: refused } if refused == status),
+            "{status} {body}: {error:?}"
+        );
+        assert_eq!(server.requests().len(), 1, "{status} {body}");
+    }
 }
 
 #[tokio::test]
@@ -517,13 +524,22 @@ async fn callers_refused_at_once_all_recover_with_one_retry_each() {
 #[tokio::test]
 async fn other_failures_keep_their_kind_and_are_not_retried() {
     type Check = fn(&OAuthClientError) -> bool;
-    let cases: [(u16, &str, Check); 6] = [
+    let cases: [(u16, &str, Check); 7] = [
         (400, r#"{"error":"invalid_grant"}"#, |error| {
             matches!(
                 error,
                 OAuthClientError::Rejected {
                     status: StatusCode::BAD_REQUEST,
                     error: OAuthErrorCode::InvalidGrant
+                }
+            )
+        }),
+        (400, UNAUTHORIZED_CLIENT, |error| {
+            matches!(
+                error,
+                OAuthClientError::Rejected {
+                    status: StatusCode::BAD_REQUEST,
+                    error: OAuthErrorCode::UnauthorizedClient
                 }
             )
         }),

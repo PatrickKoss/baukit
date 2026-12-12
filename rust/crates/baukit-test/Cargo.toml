@@ -70,6 +70,7 @@ tracing-subscriber.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+baukit-auth = { path = "../baukit-auth", features = ["client-auth"] }
 baukit-egress = { path = "../baukit-egress" }
 baukit-jobs = { path = "../baukit-jobs", features = ["test-support"] }
 baukit-config = { path = "../baukit-config" }

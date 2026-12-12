@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use baukit_config::{DatabaseConfig, Secret};
+use baukit_config::{DatabaseConfig, LiveSecret, Secret};
 use baukit_test::start_postgres;
 use tokio::{
     io::copy_bidirectional,
@@ -65,7 +65,7 @@ fn database_error(code: &'static str) -> sqlx::Error {
 
 fn config(url: &str) -> DatabaseConfig {
     DatabaseConfig {
-        url: Secret::new(url.to_owned()),
+        url: LiveSecret::fixed(Secret::new(url.to_owned())),
         max_connections: 2,
         min_connections: 1,
         acquire_timeout: Duration::from_secs(1),

@@ -180,8 +180,9 @@ pub use job_store_conformance::{
 #[cfg(feature = "jobs")]
 pub use job_tracing::{JobsTracedError, assert_jobs_traced, check_jobs_traced};
 pub use jwt::{
-    JwtClaims, JwtFixtureError, MockOidcServer, MockOidcSession, authorization_header, hs256_token,
-    rs256_token, rs256_token_with_key_id, unsigned_token,
+    JwtClaims, JwtFixtureError, MockClientAuth, MockOidcServer, MockOidcSession,
+    MockWrongSecretAnswer, authorization_header, hs256_token, rs256_token, rs256_token_with_key_id,
+    unsigned_token,
 };
 pub use keycloak::{KeycloakLogin, KeycloakTestContainer, KeycloakTestError};
 pub use limits::{

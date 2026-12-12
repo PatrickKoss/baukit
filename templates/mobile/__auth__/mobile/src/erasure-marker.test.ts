@@ -12,8 +12,10 @@ jest.mock('expo-crypto', () => {
   };
 });
 jest.mock('expo-secure-store', () => ({
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'device-only',
   getItemAsync: (key: string) => Promise.resolve(mockKeys.get(key) ?? null),
-  setItemAsync: (key: string, value: string) => {
+  setItemAsync: (key: string, value: string, options?: { keychainAccessible?: string }) => {
+    if (options?.keychainAccessible !== 'device-only') throw new Error('Item leaves the device');
     mockKeys.set(key, value);
     return Promise.resolve();
   },

@@ -729,8 +729,9 @@ match client.post_form(&token_endpoint, &[("grant_type", "client_credentials")])
 
 The egress client needs an error body limit, because the OAuth error code is in the body.
 
-When the server answers `invalid_client` to a secret, the client rereads the secret files and sends
-the request once more if the secret changed. Requests that the server refuses at the same time share
+When the server answers a secret with `invalid_client`, or with 401 and `unauthorized_client` as
+Keycloak's token endpoint does, the client rereads the secret files and sends the request once more if
+the secret changed. Requests that the server refuses at the same time share
 the reread. An unchanged secret is not sent again, and neither is an assertion. Both attempts share one
 request timeout, so a caller never waits longer than the egress client's `request_timeout`. A refused
 client and a credential that cannot be used are logged as warnings with the client id, the method and

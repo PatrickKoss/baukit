@@ -343,3 +343,16 @@
 - from: {namespace: keycloak, labels: {app.kubernetes.io/name: keycloak, baukit.dev/postgres-client: "true"}}
   to: {service: postgres-cluster-rw.postgres, port: 5432}
   expect: allow
+# Keycloak reads the cluster issuer's keys from the API server; nothing else in its namespace gets there.
+- from: {namespace: keycloak, labels: {app.kubernetes.io/name: keycloak}}
+  to: {host: node, port: 6443}
+  expect: allow
+- from: {namespace: keycloak, labels: {app.kubernetes.io/name: keycloak}}
+  to: {host: 10.43.0.1, port: 443}
+  expect: allow
+- from: {namespace: keycloak, labels: {app.kubernetes.io/name: keycloak-realm-import}}
+  to: {host: node, port: 6443}
+  expect: deny
+- from: {namespace: keycloak, labels: {app.kubernetes.io/name: keycloak}}
+  to: {host: 1.1.1.1, port: 443}
+  expect: deny

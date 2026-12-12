@@ -456,6 +456,7 @@ pub const LOG_LEVEL_REQUESTS_PER_PERIOD: u64 = 10;
 pub const LOG_LEVEL_PERIOD: std::time::Duration = std::time::Duration::from_secs(60);
 
 const SECRET_RELOAD_RESTARTS: usize = 3;
+const DATABASE_CREDENTIALS_RESTARTS: usize = 3;
 
 /// Keeps every `LiveSecret` of the configuration equal to its mounted file until shutdown.
 pub fn spawn_secret_reload(
@@ -474,6 +475,35 @@ pub fn spawn_secret_reload(
             async move { baukit_runtime::reload_secrets(secrets, &shutdown).await }
         },
     );
+}
+
+/// Connects a pool and keeps it on the current login of `database` until shutdown.
+///
+/// Start [`spawn_secret_reload`] first, so that each attempt during startup reads a rotated login.
+///
+/// # Errors
+///
+/// Returns the error of [`baukit_ops::connect_with_backoff`].
+pub async fn connect_database(
+    tasks: &mut baukit_runtime::TaskSupervisor,
+    database: &baukit_config::DatabaseConfig,
+    startup_budget: std::time::Duration,
+    shutdown: &baukit_runtime::ShutdownToken,
+) -> Result<sqlx::PgPool, baukit_ops::StartupError<sqlx::Error>> {
+    let pool = baukit_ops::connect_with_backoff(database, startup_budget).await?;
+    let (refreshed, database, shutdown) = (pool.clone(), database.clone(), shutdown.child_token());
+    tasks.spawn(
+        "database-credentials",
+        baukit_runtime::RestartPolicy::Restart {
+            max_restarts: DATABASE_CREDENTIALS_RESTARTS,
+        },
+        move || {
+            let (pool, database, shutdown) =
+                (refreshed.clone(), database.clone(), shutdown.clone());
+            async move { baukit_ops::refresh_credentials(&pool, &database, &shutdown).await }
+        },
+    );
+    Ok(pool)
 }
 
 /// Merges `PUT /ops/log-level` into `operations` only when `ops.admin_token` is configured.

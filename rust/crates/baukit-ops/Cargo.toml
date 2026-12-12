@@ -17,7 +17,7 @@ workspace = true
 
 [features]
 default = []
-sqlx-postgres = ["dep:sqlx", "dep:baukit-config", "dep:baukit-resilience"]
+sqlx-postgres = ["dep:sqlx", "dep:baukit-config", "dep:baukit-resilience", "dep:baukit-runtime", "dep:rustls", "dep:x509-parser"]
 log-level = ["dep:baukit-audit", "dep:baukit-config", "dep:baukit-http", "dep:jiff", "dep:subtle"]
 data-keys = ["dep:baukit-config", "dep:baukit-credential-vault", "dep:baukit-http", "dep:subtle"]
 jobs = ["dep:baukit-config", "dep:baukit-http", "dep:baukit-jobs", "dep:subtle", "dep:uuid"]
@@ -31,24 +31,36 @@ baukit-credential-vault = { workspace = true, optional = true, features = ["mana
 baukit-http = { workspace = true, optional = true }
 baukit-jobs = { workspace = true, optional = true }
 baukit-resilience = { workspace = true, optional = true, features = ["startup"] }
+baukit-runtime = { workspace = true, optional = true }
 baukit-telemetry = { workspace = true, features = ["tokio-metrics"] }
 jiff = { workspace = true, optional = true }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std"], optional = true }
 serde.workspace = true
 sqlx = { workspace = true, optional = true }
 subtle = { workspace = true, optional = true }
 tokio.workspace = true
 tracing.workspace = true
 uuid = { workspace = true, optional = true }
+x509-parser = { version = "0.18.1", optional = true }
+
+[[test]]
+name = "postgres_credentials"
+required-features = ["sqlx-postgres"]
 
 [dev-dependencies]
 baukit-audit = { path = "../baukit-audit", default-features = false, features = ["test-support"] }
+baukit-jobs = { path = "../baukit-jobs" }
 baukit-ops = { path = ".", features = ["log-level"] }
 baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
+baukit-runtime = { path = "../baukit-runtime" }
 baukit-test = { path = "../baukit-test" }
+metrics.workspace = true
 metrics-exporter-prometheus.workspace = true
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
 serde_json.workspace = true
-testcontainers.workspace = true
 tempfile.workspace = true
+testcontainers.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
+tokio-rustls = { version = "0.26.6", default-features = false }
 tower.workspace = true
 tracing-subscriber.workspace = true

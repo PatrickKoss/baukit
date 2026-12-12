@@ -1,7 +1,7 @@
 ------------------------------ MODULE JobLease ------------------------------
 \* M-02: the lease and attempt fence of one job_outbox row.
 \* Guards: rust/crates/baukit-jobs/src/lease.rs
-\* Mutant: models/JobLease/JobLease.tla: `/\ Design = "fixed" => attempts = held[s]` -> `/\ TRUE`
+\* Mutant: models/JobLease/JobLease.tla: `/\ Design # "current" => attempts = held[s]` -> `/\ TRUE`
 \* Synced: 9e8376f60b1ede4589a89ada8c29132e4b862ce6
 (* One job_outbox row, runner slots that share a worker id, lease expiry,
    cancellation. See README.md for the mapping to baukit-jobs. *)
@@ -14,11 +14,14 @@ CONSTANTS
     \* @type: Int;
     MaxAttempts,
     \* "current": lease predicate is worker id + expiry.
-    \* "fixed":   the attempt number is part of every terminal write.
+    \* "lost_claim": "fixed", but a slot drops a claim that outlives its
+    \*            timeout and starts another one.
+    \* "fixed":   the attempt number is part of every terminal write, and a slot
+    \*            keeps the claim it stopped waiting for as its only one.
     \* @type: Str;
     Design
 
-ASSUME Design \in {"current", "fixed"} /\ MaxAttempts \in Nat \ {0}
+ASSUME Design \in {"current", "lost_claim", "fixed"} /\ MaxAttempts \in Nat \ {0}
 
 \* Slots of one runner share its worker id.
 WorkerOf == [s \in Slots |-> IF s = "s3" THEN "w2" ELSE "w1"]
@@ -45,16 +48,24 @@ VARIABLES
     \* slot -> attempt number it is running, 0 when idle
     \* @type: Str -> Int;
     held,
+    \* slot -> its claim outlived the call timeout and is still in flight
+    \* @type: Str -> Bool;
+    late,
+    \* attempts that some slot received from its claim
+    \* @type: Int;
+    received,
     \* owned writes so far: set of [slot, attempt, latest, kind]
     \* @type: Set({ slot: Str, attempt: Int, latest: Int, kind: Str });
     writes
 
-vars == <<status, attempts, lockedBy, leaseLive, cancelReq, held, writes>>
+vars == <<status, attempts, lockedBy, leaseLive, cancelReq, held, late, received, writes>>
 
 TypeOK ==
     /\ status \in {"pending", "running"} \cup Terminal
     /\ attempts \in 0..MaxAttempts
     /\ held \in [Slots -> 0..MaxAttempts]
+    /\ late \in [Slots -> BOOLEAN]
+    /\ received \in 0..MaxAttempts
 
 Init ==
     /\ status = "pending"
@@ -63,6 +74,8 @@ Init ==
     /\ leaseLive = FALSE
     /\ cancelReq = FALSE
     /\ held = [s \in Slots |-> 0]
+    /\ late = [s \in Slots |-> FALSE]
+    /\ received = 0
     /\ writes = {}
 
 \* claim: the candidate CTE plus UPDATE ... attempts = attempts + 1.
@@ -72,15 +85,48 @@ Claimable ==
     /\ \/ status = "pending"
        \/ status = "running" /\ ~leaseLive
 
-Claim(s) ==
-    /\ held[s] = 0
+TakeRow(s) ==
     /\ Claimable
     /\ status' = "running"
     /\ attempts' = attempts + 1
     /\ lockedBy' = WorkerOf[s]
     /\ leaseLive' = TRUE
-    /\ held' = [held EXCEPT ![s] = attempts + 1]
     /\ UNCHANGED <<cancelReq, writes>>
+
+Receive(s) ==
+    /\ held' = [held EXCEPT ![s] = attempts + 1]
+    /\ received' = received + 1
+
+KeepsLateClaim == Design # "lost_claim"
+
+Claim(s) ==
+    /\ held[s] = 0
+    /\ KeepsLateClaim => ~late[s]
+    /\ TakeRow(s)
+    /\ Receive(s)
+    /\ UNCHANGED late
+
+\* store_call_timeout passes while the claim is in flight.
+\* trace: not observed (the claim has not committed; the trace spec takes it silently)
+StopWaiting(s) ==
+    /\ held[s] = 0
+    /\ ~late[s]
+    /\ late' = [late EXCEPT ![s] = TRUE]
+    /\ UNCHANGED <<status, attempts, lockedBy, leaseLive, cancelReq, held, received, writes>>
+
+\* The late claim commits. A slot that dropped it never learns of its lease.
+LateClaim(s) ==
+    /\ late[s]
+    /\ TakeRow(s)
+    /\ late' = [late EXCEPT ![s] = FALSE]
+    /\ IF KeepsLateClaim THEN Receive(s) ELSE UNCHANGED <<held, received>>
+
+\* The late claim found no job or failed.
+\* trace: not observed (a claim that takes no row logs nothing; the trace spec takes it silently)
+LateClaimEmpty(s) ==
+    /\ late[s]
+    /\ late' = [late EXCEPT ![s] = FALSE]
+    /\ UNCHANGED <<status, attempts, lockedBy, leaseLive, cancelReq, held, received, writes>>
 
 \* The two sweeps at the top of claim: expired + cancel requested, expired + exhausted.
 Sweep ==
@@ -88,21 +134,21 @@ Sweep ==
     /\ \/ cancelReq /\ status' = "cancelled"
        \/ ~cancelReq /\ attempts >= MaxAttempts /\ status' = "failed"
     /\ lockedBy' = None
-    /\ UNCHANGED <<attempts, leaseLive, cancelReq, held, writes>>
+    /\ UNCHANGED <<attempts, leaseLive, cancelReq, held, late, received, writes>>
 
 \* Time passes past locked_until (a stalled handler, a GC pause).
 \* trace: not observed (no emission point: time passes locked_until; the trace spec takes it silently)
 Expire ==
     /\ status = "running" /\ leaseLive
     /\ leaseLive' = FALSE
-    /\ UNCHANGED <<status, attempts, lockedBy, cancelReq, held, writes>>
+    /\ UNCHANGED <<status, attempts, lockedBy, cancelReq, held, late, received, writes>>
 
 \* owned_lease_predicate, plus the attempt number in the fixed design.
 Owns(s) ==
     /\ status = "running"
     /\ lockedBy = WorkerOf[s]
     /\ leaseLive
-    /\ Design = "fixed" => attempts = held[s]
+    /\ Design # "current" => attempts = held[s]
 
 \* finish_on for a success also requires cancel_requested_at IS NULL: once a
 \* cancellation is requested only Cancel or Fail can finish the attempt.
@@ -121,7 +167,7 @@ Complete(s) ==
             /\ Record(s, "succeeded")
        ELSE UNCHANGED <<status, lockedBy, cancelReq, writes>>
     /\ held' = [held EXCEPT ![s] = 0]
-    /\ UNCHANGED <<attempts, leaseLive>>
+    /\ UNCHANGED <<attempts, leaseLive, late, received>>
 
 \* record_failure with retry: pending while attempts remain, else failed.
 Fail(s, retry) ==
@@ -133,7 +179,7 @@ Fail(s, retry) ==
             /\ Record(s, IF status' = "failed" THEN "failed" ELSE "retry")
        ELSE UNCHANGED <<status, lockedBy, cancelReq, writes>>
     /\ held' = [held EXCEPT ![s] = 0]
-    /\ UNCHANGED <<attempts, leaseLive>>
+    /\ UNCHANGED <<attempts, leaseLive, late, received>>
 
 \* cancel: the handler saw cancellation_requested and stops.
 Cancel(s) ==
@@ -144,7 +190,7 @@ Cancel(s) ==
             /\ Record(s, "cancelled")
        ELSE UNCHANGED <<status, lockedBy, cancelReq, writes>>
     /\ held' = [held EXCEPT ![s] = 0]
-    /\ UNCHANGED <<attempts, leaseLive>>
+    /\ UNCHANGED <<attempts, leaseLive, late, received>>
 
 \* request_cancellation (cancellation_assignments). Repeating the request on a
 \* running job only moves cancel_requested_at, which the model does not track.
@@ -153,7 +199,7 @@ RequestCancel ==
     /\ IF status = "pending"
        THEN status' = "cancelled" /\ cancelReq' = FALSE /\ lockedBy' = None
        ELSE cancelReq' = TRUE /\ UNCHANGED <<status, lockedBy>>
-    /\ UNCHANGED <<attempts, leaseLive, held, writes>>
+    /\ UNCHANGED <<attempts, leaseLive, held, late, received, writes>>
 
 Release(s) == Complete(s) \/ (\E r \in BOOLEAN : Fail(s, r)) \/ Cancel(s)
 
@@ -164,17 +210,19 @@ Release(s) == Complete(s) \/ (\E r \in BOOLEAN : Fail(s, r)) \/ Cancel(s)
 Abandon(s) ==
     /\ held[s] # 0
     /\ held' = [held EXCEPT ![s] = 0]
-    /\ UNCHANGED <<status, attempts, lockedBy, leaseLive, cancelReq, writes>>
+    /\ UNCHANGED <<status, attempts, lockedBy, leaseLive, cancelReq, late, received, writes>>
 
 Next ==
-    \/ \E s \in Slots : Claim(s) \/ Release(s) \/ Abandon(s)
+    \/ \E s \in Slots :
+        \/ Claim(s) \/ Release(s) \/ Abandon(s)
+        \/ StopWaiting(s) \/ LateClaim(s) \/ LateClaimEmpty(s)
     \/ Sweep \/ Expire \/ RequestCancel
 
 \* Weak fairness: some idle slot eventually claims a claimable job, and a slot
 \* that holds an attempt eventually finishes it. Expiry and cancellation are
 \* not fair; they may never happen.
 Fairness ==
-    /\ WF_vars(\E s \in Slots : Claim(s))
+    /\ WF_vars(\E s \in Slots : Claim(s) \/ LateClaim(s))
     /\ \A s \in Slots : WF_vars(Release(s))
 
 Spec == Init /\ [][Next]_vars
@@ -193,6 +241,10 @@ OneTerminalWritePerLease ==
         (w1.attempt = w2.attempt /\ w1.kind # "retry" /\ w2.kind # "retry") => w1 = w2
 
 AttemptsBounded == attempts <= MaxAttempts
+
+\* Every attempt the row counts reached a slot that can run it. A job never
+\* uses up its attempts on claims nobody received.
+EveryAttemptReceived == received = attempts
 
 (* Inductive invariant, checked by models/apalache.sh for any trace length at
    the constants of CInit. *)
@@ -216,11 +268,15 @@ TypeInv ==
 TerminalWriteEndsJob ==
     \A w \in writes : w.kind # "retry" => status \in Terminal
 
+LateSlotIsIdle == \A s \in Slots : late[s] => held[s] = 0
+
 IndInv ==
     /\ TypeInv
     /\ WriteByLatestAttempt
     /\ OneTerminalWritePerLease
     /\ AttemptsBounded
+    /\ EveryAttemptReceived
+    /\ LateSlotIsIdle
     /\ TerminalWriteEndsJob
 
 \* Known bad: without TerminalWriteEndsJob the invariant is not inductive, so
@@ -230,6 +286,8 @@ IndInvWeakened ==
     /\ WriteByLatestAttempt
     /\ OneTerminalWritePerLease
     /\ AttemptsBounded
+    /\ EveryAttemptReceived
+    /\ LateSlotIsIdle
 
 \* Every state of the types above that satisfies IndInv.
 IndInit ==
@@ -239,6 +297,8 @@ IndInit ==
     /\ leaseLive \in BOOLEAN
     /\ cancelReq \in BOOLEAN
     /\ held \in [Slots -> 0..MaxAttempts]
+    /\ late \in [Slots -> BOOLEAN]
+    /\ received \in 0..MaxAttempts
     /\ writes \in SUBSET [slot : Slots, attempt : 0..MaxAttempts,
                           latest : 0..MaxAttempts, kind : WriteKinds]
     /\ IndInv
@@ -250,6 +310,8 @@ IndInitWeakened ==
     /\ leaseLive \in BOOLEAN
     /\ cancelReq \in BOOLEAN
     /\ held \in [Slots -> 0..MaxAttempts]
+    /\ late \in [Slots -> BOOLEAN]
+    /\ received \in 0..MaxAttempts
     /\ writes \in SUBSET [slot : Slots, attempt : 0..MaxAttempts,
                           latest : 0..MaxAttempts, kind : WriteKinds]
     /\ IndInvWeakened
@@ -260,6 +322,7 @@ Safety ==
     /\ WriteByLatestAttempt
     /\ OneTerminalWritePerLease
     /\ AttemptsBounded
+    /\ EveryAttemptReceived
 
 \* Apalache must find an IndInit state that violates this, so IndInit is not
 \* empty and reaches a running job with earlier writes and a busy slot.

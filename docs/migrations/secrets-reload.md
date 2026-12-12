@@ -29,6 +29,7 @@ With `env` a changed secret still needs a restart.
 | `baukit_ops::jobs_admin::requeue_failed_jobs_router`, token | `Secret<String>` | `LiveSecret` |
 | `baukit_suite::platform::PlatformConfig::receiver_secret` and `previous_receiver_secret` | `Option<Secret<String>>` | `Option<LiveSecret>` |
 | `baukit_suite::platform::PlatformReceiver::new`, both secrets | `Secret<String>` | `LiveSecret` |
+| `baukit_config::RateLimitConfig::redis_url` | `Secret<String>` | `LiveSecret` |
 
 Wrap a value that never changes, such as one in a test, as `LiveSecret::fixed(secret)`.
 
@@ -58,7 +59,12 @@ the template copies `spawn_secret_reload` from `backend/crates/<app>-bin/src/lib
 `bin/api.rs` and `bin/worker.rs`. It also changes its own `worker.admin_token` field to `LiveSecret`.
 
 Only `LiveSecret` fields reload. OAuth client secrets are `LiveSecret`s too, see
-[oauth-client-auth.md](oauth-client-auth.md). The root key of the data keys reloads too, see [managed-data-keys.md](managed-data-keys.md). The database and Redis URLs need a restart.
+[oauth-client-auth.md](oauth-client-auth.md). So are the database URL and login. A pool follows them
+when `baukit_ops::refresh_credentials` runs for it. A product from the template copies
+`connect_database` from `backend/crates/<app>-bin/src/lib.rs`, replaces
+`baukit_ops::connect_with_backoff` with it in `bin/api.rs` and `bin/worker.rs`, and creates the
+`TaskSupervisor` before it connects. The root key of the data keys reloads too, see
+[managed-data-keys.md](managed-data-keys.md).
 
 ## Keep the previous value mounted
 

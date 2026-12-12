@@ -6,7 +6,17 @@ All notable changes to `baukit-test` are documented here.
 
 ### Added
 
+- `MockOidcServer::register_client` registers a client with one authentication method (`MockClientAuth`: none, `client_secret_basic`, `client_secret_post` or a client assertion). The server then requires that method for every grant and for introspection, and answers `invalid_client` otherwise.
+- `MockOidcServer` serves an introspection endpoint and lists it in discovery.
+- `MockOidcServer::trust_assertion_issuer` accepts client assertions of another issuer. The server checks the signature, issuer, audience, subject and expiry.
+- `rotate_client_secret`, `rotate_client_secret_with_overlap` and `retire_previous_client_secret` rotate a registered secret. `set_wrong_secret_answer` makes the token endpoint answer a wrong secret as Keycloak does, with 401 and `unauthorized_client`.
+- `KeycloakTestContainer::set_client_secret` changes a client secret in the running realm. `KeycloakTestError::UnknownClient` is new.
 - `REDIS_IMAGE_TAG` and `reserve_host_port` are public, for tests that start their own Redis topology.
+
+### Changed
+
+- `MockOidcServer` form-decodes both parts of an HTTP Basic credential, as RFC 6749 (section 2.3.1) requires. A test that sends a secret with `+` or `%` in plain must encode it.
+- `MockOidcServer` refuses a refresh token that another client presents, with `invalid_grant`.
 
 ## [0.44.0] - 2026-12-12
 

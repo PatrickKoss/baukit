@@ -36,6 +36,7 @@ use {{ context.app_crate }}_bin::ProductConfig;
 use {{ context.app_crate }}_bin::auth_verifier;
 {% endif %}use {{ context.app_crate }}_bin::compose_api;
 use {{ context.app_crate }}_bin::config_loader;
+use {{ context.app_crate }}_bin::connect_database;
 {% if context.auth_enabled %}use {{ context.app_crate }}_bin::consent_store;
 {% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_bin::identity_erasure;
 {% endif %}{% if context.worker %}use {{ context.app_crate }}_bin::job_trace;
@@ -82,9 +83,24 @@ async fn run(
         ServiceInfo::new(PRODUCT, ProcessKind::Api, build_info!(), config.environment);
     let telemetry = init_telemetry(&config, &service_info)?;
     service_info.log_startup(&config);
-    let backend = Backend::connect(&config).await?;
+    let shutdown = ShutdownToken::with_budget(DrainBudget::new(
+        config.shutdown.drain_timeout,
+        config.http.request_timeout,
+    )?);
+    let mut tasks = TaskSupervisor::new(shutdown.clone());
+    spawn_secret_reload(&mut tasks, secrets, &shutdown);
+    let backend = Backend::connect(&config, &mut tasks, &shutdown).await?;
     let api = compose_api(&config, &backend.api){% if context.auth_enabled %}.await{% endif %}?.router;
-    serve(&config, secrets, &service_info, telemetry, backend, api).await
+    serve(
+        &config,
+        tasks,
+        shutdown,
+        &service_info,
+        telemetry,
+        backend,
+        api,
+    )
+    .await
 }
 
 fn init_telemetry(
@@ -102,11 +118,13 @@ fn init_telemetry(
 
 async fn connect_pool(
     config: &BaukitConfig<ProductConfig>,
+    tasks: &mut TaskSupervisor,
+    shutdown: &ShutdownToken,
 ) -> Result<Option<(PgPool, PoolMetricsSampler)>, Box<dyn Error>> {
     let Some(database) = &config.database else {
         return Ok(None);
     };
-    let pool = baukit_ops::connect_with_backoff(database, config.startup.budget).await?;
+    let pool = connect_database(tasks, database, config.startup.budget, shutdown).await?;
     let pool_metrics = spawn_pool_metrics_sampler(pool.clone(), POOL_METRICS_INTERVAL)?;
     Ok(Some((pool, pool_metrics)))
 }
@@ -119,12 +137,17 @@ struct Backend {
 {% endif %}}
 
 impl Backend {
-{% if context.auth_enabled %}    async fn connect(config: &BaukitConfig<ProductConfig>) -> Result<Self, Box<dyn Error>> {
-        let (pool, pool_metrics) = connect_pool(config)
+{% if context.auth_enabled %}    async fn connect(
+        config: &BaukitConfig<ProductConfig>,
+        tasks: &mut TaskSupervisor,
+        shutdown: &ShutdownToken,
+    ) -> Result<Self, Box<dyn Error>> {
+        let (pool, pool_metrics) = connect_pool(config, tasks, shutdown)
             .await?
             .ok_or("authenticated backend requires database configuration")?;
         let data_keys =
             DataKeys::start(pool.clone(), &config.product.data_keys, config.environment).await?;
+        data_keys.spawn(tasks, shutdown);
         let (erasure_service, erasure_handler) =
             identity_erasure(pool.clone(), &config.product.auth, config.environment)?;
         let erasure_runner = WorkerRunner::new(
@@ -180,8 +203,12 @@ impl Backend {
             erasure_runner,
         })
     }
-{% elif context.platform %}    async fn connect(config: &BaukitConfig<ProductConfig>) -> Result<Self, Box<dyn Error>> {
-        let (pool, pool_metrics) = connect_pool(config)
+{% elif context.platform %}    async fn connect(
+        config: &BaukitConfig<ProductConfig>,
+        tasks: &mut TaskSupervisor,
+        shutdown: &ShutdownToken,
+    ) -> Result<Self, Box<dyn Error>> {
+        let (pool, pool_metrics) = connect_pool(config, tasks, shutdown)
             .await?
             .ok_or("platform backend requires database configuration")?;
 {% if context.worker %}        let items = PostgresItemRepository::new(pool.clone())
@@ -199,9 +226,13 @@ impl Backend {
             pool_metrics: Some(pool_metrics),
         })
     }
-{% else %}    async fn connect(config: &BaukitConfig<ProductConfig>) -> Result<Self, Box<dyn Error>> {
+{% else %}    async fn connect(
+        config: &BaukitConfig<ProductConfig>,
+        tasks: &mut TaskSupervisor,
+        shutdown: &ShutdownToken,
+    ) -> Result<Self, Box<dyn Error>> {
 {% if context.worker %}        let trace = job_trace("api")?;
-{% endif %}        let (repository, pool_metrics) = match connect_pool(config).await? {
+{% endif %}        let (repository, pool_metrics) = match connect_pool(config, tasks, shutdown).await? {
             Some((pool, pool_metrics)) => (
                 ItemStore::Postgres({% if context.worker %}
                     PostgresItemRepository::new(pool)
@@ -231,16 +262,13 @@ impl Backend {
 
 async fn serve(
     config: &BaukitConfig<ProductConfig>,
-    secrets: SecretReloader,
+    tasks: TaskSupervisor,
+    shutdown: ShutdownToken,
     service_info: &ServiceInfo,
     telemetry: Arc<Telemetry>,
     backend: Backend,
     api: Router,
 ) -> Result<(), Box<dyn Error>> {
-    let shutdown = ShutdownToken::with_budget(DrainBudget::new(
-        config.shutdown.drain_timeout,
-        config.http.request_timeout,
-    )?);
     let traffic_gate = TrafficGate::new();
     shutdown.on_drain({
         let traffic_gate = traffic_gate.clone();
@@ -292,9 +320,6 @@ async fn serve(
         result
     };
     let erasure_task = tokio::spawn(erasure.in_current_span());
-{% endif %}    let mut tasks = TaskSupervisor::new(shutdown.clone());
-    spawn_secret_reload(&mut tasks, secrets, &shutdown);
-{% if context.auth_enabled %}    backend.data_keys.spawn(&mut tasks, &shutdown);
 {% endif %}    let signal_task = shutdown.spawn_signal_listener();
     let result = serve_listener_pair_with_shutdown_order(
         api_listener,

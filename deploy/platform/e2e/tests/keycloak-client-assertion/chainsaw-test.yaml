@@ -1,0 +1,57 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/kyverno/chainsaw/v0.2.15/.schemas/json/test-chainsaw-v1alpha1.json
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: keycloak-client-assertion
+spec:
+  description: >-
+    Keycloak trusts the cluster's ServiceAccount issuer. The client e2e-assertion authenticates with the
+    token the baukit-app chart projects for its ServiceAccount and gets client credentials, a code
+    exchange and introspection, while no Secret, ConfigMap or realm file holds a client secret. A token
+    of another ServiceAccount, one for another audience and an expired one are refused.
+  # The realm names the ServiceAccount, so the namespace is fixed.
+  namespace: keycloak-client-assertion
+  timeouts:
+    exec: 5m
+  catch:
+    - script:
+        content: |
+          kubectl -n "$NAMESPACE" get pods -o wide || true
+          kubectl -n keycloak logs statefulset/keycloak --tail=100 || true
+  steps:
+    - name: install
+      try:
+        - script:
+            timeout: 5m
+            content: |
+              set -eu
+              helm install assertion ../../../../chart/baukit-app --namespace "$NAMESPACE" \
+                --values values.yaml --wait --timeout 4m
+              kubectl -n "$NAMESPACE" create serviceaccount other
+    - name: grants-without-a-client-secret
+      try:
+        - script:
+            content: ./check.sh grants
+    - name: no-client-secret-in-the-cluster
+      try:
+        - script:
+            content: |
+              set -eu
+              list=$(mktemp)
+              trap 'rm -f "$list"' EXIT
+              kubectl get secrets,configmaps -A -o json >"$list"
+              python3 ../../client_assertion.py --client-id e2e-assertion no-secret <"$list"
+    - name: another-service-account-is-refused
+      try:
+        - script:
+            content: ./check.sh denied sub other http://keycloak.keycloak.svc.cluster.local:8080/realms/e2e
+    - name: another-audience-is-refused
+      try:
+        - script:
+            content: ./check.sh denied aud assertion https://other.example.test
+    - name: an-expired-token-is-refused
+      try:
+        # Kubernetes issues no token for less than ten minutes, so the check waits for up to that long.
+        - script:
+            timeout: 13m
+            content: ./check.sh expired

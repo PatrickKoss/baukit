@@ -121,7 +121,12 @@ async fn a_rotated_worker_token_works_without_a_restart() -> Result<(), Box<dyn 
     let secrets_dir = tempfile::tempdir()?;
     let token_file = secrets_dir.path().join(TOKEN_FILE);
     std::fs::write(&token_file, "old-admin-token")?;
-    let (config, secrets) = config_loader(Environment::Local)?
+{% if context.auth_clerk %}    let issuer = "https://identity.example.com";
+    let issuer_file = "{{ context.app_env }}__AUTH__ISSUER";
+    std::fs::write(secrets_dir.path().join(issuer_file), issuer)?;
+{% elif context.auth_workos %}    let client_id_file = "{{ context.app_env }}__AUTH__CLIENT_ID";
+    std::fs::write(secrets_dir.path().join(client_id_file), "config-test")?;
+{% endif %}    let (config, secrets) = config_loader(Environment::Local)?
         .without_local_file()
         .without_dotenv()
         .secrets_dir(secrets_dir.path())

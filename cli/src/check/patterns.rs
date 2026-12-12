@@ -12,6 +12,8 @@ use super::{
     walk,
 };
 
+mod global_tables;
+
 const NAME: &str = "patterns";
 const AST_GREP: &str = "ast-grep";
 const AST_GREP_VERSION: &str = "0.51.1";
@@ -33,7 +35,11 @@ impl Rule for Patterns {
 
     fn run(&self, context: &CheckContext<'_>) -> Result<Vec<Finding>> {
         let mut findings = unknown_adapter_crates(context);
-        findings.extend(ast_grep_findings(context, NAME, PATTERN_RULE_IDS)?);
+        let matches = ast_grep_matches(context, PATTERN_RULE_IDS)?;
+        let (matches, table_findings) =
+            global_tables::exempt(matches, &context.config.patterns.global_tables);
+        findings.extend(table_findings);
+        findings.extend(report(context, NAME, matches));
         findings.extend(
             scan_tree(context.root)?
                 .iter()
@@ -91,6 +97,10 @@ pub(super) fn ast_grep_findings(
     rule: &'static str,
     rule_ids: &str,
 ) -> Result<Vec<Finding>> {
+    Ok(report(context, rule, ast_grep_matches(context, rule_ids)?))
+}
+
+fn ast_grep_matches(context: &CheckContext<'_>, rule_ids: &str) -> Result<Vec<Match>> {
     ensure_version()?;
     let rules = tempfile::tempdir().context("failed to create a temp dir for ast-grep rules")?;
     RULES
@@ -100,8 +110,12 @@ pub(super) fn ast_grep_findings(
         config: &rules.path().join("sgconfig.yml"),
         rule_ids,
     };
+    scan(context.root, &scan_config)
+}
+
+fn report(context: &CheckContext<'_>, rule: &'static str, matches: Vec<Match>) -> Vec<Finding> {
     let mut findings = Vec::new();
-    for found in scan(context.root, &scan_config)? {
+    for found in matches {
         if is_declared_adapter(context, &found) {
             continue;
         }
@@ -117,7 +131,7 @@ pub(super) fn ast_grep_findings(
         };
         findings.push(finding.at_line(found.range.start.line + 1));
     }
-    Ok(findings)
+    findings
 }
 
 fn ensure_version() -> Result<()> {
@@ -143,6 +157,7 @@ struct Match {
     rule_id: String,
     severity: String,
     message: String,
+    text: String,
     range: Range,
 }
 
@@ -213,4 +228,37 @@ fn scan_files(root: &Path, config: &ScanConfig<'_>, files: &[String]) -> Result<
         found.file = found.file.trim_start_matches("./").to_owned();
     }
     Ok(matches)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::check::{CheckConfig, CheckOptions};
+
+    #[test]
+    fn a_hint_is_reported_only_when_verbose() {
+        let hint = || Match {
+            file: "src/lib.rs".to_owned(),
+            rule_id: "rust-example".to_owned(),
+            severity: "hint".to_owned(),
+            message: "Prefer the port.".to_owned(),
+            text: String::new(),
+            range: Range {
+                start: Position { line: 0 },
+            },
+        };
+        let config = CheckConfig::default();
+        let reported = |verbose| {
+            let context = CheckContext {
+                root: Path::new("."),
+                config: &config,
+                options: CheckOptions {
+                    verbose,
+                    ..CheckOptions::default()
+                },
+            };
+            report(&context, NAME, vec![hint()]).len()
+        };
+        assert_eq!((reported(false), reported(true)), (0, 1));
+    }
 }

@@ -301,6 +301,7 @@ async fn only_a_refused_grant_is_an_invalid_grant() -> Result<(), TestError> {
         (StatusCode::BAD_REQUEST, "invalid_client", false),
         (StatusCode::UNAUTHORIZED, "invalid_client", false),
         (StatusCode::BAD_REQUEST, "unauthorized_client", false),
+        (StatusCode::UNAUTHORIZED, "unauthorized_client", false),
         (StatusCode::BAD_REQUEST, "unsupported_grant_type", false),
         (StatusCode::UNAUTHORIZED, "other", false),
     ] {
@@ -315,7 +316,9 @@ async fn only_a_refused_grant_is_an_invalid_grant() -> Result<(), TestError> {
             invalid_grant,
             "{status} {code}"
         );
-        if code == "invalid_client" {
+        if code == "invalid_client"
+            || (status, code) == (StatusCode::UNAUTHORIZED, "unauthorized_client")
+        {
             assert!(matches!(
                 error,
                 IdpError::ClientRefused(OAuthClientError::ClientRefused { .. })

@@ -440,3 +440,45 @@ fn formatting_never_reveals_a_live_secret() {
     assert!(rendered.contains("[redacted]"));
     assert!(!rendered.contains("hunter2"), "{rendered}");
 }
+
+#[test]
+fn database_credentials_reload_and_a_url_with_a_login_is_rejected() {
+    const URL: &str = "LIVE_APP__DATABASE__URL";
+    const METHOD: &str = "LIVE_APP__DATABASE__CREDENTIALS__METHOD";
+    const CERT: &str = "LIVE_APP__DATABASE__CREDENTIALS__CERT";
+    const KEY: &str = "LIVE_APP__DATABASE__CREDENTIALS__KEY";
+    const USER: &str = "LIVE_APP__DATABASE__CREDENTIALS__USERNAME";
+    let files = |url, cert, key| {
+        [
+            (URL, url),
+            (METHOD, "client_certificate"),
+            (USER, "app"),
+            (CERT, cert),
+            (KEY, key),
+        ]
+    };
+    let volume = Volume::mount(&files("postgres://db/app", "cert-1", "key-1"));
+    let (config, reloader): (BaukitConfig<LiveConfig>, _) = loader(volume.path())
+        .load_reloadable()
+        .expect("valid config");
+    assert_eq!(reloader.secret_names(), [CERT, KEY, USER, URL]);
+    let DatabaseCredentials::ClientCertificate { cert, key, .. } =
+        config.database.expect("database section").credentials
+    else {
+        panic!("the method file selects the certificate");
+    };
+    let pair = LiveSecretGroup::new([cert, key]).expect("one source");
+
+    volume.update(&files("postgres://db/app", "cert-2", "key-2"));
+    assert_eq!(reloader.poll(), changed(&[CERT, KEY]));
+    assert_eq!(pair.current().expose(), ["cert-2", "key-2"]);
+
+    volume.update(&files("postgres://app:pw@db/app", "cert-3", "key-3"));
+    assert_eq!(
+        reloader.poll(),
+        PollOutcome::Rejected(RejectReason::Validation {
+            paths: vec!["database.url".to_owned()]
+        })
+    );
+    assert_eq!(pair.current().expose(), ["cert-2", "key-2"]);
+}

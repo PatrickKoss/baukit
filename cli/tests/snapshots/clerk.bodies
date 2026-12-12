@@ -1708,7 +1708,7 @@ fn export_error(error: PortableExportError) -> ApiError {
     ApiError::internal(error)
 }
 
-=== 3526 backend/crates/snapshot-app-bin/Cargo.toml
+=== 3611 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -1785,6 +1785,10 @@ path = "src/bin/openapi.rs"
 [[test]]
 name = "config_loader"
 path = "../../tests/config_loader.rs"
+
+[[test]]
+name = "database_credentials"
+path = "../../tests/database_credentials.rs"
 
 [[test]]
 name = "composed"
@@ -9940,7 +9944,7 @@ it('erases the server profile partition while authorizing deletion with the auth
   expect(deleteProfile).toHaveBeenCalledWith(expect.objectContaining({ subject: 'subject' }));
 });
 
-=== 2142 mobile/src/erasure-marker.test.ts
+=== 2332 mobile/src/erasure-marker.test.ts
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { InMemoryScopedPersistenceRegistryStore } from '@baukit/data-contracts';
 
@@ -9955,8 +9959,10 @@ jest.mock('expo-crypto', () => {
   };
 });
 jest.mock('expo-secure-store', () => ({
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'device-only',
   getItemAsync: (key: string) => Promise.resolve(mockKeys.get(key) ?? null),
-  setItemAsync: (key: string, value: string) => {
+  setItemAsync: (key: string, value: string, options?: { keychainAccessible?: string }) => {
+    if (options?.keychainAccessible !== 'device-only') throw new Error('Item leaves the device');
     mockKeys.set(key, value);
     return Promise.resolve();
   },
@@ -10001,7 +10007,7 @@ describe('profile erasure marker', () => {
   });
 });
 
-=== 900 mobile/src/erasure-marker.ts
+=== 979 mobile/src/erasure-marker.ts
 import * as Crypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import type { ProfileErasureMarkerStore } from '@baukit/data-contracts';
@@ -10016,7 +10022,9 @@ async function markerKey(subject: string): Promise<string> {
 /** Survives a crash between the server erase and the local wipe; the lifecycle finishes the wipe. */
 export const profileErasureMarker: ProfileErasureMarkerStore = {
   mark: async (subject) => {
-    await SecureStore.setItemAsync(await markerKey(subject), '1');
+    await SecureStore.setItemAsync(await markerKey(subject), '1', {
+      keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+    });
   },
   isMarked: async (subject) => (await SecureStore.getItemAsync(await markerKey(subject))) !== null,
   clear: async (subject) => {
@@ -10079,7 +10087,7 @@ export function AppFlags({ values = NO_FLAG_VALUES, children }: AppFlagsProps): 
   return <FlagStoreProvider store={store}>{children}</FlagStoreProvider>;
 }
 
-=== 3433 mobile/src/local-data.ts
+=== 3608 mobile/src/local-data.ts
 import {
   createContext,
   createElement,
@@ -10113,7 +10121,13 @@ function digest(value: string): Promise<string> {
 }
 
 const registry = new SecureStoreScopedPersistenceRegistryStore(
-  SecureStore,
+  {
+    ...SecureStore,
+    setItemAsync: (key, value) =>
+      SecureStore.setItemAsync(key, value, {
+        keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+      }),
+  },
   `${PRODUCT_NAME}.local-data-registry.v1`,
 );
 

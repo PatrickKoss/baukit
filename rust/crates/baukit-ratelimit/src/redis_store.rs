@@ -5,8 +5,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use redis::aio::ConnectionManager;
-use tokio::sync::OnceCell;
+use redis::{FromRedisValue, aio::ConnectionManager};
 
 use crate::{
     AmountBudgetStore, AmountBudgetStoreDecision, Quota, RateLimitDecision, RateLimitStore,
@@ -15,21 +14,36 @@ use crate::{
     redis_scripts::{AMOUNT_BUDGET_SCRIPT, RELEASE_AMOUNT_SCRIPT, TOKEN_BUCKET_SCRIPT},
 };
 
+mod client_certificate;
 mod connection;
+mod link;
 mod settings;
 mod startup;
 mod target;
 
 pub use settings::RedisConnectionSettings;
 
-use connection::{StoreConnection, connect_sentinel_nodes, open_connection, with_sentinel_retry};
+use connection::Mode;
+use link::Link;
+use target::sentinel_url;
+
+const DEPENDENCY: &str = "redis";
 
 /// Redis adapter using one atomic Lua token-bucket script.
 ///
-/// Direct `redis://` connections use Redis' reconnecting connection manager.
-/// `redis+sentinel://` connections discover the named master through Sentinel
-/// and re-resolve it once after a failed decision. `rediss://` and
-/// `rediss+sentinel://` do the same over TLS.
+/// `redis://` connects to one server. `redis+sentinel://` discovers the named
+/// master through Sentinel. `rediss://` and `rediss+sentinel://` do the same
+/// over TLS.
+///
+/// The store opens a new connection when a credential or the CA file of its
+/// [`RedisConnectionSettings`] changed, and swaps it in once it works. Commands
+/// do not wait for that. It also opens one, for the next command, after the
+/// server closed the connection, and in Sentinel mode after any failed command.
+/// It never sends a command twice.
+///
+/// The connect functions start a task that looks for changed settings. Call
+/// them inside a Tokio runtime. The task ends when the last clone of the store
+/// drops.
 ///
 /// An optional key namespace is prepended to every key of every operation, so
 /// a tenant restricted by a Redis ACL pattern `~<namespace>*` never touches
@@ -40,8 +54,14 @@ use connection::{StoreConnection, connect_sentinel_nodes, open_connection, with_
 /// [`RateLimitStoreError`] and the layer applies its fail mode.
 #[derive(Clone)]
 pub struct RedisRateLimitStore {
-    connection: Arc<OnceCell<StoreConnection>>,
+    connection: StoreConnection,
     namespace: Option<Arc<str>>,
+}
+
+#[derive(Clone)]
+enum StoreConnection {
+    Link(Arc<Link>),
+    Manager(ConnectionManager),
 }
 
 impl RedisRateLimitStore {
@@ -67,7 +87,7 @@ impl RedisRateLimitStore {
 
     /// Connects to the Redis target that the URL in `settings` selects.
     ///
-    /// `redis://` retains the direct reconnecting connection-manager mode.
+    /// `redis://` connects to that server.
     /// `redis+sentinel://host1:26379,host2:26379/mymaster` discovers the
     /// writable master through the listed Sentinel nodes.
     /// `redis+sentinel://user:password@host1:26379/mymaster` authenticates to
@@ -76,6 +96,10 @@ impl RedisRateLimitStore {
     /// credentials. Credentials are taken verbatim (no percent-decoding) and
     /// must not contain `@`, `/`, `,`, `%`, `?`, `#` or whitespace. Sentinel
     /// URLs do not support database selection, query strings, or fragments.
+    /// [`RedisConnectionSettings::with_credentials`] has none of these limits.
+    ///
+    /// The store speaks RESP3, whatever `protocol` the URL names, so Redis must
+    /// be version 6 or later.
     ///
     /// `rediss://` and `rediss+sentinel://` use TLS. In Sentinel mode it
     /// covers the Sentinel nodes and every master they name, also after a
@@ -85,13 +109,11 @@ impl RedisRateLimitStore {
     /// # Errors
     ///
     /// [`RateLimitStoreError`] when the URL is invalid or unsupported, the CA file is unusable,
-    /// or the first connection to Redis or a Sentinel master fails.
+    /// or the one attempt to connect to Redis or a Sentinel master fails.
     pub async fn connect(
         settings: impl Into<RedisConnectionSettings>,
     ) -> Result<Self, RateLimitStoreError> {
-        open_connection(&settings.into())
-            .await
-            .map(Self::from_connection)
+        Link::connect(&settings.into()).await.map(Self::from_link)
     }
 
     /// Connects through Sentinel without TLS and discovers the writable Redis master.
@@ -112,43 +134,59 @@ impl RedisRateLimitStore {
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
-        connect_sentinel_nodes(sentinels, master_name)
-            .await
-            .map(Self::from_connection)
+        Self::connect(sentinel_url(sentinels, master_name)?).await
     }
 
     /// Creates an adapter from an existing Redis connection manager.
+    ///
+    /// The manager reconnects on its own and keeps the credentials it was built with.
     #[must_use]
     pub fn from_connection_manager(connection: ConnectionManager) -> Self {
-        Self::from_connection(StoreConnection::Direct(connection))
+        Self {
+            connection: StoreConnection::Manager(connection),
+            namespace: None,
+        }
     }
 
     /// Returns `false` while a degraded store still waits for Redis.
     #[must_use]
     pub fn is_connected(&self) -> bool {
-        self.connection.initialized()
+        match &self.connection {
+            StoreConnection::Link(link) => link.mode().is_some(),
+            StoreConnection::Manager(_) => true,
+        }
     }
 
-    fn from_connection(connection: StoreConnection) -> Self {
+    fn from_link(link: Arc<Link>) -> Self {
         Self {
-            connection: Arc::new(OnceCell::new_with(Some(connection))),
+            connection: StoreConnection::Link(link),
             namespace: None,
         }
     }
 
-    fn ready(&self) -> Result<&StoreConnection, RateLimitStoreError> {
-        self.connection.get().ok_or_else(|| {
-            RateLimitStoreError::unavailable("Redis rate-limit store is not connected yet")
-        })
+    async fn query<T: FromRedisValue>(
+        &self,
+        command: &redis::Cmd,
+    ) -> Result<T, RateLimitStoreError> {
+        match &self.connection {
+            StoreConnection::Link(link) => link.query(command).await,
+            StoreConnection::Manager(manager) => command
+                .query_async(&mut manager.clone())
+                .await
+                .map_err(RateLimitStoreError::new),
+        }
     }
 }
 
 impl fmt::Debug for RedisRateLimitStore {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mode = match self.connection.get() {
-            Some(StoreConnection::Direct(_)) => "direct",
-            Some(StoreConnection::Sentinel(_)) => "sentinel",
-            None => "connecting",
+        let mode = match &self.connection {
+            StoreConnection::Manager(_) => "direct",
+            StoreConnection::Link(link) => match link.mode() {
+                Some(Mode::Direct) => "direct",
+                Some(Mode::Sentinel) => "sentinel",
+                None => "connecting",
+            },
         };
         formatter
             .debug_struct("RedisRateLimitStore")
@@ -165,22 +203,11 @@ impl RateLimitStore for RedisRateLimitStore {
         quota: Quota,
     ) -> Result<RateLimitDecision, RateLimitStoreError> {
         let key = self.store_key(key);
-        let key = key.as_ref();
         let scaled = ScaledQuota::from_quota(quota);
         let ttl_ms = duration_millis_ceil(quota.idle_ttl());
-        let (allowed, remaining, retry_ms) = match self.ready()? {
-            StoreConnection::Direct(connection) => {
-                let mut connection = connection.clone();
-                eval_token_bucket(&mut connection, key, scaled, ttl_ms).await
-            }
-            StoreConnection::Sentinel(state) => {
-                with_sentinel_retry(state, |mut connection| async move {
-                    eval_token_bucket(&mut connection, key, scaled, ttl_ms).await
-                })
-                .await
-            }
-        }
-        .map_err(RateLimitStoreError::new)?;
+        let (allowed, remaining, retry_ms): (i64, u64, u64) = self
+            .query(&token_bucket_command(&key, scaled, ttl_ms))
+            .await?;
         Ok(if allowed == 1 {
             RateLimitDecision::allowed(remaining)
         } else {
@@ -211,20 +238,15 @@ impl AmountBudgetStore for RedisRateLimitStore {
         })?;
         let reset_at_ms = system_time_millis_ceil(reset_at)?;
         let key = self.store_key(key);
-        let key = key.as_ref();
-        let (allowed, remaining) = match self.ready()? {
-            StoreConnection::Direct(connection) => {
-                let mut connection = connection.clone();
-                eval_amount_budget(&mut connection, key, amount, limit, reset_at_ms).await
-            }
-            StoreConnection::Sentinel(state) => {
-                with_sentinel_retry(state, |mut connection| async move {
-                    eval_amount_budget(&mut connection, key, amount, limit, reset_at_ms).await
-                })
-                .await
-            }
-        }
-        .map_err(RateLimitStoreError::new)?;
+        let (allowed, remaining): (i64, u64) = self
+            .query(&amount_command(
+                AMOUNT_BUDGET_SCRIPT,
+                &key,
+                amount,
+                limit,
+                reset_at_ms,
+            ))
+            .await?;
         Ok(AmountBudgetStoreDecision {
             allowed: allowed == 1,
             remaining,
@@ -252,20 +274,15 @@ impl AmountBudgetStore for RedisRateLimitStore {
         })?;
         let reset_at_ms = system_time_millis_ceil(reset_at)?;
         let key = self.store_key(key);
-        let key = key.as_ref();
-        let (allowed, remaining) = match self.ready()? {
-            StoreConnection::Direct(connection) => {
-                let mut connection = connection.clone();
-                eval_release_amount(&mut connection, key, amount, limit, reset_at_ms).await
-            }
-            StoreConnection::Sentinel(state) => {
-                with_sentinel_retry(state, |mut connection| async move {
-                    eval_release_amount(&mut connection, key, amount, limit, reset_at_ms).await
-                })
-                .await
-            }
-        }
-        .map_err(RateLimitStoreError::new)?;
+        let (allowed, remaining): (i64, u64) = self
+            .query(&amount_command(
+                RELEASE_AMOUNT_SCRIPT,
+                &key,
+                amount,
+                limit,
+                reset_at_ms,
+            ))
+            .await?;
         Ok(AmountBudgetStoreDecision {
             allowed: allowed == 1,
             remaining,
@@ -273,67 +290,35 @@ impl AmountBudgetStore for RedisRateLimitStore {
     }
 }
 
-async fn eval_token_bucket<C>(
-    connection: &mut C,
-    key: &str,
-    scaled: ScaledQuota,
-    ttl_ms: u64,
-) -> redis::RedisResult<(i64, u64, u64)>
-where
-    C: redis::aio::ConnectionLike + Send + Unpin,
-{
-    redis::cmd("EVAL")
+fn token_bucket_command(key: &str, scaled: ScaledQuota, ttl_ms: u64) -> redis::Cmd {
+    let mut command = redis::cmd("EVAL");
+    command
         .arg(TOKEN_BUCKET_SCRIPT)
         .arg(1)
         .arg(key)
         .arg(scaled.capacity)
         .arg(scaled.rate)
         .arg(scaled.cost)
-        .arg(ttl_ms)
-        .query_async(connection)
-        .await
+        .arg(ttl_ms);
+    command
 }
 
-async fn eval_amount_budget<C>(
-    connection: &mut C,
+fn amount_command(
+    script: &str,
     key: &str,
     amount: i64,
     limit: i64,
     reset_at_ms: i64,
-) -> redis::RedisResult<(i64, u64)>
-where
-    C: redis::aio::ConnectionLike + Send + Unpin,
-{
-    redis::cmd("EVAL")
-        .arg(AMOUNT_BUDGET_SCRIPT)
+) -> redis::Cmd {
+    let mut command = redis::cmd("EVAL");
+    command
+        .arg(script)
         .arg(1)
         .arg(key)
         .arg(amount)
         .arg(limit)
-        .arg(reset_at_ms)
-        .query_async(connection)
-        .await
-}
-
-async fn eval_release_amount<C>(
-    connection: &mut C,
-    key: &str,
-    amount: i64,
-    limit: i64,
-    reset_at_ms: i64,
-) -> redis::RedisResult<(i64, u64)>
-where
-    C: redis::aio::ConnectionLike + Send + Unpin,
-{
-    redis::cmd("EVAL")
-        .arg(RELEASE_AMOUNT_SCRIPT)
-        .arg(1)
-        .arg(key)
-        .arg(amount)
-        .arg(limit)
-        .arg(reset_at_ms)
-        .query_async(connection)
-        .await
+        .arg(reset_at_ms);
+    command
 }
 
 fn namespaced_key<'k>(namespace: Option<&str>, key: &'k str) -> Cow<'k, str> {
@@ -367,7 +352,7 @@ fn system_time_millis_ceil(time: SystemTime) -> Result<i64, RateLimitStoreError>
 
 #[cfg(test)]
 mod tests {
-    use baukit_config::{RateLimitConfig, Secret};
+    use baukit_config::{LiveSecret, RateLimitConfig, Secret};
 
     use super::*;
     use crate::RateLimitOptions;
@@ -377,7 +362,7 @@ mod tests {
         let mut config = RateLimitConfig::default();
         config.identity.enabled = false;
         config.ip.enabled = false;
-        config.redis_url = Secret::new("not a Redis URL".to_owned());
+        config.redis_url = LiveSecret::fixed(Secret::new("not a Redis URL".to_owned()));
         let options = RateLimitOptions::from_config(&config).expect("disabled options");
 
         let store = RedisRateLimitStore::connect_if_enabled(&options, Duration::from_secs(1))

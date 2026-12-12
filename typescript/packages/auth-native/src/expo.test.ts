@@ -28,6 +28,8 @@ vi.mock('expo-auth-session', () => ({
 }));
 
 vi.mock('expo-secure-store', () => ({
+  AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 'after-first-unlock-this-device-only',
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'when-unlocked-this-device-only',
   deleteItemAsync: vi.fn(),
   getItemAsync: vi.fn(),
   setItemAsync: vi.fn(),
@@ -38,6 +40,7 @@ vi.mock('expo-web-browser', () => ({
   openAuthSessionAsync: vi.fn(),
 }));
 
+import * as SecureStore from 'expo-secure-store';
 import type { AuthorizationRequest, SecureStoragePort } from './index.js';
 import { createExpoBrowserFlow, createExpoOidcEnvironment } from './expo.js';
 
@@ -65,6 +68,27 @@ describe('createExpoOidcEnvironment', () => {
     const environment = createExpoOidcEnvironment({ storage });
 
     expect(environment.storage).toBe(storage);
+  });
+
+  it.each([
+    [undefined, SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY],
+    [{ keychainService: 'tokens' }, SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY],
+    [
+      { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY },
+      SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
+    ],
+  ])('keeps a token on the device with options %o', async (secureStoreOptions, accessible) => {
+    const { storage } = createExpoOidcEnvironment(
+      secureStoreOptions === undefined ? {} : { secureStoreOptions },
+    );
+
+    await storage.set('session', 'token');
+
+    expect(SecureStore.setItemAsync).toHaveBeenLastCalledWith(
+      'session',
+      'token',
+      expect.objectContaining({ keychainAccessible: accessible }),
+    );
   });
 });
 

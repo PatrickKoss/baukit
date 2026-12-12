@@ -122,7 +122,9 @@ Code behind `cfg(not(feature = ...))`, such as the no-op side of `trace-validati
 the first run. `make lint` and the release workflow call the same step.
 
 The gate's `rust-tests` step runs `scripts/rust-tests.sh`: cargo-nextest (pinned in `mise.toml`,
-installed by CI at the same version) with every ignored test, then the doctests. The script starts
+installed by CI at the same version) with every ignored test and every crate feature except
+`trace-validation`, then the doctests. Plain `cargo test` skips tests behind a feature without a
+message, so pass the crate's features when you run one of them. The script starts
 one PostgreSQL server, exports it as `BAUKIT_TEST_POSTGRES_SERVER_URL`, and removes it when the run
 ends, also on failure or interrupt. Each `baukit-test` PostgreSQL fixture then gets its own database
 on that server. A fixture that pauses, stops or networks its server, or creates roles, calls
