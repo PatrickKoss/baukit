@@ -12,6 +12,7 @@ All notable changes to `baukit-config` are documented here.
 - `LiveSecretGroup` reads secrets that belong together, such as a username and its password, from one
   reload.
 - `ConfigLoader::secrets_dir` sets the secrets directory without the environment variable.
+- `RateLimitConfig::redis_ca_file` names the CA file for a Redis TLS URL.
 
 ### Changed
 

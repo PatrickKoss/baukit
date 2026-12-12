@@ -16,8 +16,11 @@ use crate::{
 };
 
 mod connection;
+mod settings;
 mod startup;
 mod target;
+
+pub use settings::RedisConnectionSettings;
 
 use connection::{StoreConnection, connect_sentinel_nodes, open_connection, with_sentinel_retry};
 
@@ -25,7 +28,8 @@ use connection::{StoreConnection, connect_sentinel_nodes, open_connection, with_
 ///
 /// Direct `redis://` connections use Redis' reconnecting connection manager.
 /// `redis+sentinel://` connections discover the named master through Sentinel
-/// and re-resolve it once after a failed decision.
+/// and re-resolve it once after a failed decision. `rediss://` and
+/// `rediss+sentinel://` do the same over TLS.
 ///
 /// An optional key namespace is prepended to every key of every operation, so
 /// a tenant restricted by a Redis ACL pattern `~<namespace>*` never touches
@@ -61,7 +65,7 @@ impl RedisRateLimitStore {
         namespaced_key(self.namespace.as_deref(), key)
     }
 
-    /// Connects to the Redis target selected by `redis_url`.
+    /// Connects to the Redis target that the URL in `settings` selects.
     ///
     /// `redis://` retains the direct reconnecting connection-manager mode.
     /// `redis+sentinel://host1:26379,host2:26379/mymaster` discovers the
@@ -73,15 +77,24 @@ impl RedisRateLimitStore {
     /// must not contain `@`, `/`, `,`, `%`, `?`, `#` or whitespace. Sentinel
     /// URLs do not support database selection, query strings, or fragments.
     ///
+    /// `rediss://` and `rediss+sentinel://` use TLS. In Sentinel mode it
+    /// covers the Sentinel nodes and every master they name, also after a
+    /// failover. The client always verifies the certificate chain and the host
+    /// name. [`RedisConnectionSettings::with_ca_file`] sets a private CA.
+    ///
     /// # Errors
     ///
-    /// [`RateLimitStoreError`] when the URL is invalid or unsupported, or the first connection
-    /// to Redis or a Sentinel master fails.
-    pub async fn connect(redis_url: &str) -> Result<Self, RateLimitStoreError> {
-        open_connection(redis_url).await.map(Self::from_connection)
+    /// [`RateLimitStoreError`] when the URL is invalid or unsupported, the CA file is unusable,
+    /// or the first connection to Redis or a Sentinel master fails.
+    pub async fn connect(
+        settings: impl Into<RedisConnectionSettings>,
+    ) -> Result<Self, RateLimitStoreError> {
+        open_connection(&settings.into())
+            .await
+            .map(Self::from_connection)
     }
 
-    /// Connects through Sentinel and discovers the writable Redis master.
+    /// Connects through Sentinel without TLS and discovers the writable Redis master.
     ///
     /// Each Sentinel endpoint must be an unauthenticated `host:port` string;
     /// bracketed IPv6 addresses such as `[::1]:26379` are accepted. At least
@@ -99,7 +112,7 @@ impl RedisRateLimitStore {
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
-        connect_sentinel_nodes(sentinels, master_name, None)
+        connect_sentinel_nodes(sentinels, master_name)
             .await
             .map(Self::from_connection)
     }

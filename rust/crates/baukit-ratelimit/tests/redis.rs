@@ -462,7 +462,7 @@ async fn sentinel_url_credentials_authenticate_the_data_node() -> Result<(), Box
         .ok_or("fixture URL has no master name")?;
     let mut sentinel_client = redis::sentinel::SentinelClient::build(
         vec![format!("redis://{sentinel}/")],
-        master_name.to_owned(),
+        master_name,
         None,
         redis::sentinel::SentinelServerType::Master,
     )?;

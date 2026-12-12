@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -90,6 +90,9 @@ impl Default for RateLimitScopeConfig {
 pub struct RateLimitConfig {
     /// Redis connection URL. Debug and display formatting redact its value.
     pub redis_url: Secret<String>,
+    /// PEM file with the certificates to trust for a `rediss://` or
+    /// `rediss+sentinel://` URL. Unset trusts the bundled Mozilla roots.
+    pub redis_ca_file: Option<PathBuf>,
     /// Authenticated-principal scope, intentionally lower than the IP net.
     pub identity: RateLimitScopeConfig,
     /// Client-IP safety-net scope.
@@ -157,6 +160,7 @@ impl Default for RateLimitConfig {
     fn default() -> Self {
         Self {
             redis_url: Secret::new("redis://127.0.0.1/".to_owned()),
+            redis_ca_file: None,
             identity: RateLimitScopeConfig::identity_default(),
             ip: RateLimitScopeConfig::ip_default(),
             fail_mode: RateLimitFailMode::Open,
@@ -175,6 +179,13 @@ impl Validate for RateLimitConfig {
         self.ip.validate_into("ip", &mut errors);
         if self.redis_url.expose().trim().is_empty() {
             errors.push(ValidationError::new("redis_url", "must not be empty"));
+        }
+        if self
+            .redis_ca_file
+            .as_ref()
+            .is_some_and(|path| path.as_os_str().is_empty())
+        {
+            errors.push(ValidationError::new("redis_ca_file", "must not be empty"));
         }
         if self.key_prefix.trim().is_empty() {
             errors.push(ValidationError::new("key_prefix", "must not be empty"));

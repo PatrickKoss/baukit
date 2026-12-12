@@ -5,14 +5,41 @@ use std::fmt;
 use super::configuration_error;
 use crate::RateLimitStoreError;
 
+const SUPPORTED_SCHEMES: &str = "redis://, rediss://, redis+sentinel:// or rediss+sentinel://";
+
 #[derive(Debug, Eq, PartialEq)]
 pub(super) enum RedisTarget<'a> {
-    Direct(&'a str),
+    Direct { url: &'a str, transport: Transport },
     Sentinel(SentinelTarget),
+}
+
+impl RedisTarget<'_> {
+    pub(super) fn transport(&self) -> Transport {
+        match self {
+            Self::Direct { transport, .. } => *transport,
+            Self::Sentinel(target) => target.transport,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Transport {
+    Plain,
+    Tls,
+}
+
+impl Transport {
+    fn url_scheme(self) -> &'static str {
+        match self {
+            Self::Plain => "redis",
+            Self::Tls => "rediss",
+        }
+    }
 }
 
 #[derive(Debug, Eq, PartialEq)]
 pub(super) struct SentinelTarget {
+    pub(super) transport: Transport,
     pub(super) sentinels: Vec<String>,
     pub(super) master_name: String,
     pub(super) credentials: Option<NodeCredentials>,
@@ -36,20 +63,38 @@ impl fmt::Debug for NodeCredentials {
 
 pub(super) fn parse_redis_target(redis_url: &str) -> Result<RedisTarget<'_>, RateLimitStoreError> {
     let Some((scheme, remainder)) = redis_url.split_once("://") else {
-        return Err(configuration_error(
-            "Redis URL must use the redis:// or redis+sentinel:// scheme",
-        ));
+        return Err(configuration_error(format!(
+            "Redis URL has no scheme; expected {SUPPORTED_SCHEMES}"
+        )));
     };
     match scheme {
-        "redis" => Ok(RedisTarget::Direct(redis_url)),
-        "redis+sentinel" => parse_sentinel_url(remainder).map(RedisTarget::Sentinel),
+        "redis" => Ok(RedisTarget::Direct {
+            url: redis_url,
+            transport: Transport::Plain,
+        }),
+        "rediss" if remainder.contains('#') => Err(configuration_error(
+            "rediss:// URLs do not support fragments; certificate verification cannot be turned off",
+        )),
+        "rediss" => Ok(RedisTarget::Direct {
+            url: redis_url,
+            transport: Transport::Tls,
+        }),
+        "redis+sentinel" => {
+            parse_sentinel_url(remainder, Transport::Plain).map(RedisTarget::Sentinel)
+        }
+        "rediss+sentinel" => {
+            parse_sentinel_url(remainder, Transport::Tls).map(RedisTarget::Sentinel)
+        }
         other => Err(configuration_error(format!(
-            "unsupported Redis URL scheme `{other}`; expected redis:// or redis+sentinel://"
+            "unsupported Redis URL scheme `{other}`; expected {SUPPORTED_SCHEMES}"
         ))),
     }
 }
 
-fn parse_sentinel_url(remainder: &str) -> Result<SentinelTarget, RateLimitStoreError> {
+fn parse_sentinel_url(
+    remainder: &str,
+    transport: Transport,
+) -> Result<SentinelTarget, RateLimitStoreError> {
     if remainder.contains(['?', '#']) {
         return Err(configuration_error(
             "Redis Sentinel URLs do not support query strings or fragments",
@@ -73,7 +118,7 @@ fn parse_sentinel_url(remainder: &str) -> Result<SentinelTarget, RateLimitStoreE
     let sentinels = authority
         .split(',')
         .map(|endpoint| {
-            normalize_sentinel_endpoint(endpoint)?;
+            normalize_sentinel_endpoint(endpoint, transport)?;
             Ok(endpoint.to_owned())
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -83,6 +128,7 @@ fn parse_sentinel_url(remainder: &str) -> Result<SentinelTarget, RateLimitStoreE
         ));
     }
     Ok(SentinelTarget {
+        transport,
         sentinels,
         master_name: master_name.to_owned(),
         credentials,
@@ -113,7 +159,10 @@ fn parse_node_credentials(userinfo: &str) -> Result<NodeCredentials, RateLimitSt
     })
 }
 
-pub(super) fn normalize_sentinel_endpoint(endpoint: &str) -> Result<String, RateLimitStoreError> {
+pub(super) fn normalize_sentinel_endpoint(
+    endpoint: &str,
+    transport: Transport,
+) -> Result<String, RateLimitStoreError> {
     if endpoint.is_empty() {
         return Err(configuration_error(
             "Redis Sentinel configuration contains an empty sentinel host",
@@ -168,7 +217,7 @@ pub(super) fn normalize_sentinel_endpoint(endpoint: &str) -> Result<String, Rate
             "Redis Sentinel endpoint `{endpoint}` has port zero"
         )));
     }
-    Ok(format!("redis://{endpoint}/"))
+    Ok(format!("{}://{endpoint}/", transport.url_scheme()))
 }
 
 pub(super) fn validate_master_name(master_name: &str) -> Result<(), RateLimitStoreError> {
@@ -199,6 +248,7 @@ mod tests {
                 "redis+sentinel://sentinel-1:26379,sentinel-2:26380,sentinel-3:26381/mymaster"
             )?,
             RedisTarget::Sentinel(SentinelTarget {
+                transport: Transport::Plain,
                 sentinels: vec![
                     "sentinel-1:26379".to_owned(),
                     "sentinel-2:26380".to_owned(),
@@ -216,6 +266,7 @@ mod tests {
         assert_eq!(
             parse_redis_target("redis+sentinel://127.0.0.1:26379/mymaster")?,
             RedisTarget::Sentinel(SentinelTarget {
+                transport: Transport::Plain,
                 sentinels: vec!["127.0.0.1:26379".to_owned()],
                 master_name: "mymaster".to_owned(),
                 credentials: None,
@@ -233,16 +284,46 @@ mod tests {
 
     #[test]
     fn rejects_unknown_scheme() {
-        let error = parse_redis_target("rediss+sentinel://127.0.0.1:26379/mymaster")
-            .expect_err("unsupported TLS Sentinel scheme must fail");
+        let error = parse_redis_target("http://127.0.0.1:6379/").expect_err("unsupported scheme");
         assert!(error.to_string().contains("unsupported Redis URL scheme"));
     }
 
     #[test]
     fn routes_plain_redis_url_to_direct_mode() -> Result<(), RateLimitStoreError> {
         let url = "redis://user:password@127.0.0.1:6379/3";
-        assert_eq!(parse_redis_target(url)?, RedisTarget::Direct(url));
+        assert_eq!(
+            parse_redis_target(url)?,
+            RedisTarget::Direct {
+                url,
+                transport: Transport::Plain
+            }
+        );
         Ok(())
+    }
+
+    #[test]
+    fn tls_schemes_select_tls_for_direct_and_sentinel_mode() -> Result<(), RateLimitStoreError> {
+        for url in [
+            "rediss://user:password@redis.internal:6379/3",
+            "rediss+sentinel://user:password@s1:26379,s2:26379/mymaster",
+        ] {
+            assert_eq!(
+                parse_redis_target(url)?.transport(),
+                Transport::Tls,
+                "{url}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn no_url_turns_certificate_verification_off() {
+        for url in [
+            "rediss://127.0.0.1:6379/#insecure",
+            "rediss+sentinel://127.0.0.1:26379/mymaster#insecure",
+        ] {
+            assert!(parse_redis_target(url).is_err(), "URL should fail: {url}");
+        }
     }
 
     #[test]

@@ -59,7 +59,11 @@ pub enum FaultError {
 /// a client holding the old URL could never reconnect. The port stays outside the ephemeral
 /// range, so no dynamic mapping or outgoing connection takes it before the container binds it
 /// or while the container is stopped.
-pub(crate) fn reserve_host_port() -> io::Result<u16> {
+///
+/// # Errors
+///
+/// Returns [`io::ErrorKind::AddrInUse`] when every candidate port is taken.
+pub fn reserve_host_port() -> io::Result<u16> {
     let random = RandomState::new();
     let span = u64::from(STABLE_HOST_PORTS.end - STABLE_HOST_PORTS.start);
     (0..RESERVE_ATTEMPTS)

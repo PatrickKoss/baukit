@@ -156,7 +156,7 @@ pub use erasure::{
     CleanupKind, ErasureConformanceError, OwnedResourceCheck, ProductProfileErasureAdapter,
     check_product_profile_erasure_conformance,
 };
-pub use fault::{FaultError, PostgresFault, RedisFault};
+pub use fault::{FaultError, PostgresFault, RedisFault, reserve_host_port};
 pub use http_client::test_http_client;
 pub use identity_deleter::FakeIdentityAccountDeleter;
 pub use identity_erasure::{
@@ -232,7 +232,7 @@ pub use purge_horizon::{
     assert_purge_horizon_conformance, check_purge_horizon_conformance,
 };
 pub use redis::{
-    RedisSentinelTestContainer, RedisTestContainer, RedisTestError, start_redis,
+    REDIS_IMAGE_TAG, RedisSentinelTestContainer, RedisTestContainer, RedisTestError, start_redis,
     start_redis_sentinel, start_redis_with_stable_port,
 };
 pub use replay_safe_mutation::{

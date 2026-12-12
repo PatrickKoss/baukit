@@ -1,17 +1,19 @@
 //! Opens the direct and Sentinel connections and follows the Sentinel master.
 
-use redis::{
-    RedisConnectionInfo,
-    aio::{ConnectionManager, MultiplexedConnection},
-    sentinel::{SentinelClient, SentinelNodeConnectionInfo, SentinelServerType},
-};
 use std::sync::Arc;
+
+use redis::{
+    ConnectionAddr, IntoConnectionInfo as _, TlsCertificates, TlsMode,
+    aio::{ConnectionManager, MultiplexedConnection},
+    sentinel::{SentinelClient, SentinelClientBuilder, SentinelServerType},
+};
 use tokio::sync::{Mutex, RwLock};
 
 use super::{
     configuration_error,
+    settings::RedisConnectionSettings,
     target::{
-        NodeCredentials, RedisTarget, normalize_sentinel_endpoint, parse_redis_target,
+        RedisTarget, SentinelTarget, Transport, normalize_sentinel_endpoint, parse_redis_target,
         validate_master_name,
     },
 };
@@ -33,65 +35,69 @@ struct ResolvedMaster {
     generation: u64,
 }
 
-impl NodeCredentials {
-    fn connection_info(&self) -> SentinelNodeConnectionInfo {
-        let mut info = RedisConnectionInfo::default().set_password(&self.password);
-        if let Some(username) = &self.username {
-            info = info.set_username(username);
-        }
-        SentinelNodeConnectionInfo::default().set_redis_connection_info(info)
-    }
-}
-
+/// Opens a new connection, reading the TLS files of `settings` again on every call.
 pub(super) async fn open_connection(
-    redis_url: &str,
+    settings: &RedisConnectionSettings,
 ) -> Result<StoreConnection, RateLimitStoreError> {
-    match parse_redis_target(redis_url)? {
-        RedisTarget::Direct(redis_url) => {
-            let client = redis::Client::open(redis_url).map_err(RateLimitStoreError::new)?;
+    let target = parse_redis_target(settings.url())?;
+    let certificates = match target.transport() {
+        Transport::Tls => Some(settings.tls().load().await?),
+        Transport::Plain if settings.tls().is_empty() => None,
+        Transport::Plain => {
+            return Err(configuration_error(
+                "a Redis CA file needs a rediss:// or rediss+sentinel:// URL",
+            ));
+        }
+    };
+    match target {
+        RedisTarget::Direct { url, .. } => {
+            let client = match certificates {
+                Some(certificates) => redis::Client::build_with_tls(url, certificates),
+                None => redis::Client::open(url),
+            }
+            .map_err(RateLimitStoreError::new)?;
             let connection = client
                 .get_connection_manager()
                 .await
                 .map_err(RateLimitStoreError::new)?;
             Ok(StoreConnection::Direct(connection))
         }
-        RedisTarget::Sentinel(target) => {
-            let node_info = target
-                .credentials
-                .as_ref()
-                .map(NodeCredentials::connection_info);
-            connect_sentinel_nodes(target.sentinels, &target.master_name, node_info).await
-        }
+        RedisTarget::Sentinel(target) => connect_sentinel_target(&target, certificates).await,
     }
 }
 
-pub(super) async fn connect_sentinel_nodes<I, S>(
-    sentinels: I,
-    master_name: &str,
-    node_info: Option<SentinelNodeConnectionInfo>,
-) -> Result<StoreConnection, RateLimitStoreError>
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<str>,
-{
-    validate_master_name(master_name)?;
-    let sentinels = sentinels
-        .into_iter()
-        .map(|sentinel| normalize_sentinel_endpoint(sentinel.as_ref()))
-        .collect::<Result<Vec<_>, _>>()?;
-    if sentinels.is_empty() {
+async fn connect_sentinel_target(
+    target: &SentinelTarget,
+    certificates: Option<TlsCertificates>,
+) -> Result<StoreConnection, RateLimitStoreError> {
+    validate_master_name(&target.master_name)?;
+    if target.sentinels.is_empty() {
         return Err(configuration_error(
             "Redis Sentinel configuration requires at least one sentinel host",
         ));
     }
-
-    let mut client = SentinelClient::build(
-        sentinels,
-        master_name.to_owned(),
-        node_info,
-        SentinelServerType::Master,
-    )
-    .map_err(RateLimitStoreError::new)?;
+    let sentinels = target
+        .sentinels
+        .iter()
+        .map(|endpoint| sentinel_address(endpoint, target.transport))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut builder =
+        SentinelClientBuilder::new(sentinels, &target.master_name, SentinelServerType::Master)
+            .map_err(RateLimitStoreError::new)?;
+    if let Some(credentials) = &target.credentials {
+        builder = builder.set_client_to_redis_password(&credentials.password);
+        if let Some(username) = &credentials.username {
+            builder = builder.set_client_to_redis_username(username);
+        }
+    }
+    if let Some(certificates) = certificates {
+        builder = builder
+            .set_client_to_sentinel_tls_mode(TlsMode::Secure)
+            .set_client_to_sentinel_certificates(certificates.clone())
+            .set_client_to_redis_tls_mode(TlsMode::Secure)
+            .set_client_to_redis_certificates(certificates);
+    }
+    let mut client = builder.build().map_err(RateLimitStoreError::new)?;
     let connection = client
         .get_async_connection()
         .await
@@ -103,6 +109,37 @@ where
             generation: 0,
         }),
     })))
+}
+
+/// Connects without TLS or credentials.
+pub(super) async fn connect_sentinel_nodes<I, S>(
+    sentinels: I,
+    master_name: &str,
+) -> Result<StoreConnection, RateLimitStoreError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let target = SentinelTarget {
+        transport: Transport::Plain,
+        sentinels: sentinels
+            .into_iter()
+            .map(|sentinel| sentinel.as_ref().to_owned())
+            .collect(),
+        master_name: master_name.to_owned(),
+        credentials: None,
+    };
+    connect_sentinel_target(&target, None).await
+}
+
+fn sentinel_address(
+    endpoint: &str,
+    transport: Transport,
+) -> Result<ConnectionAddr, RateLimitStoreError> {
+    normalize_sentinel_endpoint(endpoint, transport)?
+        .into_connection_info()
+        .map(|info| info.addr().clone())
+        .map_err(RateLimitStoreError::new)
 }
 
 /// Runs `operation` on the current master, re-resolving it after a failure.

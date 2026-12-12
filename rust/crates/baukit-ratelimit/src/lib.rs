@@ -44,7 +44,7 @@ pub use options::{
     AuthenticatedRouteGroupOptions, AuthenticatedRouteGroupOptionsError, RateLimitOptions,
     RateLimitOptionsError, RateLimitScopeOptions,
 };
-pub use redis_store::RedisRateLimitStore;
+pub use redis_store::{RedisConnectionSettings, RedisRateLimitStore};
 pub use store::{
     AmountBudgetStore, AmountBudgetStoreDecision, Quota, QuotaError, RateLimitDecision,
     RateLimitStore, RateLimitStoreError, SharedRateLimitStore,
