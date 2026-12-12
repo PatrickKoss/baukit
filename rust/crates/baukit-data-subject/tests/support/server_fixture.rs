@@ -571,7 +571,7 @@ impl<X: DataSubjectExportProduct> Fixture<X> {
     pub async fn assert_no_stored_values(&self, forbidden: &[&str]) -> Result<(), Box<dyn Error>> {
         let tables: Vec<(String, String)> = sqlx::query_as("SELECT quote_ident(table_name), string_agg(quote_ident(column_name), ', ' ORDER BY ordinal_position) FROM information_schema.columns WHERE table_schema = 'public' GROUP BY table_name ORDER BY table_name")
             .fetch_all(&self.pool).await?;
-        assert_eq!(tables.len(), 8);
+        assert_eq!(tables.len(), 10);
         for (table, columns) in tables {
             let mut query =
                 sqlx::QueryBuilder::new("SELECT row_to_json(record)::text FROM (SELECT ");

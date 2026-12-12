@@ -758,6 +758,7 @@ async fn an_item_request_traces_into_its_job_and_the_outbound_call() -> Result<(
 {% if context.auth_enabled %}    let issuer = baukit_test::MockOidcServer::start().await?;
     let verifier = OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?;
     let token = issuer.mint(&issuer.claims("traced-user", AUDIENCE, Duration::from_secs(60))?)?;
+    baukit_erasure::test_support::started_hash_keys(&pool).await?;
 {% endif %}    let api = router(
         ApiState::<PostgresItemPorts> {
             items: ItemService::new(

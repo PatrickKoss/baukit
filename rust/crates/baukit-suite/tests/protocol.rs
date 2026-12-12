@@ -2663,6 +2663,8 @@ async fn use_single_connection_with_erasure_schema(db: &mut common::TestDatabase
     for migration in [
         baukit_erasure::POSTGRES_MIGRATION_SQL,
         baukit_erasure::POSTGRES_REONBOARDING_MIGRATION_SQL,
+        baukit_credential_vault::managed::DATA_KEYS_MIGRATION_SQL,
+        baukit_erasure::POSTGRES_HASH_KEYS_MIGRATION_SQL,
     ] {
         sqlx::raw_sql(migration).execute(&db.pool).await?;
     }
