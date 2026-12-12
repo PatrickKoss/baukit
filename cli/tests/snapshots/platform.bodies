@@ -4276,6 +4276,97 @@ fn documented_template(document: &Value, path: &str, method: &str) -> Option<Str
         .map(|(_, template, _)| template.clone())
 }
 
+=== 2933 backend/tests/support/organization_hub.rs
+use std::{
+    collections::HashMap,
+    error::Error,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
+
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    http::StatusCode,
+    routing::get,
+};
+use baukit_config::{LiveSecret, Secret};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use snapshot_app_bin::ProductConfig;
+
+pub const ORGANIZATION: Uuid = Uuid::from_u128(7);
+pub const RECEIVER_SECRET: &str = "fixture-receiver-secret";
+
+/// The hub's membership list, served over HTTP, with the number of reads it answered.
+#[derive(Clone, Default)]
+pub struct Hub {
+    roles: Arc<Mutex<HashMap<String, &'static str>>>,
+    pub reads: Arc<AtomicUsize>,
+}
+
+impl Hub {
+    pub fn set(&self, subject: &str, role: Option<&'static str>) -> Result<(), Box<dyn Error>> {
+        let mut roles = self.roles.lock().map_err(|_| "hub roles lock poisoned")?;
+        match role {
+            Some(role) => roles.insert(subject.to_owned(), role),
+            None => roles.remove(subject),
+        };
+        Ok(())
+    }
+
+    pub async fn serve(&self) -> Result<String, Box<dyn Error>> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let base = format!("http://{}", listener.local_addr()?);
+        let app = Router::new()
+            .route(
+                "/platform/v1/accounts/{subject}/organizations",
+                get(organizations),
+            )
+            .with_state(self.clone());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        Ok(base)
+    }
+}
+
+async fn organizations(
+    State(hub): State<Hub>,
+    Path(subject): Path<String>,
+) -> Result<Json<Value>, StatusCode> {
+    hub.reads.fetch_add(1, Ordering::SeqCst);
+    let roles = hub
+        .roles
+        .lock()
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let items: Vec<Value> = roles
+        .get(&subject)
+        .map(|role| json!({"organizationId": ORGANIZATION, "accountRole": role}))
+        .into_iter()
+        .collect();
+    Ok(Json(json!({"items": items, "nextCursor": null})))
+}
+
+/// Hub mode settings of a product whose hub is `base`.
+pub fn settings(base: &str) -> ProductConfig {
+    let mut config = ProductConfig::default();
+    config.platform.hub_issuer = Some(base.into());
+    config.platform.jwks_url = Some(format!("{base}/keys"));
+    config.platform.product_id = "snapshot_app".into();
+    config.platform.source_app = "identity_hub".into();
+    config.platform.receiver_secret = Some(LiveSecret::fixed(Secret::new(RECEIVER_SECRET.into())));
+    config.platform_hub.ticket_url = Some(format!("{base}/tickets"));
+    config.platform_hub.api_url = Some(base.into());
+    config.platform_hub.identity_domain = Some("suite".into());
+    config.platform_hub.service_token = Some(LiveSecret::fixed(Secret::new(
+        "fixture-service-token".into(),
+    )));
+    config.platform_hub.allow_local_http = true;
+    config
+}
+
 === 2764 backend/tests/support/outbound_job.rs
 use std::{error::Error, sync::Arc, time::Duration};
 
@@ -4428,6 +4519,60 @@ async fn assert_pulls_are_owner_scoped(
     assert!(!second.more);
     assert_eq!(second.next, SyncCursor::after_revision(0));
     Ok(())
+}
+
+=== 2156 backend/tests/support/permissions.rs
+use std::error::Error;
+
+use baukit_test::{
+    Access::{self, Allowed, NotFound, Unauthenticated},
+    Caller, PermissionTable,
+};
+use snapshot_app_bin::ProductConfig;
+
+use crate::organization_hub::{Hub, settings};
+
+/// Anonymous, a member of the organization, and the owner of the item and the organization.
+const CALLERS: usize = 3;
+
+const SIGNED_IN: [Access; CALLERS] = [Unauthenticated, Allowed, Allowed];
+const OWNER_ONLY: [Access; CALLERS] = [Unauthenticated, NotFound, Allowed];
+const UNKNOWN_ID: [Access; CALLERS] = [Unauthenticated, NotFound, NotFound];
+/// Only the hub's signature opens the route, and no user holds it.
+const HUB_ONLY: [Access; CALLERS] = [Unauthenticated; CALLERS];
+
+/// What every caller gets from every documented operation.
+///
+/// The rows run from top to bottom: the ones that delete the item and the account come last.
+pub fn table(callers: [Caller; CALLERS]) -> PermissionTable<CALLERS> {
+    PermissionTable::new(callers)
+        .route(
+            "get",
+            "/organizations/{organizationId}/membership",
+            SIGNED_IN,
+        )
+        .route("post", "/platform/inbound", HUB_ONLY)
+        .route("get", "/me", SIGNED_IN)
+        .route("get", "/me/export", SIGNED_IN)
+        .route("get", "/me/consents", SIGNED_IN)
+        .route("get", "/me/consents/history", SIGNED_IN)
+        .route("put", "/me/consents/{purpose}", SIGNED_IN)
+        .route("get", "/me/erasures/{operationId}", UNKNOWN_ID)
+        .route("get", "/items", SIGNED_IN)
+        .route("post", "/items", SIGNED_IN)
+        .route("get", "/sync/items", SIGNED_IN)
+        .route("get", "/items/{id}", OWNER_ONLY)
+        .route("put", "/items/{id}", OWNER_ONLY)
+        .route("delete", "/items/{id}", OWNER_ONLY)
+        .route("delete", "/me", SIGNED_IN)
+}
+
+/// Settings of a product whose hub lists `member` and `owner` in the fixture organization.
+pub async fn hub_config(member: &str, owner: &str) -> Result<ProductConfig, Box<dyn Error>> {
+    let hub = Hub::default();
+    hub.set(&format!("suite|{member}"), Some("member"))?;
+    hub.set(&format!("suite|{owner}"), Some("owner"))?;
+    Ok(settings(&hub.serve().await?))
 }
 
 === 1785 backend/tests/support/ports.rs

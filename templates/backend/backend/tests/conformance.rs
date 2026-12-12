@@ -4,11 +4,15 @@ mod erasure;
 mod failing;
 #[path = "support/openapi_responses.rs"]
 mod openapi_responses;
-{% if context.worker %}#[path = "support/outbound_job.rs"]
+{% if context.auth_enabled and context.platform %}#[path = "support/organization_hub.rs"]
+mod organization_hub;
+{% endif %}{% if context.worker %}#[path = "support/outbound_job.rs"]
 mod outbound_job;
 {% endif %}#[path = "support/owner_scoping.rs"]
 mod owner_scoping;
-#[path = "support/ports.rs"]
+{% if context.auth_enabled %}#[path = "support/permissions.rs"]
+mod permissions;
+{% endif %}#[path = "support/ports.rs"]
 mod ports;
 
 use baukit_core::{clock::SystemClock, rng::OsSecretRng};
@@ -48,6 +52,7 @@ use {{ context.app_crate }}_api::router;
 {% if context.auth_enabled %}use {{ context.app_crate }}_bin::ConsentConfig;
 {% endif %}use {{ context.app_crate }}_bin::InMemoryItemRepository;
 {% if context.auth_enabled %}use {{ context.app_crate }}_bin::InMemoryUserRepository;
+use {{ context.app_crate }}_bin::ProductConfig;
 {% endif %}use {{ context.app_crate }}_bin::operations_router;
 use {{ context.app_crate }}_domain::limits::{LimitError, check_range};
 use {{ context.app_crate }}_postgres::PostgresItemRepository;
@@ -267,24 +272,33 @@ async fn in_memory_items_are_owner_scoped() -> Result<(), Box<dyn Error>> {
 async fn item_routes_deny_other_tenants_and_invalid_tokens() -> Result<(), Box<dyn Error>> {
     let fixture = erasure::erasure_fixture().await?;
     let issuer = baukit_test::MockOidcServer::start().await?;
+{% if context.platform %}    let product = permissions::hub_config("carol", "alice").await?;
+{% else %}    let product = ProductConfig::default();
+{% endif %}    let document = api_document()?;
     let api = conforming(
-        composed_router(&issuer, fixture.erasure.clone()).await?,
-        composed_routes_document()?,
+        composed_router(&issuer, fixture.erasure.clone(), product).await?,
+        document.clone(),
     );
     let token = |subject: &str| -> Result<String, Box<dyn Error>> {
         Ok(issuer.mint(&issuer.claims(subject, AUDIENCE, Duration::from_secs(60))?)?)
     };
     let item_id = create_item(&api, &token("alice")?, "alice-private-item").await?;
-    let document = composed_routes_document()?;
     let target = baukit_test::SecurityTarget::router(api);
     let fixtures = baukit_test::OperationFixtures::new()
         .path_value("id", &item_id)
-        .path_value("operationId", "00000000-0000-0000-0000-000000000000")
-{% if context.platform %}        .path_value("organizationId", ZERO_ID)
-{% endif %}        .body(
+        .path_value("operationId", ZERO_ID)
+        .path_value("purpose", "analytics")
+{% if context.platform %}        .path_value("organizationId", organization_hub::ORGANIZATION.to_string())
+{% endif %}        .body("post", "/items", serde_json::json!({"name": "created"}))
+        .body(
             "put",
             "/items/{id}",
             serde_json::json!({"name": "bob-overwrite"}),
+        )
+        .body(
+            "put",
+            "/me/consents/{purpose}",
+            serde_json::json!({"decision": "granted", "policyVersion": "1"}),
         );
     let cross_tenant = baukit_test::assert_cross_tenant_denied(
         &document,
@@ -320,10 +334,22 @@ async fn item_routes_deny_other_tenants_and_invalid_tokens() -> Result<(), Box<d
         &document,
         &target,
         &fixtures,
-        &baukit_test::AuthNegativeCase::new(&issuer, AUDIENCE),
+        &baukit_test::AuthNegativeCase::new(&issuer, AUDIENCE){% if context.platform %}.public(
+            "post",
+            PLATFORM_INBOUND_PATH,
+            "the hub signs the body; the permission table proves that no user token opens it",
+        ){% endif %},
     )
     .await;
     assert!(!negative.probed.is_empty(), "{negative}");
+    let table = permissions::table([
+        baukit_test::Caller::anonymous(),
+{% if context.platform %}        baukit_test::Caller::bearer("member", token("carol")?)
+            .header("idempotency-key", "permission-table-member"),
+{% endif %}        baukit_test::Caller::bearer("owner", token("alice")?)
+            .header("idempotency-key", "permission-table-owner"),
+    ]);
+    baukit_test::assert_permission_table(&document, &target, &fixtures, &table).await;
     Ok(())
 }
 
@@ -331,12 +357,15 @@ async fn item_routes_deny_other_tenants_and_invalid_tokens() -> Result<(), Box<d
 async fn composed_router(
     issuer: &baukit_test::MockOidcServer,
     erasure: erasure::FixtureErasureApi,
+    product: ProductConfig,
 ) -> Result<axum::Router, Box<dyn Error>> {
     use {{ context.app_crate }}_bin::ApiDependencies;
-    use {{ context.app_crate }}_bin::ProductConfig;
     use {{ context.app_crate }}_bin::compose_api;
 
-    let mut config = baukit_config::BaukitConfig::<ProductConfig>::default();
+    let mut config = baukit_config::BaukitConfig::<ProductConfig> {
+        product,
+        ..Default::default()
+    };
     config.product.auth.issuer = issuer.issuer().to_owned();
     AUDIENCE.clone_into(&mut config.product.auth.audience);
     config.http.cors_allowed_origins = vec!["http://localhost:5173".to_owned()];
@@ -426,20 +455,8 @@ fn api_document() -> Result<Value, serde_json::Error> {
     serde_json::to_value({{ context.app_crate }}_api::openapi_document())
 }
 
-{% if context.platform %}/// Served by baukit-suite only when a hub is configured, which the conformance wiring never does.
+{% if context.platform %}/// Served by baukit-suite only when a hub is configured.
 const PLATFORM_INBOUND_PATH: &str = "/platform/inbound";
-
-{% endif %}{% if context.auth_enabled %}/// The OpenAPI document trimmed to the routes [`composed_router`] serves.
-fn composed_routes_document() -> Result<Value, Box<dyn Error>> {
-{% if context.platform %}    let mut document = api_document()?;
-    document
-        .get_mut("paths")
-        .and_then(Value::as_object_mut)
-        .ok_or("the OpenAPI document has no paths")?
-        .remove(PLATFORM_INBOUND_PATH);
-    Ok(document)
-{% else %}    Ok(api_document()?)
-{% endif %}}
 
 {% endif %}fn product_routes_document() -> Result<Value, Box<dyn Error>> {
 {% if context.platform %}    let mut document = serde_json::to_value({{ context.app_crate }}_api::openapi_document())?;

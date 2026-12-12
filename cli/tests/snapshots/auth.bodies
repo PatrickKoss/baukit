@@ -4197,6 +4197,39 @@ async fn assert_pulls_are_owner_scoped(
     Ok(())
 }
 
+=== 1284 backend/tests/support/permissions.rs
+use baukit_test::{
+    Access::{self, Allowed, NotFound, Unauthenticated},
+    Caller, PermissionTable,
+};
+
+/// Anonymous and the owner of the item.
+const CALLERS: usize = 2;
+
+const SIGNED_IN: [Access; CALLERS] = [Unauthenticated, Allowed];
+const OWNER_ONLY: [Access; CALLERS] = [Unauthenticated, Allowed];
+const UNKNOWN_ID: [Access; CALLERS] = [Unauthenticated, NotFound];
+
+/// What every caller gets from every documented operation.
+///
+/// The rows run from top to bottom: the ones that delete the item and the account come last.
+pub fn table(callers: [Caller; CALLERS]) -> PermissionTable<CALLERS> {
+    PermissionTable::new(callers)
+        .route("get", "/me", SIGNED_IN)
+        .route("get", "/me/export", SIGNED_IN)
+        .route("get", "/me/consents", SIGNED_IN)
+        .route("get", "/me/consents/history", SIGNED_IN)
+        .route("put", "/me/consents/{purpose}", SIGNED_IN)
+        .route("get", "/me/erasures/{operationId}", UNKNOWN_ID)
+        .route("get", "/items", SIGNED_IN)
+        .route("post", "/items", SIGNED_IN)
+        .route("get", "/sync/items", SIGNED_IN)
+        .route("get", "/items/{id}", OWNER_ONLY)
+        .route("put", "/items/{id}", OWNER_ONLY)
+        .route("delete", "/items/{id}", OWNER_ONLY)
+        .route("delete", "/me", SIGNED_IN)
+}
+
 === 1785 backend/tests/support/ports.rs
 use std::sync::Arc;
 

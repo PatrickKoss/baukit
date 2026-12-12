@@ -28,6 +28,11 @@ crates and packages your product uses.
 6. `DatabaseConfig::url` and `listen_url` are `LiveSecret`. Read them with `url.current().expose()`, and
    build them in tests with `LiveSecret::fixed(Secret::new(url))`. Configuration files and variables do
    not change. Struct literals that do not end in `..` add `credentials: DatabaseCredentials::Url`.
+7. Optional: copy the permission table of the auth template. Take `backend/tests/support/permissions.rs`
+   and the changed test `item_routes_deny_other_tenants_and_invalid_tokens` of
+   `backend/tests/conformance.rs`. With `--platform`, also take `tests/support/organization_hub.rs` and
+   the shorter `organization_membership.rs`. Then add a row per operation of yours. Until each
+   operation has a row, the test fails and names the missing ones.
 
 ## Upgrading 0.34 to the next release
 
