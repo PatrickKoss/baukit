@@ -4,6 +4,20 @@ All notable changes to `baukit-config` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- `LiveSecret` is a configuration field that follows its file in the secrets directory.
+  `ConfigLoader::load_reloadable` returns the configuration and a `SecretReloader`, whose `poll`
+  publishes all changed values in one step and keeps the old ones when a file is broken.
+- `LiveSecretGroup` reads secrets that belong together, such as a username and its password, from one
+  reload.
+- `ConfigLoader::secrets_dir` sets the secrets directory without the environment variable.
+
+### Changed
+
+- The loader reads a mounted Kubernetes volume through one version of it, so startup cannot mix files
+  of two versions.
+
 ## [0.44.0] - 2026-12-12
 
 ## [0.43.2] - 2026-12-12

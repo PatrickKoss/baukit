@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::*;
 
+mod live_secrets;
 mod product_defaults;
 mod secret_files;
 
