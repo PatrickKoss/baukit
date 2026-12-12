@@ -66,15 +66,15 @@ def deletes_identities(fixture: Path) -> bool:
 
     Only the Keycloak flavor wires an identity admin URL into compose, and its default admin
     secret matches the bundled realm. Clerk and WorkOS fixtures delete through their hosted API,
-    which the stack cannot reach.
+    which refuses the placeholder secret.
     """
     compose = (fixture / "compose.yaml").read_text()
     return f"{env_prefix(fixture)}__AUTH__IDENTITY_ADMIN_BASE_URL" in compose
 
 
 def erasure_state(fixture: Path) -> str:
-    """The end state the stack lets an erasure reach."""
-    return "completed" if deletes_identities(fixture) else "failed"
+    """The state the stack lets an erasure reach: a refused credential is retried for hours."""
+    return "completed" if deletes_identities(fixture) else "pending"
 
 
 def backend_environment(fixture: Path, ports: FixturePorts) -> dict[str, str]:
