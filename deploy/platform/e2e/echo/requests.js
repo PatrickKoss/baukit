@@ -20,8 +20,8 @@ function metrics(r) {
   const counts = ngx.shared.requests.items();
   const total = counts.reduce((sum, entry) => sum + entry[1], 0);
   const lines = ['baukit_e2e_echo_up{namespace="spoofed"} 1'];
-  counts.forEach(entry => lines.push(`http_requests_total{status="${entry[0]}"} ${entry[1]}`));
-  LATENCY_BUCKETS.forEach(le =>
+  counts.forEach((entry) => lines.push(`http_requests_total{status="${entry[0]}"} ${entry[1]}`));
+  LATENCY_BUCKETS.forEach((le) =>
     lines.push(`http_request_duration_seconds_bucket{le="${le}"} ${total}`),
   );
   r.return(200, `${lines.join('\n')}\n`);
