@@ -35,8 +35,8 @@ Start from `item_routes_deny_other_tenants_and_invalid_tokens` in the template's
 3. Describe the requests in `OperationFixtures`. Set a value for each path parameter and a valid body for
    each route that parses its body before it checks the owner. Leave out an `Authorization` header,
    because the suites add their own and two headers give 401 everywhere.
-4. A path parameter has one value per call. If `{id}` names a run on one route and a list on another, call
-   `assert_cross_tenant_denied` once per resource and exclude the other resource's routes.
+4. `path_value` sets a parameter on every path. If `{id}` names a run on one route and a list on another,
+   set each with `path_value_for("/runs/{id}", "id", run_id)`.
 5. Run the test and read each line. Declare a route without sign-in with
    `.public(method, path, reason)`. Use `.exclude(method, path, reason)` for a route that takes no id of a
    user, such as a catalog, and name the test that covers it.

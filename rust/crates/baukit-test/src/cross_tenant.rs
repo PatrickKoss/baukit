@@ -273,7 +273,7 @@ async fn probe(
     case: &CrossTenantCase,
 ) -> Option<String> {
     let label = operation.label();
-    let uri = match substitute(&operation.path, fixtures.path_values()) {
+    let uri = match substitute(&operation.path, &fixtures.path_values(&operation.path)) {
         Ok(uri) => uri,
         Err(message) => return Some(format!("{label}: {message}")),
     };
@@ -320,7 +320,7 @@ async fn owner_read(
     violations: &mut Vec<String>,
 ) -> Option<String> {
     let label = read.label();
-    let uri = substitute(&read.path, fixtures.path_values()).ok()?;
+    let uri = substitute(&read.path, &fixtures.path_values(&read.path)).ok()?;
     let authorization = bearer(owner);
     match target
         .send(fixtures.request(read, &uri, &authorization))
