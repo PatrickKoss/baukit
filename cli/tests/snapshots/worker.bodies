@@ -1707,7 +1707,7 @@ serde_json.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
 
-=== 2887 backend/crates/snapshot-app-bin/Cargo.toml
+=== 2944 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -1835,6 +1835,10 @@ path = "../../tests/worker_process.rs"
 [[test]]
 name = "worker_integration"
 path = "../../tests/worker_integration.rs"
+
+[[test]]
+name = "replay"
+path = "../../tests/replay.rs"
 
 === 1223 backend/crates/snapshot-app-bin/src/bin/migrate.rs
 use std::{
