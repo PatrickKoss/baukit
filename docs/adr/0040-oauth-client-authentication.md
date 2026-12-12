@@ -26,11 +26,15 @@ two valid secrets refused requests, and the browser session ended sessions becau
   It does not send an expired token and does not repeat a refused one. The chart's projected
   ServiceAccount token is such a file.
 - `check_supported` compares the method with the discovery document. The browser session fails at
-  startup when the provider does not list it. The Keycloak deleter fails its probe, so the API does not
-  become ready. Introspection and the hub client read no discovery document, so there a wrong method
-  fails the first request. `check_confidential` refuses `None` for introspection, deletion and the hub.
+  startup when the provider does not list it. The Keycloak deleter fails its probe, so a new API pod
+  does not become ready. Introspection and the hub client read no discovery document, so there a wrong
+  method fails the first request. `check_confidential` refuses `None` for introspection, deletion and the hub.
 - A refused client is not a refused user. The browser session answers 503 and keeps the session,
-  introspection answers 503, and Keycloak account deletion stays retryable.
+  introspection answers 503, and account deletion stays retryable for every provider. A 401 that
+  refuses the Clerk or WorkOS API key counts the same as a Keycloak token the server does not issue.
+- A broken credential stops a pod that starts, not one that works. The API becomes ready after its first
+  successful deletion probe. A later refusal fails the `identity_provider_probe` diagnostic and its
+  `readiness_check_status` gauge, and the pod keeps its traffic.
 - Account deletion itself stays specific to each provider behind `IdentityAccountDeleter`. Clerk and
   WorkOS use an API key there, which is a `LiveSecret` and not a `ClientAuth`.
 
@@ -48,6 +52,11 @@ works with every provider that lists it. A variant for each vendor would have re
   `rust/crates/baukit-auth/src/browser_session/idp_tests.rs`, and
   `the_probe_fails_when_keycloak_does_not_list_the_client_auth_method` in
   `rust/crates/baukit-erasure/tests/keycloak_http.rs`.
+- `memory_refused_credential_leaves_the_erasure_to_a_later_attempt` in
+  `rust/crates/baukit-erasure/tests/operator_requeue.rs`, and the Kani proof
+  `deletion_outcome_ok_only_for_2xx_or_missing_404` in `rust/crates/baukit-erasure/src/kernel.rs`.
+- `a_refused_credential_stops_the_start_and_not_a_ready_process` in the generated
+  `backend/tests/identity_readiness.rs`. The generated-fixture gate runs it.
 - The platform e2e suite `deploy/platform/e2e/tests/keycloak-client-assertion` signs a client in with a
   ServiceAccount token.
 
@@ -58,10 +67,16 @@ expires.
 
 The retry helps only when the new secret is already in the pod. Without two valid secrets at the provider
 there is still a gap, and the [auth guide](../guide/auth.md#authenticate-to-the-provider-and-rotate-the-credential)
-describes it for each provider. A refused client shows up in the logs, not in a metric.
+describes it for each provider. A refused OAuth client shows up in the logs. Only the deletion credential
+also has a metric, because only its probe runs all the time.
+
+A pod that starts while the provider refuses the deletion credential stays unready until the provider
+accepts it, so a rollout in that gap waits while the old pods serve.
 
 ## History
 - 2026-12-12: accepted. It replaced one client secret setting with a fixed method in each caller, and
   amended [ADR 0017](0017-identity-providers-and-bearer-verification.md) and
   [ADR 0019](0019-remote-mcp-only.md). The [migration page](../migrations/oauth-client-auth.md) lists
   the settings.
+- 2026-12-12: a 401 for an API key became retryable, and a refused deletion credential stopped changing
+  the readiness of a pod that was ready.

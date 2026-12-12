@@ -83,6 +83,13 @@ of rotation. Register it with `register_diagnostic_fn_default` and read it on th
 
 `TrafficGate` is the manual override, for draining a process ahead of a deploy without killing it.
 
+Some dependencies must accept the process at startup, but a later refusal must not stop a process that
+works. A rotated credential for another service is one. Record the results of a background loop in a
+`BackgroundProbe`, then register `first_success()` as the gating check and `latest()` as a diagnostic
+check under another name. `first_success()` stays green once a probe passed. Neither check calls the
+dependency, so the result is as old as the loop's interval at most. Alert on
+`readiness_check_status` of the diagnostic check.
+
 Checks run concurrently and each carries its own timeout, so `/readyz` costs about as long as its
 slowest check rather than the sum. `DEFAULT_READINESS_TIMEOUT` is two seconds.
 

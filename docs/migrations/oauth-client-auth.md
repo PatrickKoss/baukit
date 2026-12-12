@@ -62,7 +62,7 @@ Matches on `IdpError` need an arm for `ClientRefused`, and matches on `IdpDiscov
 
 - The browser session fails at startup when the IdP's discovery document does not list the method in
   `token_endpoint_auth_methods_supported`. The Keycloak deletion probe fails for the same reason, and
-  with it the readiness check that uses it. `none` is not checked.
+  a new API pod does not become ready. `none` is not checked.
 - A wrong client secret no longer ends browser sessions. The refresh answers 503 and the session works
   again once the secret is right.
 - After `invalid_client`, or 401 with `unauthorized_client` from Keycloak, a client rereads the secret

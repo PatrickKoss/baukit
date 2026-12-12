@@ -46,6 +46,14 @@ crates and packages your product uses.
 12. Move browser sessions, suite link secrets and stored credentials to managed data keys. Add the
     migrations, create the Secret with the root key and recreate development databases. See
     [managed-data-keys.md](managed-data-keys.md).
+13. A refused account deletion credential no longer makes ready API pods unready. Copy
+    `identity_readiness.rs` from the auth template with its test, delete the old
+    `register_identity_provider_readiness` from `src/lib.rs`, and pass the supervisor, the shutdown token
+    and the interval in `bin/api.rs`. Move an alert or a check on `identity_provider` to
+    `readiness_check_status{check="identity_provider_probe"}`, because `identity_provider` stays green
+    after its first success. Code that expects `deletion_status_outcome(401, _)` to be permanent changes
+    to `IdentityDeletionError::Retryable`. Raise `max_attempts` from 12 to 100 in `identity_erasure`, so a
+    deletion outlasts a rotation: 12 attempts end after about 9 minutes, 100 after about 3.8 hours.
 
 ## Upgrading 0.34 to the next release
 

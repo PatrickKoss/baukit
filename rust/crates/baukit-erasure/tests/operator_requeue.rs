@@ -39,6 +39,7 @@ const DELETED: (u16, bool) = (204, false);
 const MISSING: (u16, bool) = (404, true);
 const UNAVAILABLE: (u16, bool) = (503, false);
 const REJECTED: (u16, bool) = (403, false);
+const CREDENTIAL_REFUSED: (u16, bool) = (401, false);
 
 /// A provider that gives every deletion the same HTTP status and missing-user body.
 struct Provider(Mutex<(u16, bool)>);
@@ -374,6 +375,36 @@ async fn postgres_rejected_deletion_or_payload_fails_the_operation() -> Result<(
     let (_first, _pool, rejected) = database().await?;
     let (_second, _pool, invalid) = database().await?;
     assert_final_failures_fail_the_operation(rejected, invalid).await
+}
+
+/// The provider refuses the deletion credential during a rotation, then accepts it again.
+async fn assert_refused_credential_completes_later<S>(store: S) -> Result<(), TestError>
+where
+    S: ErasureStore + Operator + Clone,
+    NoAuditEvents: ErasureAudit<S::UnitOfWork>,
+    NoProduct: ProductErasure<S::UnitOfWork>,
+{
+    let mut erasure = Erasure::pending(store).await?;
+    erasure.provider.answers(CREDENTIAL_REFUSED);
+    assert_eq!(erasure.attempt().await?, (1, false));
+    erasure.assert_state(ErasureState::Pending, false).await?;
+    erasure.provider.answers(DELETED);
+    assert_eq!(erasure.attempt().await?, (2, true));
+    erasure.assert_state(ErasureState::Completed, true).await
+}
+
+#[tokio::test]
+async fn memory_refused_credential_leaves_the_erasure_to_a_later_attempt() -> Result<(), TestError>
+{
+    assert_refused_credential_completes_later(memory()?).await
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn postgres_refused_credential_leaves_the_erasure_to_a_later_attempt() -> Result<(), TestError>
+{
+    let (_container, _pool, store) = database().await?;
+    assert_refused_credential_completes_later(store).await
 }
 
 /// The worker dies between the provider's rejection and the job failure, so the job still has

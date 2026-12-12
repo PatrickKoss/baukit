@@ -2,6 +2,7 @@
 
 use crate::IdentityDeletionError;
 
+const UNAUTHORIZED: u16 = 401;
 const NOT_FOUND: u16 = 404;
 const TOO_MANY_REQUESTS: u16 = 429;
 const SUCCESS: std::ops::RangeInclusive<u16> = 200..=299;
@@ -11,11 +12,13 @@ const MAX_SUBJECT_BYTES: usize = 256;
 /// Classifies an identity provider's answer to a user deletion.
 ///
 /// Only a `2xx`, or a `404` whose provider error body names a missing user, counts as
-/// deleted. A bare `404` usually means a wrong base URL, so it is a permanent error.
+/// deleted. A bare `404` usually means a wrong base URL, so it is a permanent error. A `401`
+/// refuses the deletion credential and says nothing about the account, so the deletion stays
+/// retryable until the provider accepts the credential again, for example after a rotation.
 ///
 /// # Errors
 ///
-/// [`IdentityDeletionError::Retryable`] for `429` and `5xx`, and
+/// [`IdentityDeletionError::Retryable`] for `401`, `429` and `5xx`, and
 /// [`IdentityDeletionError::Permanent`] for every other status.
 pub const fn deletion_status_outcome(
     status: u16,
@@ -27,7 +30,8 @@ pub const fn deletion_status_outcome(
     if status == NOT_FOUND && body_says_missing {
         return Ok(());
     }
-    if status == TOO_MANY_REQUESTS
+    if status == UNAUTHORIZED
+        || status == TOO_MANY_REQUESTS
         || (status >= *SERVER_ERROR.start() && status <= *SERVER_ERROR.end())
     {
         return Err(IdentityDeletionError::Retryable);
@@ -44,7 +48,7 @@ pub enum DeletionAnswer {
     MissingAccount,
     /// Any other answer that is not worth a retry, such as a bare `404` from a wrong base URL.
     Rejected,
-    /// `429` or `5xx`.
+    /// `401`, `429` or `5xx`.
     Retryable,
 }
 
@@ -66,7 +70,8 @@ pub const fn deletion_answer(status: u16, body_says_missing: bool) -> DeletionAn
         DeletionAnswer::Deleted
     } else if status == NOT_FOUND && body_says_missing {
         DeletionAnswer::MissingAccount
-    } else if status == TOO_MANY_REQUESTS
+    } else if status == UNAUTHORIZED
+        || status == TOO_MANY_REQUESTS
         || (status >= *SERVER_ERROR.start() && status <= *SERVER_ERROR.end())
     {
         DeletionAnswer::Retryable
@@ -145,6 +150,9 @@ mod proofs {
         if status == 404 && !missing {
             assert_eq!(outcome, Err(IdentityDeletionError::Permanent));
         }
+        if status == 401 {
+            assert_eq!(outcome, Err(IdentityDeletionError::Retryable));
+        }
         kani::cover!(status == 404 && deleted);
     }
 
@@ -209,12 +217,25 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_credential_is_retryable_and_a_forbidden_deletion_is_not() {
+        assert_eq!(
+            deletion_status_outcome(401, false),
+            Err(IdentityDeletionError::Retryable)
+        );
+        assert_eq!(
+            deletion_status_outcome(403, false),
+            Err(IdentityDeletionError::Permanent)
+        );
+    }
+
+    #[test]
     fn answers_follow_the_outcome_except_that_they_name_the_bare_not_found() {
         let cases = [
             (204, false, DeletionAnswer::Deleted),
             (404, true, DeletionAnswer::MissingAccount),
             (404, false, DeletionAnswer::Rejected),
             (403, true, DeletionAnswer::Rejected),
+            (401, false, DeletionAnswer::Retryable),
             (429, false, DeletionAnswer::Retryable),
             (503, true, DeletionAnswer::Retryable),
         ];

@@ -27,6 +27,7 @@ use tokio::net::TcpListener;
 use {{ context.app_crate }}_api::ErasureApi;
 {% endif %}use {{ context.app_crate }}_bin::ApiDependencies;
 {% if context.auth_enabled %}use {{ context.app_crate }}_bin::DataKeys;
+use {{ context.app_crate }}_bin::IDENTITY_PROVIDER_PROBE_INTERVAL;
 use {{ context.app_crate }}_bin::IdentityDeletionHandler;
 {% endif %}{% if not context.auth_enabled and not context.platform %}use {{ context.app_crate }}_bin::InMemoryItemRepository;
 use {{ context.app_crate }}_bin::ItemStore;
@@ -262,7 +263,7 @@ impl Backend {
 
 async fn serve(
     config: &BaukitConfig<ProductConfig>,
-    tasks: TaskSupervisor,
+    {% if context.auth_enabled %}mut {% endif %}tasks: TaskSupervisor,
     shutdown: ShutdownToken,
     service_info: &ServiceInfo,
     telemetry: Arc<Telemetry>,
@@ -298,7 +299,13 @@ async fn serve(
     if config.environment == Environment::Local {
         drop((readiness, erasure));
     } else {
-        register_identity_provider_readiness(&readiness, erasure)?;
+        register_identity_provider_readiness(
+            &readiness,
+            erasure,
+            &mut tasks,
+            &shutdown,
+            IDENTITY_PROVIDER_PROBE_INTERVAL,
+        )?;
     }
 {% else %}    drop(readiness);
 {% endif %}    let api_listener =
