@@ -394,6 +394,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "tokio",
  "uuid",
  "zeroize",
 ]
@@ -549,6 +550,7 @@ dependencies = [
 name = "baukit-http"
 version = "0.43.1"
 dependencies = [
+ "aws-lc-rs",
  "axum",
  "baukit-config",
  "baukit-core",
@@ -557,6 +559,7 @@ dependencies = [
  "baukit-telemetry",
  "baukit-test",
  "insta",
+ "jiff 1.0.0",
  "metrics",
  "metrics-util",
  "opentelemetry",
@@ -564,6 +567,7 @@ dependencies = [
  "serde",
  "serde_html_form",
  "serde_json",
+ "tempfile",
  "thiserror",
  "time",
  "tokio",
