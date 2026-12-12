@@ -58,8 +58,6 @@ expo_ios_check_crashes() {
     "$app_id" "$simulator_udid" "$artifacts/launched" "$artifacts"
 }
 
-# Invoked indirectly by the EXIT trap.
-# shellcheck disable=SC2329
 expo_ios_cleanup() {
   local status=$?
   trap - EXIT
@@ -77,7 +75,7 @@ expo_ios_cleanup() {
 
 # Arguments: the workspace packages the app links with file: dependencies.
 expo_ios_prepare() {
-  expo_prepare_example "$@"
+  expo_prepare_example "$repo_dir" "$example_dir" "$@"
   CI=1 corepack pnpm --dir "$example_dir" exec expo prebuild --clean --platform ios --no-install
   (cd "$example_dir/ios" && pod install)
 }
@@ -161,7 +159,6 @@ expo_ios_launch_with_flow() {
 }
 
 # The file does not exist until the app finishes.
-# shellcheck disable=SC2329 # expo_await_markers calls it by name
 expo_ios_read_result() {
   local path
   path="$(expo_ios_result_path)" || exit 1
@@ -171,5 +168,5 @@ expo_ios_read_result() {
 
 # Arguments: the failure marker, then every marker this launch must report.
 expo_ios_await_markers() {
-  expo_await_markers expo_ios_read_result "$@"
+  expo_await_markers expo_ios_read_result "$artifacts/result.txt" "$@"
 }

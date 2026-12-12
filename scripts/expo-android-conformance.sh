@@ -101,7 +101,7 @@ expo_android_prepare() {
   esac
 
   "$repo_dir/scripts/android-sdk-setup.sh"
-  expo_prepare_example "$@"
+  expo_prepare_example "$repo_dir" "$example_dir" "$@"
   CI=1 corepack pnpm --dir "$example_dir" exec expo prebuild --clean --platform android
   if [[ "${BAUKIT_ANDROID_PHASE:-all}" == "prepare" ]]; then exit 0; fi
 }
@@ -190,7 +190,6 @@ expo_android_launch() {
 }
 
 # The file does not exist until the app finishes.
-# shellcheck disable=SC2329 # expo_await_markers calls it by name
 expo_android_read_result() {
   expo_adb logcat -d -v threadtime > "$artifacts/logcat.txt"
   expo_adb exec-out run-as "$app_id" cat "$RESULT_FILE" > "$1" 2>/dev/null || true
@@ -198,5 +197,5 @@ expo_android_read_result() {
 
 # Arguments: the failure marker, then every marker this launch must report.
 expo_android_await_markers() {
-  expo_await_markers expo_android_read_result "$@"
+  expo_await_markers expo_android_read_result "$artifacts/result.txt" "$@"
 }

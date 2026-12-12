@@ -1,10 +1,13 @@
 # Steps that the Android and iOS runs of the Expo conformance apps share.
-# The platform script sources it and sets example_dir, repo_dir, artifacts, METRO_PORT and RESULT_SECONDS.
+# The platform script sources it and sets METRO_PORT and RESULT_SECONDS.
 # shellcheck shell=bash
-# shellcheck disable=SC2154 # the platform script assigns these names
 
-# Arguments: the workspace packages the app links with file: dependencies.
+# Arguments: the repository, the example directory, then the workspace packages the app links with
+# file: dependencies.
 expo_prepare_example() {
+  local repo_dir="$1"
+  local example_dir="$2"
+  shift 2
   local filters=()
   local package
   for package in "$@"; do filters+=(--filter "$package"); done
@@ -28,13 +31,13 @@ expo_await_metro() {
   done
 }
 
-# Arguments: a command that copies the app's result to the file it is given, the failure marker,
-# then every marker this launch must report.
+# Arguments: a command that copies the app's result to the file it is given, that file, the failure
+# marker, then every marker this launch must report.
 expo_await_markers() {
   local read_result="$1"
-  local fail_marker="$2"
-  shift 2
-  local result="$artifacts/result.txt"
+  local result="$2"
+  local fail_marker="$3"
+  shift 3
   local result_deadline=$((SECONDS + RESULT_SECONDS))
   local marker missing
   while (( SECONDS < result_deadline )); do
