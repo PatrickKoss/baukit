@@ -97,8 +97,9 @@ pub fn config(quota: &Quota) -> BaukitConfig<ProductConfig> {
     )));
     config.product.platform_hub.ticket_url = Some(format!("{HUB}/tickets"));
 {% if not context.auth_enabled %}    config.product.platform_hub.api_url = Some(HUB.to_owned());
-{% endif %}    config.product.platform_hub.service_token =
-        Some(Secret::new("composed-service-token".to_owned()));
+{% endif %}    config.product.platform_hub.service_token = Some(LiveSecret::fixed(Secret::new(
+        "composed-service-token".to_owned(),
+    )));
 {% endif %}    config
 }
 {% if context.auth_enabled %}

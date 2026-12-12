@@ -240,6 +240,7 @@ fn http_url(value: &str) -> bool {
 mod tests {
     use super::*;
     use crate::platform::HubClientConfig;
+    use baukit_auth::client_auth::ClientAuth;
     use baukit_config::Secret;
 
     #[test]
@@ -258,11 +259,13 @@ mod tests {
 
         let hub = HubClientConfig {
             api_url: "https://hub.example/api".into(),
-            client_secret: Some(Secret::new("hidden".into())),
+            client_auth: Some(ClientAuth::ClientSecretBasic {
+                client_secret: LiveSecret::fixed(Secret::new("hidden".into())),
+            }),
             ..HubClientConfig::default()
         };
         let value = serde_json::to_value(&hub).expect("serialize hub client");
-        assert!(value.get("client_secret").is_none());
+        assert!(value.get("client_auth").is_none());
         let restored: HubClientConfig =
             serde_json::from_value(value).expect("deserialize hub client");
         assert_eq!(restored.api_url, "https://hub.example/api");

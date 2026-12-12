@@ -254,7 +254,9 @@ fn settings(base: &str) -> ProductConfig {
     config.platform_hub.ticket_url = Some(format!("{base}/tickets"));
     config.platform_hub.api_url = Some(base.into());
     config.platform_hub.identity_domain = Some("suite".into());
-    config.platform_hub.service_token = Some(Secret::new("fixture-service-token".into()));
+    config.platform_hub.service_token = Some(LiveSecret::fixed(Secret::new(
+        "fixture-service-token".into(),
+    )));
     config.platform_hub.allow_local_http = true;
     config
 }

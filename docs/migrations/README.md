@@ -11,6 +11,8 @@ crates and packages your product uses.
    secrets are `LiveSecret`, which reloads without a restart. Set `config.secretDelivery: env` where an
    image cannot read files, and change the code that passes these secrets. See
    [secrets-reload.md](secrets-reload.md).
+3. Replace the client secret settings of the browser session, Keycloak deletion, MCP introspection and
+   the hub client with a client authentication method. See [oauth-client-auth.md](oauth-client-auth.md).
 
 ## Upgrading 0.34 to the next release
 

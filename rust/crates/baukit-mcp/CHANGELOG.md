@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Breaking: `KeycloakIntrospectionConfig::client_auth` replaces `client_secret`, also as the third argument of `new`, and takes any `baukit_auth::client_auth::ClientAuth` but `none`. `McpConfig::introspection_client_auth` replaces `introspection_client_secret`; the old setting stops the process at startup. The old setting sent HTTP Basic, which is `client_secret_basic`. See `docs/migrations/oauth-client-auth.md`.
+
 ## [0.44.0] - 2026-12-12
 
 ## [0.43.2] - 2026-12-12

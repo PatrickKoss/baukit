@@ -21,7 +21,7 @@ mod postgres_database;
 use std::{error::Error, path::PathBuf, sync::Arc, time::Duration};
 
 use baukit_auth::browser_session::SessionTrace;
-use baukit_config::Secret;
+use baukit_config::{LiveSecret, Secret};
 use baukit_egress::{
     AddressPolicy, AllowedEndpoint, EgressError, EgressOptions, EgressRequest, GuardedClient,
 };
@@ -307,7 +307,7 @@ async fn insert_row(connection: &mut PgConnection, subject: &str) -> Result<(), 
 fn clerk(idp: &MockServer) -> Result<ClerkAccountDeleter, TestError> {
     Ok(ClerkAccountDeleter::new(ApiDeletionConfig {
         base_url: idp.uri(),
-        api_key: Secret::new("private-key".into()),
+        api_key: LiveSecret::fixed(Secret::new("private-key".into())),
         allow_local_http: true,
     })?)
 }

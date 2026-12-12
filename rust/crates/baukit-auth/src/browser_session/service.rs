@@ -65,7 +65,7 @@ pub(crate) enum SessionError {
 fn idp_error(error: IdpError) -> SessionError {
     match error {
         IdpError::InvalidGrant => SessionError::InvalidGrant,
-        IdpError::Unavailable(_) | IdpError::KeysUnavailable(_) => {
+        IdpError::Unavailable(_) | IdpError::ClientRefused(_) | IdpError::KeysUnavailable(_) => {
             SessionError::IdpUnavailable(error)
         }
         IdpError::InvalidResponse(_) | IdpError::InvalidIdToken(_) => {

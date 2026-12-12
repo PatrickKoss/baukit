@@ -75,8 +75,9 @@ The realm needs one client per environment, `{{ context.app_name }}-testing` and
 - an audience mapper that adds the client's own ID. Keycloak ignores the `audience` sign-in
   parameter, so the mapper is what puts the audience the API checks into the access token.
 
-A confidential client also works. Put its secret into `{{ context.app_name }}-runtime` as
-`{{ context.app_env }}__AUTH__BROWSER_SESSION__CLIENT_SECRET`.
+A confidential client also works. Set `{{ context.app_env }}__AUTH__BROWSER_SESSION__CLIENT_AUTH__METHOD` to
+`client_secret_basic` and put its secret into `{{ context.app_name }}-runtime` as
+`{{ context.app_env }}__AUTH__BROWSER_SESSION__CLIENT_AUTH__CLIENT_SECRET`.
 {% else %}{% if context.auth_enabled %}Testing signs in on the lab Keycloak realm, so it needs no {{ "Clerk" if context.auth_clerk else "WorkOS" }} account. The web image
 runs its local adapter because `LOCAL_OIDC_ISSUER` is set, and it accepts that value only while the
 chart's `deploymentEnvironment` is `testing` or `local`. The API verifies the realm's

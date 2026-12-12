@@ -57,8 +57,8 @@ A process that keeps `load()` works as before and needs a restart for a changed 
 the template copies `spawn_secret_reload` from `backend/crates/<app>-bin/src/lib.rs`, and the calls in
 `bin/api.rs` and `bin/worker.rs`. It also changes its own `worker.admin_token` field to `LiveSecret`.
 
-Only `LiveSecret` fields reload. The database and Redis URLs, OAuth client secrets and key rings need a
-restart.
+Only `LiveSecret` fields reload. OAuth client secrets are `LiveSecret`s too, see
+[oauth-client-auth.md](oauth-client-auth.md). The database and Redis URLs and key rings need a restart.
 
 ## Keep the previous value mounted
 

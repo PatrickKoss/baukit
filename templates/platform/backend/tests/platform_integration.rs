@@ -13,7 +13,10 @@ use axum::{
     routing::{get, post},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use baukit_config::{LiveSecret, Secret, Validate};
+use baukit_config::{
+    BaukitConfig, ConfigLoader, Environment, LiveSecret, PollOutcome, Secret, Validate,
+    ValidationErrors,
+};
 use baukit_core::webhook_signature::sign_webhook_hmac_sha256;
 use baukit_suite::platform::{EntitlementSource, EntitlementSourceError, PostgresEntitlementCache};
 use ed25519_dalek::{Signer, SigningKey};
@@ -152,7 +155,9 @@ fn settings(base: &str) -> ProductConfig {
     config.platform.receiver_secret = Some(LiveSecret::fixed(Secret::new(SECRET.into())));
     config.platform_hub.ticket_url = Some(format!("{base}/tickets"));
 {% if not context.auth_enabled %}    config.platform_hub.api_url = Some(base.into());
-{% endif %}    config.platform_hub.service_token = Some(Secret::new("fixture-service-token".into()));
+{% endif %}    config.platform_hub.service_token = Some(LiveSecret::fixed(Secret::new(
+        "fixture-service-token".into(),
+    )));
     config.platform_hub.allow_local_http = true;
     config
 }
@@ -588,6 +593,39 @@ async fn ticket_source_rejects_a_signed_ticket_for_another_subject() -> Result<(
     Ok(())
 }
 
+#[derive(Debug, Default, serde::Deserialize, serde::Serialize)]
+struct TokenSettings {
+    #[serde(skip_serializing)]
+    service_token: Option<LiveSecret>,
+}
+
+impl Validate for TokenSettings {
+    fn validate(&self) -> Result<(), ValidationErrors> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn ticket_source_sends_a_rotated_service_token() -> Result<(), Box<dyn Error>> {
+    let hub = hub().await?;
+    let secrets = tempfile::tempdir()?;
+    let token_file = secrets.path().join("HUB__SERVICE_TOKEN");
+    std::fs::write(&token_file, "replaced-service-token")?;
+    let (tokens, reloader): (BaukitConfig<TokenSettings>, _) =
+        ConfigLoader::new("hub", Environment::Production)?
+            .secrets_dir(secrets.path())
+            .load_reloadable()?;
+    let mut config = settings(&hub.base);
+    config.platform_hub.service_token = tokens.product.service_token;
+    let source = HubTicketSource::new(&config.platform, &config.platform_hub)?;
+    assert!(source.pull(SUBJECT, PRODUCT).await.is_err());
+
+    std::fs::write(&token_file, "fixture-service-token")?;
+    assert!(matches!(reloader.poll(), PollOutcome::Changed(_)));
+    assert_eq!(source.pull(SUBJECT, PRODUCT).await?.tier, "paid");
+    Ok(())
+}
+
 #[test]
 fn hub_runtime_settings_require_a_valid_url_and_service_credential() {
     let config = settings("https://hub.example");
@@ -602,7 +640,7 @@ fn hub_runtime_settings_require_a_valid_url_and_service_credential() {
         assert!(hub.validate_for(&config.platform).is_err(), "{url}");
     }
     let mut hub = config.platform_hub.clone();
-    hub.service_token = Some(Secret::new("bad\nheader".into()));
+    hub.service_token = Some(LiveSecret::fixed(Secret::new("bad\nheader".into())));
     assert!(hub.validate_for(&config.platform).is_err());
     hub.service_token = None;
     assert!(hub.validate_for(&config.platform).is_err());

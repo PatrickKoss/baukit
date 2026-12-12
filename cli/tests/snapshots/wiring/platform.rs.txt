@@ -584,6 +584,7 @@ use baukit_auth::browser_session::{
     self, AUTH_SESSION_ID_LIMIT, AUTH_SESSION_IP_LIMIT, BrowserSessionConfig,
     BrowserSessionRateLimit, BrowserSessionRateLimits, BrowserSessionState, SessionTrace,
 };
+use baukit_auth::client_auth::ClientAuth;
 use baukit_config::{Environment, Secret, Validate, ValidationError, ValidationErrors};
 use baukit_credential_vault::CredentialCipher;
 use baukit_http::HttpOptions;
@@ -608,7 +609,7 @@ pub struct BrowserSessionSettings {
     pub enabled: bool,
     pub client_id: String,
     #[serde(skip_serializing)]
-    pub client_secret: Option<Secret<String>>,
+    pub client_auth: ClientAuth,
     /// Realm URL the backend calls when the public issuer is only reachable from browsers.
     pub internal_issuer: Option<String>,
     pub redirect_uris: Vec<String>,
@@ -634,7 +635,7 @@ impl Default for BrowserSessionSettings {
         Self {
             enabled: true,
             client_id: format!("{PRODUCT}-web"),
-            client_secret: None,
+            client_auth: ClientAuth::None,
             internal_issuer: None,
             redirect_uris: LOCAL_WEB_PORTS
                 .iter()
@@ -758,12 +759,10 @@ pub async fn browser_session_router(
     .with_absolute_timeout(Duration::from_secs(settings.absolute_timeout_seconds))?
     .with_insecure_local_cookie(settings.insecure_local_cookie)
     .with_rate_limits(settings.rate_limits())?
+    .with_client_auth(settings.client_auth.clone())
     .with_startup_budget(dependencies.startup_budget)?;
     if let Some(internal_issuer) = &settings.internal_issuer {
         config = config.with_internal_issuer(internal_issuer)?;
-    }
-    if let Some(secret) = &settings.client_secret {
-        config = config.with_client_secret(secret.expose().clone());
     }
     if let Some(uri) = &settings.post_logout_redirect_uri {
         config = config.with_post_logout_redirect_uri(uri.clone());
@@ -970,8 +969,12 @@ pub struct AuthConfig {
     pub audience: String,
     pub identity_admin_base_url: String,
     pub identity_admin_realm: String,
+    /// Clerk and WorkOS only: the API key that deletes accounts.
     #[serde(skip_serializing)]
-    pub identity_admin_client_secret: Option<baukit_config::Secret<String>>,
+    pub identity_admin_client_secret: Option<baukit_config::LiveSecret>,
+    /// OIDC only: how the backend client authenticates to Keycloak for account deletion.
+    #[serde(skip_serializing)]
+    pub identity_admin_client_auth: Option<baukit_auth::client_auth::ClientAuth>,
     #[serde(skip_serializing)]
     pub erasure_hash_key: Option<baukit_config::Secret<String>>,
     pub browser_session: BrowserSessionSettings,
@@ -991,6 +994,7 @@ impl Default for AuthConfig {
             identity_admin_base_url: "http://localhost:8081".to_owned(),
             identity_admin_realm: PRODUCT.to_owned(),
             identity_admin_client_secret: None,
+            identity_admin_client_auth: None,
             erasure_hash_key: None,
             browser_session: BrowserSessionSettings::default(),
         }
@@ -1412,6 +1416,14 @@ pub fn register_identity_provider_readiness(
     })
 }
 
+fn local_backend_auth() -> baukit_auth::client_auth::ClientAuth {
+    baukit_auth::client_auth::ClientAuth::ClientSecretPost {
+        client_secret: baukit_config::LiveSecret::fixed(baukit_config::Secret::new(
+            "local-backend-secret".to_owned(),
+        )),
+    }
+}
+
 pub fn identity_erasure(
     pool: sqlx::PgPool,
     auth: &AuthConfig,
@@ -1447,7 +1459,11 @@ pub fn identity_erasure(
                 base_url: auth.identity_admin_base_url.clone(),
                 realm: auth.identity_admin_realm.clone(),
                 client_id: auth.audience.clone(),
-                client_secret: secret(&auth.identity_admin_client_secret, "local-backend-secret")?,
+                client_auth: auth
+                    .identity_admin_client_auth
+                    .clone()
+                    .or_else(|| local.then(local_backend_auth))
+                    .ok_or("auth.identity_admin_client_auth is required for identity erasure")?,
                 allow_local_http: local,
             })?,
         ),

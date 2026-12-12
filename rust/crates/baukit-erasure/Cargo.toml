@@ -17,7 +17,7 @@ workspace = true
 [features]
 default = ["keycloak", "api-providers"]
 api-providers = ["dep:baukit-egress", "dep:url"]
-keycloak = ["dep:baukit-egress", "dep:url"]
+keycloak = ["dep:baukit-auth", "dep:baukit-egress", "dep:url"]
 # Emits ErasureSaga trace events into baukit_trace_events (see src/trace.rs).
 # Tests and local e2e trace builds only, never a release build.
 trace-validation = [
@@ -35,6 +35,7 @@ test-support = ["baukit-jobs/test-support"]
 metrics.workspace = true
 axum.workspace = true
 baukit-audit = { workspace = true, features = ["postgres"] }
+baukit-auth = { workspace = true, features = ["client-auth"], optional = true }
 baukit-config.workspace = true
 baukit-core.workspace = true
 baukit-egress = { workspace = true, optional = true }

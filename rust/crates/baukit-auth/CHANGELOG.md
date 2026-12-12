@@ -4,6 +4,10 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+- Breaking: `BrowserSessionConfig::with_client_auth(ClientAuth)` replaces `with_client_secret`. `with_client_secret` sent HTTP Basic, which is `client_secret_basic`. Discovery fails with the new `IdpDiscoveryError::ClientAuth` when the IdP does not list the method. `browser-session` enables `client-auth`. See `docs/migrations/oauth-client-auth.md`.
+- Breaking: `IdpError::ClientRefused` is new. A token endpoint that answers `invalid_client`, `unauthorized_client`, `unsupported_grant_type` or 401 no longer counts as a refused grant, so a wrong client secret answers 503 and keeps the sessions. Before, a refresh with it ended the session.
+- The `client-auth` feature adds `client_auth::ClientAuth`, the configured OAuth client authentication method (`none`, `client_secret_basic`, `client_secret_post` or `client_assertion_file`), and `client_auth::OAuthClient`, which sends authenticated form requests through a `GuardedClient`. It uses the current value of a `LiveSecret`, reads an assertion file for each request, refuses an expired assertion, and repeats a request once when the server refused a secret that has changed since.
+
 ## [0.44.0] - 2026-12-12
 
 ## [0.43.2] - 2026-12-12

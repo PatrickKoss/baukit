@@ -73,7 +73,8 @@ are JSON arrays in the environment.
 | `jwks_uri` | unset | Fetch signing keys here instead of through discovery |
 | `oauth_client_id` | unset | Clerk only: pin tokens to one OAuth client |
 | `required_scopes` | empty | Clerk only: scopes every token must carry when no client is pinned |
-| `introspection_client_id`, `introspection_client_secret` | unset | Keycloak introspection credentials |
+| `introspection_client_id` | unset | Confidential client that introspects tokens at Keycloak |
+| `introspection_client_auth` | unset | How that client authenticates: `method` and its `client_secret` or `path` |
 | `allowed_hosts` | empty | Exact `Host` values to accept |
 | `allowed_origins` | empty | Browser origins to accept |
 | `max_request_body_bytes` | 32768 | Request body limit |
@@ -245,11 +246,13 @@ token on every request. It returns the effective `baukit_mcp::Principal` or a `P
   OIDC revocation then takes effect when the JWT expires.
 - `KeycloakIntrospectionPolicy` asks Keycloak on each request, behind a cache. The generated
   `mcp_policy` selects it when both `mcp.introspection_client_id` and
-  `mcp.introspection_client_secret` are set, and fails at startup on partial credentials or a
-  non-OIDC provider.
+  `mcp.introspection_client_auth` are set, and fails at startup when only one is set, when the method
+  is `none` or when the provider is not OIDC.
 
-The introspection adapter posts the token with HTTP Basic client authentication and intersects the
-returned scopes with the JWT's grants. Its defaults are a 2 second timeout, a 5 second cache
+The introspection adapter posts the token with the configured client authentication and intersects the
+returned scopes with the JWT's grants. The methods are `client_secret_basic`, `client_secret_post` and
+`client_assertion_file`, described in the `baukit-auth` README. The adapter reads no discovery document,
+so a method that Keycloak does not accept fails the first request and not the startup. Its defaults are a 2 second timeout for the whole check, a 5 second cache
 lifetime and 1,024 cached results. The cache keys on SHA-256 token hashes, and its lifetime never
 exceeds 30 seconds or the token's expiry. Set `cache_ttl` to zero for a check on every request.
 Provider errors answer 503 `authentication_policy_unavailable` with no fallback to the JWT grants.
