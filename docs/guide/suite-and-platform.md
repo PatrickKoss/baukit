@@ -84,7 +84,7 @@ Reads pull from the hub on a cache miss or expiry. A failed pull returns an erro
 
 The `HubTicketSource` adapter in the generated API posts `{suiteSubject, productId}` to the ticket URL and verifies the returned ticket against the hub JWKS. Keep the service token on the server. It never goes into a browser or an app.
 
-On Kubernetes, the chart reads the receiver secret from `platform.receiverSecretRef` with the keys `name`, `key` and `previousKey` in `deploy/chart/baukit-app/values.yaml`. The defaults leave `name` empty, so a standalone deployment needs no Secret. Set `previousKey` only while rotating.
+On Kubernetes, the chart reads the receiver secret from `platform.receiverSecretRef` with the keys `name`, `key` and `previousKey` in `deploy/chart/baukit-app/values.yaml`. The defaults leave `name` empty, so a standalone deployment needs no Secret. Keep `previousKey` in the Secret at all times, with the same value as `key` outside a rotation, so the API picks up a rotation without a restart. [platform-receiver.md](../platform/platform-receiver.md) has the rotation steps.
 
 ## Keep receipts and handle erasure
 

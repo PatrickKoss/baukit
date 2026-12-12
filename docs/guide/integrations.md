@@ -172,6 +172,8 @@ The handler order is fixed by the [integration reliability contract](../platform
 4. In one PostgreSQL transaction, insert the inbox row and call `PostgresJobStore::enqueue_in_transaction`.
 5. Respond 2xx only after the commit.
 
+Hold the signing secret as two `LiveSecret` config fields, the current and the previous value, in one `LiveSecretGroup`, and call `current()` once per request. Accept a signature that matches either value. Then you can rotate the secret without a restart. Mount both keys at all times and give them the same value outside a rotation, because a file that is missing at startup has no effect until a restart. The [baukit-config README](../../rust/crates/baukit-config/README.md) shows the group, and `PlatformReceiver` in `baukit-suite` uses it.
+
 Scope the inbox unique key by owner, connection and source event id, not the event id alone. The webhook route takes no bearer, so mount it inside the rate limiter. Add it to your threat model, as `lint/agent-rules.md` requires for every new trust boundary.
 
 ## Step 6: show connection health

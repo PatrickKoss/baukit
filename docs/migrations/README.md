@@ -7,6 +7,10 @@ crates and packages your product uses.
 
 1. Code that matches on `StartupError::BudgetExhausted { first, .. }` gets `Option<Box<E>>` instead of
    `Option<E>`. See [startup-budget-and-postgres-timeouts.md](startup-budget-and-postgres-timeouts.md).
+2. The `baukit-app` chart mounts secrets as files by default, and admin tokens and platform receiver
+   secrets are `LiveSecret`, which reloads without a restart. Set `config.secretDelivery: env` where an
+   image cannot read files, and change the code that passes these secrets. See
+   [secrets-reload.md](secrets-reload.md).
 
 ## Upgrading 0.34 to the next release
 
