@@ -464,8 +464,8 @@ With product prefix `APP`, these settings load through `baukit-config`:
 | `APP__PLATFORM__PRODUCT_ID` | Product audience. Required in hub mode. |
 | `APP__PLATFORM__SOURCE_APP` | Expected envelope `sourceApp` and `X-Suite-Source`. Required in hub mode. |
 | `APP__PLATFORM__EVENT_TYPE_PREFIX` | Optional event prefix when it differs from `source_app`. |
-| `APP__PLATFORM__RECEIVER_SECRET` | Current receiver HMAC secret, held as `Secret<String>`. |
-| `APP__PLATFORM__PREVIOUS_RECEIVER_SECRET` | Optional previous HMAC secret during rotation. |
+| `APP__PLATFORM__RECEIVER_SECRET` | Current receiver HMAC secret, held as a `LiveSecret`. |
+| `APP__PLATFORM__PREVIOUS_RECEIVER_SECRET` | HMAC secret the receiver also accepts. Outside a rotation it equals the current one. |
 | `APP__PLATFORM__STANDALONE_DEFAULT__TIER` | Default standalone tier, initially `free`. |
 | `APP__PLATFORM_CLIENT__API_URL` | Hub API base URL, when embedded as `platform_client`. |
 | `APP__PLATFORM_CLIENT__TOKEN` | Hub `sbsvc_` platform service token. Server-side only, from the secret store. Excludes the three keys below. |
@@ -475,8 +475,18 @@ With product prefix `APP`, these settings load through `baukit-config`:
 
 Configure `standalone_default.features` as an array in the product settings file.
 Partial hub settings fail validation. No secret value appears in settings debug
-output. During rotation, install the previous secret alongside the current secret,
-then remove it after in-flight attempts and the timestamp window have drained.
+output.
+
+The receiver reads both secrets on every request. When they come from mounted files and the process
+runs `baukit_runtime::reload_secrets`, a rotation needs no restart:
+
+1. Keep both keys in the Secret at all times. Outside a rotation they hold the same value. A file
+   that did not exist at startup has no effect until a restart.
+2. Write the new value to the current key and the old one to the previous key, in one update.
+3. Wait until every API pod has counted a reload in `secret_reloads_total{outcome="changed"}`, then
+   let the hub sign with the new value.
+4. After in-flight attempts and the timestamp window have drained, write the new value to the
+   previous key too. The old value stops working.
 
 The Helm chart reads the receiver secret from an existing Kubernetes Secret. With
 `config.secretDelivery: files` the API, worker and migration get it as a mounted file. With `env`
@@ -496,7 +506,8 @@ platform:
     previousKey: previous
 ```
 
-`previousKey` is optional. Create that Secret through the deployment's secret
+`previousKey` is optional. Without it the product accepts one secret only, and a rotation refuses
+events until hub and product use the same value. Create that Secret through the deployment's secret
 manager. The chart stores references only. Add network-policy egress to the hub
 and expose `/platform/inbound` through the product ingress. Products may instead
 use `config.existingSecretRefs` with fully prefixed environment keys.

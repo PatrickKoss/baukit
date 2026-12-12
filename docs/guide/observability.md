@@ -123,7 +123,8 @@ the token, 413 for a body over 1 KiB, and 429 after 10 calls a minute from one I
 leaves one INFO line `log level raised` with `principal`, `filter` and `ttl_seconds`. Without
 `ops.admin_token` the route does not exist. Hand-written binaries mount it with
 `baukit_ops::log_level::log_level_router(telemetry.log_level().clone(), token)` behind a rate
-limiter, with the `log-level` feature of `baukit-ops` on.
+limiter, with the `log-level` feature of `baukit-ops` on. The token is a `LiveSecret`, so a reloaded
+file replaces it on the next request.
 
 `audited_log_level_router(control, token, audit)` takes any `baukit_audit::AuditEvents` and
 records one `config_changed` event with key `log_level` and actor `ops-admin-token` before it

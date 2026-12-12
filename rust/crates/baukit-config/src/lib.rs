@@ -137,7 +137,8 @@ pub struct OpsConfig {
     /// TCP port for the operations listener.
     pub port: u16,
     /// Bearer token for operator routes such as `PUT /ops/log-level`. Unset turns them off.
-    pub admin_token: Option<Secret<String>>,
+    /// The routes read it on every request, so a reload replaces it without a restart.
+    pub admin_token: Option<LiveSecret>,
 }
 
 impl Default for OpsConfig {

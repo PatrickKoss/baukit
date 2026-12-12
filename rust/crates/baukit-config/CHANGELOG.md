@@ -16,6 +16,8 @@ All notable changes to `baukit-config` are documented here.
 
 ### Changed
 
+- Breaking: `OpsConfig::admin_token` is an `Option<LiveSecret>`. An empty or blank token stops the
+  process at startup. Before, it loaded and refused every request.
 - The loader reads a mounted Kubernetes volume through one version of it, so startup cannot mix files
   of two versions.
 
