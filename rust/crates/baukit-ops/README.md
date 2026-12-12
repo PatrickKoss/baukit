@@ -56,6 +56,21 @@ messages from static text, never from a provider payload or a raw driver error.
 - `GET /metrics`: renders the `PrometheusHandle` that `baukit-telemetry` created.
 - `GET /buildinfo`: service name, version, commit, Rust version.
 
+## Rotating data keys on request
+
+The `data-keys` feature has `keys_admin::rotate_keys_router(rings, token)`, which serves
+`POST /admin/keys/rotate` for a `LiveSecret` bearer token. The body is `{"ring":"browser_sessions"}`.
+
+| Answer | Meaning |
+|---|---|
+| 202 `{"rotation":"accepted"}` | the next pass of the rotation makes a new key |
+| 200 `{"rotation":"already_running"}` | a rotation is under way, nothing changed |
+| 404 | no ring has that name |
+| 401 | the token is missing or wrong |
+
+Any `KeyRotationRequests` works as `rings`, and `PostgresKeyRingStore` is one. Merge the router behind a
+rate limiter, and only when a token is configured.
+
 ## Gating versus diagnostics
 
 A gating check that fails makes the process unready and takes it out of the load balancer. A

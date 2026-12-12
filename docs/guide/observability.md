@@ -126,6 +126,20 @@ leaves one INFO line `log level raised` with `principal`, `filter` and `ttl_seco
 limiter, with the `log-level` feature of `baukit-ops` on. The token is a `LiveSecret`, so a reloaded
 file replaces it on the next request.
 
+A product with sign-in also serves `POST /admin/keys/rotate` on the same port and with the same token. It
+asks for a new data key before the old one is 90 days old:
+
+```sh
+curl -X POST http://localhost:9090/admin/keys/rotate \
+  -H "Authorization: Bearer $OPS_ADMIN_TOKEN" -H 'content-type: application/json' \
+  -d '{"ring":"browser_sessions"}'
+```
+
+It answers 202 with `{"rotation":"accepted"}`. While a rotation runs it changes nothing and answers 200
+with `{"rotation":"already_running"}`. An unknown ring is 404. Hand-written binaries mount it with
+`baukit_ops::keys_admin::rotate_keys_router(rings, token)` behind a rate limiter, with the `data-keys`
+feature of `baukit-ops` on.
+
 `audited_log_level_router(control, token, audit)` takes any `baukit_audit::AuditEvents` and
 records one `config_changed` event with key `log_level` and actor `ops-admin-token` before it
 changes the filter. If that record fails, the filter stays as it was and the route answers 503

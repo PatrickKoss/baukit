@@ -250,7 +250,7 @@ plan = "Keyed hash with a 256-bit key. No change needed."
 
 [[crypto]]
 name = "Credential vault encryption"
-algorithm = "AES-256-GCM with a random nonce per field"
+algorithm = "AES-256-GCM with a random nonce per field, under data keys that a root key wraps"
 file = "rust/crates/baukit-credential-vault/src/cipher.rs"
 quantum = "resistant"
 plan = "AES-256 keeps about 128-bit strength against Grover's algorithm. No change needed."

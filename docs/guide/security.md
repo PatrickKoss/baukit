@@ -365,6 +365,7 @@ These come from the known gaps in [verification targets](../verification.md#know
 - [ADR 0015: request admission](../adr/0015-request-admission.md)
 - [ADR 0016: outbound HTTP through egress](../adr/0016-outbound-http-through-egress.md)
 - [ADR 0017: identity providers and bearer verification](../adr/0017-identity-providers-and-bearer-verification.md)
+- [Managed data keys](../migrations/managed-data-keys.md)
 - [ADR 0018: credential vault records](../adr/0018-credential-vault-records.md)
 - [ADR 0027: verification strategy](../adr/0027-verification-strategy.md)
 - [Migration: security suites and composed API](../migrations/security-suites-and-composed-api.md)

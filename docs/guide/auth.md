@@ -115,7 +115,8 @@ browser session turned on. The other flavors get the same code with it turned of
 | --- | --- |
 | `baukit-auth` with the `browser-session` feature, and `baukit-ratelimit` with its `browser-session` feature | `backend/crates/<app>-bin/Cargo.toml` |
 | `BrowserSessionSettings` and `browser_session_router` | `backend/crates/<app>-bin/src/browser_session.rs` |
-| The session table migrations, copied from the crate | `backend/migrations/0008_baukit_auth_browser_sessions.sql`, `backend/migrations/0010_baukit_auth_browser_session_record_ids.sql` |
+| The session table migrations, copied from the crate | `backend/migrations/0008_baukit_auth_browser_sessions.sql`, `0010_baukit_auth_browser_session_record_ids.sql` and `0022` to `0024` |
+| The data keys of the sessions, their rotation and its operator route | `backend/crates/<app>-bin/src/data_keys.rs`, `backend/migrations/0021_baukit_data_keys.sql` |
 | Local settings with raised rate limits | `config/local.toml`, section `[auth.browser_session]` |
 | Chart values | `deploy/values.yaml`, section `browserSession` |
 | The web client | `web/src/auth.ts` |
@@ -130,11 +131,10 @@ Enable the feature in the crate that builds the router:
 baukit-auth = { workspace = true, features = ["browser-session"] }
 ```
 
-The feature pulls in `sqlx-postgres` and `baukit-credential-vault`. Two migrations create and extend
-the session table. The crate ships them as
-`rust/crates/baukit-auth/migrations/0002_baukit_auth_browser_sessions.sql` and
-`0003_baukit_auth_browser_session_record_ids.sql`, and exports them as
-`POSTGRES_BROWSER_SESSIONS_MIGRATION_SQL` and `POSTGRES_BROWSER_SESSION_RECORD_IDS_MIGRATION_SQL`.
+The feature pulls in `sqlx-postgres` and the managed data keys of `baukit-credential-vault`. The
+migrations `0002` to `0006` in `rust/crates/baukit-auth/migrations/` create the session table and tie
+each row to its data key. `0004` needs the tables of `0001_baukit_data_keys.sql` from
+`rust/crates/baukit-credential-vault/migrations/`.
 A generated product copies them into its own numbered sequence. When you add them by hand, follow
 the order in `rust/migrations.toml` and the rules in
 [authoring SQL migrations](../migrations/authoring-sql-migrations.md).
@@ -148,7 +148,6 @@ let mut config = BrowserSessionConfig::new(
     settings.client_id.clone(),
     settings.cookie_name.clone(),
     &settings.public_api_origin,
-    CredentialCipher::parse(&keys)?,
 )?
 .with_redirect_uris(settings.redirect_uris.iter().cloned())
 .with_idle_timeout(Duration::from_secs(settings.idle_timeout_seconds))?
@@ -157,14 +156,15 @@ let mut config = BrowserSessionConfig::new(
 .with_rate_limits(settings.rate_limits())?;
 ```
 
-`BrowserSessionState::discover(config, http, pool, limiter)` reads the IdP discovery document, and
+`BrowserSessionState::discover(config, http, pool, keys, limiter)` reads the IdP discovery document, and
 `browser_session::router(state)` returns the routes. `with_internal_issuer` points the backend at a
 realm URL that only the backend can reach, which Compose uses for `http://keycloak:8080`.
-`CredentialCipher::parse` takes the keyring that encrypts the stored tokens, written as
-`version:base64key,...`.
+`keys` are the `ManagedKeys` that encrypt the stored tokens. They live in PostgreSQL and rotate without
+a deploy. [Managed keys](../../rust/crates/baukit-credential-vault/README.md#managed-keys) describes the
+rotation, and `data_keys.rs` of a generated product runs it with `BrowserSessionRows` for the session rows.
 
 The generated settings default to a 30 day idle timeout and a 90 day absolute timeout. Outside local
-development the product refuses to start without `credential_keys` or without the shared Redis
+development the product refuses to start without `data_keys.root_key` or without the shared Redis
 rate-limit store. The rate limits from ADR 0006 are 30 requests per minute plus a burst of 10 per
 client IP, and 12 plus 4 per session. Only `config/local.toml` raises them, so end-to-end suites that
 sign in many times from one address pass.
@@ -185,21 +185,20 @@ browserSession:
   redirectUris: []
   postLogoutRedirectUri: ""
   publicApiOrigin: ""
-  credentialKeysSecretRef:
-    name: ""
-    key: keys
 ```
 
 With `enabled: true` the chart sets `AUTH__BROWSER_SESSION__ENABLED`,
 `AUTH__BROWSER_SESSION__REDIRECT_URIS`, `AUTH__BROWSER_SESSION__PUBLIC_API_ORIGIN` and, when set,
-`AUTH__BROWSER_SESSION__POST_LOGOUT_REDIRECT_URI`. It reads the keyring from the named Secret into
-`<PREFIX>__AUTH__BROWSER_SESSION__CREDENTIAL_KEYS`. `allowedOrigins` becomes
+`AUTH__BROWSER_SESSION__POST_LOGOUT_REDIRECT_URI`. `allowedOrigins` becomes
 `HTTP__CORS_ALLOWED_ORIGINS`, so the runtime Secret must not set CORS origins as well. Rendering
-fails when `allowedOrigins`, `redirectUris`, `publicApiOrigin` or the Secret name is empty. The web
+fails when `allowedOrigins`, `redirectUris` or `publicApiOrigin` is empty. The web
 and API hosts must share a registrable domain, or the backend fails at startup.
 
-Create the keyring Secret before the release. A keyring with one key looks like
-`1:<base64 of 32 random bytes>`. Add a new version in front to rotate keys.
+`dataKeys.rootKeySecretRef` names the Secret with the root key that wraps the data keys. Create it before
+the release, with the output of `openssl rand -base64 32`. The API and the worker read it as
+`<PREFIX>__DATA_KEYS__ROOT_KEY`, and with `previousKey` also as `<PREFIX>__DATA_KEYS__PREVIOUS_ROOT_KEY`.
+[Replace the root key](../../rust/crates/baukit-credential-vault/README.md#replace-the-root-key) has the
+steps of a change.
 
 ### The web client
 

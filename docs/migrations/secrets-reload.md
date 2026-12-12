@@ -58,7 +58,7 @@ the template copies `spawn_secret_reload` from `backend/crates/<app>-bin/src/lib
 `bin/api.rs` and `bin/worker.rs`. It also changes its own `worker.admin_token` field to `LiveSecret`.
 
 Only `LiveSecret` fields reload. OAuth client secrets are `LiveSecret`s too, see
-[oauth-client-auth.md](oauth-client-auth.md). The database and Redis URLs and key rings need a restart.
+[oauth-client-auth.md](oauth-client-auth.md). The root key of the data keys reloads too, see [managed-data-keys.md](managed-data-keys.md). The database and Redis URLs need a restart.
 
 ## Keep the previous value mounted
 

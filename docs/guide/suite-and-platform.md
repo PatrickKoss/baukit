@@ -120,16 +120,16 @@ Always compare `sub` with the current subject. The server side has the same chec
 No template generates suite links. You add them to an existing backend with the `baukit-suite` features `http`, `jobs` and `delivery`. The [suite events contract](../platform/suite-events.md) has the adoption checklist. The short version:
 
 1. Embed your `peers.json` and `catalog.json`. The peers file names your own app id, its public URLs and its native `scheme`, plus each peer. The catalog lists which event types you send and accept, with payload rules.
-2. Embed `SuiteConfig` as `suite` in your settings and call `validate_for` at startup. Active peers need a credential cipher from `baukit-credential-vault`.
-3. Copy the suite SQL constants after the `baukit-jobs` migrations: `SUITE_MIGRATION_SQL`, `SUITE_RUNTIME_MIGRATION_SQL`, `SUITE_LOCK_ORDER_MIGRATION_SQL` and `SUITE_RECORD_IDS_MIGRATION_SQL`. Add owner foreign keys yourself.
+2. Embed `SuiteConfig` as `suite` in your settings and call `validate_for` at startup. Active peers need the `ManagedKeys` of a ring from `baukit-credential-vault`.
+3. Copy the suite migrations after the `baukit-jobs` migrations and `0001_baukit_data_keys.sql` of `baukit-credential-vault`. The [suite events contract](../platform/suite-events.md) lists them. Add owner foreign keys yourself.
 4. Implement `SuiteEventApplier`, `SuiteReplaySource` and `SuiteIdentitySource`.
 5. Compose the suite and mount its router under `/api/v1`.
 
 Step 5 looks like this in the [baukit-suite README](../../rust/crates/baukit-suite/README.md#product-composition). The block is not compiled, so treat it as a shape:
 
 ```rust,ignore
-let cipher = config.credential_vault.cipher()?;
-let settings = SuiteSettings::new(APP_ID, PEERS_JSON, CATALOG_JSON, &config.suite, cipher)?;
+let keys = ManagedKeys::new(PostgresKeyRingStore::new(pool.clone()), RingName::new("suite")?, root);
+let settings = SuiteSettings::new(APP_ID, PEERS_JSON, CATALOG_JSON, &config.suite, Some(keys))?;
 let suite = PostgresSuite::builder(pool.clone(), settings, limiter)
     .identity(Arc::new(ProductSuiteIdentitySource::new(pool.clone())))
     .replay(Arc::new(ProductSuiteReplaySource))
