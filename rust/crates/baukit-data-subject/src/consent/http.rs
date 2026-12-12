@@ -9,7 +9,7 @@ use axum::{
     routing::get,
 };
 use baukit_auth::{HasAuthState, Principal};
-use baukit_core::clock::{Clock as _, SystemClock};
+use baukit_core::clock::{Clock, SystemClock};
 use baukit_http::{ApiError, ApiJson, ApiPath, ErrorEnvelope};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -118,19 +118,32 @@ pub struct ConsentOpenApi;
 
 /// `GET /me/consents`, `GET /me/consents/history` and `PUT /me/consents/{purpose}` for the
 /// authenticated caller. Every route reads and writes only the principal's own records. Mount
-/// them inside the product's authentication and rate-limit layers.
+/// them inside the product's authentication and rate-limit layers. Decisions are recorded at the
+/// system time; [`consent_routes_with_clock`] takes another clock.
 pub fn consent_routes<St, S>() -> Router<St>
 where
     St: HasAuthState + Clone + Send + Sync + 'static,
     S: ConsentStore + Clone + 'static,
     ConsentService<S>: FromRef<St>,
 {
+    consent_routes_with_clock::<St, S, SystemClock>()
+}
+
+/// [`consent_routes`] for a state that holds a [`ConsentService::with_clock`] service. Decisions
+/// are recorded at that clock's time.
+pub fn consent_routes_with_clock<St, S, C>() -> Router<St>
+where
+    St: HasAuthState + Clone + Send + Sync + 'static,
+    S: ConsentStore + Clone + 'static,
+    C: Clock + Clone,
+    ConsentService<S, C>: FromRef<St>,
+{
     Router::new()
-        .route("/me/consents", get(current_consents::<S>))
-        .route("/me/consents/history", get(consent_history::<S>))
+        .route("/me/consents", get(current_consents::<S, C>))
+        .route("/me/consents/history", get(consent_history::<S, C>))
         .route(
             "/me/consents/{purpose}",
-            axum::routing::put(decide_consent::<S>),
+            axum::routing::put(decide_consent::<S, C>),
         )
 }
 
@@ -143,14 +156,27 @@ where
 /// A 503 envelope when the store cannot record the opt-out, so no handler runs as if the
 /// signal had been honoured.
 pub async fn record_global_privacy_control<S: ConsentStore>(
-    State(service): State<ConsentService<S>>,
+    service: State<ConsentService<S>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    record_global_privacy_control_with_clock(service, request, next).await
+}
+
+/// [`record_global_privacy_control`] for a [`ConsentService::with_clock`] service.
+///
+/// # Errors
+///
+/// Fails like [`record_global_privacy_control`].
+pub async fn record_global_privacy_control_with_clock<S: ConsentStore, C: Clock>(
+    State(service): State<ConsentService<S, C>>,
     request: Request,
     next: Next,
 ) -> Response {
     if has_signal(request.headers())
         && let Some(principal) = request.extensions().get::<Principal>()
         && let Err(error) = service
-            .honour_global_privacy_control(principal.subject(), SystemClock.now())
+            .honour_global_privacy_control(principal.subject(), service.clock().now())
             .await
     {
         return api_error(error).into_response();
@@ -201,17 +227,18 @@ fn api_error(error: ConsentError) -> ApiError {
         (status = 401, description = "unauthenticated", body = ErrorEnvelope)
     )
 )]
-async fn current_consents<S>(
-    State(service): State<ConsentService<S>>,
+async fn current_consents<S, C>(
+    State(service): State<ConsentService<S, C>>,
     principal: Principal,
     headers: HeaderMap,
 ) -> Result<Json<ConsentStateDto>, ApiError>
 where
     S: ConsentStore,
+    C: Clock,
 {
     if has_signal(&headers) {
         service
-            .honour_global_privacy_control(principal.subject(), SystemClock.now())
+            .honour_global_privacy_control(principal.subject(), service.clock().now())
             .await
             .map_err(api_error)?;
     }
@@ -242,12 +269,13 @@ where
         (status = 401, description = "unauthenticated", body = ErrorEnvelope)
     )
 )]
-async fn consent_history<S>(
-    State(service): State<ConsentService<S>>,
+async fn consent_history<S, C>(
+    State(service): State<ConsentService<S, C>>,
     principal: Principal,
 ) -> Result<Json<ConsentHistoryDto>, ApiError>
 where
     S: ConsentStore,
+    C: Clock,
 {
     let records = service
         .history(principal.subject())
@@ -272,8 +300,8 @@ where
         (status = 409, description = "consent_purpose_exempt, consent_policy_version_stale or consent_global_privacy_control_conflict", body = ErrorEnvelope)
     )
 )]
-async fn decide_consent<S>(
-    State(service): State<ConsentService<S>>,
+async fn decide_consent<S, C>(
+    State(service): State<ConsentService<S, C>>,
     principal: Principal,
     headers: HeaderMap,
     ApiPath(purpose): ApiPath<String>,
@@ -281,6 +309,7 @@ async fn decide_consent<S>(
 ) -> Result<Json<Vec<ConsentRecordDto>>, ApiError>
 where
     S: ConsentStore,
+    C: Clock,
 {
     let purpose = Purpose::new(&purpose).map_err(api_error)?;
     let version = PolicyVersion::new(&request.policy_version).map_err(api_error)?;
@@ -295,7 +324,7 @@ where
             decision,
             version,
             has_signal(&headers),
-            SystemClock.now(),
+            service.clock().now(),
         )
         .await
         .map_err(api_error)?;
