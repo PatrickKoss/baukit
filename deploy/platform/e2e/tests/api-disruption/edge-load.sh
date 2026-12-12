@@ -5,8 +5,8 @@
 #   edge-load.sh finish <name> <max-failed> <min-ok>  wait for its summary and check the counts
 #
 # The loader runs the e2e echo image (built from a digest-pinned base and imported into the
-# cluster, so it pulls nothing). hostAliases point the ingress host at the Traefik ClusterIP, so
-# the request carries the same SNI and Host header a browser would and needs no egress.
+# cluster, so it pulls nothing). EDGE_IP is the Traefik ClusterIP, so the request carries the same SNI
+# and Host header a browser would and needs no egress.
 set -euo pipefail
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -49,9 +49,6 @@ spec:
   automountServiceAccountToken: false
   enableServiceLinks: false
   terminationGracePeriodSeconds: 0
-  hostAliases:
-    - ip: $traefik_ip
-      hostnames: [$host]
   securityContext:
     runAsNonRoot: true
     runAsUser: 101
@@ -67,6 +64,7 @@ spec:
       command: [sh, /load/edge-loop.sh]
       env:
         - {name: EDGE_HOST, value: $host}
+        - {name: EDGE_IP, value: $traefik_ip}
         - {name: WARM_SECONDS, value: "$warm_seconds"}
         - {name: LOAD_SECONDS, value: "$load_seconds"}
       volumeMounts:
