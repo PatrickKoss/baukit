@@ -248,7 +248,7 @@ ids = [
 
 [images."ghcr.io/kubereboot/kured:1.23.0@sha256:8dfd3c2e889337595731d801afc5c031b545876a29427897b3f711d2983f30c4"]
 expires = 2027-01-16
-reason = "ghcr.io/kubereboot/kured:1.23.0: no fixed upstream release exists as of 2026-11-19. 1.23.0 is the newest upstream release and still ships these. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.26.4, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it (1.23.0 is the newest release and still resolves to the pinned digest); kured is a Go binary that uses Go's crypto/tls rather than OpenSSL. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (1.23.0 is the newest release and still resolves to the pinned digest, built 2026-06-30); the kured daemon is a Go binary that uses Go's crypto/tls rather than OpenSSL. CVE-2026-140044 is BusyBox serving files outside the document root when its httpd applet runs without a configured root (busybox, busybox-binsh, ssl_client), fixed in Alpine busybox 1.37.0-r32; as of 2026-12-02 no upstream image ships it (check the registry today; 1.23.0 was built on 2026-06-30). The container runs the kured Go binary and never starts busybox httpd. Follow-up RF29."
+reason = "ghcr.io/kubereboot/kured:1.23.0: no fixed upstream release exists as of 2026-11-19. 1.23.0 is the newest upstream release and still ships these. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.26.4, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it (1.23.0 is the newest release and still resolves to the pinned digest); kured is a Go binary that uses Go's crypto/tls rather than OpenSSL. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (1.23.0 is the newest release and still resolves to the pinned digest, built 2026-06-30); the kured daemon is a Go binary that uses Go's crypto/tls rather than OpenSSL. CVE-2026-140044 is BusyBox serving files outside the document root when its httpd applet runs without a configured root (busybox, busybox-binsh, ssl_client), fixed in Alpine busybox 1.37.0-r32; as of 2026-12-02 no upstream image ships it (check the registry today; 1.23.0 was built on 2026-06-30). The container runs the kured Go binary and never starts busybox httpd. CVE-2026-85280 is unbounded YAML alias expansion in go-openapi swag yamlutils.YAMLToJSON, fixed in swag 0.27.1 on 2026-12-10; the binaries embed swag 0.25.5 through the Kubernetes client libraries, and as of 2026-12-12 no upstream release rebuilds with the fix. In this platform they read YAML and OpenAPI only from the in-cluster API server, which only cluster administrators write to. Follow-up RF29."
 ids = [
   "CVE-2026-107494",
   "CVE-2026-107891",
@@ -271,6 +271,7 @@ ids = [
   "CVE-2026-78667",
   "CVE-2026-78669",
   "CVE-2026-85091",
+  "CVE-2026-85280",
   "CVE-2026-97031",
   "CVE-2026-97054",
 ]
@@ -1991,34 +1992,38 @@ ids = [
 
 [images."quay.io/jetstack/cert-manager-cainjector:v1.21.3@sha256:083d0e906f8eb44e255fe4ff817ae54e49f9ed82e22f1011bb4e9e4f4b8a641f"]
 expires = 2027-01-16
-reason = "quay.io/jetstack/cert-manager-cainjector:v1.21.3: no fixed upstream release exists as of 2026-11-19. v1.21.3 is the newest upstream release and still ships these. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.26.10, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. Follow-up RF29."
+reason = "quay.io/jetstack/cert-manager-cainjector:v1.21.3: no fixed upstream release exists as of 2026-11-19. v1.21.3 is the newest upstream release and still ships these. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.26.10, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-85280 is unbounded YAML alias expansion in go-openapi swag yamlutils.YAMLToJSON, fixed in swag 0.27.1 on 2026-12-10; the binaries embed swag 0.25.5 through the Kubernetes client libraries, and as of 2026-12-12 no upstream release rebuilds with the fix. In this platform they read YAML and OpenAPI only from the in-cluster API server, which only cluster administrators write to. Follow-up RF29."
 ids = [
   "CVE-2026-78661",
+  "CVE-2026-85280",
   "CVE-2026-97054",
 ]
 
 [images."quay.io/jetstack/cert-manager-controller:v1.21.3@sha256:9f4f96a33c7774cef24466fcd85031997531a03a8d117f151126baa8d1290dcc"]
 expires = 2027-01-16
-reason = "quay.io/jetstack/cert-manager-controller:v1.21.3: no fixed upstream release exists as of 2026-11-19. v1.21.3 is the newest upstream release and still ships these. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.26.10, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. Follow-up RF29."
+reason = "quay.io/jetstack/cert-manager-controller:v1.21.3: no fixed upstream release exists as of 2026-11-19. v1.21.3 is the newest upstream release and still ships these. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.26.10, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-85280 is unbounded YAML alias expansion in go-openapi swag yamlutils.YAMLToJSON, fixed in swag 0.27.1 on 2026-12-10; the binaries embed swag 0.25.5 through the Kubernetes client libraries, and as of 2026-12-12 no upstream release rebuilds with the fix. In this platform they read YAML and OpenAPI only from the in-cluster API server, which only cluster administrators write to. Follow-up RF29."
 ids = [
   "CVE-2026-116587",
   "CVE-2026-78661",
+  "CVE-2026-85280",
   "CVE-2026-97054",
 ]
 
 [images."quay.io/jetstack/cert-manager-startupapicheck:v1.21.3@sha256:1c519d4afca1413d1e4ccd78bdc756184418ab55a34569a3b3de39d32f9974e1"]
 expires = 2027-01-16
-reason = "quay.io/jetstack/cert-manager-startupapicheck:v1.21.3: no fixed upstream release exists as of 2026-11-19. v1.21.3 is the newest upstream release and still ships these. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.26.10, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. Follow-up RF29."
+reason = "quay.io/jetstack/cert-manager-startupapicheck:v1.21.3: no fixed upstream release exists as of 2026-11-19. v1.21.3 is the newest upstream release and still ships these. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.26.10, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-85280 is unbounded YAML alias expansion in go-openapi swag yamlutils.YAMLToJSON, fixed in swag 0.27.1 on 2026-12-10; the binaries embed swag 0.25.5 through the Kubernetes client libraries, and as of 2026-12-12 no upstream release rebuilds with the fix. In this platform they read YAML and OpenAPI only from the in-cluster API server, which only cluster administrators write to. Follow-up RF29."
 ids = [
   "CVE-2026-78661",
+  "CVE-2026-85280",
   "CVE-2026-97054",
 ]
 
 [images."quay.io/jetstack/cert-manager-webhook:v1.21.3@sha256:055ac8e9de6a0ba6763794838fe38944acc650f68ebe1b01dd8be079e580f458"]
 expires = 2027-01-16
-reason = "quay.io/jetstack/cert-manager-webhook:v1.21.3: no fixed upstream release exists as of 2026-11-19. v1.21.3 is the newest upstream release and still ships these. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.26.10, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. Follow-up RF29."
+reason = "quay.io/jetstack/cert-manager-webhook:v1.21.3: no fixed upstream release exists as of 2026-11-19. v1.21.3 is the newest upstream release and still ships these. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.26.10, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-85280 is unbounded YAML alias expansion in go-openapi swag yamlutils.YAMLToJSON, fixed in swag 0.27.1 on 2026-12-10; the binaries embed swag 0.25.5 through the Kubernetes client libraries, and as of 2026-12-12 no upstream release rebuilds with the fix. In this platform they read YAML and OpenAPI only from the in-cluster API server, which only cluster administrators write to. Follow-up RF29."
 ids = [
   "CVE-2026-78661",
+  "CVE-2026-85280",
   "CVE-2026-97054",
 ]
 

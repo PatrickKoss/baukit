@@ -8,6 +8,7 @@
 - The PolicyException budget in `lint/budget.toml` counts only the exceptions baukit ships: those declared in files under `deploy/platform/` outside `overlays/` and `lint/`. A consumer overlay's own exceptions no longer push the count over the budget.
 - Upgrade note: the flux-system Kustomization applies the Flux ClusterRoles and creates the `kyverno-policies` Kustomization, so it cannot depend on it. When an upgrade changes both the Flux version and `delivery-controller-rbac`, run `flux reconcile kustomization <overlay>-kyverno-policies --with-source` before the flux-system reconcile. Otherwise `restrict-wildcard-rbac` rejects the new ClusterRoles until the exception lands, and `BaukitKyvernoPolicyFailuresRising` can fire once.
 - Upgrade note for 0.42 and later: `BaukitCnpgExporterAbsent` fires for a product-owned CNPG cluster while the product is on a template without its metrics Service and ServiceMonitor. Copy the Service `<app>-postgres-metrics` and the ServiceMonitor `<app>-postgres` from `templates/backend/deploy/gitops/production/backing/postgres-dedicated/postgres.yaml` and `templates/backend/deploy/gitops/testing/backing/postgres-dedicated/postgres.yaml`, or regenerate the product.
+- `lint/image-findings.toml` allows CVE-2026-85280 (YAML alias expansion in go-openapi swag 0.25.5) for kured 1.23.0 and the four cert-manager v1.21.3 images until 2027-01-16. No upstream release of either contains the fix yet. A platform that scans these images with its own allowlist needs the same entries.
 
 ## [0.43.1] - 2026-12-12
 
