@@ -30,7 +30,7 @@ Settings that matter:
   `pkg/controllers/report/utils/scanner.go`), and two workers do that at once. A heap profile showed
   93% of its allocations there, with a live heap near 40 MiB. Kyverno sets `GOMEMLIMIT` to 0.9 of the
   container limit (`--autoMemLimitRatio`), so at 144Mi the GC ran thousands of times a minute and
-  spikes still hit the limit. The platform e2e suites peak at 134 MiB with 192Mi.
+  spikes still hit the limit. The platform e2e suites peak at 141 MiB with 192Mi.
 - the admission controller has 448Mi and shows about 400 MiB in the e2e memory peaks. That is
   Kyverno's `GOMEMLIMIT` (0.9 of the limit) at work, not need: the GC lets the heap grow to the soft
   limit. A heap profile under eight parallel suites showed a live heap of 146-175 MiB and 60 GCs in
