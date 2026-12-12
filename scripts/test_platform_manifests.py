@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import subprocess
 import unittest
 from functools import cache
@@ -38,6 +39,11 @@ def helm_values(name: str, path: str) -> dict[str, Any]:
         if release["metadata"]["name"] == name:
             return release["spec"]["values"]
     raise AssertionError(f"HelmRelease {name} not found in {path}")
+
+
+def memory_bytes(quantity: str) -> int:
+    units = {"Mi": 2**20, "Gi": 2**30}
+    return int(quantity[:-2]) * units[quantity[-2:]]
 
 
 def annotations(doc: dict[str, Any]) -> dict[str, str]:
@@ -148,6 +154,35 @@ class PruneSafetyTest(unittest.TestCase):
         for doc in stateful:
             with self.subTest(kind=doc["kind"], name=doc["metadata"]["name"]):
                 self.assertEqual(annotations(doc).get(PRUNE), "disabled")
+
+
+class ClickHouseMemoryTest(unittest.TestCase):
+    def config(self) -> str:
+        for config_map in objects("ConfigMap", "posthog"):
+            if config_map["metadata"]["name"] == "posthog-clickhouse-config":
+                return config_map["data"]["posthog.xml"]
+        raise AssertionError("posthog-clickhouse-config not found")
+
+    def test_memory_settings_follow_the_container_limit(self) -> None:
+        limits = [
+            container["resources"]["limits"]["memory"]
+            for stateful_set in objects("StatefulSet", "posthog")
+            if stateful_set["metadata"]["name"] == "posthog-clickhouse"
+            for container in stateful_set["spec"]["template"]["spec"]["containers"]
+        ]
+        self.assertEqual(len(limits), 1)
+        limit = memory_bytes(limits[0])
+        sizes = dict(
+            re.findall(r"<(max_server_memory_usage|mark_cache_size)>(\d+)</", self.config())
+        )
+        self.assertEqual(
+            sizes,
+            {"max_server_memory_usage": str(limit * 3 // 4), "mark_cache_size": str(limit // 8)},
+        )
+
+    def test_unread_system_logs_are_off_and_the_one_posthog_reads_stays(self) -> None:
+        removed = set(re.findall(r'<(\w+) remove="1"/>', self.config()))
+        self.assertEqual(removed, {"metric_log", "asynchronous_metric_log", "trace_log"})
 
 
 class ObservabilityDiscoveryTest(unittest.TestCase):

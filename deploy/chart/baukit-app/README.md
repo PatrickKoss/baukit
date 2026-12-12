@@ -405,10 +405,14 @@ helm upgrade --install app deploy/chart/baukit-app --set web.enabled=true \
   --set-string web.runtime.OIDC_ISSUER=https://identity.example.com/realms/app
 ```
 
+`--set-string web.runtime.POPUP_SIGN_IN=true` is for an app that signs in through a popup on another
+origin. Pages then send `Cross-Origin-Opener-Policy: same-origin-allow-popups`, and the sign-in
+callback sends none. The frontend guide says what that gives up.
+
 `web.runtime.API_URL` is required, and rendering fails without it. The schema accepts names
 matching `^[A-Z][A-Z0-9_]*$` and non-empty string values. The names the template web app reads are
-`API_URL`, `OIDC_ISSUER`, `LOCAL_OIDC_ISSUER`, `POSTHOG_HOST`, `MEDIA_ORIGIN`, `SUITE_HUB_API_URL`
-and `CLERK_PUBLISHABLE_KEY`; a product adds its own the same way.
+`API_URL`, `OIDC_ISSUER`, `LOCAL_OIDC_ISSUER`, `POSTHOG_HOST`, `MEDIA_ORIGIN`, `SUITE_HUB_API_URL`,
+`POPUP_SIGN_IN` and `CLERK_PUBLISHABLE_KEY`; a product adds its own the same way.
 
 The root filesystem is read-only. The pod gets two `emptyDir` volumes, `/tmp` (`tmpVolume.sizeLimit`)
 for everything the image renders at start and `/var/cache/nginx` (`web.cacheSizeLimit`).

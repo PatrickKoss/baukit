@@ -257,6 +257,30 @@ class EntrypointTest(unittest.TestCase):
             RUNTIME_VALUES.read_text(),
         )
 
+    def opener_policy(self):
+        return (self.out / "opener-policy.conf").read_text()
+
+    def test_every_page_is_isolated_unless_the_product_signs_in_through_a_popup(self):
+        strict = 'add_header Cross-Origin-Opener-Policy "same-origin" always;\n'
+        popup = "add_header Cross-Origin-Opener-Policy $baukit_popup_opener_policy always;\n"
+        self.started(API_URL=API, POPUP_SIGN_IN="true")
+        self.assertEqual(self.opener_policy(), strict)
+        self.spec.write_text(SPEC + "POPUP_SIGN_IN bool optional popupSignIn\n")
+        for values, header in (
+            ({}, strict),
+            ({"POPUP_SIGN_IN": "false"}, strict),
+            ({"POPUP_SIGN_IN": "true"}, popup),
+        ):
+            with self.subTest(values=values):
+                self.started(API_URL=API, **values)
+                self.assertEqual(self.opener_policy(), header)
+        self.assert_refused(
+            "BAUKIT_WEB_POPUP_SIGN_IN must be true or false", API_URL=API, POPUP_SIGN_IN="1"
+        )
+
+    def test_the_shipped_list_names_popup_sign_in(self):
+        self.assertIn("POPUP_SIGN_IN bool optional popupSignIn\n", RUNTIME_VALUES.read_text())
+
     def test_product_values_extend_the_list(self):
         (self.product / "maps.values").write_text("MAPS_URL url required mapsUrl\n")
         (self.product / "routes.conf").write_text("location /x { return 404; }\n")
