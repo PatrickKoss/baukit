@@ -152,6 +152,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "tokio",
  "uuid",
 ]
 
@@ -159,12 +160,14 @@ dependencies = [
 name = "baukit-http"
 version = "0.43.1"
 dependencies = [
+ "aws-lc-rs",
  "axum",
  "baukit-config",
  "baukit-core",
  "baukit-openapi",
  "baukit-resilience",
  "baukit-telemetry",
+ "jiff",
  "metrics",
  "opentelemetry",
  "serde",
