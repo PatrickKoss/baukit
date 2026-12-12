@@ -11,7 +11,7 @@ metadata:
       maxUnavailable must stay above zero and minAvailable below 100% and below the replicas of
       every Deployment or StatefulSet it selects (the HPA minReplicas for an autoscaled one), or
       no node can drain. unhealthyPodEvictionPolicy
-      must be AlwaysAllow, so a crash-looping pod cannot block a drain. CloudNativePG 1.30.2 cannot
+      must be AlwaysAllow, so a crash-looping pod cannot block a drain. CloudNativePG 1.31.0 cannot
       set it (pkg/specs/poddisruptionbudget.go), so a PodDisruptionBudget its operator creates for a
       Cluster may leave it unset. The background scan has no username, so there the ownerReference
       alone stands in for the operator. Denies in every namespace.

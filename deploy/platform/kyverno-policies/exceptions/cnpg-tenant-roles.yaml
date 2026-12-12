@@ -8,7 +8,7 @@ metadata:
   annotations:
     baukit.dev/reason: >-
       Two operators create a Role per CNPG Cluster that reads that Cluster's Secrets by
-      resourceNames. CloudNativePG 1.30.2 (pkg/specs/roles.go CreateRole) names it after the
+      resourceNames. CloudNativePG 1.31.0 (pkg/specs/roles.go CreateRole) names it after the
       Cluster and grants get and watch, so the instance manager reloads certificates and passwords
       without a restart. plugin-barman-cloud 0.16.0 (internal/cnpgi/operator/specs/role.go
       BuildRoleRules) names it <cluster>-barman-cloud and grants get, watch and list on the

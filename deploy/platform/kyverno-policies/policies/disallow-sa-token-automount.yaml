@@ -7,6 +7,9 @@ metadata:
   annotations:
     policies.kyverno.io/title: Disallow service account token automount
     policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      A Pod's automountServiceAccountToken cannot change after creation, so only CREATE is checked.
+      Denying an UPDATE would only stop a controller from labelling a Pod that already runs.
 spec:
   validationActions:
     - Deny
@@ -17,7 +20,7 @@ spec:
     resourceRules:
       - apiGroups: [""]
         apiVersions: [v1]
-        operations: [CREATE, UPDATE]
+        operations: [CREATE]
         resources: [pods]
     namespaceSelector:
       matchLabels:

@@ -8,11 +8,10 @@ metadata:
   annotations:
     baukit.dev/reason: >-
       plugin-barman-cloud 0.16.0 adds the emptyDir "plugins" (internal/cnpgi/operator/lifecycle.go)
-      to every instance pod and recovery Job of a Cluster that uses it, with no sizeLimit and no
+      to every instance pod of a Cluster that uses it, with no sizeLimit and no
       setting in the Cluster or ObjectStore spec for one. It holds only the plugin's unix socket.
       The Cluster's own emptyDirs take ephemeralVolumesSizeLimit, so every other emptyDir must still
-      set a sizeLimit. Only pods and Jobs the operator or the Job controller create for a CNPG Cluster
-      qualify. Kyverno autogen evaluates a Job with object.spec set to its pod template spec.
+      set a sizeLimit. Only pods the operator creates for a CNPG Cluster qualify.
       The background scan evaluates with an empty username, which the API server never
       sends to admission (an unauthenticated caller is system:anonymous), so there the operator's
       ownerReferences and labels stand in for the user check that admission already enforced.
@@ -23,15 +22,10 @@ spec:
   matchConditions:
     - name: cnpg-workload
       expression: >-
+        object.kind == "Pod" &&
         object.metadata.?labels[?"cnpg.io/cluster"].orValue("") != "" &&
-        (
-          ((string(request.?userInfo.?username.orValue("")) == "system:serviceaccount:cnpg-system:cloudnative-pg" || string(request.?userInfo.?username.orValue("")) == "") &&
-            object.metadata.?ownerReferences.orValue([]).exists(o, o.kind == "Cluster" && o.apiVersion == "postgresql.cnpg.io/v1")) ||
-          (object.kind == "Pod" &&
-            (string(request.?userInfo.?username.orValue("")) == "system:serviceaccount:kube-system:job-controller" || string(request.?userInfo.?username.orValue("")) == "") &&
-            object.metadata.?labels[?"cnpg.io/jobRole"].orValue("") != "" &&
-            object.metadata.?ownerReferences.orValue([]).exists(o, o.kind == "Job" && o.apiVersion == "batch/v1" && o.?controller.orValue(false)))
-        )
+        (string(request.?userInfo.?username.orValue("")) == "system:serviceaccount:cnpg-system:cloudnative-pg" || string(request.?userInfo.?username.orValue("")) == "") &&
+        object.metadata.?ownerReferences.orValue([]).exists(o, o.kind == "Cluster" && o.apiVersion == "postgresql.cnpg.io/v1")
     - name: only-the-plugin-volume-is-unbounded
       expression: >-
         object.spec.?volumes.orValue([]).all(v,

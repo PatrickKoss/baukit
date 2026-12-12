@@ -1,3 +1,5 @@
+# Instance pods and the major-upgrade Job shaped like the ones CNPG 1.31.0 builds (pkg/specs/pods.go,
+# pkg/reconciler/majorupgrade/job.go), and forged or pre-1.31 ones.
 apiVersion: v1
 kind: Pod
 metadata:
@@ -5,6 +7,7 @@ metadata:
   namespace: shop
   labels:
     cnpg.io/cluster: db
+    cnpg.io/podRole: instance
   ownerReferences:
   - apiVersion: postgresql.cnpg.io/v1
     kind: Cluster
@@ -13,34 +16,68 @@ metadata:
     controller: true
 spec:
   serviceAccountName: db
+  automountServiceAccountToken: false
+  initContainers:
+  - name: bootstrap-instance
+    image: ghcr.io/cloudnative-pg/postgresql:18
+    volumeMounts:
+    - name: kube-api-access
+      mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+      readOnly: true
   containers:
   - name: postgres
     image: ghcr.io/cloudnative-pg/postgresql:18
+    volumeMounts:
+    - name: kube-api-access
+      mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+      readOnly: true
   volumes:
+  - name: kube-api-access
+    projected:
+      sources:
+      - serviceAccountToken:
+          expirationSeconds: 3607
+          path: token
   - name: plugins
     emptyDir: {}
 ---
 apiVersion: v1
 kind: Pod
 metadata:
-  name: db-1-initdb-abcde
+  name: db-token-unset
   namespace: shop
   labels:
     cnpg.io/cluster: db
-    cnpg.io/jobRole: initdb
+    cnpg.io/podRole: instance
   ownerReferences:
-  - apiVersion: batch/v1
-    kind: Job
-    name: db-1-initdb
-    uid: 00000000-0000-0000-0000-000000000002
+  - apiVersion: postgresql.cnpg.io/v1
+    kind: Cluster
+    name: db
+    uid: 00000000-0000-0000-0000-000000000001
     controller: true
 spec:
   serviceAccountName: db
-  restartPolicy: Never
-  containers:
-  - name: initdb
+  initContainers:
+  - name: bootstrap-instance
     image: ghcr.io/cloudnative-pg/postgresql:18
+    volumeMounts:
+    - name: kube-api-access
+      mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+      readOnly: true
+  containers:
+  - name: postgres
+    image: ghcr.io/cloudnative-pg/postgresql:18
+    volumeMounts:
+    - name: kube-api-access
+      mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+      readOnly: true
   volumes:
+  - name: kube-api-access
+    projected:
+      sources:
+      - serviceAccountToken:
+          expirationSeconds: 3607
+          path: token
   - name: plugins
     emptyDir: {}
 ---
@@ -51,41 +88,42 @@ metadata:
   namespace: shop
   labels:
     cnpg.io/cluster: db
+    cnpg.io/podRole: instance
 spec:
   serviceAccountName: db
+  automountServiceAccountToken: false
+  initContainers:
+  - name: bootstrap-instance
+    image: ghcr.io/cloudnative-pg/postgresql:18
+    volumeMounts:
+    - name: kube-api-access
+      mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+      readOnly: true
   containers:
   - name: postgres
     image: ghcr.io/cloudnative-pg/postgresql:18
+    volumeMounts:
+    - name: kube-api-access
+      mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+      readOnly: true
   volumes:
-  - name: plugins
-    emptyDir: {}
----
-apiVersion: v1
-kind: Pod
-metadata:
-  name: db-forged-initdb
-  namespace: shop
-  labels:
-    cnpg.io/cluster: db
-    cnpg.io/jobRole: initdb
-spec:
-  serviceAccountName: db
-  restartPolicy: Never
-  containers:
-  - name: initdb
-    image: ghcr.io/cloudnative-pg/postgresql:18
-  volumes:
+  - name: kube-api-access
+    projected:
+      sources:
+      - serviceAccountToken:
+          expirationSeconds: 3607
+          path: token
   - name: plugins
     emptyDir: {}
 ---
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: db-1-initdb
+  name: db-1-major-upgrade
   namespace: shop
   labels:
     cnpg.io/cluster: db
-    cnpg.io/jobRole: initdb
+    cnpg.io/jobRole: major-upgrade
   ownerReferences:
   - apiVersion: postgresql.cnpg.io/v1
     kind: Cluster
@@ -93,16 +131,18 @@ metadata:
     uid: 00000000-0000-0000-0000-000000000001
     controller: true
 spec:
+  backoffLimit: 0
   template:
     metadata:
       labels:
         cnpg.io/cluster: db
-        cnpg.io/jobRole: initdb
+        cnpg.io/jobRole: major-upgrade
     spec:
       serviceAccountName: db
+      automountServiceAccountToken: false
       restartPolicy: Never
       containers:
-      - name: initdb
+      - name: major-upgrade
         image: ghcr.io/cloudnative-pg/postgresql:18
 ---
 apiVersion: batch/v1
@@ -112,16 +152,18 @@ metadata:
   namespace: shop
   labels:
     cnpg.io/cluster: db
-    cnpg.io/jobRole: initdb
+    cnpg.io/jobRole: major-upgrade
 spec:
+  backoffLimit: 0
   template:
     metadata:
       labels:
         cnpg.io/cluster: db
-        cnpg.io/jobRole: initdb
+        cnpg.io/jobRole: major-upgrade
     spec:
       serviceAccountName: db
+      automountServiceAccountToken: false
       restartPolicy: Never
       containers:
-      - name: initdb
+      - name: major-upgrade
         image: ghcr.io/cloudnative-pg/postgresql:18

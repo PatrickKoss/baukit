@@ -137,11 +137,11 @@ spec:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: db-1-full-recovery
+  name: db-1-major-upgrade
   namespace: shop
   labels:
     cnpg.io/cluster: db
-    cnpg.io/jobRole: full-recovery
+    cnpg.io/jobRole: major-upgrade
   ownerReferences:
   - apiVersion: postgresql.cnpg.io/v1
     kind: Cluster
@@ -149,6 +149,7 @@ metadata:
     uid: 00000000-0000-0000-0000-000000000001
     controller: true
 spec:
+  backoffLimit: 0
   template:
     spec:
       containers:
@@ -170,8 +171,6 @@ spec:
         emptyDir:
           medium: Memory
           sizeLimit: 64Mi
-      - name: plugins
-        emptyDir: {}
       restartPolicy: Never
 ---
 apiVersion: batch/v1
@@ -181,7 +180,7 @@ metadata:
   namespace: shop
   labels:
     cnpg.io/cluster: db
-    cnpg.io/jobRole: initdb
+    cnpg.io/jobRole: major-upgrade
   ownerReferences:
   - apiVersion: postgresql.cnpg.io/v1
     kind: Cluster
