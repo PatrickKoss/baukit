@@ -388,3 +388,19 @@ async fn rotated_and_revoked_sessions_keep_no_key_on_postgres() -> TestResult {
     let (_fixture, database) = postgres().await?;
     ended_sessions(database).await
 }
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_new_instance_with_one_connection_reads_its_keys_before_the_transaction() -> TestResult {
+    let (fixture, database) = postgres().await?;
+    Instance::started(&database).await?;
+    let single = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(Duration::from_secs(1))
+        .connect(fixture.connection_url())
+        .await?;
+    let single = Postgres(single);
+    let cookie = sign_in(&Instance::new(&single)?.app).await?;
+    refresh_once(&Instance::new(&single)?.app, &cookie).await?;
+    Ok(())
+}

@@ -207,6 +207,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
             now,
             lifetimes: &lifetimes,
         };
+        self.load_keys().await?;
         let mut transaction = self.store.begin().await?;
         if let Some(previous) = previous
             && let Ok(previous) = locked_match(&mut transaction, previous).await
@@ -242,6 +243,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         &self,
         credential: &SessionCredential,
     ) -> Result<Issued, SessionError> {
+        self.load_keys().await?;
         let turn = self.trace.turn().await;
         let mut transaction = self.store.begin().await?;
         let row = locked_match(&mut transaction, credential).await?;
@@ -540,6 +542,13 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         {
             tracing::warn!(error = %error, "IdP refresh token revocation failed");
         }
+    }
+
+    /// Reads the keys before a transaction opens, so that no transaction holds its connection while
+    /// it waits for another one to read them.
+    async fn load_keys(&self) -> Result<(), SessionError> {
+        self.store.keys().active_keys().await?;
+        Ok(())
     }
 
     /// Opens a token of a row that the open transaction holds, so its data key cannot go away.

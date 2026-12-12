@@ -29,6 +29,15 @@ impl<S> SuiteSecrets<S> {
 }
 
 impl<S: KeyRingStore> SuiteSecrets<S> {
+    /// Loads the keys once. Call it before a transaction that seals or opens, so that no
+    /// transaction holds its connection while it waits for another one to read the keys.
+    pub(crate) async fn load(&self) -> Result<(), SuiteServiceError> {
+        if let Some(keys) = &self.0 {
+            keys.active_keys().await?;
+        }
+        Ok(())
+    }
+
     /// Runs `write`, which seals a row and stores it in a savepoint, and runs it again with fresh
     /// keys when the store reports [`SuiteStoreError::DataKeyGone`].
     pub(crate) async fn store<T, F, Fut>(&self, write: F) -> Result<T, SuiteServiceError>

@@ -106,6 +106,9 @@ impl<S: KeyRingStore> ManagedKeys<S> {
 
     /// Keys whose active key can seal, from the cache or else from the table.
     ///
+    /// Call it once before a transaction that seals or opens rows. A transaction that meets an empty
+    /// cache needs a second connection of the pool, which a full pool does not have.
+    ///
     /// # Errors
     ///
     /// The errors of [`ManagedKeys::refresh`], and [`ManagedKeyError::UnopenableKey`] when no root

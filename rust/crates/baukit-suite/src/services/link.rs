@@ -100,6 +100,7 @@ impl<P: SuitePorts> SuiteLinkService<P> {
                 }
             }
         }
+        self.context.secrets.load().await?;
         let mut tx = self.context.store.begin_transaction().await?;
         let connection = Mutex::new(&mut tx);
         self.context
@@ -156,6 +157,7 @@ impl<P: SuitePorts> SuiteLinkService<P> {
         code: String,
         now: Timestamp,
     ) -> Result<SuiteLink, SuiteServiceError> {
+        self.context.secrets.load().await?;
         let mut tx = self.context.store.begin_transaction().await?;
         let request = self
             .context
@@ -502,6 +504,7 @@ impl<P: SuitePorts> SuiteLinkService<P> {
         {
             return Err(SuiteServiceError::PayloadInvalid);
         }
+        self.context.secrets.load().await?;
         let mut tx = self.context.store.begin_transaction().await?;
         let code = self
             .context

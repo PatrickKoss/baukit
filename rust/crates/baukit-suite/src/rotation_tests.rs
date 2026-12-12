@@ -615,7 +615,7 @@ async fn the_link_api_with_an_old_cache_seals_with_the_current_key_on_postgres()
     let start = LinkStartRequest {
         peer_app: "beta".into(),
         state_nonce: "nonce".into(),
-        return_url: "https://alpha.example/settings".into(),
+        return_url: "https://alpha.example/suite/linked".into(),
     };
     let started = api.start(user.clone(), start, now).await?;
     let verifier_version: i32 =

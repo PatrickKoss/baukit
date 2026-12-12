@@ -4534,12 +4534,10 @@ async fn probes_migration_drops_sql_accounting_and_schedules_disabled_links() ->
             .fetch_one(&db.pool)
             .await?;
     assert_eq!(accounting, None);
-    let store = PostgresSuiteLinkStore::new(db.pool.clone());
-    let upgraded = store.find_link(disabled).await?.ok_or("disabled link")?;
-    assert_eq!(upgraded.consecutive_failures, 20);
-    assert!(upgraded.next_probe_at.is_some());
-    let kept = store.find_link(degraded).await?.ok_or("degraded link")?;
-    assert_eq!((kept.consecutive_failures, kept.next_probe_at), (3, None));
+    let (failures, probe) = delivery_failures(&db.pool, disabled).await?;
+    assert_eq!(failures, 20);
+    assert!(probe.is_some());
+    assert_eq!(delivery_failures(&db.pool, degraded).await?, (3, None));
 
     let jobs = PostgresJobStore::new(db.pool.clone());
     let job = jobs
@@ -4553,11 +4551,7 @@ async fn probes_migration_drops_sql_accounting_and_schedules_disabled_links() ->
     sqlx::query("UPDATE job_outbox SET status='failed',failure_reason='permanent',last_error='suite_rejected' WHERE id=$1")
         .bind(job.id).execute(&db.pool).await?;
     assert_eq!(
-        store
-            .find_link(degraded)
-            .await?
-            .ok_or("degraded link")?
-            .consecutive_failures,
+        delivery_failures(&db.pool, degraded).await?.0,
         3,
         "failed jobs no longer count in SQL"
     );
@@ -4567,6 +4561,16 @@ async fn probes_migration_drops_sql_accounting_and_schedules_disabled_links() ->
         .await
         .map_err(|error| format!("the counter is no longer capped in SQL: {error}"))?;
     Ok(())
+}
+
+async fn delivery_failures(
+    pool: &PgPool,
+    link: Uuid,
+) -> Result<(i32, Option<jiff_sqlx::Timestamp>), sqlx::Error> {
+    sqlx::query_as("SELECT consecutive_failures, next_probe_at FROM suite_links WHERE id = $1")
+        .bind(link)
+        .fetch_one(pool)
+        .await
 }
 
 #[tokio::test]
