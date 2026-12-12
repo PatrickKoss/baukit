@@ -156,7 +156,10 @@ Claim ==
 \* delete_account, then complete_in_transaction + store.complete + delete job,
 \* or a failure. A retryable answer with attempts left requeues the job; a
 \* permanent one (a 404 the deleter does not accept) or the last attempt fails
-\* the job and the operation (fail_operation and the erasure_job_failed trigger).
+\* the job, and the erasure_job_failed trigger fails the operation in the same
+\* transaction. The code has one step here as well: the worker writes no failure
+\* of its own, so a crash before that transaction is a LeaseExpiry with the
+\* operation still pending.
 WorkerDelete(ans) ==
     /\ job = "running"
     /\ Possible(ans)

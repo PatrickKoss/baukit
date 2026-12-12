@@ -320,8 +320,8 @@ impl<C: Clock> PostgresErasureStore<C> {
             .await?;
         Ok(())
     }
-    /// Completes an operation unless it failed: the ErasureSaga model has no step out of
-    /// `failed`, so the update's `WHERE` refuses one.
+    /// Completes an operation unless it failed: in the ErasureSaga model only an operator
+    /// requeue leaves `failed`, so the update's `WHERE` refuses one.
     async fn complete(
         &self,
         connection: &mut PgConnection,
@@ -361,13 +361,6 @@ impl<C: Clock> PostgresErasureStore<C> {
             Ok(_) => ErasureError::Database(sqlx::Error::RowNotFound),
             Err(error) => ErasureError::Database(error),
         }
-    }
-    async fn fail(&self, operation_id: Uuid) -> Result<bool, ErasureError> {
-        let failed = sqlx::query("UPDATE erasure_operations SET state = 'failed', response = jsonb_build_object('status', 'failed', 'operationId', id) WHERE id = $1 AND state = 'pending'")
-            .bind(operation_id)
-            .execute(&self.pool)
-            .await?;
-        Ok(failed.rows_affected() > 0)
     }
 }
 /// Takes one advisory lock per hash in ascending key order, so processes on old and new key

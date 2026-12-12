@@ -481,10 +481,6 @@ impl<C: Clock> ErasureStore for MemoryErasureStore<C> {
         Ok(serde_json::from_value(completed)?)
     }
 
-    async fn fail(&self, operation_id: Uuid) -> Result<bool, ErasureError> {
-        Ok(self.committed().fail(operation_id))
-    }
-
     async fn status(
         &self,
         subject: &str,

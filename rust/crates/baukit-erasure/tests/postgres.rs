@@ -892,18 +892,10 @@ async fn control_character_subjects_are_rejected_before_any_write() -> Result<()
     Ok(())
 }
 
-async fn drop_failure_trigger(pool: &sqlx::PgPool) -> Result<(), sqlx::Error> {
-    sqlx::query("DROP TRIGGER erasure_job_failed ON job_outbox")
-        .execute(pool)
-        .await?;
-    Ok(())
-}
-
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
 async fn worker_fails_the_operation_of_a_legacy_invalid_subject() -> Result<(), Box<dyn Error>> {
     let (_container, pool, store, fake, service) = fixture().await?;
-    drop_failure_trigger(&pool).await?;
     fake.push_outcome(Err(IdentityDeletionError::Retryable));
     let pending = service
         .erase("alice", None, "legacy-subject-key-01", &Product)
@@ -928,7 +920,6 @@ async fn worker_fails_the_operation_of_a_legacy_invalid_subject() -> Result<(), 
 #[ignore = "requires Docker PostgreSQL"]
 async fn worker_dead_letters_a_payload_without_operation_id() -> Result<(), Box<dyn Error>> {
     let (_container, pool, store, fake, _service) = fixture().await?;
-    drop_failure_trigger(&pool).await?;
     let job = PostgresJobStore::new(pool.clone())
         .enqueue(baukit_jobs::NewJob::new(
             baukit_erasure::IDENTITY_DELETE_JOB_TYPE,
@@ -968,34 +959,6 @@ async fn worker_dead_letters_a_payload_without_operation_id() -> Result<(), Box<
     worker.await??;
     assert_eq!(status??, "failed");
     assert!(fake.calls().is_empty());
-    baukit_test::assertions::check();
-    Ok(())
-}
-
-#[tokio::test]
-#[ignore = "requires Docker PostgreSQL"]
-async fn worker_fails_operations_without_the_failure_trigger() -> Result<(), Box<dyn Error>> {
-    for failure in [
-        IdentityDeletionError::Permanent,
-        IdentityDeletionError::Retryable,
-    ] {
-        let (_container, pool, store, fake, service) = fixture().await?;
-        drop_failure_trigger(&pool).await?;
-        for _ in 0..3 {
-            fake.push_outcome(Err(failure));
-        }
-        let pending = service
-            .erase("alice", None, "no-trigger-failure-01", &Product)
-            .await?;
-        run_until(
-            store,
-            fake,
-            "alice",
-            pending.operation_id,
-            ErasureState::Failed,
-        )
-        .await?;
-    }
     baukit_test::assertions::check();
     Ok(())
 }

@@ -248,6 +248,12 @@ erasure operation completes. Their pre-erasure sessions stay fenced.
 Copy `POSTGRES_OPERATION_ID_GUARD_MIGRATION_SQL` after 0002. It makes the
 `erasure_job_failed` trigger skip a non-UUID `operationId` instead of raising.
 
+The trigger is required. It alone sets an operation to `failed`, in the
+transaction that fails the identity job. Without it the operation stays
+`pending` after its job failed. 0003 and 0004 replace only the trigger's
+function, so a product that dropped the trigger recreates it as the crate README
+shows.
+
 Copy `POSTGRES_OPERATION_REQUEUE_MIGRATION_SQL` after 0003. A failed operation
 is one that no job will retry, and nothing completes it. With this migration,
 requeueing the failed job returns the operation to `pending` in the same
@@ -487,7 +493,7 @@ make completion copy reflect their state.
 
 - Add `baukit-erasure` and migrate the existing receipt table to the shared
   operation store. Preserve receipt IDs, replay responses and identity ownership
-  during migration. Apply the job failure trigger after the jobs schema. Copy
+  during migration. Apply the required job failure trigger after the jobs schema. Copy
   the re-onboarding migration after 0001 erasure.
 - Move all owned-row and owned-job deletion into `ProductErasure`. Include API
   token deletion and every entry in the product's inventory.
