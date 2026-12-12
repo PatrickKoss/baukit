@@ -610,9 +610,9 @@ def rust_full(arguments: argparse.Namespace) -> int:
         statuses = [status for shard in found for status in shard]
     runs = [run for shard in shard_runs for run in shard]
     if measured := seconds_per_mutant([cargo_outcomes(run.output) for run in runs]):
-        store_timing(
-            ROOT / STATE, "rust", {"seconds_per_mutant": measured[0], "mutants": measured[1]}
-        )
+        narrowed = bool(arguments.package or arguments.extra)
+        entry = {"seconds_per_mutant": measured[0], "mutants": measured[1]}
+        store_timing(ROOT / STATE, "rust", entry | ({"scope": PARTIAL} if narrowed else {}))
     return rust_verdict(runs, statuses)
 
 
@@ -793,7 +793,7 @@ def ts_full(arguments: argparse.Namespace) -> int:
             "mutants_per_line": mutants / lines,
             "mutants": mutants,
         }
-        store_timing(ROOT / STATE, "ts", entry)
+        store_timing(ROOT / STATE, "ts", entry | ({"scope": PARTIAL} if arguments.package else {}))
     return 1 if status != 0 else survivors(stryker_policy(packages))
 
 

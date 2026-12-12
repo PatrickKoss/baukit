@@ -204,6 +204,13 @@ class SharedServerTest(unittest.TestCase):
         self.assertEqual(status, 0, output)
         self.assert_one_server_for_every_package()
 
+    def test_the_timing_of_one_package_does_not_count_as_a_full_run(self) -> None:
+        estimated = "no timing from a full run yet"
+        self.step("rust-full", "--shard", "1", "--package", "store")
+        self.assertIn(estimated, self.step()[1])
+        self.step("rust-full", "--shard", "1")
+        self.assertNotIn(estimated, self.step()[1])
+
     def test_a_run_that_tests_no_rust_mutant_starts_no_server(self) -> None:
         self.list_mutants(rust=[])
         self.assertEqual(self.step()[0], 0)
