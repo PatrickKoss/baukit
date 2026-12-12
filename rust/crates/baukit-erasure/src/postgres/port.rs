@@ -145,10 +145,6 @@ impl<C: Clock> ErasureStore for PostgresErasureStore<C> {
         Self::complete(self, work.connection(), operation_id).await
     }
 
-    async fn fail(&self, operation_id: Uuid) -> Result<bool, ErasureError> {
-        Self::fail(self, operation_id).await
-    }
-
     async fn status(
         &self,
         subject: &str,

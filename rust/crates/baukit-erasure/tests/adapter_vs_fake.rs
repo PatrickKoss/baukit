@@ -9,7 +9,8 @@ use baukit_erasure::{
     PostgresErasureStore, ProductErasure,
 };
 use baukit_jobs::{
-    JobCancellation, JobHandler, JobLease, JobStatus, JobStore, MemoryJobStore, PostgresJobStore,
+    JobCancellation, JobHandler, JobLease, JobStatus, JobStore, MemoryJobStore, NewJob,
+    PostgresJobStore,
 };
 use baukit_test::{
     DifferentialConfig, DifferentialRng, DifferentialSubject, PostgresTestContainer,
@@ -602,6 +603,7 @@ async fn memory_store_matches_postgres_on_generated_streams() -> Result<(), Box<
 
 async fn assert_failed_operation_never_completes(
     store: &impl ErasureStore,
+    jobs: &impl JobStore,
 ) -> Result<(), Box<dyn Error>> {
     let operation_id = Uuid::new_v4();
     let mut work = store.begin().await?;
@@ -613,8 +615,19 @@ async fn assert_failed_operation_never_completes(
     store
         .record_operation(&mut work, SUBJECTS[0], &key(0), &pending)
         .await?;
+    let payload = serde_json::json!({ "operationId": operation_id });
+    store
+        .enqueue_job(&mut work, NewJob::new(IDENTITY_DELETE_JOB_TYPE, payload, 1))
+        .await?;
     store.commit(work).await?;
-    assert!(store.fail(operation_id).await?);
+    let now = Timestamp::now() + SignedDuration::from_hours(1);
+    let claimed = jobs
+        .claim(WORKER, &[IDENTITY_DELETE_JOB_TYPE], now, LEASE)
+        .await?
+        .ok_or("no identity job to claim")?;
+    let lease = JobLease::new(claimed.id, WORKER, claimed.attempts);
+    jobs.record_failure(&lease, false, now, "rejected", now)
+        .await?;
 
     let mut work = store.begin().await?;
     let completed = store.complete(&mut work, operation_id).await;
@@ -633,7 +646,8 @@ async fn assert_failed_operation_never_completes(
 
 #[tokio::test]
 async fn memory_store_never_completes_a_failed_operation() -> Result<(), Box<dyn Error>> {
-    assert_failed_operation_never_completes(&Memory::new(RaceStart::FirstKey)?.store).await
+    let store = Memory::new(RaceStart::FirstKey)?.store;
+    assert_failed_operation_never_completes(&store, store.jobs()).await
 }
 
 #[tokio::test]
@@ -641,5 +655,6 @@ async fn memory_store_never_completes_a_failed_operation() -> Result<(), Box<dyn
 async fn postgres_store_never_completes_a_failed_operation() -> Result<(), Box<dyn Error>> {
     let container = baukit_test::start_postgres().await?;
     let postgres = Postgres::new(&container).await?;
-    assert_failed_operation_never_completes(&postgres.store).await
+    let jobs = PostgresJobStore::new(postgres.pool.clone());
+    assert_failed_operation_never_completes(&postgres.store, &jobs).await
 }

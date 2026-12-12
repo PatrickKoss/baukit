@@ -1,5 +1,5 @@
 #![cfg(test)]
-//! An operator requeue reopens the failed operation with its job, on both stores.
+//! The operation fails with its job, and an operator requeue reopens both, on both stores.
 #[path = "support/postgres_database.rs"]
 mod postgres_database;
 
@@ -18,8 +18,8 @@ use baukit_erasure::{
     kernel::deletion_status_outcome,
 };
 use baukit_jobs::{
-    JobCancellation, JobHandler, JobLease, JobStore, MemoryJobStore, NewJob, PostgresJobStore,
-    StoreError,
+    JobCancellation, JobError, JobHandler, JobLease, JobStore, MemoryJobStore, NewJob,
+    PostgresJobStore, StoreError,
 };
 use jiff::{SignedDuration, Timestamp};
 use postgres_database::database;
@@ -38,6 +38,7 @@ const LEASE: Duration = Duration::from_secs(60);
 const DELETED: (u16, bool) = (204, false);
 const MISSING: (u16, bool) = (404, true);
 const UNAVAILABLE: (u16, bool) = (503, false);
+const REJECTED: (u16, bool) = (403, false);
 
 /// A provider that gives every deletion the same HTTP status and missing-user body.
 struct Provider(Mutex<(u16, bool)>);
@@ -117,8 +118,8 @@ impl Operator for PostgresErasureStore {
     }
 }
 
-/// A subject whose erasure failed after the provider was down for every attempt.
-struct FailedErasure<S: Operator> {
+/// One subject's erasure with its identity job and worker.
+struct Erasure<S: Operator> {
     store: S,
     jobs: S::Jobs,
     handler: IdentityDeletionHandler<Arc<Provider>, S>,
@@ -128,13 +129,14 @@ struct FailedErasure<S: Operator> {
     now: Timestamp,
 }
 
-impl<S> FailedErasure<S>
+impl<S> Erasure<S>
 where
     S: ErasureStore + Operator + Clone,
     NoAuditEvents: ErasureAudit<S::UnitOfWork>,
     NoProduct: ProductErasure<S::UnitOfWork>,
 {
-    async fn new(store: S) -> Result<Self, TestError> {
+    /// An erasure whose inline attempt found the provider down.
+    async fn pending(store: S) -> Result<Self, TestError> {
         let provider = Arc::new(Provider(Mutex::new(UNAVAILABLE)));
         let service = ErasureService::new(
             store.clone(),
@@ -147,7 +149,7 @@ where
         )?;
         let erased = service.erase(SUBJECT, None, KEY, &NoProduct).await?;
         assert_eq!(erased.status, ErasureState::Pending);
-        let mut failed = Self {
+        Ok(Self {
             jobs: store.jobs(),
             handler: IdentityDeletionHandler::new(
                 store.clone(),
@@ -159,27 +161,39 @@ where
             operation_id: erased.operation_id,
             job_id: Uuid::nil(),
             now: Timestamp::now() + SignedDuration::from_hours(1),
-        };
-        failed.exhaust_attempts().await?;
-        Ok(failed)
+        })
     }
 
-    /// One worker attempt, recorded the way the job runner does. Returns the attempt number and
-    /// whether it succeeded.
-    async fn attempt(&mut self) -> Result<(u32, bool), TestError> {
+    /// An erasure that failed after the provider was down for every attempt.
+    async fn failed(store: S) -> Result<Self, TestError> {
+        let mut erasure = Self::pending(store).await?;
+        erasure.exhaust_attempts().await?;
+        Ok(erasure)
+    }
+
+    /// Claims the job and runs the handler. The job runner has not recorded a failure yet.
+    async fn handle(&mut self) -> Result<(JobLease, Result<(), JobError>), TestError> {
         let types = [IDENTITY_DELETE_JOB_TYPE];
         let claimed = self.jobs.claim(WORKER, &types, self.now, LEASE).await?;
         let job = claimed.ok_or("no identity job to claim")?;
         self.job_id = job.id;
         let lease = JobLease::new(job.id, WORKER, job.attempts);
         let cancellation = JobCancellation::detached(lease.clone());
-        let Err(error) = self.handler.handle(&job, cancellation).await else {
-            return Ok((job.attempts, true));
+        let handled = self.handler.handle(&job, cancellation).await;
+        Ok((lease, handled))
+    }
+
+    /// One worker attempt, recorded the way the job runner does. Returns the attempt number and
+    /// whether it succeeded.
+    async fn attempt(&mut self) -> Result<(u32, bool), TestError> {
+        let (lease, handled) = self.handle().await?;
+        let Err(error) = handled else {
+            return Ok((lease.attempt, true));
         };
         self.jobs
             .record_failure(&lease, error.is_retryable(), self.now, "failed", self.now)
             .await?;
-        Ok((job.attempts, false))
+        Ok((lease.attempt, false))
     }
 
     async fn exhaust_attempts(&mut self) -> Result<(), TestError> {
@@ -221,7 +235,7 @@ where
     NoAuditEvents: ErasureAudit<S::UnitOfWork>,
     NoProduct: ProductErasure<S::UnitOfWork>,
 {
-    let mut failed = FailedErasure::new(store).await?;
+    let mut failed = Erasure::failed(store).await?;
     failed.provider.answers(reply);
     failed.requeue().await?;
     assert_eq!(failed.attempt().await?, (1, true));
@@ -234,7 +248,7 @@ where
     NoAuditEvents: ErasureAudit<S::UnitOfWork>,
     NoProduct: ProductErasure<S::UnitOfWork>,
 {
-    let mut failed = FailedErasure::new(store).await?;
+    let mut failed = Erasure::failed(store).await?;
     failed.requeue().await?;
     failed.exhaust_attempts().await?;
     failed.provider.answers(DELETED);
@@ -295,7 +309,7 @@ where
     NoAuditEvents: ErasureAudit<S::UnitOfWork>,
     NoProduct: ProductErasure<S::UnitOfWork>,
 {
-    let mut failed = FailedErasure::new(store).await?;
+    let mut failed = Erasure::failed(store).await?;
     failed.requeue().await?;
     let types = [IDENTITY_DELETE_JOB_TYPE];
     for attempt in 1..=MAX_ATTEMPTS {
@@ -322,6 +336,76 @@ async fn memory_sweep_of_an_exhausted_job_fails_the_operation() -> Result<(), Te
 async fn postgres_sweep_of_an_exhausted_job_fails_the_operation() -> Result<(), TestError> {
     let (_container, _pool, store) = database().await?;
     assert_swept_job_fails_its_operation(store).await
+}
+
+async fn assert_final_failures_fail_the_operation<S>(
+    for_rejection: S,
+    for_payload: S,
+) -> Result<(), TestError>
+where
+    S: ErasureStore + Operator + Clone,
+    NoAuditEvents: ErasureAudit<S::UnitOfWork>,
+    NoProduct: ProductErasure<S::UnitOfWork>,
+{
+    let mut rejected = Erasure::pending(for_rejection).await?;
+    rejected.provider.answers(REJECTED);
+    assert_eq!(rejected.attempt().await?, (1, false));
+    rejected.assert_state(ErasureState::Failed, false).await?;
+
+    let mut invalid = Erasure::pending(for_payload).await?;
+    invalid.provider.answers(DELETED);
+    invalid.handler = IdentityDeletionHandler::new(
+        invalid.store.clone(),
+        "another-provider".into(),
+        Arc::clone(&invalid.provider),
+    );
+    assert_eq!(invalid.attempt().await?, (1, false));
+    invalid.assert_state(ErasureState::Failed, false).await
+}
+
+#[tokio::test]
+async fn memory_rejected_deletion_or_payload_fails_the_operation() -> Result<(), TestError> {
+    assert_final_failures_fail_the_operation(memory()?, memory()?).await
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn postgres_rejected_deletion_or_payload_fails_the_operation() -> Result<(), TestError> {
+    let (_first, _pool, rejected) = database().await?;
+    let (_second, _pool, invalid) = database().await?;
+    assert_final_failures_fail_the_operation(rejected, invalid).await
+}
+
+/// The worker dies between the provider's rejection and the job failure, so the job still has
+/// an attempt once its lease expires.
+async fn assert_crash_before_the_job_fails_is_retried<S>(store: S) -> Result<(), TestError>
+where
+    S: ErasureStore + Operator + Clone,
+    NoAuditEvents: ErasureAudit<S::UnitOfWork>,
+    NoProduct: ProductErasure<S::UnitOfWork>,
+{
+    let mut erasure = Erasure::pending(store).await?;
+    erasure.provider.answers(REJECTED);
+    let (_lease, handled) = erasure.handle().await?;
+    assert!(handled.is_err_and(|error| !error.is_retryable()));
+    erasure.now += LEASE;
+    erasure.provider.answers(DELETED);
+    assert_eq!(erasure.attempt().await?, (2, true));
+    erasure.assert_state(ErasureState::Completed, true).await
+}
+
+#[tokio::test]
+async fn memory_crash_before_the_job_fails_leaves_the_erasure_to_the_next_attempt()
+-> Result<(), TestError> {
+    assert_crash_before_the_job_fails_is_retried(memory()?).await
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn postgres_crash_before_the_job_fails_leaves_the_erasure_to_the_next_attempt()
+-> Result<(), TestError> {
+    let (_container, _pool, store) = database().await?;
+    assert_crash_before_the_job_fails_is_retried(store).await
 }
 
 async fn insert_operation(

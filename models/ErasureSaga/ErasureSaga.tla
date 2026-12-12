@@ -4,7 +4,7 @@
 \* Guards: rust/crates/baukit-erasure/migrations/0004_erasure_operation_requeue.sql
 \* Mutant: models/ErasureSaga/ErasureSaga.tla: ` /\ Accept404 = "any"` -> ``
 \* Mutant: models/ErasureSaga/ErasureSaga.tla: `op' = "pending" /\ job' = "pending"` -> `op' = op /\ job' = "pending"`
-\* Synced: c215841c12ee6738644c04f91bcf0f6038bed719
+\* Synced: a36642819ce51cca9493377c35274d5ddac635ae
 (* One subject's erasure: the erase transaction, the identity-deletion job
    with an inline attempt and a worker, a product request path, logins, and an
    IdP that may answer 404 for an account it still has. See README.md for the
@@ -156,7 +156,10 @@ Claim ==
 \* delete_account, then complete_in_transaction + store.complete + delete job,
 \* or a failure. A retryable answer with attempts left requeues the job; a
 \* permanent one (a 404 the deleter does not accept) or the last attempt fails
-\* the job and the operation (fail_operation and the erasure_job_failed trigger).
+\* the job, and the erasure_job_failed trigger fails the operation in the same
+\* transaction. The code has one step here as well: the worker writes no failure
+\* of its own, so a crash before that transaction is a LeaseExpiry with the
+\* operation still pending.
 WorkerDelete(ans) ==
     /\ job = "running"
     /\ Possible(ans)

@@ -13,7 +13,7 @@ account it still has. Settles F-40 and F-42.
 | `EraseCommit` | operation row, fence (`erased_at = now()`), job enqueue, commit |
 | `EraseCrash` | any error or crash before commit (rollback) |
 | `Inline` | `inline`: only an unclaimed job; success completes the operation and deletes the job |
-| `Claim`, `WorkerDelete`, `LeaseExpiry` | `worker.rs` `IdentityDeletionHandler` on baukit-jobs. A retryable answer with attempts left requeues the job; a permanent one or the last attempt fails the job and the operation (`fail_operation`, and the `erasure_job_failed` trigger) |
+| `Claim`, `WorkerDelete`, `LeaseExpiry` | `worker.rs` `IdentityDeletionHandler` on baukit-jobs. A retryable answer with attempts left requeues the job; a permanent one or the last attempt fails the job, and the `erasure_job_failed` trigger fails the operation in the same transaction. A worker that dies before it is a `LeaseExpiry` |
 | `OperatorRequeue` | `PostgresJobStore::requeue_failed` puts the failed job back to pending with zero attempts, and the `erasure_job_failed` trigger (migration 0004) returns the operation to pending in the same transaction |
 | `Accepts` | `api.rs:63` and `keycloak.rs:139`: today any 404 is success |
 | `RequestCheck`, `RequestWrite` | `reject_fenced_subject` then a separate insert (lock-free) |
@@ -163,7 +163,7 @@ order. A line that describes a database change is inserted in that change's tran
 | `EraseProduct` | `erase`, after `product.erase`, in the erase transaction | |
 | `EraseCommit` | `erase`, just before the commit (delete mode only) | `op`, `job` |
 | `Inline(answer)` | `complete_reserved` in its transaction, or `release_reservation` before the release | `op`, `job`, none when a worker had claimed the job |
-| `Claim`, `WorkerDelete(answer)` | `IdentityDeletionHandler`, once the provider answered: in the completion transaction, after a requeue, or after `fail_operation` | `attempts`; `op`, `job` |
+| `Claim`, `WorkerDelete(answer)` | `IdentityDeletionHandler`, once the provider answered: in the completion transaction, or on its own just before the job runner requeues or fails the job | `attempts`; `op`, `job` |
 | `RequestGuarded` | `guard_subject`, in the request's transaction | |
 | `RequestRejected` | `guard_subject` on `ProfileErased` | |
 
@@ -179,10 +179,12 @@ Not emitted, by design:
 - A deferred worker attempt (`Unavailable`), which consumes no attempt and is no model step. Its `Claim` is
   dropped with it.
 
-Known gaps: an inline attempt that ends right as its reservation runs out can find the job claimed. It then
-logs `Inline` before the worker's `Claim`, which the spec may reject. An inline timeout after the provider
-already deleted the account logs `retryable`, and the worker's later `404missing` is then not possible in the
-model. Both need the provider to answer at the timeout's edge.
+Known gaps: a worker that dies after it logged `WorkerDelete` and before the job runner recorded the failure
+leaves a line for a step that did not commit, and the next `Claim` may be rejected. An inline attempt that
+ends right as its reservation runs out can find the job claimed. It then logs `Inline` before the worker's
+`Claim`, which the spec may reject. An inline timeout after the provider already deleted the account logs
+`retryable`, and the worker's later `404missing` is then not possible in the model. The last two need the
+provider to answer at the timeout's edge.
 
 `tests/saga_production_trace.rs` runs the api, worker and auth processes on one Postgres with the real
 `ClerkAccountDeleter` against a mock IdP: an inline deletion with writes before and after, a provider down
