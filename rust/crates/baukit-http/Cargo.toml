@@ -15,9 +15,10 @@ readme = "README.md"
 workspace = true
 
 [dependencies]
+aws-lc-rs.workspace = true
 axum.workspace = true
 baukit-config.workspace = true
-baukit-core = { workspace = true, features = ["pagination"] }
+baukit-core = { workspace = true, features = ["capture", "pagination"] }
 baukit-openapi.workspace = true
 baukit-resilience = { workspace = true, features = ["task-deadline"] }
 baukit-telemetry.workspace = true
@@ -27,6 +28,7 @@ serde.workspace = true
 serde_html_form.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+jiff.workspace = true
 time = { workspace = true, features = ["parsing"] }
 tokio.workspace = true
 tower.workspace = true
@@ -40,6 +42,7 @@ baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
 insta.workspace = true
 baukit-test = { path = "../baukit-test", default-features = false }
 metrics-util.workspace = true
+tempfile.workspace = true
 opentelemetry_sdk.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tower = { workspace = true, features = ["util"] }

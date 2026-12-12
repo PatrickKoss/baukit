@@ -142,6 +142,27 @@ mapping.
 No error variant and no span field carries the URL path or query, because
 webhook URLs often embed tokens there. Keep it that way when you log.
 
+## Record and replay outbound calls
+
+Inside a request that the `baukit-http` capture layer records (`[replay] capture = true` outside
+production, and the request carries `x-baukit-capture: 1`), `GuardedClient::execute` adds each
+call and its response, or its status error, to the request's cassette. Calls through
+`execute_stream`, and calls that fail before a status arrives, are not recorded.
+
+To answer calls from a cassette instead of the network, give the client a cassette transport:
+
+```rust,ignore
+use baukit_egress::{CassetteTransport, EgressTransport};
+
+let client = client.with_transport(EgressTransport::Cassette(CassetteTransport::from_cassette(&cassette)));
+```
+
+Each call takes the next recording in order. It matches when the method and the URL without
+credentials, query and fragment are equal. A call without a matching recording fails with
+`EgressError::Unrecorded` (`unrecorded`, `Permanent`), and its `reason` says whether the recordings
+ran out, the next one is for another call, or the recorded body was not JSON. Nothing reaches the
+network in either case.
+
 ## Open the path in the chart NetworkPolicy
 
 `GuardedClient` decides which addresses the code may reach. The cluster decides

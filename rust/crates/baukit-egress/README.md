@@ -341,6 +341,7 @@ example one backed by a DNS library with its own cache. An `Arc<R>` is a
 | `ResponseTooLarge { limit }` | `response_too_large` | `Permanent` |
 | `CircuitOpen { retry_after }` | `circuit_open` | `RetryAfter(retry_after)` |
 | `Saturated` | `saturated` | `RetryAfter(1 s)` |
+| `Unrecorded { method, reason }` | `unrecorded` | `Permanent` |
 
 `Status` uses `baukit_http::classify_http_status_with_options`. A `429` with `Retry-After`
 comes back as `RetryClass::RetryAfter` and without it as `RateLimited`. Every `5xx`,

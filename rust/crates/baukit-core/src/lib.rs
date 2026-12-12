@@ -18,6 +18,8 @@
 
 #![deny(missing_docs)]
 
+#[cfg(feature = "capture")]
+pub mod capture;
 pub mod clock;
 pub mod export;
 pub mod limits;

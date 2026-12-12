@@ -4,6 +4,13 @@
 
 - `baukit check runbooks` reports errors instead of notes. baukit's own runbooks tag a triage block each.
 - Doctor accepts `[quality.cache] opt_in_probes` and rejects a name in it that `[quality.cache.probes]` does not define.
+- `baukit_http::capture::CaptureLayer` records requests that carry `x-baukit-capture: 1` into redacted NDJSON cassettes when `[replay] capture = true`, and refuses to start with capture on in production. Cassettes live in a 0700 directory as 0600 files, one per request id, and the layer purges them after 7 days. Secret headers become a marker, JSON fields on `redact_fields` and query values become keyed HMAC-SHA256 hashes, and other bodies keep only their length and hash. `baukit_core::capture` holds the cassette format, and `baukit_test::replay::load` refuses an unknown format or another key.
+- `GuardedClient::with_transport(EgressTransport::Cassette(..))` answers calls from a cassette in recorded order and fails an unrecorded call with the new `EgressError::Unrecorded`. Inside a captured request, `execute` records each call, and the job stores record the payload of each job they create.
+- `baukit check replay-redaction` fails when `[replay] redact_fields` in a `config/*.toml` file misses a column `data-inventory.toml` classifies as personal or as a credential.
+- The cassette store refuses a request id that is not a file stem and never replaces an existing cassette; a reused `x-request-id` gets no cassette and a warning.
+- `baukit_test::replay::run` replays a cassette's inbound request against an app built with the cassette's egress answers and a `SimClock` at the recorded time, and compares status and redacted body hash.
+- `baukit-auth` records the verified subject in the cassette. `baukit_erasure::CassetteErasure` deletes a subject's cassettes in the erasure run and `CaptureLayer::erase_subject` outside one. Both need the directory and key the capturing process uses.
+- The guide gains `docs/guide/replay.md`, and the `baukit-simulation` skill gains "reproduce from a cassette".
 
 ## [0.43.1] - 2026-12-12
 
