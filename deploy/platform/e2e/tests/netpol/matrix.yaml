@@ -240,6 +240,12 @@
   expect: allow
 
 # PostgreSQL and the restore test
+- from: {namespace: postgres, labels: {cnpg.io/jobRole: join}}
+  to: {service: postgres-cluster-rw.postgres, port: 5432}
+  expect: allow
+- from: {namespace: postgres, labels: {cnpg.io/jobRole: join}}
+  to: {host: 1.1.1.1, port: 443}
+  expect: deny
 - from: {namespace: cnpg-system, labels: {app.kubernetes.io/name: cloudnative-pg}}
   to: {pod: {namespace: postgres, labels: {cnpg.io/cluster: postgres-cluster, cnpg.io/podRole: instance}}, port: 8000}
   expect: allow
