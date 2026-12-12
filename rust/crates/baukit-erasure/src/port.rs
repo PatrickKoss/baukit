@@ -105,7 +105,8 @@ pub trait ErasureStore: Send + Sync + 'static {
     ///
     /// # Errors
     ///
-    /// [`ErasureError::OperationFailed`] for a failed operation, which is terminal.
+    /// [`ErasureError::OperationFailed`] for a failed operation. Requeueing its
+    /// failed job returns it to pending first.
     fn complete(
         &self,
         work: &mut Self::UnitOfWork,

@@ -55,6 +55,7 @@ enum Command {
     RunJob {
         fails: bool,
     },
+    Requeue,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -72,15 +73,16 @@ struct Stored {
 
 fn generate(rng: &mut DifferentialRng) -> Command {
     let subject = rng.index(SUBJECTS.len());
-    match rng.below(4) {
+    match rng.below(6) {
         0 => Command::Concurrent {
             subject,
             keys: (rng.index(KEYS), rng.index(KEYS)),
             inline_fails: rng.chance(1, 2),
         },
-        1 => Command::RunJob {
+        1 | 2 => Command::RunJob {
             fails: rng.chance(1, 2),
         },
+        3 => Command::Requeue,
         _ => Command::Erase {
             subject,
             key: rng.index(KEYS),
@@ -209,6 +211,45 @@ impl Names {
     }
 }
 
+/// An operator's requeue of every failed identity job. Returns how many it requeued.
+trait OperatorRequeue {
+    async fn requeue_failed_jobs(&self) -> Result<usize, Box<dyn Error>>;
+}
+
+impl OperatorRequeue for MemoryErasureStore {
+    async fn requeue_failed_jobs(&self) -> Result<usize, Box<dyn Error>> {
+        let failed: Vec<Uuid> = self
+            .jobs()
+            .jobs()
+            .iter()
+            .filter(|job| job.status == JobStatus::Failed)
+            .map(|job| job.id)
+            .collect();
+        if failed.is_empty() {
+            return Ok(0);
+        }
+        let requeued =
+            self.requeue_failed_at(IDENTITY_DELETE_JOB_TYPE, &failed, Timestamp::now())?;
+        Ok(requeued.len())
+    }
+}
+
+impl OperatorRequeue for PostgresErasureStore {
+    async fn requeue_failed_jobs(&self) -> Result<usize, Box<dyn Error>> {
+        let failed: Vec<Uuid> =
+            sqlx::query_scalar("SELECT id FROM job_outbox WHERE status = 'failed'")
+                .fetch_all(self.pool())
+                .await?;
+        if failed.is_empty() {
+            return Ok(0);
+        }
+        let requeued = PostgresJobStore::new(self.pool().clone())
+            .requeue_failed_at(IDENTITY_DELETE_JOB_TYPE, &failed, Timestamp::now())
+            .await?;
+        Ok(requeued.len())
+    }
+}
+
 type Erased = Result<ErasureOutcome, ErasureError>;
 
 #[derive(Clone, Copy)]
@@ -218,6 +259,7 @@ enum RaceStart {
 }
 
 struct Runner<S, P, J> {
+    store: S,
     service: ErasureService<Arc<RacingDeleter>, NoAuditEvents, S>,
     handler: IdentityDeletionHandler<Arc<RacingDeleter>, S>,
     jobs: J,
@@ -229,7 +271,7 @@ struct Runner<S, P, J> {
 
 impl<S, P, J> Runner<S, P, J>
 where
-    S: ErasureStore + Clone,
+    S: ErasureStore + OperatorRequeue + Clone,
     NoAuditEvents: ErasureAudit<S::UnitOfWork>,
     P: ProductErasure<S::UnitOfWork>,
     J: JobStore,
@@ -237,6 +279,7 @@ where
     fn new(store: S, jobs: J, product: P, race_start: RaceStart) -> Result<Self, ErasureError> {
         let deleter = Arc::new(RacingDeleter::new());
         Ok(Self {
+            store: store.clone(),
             service: ErasureService::new(store.clone(), retention(&deleter))?,
             handler: IdentityDeletionHandler::new(store, PROVIDER.into(), Arc::clone(&deleter)),
             jobs,
@@ -289,6 +332,7 @@ where
                 self.deleter.alone(fails);
                 vec![run_job(&self.jobs, &self.handler).await]
             }
+            Command::Requeue => vec![shown(self.store.requeue_failed_jobs().await)],
         }
     }
 }
@@ -417,7 +461,7 @@ impl ProductErasure for PostgresProfiles {
     }
 }
 
-const MIGRATIONS: [&str; 13] = [
+const MIGRATIONS: [&str; 14] = [
     baukit_jobs::POSTGRES_MIGRATION_SQL,
     baukit_jobs::POSTGRES_MIGRATION_0002_SQL,
     baukit_jobs::POSTGRES_MIGRATION_0003_SQL,
@@ -431,6 +475,7 @@ const MIGRATIONS: [&str; 13] = [
     baukit_erasure::POSTGRES_MIGRATION_SQL,
     baukit_erasure::POSTGRES_REONBOARDING_MIGRATION_SQL,
     baukit_erasure::POSTGRES_OPERATION_ID_GUARD_MIGRATION_SQL,
+    baukit_erasure::POSTGRES_OPERATION_REQUEUE_MIGRATION_SQL,
 ];
 
 impl Postgres {

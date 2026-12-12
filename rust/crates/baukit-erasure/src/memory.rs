@@ -6,7 +6,7 @@ use std::{
 use baukit_audit::{AuditAction, AuditError, NoAuditEvents};
 use baukit_config::Secret;
 use baukit_core::clock::{Clock, SystemClock};
-use baukit_jobs::{JobLease, JobStore, MemoryJobStore, NewJob};
+use baukit_jobs::{Job, JobLease, JobStatus, JobStore, MemoryJobStore, NewJob, StoreError};
 use jiff::Timestamp;
 use serde_json::Value;
 use tokio::sync::OwnedMutexGuard;
@@ -15,7 +15,8 @@ use uuid::Uuid;
 use crate::hash::{KEY_DOMAIN, KeyRing, SUBJECT_DOMAIN};
 use crate::kernel::{FenceRow, fence_rejects};
 use crate::port::{ErasureAudit, ErasureStore, KeyReceipt, SagaStep};
-use crate::{ErasureError, ErasureOutcome, ErasureService, ErasureState};
+use crate::worker::recoverable_operation_id;
+use crate::{ErasureError, ErasureOutcome, ErasureService, ErasureState, IDENTITY_DELETE_JOB_TYPE};
 
 /// The service on the memory store.
 pub type MemoryErasureService<D, C = SystemClock> =
@@ -79,6 +80,37 @@ impl Rows {
         }
     }
 
+    fn fail(&mut self, id: Uuid) -> bool {
+        self.change(
+            id,
+            ErasureState::Pending,
+            ErasureState::Failed,
+            serde_json::json!({"status": "failed", "operationId": id}),
+        )
+    }
+
+    fn reopen(&mut self, id: Uuid) -> bool {
+        self.change(
+            id,
+            ErasureState::Failed,
+            ErasureState::Pending,
+            serde_json::json!({"status": "pending", "operationId": id}),
+        )
+    }
+
+    fn change(&mut self, id: Uuid, from: ErasureState, to: ErasureState, response: Value) -> bool {
+        let operation = self
+            .operations
+            .iter_mut()
+            .find(|operation| operation.id == id && operation.state == from);
+        let Some(operation) = operation else {
+            return false;
+        };
+        operation.state = to;
+        operation.response = response;
+        true
+    }
+
     fn receipt(&self, key_hash: &[u8], subject_hash: &[u8]) -> Option<KeyReceipt> {
         self.operations
             .iter()
@@ -98,6 +130,13 @@ impl Rows {
         });
         fence_rejects(fence, authenticated_at.map(micros))
     }
+}
+
+/// The operation of an identity deletion job, as the `erasure_job_failed` trigger reads it.
+fn identity_operation(job: &Job) -> Option<Uuid> {
+    (job.job_type == IDENTITY_DELETE_JOB_TYPE)
+        .then(|| recoverable_operation_id(&job.payload))
+        .flatten()
 }
 
 fn micros(at: Timestamp) -> i64 {
@@ -152,8 +191,10 @@ impl ErasureAudit<MemoryUnitOfWork> for NoAuditEvents {
 ///   Reads in a unit of work see the committed rows with its own writes applied.
 /// - The identity jobs live in a [`MemoryJobStore`]. Its rows change at commit, after the
 ///   erasure rows, and a worker's claim does not wait for a unit of work that locked the job.
-/// - No trigger fails an operation when its job fails. [`crate::IdentityDeletionHandler`]
-///   fails it, as it does on PostgreSQL; a lease expiry that fails the job does not.
+/// - The `erasure_job_failed` trigger has two twins. Every call on this store first fails the
+///   pending operations whose identity job failed, for example when a claim swept an expired
+///   final lease. [`Self::requeue_failed_at`] requeues a job and reopens its operation in one
+///   step; a requeue on the [`MemoryJobStore`] itself leaves the operation failed.
 /// - One hash key, no rotation. Trace steps log their protocol span event only.
 /// - Timestamps compare at microseconds, as PostgreSQL stores them.
 ///
@@ -202,6 +243,32 @@ impl<C: Clock> MemoryErasureStore<C> {
         &self.jobs
     }
 
+    /// Requeues failed jobs like [`MemoryJobStore::requeue_failed_at`] and returns the failed
+    /// operations of requeued identity jobs to pending in the same step, as
+    /// [`baukit_jobs::PostgresJobStore::requeue_failed_at`] and the `erasure_job_failed`
+    /// trigger do.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`MemoryJobStore::requeue_failed_at`].
+    pub fn requeue_failed_at(
+        &self,
+        job_type: &str,
+        ids: &[Uuid],
+        now: Timestamp,
+    ) -> Result<Vec<Uuid>, StoreError> {
+        let mut rows = self.committed();
+        let requeued = self.jobs.requeue_failed_at(job_type, ids, now)?;
+        for job in self.jobs.jobs() {
+            if requeued.contains(&job.id)
+                && let Some(operation_id) = identity_operation(&job)
+            {
+                rows.reopen(operation_id);
+            }
+        }
+        Ok(requeued)
+    }
+
     /// The stored rows: every operation as `(subject hash, state)` and every fenced subject
     /// hash, both sorted, in the shape `tests/adapter_vs_fake.rs` reads from PostgreSQL.
     #[must_use]
@@ -220,7 +287,15 @@ impl<C: Clock> MemoryErasureStore<C> {
     }
 
     fn committed(&self) -> MutexGuard<'_, Rows> {
-        self.rows.lock().unwrap_or_else(PoisonError::into_inner)
+        let mut rows = self.rows.lock().unwrap_or_else(PoisonError::into_inner);
+        for job in self.jobs.jobs() {
+            if job.status == JobStatus::Failed
+                && let Some(operation_id) = identity_operation(&job)
+            {
+                rows.fail(operation_id);
+            }
+        }
+        rows
     }
 
     fn view(&self, work: &MemoryUnitOfWork) -> Rows {
@@ -407,15 +482,7 @@ impl<C: Clock> ErasureStore for MemoryErasureStore<C> {
     }
 
     async fn fail(&self, operation_id: Uuid) -> Result<bool, ErasureError> {
-        let mut rows = self.committed();
-        let Some(operation) = rows.operations.iter_mut().find(|operation| {
-            operation.id == operation_id && operation.state == ErasureState::Pending
-        }) else {
-            return Ok(false);
-        };
-        operation.state = ErasureState::Failed;
-        operation.response = serde_json::json!({"status": "failed", "operationId": operation.id});
-        Ok(true)
+        Ok(self.committed().fail(operation_id))
     }
 
     async fn status(
@@ -454,7 +521,7 @@ impl<C: Clock> ErasureStore for MemoryErasureStore<C> {
             .jobs
             .jobs()
             .iter()
-            .any(|job| job.id == job_id && job.status == baukit_jobs::JobStatus::Pending))
+            .any(|job| job.id == job_id && job.status == JobStatus::Pending))
     }
 
     async fn delete_job(
