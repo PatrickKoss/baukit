@@ -28,6 +28,19 @@ crates and packages your product uses.
 6. `DatabaseConfig::url` and `listen_url` are `LiveSecret`. Read them with `url.current().expose()`, and
    build them in tests with `LiveSecret::fixed(Secret::new(url))`. Configuration files and variables do
    not change. Struct literals that do not end in `..` add `credentials: DatabaseCredentials::Url`.
+7. `baukit check patterns` fails on a `SELECT` or `DELETE` by `WHERE id = $1` alone in a function that
+   takes no owner. Add the owner to the function and the query. List a table without an owner under
+   `[patterns.global-tables]` in `baukit-check.toml` with the reason, after the CLI bump, because an older
+   CLI rejects the key. See [tables without an owner](../guide/security.md#tables-without-an-owner).
+8. `baukit check patterns` fails on a function that reads the `email` claim and never reads
+   `email_verified`. See [the email claim](../guide/security.md#the-email-claim).
+9. `baukit/secure-store-accessible` fails on a `SecureStore` write without `keychainAccessible`. Pass
+   `{ keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY }`, and wrap `setItemAsync` where
+   code gets the whole module, as in the template's `local-data.ts`. `@baukit/auth-native` now sets that
+   value unless `secureStoreOptions` names another. A write over an existing iOS item keeps the old
+   value, so delete the item first if installed apps must change.
+10. In mobile apps `baukit/no-utc-day` also fails on `new Date().toISOString().slice(0, 10)`. Use
+    `civilToday` from `@baukit/localization-core`.
 
 ## Upgrading 0.34 to the next release
 

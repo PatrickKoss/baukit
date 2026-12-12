@@ -145,7 +145,7 @@ When you add a route that takes an ID:
 
 For organization routes, run `assert_cross_tenant_denied` a second time with tokens for two organizations. Routes merged outside the OpenAPI document, such as browser session, MCP or platform routes, are not in the document the suites walk. Test those by hand with the token builders in `rust/crates/baukit-test/src/jwt.rs`: `unsigned_token`, `hs256_token` and `rs256_token_with_key_id`, plus `MockOidcServer::claims` and `MockOidcServer::mint`.
 
-Repositories take `(owner_id, id)` and put both in the WHERE clause. The `rust-sql-unscoped-by-id` ast-grep rule only prints a hint with `baukit check --verbose`, so the cross-tenant suite is the check that fails.
+Repositories take `(owner_id, id)` and put both in the WHERE clause. The `rust-sql-unscoped-by-id` ast-grep rule fails on a read or delete by id alone in a function that takes no owner. It does not see updates or a function that takes the owner and drops it, so the cross-tenant suite stays the check for those.
 
 Anti-patterns: injecting a fake `Principal` instead of a token, excluding a route to get green without a reason that names why it is safe, a `.public(...)` entry for a route that should be secured, accepting `403` where `401` is the contract.
 

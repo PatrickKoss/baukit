@@ -68,6 +68,46 @@ Both have `_in_transaction` variants. Neither accepts a `NewJob` that also carri
 key. The tables of outcomes are in the
 [baukit-jobs README](../../rust/crates/baukit-jobs/README.md#deduplicate-against-active-jobs).
 
+### Check the ids in a payload
+
+A worker has no signed-in user. It acts for the tenant and on the rows that the payload names, so the
+enqueue is the last place that can refuse a foreign id. Take the owner from the authenticated principal,
+never from the request body. Load every row the caller names with the owner in the `WHERE`, and put only
+ids that came back into the payload:
+
+```rust
+async fn request_export(
+    pool: &PgPool,
+    owner_id: &str,
+    report_id: i64,
+) -> Result<bool, Box<dyn Error>> {
+    let mut transaction = pool.begin().await?;
+    let report: Option<i64> =
+        sqlx::query_scalar("SELECT id FROM reports WHERE owner_id = $1 AND id = $2 FOR SHARE")
+            .bind(owner_id)
+            .bind(report_id)
+            .fetch_optional(&mut *transaction)
+            .await?;
+    let Some(report_id) = report else {
+        return Ok(false);
+    };
+    let payload = json!({ "owner_id": owner_id, "report_id": report_id });
+    PostgresJobStore::new(pool.clone())
+        .enqueue_in_transaction(&mut transaction, NewJob::new(REPORT_EXPORT, payload, 3))
+        .await?;
+    transaction.commit().await?;
+    Ok(true)
+}
+```
+
+Answer `false` with the same 404 as a missing report, so the caller cannot probe for ids of other
+tenants. The handler puts `owner_id` into the `WHERE` of its own queries too, because the row can change
+owner or disappear before the job runs.
+
+No lint can tell a checked id from an unchecked one. Write a test for each job whose payload names a
+tenant or a row: a second owner asks for the first owner's row, and the outbox stays empty.
+`rust/crates/baukit-jobs/tests/postgres_tenant_payload.rs` runs the function above that way.
+
 ## Write the handler
 
 A handler implements `JobHandler`. `job_types()` returns static strings. The runner claims only

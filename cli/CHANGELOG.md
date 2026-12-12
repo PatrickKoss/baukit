@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 - `[egress.*]` entries of `data-inventory.toml` take `callers`, a list of `api`, `worker` and `migration-job`. `baukit architecture` draws each external call from those processes, with only the data classes their entries send. An entry without `callers`, or with a process the product does not run, is a line under `## Gaps` without an edge. Any other value is an error.
+- `rust-sql-unscoped-by-id` is an error instead of a hint. It reports a read or delete by `WHERE id = $1` alone in a function that takes an id and no owner, transaction or connection. `[patterns.global-tables]` in `baukit-check.toml` lists the tables without an owner, each with a reason. An entry without a reason, or one that no query needs, fails the check.
+- The new rule `rust-email-claim-unverified` fails `baukit check patterns` when a function reads the `email` claim of a `Principal` and never reads `email_verified`.
 - The protocols table of `docs/architecture.md` lists `JobLease` only for the processes that run jobs, `MembershipCache` only with sign-in, and `SuiteLink` only with an `[egress.suite-peer]` entry, between the callers and the peer apps. Run `make architecture` and commit the file.
 
 ## [0.44.0] - 2026-12-12
