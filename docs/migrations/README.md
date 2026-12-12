@@ -50,7 +50,8 @@ crates and packages your product uses.
     and the interval in `bin/api.rs`. Move an alert or a check on `identity_provider` to
     `readiness_check_status{check="identity_provider_probe"}`, because `identity_provider` stays green
     after its first success. Code that expects `deletion_status_outcome(401, _)` to be permanent changes
-    to `IdentityDeletionError::Retryable`.
+    to `IdentityDeletionError::Retryable`. Raise `max_attempts` from 12 to 100 in `identity_erasure`, so a
+    deletion outlasts a rotation: 12 attempts end after about 9 minutes, 100 after about 3.8 hours.
 
 ## Upgrading 0.34 to the next release
 

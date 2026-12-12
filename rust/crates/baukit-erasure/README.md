@@ -48,7 +48,7 @@ let service = ErasureService::new(
         deleter,
         provider_id: "clerk".into(),
         inline_timeout: Duration::from_secs(3),
-        max_attempts: 12,
+        max_attempts: 100,
     },
 )?;
 # Ok(service)
@@ -161,8 +161,8 @@ the operation failed. A 401 is retryable, because the provider refused the delet
 credential and said nothing about the account. A 403 is permanent.
 
 `max_attempts` and the `WorkerConfig` delays decide how long an outage or a credential
-rotation may last. With the default delays, 12 attempts end after about 9 minutes on
-average and after 18.5 minutes at the latest.
+rotation may last. With the default delays, 100 attempts end after about 3.8 hours on
+average and after 7.6 hours at the latest. 12 attempts last 9 minutes on average.
 
 Alert on failed operations. Repair credentials or permissions, then reset the
 job's attempts and status to pending to rerun it. Never delete failed identity

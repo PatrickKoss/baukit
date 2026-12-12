@@ -292,8 +292,8 @@ During the gap:
   cache.
 - Account deletions wait. The worker retries a deletion that the provider refused with a 401, up to
   `max_attempts`. Keycloak deletions go on until the cached admin token runs out and wait after that.
-  The generated product makes 12 attempts with random delays, about 9 minutes on average and at most
-  18.5 minutes. A longer gap fails the operation, and
+  The generated product makes 100 attempts with random delays, about 3.8 hours on average and at most
+  7.6 hours. A longer gap fails the operation, and
   [the erasure README](../../rust/crates/baukit-erasure/README.md#identity-deletion-worker) says how to
   rerun the job.
 - API pods that are ready stay ready. Their `identity_provider_probe` diagnostic fails, and

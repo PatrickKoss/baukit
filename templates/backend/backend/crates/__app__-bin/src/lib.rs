@@ -780,7 +780,7 @@ pub fn identity_erasure(
             deleter,
             provider_id: provider.into(),
             inline_timeout: std::time::Duration::from_secs(3),
-            max_attempts: 12,
+            max_attempts: 100,
         },
     )?
     .with_audit_events(audit);

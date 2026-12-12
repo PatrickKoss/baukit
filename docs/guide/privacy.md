@@ -54,7 +54,7 @@ anything. Build composite subjects with a space, `|` or `#`, never a newline.
 
 The service enqueues an `identity.account.delete` job (`IDENTITY_DELETE_JOB_TYPE`) in the
 erasure transaction and tries the provider once after commit. The template uses 3 seconds
-and 12 attempts. Keep the timeout short, because the call holds a job row lock and a pool
+and 100 attempts. Keep the timeout short, because the call holds a job row lock and a pool
 connection. Register `IdentityDeletionHandler` with a `WorkerRunner`, and alert on failed
 operations. When the provider is unavailable, including an open `keycloak-admin` circuit, the
 deleter returns `IdentityDeletionError::Unavailable` and the worker defers the job instead of
