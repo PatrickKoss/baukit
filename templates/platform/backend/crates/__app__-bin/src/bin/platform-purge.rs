@@ -1,6 +1,7 @@
 use std::{env, error::Error, io::Write as _};
 
 use baukit_config::Environment;
+
 use {{ context.app_crate }}_bin::{ProductConfig, config_loader, platform::purge_receipts};
 
 #[tokio::main]

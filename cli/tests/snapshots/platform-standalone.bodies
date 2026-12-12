@@ -1909,10 +1909,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-=== 1009 backend/crates/snapshot-app-bin/src/bin/platform-purge.rs
+=== 1010 backend/crates/snapshot-app-bin/src/bin/platform-purge.rs
 use std::{env, error::Error, io::Write as _};
 
 use baukit_config::Environment;
+
 use snapshot_app_bin::{ProductConfig, config_loader, platform::purge_receipts};
 
 #[tokio::main]
@@ -2712,10 +2713,10 @@ pub enum ServiceError {
 }
 
 === 874 backend/crates/snapshot-app-services/src/platform.rs
-use baukit_telemetry::tracing;
-use snapshot_app_ports::PlatformEvents;
-
 use baukit_suite::platform::{EventContext, PlatformError, PlatformEvent, PlatformEventKind};
+use baukit_telemetry::tracing;
+
+use snapshot_app_ports::PlatformEvents;
 
 /// Replace with product policy before enabling hub erasure deliveries.
 pub struct LoggingPlatformEvents;

@@ -319,6 +319,7 @@ async fn cached_rows(pool: &sqlx::PgPool, subject: &str) -> Result<i64, sqlx::Er
 async fn signed_erasure_event_forgets_only_that_subject_and_reports_completion()
 -> Result<(), Box<dyn Error>> {
     use baukit_suite::platform::{EventContext, PlatformEventDecoder, PlatformEventHandler};
+
     use {{ context.app_crate }}_api::HubErasureCompletions;
     use {{ context.app_crate }}_bin::platform::{purge_erasure_fences, report_erasures};
     use {{ context.app_crate }}_postgres::{PostgresPlatformErasures, ProductPlatformHandler};
@@ -435,8 +436,9 @@ async fn signed_erasure_event_forgets_only_that_subject_and_reports_completion()
 async fn run_receipt_purge(pool: sqlx::PgPool) -> Result<(), Box<dyn Error>> {
     use baukit_jobs::{FixedUtcInterval, PostgresJobStore, WorkerConfig, WorkerRunner};
     use baukit_runtime::ShutdownToken;
-    use {{ context.app_crate }}_worker::retention::{PURGE_JOB_TYPE, RetentionJobHandler};
     use std::time::Duration;
+
+    use {{ context.app_crate }}_worker::retention::{PURGE_JOB_TYPE, RetentionJobHandler};
 
     let now = jiff::Timestamp::now();
     let interval = FixedUtcInterval::new(Duration::from_secs(24 * 60 * 60))?;

@@ -2146,7 +2146,7 @@ pub async fn auth_verifier(
     }
 }
 
-=== 3418 backend/crates/snapshot-app-bin/src/platform.rs
+=== 3419 backend/crates/snapshot-app-bin/src/platform.rs
 use std::sync::Arc;
 
 use axum::Router;
@@ -2155,6 +2155,8 @@ use baukit_suite::platform::{
     PostgresEntitlementCache, PostgresPlatformInbox,
 };
 use baukit_suite::platform::{MembershipEvictionHandler, MembershipTrace};
+use sqlx::PgPool;
+
 use snapshot_app_api::HubTicketSource;
 use snapshot_app_api::OrganizationApi;
 use snapshot_app_api::organization_membership_router;
@@ -2162,7 +2164,6 @@ use snapshot_app_api::organization_plan;
 use snapshot_app_ports::PlatformEvents;
 use snapshot_app_postgres::ProductPlatformHandler;
 use snapshot_app_services::LoggingPlatformEvents;
-use sqlx::PgPool;
 
 use crate::ProductConfig;
 
@@ -2794,10 +2795,11 @@ pub(crate) async fn begin_write(
         })
 }
 
-=== 565 backend/crates/snapshot-app-postgres/src/platform.rs
+=== 566 backend/crates/snapshot-app-postgres/src/platform.rs
 use baukit_suite::platform::{
     EventContext, PlatformError, PlatformEvent, PlatformEventHandler, Unprepared,
 };
+
 use snapshot_app_ports::PlatformEvents;
 
 pub struct ProductPlatformHandler<E>(pub E);
@@ -2837,10 +2839,10 @@ tracing.workspace = true
 uuid.workspace = true
 
 === 874 backend/crates/snapshot-app-services/src/platform.rs
-use baukit_telemetry::tracing;
-use snapshot_app_ports::PlatformEvents;
-
 use baukit_suite::platform::{EventContext, PlatformError, PlatformEvent, PlatformEventKind};
+use baukit_telemetry::tracing;
+
+use snapshot_app_ports::PlatformEvents;
 
 /// Replace with product policy before enabling hub erasure deliveries.
 pub struct LoggingPlatformEvents;

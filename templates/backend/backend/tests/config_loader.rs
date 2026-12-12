@@ -93,12 +93,12 @@ fn shared_mcp_environment_reaches_database_setup_in_every_command() -> Result<()
             .env(format!("{ENV_PREFIX}_ENVIRONMENT"), "local")
             .env(
                 format!("{ENV_PREFIX}__DATABASE__URL"),
-                "postgres://127.0.0.1:invalid/config-test",
+                "postgres://127.0.0.1/config-test?sslmode=invalid",
             )
             .run_bounded()?;
         assert!(!output.status.success());
         assert!(
-            String::from_utf8_lossy(&output.stderr).contains("Configuration(InvalidPort)"),
+            String::from_utf8_lossy(&output.stderr).contains("for `ssl_mode`"),
             "command did not reach database setup: {}",
             String::from_utf8_lossy(&output.stderr),
         );
