@@ -12,6 +12,12 @@ hand. Depending on write rate that can be hours away.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=xid-age expect="> 1.5e9"
+max by (namespace, pod, datname) (cnpg_pg_database_xid_age)
+```
+
 Follow the checks in `cnpg-xid-age-high` to find the oldest tables and what holds back the freeze
 horizon.
 

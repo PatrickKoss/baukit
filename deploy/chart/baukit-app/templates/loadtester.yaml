@@ -1,0 +1,161 @@
+{{- if .Values.canary.traffic.enabled }}
+{{- include "baukit-app.assertTrafficValues" . }}
+{{- $name := include "baukit-app.loadtesterName" . }}
+{{- $traffic := .Values.canary.traffic }}
+{{- $preStopSeconds := 5 }}
+{{- $shutdownSeconds := 60 }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "baukit-app.loadtesterLabels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "baukit-app.loadtesterSelectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            {{- toYaml .Values.networkPolicy.flagger.namespaceSelector | nindent 12 }}
+          podSelector:
+            {{- toYaml .Values.networkPolicy.flagger.podSelector | nindent 12 }}
+      ports:
+        - port: {{ include "baukit-app.loadtesterPort" . }}
+          protocol: TCP
+  egress:
+    {{- include "baukit-app.dnsEgress" . | nindent 4 }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "baukit-app.workloadSelectorLabels" (dict "root" . "process" "api") | nindent 14 }}
+      ports:
+        - port: {{ .Values.api.ports.http }}
+          protocol: TCP
+{{- if .Values.networkPolicy.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-to-canary
+  labels:
+    {{- include "baukit-app.loadtesterLabels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "baukit-app.workloadSelectorLabels" (dict "root" . "process" "api") | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "baukit-app.loadtesterSelectorLabels" . | nindent 14 }}
+      ports:
+        - port: {{ .Values.api.ports.http }}
+          protocol: TCP
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "baukit-app.loadtesterLabels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "baukit-app.loadtesterSelectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "baukit-app.loadtesterLabels" . | nindent 4 }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- include "baukit-app.loadtesterSelectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "baukit-app.loadtesterLabels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with include "baukit-app.priorityClass" . }}
+      {{- . | nindent 6 }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ add $preStopSeconds $shutdownSeconds 5 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: loadtester
+          image: {{ include "baukit-app.image" (dict "image" $traffic.image "name" "canary.traffic") | quote }}
+          imagePullPolicy: {{ $traffic.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          args:
+            - -port={{ include "baukit-app.loadtesterPort" . }}
+            - -log-level=info
+            - -timeout={{ include "baukit-app.trafficTimeout" . }}
+            - -namespace-regexp=^{{ .Release.Namespace }}$
+          ports:
+            - name: http
+              containerPort: {{ include "baukit-app.loadtesterPort" . }}
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            timeoutSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: {{ $preStopSeconds }}
+          resources:
+            {{- include "baukit-app.resources" (dict "name" "canary.traffic" "resources" $traffic.resources) | nindent 12 }}
+          volumeMounts:
+            {{- include "baukit-app.tmpVolumeMount" . | nindent 12 }}
+      volumes:
+        {{- include "baukit-app.tmpVolume" . | nindent 8 }}
+{{- end }}

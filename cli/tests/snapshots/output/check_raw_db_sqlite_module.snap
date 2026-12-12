@@ -1,0 +1,9 @@
+---
+source: tests/check_output.rs
+expression: output
+---
+exit: 1
+--- stdout
+patterns: backend/crates/app-integrations/src/grype.rs:2: rust-raw-db: Raw SQL outside a database adapter. Put the query in an adapter under adapters/ or in the *-postgres crate, or in a sqlite.rs module when it reads a SQLite file.
+patterns: 1 finding
+--- stderr

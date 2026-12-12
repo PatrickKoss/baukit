@@ -14,6 +14,11 @@ readme = "README.md"
 [lints]
 workspace = true
 
+[features]
+default = []
+# HTTPS listener (`serve_tls`). Enables no rustls crypto provider: the caller picks one.
+tls = ["dep:rustls", "dep:tokio-rustls"]
+
 [dependencies]
 baukit-telemetry.workspace = true
 metrics.workspace = true
@@ -21,15 +26,20 @@ axum.workspace = true
 baukit-core.workspace = true
 hyper = { workspace = true, features = ["http1", "http2", "server"] }
 hyper-util = { workspace = true, features = ["server-auto", "service", "tokio"] }
+rustls = { version = "0.23.49", default-features = false, features = ["std"], optional = true }
 thiserror.workspace = true
 tokio.workspace = true
+tokio-rustls = { version = "0.26.6", default-features = false, optional = true }
 tokio-util.workspace = true
 tower.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+baukit-runtime = { path = ".", features = ["tls"] }
 baukit-test = { path = "../baukit-test" }
 baukit-config = { path = "../baukit-config" }
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std"] }
 tracing-subscriber.workspace = true
 metrics-util.workspace = true
 baukit-telemetry = { path = "../baukit-telemetry" }

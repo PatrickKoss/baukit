@@ -21,15 +21,17 @@ use tracing::{Instrument, Span, field::Empty};
 use url::{Host, Url};
 
 use crate::{
-    ALLOWED_HOSTS_ENV, AddressPolicy, DestinationRejection, EgressError, EgressOptions, ErrorBody,
-    HostAllowlist, HostAllowlistError, MAX_ERROR_HEADER_VALUE_BYTES, Resolver, SystemResolver,
+    ALLOWED_HOSTS_ENV, AddressPolicy, CassetteTransport, DestinationRejection, EgressError,
+    EgressOptions, EgressTransport, ErrorBody, HostAllowlist, HostAllowlistError,
+    MAX_ERROR_HEADER_VALUE_BYTES, Resolver, SystemResolver,
     breaker::{Guard, error_outcome, judges_destination, status_outcome},
+    capture::CallCapture,
     metrics::{record_duration, record_request},
     resolve_destination,
 };
 
 const TARGET: &str = "baukit_egress";
-const HTTP_SCHEME: &str = "http";
+pub(crate) const HTTP_SCHEME: &str = "http";
 const HTTPS_SCHEME: &str = "https";
 /// Below this much time left before the caller's deadline, no request is sent.
 const MIN_DEADLINE_REMAINING: Duration = Duration::from_millis(50);
@@ -209,6 +211,7 @@ pub struct GuardedClient {
     options: EgressOptions,
     deployment_hosts: Option<HostAllowlist>,
     guard: Guard,
+    transport: EgressTransport,
 }
 
 struct Sent {
@@ -227,6 +230,12 @@ enum ClientBuildError {
     Http(reqwest::Error),
     #[error("{ALLOWED_HOSTS_ENV} is invalid")]
     AllowedHosts(#[source] HostAllowlistError),
+}
+
+/// Reads the process-wide allowlist from [`ALLOWED_HOSTS_ENV`].
+pub(crate) fn deployment_hosts() -> Result<Option<HostAllowlist>, EgressClientError> {
+    HostAllowlist::from_environment()
+        .map_err(|error| EgressClientError(ClientBuildError::AllowedHosts(error)))
 }
 
 impl GuardedClient {
@@ -258,8 +267,7 @@ impl GuardedClient {
         resolver: impl Resolver,
         options: EgressOptions,
     ) -> Result<Self, EgressClientError> {
-        let deployment_hosts = HostAllowlist::from_environment()
-            .map_err(|error| EgressClientError(ClientBuildError::AllowedHosts(error)))?;
+        let deployment_hosts = deployment_hosts()?;
         let resolver = Arc::new(resolver);
         let https = build_client(Arc::clone(&resolver), &options, Transport::Https)?;
         let plain_http = options
@@ -278,7 +286,19 @@ impl GuardedClient {
             options,
             deployment_hosts,
             guard,
+            transport: EgressTransport::Live,
         })
+    }
+
+    /// Sends requests through `transport` instead of the network.
+    ///
+    /// With [`EgressTransport::Cassette`], every call is answered from the
+    /// recordings and a call without a matching recording fails with
+    /// [`EgressError::Unrecorded`]; nothing reaches the network.
+    #[must_use]
+    pub fn with_transport(mut self, transport: EgressTransport) -> Self {
+        self.transport = transport;
+        self
     }
 
     /// Returns the destination name used as the metric label.
@@ -311,7 +331,22 @@ impl GuardedClient {
     /// [`EgressError::Transport`] when a body read fails,
     /// [`EgressError::Timeout`] when it outlasts the request timeout, and
     /// [`EgressError::ResponseTooLarge`] when it exceeds the byte limit.
+    ///
+    /// Inside a request that `baukit-http` captures, the call and its response
+    /// or status error land in the request's cassette.
     pub async fn execute(&self, request: EgressRequest) -> Result<EgressResponse, EgressError> {
+        let capture = CallCapture::start(&request);
+        let result = self.execute_buffered(request).await;
+        if let Some(capture) = capture {
+            capture.finish(&result);
+        }
+        result
+    }
+
+    async fn execute_buffered(
+        &self,
+        request: EgressRequest,
+    ) -> Result<EgressResponse, EgressError> {
         let (mut response, _slot) = self.open(request).await?;
         let mut body = Vec::new();
         while let Some(chunk) = response.chunk().await? {
@@ -360,7 +395,7 @@ impl GuardedClient {
         let result = self.open_inner(request).await;
         record_request(
             self.guard.destination(),
-            result.as_ref().map(|(response, _)| response.status),
+            result.as_ref().map(|(response, _)| Some(response.status)),
         );
         result
     }
@@ -369,15 +404,11 @@ impl GuardedClient {
         &self,
         request: EgressRequest,
     ) -> Result<(EgressStreamResponse, Option<OwnedSemaphorePermit>), EgressError> {
-        let span = tracing::info_span!(
-            target: TARGET,
-            "egress.request",
-            http.request.method = %request.method,
-            server.address = request.url.host_str().unwrap_or_default(),
-            server.port = request.url.port_or_known_default(),
-            http.response.status_code = Empty,
-            error.type = Empty,
-        );
+        let span = request_span(&request.method, &request.url);
+        if let EgressTransport::Cassette(cassette) = &self.transport {
+            let replayed = replay(cassette, &request, &self.options, span);
+            return replayed.map(|response| (response, None));
+        }
         let discard = request.response_body == ResponseBody::Discard;
         let Sent { response, slot } =
             match self.send_headers(request).instrument(span.clone()).await {
@@ -407,6 +438,7 @@ impl GuardedClient {
         }
         let stream = EgressStreamResponse {
             response,
+            recorded: None,
             status,
             headers,
             remaining: limit,
@@ -417,20 +449,9 @@ impl GuardedClient {
     }
 
     async fn send_headers(&self, request: EgressRequest) -> Result<Sent, EgressError> {
-        let allowlists = [
-            self.options.host_allowlist(),
-            self.deployment_hosts.as_ref(),
-        ];
-        if !allowlists
-            .into_iter()
-            .flatten()
-            .all(|allowlist| allowlist.permits(&request.url))
-        {
-            return Err(EgressError::Destination(DestinationRejection::Host));
-        }
-        validate_destination(&request.url, self.options.policy())?;
+        check_destination(&request.url, &self.options, self.deployment_hosts.as_ref())?;
         let client = self.client_for(&request.url)?;
-        let (timeout, judged) = self.request_timeout()?;
+        let (timeout, judged) = request_timeout(&self.options)?;
         let admitted = self.guard.admit(&request.url)?;
         let started = SystemClock.instant();
         let sent = client
@@ -454,21 +475,7 @@ impl GuardedClient {
             let slot = self.guard.finish(admitted, Outcome::Success);
             return Ok(Sent { response, slot });
         }
-        let names: Vec<&str> = self
-            .options
-            .retry_after_headers()
-            .iter()
-            .map(HeaderName::as_str)
-            .collect();
-        let mut retry_headers =
-            RetryHeaderOptions::new(&names).with_max_retry_after(self.options.max_retry_after());
-        if self.options.retry_after_first_field() {
-            retry_headers = retry_headers.with_first_field();
-        }
-        if self.options.forbidden_rate_limit() {
-            retry_headers = retry_headers.with_forbidden_rate_limit();
-        }
-        let class = classify_http_status_with_options(status, response.headers(), retry_headers);
+        let class = classify_status(status, response.headers(), &self.options);
         let _slot = self.guard.finish(admitted, status_outcome(class));
         let headers = allowlisted_headers(response.headers(), self.options.error_headers());
         let body = match self.options.error_body_limit() {
@@ -483,19 +490,6 @@ impl GuardedClient {
         })
     }
 
-    /// The timeout for one request and whether a timeout under it judges the destination.
-    fn request_timeout(&self) -> Result<(Duration, bool), EgressError> {
-        let own = self.options.request_timeout();
-        let Some(deadline) = deadline::current() else {
-            return Ok((own, true));
-        };
-        let remaining = deadline.remaining(SystemClock.instant());
-        if remaining < MIN_DEADLINE_REMAINING {
-            return Err(EgressError::Timeout);
-        }
-        Ok((own.min(remaining), judges_destination(remaining, own)))
-    }
-
     fn client_for(&self, url: &Url) -> Result<&reqwest::Client, EgressError> {
         if url.scheme() != HTTP_SCHEME {
             return Ok(&self.https);
@@ -504,6 +498,47 @@ impl GuardedClient {
             .as_ref()
             .ok_or(EgressError::Destination(DestinationRejection::Scheme))
     }
+}
+
+pub(crate) fn request_span(method: &Method, url: &Url) -> Span {
+    tracing::info_span!(
+        target: TARGET,
+        "egress.request",
+        http.request.method = %method,
+        server.address = url.host_str().unwrap_or_default(),
+        server.port = url.port_or_known_default(),
+        http.response.status_code = Empty,
+        error.type = Empty,
+    )
+}
+
+/// Checks `url` against both host allowlists and the address policy, before any lookup.
+pub(crate) fn check_destination(
+    url: &Url,
+    options: &EgressOptions,
+    deployment_hosts: Option<&HostAllowlist>,
+) -> Result<(), EgressError> {
+    let listed = [options.host_allowlist(), deployment_hosts]
+        .into_iter()
+        .flatten()
+        .all(|allowlist| allowlist.permits(url));
+    if !listed {
+        return Err(EgressError::Destination(DestinationRejection::Host));
+    }
+    validate_destination(url, options.policy())
+}
+
+/// The timeout for one request and whether a timeout under it judges the destination.
+pub(crate) fn request_timeout(options: &EgressOptions) -> Result<(Duration, bool), EgressError> {
+    let own = options.request_timeout();
+    let Some(deadline) = deadline::current() else {
+        return Ok((own, true));
+    };
+    let remaining = deadline.remaining(SystemClock.instant());
+    if remaining < MIN_DEADLINE_REMAINING {
+        return Err(EgressError::Timeout);
+    }
+    Ok((own.min(remaining), judges_destination(remaining, own)))
 }
 
 /// Sets `traceparent` and `tracestate` for the current span, replacing any the caller set.
@@ -607,6 +642,25 @@ fn build_client<R: Resolver>(
         .map_err(|error| EgressClientError(ClientBuildError::Http(error)))
 }
 
+/// Resolves `host` to addresses the policy allows for the scheme.
+pub(crate) async fn checked_addresses(
+    resolver: &impl Resolver,
+    host: &str,
+    policy: &AddressPolicy,
+    timeout: Duration,
+    plain_http: bool,
+) -> Result<Vec<IpAddr>, EgressError> {
+    let answers = resolve_destination(resolver, host, policy, timeout).await?;
+    let plain_http_refused = plain_http
+        && !answers
+            .iter()
+            .all(|address| policy.permits_plain_http(*address));
+    if plain_http_refused {
+        return Err(EgressError::Destination(DestinationRejection::Scheme));
+    }
+    Ok(answers)
+}
+
 struct PinnedResolver<R> {
     resolver: Arc<R>,
     policy: AddressPolicy,
@@ -622,14 +676,9 @@ impl<R: Resolver> Resolve for PinnedResolver<R> {
         let transport = self.transport;
         let host = name.as_str().to_owned();
         Box::pin(async move {
-            let answers = resolve_destination(resolver.as_ref(), &host, &policy, timeout).await?;
-            let plain_http_refused = transport == Transport::PlainHttp
-                && !answers
-                    .iter()
-                    .all(|address| policy.permits_plain_http(*address));
-            if plain_http_refused {
-                return Err(EgressError::Destination(DestinationRejection::Scheme).into());
-            }
+            let plain_http = transport == Transport::PlainHttp;
+            let answers =
+                checked_addresses(resolver.as_ref(), &host, &policy, timeout, plain_http).await?;
             let addresses: Addrs = Box::new(
                 answers
                     .into_iter()
@@ -666,7 +715,7 @@ fn resolution_error(error: &(dyn StdError + 'static)) -> Option<EgressError> {
     None
 }
 
-fn record_error(span: &Span, error: &EgressError) {
+pub(crate) fn record_error(span: &Span, error: &EgressError) {
     if let EgressError::Status { status, .. } = error {
         span.record("http.response.status_code", status.as_u16());
     }
@@ -706,6 +755,7 @@ async fn read_error_body(mut response: reqwest::Response, limit: usize) -> Optio
 /// Redirects returned by [`EgressOptions::with_redirect_responses`] have no body.
 pub struct EgressStreamResponse {
     response: Option<reqwest::Response>,
+    recorded: Option<Vec<u8>>,
     status: StatusCode,
     headers: HeaderMap,
     remaining: usize,
@@ -737,6 +787,9 @@ impl EgressStreamResponse {
     /// [`EgressError::Timeout`] when the request timeout passes, and
     /// [`EgressError::ResponseTooLarge`] when the body exceeds the byte limit.
     pub async fn chunk(&mut self) -> Result<Option<Vec<u8>>, EgressError> {
+        if let Some(body) = self.recorded.take() {
+            return Ok((!body.is_empty()).then_some(body));
+        }
         let Some(response) = &mut self.response else {
             return Ok(None);
         };
@@ -763,4 +816,75 @@ impl EgressStreamResponse {
         }
         outcome
     }
+}
+
+fn replay(
+    cassette: &CassetteTransport,
+    request: &EgressRequest,
+    options: &EgressOptions,
+    span: Span,
+) -> Result<EgressStreamResponse, EgressError> {
+    let answer = cassette
+        .answer(request.method.as_str(), &request.url)
+        .map_err(|reason| EgressError::Unrecorded {
+            method: request.method.clone(),
+            reason,
+        })?;
+    span.record("http.response.status_code", answer.status.as_u16());
+    let limit = options.max_response_bytes();
+    if answer.body.len() > limit {
+        return Err(EgressError::ResponseTooLarge { limit });
+    }
+    let redirect = answer.status.is_redirection() && options.redirect_responses();
+    if !answer.status.is_success() && !redirect {
+        let class = classify_status(answer.status, &answer.headers, options);
+        let body = options.error_body_limit().map(|limit| {
+            let truncated = answer.body.len() > limit;
+            let content_type = answer
+                .headers
+                .get(CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned);
+            let bytes = answer.body.into_iter().take(limit).collect();
+            ErrorBody::new(bytes, truncated, content_type)
+        });
+        let headers = allowlisted_headers(&answer.headers, options.error_headers());
+        return Err(EgressError::Status {
+            status: answer.status,
+            class,
+            body,
+            headers: Box::new(headers),
+        });
+    }
+    let discard = request.response_body == ResponseBody::Discard || redirect;
+    Ok(EgressStreamResponse {
+        response: None,
+        recorded: (!discard).then_some(answer.body),
+        status: answer.status,
+        headers: answer.headers,
+        remaining: limit,
+        limit,
+        span,
+    })
+}
+
+fn classify_status(
+    status: StatusCode,
+    headers: &HeaderMap,
+    options: &EgressOptions,
+) -> baukit_http::RetryClass {
+    let names: Vec<&str> = options
+        .retry_after_headers()
+        .iter()
+        .map(HeaderName::as_str)
+        .collect();
+    let mut retry_headers =
+        RetryHeaderOptions::new(&names).with_max_retry_after(options.max_retry_after());
+    if options.retry_after_first_field() {
+        retry_headers = retry_headers.with_first_field();
+    }
+    if options.forbidden_rate_limit() {
+        retry_headers = retry_headers.with_forbidden_rate_limit();
+    }
+    classify_http_status_with_options(status, headers, retry_headers)
 }

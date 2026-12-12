@@ -3,6 +3,8 @@ valid:
   - |
     async fn f() { baukit_runtime::serve_listener(kind, listener, router, &shutdown).await; }
   - |
+    async fn f() { baukit_runtime::serve_tls(listener, router, tls, options, shutdown).await; }
+  - |
     use std::io::serve;
     fn f() { serve(x); }
   - |

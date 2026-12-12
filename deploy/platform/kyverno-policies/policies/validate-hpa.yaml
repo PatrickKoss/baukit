@@ -12,7 +12,8 @@ metadata:
       or every Flux reconcile resets the HPA's count. The API server defaults replicas before
       admission, and an Update manager such as Helm owns the defaulted value from the create on.
       In the cluster the rule therefore denies a server-side apply that owns spec.replicas and an
-      update of the main resource that changes it; only the scale subresource may. A rendered manifest has no field owners, so offline the field must be
+      update of the main resource that changes it; only the scale subresource may, and Flagger, which
+      scales a canary's target and primary through the main resource. A rendered manifest has no field owners, so offline the field must be
       absent. An HPA keeps minReplicas at one or more and maxReplicas at least minReplicas; one
       replica is allowed.
 spec:
@@ -57,6 +58,7 @@ spec:
     - name: resetsReplicas
       expression: >-
         request.operation == "UPDATE" && oldObject != null &&
+        request.?userInfo.?username.orValue("") != "system:serviceaccount:flagger-system:flagger" &&
         object.spec.?replicas.orValue(1) != oldObject.spec.?replicas.orValue(1)
   validations:
     - expression: "!variables.targeted || !(variables.ownsReplicas || variables.resetsReplicas)"

@@ -12,6 +12,12 @@ timeout ends them with errors.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=waiting-clients expect="> 0"
+max by (namespace, pod, database) (cnpg_pgbouncer_pools_cl_waiting)
+```
+
 ```promql
 cnpg_pgbouncer_pools_cl_waiting{pod="<pod>"}
 cnpg_pgbouncer_pools_cl_active{pod="<pod>"}

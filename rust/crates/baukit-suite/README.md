@@ -71,9 +71,9 @@ Use `runtime` with a product-owned `SuitePeerClient` to omit the supplied delive
 
 ```toml
 # Domain and ports crates:
-baukit-suite = { version = "0.43", default-features = false }
+baukit-suite = { version = "0.44", default-features = false }
 # Product adapter crate:
-baukit-suite = { version = "0.43", features = ["http", "jobs", "delivery"] }
+baukit-suite = { version = "0.44", features = ["http", "jobs", "delivery"] }
 ```
 
 ## Product composition
@@ -165,7 +165,7 @@ port implementations and catalog constants:
 # impl ProductErasure for PostgresProfileErasure {
 #     async fn erase(
 #         &self,
-#         _connection: &mut PgConnection,
+#         _work: &mut baukit_erasure::PgUnitOfWork,
 #         _subject: &str,
 #     ) -> Result<(), sqlx::Error> {
 #         Ok(())

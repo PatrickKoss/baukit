@@ -92,6 +92,7 @@ pub async fn establish_principal<V: IdentityVerifier>(
     let token = bearer_token(request.headers());
     match authenticate(auth.verifier.as_ref(), token, AuthRejection::InvalidToken).await {
         Ok(principal) => {
+            baukit_core::capture::record_subject(principal.subject());
             request.extensions_mut().insert(principal);
             next.run(request).await
         }
@@ -193,6 +194,7 @@ impl<S: HasAuthState> FromRequestParts<S> for Principal {
             AuthRejection::Unauthenticated,
         )
         .await?;
+        baukit_core::capture::record_subject(principal.subject());
         parts.extensions.insert(principal.clone());
         Ok(principal)
     }

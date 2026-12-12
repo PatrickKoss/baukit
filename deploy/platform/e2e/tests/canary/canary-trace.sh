@@ -30,12 +30,13 @@ forward() {
   printf '%s\n' "$port"
 }
 
-# Usage: ready_pod WORKLOAD. Prints a Ready pod of that track, waiting while Flagger scales it up.
+# Usage: ready_pod WORKLOAD. Prints a Ready pod of that track that is not terminating, waiting while
+# Flagger scales it up. The canary pod of the previous promotion stays Ready through its preStop drain.
 ready_pod() {
   local deadline=$((SECONDS + 90)) pod
   until pod=$(kubectl -n "$namespace" get pods -l "baukit.dev/workload=$1" \
-    -o jsonpath='{range .items[*]}{.metadata.name} {.status.containerStatuses[0].ready}{"\n"}{end}' |
-    awk '$2 == "true" { print $1; exit }') && [[ -n $pod ]]; do
+    -o jsonpath='{range .items[*]}{.metadata.name} {.status.containerStatuses[0].ready} {.metadata.deletionTimestamp}{"\n"}{end}' |
+    awk '$2 == "true" && NF == 2 { print $1; exit }') && [[ -n $pod ]]; do
     ((SECONDS < deadline)) || { echo "no Ready pod for $1" >&2; kubectl -n "$namespace" get pods -o wide >&2; return 1; }
     sleep 2
   done

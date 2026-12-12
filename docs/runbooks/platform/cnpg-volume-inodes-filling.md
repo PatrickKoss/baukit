@@ -12,6 +12,12 @@ create files and fails writes, even with free space left.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=inode-usage expect="> 0.8"
+max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_inodes_used / kubelet_volume_stats_inodes)
+```
+
 ```bash
 kubectl -n <namespace> exec <pod> -c postgres -- df -i /var/lib/postgresql/data
 kubectl -n <namespace> exec <pod> -c postgres -- sh -c \

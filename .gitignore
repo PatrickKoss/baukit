@@ -40,3 +40,4 @@ examples/expo-sqlite-conformance/artifacts/
 typescript/packages/*/reports/
 mutants.out/
 mutants.out.old/
+.release-diff/

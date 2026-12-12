@@ -12,6 +12,14 @@ capacity-enforcing storage classes, which read the kubelet.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=pods-without-collector
+max by (namespace, pod) (kube_pod_info{created_by_kind="Cluster"})
+unless on (namespace, pod)
+cnpg_collector_up
+```
+
 ```bash
 kubectl -n <namespace> get pod <pod> -o wide
 kubectl -n <namespace> get podmonitor

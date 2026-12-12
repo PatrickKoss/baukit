@@ -5,10 +5,10 @@ import os
 import re
 import sys
 import tempfile
-import time
 import unittest
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 
 E2E = Path(__file__).resolve().parent
 PLATFORM = E2E.parent
@@ -219,12 +219,11 @@ class HeavySlotTests(unittest.TestCase):
             descriptor = os.open(slot, os.O_RDWR | os.O_CREAT, 0o600)
             fcntl.flock(descriptor, fcntl.LOCK_EX)
             process = self.start_hold(slot_dir)
-            time.sleep(1)
+            self.assertIn("Waiting for a free docker-heavy slot", process.stdout.readline())
             self.assertIsNone(process.poll(), "the lease returned while the only slot was held")
             os.close(descriptor)
             output, _ = process.communicate(timeout=20)
         self.assertEqual(process.returncode, 0)
-        self.assertIn("Waiting for a free docker-heavy slot", output)
         self.assertTrue(output.endswith(f"held={slot}\n"), output)
 
     def test_a_slot_held_by_the_gate_step_is_not_leased_again(self):
@@ -602,24 +601,61 @@ class ChartValuesSuiteTests(unittest.TestCase):
         self.assertNotIn("kind: HTTPRoute", rendered)
 
 
+ECHO_REQUESTS = """
+import requests from %(module)s;
+const counts = new Map();
+globalThis.ngx = {
+  shared: {
+    requests: {
+      incr: (key, delta, init) => counts.set(key, (counts.get(key) ?? init) + delta).get(key),
+      items: () => [...counts],
+    },
+  },
+};
+const answer = handler => {
+  let sent;
+  requests[handler]({ return: (status, body) => (sent = { status, body }) });
+  return sent;
+};
+console.log(JSON.stringify(%(handlers)s.map(answer)));
+"""
+
+
 class EchoImageTests(unittest.TestCase):
-    def metrics(self, conf):
-        body = re.search(
-            r'location = /metrics \{[^}]*return 200 "(.*)";', (E2E / "echo" / conf).read_text()
+    def answers(self, *handlers):
+        module = "data:text/javascript," + quote((E2E / "echo/requests.js").read_text())
+        script = ECHO_REQUESTS % {"module": json.dumps(module), "handlers": json.dumps(handlers)}
+        result = process_runner.run_process(
+            ["node", "--input-type=module", "-e", script],
+            capture_output=True,
+            text=True,
+            check=True,
         )
-        self.assertIsNotNone(body)
-        return dict(line.rsplit(" ", 1) for line in body.group(1).split("\\n") if line)
+        return json.loads(result.stdout)
+
+    def request_series(self, *handlers):
+        metrics = self.answers(*handlers, "metrics")[-1]["body"]
+        series = dict(line.rsplit(" ", 1) for line in metrics.splitlines())
+        return {name: int(value) for name, value in series.items() if "http_requests" in name}
+
+    def handlers(self, conf):
+        text = (E2E / "echo" / conf).read_text()
+        return dict(re.findall(r"location (?:= )?(\S+) \{[^}]*js_content requests\.(\w+);", text))
+
+    def test_an_echo_without_requests_publishes_no_request_series(self):
+        self.assertEqual(self.request_series(), {})
 
     def test_healthy_echo_counts_only_successes(self):
-        metrics = self.metrics("default.conf")
-        self.assertEqual(metrics['http_requests_total{status=\\"200\\"}'], "$msec")
-        self.assertEqual(metrics['http_requests_total{status=\\"500\\"}'], "0")
+        self.assertEqual(self.handlers("default.conf"), {"/": "ok", "/metrics": "metrics"})
+        self.assertEqual(self.answers("ok"), [{"status": 200, "body": "baukit e2e echo\n"}])
+        self.assertEqual(self.request_series("ok", "ok"), {'http_requests_total{status="200"}': 2})
 
     def test_faulty_echo_counts_only_failures(self):
-        metrics = self.metrics("faulty.conf")
-        self.assertEqual(metrics['http_requests_total{status=\\"200\\"}'], "0")
-        self.assertEqual(metrics['http_requests_total{status=\\"500\\"}'], "$msec")
-        self.assertIn('return 500 "baukit e2e echo fails', (E2E / "echo/faulty.conf").read_text())
+        self.assertEqual(self.handlers("faulty.conf"), {"/": "fail", "/metrics": "metrics"})
+        self.assertEqual(self.answers("fail"), [{"status": 500, "body": "baukit e2e echo fails\n"}])
+        self.assertEqual(
+            self.request_series("fail", "fail"), {'http_requests_total{status="500"}': 2}
+        )
 
 
 class SubnetTests(unittest.TestCase):

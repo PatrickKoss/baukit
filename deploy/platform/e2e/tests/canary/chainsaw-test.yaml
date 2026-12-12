@@ -5,11 +5,13 @@ metadata:
   name: canary
 spec:
   description: >-
-    The baukit-app chart with canary.enabled hands its API Deployment to Flagger. Flagger creates
+    The baukit-app chart with canary.enabled and autoscaling.enabled hands its API Deployment to Flagger. Flagger creates
     echo-api-primary, and the ServiceMonitor labels its series rollout="primary" and the canary's
-    rollout="canary". A new pod template whose metrics stay healthy is promoted to the primary. The
-    echo-faulty image answers 500 and counts only 500s, so the error-budget-burn gate, checked
-    first, halts the analysis twice and Flagger rolls it back, leaving the primary on the healthy image.
+    rollout="canary". The echo counts the requests it answers, and the first new pod template gets
+    requests only from the canary.traffic loadtester. It never answered a 5xx, and Flagger promotes
+    it. A second promotion runs under load through the edge and fails no request. The echo-faulty
+    image answers 500, so the loadtester's own requests trip the error-budget-burn gate, checked
+    first, twice and Flagger rolls it back, leaving the primary on the healthy image.
     The release attaches to its product Gateway (components/product-gateway) and Flagger's route keeps
     it after promotion. One client that floods the canary host over two connections gets 429s from the
     entrypoint rate limit and no more than one client's budget, while a route on the platform Gateway
@@ -33,12 +35,15 @@ spec:
             content: kubectl -n traefik delete gateway "$NAMESPACE" --ignore-not-found
         - script:
             content: kubectl -n observability delete networkpolicy "otlp-from-$NAMESPACE" --ignore-not-found
+        - script:
+            content: kubectl -n flagger-system delete networkpolicy "loadtester-in-$NAMESPACE" --ignore-not-found
       try:
         - script:
             timeout: 8m
             content: |
               set -eu
-              # The test namespace is not a tenant; admit its echo pods to the collector's OTLP port.
+              # The test namespace is not a tenant; admit its echo pods to the collector's OTLP port
+              # and Flagger to its loadtester, as flagger/network-policy.yaml does for tenants.
               kubectl -n observability apply -f - <<YAML
               apiVersion: networking.k8s.io/v1
               kind: NetworkPolicy
@@ -58,6 +63,29 @@ spec:
                             kubernetes.io/metadata.name: $NAMESPACE
                     ports:
                       - {protocol: TCP, port: 4318}
+              YAML
+              kubectl -n flagger-system apply -f - <<YAML
+              apiVersion: networking.k8s.io/v1
+              kind: NetworkPolicy
+              metadata:
+                name: loadtester-in-$NAMESPACE
+                labels:
+                  app.kubernetes.io/part-of: baukit-platform
+              spec:
+                podSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: flagger
+                policyTypes: [Egress]
+                egress:
+                  - to:
+                      - namespaceSelector:
+                          matchLabels:
+                            kubernetes.io/metadata.name: $NAMESPACE
+                        podSelector:
+                          matchLabels:
+                            app.kubernetes.io/name: loadtester
+                    ports:
+                      - {protocol: TCP, port: 8080}
               YAML
               bash ../../product-gateway.sh "$NAMESPACE" echo-canary.localhost echo-canary-web.localhost
               helm install echo ../../../../chart/baukit-app --namespace "$NAMESPACE" \
@@ -82,6 +110,16 @@ spec:
                     baukit.dev/workload: echo-api-primary
               status:
                 readyReplicas: 1
+        - assert:
+            resource:
+              apiVersion: autoscaling/v2
+              kind: HorizontalPodAutoscaler
+              metadata:
+                name: echo-api-primary
+              spec:
+                scaleTargetRef:
+                  kind: Deployment
+                  name: echo-api-primary
     - name: generated-route
       try:
         - script:
@@ -188,12 +226,15 @@ spec:
             timeout: 5m
             content: |
               set -eu
-              bash ../api-disruption/edge-load.sh start promote echo-canary.localhost 200
+              api=/api/v1/namespaces/observability/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1
+              query="count_over_time(http_requests_total%7Bnamespace%3D%22$NAMESPACE%22,status%3D~%225..%22%7D%5B1h%5D)"
+              errors=$(kubectl get --raw "$api/query?query=$query")
+              echo "$errors" | grep -q '"result":\[\]' || {
+                echo "the echo already has a 5xx series, so this promotion would prove nothing: $errors" >&2
+                exit 1
+              }
               helm upgrade echo ../../../../chart/baukit-app --namespace "$NAMESPACE" \
                 --values values.yaml --set podAnnotations.revision=healthy --wait --timeout 4m
-        - script:
-            timeout: 4m
-            content: bash canary-trace.sh "$NAMESPACE"
         - assert:
             resource:
               apiVersion: flagger.app/v1beta1
@@ -224,6 +265,43 @@ spec:
                   - name: ($namespace)
                     namespace: traefik
                     sectionName: api
+      catch:
+        - script:
+            content: |
+              kubectl -n "$NAMESPACE" get canary echo-api -o yaml
+              kubectl -n "$NAMESPACE" get events --field-selector involvedObject.kind=Canary
+              kubectl -n "$NAMESPACE" logs deployment/echo-loadtester --tail=200
+    - name: promotion-fails-no-request
+      try:
+        - script:
+            timeout: 5m
+            content: |
+              set -eu
+              bash ../api-disruption/edge-load.sh start promote echo-canary.localhost 240
+              helm upgrade echo ../../../../chart/baukit-app --namespace "$NAMESPACE" \
+                --values values.yaml --set podAnnotations.revision=under-load --wait --timeout 4m
+        - script:
+            timeout: 4m
+            content: bash canary-trace.sh "$NAMESPACE"
+        - assert:
+            resource:
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: echo-api-primary
+              spec:
+                template:
+                  metadata:
+                    annotations:
+                      revision: under-load
+        - assert:
+            resource:
+              apiVersion: flagger.app/v1beta1
+              kind: Canary
+              metadata:
+                name: echo-api
+              status:
+                phase: Succeeded
         - script:
             timeout: 6m
             content: bash ../api-disruption/edge-load.sh finish promote 0 100
@@ -232,6 +310,7 @@ spec:
             content: |
               kubectl -n "$NAMESPACE" get canary echo-api -o yaml
               kubectl -n "$NAMESPACE" get events --field-selector involvedObject.kind=Canary
+              kubectl -n "$NAMESPACE" logs deployment/echo-loadtester --tail=200
     - name: failing-canary-rolls-back
       try:
         - script:
@@ -239,7 +318,7 @@ spec:
             content: |
               set -eu
               helm upgrade echo ../../../../chart/baukit-app --namespace "$NAMESPACE" \
-                --values values.yaml --set podAnnotations.revision=healthy \
+                --values values.yaml --set podAnnotations.revision=faulty \
                 --set api.image.repository=localhost/baukit-e2e/echo-faulty --wait --timeout 4m
         - assert:
             resource:

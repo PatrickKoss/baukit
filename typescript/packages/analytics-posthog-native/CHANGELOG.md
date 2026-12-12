@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## 0.44.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.44.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/analytics-core@0.44.0
+  - @baukit/async@0.44.0
+
 ## 0.43.2
 
 ### Patch Changes

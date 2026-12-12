@@ -12,6 +12,12 @@ The dropped spans never reach Tempo. Traces from that window are missing or lack
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=failed-spans expect="> 0"
+sum by (namespace, pod, exporter) (increase(otelcol_exporter_send_failed_spans[10m]))
+```
+
 ```bash
 kubectl -n observability logs deployment/otel-collector --since=15m | grep -i -E 'export|retry|queue'
 kubectl -n observability get pods -l app.kubernetes.io/name=tempo -o wide

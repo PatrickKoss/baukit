@@ -305,7 +305,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "baukit-audit"
-version = "0.43.2"
+version = "0.44.0"
 dependencies = [
  "baukit-audit",
  "baukit-core",
@@ -328,7 +328,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-auth"
-version = "0.43.2"
+version = "0.44.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -358,6 +358,7 @@ dependencies = [
  "serde_json",
  "sqlx",
  "subtle",
+ "tempfile",
  "thiserror",
  "tokio",
  "tower",
@@ -370,7 +371,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-config"
-version = "0.43.2"
+version = "0.44.0"
 dependencies = [
  "baukit-core",
  "config",
@@ -383,7 +384,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-core"
-version = "0.43.2"
+version = "0.44.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -394,13 +395,14 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "tokio",
  "uuid",
  "zeroize",
 ]
 
 [[package]]
 name = "baukit-credential-vault"
-version = "0.43.2"
+version = "0.44.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -417,7 +419,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-data-subject"
-version = "0.43.2"
+version = "0.44.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -453,14 +455,18 @@ dependencies = [
 
 [[package]]
 name = "baukit-egress"
-version = "0.43.2"
+version = "0.44.0"
 dependencies = [
  "axum",
  "baukit-core",
+ "baukit-egress",
  "baukit-http",
  "baukit-resilience",
  "baukit-telemetry",
  "baukit-test",
+ "http",
+ "hyper",
+ "hyper-util",
  "metrics",
  "metrics-exporter-prometheus",
  "metrics-util",
@@ -469,10 +475,13 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror",
  "time",
  "tokio",
  "tokio-rustls",
+ "tonic",
+ "tower",
  "tracing",
  "tracing-subscriber",
  "url",
@@ -480,7 +489,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-erasure"
-version = "0.43.2"
+version = "0.44.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -489,6 +498,7 @@ dependencies = [
  "baukit-config",
  "baukit-core",
  "baukit-egress",
+ "baukit-erasure",
  "baukit-http",
  "baukit-jobs",
  "baukit-runtime",
@@ -518,7 +528,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-events"
-version = "0.43.2"
+version = "0.44.0"
 dependencies = [
  "jiff 1.0.0",
  "serde",
@@ -527,7 +537,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-flags"
-version = "0.43.2"
+version = "0.44.0"
 dependencies = [
  "baukit-egress",
  "baukit-telemetry",
@@ -547,8 +557,9 @@ dependencies = [
 
 [[package]]
 name = "baukit-http"
-version = "0.43.2"
+version = "0.44.0"
 dependencies = [
+ "aws-lc-rs",
  "axum",
  "baukit-config",
  "baukit-core",
@@ -557,6 +568,7 @@ dependencies = [
  "baukit-telemetry",
  "baukit-test",
  "insta",
+ "jiff 1.0.0",
  "metrics",
  "metrics-util",
  "opentelemetry",
@@ -564,6 +576,7 @@ dependencies = [
  "serde",
  "serde_html_form",
  "serde_json",
+ "tempfile",
  "thiserror",
  "time",
  "tokio",
@@ -578,7 +591,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-integrations"
-version = "0.43.2"
+version = "0.44.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -602,7 +615,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-jobs"
-version = "0.43.2"
+version = "0.44.0"
 dependencies = [
  "baukit-core",
  "baukit-egress",
@@ -632,7 +645,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-mcp"
-version = "0.43.2"
+version = "0.44.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -667,7 +680,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-openapi"
-version = "0.43.2"
+version = "0.44.0"
 dependencies = [
  "http",
  "serde",
@@ -679,7 +692,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-ops"
-version = "0.43.2"
+version = "0.44.0"
 dependencies = [
  "axum",
  "baukit-audit",
@@ -707,7 +720,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-push"
-version = "0.43.2"
+version = "0.44.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -735,7 +748,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-ratelimit"
-version = "0.43.2"
+version = "0.44.0"
 dependencies = [
  "axum",
  "baukit-auth",
@@ -759,7 +772,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-resilience"
-version = "0.43.2"
+version = "0.44.0"
 dependencies = [
  "baukit-core",
  "baukit-resilience",
@@ -772,19 +785,23 @@ dependencies = [
 
 [[package]]
 name = "baukit-runtime"
-version = "0.43.2"
+version = "0.44.0"
 dependencies = [
  "axum",
  "baukit-config",
  "baukit-core",
+ "baukit-runtime",
  "baukit-telemetry",
  "baukit-test",
  "hyper",
  "hyper-util",
  "metrics",
  "metrics-util",
+ "rcgen",
+ "rustls",
  "thiserror",
  "tokio",
+ "tokio-rustls",
  "tokio-util",
  "tower",
  "tracing",
@@ -793,8 +810,9 @@ dependencies = [
 
 [[package]]
 name = "baukit-sim"
-version = "0.43.2"
+version = "0.44.0"
 dependencies = [
+ "baukit-config",
  "baukit-core",
  "baukit-erasure",
  "baukit-jobs",
@@ -806,6 +824,7 @@ dependencies = [
  "hyper-util",
  "jiff 1.0.0",
  "serde_json",
+ "sqlx",
  "tempfile",
  "tokio",
  "turmoil",
@@ -814,7 +833,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-suite"
-version = "0.43.2"
+version = "0.44.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -859,7 +878,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-sync"
-version = "0.43.2"
+version = "0.44.0"
 dependencies = [
  "axum",
  "baukit-http",
@@ -885,7 +904,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-telemetry"
-version = "0.43.2"
+version = "0.44.0"
 dependencies = [
  "baukit-core",
  "baukit-telemetry",
@@ -910,12 +929,13 @@ dependencies = [
 
 [[package]]
 name = "baukit-test"
-version = "0.43.2"
+version = "0.44.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
  "base64 0.23.1",
  "baukit-auth",
+ "baukit-config",
  "baukit-core",
  "baukit-data-subject",
  "baukit-egress",
@@ -929,6 +949,7 @@ dependencies = [
  "baukit-suite",
  "baukit-telemetry",
  "baukit-trace",
+ "hyper-rustls",
  "jiff 1.0.0",
  "jiff-sqlx",
  "jsonschema",
@@ -939,7 +960,6 @@ dependencies = [
  "pem",
  "regex",
  "reqwest",
- "rustls",
  "serde",
  "serde_html_form",
  "serde_json",
@@ -958,7 +978,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-trace"
-version = "0.43.2"
+version = "0.44.0"
 dependencies = [
  "metrics",
  "metrics-util",
@@ -976,7 +996,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-trace-consumer-recipe"
-version = "0.43.2"
+version = "0.44.0"
 dependencies = [
  "baukit-trace",
  "tempfile",
@@ -984,7 +1004,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-twin-diff"
-version = "0.43.2"
+version = "0.44.0"
 dependencies = [
  "baukit-erasure",
  "baukit-sync",
@@ -1689,7 +1709,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2160,9 +2180,9 @@ dependencies = [
 
 [[package]]
 name = "hyper"
-version = "1.11.1"
+version = "1.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "27b501faa50e7a26c3d3560ca625132f4078a17771f4810baf70475ae48cbe43"
+checksum = "0b4103e2402359816f712c8d94e2258d6a1af36030e67bdec27448b22526eb0c"
 dependencies = [
  "atomic-waker",
  "bytes",
@@ -3560,7 +3580,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3697,9 +3717,9 @@ dependencies = [
 
 [[package]]
 name = "rcgen"
-version = "0.14.10"
+version = "0.14.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8774e05a7d0de114588e6a28fe7e71694b82614ed569d86d8b389dfbc98b8ad8"
+checksum = "583c44c2a24fa99b42f798a62fb22a13ec819d1d381d58a424453ebfda8e724e"
 dependencies = [
  "aws-lc-rs",
  "pem",
@@ -3962,14 +3982,14 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
 name = "rustls"
-version = "0.23.46"
+version = "0.23.49"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
+checksum = "4f50569e424c72a5b49c9f321ca3ecde65f8eb362d4e4c97d651575eb6bec11f"
 dependencies = [
  "aws-lc-rs",
  "once_cell",
@@ -4019,7 +4039,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4778,7 +4798,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -5015,9 +5035,9 @@ checksum = "7d56353a2a665ad0f41a421187180aab746c8c325620617ad883a99a1cbe66d2"
 
 [[package]]
 name = "tonic"
-version = "0.14.6"
+version = "0.14.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac2a5518c70fa84342385732db33fb3f44bc4cc748936eb5833d2df34d6445ef"
+checksum = "4afa42e3e9b8699a6306ba7dc44fb6f276300b0e1ea1a53f6e7a1571575c7673"
 dependencies = [
  "async-trait",
  "axum",
@@ -5036,6 +5056,7 @@ dependencies = [
  "sync_wrapper",
  "tokio",
  "tokio-stream",
+ "tokio-util",
  "tower",
  "tower-layer",
  "tower-service",
@@ -5431,9 +5452,9 @@ dependencies = [
 
 [[package]]
 name = "want"
-version = "0.3.1"
+version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bfa7760aed19e106de2c7c0b581b509f2f25d3dacaf737cb82ac61bc6d760b0e"
+checksum = "ec4cdd0dd910afe868b7ef477227d8d538b46b3075031afee8a9f2acb0a2ed0b"
 dependencies = [
  "try-lock",
 ]
@@ -5594,7 +5615,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

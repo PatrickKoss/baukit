@@ -7,7 +7,8 @@ spec:
   description: >-
     Every row of matrix.yaml gets a probe pod in its source namespace with its labels, and the TCP
     verdict to its destination must match. The three netpol-* tenant namespaces are created here and
-    get Kyverno's tenant defaults.
+    get Kyverno's tenant defaults. A listener in netpol-tenant carries the loadtester label that
+    Flagger's egress policy selects.
   timeouts:
     apply: 30s
     assert: 2m
@@ -104,6 +105,92 @@ spec:
               metadata:
                 name: default-deny
                 namespace: netpol-tenant-pg
+    - name: loadtester-listener
+      try:
+        - apply:
+            resource:
+              apiVersion: networking.k8s.io/v1
+              kind: NetworkPolicy
+              metadata:
+                name: loadtester
+                namespace: netpol-tenant
+              spec:
+                podSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: loadtester
+                policyTypes: [Ingress]
+                ingress:
+                  - from:
+                      - namespaceSelector:
+                          matchLabels:
+                            kubernetes.io/metadata.name: flagger-system
+                        podSelector:
+                          matchLabels:
+                            app.kubernetes.io/name: flagger
+                    ports:
+                      - {protocol: TCP, port: 8080}
+                      - {protocol: TCP, port: 9090}
+        - apply:
+            resource:
+              apiVersion: batch/v1
+              kind: Job
+              metadata:
+                name: loadtester
+                namespace: netpol-tenant
+                labels:
+                  app.kubernetes.io/name: loadtester
+                  app.kubernetes.io/part-of: e2e
+                  baukit.dev/process: loadtester
+              spec:
+                backoffLimit: 0
+                activeDeadlineSeconds: 1800
+                ttlSecondsAfterFinished: 60
+                template:
+                  metadata:
+                    labels:
+                      app.kubernetes.io/name: loadtester
+                  spec:
+                    restartPolicy: Never
+                    automountServiceAccountToken: false
+                    enableServiceLinks: false
+                    terminationGracePeriodSeconds: 0
+                    securityContext:
+                      runAsNonRoot: true
+                      runAsUser: 101
+                      runAsGroup: 101
+                      seccompProfile: {type: RuntimeDefault}
+                    containers:
+                      - name: listener
+                        image: localhost/baukit-e2e/echo:local
+                        imagePullPolicy: Never
+                        command: [nginx, -g, daemon off;]
+                        ports:
+                          - {name: http, containerPort: 8080}
+                          - {name: ops, containerPort: 9090}
+                        readinessProbe:
+                          httpGet: {path: /readyz, port: ops}
+                          periodSeconds: 2
+                        resources:
+                          requests: {cpu: 10m, memory: 32Mi, ephemeral-storage: 8Mi}
+                          limits: {memory: 32Mi, ephemeral-storage: 32Mi}
+                        securityContext:
+                          allowPrivilegeEscalation: false
+                          readOnlyRootFilesystem: true
+                          capabilities: {drop: [ALL]}
+                        volumeMounts:
+                          - {name: tmp, mountPath: /tmp}
+                    volumes:
+                      - name: tmp
+                        emptyDir: {sizeLimit: 8Mi}
+        - assert:
+            resource:
+              apiVersion: batch/v1
+              kind: Job
+              metadata:
+                name: loadtester
+                namespace: netpol-tenant
+              status:
+                ready: 1
     - name: probe-matrix
       try:
         - script:

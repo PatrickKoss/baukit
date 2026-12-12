@@ -30,3 +30,58 @@ product="{{ include "baukit-app.labelValue" .Values.product }}", service="{{ inc
 {{- fail "canary.enabled cannot apply route.rateLimitMiddleware: Flagger puts no Middleware on the HTTPRoute it writes" -}}
 {{- end -}}
 {{- end }}
+
+{{/* Name of the loadtester that sends requests to the canary pods. */}}
+{{- define "baukit-app.loadtesterName" -}}
+{{- printf "%s-loadtester" (include "baukit-app.fullname" .) -}}
+{{- end }}
+
+{{/* Port of the loadtester pods. deploy/platform/flagger/network-policy.yaml admits Flagger to this port only. */}}
+{{- define "baukit-app.loadtesterPort" -}}
+8080
+{{- end }}
+
+{{/* Selector labels of the loadtester. Without the release's app.kubernetes.io/name, the policies with additionalIngress and additionalEgress leave it out. */}}
+{{- define "baukit-app.loadtesterSelectorLabels" -}}
+app.kubernetes.io/name: loadtester
+app.kubernetes.io/instance: {{ .Release.Name }}
+baukit.dev/process: loadtester
+{{- end }}
+
+{{/* Labels of the loadtester resources. */}}
+{{- define "baukit-app.loadtesterLabels" -}}
+helm.sh/chart: {{ include "baukit-app.chart" . }}
+{{ include "baukit-app.loadtesterSelectorLabels" . }}
+app.kubernetes.io/component: loadtester
+app.kubernetes.io/part-of: {{ include "baukit-app.labelValue" .Values.product }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+baukit.dev/product: {{ include "baukit-app.labelValue" .Values.product }}
+{{- end }}
+
+{{/* Time limit of one traffic webhook: canary.metrics.interval of requests plus 30s. Go adds up the terms of a duration such as 1m30s. */}}
+{{- define "baukit-app.trafficTimeout" -}}
+{{- printf "%s30s" .Values.canary.metrics.interval -}}
+{{- end }}
+
+{{/* Canary webhook that sends requests for one metrics window and answers when they are done: (dict "root" $ "name" <name> "type" <hook>). hey exits 0 whatever the canary answers, so a 5xx reaches the metric checks. */}}
+{{- define "baukit-app.trafficWebhook" -}}
+{{- $root := .root -}}
+{{- $traffic := $root.Values.canary.traffic -}}
+- name: {{ .name }}
+  type: {{ .type }}
+  url: http://{{ include "baukit-app.loadtesterName" $root }}.{{ $root.Release.Namespace }}.svc.cluster.local/
+  timeout: {{ include "baukit-app.trafficTimeout" $root }}
+  metadata:
+    type: bash
+    logCmdOutput: "true"
+    cmd: >-
+      hey -z {{ $root.Values.canary.metrics.interval }} -c 1 -q {{ $traffic.requestsPerSecond }} -t 10 -disable-keepalive
+      'http://{{ include "baukit-app.canaryServiceName" $root }}-canary.{{ $root.Release.Namespace }}.svc.cluster.local:{{ $root.Values.service.port }}{{ $traffic.path }}'
+{{- end }}
+
+{{/* Refuse a loadtester that no Canary calls. */}}
+{{- define "baukit-app.assertTrafficValues" -}}
+{{- if not .Values.canary.enabled -}}
+{{- fail "canary.traffic.enabled needs canary.enabled=true, because only the Canary's webhooks start the traffic" -}}
+{{- end -}}
+{{- end }}

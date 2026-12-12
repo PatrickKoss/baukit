@@ -613,56 +613,6 @@ One of:
 Add a better evidence or acceptance command if the given one is weak.
 ```
 
-=== 3937 .agents/skills/baukit-simulation/SKILL.md
----
-name: baukit-simulation
-description: Write or extend a deterministic simulation with baukit-sim, where seeded schedules of steps, crashes and clock jumps run a service against in-memory fakes and check invariants after every choice, then replay a failing seed with BAUKIT_SIM_SEED. Use when a service has rules that must hold across interleavings, crashes or time (leases, sync cursors, retries, expiry), when `make sim` fails, or when a new store needs a fake the simulation can use.
----
-
-# Simulate a service with baukit-sim
-
-A simulation drives a service through many seeded schedules. Each choice steps an actor, crashes one or moves paused tokio time, and after every choice the simulation checks its invariants. One seed always makes the same choices, so a failure replays from its seed alone. The full reference is `docs/guide/simulation.md` in the Baukit checkout; this skill is the working order.
-
-A generated product already has one: `backend/tests/simulation.rs` runs `ItemService` on `InMemoryItemRepository` with writers and sync clients, and `make sim` runs it. Read it before you write a second one.
-
-## 1. Write an invariant
-
-- Name what must hold after any interleaving, in one sentence a reviewer can check: "a client that pulled to the end holds the owner's items", "at most one live lease per job", "a terminal row stays terminal".
-- Keep the expected state in the simulation itself, updated only when a call succeeds, and compare the store against it in `check`. Do not read the expectation back from the code under test.
-- A rule that a single call breaks (a write accepted after its lease ran out, a pull change at or before the cursor) is a `Violation` from `step`. A rule over the whole store goes in `check`, which runs after every choice.
-- Use `baukit_sim::ensure(holds, || message)` and put the values that differ into the message.
-
-## 2. Add a fake
-
-The simulation trusts the fake, so the fake must agree with the real adapter first.
-
-- Implement the port in memory next to the existing fake (`backend/crates/<app>-bin/src/memory.rs` holds `InMemoryItemRepository`). Key it the way the database keys it, owner first.
-- Hold it equal to PostgreSQL with a differential test like `backend/tests/adapter_vs_fake.rs`: one generated command stream against both, every output compared.
-- Take time from a `baukit_core::clock::Clock` port and randomness from `baukit_core::rng::Rng`. Inside a simulation pass `SimContext::clock()`, and take ids and random choices from `SimContext` (`below`, `index`, `chance`, `next_u64`). The system clock or `Uuid::now_v7` only stay safe where the order of the values never changes an answer.
-
-## 3. Wire the simulation
-
-- Implement `baukit_sim::Simulation`: `actors`, `setup`, `step(actor)`, `crash(actor)` (drop what the actor holds in memory, as a restart would) and `check`.
-- Run it from a `#[test]` with `run_env_seeds(&SimConfig::new("<name>"), 200, |_| MySim::new())`.
-- Register the file as a `[[test]]` of the `-bin` crate and add it to `make sim` when it is not `simulation.rs`.
-- Prove it bites: plant a bug in the fake (a delete that does not bump the revision, a filter with `<=` instead of `<`), run `make sim`, see it fail with a seed, then revert.
-
-## 4. Reproduce a seed
-
-A failure prints the step, the violation and the last choices, and ends in `reproduce with BAUKIT_SIM_SEED=<n>`.
-
-```sh
-BAUKIT_SIM_SEED=<n> make sim
-```
-
-Only that seed runs, with the same choices and times. Add a print or a breakpoint and run it again as often as needed. Fix the code, not the seed: when the fix lands, the same command passes. `BAUKIT_SIM_SEEDS=10000 make sim` runs more seeds before a release.
-
-## Verify
-
-- `make sim` passes, and a planted bug fails it with a seed that replays.
-- `cargo clippy --manifest-path backend/Cargo.toml --all-targets -- -D warnings` stays clean.
-- The differential test of every fake the simulation uses passes with `--include-ignored`.
-
 === 32 .cargo/config.toml
 [net]
 git-fetch-with-cli = true
@@ -1282,56 +1232,6 @@ One of:
 Add a better evidence or acceptance command if the given one is weak.
 ```
 
-=== 3937 .claude/skills/baukit-simulation/SKILL.md
----
-name: baukit-simulation
-description: Write or extend a deterministic simulation with baukit-sim, where seeded schedules of steps, crashes and clock jumps run a service against in-memory fakes and check invariants after every choice, then replay a failing seed with BAUKIT_SIM_SEED. Use when a service has rules that must hold across interleavings, crashes or time (leases, sync cursors, retries, expiry), when `make sim` fails, or when a new store needs a fake the simulation can use.
----
-
-# Simulate a service with baukit-sim
-
-A simulation drives a service through many seeded schedules. Each choice steps an actor, crashes one or moves paused tokio time, and after every choice the simulation checks its invariants. One seed always makes the same choices, so a failure replays from its seed alone. The full reference is `docs/guide/simulation.md` in the Baukit checkout; this skill is the working order.
-
-A generated product already has one: `backend/tests/simulation.rs` runs `ItemService` on `InMemoryItemRepository` with writers and sync clients, and `make sim` runs it. Read it before you write a second one.
-
-## 1. Write an invariant
-
-- Name what must hold after any interleaving, in one sentence a reviewer can check: "a client that pulled to the end holds the owner's items", "at most one live lease per job", "a terminal row stays terminal".
-- Keep the expected state in the simulation itself, updated only when a call succeeds, and compare the store against it in `check`. Do not read the expectation back from the code under test.
-- A rule that a single call breaks (a write accepted after its lease ran out, a pull change at or before the cursor) is a `Violation` from `step`. A rule over the whole store goes in `check`, which runs after every choice.
-- Use `baukit_sim::ensure(holds, || message)` and put the values that differ into the message.
-
-## 2. Add a fake
-
-The simulation trusts the fake, so the fake must agree with the real adapter first.
-
-- Implement the port in memory next to the existing fake (`backend/crates/<app>-bin/src/memory.rs` holds `InMemoryItemRepository`). Key it the way the database keys it, owner first.
-- Hold it equal to PostgreSQL with a differential test like `backend/tests/adapter_vs_fake.rs`: one generated command stream against both, every output compared.
-- Take time from a `baukit_core::clock::Clock` port and randomness from `baukit_core::rng::Rng`. Inside a simulation pass `SimContext::clock()`, and take ids and random choices from `SimContext` (`below`, `index`, `chance`, `next_u64`). The system clock or `Uuid::now_v7` only stay safe where the order of the values never changes an answer.
-
-## 3. Wire the simulation
-
-- Implement `baukit_sim::Simulation`: `actors`, `setup`, `step(actor)`, `crash(actor)` (drop what the actor holds in memory, as a restart would) and `check`.
-- Run it from a `#[test]` with `run_env_seeds(&SimConfig::new("<name>"), 200, |_| MySim::new())`.
-- Register the file as a `[[test]]` of the `-bin` crate and add it to `make sim` when it is not `simulation.rs`.
-- Prove it bites: plant a bug in the fake (a delete that does not bump the revision, a filter with `<=` instead of `<`), run `make sim`, see it fail with a seed, then revert.
-
-## 4. Reproduce a seed
-
-A failure prints the step, the violation and the last choices, and ends in `reproduce with BAUKIT_SIM_SEED=<n>`.
-
-```sh
-BAUKIT_SIM_SEED=<n> make sim
-```
-
-Only that seed runs, with the same choices and times. Add a print or a breakpoint and run it again as often as needed. Fix the code, not the seed: when the fix lands, the same command passes. `BAUKIT_SIM_SEEDS=10000 make sim` runs more seeds before a release.
-
-## Verify
-
-- `make sim` passes, and a planted bug fails it with a seed that replays.
-- `cargo clippy --manifest-path backend/Cargo.toml --all-targets -- -D warnings` stays clean.
-- The differential test of every fake the simulation uses passes with `--include-ignored`.
-
 === 168 .dockerignore
 .git
 backend/target
@@ -1344,113 +1244,6 @@ web/.playwright-browsers
 web/dist
 web/playwright-report
 web/test-results
-
-=== 3331 .github/workflows/nightly.yml
-name: Nightly verification
-
-on:
-  schedule:
-    - cron: "17 2 * * *"
-  workflow_dispatch:
-
-permissions: {}
-
-concurrency:
-  group: nightly-${{ github.workflow }}
-  cancel-in-progress: false
-
-env:
-  CARGO_TERM_COLOR: always
-
-jobs:
-  proofs:
-    name: Every Kani harness and proof mutant
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    permissions:
-      contents: read # checkout
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: "1.100.0"
-      - name: Verify with 30 minutes per harness
-        env:
-          BAUKIT_KANI_HARNESS_SECONDS: 1800
-        run: sh scripts/quality-gate.sh --step kani
-      - run: sh scripts/quality-gate.sh --step proof-mutants
-
-  mutants:
-    name: Every cargo mutant, shard ${{ matrix.shard }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 360
-    permissions:
-      contents: read # checkout
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ["0/2", "1/2"]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: "1.100.0"
-      - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2.90.2
-        with:
-          tool: cargo-nextest,cargo-mutants@27.1.0
-      - env:
-          BAUKIT_MUTANTS_SHARD: ${{ matrix.shard }}
-        run: sh scripts/quality-gate.sh --step mutants-full
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: always() && github.ref == 'refs/heads/main' && hashFiles('.mutants/timing.json') != ''
-        with:
-          path: .mutants/timing.json
-          key: mutants-timing-main-${{ github.run_id }}-${{ strategy.job-index }}
-
-  fuzz:
-    name: Fuzz every target for 10 minutes
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    permissions:
-      contents: read # checkout
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: nightly
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: "1.100.0"
-          components: rustfmt
-      - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2.90.2
-        with:
-          tool: cargo-fuzz@0.13.2
-      - env:
-          BAUKIT_FUZZ_SECONDS: 600
-        run: sh scripts/quality-gate.sh --step fuzz
-
-  simulation:
-    name: Every simulation seed up to 100000
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    permissions:
-      contents: read # checkout
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: "1.100.0"
-      - env:
-          BAUKIT_SIM_SEEDS: 100000
-        run: make sim-long
 
 === 1477 .github/workflows/promote.yml
 name: Promote
@@ -1653,20 +1446,20 @@ publish = false
 [workspace.dependencies]
 axum = "0.8.9"
 jiff = { version = "1.0.0", features = ["serde"] }
-baukit-core = "0.43.2"
-baukit-config = "0.43.2"
-baukit-egress = "0.43.2"
-baukit-flags = "0.43.2"
-baukit-http = "0.43.2"
-baukit-openapi = "0.43.2"
-baukit-ops = "0.43.2"
-baukit-ratelimit = "0.43.2"
-baukit-runtime = "0.43.2"
-baukit-sim = "0.43.2"
-baukit-sync = "0.43.2"
-baukit-telemetry = "0.43.2"
-baukit-test = "0.43.2"
-baukit-trace = "0.43.2"
+baukit-core = "0.44.0"
+baukit-config = "0.44.0"
+baukit-egress = "0.44.0"
+baukit-flags = "0.44.0"
+baukit-http = "0.44.0"
+baukit-openapi = "0.44.0"
+baukit-ops = "0.44.0"
+baukit-ratelimit = "0.44.0"
+baukit-runtime = "0.44.0"
+baukit-sim = "0.44.0"
+baukit-sync = "0.44.0"
+baukit-telemetry = "0.44.0"
+baukit-test = "0.44.0"
+baukit-trace = "0.44.0"
 url = "2.5.8"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -3786,7 +3579,7 @@ runbooks = "docs/runbooks"
 
 === 1430 baukit.toml
 schema_version = 1
-template_version = "0.43.2"
+template_version = "0.44.0"
 
 [app]
 name = "snapshot-app"
@@ -3836,7 +3629,7 @@ pwa = false
 
 [dependencies.baukit]
 source = "registry"
-version = "0.43.2"
+version = "0.44.0"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -3954,7 +3747,7 @@ spec:
   timeout: 2m
   url: https://github.com/PatrickKoss/baukit.git
   ref:
-    tag: v0.43.2
+    tag: v0.44.0
   ignore: |
     /*
     !/deploy/chart/baukit-app/
@@ -4531,12 +4324,12 @@ done.
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.43.2/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.43.2/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
-- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.43.2/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
-- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.43.2/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
-- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.43.2/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.43.2/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
+- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
+- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
+- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1079 docs/adr/0001-backend-boundaries.md
 # ADR 0001: Enforce hexagonal backend boundaries with Cargo crates
@@ -4885,7 +4678,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.43.2 --depth 1 \
+git clone --branch v0.44.0 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -5017,7 +4810,7 @@ increase(db_pool_acquire_timeouts_total{product="snapshot-app", environment="<en
 
 Page the snapshot-app owner if the ratio stays above 5% for 15 minutes after a rollback.
 
-=== 2695 docs/runbooks/canary-aborted.md
+=== 2847 docs/runbooks/canary-aborted.md
 # Canary aborted
 
 No alert links this page. Use it when Flagger rolled a canary back: the Canary shows `Failed`, the
@@ -5056,12 +4849,14 @@ The events name the metric and the value, such as `Halt advancement no values fo
 error-percent` or `Rolling back <release>-api failed checks threshold reached 5`.
 
 ```promql
-100 * sum(rate(http_requests_total{namespace="<namespace>", status=~"5..", pod=~"<release>-api-[a-z0-9]+-[a-z0-9]+"}[5m]))
-  / clamp_min(sum(rate(http_requests_total{namespace="<namespace>", pod=~"<release>-api-[a-z0-9]+-[a-z0-9]+"}[5m])), 0.001)
+100 * (sum(rate(http_requests_total{namespace="<namespace>", status=~"5..", pod=~"<release>-api-[a-z0-9]+-[a-z0-9]+"}[5m])) or on() vector(0))
+  / (sum(rate(http_requests_total{namespace="<namespace>", pod=~"<release>-api-[a-z0-9]+-[a-z0-9]+"}[5m])) > 0)
 ```
 
 `no values found` means the canary pods served no traffic or Prometheus did not scrape them, not
-that the release is bad. Check the ServiceMonitor and the loadtester before you blame the code.
+that the release is bad. Check the ServiceMonitor before you blame the code, and whether anything
+sends requests to the canary. The chart's `canary.traffic.enabled` does, and the log of
+`<release>-loadtester` shows how the canary answered.
 
 ## Fix
 
@@ -5643,22 +5438,22 @@ export default config;
     "test:coverage": "jest --ci --coverage"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.43.2",
-    "@baukit/analytics-core": "0.43.2",
-    "@baukit/api-runtime": "0.43.2",
-    "@baukit/data-contracts": "0.43.2",
-    "@baukit/navigation": "0.43.2",
-    "@baukit/ui-tokens": "0.43.2",
-    "@baukit/data-contracts-expo-sqlite": "0.43.2",
-    "@baukit/localization-core": "0.43.2",
-    "@baukit/preferences-core": "0.43.2",
-    "@baukit/analytics-posthog-native": "0.43.2",
-    "@baukit/purchases-core": "0.43.2",
-    "@baukit/purchases-revenuecat": "0.43.2",
-    "@baukit/telemetry-native": "0.43.2",
-    "@baukit/async": "0.43.2",
-    "@baukit/type-guards": "0.43.2",
-    "@baukit/flags-core": "0.43.2",
+    "@baukit/a11y-core": "0.44.0",
+    "@baukit/analytics-core": "0.44.0",
+    "@baukit/api-runtime": "0.44.0",
+    "@baukit/data-contracts": "0.44.0",
+    "@baukit/navigation": "0.44.0",
+    "@baukit/ui-tokens": "0.44.0",
+    "@baukit/data-contracts-expo-sqlite": "0.44.0",
+    "@baukit/localization-core": "0.44.0",
+    "@baukit/preferences-core": "0.44.0",
+    "@baukit/analytics-posthog-native": "0.44.0",
+    "@baukit/purchases-core": "0.44.0",
+    "@baukit/purchases-revenuecat": "0.44.0",
+    "@baukit/telemetry-native": "0.44.0",
+    "@baukit/async": "0.44.0",
+    "@baukit/type-guards": "0.44.0",
+    "@baukit/flags-core": "0.44.0",
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "57.0.33",
     "expo-constants": "catalog:",
@@ -5681,8 +5476,8 @@ export default config;
     "react-native-worklets": "0.10.1"
   },
   "devDependencies": {
-    "@baukit/csp": "0.43.2",
-    "@baukit/eslint-config": "0.43.2",
+    "@baukit/csp": "0.44.0",
+    "@baukit/eslint-config": "0.44.0",
     "@jest/globals": "29.7.0",
     "@testing-library/react-native": "14.0.1",
     "@types/node": "26.6.4",
@@ -9138,7 +8933,7 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "S", "PL"]
 "**/scripts/pkce-login.py" = ["S310"]
 "**/scripts/reconcile_keycloak.py" = ["S310"]
 
-=== 956 scripts/check-migrations-immutable.sh
+=== 1155 scripts/check-migrations-immutable.sh
 #!/bin/sh
 set -eu
 
@@ -9158,14 +8953,20 @@ for revision in "$base_revision" "$head_revision"; do
   fi
 done
 
-changed_migrations=$(
+changed_since_base() {
   git -C "$repository_root" diff \
     --no-renames \
     --name-only \
     --diff-filter=MDT \
     "$base_revision" \
-    "$head_revision" \
+    "$@" \
     -- backend/migrations
+}
+
+committed_changes=$(changed_since_base "$head_revision")
+working_tree_changes=$(changed_since_base)
+changed_migrations=$(
+  printf '%s\n' "$committed_changes" "$working_tree_changes" | sed '/^$/d' | sort -u
 )
 
 if [ -n "$changed_migrations" ]; then
@@ -9177,7 +8978,7 @@ fi
 
 echo "migration immutability check: existing migration files are unchanged"
 
-=== 2427 scripts/check-migrations-immutable.test.sh
+=== 3084 scripts/check-migrations-immutable.test.sh
 #!/bin/sh
 set -eu
 
@@ -9247,6 +9048,23 @@ rm "$case_repository/$migration_path"
 git -C "$case_repository" add "$migration_path"
 git -C "$case_repository" commit --quiet -m "delete migration"
 expect_failure "$migration_path" "$case_repository" "$case_base"
+
+create_repository uncommitted_edit
+printf '%s\n' 'CREATE TABLE example (id bigint);' > "$case_repository/$migration_path"
+expect_failure "$migration_path" "$case_repository" "$case_base"
+
+create_repository staged_edit
+printf '%s\n' 'CREATE TABLE example (id bigint);' > "$case_repository/$migration_path"
+git -C "$case_repository" add "$migration_path"
+expect_failure "$migration_path" "$case_repository" "$case_base"
+
+create_repository untracked
+printf '%s\n' 'CREATE TABLE another_example (id integer);' \
+  > "$case_repository/backend/migrations/20260102000000_another_example.sql"
+(
+  cd "$case_repository"
+  sh "$guard" "$case_base" HEAD >/dev/null
+)
 
 echo "migration immutability tests: passed"
 
@@ -9759,9 +9577,12 @@ class SurvivorPolicyTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 1068 scripts/openapi-client.sh
+=== 1285 scripts/openapi-client.sh
 #!/bin/sh
 set -eu
+
+repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$repository_root"
 
 schema=$(python3 - <<'PY'
 import tomllib
@@ -9788,10 +9609,11 @@ if [ -z "$consumers" ]; then
   exit 1
 fi
 
+pnpm_package=$(python3 -c 'import json; print(json.load(open("web/package.json"))["packageManager"].split("+")[0])')
 for output in $consumers; do
   mkdir -p "$(dirname "$output")"
   if command -v corepack >/dev/null 2>&1; then
-    corepack pnpm dlx openapi-typescript@7.13.0 "$schema" -o "$output"
+    corepack "$pnpm_package" dlx openapi-typescript@7.13.0 "$schema" -o "$output"
   elif command -v npx >/dev/null 2>&1; then
     npx --yes openapi-typescript@7.13.0 "$schema" -o "$output"
   else
@@ -9804,11 +9626,15 @@ for output in $consumers; do
   rm "$marked"
 done
 
-=== 122 scripts/openapi.sh
+=== 307 scripts/openapi.sh
 #!/bin/sh
 set -eu
 
-cargo run --manifest-path backend/Cargo.toml -p snapshot-app-bin --bin openapi -- backend/openapi.json
+repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$repository_root"
+
+schema=$(python3 -c 'import tomllib; print(tomllib.load(open("baukit.toml", "rb"))["openapi"]["schema"])')
+cargo run --manifest-path backend/Cargo.toml -p snapshot-app-bin --bin openapi -- "$schema"
 
 === 2524 scripts/osv-resolved-lock.py
 #!/usr/bin/env python3
@@ -10300,7 +10126,7 @@ fi
 gitops_commit_and_push "$repo_root" "chore(release): promote ${tag} to production" "$production_file"
 printf 'Promoted %s to production.\n' "$tag"
 
-=== 1924 scripts/reconcile-env.py
+=== 3210 scripts/reconcile-env.py
 #!/usr/bin/env python3
 
 import argparse
@@ -10343,20 +10169,52 @@ def stale_keys(example_path: Path, env_path: Path) -> list[str]:
     ]
 
 
+def fill(env_path: Path, key: str, value: str) -> bool:
+    current = env_path.read_bytes() if env_path.exists() else b""
+    lines = current.splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        match = ASSIGNMENT.match(line)
+        if match is None or match.group(1) != key.encode():
+            continue
+        if line[match.end() :].strip() not in (b"", b'""', b"''"):
+            return False
+        ending = line[len(line.rstrip(b"\r\n")) :]
+        lines[index] = line[: match.end()] + value.encode() + ending
+        env_path.write_bytes(b"".join(lines))
+        return True
+    separator = b"" if not current or current.endswith((b"\n", b"\r")) else b"\n"
+    env_path.write_bytes(current + separator + f"{key}={value}\n".encode())
+    return True
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Append assignments missing from a local environment file."
     )
     parser.add_argument("example", type=Path)
     parser.add_argument("env", type=Path)
+    parser.add_argument(
+        "--fill",
+        metavar="KEY=VALUE",
+        help="set KEY in the environment file when it is absent or empty; EXAMPLE may be missing",
+    )
     args = parser.parse_args()
+    filled, _, value = (args.fill or "").partition("=")
+    if filled and not args.example.exists():
+        if fill(args.env, filled, value):
+            print(f"filled {filled}")
+        return
     for key in stale_keys(args.example, args.env):
+        if key == filled:
+            continue
         print(
             f"warning: {args.env} sets {key}, which {args.example} no longer lists",
             file=sys.stderr,
         )
     for key in reconcile(args.example, args.env):
         print(f"added {key}")
+    if filled and fill(args.env, filled, value):
+        print(f"filled {filled}")
 
 
 if __name__ == "__main__":
@@ -10446,160 +10304,6 @@ fi
 gitops_commit_and_push "$repo_root" "chore(release): pin ${tag} in testing" "$release_file"
 printf 'Released %s to testing.\n' "$tag"
 
-=== 3926 scripts/repo-lint.sh
-#!/bin/sh
-set -eu
-
-repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
-cd "$repository_root"
-
-usage() {
-  echo "usage: sh scripts/repo-lint.sh workflow-lint|secret-scan|osv|deny|python-lint|shell-lint" >&2
-  exit 2
-}
-
-in_git_repository() {
-  [ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$repository_root" ]
-}
-
-# Prints NUL-separated repository files matching the patterns, tracked or not, without ignored files.
-repository_files() {
-  if in_git_repository; then
-    git ls-files -z --cached --others --exclude-standard -- "$@"
-    return
-  fi
-  for pattern in "$@"; do
-    find . -name node_modules -prune -o -name target -prune -o -name .git -prune \
-      -o -type f -name "$pattern" -print0
-  done
-}
-
-has_files() {
-  [ -n "$(repository_files "$@" | tr -d '\0')" ]
-}
-
-# Prints files matching the patterns, one per line, without test fixtures, vendored code and node_modules.
-lockfiles() {
-  repository_files "$@" | tr '\0' '\n' | sed 's#^\./##' \
-    | grep -Ev '(^|/)(fixtures|vendor|node_modules)/' | sort
-}
-
-cargo_lockfiles() {
-  lockfiles '*Cargo.lock' | grep -E '(^|/)Cargo\.lock$' || true
-}
-
-js_lockfiles() {
-  lockfiles '*pnpm-lock.yaml' '*package-lock.json' \
-    | grep -E '(^|/)(pnpm-lock\.yaml|package-lock\.json)$' || true
-}
-
-# Prints backend/ when it has a Cargo.toml, then each other directory with a Cargo.toml next to a Cargo.lock.
-cargo_workspaces() {
-  if [ -f backend/Cargo.toml ]; then
-    echo backend
-  fi
-  cargo_lockfiles | while IFS= read -r lockfile; do
-    workspace=$(dirname -- "$lockfile")
-    if [ "$workspace" != backend ] && [ -f "$workspace/Cargo.toml" ]; then
-      echo "$workspace"
-    fi
-  done
-}
-
-workflow_lint() {
-  actionlint .github/workflows/*.yml
-  zizmor --offline --persona regular --config zizmor.yml .github/workflows
-}
-
-secret_scan() {
-  if in_git_repository && git rev-parse --verify HEAD >/dev/null 2>&1; then
-    gitleaks git --no-banner --redact .
-  else
-    gitleaks dir --no-banner --redact .
-  fi
-}
-
-osv() {
-  resolved=$(mktemp -d)
-  trap 'rm -rf "$resolved"' EXIT
-  set --
-  while IFS= read -r lockfile; do
-    [ -f "$lockfile" ] || continue
-    workspace=$(dirname -- "$lockfile")
-    if [ ! -f "$workspace/Cargo.toml" ]; then
-      set -- "$@" -L "$lockfile"
-      continue
-    fi
-    python3 scripts/osv-resolved-lock.py "$workspace/Cargo.toml" "$resolved/$workspace"
-    set -- "$@" -L "$resolved/$workspace/Cargo.lock"
-  done <<EOF
-$(cargo_lockfiles)
-EOF
-  while IFS= read -r lockfile; do
-    if [ -f "$lockfile" ]; then
-      set -- "$@" -L "$lockfile"
-    fi
-  done <<EOF
-$(js_lockfiles)
-EOF
-  if [ "$#" -eq 0 ]; then
-    echo "repo lint: no lockfile to scan"
-    return
-  fi
-  osv-scanner scan source --config osv-scanner.toml "$@"
-}
-
-deny() {
-  workspaces=$(cargo_workspaces)
-  if [ -z "$workspaces" ]; then
-    echo "repo lint: no Rust workspace to check"
-    return
-  fi
-  failed=""
-  while IFS= read -r workspace; do
-    config=backend/deny.toml
-    if [ -f "$workspace/deny.toml" ]; then
-      config=$workspace/deny.toml
-    fi
-    echo "repo lint: cargo deny $workspace with $config"
-    cargo deny --manifest-path "$workspace/Cargo.toml" --config "$config" check || failed="$failed $workspace"
-  done <<EOF
-$workspaces
-EOF
-  if [ -n "$failed" ]; then
-    echo "repo lint: cargo deny failed for:$failed" >&2
-    return 1
-  fi
-}
-
-python_lint() {
-  if ! has_files '*.py'; then
-    echo "repo lint: no Python files"
-    return
-  fi
-  repository_files '*.py' | xargs -0 ruff check --force-exclude
-  repository_files '*.py' | xargs -0 ruff format --check --force-exclude
-}
-
-shell_lint() {
-  if ! has_files '*.sh'; then
-    echo "repo lint: no shell scripts"
-    return
-  fi
-  repository_files '*.sh' | xargs -0 shellcheck
-}
-
-[ "$#" -eq 1 ] || usage
-case "$1" in
-  workflow-lint) workflow_lint ;;
-  secret-scan) secret_scan ;;
-  osv) osv ;;
-  deny) deny ;;
-  python-lint) python_lint ;;
-  shell-lint) shell_lint ;;
-  *) usage ;;
-esac
-
 === 1044 scripts/rust-toolchain-pin.test.py
 #!/usr/bin/env python3
 
@@ -10633,11 +10337,26 @@ class RustToolchainPinTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 560 scripts/setup.sh
+=== 1217 scripts/setup.sh
 #!/bin/sh
 set -eu
 
-repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
+
+cache_prefix=$(python3 - "$repository_root" <<'PY'
+import hashlib
+import os
+import sys
+import tomllib
+from pathlib import Path
+
+root = sys.argv[1]
+image = tomllib.loads(Path(root, "baukit.toml").read_text()).get("backend", {}).get("image", {})
+prefix = image.get("target_cache_prefix")
+checkout = hashlib.sha256(root.encode()).hexdigest()[:12]
+print(os.environ.get("CARGO_TARGET_CACHE_PREFIX") or (f"{prefix}-{checkout}" if prefix else ""))
+PY
+)
 
 found_example=false
 for example in "$repository_root/.env.example" "$repository_root/web/.env.example" "$repository_root/mobile/.env.example"; do
@@ -10648,6 +10367,12 @@ for example in "$repository_root/.env.example" "$repository_root/web/.env.exampl
   env_file=${example%.example}
   python3 "$repository_root/scripts/reconcile-env.py" "$example" "$env_file"
 done
+
+if [ -n "$cache_prefix" ]; then
+  python3 "$repository_root/scripts/reconcile-env.py" \
+    --fill "CARGO_TARGET_CACHE_PREFIX=$cache_prefix" \
+    "$repository_root/.env.example" "$repository_root/.env"
+fi
 
 if [ "$found_example" = "false" ]; then
   echo "setup: no .env.example files found"
@@ -11869,22 +11594,22 @@ add_header Referrer-Policy "no-referrer" always;
     "test:e2e": "pnpm run build:e2e && playwright test --config e2e/playwright.config.ts"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.43.2",
-    "@baukit/analytics-core": "0.43.2",
-    "@baukit/api-runtime": "0.43.2",
-    "@baukit/data-contracts": "0.43.2",
-    "@baukit/navigation": "0.43.2",
-    "@baukit/ui-tokens": "0.43.2",
-    "@baukit/telemetry-web": "0.43.2",
-    "@baukit/type-guards": "0.43.2",
-    "@baukit/flags-core": "0.43.2",
+    "@baukit/a11y-core": "0.44.0",
+    "@baukit/analytics-core": "0.44.0",
+    "@baukit/api-runtime": "0.44.0",
+    "@baukit/data-contracts": "0.44.0",
+    "@baukit/navigation": "0.44.0",
+    "@baukit/ui-tokens": "0.44.0",
+    "@baukit/telemetry-web": "0.44.0",
+    "@baukit/type-guards": "0.44.0",
+    "@baukit/flags-core": "0.44.0",
     "@tanstack/react-query": "5.104.1",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
   "devDependencies": {
-    "@baukit/csp": "0.43.2",
-    "@baukit/eslint-config": "0.43.2",
+    "@baukit/csp": "0.44.0",
+    "@baukit/eslint-config": "0.44.0",
     "@axe-core/playwright": "4.13.0",
     "@playwright/test": "1.63.0",
     "@testing-library/dom": "10.4.2",

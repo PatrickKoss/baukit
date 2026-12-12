@@ -41,8 +41,18 @@ BAUKIT_SIM_SEED=<n> make sim
 
 Only that seed runs, with the same choices and times. Add a print or a breakpoint and run it again as often as needed. Fix the code, not the seed: when the fix lands, the same command passes. `BAUKIT_SIM_SEEDS=10000 make sim` runs more seeds before a release.
 
+## 5. Reproduce from a cassette
+
+A bug seen on testing or staging reproduces from a cassette instead of a seed. `docs/guide/replay.md` in the Baukit checkout is the reference.
+
+- Turn on `[replay] capture = true` in that environment's config and send the failing request again with `x-baukit-capture: 1`. Production refuses to start with capture on.
+- Copy `<request id>.ndjson` from the cassette directory into the backend's test fixtures. It holds only redacted values, and it is gone after 7 days.
+- Load it with `baukit_test::replay::load(path, &redactor)`, using the same `[replay] key`, and call `baukit_test::replay::run(&cassette, &redactor, |setup| ...)`. Give `setup.transport` to every `GuardedClient` and `setup.clock` to the services that read time.
+- Assert `outcome.matches()` on the code before the fix and see it fail, then fix the code until it passes. A call the cassette has no recording for fails with `EgressError::Unrecorded` instead of reaching the network.
+
 ## Verify
 
 - `make sim` passes, and a planted bug fails it with a seed that replays.
+- A replay test from a cassette failed before the fix and passes after it.
 - `cargo clippy --manifest-path backend/Cargo.toml --all-targets -- -D warnings` stays clean.
 - The differential test of every fake the simulation uses passes with `--include-ignored`.
