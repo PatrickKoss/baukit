@@ -20,6 +20,9 @@ use crate::{
 /// its file in the secrets directory. A value from any other source never changes. Clones
 /// share the value, so an adapter keeps a clone and calls [`LiveSecret::current`] on each use.
 ///
+/// Only one field may read the file. A second one, such as a flattened map that collects every
+/// key, gets a placeholder instead of the value.
+///
 /// Deserialization rejects an empty or blank value.
 #[derive(Clone)]
 pub struct LiveSecret {
