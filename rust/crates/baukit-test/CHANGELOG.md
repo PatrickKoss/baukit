@@ -6,6 +6,8 @@ All notable changes to `baukit-test` are documented here.
 
 ## [0.44.0] - 2026-12-12
 
+- `PostgresTestOptions::with_stable_host_port` and `start_redis_with_stable_port` take a host port from 20000 to 29999. They took one from the ephemeral range, which Docker also assigns from, so a container started at the same time could bind it first and the fixture failed with `port is already allocated`.
+
 ## [0.43.2] - 2026-12-12
 
 ## [0.43.1] - 2026-12-12

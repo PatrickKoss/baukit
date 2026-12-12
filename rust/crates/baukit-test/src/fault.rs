@@ -1,4 +1,11 @@
-use std::{fmt, net::TcpListener, time::Duration};
+use std::{
+    fmt,
+    hash::{BuildHasher as _, RandomState},
+    io,
+    net::{Ipv4Addr, TcpListener},
+    ops::Range,
+    time::Duration,
+};
 
 use testcontainers::{ContainerAsync, GenericImage, core::ExecCommand};
 
@@ -12,6 +19,12 @@ const READY_POLL_INTERVAL: Duration = Duration::from_millis(200);
 
 /// Seconds Docker waits before it kills a stopped container: zero kills at once.
 const STOP_IMMEDIATELY: i32 = 0;
+
+/// Host ports for stable mappings, below the ephemeral range that the kernel and Docker assign from.
+const STABLE_HOST_PORTS: Range<u16> = 20_000..30_000;
+
+/// Random ports tried before the reservation fails.
+const RESERVE_ATTEMPTS: usize = 100;
 
 /// Failure while injecting or clearing a container fault.
 #[derive(Debug, thiserror::Error)]
@@ -43,10 +56,17 @@ pub enum FaultError {
 /// Reserves a free host port for a container that must keep its address across restarts.
 ///
 /// Docker assigns a new ephemeral port when a container with a dynamic mapping restarts, so
-/// a client holding the old URL could never reconnect.
-pub(crate) fn reserve_host_port() -> std::io::Result<u16> {
-    let listener = TcpListener::bind(("127.0.0.1", 0))?;
-    Ok(listener.local_addr()?.port())
+/// a client holding the old URL could never reconnect. The port stays outside the ephemeral
+/// range, so no dynamic mapping or outgoing connection takes it before the container binds it
+/// or while the container is stopped.
+pub(crate) fn reserve_host_port() -> io::Result<u16> {
+    let random = RandomState::new();
+    let span = u64::from(STABLE_HOST_PORTS.end - STABLE_HOST_PORTS.start);
+    (0..RESERVE_ATTEMPTS)
+        .filter_map(|attempt| u16::try_from(random.hash_one(attempt) % span).ok())
+        .map(|offset| STABLE_HOST_PORTS.start + offset)
+        .find(|port| TcpListener::bind((Ipv4Addr::UNSPECIFIED, *port)).is_ok())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::AddrInUse, "no free stable host port"))
 }
 
 struct ContainerFault<'a> {
@@ -244,12 +264,20 @@ impl<'a> RedisFault<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::reserve_host_port;
+    use super::{STABLE_HOST_PORTS, reserve_host_port};
 
     #[test]
-    fn reserved_port_is_free_again_after_reservation() {
+    fn reserved_port_is_free_and_outside_the_ephemeral_range() {
         let port = reserve_host_port().expect("free port");
-        assert_ne!(port, 0);
-        std::net::TcpListener::bind(("127.0.0.1", port)).expect("reserved port is released");
+        assert!(STABLE_HOST_PORTS.contains(&port), "{port}");
+        std::net::TcpListener::bind(("0.0.0.0", port)).expect("reserved port is released");
+    }
+
+    #[test]
+    fn reservations_do_not_repeat_one_port() {
+        let ports: std::collections::HashSet<u16> = (0..8)
+            .map(|_| reserve_host_port().expect("free port"))
+            .collect();
+        assert!(ports.len() > 1, "{ports:?}");
     }
 }
