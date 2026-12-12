@@ -32,6 +32,11 @@ order. `0008_baukit_jobs_running_key_index.sql` starts with `-- no-transaction` 
 index `CONCURRENTLY`. If your migration runner ignores that marker, run the file on its own. The crate README lists the extra steps for products that applied an older subset, and how
 to split `0004` on a large outbox.
 
+The table checks `updated_at >= created_at`, and the two values come from different pods. The crate
+writes the later of its own clock and `created_at`, so a worker whose clock is behind still claims.
+SQL of your own that updates `job_outbox` does the same:
+`updated_at = GREATEST($1, created_at)`.
+
 ## Enqueue in the domain transaction
 
 `PostgresJobStore::enqueue_in_transaction` writes the outbox row in a transaction the caller owns.
