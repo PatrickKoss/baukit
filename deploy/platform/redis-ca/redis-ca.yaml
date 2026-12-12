@@ -1,0 +1,45 @@
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: redis-ca-self-signed
+  namespace: cert-manager
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+    baukit.dev/component: redis
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: redis-ca
+  namespace: cert-manager
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+    baukit.dev/component: redis
+spec:
+  secretName: redis-ca
+  commonName: baukit redis ca
+  isCA: true
+  duration: 87600h
+  renewBefore: 8760h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    # A renewed CA keeps its key, so the certificates it signed before stay valid.
+    rotationPolicy: Never
+  issuerRef:
+    group: cert-manager.io
+    kind: Issuer
+    name: redis-ca-self-signed
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: redis-ca
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+    baukit.dev/component: redis
+spec:
+  ca:
+    secretName: redis-ca

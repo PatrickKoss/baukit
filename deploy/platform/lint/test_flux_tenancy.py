@@ -503,6 +503,30 @@ class TenantAggregatedRolesTest(unittest.TestCase):
             ],
         )
 
+    def test_the_reports_controller_reads_the_certificates_it_scans_but_no_secret(self) -> None:
+        role = next(
+            doc
+            for doc in by_kind(rendered(PLATFORM / "kyverno"), "ClusterRole")
+            if doc["metadata"]["name"] == "baukit-kyverno-cert-manager-view"
+        )
+        label = "rbac.kyverno.io/aggregate-to-reports-controller"
+        self.assertEqual(role["metadata"]["labels"][label], "true")
+        scanned = next(
+            doc
+            for doc in by_kind(rendered(PLATFORM / "kyverno-policies"), "ValidatingPolicy")
+            if doc["metadata"]["name"] == "restrict-tenant-client-certificates"
+        )["spec"]["matchConstraints"]["resourceRules"][0]
+        self.assertEqual(
+            role["rules"],
+            [
+                {
+                    "apiGroups": scanned["apiGroups"],
+                    "resources": sorted(scanned["resources"]),
+                    "verbs": VIEW_VERBS,
+                }
+            ],
+        )
+
     def test_no_other_base_aggregates_into_admin(self) -> None:
         for path in sorted(PLATFORM.glob("*/kustomization.yaml")):
             base = path.parent.name

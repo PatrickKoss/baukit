@@ -21,6 +21,8 @@ Settings that matter:
   background, cleanup and reports controllers.
 - `PolicyException` objects are accepted only in the `kyverno` namespace, which tenants cannot write.
 - the admission webhook timeout is 5 seconds (`--webhookTimeout=5`).
+- `cert-manager-rbac.yaml` lets the reports controller read Certificates and CertificateRequests, which
+  `restrict-tenant-client-certificates` scans in the background. It grants no access to Secrets.
 - the reports controller has 192Mi. Its background scan compiles every matching `ValidatingPolicy`
   and its exceptions again for each resource it scans (`ScanResource` in Kyverno's
   `pkg/controllers/report/utils/scanner.go`), and two workers do that at once. A heap profile showed

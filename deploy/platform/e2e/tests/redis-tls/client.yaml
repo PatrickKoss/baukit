@@ -1,0 +1,159 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: e2e-redis-cert
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+    baukit.dev/redis-client: "true"
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: v1.37
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: redis-client
+  namespace: e2e-redis-cert
+spec:
+  secretName: redis-client
+  commonName: e2e-redis-cert
+  # The shortest lifetime cert-manager signs. This renews the certificate every two minutes.
+  duration: 1h
+  renewBefore: 58m
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  usages:
+    - digital signature
+    - client auth
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: redis-ca
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: traffic
+  namespace: e2e-redis-cert
+data:
+  # new: every decision asks the Sentinels in turn for the master and opens a connection to it.
+  # held: every decision goes over one connection that stays open.
+  traffic.sh: |
+    #!/bin/sh
+    set -u
+    key=e2e-redis-cert:rl:$1
+    decision="return redis.call('INCRBY', KEYS[1], 1) > 0 and 'allowed'"
+    tls() {
+      redis-cli -t 5 --raw --tls --cacert /cert/ca.crt --cert /cert/tls.crt --key /cert/tls.key "$@"
+    }
+    master() {
+      for pod in redis-0 redis-1 redis-2; do
+        answer=$(tls -h "$pod.redis-headless.e2e-redis-tls.svc.cluster.local" -p 26379 \
+          SENTINEL get-master-addr-by-name mymaster 2>/dev/null | head -n 1)
+        case $answer in
+          redis-*) echo "$answer"; return ;;
+        esac
+      done
+    }
+    decide() {
+      tls -h "$(master)" EVAL "$decision" 1 "$key" 2>&1
+    }
+    # The network admits a new pod only after some seconds.
+    until [ "$(decide)" = allowed ]; do sleep 1; done
+    case $1 in
+      new)
+        while :; do
+          answer=$(decide)
+          [ "$answer" = allowed ] || answer="FAILED $(date -u +%T) $answer"
+          echo "$answer"
+          sleep 0.5
+        done
+        ;;
+      held)
+        while :; do
+          printf 'EVAL "%s" 1 %s\n' "$decision" "$key"
+          sleep 0.5
+        done | tls -h "$(master)" 2>&1 | while IFS= read -r answer; do
+          [ "$answer" = allowed ] || answer="FAILED $(date -u +%T) $answer"
+          echo "$answer"
+        done
+        ;;
+    esac
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: traffic
+  namespace: e2e-redis-cert
+  labels:
+    app.kubernetes.io/name: traffic
+    baukit.dev/redis-client: "true"
+spec:
+  automountServiceAccountToken: false
+  priorityClassName: platform-standard
+  terminationGracePeriodSeconds: 1
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 999
+    runAsGroup: 1000
+    fsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: new
+      image: redis:8.10.3-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/traffic.sh, new]
+      resources:
+        requests:
+          cpu: 20m
+          memory: 32Mi
+        limits:
+          memory: 32Mi
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
+        readOnlyRootFilesystem: true
+      volumeMounts:
+        - name: cert
+          mountPath: /cert
+          readOnly: true
+        - name: scripts
+          mountPath: /scripts
+          readOnly: true
+    - name: held
+      image: redis:8.10.3-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/traffic.sh, held]
+      resources:
+        requests:
+          cpu: 20m
+          memory: 32Mi
+        limits:
+          memory: 32Mi
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
+        readOnlyRootFilesystem: true
+      volumeMounts:
+        - name: cert
+          mountPath: /cert
+          readOnly: true
+        - name: scripts
+          mountPath: /scripts
+          readOnly: true
+  volumes:
+    - name: cert
+      secret:
+        secretName: redis-client
+        defaultMode: 0440
+    - name: scripts
+      configMap:
+        name: traffic
