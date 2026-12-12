@@ -24,34 +24,47 @@ print(next((item["udid"] for values in devices.values() for item in values if it
 ' "$device_name"
 }
 
-prepare() {
-  require_macos
-  command -v xcodebuild >/dev/null || { echo "qa: Xcode is required" >&2; exit 1; }
-  command -v pod >/dev/null || { echo "qa: CocoaPods is required" >&2; exit 1; }
-  command -v corepack >/dev/null || { echo "qa: Node.js with Corepack is required" >&2; exit 1; }
+# Newest runtime that supports a numbered iPhone; some runtimes list only special models.
+select_runtime_and_device_type() {
+  xcrun simctl list runtimes available -j | python3 -c '
+import json, re, sys
 
+def version(runtime):
+    return [int(part) for part in re.findall(r"\d+", runtime.get("version", "0"))]
+
+def iphone_number(device_type):
+    match = re.fullmatch(r"iPhone (\d+)", device_type["name"])
+    return int(match[1]) if match else 0
+
+runtimes = [
+    value for value in json.load(sys.stdin)["runtimes"]
+    if ".SimRuntime.iOS-" in value["identifier"]
+]
+if not runtimes:
+    sys.exit("qa: Xcode has no available iOS Simulator runtime; run: xcodebuild -downloadPlatform iOS")
+for runtime in sorted(runtimes, key=version, reverse=True):
+    newest = max(runtime.get("supportedDeviceTypes", []), key=iphone_number, default=None)
+    if newest and iphone_number(newest):
+        print(runtime["identifier"], newest["identifier"])
+        sys.exit()
+sys.exit("qa: no iOS Simulator runtime supports a numbered iPhone")
+'
+}
+
+# The flows need no window, so a Mac without a window server still runs them.
+show_window() {
+  open -a Simulator --args -CurrentDeviceUDID "$1" 2>/dev/null || open -a DeviceHub 2>/dev/null ||
+    echo "qa: the Simulator runs without a window" >&2
+}
+
+prepare() {
+  local selection
+  require_macos
   udid="$(find_device)"
   if [[ -z "$udid" ]]; then
-    runtime_id="$(xcrun simctl list runtimes -j | python3 -c '
-import json, re, sys
-runtimes = [
-    value for value in json.load(sys.stdin).get("runtimes", [])
-    if value.get("isAvailable") and ".SimRuntime.iOS-" in value.get("identifier", "")
-]
-def version(value):
-    return tuple(int(part) for part in re.findall(r"\d+", value.get("version", "0")))
-print(max(runtimes, key=version).get("identifier", "") if runtimes else "")
-')"
-    device_type="$(xcrun simctl list devicetypes -j | python3 -c '
-import json, sys
-devices = json.load(sys.stdin).get("devicetypes", [])
-preferred = next((item for item in devices if item.get("name") == "iPhone 16"), None)
-fallback = next((item for item in reversed(devices) if item.get("name", "").startswith("iPhone")), None)
-print((preferred or fallback or {}).get("identifier", ""))
-')"
-    [[ -n "$runtime_id" ]] || { echo "qa: Xcode has no available iOS Simulator runtime" >&2; exit 1; }
-    [[ -n "$device_type" ]] || { echo "qa: Xcode has no available iPhone device type" >&2; exit 1; }
-    udid="$(xcrun simctl create "$device_name" "$device_type" "$runtime_id")"
+    selection="$(select_runtime_and_device_type)"
+    udid="$(xcrun simctl create "$device_name" "${selection#* }" "${selection%% *}")"
+    echo "qa: created Simulator '$device_name' with ${selection#* } on ${selection%% *}"
   fi
 
   mkdir -p "$state_dir"
@@ -66,9 +79,9 @@ case "$action" in
   boot)
     prepare
     udid="$(<"$state_dir/ios-udid")"
-    open -a Simulator --args -CurrentDeviceUDID "$udid"
     xcrun simctl boot "$udid" >/dev/null 2>&1 || true
     xcrun simctl bootstatus "$udid" -b
+    show_window "$udid"
     touch "$state_dir/ios-owned"
     echo "qa: iOS Simulator booted ($udid)"
     ;;

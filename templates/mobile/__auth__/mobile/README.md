@@ -54,7 +54,7 @@ make e2e-ios-live       # Maestro against the open simulator
 make qa-ios-down
 ```
 
-Use `make e2e-android` or `make e2e-ios` for one disposable automated run. Mobile-only products expose the same targets through `make -C mobile`. Android supports Linux and macOS. iOS requires macOS, Xcode with a Simulator runtime, and CocoaPods. Maestro is required only for the `e2e-*` targets.
+Use `make e2e-android` or `make e2e-ios` for one disposable automated run. Mobile-only products expose the same targets through `make -C mobile`. Android supports Linux and macOS. iOS requires macOS; `make qa-ios-setup` prints every item the Mac still needs with its install command. On Android, Maestro is required only for the `e2e-*` targets.
 
 The generated `.maestro/smoke.yaml` signs in with the local test account{% if not context.auth_oidc %} through Keycloak{% endif %}, reaches the main screen and checks its `screen</>` marker. `.maestro/consent.yaml` persists analytics consent; delete it if your product has no consent screen. Add product critical paths beside it. QA state and logs live under `.qa/`; generated native projects and build output are ignored by Git. `qa-down` removes only the QA compose project's volumes.
 

@@ -85,6 +85,10 @@ cd "$mobile_dir"
 evidence_dir=""
 logcat_pids=()
 logcat_start_seconds=10
+ios_run_started="$state_dir/ios-run-started"
+ios_crash_reports="$HOME/Library/Logs/DiagnosticReports"
+# macOS writes a crash report after the app has exited.
+ios_crash_report_seconds="${BAUKIT_QA_IOS_CRASH_REPORT_SECONDS:-10}"
 
 fail_device() {
   mark_device_failed "$1"
@@ -95,7 +99,10 @@ mark_device_failed() { [[ -z "$evidence_dir" ]] || : > "$evidence_dir/$1.failed"
 
 start_device_evidence() {
   local device
-  [[ "$platform" == android ]] || return 0
+  if [[ "$platform" == ios ]]; then
+    : > "$ios_run_started"
+    return 0
+  fi
   evidence_dir="$(mktemp -d "$state_dir/logcat.XXXXXX")"
   for device in "${devices[@]}"; do
     python3 "$mobile_dir/scripts/qa/android-adb.py" "$adb" -s "$device" shell dumpsys package com.android.chrome \
@@ -159,10 +166,18 @@ finish_device_evidence() {
   return "$status"
 }
 
+check_ios_crashes() {
+  [[ "$platform" == ios ]] || return 0
+  sleep "$ios_crash_report_seconds"
+  python3 "$mobile_dir/scripts/qa/ios-app-crashes.py" \
+    "$ios_crash_reports" "$app_id" "${devices[0]}" "$ios_run_started" "$debug_dir"
+}
+
 finish_run() {
   local status=$?
   trap - EXIT
   finish_device_evidence "$status" || status=$?
+  check_ios_crashes || ((status != 0)) || status=1
   exit "$status"
 }
 

@@ -6225,7 +6225,7 @@ appId: ${APP_ID}
     clearState: true
 - runFlow: shared/sign-in.yaml
 
-=== 1453 mobile/Makefile
+=== 1568 mobile/Makefile
 .PHONY: qa-setup qa-android-setup qa-ios-setup qa-android-build qa-ios-build qa-android qa-ios e2e-mobile e2e-mobile-live e2e-android e2e-android-live e2e-ios e2e-ios-live qa-android-down qa-ios-down qa-down
 
 qa-setup: qa-android-setup
@@ -6234,6 +6234,7 @@ qa-android-setup:
 	bash scripts/qa/android-sdk.sh
 
 qa-ios-setup:
+	bash scripts/qa/ios-setup.sh
 	bash scripts/qa/ios-simulator.sh prepare
 
 qa-android-build: qa-android-setup
@@ -6267,8 +6268,10 @@ e2e-android:
 
 e2e-ios:
 	@set -eu; \
-		cleanup() { $(MAKE) --no-print-directory qa-ios-down; }; \
-		trap cleanup EXIT INT TERM; \
+		cleanup() { status=$$?; $(MAKE) --no-print-directory qa-ios-down || status=$$?; exit "$$status"; }; \
+		trap cleanup EXIT; \
+		trap 'exit 130' INT; \
+		trap 'exit 143' TERM; \
 		$(MAKE) --no-print-directory qa-ios; \
 		$(MAKE) --no-print-directory e2e-ios-live
 
@@ -7781,6 +7784,103 @@ services:
     ports: !override
       - '127.0.0.1:${BAUKIT_QA_KEYCLOAK_PORT:-18081}:8080'
 
+=== 1192 mobile/scripts/qa/install-maestro.sh
+#!/usr/bin/env bash
+# Installs the pinned Maestro for this user. `install-maestro.sh version` prints the pin.
+set -euo pipefail
+
+maestro_version=2.8.0
+maestro_sha256=b3e561161904fb391875ca5834d5b22cf0b01c052dd1b408ad83e30d8f8951b3
+install_dir="${MAESTRO_DIR:-$HOME/.maestro}"
+
+case "${1:-install}" in
+  version)
+    echo "$maestro_version"
+    exit 0
+    ;;
+  install) ;;
+  *)
+    echo "usage: $0 [install|version]" >&2
+    exit 2
+    ;;
+esac
+
+download_dir="$(mktemp -d)"
+trap 'rm -rf "$download_dir"' EXIT
+curl --fail --silent --show-error --location --retry 3 --output "$download_dir/maestro.zip" \
+  "https://github.com/mobile-dev-inc/Maestro/releases/download/cli-$maestro_version/maestro.zip"
+actual_sha256="$(shasum -a 256 "$download_dir/maestro.zip" | cut -d' ' -f1)"
+[[ "$actual_sha256" == "$maestro_sha256" ]] || {
+  echo "qa: maestro.zip has sha256 $actual_sha256, expected $maestro_sha256" >&2
+  exit 1
+}
+unzip -q "$download_dir/maestro.zip" -d "$download_dir"
+mkdir -p "$install_dir"
+rm -rf "$install_dir/bin" "$install_dir/lib"
+mv "$download_dir/maestro/bin" "$download_dir/maestro/lib" "$install_dir/"
+echo "qa: installed Maestro $maestro_version; add $install_dir/bin to PATH"
+
+=== 1903 mobile/scripts/qa/ios-app-crashes.py
+"""Fail when macOS wrote a crash report of the app under test during the run.
+
+Usage: ios-app-crashes.py REPORTS_DIR BUNDLE_ID UDID STARTED_FILE KEEP_DIR
+
+A report counts when it names BUNDLE_ID, comes from the Simulator UDID and is newer than
+STARTED_FILE. KEEP_DIR receives a copy. A start file that is missing fails, because the run then
+proves nothing.
+"""
+
+import json
+import shutil
+import sys
+from pathlib import Path
+
+USAGE_ERROR = 2
+ARGUMENT_COUNT = 5
+
+
+def is_app_report(path: Path, bundle_id: str, udid: str) -> bool:
+    header, _, body = path.read_text(encoding="utf-8", errors="replace").partition("\n")
+    try:
+        return json.loads(header).get("bundleID") == bundle_id and udid in body
+    except json.JSONDecodeError:
+        return False
+
+
+def app_reports(directory: Path, bundle_id: str, udid: str, since: float) -> list[Path]:
+    return sorted(
+        path
+        for path in directory.glob("*.ips")
+        if path.stat().st_mtime >= since and is_app_report(path, bundle_id, udid)
+    )
+
+
+def main(arguments: list[str]) -> int:
+    if len(arguments) != ARGUMENT_COUNT:
+        print(
+            f"usage: {sys.argv[0]} REPORTS_DIR BUNDLE_ID UDID STARTED_FILE KEEP_DIR",
+            file=sys.stderr,
+        )
+        return USAGE_ERROR
+    directory, bundle_id, udid, started, keep = arguments
+    try:
+        since = Path(started).stat().st_mtime
+    except OSError as error:
+        print(f"qa: cannot tell when the run started: {error}", file=sys.stderr)
+        return 1
+    reports = app_reports(Path(directory), bundle_id, udid, since)
+    if not reports:
+        return 0
+    Path(keep).mkdir(parents=True, exist_ok=True)
+    print(f"qa: {bundle_id} crashed during the run:", file=sys.stderr)
+    for report in reports:
+        print(f"qa: kept {shutil.copy(report, keep)}", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+
 === 1597 mobile/scripts/qa/ios-env.sh
 #!/usr/bin/env bash
 set -euo pipefail
@@ -7827,7 +7927,7 @@ xcrun simctl launch "$udid" "$qa_ios_bundle_id"
 echo "qa: iOS app ready on Simulator $udid"
 echo "qa: run 'make e2e-ios-live' or inspect Simulator, then 'make qa-ios-down'"
 
-=== 3143 mobile/scripts/qa/ios-simulator.sh
+=== 3263 mobile/scripts/qa/ios-simulator.sh
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -7854,34 +7954,47 @@ print(next((item["udid"] for values in devices.values() for item in values if it
 ' "$device_name"
 }
 
-prepare() {
-  require_macos
-  command -v xcodebuild >/dev/null || { echo "qa: Xcode is required" >&2; exit 1; }
-  command -v pod >/dev/null || { echo "qa: CocoaPods is required" >&2; exit 1; }
-  command -v corepack >/dev/null || { echo "qa: Node.js with Corepack is required" >&2; exit 1; }
+# Newest runtime that supports a numbered iPhone; some runtimes list only special models.
+select_runtime_and_device_type() {
+  xcrun simctl list runtimes available -j | python3 -c '
+import json, re, sys
 
+def version(runtime):
+    return [int(part) for part in re.findall(r"\d+", runtime.get("version", "0"))]
+
+def iphone_number(device_type):
+    match = re.fullmatch(r"iPhone (\d+)", device_type["name"])
+    return int(match[1]) if match else 0
+
+runtimes = [
+    value for value in json.load(sys.stdin)["runtimes"]
+    if ".SimRuntime.iOS-" in value["identifier"]
+]
+if not runtimes:
+    sys.exit("qa: Xcode has no available iOS Simulator runtime; run: xcodebuild -downloadPlatform iOS")
+for runtime in sorted(runtimes, key=version, reverse=True):
+    newest = max(runtime.get("supportedDeviceTypes", []), key=iphone_number, default=None)
+    if newest and iphone_number(newest):
+        print(runtime["identifier"], newest["identifier"])
+        sys.exit()
+sys.exit("qa: no iOS Simulator runtime supports a numbered iPhone")
+'
+}
+
+# The flows need no window, so a Mac without a window server still runs them.
+show_window() {
+  open -a Simulator --args -CurrentDeviceUDID "$1" 2>/dev/null || open -a DeviceHub 2>/dev/null ||
+    echo "qa: the Simulator runs without a window" >&2
+}
+
+prepare() {
+  local selection
+  require_macos
   udid="$(find_device)"
   if [[ -z "$udid" ]]; then
-    runtime_id="$(xcrun simctl list runtimes -j | python3 -c '
-import json, re, sys
-runtimes = [
-    value for value in json.load(sys.stdin).get("runtimes", [])
-    if value.get("isAvailable") and ".SimRuntime.iOS-" in value.get("identifier", "")
-]
-def version(value):
-    return tuple(int(part) for part in re.findall(r"\d+", value.get("version", "0")))
-print(max(runtimes, key=version).get("identifier", "") if runtimes else "")
-')"
-    device_type="$(xcrun simctl list devicetypes -j | python3 -c '
-import json, sys
-devices = json.load(sys.stdin).get("devicetypes", [])
-preferred = next((item for item in devices if item.get("name") == "iPhone 16"), None)
-fallback = next((item for item in reversed(devices) if item.get("name", "").startswith("iPhone")), None)
-print((preferred or fallback or {}).get("identifier", ""))
-')"
-    [[ -n "$runtime_id" ]] || { echo "qa: Xcode has no available iOS Simulator runtime" >&2; exit 1; }
-    [[ -n "$device_type" ]] || { echo "qa: Xcode has no available iPhone device type" >&2; exit 1; }
-    udid="$(xcrun simctl create "$device_name" "$device_type" "$runtime_id")"
+    selection="$(select_runtime_and_device_type)"
+    udid="$(xcrun simctl create "$device_name" "${selection#* }" "${selection%% *}")"
+    echo "qa: created Simulator '$device_name' with ${selection#* } on ${selection%% *}"
   fi
 
   mkdir -p "$state_dir"
@@ -7896,9 +8009,9 @@ case "$action" in
   boot)
     prepare
     udid="$(<"$state_dir/ios-udid")"
-    open -a Simulator --args -CurrentDeviceUDID "$udid"
     xcrun simctl boot "$udid" >/dev/null 2>&1 || true
     xcrun simctl bootstatus "$udid" -b
+    show_window "$udid"
     touch "$state_dir/ios-owned"
     echo "qa: iOS Simulator booted ($udid)"
     ;;

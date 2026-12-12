@@ -86,6 +86,7 @@ class AndroidQaTests(unittest.TestCase):
             "services.sh",
             "android-adb.py",
             "android-app-log.py",
+            "ios-app-crashes.py",
             "maestro-tags.py",
             "maestro-waits.py",
             "run-maestro.sh",
@@ -119,6 +120,7 @@ class AndroidQaTests(unittest.TestCase):
             "BAUKIT_QA_STOP_TIMEOUT_SECONDS": "0.5",
             "BAUKIT_QA_SKIP_BUILD": "1",
             "BAUKIT_QA_POLL_SECONDS": "0",
+            "BAUKIT_QA_IOS_CRASH_REPORT_SECONDS": "0",
             "BAUKIT_QA_ANDROID_MAX_LOAD_PER_CORE": "1000",
             "BAUKIT_QA_PROC_ROOT": str(self.root / "proc"),
         }
