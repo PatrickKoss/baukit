@@ -12,22 +12,23 @@ spec:
     address: http://kube-prometheus-stack-prometheus.observability.svc.cluster.local:9090
   query: |
     100 *
-    sum(rate(http_requests_total{
-      product="{{ variables.product }}",
-      service="{{ variables.product }}-api",
-      environment="{{ variables.environment }}",
-      rollout="canary",
-      status=~"5.."
-    }[{{ interval }}]))
+    (
+      sum(rate(http_requests_total{
+        product="{{ variables.product }}",
+        service="{{ variables.product }}-api",
+        environment="{{ variables.environment }}",
+        rollout="canary",
+        status=~"5.."
+      }[{{ interval }}])) or on() vector(0)
+    )
     /
-    clamp_min(
+    (
       sum(rate(http_requests_total{
         product="{{ variables.product }}",
         service="{{ variables.product }}-api",
         environment="{{ variables.environment }}",
         rollout="canary"
-      }[{{ interval }}])),
-      0.001
+      }[{{ interval }}])) > 0
     )
 ---
 apiVersion: flagger.app/v1beta1
@@ -46,22 +47,23 @@ spec:
   # budget. 14.4 is the fast-burn page threshold of the shared SLO alerts.
   query: |
     (
-      sum(rate(http_requests_total{
-        product="{{ variables.product }}",
-        service="{{ variables.product }}-api",
-        environment="{{ variables.environment }}",
-        rollout="canary",
-        status=~"5.."
-      }[{{ interval }}]))
+      (
+        sum(rate(http_requests_total{
+          product="{{ variables.product }}",
+          service="{{ variables.product }}-api",
+          environment="{{ variables.environment }}",
+          rollout="canary",
+          status=~"5.."
+        }[{{ interval }}])) or on() vector(0)
+      )
       /
-      clamp_min(
+      (
         sum(rate(http_requests_total{
           product="{{ variables.product }}",
           service="{{ variables.product }}-api",
           environment="{{ variables.environment }}",
           rollout="canary"
-        }[{{ interval }}])),
-        0.001
+        }[{{ interval }}])) > 0
       )
     ) / (1 - {{ variables.objective }})
 ---
@@ -135,15 +137,17 @@ spec:
     type: prometheus
     address: http://kube-prometheus-stack-prometheus.observability.svc.cluster.local:9090
   query: |
-    histogram_quantile(
-      0.95,
-      sum by (le) (
-        rate(worker_job_duration_seconds_bucket{
-          product="{{ variables.product }}",
-          service="{{ variables.product }}-worker",
-          environment="{{ variables.environment }}"
-        }[5m])
-      )
+    (
+      histogram_quantile(
+        0.95,
+        sum by (le) (
+          rate(worker_job_duration_seconds_bucket{
+            product="{{ variables.product }}",
+            service="{{ variables.product }}-worker",
+            environment="{{ variables.environment }}"
+          }[5m])
+        )
+      ) >= 0
     ) or on() vector(0)
 ---
 apiVersion: flagger.app/v1beta1

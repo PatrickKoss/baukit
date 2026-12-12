@@ -17,9 +17,9 @@ spec:
   # slo.availability.objective.
   query: |
     (
-      sum(rate(http_requests_total{ {{- $selector }}, status=~"5.."}[{{ $interval }}]))
+      (sum(rate(http_requests_total{ {{- $selector }}, status=~"5.."}[{{ $interval }}])) or on() vector(0))
       /
-      clamp_min(sum(rate(http_requests_total{ {{- $selector }}}[{{ $interval }}])), 0.001)
+      (sum(rate(http_requests_total{ {{- $selector }}}[{{ $interval }}])) > 0)
     ) / (1 - {{ .Values.slo.availability.objective }})
 ---
 apiVersion: flagger.app/v1beta1
@@ -35,9 +35,9 @@ spec:
   # The query of flagger-system/baukit-http-error-percent with the release's identity.
   query: |
     100 *
-    sum(rate(http_requests_total{ {{- $selector }}, status=~"5.."}[{{ $interval }}]))
+    (sum(rate(http_requests_total{ {{- $selector }}, status=~"5.."}[{{ $interval }}])) or on() vector(0))
     /
-    clamp_min(sum(rate(http_requests_total{ {{- $selector }}}[{{ $interval }}])), 0.001)
+    (sum(rate(http_requests_total{ {{- $selector }}}[{{ $interval }}])) > 0)
 ---
 apiVersion: flagger.app/v1beta1
 kind: MetricTemplate
