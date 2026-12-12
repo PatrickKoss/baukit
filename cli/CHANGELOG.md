@@ -9,6 +9,7 @@
 - `baukit_test::replay::run` replays a cassette's inbound request against an app built with the cassette's egress answers and a `SimClock` at the recorded time, and compares status and redacted body hash.
 - `baukit-auth` records the verified subject in the cassette. `baukit_erasure::CassetteErasure` and `CaptureLayer::erase_subject` delete a subject's cassettes in the erasure run.
 - Generated products list the `replay` purpose in `data-inventory.toml`. The guide gains `docs/guide/replay.md`, and the `baukit-simulation` skill gains "reproduce from a cassette".
+- The `rust-raw-net-client` finding names `baukit_egress::GuardedConnector` for raw TCP tunnels and `baukit_egress::UnixSocketChannel` for gRPC over a unix-domain socket. Both pass the rule, and `tonic` channels stay flagged.
 
 ## [0.43.1] - 2026-12-12
 

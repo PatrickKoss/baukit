@@ -67,7 +67,8 @@ count drops, lower the max (see "Lowering the budget").
 - `rust-raw-redis`: the `redis` crate outside the baukit-ratelimit store and `adapters/`. Put the calls in an
   adapter.
 - `rust-raw-net-client`: `TcpStream::connect`, a `hyper` client or a `tonic` channel outside baukit-egress.
-  Call out through `baukit_egress::GuardedClient`.
+  Call out through `baukit_egress::GuardedClient`, open raw tunnels with `GuardedConnector`, and reach a local
+  gRPC daemon with `UnixSocketChannel`.
 - `rust-sql-format`: `format!` builds SQL from a value. Bind it with `$1` and `.bind(value)`. Only
   SCREAMING_CASE constants may be interpolated.
 - `rust-sql-unscoped-by-id` (hint): `WHERE id = $1` alone. Add the owner: `WHERE owner_id = $1 AND id = $2`,
