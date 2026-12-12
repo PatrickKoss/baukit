@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.43.2] - 2026-12-12
+
 - The local overlay disables the upstream `KubePersistentVolumeFillingUp` and `KubePersistentVolumeInodesFillingUp` alerts through `defaultRules.disabled`. On k3s `local-path` storage the kubelet reports the host filesystem for every PVC, so both alerts tracked the host disk. The Hetzner overlay keeps them, as its volumes are `hcloud-volumes` CSI volumes, and so does the baremetal overlay. `lint/test_pv_fill_alerts.py` checks both sides.
 - The PolicyException budget in `lint/budget.toml` counts only the exceptions baukit ships: those declared in files under `deploy/platform/` outside `overlays/` and `lint/`. A consumer overlay's own exceptions no longer push the count over the budget.
 - Upgrade note: the flux-system Kustomization applies the Flux ClusterRoles and creates the `kyverno-policies` Kustomization, so it cannot depend on it. When an upgrade changes both the Flux version and `delivery-controller-rbac`, run `flux reconcile kustomization <overlay>-kyverno-policies --with-source` before the flux-system reconcile. Otherwise `restrict-wildcard-rbac` rejects the new ClusterRoles until the exception lands, and `BaukitKyvernoPolicyFailuresRising` can fire once.

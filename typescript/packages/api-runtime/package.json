@@ -1,6 +1,6 @@
 {
   "name": "@baukit/api-runtime",
-  "version": "0.43.1",
+  "version": "0.43.2",
   "description": "Shared client-side behavior for product APIs: environment selection, auth and request-ID headers, trace propagation, normalized errors, and safe retries.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -74,8 +74,8 @@
     "whatwg-fetch": "3.6.20"
   },
   "dependencies": {
-    "@baukit/async": "^0.43.1",
-    "@baukit/type-guards": "^0.43.1",
+    "@baukit/async": "^0.43.2",
+    "@baukit/type-guards": "^0.43.2",
     "openapi-fetch": "^0.17.0"
   }
 }

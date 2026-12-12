@@ -4,6 +4,8 @@ All notable changes to `baukit-core` are documented here.
 
 ## [Unreleased]
 
+## [0.43.2] - 2026-12-12
+
 ## [0.43.1] - 2026-12-12
 
 - Release: 0.43.0 reached npm and GitHub but not crates.io. `cargo package` rejected the unpublished `baukit-twin-diff` tool for a path dependency without a version, so 0.43.1 is the first 0.43 release of every crate. The workspace requires `serde` 1.0.230, because crates.io yanked 1.0.229.
