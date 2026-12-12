@@ -58,6 +58,36 @@ class ReconcileEnvTest(unittest.TestCase):
             self.assertNotIn("secret-value", completed.stderr)
             self.assertEqual(env.read_bytes(), original)
 
+    def test_cli_fills_an_absent_or_empty_key_and_keeps_a_chosen_value(self) -> None:
+        for example, before, after in (
+            (None, None, b"PREFIX=demo\n"),
+            (None, b"OTHER=1", b"OTHER=1\nPREFIX=demo\n"),
+            (b"PREFIX=\n", None, b"PREFIX=demo\n"),
+            (b"OTHER=1\n", b"PREFIX=\r\nOTHER=2\n", b"PREFIX=demo\r\nOTHER=2\n"),
+            (b"OTHER=1\n", b"export PREFIX=mine\nOTHER=2\n", b"export PREFIX=mine\nOTHER=2\n"),
+        ):
+            with (
+                self.subTest(example=example, before=before),
+                tempfile.TemporaryDirectory() as name,
+            ):
+                example_path = Path(name) / ".env.example"
+                env = Path(name) / ".env"
+                if example is not None:
+                    example_path.write_bytes(example)
+                if before is not None:
+                    env.write_bytes(before)
+                command = [sys.executable, str(SCRIPT), str(example_path), str(env)]
+
+                for _ in range(2):
+                    completed = subprocess.run(
+                        [*command, "--fill", "PREFIX=demo"],
+                        check=True,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(completed.stderr, "")
+                    self.assertEqual(env.read_bytes(), after)
+
     def test_preserves_existing_bytes_and_appends_in_example_order(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -112,6 +112,14 @@ The error you return decides what happens next:
 `max_attempts` still caps retries. A job that runs out ends with `failure_reason` set to
 `attempts_exhausted`.
 
+If a test binary fails to compile with `queries overflow the depth limit`, the handler's future nests too
+deeply inside the runner's. `cargo clippy` does not report it. Box the inner call, so the compiler
+stops at the box:
+
+```rust
+Box::pin(self.release_overflow(job)).await
+```
+
 ### Leases and side effects
 
 A claim gives the worker a lease of `WorkerConfig::lease_duration`, 60 s by default. The runner
@@ -270,6 +278,13 @@ reserve, or the worker stops at startup with a `DrainBudgetError`. A job that ru
 drain goes back to pending and runs again on another pod, so keep handlers idempotent. The worker gets no Redis access unless you set `worker.redis.enabled: true`.
 `baukit generate dockerfile` builds the `worker` stage when `capabilities.worker` is true. See
 [deploying](deploying.md) for images and releases.
+
+## Captured requests
+
+When a request that the `baukit-http` capture layer records enqueues a job, `PostgresJobStore` and
+`MemoryJobStore` add the job id, type and payload to the request's cassette, with the payload
+fields on the redaction list replaced by keyed hashes. An enqueue that returns an existing job
+through deduplication adds nothing.
 
 ## Test against the in-memory store
 

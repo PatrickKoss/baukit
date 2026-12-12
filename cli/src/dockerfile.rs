@@ -34,6 +34,10 @@ pub struct BackendImage {
     pub backend_context: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cargo_build_jobs: Option<u32>,
+    /// `scripts/setup.sh` writes `<prefix>-<checkout hash>` to `.env` as the Cargo target cache
+    /// prefix of plain Docker Compose builds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_cache_prefix: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub build_inputs: Vec<BuildInput>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -204,6 +208,9 @@ pub(crate) fn validate(manifest: &Manifest) -> Result<()> {
         image.cargo_build_jobs != Some(0),
         "backend.image.cargo_build_jobs must be positive"
     );
+    if let Some(value) = &image.target_cache_prefix {
+        name(value).context("backend.image.target_cache_prefix")?;
+    }
     for input in &image.build_inputs {
         path(&input.source, false)?;
         path(&input.destination, true)?;

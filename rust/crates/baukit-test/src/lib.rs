@@ -82,6 +82,7 @@ mod postgres_database;
 mod pull_conformance;
 mod purge_horizon;
 mod redis;
+pub mod replay;
 mod replay_safe_mutation;
 #[cfg(feature = "observability")]
 mod route_observability;

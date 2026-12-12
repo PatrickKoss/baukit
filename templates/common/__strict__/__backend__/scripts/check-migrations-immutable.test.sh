@@ -68,4 +68,21 @@ git -C "$case_repository" add "$migration_path"
 git -C "$case_repository" commit --quiet -m "delete migration"
 expect_failure "$migration_path" "$case_repository" "$case_base"
 
+create_repository uncommitted_edit
+printf '%s\n' 'CREATE TABLE example (id bigint);' > "$case_repository/$migration_path"
+expect_failure "$migration_path" "$case_repository" "$case_base"
+
+create_repository staged_edit
+printf '%s\n' 'CREATE TABLE example (id bigint);' > "$case_repository/$migration_path"
+git -C "$case_repository" add "$migration_path"
+expect_failure "$migration_path" "$case_repository" "$case_base"
+
+create_repository untracked
+printf '%s\n' 'CREATE TABLE another_example (id integer);' \
+  > "$case_repository/backend/migrations/20260102000000_another_example.sql"
+(
+  cd "$case_repository"
+  sh "$guard" "$case_base" HEAD >/dev/null
+)
+
 echo "migration immutability tests: passed"

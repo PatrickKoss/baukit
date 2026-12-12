@@ -81,14 +81,15 @@ a request spent its time and where it failed.
 | Work | Span | Opened by |
 |---|---|---|
 | Inbound request | `http.request` with `http.route` | `baukit-http` |
-| Outbound HTTP call | `egress.request` | `baukit-egress` `GuardedClient` |
+| Outbound HTTP call or TCP tunnel | `egress.request` | `baukit-egress` `GuardedClient`, `GuardedConnector` |
 | Job attempt | `job {kind}` | the `baukit-jobs` runner |
 | Port method of an adapter, database calls included | named after the method | `#[tracing::instrument]` on the method |
 | Public service method | named after the method | `#[tracing::instrument]` on the method |
 | Background loop iteration | one per iteration | `baukit_runtime::supervised_loop` |
 
 `baukit check patterns` keeps the work on those paths. `rust-raw-server` flags `axum::serve`
-outside `baukit-http` and `baukit-runtime`; serve a listener with `baukit_runtime::serve_listener`.
+outside `baukit-http` and `baukit-runtime`; serve a listener with `baukit_runtime::serve_listener`,
+or with `serve_tls` when the process terminates TLS itself.
 `rust-raw-db` flags `sqlx` queries and pool construction outside a Postgres adapter or store module,
 `rust-raw-redis` the `redis` crate outside the rate limiter's store, and `rust-raw-net-client` and
 `rust-raw-http-client` raw network and `reqwest` clients outside `baukit-egress`. `ob-adapter-span`,

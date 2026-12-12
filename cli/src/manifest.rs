@@ -367,6 +367,10 @@ pub struct QualityManifest {
     pub critical_paths: Vec<String>,
     #[serde(default = "default_webkit_repeats")]
     pub webkit_repeats: u8,
+    /// Playwright config under `web/` that repeats the critical paths, for specs that need a
+    /// running stack. The gate runs it outside the loopback-only namespace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub webkit_config: Option<String>,
     #[serde(default)]
     pub full_stack_e2e: bool,
     #[serde(default)]
@@ -385,6 +389,8 @@ pub struct QualityManifest {
     pub shared: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub docs_only: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shell_lint_exclude: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub light: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -426,6 +432,7 @@ impl Default for QualityManifest {
             backend_coverage_lines: default_backend_coverage_lines(),
             critical_paths: Vec::new(),
             webkit_repeats: default_webkit_repeats(),
+            webkit_config: None,
             full_stack_e2e: false,
             openapi_compatibility: OpenApiCompatibility::Off,
             android_emulator_port: None,
@@ -435,6 +442,7 @@ impl Default for QualityManifest {
             affected: BTreeMap::new(),
             shared: Vec::new(),
             docs_only: Vec::new(),
+            shell_lint_exclude: Vec::new(),
             light: Vec::new(),
             resources: BTreeMap::new(),
             shared_resources: BTreeMap::new(),

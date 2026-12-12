@@ -605,6 +605,7 @@ fn rejects_each_invalid_image_declaration() -> Result<()> {
             ("writable_directories = [{stage = \"api\", path = \"/app/../files\"}]".to_owned(), "without `..`"),
             ("apt_packages = [\"--bad\"]".to_owned(), "invalid builder apt"),
             ("apt_packages = [\"clang;false\"]".to_owned(), "invalid builder apt"),
+            ("target_cache_prefix = \"a b\"".to_owned(), "backend.image.target_cache_prefix"),
             ("build_inputs = [{source = \"\", destination = \"/app/file\"}]".to_owned(), "must not be empty"),
             ("build_inputs = [{source = \"$FILE\", destination = \"/app/file\"}]".to_owned(), "plain path"),
         ];

@@ -59,7 +59,7 @@ class RepoLintTest(unittest.TestCase):
         self.temporary.mkdir()
         bin_directory = tools / "bin"
         bin_directory.mkdir()
-        for tool in ("cargo", "osv-scanner"):
+        for tool in ("cargo", "osv-scanner", "shellcheck"):
             path = bin_directory / tool
             path.write_text(FAKE_TOOL)
             path.chmod(path.stat().st_mode | stat.S_IEXEC)
@@ -164,6 +164,29 @@ class RepoLintTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(len(self.calls()), 3)
         self.assertIn("cargo deny failed for: agent", result.stderr)
+
+    def shell_lint(self, quality: str) -> list[str]:
+        (self.root / "baukit.toml").write_text(quality)
+        result = self.run_step("shell-lint")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return sorted(self.calls()[-1].split()[1:])
+
+    def test_shell_lint_leaves_out_the_excluded_globs(self) -> None:
+        fixtures = [
+            "backend/crates/scanner/tests/fixtures/broken/install.sh",
+            "backend/tests/fixtures/top.sh",
+        ]
+        kept = ["backend/tests/run.sh", "scripts/repo-lint.sh"]
+        for name in (*fixtures, "backend/tests/run.sh"):
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("")
+
+        self.assertEqual(self.shell_lint("[quality]\n"), sorted([*fixtures, *kept]))
+        self.assertEqual(
+            self.shell_lint('[quality]\nshell_lint_exclude = ["backend/**/tests/fixtures/**"]\n'),
+            kept,
+        )
 
     def test_steps_without_rust_workspaces_pass_without_running_tools(self) -> None:
         for step, message in (

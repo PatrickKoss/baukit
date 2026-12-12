@@ -451,7 +451,7 @@ fn key_has_room(rows: &[Job], row: &Job, now: Timestamp, max_per_key: Option<Non
 
 impl JobStore for MemoryJobStore {
     async fn enqueue(&self, job: NewJob) -> Result<EnqueueOutcome, StoreError> {
-        self.enqueue_now(job)
+        self.enqueue_now(job).map(crate::capture::snapshot)
     }
 
     async fn claim_with_key_limit<'a>(

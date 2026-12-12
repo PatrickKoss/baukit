@@ -12,7 +12,7 @@ injection. baukit ships the same rules to every product.
 | `rust-raw-server` | error | `axum::serve`, `into_make_service` or `into_make_service_with_connect_info` outside baukit-http and baukit-runtime |
 | `rust-raw-db` | error | `sqlx::query*` macros and functions, `PgPool::connect*` or `PgPoolOptions::new` in product code outside `adapters/`, `*-postgres` crates and `migrations/` |
 | `rust-raw-redis` | error | a `redis::` path or `use redis` outside the baukit-ratelimit Redis store (`redis_store`) and `adapters/` |
-| `rust-raw-net-client` | error | `TcpStream::connect`, `hyper`/`hyper_util` client paths or `tonic` channels and endpoints outside baukit-egress |
+| `rust-raw-net-client` | error | `TcpStream::connect`, `hyper`/`hyper_util` client paths or `tonic` channels and endpoints outside baukit-egress. Unix-domain sockets pass through `UnixStream` or `baukit_egress::UnixSocketChannel` |
 | `rust-sql-format` | error | `format!` that builds SQL (statements and fragments such as predicates, `ORDER BY`, text with `$1`) and interpolates anything but a SCREAMING_CASE constant |
 | `rust-sql-splice` | error | `replacen`, `split_once`, `rsplit_once`, `find` on a `" WHERE "` text |
 | `rust-sql-include-replace` | error | `replace` or `replacen` with a slot or placeholder literal (`{x}`, `$1`, `__X__`) on SQL from `include_str!("*.sql")`, direct or let-bound |

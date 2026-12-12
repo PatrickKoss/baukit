@@ -17,14 +17,20 @@ for revision in "$base_revision" "$head_revision"; do
   fi
 done
 
-changed_migrations=$(
+changed_since_base() {
   git -C "$repository_root" diff \
     --no-renames \
     --name-only \
     --diff-filter=MDT \
     "$base_revision" \
-    "$head_revision" \
+    "$@" \
     -- backend/migrations
+}
+
+committed_changes=$(changed_since_base "$head_revision")
+working_tree_changes=$(changed_since_base)
+changed_migrations=$(
+  printf '%s\n' "$committed_changes" "$working_tree_changes" | sed '/^$/d' | sort -u
 )
 
 if [ -n "$changed_migrations" ]; then
