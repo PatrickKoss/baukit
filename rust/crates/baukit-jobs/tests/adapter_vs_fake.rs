@@ -399,7 +399,7 @@ impl<S: JobStore + Rows> Driver<S> {
                 let retry_at = self.at(*delay);
                 shown(
                     self.store
-                        .record_failure(&lease, *retryable, retry_at, " handler failed ", now)
+                        .record_failure(&lease, *retryable, retry_at, " handler\0 failed ", now)
                         .await,
                 )
             }
