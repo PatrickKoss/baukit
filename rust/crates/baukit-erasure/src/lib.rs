@@ -3,6 +3,7 @@
 
 #[cfg(feature = "api-providers")]
 mod api;
+mod capture;
 #[cfg(any(feature = "api-providers", feature = "keycloak"))]
 mod egress;
 pub mod kernel;
@@ -18,6 +19,7 @@ use std::{future::Future, pin::Pin, sync::Arc};
 
 #[cfg(feature = "api-providers")]
 pub use api::{ApiDeletionConfig, ClerkAccountDeleter, WorkOsAccountDeleter};
+pub use capture::CassetteErasure;
 #[cfg(feature = "keycloak")]
 pub use keycloak::{KeycloakAccountDeleter, KeycloakDeletionConfig};
 pub use metrics::ERASURE_STEPS_TOTAL;

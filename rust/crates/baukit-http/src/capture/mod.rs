@@ -194,6 +194,20 @@ impl CaptureLayer {
     pub const fn redactor(&self) -> &Redactor {
         &self.redactor
     }
+
+    /// Deletes every cassette recorded for `subject` and returns how many.
+    ///
+    /// Cassettes store only the keyed hash of the subject, so this hashes
+    /// `subject` with the layer's key before it matches.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CassetteStoreError::Io`] when the directory or a cassette
+    /// cannot be read, or a file cannot be deleted.
+    pub fn erase_subject(&self, subject: &str) -> Result<usize, CassetteStoreError> {
+        self.store
+            .erase_subject(&self.redactor.keyed_hash(subject.as_bytes()))
+    }
 }
 
 impl<S> Layer<S> for CaptureLayer {
