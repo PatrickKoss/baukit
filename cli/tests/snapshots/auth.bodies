@@ -14520,7 +14520,7 @@ export default webApp({ root: import.meta.dirname });
 === 80 web/nginx/product.d/.gitkeep
 Product nginx server snippets (*.conf) and runtime values (*.values) live here.
 
-=== 905 web/nginx/runtime-values.conf
+=== 945 web/nginx/runtime-values.conf
 # Runtime values the web image reads from BAUKIT_WEB_<NAME> at start.
 # Columns: NAME KIND REQUIRED JSON_KEY
 # REQUIRED is required, optional or required-unless:<NAME>, where NAME is on an earlier line.
@@ -14531,6 +14531,7 @@ ENVIRONMENT pattern:local|testing|staging|production optional environment
 POSTHOG_HOST url optional posthogHost
 MEDIA_ORIGIN url optional mediaOrigin
 SUITE_HUB_API_URL url optional suiteHubApiUrl
+POPUP_SIGN_IN bool optional popupSignIn
 OIDC_ISSUER url required oidcIssuer
 OIDC_CLIENT_ID pattern:[A-Za-z0-9._:-]+ optional oidcClientId
 OIDC_AUDIENCE pattern:[A-Za-z0-9._:/-]+ optional oidcAudience
@@ -14538,10 +14539,10 @@ OIDC_RESOURCE url optional oidcResource
 OIDC_SCOPES scopes optional oidcScopes
 OIDC_OFFLINE_ACCESS bool optional oidcOfflineAccess
 
-=== 356 web/nginx/security-headers.conf
-# The 30-baukit-runtime.sh entrypoint writes csp.conf at start. nginx refuses to start without it.
+=== 347 web/nginx/security-headers.conf
+# The 30-baukit-runtime.sh entrypoint writes both includes at start. nginx refuses to start without them.
 include /tmp/baukit-web/csp.conf;
-add_header Cross-Origin-Opener-Policy "same-origin" always;
+include /tmp/baukit-web/opener-policy.conf;
 add_header Cross-Origin-Resource-Policy "same-origin" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "no-referrer" always;

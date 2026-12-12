@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `web.runtime.POPUP_SIGN_IN: "true"` makes the web image keep the opener of a sign-in popup on another origin. Unset, every response keeps `Cross-Origin-Opener-Policy: same-origin`. The chart passes it like every other runtime value.
+
 ## [0.44.0] - 2026-12-12
 
 - The canary's `error-percent` and `error-budget-burn` gates return 0 for a canary that answered requests and never a 5xx. The query read nothing, because Prometheus has no 5xx series before the first 5xx, and Flagger rolled back every release of a healthy service. A canary without any request still has no value and fails the check. A copy of the query in a product's own `MetricTemplate` needs the same change.

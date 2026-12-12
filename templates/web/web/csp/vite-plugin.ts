@@ -18,7 +18,7 @@ import {
   type PolicyOrigins,
   renderPolicyTemplate,
   resolvePolicySlots,
-  SECURITY_HEADERS,
+  securityHeaders,
   type SlotValues,
   type StyleSources,
 } from '@baukit/csp';
@@ -56,6 +56,7 @@ export interface CspPluginOptions {
 interface LocalRuntime {
   readonly body: string;
   readonly slots: SlotValues;
+  readonly popupSignIn: boolean;
 }
 
 export function sha256Base64(text: string): string {
@@ -150,18 +151,21 @@ function developmentMiddleware(policyFor: (html: string) => string) {
   };
 }
 
-interface ConfigRequest {
+interface PageRequest {
   readonly url?: string | undefined;
 }
 
-interface ConfigResponse {
+interface HeaderResponse {
   setHeader(name: string, value: string): unknown;
+}
+
+interface ConfigResponse extends HeaderResponse {
   end(body: string): unknown;
 }
 
 /** Answers `/runtime-config.json` the way the image does, with `no-store`. */
 export function runtimeConfigMiddleware(body: string) {
-  return (request: ConfigRequest, response: ConfigResponse, next: NextHandler): void => {
+  return (request: PageRequest, response: ConfigResponse, next: NextHandler): void => {
     const [path] = (request.url ?? '').split('?');
     if (path !== RUNTIME_CONFIG_PATH) {
       next();
@@ -173,12 +177,25 @@ export function runtimeConfigMiddleware(body: string) {
   };
 }
 
+/** Sends the policy and the security headers the image sends for the same request. */
+export function securityHeadersMiddleware(policy: string, popupSignIn: boolean) {
+  return (request: PageRequest, response: HeaderResponse, next: NextHandler): void => {
+    const headers = securityHeaders({ popupSignIn, requestUrl: request.url ?? '/' });
+    response.setHeader(CSP_HEADER, policy);
+    for (const [name, value] of Object.entries(headers)) {
+      response.setHeader(name, value);
+    }
+    next();
+  };
+}
+
 async function localRuntime(config: ResolvedConfig, defaults: RuntimeEnv): Promise<LocalRuntime> {
   const specs = await readRuntimeValueSpecs(config.root);
   const values = runtimeValues(specs, loadEnv(config.mode, config.envDir, ENV_PREFIXES), defaults);
   return {
     body: `${JSON.stringify(runtimeConfigBody(specs, values))}\n`,
     slots: policySlotValues(specs, values),
+    popupSignIn: values['POPUP_SIGN_IN'] === 'true',
   };
 }
 
@@ -221,18 +238,12 @@ export function contentSecurityPolicyPlugin(options: CspPluginOptions): Plugin {
       );
     },
     async configurePreviewServer(server) {
-      const { body, slots } = await runtime();
+      const { body, slots, popupSignIn } = await runtime();
       const outDir = resolve(server.config.root, server.config.build.outDir);
       const template = await readFile(resolve(outDir, POLICY_TEMPLATE_FILE), 'utf8');
       const policy = renderPolicyTemplate(template, slots);
       server.middlewares.use(runtimeConfigMiddleware(body));
-      server.middlewares.use((_request, response, next) => {
-        response.setHeader(CSP_HEADER, policy);
-        for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
-          response.setHeader(name, value);
-        }
-        next();
-      });
+      server.middlewares.use(securityHeadersMiddleware(policy, popupSignIn));
     },
     generateBundle: {
       // Vite rewrites chunks with import() in its own generateBundle, so integrity comes after it.

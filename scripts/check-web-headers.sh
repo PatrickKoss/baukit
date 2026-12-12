@@ -7,21 +7,32 @@ web=${1:?usage: check-web-headers.sh WEB_DIR}
 port=${WEB_HEADERS_PORT:-4173}
 headers=$(mktemp)
 log=$(mktemp)
-(cd "$web" && exec node node_modules/vite/bin/vite.js preview --port "$port" --strictPort) >"$log" 2>&1 &
-preview=$!
-trap 'kill "$preview" 2>/dev/null || true; rm -f "$headers" "$log"' EXIT
+preview=
+stop() {
+    [ -z "$preview" ] || kill "$preview" 2>/dev/null || true
+    [ -z "$preview" ] || wait "$preview" 2>/dev/null || true
+    preview=
+}
+trap 'stop; rm -f "$headers" "$log"' EXIT
 
-attempt=0
-until curl -sfI "http://localhost:$port/" >"$headers"; do
-    attempt=$((attempt + 1))
-    if [ "$attempt" -ge 100 ] || ! kill -0 "$preview" 2>/dev/null; then
-        cat "$log" >&2
-        echo "vite preview did not serve $web" >&2
-        exit 1
-    fi
-    sleep 0.2
-done
+# Usage: serve ENV_ARGUMENT..., which env(1) applies to vite.
+serve() {
+    stop
+    (cd "$web" && exec env "$@" node node_modules/vite/bin/vite.js preview --port "$port" --strictPort) >"$log" 2>&1 &
+    preview=$!
+    attempt=0
+    until curl -sfI "http://localhost:$port/" >"$headers"; do
+        attempt=$((attempt + 1))
+        if [ "$attempt" -ge 100 ] || ! kill -0 "$preview" 2>/dev/null; then
+            cat "$log" >&2
+            echo "vite preview did not serve $web" >&2
+            exit 1
+        fi
+        sleep 0.2
+    done
+}
 
+serve -u BAUKIT_WEB_POPUP_SIGN_IN
 policy=$(tr -d '\r' <"$headers" | sed -n 's/^[Cc]ontent-[Ss]ecurity-[Pp]olicy: //p')
 fail() {
     cat "$headers" >&2
@@ -54,4 +65,12 @@ case $config in
     *'"apiUrl":"http'*) ;;
     *) fail "/runtime-config.json has no apiUrl: $config" ;;
 esac
+
+callback="http://localhost:$port/callback?code=x&state=y"
+curl -sfD "$headers" -o /dev/null "$callback" || fail "vite preview does not serve the sign-in callback"
+tr -d '\r' <"$headers" | grep -qi '^cross-origin-opener-policy: same-origin$' || fail "the sign-in callback lacks COOP same-origin"
+serve BAUKIT_WEB_POPUP_SIGN_IN=true
+tr -d '\r' <"$headers" | grep -qi '^cross-origin-opener-policy: same-origin-allow-popups$' || fail "popup sign-in does not send COOP same-origin-allow-popups"
+curl -sfD "$headers" -o /dev/null "$callback" || fail "vite preview does not serve the sign-in callback"
+! grep -qi '^cross-origin-opener-policy:' "$headers" || fail "the sign-in callback sends COOP with popup sign-in"
 echo "web headers: $policy"

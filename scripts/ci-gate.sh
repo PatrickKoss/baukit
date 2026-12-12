@@ -506,6 +506,7 @@ step_ts_browser() {
   corepack pnpm --dir typescript --filter @baukit/data-contracts-dexie exec playwright install chromium webkit
   scripts/with-loopback-network.sh corepack pnpm --dir typescript --filter @baukit/data-contracts-dexie run test:browser
   scripts/with-loopback-network.sh corepack pnpm --dir typescript --filter @baukit/navigation run test:browser
+  scripts/with-loopback-network.sh corepack pnpm --dir typescript --filter @baukit/csp run test:browser
 }
 
 # The fixture lanes take flavors from one queue per gate run, longest first, so the lanes

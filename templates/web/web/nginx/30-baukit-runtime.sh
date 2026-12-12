@@ -1,6 +1,6 @@
 #!/bin/sh
-# Validates the BAUKIT_WEB_* runtime values, then writes /runtime-config.json and the CSP header
-# include for nginx. The nginx image runs this before it starts and stops when it exits non-zero.
+# Validates the BAUKIT_WEB_* runtime values, then writes /runtime-config.json and the CSP and opener
+# policy includes for nginx. The nginx image runs this before it starts and stops when it exits non-zero.
 set -eu
 
 spec_file=${BAUKIT_RUNTIME_SPEC:-/etc/nginx/baukit-web/runtime-values.conf}
@@ -159,6 +159,11 @@ case "$known:${BAUKIT_WEB_LOCAL_OIDC_ISSUER:+set}" in
     ;;
 esac
 
+opener_policy='"same-origin"'
+case "$known:${BAUKIT_WEB_POPUP_SIGN_IN-}" in
+  *" POPUP_SIGN_IN "*:true) opener_policy="\$baukit_popup_opener_policy" ;;
+esac
+
 for variable in $(env | sed -n 's/^BAUKIT_WEB_\([A-Z0-9_]*\)=.*/\1/p'); do
   case "$known ALLOW_HTTP " in
     *" $variable "*) ;;
@@ -215,4 +220,6 @@ printf '%s%s%s\n' '{' "$json" '}' >"$out_dir/runtime-config.json.tmp"
 mv "$out_dir/runtime-config.json.tmp" "$out_dir/runtime-config.json"
 printf 'add_header Content-Security-Policy "%s" always;\n' "$policy" >"$out_dir/csp.conf.tmp"
 mv "$out_dir/csp.conf.tmp" "$out_dir/csp.conf"
-printf 'baukit-web: wrote %s/runtime-config.json and the CSP header\n' "$out_dir"
+printf 'add_header Cross-Origin-Opener-Policy %s always;\n' "$opener_policy" >"$out_dir/opener-policy.conf.tmp"
+mv "$out_dir/opener-policy.conf.tmp" "$out_dir/opener-policy.conf"
+printf 'baukit-web: wrote %s/runtime-config.json and the security headers\n' "$out_dir"
