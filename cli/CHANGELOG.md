@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- The `rust-raw-server` finding names `baukit_runtime::serve_tls` for a listener that terminates TLS itself. The rule matches the same code as before.
 - `baukit check runbooks` reports errors instead of notes. baukit's own runbooks tag a triage block each.
 - Doctor accepts `[quality.cache] opt_in_probes` and rejects a name in it that `[quality.cache.probes]` does not define.
 

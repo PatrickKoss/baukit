@@ -62,6 +62,7 @@ count drops, lower the max (see "Lowering the budget").
   `adapters/egress`. Send the request through `baukit_egress::GuardedClient`.
 - `rust-raw-server`: `axum::serve` or `into_make_service` outside baukit-runtime. Serve the router with
   `baukit_runtime::serve_listener` or `serve_listener_pair`, which add the request span and connect info.
+  A process that terminates TLS itself uses `baukit_runtime::serve_tls` (feature `tls`).
 - `rust-raw-db`: `sqlx::query*` or a pool built with `PgPool::connect` or `PgPoolOptions` outside
   `adapters/`, a `*-postgres` crate or migrations. Move the query into the Postgres adapter behind a port.
 - `rust-raw-redis`: the `redis` crate outside the baukit-ratelimit store and `adapters/`. Put the calls in an
