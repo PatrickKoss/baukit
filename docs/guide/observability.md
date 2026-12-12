@@ -90,7 +90,8 @@ a request spent its time and where it failed.
 `baukit check patterns` keeps the work on those paths. `rust-raw-server` flags `axum::serve`
 outside `baukit-http` and `baukit-runtime`; serve a listener with `baukit_runtime::serve_listener`,
 or with `serve_tls` when the process terminates TLS itself.
-`rust-raw-db` flags `sqlx` queries and pool construction outside a Postgres adapter or store module,
+`rust-raw-db` flags `sqlx` queries and pool construction outside a Postgres adapter, store module or
+`sqlite.rs` module,
 `rust-raw-redis` the `redis` crate outside the rate limiter's store, and `rust-raw-net-client` and
 `rust-raw-http-client` raw network and `reqwest` clients outside `baukit-egress`. `ob-adapter-span`,
 `ob-service-span`, `ob-spawn-span` and `ob-loop-heartbeat` check the spans themselves.

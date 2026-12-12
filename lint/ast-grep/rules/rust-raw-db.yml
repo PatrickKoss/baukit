@@ -1,7 +1,7 @@
 id: rust-raw-db
 language: rust
 severity: error
-message: Raw SQL outside a Postgres adapter. Put the query in an adapter under adapters/ or in the *-postgres crate.
+message: Raw SQL outside a database adapter. Put the query in an adapter under adapters/ or in the *-postgres crate, or in a sqlite.rs module when it reads a SQLite file.
 note: The adapter is the port boundary that traces each database call. sqlx queries or pool construction in services, routes or wiring leave database calls untraced and tie domain code to Postgres.
 ignores:
   - "**/adapters/**"
@@ -10,6 +10,9 @@ ignores:
   - "**/postgres.rs"
   - "**/postgres_*.rs"
   - "**/postgres/**"
+  - "**/sqlite.rs"
+  - "**/sqlite_*.rs"
+  - "**/sqlite/**"
   - "**/store.rs"
   - "**/store/**"
   - "**/baukit-sync/src/pull.rs"

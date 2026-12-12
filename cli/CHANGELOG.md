@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - The `rust-raw-server` finding names `baukit_runtime::serve_tls` for a listener that terminates TLS itself. The rule matches the same code as before.
+- `rust-raw-db` accepts `sqlx` queries in files named `sqlite.rs` or `sqlite_*.rs` and in directories named `sqlite/`, for an adapter that reads a SQLite file. Move such queries into one.
 - The auth template adds `0020_identity_erasure_operation_requeue.sql`, so new platform products get `backend/migrations/0021_platform.sql`. Existing products keep the path recorded in `baukit.toml`.
 - `baukit check runbooks` reports errors instead of notes. baukit's own runbooks tag a triage block each.
 - Doctor accepts `[quality.cache] opt_in_probes` and rejects a name in it that `[quality.cache.probes]` does not define.
