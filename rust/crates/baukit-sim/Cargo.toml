@@ -25,7 +25,8 @@ baukit-trace.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [dev-dependencies]
-baukit-erasure = { path = "../baukit-erasure", default-features = false }
+baukit-config = { path = "../baukit-config" }
+baukit-erasure = { path = "../baukit-erasure", default-features = false, features = ["test-support"] }
 baukit-jobs = { path = "../baukit-jobs", features = ["test-support"] }
 baukit-sync = { path = "../baukit-sync", features = ["test-support"] }
 http-body-util = "0.1.5"
@@ -33,6 +34,7 @@ hyper = { workspace = true, features = ["client", "server", "http1"] }
 hyper-util = { workspace = true, features = ["tokio"] }
 jiff.workspace = true
 serde_json.workspace = true
+sqlx.workspace = true
 turmoil = "0.7.2"
 uuid.workspace = true
 tempfile.workspace = true

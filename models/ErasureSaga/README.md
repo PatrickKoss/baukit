@@ -129,14 +129,25 @@ the job, the next attempt deletes the account and a login after the fence writes
 
 ## Simulation
 
-`rust/crates/baukit-sim/tests/erasure_saga.rs` runs the saga on `MemoryJobStore` with three workers that
-stall past their lease, crash and get IdP failures, and with clock jumps. It logs the same events as
+`rust/crates/baukit-sim/tests/erasure_saga.rs` runs `MemoryErasureService` and `IdentityDeletionHandler`
+on `MemoryJobStore` with two erase requests, three workers and an operator. It logs the same events as
 `tests/saga_trace.rs`, plus `LeaseExpiry` (args none, state `op`, `job`) when a claim finds the lease run
 out: the claim's sweep fails an exhausted job, otherwise the claim takes it again and logs its own
-`Claim` next. `model-traces` checks its first eight seeds. `traces/sim_seed47.ndjson` is seed 47: an erase
-that crashes once, logins during the second erase, a worker whose lease runs out, and a second
-worker that takes the job over and deletes the account. `sim_seed47_completed_on_retryable_rejected_at_17.ndjson`
-is the same trace with the last worker answer turned into a 503 while the operation still completes.
+`Claim` next. `model-traces` checks its first eight seeds.
+
+`traces/sim_seed22.ndjson` is seed 22: an erase that crashes before its commit, a second erase that
+commits, a worker attempt that fails, another that loses its lease, the operator's requeue, a worker that
+deletes the account, and a login that can write again. `sim_seed22_completed_on_retryable_rejected_at_23.ndjson`
+is the same trace with that worker's answer turned into a 503 while the operation still completes.
+`traces/sim_seed47.ndjson` is seed 47: a worker claims the job before the timed-out inline attempt reports.
+
+The simulation also runs seeds that write no traces, because the model has no step for what they do:
+
+- A second erasure. `EraseLock` requires `op = "none"`, so the model has one erasure per run.
+- More than one rolled-back erase per run. `EraseCrash` sets `crashed` for good.
+- A `WorkerDelete` that stops halfway: the provider deleted the account and the answer was lost, or the
+  operation failed and the worker died before the job did.
+- An answer to a worker that lost its lease, and a deferred attempt.
 
 ## Production emission
 

@@ -78,16 +78,32 @@ lines use the trace schema of `models/README.md`. With the `trace-validation` fe
 `<dir>/<Model>/<test>-<seed>.ndjson`, and `models/trace-check.sh <dir>/<Model>` checks each file
 against `models/<Model>/<Model>Trace.tla`. baukit's `model-traces` gate step does that for the
 JobLease and ErasureSaga simulations. `models/JobLease/traces/sim_seed4.ndjson` is the trace of
-JobLease seed 4, and `models/ErasureSaga/traces/sim_seed47.ndjson` the trace of ErasureSaga seed 47.
+JobLease seed 4. `sim_seed22.ndjson` and `sim_seed47.ndjson` in `models/ErasureSaga/traces/` are the
+traces of those ErasureSaga seeds.
 
-`crates/baukit-sim/tests/erasure_saga.rs` runs one subject's erasure: the erase request with its
-inline attempt, a user who logs in and writes, and three identity-deletion workers on
-`MemoryJobStore`. Workers stall past their lease, crash and get retryable or permanent answers
-from the IdP, and the IdP's answers and the session fence go through `baukit_erasure::kernel`.
-After every choice it checks that the operation and the job only move forward, and that the
-operation completes only once no deleter holds the job, the IdP account is gone and no row from a
-fenced session survives. The erase request and the product rows are a model kept in the test,
-because the erasure store has no in-memory fake yet.
+`crates/baukit-sim/tests/erasure_saga.rs` runs the production erasure code: `MemoryErasureService`
+and `IdentityDeletionHandler` on `MemoryJobStore`, with time from `SimClock`. Two erase requests, a
+user who logs in and writes, identity workers and an operator take turns. Each process is a future
+that the test polls by hand. It stops where the product's erasure or the identity provider would
+run, and dropping it there is the crash. A fake provider answers with success, errors, bare 404s or
+nothing in time.
+
+The test runs its seeds in two scopes:
+
+- The model scope takes only steps that `ErasureSaga.tla` has, and its traces go to
+  `models/trace-check.sh`.
+- The other scope adds what the model has no step for. A user onboards again and starts a second
+  erasure, the provider deletes the account but its answer is lost, a worker dies before it records
+  a failure, or a worker misses that it lost its lease. These runs write no trace files.
+
+After every choice the test compares the store with a ledger of the commits it saw. An operation
+only leaves `pending` once, unless an operator requeues its job. It completes only when the account
+and the job are gone. Rows written after a new login survive a replay of the first erasure and go
+with the second one. After a requeue and a provider that answers, the operation completes and the
+next login can write.
+
+Each fault has an entry in the `Reached` list, and the test fails when a full run never reaches one
+of them. Do the same in your own simulation, or a fault that stopped happening looks like a pass.
 
 ## Simulate a network
 

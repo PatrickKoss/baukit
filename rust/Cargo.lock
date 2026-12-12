@@ -796,6 +796,7 @@ dependencies = [
 name = "baukit-sim"
 version = "0.43.1"
 dependencies = [
+ "baukit-config",
  "baukit-core",
  "baukit-erasure",
  "baukit-jobs",
@@ -807,6 +808,7 @@ dependencies = [
  "hyper-util",
  "jiff 1.0.0",
  "serde_json",
+ "sqlx",
  "tempfile",
  "tokio",
  "turmoil",

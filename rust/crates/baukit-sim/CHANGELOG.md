@@ -4,6 +4,12 @@ All notable changes to `baukit-sim` are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- The ErasureSaga simulation runs `MemoryErasureService` and `IdentityDeletionHandler` instead of a
+  model of the erase request. It adds concurrent erasures, key replays, crashes before and after the
+  commit, lost provider answers, operator requeues, and a second erasure after a new login.
+
 ## [0.43.1] - 2026-12-12
 
 ## [0.43.0] - 2026-12-11

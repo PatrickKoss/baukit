@@ -48,12 +48,14 @@ ErasureSaga simulations.
   crashes, lease expiry and cancellation requests. It traces the JobLease model's events and checks
   that no lease acts after it expired, attempts never drop and a terminal job stays terminal.
   `models/JobLease/traces/sim_seed4.ndjson` is seed 4's trace.
-- `tests/erasure_saga.rs`: one subject's erasure with its inline identity attempt, a user who
-  logs in and writes, and three identity-deletion workers on `MemoryJobStore` that fail, stall past
-  their lease and crash. The IdP's answers and the session fence go through
-  `baukit_erasure::kernel`. It checks that the operation and the job only move forward and that the
-  operation completes only after every deleter finished. `models/ErasureSaga/traces/sim_seed47.ndjson`
-  is seed 47's trace.
+- `tests/erasure_saga.rs`: one subject's erasures through `MemoryErasureService` and
+  `IdentityDeletionHandler` on `MemoryJobStore`. Erase requests race, replay their keys and crash
+  around the commit, workers lose their leases, the identity provider fails, and an operator
+  requeues failed jobs. It checks the product rows, the session fence and the operation's state
+  after every choice. A second set of runs erases the subject again after a new login; the
+  ErasureSaga model has no step for that, so those runs write no traces.
+  `models/ErasureSaga/traces/sim_seed22.ndjson` and `sim_seed47.ndjson` are the traces of those
+  seeds.
 - `tests/sync_pull.rs`: a sync server over `MemorySyncStore` and a pulling client talk HTTP/1.1
   through a [turmoil](https://docs.rs/turmoil) network that partitions, holds and delays messages,
   while the server writes, deletes and erases rows. The client's cursor never moves back and its
