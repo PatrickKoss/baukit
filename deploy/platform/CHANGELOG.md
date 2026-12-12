@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- PostHog's ClickHouse sets `max_server_memory_usage` to three quarters of its 1Gi container limit and `mark_cache_size` to an eighth. ClickHouse 22.8 reads only the cgroup v1 limit, so on cgroup v2 it sized itself from the memory of the node, and the kernel killed it instead of ClickHouse refusing a query. It also stops writing `system.metric_log`, `system.asynchronous_metric_log` and `system.trace_log`, which nothing in the stack reads and which have no TTL. Upgrade note: the config is a `subPath` mount, so run `kubectl -n posthog rollout restart statefulset/posthog-clickhouse` once. The old log tables stay on the volume; drop them with `DROP TABLE system.metric_log` and the same for the other two. A consumer that patches the memory limit must patch both values with it.
+
 ## [0.44.0] - 2026-12-12
 
 - `baukit-http-error-percent` and `baukit-http-error-budget-burn` return 0 for a canary that answered requests and never a 5xx, and no value for one without requests. They returned no value for the healthy one too, and Flagger rolled it back. `baukit-worker-p95-seconds` returns 0 for a worker that ran no job, where it returned NaN; the other worker templates already returned a number. `deploy/observability/lint/test_canary_queries.py` evaluates the rendered queries with promtool.
