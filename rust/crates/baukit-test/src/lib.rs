@@ -76,6 +76,7 @@ mod log_hygiene;
 mod metrics;
 mod openapi_response;
 mod ops;
+mod permission_table;
 mod postgres;
 #[cfg(feature = "sqlx-postgres")]
 mod postgres_database;
@@ -209,6 +210,10 @@ pub use openapi_response::{
 pub use ops::{
     OpsConformanceError, assert_ops_base_url_conformance, assert_ops_router_conformance,
     check_ops_base_url_conformance, check_ops_router_conformance,
+};
+pub use permission_table::{
+    Access, Caller, PermissionError, PermissionReport, PermissionTable, assert_permission_table,
+    check_permission_table,
 };
 pub use postgres::{
     EXTERNAL_DATABASE_URL_VAR, PostgresTestContainer, PostgresTestError, PostgresTestOptions,

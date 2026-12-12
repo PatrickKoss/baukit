@@ -1708,7 +1708,7 @@ fn export_error(error: PortableExportError) -> ApiError {
     ApiError::internal(error)
 }
 
-=== 3692 backend/crates/snapshot-app-bin/Cargo.toml
+=== 3775 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -1757,8 +1757,10 @@ base64 = "0.22.1"
 jiff-sqlx.workspace = true
 baukit-erasure = { workspace = true, features = ["test-support"] }
 jsonschema = { version = "0.58.5", default-features = false }
+baukit-config = { workspace = true, features = ["test-support"] }
 baukit-sim.workspace = true
 baukit-test = { workspace = true, features = ["observability", "sqlx-postgres", "test-support"] }
+insta = "1.49.0"
 proptest = "1.12.0"
 serde_json.workspace = true
 tempfile = "3.27.0"
@@ -1914,17 +1916,28 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-=== 471 backend/crates/snapshot-app-bin/src/config.rs
+=== 954 backend/crates/snapshot-app-bin/src/config.rs
 use baukit_config::{ConfigLoader, Environment, LoadError};
 
 const PRODUCT: &str = "snapshot-app";
 
 pub fn config_loader(environment: Environment) -> Result<ConfigLoader, LoadError> {
-    Ok(ConfigLoader::new(PRODUCT, environment)?
+    let loader = ConfigLoader::new(PRODUCT, environment)?;
+    let loader = loader
         .environment_collection("auth.authorized_parties")
         .environment_collection("auth.browser_session.redirect_uris")
+        .environment_collection("consent.purposes")
+        .environment_collection("consent.exempt_purposes")
+        .environment_collection("consent.global_privacy_control_purposes");
+    let loader = loader.allow_outside_local(
+        "auth.allow_missing_azp",
+        "the native app sends no Origin, so Clerk leaves azp out of its tokens",
+    );
+    let loader = loader
         .environment_collection("mcp.allowed_hosts")
-        .environment_collection("mcp.allowed_origins"))
+        .environment_collection("mcp.allowed_origins")
+        .environment_collection("mcp.required_scopes");
+    Ok(loader)
 }
 
 === 3219 backend/crates/snapshot-app-bin/src/consent.rs
@@ -4073,6 +4086,85 @@ fn openapi_names_are_camel_case() {
     baukit_test::assert_openapi_camel_case(&document, STANDARD_DEFINED_NAMES);
 }
 
+=== 1864 backend/tests/snapshots/config_loader__effective_changes.snap
+---
+source: tests/config_loader.rs
+expression: config.changes
+---
+# local
+
+## empty sections that change nothing
+
+[http]
+[ops]
+[rate_limit]
+[rate_limit.identity]
+[rate_limit.ip]
+[telemetry]
+[telemetry.resource]
+[shutdown]
+[startup]
+[flags]
+[auth]
+[auth.browser_session]
+[consent]
+[data_keys]
+[mcp]
+
+## empty [database]
+
+- database = None
++ database = DatabaseConfig
++ database.url = [redacted]
++ database.credentials = Url
++ database.listen_url = None
++ database.max_connections = 10
++ database.min_connections = 1
++ database.acquire_timeout = 5s
++ database.statement_timeout = 29s
++ database.lock_timeout = 5s
++ database.idle_in_transaction_session_timeout = 60s
++ database.max_lifetime = 1800s
++ database.idle_timeout = 600s
+
+## empty [database.credentials]
+
+fails to load: failed to load configuration: missing configuration field "database.credentials.method"
+
+## empty [rate_limit.redis_credentials]
+
+fails to load: failed to load configuration: missing configuration field "rate_limit.redis_credentials.method"
+
+## empty [auth.identity_admin_client_auth]
+
+fails to load: failed to load configuration: missing configuration field "auth.identity_admin_client_auth.method"
+
+## empty [auth.browser_session.client_auth]
+
+fails to load: failed to load configuration: missing configuration field "auth.browser_session.client_auth.method"
+
+## empty [mcp.introspection_client_auth]
+
+fails to load: failed to load configuration: missing configuration field "mcp.introspection_client_auth.method"
+
+# staging, compared with local
+
+- environment = Local
+- http.hsts_max_age = None
++ environment = Staging
++ http.hsts_max_age = 31536000s
+
+Empty sections change the same as in local.
+
+# production, compared with local
+
+- environment = Local
+- http.hsts_max_age = None
++ environment = Production
++ http.hsts_max_age = 31536000s
+
+Empty sections change the same as in local.
+
 === 1839 backend/tests/support/erasure.rs
 use std::{error::Error, path::PathBuf, sync::Arc, time::Duration};
 
@@ -4495,6 +4587,39 @@ async fn assert_pulls_are_owner_scoped(
     assert!(!second.more);
     assert_eq!(second.next, SyncCursor::after_revision(0));
     Ok(())
+}
+
+=== 1284 backend/tests/support/permissions.rs
+use baukit_test::{
+    Access::{self, Allowed, NotFound, Unauthenticated},
+    Caller, PermissionTable,
+};
+
+/// Anonymous and the owner of the item.
+const CALLERS: usize = 2;
+
+const SIGNED_IN: [Access; CALLERS] = [Unauthenticated, Allowed];
+const OWNER_ONLY: [Access; CALLERS] = [Unauthenticated, Allowed];
+const UNKNOWN_ID: [Access; CALLERS] = [Unauthenticated, NotFound];
+
+/// What every caller gets from every documented operation.
+///
+/// The rows run from top to bottom: the ones that delete the item and the account come last.
+pub fn table(callers: [Caller; CALLERS]) -> PermissionTable<CALLERS> {
+    PermissionTable::new(callers)
+        .route("get", "/me", SIGNED_IN)
+        .route("get", "/me/export", SIGNED_IN)
+        .route("get", "/me/consents", SIGNED_IN)
+        .route("get", "/me/consents/history", SIGNED_IN)
+        .route("put", "/me/consents/{purpose}", SIGNED_IN)
+        .route("get", "/me/erasures/{operationId}", UNKNOWN_ID)
+        .route("get", "/items", SIGNED_IN)
+        .route("post", "/items", SIGNED_IN)
+        .route("get", "/sync/items", SIGNED_IN)
+        .route("get", "/items/{id}", OWNER_ONLY)
+        .route("put", "/items/{id}", OWNER_ONLY)
+        .route("delete", "/items/{id}", OWNER_ONLY)
+        .route("delete", "/me", SIGNED_IN)
 }
 
 === 1785 backend/tests/support/ports.rs

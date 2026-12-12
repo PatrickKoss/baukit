@@ -6,6 +6,9 @@ All notable changes to `baukit-test` are documented here.
 
 ### Added
 
+- `assert_permission_table` and `check_permission_table` call every documented operation as every
+  caller of a `PermissionTable` and compare the outcome: allowed, 401, 403 or 404. An operation
+  without a row fails, and so does a row for an operation that is gone.
 - `MockOidcServer::register_client` registers a client with one authentication method (`MockClientAuth`: none, `client_secret_basic`, `client_secret_post` or a client assertion). The server then requires that method for every grant and for introspection, and answers `invalid_client` otherwise.
 - `MockOidcServer` serves an introspection endpoint and lists it in discovery.
 - `MockOidcServer::trust_assertion_issuer` accepts client assertions of another issuer. The server checks the signature, issuer, audience, subject and expiry.
