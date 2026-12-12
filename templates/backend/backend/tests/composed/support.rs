@@ -8,7 +8,7 @@ use axum::{
     http::{HeaderMap, Method, Request, StatusCode, header},
 };
 {% if context.auth_enabled %}use baukit_auth::{AuthState, IdentityVerifier, OidcConfig, OidcVerifier, ProviderVerifier};
-{% endif %}{% if context.platform %}use baukit_config::{BaukitConfig, RateLimitScopeConfig, Secret};
+{% endif %}{% if context.platform %}use baukit_config::{BaukitConfig, LiveSecret, RateLimitScopeConfig, Secret};
 {% else %}use baukit_config::{BaukitConfig, RateLimitScopeConfig};
 {% endif %}use baukit_ratelimit::{InMemoryRateLimitStore, SharedRateLimitStore};
 use serde_json::Value;
@@ -92,8 +92,9 @@ pub fn config(quota: &Quota) -> BaukitConfig<ProductConfig> {
     config.product.platform.jwks_url = Some(format!("{HUB}/keys"));
     "composed_fixture".clone_into(&mut config.product.platform.product_id);
     "identity_hub".clone_into(&mut config.product.platform.source_app);
-    config.product.platform.receiver_secret =
-        Some(Secret::new("composed-receiver-secret".to_owned()));
+    config.product.platform.receiver_secret = Some(LiveSecret::fixed(Secret::new(
+        "composed-receiver-secret".to_owned(),
+    )));
     config.product.platform_hub.ticket_url = Some(format!("{HUB}/tickets"));
 {% if not context.auth_enabled %}    config.product.platform_hub.api_url = Some(HUB.to_owned());
 {% endif %}    config.product.platform_hub.service_token =

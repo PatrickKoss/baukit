@@ -8,12 +8,12 @@ use std::{
 };
 
 use axum::Router;
-use baukit_config::{BaukitConfig, Environment};
+use baukit_config::{BaukitConfig, Environment, SecretReloader};
 use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 use baukit_ops::{PoolMetricsSampler, TrafficGate, spawn_pool_metrics_sampler};
 use baukit_runtime::{
-    DrainBudget, ProcessKind, ServiceInfo, ShutdownOrder, ShutdownToken, build_info,
-    serve_listener_pair_with_shutdown_order,
+    DrainBudget, ProcessKind, ServiceInfo, ShutdownOrder, ShutdownToken, TaskSupervisor,
+    build_info, serve_listener_pair_with_shutdown_order,
 };
 use baukit_telemetry::{Telemetry, TelemetryBuilder, tracing};
 
@@ -27,6 +27,7 @@ use snapshot_app_bin::compose_api;
 use snapshot_app_bin::config_loader;
 use snapshot_app_bin::mount_log_level_route;
 use snapshot_app_bin::operations_router;
+use snapshot_app_bin::spawn_secret_reload;
 use snapshot_app_bin::sync_trace;
 use snapshot_app_bin::{PROBE_READINESS_FLAG, probe_readiness};
 use snapshot_app_postgres::PostgresItemRepository;
@@ -43,7 +44,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .map(|value| value.parse())
         .transpose()?
         .unwrap_or(Environment::Local);
-    let config: BaukitConfig<ProductConfig> = config_loader(environment)?.load()?;
+    let (config, secrets) = config_loader(environment)?.load_reloadable()?;
     if env::args().any(|argument| argument == PROBE_READINESS_FLAG) {
         let ops = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), config.ops.port);
         return if probe_readiness(ops).await? {
@@ -52,17 +53,20 @@ async fn main() -> Result<(), Box<dyn Error>> {
             Err("not ready".into())
         };
     }
-    run(config).await
+    run(config, secrets).await
 }
 
-async fn run(config: BaukitConfig<ProductConfig>) -> Result<(), Box<dyn Error>> {
+async fn run(
+    config: BaukitConfig<ProductConfig>,
+    secrets: SecretReloader,
+) -> Result<(), Box<dyn Error>> {
     let service_info =
         ServiceInfo::new(PRODUCT, ProcessKind::Api, build_info!(), config.environment);
     let telemetry = init_telemetry(&config, &service_info)?;
     service_info.log_startup(&config);
     let backend = Backend::connect(&config).await?;
     let api = compose_api(&config, &backend.api)?.router;
-    serve(&config, &service_info, telemetry, backend, api).await
+    serve(&config, secrets, &service_info, telemetry, backend, api).await
 }
 
 fn init_telemetry(
@@ -114,6 +118,7 @@ impl Backend {
 
 async fn serve(
     config: &BaukitConfig<ProductConfig>,
+    secrets: SecretReloader,
     service_info: &ServiceInfo,
     telemetry: Arc<Telemetry>,
     backend: Backend,
@@ -155,6 +160,8 @@ async fn serve(
         api_address = %api_listener.local_addr()?,
         operations_address = %operations_listener.local_addr()?,
     );
+    let mut tasks = TaskSupervisor::new(shutdown.clone());
+    spawn_secret_reload(&mut tasks, secrets, &shutdown);
     let signal_task = shutdown.spawn_signal_listener();
     let result = serve_listener_pair_with_shutdown_order(
         api_listener,
@@ -170,6 +177,7 @@ async fn serve(
         signal_task.abort();
     }
     let _signal_result = signal_task.await;
+    shutdown.run_during_drain(tasks.join()).await??;
     if let Some(erasure_reports) = erasure_reports {
         shutdown.run_during_drain(erasure_reports).await??;
     }
@@ -418,6 +426,27 @@ pub const LOG_LEVEL_REQUESTS_PER_PERIOD: u64 = 10;
 /// Refill period of the log-level route's IP quota.
 pub const LOG_LEVEL_PERIOD: std::time::Duration = std::time::Duration::from_secs(60);
 
+const SECRET_RELOAD_RESTARTS: usize = 3;
+
+/// Keeps every `LiveSecret` of the configuration equal to its mounted file until shutdown.
+pub fn spawn_secret_reload(
+    tasks: &mut baukit_runtime::TaskSupervisor,
+    secrets: baukit_config::SecretReloader,
+    shutdown: &baukit_runtime::ShutdownToken,
+) {
+    let shutdown = shutdown.child_token();
+    tasks.spawn(
+        "secret-reload",
+        baukit_runtime::RestartPolicy::Restart {
+            max_restarts: SECRET_RELOAD_RESTARTS,
+        },
+        move || {
+            let (secrets, shutdown) = (secrets.clone(), shutdown.clone());
+            async move { baukit_runtime::reload_secrets(secrets, &shutdown).await }
+        },
+    );
+}
+
 /// Merges `PUT /ops/log-level` into `operations` only when `ops.admin_token` is configured.
 ///
 /// The route sits behind its own in-memory IP limiter.
@@ -428,7 +457,7 @@ pub const LOG_LEVEL_PERIOD: std::time::Duration = std::time::Duration::from_secs
 pub fn mount_log_level_route(
     operations: Router,
     control: baukit_telemetry::LogLevelControl,
-    admin_token: Option<&baukit_config::Secret<String>>,
+    admin_token: Option<&baukit_config::LiveSecret>,
 ) -> Result<Router, baukit_ratelimit::QuotaError> {
     let Some(token) = admin_token else {
         return Ok(operations);

@@ -16,7 +16,7 @@ use axum::{
     routing::get,
 };
 use baukit_auth::Principal;
-use baukit_config::{Environment, HttpConfig, Secret, Validate};
+use baukit_config::{Environment, HttpConfig, LiveSecret, Secret, Validate};
 use baukit_core::webhook_signature::sign_webhook_hmac_sha256;
 use baukit_runtime::{DeploymentEnvironment, ProcessKind, ServiceInfo, build_info};
 use baukit_suite::platform::{
@@ -250,7 +250,7 @@ fn settings(base: &str) -> ProductConfig {
     config.platform.jwks_url = Some(format!("{base}/keys"));
     config.platform.product_id = "{{ context.app_crate }}".into();
     config.platform.source_app = "identity_hub".into();
-    config.platform.receiver_secret = Some(Secret::new(SECRET.into()));
+    config.platform.receiver_secret = Some(LiveSecret::fixed(Secret::new(SECRET.into())));
     config.platform_hub.ticket_url = Some(format!("{base}/tickets"));
     config.platform_hub.api_url = Some(base.into());
     config.platform_hub.identity_domain = Some("suite".into());

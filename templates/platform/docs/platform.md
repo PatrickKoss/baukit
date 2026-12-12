@@ -24,7 +24,7 @@ source settings as `ProductConfig.platform_hub`. All environment keys start with
 | `PLATFORM__SOURCE_APP` | Expected envelope source and signature source header. |
 | `PLATFORM__EVENT_TYPE_PREFIX` | Optional distinct event prefix. |
 | `PLATFORM__RECEIVER_SECRET` | Current HMAC secret. |
-| `PLATFORM__PREVIOUS_RECEIVER_SECRET` | Previous secret during rotation. |
+| `PLATFORM__PREVIOUS_RECEIVER_SECRET` | Previous secret during a rotation, otherwise the same value as the current one. |
 | `PLATFORM__STANDALONE_DEFAULT__TIER` | Standalone tier, initially `free`. |
 | `PLATFORM__STANDALONE_DEFAULT__FEATURES` | JSON array of standalone feature keys, initially `[]`. |
 | `PLATFORM_HUB__TICKET_URL` | Full hub ticket endpoint URL. |
@@ -186,11 +186,15 @@ Pruning receipts permits replay, so external effects must tolerate it.
 ## Deploy and client checks
 
 Generated Helm values use the chart's `platform.receiverSecretRef` keys `name`,
-`key` and `previousKey`. The generated defaults leave `name` and `previousKey`
-empty, so a standalone deployment needs no receiver Secret. The commented hub example in
+`key` and `previousKey`. The generated defaults leave `name` empty, so a
+standalone deployment needs no receiver Secret. The commented hub example in
 `deploy/values.yaml` supplies the issuer, JWKS URL, product, source and ticket URL
 through `config.overrides`. In hub mode, create the receiver Secret through the
-secret manager. Keep `previousKey` empty unless rotating. Put
+secret manager with both keys, `current` and `previous`, and give them the same
+value. To rotate, write the new value to `current` and leave the old one in
+`previous`. The API reads the changed files without a restart. Then make the hub
+sign with the new value, and at the end set `previous` to the new value too. A
+key that is missing when the API starts has no effect until a restart. Put
 `PLATFORM_HUB__SERVICE_TOKEN` in the product runtime Secret. Migration and worker
 commands load the same runtime configuration. The hub example gives them an
 explicit reference to the current receiver secret so validation also succeeds

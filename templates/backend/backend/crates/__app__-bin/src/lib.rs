@@ -214,7 +214,7 @@ pub struct WorkerProductConfig {
     /// Bearer token for `POST /admin/jobs/requeue` on the operations listener.
     /// The route stays off while this is unset.
     #[serde(skip_serializing)]
-    pub admin_token: Option<baukit_config::Secret<String>>,
+    pub admin_token: Option<baukit_config::LiveSecret>,
     pub job_timeout_seconds: u64,
     pub poll_interval_milliseconds: u64,
     /// Fixed worker id. Unset, the runner picks `worker-<uuid>`. A trace run
@@ -444,6 +444,27 @@ pub const LOG_LEVEL_REQUESTS_PER_PERIOD: u64 = 10;
 /// Refill period of the log-level route's IP quota.
 pub const LOG_LEVEL_PERIOD: std::time::Duration = std::time::Duration::from_secs(60);
 
+const SECRET_RELOAD_RESTARTS: usize = 3;
+
+/// Keeps every `LiveSecret` of the configuration equal to its mounted file until shutdown.
+pub fn spawn_secret_reload(
+    tasks: &mut baukit_runtime::TaskSupervisor,
+    secrets: baukit_config::SecretReloader,
+    shutdown: &baukit_runtime::ShutdownToken,
+) {
+    let shutdown = shutdown.child_token();
+    tasks.spawn(
+        "secret-reload",
+        baukit_runtime::RestartPolicy::Restart {
+            max_restarts: SECRET_RELOAD_RESTARTS,
+        },
+        move || {
+            let (secrets, shutdown) = (secrets.clone(), shutdown.clone());
+            async move { baukit_runtime::reload_secrets(secrets, &shutdown).await }
+        },
+    );
+}
+
 /// Merges `PUT /ops/log-level` into `operations` only when `ops.admin_token` is configured.
 ///
 {% if context.auth_enabled %}/// The route sits behind its own in-memory IP limiter. Every accepted change records a
@@ -456,7 +477,7 @@ pub const LOG_LEVEL_PERIOD: std::time::Duration = std::time::Duration::from_secs
 pub fn mount_log_level_route<A>(
     operations: Router,
     control: baukit_telemetry::LogLevelControl,
-    admin_token: Option<&baukit_config::Secret<String>>,
+    admin_token: Option<&baukit_config::LiveSecret>,
     audit: A,
 ) -> Result<Router, baukit_ratelimit::QuotaError>
 where
@@ -474,7 +495,7 @@ where
 pub fn mount_log_level_route(
     operations: Router,
     control: baukit_telemetry::LogLevelControl,
-    admin_token: Option<&baukit_config::Secret<String>>,
+    admin_token: Option<&baukit_config::LiveSecret>,
 ) -> Result<Router, baukit_ratelimit::QuotaError> {
     let Some(token) = admin_token else {
         return Ok(operations);
@@ -550,7 +571,7 @@ pub fn mount_requeue_route<R: baukit_ops::jobs_admin::FailedJobRequeue>(
     operations: Router,
     requeue: std::sync::Arc<R>,
     job_types: &'static [&'static str],
-    admin_token: Option<&baukit_config::Secret<String>>,
+    admin_token: Option<&baukit_config::LiveSecret>,
 ) -> Result<Router, baukit_ratelimit::QuotaError> {
     let Some(token) = admin_token else {
         return Ok(operations);

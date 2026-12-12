@@ -12,7 +12,7 @@ use axum::{
     http::{Request, StatusCode, header},
 };
 {% if context.auth_enabled %}use baukit_audit::{AuditAction, AuditError, AuditEvents};
-{% endif %}use baukit_config::Secret;
+{% endif %}use baukit_config::{LiveSecret, Secret};
 use baukit_jobs::StoreError;
 use baukit_ops::{
     jobs_admin::{FailedJobRequeue, REQUEUE_PATH},
@@ -86,16 +86,16 @@ impl AuditEvents for AuditSink {
 }
 
 fn worker_operations(
-    ops_token: Option<&Secret<String>>,
+    ops_token: Option<&LiveSecret>,
 ) -> Result<(Router, ReloadableFilter), Box<dyn Error>> {
     audited_worker_operations(ops_token, AuditSink::default())
 }
 
 fn audited_worker_operations(
-    ops_token: Option<&Secret<String>>,
+    ops_token: Option<&LiveSecret>,
     audit: AuditSink,
 ) -> Result<(Router, ReloadableFilter), Box<dyn Error>> {
-    let worker_token = Secret::new(WORKER_TOKEN.to_owned());
+    let worker_token = LiveSecret::fixed(Secret::new(WORKER_TOKEN.to_owned()));
     let (filter, control) = LogLevelControl::reloadable("info")?;
     let operations = mount_requeue_route(
         Router::new(),
@@ -107,9 +107,9 @@ fn audited_worker_operations(
     Ok((operations, filter))
 }
 {% else %}fn worker_operations(
-    ops_token: Option<&Secret<String>>,
+    ops_token: Option<&LiveSecret>,
 ) -> Result<(Router, ReloadableFilter), Box<dyn Error>> {
-    let worker_token = Secret::new(WORKER_TOKEN.to_owned());
+    let worker_token = LiveSecret::fixed(Secret::new(WORKER_TOKEN.to_owned()));
     let (filter, control) = LogLevelControl::reloadable("info")?;
     let operations = mount_requeue_route(
         Router::new(),
@@ -164,7 +164,7 @@ async fn the_worker_log_level_route_is_absent_without_an_ops_admin_token()
 
 #[tokio::test]
 async fn the_worker_log_level_route_rejects_the_requeue_token() -> Result<(), Box<dyn Error>> {
-    let token = Secret::new(OPS_TOKEN.to_owned());
+    let token = LiveSecret::fixed(Secret::new(OPS_TOKEN.to_owned()));
     let (operations, _filter) = worker_operations(Some(&token))?;
     let response = operations.oneshot(log_level_request(WORKER_TOKEN)?).await?;
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
@@ -173,7 +173,7 @@ async fn the_worker_log_level_route_rejects_the_requeue_token() -> Result<(), Bo
 
 #[tokio::test]
 async fn the_worker_log_level_quota_is_its_own_and_ends_in_429() -> Result<(), Box<dyn Error>> {
-    let token = Secret::new(OPS_TOKEN.to_owned());
+    let token = LiveSecret::fixed(Secret::new(OPS_TOKEN.to_owned()));
     let (operations, _filter) = worker_operations(Some(&token))?;
     for _ in 0..LOG_LEVEL_REQUESTS_PER_PERIOD {
         let response = operations
@@ -195,7 +195,7 @@ async fn the_worker_log_level_quota_is_its_own_and_ends_in_429() -> Result<(), B
 #[tokio::test]
 async fn a_worker_log_level_change_records_one_config_changed_event() -> Result<(), Box<dyn Error>>
 {
-    let token = Secret::new(OPS_TOKEN.to_owned());
+    let token = LiveSecret::fixed(Secret::new(OPS_TOKEN.to_owned()));
     let audit = AuditSink::default();
     let (operations, filter) = audited_worker_operations(Some(&token), audit.clone())?;
     let response = operations.oneshot(log_level_request(OPS_TOKEN)?).await?;
@@ -209,7 +209,7 @@ async fn a_worker_log_level_change_records_one_config_changed_event() -> Result<
 #[tokio::test]
 async fn a_failing_audit_log_answers_503_and_keeps_the_worker_level() -> Result<(), Box<dyn Error>>
 {
-    let token = Secret::new(OPS_TOKEN.to_owned());
+    let token = LiveSecret::fixed(Secret::new(OPS_TOKEN.to_owned()));
     let (operations, filter) = audited_worker_operations(Some(&token), AuditSink::failing())?;
     let response = operations.oneshot(log_level_request(OPS_TOKEN)?).await?;
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);

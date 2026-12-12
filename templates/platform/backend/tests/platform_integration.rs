@@ -13,7 +13,7 @@ use axum::{
     routing::{get, post},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use baukit_config::{Secret, Validate};
+use baukit_config::{LiveSecret, Secret, Validate};
 use baukit_core::webhook_signature::sign_webhook_hmac_sha256;
 use baukit_suite::platform::{EntitlementSource, EntitlementSourceError, PostgresEntitlementCache};
 use ed25519_dalek::{Signer, SigningKey};
@@ -149,7 +149,7 @@ fn settings(base: &str) -> ProductConfig {
     config.platform.jwks_url = Some(format!("{base}/keys"));
     config.platform.product_id = PRODUCT.into();
     config.platform.source_app = "identity_hub".into();
-    config.platform.receiver_secret = Some(Secret::new(SECRET.into()));
+    config.platform.receiver_secret = Some(LiveSecret::fixed(Secret::new(SECRET.into())));
     config.platform_hub.ticket_url = Some(format!("{base}/tickets"));
 {% if not context.auth_enabled %}    config.platform_hub.api_url = Some(base.into());
 {% endif %}    config.platform_hub.service_token = Some(Secret::new("fixture-service-token".into()));
