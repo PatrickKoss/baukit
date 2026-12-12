@@ -310,7 +310,7 @@ async fn memory() -> Result<Driver<MemoryKeyRingStore, MemorySealedRows>, String
 }
 
 async fn emptied(pool: &PgPool) -> Result<Driver<PostgresKeyRingStore, PostgresRows>, String> {
-    sqlx::query("TRUNCATE baukit_key_rings, baukit_data_keys, sealed_rows")
+    sqlx::query("TRUNCATE baukit_key_rings, baukit_data_keys, sealed_rows CASCADE")
         .execute(pool)
         .await
         .map_err(|error| error.to_string())?;
