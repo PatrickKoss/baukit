@@ -135,7 +135,9 @@ restricted`, and `require-psa-labels` rejects a tenant namespace without it.
 `kyverno` namespace and carry a `baukit.dev/reason` annotation naming the invariant. Each one names
 the policies it lifts in `policyRefs` and matches one workload in `matchConditions`: its namespace and
 controller name, the ReplicaSet `<deployment>-<pod-template-hash>` or the DaemonSet that owns the Pod,
-or a ClusterRole by name. `../lint/budget.toml` holds their count, which may only go down.
+or a ClusterRole by name. `../lint/budget.toml` holds their count, which may only go down. The
+count covers the exceptions declared in files under `deploy/platform/` outside `overlays/` and
+`lint/`. A consumer's own exceptions in its overlays do not count against it.
 
 | Exception | Workload | Why |
 |---|---|---|

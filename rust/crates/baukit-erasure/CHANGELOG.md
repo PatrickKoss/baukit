@@ -9,6 +9,8 @@
 - `MemoryErasureStore::requeue_failed_at` requeues a failed job and reopens its operation in one step. The store also fails a pending operation whose identity job a lease sweep failed.
 - `MemoryErasureStore`, `MemoryUnitOfWork` and `MemoryErasureService` (new feature `test-support`) keep the erasure rows in memory. `tests/adapter_vs_fake.rs` holds them equal to the PostgreSQL store on generated command streams.
 
+## [0.43.2] - 2026-12-12
+
 ## [0.43.1] - 2026-12-12
 
 ## [0.43.0] - 2026-12-11

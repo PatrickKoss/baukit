@@ -16,6 +16,8 @@
 - The guide gains `docs/guide/replay.md`, and the `baukit-simulation` skill gains "reproduce from a cassette".
 - The `rust-raw-net-client` finding names `baukit_egress::GuardedConnector` for raw TCP tunnels and `baukit_egress::UnixSocketChannel` for gRPC over a unix-domain socket. Both pass the rule, and `tonic` channels stay flagged.
 
+## [0.43.2] - 2026-12-12
+
 ## [0.43.1] - 2026-12-12
 
 - The CLI requires `serde` 1.0.230, because crates.io yanked 1.0.229.

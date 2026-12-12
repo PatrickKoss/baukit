@@ -81,7 +81,7 @@ pub enum IdentityDeletionError {
 /// successful deletion; an unexplained `404` is not.
 ///
 /// The provider must never assign a deleted subject id to a new account, as
-/// [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html#SubjectIDTypes)
+/// [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability)
 /// requires. A worker that lost its lease may still send its delete after the erasure completed.
 pub trait IdentityAccountDeleter: Send + Sync + 'static {
     /// Deletes the account and its provider sessions.

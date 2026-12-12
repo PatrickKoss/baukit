@@ -11,6 +11,7 @@ patches:
   - path: resources.yaml
   - path: wsl-clock.yaml
   - path: wsl-node-faults.yaml
+  - path: local-path-volumes.yaml
 
   - path: loki-storage.yaml
   - path: loki-storage-credentials.yaml

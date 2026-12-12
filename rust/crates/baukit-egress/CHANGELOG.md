@@ -7,6 +7,8 @@ All notable changes to `baukit-egress` are documented here.
 - `GuardedConnector::connect_tunnel` resolves, checks and dials a destination and returns the TCP stream, for a proxy that forwards `CONNECT` traffic. It uses the same allowlists, address policy, DNS pinning, circuit breaker and `egress.request` span as `GuardedClient`. Under a cassette transport it fails with `EgressError::Unrecorded` and the new reason `UnrecordedReason::Tunnel`.
 - The `unix-socket` feature adds `UnixSocketChannel`, a gRPC channel to a daemon's unix-domain socket.
 
+## [0.43.2] - 2026-12-12
+
 ## [0.43.1] - 2026-12-12
 
 ## [0.43.0] - 2026-12-11
