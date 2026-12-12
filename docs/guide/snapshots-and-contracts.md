@@ -87,6 +87,17 @@ required request field, narrowing an enum and changing a type all break a client
 ships. Baukit runs the same diff over its template documents and the platform API with
 `scripts/openapi-breaking.sh` and writes the result into the release's upgrade notes.
 
+Wire vectors under `fixtures/` get the same treatment in baukit's release tier and nightly CI run.
+`scripts/release-diff.sh` checks out the newest `v*` tag below `HEAD` as a worktree under
+`.release-diff/`, swaps the two sides' `fixtures/` directories, and runs each side's vector tests in
+Rust and TypeScript. The previous release decodes the current vectors, and the current code decodes
+the previous ones. Only families whose vectors changed run; `--every-format` runs them all. A
+failing format fails the run unless a CHANGELOG of a crate or package whose tests read it gained a
+line that starts with `Breaking:` and names the format, such as `Breaking: the event envelope
+renames sourceApp`. The script also renders the combined fixture product with both CLIs and lists
+the added, removed and changed files in `.release-diff/report.md`. That list never fails the run;
+it goes into the release PR body.
+
 The [add-endpoint skill](../../agent-skills/skills/baukit-add-endpoint/SKILL.md) walks through both
 checks for a new route, and the [quality-gates skill](../../agent-skills/skills/baukit-quality-gates/SKILL.md)
 has the blessing steps.

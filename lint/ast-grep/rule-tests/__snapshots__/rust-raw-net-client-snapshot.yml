@@ -1,5 +1,11 @@
 id: rust-raw-net-client
 snapshots:
+  "async fn f() {\n    let channel = tonic::transport::Endpoint::from_static(\"http://localhost\")\n        .connect_with_connector(service_fn(|_| async { UnixStream::connect(path).await.map(TokioIo::new) }))\n        .await?;\n}\n":
+    labels:
+    - source: tonic::transport::Endpoint::from_static
+      style: primary
+      start: 33
+      end: 72
   "async fn f() { let (sender, connection) = hyper::client::conn::http1::handshake(io).await?; }\n":
     labels:
     - source: hyper::client::conn::http1::handshake
@@ -12,6 +18,12 @@ snapshots:
       style: primary
       start: 29
       end: 67
+  "async fn f() { let channel = tonic::transport::Endpoint::from_shared(url)?.connect().await?; }\n":
+    labels:
+    - source: tonic::transport::Endpoint::from_shared
+      style: primary
+      start: 29
+      end: 68
   "async fn f() { let stream = TcpStream::connect(address).await?; }\n":
     labels:
     - source: TcpStream::connect

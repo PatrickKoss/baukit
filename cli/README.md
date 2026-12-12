@@ -3,7 +3,7 @@
 Install the CLI from the release tag:
 
 ```sh
-cargo install --git https://github.com/PatrickKoss/baukit --tag v0.43.2 --locked baukit-cli
+cargo install --git https://github.com/PatrickKoss/baukit --tag v0.44.0 --locked baukit-cli
 baukit --version
 ```
 
@@ -374,7 +374,7 @@ above. Add the capability and next migration path to the product manifest:
 platform = true
 
 [platform]
-migration = "backend/migrations/0020_platform.sql"
+migration = "backend/migrations/0021_platform.sql"
 ```
 
 Generate a reference product with the same flags in an empty directory, then copy

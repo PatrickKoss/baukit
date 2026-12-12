@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard},
 };
 
-use baukit_sync::horizon::check_pull_cursor;
+use baukit_sync::horizon::{% if context.auth_enabled %}{PullCursorError, check_pull_cursor}{% else %}check_pull_cursor{% endif %};
 use uuid::Uuid;
 
 use {{ context.app_crate }}_domain::Item;
@@ -29,7 +29,8 @@ struct Stored {
 struct State {
     items: BTreeMap<(String, Uuid), Stored>,
     revisions: BTreeMap<String, i64>,
-    created: u64,
+{% if context.auth_enabled %}    horizons: BTreeMap<String, i64>,
+{% endif %}    created: u64,
 }
 
 impl State {
@@ -65,7 +66,18 @@ impl InMemoryItemRepository {
         Self::default()
     }
 
-    fn read(&self) -> RwLockReadGuard<'_, State> {
+{% if context.auth_enabled %}    /// Removes the owner's items and tombstones and raises the purge horizon past every revision
+    /// handed out, as `PostgresProfileErasure` does, so an older cursor gets `ResyncRequired`.
+    pub fn erase(&self, owner_id: &str) {
+        let mut state = self.write();
+        state.items.retain(|(owner, _), _| owner != owner_id);
+        if state.revisions.contains_key(owner_id) {
+            let horizon = state.next_revision(owner_id);
+            state.horizons.insert(owner_id.to_owned(), horizon);
+        }
+    }
+
+{% endif %}    fn read(&self) -> RwLockReadGuard<'_, State> {
         self.state.read().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -153,8 +165,15 @@ impl ItemRepository for InMemoryItemRepository {
     async fn pull(&self, owner_id: &str, pull: ItemPull) -> Result<ItemPullPage, RepositoryError> {
         let state = self.read();
         let hi = state.revisions.get(owner_id).copied().unwrap_or_default();
-        check_pull_cursor(pull.after.revision, 0).map_err(|_| RepositoryError::InvalidCursor)?;
-        if pull.after.revision > hi {
+{% if context.auth_enabled %}        let horizon = state.horizons.get(owner_id).copied().unwrap_or_default();
+        check_pull_cursor(pull.after.revision, horizon).map_err(|error| match error {
+            PullCursorError::ResyncRequired { horizon_revision } => {
+                RepositoryError::ResyncRequired { horizon_revision }
+            }
+            _ => RepositoryError::InvalidCursor,
+        })?;
+{% else %}        check_pull_cursor(pull.after.revision, 0).map_err(|_| RepositoryError::InvalidCursor)?;
+{% endif %}        if pull.after.revision > hi {
             return Err(RepositoryError::ResyncRequired {
                 horizon_revision: hi,
             });

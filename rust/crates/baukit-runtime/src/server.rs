@@ -27,6 +27,7 @@ use hyper_util::{
 };
 use thiserror::Error;
 use tokio::{
+    io::{AsyncRead, AsyncWrite},
     net::{TcpListener, TcpStream},
     sync::{OwnedSemaphorePermit, Semaphore},
     time::{self, Instant},
@@ -167,15 +168,59 @@ pub async fn serve(
     options: ServerOptions,
     shutdown: CancellationToken,
 ) -> io::Result<()> {
+    serve_transport(listener, router, Plaintext, options, shutdown).await
+}
+
+pub(crate) trait Transport: Clone + Send + 'static {
+    type Stream: AsyncRead + AsyncWrite + Unpin + Send + 'static;
+
+    fn open(
+        self,
+        socket: TcpStream,
+        options: ServerOptions,
+        shutdown: &CancellationToken,
+    ) -> impl Future<Output = Option<Self::Stream>> + Send;
+}
+
+#[derive(Clone)]
+struct Plaintext;
+
+impl Transport for Plaintext {
+    type Stream = TcpStream;
+
+    async fn open(
+        self,
+        socket: TcpStream,
+        _options: ServerOptions,
+        _shutdown: &CancellationToken,
+    ) -> Option<TcpStream> {
+        Some(socket)
+    }
+}
+
+pub(crate) async fn serve_transport<T: Transport>(
+    listener: TcpListener,
+    router: Router,
+    transport: T,
+    options: ServerOptions,
+    shutdown: CancellationToken,
+) -> io::Result<()> {
     let connections = TaskTracker::new();
     let slots = Arc::new(Semaphore::new(
         options.max_connections.min(Semaphore::MAX_PERMITS),
     ));
-    while let Some((stream, peer, slot)) = accept(&listener, &slots, &shutdown).await {
+    while let Some((socket, peer, slot)) = accept(&listener, &slots, &shutdown).await {
         let router = router.clone();
+        let transport = transport.clone();
         let shutdown = shutdown.clone();
         connections.spawn(
-            serve_connection(stream, peer, router, options, shutdown, slot).in_current_span(),
+            async move {
+                if let Some(stream) = transport.open(socket, options, &shutdown).await {
+                    serve_connection(stream, peer, router, options, shutdown).await;
+                }
+                drop(slot);
+            }
+            .in_current_span(),
         );
     }
     drop(listener);
@@ -219,12 +264,11 @@ async fn handle_accept_error(error: &io::Error) {
 }
 
 async fn serve_connection(
-    stream: TcpStream,
+    stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
     peer: SocketAddr,
     router: Router,
     options: ServerOptions,
     shutdown: CancellationToken,
-    _slot: OwnedSemaphorePermit,
 ) {
     let activity = Arc::new(ConnectionActivity::new());
     let service = TowerToHyperService::new(TrackedRouter {

@@ -1774,6 +1774,17 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("quality.admission names unknown key max_load", result.stderr)
         self.assertEqual(ran, [])
 
+    def test_a_backend_step_waits_for_a_product_step_of_the_fast_lane(self):
+        for failing, reaped in (([], ["ran reap", "done reap"]), (["reap"], ["ran reap"])):
+            with self.subTest(failing=failing):
+                _, ran, _, _ = self.run_gate(
+                    ["rust-tests backend - selected -", "reap fast - always -"],
+                    failing,
+                    settings_text='[quality.waits_for]\nrust-tests = ["reap"]\n',
+                    script_body='[ "$2" != reap ] || sleep 1\necho "done $2" >> "$(dirname "$0")/ran"\n',
+                )
+                self.assertEqual(ran, [*reaped, "ran rust-tests", "done rust-tests", ""])
+
     def test_waits_for_settings_with_unknown_names_fail(self):
         result, ran, _, _ = self.run_gate(
             ["a fast - always -", "b web - selected -"],

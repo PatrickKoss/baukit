@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use baukit_core::clock::{Clock, SystemClock};
 use jiff::Timestamp;
 
 use super::{
@@ -27,27 +28,49 @@ pub trait ConsentStore: Send + Sync {
 }
 
 /// Applies a [`ConsentPolicy`] to decisions before they reach the [`ConsentStore`].
-pub struct ConsentService<S> {
+///
+/// `C` is the [`Clock`] the HTTP routes record decisions at; see [`Self::with_clock`].
+pub struct ConsentService<S, C = SystemClock> {
     store: S,
     policy: Arc<ConsentPolicy>,
+    clock: C,
 }
 
-impl<S: Clone> Clone for ConsentService<S> {
+impl<S: Clone, C: Clone> Clone for ConsentService<S, C> {
     fn clone(&self) -> Self {
         Self {
             store: self.store.clone(),
             policy: Arc::clone(&self.policy),
+            clock: self.clock.clone(),
         }
     }
 }
 
 impl<S: ConsentStore> ConsentService<S> {
-    /// A service over `store` that enforces `policy`.
+    /// A service over `store` that enforces `policy` on the system clock.
     pub fn new(store: S, policy: ConsentPolicy) -> Self {
         Self {
             store,
             policy: Arc::new(policy),
+            clock: SystemClock,
         }
+    }
+}
+
+impl<S: ConsentStore, C: Clock> ConsentService<S, C> {
+    /// Reads the time of each decision the HTTP routes record from `clock`.
+    #[must_use]
+    pub fn with_clock<D: Clock>(self, clock: D) -> ConsentService<S, D> {
+        ConsentService {
+            store: self.store,
+            policy: self.policy,
+            clock,
+        }
+    }
+
+    /// The clock the HTTP routes record decisions at.
+    pub const fn clock(&self) -> &C {
+        &self.clock
     }
 
     /// The policy this service enforces.

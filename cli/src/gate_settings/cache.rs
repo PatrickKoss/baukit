@@ -16,6 +16,8 @@ pub struct CacheSettings {
     pub probes: Option<BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub step_probes: BTreeMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opt_in_probes: Vec<String>,
 }
 
 /// Steps that read data a commit does not change, so a cached pass would go stale.
@@ -70,19 +72,29 @@ fn validate_probes(cache: &CacheSettings, steps: &BTreeSet<String>, failures: &m
             ));
         }
         for name in names {
-            let known = cache
-                .probes
-                .as_ref()
-                .map_or(DEFAULT_PROBES.contains(&name.as_str()), |probes| {
-                    probes.contains_key(name)
-                });
-            if !known {
+            if !probe_known(cache, name) {
                 failures.push(format!(
                     "quality.cache.step_probes.{step} names unknown probe `{name}`"
                 ));
             }
         }
     }
+    for name in &cache.opt_in_probes {
+        if !probe_known(cache, name) {
+            failures.push(format!(
+                "quality.cache.opt_in_probes names unknown probe `{name}`"
+            ));
+        }
+    }
+}
+
+fn probe_known(cache: &CacheSettings, name: &str) -> bool {
+    cache
+        .probes
+        .as_ref()
+        .map_or(DEFAULT_PROBES.contains(&name), |probes| {
+            probes.contains_key(name)
+        })
 }
 
 /// Probe names `scripts/gate_results.py` runs when `[quality.cache.probes]` is absent.
@@ -137,6 +149,21 @@ mod tests {
                 "quality.cache.probes.blank is an empty command",
                 "quality.cache.step_probes.osv names unknown probe `rustc`",
             ]
+        );
+    }
+
+    #[test]
+    fn opt_in_probes_must_be_defined_probes() {
+        let caps = capabilities(false, true, false);
+        let quality: QualityManifest = toml::from_str(
+            "[cache]\nopt_in_probes = [\"release\", \"tag\"]\n[cache.probes]\nrelease = \"git describe\"\n",
+        )
+        .expect("quality parses");
+        let mut failures = Vec::new();
+        validate(&quality, &caps, None, &mut failures);
+        assert_eq!(
+            failures,
+            ["quality.cache.opt_in_probes names unknown probe `tag`"]
         );
     }
 

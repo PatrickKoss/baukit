@@ -99,6 +99,52 @@ a socket forever), a 60 second idle timeout, and at most 4096 open connections. 
 header read timeout while a keep-alive connection waits for its next request, so a proxy in front
 should close idle upstream connections sooner than that.
 
+## TLS listener
+
+A process normally serves plain HTTP behind an ingress that terminates TLS. When the process itself
+must speak HTTPS, such as a fake provider whose clients refuse plain HTTP, turn on the `tls` feature
+and call `serve_tls`. It runs the same connection code as `serve`, so connect info,
+`ServerOptions` and draining are the same.
+
+```rust,no_run
+use std::{io, sync::Arc};
+
+use axum::Router;
+use baukit_runtime::{ServerOptions, serve_tls};
+use rustls::{
+    ServerConfig,
+    crypto::aws_lc_rs,
+    pki_types::{CertificateDer, PrivateKeyDer},
+};
+use tokio::net::TcpListener;
+use tokio_util::sync::CancellationToken;
+
+# async fn run(
+#     router: Router,
+#     certificates: Vec<CertificateDer<'static>>,
+#     key: PrivateKeyDer<'static>,
+#     shutdown: CancellationToken,
+# ) -> Result<(), Box<dyn std::error::Error>> {
+let mut tls = ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
+    .with_safe_default_protocol_versions()?
+    .with_no_client_auth()
+    .with_single_cert(certificates, key)?;
+tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+
+let listener = TcpListener::bind("127.0.0.1:8443").await?;
+serve_tls(listener, router, Arc::new(tls), ServerOptions::default(), shutdown).await?;
+# Ok(())
+# }
+```
+
+Clients choose HTTP/2 only when `alpn_protocols` contains `h2`, and rustls offers nothing by default.
+The handshake must finish within the header read timeout. Until then it holds one of the
+`max_connections` slots, and other clients are served in the meantime. Shutdown closes a connection
+that is still in its handshake. A failed handshake is logged at `trace`.
+
+The `tls` feature enables neither a crypto provider nor TLS 1.2 in rustls. The product's own rustls
+dependency chooses both.
+
 ## Listener ordering
 
 `ShutdownOrder::Together` stops both listeners at once. `OpsOutlivesApi` keeps operations serving
@@ -148,8 +194,14 @@ reqwest's `rustls` feature already selects aws-lc-rs.
 
 Check the product graph with `cargo tree -e features -i rustls`. If rustls has
 both `ring` and `aws_lc_rs` enabled, its client and server config builders can
-panic at startup unless the process explicitly installs a provider. Baukit's
-workspace tests exercise both builders without installing one.
+panic at startup unless the process explicitly installs a provider. A Baukit
+workspace test builds a hyper-rustls connector, which reads that default, without installing one.
+rustls 0.23.49 deprecates the builders that look for a default.
+
+A product that uses `ring` gets `aws_lc_rs` enabled in the same rustls build through
+`baukit-telemetry`, with or without the `tls` feature here. Build its configs with
+`ServerConfig::builder_with_provider` and `ClientConfig::builder_with_provider`, which take the
+provider as an argument and never look for a default.
 
 ## Lifecycle logs
 

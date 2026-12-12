@@ -274,6 +274,11 @@ Redis uses a fixed image-specific UID/GID security context (`999:1000`), drops a
 | `canary.progressDeadlineSeconds` | `600` | Flagger's progress deadline for the canary Deployment. |
 | `canary.analysis.interval` / `threshold` / `stepWeight` / `maxWeight` | `1m` / `5` / `10` / `50` | Flagger analysis schedule; `threshold` failed checks roll back. |
 | `canary.metrics.interval` / `maxBurnRate` / `maxErrorPercent` / `maxP95Seconds` | `1m` / `14.4` / `1` / `0.5` | `rate()` window and the gates on the canary's error budget burn, 5xx percentage and p95 latency. The burn rate divides the 5xx share by the budget of `slo.availability.objective`. |
+| `canary.traffic.enabled` | `false` | Run a Flagger loadtester that sends requests to the canary pods. See "Traffic for the analysis". |
+| `canary.traffic.path` | `/.well-known/security.txt` | GET path on the API port. It must answer without a login. |
+| `canary.traffic.requestsPerSecond` | `1` | Requests per second during each check, 1 to 10. |
+| `canary.traffic.image` | `ghcr.io/fluxcd/flagger-loadtester` `0.39.0` by digest | Loadtester image. |
+| `canary.traffic.resources` | 10m CPU, 64Mi memory | Loadtester resources. |
 
 ### NetworkPolicy
 
@@ -284,6 +289,8 @@ Redis uses a fixed image-specific UID/GID security context (`999:1000`), drops a
 | `networkPolicy.ingressController.podSelector` | `app.kubernetes.io/name=traefik`, `app.kubernetes.io/instance=traefik-traefik` | Traefik pod selector allowed to the API and web ports. |
 | `networkPolicy.prometheus.namespaceSelector` | `observability` | Namespace selector for metrics scrapers. |
 | `networkPolicy.prometheus.podSelector` | `app.kubernetes.io/name=prometheus` | Scraper pod selector allowed to ops ports. |
+| `networkPolicy.flagger.namespaceSelector` | `flagger-system` | Namespace of the Flagger pods, the only ones the `canary.traffic` loadtester admits. |
+| `networkPolicy.flagger.podSelector` | `app.kubernetes.io/name=flagger` | Flagger pod selector. |
 | `networkPolicy.dns.namespaceSelector` | `kube-system` | Namespace selector for DNS. |
 | `networkPolicy.dns.podSelector` | `k8s-app=kube-dns` | CoreDNS pod selector. |
 | `networkPolicy.dns.k3sCompatible` | `false` | Add a destination-independent TCP/UDP port-53 rule for k3s Service-IP policy enforcement. |
@@ -323,11 +330,19 @@ Turning `canary.enabled` on for a running release makes Helm delete the chart's 
 Flagger creates its own only after the primary is ready. The API answers 404 in between. Enable the
 canary with the first install or in a maintenance window.
 
+If the first revision never gets ready, the Canary stays in `Initializing`. Flagger copied that
+revision's pod template to the primary and does not update the primary before the Canary is
+`Initialized`, so a fixed release does not reach it. Run
+`kubectl -n <namespace> delete canary <fullname>-api`, which also removes the primary, and then release
+the fix. The Helm upgrade creates the Canary again.
+
 The API ServiceMonitor sets `rollout="primary"` on series from pods whose workload label ends in
 `-primary` and `rollout="canary"` on the others. The three `MetricTemplate`s filter on
 `rollout="canary"`, so the gates see only the canary: the error budget burn against
 `slo.availability.objective`, the 5xx share of `http_requests_total` and the p95
-of `http_request_duration_seconds`. Flagger checks the burn rate first, so a failing canary halts on it. A gate with no data counts as a failed check, so the canary needs
+of `http_request_duration_seconds`. Flagger checks the burn rate first, so a failing canary halts on it. A canary that
+answered requests and no 5xx has an error share of 0. One that answered no request has no error share,
+and a gate with no data counts as a failed check, so the canary needs
 traffic during the analysis. Set `serviceMonitor.enabled=true` with the canary. The worker is not
 promoted. With a canary or an HPA the API Deployment has no `replicas` field, so a Helm upgrade never
 scales the idle canary Deployment back up. Flagger 1.45 creates the primary with the target's
@@ -335,6 +350,32 @@ replica count, 1 when the field is absent, and runs the canary at the primary's 
 (`pkg/canary/deployment_controller.go`). Without `autoscaling.enabled` the primary therefore runs
 one pod and `api.replicas` has no effect; enable autoscaling to run more, and Flagger copies the
 HPA to `<fullname>-api-primary`.
+
+### Traffic for the analysis
+
+A service with little traffic of its own sets `canary.traffic.enabled=true`. The chart then runs one
+Flagger loadtester pod, `<fullname>-loadtester`, and adds two webhooks to the Canary. `pre-rollout`
+sends requests before the first user request reaches the canary, and `rollout` sends them again in each
+check. Both send `GET canary.traffic.path` to `<fullname>-api-canary` for one `canary.metrics.interval`
+and answer when that time is over, so the metric checks that follow read a full window. One check
+therefore takes `canary.metrics.interval` or `canary.analysis.interval`, whichever is longer.
+
+The webhooks never decide about the release. They succeed also when the canary answers 5xx or refuses
+the connection, and the error gates then fail on the 5xx or on the missing data. The synthetic requests
+count in the error share next to those of users, so a high `requestsPerSecond` hides the 5xx that only
+user requests hit. At the default of one request a second, one 5xx in a window of one minute is above
+`canary.metrics.maxErrorPercent`. Turn the option off once the service has steady traffic.
+
+The path has to exist on the API without a login. Any status outside 5xx counts as a success, also 404.
+The default is the security.txt that a generated backend serves.
+
+The loadtester runs commands it receives over HTTP. Its NetworkPolicy admits only the Flagger pods of
+`networkPolicy.flagger` and lets it reach only DNS and the canary API pods, also with
+`networkPolicy.enabled=false`. It refuses calls for a Canary in another namespace, and it has no
+service account token. `podLabels`, `networkPolicy.additionalIngress` and
+`networkPolicy.additionalEgress` do not apply to it. The platform's Flagger NetworkPolicy opens the
+way to it in tenant namespaces; elsewhere Flagger needs an egress rule to pods with
+`app.kubernetes.io/name: loadtester` on port 8080.
 
 On the baukit platform the OTel Collector tags each span with the sending pod's workload label as the
 resource attribute `baukit.workload`, so Tempo tells the tracks apart the same way:

@@ -1,7 +1,7 @@
 ------------------------- MODULE ErasureSagaTrace --------------------------
 (* Trace spec for ErasureSaga, fixed design. Each line is one step of the
    erase request, the inline attempt, the identity-deletion worker, a guarded
-   product request, a login or a clock tick, as the driver in
+   product request, an operator requeue, a login or a clock tick, as the driver in
    rust/crates/baukit-erasure/tests/saga_trace.rs observed it on Postgres,
    or the simulation in rust/crates/baukit-sim/tests/erasure_saga.rs ran it.
    Logged state is what the database and the fake IdP held after the step.
@@ -25,6 +25,7 @@ TraceSchema ==
      Claim |-> [args |-> {}, state |-> {"attempts"}],
      WorkerDelete |-> [args |-> {"answer"}, state |-> {"op", "job", "account"}],
      LeaseExpiry |-> [args |-> {}, state |-> {"op", "job"}],
+     OperatorRequeue |-> [args |-> {}, state |-> {"op", "job"}],
      RequestGuarded |-> [args |-> {}, state |-> {"rows"}],
      RequestRejected |-> [args |-> {}, state |-> {}]]
 
@@ -92,6 +93,11 @@ IsLeaseExpiry ==
     /\ LeaseExpiry
     /\ LoggedSaga
 
+IsOperatorRequeue ==
+    /\ IsEvent("OperatorRequeue")
+    /\ OperatorRequeue
+    /\ LoggedSaga
+
 IsRequestGuarded ==
     /\ IsEvent("RequestGuarded")
     /\ RequestGuarded
@@ -127,6 +133,7 @@ TraceNext ==
     \/ IsClaim
     \/ IsWorkerDelete
     \/ IsLeaseExpiry
+    \/ IsOperatorRequeue
     \/ IsRequestGuarded
     \/ IsRequestRejected
 

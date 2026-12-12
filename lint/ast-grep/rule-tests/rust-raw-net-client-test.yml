@@ -5,6 +5,13 @@ valid:
   - |
     async fn f() { let listener = TcpListener::bind(address).await?; }
   - |
+    async fn f() { let tunnel = connector.connect_tunnel(&destination).await?; }
+  - |
+    async fn f() { let stream = tokio::net::UnixStream::connect(path).await?; }
+  - |
+    use baukit_egress::UnixSocketChannel;
+    async fn f() { let channel = UnixSocketChannel::connect("/run/daemon/daemon.sock").await?; }
+  - |
     #[cfg(test)]
     mod tests { async fn f() { TcpStream::connect(address).await; } }
 invalid:
@@ -26,3 +33,11 @@ invalid:
     async fn f() { let channel = tonic::transport::Channel::from_static("http://x").connect().await?; }
   - |
     use tonic::transport::{Channel, Endpoint};
+  - |
+    async fn f() { let channel = tonic::transport::Endpoint::from_shared(url)?.connect().await?; }
+  - |
+    async fn f() {
+        let channel = tonic::transport::Endpoint::from_static("http://localhost")
+            .connect_with_connector(service_fn(|_| async { UnixStream::connect(path).await.map(TokioIo::new) }))
+            .await?;
+    }

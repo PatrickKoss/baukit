@@ -12,6 +12,12 @@ transaction ID age grows. Locks it holds block other sessions.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=oldest-transaction expect="> 1800"
+max by (namespace, pod, datname) (cnpg_backends_max_tx_duration_seconds)
+```
+
 ```bash
 kubectl -n <namespace> exec <pod> -c postgres -- psql -c \
   "select pid, usename, application_name, state, now() - xact_start as age, left(query, 120) from pg_stat_activity where xact_start is not null order by xact_start limit 5"

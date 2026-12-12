@@ -1,0 +1,21 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: validate-pdb-cnpg-background
+policies:
+  - ../../policies/validate-pdb.yaml
+resources:
+  - ../validate-pdb-cnpg/resources.yaml
+clusterResources:
+  - ../validate-pdb/cluster-resources.yaml
+results:
+  - isValidatingPolicy: true
+    policy: validate-pdb
+    kind: PodDisruptionBudget
+    resources: [db-primary]
+    result: pass
+  - isValidatingPolicy: true
+    policy: validate-pdb
+    kind: PodDisruptionBudget
+    resources: [db-max-zero, db-if-healthy, other-owner]
+    result: fail

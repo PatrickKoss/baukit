@@ -36,9 +36,13 @@ pub(crate) fn register_request_families(destination: &Destination) {
     let _registered = metrics::histogram!(EGRESS_REQUEST_DURATION_SECONDS, "destination" => destination.as_label());
 }
 
-pub(crate) fn record_request(destination: &Destination, result: Result<StatusCode, &EgressError>) {
+/// Counts one call. A connected tunnel succeeds without a status.
+pub(crate) fn record_request(
+    destination: &Destination,
+    result: Result<Option<StatusCode>, &EgressError>,
+) {
     let (status, outcome) = match result {
-        Ok(status) => (status_label(Some(status)), MetricLabel::fixed("success")),
+        Ok(status) => (status_label(status), MetricLabel::fixed("success")),
         Err(error) => (
             status_label(error_status(error)),
             MetricLabel::fixed(outcome_label(error)),

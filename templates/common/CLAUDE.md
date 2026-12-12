@@ -25,7 +25,7 @@ cargo test --manifest-path backend/Cargo.toml -p {{ context.app_name }}-bin --te
 {% endif %}baukit doctor
 ```
 
-`scripts/setup.sh` creates each local `.env` from its matching `.env.example` and appends newly added example assignments on later runs. It never replaces existing bytes. Existing assignments, including blank and exported assignments, count as local choices. If either file repeats a key, the first example assignment is the append candidate and any existing occurrence suppresses the append.
+`scripts/setup.sh` creates each local `.env` from its matching `.env.example` and appends newly added example assignments on later runs. It never replaces existing bytes. Existing assignments, including blank and exported assignments, count as local choices. If either file repeats a key, the first example assignment is the append candidate and any existing occurrence suppresses the append.{% if context.backend %} With `backend.image.target_cache_prefix` in `baukit.toml` or `CARGO_TARGET_CACHE_PREFIX` in the environment it also fills an absent or empty `CARGO_TARGET_CACHE_PREFIX` in the root `.env`.{% endif %}
 
 ## Agent skills
 

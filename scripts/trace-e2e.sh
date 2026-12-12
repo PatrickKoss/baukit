@@ -78,10 +78,11 @@ revert_erasure_any_not_found() {
 
 # F-42: the request checks the fence without the subject lock, outside its write transaction.
 revert_erasure_lock_free_guard() {
-  local store=$1/crates/baukit-erasure/src/store.rs
-  perl -0pi -e 's/self\.lock_subject\(transaction, subject\)\.await\?;\n(\s*let fenced: bool = sqlx::query_scalar\(REJECTED_SESSION_SQL\)\n(?:.*\n){2}\s*)\.fetch_one\(&mut \*\*transaction\)/$1.fetch_one(&self.pool)/' \
+  local store=$1/crates/baukit-erasure/src/postgres/mod.rs
+  perl -0pi -e 's/self\.lock_subject\(connection, subject\)\.await\?;\n(\s*let fenced: bool = sqlx::query_scalar\(REJECTED_SESSION_SQL\)\n(?:.*\n){2}\s*)\.fetch_one\(&mut \*connection\)/$1.fetch_one(&self.pool)/' \
     "$store"
-  grep -q '\.fetch_one(&self\.pool)' "$store" && ! grep -q 'self.lock_subject(transaction, subject).await?;' "$store"
+  ! grep -q 'self.lock_subject(connection, subject).await?;' "$store" \
+    && ! grep -q '\.fetch_one(&mut \*connection)' "$store"
 }
 
 # A hub read stores its answer even when an eviction overtook it.

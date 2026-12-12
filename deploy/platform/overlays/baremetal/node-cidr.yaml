@@ -16,3 +16,18 @@
         - op: replace
           path: /spec/ingress/0/from/0/ipBlock/cidr
           value: 10.0.0.0/24
+        - op: add
+          path: /spec/ingress/0/from/-
+          value:
+            ipBlock:
+              cidr: 10.42.0.0/32
+        - op: add
+          path: /spec/ingress/0/from/-
+          value:
+            ipBlock:
+              cidr: 10.42.1.0/32
+        - op: add
+          path: /spec/ingress/0/from/-
+          value:
+            ipBlock:
+              cidr: 10.42.2.0/32

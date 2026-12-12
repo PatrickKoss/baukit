@@ -7,12 +7,16 @@ use uuid::Uuid;
 use super::{ErasureError, ErasureOutcome, ErasureService};
 use crate::kernel::DeletionAnswer;
 use crate::metrics::{Outcome, Step, record};
+use crate::port::{ErasureAudit, ErasureStore};
 use crate::trace::{Event, Saga, answer_of, observing};
 use crate::{IdentityAccountDeleter, IdentityDeletionError};
-use baukit_audit::TransactionalAuditEvents;
-use baukit_core::clock::Clock;
 
-impl<D: IdentityAccountDeleter, A: TransactionalAuditEvents, C: Clock> ErasureService<D, A, C> {
+impl<D, A, S> ErasureService<D, A, S>
+where
+    D: IdentityAccountDeleter,
+    A: ErasureAudit<S::UnitOfWork>,
+    S: ErasureStore,
+{
     /// Acceptance is already durable. The worker also reconciles a provider success whose
     /// receipt update failed.
     pub(super) async fn attempt_inline(
@@ -91,13 +95,11 @@ impl<D: IdentityAccountDeleter, A: TransactionalAuditEvents, C: Clock> ErasureSe
         outcome: &ErasureOutcome,
         answer: DeletionAnswer,
     ) -> Result<ErasureOutcome, ErasureError> {
-        let tracer = self.store.trace.tracer();
-        let mut transaction = self.store.pool.begin().await?;
-        let status = self.store.lock_job_status(&mut transaction, job_id).await?;
-        if status.as_deref() != Some("pending") {
-            transaction.rollback().await?;
+        let mut work = self.store.begin().await?;
+        if !self.store.lock_pending_job(&mut work, job_id).await? {
+            drop(work);
             let claimed = Event::inline(answer, None);
-            tracer.emit_on(&self.store.pool, subject, claimed).await?;
+            self.emit_now(subject, claimed).await?;
             return Ok(self
                 .store
                 .status(subject, outcome.operation_id)
@@ -105,15 +107,12 @@ impl<D: IdentityAccountDeleter, A: TransactionalAuditEvents, C: Clock> ErasureSe
                 .unwrap_or_else(|| outcome.clone()));
         }
         super::assert_identity_erased(Some(answer), "inline");
-        let completed = self
-            .store
-            .complete(&mut transaction, outcome.operation_id)
-            .await?;
-        self.store.delete_job(&mut transaction, job_id).await?;
+        let completed = self.store.complete(&mut work, outcome.operation_id).await?;
+        self.store.delete_job(&mut work, job_id).await?;
         let state = Some(Saga::COMPLETED);
         let line = Event::inline(answer, state);
-        tracer.emit(&mut transaction, subject, line).await?;
-        transaction.commit().await?;
+        self.emit(&mut work, subject, line).await?;
+        self.store.commit(work).await?;
         Ok(completed)
     }
     /// Makes a reserved job claimable now, so a worker retries without waiting out the reservation.
@@ -129,12 +128,7 @@ impl<D: IdentityAccountDeleter, A: TransactionalAuditEvents, C: Clock> ErasureSe
     ) {
         let state = Some(Saga::PENDING);
         let line = Event::inline(answer, state);
-        let traced = self.store.trace.tracer();
-        if traced
-            .emit_on(&self.store.pool, subject, line)
-            .await
-            .is_err()
-        {
+        if self.emit_now(subject, line).await.is_err() {
             tracing::warn!(%operation_id, "inline identity deletion trace line failed");
         }
         let released = self.store.release_job(job_id).await;

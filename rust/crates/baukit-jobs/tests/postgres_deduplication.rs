@@ -864,3 +864,38 @@ async fn wait_for_blocked_query(pool: &PgPool, blocker: i32) -> Result<(), Box<d
     .await??;
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_captured_request_records_each_created_job_once() -> Result<(), Box<dyn Error>> {
+    use baukit_core::capture::{RecordingHandle, scope};
+
+    let (_fixture, _pool, store) = fixture().await?;
+    let handle = RecordingHandle::default();
+    let (plain, deduplicated, again) = scope(handle.clone(), async {
+        let plain = store.enqueue(NewJob::new(KIND, json!({"n": 1}), 3)).await?;
+        let deduplicated = store
+            .enqueue_deduplicated(NewJob::new(KIND, json!({"n": 2}), 3), KEY)
+            .await?;
+        let again = store
+            .enqueue_deduplicated(NewJob::new(KIND, json!({"n": 3}), 3), KEY)
+            .await?;
+        Ok::<_, baukit_jobs::StoreError>((plain, deduplicated, again))
+    })
+    .await?;
+    assert!(!again.created);
+    let recorded: Vec<(String, serde_json::Value)> = handle
+        .take()
+        .jobs
+        .into_iter()
+        .map(|job| (job.job_id, job.payload))
+        .collect();
+    assert_eq!(
+        recorded,
+        vec![
+            (plain.job.id.to_string(), json!({"n": 1})),
+            (deduplicated.job.id.to_string(), json!({"n": 2})),
+        ]
+    );
+    Ok(())
+}

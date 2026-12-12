@@ -141,12 +141,14 @@ The [quality gates guide](quality-gates.md) explains how the gate uses them.
 | `backend_coverage_lines` | integer 1 to 100 | `70` | Line coverage floor of the backend tests. |
 | `critical_paths` | list of strings | `[]` | `e2e/tests/*.spec.ts` paths under `web/`, repeated on WebKit. Needs `web`. |
 | `webkit_repeats` | integer above 0 | `3` | Repeats per critical path. |
+| `webkit_config` | string | `e2e/playwright.config.ts` | `e2e/*.config.ts` Playwright config under `web/` that `webkit-repeats` runs. When set, the step runs on the host network and the config starts its own stack. Needs `web`. |
 | `full_stack_e2e` | bool | `false` | Runs `scripts/full-stack-e2e.sh`, which must exist. |
 | `openapi_compatibility` | `"off"`, `"report"` or `"enforce"` | `"off"` | Compares the schema with the base revision. Needs strict and a backend. |
 | `android_emulator_port` | even integer 5556 to 5810 | picked from the name | First emulator console port. Mobile only. |
 | `android_emulators` | integer 1 to 4 | `2` | Emulators the gate boots. Mobile only. |
 | `android_wifi` | bool | `false` | Gives each emulator its own Wi-Fi network. Mobile only. |
 | `shared` | list of globs | `[]` | Extra paths whose change runs the full gate. |
+| `shell_lint_exclude` | list of globs | `[]` | Shell scripts `repo-lint.sh shell-lint` skips in a Git checkout. Applies to both profiles. |
 | `light` | list of lane or step names | `[]` | Lanes or steps that take no core share. |
 | `waits_for` | table of name to list | gate default | Read by `scripts/gate.py` only. Lanes or steps a step starts after. |
 | `disk` | table | `floor_gb = 40` | Read by `scripts/gate.py` only. `floor_gb` and `[quality.disk.step_floor_gb]`. |
@@ -242,14 +244,17 @@ generated product describes when it skips a step.
 | `scoped` | list of step names | `[]` |
 | `probes` | table of probe name to shell command | Python, rustc, cargo, nightly rustc, node, corepack, Docker, Playwright browsers, Android SDK |
 | `step_probes` | table of step name to list of probe names | `{}` |
+| `opt_in_probes` | list of probe names | `[]` |
 
 `never` lists steps that always run because they read data outside the tree. `baukit new` writes
 `secret-scan` and `osv`, plus `cargo-deny` and `migrations` when the product has a backend.
 `scoped` adds steps that narrow their work in an affected run to the gate's own list, so their key
 holds the mode, base, tokens and Rust packages. `probes` replaces the default host tool probes,
 whose output goes into the key; passes do not expire. `step_probes` limits a step to the probes it
-runs. Doctor rejects a step name the product's gate does not list and a probe name `probes` does
-not define.
+runs. A probe in `opt_in_probes` goes only into the keys of the steps whose `step_probes` name it,
+so a step that reads something outside the tree, such as a release tag, keys on it without
+invalidating every other step. Doctor rejects a step name the product's gate does not list and a
+probe name `probes` does not define.
 
 ### `[quality.admission]`
 
@@ -515,6 +520,7 @@ stage also holds the migrations and the bin crate's `Cargo.toml` at their compil
 | `bin_crate` | `"<app>-bin"` | The Cargo package that builds the binaries. |
 | `backend_context` | `"."` | Default of the `BACKEND_CONTEXT` build arg. `"backend"` for a repository-root context. |
 | `cargo_build_jobs` | unset | Default of `ARG CARGO_BUILD_JOBS`. |
+| `target_cache_prefix` | unset | `scripts/setup.sh` writes `<prefix>-<hash of the checkout path>` to the root `.env` as `CARGO_TARGET_CACHE_PREFIX`, for plain Docker Compose builds. Letters, digits, `_` and `-`. Does not change the Dockerfile. |
 | `apt_packages` | `[]` | Builder packages, installed with `--no-install-recommends`. |
 | `build_inputs` | `[]` | `{ source, destination }` copies from the build context into the builder. |
 | `pre_build` | `[]` | `{ command, outputs }`. `command` is an argv list run before Cargo in the same cache mount. |

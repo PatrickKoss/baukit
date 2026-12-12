@@ -34,7 +34,7 @@ ORDER BY created_at DESC LIMIT 20;
 The job rows behind them:
 
 ```sql
-SELECT job_type, failure_reason, left(last_error, 200), updated_at
+SELECT id, job_type, failure_reason, left(last_error, 200), updated_at
 FROM job_outbox WHERE status = 'failed'
   AND (job_type = 'identity.account.delete' OR job_type LIKE 'data-subject.%')
 ORDER BY updated_at DESC LIMIT 20;
@@ -48,8 +48,14 @@ max by (destination) (egress_circuit_state{service="<service>", destination=~"ke
 
 ## Fix
 
-- The IdP or a downstream store was down: wait until it recovers, then ask the user to submit
-  the request again. Failed operations stay rerunnable with the same idempotency key.
+- `identity.account.delete` failed: wait until the IdP recovers, or repair the admin credentials,
+  then requeue the job by its id, as
+  [worker-failure-rate-high](worker-failure-rate-high.md#fix) shows. The requeue returns the
+  operation to `pending`, and the user keeps the same receipt. Sending the request again with the
+  same idempotency key only returns the failed receipt, and the user cannot sign in until the
+  operation completes.
+- A downstream store was down during a `data-subject.*` job: wait until it recovers, then ask the
+  caller to submit the request again with a new idempotency key.
 - `export_too_large`: the export hit the part limit. Raise the limit in the product config or
   split the category, then rerun.
 - A handler bug: roll back the worker image, then rerun.

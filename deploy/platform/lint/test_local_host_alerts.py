@@ -7,6 +7,17 @@ import helm_yaml
 OVERLAYS = Path(__file__).resolve().parent.parent / "overlays"
 KUSTOMIZE = shutil.which("kustomize")
 PV_FILL_ALERTS = {"KubePersistentVolumeFillingUp", "KubePersistentVolumeInodesFillingUp"}
+HOST_LOAD_ALERTS = {
+    "NodeCPUHighUsage",
+    "NodeDiskIOSaturation",
+    "NodeMemoryMajorPagesFaults",
+    "NodeSystemSaturation",
+}
+HOST_EXHAUSTION_ALERTS = {
+    "NodeFilesystemAlmostOutOfSpace",
+    "NodeFilesystemSpaceFillingUp",
+    "NodeMemoryHighUtilization",
+}
 
 
 def disabled_default_rules(overlay: str) -> set[str]:
@@ -29,7 +40,7 @@ def disabled_default_rules(overlay: str) -> set[str]:
 
 
 @unittest.skipUnless(KUSTOMIZE, "kustomize is not installed")
-class PvFillAlertsTest(unittest.TestCase):
+class LocalHostAlertsTest(unittest.TestCase):
     def test_local_path_overlay_disables_pv_fill_alerts(self):
         self.assertLessEqual(PV_FILL_ALERTS, disabled_default_rules("local"))
 
@@ -37,6 +48,16 @@ class PvFillAlertsTest(unittest.TestCase):
         for overlay in ("hetzner", "baremetal"):
             with self.subTest(overlay=overlay):
                 self.assertFalse(PV_FILL_ALERTS & disabled_default_rules(overlay))
+
+    def test_local_overlay_disables_host_load_alerts_only(self):
+        disabled = disabled_default_rules("local")
+        self.assertLessEqual(HOST_LOAD_ALERTS, disabled)
+        self.assertFalse(HOST_EXHAUSTION_ALERTS & disabled)
+
+    def test_server_overlays_keep_host_load_alerts(self):
+        for overlay in ("hetzner", "baremetal"):
+            with self.subTest(overlay=overlay):
+                self.assertFalse(HOST_LOAD_ALERTS & disabled_default_rules(overlay))
 
 
 if __name__ == "__main__":

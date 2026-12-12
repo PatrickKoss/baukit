@@ -558,6 +558,7 @@ pub fn validate(
     for (key, globs) in [
         ("shared", &quality.shared),
         ("docs_only", &quality.docs_only),
+        ("shell_lint_exclude", &quality.shell_lint_exclude),
     ] {
         for glob in globs.iter().filter(|glob| invalid_glob(glob)) {
             failures.push(format!(
@@ -572,6 +573,7 @@ mod cache;
 mod deploy_values;
 mod step_costs;
 pub mod tiers;
+pub mod webkit;
 
 pub use admission::AdmissionSettings;
 pub use cache::CacheSettings;

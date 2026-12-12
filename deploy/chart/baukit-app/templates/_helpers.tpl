@@ -203,11 +203,42 @@ baukit.dev/workload: {{ printf "%s-%s" (include "baukit-app.fullname" .root) .pr
 {{- define "baukit-app.podIdentity" -}}
 serviceAccountName: {{ include "baukit-app.serviceAccountName" .root }}
 automountServiceAccountToken: {{ .root.Values.serviceAccount.automountToken }}
-{{- with .root.Values.priorityClassName }}
-{{- if not (has . $.root.Values.allowedPriorityClasses) }}
+{{- with include "baukit-app.priorityClass" .root }}
+{{ . }}
+{{- end }}
+{{- end }}
+
+{{/* Priority class line of a pod spec; empty without priorityClassName. */}}
+{{- define "baukit-app.priorityClass" -}}
+{{- with .Values.priorityClassName }}
+{{- if not (has . $.Values.allowedPriorityClasses) }}
 {{- fail (printf "priorityClassName %s is not in allowedPriorityClasses" .) }}
 {{- end }}
-priorityClassName: {{ . }}
+{{- printf "priorityClassName: %s" . }}
+{{- end }}
+{{- end }}
+
+{{/* NetworkPolicy egress rules to the cluster DNS. */}}
+{{- define "baukit-app.dnsEgress" -}}
+- to:
+    - namespaceSelector:
+        {{- toYaml .Values.networkPolicy.dns.namespaceSelector | nindent 8 }}
+      podSelector:
+        {{- toYaml .Values.networkPolicy.dns.podSelector | nindent 8 }}
+  ports:
+    - port: 53
+      protocol: UDP
+    - port: 53
+      protocol: TCP
+{{- if .Values.networkPolicy.dns.k3sCompatible }}
+# k3s commonly evaluates the CoreDNS Service IP before DNAT, where the
+# pod-selected rule above cannot match. Restrict this compatibility rule
+# to DNS ports while leaving it destination-independent.
+- ports:
+    - port: 53
+      protocol: UDP
+    - port: 53
+      protocol: TCP
 {{- end }}
 {{- end }}
 

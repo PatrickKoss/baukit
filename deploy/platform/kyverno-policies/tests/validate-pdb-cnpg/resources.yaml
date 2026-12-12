@@ -1,0 +1,44 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: db-primary
+  namespace: shop
+  ownerReferences:
+    - {apiVersion: postgresql.cnpg.io/v1, kind: Cluster, name: db, uid: 6f1c1a52-0d51-4a8f-9a53-2f3f0d1f7a10, controller: true}
+spec:
+  minAvailable: 1
+  selector: {matchLabels: {cnpg.io/cluster: db, cnpg.io/instanceRole: primary}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: db-max-zero
+  namespace: shop
+  ownerReferences:
+    - {apiVersion: postgresql.cnpg.io/v1, kind: Cluster, name: db, uid: 6f1c1a52-0d51-4a8f-9a53-2f3f0d1f7a10, controller: true}
+spec:
+  maxUnavailable: 0
+  selector: {matchLabels: {cnpg.io/cluster: db, cnpg.io/instanceRole: primary}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: db-if-healthy
+  namespace: shop
+  ownerReferences:
+    - {apiVersion: postgresql.cnpg.io/v1, kind: Cluster, name: db, uid: 6f1c1a52-0d51-4a8f-9a53-2f3f0d1f7a10, controller: true}
+spec:
+  minAvailable: 1
+  unhealthyPodEvictionPolicy: IfHealthyBudget
+  selector: {matchLabels: {cnpg.io/cluster: db, cnpg.io/instanceRole: primary}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: other-owner
+  namespace: shop
+  ownerReferences:
+    - {apiVersion: cluster.example.com/v1, kind: Cluster, name: db, uid: 6f1c1a52-0d51-4a8f-9a53-2f3f0d1f7a10, controller: true}
+spec:
+  minAvailable: 1
+  selector: {matchLabels: {cnpg.io/cluster: db, cnpg.io/instanceRole: primary}}

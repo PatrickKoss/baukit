@@ -11,7 +11,10 @@ metadata:
       maxUnavailable must stay above zero and minAvailable below 100% and below the replicas of
       every Deployment or StatefulSet it selects (the HPA minReplicas for an autoscaled one), or
       no node can drain. unhealthyPodEvictionPolicy
-      must be AlwaysAllow, so a crash-looping pod cannot block a drain. Denies in every namespace.
+      must be AlwaysAllow, so a crash-looping pod cannot block a drain. CloudNativePG 1.30.2 cannot
+      set it (pkg/specs/poddisruptionbudget.go), so a PodDisruptionBudget its operator creates for a
+      Cluster may leave it unset. The background scan has no username, so there the ownerReference
+      alone stands in for the operator. Denies in every namespace.
 spec:
   validationActions:
     - Deny
@@ -56,6 +59,11 @@ spec:
               int(variables.minAvailable) >= h.spec.?minReplicas.orValue(1)) :
             int(variables.minAvailable) >= w.spec.?replicas.orValue(1))
           .map(w, w.kind + "/" + w.metadata.name)
+    - name: createdByCnpg
+      expression: >-
+        string(request.?userInfo.?username.orValue("")) in ["system:serviceaccount:cnpg-system:cloudnative-pg", ""] &&
+        object.metadata.?ownerReferences.orValue([]).exists(o,
+          o.kind == "Cluster" && o.apiVersion == "postgresql.cnpg.io/v1" && o.?controller.orValue(false))
   validations:
     - expression: >-
         variables.maxUnavailable == null ||
@@ -70,5 +78,7 @@ spec:
       messageExpression: >-
         "minAvailable " + string(variables.minAvailable) + " is not below the replicas of " +
         variables.starved.join(", ") + ", so no node can drain."
-    - expression: object.spec.?unhealthyPodEvictionPolicy.orValue("") == "AlwaysAllow"
+    - expression: >-
+        object.spec.?unhealthyPodEvictionPolicy.orValue("") == "AlwaysAllow" ||
+        (variables.createdByCnpg && !has(object.spec.unhealthyPodEvictionPolicy))
       message: Set unhealthyPodEvictionPolicy AlwaysAllow, so a crash-looping pod cannot block a drain.

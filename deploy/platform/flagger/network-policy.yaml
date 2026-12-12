@@ -31,3 +31,13 @@ spec:
       ports:
         - protocol: TCP
           port: 8080
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              baukit.dev/tenant: "true"
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: loadtester
+      ports:
+        - protocol: TCP
+          port: 8080

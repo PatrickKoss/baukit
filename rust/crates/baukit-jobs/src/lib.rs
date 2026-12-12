@@ -47,6 +47,7 @@
 
 #![deny(missing_docs)]
 
+mod capture;
 #[cfg(feature = "egress")]
 mod egress;
 mod error;

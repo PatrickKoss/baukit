@@ -85,6 +85,7 @@ migrations migrations - selected -
 vectors vectors - selected -
 twin-diff vectors ts-check selected -
 platform-e2e platform-e2e - selected -
+release-diff release-diff - selected -
 STEPS
 }
 
@@ -179,6 +180,7 @@ step_policy_smt() {
   )
 }
 step_runbook_queries() { scripts/runbook-queries.sh; }
+step_release_diff() { scripts/release-diff.sh; }
 step_platform_e2e() {
   scripts/install-deploy-tools.sh --only chainsaw,flux,helm,k3d,kubectl,kustomize,tla2tools
   ./deploy/platform/e2e/run.sh

@@ -132,12 +132,32 @@ python_lint() {
   repository_files '*.py' | xargs -0 ruff format --check --force-exclude
 }
 
+shell_lint_exclusions() {
+  python3 - <<'PY'
+import tomllib
+
+with open("baukit.toml", "rb") as source:
+    quality = tomllib.load(source).get("quality", {})
+for glob in quality.get("shell_lint_exclude", []):
+    print(f":(exclude,glob){glob}")
+PY
+}
+
 shell_lint() {
-  if ! has_files '*.sh'; then
+  exclusions=$(shell_lint_exclusions)
+  set -- '*.sh'
+  while IFS= read -r exclusion; do
+    if [ -n "$exclusion" ]; then
+      set -- "$@" "$exclusion"
+    fi
+  done <<EOF
+$exclusions
+EOF
+  if ! has_files "$@"; then
     echo "repo lint: no shell scripts"
     return
   fi
-  repository_files '*.sh' | xargs -0 shellcheck
+  repository_files "$@" | xargs -0 shellcheck
 }
 
 [ "$#" -eq 1 ] || usage

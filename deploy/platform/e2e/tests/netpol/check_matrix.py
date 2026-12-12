@@ -5,7 +5,8 @@ The e2e inventory is every path in e2e/overlay/reconciliation.yaml built with ku
 renders of its HelmReleases from validate.sh, the Flux install and the namespaces the netpol suite
 creates. Objects that operators create at runtime are derived from their custom resources (CNPG
 Cluster) or, for pod labels, accepted when a NetworkPolicy selects them. The suite's own tenant
-namespaces have no workloads, so their probe labels must be ones a cross-namespace peer selects.
+namespaces have only the workloads the suite applies, so other probe labels must be ones a
+cross-namespace peer selects.
 
 The live probe cannot tell a denied 169.254.169.254 from a missing listener, so the check also fails
 when a rendered NetworkPolicy or the tenant defaults allow egress into 169.254.0.0/16.
@@ -171,15 +172,22 @@ def chart_renders(rendered: Path) -> dict[tuple[str, str], Path]:
     return renders
 
 
-def suite_namespaces(chainsaw_test: Path) -> list[dict]:
+def suite_resources(chainsaw_test: Path) -> list[dict]:
     test = parse(chainsaw_test.read_text())[0]
-    found = []
-    for step in test.get("spec", {}).get("steps") or []:
-        for operation in step.get("try") or []:
-            resource = (operation.get("apply") or {}).get("resource") or {}
-            if resource.get("kind") == "Namespace":
-                found.append(resource)
-    return found
+    applied = [
+        (operation.get("apply") or {}).get("resource") or {}
+        for step in test.get("spec", {}).get("steps") or []
+        for operation in step.get("try") or []
+    ]
+    return [resource for resource in applied if resource]
+
+
+def suite_namespaces(chainsaw_test: Path) -> list[dict]:
+    return [item for item in suite_resources(chainsaw_test) if item.get("kind") == "Namespace"]
+
+
+def suite_workloads(chainsaw_test: Path) -> list[dict]:
+    return [item for item in suite_resources(chainsaw_test) if pod_template(item) is not None]
 
 
 def build(kustomize: str, path: Path) -> str:
@@ -206,6 +214,8 @@ def inventory(rendered: Path, kustomize: str, paths: list[Path], chainsaw_test: 
     for namespace in suite_namespaces(chainsaw_test):
         found.add(namespace, "")
         found.synthetic.add(namespace["metadata"]["name"])
+    for workload in suite_workloads(chainsaw_test):
+        found.add(workload, "")
     return found
 
 

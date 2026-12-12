@@ -1,8 +1,8 @@
 id: rust-raw-server
 language: rust
 severity: error
-message: Raw HTTP server outside baukit-runtime. Serve the router through baukit_runtime (serve or the listeners).
-note: baukit-runtime adds the request span with http.route, connect info for the rate limiter, graceful shutdown and the server timeouts. A hand-built axum::serve skips them, so its requests leave no trace.
+message: Raw HTTP server outside baukit-runtime. Serve the router through baukit_runtime (serve, serve_tls or the listeners).
+note: baukit-runtime adds the request span with http.route, connect info for the rate limiter, graceful shutdown and the server timeouts. A hand-built axum::serve skips them, so its requests leave no trace. For a listener that terminates TLS itself, use baukit_runtime::serve_tls (feature tls).
 ignores:
   - "**/baukit-http/**"
   - "**/baukit-runtime/**"

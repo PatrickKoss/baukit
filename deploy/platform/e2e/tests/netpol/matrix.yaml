@@ -4,7 +4,8 @@
 #   pod: {namespace, labels}       the first Ready pod matching the labels, by pod IP
 #   host: <ip> | node              a literal address; "node" is the IP of the node the probe runs on
 # Namespaces starting with netpol- are created by the runner and carry the tenant component labels, so
-# Kyverno generates the tenant defaults (default deny, DNS egress). netpol-tenant keeps only those.
+# Kyverno generates the tenant defaults (default deny, DNS egress). netpol-tenant keeps only those,
+# plus a stand-in loadtester that admits Flagger on 8080 and 9090, so its rows test Flagger's egress.
 # netpol-tenant-open adds a NetworkPolicy that allows all egress, so its rows test the destination's
 # ingress rules. netpol-tenant-pg is netpol-tenant-open plus baukit.dev/postgres-client=true.
 # Probe pods in platform namespaces borrow the pod labels of the workload whose policy they exercise.
@@ -215,6 +216,12 @@
 - from: {namespace: flagger-system, labels: {app.kubernetes.io/name: flagger}}
   to: {service: kube-prometheus-stack-prometheus.observability, port: 9090}
   expect: allow
+- from: {namespace: flagger-system, labels: {app.kubernetes.io/name: flagger}}
+  to: {pod: {namespace: netpol-tenant, labels: {app.kubernetes.io/name: loadtester}}, port: 8080}
+  expect: allow
+- from: {namespace: flagger-system, labels: {app.kubernetes.io/name: flagger}}
+  to: {pod: {namespace: netpol-tenant, labels: {app.kubernetes.io/name: loadtester}}, port: 9090}
+  expect: deny
 - from: {namespace: kured, labels: {app.kubernetes.io/name: kured}}
   to: {service: kube-prometheus-stack-prometheus.observability, port: 9090}
   expect: allow
@@ -233,6 +240,12 @@
   expect: allow
 
 # PostgreSQL and the restore test
+- from: {namespace: postgres, labels: {cnpg.io/jobRole: join}}
+  to: {service: postgres-cluster-rw.postgres, port: 5432}
+  expect: allow
+- from: {namespace: postgres, labels: {cnpg.io/jobRole: join}}
+  to: {host: 1.1.1.1, port: 443}
+  expect: deny
 - from: {namespace: cnpg-system, labels: {app.kubernetes.io/name: cloudnative-pg}}
   to: {pod: {namespace: postgres, labels: {cnpg.io/cluster: postgres-cluster, cnpg.io/podRole: instance}}, port: 8000}
   expect: allow

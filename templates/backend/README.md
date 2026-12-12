@@ -203,6 +203,9 @@ adapter deletes the identity after the product transaction commits. A provider
 
 Run the Docker endpoint conformance test with
 `cargo test --manifest-path backend/Cargo.toml --test identity_erasure_conformance -- --include-ignored`.
+`backend/tests/profile_erasure.rs` checks which rows an erasure deletes, on the memory
+erasure store without Docker and on PostgreSQL with `--include-ignored`. Add each table that
+`PostgresProfileErasure` deletes to its `seed` and `rows`.
 See the Baukit product-profile erasure contract for analytics deletion and
 migration of existing product receipts.
 {% endif -%}

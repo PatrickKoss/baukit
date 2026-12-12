@@ -12,6 +12,12 @@ rest return errors to users.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=deadlocks-15m expect="> 5"
+sum by (namespace, pod, datname) (increase(cnpg_pg_stat_database_deadlocks[15m]))
+```
+
 ```bash
 kubectl -n <namespace> logs <pod> -c postgres | grep -A8 'deadlock detected' | tail -40
 ```

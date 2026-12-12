@@ -78,6 +78,8 @@ mod budget;
 mod listeners;
 mod server;
 mod supervised_loop;
+#[cfg(feature = "tls")]
+mod tls;
 
 pub use budget::{DEFAULT_FLUSH_RESERVE, DrainBudget, DrainBudgetError};
 pub use listeners::{
@@ -86,6 +88,8 @@ pub use listeners::{
 };
 pub use server::{ServerOptions, ServerOptionsError, serve};
 pub use supervised_loop::{LoopSpec, LoopSpecError, supervised_loop};
+#[cfg(feature = "tls")]
+pub use tls::serve_tls;
 
 use std::{
     fmt,

@@ -34,7 +34,7 @@ All policies use the Kyverno 1.20 CEL types (`ValidatingPolicy`, `ImageValidatin
 | `flux-tenant-service-account` | tenant Flux Kustomizations and HelmReleases | Deny |
 | `restrict-tenant-http-routes` | tenant HTTPRoutes: parent is the product Gateway `traefik/<namespace>` with a `sectionName`, own hostnames without wildcard, backends and mirrors only to Services in the same namespace, no `backendRequest` timeout, `request` timeout above 0s and at most 60s, extensions only to a Middleware | Deny |
 | `restrict-tenant-metric-templates` | tenant MetricTemplates: only the prometheus provider at `tenant-metrics-proxy` in the same namespace | Deny |
-| `restrict-tenant-canaries` | tenant Canaries: provider `gatewayapi:v1` on the product Gateway `traefik/<namespace>`, no inline metric query, no MetricTemplate from another namespace | Deny |
+| `restrict-tenant-canaries` | tenant Canaries: provider `gatewayapi:v1` on the product Gateway `traefik/<namespace>`, no inline metric query, no MetricTemplate from another namespace, no webhook URL outside the Canary's namespace | Deny |
 | `protect-tenant-metrics-proxy` | tenant objects named `tenant-metrics-proxy*` or labelled `app.kubernetes.io/name=tenant-metrics-proxy`, exec, attach and ephemeral containers on its pods; only platform Flux, `system:masters`, nodes and kube-system controllers | Deny |
 | `verify-baukit-images` | tenant Pods with `ghcr.io/patrickkoss/*` images: digest pin and a cosign signature from the product key | Deny |
 | `generate-tenant-defaults` | tenant Namespaces | generates, synchronized |
@@ -44,8 +44,8 @@ All policies use the Kyverno 1.20 CEL types (`ValidatingPolicy`, `ImageValidatin
 | `require-memory-limit-equals-request` | all Pods: memory limit equals the request, no CPU limit | Audit |
 | `require-pdb-for-replicated` | replicated tenant Deployments and StatefulSets: a PDB selects their pods | Audit, background off |
 | `require-topology-spread` | replicated tenant Deployments and StatefulSets: a `kubernetes.io/hostname` spread that selects their pods | Deny |
-| `validate-pdb` | all PDBs: `maxUnavailable` above zero, `minAvailable` below the replicas, `unhealthyPodEvictionPolicy: AlwaysAllow` | Deny |
-| `validate-hpa` | tenant HPAs and the workloads they target: `spec.replicas` neither server-side applied nor changed outside the scale subresource, `minReplicas` at least 1 | Deny |
+| `validate-pdb` | all PDBs: `maxUnavailable` above zero, `minAvailable` below the replicas, `unhealthyPodEvictionPolicy: AlwaysAllow`, which a PDB from the CNPG operator may leave unset | Deny |
+| `validate-hpa` | tenant HPAs and the workloads they target: `spec.replicas` neither server-side applied nor changed outside the scale subresource except by Flagger, `minReplicas` at least 1 | Deny |
 | `require-startup-probe` | tenant Pods: a liveness probe needs a startup probe and differs from the readiness probe | Deny |
 | `require-graceful-shutdown` | tenant Deployments, StatefulSets, DaemonSets: grace period covers the `preStop` sleep plus 20 s; containers with ports behind a Service sleep in `preStop` | Deny |
 | `require-priorityclass` | all Pods: a platform class, `tenant-standard`, or a system class in `kube-system` | Audit |
@@ -87,7 +87,9 @@ The API server sets `spec.replicas` to 1 before admission, so `validate-hpa` can
 field from an explicit one by value. A create through an Update manager (Helm, `kubectl create`)
 owns the defaulted value too. In the cluster a server-side apply that owns `f:spec.f:replicas` is a
 violation, and so is an update of the main resource that changes `spec.replicas`; only the `scale`
-subresource may. A rendered manifest has no field owners, so offline the field must be absent.
+subresource may. Flagger is exempt from the second check: it patches `spec.replicas` of a canary's
+target to zero and back on the main resource (`pkg/canary/deployment_controller.go`). A rendered
+manifest has no field owners, so offline the field must be absent.
 
 `require-priorityclass-production` lets only the platform's `tenant-metrics-proxy` run at
 `platform-standard` in a tenant. A tenant cannot create objects with that name or label

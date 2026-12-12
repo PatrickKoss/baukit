@@ -1,0 +1,216 @@
+use baukit_audit::{AuditAction, AuditError, TransactionalAuditEvents};
+use baukit_core::clock::Clock;
+use baukit_jobs::{JobLease, NewJob, PostgresJobStore};
+use jiff::Timestamp;
+use jiff_sqlx::ToSqlx;
+use serde_json::Value;
+use sqlx::{PgConnection, Postgres, Transaction};
+use uuid::Uuid;
+
+use super::{PostgresErasureStore, REJECTED_SESSION_SQL};
+use crate::hash::KEY_DOMAIN;
+use crate::port::{ErasureAudit, ErasureStore, KeyReceipt, SagaStep};
+use crate::{ErasureError, ErasureOutcome};
+
+/// The PostgreSQL unit of work: one `sqlx` transaction.
+pub struct PgUnitOfWork(Transaction<'static, Postgres>);
+
+impl PgUnitOfWork {
+    /// Wraps a transaction the caller already began.
+    #[must_use]
+    pub const fn new(transaction: Transaction<'static, Postgres>) -> Self {
+        Self(transaction)
+    }
+
+    /// The transaction's connection, for the product's SQL.
+    pub fn connection(&mut self) -> &mut PgConnection {
+        &mut self.0
+    }
+
+    /// The transaction, to commit or roll back outside the erasure store.
+    #[must_use]
+    pub fn into_transaction(self) -> Transaction<'static, Postgres> {
+        self.0
+    }
+}
+
+impl<A: TransactionalAuditEvents> ErasureAudit<PgUnitOfWork> for A {
+    async fn record_erased(
+        &self,
+        work: &mut PgUnitOfWork,
+        action: AuditAction<'_>,
+        at: Timestamp,
+    ) -> Result<(), AuditError> {
+        self.record_in(work.connection(), action, at).await
+    }
+}
+
+impl<C: Clock> PostgresErasureStore<C> {
+    async fn find_receipt(
+        &self,
+        connection: &mut PgConnection,
+        subject: &str,
+        key: &str,
+    ) -> Result<Option<KeyReceipt>, ErasureError> {
+        let previous: Option<(Vec<u8>, Value)> = sqlx::query_as(
+            "SELECT subject_hash, response FROM erasure_operations WHERE key_hash = ANY($1)",
+        )
+        .bind(self.keys.hashes(KEY_DOMAIN, key))
+        .fetch_optional(connection)
+        .await?;
+        let subject_hashes = self.subject_hashes(subject);
+        Ok(previous.map(|(owner, response)| KeyReceipt {
+            same_subject: subject_hashes.contains(&owner),
+            response,
+        }))
+    }
+}
+
+impl<C: Clock> ErasureStore for PostgresErasureStore<C> {
+    type UnitOfWork = PgUnitOfWork;
+    type Clock = C;
+
+    fn clock(&self) -> &C {
+        &self.clock
+    }
+
+    async fn begin(&self) -> Result<PgUnitOfWork, ErasureError> {
+        Ok(PgUnitOfWork(self.pool.begin().await?))
+    }
+
+    async fn commit(&self, work: PgUnitOfWork) -> Result<(), ErasureError> {
+        Ok(work.0.commit().await?)
+    }
+
+    async fn lock_key(&self, work: &mut PgUnitOfWork, key: &str) -> Result<(), ErasureError> {
+        Ok(super::lock_all(work.connection(), &self.keys.hashes(KEY_DOMAIN, key)).await?)
+    }
+
+    async fn receipt_for_key(
+        &self,
+        work: &mut PgUnitOfWork,
+        subject: &str,
+        key: &str,
+    ) -> Result<Option<KeyReceipt>, ErasureError> {
+        self.find_receipt(work.connection(), subject, key).await
+    }
+
+    async fn peek_receipt_for_key(
+        &self,
+        subject: &str,
+        key: &str,
+    ) -> Result<Option<KeyReceipt>, ErasureError> {
+        let mut connection = self.pool.acquire().await?;
+        self.find_receipt(&mut connection, subject, key).await
+    }
+
+    async fn guard(
+        &self,
+        work: &mut PgUnitOfWork,
+        subject: &str,
+        authenticated_at: Option<Timestamp>,
+    ) -> Result<(), ErasureError> {
+        Self::guard(self, work.connection(), subject, authenticated_at).await
+    }
+
+    async fn is_fenced(
+        &self,
+        subject: &str,
+        authenticated_at: Option<Timestamp>,
+    ) -> Result<bool, ErasureError> {
+        Ok(sqlx::query_scalar(REJECTED_SESSION_SQL)
+            .bind(self.subject_hashes(subject))
+            .bind(authenticated_at.map(ToSqlx::to_sqlx))
+            .fetch_one(&self.pool)
+            .await?)
+    }
+
+    async fn record_operation(
+        &self,
+        work: &mut PgUnitOfWork,
+        subject: &str,
+        key: &str,
+        outcome: &ErasureOutcome,
+    ) -> Result<(), ErasureError> {
+        let key_hash = self.keys.hash(KEY_DOMAIN, key);
+        self.insert_operation(work.connection(), subject, &key_hash, outcome)
+            .await
+    }
+
+    async fn complete(
+        &self,
+        work: &mut PgUnitOfWork,
+        operation_id: Uuid,
+    ) -> Result<ErasureOutcome, ErasureError> {
+        Self::complete(self, work.connection(), operation_id).await
+    }
+
+    async fn status(
+        &self,
+        subject: &str,
+        operation_id: Uuid,
+    ) -> Result<Option<ErasureOutcome>, ErasureError> {
+        Self::status(self, subject, operation_id).await
+    }
+
+    async fn enqueue_job(
+        &self,
+        work: &mut PgUnitOfWork,
+        job: NewJob,
+    ) -> Result<Uuid, ErasureError> {
+        let outcome = PostgresJobStore::new(self.pool.clone())
+            .enqueue_in_transaction(&mut work.0, job)
+            .await?;
+        Ok(outcome.job.id)
+    }
+
+    async fn lock_pending_job(
+        &self,
+        work: &mut PgUnitOfWork,
+        job_id: Uuid,
+    ) -> Result<bool, ErasureError> {
+        let status = self.lock_job_status(work.connection(), job_id).await?;
+        Ok(status.as_deref() == Some("pending"))
+    }
+
+    async fn delete_job(&self, work: &mut PgUnitOfWork, job_id: Uuid) -> Result<(), ErasureError> {
+        Ok(Self::delete_job(self, work.connection(), job_id).await?)
+    }
+
+    async fn release_job(&self, job_id: Uuid) -> Result<(), ErasureError> {
+        Ok(Self::release_job(self, job_id).await?)
+    }
+
+    async fn complete_lease(
+        &self,
+        work: &mut PgUnitOfWork,
+        lease: &JobLease,
+    ) -> Result<bool, ErasureError> {
+        Ok(PostgresJobStore::new(self.pool.clone())
+            .complete_lease_in_transaction(&mut work.0, lease, self.clock.now())
+            .await?)
+    }
+
+    async fn prepare_trace(&self) -> Result<(), ErasureError> {
+        self.trace.tracer().prepare(&self.pool).await
+    }
+
+    async fn emit(
+        &self,
+        work: &mut PgUnitOfWork,
+        subject: &str,
+        step: SagaStep,
+    ) -> Result<(), ErasureError> {
+        self.trace
+            .tracer()
+            .emit(work.connection(), subject, step.0)
+            .await
+    }
+
+    async fn emit_now(&self, subject: &str, step: SagaStep) -> Result<(), ErasureError> {
+        self.trace
+            .tracer()
+            .emit_on(&self.pool, subject, step.0)
+            .await
+    }
+}

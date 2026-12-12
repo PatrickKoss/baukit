@@ -42,7 +42,7 @@
 //! # }
 //! # struct PostgresProfileErasure;
 //! # impl ProductErasure for PostgresProfileErasure {
-//! #     async fn erase(&self, _: &mut PgConnection, _: &str) -> Result<(), sqlx::Error> { Ok(()) }
+//! #     async fn erase(&self, _: &mut baukit_erasure::PgUnitOfWork, _: &str) -> Result<(), sqlx::Error> { Ok(()) }
 //! # }
 //! # struct PostgresRepository;
 //! # impl PostgresRepository { fn new(_: PgPool, _: Arc<PostgresSuiteEventOutbox<ProductSuiteIdentitySource>>) -> Self { Self } }
@@ -232,7 +232,11 @@ impl SuiteErasureOwnerLookup for NoSuiteErasure {
 }
 
 impl ProductErasure for NoSuiteErasure {
-    async fn erase(&self, _: &mut sqlx::PgConnection, _: &str) -> Result<(), sqlx::Error> {
+    async fn erase(
+        &self,
+        _: &mut baukit_erasure::PgUnitOfWork,
+        _: &str,
+    ) -> Result<(), sqlx::Error> {
         match *self {}
     }
 }

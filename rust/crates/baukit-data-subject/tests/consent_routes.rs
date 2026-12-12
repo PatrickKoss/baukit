@@ -13,10 +13,14 @@ use axum::{
 use baukit_auth::{
     AuthState, HasAuthState, IdentityVerifier, Principal, VerificationError, establish_principal,
 };
+use baukit_core::clock::{Clock, SystemClock};
 use baukit_data_subject::consent::{
     ConsentDecision, ConsentOpenApi, ConsentService, ConsentSource, consent_routes,
-    record_global_privacy_control,
+    consent_routes_with_clock, record_global_privacy_control,
+    record_global_privacy_control_with_clock,
 };
+use baukit_test::SimClock;
+use jiff::Timestamp;
 use memory::{MemoryConsentStore, TestResult, policy};
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
@@ -32,12 +36,12 @@ impl IdentityVerifier for TokenIsSubject {
 }
 
 #[derive(Clone)]
-struct AppState {
+struct AppState<C = SystemClock> {
     auth: AuthState<TokenIsSubject>,
-    consent: ConsentService<MemoryConsentStore>,
+    consent: ConsentService<MemoryConsentStore, C>,
 }
 
-impl HasAuthState for AppState {
+impl<C: Clock> HasAuthState for AppState<C> {
     type Verifier = TokenIsSubject;
 
     fn auth_state(&self) -> &AuthState<TokenIsSubject> {
@@ -45,8 +49,8 @@ impl HasAuthState for AppState {
     }
 }
 
-impl FromRef<AppState> for ConsentService<MemoryConsentStore> {
-    fn from_ref(state: &AppState) -> Self {
+impl<C: Clock + Clone> FromRef<AppState<C>> for ConsentService<MemoryConsentStore, C> {
+    fn from_ref(state: &AppState<C>) -> Self {
         state.consent.clone()
     }
 }
@@ -346,6 +350,68 @@ async fn middleware_fails_closed_when_the_store_fails() -> TestResult {
     assert_eq!(body["error"]["code"], "unavailable");
     let (status, _) = send(&app, "GET", "/ping", Some("alice"), None, None).await?;
     assert_eq!(status, StatusCode::OK);
+    Ok(())
+}
+
+fn sim_app(store: &MemoryConsentStore, clock: SimClock) -> TestResult<Router> {
+    let auth = AuthState::new(TokenIsSubject);
+    let consent = ConsentService::new(store.clone(), policy()?).with_clock(clock);
+    let state = AppState {
+        auth: auth.clone(),
+        consent: consent.clone(),
+    };
+    let middleware_only = Router::new()
+        .route("/ping", get(|| async { "pong" }))
+        .route_layer(middleware::from_fn_with_state(
+            consent,
+            record_global_privacy_control_with_clock::<MemoryConsentStore, SimClock>,
+        ));
+    Ok(
+        consent_routes_with_clock::<AppState<SimClock>, MemoryConsentStore, SimClock>()
+            .merge(middleware_only)
+            .with_state(state)
+            .layer(middleware::from_fn_with_state(
+                auth,
+                establish_principal::<TokenIsSubject>,
+            )),
+    )
+}
+
+#[tokio::test(start_paused = true)]
+async fn recorded_times_follow_the_services_clock() -> TestResult {
+    let store = MemoryConsentStore::default();
+    let app = sim_app(
+        &store,
+        SimClock::starting_at("2031-05-06T07:00:00Z".parse()?),
+    )?;
+    let grant = decision("granted", "2026-12");
+    let hour = std::time::Duration::from_secs(3600);
+
+    let path = "/me/consents/analytics";
+    let (status, body) = send(&app, "PUT", path, Some("alice"), None, grant).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body[0]["recordedAt"], "2031-05-06T07:00:00Z");
+    tokio::time::advance(hour).await;
+    send(&app, "GET", "/me/consents", Some("bob"), Some("1"), None).await?;
+    tokio::time::advance(hour).await;
+    send(&app, "GET", "/ping", Some("carol"), Some("1"), None).await?;
+
+    let recorded: Vec<(String, Timestamp)> = store
+        .rows()
+        .into_iter()
+        .map(|(owner, record)| (owner, record.recorded_at))
+        .collect();
+    let at = |time: &str| format!("2031-05-06T{time}Z").parse::<Timestamp>();
+    assert_eq!(
+        recorded,
+        [
+            ("alice".to_owned(), at("07:00:00")?),
+            ("bob".to_owned(), at("08:00:00")?),
+            ("bob".to_owned(), at("08:00:00")?),
+            ("carol".to_owned(), at("09:00:00")?),
+            ("carol".to_owned(), at("09:00:00")?),
+        ]
+    );
     Ok(())
 }
 

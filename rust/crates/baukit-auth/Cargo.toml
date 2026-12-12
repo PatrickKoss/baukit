@@ -34,7 +34,7 @@ browser-session = [
 
 [dependencies]
 baukit-audit.workspace = true
-baukit-core.workspace = true
+baukit-core = { workspace = true, features = ["capture"] }
 baukit-telemetry.workspace = true
 axum.workspace = true
 base64.workspace = true
@@ -73,6 +73,7 @@ baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
 baukit-resilience = { path = "../baukit-resilience", features = ["test-support", "startup"] }
 baukit-ratelimit = { path = "../baukit-ratelimit", features = ["browser-session"] }
 baukit-test = { path = "../baukit-test", features = ["sqlx-postgres"] }
+tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tower = { workspace = true, features = ["util"] }
 tracing-subscriber.workspace = true

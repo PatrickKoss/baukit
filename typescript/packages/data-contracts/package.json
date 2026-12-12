@@ -1,6 +1,6 @@
 {
   "name": "@baukit/data-contracts",
-  "version": "0.43.2",
+  "version": "0.44.0",
   "description": "Runtime-neutral data contracts, measurement helpers, and executable adapter conformance tests.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -82,8 +82,8 @@
     "mutate": "../../tools/mutation/node_modules/.bin/stryker run ../../stryker.config.json"
   },
   "devDependencies": {
-    "@baukit/trace-validation": "^0.43.2",
-    "@baukit/type-guards": "^0.43.2",
+    "@baukit/trace-validation": "^0.44.0",
+    "@baukit/type-guards": "^0.44.0",
     "@testing-library/react": "16.3.3",
     "@types/react": "19.3.0",
     "fast-check": "catalog:",
@@ -94,7 +94,7 @@
     "vitest": "5.0.5"
   },
   "dependencies": {
-    "@baukit/async": "^0.43.2"
+    "@baukit/async": "^0.44.0"
   },
   "peerDependencies": {
     "react": "^19.2.0"

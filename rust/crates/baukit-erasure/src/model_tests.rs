@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::Value;
 #[test]
 fn receipts_match_shared_wire_vectors() {
     #[derive(Deserialize)]

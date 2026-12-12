@@ -423,9 +423,10 @@ impl baukit_erasure::ProductErasure for PostgresProfileErasure {
     #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn erase(
         &self,
-        connection: &mut sqlx::PgConnection,
+        work: &mut baukit_erasure::PgUnitOfWork,
         subject: &str,
     ) -> Result<(), sqlx::Error> {
+        let connection = work.connection();
 {% if context.platform %}        baukit_suite::platform::PostgresEntitlementCache::forget_in_transaction(
             subject, connection,
         )

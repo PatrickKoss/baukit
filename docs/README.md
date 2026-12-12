@@ -39,6 +39,7 @@ The [guide index](guide/README.md) also lists every crate and package.
 - [Snapshots and contracts](guide/snapshots-and-contracts.md)
 - [Runtime assertions](guide/assertions.md)
 - [Simulate a service](guide/simulation.md)
+- [Record and replay](guide/replay.md)
 - [Security](guide/security.md)
 - [Upgrading](guide/upgrading.md)
 - [Agent skills](guide/agent-skills.md)

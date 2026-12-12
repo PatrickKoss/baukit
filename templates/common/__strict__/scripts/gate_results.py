@@ -20,8 +20,11 @@ Only passes are stored, one JSON file per entry under
 `$XDG_CACHE_HOME/baukit/gate-results/<repo id>/`, and only from a clean tree whose
 HEAD did not move during the run. Passes do not expire: the probes in
 `[quality.cache.probes]` (default `DEFAULT_PROBES`) put host tool versions in the key,
-and `[quality.cache.step_probes]` narrows a step to the probes it runs. `[quality.cache]
-never` lists steps that read data from outside the tree. The cache is off with
+and `[quality.cache.step_probes]` narrows a step to the probes it runs. A probe listed
+in `[quality.cache] opt_in_probes` enters only the keys of the steps whose step_probes
+name it, so a step that reads something outside the tree, such as the previous release
+tag, keys on it without changing any other step's key. `[quality.cache] never` lists
+steps whose outside data changes with no local signal, such as advisory feeds. The cache is off with
 `--no-cache`, when `CI` is set, or with `BAUKIT_GATE_CACHE=off`.
 """
 
@@ -63,6 +66,7 @@ DEFAULT_SCOPED = frozenset(
         "mobile-unit",
         "openapi",
         "migrations",
+        "mutants",
         "proof-mutants",
         "ts-duplicates",
     }
@@ -239,6 +243,15 @@ def step_probe_names(settings: dict) -> dict[str, list[str]]:
     return dict(cache_settings(settings).get("step_probes", {}))
 
 
+def opt_in_probes(settings: dict) -> frozenset[str]:
+    return frozenset(cache_settings(settings).get("opt_in_probes", []))
+
+
+def default_probe_names(names: Iterable[str], settings: dict) -> list[str]:
+    opt_in = opt_in_probes(settings)
+    return sorted(name for name in names if name not in opt_in)
+
+
 def settings_error(settings: dict, step_names: Iterable[str]) -> str | None:
     names = set(step_names)
     cache = cache_settings(settings)
@@ -256,6 +269,11 @@ def settings_error(settings: dict, step_names: Iterable[str]) -> str | None:
     missing = sorted({probe for listed in step_probes.values() for probe in listed} - set(probes))
     if missing:
         return f"gate: quality.cache.step_probes names unknown probes: {', '.join(missing)}"
+    unknown_opt_in = sorted(opt_in_probes(settings) - set(probes))
+    if unknown_opt_in:
+        return (
+            f"gate: quality.cache.opt_in_probes names unknown probes: {', '.join(unknown_opt_in)}"
+        )
     return None
 
 
@@ -422,7 +440,7 @@ def probe_versions(commands: Mapping[str, str], prober: Prober = run_probe) -> d
 
 
 def step_tools(step: StepSpec, versions: Mapping[str, str], settings: dict) -> list[str]:
-    names = step_probe_names(settings).get(step.name, sorted(versions))
+    names = step_probe_names(settings).get(step.name, default_probe_names(versions, settings))
     return [f"tool {name}={versions.get(name, ABSENT)}" for name in sorted(names)]
 
 
@@ -472,7 +490,8 @@ def off_reason(request: CacheRequest, git: Git) -> str | None:
 def used_probes(steps: Iterable[StepSpec], settings: dict) -> dict[str, str]:
     commands = probe_commands(settings)
     per_step = step_probe_names(settings)
-    names = {name for step in steps for name in per_step.get(step.name, commands)}
+    default = default_probe_names(commands, settings)
+    names = {name for step in steps for name in per_step.get(step.name, default)}
     return {name: commands[name] for name in names if name in commands}
 
 

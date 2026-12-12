@@ -12,6 +12,12 @@ At the current growth PostgreSQL runs out of space within a day and stops.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=available-in-24h expect="< 0"
+min by (namespace, persistentvolumeclaim) (predict_linear(kubelet_volume_stats_available_bytes[6h], 86400))
+```
+
 ```promql
 predict_linear(kubelet_volume_stats_available_bytes{persistentvolumeclaim="<persistentvolumeclaim>"}[6h], 86400)
 deriv(kubelet_volume_stats_used_bytes{persistentvolumeclaim="<persistentvolumeclaim>"}[6h])

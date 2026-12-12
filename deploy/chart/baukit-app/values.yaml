@@ -484,6 +484,27 @@ canary:
     maxErrorPercent: 1
     # The 0.5 s latency SLI target in deploy/observability.
     maxP95Seconds: 0.5
+  # A Flagger loadtester that sends requests to the canary pods, so a service without traffic of its
+  # own still gives the metric checks samples.
+  traffic:
+    enabled: false
+    # GET path on the API port. It must answer without a login.
+    path: /.well-known/security.txt
+    # Every answer counts in the error share, so a high rate hides the 5xx of real requests.
+    requestsPerSecond: 1
+    image:
+      repository: ghcr.io/fluxcd/flagger-loadtester
+      tag: 0.39.0
+      digest: "sha256:6a8546993cb574cdd9d42a84430eca2b74c30bf91349e36aa60969b46655f059"
+      pullPolicy: IfNotPresent
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi
+        ephemeral-storage: 16Mi
+      limits:
+        memory: 64Mi
+        ephemeral-storage: 64Mi
 
 networkPolicy:
   enabled: true
@@ -504,6 +525,14 @@ networkPolicy:
     podSelector:
       matchLabels:
         app.kubernetes.io/name: prometheus
+  # The only peer of the canary.traffic loadtester, which runs the commands it receives.
+  flagger:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: flagger-system
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: flagger
   dns:
     namespaceSelector:
       matchLabels:

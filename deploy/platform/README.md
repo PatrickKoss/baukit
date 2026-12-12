@@ -393,6 +393,12 @@ each, as `overlays/baremetal/reconciliation.yaml` shows. It differs from
   `192.0.2.0/24` (RFC 5737), so a cluster that forgets it reaches no webhook.
   The consumer adds the two Flux `spec.patches` from `overlays/baremetal/node-cidr.yaml`
   to every Kustomization, with its node network in place of `10.0.0.0/24`.
+  An API server that calls a webhook pod on another node arrives from its own
+  node's flannel address, not from the node network. That address is the `.0` of
+  the node's pod range, which no pod gets. The ingress patch therefore also admits
+  `10.42.0.0/32`, `10.42.1.0/32` and `10.42.2.0/32`, one per server. Compare them
+  with `kubectl get nodes -o custom-columns=NAME:.metadata.name,PODS:.spec.podCIDR`,
+  because a server that left and joined again can get another range.
 - `postgres-cluster` runs 2 instances with a PodDisruptionBudget and required
   pod anti-affinity on `kubernetes.io/hostname`. The consumer still replaces the
   ObjectStore `destinationPath` and sets its endpoint and credentials.
@@ -437,7 +443,8 @@ without a wrapper in both `overlays/local` and `overlays/hetzner`.
 - The nodeCIDR works as in the bare-metal flavor. `cluster-network` holds the
   placeholder `192.0.2.0/24`, and the consumer adds the two Flux `spec.patches`
   from `overlays/hetzner/node-cidr.yaml` to every Kustomization, with the
-  private network range in place of `10.0.0.0/16`.
+  private network range in place of `10.0.0.0/16` and one flannel address per
+  server, as in the bare-metal flavor.
 - `reconciliation.yaml` adds the `hcloud` base after observability, and
   postgres waits for it, because its volumes come from the hcloud CSI driver.
   The consumer creates the Secret `kube-system/hcloud` with key `token` (see

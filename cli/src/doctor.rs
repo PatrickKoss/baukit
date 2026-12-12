@@ -81,6 +81,7 @@ fn doctor_with_host(root: &Path, host: &impl DoctorHost) -> Result<Vec<String>> 
     ));
     validate_openapi_compatibility(&manifest, failures);
     validate_critical_paths(root, &manifest, failures);
+    gate_settings::webkit::validate_config(root, &manifest, failures);
     validate_capability_combinations(&manifest, failures);
     validate_versions(&manifest, successes, failures);
     validate_auth_provider(root, &manifest, successes, failures)?;

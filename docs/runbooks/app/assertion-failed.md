@@ -16,6 +16,12 @@ since the first failure as suspect until you know the cause.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=failures-15m expect="> 0"
+sum by (service, environment) (baukit:assertion_failures:increase15m{service="<service>", environment="<environment>"})
+```
+
 Which assertions fail, and since when:
 
 ```promql

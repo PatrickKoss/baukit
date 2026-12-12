@@ -57,6 +57,10 @@ enum Command {
         reason: ReleaseReason,
         delay: i64,
     },
+    Requeue {
+        job_type: usize,
+        jobs: [usize; 2],
+    },
     RequestCancellation(usize),
     CancellationRequested(usize),
     OldestPendingAge(Types),
@@ -84,7 +88,7 @@ fn generate(rng: &mut DifferentialRng) -> Command {
     let types = |rng: &mut DifferentialRng| [Types::A, Types::B, Types::Both][rng.index(3)];
     let small =
         |rng: &mut DifferentialRng, bound: u64| i64::try_from(rng.below(bound)).unwrap_or(0);
-    match rng.below(14) {
+    match rng.below(15) {
         0 | 1 => Command::Advance(small(rng, 25)),
         2..=4 => Command::Enqueue {
             job_type: rng.index(JOB_TYPES.len()),
@@ -127,6 +131,10 @@ fn generate(rng: &mut DifferentialRng) -> Command {
             ][rng.index(3)],
             delay: small(rng, 10),
         },
+        13 => Command::Requeue {
+            job_type: rng.index(JOB_TYPES.len()),
+            jobs: [rng.index(8), rng.index(8)],
+        },
         _ => match rng.below(4) {
             0 => Command::RequestCancellation(rng.index(8)),
             1 => Command::CancellationRequested(rng.index(8)),
@@ -139,6 +147,13 @@ fn generate(rng: &mut DifferentialRng) -> Command {
 /// The rows of one store, ordered by id, as the differential test compares them.
 trait Rows {
     async fn rows(&self) -> Result<Vec<RowView>, String>;
+
+    async fn requeue(
+        &self,
+        job_type: &str,
+        ids: &[Uuid],
+        now: Timestamp,
+    ) -> Result<Vec<Uuid>, StoreError>;
 }
 
 impl Rows for MemoryJobStore {
@@ -146,6 +161,15 @@ impl Rows for MemoryJobStore {
         let mut rows: Vec<RowView> = self.jobs().iter().map(RowView::of).collect();
         rows.sort_by_key(|row| row.id);
         Ok(rows)
+    }
+
+    async fn requeue(
+        &self,
+        job_type: &str,
+        ids: &[Uuid],
+        now: Timestamp,
+    ) -> Result<Vec<Uuid>, StoreError> {
+        self.requeue_failed_at(job_type, ids, now)
     }
 }
 
@@ -186,6 +210,15 @@ impl Rows for PostgresJobStore {
                 updated_at: row.10.to_jiff(),
             })
             .collect())
+    }
+
+    async fn requeue(
+        &self,
+        job_type: &str,
+        ids: &[Uuid],
+        now: Timestamp,
+    ) -> Result<Vec<Uuid>, StoreError> {
+        self.requeue_failed_at(job_type, ids, now).await
     }
 }
 
@@ -386,6 +419,14 @@ impl<S: JobStore + Rows> Driver<S> {
                     self.store.release(&lease, run_after, *reason, now).await;
                 shown(released)
             }
+            Command::Requeue { job_type, jobs } => {
+                let ids = jobs.map(|job| self.job(job));
+                let requeued = self.store.requeue(JOB_TYPES[*job_type], &ids, now).await;
+                shown(requeued.map(|mut ids| {
+                    ids.sort_unstable();
+                    ids
+                }))
+            }
             Command::RequestCancellation(job) => {
                 shown(self.store.request_cancellation(self.job(*job), now).await)
             }
@@ -455,7 +496,7 @@ async fn memory_store_matches_postgres_on_generated_streams() -> Result<(), Test
 #[test]
 fn generated_streams_reach_every_command() {
     let mut rng = DifferentialRng::new(1);
-    let mut seen = [false; 12];
+    let mut seen = [false; 13];
     for _ in 0..2_000 {
         let index = match generate(&mut rng) {
             Command::Advance(_) => 0,
@@ -470,6 +511,7 @@ fn generated_streams_reach_every_command() {
             Command::CancellationRequested(_) => 9,
             Command::OldestPendingAge(_) => 10,
             Command::QueueDepth(_) => 11,
+            Command::Requeue { .. } => 12,
         };
         seen[index] = true;
     }

@@ -21,6 +21,12 @@ product promised on more requests than the objective allows.
 
 ## First checks
 
+Which classes burn their availability budget fastest:
+
+```promql triage id=availability-burn-1h expect="> 14.4"
+max by (slo_class) (baukit:http_requests_5xx:slo_burn_rate1h{service="<service>", environment="<environment>"})
+```
+
 The alert's own signal, for the class it names:
 
 ```promql

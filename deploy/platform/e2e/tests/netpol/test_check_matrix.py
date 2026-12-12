@@ -100,6 +100,30 @@ spec:
                   baukit.dev/tenant: "true"
                   client: "true"
 """
+SUITE_JOB = """\
+        - apply:
+            resource:
+              apiVersion: batch/v1
+              kind: Job
+              metadata:
+                name: listener
+                namespace: netpol-t
+              spec:
+                template:
+                  metadata:
+                    labels:
+                      app: listener
+                  spec:
+                    containers:
+                      - name: listener
+                        ports:
+                          - containerPort: 8080
+"""
+TO_SUITE_JOB = """\
+- from: {namespace: obs, labels: {app: gateway}}
+  to: {pod: {namespace: netpol-t, labels: {app: listener}}, port: 8080}
+  expect: allow
+"""
 GOOD = """\
 - from: {namespace: netpol-t, labels: {role: client}}
   to: {pod: {namespace: obs, labels: {app: prometheus}}, port: 9090}
@@ -233,6 +257,14 @@ class CheckMatrixTests(unittest.TestCase):
         self.assert_one_problem(
             GOOD.replace("labels: {role: client}", "labels: {role: other}"),
             "no pod in netpol-t carries the source labels",
+        )
+
+    def test_a_workload_the_suite_applies_is_a_destination(self):
+        self.assert_one_problem(TO_SUITE_JOB, "no pod in netpol-t carries the destination labels")
+        self.suite.write_text(SUITE + SUITE_JOB)
+        self.assertEqual(self.problems(TO_SUITE_JOB), [])
+        self.assert_one_problem(
+            TO_SUITE_JOB.replace("8080", "9090"), "the destination pods expose no port 9090"
         )
 
     def test_suite_namespace_without_tenant_label_fails(self):

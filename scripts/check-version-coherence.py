@@ -261,7 +261,15 @@ def check_charts(rust_version: str) -> int:
     return chart_count
 
 
-LOCKFILE_SKIPPED_PARTS = {"target", "node_modules", ".local-state", "templates"}
+LOCKFILE_SKIPPED_PARTS = {
+    ".generated-fixture",
+    ".generated-native-fixture",
+    ".local-state",
+    ".release-diff",
+    "node_modules",
+    "target",
+    "templates",
+}
 
 
 def train_crate_names(root: Path) -> set[str]:

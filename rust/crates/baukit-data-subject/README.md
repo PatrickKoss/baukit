@@ -7,7 +7,7 @@ operation store and a durable worker.
 
 ```toml
 [dependencies]
-baukit-data-subject = { version = "0.43", default-features = false }
+baukit-data-subject = { version = "0.44", default-features = false }
 serde_json = "1"
 ```
 
@@ -318,6 +318,10 @@ Layer `record_global_privacy_control` on the other authenticated routes so the s
 it arrives. When the store cannot record the opt-out, the middleware answers 503 instead of running the
 handler. Mount the routes inside the authentication and rate-limit layers and merge `ConsentOpenApi`
 into the product's OpenAPI document. Call `erase_consents` from the product's erasure transaction.
+
+The routes and the middleware record decisions at the system time. To run them on another clock, such as
+`baukit_test::SimClock` in a test, build the service with `ConsentService::with_clock` and mount
+`consent_routes_with_clock` and `record_global_privacy_control_with_clock`.
 
 ## Metrics
 

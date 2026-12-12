@@ -112,6 +112,14 @@ The error you return decides what happens next:
 `max_attempts` still caps retries. A job that runs out ends with `failure_reason` set to
 `attempts_exhausted`.
 
+If a test binary fails to compile with `queries overflow the depth limit`, the handler's future nests too
+deeply inside the runner's. `cargo clippy` does not report it. Box the inner call, so the compiler
+stops at the box:
+
+```rust
+Box::pin(self.release_overflow(job)).await
+```
+
 ### Leases and side effects
 
 A claim gives the worker a lease of `WorkerConfig::lease_duration`, 60 s by default. The runner
@@ -180,7 +188,8 @@ with the body `{"jobType": "<type>", "ids": ["<uuid>"]}` and the header
 `Authorization: Bearer <worker.admin_token>`. The route stays off while `worker.admin_token` is
 unset and allows 10 calls per 60 s per IP. Mount it with
 `baukit_ops::jobs_admin::requeue_failed_jobs_router` on the operations router only, never the
-public one.
+public one. A requeued `identity.account.delete` job needs the baukit-erasure migration 0004, see
+[Identity deletion jobs](#identity-deletion-jobs).
 
 ### Split job types across deployments
 
@@ -239,6 +248,13 @@ the outbox for repair. Apply the same builder to any store you create for mainte
 API deployed until pending identity deletion jobs finish. The [privacy guide](privacy.md) covers
 erasure itself.
 
+An operation is `failed` when no job will retry it, and the subject stays locked out until the
+erasure completes. Repair the cause, then [requeue the failed job](#requeue-failed-jobs). The
+`erasure_job_failed` trigger returns the operation to `pending` in the same transaction, and the
+next attempt completes it. That needs the baukit-erasure migration
+`POSTGRES_OPERATION_REQUEUE_MIGRATION_SQL` (0004). Without it the requeued job deletes the account
+but fails again, because nothing completes a failed operation.
+
 ## Deploy the worker
 
 The `baukit-app` chart has a `worker` block, off by default. The generated `deploy/values.yaml`
@@ -262,6 +278,13 @@ reserve, or the worker stops at startup with a `DrainBudgetError`. A job that ru
 drain goes back to pending and runs again on another pod, so keep handlers idempotent. The worker gets no Redis access unless you set `worker.redis.enabled: true`.
 `baukit generate dockerfile` builds the `worker` stage when `capabilities.worker` is true. See
 [deploying](deploying.md) for images and releases.
+
+## Captured requests
+
+When a request that the `baukit-http` capture layer records enqueues a job, `PostgresJobStore` and
+`MemoryJobStore` add the job id, type and payload to the request's cassette, with the payload
+fields on the redaction list replaced by keyed hashes. An enqueue that returns an existing job
+through deduplication adds nothing.
 
 ## Test against the in-memory store
 

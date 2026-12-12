@@ -56,12 +56,53 @@ let service = ErasureService::new(
 ```
 
 `ErasureService::erase` calls the product's `ProductErasure` implementation on
-that transaction, writes a keyed receipt and fence, and enqueues
+the store's unit of work, writes a keyed receipt and fence, and enqueues
 `identity.account.delete`. After commit it tries the provider once with a bounded
 timeout. Keep `inline_timeout` short: the call holds a job row lock and one pool
 connection. Its budget includes token acquisition and deletion. Inline failure
 warnings contain the operation ID and error class without the subject.
 Success returns a completed receipt; failure returns durable acceptance.
+
+## Storage port
+
+`ErasureService` drives the saga through the `ErasureStore` port. Its associated
+`UnitOfWork` is the transaction that the receipt, fence, subject lock and job writes
+share, and `ProductErasure::erase` gets it too. `PostgresErasureStore` uses
+`PgUnitOfWork`, whose `connection()` is the sqlx transaction:
+
+```rust
+# use baukit_erasure::{PgUnitOfWork, ProductErasure};
+struct Profiles;
+impl ProductErasure for Profiles {
+    async fn erase(&self, work: &mut PgUnitOfWork, subject: &str) -> Result<(), sqlx::Error> {
+        sqlx::query("DELETE FROM profiles WHERE subject = $1")
+            .bind(subject)
+            .execute(work.connection())
+            .await?;
+        Ok(())
+    }
+}
+```
+
+The `test-support` feature adds `MemoryErasureStore`, which stages writes in a
+`MemoryUnitOfWork` and applies them at commit. A product's memory rows change in
+`MemoryUnitOfWork::on_commit`. `tests/adapter_vs_fake.rs` runs generated streams of
+erase requests, same-key replays, concurrent erases and identity jobs against both stores
+and requires equal results and equal stored rows. The `MemoryErasureStore` docs list what
+the fake does not model.
+
+The store fails a pending operation in the transaction that fails its identity job, whether the
+provider rejected the deletion, the attempts ran out, the payload was invalid or the last lease
+expired. In PostgreSQL the `erasure_job_failed` trigger on `job_outbox` is the only writer of
+that state, so it is required. A worker that dies before its failure is recorded leaves the
+operation pending for the next attempt.
+
+A failed operation is one that no job will retry, and `complete` refuses it with
+`ErasureError::OperationFailed`. An operator repairs the cause and requeues the failed job
+with `PostgresJobStore::requeue_failed`. The `erasure_job_failed` trigger returns the
+operation to pending in the same transaction, so the next worker attempt can complete it.
+`MemoryErasureStore::requeue_failed_at` does both in one step. Without migration 0004 the
+operation stays failed and every requeued attempt fails again.
 
 ## Migrations
 
@@ -76,9 +117,22 @@ stay fenced.
 
 Copy `POSTGRES_OPERATION_ID_GUARD_MIGRATION_SQL` (0003) after 0002. It replaces
 `erasure_job_failed()` so a job payload whose `operationId` is not a UUID no
-longer aborts the job's failure update. The worker sets the operation to failed
-itself on a permanent error, a rejected payload or its last attempt, so the
-trigger is optional.
+longer aborts the job's failure update.
+
+Copy `POSTGRES_OPERATION_REQUEUE_MIGRATION_SQL` (0004) after 0003. It replaces
+`erasure_job_failed()` again, so requeueing a failed identity job returns its failed
+operation to pending. A completed operation stays completed, and a retry that the runner
+schedules changes nothing. The migration also returns failed operations to pending whose job
+is already pending or running.
+
+0003 and 0004 replace the trigger's function, not the trigger. Without the trigger an operation
+stays pending after its job failed. A product that dropped it recreates it in the migration
+that adds 0004:
+
+```sql
+CREATE OR REPLACE TRIGGER erasure_job_failed AFTER UPDATE OF status ON job_outbox
+    FOR EACH ROW EXECUTE FUNCTION erasure_job_failed();
+```
 
 Re-erasure upserts the fence and sets `erased_at` again. An application role
 with column privileges needs `GRANT UPDATE (erased_at) ON erasure_fences` in

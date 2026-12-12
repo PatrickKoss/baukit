@@ -36,7 +36,8 @@ Match on `ErasureError::InvalidSubject` if you map erasure errors yourself.
 
 Copy `POSTGRES_OPERATION_ID_GUARD_MIGRATION_SQL` into your migrations after the 0002 erasure migration.
 It only replaces the function and takes a 5 second lock timeout. A product that dropped the trigger can
-apply it anyway, because it does not recreate the trigger.
+apply it anyway, because it does not recreate the trigger. Since 0.44.0 the trigger is required again, see
+[erasure-store-port.md](erasure-store-port.md#restore-the-trigger-if-you-dropped-it).
 
 ## Jobs already queued
 

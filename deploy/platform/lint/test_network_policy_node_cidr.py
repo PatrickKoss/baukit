@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 import helm_yaml
+import yaml
 
 PLATFORM = Path(__file__).resolve().parent.parent
 KUSTOMIZE = PLATFORM.parent.parent / ".tools/bin/kustomize"
@@ -108,6 +109,23 @@ class NodeCidrReplacementTest(unittest.TestCase):
             result = build(Path(directory) / "overlay")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("baukit-cluster-network", result.stderr)
+
+    def test_multi_node_overlays_admit_the_flannel_address_of_each_server(self) -> None:
+        for flavor in ("baremetal", "hetzner"):
+            [operation] = yaml.safe_load(
+                (PLATFORM / "overlays" / flavor / "node-cidr.yaml").read_text()
+            )
+            patches = {
+                patch["target"]["labelSelector"]: yaml.safe_load(patch["patch"])
+                for patch in operation["value"]
+            }
+            added = [
+                change["value"]["ipBlock"]["cidr"]
+                for change in patches[f"{NODE_CIDR_LABEL}=ingress"]
+                if change["op"] == "add" and change["path"] == "/spec/ingress/0/from/-"
+            ]
+            with self.subTest(flavor=flavor):
+                self.assertEqual(added, ["10.42.0.0/32", "10.42.1.0/32", "10.42.2.0/32"])
 
     def test_local_k3d_subnet_sits_inside_the_local_node_cidr(self) -> None:
         value = (PLATFORM / "overlays/local/cluster-network/cluster-network.yaml").read_text()

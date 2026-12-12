@@ -1,6 +1,7 @@
-# Local clusters run on WSL2, where compilers and emulators on the shared host drive thousands of
-# major page faults per second whenever a build runs, so the upstream NodeMemoryMajorPagesFaults
-# alert fires without a node problem. Production overlays keep it.
+# Local clusters run on a workstation that also runs builds and tests. node-exporter reads the host's
+# disk, CPU, load and page faults, so these upstream alerts report a running build, not a node problem.
+# NodeMemoryHighUtilization and the filesystem alerts stay on, because a host that runs out of memory or
+# disk takes the cluster down. Production overlays keep every rule.
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
@@ -10,4 +11,7 @@ spec:
   values:
     defaultRules:
       disabled:
+        NodeCPUHighUsage: true
+        NodeDiskIOSaturation: true
         NodeMemoryMajorPagesFaults: true
+        NodeSystemSaturation: true

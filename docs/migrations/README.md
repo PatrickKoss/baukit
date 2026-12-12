@@ -22,6 +22,10 @@ crates and packages your product uses.
    `baukit new` renders with the same name.
 6. Move clock and jitter implementations to the `baukit-core` `Clock` and `Rng` ports and pick up
    `SecretRng` in the suite and OAuth state services. See [clock-and-rng-ports.md](clock-and-rng-ports.md).
+7. Add `baukit-erasure` `0004_erasure_operation_requeue.sql` after `0003` and apply it before deploying the
+   new binary, then change `ProductErasure::erase` to take `&mut PgUnitOfWork`. The auth template ships the
+   migration as `0020_identity_erasure_operation_requeue.sql`. Look for failed erasure operations first. See
+   [erasure-store-port.md](erasure-store-port.md).
 
 ## Upgrading 0.33 to 0.34
 

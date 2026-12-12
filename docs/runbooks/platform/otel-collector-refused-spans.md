@@ -12,6 +12,12 @@ can be missing or incomplete in Tempo.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=refused-spans expect="> 0"
+sum by (namespace, pod, receiver) (increase(otelcol_receiver_refused_spans[10m]))
+```
+
 ```bash
 kubectl -n observability logs deployment/otel-collector --since=15m | grep -i -E 'memory|refus'
 kubectl -n observability top pod -l app.kubernetes.io/name=otel-collector

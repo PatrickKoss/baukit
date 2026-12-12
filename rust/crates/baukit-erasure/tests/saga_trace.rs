@@ -4,7 +4,8 @@
 //! One subject per seed, on real Postgres. The driver holds every process at a
 //! gate and picks the next step at random among the ones the model enables:
 //! the erase request (`ErasureService::erase` with a product erasure that
-//! waits after the subject lock and after its DELETE), its inline identity
+//! waits after the subject lock and after its DELETE), an operator requeue of a
+//! failed job, its inline identity
 //! attempt, a `WorkerRunner` with `IdentityDeletionHandler`, a fake IdP whose
 //! answers go through `kernel::deletion_status_outcome`, logins, and product
 //! writes through `begin_guarded_write`. A write started while the erase holds
@@ -26,16 +27,16 @@ use std::{
 };
 
 use baukit_erasure::{
-    ErasureError, ErasureOutcome, ErasureService, IdentityAccountDeleter, IdentityDeletionError,
-    IdentityDeletionHandler, IdentityRetention, PostgresErasureStore, ProductErasure,
-    kernel::deletion_status_outcome,
+    ErasureError, ErasureOutcome, ErasureService, IDENTITY_DELETE_JOB_TYPE, IdentityAccountDeleter,
+    IdentityDeletionError, IdentityDeletionHandler, IdentityRetention, PostgresErasureStore,
+    ProductErasure, kernel::deletion_status_outcome,
 };
 use baukit_jobs::{PostgresJobStore, WorkerConfig, WorkerRunner};
 use baukit_runtime::ShutdownToken;
 use baukit_trace::{SelectedTraceSink, TraceRun, TraceSink as _, trace_event};
 use jiff::Timestamp;
 use postgres_database::database;
-use sqlx::{PgConnection, PgPool};
+use sqlx::PgPool;
 use tokio::{
     sync::{mpsc, oneshot},
     task::JoinHandle,
@@ -137,7 +138,12 @@ impl GatedProduct {
 }
 
 impl ProductErasure for GatedProduct {
-    async fn erase(&self, connection: &mut PgConnection, subject: &str) -> Result<(), sqlx::Error> {
+    async fn erase(
+        &self,
+        work: &mut baukit_erasure::PgUnitOfWork,
+        subject: &str,
+    ) -> Result<(), sqlx::Error> {
+        let connection = work.connection();
         self.wait(Stage::Locked).await?;
         let deleted =
             sqlx::query_scalar("DELETE FROM product_rows WHERE subject = $1 RETURNING tag")
@@ -181,6 +187,7 @@ enum Step {
     Request,
     Erase,
     Worker,
+    Requeue,
 }
 
 /// What the worker's answer led to: the next claim, or a job status with no claim yet.
@@ -204,6 +211,7 @@ struct Saga<'a> {
     worker_calls: mpsc::UnboundedReceiver<oneshot::Sender<Answer>>,
     phase: Phase,
     crashed: bool,
+    failed: bool,
     parked: Option<RequestTask>,
     worker_call: Option<oneshot::Sender<Answer>>,
     now: i32,
@@ -278,6 +286,7 @@ impl<'a> Saga<'a> {
             worker_calls,
             phase: Phase::Idle,
             crashed: false,
+            failed: false,
             parked: None,
             worker_call: None,
             now: 0,
@@ -322,6 +331,9 @@ impl<'a> Saga<'a> {
         if self.worker_call.is_some() {
             steps.push(Step::Worker);
         }
+        if self.failed {
+            steps.push(Step::Requeue);
+        }
         if matches!(self.phase, Phase::Done) {
             steps.retain(|step| !matches!(step, Step::Erase));
         }
@@ -337,6 +349,7 @@ impl<'a> Saga<'a> {
                 self.erase_step(crash).await
             }
             Step::Worker => self.worker_step().await,
+            Step::Requeue => self.requeue().await,
         }
     }
 
@@ -539,9 +552,30 @@ impl<'a> Saga<'a> {
             // Logs the status the poll saw: a second read can already see the next claim.
             AfterAnswer::Settled(job) => {
                 self.log_job("worker", "WorkerDelete", answer, &job).await?;
+                self.failed = job == "failed";
                 self.await_claim().await
             }
         }
+    }
+
+    /// The operator requeues the failed job. The runner may claim it before the operation is
+    /// read, but cannot finish before the driver answers, so both are pending after the requeue.
+    async fn requeue(&mut self) -> Result<(), TestError> {
+        let failed: Vec<uuid::Uuid> = sqlx::query_scalar(
+            "SELECT id FROM job_outbox WHERE payload->>'subject' = $1 AND status = 'failed'",
+        )
+        .bind(&self.subject)
+        .fetch_all(&self.pool)
+        .await?;
+        let requeued = PostgresJobStore::new(self.pool.clone())
+            .requeue_failed(IDENTITY_DELETE_JOB_TYPE, &failed)
+            .await?;
+        assert_eq!(requeued, failed, "seed {}: job not requeued", self.seed);
+        self.failed = false;
+        let op = self.op().await?;
+        trace_event!(self.sink, model: MODEL, node: "operator", event: "OperatorRequeue",
+            args: { subject: self.subject.as_str() }, state: { op: op, job: "pending" });
+        self.await_claim().await
     }
 
     /// A pending job is claimed next; the runner may already have claimed it.

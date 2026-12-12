@@ -11,7 +11,8 @@ spec:
     setup.yaml that is created first, an optional file as naming the user the manifests are
     sent as, and an optional file subresource naming the Pod subresource both manifests replace
     (ephemeralcontainers, on a Pod the setup's controller creates, waited for first). Manifests go through server-side dry run, so only setup objects
-    persist, and those are deleted at the end. test_admission_cases.py checks that the case
+    persist, and those are deleted at the end. Flagger may scale the validate-hpa case's Deployment to
+    zero on the main resource, and nobody else may. test_admission_cases.py checks that the case
     directories match the Deny policies.
   timeouts:
     exec: 5m
@@ -60,6 +61,19 @@ spec:
                 done
               done
               exit "$failed"
+        - script:
+            content: |
+              set -eu
+              scale_to_zero() {
+                kubectl -n e2e-tenant patch deployment admission-autoscaled --type=merge \
+                  --patch '{"spec":{"replicas":0}}' --dry-run=server "$@" 2>&1
+              }
+              scale_to_zero --as=system:serviceaccount:flagger-system:flagger
+              if output=$(scale_to_zero); then
+                echo "a user other than Flagger reset the HPA's replica count" >&2
+                exit 1
+              fi
+              printf '%s\n' "$output" | grep -F 'Policy validate-hpa failed:'
       finally:
         - script:
             content: |

@@ -85,10 +85,18 @@ The fence works only when product code checks it:
 Pass `principal.authenticated_at()` to all of them. The template's middleware is the
 working example.
 
-`ProductErasure` is the product's callback. `ErasureService::erase` calls it on the
-erasure transaction to delete the owned rows. The contract's deletion inventory lists what
-it must cover, and other crates' tables belong in it. For push, see
+`ProductErasure` is the product's callback. `ErasureService::erase` calls it in the
+erasure's unit of work to delete the owned rows. On PostgreSQL that is a `PgUnitOfWork`,
+and `work.connection()` is the erasure transaction. The contract's deletion inventory lists
+what it must cover, and other crates' tables belong in it. For push, see
 [Send push and local notifications](push-and-notifications.md).
+
+The service works on an `ErasureStore`. `PostgresErasureStore` is the default, and
+`MemoryErasureStore` (feature `test-support`) runs the same erasure without a database. The
+template's `backend/tests/profile_erasure.rs` runs one set of assertions on both. Add your
+tables to its `seed` and `rows` and to both `ProductErasure` implementations. To move an
+existing product to the port, see
+[the migration guide](../migrations/erasure-store-port.md).
 
 Keep the subject hash key in `baukit_config::Secret<String>`, with at least 32 random
 bytes, stable across deployments. To rotate it, build the store with

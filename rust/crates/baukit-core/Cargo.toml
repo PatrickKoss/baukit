@@ -15,6 +15,8 @@ readme = "README.md"
 workspace = true
 
 [features]
+# Record-and-replay cassette types and the per-request recording that capture fills.
+capture = ["dep:tokio"]
 media-grants = ["dep:base64", "dep:aws-lc-rs", "dep:zeroize"]
 pagination = ["dep:base64", "dep:aws-lc-rs", "dep:uuid"]
 webhook-signature = ["dep:base64", "dep:aws-lc-rs"]
@@ -27,9 +29,11 @@ jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
 zeroize = { workspace = true, optional = true }
 
 [dev-dependencies]
-baukit-core = { path = ".", features = ["media-grants", "webhook-signature"] }
+baukit-core = { path = ".", features = ["capture", "media-grants", "webhook-signature"] }
 proptest = "1.12.0"
+tokio.workspace = true

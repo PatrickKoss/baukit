@@ -1,6 +1,9 @@
 #!/bin/sh
 set -eu
 
+repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$repository_root"
+
 schema=$(python3 - <<'PY'
 import tomllib
 
@@ -26,10 +29,12 @@ if [ -z "$consumers" ]; then
   exit 1
 fi
 
-for output in $consumers; do
+{% if context.web or context.mobile %}pnpm_package=$(python3 -c 'import json; print(json.load(open("{{ "web" if context.web else "mobile" }}/package.json"))["packageManager"].split("+")[0])')
+{% else %}pnpm_package=pnpm@12.9.1
+{% endif %}for output in $consumers; do
   mkdir -p "$(dirname "$output")"
   if command -v corepack >/dev/null 2>&1; then
-    corepack pnpm dlx openapi-typescript@7.13.0 "$schema" -o "$output"
+    corepack "$pnpm_package" dlx openapi-typescript@7.13.0 "$schema" -o "$output"
   elif command -v npx >/dev/null 2>&1; then
     npx --yes openapi-typescript@7.13.0 "$schema" -o "$output"
   else

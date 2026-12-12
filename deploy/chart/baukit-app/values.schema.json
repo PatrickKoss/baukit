@@ -1314,6 +1314,30 @@
               "exclusiveMinimum": 0
             }
           }
+        },
+        "traffic": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "path": {
+              "type": "string",
+              "pattern": "^/[A-Za-z0-9._~/-]*$"
+            },
+            "requestsPerSecond": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "image": {
+              "$ref": "#/$defs/image"
+            },
+            "resources": {
+              "$ref": "#/$defs/resources"
+            }
+          }
         }
       }
     },
@@ -1327,6 +1351,9 @@
           "$ref": "#/$defs/peer"
         },
         "prometheus": {
+          "$ref": "#/$defs/peer"
+        },
+        "flagger": {
           "$ref": "#/$defs/peer"
         },
         "dns": {

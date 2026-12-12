@@ -9,6 +9,8 @@ spec:
     its Cluster, and a restore into a new Cluster. restore-test-cronjob runs alongside it. A second row
     written after the backup and right before the deletion measures the data-loss window: the restore
     replays only archived WAL, so a row missing afterwards counts from the newest row that survived.
+    At the end the restored Cluster grows to two instances with enablePDB, as overlays/baremetal runs
+    it, so the operator's PodDisruptionBudget and join Job must pass admission and the NetworkPolicies.
     The recovery time runs from the deletion to the verified sentinel. continuity.py writes both as a
     result record and fails the suite above BAUKIT_E2E_RESTORE_RTO_SECONDS (1800) or
     BAUKIT_E2E_RESTORE_RPO_SECONDS (900).
@@ -181,10 +183,15 @@ spec:
                 --out "$record" --outage-start "$outage_start" --recovered-at "$recovered_at" \
                 --last-acknowledged-write "$last_acknowledged" --last-recovered-write "$last_recovered" \
                 --rto-target-seconds "$rto_target" --rpo-target-seconds "$rpo_target"
+
+              kubectl -n "$ns" patch cluster "$restored" --type=merge -p '{"spec":{"instances":2,"enablePDB":true}}'
+              kubectl -n "$ns" wait cluster/"$restored" --for=jsonpath='{.status.readyInstances}'=2 --timeout=8m
+              kubectl -n "$ns" get poddisruptionbudget "$restored-primary" -o name
+              printf 'a second instance joined the restored cluster\n'
       catch:
         - script:
             content: |
-              kubectl -n postgres get pods -l cnpg.io/jobRole=full-recovery -o name |
+              kubectl -n postgres get pods -l 'cnpg.io/jobRole in (full-recovery,join)' -o name |
                 xargs -r -n1 kubectl -n postgres logs --all-containers --prefix --tail=60
       finally:
         - script:

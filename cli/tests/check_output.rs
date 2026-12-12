@@ -136,6 +136,29 @@ fn check_ambient_time_rng_adapter_crates() -> Result<()> {
     Ok(())
 }
 
+/// An adapter crate reads a SQLite file: the query passes in `sqlite.rs` and fails in `grype.rs`.
+#[test]
+fn check_raw_db_sqlite_module() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let query = "pub fn check() {\n    sqlx::query_scalar(\"PRAGMA quick_check\");\n}\n";
+    for module in [
+        "grype.rs",
+        "sqlite.rs",
+        "sqlite_archive.rs",
+        "sqlite/archive.rs",
+    ] {
+        write(
+            root.path(),
+            &format!("backend/crates/app-integrations/src/{module}"),
+            query,
+        )?;
+    }
+    let root_text = root.path().display().to_string();
+    let output = baukit(root.path(), &["check", "patterns", "--root", &root_text])?;
+    snapshot_settings(root.path()).bind(|| insta::assert_snapshot!(output));
+    Ok(())
+}
+
 #[test]
 fn check_errors() -> Result<()> {
     let root = tempfile::tempdir()?;

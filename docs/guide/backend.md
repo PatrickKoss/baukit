@@ -55,7 +55,9 @@ The HTTP layers bound every wait:
   `baukit_http::current_deadline()` returns it, and `GuardedClient` caps outbound timeouts with
   it. The `route_timeout(duration)` layer tightens it for one route and answers `504` on expiry.
 - `ServerOptions` closes connections that send no headers within 10 s or sit idle for 60 s, and
-  caps open connections at 4096.
+  caps open connections at 4096. `baukit_runtime::serve_tls` (feature `tls`) applies the same limits
+  to a listener that terminates TLS itself, and its header limit also bounds the TLS handshake. An
+  API behind an ingress does not need it.
 - `ApiError::unavailable(retry_after)` answers `503` with `Retry-After` when a dependency is down
   inside a request.
 

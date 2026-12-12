@@ -34,12 +34,14 @@ The events name the metric and the value, such as `Halt advancement no values fo
 error-percent` or `Rolling back <release>-api failed checks threshold reached 5`.
 
 ```promql
-100 * sum(rate(http_requests_total{namespace="<namespace>", status=~"5..", pod=~"<release>-api-[a-z0-9]+-[a-z0-9]+"}[5m]))
-  / clamp_min(sum(rate(http_requests_total{namespace="<namespace>", pod=~"<release>-api-[a-z0-9]+-[a-z0-9]+"}[5m])), 0.001)
+100 * (sum(rate(http_requests_total{namespace="<namespace>", status=~"5..", pod=~"<release>-api-[a-z0-9]+-[a-z0-9]+"}[5m])) or on() vector(0))
+  / (sum(rate(http_requests_total{namespace="<namespace>", pod=~"<release>-api-[a-z0-9]+-[a-z0-9]+"}[5m])) > 0)
 ```
 
 `no values found` means the canary pods served no traffic or Prometheus did not scrape them, not
-that the release is bad. Check the ServiceMonitor and the loadtester before you blame the code.
+that the release is bad. Check the ServiceMonitor before you blame the code, and whether anything
+sends requests to the canary. The chart's `canary.traffic.enabled` does, and the log of
+`<release>-loadtester` shows how the canary answered.
 
 ## Fix
 

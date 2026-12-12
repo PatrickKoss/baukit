@@ -1,6 +1,5 @@
 //! `runbooks`: every alert in the configured rules has a runbook, and every runbook has the five
-//! sections and at least one `triage` block whose query `baukit observe` can run. Findings are
-//! notes until products have tagged their blocks.
+//! sections and at least one `triage` block whose query `baukit observe` can run.
 
 use std::{
     collections::BTreeSet,
@@ -88,7 +87,7 @@ fn alert_findings(
                         }),
                 };
                 if let Some(problem) = problem {
-                    findings.push(note(&shown, format!("alert {name} {problem}")).at_line(line));
+                    findings.push(error(&shown, format!("alert {name} {problem}")).at_line(line));
                 }
             }
         }
@@ -111,17 +110,17 @@ fn alerts(content: &str, alert: &Regex, url: &Regex) -> Vec<(usize, String, Opti
     found
 }
 
-/// Problems in one runbook, all as notes.
+/// Problems in one runbook, all as errors.
 fn runbook_findings(path: &str, text: &str) -> Vec<Finding> {
     let runbook = Runbook::parse(text);
     let mut findings = Vec::new();
     for section in REQUIRED_SECTIONS {
         if !runbook.sections.iter().any(|found| found == section) {
-            findings.push(note(path, format!("has no `## {section}` section")));
+            findings.push(error(path, format!("has no `## {section}` section")));
         }
     }
     if runbook.triage_blocks().next().is_none() {
-        findings.push(note(
+        findings.push(error(
             path,
             "has no triage block; tag a First checks block as ```promql triage id=<id>",
         ));
@@ -131,7 +130,7 @@ fn runbook_findings(path: &str, text: &str) -> Vec<Finding> {
         findings.extend(
             block_problems(block, &mut ids)
                 .into_iter()
-                .map(|problem| note(path, problem).at_line(block.line)),
+                .map(|problem| error(path, problem).at_line(block.line)),
         );
     }
     findings
@@ -183,8 +182,8 @@ fn block_problems(block: &Block, ids: &mut BTreeSet<String>) -> Vec<String> {
     problems
 }
 
-fn note(path: &str, message: impl Into<String>) -> Finding {
-    Finding::note(NAME, path, message)
+fn error(path: &str, message: impl Into<String>) -> Finding {
+    Finding::error(NAME, path, message)
 }
 
 /// `path` itself when it is a file, else its direct children with one of `extensions`, sorted.
@@ -223,7 +222,7 @@ mod tests {
         runbook_findings("r.md", text)
             .into_iter()
             .map(|finding| {
-                assert_eq!(finding.severity, super::super::Severity::Note);
+                assert_eq!(finding.severity, super::super::Severity::Error);
                 finding.message
             })
             .collect()
@@ -235,7 +234,7 @@ mod tests {
     }
 
     #[test]
-    fn missing_sections_and_triage_blocks_are_notes() {
+    fn missing_sections_and_triage_blocks_are_errors() {
         let text = "# BaukitX\n\n## Meaning\n\n```promql\nup\n```\n";
         assert_eq!(
             messages(text),
@@ -250,7 +249,7 @@ mod tests {
     }
 
     #[test]
-    fn broken_blocks_are_notes() {
+    fn broken_blocks_are_errors() {
         let text = GOOD
             .replace("[<window>]))", "[<window>])")
             .replace("{service=\"<service>\"} |=", "count_over_time(x) |=")
@@ -299,8 +298,8 @@ mod tests {
         assert_eq!(
             findings,
             [
-                "runbooks: rules/a.yml:6: note: alert Absent runbook runbooks/absent.md does not exist",
-                "runbooks: rules/a.yml:9: note: alert Bare has no runbook_url",
+                "runbooks: rules/a.yml:6: alert Absent runbook runbooks/absent.md does not exist",
+                "runbooks: rules/a.yml:9: alert Bare has no runbook_url",
             ]
         );
     }

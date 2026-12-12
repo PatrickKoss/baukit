@@ -291,7 +291,7 @@ impl PostgresJobStore {
         if let Some(seq) = seq {
             self.tracer.enqueue(transaction, &outcome.job, seq).await?;
         }
-        Ok(outcome)
+        Ok(crate::capture::snapshot(outcome))
     }
 
     /// Enqueues or returns the pending or running job with the same type and key.
@@ -358,6 +358,7 @@ impl PostgresJobStore {
             Ok(outcome)
         })
         .await
+        .map(crate::capture::snapshot)
     }
 
     /// Enqueues with active-job deduplication in a caller-owned transaction.
@@ -619,7 +620,7 @@ impl JobStore for PostgresJobStore {
     ) -> impl Future<Output = Result<EnqueueOutcome, StoreError>> + Send {
         let pool = self.pool.clone();
         let tracer = self.tracer.clone();
-        owned_operation(async move {
+        let enqueued = owned_operation(async move {
             validate_new_job(&job)?;
             tracer.prepare(&pool).await?;
             let job = tracer.stamp_clock(job).await;
@@ -630,7 +631,8 @@ impl JobStore for PostgresJobStore {
             }
             transaction.commit().await.map_err(StoreError::database)?;
             Ok(outcome)
-        })
+        });
+        async move { enqueued.await.map(crate::capture::snapshot) }
     }
 
     fn claim_with_key_limit<'a>(

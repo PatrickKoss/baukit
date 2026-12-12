@@ -238,6 +238,40 @@ classification and request tracing. With `with_redirect_responses()`, both
 return redirect status and headers without reading the body or following the
 redirect. Send each next URL through the guard again.
 
+## Raw tunnels
+
+`GuardedConnector::connect_tunnel` is for the proxy side of an HTTP `CONNECT`: it
+resolves, checks and dials the destination and returns the TCP stream. It sends
+nothing on the stream and uses no upstream proxy.
+
+```rust,no_run
+use baukit_egress::{EgressOptions, GuardedConnector};
+use url::Url;
+
+# async fn forward(mut downstream: tokio::net::TcpStream) -> Result<(), Box<dyn std::error::Error>> {
+let connector = GuardedConnector::new("registry", EgressOptions::default())?;
+let destination = Url::parse("https://registry.example.com:443")?;
+let mut upstream = connector.connect_tunnel(&destination).await?;
+tokio::io::copy_bidirectional(&mut downstream, &mut upstream).await?;
+# Ok(())
+# }
+```
+
+Only the scheme, host and port of the URL count. The allowlists, address policy,
+DNS pinning, breaker and in-flight cap work as for `GuardedClient`, with their own
+state. All resolved addresses share the connect timeout, and each gets an equal
+part of it. The slot is released when the stream is returned, so the caller
+limits open tunnels, their duration and the ports a client may ask for. A tunnel
+counts in `egress_requests_total` with status `none` and has no duration sample.
+Under a cassette transport, every tunnel fails with `EgressError::Unrecorded`.
+
+## Local sockets
+
+With the `unix-socket` feature, `UnixSocketChannel::connect("/run/daemon/daemon.sock")`
+returns a gRPC channel to a daemon on the same host. It implements the `tower` service
+that `tonic` clients take, and it can only dial that path. No address policy or
+`egress.request` span applies, because nothing leaves the host.
+
 ## Response bodies
 
 By default `execute` reads a `2xx` body up to `EgressOptions::max_response_bytes`
@@ -341,6 +375,7 @@ example one backed by a DNS library with its own cache. An `Arc<R>` is a
 | `ResponseTooLarge { limit }` | `response_too_large` | `Permanent` |
 | `CircuitOpen { retry_after }` | `circuit_open` | `RetryAfter(retry_after)` |
 | `Saturated` | `saturated` | `RetryAfter(1 s)` |
+| `Unrecorded { method, reason }` | `unrecorded` | `Permanent` |
 
 `Status` uses `baukit_http::classify_http_status_with_options`. A `429` with `Retry-After`
 comes back as `RetryClass::RetryAfter` and without it as `RateLimited`. Every `5xx`,

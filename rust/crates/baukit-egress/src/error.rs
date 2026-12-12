@@ -1,9 +1,9 @@
 use std::{fmt, time::Duration};
 
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode};
 use baukit_http::{RetryClass, classify_transport_error};
 
-use crate::breaker::SATURATED_RETRY_AFTER;
+use crate::{UnrecordedReason, breaker::SATURATED_RETRY_AFTER};
 
 /// A bounded non-`2xx` response body, read only when explicitly enabled.
 ///
@@ -174,6 +174,15 @@ pub enum EgressError {
     /// The destination already has the maximum number of requests in flight.
     #[error("egress destination has too many requests in flight")]
     Saturated,
+    /// A client replaying a cassette got a call it has no usable recording for.
+    /// Nothing was sent.
+    #[error("egress call {method} has no recording to replay: {reason}")]
+    Unrecorded {
+        /// The method of the call.
+        method: Method,
+        /// Why no recording answered it.
+        reason: UnrecordedReason,
+    },
     /// The response body was larger than the configured limit.
     #[error("egress response body exceeded {limit} bytes")]
     ResponseTooLarge {
@@ -203,9 +212,10 @@ impl EgressError {
     #[must_use]
     pub const fn retry_class(&self) -> RetryClass {
         match self {
-            Self::Destination(_) | Self::BlockedAddress | Self::ResponseTooLarge { .. } => {
-                RetryClass::Permanent
-            }
+            Self::Destination(_)
+            | Self::BlockedAddress
+            | Self::ResponseTooLarge { .. }
+            | Self::Unrecorded { .. } => RetryClass::Permanent,
             Self::Resolve | Self::Transport(_) => classify_transport_error(false),
             Self::Timeout => classify_transport_error(true),
             Self::Status { class, .. } => *class,
@@ -233,6 +243,7 @@ impl EgressError {
             Self::ResponseTooLarge { .. } => "response_too_large",
             Self::CircuitOpen { .. } => "circuit_open",
             Self::Saturated => "saturated",
+            Self::Unrecorded { .. } => "unrecorded",
         }
     }
 }
