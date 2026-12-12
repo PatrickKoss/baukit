@@ -1,6 +1,6 @@
 use std::{env, error::Error, io, net::SocketAddr, sync::Arc, time::Duration};
 
-use baukit_config::{BaukitConfig, Environment};
+use baukit_config::{BaukitConfig, Environment, SecretReloader};
 use baukit_jobs::{JobHandler, JobTrace, PostgresJobStore, WorkerRunner};
 use baukit_ops::{TrafficGate, spawn_pool_metrics_sampler};
 use baukit_runtime::{
@@ -17,6 +17,7 @@ use {{ context.app_crate }}_bin::ProductConfig;
 use {{ context.app_crate }}_bin::job_trace;
 use {{ context.app_crate }}_bin::mount_log_level_route;
 use {{ context.app_crate }}_bin::mount_requeue_route;
+use {{ context.app_crate }}_bin::spawn_secret_reload;
 use {{ context.app_crate }}_bin::worker_drain_budget;
 use {{ context.app_crate }}_bin::worker_operations_router;
 {% if context.platform or context.auth_enabled %}use {{ context.app_crate }}_worker::retention::RetentionJobHandler;
@@ -35,11 +36,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .map(|value| value.parse())
         .transpose()?
         .unwrap_or(Environment::Local);
-    let config = config_loader(environment)?.load()?;
-    run(config).await
+    let (config, secrets) = config_loader(environment)?.load_reloadable()?;
+    run(config, secrets).await
 }
 
-async fn run(config: BaukitConfig<ProductConfig>) -> Result<(), Box<dyn Error>> {
+async fn run(
+    config: BaukitConfig<ProductConfig>,
+    secrets: SecretReloader,
+) -> Result<(), Box<dyn Error>> {
     let database = config.database.as_ref().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -100,7 +104,7 @@ async fn run(config: BaukitConfig<ProductConfig>) -> Result<(), Box<dyn Error>> 
     );
 
     let signal_task = shutdown.spawn_signal_listener();
-    let server_result = supervise(&shutdown, runner, listener, operations).await?;
+    let server_result = supervise(&shutdown, secrets, runner, listener, operations).await?;
     if !signal_task.is_finished() {
         signal_task.abort();
     }
@@ -160,12 +164,14 @@ fn job_store(pool: &PgPool, trace: &JobTrace) -> PostgresJobStore {
 
 async fn supervise(
     shutdown: &ShutdownToken,
+    secrets: SecretReloader,
     runner: AppWorkerRunner,
     listener: TcpListener,
     operations: axum::Router,
 ) -> Result<std::io::Result<()>, Box<dyn Error>> {
     let worker_shutdown = shutdown.child_token();
     let mut tasks = TaskSupervisor::new(shutdown.clone());
+    spawn_secret_reload(&mut tasks, secrets, shutdown);
     tasks.spawn(
         "durable-job-runner",
         RestartPolicy::FailProcess,

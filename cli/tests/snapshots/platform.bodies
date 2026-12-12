@@ -1245,7 +1245,7 @@ web/dist
 web/playwright-report
 web/test-results
 
-=== 1413 .env.example
+=== 1431 .env.example
 # Backend runtime settings. Omitting hub settings selects free standalone entitlements.
 SNAPSHOT_APP__DATABASE__URL=postgres://app:app@localhost:5432/snapshot_app
 SNAPSHOT_APP__PLATFORM__PRODUCT_ID=snapshot_app
@@ -1257,7 +1257,7 @@ SNAPSHOT_APP__PLATFORM__STANDALONE_DEFAULT__FEATURES=[]
 # SNAPSHOT_APP__PLATFORM__SOURCE_APP=identity_hub
 # SNAPSHOT_APP__PLATFORM__EVENT_TYPE_PREFIX=identity_hub
 # SNAPSHOT_APP__PLATFORM__RECEIVER_SECRET=replace-through-secret-manager
-# SNAPSHOT_APP__PLATFORM__PREVIOUS_RECEIVER_SECRET=previous-during-rotation
+# SNAPSHOT_APP__PLATFORM__PREVIOUS_RECEIVER_SECRET=same-as-receiver-secret-outside-a-rotation
 # SNAPSHOT_APP__PLATFORM_HUB__TICKET_URL=https://hub.example/platform/v1/entitlements/tickets
 # Optional, both or neither. They turn on organization membership reads.
 # SNAPSHOT_APP__PLATFORM_HUB__API_URL=https://hub.example
@@ -3894,120 +3894,6 @@ fn openapi_names_are_camel_case() {
     baukit_test::assert_openapi_camel_case(&document, STANDARD_DEFINED_NAMES);
 }
 
-=== 3356 backend/tests/requeue_mount.rs
-use std::{
-    error::Error,
-    net::{Ipv4Addr, SocketAddr},
-    sync::Arc,
-};
-
-use axum::{
-    Router,
-    body::Body,
-    extract::ConnectInfo,
-    http::{Request, StatusCode, header},
-};
-use baukit_config::Secret;
-use baukit_jobs::StoreError;
-use baukit_ops::jobs_admin::{FailedJobRequeue, REQUEUE_PATH};
-use tower::ServiceExt as _;
-use uuid::Uuid;
-
-use snapshot_app_bin::REQUEUE_REQUESTS_PER_PERIOD;
-use snapshot_app_bin::mount_requeue_route;
-
-const JOB_TYPES: &[&str] = &["test.requeue"];
-const CLIENT_PORT: u16 = 40_000;
-
-struct NoRequeue;
-
-impl FailedJobRequeue for NoRequeue {
-    async fn requeue_failed<'a>(
-        &'a self,
-        _job_type: &'a str,
-        _ids: &'a [Uuid],
-    ) -> Result<Vec<Uuid>, StoreError> {
-        Ok(Vec::new())
-    }
-}
-
-fn operations(admin_token: Option<&Secret<String>>) -> Result<Router, Box<dyn Error>> {
-    Ok(mount_requeue_route(
-        Router::new(),
-        Arc::new(NoRequeue),
-        JOB_TYPES,
-        admin_token,
-    )?)
-}
-
-fn requeue_request(token: &str) -> Result<Request<Body>, axum::http::Error> {
-    let mut request = Request::post(REQUEUE_PATH)
-        .header(header::AUTHORIZATION, format!("Bearer {token}"))
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(
-            r#"{"jobType":"test.requeue","ids":["0190a5c4-0000-7000-8000-000000000000"]}"#,
-        ))?;
-    request
-        .extensions_mut()
-        .insert(ConnectInfo(SocketAddr::from((
-            Ipv4Addr::LOCALHOST,
-            CLIENT_PORT,
-        ))));
-    Ok(request)
-}
-
-#[tokio::test]
-async fn the_requeue_route_is_absent_without_an_admin_token() -> Result<(), Box<dyn Error>> {
-    let response = operations(None)?
-        .oneshot(requeue_request("anything")?)
-        .await?;
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    Ok(())
-}
-
-#[tokio::test]
-async fn the_requeue_route_rejects_a_wrong_token() -> Result<(), Box<dyn Error>> {
-    let token = Secret::new("expected-admin-token".to_owned());
-    let response = operations(Some(&token))?
-        .oneshot(requeue_request("wrong-admin-token")?)
-        .await?;
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    Ok(())
-}
-
-#[tokio::test]
-async fn the_requeue_route_accepts_the_configured_token() -> Result<(), Box<dyn Error>> {
-    let token = Secret::new("expected-admin-token".to_owned());
-    let response = operations(Some(&token))?
-        .oneshot(requeue_request("expected-admin-token")?)
-        .await?;
-    assert_eq!(response.status(), StatusCode::OK);
-    Ok(())
-}
-
-#[tokio::test]
-async fn the_requeue_route_answers_429_once_the_ip_quota_is_used_up() -> Result<(), Box<dyn Error>>
-{
-    let token = Secret::new("expected-admin-token".to_owned());
-    let limited = operations(Some(&token))?;
-    for _ in 0..REQUEUE_REQUESTS_PER_PERIOD {
-        let response = limited
-            .clone()
-            .oneshot(requeue_request("expected-admin-token")?)
-            .await?;
-        assert_eq!(response.status(), StatusCode::OK);
-    }
-    let response = limited
-        .oneshot(requeue_request("expected-admin-token")?)
-        .await?;
-    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
-    let response = operations(None)?
-        .oneshot(requeue_request("expected-admin-token")?)
-        .await?;
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    Ok(())
-}
-
 === 1839 backend/tests/support/erasure.rs
 use std::{error::Error, path::PathBuf, sync::Arc, time::Duration};
 
@@ -5273,7 +5159,7 @@ groups:
           description: The 5xx share of snapshot-app API requests has stayed above 5% for 10 minutes.
           runbook_url: docs/runbooks/api-high-error-ratio.md
 
-=== 2509 deploy/values.yaml
+=== 2640 deploy/values.yaml
 product: snapshot-app
 deploymentEnvironment: staging
 
@@ -5331,7 +5217,7 @@ platform:
   receiverSecretRef:
     name: ""
     key: current
-    previousKey: ""
+    previousKey: previous
 
 # Hub mode: merge these keys into config.overrides above and enable the Secret.
 # config:
@@ -5345,8 +5231,10 @@ platform:
 #   receiverSecretRef:
 #     name: snapshot-app-platform-receiver
 #     key: current
-#     previousKey: "" # Set to previous only while rotating.
+#     previousKey: previous
 # The API, worker and migration all validate the hub configuration, and all get the receiver secret.
+# Keep both keys in the Secret at all times. Outside a rotation previous holds the same value as
+# current, so the API picks up a rotation without a restart.
 # Put PLATFORM_HUB__SERVICE_TOKEN in the runtime Secret with the product prefix.
 # A backend that embeds HubClientConfig as platform_client sets
 # PLATFORM_CLIENT__API_URL in config.overrides and puts PLATFORM_CLIENT__TOKEN in

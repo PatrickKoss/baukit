@@ -43,13 +43,11 @@ def env(container: dict) -> dict[str, object]:
     return {e["name"]: e.get("value", e.get("valueFrom")) for e in container["env"]}
 
 
-FILES = "config.secretDelivery=files"
 SECRETS_DIR = "/etc/baukit/secrets"
 
 
 class SecretFilesTest(unittest.TestCase):
     SETTINGS = (
-        FILES,
         "config.existingSecretRefs[0].name=runtime",
         "config.existingSecretRefs[1].name=extra",
         "config.existingSecretRefs[1].optional=true",
@@ -88,7 +86,6 @@ class SecretFilesTest(unittest.TestCase):
 
     def test_only_the_api_mounts_the_session_keyring(self) -> None:
         found = pods(
-            FILES,
             "browserSession.enabled=true",
             "browserSession.allowedOrigins={https://a.example}",
             "browserSession.redirectUris={https://a.example/}",
@@ -100,7 +97,7 @@ class SecretFilesTest(unittest.TestCase):
         self.assertEqual(secret_sources(found["worker"]), [])
 
     def test_a_process_without_secrets_mounts_nothing(self) -> None:
-        for process, spec in pods(FILES).items():
+        for process, spec in pods().items():
             with self.subTest(process=process):
                 self.assertEqual([v["name"] for v in spec["volumes"]], ["tmp"])
                 self.assertNotIn("MINIMAL_API_SECRETS_DIR", env(own(spec, process)))
@@ -138,8 +135,9 @@ class EnvContractTest(unittest.TestCase):
         for job in ["migrate", "seed"]:
             self.assertNotIn("MINIMAL_API__OPS__PORT", env(found[job]))
 
-    def test_secrets_arrive_only_as_references(self) -> None:
+    def test_env_delivery_passes_secrets_only_as_references(self) -> None:
         found = containers(
+            "config.secretDelivery=env",
             "config.existingSecretRefs[0].name=runtime",
             "platform.receiverSecretRef.name=receiver",
         )

@@ -69,7 +69,7 @@ browserSession:
   receiverSecretRef:
     name: ""
     key: current
-    previousKey: ""
+    previousKey: previous
 
 # Hub mode: merge these keys into config.overrides above and enable the Secret.
 # config:
@@ -84,8 +84,10 @@ browserSession:
 #   receiverSecretRef:
 #     name: {{ context.app_name }}-platform-receiver
 #     key: current
-#     previousKey: "" # Set to previous only while rotating.
+#     previousKey: previous
 # The API, worker and migration all validate the hub configuration, and all get the receiver secret.
+# Keep both keys in the Secret at all times. Outside a rotation previous holds the same value as
+# current, so the API picks up a rotation without a restart.
 # Put PLATFORM_HUB__SERVICE_TOKEN in the runtime Secret with the product prefix.
 # A backend that embeds HubClientConfig as platform_client sets
 # PLATFORM_CLIENT__API_URL in config.overrides and puts PLATFORM_CLIENT__TOKEN in

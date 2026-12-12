@@ -6,7 +6,7 @@
 //! filter, and the configured filter comes back once `ttlSeconds` (default 300, at most 3600) have
 //! passed or when the next `PUT` replaces the override. Every request needs
 //! `Authorization: Bearer <token>` matching the operations admin token; a missing or wrong token
-//! gets `401`. Bodies above [`MAX_BODY_BYTES`] get `413`. Merge the router into the
+//! gets `401`. The route reads the token on every request, so a reload replaces it. Bodies above [`MAX_BODY_BYTES`] get `413`. Merge the router into the
 //! [`OpsRouter`](crate::OpsRouter) output behind a rate limiter, never into the public router.
 //!
 //! [`audited_log_level_router`] also records a `config_changed` audit event with key
@@ -14,7 +14,7 @@
 //! changes. When recording fails, the filter stays as it was and the route answers `503`.
 //!
 //! ```no_run
-//! # fn compose(ops: axum::Router, telemetry: &baukit_telemetry::Telemetry, token: baukit_config::Secret<String>) -> axum::Router {
+//! # fn compose(ops: axum::Router, telemetry: &baukit_telemetry::Telemetry, token: baukit_config::LiveSecret) -> axum::Router {
 //! use baukit_ops::log_level::log_level_router;
 //!
 //! ops.merge(log_level_router(telemetry.log_level().clone(), token))
@@ -22,7 +22,7 @@
 //! ```
 
 use baukit_core::clock::{Clock as _, SystemClock};
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
 use axum::{
     Json, Router,
@@ -32,7 +32,7 @@ use axum::{
     routing::put,
 };
 use baukit_audit::{AuditAction, AuditEvents, Code, NoAuditEvents};
-use baukit_config::Secret;
+use baukit_config::LiveSecret;
 use baukit_http::ApiError;
 use baukit_telemetry::{DEFAULT_LOG_LEVEL_TTL, LogLevelControl, LogLevelError};
 use serde::{Deserialize, Serialize};
@@ -51,7 +51,7 @@ pub const AUDIT_KEY: &str = "log_level";
 #[derive(Clone)]
 struct LogLevelState<A> {
     control: LogLevelControl,
-    admin_token: Arc<Secret<String>>,
+    admin_token: LiveSecret,
     audit: A,
 }
 
@@ -71,14 +71,14 @@ struct LogLevelResponse {
 }
 
 /// Builds the log-level route guarded by `admin_token`, without an audit log.
-pub fn log_level_router(control: LogLevelControl, admin_token: Secret<String>) -> Router {
+pub fn log_level_router(control: LogLevelControl, admin_token: LiveSecret) -> Router {
     audited_log_level_router(control, admin_token, NoAuditEvents)
 }
 
 /// Builds the log-level route guarded by `admin_token` that records every change in `audit`.
 pub fn audited_log_level_router<A>(
     control: LogLevelControl,
-    admin_token: Secret<String>,
+    admin_token: LiveSecret,
     audit: A,
 ) -> Router
 where
@@ -89,7 +89,7 @@ where
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(LogLevelState {
             control,
-            admin_token: Arc::new(admin_token),
+            admin_token,
             audit,
         })
 }

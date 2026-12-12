@@ -8,14 +8,14 @@ use std::{
 
 use axum::Router;
 {% if context.auth_enabled %}use baukit_auth::AuthState;
-{% endif %}use baukit_config::{BaukitConfig, Environment};
+{% endif %}use baukit_config::{BaukitConfig, Environment, SecretReloader};
 use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 {% if context.auth_enabled %}use baukit_data_subject::consent::ConsentService;
 {% endif %}{% if context.auth_enabled %}use baukit_jobs::{PostgresJobStore, WorkerConfig, WorkerRunner};
 {% endif %}use baukit_ops::{PoolMetricsSampler, TrafficGate, spawn_pool_metrics_sampler};
 use baukit_runtime::{
-    DrainBudget, ProcessKind, ServiceInfo, ShutdownOrder, ShutdownToken, build_info,
-    serve_listener_pair_with_shutdown_order,
+    DrainBudget, ProcessKind, ServiceInfo, ShutdownOrder, ShutdownToken, TaskSupervisor,
+    build_info, serve_listener_pair_with_shutdown_order,
 };
 use baukit_telemetry::{Telemetry, TelemetryBuilder, tracing};
 {% if context.auth_enabled %}use tracing::Instrument as _;
@@ -41,7 +41,8 @@ use {{ context.app_crate }}_bin::config_loader;
 {% endif %}use {{ context.app_crate }}_bin::mount_log_level_route;
 use {{ context.app_crate }}_bin::operations_router;
 {% if context.auth_enabled %}use {{ context.app_crate }}_bin::register_identity_provider_readiness;
-{% endif %}use {{ context.app_crate }}_bin::sync_trace;
+{% endif %}use {{ context.app_crate }}_bin::spawn_secret_reload;
+use {{ context.app_crate }}_bin::sync_trace;
 use {{ context.app_crate }}_bin::{PROBE_READINESS_FLAG, probe_readiness};
 use {{ context.app_crate }}_postgres::PostgresItemRepository;
 {% if context.auth_enabled %}use {{ context.app_crate }}_postgres::PostgresProfileErasure;
@@ -60,7 +61,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .map(|value| value.parse())
         .transpose()?
         .unwrap_or(Environment::Local);
-    let config: BaukitConfig<ProductConfig> = config_loader(environment)?.load()?;
+    let (config, secrets) = config_loader(environment)?.load_reloadable()?;
     if env::args().any(|argument| argument == PROBE_READINESS_FLAG) {
         let ops = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), config.ops.port);
         return if probe_readiness(ops).await? {
@@ -69,17 +70,20 @@ async fn main() -> Result<(), Box<dyn Error>> {
             Err("not ready".into())
         };
     }
-    run(config).await
+    run(config, secrets).await
 }
 
-async fn run(config: BaukitConfig<ProductConfig>) -> Result<(), Box<dyn Error>> {
+async fn run(
+    config: BaukitConfig<ProductConfig>,
+    secrets: SecretReloader,
+) -> Result<(), Box<dyn Error>> {
     let service_info =
         ServiceInfo::new(PRODUCT, ProcessKind::Api, build_info!(), config.environment);
     let telemetry = init_telemetry(&config, &service_info)?;
     service_info.log_startup(&config);
     let backend = Backend::connect(&config).await?;
     let api = compose_api(&config, &backend.api){% if context.auth_enabled %}.await{% endif %}?.router;
-    serve(&config, &service_info, telemetry, backend, api).await
+    serve(&config, secrets, &service_info, telemetry, backend, api).await
 }
 
 fn init_telemetry(
@@ -221,6 +225,7 @@ impl Backend {
 
 async fn serve(
     config: &BaukitConfig<ProductConfig>,
+    secrets: SecretReloader,
     service_info: &ServiceInfo,
     telemetry: Arc<Telemetry>,
     backend: Backend,
@@ -280,7 +285,9 @@ async fn serve(
         result
     };
     let erasure_task = tokio::spawn(erasure.in_current_span());
-{% endif %}    let signal_task = shutdown.spawn_signal_listener();
+{% endif %}    let mut tasks = TaskSupervisor::new(shutdown.clone());
+    spawn_secret_reload(&mut tasks, secrets, &shutdown);
+    let signal_task = shutdown.spawn_signal_listener();
     let result = serve_listener_pair_with_shutdown_order(
         api_listener,
         api,
@@ -295,6 +302,7 @@ async fn serve(
         signal_task.abort();
     }
     let _signal_result = signal_task.await;
+    shutdown.run_during_drain(tasks.join()).await??;
 {% if context.auth_enabled %}    shutdown.run_during_drain(erasure_task).await???;
 {% endif %}{% if context.platform and not context.auth_enabled %}    if let Some(erasure_reports) = erasure_reports {
         shutdown.run_during_drain(erasure_reports).await??;

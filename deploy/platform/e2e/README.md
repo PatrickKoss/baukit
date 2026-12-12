@@ -159,7 +159,7 @@ These cases back the reliability claims in the hardening plan (R1, R2) and the r
   only for the evicted API pod: its replacement never saw the owner's first writes, which the model
   starts from. The suite prints the replacement's trace file and keeps it in
   `traces/node-drain/left-out/`. `run.sh` needs `cargo`, `java`, `rsync` and tla2tools
-  (`scripts/install-deploy-tools.sh --only tla2tools`) when one of the two suites is selected.
+  (`scripts/install-deploy-tools.sh --only tla2tools`) when one of these suites or `secret-reload` is selected.
 - The trace fixture exports its spans to the OTel Collector. After the trace check, `node-drain`
   starts the API again and runs `trace-fixture.sh otlp`: a pull with a cursor past the owner's
   revision gets 409 `resync_required`, and `otlp_trace.py` fails unless Tempo returns that request's
@@ -171,6 +171,9 @@ These cases back the reliability claims in the hardening plan (R1, R2) and the r
   adds a NetworkPolicy in `flagger-system` that lets Flagger reach its loadtester, and removes it.
 - `tests/flags` installs the chart with `flags.enabled`, patches the flagd ConfigMap to flip
   `new-checkout`, and reads the new value over OFREP from the same flagd pod with no restart.
+- `tests/secret-reload` installs the API image of the trace fixture without a database and with its
+  ops admin token in a mounted Secret. It patches the Secret and waits until `PUT /ops/log-level`
+  accepts the new token. The old token must then get 401, from the same pod with no restart.
 
 ## Continuity records
 

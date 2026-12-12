@@ -55,11 +55,18 @@ Every image needs `image.tag` or `image.digest`. The chart has no default tag, a
 
 For `product: minimal-api`, the chart normalizes the configuration prefix to `MINIMAL_API`. It injects `MINIMAL_API_ENVIRONMENT`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG` when configured, listener/drain values such as `MINIMAL_API__HTTP__PORT`, and every entry in `config.overrides` as `MINIMAL_API__<KEY>`. Override keys are suffixes, so `DATABASE__MAX_CONNECTIONS` becomes `MINIMAL_API__DATABASE__MAX_CONNECTIONS`.
 
-`config.secretDelivery` picks how the API, worker, migration and seed processes get their secrets. `env`, the default, uses `envFrom` for `config.existingSecretRefs` and `secretKeyRef` for the database URL, the browser-session keyring and the receiver secret. The platform policy `disallow-secrets-in-env` reports both. `files` mounts the same Secrets in one read-only volume at `/etc/baukit/secrets` and sets `<PREFIX>_SECRETS_DIR`, which `baukit-config` reads. Check three things before you switch a running product to `files`:
+`config.secretDelivery` picks how the API, worker, migration and seed processes get their secrets. `files`, the default, mounts the Secrets in one read-only volume at `/etc/baukit/secrets` and sets `<PREFIX>_SECRETS_DIR`, which `baukit-config` reads. `env` uses `envFrom` for `config.existingSecretRefs` and `secretKeyRef` for the database URL, the browser-session keyring and the receiver secret. The platform policy `disallow-secrets-in-env` reports both.
 
-- Every image the environment pins must be built with a `baukit-config` that reads `<PREFIX>_SECRETS_DIR`. An older image starts without its secrets. Set the value in the overlay of each environment after that environment runs the new image.
-- Every key in `config.existingSecretRefs` needs the full name with the `<PREFIX>__` prefix. The loader ignores other keys, so a program that reads `OTHER_TOKEN` with `getenv` no longer finds it.
-- Remove `secretKeyRef` entries from `api.env`, `worker.env`, `migration.env` and `seed.env`, and put those keys in a Secret that `config.existingSecretRefs` lists.
+A process reads its environment once, so with `env` a changed secret needs a restart. With `files` the kubelet updates the volume, and a process that runs `baukit_runtime::reload_secrets` uses the new value of each `LiveSecret` field within the kubelet's sync period plus ten seconds. Other settings still need a restart. A file that did not exist at startup has no effect until a restart either, so keep optional keys such as the previous receiver secret in the Secret at all times and give them the current value outside a rotation. The kubelet never updates a `subPath` mount. The chart mounts no secret with one, so do not add a `subPath` for a secret in `*.volumeMounts`.
+
+Set `config.secretDelivery: env` while one of these is true:
+
+- An image the environment pins was built with a `baukit-config` that does not read `<PREFIX>_SECRETS_DIR`. It would start without its secrets. Set `env` in the overlay of that environment until it runs the new image.
+- A program in the image reads a key of `config.existingSecretRefs` with `getenv`, or a key lacks the `<PREFIX>__` prefix. The loader ignores files without the prefix. Rename the key and read it through the configuration.
+
+Before you drop `env`, also move `secretKeyRef` entries from `api.env`, `worker.env`, `migration.env` and `seed.env` into a Secret that `config.existingSecretRefs` lists.
+
+`serviceAccount.projectedToken` gives the API and the worker a token of the release's ServiceAccount for one service outside the API server, such as an identity provider that accepts it as a client assertion. The token is in `/var/run/secrets/baukit/serviceaccount/token`. `audience` names the service that accepts it and has no default. The kubelet replaces the file before `expirationSeconds` pass, so read it on each use. It needs no `automountToken`, which stays `false`, and the platform policy `disallow-sa-token-automount` admits it. Anyone who copies a token can use it until it expires.
 
 This chart deliberately has no value that accepts secret contents; create encrypted Secret manifests separately with SOPS/age. Process `env` entries are appended after chart-managed entries and should not redefine those names.
 
@@ -121,6 +128,9 @@ Most CNIs can apply the pod-selected CoreDNS rule. K3s installations may enforce
 | `serviceAccount.name` | `""` | ServiceAccount name. Empty uses the release full name; required when `create` is false. |
 | `serviceAccount.annotations` | `{}` | Annotations on the created ServiceAccount. |
 | `serviceAccount.automountToken` | `false` | Mount the service-account token into pods. |
+| `serviceAccount.projectedToken.enabled` | `false` | Mount a token for one external service into the API and worker, at `/var/run/secrets/baukit/serviceaccount/token`. |
+| `serviceAccount.projectedToken.audience` | `""` | The service that accepts the token. Required when enabled. |
+| `serviceAccount.projectedToken.expirationSeconds` | `3600` | Token lifetime, from 600 to 3600. |
 | `topologySpread.maxSkew` / `whenUnsatisfiable` | `1` / `ScheduleAnyway` | Spread on `kubernetes.io/hostname` for every replicated process. `ScheduleAnyway` never blocks scheduling on one node; multi-node overlays set `DoNotSchedule`. There is no switch to turn the spread off. |
 | `revisionHistoryLimit` | `3` | Old ReplicaSets kept per Deployment and StatefulSet; at most 5. |
 | `priorityClassName` | `tenant-standard` | Priority class on every pod. Empty sets none, which `require-priorityclass-production` denies in production tenants. |
@@ -131,11 +141,11 @@ Most CNIs can apply the pod-selected CoreDNS rule. K3s installations may enforce
 | `config.tracesSampler` | `""` | Value for `OTEL_TRACES_SAMPLER`: `always_on`, `always_off`, `traceidratio`, `parentbased_always_on`, `parentbased_always_off` or `parentbased_traceidratio`; omitted when empty. |
 | `config.tracesSamplerArg` | `""` | Value for `OTEL_TRACES_SAMPLER_ARG`, the ratio from 0 to 1 for the ratio samplers; omitted when empty. |
 | `config.overrides` | `{}` | Non-secret config suffix/value map rendered with the `<APP>__` prefix. |
-| `config.secretDelivery` | `env` | `env` passes secrets as environment variables. `files` mounts them and sets `<PREFIX>_SECRETS_DIR`. |
+| `config.secretDelivery` | `files` | `files` mounts secrets and sets `<PREFIX>_SECRETS_DIR`. `env` passes them as environment variables, which a process cannot reload. |
 | `config.existingSecretRefs` | `[]` | Existing Secrets whose keys are full variable names, with required `name` and optional `optional`. |
 | `platform.receiverSecretRef.name` | `""` | Existing receiver HMAC Secret. Empty disables injection. With `secretDelivery: env` only the API receives it; with `files` every backend process does. |
 | `platform.receiverSecretRef.key` | `receiver-secret` | Secret key injected as `<APP>__PLATFORM__RECEIVER_SECRET`. |
-| `platform.receiverSecretRef.previousKey` | `""` | Optional previous secret key injected as `<APP>__PLATFORM__PREVIOUS_RECEIVER_SECRET`. |
+| `platform.receiverSecretRef.previousKey` | `""` | Optional second key injected as `<APP>__PLATFORM__PREVIOUS_RECEIVER_SECRET`. Outside a rotation it holds the same value as `key`. |
 
 Every application pod also mounts a sized `emptyDir` at `/tmp`, so libraries that write temp files keep working with a read-only root filesystem. Do not add a `tmp` volume or a `/tmp` mount in values: the render fails, because it would duplicate the chart's own. An `emptyDir` in `*.volumes` without `sizeLimit` fails rendering too.
 
@@ -449,7 +459,7 @@ and KY-R in `docs/assurance-plan.md`):
   `maxReplicas > 1`) always gets a budget and a hostname spread, and an HPA-targeted Deployment
   leaves `replicas` unset.
 
-`config.secretDelivery: files` keeps secrets out of the process environment. The default `env`
+The default `config.secretDelivery: files` keeps secrets out of the process environment. `env`
 breaks that rule as soon as a value names a Secret.
 
 `ci/` holds the values profiles the policy checks render: `replicas-1`, `replicas-3`, `hpa` and
@@ -484,9 +494,10 @@ rate limiting across replicas.
 
 ## Platform receiver secret
 
-`platform.receiverSecretRef.name` optionally mounts a pre-existing receiver Secret
-into the API as `<PREFIX>__PLATFORM__RECEIVER_SECRET`. `key` defaults to
-`receiver-secret`. Set `previousKey` to mount the rotation secret as
-`<PREFIX>__PLATFORM__PREVIOUS_RECEIVER_SECRET`. Workers and migration jobs do not
-receive these references. Keep secret values in the deployment's secret manager.
+`platform.receiverSecretRef.name` optionally names a pre-existing receiver Secret, which the API
+gets as `<PREFIX>__PLATFORM__RECEIVER_SECRET`. `key` defaults to `receiver-secret`. Set
+`previousKey` to a second key, which becomes `<PREFIX>__PLATFORM__PREVIOUS_RECEIVER_SECRET`, and
+keep that key in the Secret at all times. Outside a rotation both keys hold the same value, so the
+process can pick up a later rotation without a restart. With `secretDelivery: files` the worker,
+migration and seed processes get both files too. Keep secret values in the deployment's secret manager.
 See [platform adoption](../../../docs/platform/platform-receiver.md) for hub settings.

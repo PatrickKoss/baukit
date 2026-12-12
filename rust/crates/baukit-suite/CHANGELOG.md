@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Breaking: `PlatformConfig::receiver_secret`, `PlatformConfig::previous_receiver_secret` and the secrets `PlatformReceiver::new` takes are `LiveSecret`s. The receiver reads the pair on every request from one reload, so a rotation needs no restart. The previous secret may equal the current one, which is its value outside a rotation. An empty secret fails when the configuration loads.
+
 ## [0.44.0] - 2026-12-12
 
 ## [0.43.2] - 2026-12-12

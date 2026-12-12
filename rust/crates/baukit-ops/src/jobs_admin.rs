@@ -4,12 +4,13 @@
 //! body `{"jobType": "<type>", "ids": ["<uuid>", ...]}` and answers
 //! `{"requeued": [...]}` with the ids that went back to pending. Every request
 //! needs `Authorization: Bearer <token>` matching the admin token; a missing or
-//! wrong token gets `401` in the standard error envelope. Merge the router into
+//! wrong token gets `401` in the standard error envelope. The route reads the
+//! token on every request, so a reload replaces it. Merge the router into
 //! the [`OpsRouter`](crate::OpsRouter) output that binds the private operations
 //! port, never into the public router.
 //!
 //! ```no_run
-//! # fn compose(ops: axum::Router, store: baukit_jobs::PostgresJobStore, token: baukit_config::Secret<String>) -> axum::Router {
+//! # fn compose(ops: axum::Router, store: baukit_jobs::PostgresJobStore, token: baukit_config::LiveSecret) -> axum::Router {
 //! use std::sync::Arc;
 //! use baukit_ops::jobs_admin::requeue_failed_jobs_router;
 //!
@@ -31,7 +32,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::post,
 };
-use baukit_config::Secret;
+use baukit_config::LiveSecret;
 use baukit_http::ApiError;
 use baukit_jobs::{PostgresJobStore, StoreError};
 use serde::{Deserialize, Serialize};
@@ -67,7 +68,7 @@ impl FailedJobRequeue for PostgresJobStore {
 struct RequeueState<R> {
     requeue: Arc<R>,
     job_types: &'static [&'static str],
-    admin_token: Arc<Secret<String>>,
+    admin_token: LiveSecret,
 }
 
 impl<R> Clone for RequeueState<R> {
@@ -75,7 +76,7 @@ impl<R> Clone for RequeueState<R> {
         Self {
             requeue: Arc::clone(&self.requeue),
             job_types: self.job_types,
-            admin_token: Arc::clone(&self.admin_token),
+            admin_token: self.admin_token.clone(),
         }
     }
 }
@@ -97,14 +98,14 @@ struct RequeueResponse {
 pub fn requeue_failed_jobs_router<R: FailedJobRequeue>(
     requeue: Arc<R>,
     job_types: &'static [&'static str],
-    admin_token: Secret<String>,
+    admin_token: LiveSecret,
 ) -> Router {
     Router::new()
         .route(REQUEUE_PATH, post(requeue_failed::<R>))
         .with_state(RequeueState {
             requeue,
             job_types,
-            admin_token: Arc::new(admin_token),
+            admin_token,
         })
 }
 
@@ -142,6 +143,7 @@ mod tests {
 
     use axum::body::{Body, to_bytes};
     use axum::http::Request;
+    use baukit_config::Secret;
     use tower::ServiceExt as _;
 
     use super::*;
@@ -178,7 +180,11 @@ mod tests {
         authorization: Option<&str>,
         body: String,
     ) -> (StatusCode, serde_json::Value) {
-        let router = requeue_failed_jobs_router(fake, TYPES, Secret::new(TOKEN.to_owned()));
+        let router = requeue_failed_jobs_router(
+            fake,
+            TYPES,
+            LiveSecret::fixed(Secret::new(TOKEN.to_owned())),
+        );
         let mut request = Request::post(REQUEUE_PATH).header("content-type", "application/json");
         if let Some(authorization) = authorization {
             request = request.header("authorization", authorization);
@@ -223,7 +229,7 @@ mod tests {
         let router = requeue_failed_jobs_router(
             Arc::new(FakeRequeue::default()),
             TYPES,
-            Secret::new(String::new()),
+            LiveSecret::fixed(Secret::new(String::new())),
         );
         let response = router
             .oneshot(

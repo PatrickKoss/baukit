@@ -1614,7 +1614,7 @@ python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --rules deploy/observability/rules/api.rules.yml
 ```
 
-=== 3320 docs/threat-model.md
+=== 3403 docs/threat-model.md
 # snapshot-app threat model
 
 The template generated this file from the capabilities in `baukit.toml`. Each pre-filled row names a boundary the generated code has and the test or check that covers it. Replace every `TODO(owner)` before the first release, and add a row when you add a route, webhook, integration, queue or file upload.
@@ -1648,7 +1648,7 @@ The zones are the subgraphs of the container view in [architecture.md](architect
 | ID | Boundary | STRIDE | Threat | Control | Test | Proved by | Status |
 |---|---|---|---|---|---|---|---|
 | M-01 | device to native app | I | Local data read by the next user of the device | TODO(owner) | TODO(owner) | - | open |
-| O-01 | operator to ops port | S, E, I | `PUT /ops/log-level` reachable without the admin token or from the public API, exposing `debug` fields | route mounted only with `ops.admin_token`, rate limited, absent from the API router; the override reverts after its TTL | `backend/tests/log_level_mount.rs::the_log_level_route_is_absent_without_an_admin_token`, `backend/tests/log_level_mount.rs::the_log_level_route_rejects_a_wrong_token`, `backend/tests/log_level_mount.rs::the_log_level_route_answers_429_once_the_ip_quota_is_used_up` | - | covered |
+| O-01 | operator to ops port | S, E, I | `PUT /ops/log-level` reachable without the admin token or from the public API, exposing `debug` fields | route mounted only with `ops.admin_token`, rate limited, absent from the API router; the override reverts after its TTL | `backend/tests/log_level_mount.rs::the_log_level_route_is_absent_without_an_admin_token`, `backend/tests/log_level_mount.rs::the_log_level_route_rejects_a_wrong_token`, `backend/tests/log_level_mount.rs::a_rotated_admin_token_works_without_a_restart`, `backend/tests/log_level_mount.rs::the_log_level_route_answers_429_once_the_ip_quota_is_used_up` | - | covered |
 | T-01 | API to third parties | S, I | TODO(owner) | outbound HTTP through `baukit-egress` | TODO(owner) | - | open |
 
 ## Protocols to model

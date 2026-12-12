@@ -165,7 +165,7 @@ and checks live in `ProductConfig` in `backend/crates/<app>-bin/src/lib.rs`:
 | `worker.concurrency` | 5 | 1 to 64 |
 | `worker.job_timeout_seconds` | 600 | above zero |
 | `worker.poll_interval_milliseconds` | 250 | above zero |
-| `worker.admin_token` | unset | turns on the requeue route |
+| `worker.admin_token` | unset | not blank, turns on the requeue route |
 
 Set them with environment variables, for example `MY_PRODUCT__WORKER__CONCURRENCY=10`. The
 [baukit-config README](../../rust/crates/baukit-config/README.md#layering) explains the prefix and

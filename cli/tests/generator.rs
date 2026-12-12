@@ -6426,7 +6426,7 @@ fn assert_platform_receiver_wiring(
     let secret = &values["platform"]["receiverSecretRef"];
     assert_eq!(secret["name"].as_str(), Some(""));
     assert_eq!(secret["key"].as_str(), Some("current"));
-    assert_eq!(secret["previousKey"].as_str(), Some(""));
+    assert_eq!(secret["previousKey"].as_str(), Some("previous"));
     let example = values_source
         .lines()
         .skip_while(|line| *line != "# config:")

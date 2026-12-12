@@ -8,7 +8,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::post,
 };
-use baukit_config::{Secret, Validate};
+use baukit_config::{LiveSecret, Secret, Validate};
 use baukit_egress::{AddressPolicy, EgressOptions, GuardedClient};
 use baukit_resilience::ManualClock;
 use baukit_suite::platform::*;
@@ -1079,7 +1079,7 @@ async fn hub_mode_credits_require_a_matching_hub_client() -> TestResult {
         jwks_url: Some("https://hub.example/keys".into()),
         product_id: "hebkit".into(),
         source_app: "schluesselbund".into(),
-        receiver_secret: Some(Secret::new("receiver".into())),
+        receiver_secret: Some(LiveSecret::fixed(Secret::new("receiver".into()))),
         ..PlatformConfig::default()
     };
     assert!(config.credits(None).is_err());

@@ -4,6 +4,12 @@ All notable changes to `baukit-ops` are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- Breaking: `log_level_router`, `audited_log_level_router` and `requeue_failed_jobs_router` take the
+  admin token as a `LiveSecret` and read it on every request. A reload replaces the token without a
+  restart. Wrap a token that never changes in `LiveSecret::fixed`.
+
 ## [0.44.0] - 2026-12-12
 
 ## [0.43.2] - 2026-12-12

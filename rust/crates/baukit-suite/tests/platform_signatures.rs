@@ -59,7 +59,7 @@ use axum::{
     body::Body,
     http::{Request, StatusCode},
 };
-use baukit_config::Secret;
+use baukit_config::{LiveSecret, Secret};
 use baukit_suite::platform::*;
 use jiff::Timestamp;
 use std::sync::Arc;
@@ -104,7 +104,7 @@ async fn router_verifies_fixture_headers_and_rejects_malformed_delivery_headers(
         let receiver = PlatformReceiver::new(
             PlatformEventDecoder::new(vector.headers["x-suite-source"].clone(), None)
                 .expect("decoder"),
-            Secret::new(vector.secret.clone()),
+            LiveSecret::fixed(Secret::new(vector.secret.clone())),
             None,
             Arc::new(InMemoryPlatformInbox::default()),
             Arc::new(Handler),

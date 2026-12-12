@@ -129,10 +129,13 @@ Locking and expand, migrate, contract ordering stay the application's job. See [
 
 ## Secrets with SOPS
 
-New products set `config.secretDelivery: files`, so the chart mounts these Secrets as files and
-`baukit-config` reads them. Name every key like the environment variable it replaces, for example
+The chart mounts these Secrets as files by default, and `baukit-config` reads them. The API and the
+worker read the files again every 10 seconds. A changed admin token or platform receiver secret works
+without a restart once the kubelet has updated the volume. The database and Redis URLs, OAuth client
+secrets and key rings still need a restart. Name every key like the environment variable it replaces, for example
 `NOTES__DATABASE__URL`. The "Runtime contract" section of `deploy/chart/baukit-app/README.md` lists
-what to check before you switch an existing product.
+who still needs `config.secretDelivery: env`, and how to mount a ServiceAccount token for an identity
+provider with `serviceAccount.projectedToken`.
 
 The `*.enc.yaml` files under `deploy/gitops/` start as plaintext placeholders. Put the tenant's age recipients into `deploy/gitops/.sops.yaml`, fill in the values, and encrypt each file in place:
 

@@ -403,8 +403,8 @@ types or statuses, and returns the ids it requeued. A failed row whose active
 dedupe key is held by a pending or running row stays failed. The `jobs`
 feature of `baukit-ops` serves it as `POST /admin/jobs/requeue` for the
 private operations listener. `requeue_failed_jobs_router(store, job_types,
-admin_token)` takes the token as a `baukit_config::Secret<String>` and requires
-`Authorization: Bearer <token>`, compared in constant time. A missing, wrong or
+admin_token)` takes the token as a `baukit_config::LiveSecret`, reads it on every
+request and requires `Authorization: Bearer <token>`, compared in constant time. A missing, wrong or
 empty token gets `401 unauthenticated` in the standard error envelope.
 
 ## Runtime and operations
