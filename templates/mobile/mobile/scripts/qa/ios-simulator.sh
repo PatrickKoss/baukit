@@ -53,8 +53,13 @@ sys.exit("qa: no iOS Simulator runtime supports a numbered iPhone")
 
 # The flows need no window, so a Mac without a window server still runs them.
 show_window() {
-  open -a Simulator --args -CurrentDeviceUDID "$1" 2>/dev/null || open -a DeviceHub 2>/dev/null ||
-    echo "qa: the Simulator runs without a window" >&2
+  local developer_dir
+  developer_dir="$(xcode-select -p)"
+  if [[ -d "$developer_dir/Applications/Simulator.app" ]]; then
+    open -a "$developer_dir/Applications/Simulator.app" --args -CurrentDeviceUDID "$1"
+  else
+    open -a "$developer_dir/../Applications/DeviceHub.app"
+  fi || echo "qa: the Simulator runs without a window" >&2
 }
 
 prepare() {

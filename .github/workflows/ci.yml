@@ -1115,6 +1115,7 @@ jobs:
     timeout-minutes: 90
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      COCOAPODS_CDN_MAX_CONCURRENCY: 16
       FIXTURE_FLAGS: ${{ matrix.flags }}
     strategy:
       fail-fast: false
@@ -1168,7 +1169,9 @@ jobs:
       - &ios-pods-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/Library/Caches/CocoaPods
+          path: |
+            ~/Library/Caches/CocoaPods
+            ~/.cocoapods/repos/trunk
           key: ${{ runner.os }}-cocoapods-${{ hashFiles('templates/mobile/**/package.json') }}
           restore-keys: ${{ runner.os }}-cocoapods-
       - &ios-cargo-cache
@@ -1216,6 +1219,7 @@ jobs:
     timeout-minutes: 90
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      COCOAPODS_CDN_MAX_CONCURRENCY: 16
       MAESTRO_CLI_NO_ANALYTICS: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

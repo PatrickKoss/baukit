@@ -27,10 +27,10 @@ fi
 
 stop_all
 bash "$root/mobile/scripts/qa/services.sh" start
-bash "$root/mobile/scripts/qa/ios-simulator.sh" boot
 if [[ "${BAUKIT_QA_SKIP_BUILD:-0}" != 1 ]]; then
   bash "$root/mobile/scripts/qa/build-ios.sh"
 fi
+bash "$root/mobile/scripts/qa/ios-simulator.sh" boot
 
 [[ -f "$state_dir/ios-udid" ]] || { echo "qa: missing iOS Simulator state" >&2; exit 1; }
 [[ -f "$state_dir/ios-app" ]] || { echo "qa: missing iOS app; run 'make qa-ios-build'" >&2; exit 1; }

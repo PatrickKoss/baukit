@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+{% if context.mobile %}- `make qa-ios-setup` checks the Mac in one pass and prints every missing item with the command that installs it, through the new `mobile/scripts/qa/ios-setup.sh`. It needs bash 5 and the Maestro version that the new `mobile/scripts/qa/install-maestro.sh` installs. The QA Simulator is an iPhone that the newest iOS runtime supports, and it boots with Xcode 27, which ships without Simulator.app. `make e2e-ios` keeps the exit status of a failed or interrupted run, and `mobile/scripts/qa/ios-app-crashes.py` fails it when the app crashed. Copy the three scripts, `ios-simulator.sh`, `run-maestro.sh` and the `qa-ios-setup` and `e2e-ios` targets.{% endif %}
+
 ## [0.43.2] - 2026-12-12
 
 ## [0.43.1] - 2026-12-12

@@ -68,6 +68,7 @@ NODE_ENV=production xcodebuild \
   -configuration Release \
   -sdk iphonesimulator \
   -derivedDataPath "$root/mobile/ios-build" \
+  ARCHS="$(uname -m)" \
   CODE_SIGNING_ALLOWED=NO \
   build 2>&1 | tee "$state_dir/ios-build.log"
 

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Generated mobile products check the Mac in `make qa-ios-setup`, boot the Simulator with Xcode 27, and fail `make e2e-ios` when the app crashed or a flow failed.
+
 ## [0.43.2] - 2026-12-12
 
 ## [0.43.1] - 2026-12-12

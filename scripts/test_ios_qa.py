@@ -246,6 +246,28 @@ esac""",
         )
         self.assertEqual((self.mobile / ".qa/ios-udid").read_text(), "NEW-UDID\n")
 
+    def boot(self, window_app):
+        developer_dir = self.root / "Xcode.app/Contents/Developer"
+        developer_dir.mkdir(parents=True, exist_ok=True)
+        (developer_dir / window_app).mkdir(parents=True)
+        self.tool("xcode-select", f"echo {developer_dir}")
+        self.tool("open", '[[ -d "$2" ]] && echo "open ${2##*/}" >> "$EVENTS"')
+        self.prepare(runtime("27.2", "iPhone 17"))
+        return self.run_script("ios-simulator.sh", "boot")
+
+    def test_boot_opens_the_window_of_the_selected_xcode(self):
+        for app in ("../Applications/DeviceHub.app", "Applications/Simulator.app"):
+            with self.subTest(app=app):
+                result = self.boot(app)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                opened = self.events.read_text().splitlines()[-1]
+                self.assertEqual(opened, f"open {app.rsplit('/', 1)[-1]}")
+
+    def test_boot_succeeds_on_a_mac_that_shows_no_window(self):
+        result = self.boot("unrelated")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("without a window", result.stderr)
+
     def test_no_runtime_fails_with_the_command_that_installs_one(self):
         result = self.prepare()
         self.assertEqual(result.returncode, 1)
