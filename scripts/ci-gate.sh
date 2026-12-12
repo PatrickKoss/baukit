@@ -347,8 +347,12 @@ run_proof_mutants() {
 # estimate from the last full run fits 60 seconds; otherwise defer to the nightly full run.
 step_mutants() { python3 scripts/mutants.py rust-diff ${BAUKIT_GATE_BASE:+--base "$BAUKIT_GATE_BASE"}; }
 step_ts_mutants() { python3 scripts/mutants.py ts-diff ${BAUKIT_GATE_BASE:+--base "$BAUKIT_GATE_BASE"}; }
-# BAUKIT_MUTANTS_SHARD (1 or 2) runs one shard, as the nightly matrix does; unset runs both side by side.
-step_mutants_full() { python3 scripts/mutants.py rust-full ${BAUKIT_MUTANTS_SHARD:+--shard "$BAUKIT_MUTANTS_SHARD"}; }
+# BAUKIT_MUTANTS_NIGHTLY_JOB runs the shard that today's date gives this job of the nightly matrix, and
+# BAUKIT_MUTANTS_SHARD one shard by number. With neither, every mutant runs.
+step_mutants_full() {
+  python3 scripts/mutants.py rust-full ${BAUKIT_MUTANTS_NIGHTLY_JOB:+--nightly-job "$BAUKIT_MUTANTS_NIGHTLY_JOB"} \
+    ${BAUKIT_MUTANTS_SHARD:+--shard "$BAUKIT_MUTANTS_SHARD"}
+}
 step_ts_mutants_full() { python3 scripts/mutants.py ts-full; }
 # Prints TLA2TOOLS_JAR, or installs the deploy/tools.toml pin and prints its path.
 tla2tools_jar() {

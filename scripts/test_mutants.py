@@ -56,7 +56,7 @@ class RustDiffBudgetTest(unittest.TestCase):
         write_budget(self.root, 300, 60)
         self.counts = {"rust": 10, "cli": 0}
 
-    def fake_run(self, _database: object, run: mutants.CargoRun) -> int:
+    def fake_run(self, _database: object, run: mutants.CargoRun, _deadline: float | None) -> int:
         self.ran.append(run.workspace)
         return 0
 

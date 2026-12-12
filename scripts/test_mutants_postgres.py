@@ -47,15 +47,16 @@ case $1 in
 esac
 """
 FAKE_CARGO = """#!INTERPRETER
-import json, os, sys, time
+import json, os, re, sys, time
 from pathlib import Path
 
+SECONDS = {"store": 1, "api": 3}
 arguments = sys.argv[1:]
 state = Path(os.environ["FAKE_STATE"])
 workspace = Path.cwd().name
 listed = json.loads((state / "mutants.json").read_text())[workspace]
 if arguments[0] == "metadata":
-    features = {"default": [], "postgres": []}
+    features = {"default": [], "postgres": [], "trace-validation": []}
     packages = [{"name": name, "features": features} for name in ("store", "api")]
     print(json.dumps({"packages": packages}))
     sys.exit(0)
@@ -75,28 +76,47 @@ if (state / "hangs").exists():
     parent = os.getppid()
     while os.getppid() == parent:
         time.sleep(0.1)
+if (state / f"fails-{package}").exists():
+    sys.exit(4)
+part, parts = 0, 1
+if "--shard" in arguments:
+    part, parts = map(int, arguments[arguments.index("--shard") + 1].split("/"))
+names = [value for flag, value in zip(arguments, arguments[1:]) if flag == "--re"]
+traced = f"{package}/trace-validation" in run["features"]
+summaries = state / ("traced.json" if traced else "untraced.json")
+summary = json.loads(summaries.read_text()) if summaries.exists() else {}
+selected = [mutant for mutant in listed if mutant["package"] == package][part::parts]
+if names:
+    selected = [mutant for mutant in selected if any(re.search(n, mutant["name"]) for n in names)]
+with (state / "tested").open("a") as tested:
+    tested.writelines(f"{mutant['name']}\\n" for mutant in selected)
 output = Path(arguments[arguments.index("--output") + 1], "mutants.out")
 output.mkdir(parents=True)
 outcomes = [{"scenario": "Baseline", "summary": "Success"}]
 outcomes += [
-    {"scenario": {"Mutant": mutant}, "summary": "CaughtMutant", "phase_results": [{"duration": 1}]}
-    for mutant in listed
-    if mutant["package"] == package
+    {
+        "scenario": {"Mutant": mutant},
+        "summary": summary.get(mutant["name"], "CaughtMutant"),
+        "phase_results": [{"duration": SECONDS[package]}],
+    }
+    for mutant in selected
 ]
 (output / "outcomes.json").write_text(json.dumps({"outcomes": outcomes}))
 """
 
 
-def mutant(package: str) -> dict:
+def mutant(package: str, number: int = 1) -> dict:
     return {
-        "name": f"src/{package}.rs:1:1: replace {package} with ()",
+        "name": f"src/{package}.rs:{number}:1: replace {package} with ()",
         "file": f"src/{package}.rs",
         "package": package,
-        "span": {"start": {"line": 1}},
+        "span": {"start": {"line": number}},
     }
 
 
-class SharedServerTest(unittest.TestCase):
+class MutationRun(unittest.TestCase):
+    """A small repository, and fakes of cargo and docker that record what they were asked."""
+
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -141,7 +161,7 @@ class SharedServerTest(unittest.TestCase):
     def list_mutants(self, rust: list[dict]) -> None:
         (self.state / "mutants.json").write_text(json.dumps({"rust": rust, "cli": []}))
 
-    def start(self, *arguments: str) -> subprocess.Popen:
+    def start(self, *arguments: str, **options) -> subprocess.Popen:
         return start_process(
             [sys.executable, "scripts/mutants.py", *arguments],
             cwd=self.root,
@@ -149,6 +169,7 @@ class SharedServerTest(unittest.TestCase):
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
+            **options,
         )
 
     def step(self, *arguments: str) -> tuple[int, str]:
@@ -173,6 +194,8 @@ class SharedServerTest(unittest.TestCase):
     def servers(self) -> list[Path]:
         return list(self.state.glob("server-*"))
 
+
+class SharedServerTest(MutationRun):
     def assert_one_server_for_every_package(self) -> None:
         url = f"postgres://postgres:postgres@127.0.0.1:{PORT}/postgres"
         self.assertEqual(
