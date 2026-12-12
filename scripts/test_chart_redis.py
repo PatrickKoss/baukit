@@ -10,8 +10,8 @@ import yaml
 from process_runner import run_process
 
 CHART = Path(__file__).resolve().parent.parent / "deploy/chart/baukit-app"
-REDIS_DIGEST = "sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3"
-REDIS_IMAGE = f"redis:8.10.3-alpine@{REDIS_DIGEST}"
+REDIS_DIGEST = "sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2"
+REDIS_IMAGE = f"redis:8.12.2-alpine@{REDIS_DIGEST}"
 
 
 def render(replicas: int) -> str:
@@ -49,7 +49,7 @@ class RedisChartImageTest(unittest.TestCase):
                 images = re.findall(r'image: ["\']?(redis[:@][^"\'\s]+)', render(replicas))
                 self.assertEqual(images, [REDIS_IMAGE] * expected_count)
         readme = (CHART / "README.md").read_text()
-        self.assertIn(f"`redis` / `8.10.3-alpine` / `{REDIS_DIGEST}`", readme)
+        self.assertIn(f"`redis` / `8.12.2-alpine` / `{REDIS_DIGEST}`", readme)
 
 
 class RedisChartSentinelTest(unittest.TestCase):

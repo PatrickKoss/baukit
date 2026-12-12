@@ -18,7 +18,7 @@ use baukit_test::{InspectContainer as _, StartContainer as _};
 use testcontainers::{GenericImage, ImageExt, core::{IntoContainerPort, WaitFor}};
 
 # async fn example() -> Result<(), Box<dyn std::error::Error>> {
-let container = GenericImage::new("redis", "8.10.3-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3")
+let container = GenericImage::new("redis", "8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2")
     .with_exposed_port(6379_u16.tcp())
     .with_wait_for(WaitFor::message_on_stdout("Ready to accept connections"))
     .with_labels(baukit_test::container_labels())

@@ -238,7 +238,7 @@ Migration uses `helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded`
 |---|---:|---|
 | `redis.enabled` | `false` | Create non-persistent Redis for expendable product state. |
 | `redis.replicas` | `1` | `1` creates a Deployment; odd values `>= 3` create Redis + Sentinel pods in a StatefulSet. `2` and even values fail rendering. |
-| `redis.image.repository` / `tag` / `digest` / `pullPolicy` | `redis` / `8.10.3-alpine` / `sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3` / `IfNotPresent` | Redis image settings; the default pins an exact Redis 8 Alpine patch release by digest, and the rendered image is `redis:8.10.3-alpine@<digest>`. |
+| `redis.image.repository` / `tag` / `digest` / `pullPolicy` | `redis` / `8.12.2-alpine` / `sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2` / `IfNotPresent` | Redis image settings; the default pins an exact Redis 8 Alpine patch release by digest, and the rendered image is `redis:8.12.2-alpine@<digest>`. |
 | `redis.resources.requests.cpu` / `memory` / `ephemeral-storage` | `10m` / `64Mi` / `32Mi` | Redis requests. |
 | `redis.resources.limits.memory` / `ephemeral-storage` | `64Mi` / `128Mi` | Redis limits; memory equals the request and there is no CPU limit. |
 | `redis.terminationGracePeriodSeconds` / `preStopSleepSeconds` | `30` / `5` | Grace period and the `preStop` sleep while Service endpoints drop; the sleep must stay below the grace. |

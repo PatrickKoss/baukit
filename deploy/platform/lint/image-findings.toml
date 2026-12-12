@@ -2127,12 +2127,10 @@ ids = [
   "CVE-2026-140044",
 ]
 
-[images."redis:8.10.3-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3"]
+[images."redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2"]
 expires = 2027-01-13
-reason = "redis:8.10.3-alpine (platform redis and redis-ha, the baukit-app chart default): no fixed upstream release exists as of 2026-12-02. CVE-2026-107494 (unbounded RETIRE_CONNECTION_ID frames) and CVE-2026-124709 (QUIC stream memory leak) are OpenSSL QUIC denial-of-service flaws in libcrypto3 and libssl3 3.5.9-r0; Alpine 3.23 fixes both in openssl 3.5.10-r0, published on 2026-12-01. As of 2026-12-02 no upstream image ships it: 8.10.3-alpine still resolves to the pinned digest, built 2026-11-05, and 8.12.0-alpine, the newest release, built on 2026-11-23, ships openssl 3.5.9-r0 as well. Redis has no QUIC support, and no Redis container in the platform or the chart sets a TLS option, so each serves plain TCP inside the cluster. CVE-2026-140044 is BusyBox serving files outside the document root when its httpd applet runs without a configured root (busybox, busybox-binsh, ssl_client), fixed in Alpine busybox 1.37.0-r31; as of 2026-12-02 no upstream image ships it (check the registry today; 8.10.3-alpine still resolves to the pinned digest and 8.12.0-alpine was built on 2026-11-23). The containers run redis-server and never start busybox httpd. Follow-up RF29."
+reason = "redis:8.12.2-alpine (platform redis and redis-ha, the baukit-app chart default): no fixed upstream release exists as of 2026-12-12. 8.12.2 (2026-12-08) is the newest release. CVE-2026-140044 is BusyBox serving files outside the document root when its httpd applet runs without a configured root (busybox, busybox-binsh, ssl_client 1.37.0-r30), fixed in Alpine busybox 1.37.0-r31. The containers run redis-server, redis-sentinel and redis-ha.sh and never start busybox httpd. Follow-up RF29."
 ids = [
-  "CVE-2026-107494",
-  "CVE-2026-124709",
   "CVE-2026-140044",
 ]
 

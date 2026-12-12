@@ -25,6 +25,8 @@
 {% endif %}{% if context.backend %}- The process refuses to start in staging and production while a setting whose name starts with `allow_` is true, unless `config_loader` in `backend/crates/<app>-bin/src/config.rs` registers it with `allow_outside_local` and a reason.{% if context.auth_enabled and context.mobile %} Copy the registration of `auth.allow_missing_azp`.{% endif %}
 - `effective_configuration` in `backend/tests/config_loader.rs` compares the settings of each environment with two snapshots, and `every_setting_loads_from_its_environment_variable` sets each key through its variable. Copy both tests and the `baukit-config` and `insta` dev-dependencies of the `-bin` crate, then create the snapshots once with `INSTA_UPDATE=always` and read them.
 {% endif %}{% if context.backend and context.auth_enabled %}- The variables of `consent.purposes`, `consent.exempt_purposes`{% if context.mcp %}, `consent.global_privacy_control_purposes` and `mcp.required_scopes`{% else %} and `consent.global_privacy_control_purposes`{% endif %} take a JSON list. Before, they failed the load. Copy `backend/crates/<app>-bin/src/config.rs`.
+{% endif %}{% if context.backend and context.auth_enabled %}- `compose.yaml` runs Redis 8.12.2.
+{% endif %}{% if context.mobile %}- `mobile/scripts/qa/docker-compose.qa.yml` runs Redis 8.12.2.
 {% endif %}
 ## [0.44.0] - 2026-12-12
 
