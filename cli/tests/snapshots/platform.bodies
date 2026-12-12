@@ -4603,13 +4603,14 @@ async fn assert_pulls_are_owner_scoped(
     Ok(())
 }
 
-=== 2156 backend/tests/support/permissions.rs
+=== 2157 backend/tests/support/permissions.rs
 use std::error::Error;
 
 use baukit_test::{
     Access::{self, Allowed, NotFound, Unauthenticated},
     Caller, PermissionTable,
 };
+
 use snapshot_app_bin::ProductConfig;
 
 use crate::organization_hub::{Hub, settings};

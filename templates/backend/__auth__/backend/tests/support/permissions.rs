@@ -4,7 +4,8 @@
     Access::{self, Allowed, NotFound, Unauthenticated},
     Caller, PermissionTable,
 };
-{% if context.platform %}use {{ context.app_crate }}_bin::ProductConfig;
+{% if context.platform %}
+use {{ context.app_crate }}_bin::ProductConfig;
 
 use crate::organization_hub::{Hub, settings};
 {% endif %}
