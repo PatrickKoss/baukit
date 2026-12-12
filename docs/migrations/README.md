@@ -32,6 +32,8 @@ crates and packages your product uses.
    takes no owner. Add the owner to the function and the query. List a table without an owner under
    `[patterns.global-tables]` in `baukit-check.toml` with the reason, after the CLI bump, because an older
    CLI rejects the key. See [tables without an owner](../guide/security.md#tables-without-an-owner).
+8. `baukit check patterns` fails on a function that reads the `email` claim and never reads
+   `email_verified`. See [the email claim](../guide/security.md#the-email-claim).
 
 ## Upgrading 0.34 to the next release
 

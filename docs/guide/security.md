@@ -99,6 +99,23 @@ table with an owner column because one query is safe. Put `// ast-grep-ignore: r
 The rule does not see an `UPDATE`, a `FOR UPDATE` lock, SQL in a constant or a function that takes the
 owner and leaves it out of the query. The cross-tenant suite covers those.
 
+### The email claim
+
+Some identity providers accept a sign-up with an address the person does not own. The token then carries
+`email` with `email_verified` false. `rust-email-claim-unverified` fails when a function reads the `email`
+claim and never reads `email_verified`. Select both with `ClaimMapping::profile_claims` and keep the address only when
+the second one is true:
+
+```rust
+fn verified_email(principal: &Principal) -> Option<&str> {
+    let verified = principal.profile_claim("email_verified").and_then(ProfileClaim::as_bool);
+    principal.profile_claim("email").filter(|_| verified == Some(true))?.as_str()
+}
+```
+
+The rule knows the claims of a `Principal`. It does not see a product that decodes a token or a userinfo
+response itself.
+
 ### Vulnerability disclosure
 
 `baukit new` writes `SECURITY.md` (reporting channel, response targets, supported versions) and
