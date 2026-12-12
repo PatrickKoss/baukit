@@ -15,10 +15,8 @@ use baukit_config::{
     SecretReloader,
 };
 use baukit_jobs::{JobWakeup, spawn_enqueue_listener};
-use baukit_ops::{
-    connect_options, connect_pool_lazy, connect_with_backoff, spawn_credential_refresh,
-};
-use baukit_runtime::ShutdownToken;
+use baukit_ops::{connect_options, connect_pool_lazy, connect_with_backoff, refresh_credentials};
+use baukit_runtime::{RestartPolicy, ShutdownToken, TaskSupervisor};
 use baukit_test::{PostgresTestContainer, PostgresTestOptions};
 use metrics_exporter_prometheus::PrometheusBuilder;
 use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair, date_time_ymd};
@@ -54,7 +52,7 @@ const NEW_PASSWORD: &str = "p@ss:/?#%[2] 'y'&";
 const SERVER_NAMES: [&str; 2] = ["localhost", "127.0.0.1"];
 const STEP_LIMIT: Duration = Duration::from_secs(60);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
-const SETTLE_TIME: Duration = Duration::from_secs(3);
+const SETTLE_TIME: Duration = Duration::from_secs(7);
 
 type Files<'a> = &'a [(&'static str, &'a str)];
 
@@ -166,6 +164,13 @@ fn certificate_files<'a>(
     ]
 }
 
+fn spawn_refresh(pool: &PgPool, database: &DatabaseConfig) -> (JoinHandle<()>, ShutdownToken) {
+    let shutdown = ShutdownToken::new(STEP_LIMIT);
+    let (pool, database, token) = (pool.clone(), database.clone(), shutdown.child_token());
+    let task = tokio::spawn(async move { refresh_credentials(&pool, &database, &token).await });
+    (task, shutdown)
+}
+
 /// Repeats `check` until it returns a value.
 async fn eventually<T>(what: &str, mut check: impl AsyncFnMut() -> Option<T>) -> T {
     let wait = async {
@@ -263,7 +268,7 @@ async fn new_connections_follow_the_certificate_and_a_foreign_key_keeps_the_old_
     let [first, second, third] = [(); 3].map(|()| ca.issue(ROLE, &[]));
     let process = Process::load(&certificate_files(&server.url, &first.cert, &first.key));
     let pool = connect_pool_lazy(&process.database).expect("pool");
-    let refresh = spawn_credential_refresh(pool.clone(), &process.database).expect("refresh");
+    let (refresh, _shutdown) = spawn_refresh(&pool, &process.database);
     assert_eq!(server.login(&pool).await, der(&first));
 
     process.rotate(&[(CERT, &second.cert), (KEY, &second.key)]);
@@ -289,6 +294,46 @@ async fn new_connections_follow_the_certificate_and_a_foreign_key_keeps_the_old_
         .await
         .expect("the refresh ends with the pool")
         .expect("no panic");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_supervised_refresh_reports_its_heartbeat_and_ends_on_shutdown() {
+    let recorder = PrometheusBuilder::new().build_recorder();
+    let handle = recorder.handle();
+    let _guard = metrics::set_default_local_recorder(&recorder);
+    let process = Process::load(&[(URL, "postgres://app@db.invalid/app")]);
+    let pool = connect_pool_lazy(&process.database).expect("pool");
+    let shutdown = ShutdownToken::new(STEP_LIMIT);
+    let mut tasks = TaskSupervisor::new(shutdown.clone());
+    let (task_pool, database, token) = (
+        pool.clone(),
+        process.database.clone(),
+        shutdown.child_token(),
+    );
+    tasks.spawn(
+        "database-credentials",
+        RestartPolicy::FailProcess,
+        move || {
+            let (pool, database, shutdown) = (task_pool.clone(), database.clone(), token.clone());
+            async move { refresh_credentials(&pool, &database, &shutdown).await }
+        },
+    );
+    sleep(SETTLE_TIME).await;
+    let rendered = handle.render();
+    assert!(
+        rendered.contains(
+            "background_loop_last_success_timestamp_seconds{loop=\"database_credentials\"}"
+        ),
+        "{rendered}"
+    );
+    assert!(!shutdown.is_cancelled());
+
+    shutdown.trigger();
+    tasks
+        .join()
+        .await
+        .expect("the loop ends before the deadline");
+    assert!(!pool.is_closed());
 }
 
 #[test]
@@ -477,7 +522,7 @@ async fn assert_pool_follows_rotation(
     let pool = connect_with_backoff(&process.database, STEP_LIMIT)
         .await
         .expect("pool");
-    let refresh = spawn_credential_refresh(pool.clone(), &process.database).expect("refresh");
+    let (refresh, _shutdown) = spawn_refresh(&pool, &process.database);
     let mut held = pool.acquire().await.expect("held session");
     let held_pid = backend_pid(&mut *held).await.expect("held session");
     let (log, queries) = spawn_queries(pool.clone());
@@ -585,8 +630,7 @@ async fn job_listener_reconnects_with_the_rotated_password() {
     server.wait_until_login(&process.database, true).await;
     let listener_database = process.database.listener_config();
     let pool = connect_pool_lazy(&listener_database).expect("pool");
-    let refresh = spawn_credential_refresh(pool.clone(), &listener_database).expect("refresh");
-    let shutdown = ShutdownToken::new(STEP_LIMIT);
+    let (refresh, shutdown) = spawn_refresh(&pool, &listener_database);
     let listener = spawn_enqueue_listener(pool.clone(), JobWakeup::new(), shutdown.clone());
     let listening = async || {
         sqlx::query_scalar::<_, i32>(

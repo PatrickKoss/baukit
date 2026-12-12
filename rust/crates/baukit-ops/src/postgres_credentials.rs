@@ -1,9 +1,14 @@
 //! Connect options from [`DatabaseCredentials`], rebuilt when the credentials rotate.
 
-use std::{str::FromStr, time::Duration};
+use std::{
+    str::FromStr,
+    sync::{Mutex, PoisonError},
+    time::Duration,
+};
 
 use baukit_config::{DatabaseConfig, DatabaseCredentials, LiveSecret, LiveSecretGroup};
 use baukit_core::clock::Timestamp;
+use baukit_runtime::{LoopSpec, ShutdownToken, supervised_loop};
 use baukit_telemetry::{MetricLabel, record_credential_lifetime};
 use rustls::{
     crypto::aws_lc_rs,
@@ -11,74 +16,82 @@ use rustls::{
     sign::CertifiedKey,
 };
 use sqlx::{PgPool, postgres::PgConnectOptions};
-use tokio::{
-    task::JoinHandle,
-    time::{MissedTickBehavior, interval},
-};
-use tracing::Instrument as _;
 use x509_parser::parse_x509_certificate;
 
 use crate::postgres_pool::connect_options;
 
-const REFRESH_INTERVAL: Duration = Duration::from_secs(1);
+const LOOP_NAME: &str = "database_credentials";
+const REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 const CLIENT_CERTIFICATE: MetricLabel = MetricLabel::fixed("DATABASE_CLIENT_CERTIFICATE");
 
-/// Keeps `pool` on the current credentials of `database` until the pool closes.
+/// Keeps `pool` on the current credentials of `database` until `shutdown` is triggered or the
+/// pool closes.
 ///
-/// The process that owns the pool calls this once, after it connected the pool with the same
-/// `database`, and also runs `baukit_runtime::reload_secrets`, which reads the files. Within a
-/// second of a reload the pool gets new options from [`connect_options`], and they replace any
-/// the caller changed by hand. Open connections stay until `max_lifetime` ends them.
+/// The process that owns the pool runs this in a [`baukit_runtime::TaskSupervisor`] with the
+/// `database` that built the pool, next to [`baukit_runtime::reload_secrets`], which reads the
+/// files. Within 5 seconds of a reload the pool gets new options from [`connect_options`], and they
+/// replace any the caller changed by hand. Open connections stay until `max_lifetime` ends them.
 ///
 /// When the new credentials make no valid options, for example because a key does not belong to
-/// its certificate, the pool keeps the old ones and one `warn` line says why.
+/// its certificate, the pool keeps the old ones and one `warn` line says why. The loop's heartbeat
+/// `background_loop_last_success_timestamp_seconds{loop="database_credentials"}` continues, because
+/// the loop itself works.
 ///
-/// The task holds a clone of the pool, so close the pool to end it.
+/// ```no_run
+/// use baukit_config::DatabaseConfig;
+/// use baukit_ops::refresh_credentials;
+/// use baukit_runtime::{RestartPolicy, ShutdownToken, TaskSupervisor};
 ///
-/// # Errors
-///
-/// Returns [`sqlx::Error::Configuration`] when the credentials come from separate configuration
-/// loads.
-pub fn spawn_credential_refresh(
-    pool: PgPool,
+/// # fn run(pool: sqlx::PgPool, database: DatabaseConfig, shutdown: ShutdownToken, mut tasks: TaskSupervisor) {
+/// tasks.spawn("database-credentials", RestartPolicy::Restart { max_restarts: 3 }, move || {
+///     let (pool, database, shutdown) = (pool.clone(), database.clone(), shutdown.child_token());
+///     async move { refresh_credentials(&pool, &database, &shutdown).await }
+/// });
+/// # }
+/// ```
+pub async fn refresh_credentials(
+    pool: &PgPool,
     database: &DatabaseConfig,
-) -> Result<JoinHandle<()>, sqlx::Error> {
-    let login = LoginSource::new(database)?;
-    let database = database.clone();
-    Ok(tokio::spawn(
-        async move {
-            tokio::select! {
-                () = pool.close_event() => {}
-                () = refresh_forever(&pool, &database, &login) => {}
-            }
+    shutdown: &ShutdownToken,
+) {
+    let spec = match LoopSpec::new(LOOP_NAME, REFRESH_INTERVAL) {
+        Ok(spec) => spec,
+        Err(error) => {
+            tracing::error!(%error, "database credentials are not refreshed");
+            return;
         }
-        .in_current_span(),
-    ))
+    };
+    let handled = Mutex::new(None);
+    tokio::select! {
+        () = pool.close_event() => {}
+        () = supervised_loop(spec, shutdown, || async {
+            refresh_once(pool, database, &mut handled.lock().unwrap_or_else(PoisonError::into_inner))
+        }) => {}
+    }
 }
 
-async fn refresh_forever(pool: &PgPool, database: &DatabaseConfig, login: &LoginSource) {
-    let mut ticker = interval(REFRESH_INTERVAL);
-    ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let mut handled = None;
-    loop {
-        ticker.tick().await;
-        let generation = login.generation();
-        if handled == Some(generation) {
-            continue;
-        }
-        match connect_options(database) {
-            Ok(options) => {
-                pool.set_connect_options(options);
-                tracing::info!(generation, "new database connections use these credentials");
-            }
-            Err(error) => tracing::warn!(
-                generation,
-                %error,
-                "database credentials are unusable, new connections use the old ones"
-            ),
-        }
-        handled = Some(generation);
+fn refresh_once(
+    pool: &PgPool,
+    database: &DatabaseConfig,
+    handled: &mut Option<u64>,
+) -> Result<(), sqlx::Error> {
+    let generation = LoginSource::new(database)?.generation();
+    if *handled == Some(generation) {
+        return Ok(());
     }
+    match connect_options(database) {
+        Ok(options) => {
+            pool.set_connect_options(options);
+            tracing::info!(generation, "new database connections use these credentials");
+        }
+        Err(error) => tracing::warn!(
+            generation,
+            %error,
+            "database credentials are unusable, new connections use the old ones"
+        ),
+    }
+    *handled = Some(generation);
+    Ok(())
 }
 
 /// The secrets of one login, read together so that a reload cannot mix two versions.

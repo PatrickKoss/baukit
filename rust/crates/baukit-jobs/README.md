@@ -429,7 +429,7 @@ it after commit. The listener holds one connection outside the pool; behind a
 transaction-mode pooler give it a pool that connects to PostgreSQL directly.
 It reconnects with jittered backoff and polling continues while it is down.
 A reconnect uses the pool's current connect options. If the listener has a pool
-of its own, start `baukit_ops::spawn_credential_refresh` for that pool too, so
+of its own, run `baukit_ops::refresh_credentials` for that pool too, so
 the listener follows rotated credentials.
 
 Failed attempts retry after a full-jitter delay drawn from

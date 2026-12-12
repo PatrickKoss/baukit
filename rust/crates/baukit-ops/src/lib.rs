@@ -26,7 +26,7 @@
 //! as startup parameters on every connection.
 //!
 //! The process that loads its configuration with `load_reloadable` calls
-//! `baukit_ops::spawn_credential_refresh` once for each long-lived pool. New connections
+//! `baukit_ops::refresh_credentials` once for each long-lived pool. New connections
 //! then use rotated credentials.
 //!
 //! Use `baukit_ops::acquire` instead of
@@ -131,7 +131,7 @@ pub use postgres::{
     PoolMetricsSampler, PoolMetricsSamplerError, acquire, begin, spawn_pool_metrics_sampler,
 };
 #[cfg(feature = "sqlx-postgres")]
-pub use postgres_credentials::spawn_credential_refresh;
+pub use postgres_credentials::refresh_credentials;
 #[cfg(feature = "sqlx-postgres")]
 pub use postgres_pool::{connect_options, connect_pool, connect_pool_lazy, pool_options};
 #[cfg(feature = "sqlx-postgres")]

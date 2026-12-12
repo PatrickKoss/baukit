@@ -44,7 +44,7 @@ pub fn pool_options(config: &DatabaseConfig) -> PgPoolOptions {
 
 /// Connects a pool built from [`pool_options`] and [`connect_options`].
 ///
-/// The pool keeps the credentials it starts with. Call [`crate::spawn_credential_refresh`] to
+/// The pool keeps the credentials it starts with. Call [`crate::refresh_credentials`] to
 /// follow rotated ones.
 ///
 /// Query through [`crate::acquire`] and [`crate::begin`] so the pool

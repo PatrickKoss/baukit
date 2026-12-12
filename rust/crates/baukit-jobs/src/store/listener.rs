@@ -24,8 +24,8 @@ const RECONNECT_MAX: Duration = Duration::from_secs(30);
 ///
 /// A lost connection wakes the runner once, because notifications sent
 /// meanwhile are gone, and reconnects with jittered backoff capped at 30 s.
-/// Each reconnect uses the pool's current connect options. Start
-/// `baukit_ops::spawn_credential_refresh` for a pool built only for the
+/// Each reconnect uses the pool's current connect options. Run
+/// `baukit_ops::refresh_credentials` for a pool built only for the
 /// listener, so that it follows rotated credentials too. The task ends when
 /// `shutdown` begins.
 pub fn spawn_enqueue_listener(

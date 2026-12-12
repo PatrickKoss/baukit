@@ -93,20 +93,26 @@ pool gauges from `spawn_pool_metrics_sampler` are unaffected.
 
 `connect_options` reads the login from `DatabaseConfig::credentials`: the URL, a username and
 password, or a username and a client certificate. A pool keeps the options it was built with, so the
-process that builds a long-lived pool starts one task for it:
+process that builds a long-lived pool runs `refresh_credentials` for it in a `TaskSupervisor`:
 
 ```rust,ignore
 let pool = baukit_ops::connect_with_backoff(&database, config.startup.budget).await?;
-baukit_ops::spawn_credential_refresh(pool.clone(), &database)?;
+let (refreshed, token) = (pool.clone(), shutdown.child_token());
+tasks.spawn("database-credentials", RestartPolicy::Restart { max_restarts: 3 }, move || {
+    let (pool, database, shutdown) = (refreshed.clone(), database.clone(), token.clone());
+    async move { baukit_ops::refresh_credentials(&pool, &database, &shutdown).await }
+});
 ```
 
 The configuration must come from `ConfigLoader::load_reloadable`, and
-`baukit_runtime::reload_secrets` must run. Within a second of a reload the task builds new options
+`baukit_runtime::reload_secrets` must run. Within 5 seconds of a reload the loop builds new options
 from the current values and calls `PgPool::set_connect_options`. Open connections stay until
 `max_lifetime` ends them. A pool that the server refused in between recovers on its next connection.
-The task ends when the pool closes.
+The loop ends on shutdown and when the pool closes. Close the pool only after shutdown, because the
+supervisor treats an earlier end as a failure. The heartbeat is
+`background_loop_last_success_timestamp_seconds{loop="database_credentials"}`.
 
-A certificate whose key does not belong to it never reaches the pool. The task logs a warning and
+A certificate whose key does not belong to it never reaches the pool. The loop logs a warning and
 keeps the last options that worked. Each time the crate builds options with a client certificate, it
 reports the lifetime as `credential_issued_timestamp_seconds` and
 `credential_expiry_timestamp_seconds` with `credential="DATABASE_CLIENT_CERTIFICATE"`.

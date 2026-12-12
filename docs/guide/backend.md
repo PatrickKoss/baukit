@@ -137,10 +137,11 @@ check that it talks to your server before it sends a password:
 default is `prefer`, which accepts any certificate and falls back to plain text.
 
 A running process follows rotated files when two tasks run. `baukit_runtime::reload_secrets` reads the
-files, and `baukit_ops::spawn_credential_refresh(pool, &config.database)` gives the pool new connect
-options. Whoever builds a long-lived pool starts the second task, once per pool, with the
-configuration that built the pool. That covers the API, the worker and a separate pool for the job
-listener. Migrations need none, since they end before a rotation matters.
+files, and `baukit_ops::refresh_credentials` gives the pool new connect options. The generated API and
+worker start both. `connect_database` in `notes-bin/src/lib.rs` connects a pool and runs the second
+task for it in the `TaskSupervisor`. Build every long-lived pool with it, for example a separate one
+for the job listener, and pass the configuration that belongs to that pool. The `migrate` binary and
+one-shot jobs call `baukit_ops` directly, since they end before a rotation matters.
 
 Open connections keep the old login until `database.max_lifetime` ends them, so keep the old password
 or certificate valid for that long. If the server refuses the old login earlier, new connections fail

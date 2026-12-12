@@ -31,7 +31,7 @@ const ADMIN_SHUTDOWN: &str = "57P01";
 /// errors fail at once. Each attempt uses the current credentials.
 ///
 /// The pool keeps the credentials of its first connection. Call
-/// [`crate::spawn_credential_refresh`] to follow rotated ones.
+/// [`crate::refresh_credentials`] to follow rotated ones.
 ///
 /// # Errors
 ///
