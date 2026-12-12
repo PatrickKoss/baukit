@@ -242,14 +242,17 @@ generated product describes when it skips a step.
 | `scoped` | list of step names | `[]` |
 | `probes` | table of probe name to shell command | Python, rustc, cargo, nightly rustc, node, corepack, Docker, Playwright browsers, Android SDK |
 | `step_probes` | table of step name to list of probe names | `{}` |
+| `opt_in_probes` | list of probe names | `[]` |
 
 `never` lists steps that always run because they read data outside the tree. `baukit new` writes
 `secret-scan` and `osv`, plus `cargo-deny` and `migrations` when the product has a backend.
 `scoped` adds steps that narrow their work in an affected run to the gate's own list, so their key
 holds the mode, base, tokens and Rust packages. `probes` replaces the default host tool probes,
 whose output goes into the key; passes do not expire. `step_probes` limits a step to the probes it
-runs. Doctor rejects a step name the product's gate does not list and a probe name `probes` does
-not define.
+runs. A probe in `opt_in_probes` goes only into the keys of the steps whose `step_probes` name it,
+so a step that reads something outside the tree, such as a release tag, keys on it without
+invalidating every other step. Doctor rejects a step name the product's gate does not list and a
+probe name `probes` does not define.
 
 ### `[quality.admission]`
 

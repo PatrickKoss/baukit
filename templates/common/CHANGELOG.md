@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 {% if context.backend %}- `baukit check runbooks` reports errors instead of notes, so CI fails on an alert without a runbook, a runbook without the five sections or a tagged triage block, or a broken block. Run `baukit check runbooks` and tag one First checks block in each runbook, such as ```` ```promql triage id=error-ratio expect="> 0.05" ````. Triage blocks may use only the placeholders `<service>`, `<environment>`, `<namespace>` and `<window>`.
+{% endif %}{% if context.quality_strict %}- `[quality.cache] opt_in_probes` lists probes that only the steps naming them in `[quality.cache.step_probes]` put into their key, so a step that reads a release tag or other outside data can key on it instead of sitting in `never`. Copy `scripts/gate_results.py` and `scripts/gate_results.test.py`.
 {% endif %}
 ## [0.43.1] - 2026-12-12
 

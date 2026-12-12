@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - `baukit check runbooks` reports errors instead of notes. baukit's own runbooks tag a triage block each.
+- Doctor accepts `[quality.cache] opt_in_probes` and rejects a name in it that `[quality.cache.probes]` does not define.
 
 ## [0.43.1] - 2026-12-12
 
