@@ -20,9 +20,14 @@ const RECONNECT_MAX: Duration = Duration::from_secs(30);
 /// it listens. Behind a transaction-mode pooler such as PgBouncer, `LISTEN`
 /// misses every notification, so pass a pool that connects to PostgreSQL
 /// directly, for example one built from
-/// `baukit_config::DatabaseConfig::listener_config` with `listen_url` set. A lost connection wakes the runner once, because
-/// notifications sent meanwhile are gone, and reconnects with jittered
-/// backoff capped at 30 s. The task ends when `shutdown` begins.
+/// `baukit_config::DatabaseConfig::listener_config` with `listen_url` set.
+///
+/// A lost connection wakes the runner once, because notifications sent
+/// meanwhile are gone, and reconnects with jittered backoff capped at 30 s.
+/// Each reconnect uses the pool's current connect options. Start
+/// `baukit_ops::spawn_credential_refresh` for a pool built only for the
+/// listener, so that it follows rotated credentials too. The task ends when
+/// `shutdown` begins.
 pub fn spawn_enqueue_listener(
     pool: PgPool,
     wakeup: JobWakeup,

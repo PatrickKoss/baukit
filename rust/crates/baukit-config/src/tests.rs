@@ -103,7 +103,7 @@ statement_timeout = 11
     assert_eq!(config.product.feature_limit, 7);
     let database = config.database.as_ref().expect("database section");
     assert_eq!(
-        database.url.expose(),
+        database.url.current().expose(),
         "postgres://file-secret@localhost/file"
     );
     assert_eq!(database.max_connections, 10);
@@ -563,7 +563,7 @@ fn secret_is_redacted_in_debug_display_and_validation_errors() {
 
     let config = BaukitConfig::<ProductConfig> {
         database: Some(DatabaseConfig {
-            url: Secret::new(secret_text.to_owned()),
+            url: LiveSecret::fixed(Secret::new(secret_text.to_owned())),
             max_connections: 0,
             ..DatabaseConfig::default()
         }),

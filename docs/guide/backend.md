@@ -116,6 +116,41 @@ sends the session timeouts from `DatabaseConfig`:
 | `database.max_lifetime` | 1800 |
 | `database.idle_timeout` | 600 |
 
+### Log in to PostgreSQL
+
+By default `database.url` carries the user and password. To keep the login apart from the URL, set
+`database.credentials.method` and leave the user and password out of the URL. Startup fails when the
+URL has them too.
+
+| `database.credentials.method` | Further keys |
+| --- | --- |
+| `url`, the default | none |
+| `password` | `username`, `password` |
+| `client_certificate` | `username`, `cert`, `key`, both PEM text |
+
+Each key can be a file in the secrets directory, for example
+`NOTES__DATABASE__CREDENTIALS__PASSWORD`. Write the password as it is. It needs no URL escaping.
+
+Use `sslmode=verify-full` with a CA file in every deployed environment. Only then does the client
+check that it talks to your server before it sends a password:
+`postgres://db.example.com/notes?sslmode=verify-full&sslrootcert=/etc/notes/db-ca.crt`. The URL
+default is `prefer`, which accepts any certificate and falls back to plain text.
+
+A running process follows rotated files when two tasks run. `baukit_runtime::reload_secrets` reads the
+files, and `baukit_ops::spawn_credential_refresh(pool, &config.database)` gives the pool new connect
+options. Whoever builds a long-lived pool starts the second task, once per pool, with the
+configuration that built the pool. That covers the API, the worker and a separate pool for the job
+listener. Migrations need none, since they end before a rotation matters.
+
+Open connections keep the old login until `database.max_lifetime` ends them, so keep the old password
+or certificate valid for that long. If the server refuses the old login earlier, new connections fail
+until the new value arrives, and then the pool recovers without a restart. A wrong password at startup
+still fails at once.
+
+The process reads the CA file again only when the URL or the login changes, or when it restarts.
+
+### Session timeouts of migrations
+
 The `migrate` binary uses `connect_for_migrations`, which sends only `lock_timeout`. On shared
 platform Postgres the pooler drops these parameters, so set them on the owner role as the
 [startup budget migration guide](../migrations/startup-budget-and-postgres-timeouts.md) shows.

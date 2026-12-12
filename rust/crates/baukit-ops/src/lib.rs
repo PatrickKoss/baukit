@@ -25,6 +25,10 @@
 //! `statement_timeout`, `lock_timeout` and `idle_in_transaction_session_timeout`
 //! as startup parameters on every connection.
 //!
+//! The process that loads its configuration with `load_reloadable` calls
+//! `baukit_ops::spawn_credential_refresh` once for each long-lived pool. New connections
+//! then use rotated credentials.
+//!
 //! Use `baukit_ops::acquire` instead of
 //! `PgPool::acquire`, and pass `&mut *connection` to queries that would otherwise
 //! execute directly against `&PgPool`. Use `baukit_ops::begin` instead of
@@ -116,6 +120,8 @@ pub use baukit_resilience::startup::{RetryAttempt, StartupError};
 #[cfg(feature = "sqlx-postgres")]
 mod postgres;
 #[cfg(feature = "sqlx-postgres")]
+mod postgres_credentials;
+#[cfg(feature = "sqlx-postgres")]
 mod postgres_pool;
 #[cfg(feature = "sqlx-postgres")]
 mod postgres_startup;
@@ -124,6 +130,8 @@ mod postgres_startup;
 pub use postgres::{
     PoolMetricsSampler, PoolMetricsSamplerError, acquire, begin, spawn_pool_metrics_sampler,
 };
+#[cfg(feature = "sqlx-postgres")]
+pub use postgres_credentials::spawn_credential_refresh;
 #[cfg(feature = "sqlx-postgres")]
 pub use postgres_pool::{connect_options, connect_pool, connect_pool_lazy, pool_options};
 #[cfg(feature = "sqlx-postgres")]

@@ -7,6 +7,9 @@ crates and packages your product uses.
 
 1. Code that matches on `StartupError::BudgetExhausted { first, .. }` gets `Option<Box<E>>` instead of
    `Option<E>`. See [startup-budget-and-postgres-timeouts.md](startup-budget-and-postgres-timeouts.md).
+2. `DatabaseConfig::url` and `listen_url` are `LiveSecret`. Read them with `url.current().expose()`, and
+   build them in tests with `LiveSecret::fixed(Secret::new(url))`. Configuration files and variables do
+   not change. Struct literals that do not end in `..` add `credentials: DatabaseCredentials::Url`.
 
 ## Upgrading 0.34 to the next release
 
