@@ -39,13 +39,40 @@ named after its namespace (`restrict-tenant-canaries`), as
 
 ## Per-app loadtester pattern
 
-The loadtester intentionally is not installed by this cluster-scoped base.
-The blocking command is product code and its NetworkPolicy trust boundary is
-the app namespace, so each app installs the pinned Flagger loadtester chart
-`0.38.0` in its own environment namespace. Name the HelmRelease
-`flagger-loadtester` and give it a namespaced `HelmRepository` for
-`https://flagger.app`. This base installs Flagger from the signed OCI chart,
-but upstream publishes the loadtester chart only in that HTTPS index (no
+A metric check without data fails, so a canary needs requests during its analysis. This base installs
+no loadtester: the loadtester runs the commands it receives over HTTP, so each app runs its own in its
+own namespace.
+
+### Synthetic traffic from the app chart
+
+Set `canary.traffic.enabled=true` on `baukit-app`. The chart renders the loadtester, its
+NetworkPolicy and the Canary's `pre-rollout` and `rollout` webhooks. Use this unless the app needs its
+own rollout gate.
+
+### How Flagger reaches a loadtester
+
+`network-policy.yaml` lets Flagger open connections to pods that match all of these:
+
+- the namespace carries `baukit.dev/tenant: "true"`;
+- the pod carries `app.kubernetes.io/name: loadtester`;
+- the pod port is 8080.
+
+The app chart and the upstream `loadtester` chart both set that label and that port. `fullnameOverride`
+keeps the upstream label and `nameOverride` changes it, so leave `nameOverride` unset. The pod's own
+NetworkPolicy must admit pods with `app.kubernetes.io/name: flagger` from namespace `flagger-system` on
+8080, and nothing else. Outside a tenant namespace, add your own egress policy for Flagger.
+
+Flagger can reach the loadtester of every tenant, and a tenant chooses the webhook URLs of its Canary.
+Flagger puts the Canary's namespace into each webhook call, and the loadtester answers 403 when it does
+not match `-namespace-regexp`. The app chart sets that argument to its own namespace. With the upstream
+chart set `cmd.namespaceRegexp`, which is empty by default and then admits every namespace.
+
+### A rollout gate of your own
+
+An app that must pass a smoke test before it takes traffic installs the upstream Flagger loadtester
+chart `0.39.0` in its own environment namespace. Name the HelmRelease `flagger-loadtester` and give it
+a namespaced `HelmRepository` for `https://flagger.app`. This base installs Flagger from the signed OCI
+chart, but upstream publishes the loadtester chart only in that HTTPS index (no
 `ghcr.io/fluxcd/charts/loadtester`). Then set:
 
 ```yaml
@@ -60,14 +87,15 @@ values:
     baukit.dev/role: rollout-gate
   cmd:
     timeout: 2m
+    namespaceRegexp: ^<namespace>$
 ```
 
 Build the custom image FROM a small runtime, copy in the upstream
 `loadtester` binary from
-`ghcr.io/fluxcd/flagger-loadtester:0.38.0`, and add the pinned product smoke
-executable. The Canary `pre-rollout` webhook uses `type: cmd` and invokes that
-executable against `<product>-canary` directly. Credentials remain in an
-existing SOPS-managed Secret, never in this base or image. This shape keeps
-the zero-customer-traffic gate headless and lets each app grant only DNS,
-identity provider, Prometheus, and canary-Service egress.
-
+`ghcr.io/fluxcd/flagger-loadtester:0.39.0@sha256:6a8546993cb574cdd9d42a84430eca2b74c30bf91349e36aa60969b46655f059`,
+and add the pinned product smoke executable. The Canary `pre-rollout` webhook uses `type: bash` and
+invokes that executable against `<product>-canary` directly: the loadtester answers when the command
+has ended, with 500 when it failed. `type: cmd` answers 202 at once and runs the command in the
+background, so its result gates nothing. Set the webhook's `timeout` above the run time of the command;
+the default is 10 seconds. Credentials remain in an existing SOPS-managed Secret, never in this base or
+image. Each app grants its gate only DNS, identity provider, Prometheus, and canary-Service egress.
