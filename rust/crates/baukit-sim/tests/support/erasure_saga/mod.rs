@@ -7,10 +7,6 @@ pub mod scope;
 
 use baukit_jobs::Job;
 use baukit_sim::Violation;
-use baukit_trace::TraceRecord;
-use processes::SUBJECT;
-
-const MODEL: &str = "ErasureSaga";
 
 /// Empties a process slot.
 pub fn take<T>(slots: &mut [Option<T>], slot: usize) -> Option<T> {
@@ -22,10 +18,6 @@ pub fn put<T>(slots: &mut [Option<T>], slot: usize, process: T) {
     if let Some(entry) = slots.get_mut(slot) {
         *entry = Some(process);
     }
-}
-
-pub fn line(node: &str, event: &str) -> TraceRecord {
-    TraceRecord::new(MODEL, node, event).arg("subject", SUBJECT)
 }
 
 pub fn failed(call: &str, error: &dyn std::error::Error) -> Violation {

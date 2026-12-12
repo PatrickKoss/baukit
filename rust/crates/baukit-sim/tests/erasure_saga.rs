@@ -34,7 +34,7 @@ use support::{
     coverage::{BEYOND_REACHES, Coverage, JOB_ALONE_REACHES, MODEL_REACHES, Reached},
     failed,
     ledger::{Ledger, Operation},
-    line, operation_id,
+    operation_id,
     processes::{
         Attempt, Erase, EraseStage, GuardedWrite, ProductDelete, Reply, Rows, SUBJECT, Shared,
         Store, WriteGuard, store,
@@ -44,6 +44,7 @@ use support::{
     take,
 };
 
+const MODEL: &str = "ErasureSaga";
 const LEASE: Duration = Duration::from_secs(30);
 const LOGIN_TICK: Duration = Duration::from_millis(1);
 const ERASERS: usize = 2;
@@ -761,6 +762,10 @@ impl ErasureSagaSim {
             }
         }
     }
+}
+
+fn line(node: &str, event: &str) -> TraceRecord {
+    TraceRecord::new(MODEL, node, event).arg("subject", SUBJECT)
 }
 
 const fn answer_of(reply: Reply) -> DeletionAnswer {
