@@ -2,21 +2,23 @@
 //! What only PostgreSQL shows about managed keys: locks, the foreign key under concurrent
 //! transactions, and the limits of a step.
 
-use std::time::Duration;
+use std::{str::FromStr as _, time::Duration};
 
 use baukit_credential_vault::managed::{
     DATA_KEYS_MIGRATION_SQL, DeleteOutcome, KeyChange, KeyChangeLog, KeyRingStep as _,
     KeyRingStore as _, KeyRotation, KeyState, ManagedKeyError, ManagedKeys, PassTime,
     PostgresKeyRingStep, PostgresKeyRingStore, RotationSchedule, RowWriteError,
 };
-use sqlx::PgPool;
+use baukit_test::{PostgresTestContainer, PostgresTestOptions};
+use sqlx::{PgPool, postgres::PgConnectOptions};
+use testcontainers::core::{CmdWaitFor, ExecCommand};
 
 #[path = "support/postgres.rs"]
 mod postgres;
 #[path = "support/rows.rs"]
 mod rows;
 mod support;
-use postgres::{PostgresRows, TestError, postgres};
+use postgres::{PostgresRows, TestError, postgres, postgres_with};
 use rows::{read, replaced_root, seal};
 use support::{DAY, at, ring, root};
 
@@ -80,12 +82,17 @@ async fn wait_for_blocked_delete(pool: &PgPool) -> Result<(), TestError> {
     Err("the delete never waited for the writer".into())
 }
 
-async fn database() -> Result<(baukit_test::PostgresTestContainer, PgPool), TestError> {
+async fn database() -> Result<(PostgresTestContainer, PgPool), TestError> {
     let (fixture, pool) = postgres().await?;
-    sqlx::query("CREATE TABLE key_changes (id bigint GENERATED ALWAYS AS IDENTITY, version integer, change text)")
-        .execute(&pool)
-        .await?;
+    create_key_changes(&pool).await?;
     Ok((fixture, pool))
+}
+
+async fn create_key_changes(pool: &PgPool) -> Result<(), TestError> {
+    sqlx::query("CREATE TABLE key_changes (id bigint GENERATED ALWAYS AS IDENTITY, version integer, change text)")
+        .execute(pool)
+        .await?;
+    Ok(())
 }
 
 impl Instance {
@@ -265,5 +272,74 @@ async fn a_lookup_sees_the_keys_of_its_connection_and_takes_no_other_one() -> Re
     let after = stale.keys.lookup_keys_on(&mut transaction).await?;
     assert_eq!(after.versions().collect::<Vec<_>>(), [1, 2]);
     assert_eq!(after.active_version(), 2);
+    Ok(())
+}
+
+const RESTORED: &str = "restored";
+const UNOPENABLE: &str = "no root key opens version 1 of ring credentials";
+
+impl Instance {
+    async fn value(&self) -> Result<Option<Vec<u8>>, TestError> {
+        Ok(read(&self.keys, async || self.rows.get("row").await).await?)
+    }
+
+    async fn failure(&self) -> Result<String, TestError> {
+        match self.value().await {
+            Ok(value) => Err(format!("the row opened: {}", value.is_some()).into()),
+            Err(error) => Ok(error.to_string()),
+        }
+    }
+}
+
+async fn run_in(fixture: &PostgresTestContainer, script: &str) -> Result<(), TestError> {
+    let container = fixture
+        .container()
+        .ok_or("the test needs its own container")?;
+    let command =
+        ExecCommand::new(["sh", "-ec", script]).with_cmd_ready_condition(CmdWaitFor::exit_code(0));
+    container.exec(command).await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_dump_from_before_a_root_key_change_needs_the_old_root_key() -> Result<(), TestError> {
+    let secret = Some(b"secret".to_vec());
+    // pg_dump and psql run inside the container, which the shared server does not offer.
+    let (fixture, pool) = postgres_with(PostgresTestOptions::new().with_own_container()).await?;
+    create_key_changes(&pool).await?;
+
+    let first = instance(&pool, root(1));
+    first.rotation.start(PassTime::At(at(0))).await?;
+    first
+        .keys
+        .store_row(async |keys| first.rows.put("row", seal(&keys, b"secret")).await)
+        .await?;
+    run_in(&fixture, "pg_dump -U postgres postgres >/tmp/backup.sql").await?;
+
+    let changed = instance(&pool, replaced_root(2, 1));
+    changed.rotation.pass(PassTime::At(at(1))).await?;
+    assert_eq!(instance(&pool, root(2)).value().await?, secret);
+
+    run_in(
+        &fixture,
+        "createdb -U postgres restored && psql -U postgres -v ON_ERROR_STOP=1 -d restored -f /tmp/backup.sql",
+    )
+    .await?;
+    let options = PgConnectOptions::from_str(fixture.connection_url())?.database(RESTORED);
+    let restored = PgPool::connect_with(options).await?;
+
+    let without_old_key = instance(&restored, replaced_root(3, 2));
+    assert_eq!(without_old_key.failure().await?, UNOPENABLE);
+    let pass = without_old_key.rotation.pass(PassTime::At(at(2))).await;
+    assert!(
+        matches!(&pass, Err(error) if error.to_string() == UNOPENABLE),
+        "{pass:?}"
+    );
+
+    let with_old_key = instance(&restored, replaced_root(2, 1));
+    assert_eq!(with_old_key.value().await?, secret);
+    with_old_key.rotation.pass(PassTime::At(at(3))).await?;
+    assert_eq!(instance(&restored, root(2)).value().await?, secret);
     Ok(())
 }

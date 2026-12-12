@@ -421,6 +421,7 @@ dependencies = [
  "serde",
  "sqlx",
  "tempfile",
+ "testcontainers",
  "thiserror",
  "tokio",
  "tracing",

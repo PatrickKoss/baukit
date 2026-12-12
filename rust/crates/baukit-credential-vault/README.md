@@ -210,7 +210,11 @@ file. Both are `LiveSecret`s and the crate reads them on every use.
    of the Secret.
 2. Wait until `data_key_state_changes_total{change="rewrapped"}` rose by the number of data keys. The next
    pass after the reload does that, without a restart.
-3. Write the new root key into the previous setting too. The old one is now unused.
+3. Keep the old root key as the previous one until the last database backup from before the change has
+   expired. A restored backup opens only with it.
+
+`baukit keys new` does the first step for a SOPS file.
+[The runbook](../../../docs/runbooks/app/root-key.md) covers leaks, restores and a lost root key.
 
 A data key that neither root key opens is an error. The loop then stops before any change and makes no new
 key, and `data_key_unopenable_keys` is above zero.

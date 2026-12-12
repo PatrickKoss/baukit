@@ -61,7 +61,8 @@ the API and the worker, also without a web app. They do not start without it, ex
 development.
 
 The root key is as valuable as the old keyring. Without it, nobody can open the sealed rows. Keep a
-replaced root key until the last database backup from before the change has expired.
+replaced root key until the last database backup from before the change has expired. `baukit keys new` makes the
+change later on, and [the runbook](../runbooks/app/root-key.md) has the steps.
 
 `CredentialCipher::parse` and `CredentialVaultConfig` stay for services that use the library without
 managed keys.

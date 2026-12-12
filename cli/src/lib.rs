@@ -31,6 +31,7 @@ mod gate_settings;
 mod gate_worker_caps;
 mod generate;
 mod identity;
+pub mod keys;
 mod manifest;
 pub mod models;
 pub mod observe;

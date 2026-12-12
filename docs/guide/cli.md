@@ -43,10 +43,12 @@ cargo run --manifest-path cli/Cargo.toml --bin baukit -- doctor
 | `baukit models check [NAME...]` | Model-checks every TLA+ model under `models/`. |
 | `baukit models trace` | Checks the golden traces, or with `--collect DIR` the traces every process of a run wrote under `DIR`. |
 | `baukit models stale` | Lists the commits since each model's `Synced:` sha that touched the code it guards. See [`baukit models stale`](#baukit-models-stale). |
+| `baukit keys new FILE` | Puts a new root key into a SOPS file and moves the current one to `previous`. See [`baukit keys`](#baukit-keys). |
+| `baukit keys status FILE` | Shows the age of the root keys and whether the previous one may go. |
 | `baukit observe alerts\|query\|runbook\|trace\|triage` | Read-only, redacted queries against Alertmanager, Prometheus, Loki and Tempo, driven by the runbooks' `triage` blocks. See [`baukit observe`](#baukit-observe). |
 | `baukit architecture` | Renders `docs/architecture.md` from the product's files. See [`baukit architecture`](#baukit-architecture). |
 
-`new`, `doctor`, `generate`, `compliance` and `evidence` exit 0 on success and 1 on any error. `check` and
+`new`, `doctor`, `generate`, `compliance`, `evidence` and `keys` exit 0 on success and 1 on any error. `check` and
 `policy check` have their own exit codes, listed below. `models check` exits 1 on a wrong verdict and
 `models trace` on a rejected trace; both exit 2 when they cannot run; the
 [models README](../../models/README.md#collecting-traces-from-several-processes) has the merge and split rules.
@@ -195,6 +197,39 @@ minimumReleaseAgeExclude:
 Paste each block into the named file and remove it once the release is a day old. It fails when
 one app pins two different `@baukit/*` versions. It skips `fixtures`, `node_modules`, `target` and
 `vendor` directories.
+
+## `baukit keys`
+
+```sh
+baukit keys new FILE [--base REV] [--drop-previous]
+baukit keys status FILE [--base REV] [--backup-retention-days N]
+```
+
+`FILE` is a SOPS file with age recipients, such as `deploy/gitops/testing/runtime-secret.enc.yaml`. It holds one
+Secret whose name ends in `-data-keys`, with `current` and `previous` under `stringData`.
+[The runbook](../runbooks/app/root-key.md) says when to use the commands and what follows the merge.
+
+`new` makes 32 random bytes, moves the current root key to `previous` and encrypts the file again for the same
+recipients. It needs `sops` on `PATH` and the private age key, because SOPS opens the file to move a value.
+SOPS then encrypts every value again, so the whole file changes in the diff. The keys pass between the two
+programs through pipes. They are in no argument, no output and no plaintext file. The file changes in one rename,
+so a run that was killed leaves the old version.
+
+`new` compares the current root key with the file on the deployed branch. If that branch has another key or none,
+the command changes nothing, says so and exits 0. You can run it again at any time before the merge.
+It also refuses to push out a previous key that differs from the current one, unless you pass `--drop-previous`.
+
+`status` reads only what SOPS leaves readable and git, so it needs no private key. The age comes from the
+annotation `baukit.dev/root-key-created` that `new` writes. For a key made by hand, it gives the date
+since when the encrypted value is on the branch, so the key is at least that old. The previous key may go when
+every backup from before the merge, plus one day for the rewrap, has expired. The merge date is the commit date
+in git.
+
+| Flag | Default | Effect |
+| --- | --- | --- |
+| `--base` | `origin/HEAD`, else `origin/main` or `origin/master` | The deployed branch, as of the last `git fetch`. |
+| `--drop-previous` | off | Lets `new` push out a previous key that differs from the current one. |
+| `--backup-retention-days` | none | Lets `status` give the date from which the previous key may go. |
 
 ## `baukit observe`
 
