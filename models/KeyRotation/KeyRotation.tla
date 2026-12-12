@@ -83,6 +83,7 @@ Refresh(i) ==
     /\ UNCHANGED <<keys, rowKey, chosen, loop>>
 
 \* A writer picks the key its instance believes is active, then pauses.
+\* trace: not observed (sealing happens inside the writer, and StoreRow logs the key it chose)
 ChooseKey(i) ==
     /\ chosen[i] = None
     /\ chosen' = [chosen EXCEPT ![i] = cache[i].active]
@@ -111,6 +112,7 @@ Crash(i) ==
 (* Rotation *)
 
 \* The schedule finds the active key too old. A key on its way answers that.
+\* trace: not observed (the commit that prepares the key also finds that it is due)
 ScheduleRotation ==
     /\ lockedBy = NoInstance
     /\ ~requested
@@ -131,6 +133,7 @@ RequestRotation ==
 \* Enough time passed since the key entered its state: 5 minutes for a
 \* prepared key, 24 hours for a retiring one. Only RefreshKeepsUp ties that to
 \* the caches. Without it an instance may miss every refresh in between.
+\* trace: not observed (time has no emission point)
 PassWait(k) ==
     /\ keyState[k] \in {"prepared", "retiring"}
     /\ ~waited[k]
@@ -157,6 +160,7 @@ Allowed(op, k) ==
 
 \* A loop locks the ring's row and reads what to do next. Writers do not take
 \* this lock, so rows may change until the commit.
+\* trace: not observed (a step logs only its commit)
 BeginStep(i) ==
     /\ lockedBy = NoInstance
     /\ \E op \in Operations, k \in Versions :

@@ -58,12 +58,19 @@
 //! [`CredentialVaultConfig`] reads the keyring from
 //! `<APP>__CREDENTIAL_VAULT__KEYRING`. The README documents the string format
 //! and the rotation procedure.
+//!
+//! # Keys that rotate on their own
+//!
+//! With the `managed-keys` feature, the `managed` module keeps the keys of a ring in PostgreSQL,
+//! wrapped by a root key, and rotates them without a deploy.
 
 #![deny(missing_docs)]
 
 mod cipher;
 mod config;
 mod error;
+#[cfg(feature = "managed-keys")]
+pub mod managed;
 mod metrics;
 mod model;
 mod port;

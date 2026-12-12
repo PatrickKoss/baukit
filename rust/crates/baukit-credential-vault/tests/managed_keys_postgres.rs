@@ -1,0 +1,238 @@
+#![cfg(test)]
+//! What only PostgreSQL shows about managed keys: locks, the foreign key under concurrent
+//! transactions, and the limits of a step.
+
+use std::time::Duration;
+
+use baukit_credential_vault::managed::{
+    DATA_KEYS_MIGRATION_SQL, DeleteOutcome, KeyChange, KeyChangeLog, KeyRingStep as _,
+    KeyRingStore as _, KeyRotation, KeyState, ManagedKeyError, ManagedKeys, PassTime,
+    PostgresKeyRingStep, PostgresKeyRingStore, RotationSchedule, RowWriteError,
+};
+use sqlx::PgPool;
+
+#[path = "support/postgres.rs"]
+mod postgres;
+mod support;
+use postgres::{PostgresRows, TestError, postgres};
+use support::{DAY, at, read, replaced_root, ring, root, seal};
+
+const INSTANCES: usize = 4;
+const FIVE_MINUTES: i64 = 5 * 60;
+
+/// Writes each change through the connection of its step, as an audit adapter does.
+struct ChangeTable;
+
+impl KeyChangeLog<PostgresKeyRingStep> for ChangeTable {
+    async fn record(
+        &self,
+        step: &mut PostgresKeyRingStep,
+        change: &KeyChange,
+    ) -> Result<(), ManagedKeyError> {
+        sqlx::query("INSERT INTO key_changes (version, change) VALUES ($1, $2)")
+            .bind(change.version)
+            .bind(change.kind.as_str())
+            .execute(step.connection())
+            .await?;
+        Ok(())
+    }
+}
+
+struct Instance {
+    store: PostgresKeyRingStore,
+    keys: ManagedKeys<PostgresKeyRingStore>,
+    rows: PostgresRows,
+    rotation: KeyRotation<PostgresKeyRingStore, PostgresRows, ChangeTable>,
+}
+
+fn instance(pool: &PgPool, root: baukit_credential_vault::managed::RootKey) -> Instance {
+    let store = PostgresKeyRingStore::new(pool.clone());
+    let keys = ManagedKeys::new(store.clone(), ring(), root);
+    let rows = PostgresRows {
+        pool: pool.clone(),
+        ring: ring(),
+    };
+    let schedule = RotationSchedule::default();
+    let rotation = KeyRotation::new(keys.clone(), rows.clone(), ChangeTable, schedule)
+        .expect("the default schedule");
+    Instance {
+        store,
+        keys,
+        rows,
+        rotation,
+    }
+}
+
+async fn wait_for_blocked_delete(pool: &PgPool) -> Result<(), TestError> {
+    const LOOKS: usize = 500;
+    for _ in 0..LOOKS {
+        let blocked: bool = sqlx::query_scalar("SELECT EXISTS (SELECT FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'DELETE FROM baukit_data_keys%')")
+            .fetch_one(pool)
+            .await?;
+        if blocked {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    Err("the delete never waited for the writer".into())
+}
+
+async fn database() -> Result<(baukit_test::PostgresTestContainer, PgPool), TestError> {
+    let (fixture, pool) = postgres().await?;
+    sqlx::query("CREATE TABLE key_changes (id bigint GENERATED ALWAYS AS IDENTITY, version integer, change text)")
+        .execute(&pool)
+        .await?;
+    Ok((fixture, pool))
+}
+
+impl Instance {
+    async fn rotate_to_deletion(&self) -> Result<(), ManagedKeyError> {
+        self.keys.request_rotation().await?;
+        for seconds in [0, FIVE_MINUTES, FIVE_MINUTES + DAY] {
+            self.rotation.pass(PassTime::At(at(seconds))).await?;
+        }
+        Ok(())
+    }
+
+    async fn states(&self) -> Result<Vec<(i32, KeyState)>, ManagedKeyError> {
+        let keys = self.store.load(&ring()).await?;
+        Ok(keys.iter().map(|key| (key.version, key.state)).collect())
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn instances_that_start_together_on_an_empty_ring_share_one_key() -> Result<(), TestError> {
+    let (_fixture, pool) = database().await?;
+    let mut starts = tokio::task::JoinSet::new();
+    for _ in 0..INSTANCES {
+        let one = instance(&pool, root(1));
+        starts.spawn(async move { one.rotation.start(PassTime::StoreClock).await });
+    }
+    while let Some(started) = starts.join_next().await {
+        started??;
+    }
+    let changes: Vec<(i32, String)> = sqlx::query_as("SELECT version, change FROM key_changes")
+        .fetch_all(&pool)
+        .await?;
+    assert_eq!(changes, [(1, "created".to_owned())]);
+    let one = instance(&pool, root(1));
+    assert_eq!(one.states().await?, [(1, KeyState::Active)]);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_rotation_moves_rows_to_the_new_key_and_the_new_root_key() -> Result<(), TestError> {
+    let (_fixture, pool) = database().await?;
+    let one = instance(&pool, root(1));
+    one.rotation.start(PassTime::At(at(0))).await?;
+    one.keys
+        .store_row(async |keys| one.rows.put("row", seal(&keys, b"secret")).await)
+        .await?;
+    one.rotate_to_deletion().await?;
+    assert_eq!(one.states().await?, [(2, KeyState::Active)]);
+
+    let time = PassTime::At(at(FIVE_MINUTES + DAY));
+    instance(&pool, replaced_root(2, 1))
+        .rotation
+        .pass(time)
+        .await?;
+    let only_new = instance(&pool, root(2));
+    let value = read(&only_new.keys, async || only_new.rows.get("row").await).await?;
+    assert_eq!(value.as_deref(), Some(b"secret".as_slice()));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn the_foreign_key_names_itself_when_a_stale_writer_meets_a_deleted_key()
+-> Result<(), TestError> {
+    let (_fixture, pool) = database().await?;
+    let one = instance(&pool, root(1));
+    one.rotation.start(PassTime::At(at(0))).await?;
+    let stale = seal(&*one.keys.active_keys().await?, b"secret");
+    one.rotate_to_deletion().await?;
+
+    let refused = one.rows.put("row", stale).await;
+    assert!(
+        matches!(refused, Err(RowWriteError::KeyGone)),
+        "{refused:?}"
+    );
+    one.keys
+        .store_row(async |keys| one.rows.put("row", seal(&keys, b"secret")).await)
+        .await?;
+    let row = one.rows.get("row").await?.expect("row");
+    assert_eq!(row.key_version, 2);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_delete_waits_for_a_paused_writer_and_leaves_its_key() -> Result<(), TestError> {
+    let (_fixture, pool) = database().await?;
+    let one = instance(&pool, root(1));
+    one.rotation.start(PassTime::At(at(0))).await?;
+    let stale = seal(&*one.keys.active_keys().await?, b"secret");
+    one.keys.request_rotation().await?;
+    one.rotation.pass(PassTime::At(at(0))).await?;
+    one.rotation.pass(PassTime::At(at(FIVE_MINUTES))).await?;
+
+    let mut writer = pool.begin().await?;
+    one.rows.put_on(&mut writer, "row", &stale).await?;
+    let store = one.store.clone();
+    let delete = tokio::spawn(async move {
+        let mut step = store.begin(&ring(), PassTime::StoreClock).await?;
+        step.delete_key(1).await
+    });
+    wait_for_blocked_delete(&pool).await?;
+    writer.commit().await?;
+    assert_eq!(delete.await??, DeleteOutcome::InUse);
+
+    let time = PassTime::At(at(FIVE_MINUTES + DAY));
+    assert_eq!(one.rotation.pass(time).await?.resealed, 1);
+    assert_eq!(one.states().await?, [(2, KeyState::Active)]);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_step_has_a_limit_for_an_idle_holder_and_uses_the_database_clock() -> Result<(), TestError>
+{
+    let (_fixture, pool) = database().await?;
+    let store = PostgresKeyRingStore::new(pool.clone());
+    let mut step = store.begin(&ring(), PassTime::StoreClock).await?;
+    let limit: String = sqlx::query_scalar("SHOW idle_in_transaction_session_timeout")
+        .fetch_one(step.connection())
+        .await?;
+    assert_eq!(limit, "30s");
+    let now = step.ring().await?.now;
+    let seconds: i64 =
+        sqlx::query_scalar("SELECT abs(extract(epoch FROM clock_timestamp())::bigint - $1)")
+            .bind(now.as_second())
+            .fetch_one(step.connection())
+            .await?;
+    assert!(seconds <= 5, "{seconds}");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn the_migration_applies_twice_and_allows_one_active_key() -> Result<(), TestError> {
+    let (_fixture, pool) = database().await?;
+    sqlx::raw_sql(DATA_KEYS_MIGRATION_SQL)
+        .execute(&pool)
+        .await?;
+    sqlx::query("INSERT INTO baukit_key_rings (ring) VALUES ('credentials')")
+        .execute(&pool)
+        .await?;
+    let insert = "INSERT INTO baukit_data_keys (ring, version, state, wrapped_key, state_changed_at) VALUES ('credentials', $1, 'active', decode(repeat('00', 60), 'hex'), now())";
+    sqlx::query(insert).bind(1).execute(&pool).await?;
+    let second = sqlx::query(insert).bind(2).execute(&pool).await;
+    let violated = second.expect_err("a second active key");
+    let constraint = violated
+        .as_database_error()
+        .and_then(|error| error.constraint());
+    assert_eq!(constraint, Some("baukit_data_keys_one_active"));
+    Ok(())
+}
