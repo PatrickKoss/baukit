@@ -7,7 +7,7 @@ use baukit_credential_vault::{
         RowWriteError, SealedRows,
     },
 };
-use baukit_test::PostgresTestContainer;
+use baukit_test::{PostgresTestContainer, PostgresTestOptions};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -34,8 +34,14 @@ const COUNT_SQL: &str =
 
 /// A migrated database with one table that a ring seals.
 pub async fn postgres() -> Result<(PostgresTestContainer, PgPool), TestError> {
+    postgres_with(PostgresTestOptions::new()).await
+}
+
+pub async fn postgres_with(
+    options: PostgresTestOptions,
+) -> Result<(PostgresTestContainer, PgPool), TestError> {
     let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
-    let fixture = baukit_test::start_postgres_with_migrations(migrations).await?;
+    let fixture = options.with_migrations(migrations).start().await?;
     let pool = PgPool::connect(fixture.connection_url()).await?;
     sqlx::query(TABLE_SQL).execute(&pool).await?;
     Ok((fixture, pool))
