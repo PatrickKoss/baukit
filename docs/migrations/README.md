@@ -28,6 +28,8 @@ crates and packages your product uses.
 6. `DatabaseConfig::url` and `listen_url` are `LiveSecret`. Read them with `url.current().expose()`, and
    build them in tests with `LiveSecret::fixed(Secret::new(url))`. Configuration files and variables do
    not change. Struct literals that do not end in `..` add `credentials: DatabaseCredentials::Url`.
+7. The `webApp` preset of `@baukit/eslint-config` reports internal links that reload the page, and the
+   web template has new browser specs and screenshots. See [web-browser-checks.md](web-browser-checks.md).
 
 ## Upgrading 0.34 to the next release
 

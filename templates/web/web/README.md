@@ -128,6 +128,8 @@ When updating QA files generated before this template version, replace `field` a
 | `qa-keyboard`        | Modal focus entry, Tab containment, Escape, focus restoration, no tab stop on inert or hidden content, a distinct visible focus ring |
 | `qa-overlay-dismiss` | Every overlay closes without committing, by Escape, by its dismiss control, and by an outside click when one is configured           |
 | `qa-submit-guards`   | A double activation produces one result; a failed submit keeps every input and focuses the configured invalid field                  |
+| `qa-api-failure`     | Each API call of a route fails with a 500 and with a dropped connection: an alert offers a button or link, and using it recovers     |
+| `qa-navigation`      | An internal link keeps the document, and a route change closes an open overlay                                                       |
 | `qa-route-state`     | A deep link that cannot resolve renders a contextual state with a recovery control, never a blank page                               |
 | `qa-auth-expiry`     | An expired session removes private data and says so, and recovers when the session is valid again                                    |
 | `qa-auth-isolation`  | An account switch never leaks one account's records into another's view                                                              |
@@ -135,6 +137,16 @@ When updating QA files generated before this template version, replace `field` a
 | `qa-geometry`        | No horizontal overflow, fixed-navigation overlap, scroll-container clipping, or undersized targets at 320, 1023, and 1024 CSS pixels |
 | `qa-console`         | Every console warning matches an exact allowlist entry that records why the warning is safe                                          |
 
+`qa-api-failure` reads the calls from what each route sends, so there is no list to keep. The error must have `role="alert"` and contain a button or a link. If a call may fail without a message, such as a background refresh, add its path and the reason to `silentCalls`. If a link loads the document again on purpose, add its path and the reason to `reloadingLinks`.
+
 The product-root `limits.json` is the resource policy that backend and client checks share. Read [resource budgets](https://github.com/PatrickKoss/baukit/blob/v{{ context.template_version }}/docs/guide/resource-budgets.md) in baukit's guide before replacing its example values.
 
 Install the browsers once with `pnpm exec playwright install --with-deps chromium webkit`. Narrow a run with `pnpm exec playwright test --config e2e/playwright.config.ts --project=desktop-chromium`.
+
+## Screenshots
+
+`pnpm test:screenshots` builds the app, opens each entry of `screenshots` in `e2e/qa.config.ts` in light and dark, and compares it with the PNG in `e2e/screenshots/baselines`. `scripts/screenshots.sh` runs Playwright in one image pinned by version and digest, so fonts and rendering are the same on your machine and in CI. It needs Docker and no browser on the host. The container has no network. The clock, locale and time zone are fixed, and animations are off.
+
+After a design change, run `pnpm test:screenshots:update`, look at every changed PNG in the diff, and commit them with the change. A failed comparison writes the expected, actual and diff images to `test-results/screenshots`. Keep the list short: a few key screens, and shared components through `component`. `e2e/screenshots/screenshots.css` hides the page heading, because the template's heading is the product name. Remove that rule to cover your own heading.
+
+The image tag and `@playwright/test` must have the same version, and the script fails when they differ. Change both together and record the baselines again.

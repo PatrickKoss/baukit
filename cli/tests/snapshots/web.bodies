@@ -3020,6 +3020,138 @@ export default defineConfig({
   },
 });
 
+=== 945 web/e2e/playwright.screenshots.config.ts
+import { defineConfig } from '@playwright/test';
+
+/** Run this through `scripts/screenshots.sh`. Outside its image the fonts differ. */
+export default defineConfig({
+  testDir: './screenshots',
+  outputDir: '../test-results/screenshots',
+  snapshotPathTemplate: '{testDir}/baselines/{arg}{ext}',
+  fullyParallel: true,
+  forbidOnly: Boolean(process.env['CI']),
+  workers: 2,
+  reporter: [
+    ['line'],
+    ['html', { open: 'never', outputFolder: '../playwright-report/screenshots' }],
+  ],
+  expect: {
+    timeout: 20_000,
+    toHaveScreenshot: {
+      animations: 'disabled',
+      caret: 'hide',
+      // Every run uses the same browser, so this only absorbs rounding between CPU models.
+      threshold: 0.01,
+      stylePath: './screenshots/screenshots.css',
+    },
+  },
+  use: {
+    browserName: 'chromium',
+    locale: 'en-US',
+    timezoneId: 'UTC',
+    contextOptions: { reducedMotion: 'reduce' },
+    serviceWorkers: 'block',
+  },
+});
+
+=== 149 web/e2e/screenshots/screenshots.css
+/* The template's heading is the name of the product. Remove this rule to cover your own heading. */
+h1 {
+  visibility: hidden;
+  block-size: 1lh;
+}
+
+=== 3472 web/e2e/screenshots/screenshots.spec.ts
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+import { expect, test, type Locator, type Page } from '@playwright/test';
+
+import { RUNTIME_DEFAULTS } from '../../csp/origins.ts';
+import {
+  readRuntimeValueSpecs,
+  runtimeConfigBody,
+  runtimeValues,
+} from '../../csp/runtime-values.ts';
+import { qaConfig, type QaScreenshot } from '../qa.config';
+import { openRoute, stubApi } from '../tests/qa';
+
+const WEB_ROOT = fileURLToPath(new URL('../..', import.meta.url));
+const APP_ORIGIN = 'http://localhost';
+const NOW = new Date('2026-01-15T09:30:00Z');
+const THEMES = ['light', 'dark'] as const;
+const VIEWPORTS = {
+  desktop: { width: 1440, height: 900 },
+  mobile: { width: 390, height: 844 },
+} as const;
+
+/** Serves the built app without a server. Unknown paths get `index.html`, as in the image. */
+async function serveApp(page: Page): Promise<void> {
+  const specs = await readRuntimeValueSpecs(WEB_ROOT);
+  const runtimeConfig = runtimeConfigBody(specs, runtimeValues(specs, {}, RUNTIME_DEFAULTS));
+  await page.route(`${APP_ORIGIN}/**`, async (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === '/runtime-config.json') return route.fulfill({ json: runtimeConfig });
+    const file = `${WEB_ROOT}dist${pathname}`;
+    const isFile = !pathname.endsWith('/') && existsSync(file);
+    return route.fulfill({ path: isFile ? file : `${WEB_ROOT}dist/index.html` });
+  });
+}
+
+async function openScreen(page: Page, screen: QaScreenshot, theme: string): Promise<void> {
+  await page.clock.setFixedTime(NOW);
+  await serveApp(page);
+  await stubApi(page, qaConfig.apiStubs);
+  await stubApi(page, screen.apiStubs ?? []);
+  await openRoute(page, `${APP_ORIGIN}${screen.path}`, screen.authenticated);
+  await page.evaluate((value) => {
+    document.documentElement.dataset['theme'] = value;
+  }, theme);
+  const loading = page.getByText('Loading', { exact: false });
+  if (screen.open !== undefined) {
+    const opener = page.getByRole('button', { name: screen.open });
+    await expect(opener).toBeVisible();
+    await expect(loading).toHaveCount(0);
+    await opener.click();
+  }
+  await expect(page.getByText(screen.ready)).toBeVisible();
+  await expect(loading).toHaveCount(0);
+  await page.evaluate(() => document.fonts.ready);
+}
+
+/** Puts the component alone on gray, so that its corners show and nothing behind it does. */
+async function isolate(page: Page, selector: string): Promise<Locator> {
+  const component = page.locator(selector);
+  await component.evaluate((element) => {
+    document.documentElement.style.background = 'gray';
+    document.body.style.visibility = 'hidden';
+    if (element instanceof HTMLElement) element.style.visibility = 'visible';
+  });
+  return component;
+}
+
+for (const theme of THEMES) {
+  test.describe(theme, () => {
+    test.use({ colorScheme: theme });
+
+    for (const screen of qaConfig.screenshots ?? []) {
+      test.describe(() => {
+        test.use({ viewport: VIEWPORTS[screen.viewport ?? 'desktop'] });
+
+        test(`${screen.name} looks the same`, async ({ page }) => {
+          await openScreen(page, screen, theme);
+          const name = `${screen.name}-${theme}.png`;
+          if (screen.component === undefined) {
+            await expect(page).toHaveScreenshot(name, { fullPage: true });
+          } else {
+            await expect(await isolate(page, screen.component)).toHaveScreenshot(name);
+          }
+        });
+      });
+    }
+  });
+}
+
 === 2571 web/e2e/tests/console-warnings.ts
 import type { Page } from '@playwright/test';
 
@@ -3796,7 +3928,7 @@ add_header Cross-Origin-Resource-Policy "same-origin" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "no-referrer" always;
 
-=== 2160 web/package.json
+=== 2326 web/package.json
 {
   "name": "snapshot-app-web",
   "version": "0.1.0",
@@ -3815,7 +3947,9 @@ add_header Referrer-Policy "no-referrer" always;
     "test:scripts": "node --test scripts/build-sw.test.mjs scripts/generate-tokens.test.mjs",
     "test:coverage": "vitest run --coverage",
     "build:e2e": "pnpm run tokens && tsc --noEmit -p e2e/tsconfig.json && vite build --mode e2e && node csp/check-build.ts dist",
-    "test:e2e": "pnpm run build:e2e && playwright test --config e2e/playwright.config.ts"
+    "test:e2e": "pnpm run build:e2e && playwright test --config e2e/playwright.config.ts",
+    "test:screenshots": "pnpm run build:e2e && sh scripts/screenshots.sh",
+    "test:screenshots:update": "pnpm run build:e2e && sh scripts/screenshots.sh --update"
   },
   "dependencies": {
     "@baukit/a11y-core": "0.44.0",
@@ -4183,7 +4317,50 @@ test('design-tokens.json that misses WCAG contrast fails without writing output'
   await assert.rejects(access(join(directory, 'tokens.css')));
 });
 
-=== 1976 web/src/App.tsx
+=== 1515 web/scripts/screenshots.sh
+#!/bin/sh
+# Compares the screens in e2e/qa.config.ts with e2e/screenshots/baselines, or records them anew
+# with --update. It runs Playwright in one pinned image, so fonts and rendering are the same on
+# every machine. It reads web/dist, so build the app first.
+set -eu
+
+image=mcr.microsoft.com/playwright:v1.63.0-noble@sha256:eff16c30e6f3f4af0a03fa4b706120d5e9b0891c344a27d64559aff5900a4a27
+
+web=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+root=$(dirname -- "$web")
+
+case "${1:-}" in
+  "") mode=none ;;
+  --update) mode=all ;;
+  *) echo "usage: scripts/screenshots.sh [--update]" >&2; exit 2 ;;
+esac
+
+if [ ! -f "$web/dist/index.html" ]; then
+  echo "screenshots: $web/dist is missing; run 'pnpm run build:e2e' first" >&2
+  exit 1
+fi
+
+installed=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$web/node_modules/@playwright/test/package.json")
+case "$image" in
+  *":v$installed-"*) ;;
+  *)
+    echo "screenshots: @playwright/test is $installed, but the image is $image; change both together" >&2
+    exit 1
+    ;;
+esac
+
+if [ "$mode" = all ]; then
+  rm -f "$web"/e2e/screenshots/baselines/*.png
+fi
+
+# The container has no network: the specs serve dist/ and the API stubs through page.route.
+exec docker run --rm --init --ipc=host --network none --platform linux/amd64 \
+  --user "$(id -u):$(id -g)" --env HOME=/tmp --env CI="${CI:-}" \
+  --volume "$root:$root" --workdir "$web" "$image" \
+  node node_modules/@playwright/test/cli.js test \
+  --config e2e/playwright.screenshots.config.ts --update-snapshots="$mode"
+
+=== 1972 web/src/App.tsx
 import type { ReactElement } from 'react';
 import { queryOptions, useQuery } from '@tanstack/react-query';
 import { useAriaHiddenInert } from '@baukit/a11y-core/web';
@@ -4192,7 +4369,7 @@ import { NavigationShell } from './navigation-shell';
 import { AccessibleDialogExample } from './accessible-dialog';
 import { listItems } from './api';
 import { useItemsViewedEvent, useLocationSearch } from './app-hooks';
-import { ConsentPanel, ItemDetail, ItemList } from './app-panels';
+import { ConsentPanel, ItemDetail, ItemList, ItemsFailure } from './app-panels';
 import { useConsent } from './consent';
 
 import { PRODUCT_NAME } from './product';
@@ -4219,7 +4396,7 @@ export function App(): ReactElement {
         <section className="panel" aria-labelledby="items-title">
           <h2 id="items-title">Items</h2>
           {items.isPending ? <p className="muted">Loading items…</p> : null}
-          {items.error === null ? null : <p className="error">{items.error.message}</p>}
+          <ItemsFailure error={items.error} onRetry={items.refetch} />
           {items.data?.length === 0 ? <p className="muted">No items yet.</p> : null}
           <ItemList items={items.data} />
         </section>
@@ -4287,7 +4464,7 @@ describe('generated accessibility scan', () => {
   });
 });
 
-=== 2651 web/src/accessible-dialog.test.tsx
+=== 3163 web/src/accessible-dialog.test.tsx
 // @vitest-environment jsdom
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -4333,6 +4510,20 @@ describe('AccessibleDialogExample', () => {
 
     await flushFocusRestore();
     expect(document.activeElement).toBe(opener);
+  });
+
+  it('closes when the address changes and leaves the page usable', async () => {
+    const result = render(<AccessibleDialogExample />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open dialog example' }));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+
+    act(() => {
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(result.container.hasAttribute('inert')).toBe(false);
+    await flushFocusRestore();
   });
 
   it('announces validation and focuses the first invalid field', () => {
@@ -4705,12 +4896,39 @@ export function useLocationSearch(): readonly [string, () => void] {
   ];
 }
 
-=== 2713 web/src/app-panels.tsx
+=== 901 web/src/app-panels.test.tsx
+// @vitest-environment jsdom
+
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+
+import { ItemsFailure } from './app-panels';
+
+afterEach(cleanup);
+
+it('shows a translated text and a retry instead of the error of the API', () => {
+  const retry = vi.fn(() => Promise.resolve());
+  render(<ItemsFailure error={new Error('HTTP 500 from pod-7')} onRetry={retry} />);
+
+  const alert = screen.getByRole('alert');
+  expect(alert.textContent).toContain('Could not load the items.');
+  expect(alert.textContent).not.toContain('pod-7');
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(retry).toHaveBeenCalledTimes(1);
+});
+
+it('shows nothing while the items are fine', () => {
+  render(<ItemsFailure error={null} onRetry={() => Promise.resolve()} />);
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+=== 3597 web/src/app-panels.tsx
 import type { ReactElement, ReactNode } from 'react';
 import type { ConsentState } from '@baukit/analytics-core';
 import { backOrReplace, browserNavigation, deriveDetailRouteState } from '@baukit/navigation';
 
 import type { Item } from './api';
+import { statusCopy } from './api-status';
 import { DetailRouteStateView } from './route-state-view';
 
 const ITEM_ID_PATTERN =
@@ -4761,6 +4979,44 @@ export function ItemDetail({
   );
 }
 
+export function LoadFailure({
+  children,
+  onRetry,
+  retryLabel,
+}: {
+  readonly children: ReactNode;
+  readonly onRetry: () => void;
+  readonly retryLabel?: string;
+}): ReactElement {
+  return (
+    <div className="load-failure" role="alert">
+      <p className="error">{children}</p>
+      <button className="action secondary" type="button" onClick={onRetry}>
+        {retryLabel ?? statusCopy().retry}
+      </button>
+    </div>
+  );
+}
+
+export function ItemsFailure({
+  error,
+  onRetry,
+}: {
+  readonly error: Error | null;
+  readonly onRetry: () => Promise<unknown>;
+}): ReactElement | null {
+  if (error === null) return null;
+  return (
+    <LoadFailure
+      onRetry={() => {
+        void onRetry();
+      }}
+    >
+      {statusCopy().itemsFailed}
+    </LoadFailure>
+  );
+}
+
 export function ItemList({ items }: { readonly items: readonly Item[] | undefined }): ReactElement {
   return (
     <ul className="items">
@@ -4776,15 +5032,18 @@ export function ItemList({ items }: { readonly items: readonly Item[] | undefine
 
 export function ConsentPanel({
   onChoose,
+  notice,
   children,
 }: {
   readonly onChoose: (next: ConsentState) => void;
+  readonly notice?: ReactNode;
   readonly children: ReactNode;
 }): ReactElement {
   return (
     <aside className="consent" aria-labelledby="privacy-title">
       <h2 id="privacy-title">Analytics privacy</h2>
       <p className="muted">{children}</p>
+      {notice}
       <div className="actions">
         <button
           className="action"
@@ -5073,7 +5332,7 @@ export function AppFlags({ values = NO_FLAG_VALUES, children }: AppFlagsProps): 
   return <FlagStoreProvider store={store}>{children}</FlagStoreProvider>;
 }
 
-=== 797 web/src/localization/de.ts
+=== 892 web/src/localization/de.ts
 export const germanCatalog = {
   navigation: {
     primary: 'Hauptnavigation',
@@ -5088,6 +5347,8 @@ export const germanCatalog = {
   },
   status: {
     unavailable: 'Der Dienst ist nicht erreichbar. Neuer Versuch um {time}.',
+    itemsFailed: 'Die Einträge konnten nicht geladen werden.',
+    retry: 'Erneut versuchen',
     crashed: 'Etwas ist schiefgelaufen',
     crashedDetail:
       'Die Seite hatte einen unerwarteten Fehler. Lade sie neu, um es erneut zu versuchen.',
@@ -5098,7 +5359,7 @@ export const germanCatalog = {
   },
 } as const;
 
-=== 695 web/src/localization/en.ts
+=== 761 web/src/localization/en.ts
 export const englishCatalog = {
   navigation: {
     primary: 'Primary',
@@ -5113,6 +5374,8 @@ export const englishCatalog = {
   },
   status: {
     unavailable: 'The service is unavailable. Retrying at {time}.',
+    itemsFailed: 'Could not load the items.',
+    retry: 'Retry',
     crashed: 'Something went wrong',
     crashedDetail: 'The page hit an unexpected error. Reload to try again.',
     reload: 'Reload',

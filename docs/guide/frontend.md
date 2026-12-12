@@ -31,6 +31,8 @@ Screens in the mobile template pass `useRouteHeadingFocus(headingRef, ready)` fr
 
 The web template's Playwright suite runs axe on every route, overlay and route state in `e2e/qa.config.ts` and fails on any WCAG 2.2 level A or AA violation. `qa-smoke` also opens every page in `STATIC_ROUTES` from `src/routes.ts` and fails on an uncaught exception or a console error. Chromium logs every 4xx or 5xx response as a console error, so the smoke has no allowlist for them: stub each API call a page makes in `qaConfig.apiStubs`. An empty state the API answers with 404 fails the smoke, so either stub it with the empty success body or have the API answer it with 200 and an empty body. The mobile template's `eslint.config.js` turns on every `eslint-plugin-react-native-a11y` rule, and `pnpm lint` allows no warnings. A product with a web or mobile client also gets `docs/accessibility-statement.md`, a German (BFSG) and English accessibility statement with `TODO(owner)` fields to fill before launch.
 
+The same suite fails each API call of a route, once with a 500 and once with a dropped connection. The page must show a `role="alert"` with a button or a link, and using it must bring the page back. `LoadFailure` in `src/app-panels.tsx` is the template's version. A separate run compares a few screens and components with committed screenshots in a pinned browser image, in light and dark. After a design change, run `pnpm test:screenshots:update` and review the changed images.
+
 The [accessibility contract](../platform/accessibility-contract.md) states what a product must meet and names the export for each rule that has shared code.
 
 ## Navigation
@@ -154,7 +156,7 @@ import { mobileApp } from '@baukit/eslint-config';
 export default mobileApp({ root: import.meta.dirname });
 ```
 
-- `webApp` is for a React app on Vite. It includes `eslint-plugin-jsx-a11y` and `no-raw-color`.
+- `webApp` is for a React app on Vite. It includes `eslint-plugin-jsx-a11y`, `no-raw-color` and `baukit/no-reloading-link`.
 - `mobileApp` is for an Expo app. It includes `eslint-plugin-react-native-a11y` and `no-raw-color`.
 - `extension` is for a browser extension and includes `eslint-plugin-jsx-a11y`.
 - `library` is for packages and tools without an app.
