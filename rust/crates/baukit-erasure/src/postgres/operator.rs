@@ -5,7 +5,7 @@ use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use super::PostgresErasureStore;
-use crate::hash::OPERATOR_KEY_DOMAIN;
+use crate::hash::{OPERATOR_KEY_DOMAIN, active_hash};
 use crate::metrics::Step;
 use crate::store::validate_subject;
 use crate::{
@@ -29,7 +29,8 @@ where
     /// # Errors
     ///
     /// [`ErasureError::Configuration`] for an empty subject, [`ErasureError::InvalidSubject`]
-    /// for any other subject the kernel rejects, [`ErasureError::Database`] or
+    /// for any other subject the kernel rejects, [`ErasureError::HashKeys`] when the hash keys do
+    /// not load, [`ErasureError::Database`] or
     /// [`ErasureError::Jobs`] when writing the fence or queueing identity deletion fails, and
     /// [`ErasureError::Receipt`] when the outcome cannot be serialized or decoded.
     #[tracing::instrument(name = "erasure step", skip_all, fields(step = Step::OperatorFence.as_str()), err(level = "debug"))]
@@ -46,11 +47,14 @@ where
             operation_id: Uuid::now_v7(),
             completed_at: None,
         };
-        let key_hash = store
-            .keys
-            .hash(OPERATOR_KEY_DOMAIN, &outcome.operation_id.to_string());
+        let keys = store.opened_keys(transaction).await?;
+        let key_hash = active_hash(
+            &keys,
+            OPERATOR_KEY_DOMAIN,
+            &outcome.operation_id.to_string(),
+        )?;
         store
-            .insert_operation(transaction, subject, &key_hash, &outcome)
+            .insert_operation(transaction, &keys, subject, &key_hash, &outcome)
             .await?;
         let action = AuditAction::SubjectErased {
             account: subject,

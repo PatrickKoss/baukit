@@ -239,3 +239,31 @@ async fn the_migration_applies_twice_and_allows_one_active_key() -> Result<(), T
     assert_eq!(constraint, Some("baukit_data_keys_one_active"));
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_lookup_sees_the_keys_of_its_connection_and_takes_no_other_one() -> Result<(), TestError>
+{
+    let (fixture, pool) = database().await?;
+    let first = instance(&pool, root(1));
+    first.rotation.start(PassTime::At(at(0))).await?;
+    let single = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(Duration::from_secs(1))
+        .connect(fixture.connection_url())
+        .await?;
+    let stale = instance(&single, root(1));
+    stale.keys.refresh().await?;
+
+    let mut transaction = single.begin().await?;
+    let before = stale.keys.lookup_keys_on(&mut transaction).await?;
+    assert_eq!(before.versions().collect::<Vec<_>>(), [1]);
+    first.keys.request_rotation().await?;
+    for seconds in [0, FIVE_MINUTES] {
+        first.rotation.pass(PassTime::At(at(seconds))).await?;
+    }
+    let after = stale.keys.lookup_keys_on(&mut transaction).await?;
+    assert_eq!(after.versions().collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(after.active_version(), 2);
+    Ok(())
+}

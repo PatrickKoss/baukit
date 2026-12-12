@@ -139,19 +139,57 @@ with column privileges needs `GRANT UPDATE (erased_at) ON erasure_fences` in
 addition to its existing fence privileges, or the second erasure of a subject
 fails.
 
-## Subject hash key
+Copy `POSTGRES_HASH_KEYS_MIGRATION_SQL` (0005) after 0004 and after `0001_baukit_data_keys.sql`
+of `baukit-credential-vault`. Each fence and operation then names the key that hashed it. The
+migration fails while a row from before exists, because its fence would stop blocking. See
+[managed data keys](../../../docs/migrations/managed-data-keys.md#erasure-fences). An application
+role needs `DELETE` on `erasure_fences` and the privileges of the key tables.
 
-Keep the hash key in `baukit_config::Secret<String>`.
-Use at least 32 random bytes and keep that key stable across deployments. Losing
-or replacing it breaks receipt authorization and fences.
+## Hash keys
 
-To rotate the subject hash key, build the store with
-`PostgresErasureStore::with_retired_keys(pool, new_key, vec![old_key])`. Lookups match
-both keys. Every locked access moves that subject's fence and operations to the new key.
-Call `rehash_subjects` with the erased subjects you know about, for example from the
-provider's audit log, then drop the old key. A subject that was never rehashed loses its
-fence when its old key goes. Idempotency keys stay readable under the old key until it is
-dropped, so keep it for at least the client retry window.
+The store keeps subjects and idempotency keys as keyed hashes. The keys are the ring
+`erasure_hashes` of [managed keys](../baukit-credential-vault/README.md#managed-keys), so the
+configuration holds only the root key that wraps them.
+
+```rust,no_run
+use baukit_credential_vault::managed::{
+    KeyChangeLog, ManagedKeyError, PassTime, PostgresKeyRingStep, RootKey,
+};
+use baukit_erasure::{ErasureHashKeys, PostgresErasureStore};
+
+async fn store<L: KeyChangeLog<PostgresKeyRingStep>>(
+    pool: sqlx::PgPool,
+    root: RootKey,
+    log: L,
+) -> Result<PostgresErasureStore, ManagedKeyError> {
+    let keys = ErasureHashKeys::new(pool.clone(), root)?;
+    let rotation = keys.rotation(log)?;
+    rotation.start(PassTime::StoreClock).await?;
+    // Run `rotation.run` and `rotation.run_refresh` under the product's supervisor.
+    Ok(PostgresErasureStore::new(pool, keys))
+}
+```
+
+Every instance calls `start` before its first erasure, guarded write or fence check. Without a
+key, or with a key that the root key does not open, these return `ErasureError::HashKeys`. They
+never report a subject as not fenced.
+
+A hash cannot move to another key, because the row does not hold its subject. So this ring
+rotates only on request, with `ManagedKeys::request_rotation`, and three rules make that safe:
+
+- A lookup reads the ring in its own transaction and searches the hashes under every key. A
+  fence blocks on an instance whose cache predates the rotation.
+- The advisory locks take an unkeyed digest, so instances with different keys wait for each
+  other. One idempotency key stays one operation.
+- A new erasure of a subject replaces its fence with one under the active key. Old operations
+  keep their hash.
+
+The rotation deletes an old key only when no fence and no operation names it, and a foreign key
+refuses any other delete. Fences do not expire, so expect an old key to stay for years. This
+crate deletes no fence and no operation. A product that purges them frees their key.
+
+`PostgresErasureStore::subject_hashes` returns the hash of a subject under every key, for SQL of
+your own. Compare with `subject_hash = ANY($1)`.
 
 ## Identity deletion worker
 

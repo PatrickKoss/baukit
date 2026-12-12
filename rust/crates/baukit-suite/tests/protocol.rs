@@ -2716,8 +2716,8 @@ async fn check_suite_erasure(
         let service = baukit_erasure::ErasureService::new(
             baukit_erasure::PostgresErasureStore::new(
                 db.pool.clone(),
-                baukit_config::Secret::new("suite-erasure-key-material-32-bytes".into()),
-            )?,
+                baukit_erasure::test_support::started_hash_keys(&db.pool).await?,
+            ),
             identity_retention.clone(),
         )?;
         let receipt = erase_with_suite(

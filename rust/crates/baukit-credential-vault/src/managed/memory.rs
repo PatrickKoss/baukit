@@ -17,8 +17,8 @@ use tokio::{
 
 use super::{
     DeleteOutcome, KeyChange, KeyChangeLog, KeyRingStep, KeyRingStore, KeyState, ManagedKeyError,
-    PassTime, ResealBatch, RingKeys, RingName, RingState, RotationRequest, RowWriteError,
-    SealedRows, StoredKey,
+    ManagedKeys, PassTime, ResealBatch, RingKeys, RingName, RingState, RotationRequest,
+    RowWriteError, SealedRows, StoredKey,
 };
 use crate::EncryptedCredentials;
 
@@ -197,6 +197,18 @@ impl MemoryKeyRingStore {
             .get(ring)
             .map(|ring| Arc::clone(&ring.lock))?;
         Some(lock.lock_owned().await)
+    }
+}
+
+impl ManagedKeys<MemoryKeyRingStore> {
+    /// Every key of the ring now, as [`ManagedKeys::lookup_keys_on`] reads them from PostgreSQL.
+    ///
+    /// # Errors
+    ///
+    /// [`ManagedKeyError::NoActiveKey`] for a ring without keys and
+    /// [`ManagedKeyError::UnopenableKey`] when no root key opens a key that rows may name.
+    pub fn lookup_keys_now(&self) -> Result<RingKeys, ManagedKeyError> {
+        self.open_for_lookup(&self.store().keys(self.ring()))
     }
 }
 

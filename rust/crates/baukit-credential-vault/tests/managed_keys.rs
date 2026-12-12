@@ -8,10 +8,10 @@ use baukit_credential_vault::{
     managed::{
         DATA_KEY_AGE_SECONDS, DATA_KEY_ROTATION_OVERDUE_SECONDS, DATA_KEY_ROWS,
         DATA_KEY_STATE_CHANGES_TOTAL, DATA_KEY_UNOPENABLE_KEYS, DATA_KEY_UNOPENABLE_ROWS,
-        KeyChangeKind, KeyRotation, KeyState, ManagedKeyError, ManagedKeys, MemoryKeyChangeLog,
-        MemoryKeyRingStep, MemoryKeyRingStore, MemorySealedRows, PassTime, ResealBatch, RingKeys,
-        RingName, RootKey, RotationRequest, RotationSchedule, RowWriteError, ScheduleError,
-        SealedRows,
+        KeyChangeKind, KeyRingStep as _, KeyRingStore as _, KeyRotation, KeyState, ManagedKeyError,
+        ManagedKeys, MemoryKeyChangeLog, MemoryKeyRingStep, MemoryKeyRingStore, MemorySealedRows,
+        PassTime, ResealBatch, RingKeys, RingName, RootKey, RotationRequest, RotationSchedule,
+        RowWriteError, ScheduleError, SealedRows, StoredKey,
     },
 };
 use metrics_util::debugging::{DebugValue, DebuggingRecorder, Snapshotter};
@@ -516,6 +516,54 @@ async fn a_ring_on_request_whose_rows_stay_rotates_only_on_request_and_shows_no_
     let shown = exported(&snapshotter);
     assert_eq!(shown[DATA_KEY_ROTATION_OVERDUE_SECONDS], 0.0);
     assert!(!shown.contains_key(DATA_KEY_AGE_SECONDS));
+}
+
+#[tokio::test]
+async fn a_lookup_reads_every_key_past_a_cache_from_before_the_rotation() {
+    let (store, first) = started(1).await;
+    let stale = instance(&store, root(1));
+    assert!(matches!(
+        ManagedKeys::new(MemoryKeyRingStore::new(), ring(), root(1)).lookup_keys_now(),
+        Err(ManagedKeyError::NoActiveKey(_))
+    ));
+    stale.keys.refresh().await.expect("refresh");
+    first.keys.request_rotation().await.expect("request");
+    first.pass(0).await;
+    first.pass(DAY / 2).await;
+    let keys = stale.keys.lookup_keys_now().expect("lookup");
+    assert_eq!(keys.versions().collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(keys.active_version(), 2);
+}
+
+#[tokio::test]
+async fn a_lookup_fails_on_a_closed_key_unless_no_row_can_name_it() {
+    let (store, first) = started(1).await;
+    let other = instance(&store, root(2));
+    assert!(matches!(
+        other.keys.lookup_keys_now(),
+        Err(ManagedKeyError::NoActiveKey(_) | ManagedKeyError::UnopenableKey { .. })
+    ));
+    let mut step = store
+        .begin(&ring(), PassTime::At(at(0)))
+        .await
+        .expect("begin");
+    let prepared = StoredKey {
+        version: 2,
+        state: KeyState::Prepared,
+        wrapped: vec![7; 60],
+        state_changed_at: at(0),
+    };
+    step.insert_key(&prepared).await.expect("insert");
+    step.commit().await.expect("commit");
+    assert!(first.keys.lookup_keys_now().is_ok());
+
+    let mut step = store
+        .begin(&ring(), PassTime::At(at(0)))
+        .await
+        .expect("begin");
+    step.activate(2, at(0)).await.expect("activate");
+    step.commit().await.expect("commit");
+    assert!(first.keys.lookup_keys_now().is_err());
 }
 
 #[test]

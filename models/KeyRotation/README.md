@@ -163,7 +163,8 @@ The wait without a read on a miss: the same trace, but i2 misses every refresh d
   has to report it.
 - A ring that cannot reseal, such as the erasure hash keys. The safety properties hold for it, because they assume
   nothing about the reseal. `RetiringKeyIsDeleted` then depends on the rows going away.
-- Two rows for one subject under two hash versions.
+- Two rows for one subject under two hash versions. `baukit-erasure` prevents them with a lock that does not depend
+  on the key, and `tests/key_rotation.rs` checks it.
 
 ## Trace validation
 
