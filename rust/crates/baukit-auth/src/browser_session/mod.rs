@@ -50,11 +50,11 @@ mod idp;
 #[cfg(test)]
 mod idp_tests;
 mod login_trace;
+mod postgres_rows;
 mod rate_limit;
 #[cfg(test)]
 mod redirect_tests;
 mod router;
-mod rows;
 mod service;
 mod store;
 mod trace;
@@ -73,6 +73,7 @@ mod tests;
 
 pub use config::{BrowserSessionConfig, BrowserSessionConfigError};
 pub use idp::IdpDiscoveryError;
+pub use postgres_rows::BrowserSessionRows;
 pub use rate_limit::{
     AUTH_SESSION_ID_LIMIT, AUTH_SESSION_IP_LIMIT, BrowserSessionRateLimit,
     BrowserSessionRateLimiter, BrowserSessionRateLimits, RateLimitOutcome, RateLimitSubject,
@@ -81,7 +82,6 @@ pub use router::{
     BROWSER_SESSION_HEADER, BROWSER_SESSION_PATH_PREFIX, BrowserSessionError, BrowserSessionState,
     router,
 };
-pub use rows::BrowserSessionRows;
 pub use store::{erase_subject_browser_sessions, purge_browser_sessions};
 pub use trace::{SessionTrace, SessionTraceError};
 

@@ -89,6 +89,7 @@ struct SealedSecret {
 impl SealedRows<PostgresKeyRingStep> for SuiteSecretRows {
     type Cursor = (SuiteSecretKind, Uuid);
 
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn count_by_version(
         &self,
         step: &mut PostgresKeyRingStep,
@@ -96,6 +97,7 @@ impl SealedRows<PostgresKeyRingStep> for SuiteSecretRows {
         step.count_rows(COUNT_SQL).await
     }
 
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn reseal(
         &self,
         step: &mut PostgresKeyRingStep,

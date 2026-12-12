@@ -49,13 +49,13 @@ mod keys;
 mod memory;
 mod metrics;
 mod postgres;
+mod postgres_vault;
 mod ring;
 mod root;
 mod rotation;
 mod rows;
 mod schedule;
 mod store;
-mod vault;
 
 pub use change::{KeyChange, KeyChangeKind, KeyChangeLog};
 pub use error::{BoxError, ManagedKeyError, RowWriteError};
@@ -70,6 +70,7 @@ pub use metrics::{
     DATA_KEY_STATE_CHANGES_TOTAL, DATA_KEY_UNOPENABLE_KEYS, DATA_KEY_UNOPENABLE_ROWS,
 };
 pub use postgres::{PostgresKeyRingStep, PostgresKeyRingStore};
+pub use postgres_vault::PostgresCredentialVault;
 pub use ring::{RingKeys, RingName};
 pub use root::{RootKey, WRAPPED_KEY_LENGTH};
 pub use rotation::{KeyRotation, PassReport};
@@ -81,7 +82,6 @@ pub use store::{
     DeleteOutcome, KeyRingStep, KeyRingStore, KeyState, PassTime, RingState, RotationRequest,
     StoredKey,
 };
-pub use vault::PostgresCredentialVault;
 
 /// The reference migration for `baukit_key_rings` and `baukit_data_keys`.
 ///
