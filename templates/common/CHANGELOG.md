@@ -12,6 +12,7 @@
 - The `mutants` step keys its cached pass on the run's scope and base, so `[quality.cache] scoped = ["mutants"]` is no longer needed. Copy `scripts/gate_results.py`.
 {% endif %}{% if context.web %}- `quality.webkit_config` in `baukit.toml` names the Playwright config `webkit-repeats` runs, for critical paths that need the running stack. Copy `scripts/quality-gate.sh`.
 {% endif %}- `docs/quality-gate.md` describes every extension point, including `[quality.waits_for]` for a replaced step that must start after a product step such as `reap`. Copy it and `scripts/gate.test.py`.
+{% endif %}{% if context.mobile %}- The iOS job of `native.yml` installs Maestro 2.13.0 from its GitHub release and checks the SHA-256. It no longer pipes the unpinned installer script into a shell. Copy `.github/workflows/native.yml`.
 {% endif %}
 ## [0.43.1] - 2026-12-12
 
