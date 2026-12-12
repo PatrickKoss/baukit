@@ -330,6 +330,12 @@ Turning `canary.enabled` on for a running release makes Helm delete the chart's 
 Flagger creates its own only after the primary is ready. The API answers 404 in between. Enable the
 canary with the first install or in a maintenance window.
 
+If the first revision never gets ready, the Canary stays in `Initializing`. Flagger copied that
+revision's pod template to the primary and does not update the primary before the Canary is
+`Initialized`, so a fixed release does not reach it. Run
+`kubectl -n <namespace> delete canary <fullname>-api`, which also removes the primary, and then release
+the fix. The Helm upgrade creates the Canary again.
+
 The API ServiceMonitor sets `rollout="primary"` on series from pods whose workload label ends in
 `-primary` and `rollout="canary"` on the others. The three `MetricTemplate`s filter on
 `rollout="canary"`, so the gates see only the canary: the error budget burn against

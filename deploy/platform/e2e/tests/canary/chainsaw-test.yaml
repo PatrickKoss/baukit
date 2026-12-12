@@ -5,7 +5,7 @@ metadata:
   name: canary
 spec:
   description: >-
-    The baukit-app chart with canary.enabled hands its API Deployment to Flagger. Flagger creates
+    The baukit-app chart with canary.enabled and autoscaling.enabled hands its API Deployment to Flagger. Flagger creates
     echo-api-primary, and the ServiceMonitor labels its series rollout="primary" and the canary's
     rollout="canary". The echo counts the requests it answers, and the first new pod template gets
     requests only from the canary.traffic loadtester. It never answered a 5xx, and Flagger promotes
@@ -110,6 +110,16 @@ spec:
                     baukit.dev/workload: echo-api-primary
               status:
                 readyReplicas: 1
+        - assert:
+            resource:
+              apiVersion: autoscaling/v2
+              kind: HorizontalPodAutoscaler
+              metadata:
+                name: echo-api-primary
+              spec:
+                scaleTargetRef:
+                  kind: Deployment
+                  name: echo-api-primary
     - name: generated-route
       try:
         - script:

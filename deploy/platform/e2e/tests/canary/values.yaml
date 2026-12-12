@@ -49,6 +49,10 @@ mcp:
   resourceUrl: https://echo-canary.localhost/mcp
   issuer: https://identity.localhost
   allowedHosts: [echo-canary.localhost]
+autoscaling:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 1
 canary:
   enabled: true
   prometheusAddress: http://kube-prometheus-stack-prometheus.observability.svc.cluster.local:9090
