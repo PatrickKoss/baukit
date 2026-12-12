@@ -13,6 +13,12 @@ until the volume fills and PostgreSQL stops.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=wal-bytes expect="> 0"
+max by (namespace, pod) (cnpg_collector_pg_wal{value="size"})
+```
+
 ```bash
 kubectl -n <namespace> exec <pod> -c postgres -- psql -c \
   "select slot_name, active, pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)) from pg_replication_slots"

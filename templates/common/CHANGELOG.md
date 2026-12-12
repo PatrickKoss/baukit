@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+{% if context.backend %}- `baukit check runbooks` reports errors instead of notes, so CI fails on an alert without a runbook, a runbook without the five sections or a tagged triage block, or a broken block. Run `baukit check runbooks` and tag one First checks block in each runbook, such as ```` ```promql triage id=error-ratio expect="> 0.05" ````. Triage blocks may use only the placeholders `<service>`, `<environment>`, `<namespace>` and `<window>`.
+{% endif %}
 ## [0.43.1] - 2026-12-12
 
 {% if context.backend %}- The backend workspace requires `serde` 1.0.230, because crates.io yanked 1.0.229. Change the `serde` line in `backend/Cargo.toml` and run `cargo update -p serde`.{% endif %}
