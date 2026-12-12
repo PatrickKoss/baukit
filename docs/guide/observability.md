@@ -81,7 +81,7 @@ a request spent its time and where it failed.
 | Work | Span | Opened by |
 |---|---|---|
 | Inbound request | `http.request` with `http.route` | `baukit-http` |
-| Outbound HTTP call | `egress.request` | `baukit-egress` `GuardedClient` |
+| Outbound HTTP call or TCP tunnel | `egress.request` | `baukit-egress` `GuardedClient`, `GuardedConnector` |
 | Job attempt | `job {kind}` | the `baukit-jobs` runner |
 | Port method of an adapter, database calls included | named after the method | `#[tracing::instrument]` on the method |
 | Public service method | named after the method | `#[tracing::instrument]` on the method |

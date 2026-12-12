@@ -8,13 +8,15 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use baukit_core::capture::{CapturedBody, Cassette, Exchange};
 use url::Url;
 
-/// Where a [`GuardedClient`](crate::GuardedClient) sends its requests.
+/// Where a [`GuardedClient`](crate::GuardedClient) sends its requests and a
+/// [`GuardedConnector`](crate::GuardedConnector) opens its tunnels.
 #[derive(Clone, Debug, Default)]
 pub enum EgressTransport {
     /// The network, through the address policy and DNS pinning.
     #[default]
     Live,
-    /// Recorded answers from a cassette; nothing reaches the network.
+    /// Recorded answers from a cassette; nothing reaches the network and
+    /// every tunnel fails.
     Cassette(CassetteTransport),
 }
 
@@ -47,6 +49,8 @@ pub enum UnrecordedReason {
     Mismatch,
     /// The recorded response body was not JSON, so the cassette holds only its hash.
     OpaqueBody,
+    /// The call opens a tunnel, and a cassette holds no raw bytes.
+    Tunnel,
 }
 
 impl fmt::Display for UnrecordedReason {
@@ -55,6 +59,7 @@ impl fmt::Display for UnrecordedReason {
             Self::Exhausted => "the cassette has no further egress recording",
             Self::Mismatch => "the next recording is for another method or URL",
             Self::OpaqueBody => "the recorded response body is not JSON",
+            Self::Tunnel => "a tunnel's bytes cannot be recorded",
         })
     }
 }
