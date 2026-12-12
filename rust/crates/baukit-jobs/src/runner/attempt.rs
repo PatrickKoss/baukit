@@ -317,10 +317,25 @@ pub(super) fn lease_deadline(
     job: &ClaimedJob,
     lease_duration: Duration,
 ) -> Instant {
-    let remaining = job.locked_until.map_or(lease_duration, |until| {
-        Duration::try_from(until.duration_since(clock.now())).unwrap_or(Duration::ZERO)
-    });
-    Instant::now() + remaining.min(lease_duration)
+    Instant::now() + remaining_lease(clock, job, lease_duration)
+}
+
+fn remaining_lease(clock: &impl Clock, job: &ClaimedJob, lease_duration: Duration) -> Duration {
+    job.locked_until
+        .map_or(lease_duration, |until| {
+            Duration::try_from(until.duration_since(clock.now())).unwrap_or(Duration::ZERO)
+        })
+        .min(lease_duration)
+}
+
+/// Whether an attempt started now renews its lease before it expires. If not,
+/// [`renew_lease_until_lost`] would drop the handler at the expiry.
+pub(super) fn lease_outlasts_first_renewal(
+    clock: &impl Clock,
+    job: &ClaimedJob,
+    lease_duration: Duration,
+) -> bool {
+    remaining_lease(clock, job, lease_duration) > lease_duration / HEARTBEATS_PER_LEASE
 }
 
 /// Returns once the store reports the lease gone or no renewal succeeded before it expired.
