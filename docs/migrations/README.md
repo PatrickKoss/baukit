@@ -33,6 +33,19 @@ crates and packages your product uses.
    `backend/tests/conformance.rs`. With `--platform`, also take `tests/support/organization_hub.rs` and
    the shorter `organization_membership.rs`. Then add a row per operation of yours. Until each
    operation has a row, the test fails and names the missing ones.
+8. A product setting whose name starts with `allow_` stops the process when it is true in staging or
+   production. Search the configuration of these environments for `ALLOW_` before you deploy. Turn the
+   setting off, or register it in `config_loader` with
+   `.allow_outside_local("auth.allow_missing_azp", "<reason>")`. A product with a mobile app needs this
+   line for `auth.allow_missing_azp` if the setting is true there.
+9. Register the lists `consent.purposes`, `consent.exempt_purposes` and
+   `consent.global_privacy_control_purposes` with `environment_collection` in `config_loader`, and
+   `mcp.required_scopes` with MCP. Until then their variables fail the load.
+10. Optional: copy the tests `effective_configuration` and
+    `every_setting_loads_from_its_environment_variable` from `backend/tests/config_loader.rs`. Add
+    `baukit-config` with the `test-support` feature and `insta` to the dev-dependencies of the `-bin`
+    crate. Create the two snapshots once with `INSTA_UPDATE=always`, read them and commit them. From then on, a
+    bump that changes a default fails the test until you accept the diff.
 
 ## Upgrading 0.34 to the next release
 

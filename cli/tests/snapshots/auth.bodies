@@ -1700,7 +1700,7 @@ fn export_error(error: PortableExportError) -> ApiError {
     ApiError::internal(error)
 }
 
-=== 3353 backend/crates/snapshot-app-bin/Cargo.toml
+=== 3436 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -1746,8 +1746,10 @@ uuid.workspace = true
 jiff-sqlx.workspace = true
 baukit-erasure = { workspace = true, features = ["test-support"] }
 jsonschema = { version = "0.58.5", default-features = false }
+baukit-config = { workspace = true, features = ["test-support"] }
 baukit-sim.workspace = true
 baukit-test = { workspace = true, features = ["observability", "sqlx-postgres", "test-support"] }
+insta = "1.49.0"
 proptest = "1.12.0"
 serde_json.workspace = true
 tempfile = "3.27.0"
@@ -1891,15 +1893,24 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-=== 363 backend/crates/snapshot-app-bin/src/config.rs
+=== 766 backend/crates/snapshot-app-bin/src/config.rs
 use baukit_config::{ConfigLoader, Environment, LoadError};
 
 const PRODUCT: &str = "snapshot-app";
 
 pub fn config_loader(environment: Environment) -> Result<ConfigLoader, LoadError> {
-    Ok(ConfigLoader::new(PRODUCT, environment)?
+    let loader = ConfigLoader::new(PRODUCT, environment)?;
+    let loader = loader
         .environment_collection("auth.authorized_parties")
-        .environment_collection("auth.browser_session.redirect_uris"))
+        .environment_collection("auth.browser_session.redirect_uris")
+        .environment_collection("consent.purposes")
+        .environment_collection("consent.exempt_purposes")
+        .environment_collection("consent.global_privacy_control_purposes");
+    let loader = loader.allow_outside_local(
+        "auth.allow_missing_azp",
+        "the native app sends no Origin, so Clerk leaves azp out of its tokens",
+    );
+    Ok(loader)
 }
 
 === 3219 backend/crates/snapshot-app-bin/src/consent.rs
@@ -3772,6 +3783,175 @@ fn openapi_names_are_camel_case() {
     let document = openapi_document();
     baukit_test::assert_openapi_camel_case(&document, STANDARD_DEFINED_NAMES);
 }
+
+=== 1691 backend/tests/snapshots/config_loader__effective_changes.snap
+---
+source: tests/config_loader.rs
+expression: config.changes
+---
+# local
+
+## empty sections that change nothing
+
+[http]
+[ops]
+[rate_limit]
+[rate_limit.identity]
+[rate_limit.ip]
+[telemetry]
+[telemetry.resource]
+[shutdown]
+[startup]
+[flags]
+[auth]
+[auth.browser_session]
+[consent]
+
+## empty [database]
+
+- database = None
++ database = DatabaseConfig
++ database.url = [redacted]
++ database.credentials = Url
++ database.listen_url = None
++ database.max_connections = 10
++ database.min_connections = 1
++ database.acquire_timeout = 5s
++ database.statement_timeout = 29s
++ database.lock_timeout = 5s
++ database.idle_in_transaction_session_timeout = 60s
++ database.max_lifetime = 1800s
++ database.idle_timeout = 600s
+
+## empty [database.credentials]
+
+fails to load: failed to load configuration: missing configuration field "database.credentials.method"
+
+## empty [rate_limit.redis_credentials]
+
+fails to load: failed to load configuration: missing configuration field "rate_limit.redis_credentials.method"
+
+## empty [auth.identity_admin_client_auth]
+
+fails to load: failed to load configuration: missing configuration field "auth.identity_admin_client_auth.method"
+
+## empty [auth.browser_session.client_auth]
+
+fails to load: failed to load configuration: missing configuration field "auth.browser_session.client_auth.method"
+
+# staging, compared with local
+
+- environment = Local
+- http.hsts_max_age = None
++ environment = Staging
++ http.hsts_max_age = 31536000s
+
+Empty sections change the same as in local.
+
+# production, compared with local
+
+- environment = Local
+- http.hsts_max_age = None
++ environment = Production
++ http.hsts_max_age = 31536000s
+
+Empty sections change the same as in local.
+
+=== 3578 backend/tests/snapshots/config_loader__effective_settings.snap
+---
+source: tests/config_loader.rs
+expression: config.settings
+---
+environment = Local
+http = HttpConfig
+http.bind_address = 0.0.0.0
+http.port = 8080
+http.request_timeout = 30s
+http.body_size_limit = 2097152
+http.concurrency_limit = 1024
+http.cors_allowed_origins = []
+http.hsts_max_age = None
+ops = OpsConfig
+ops.bind_address = 0.0.0.0
+ops.port = 9090
+ops.admin_token = None
+database = None
+rate_limit = RateLimitConfig
+rate_limit.redis_url = [redacted]
+rate_limit.redis_credentials = Url
+rate_limit.redis_ca_file = None
+rate_limit.identity = RateLimitScopeConfig
+rate_limit.identity.enabled = true
+rate_limit.identity.requests_per_period = 60
+rate_limit.identity.period = 60s
+rate_limit.identity.burst = 10
+rate_limit.ip = RateLimitScopeConfig
+rate_limit.ip.enabled = true
+rate_limit.ip.requests_per_period = 6000
+rate_limit.ip.period = 60s
+rate_limit.ip.burst = 500
+rate_limit.fail_mode = Open
+rate_limit.trusted_proxy_hops = 0
+rate_limit.ipv6_prefix_len = 64
+rate_limit.key_prefix = "rl:"
+rate_limit.redis_key_namespace = ""
+telemetry = TelemetryConfig
+telemetry.otlp_endpoint = None
+telemetry.trace_sampling_ratio = 1.0
+telemetry.log_format = Auto
+telemetry.resource = TelemetryResourceConfig
+telemetry.resource.service_name = None
+telemetry.resource.service_version = None
+telemetry.resource.service_commit = None
+telemetry.resource.product = None
+shutdown = ShutdownConfig
+shutdown.drain_timeout = 35s
+startup = StartupConfig
+startup.budget = 60s
+product = ProductConfig
+product.flags = FlagsConfig
+product.flags.ofrep_url = None
+product.auth = AuthConfig
+product.auth.provider = Oidc
+product.auth.client_id = ""
+product.auth.publishable_key = ""
+product.auth.authorized_parties = []
+product.auth.allow_missing_azp = true
+product.auth.jwks_uri = None
+product.auth.issuer = "http://localhost:8081/realms/snapshot-app"
+product.auth.audience = "snapshot-app-backend"
+product.auth.identity_admin_base_url = "http://localhost:8081"
+product.auth.identity_admin_realm = "snapshot-app"
+product.auth.identity_admin_client_secret = None
+product.auth.identity_admin_client_auth = None
+product.auth.erasure_hash_key = None
+product.auth.browser_session = BrowserSessionSettings
+product.auth.browser_session.enabled = true
+product.auth.browser_session.client_id = "snapshot-app-web"
+product.auth.browser_session.client_auth = None
+product.auth.browser_session.internal_issuer = None
+product.auth.browser_session.redirect_uris[0] = "http://localhost:5173/"
+product.auth.browser_session.post_logout_redirect_uri = "http://localhost:5173/"
+product.auth.browser_session.cookie_name = "snapshot-app-session"
+product.auth.browser_session.public_api_origin = "http://localhost:8080"
+product.auth.browser_session.idle_timeout_seconds = 2592000
+product.auth.browser_session.absolute_timeout_seconds = 7776000
+product.auth.browser_session.insecure_local_cookie = false
+product.auth.browser_session.credential_keys = None
+product.auth.browser_session.ip_rate_per_minute = 30
+product.auth.browser_session.ip_rate_burst = 10
+product.auth.browser_session.session_rate_per_minute = 12
+product.auth.browser_session.session_rate_burst = 4
+product.consent = ConsentConfig
+product.consent.policy_version = "1"
+product.consent.purposes[0] = "necessary"
+product.consent.purposes[1] = "analytics"
+product.consent.purposes[2] = "sale"
+product.consent.purposes[3] = "share"
+product.consent.exempt_purposes[0] = "necessary"
+product.consent.global_privacy_control_purposes[0] = "analytics"
+product.consent.global_privacy_control_purposes[1] = "sale"
+product.consent.global_privacy_control_purposes[2] = "share"
 
 === 1839 backend/tests/support/erasure.rs
 use std::{error::Error, path::PathBuf, sync::Arc, time::Duration};

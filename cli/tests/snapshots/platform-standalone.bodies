@@ -1734,7 +1734,7 @@ tracing.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
 
-=== 2724 backend/crates/snapshot-app-bin/Cargo.toml
+=== 2807 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -1775,8 +1775,10 @@ uuid.workspace = true
 base64 = "0.22.1"
 ed25519-dalek = "3.0.0"
 jiff-sqlx.workspace = true
+baukit-config = { workspace = true, features = ["test-support"] }
 baukit-sim.workspace = true
 baukit-test = { workspace = true, features = ["observability", "sqlx-postgres", "test-support"] }
+insta = "1.49.0"
 proptest = "1.12.0"
 serde_json.workspace = true
 tempfile = "3.27.0"
@@ -2040,14 +2042,14 @@ pub fn compose_api<P: ApiPorts>(
     })
 }
 
-=== 331 backend/crates/snapshot-app-bin/src/config.rs
+=== 347 backend/crates/snapshot-app-bin/src/config.rs
 use baukit_config::{ConfigLoader, Environment, LoadError};
 
 const PRODUCT: &str = "snapshot-app";
 
 pub fn config_loader(environment: Environment) -> Result<ConfigLoader, LoadError> {
-    let loader = ConfigLoader::new(PRODUCT, environment)?
-        .environment_collection("platform.standalone_default.features");
+    let loader = ConfigLoader::new(PRODUCT, environment)?;
+    let loader = loader.environment_collection("platform.standalone_default.features");
     Ok(loader)
 }
 
@@ -3381,6 +3383,142 @@ fn openapi_names_are_camel_case() {
     let document = openapi_document();
     baukit_test::assert_openapi_camel_case(&document, STANDARD_DEFINED_NAMES);
 }
+
+=== 1387 backend/tests/snapshots/config_loader__effective_changes.snap
+---
+source: tests/config_loader.rs
+expression: config.changes
+---
+# local
+
+## empty sections that change nothing
+
+[http]
+[ops]
+[rate_limit]
+[rate_limit.identity]
+[rate_limit.ip]
+[telemetry]
+[telemetry.resource]
+[shutdown]
+[startup]
+[flags]
+[platform]
+[platform.standalone_default]
+[platform_hub]
+
+## empty [database]
+
+- database = None
++ database = DatabaseConfig
++ database.url = [redacted]
++ database.credentials = Url
++ database.listen_url = None
++ database.max_connections = 10
++ database.min_connections = 1
++ database.acquire_timeout = 5s
++ database.statement_timeout = 29s
++ database.lock_timeout = 5s
++ database.idle_in_transaction_session_timeout = 60s
++ database.max_lifetime = 1800s
++ database.idle_timeout = 600s
+
+## empty [database.credentials]
+
+fails to load: failed to load configuration: missing configuration field "database.credentials.method"
+
+## empty [rate_limit.redis_credentials]
+
+fails to load: failed to load configuration: missing configuration field "rate_limit.redis_credentials.method"
+
+# staging, compared with local
+
+- environment = Local
+- http.hsts_max_age = None
++ environment = Staging
++ http.hsts_max_age = 31536000s
+
+Empty sections change the same as in local.
+
+# production, compared with local
+
+- environment = Local
+- http.hsts_max_age = None
++ environment = Production
++ http.hsts_max_age = 31536000s
+
+Empty sections change the same as in local.
+
+=== 2201 backend/tests/snapshots/config_loader__effective_settings.snap
+---
+source: tests/config_loader.rs
+expression: config.settings
+---
+environment = Local
+http = HttpConfig
+http.bind_address = 0.0.0.0
+http.port = 8080
+http.request_timeout = 30s
+http.body_size_limit = 2097152
+http.concurrency_limit = 1024
+http.cors_allowed_origins = []
+http.hsts_max_age = None
+ops = OpsConfig
+ops.bind_address = 0.0.0.0
+ops.port = 9090
+ops.admin_token = None
+database = None
+rate_limit = RateLimitConfig
+rate_limit.redis_url = [redacted]
+rate_limit.redis_credentials = Url
+rate_limit.redis_ca_file = None
+rate_limit.identity = RateLimitScopeConfig
+rate_limit.identity.enabled = true
+rate_limit.identity.requests_per_period = 60
+rate_limit.identity.period = 60s
+rate_limit.identity.burst = 10
+rate_limit.ip = RateLimitScopeConfig
+rate_limit.ip.enabled = true
+rate_limit.ip.requests_per_period = 6000
+rate_limit.ip.period = 60s
+rate_limit.ip.burst = 500
+rate_limit.fail_mode = Open
+rate_limit.trusted_proxy_hops = 0
+rate_limit.ipv6_prefix_len = 64
+rate_limit.key_prefix = "rl:"
+rate_limit.redis_key_namespace = ""
+telemetry = TelemetryConfig
+telemetry.otlp_endpoint = None
+telemetry.trace_sampling_ratio = 1.0
+telemetry.log_format = Auto
+telemetry.resource = TelemetryResourceConfig
+telemetry.resource.service_name = None
+telemetry.resource.service_version = None
+telemetry.resource.service_commit = None
+telemetry.resource.product = None
+shutdown = ShutdownConfig
+shutdown.drain_timeout = 35s
+startup = StartupConfig
+startup.budget = 60s
+product = ProductConfig
+product.flags = FlagsConfig
+product.flags.ofrep_url = None
+product.platform = PlatformConfig
+product.platform.hub_issuer = None
+product.platform.jwks_url = None
+product.platform.product_id = ""
+product.platform.source_app = ""
+product.platform.event_type_prefix = None
+product.platform.receiver_secret = None
+product.platform.previous_receiver_secret = None
+product.platform.standalone_default = StandaloneEntitlements
+product.platform.standalone_default.tier = "free"
+product.platform.standalone_default.features = []
+product.platform_hub = PlatformHubConfig
+product.platform_hub.ticket_url = None
+product.platform_hub.service_token = None
+product.platform_hub.allow_local_http = false
+product.platform_hub.api_url = None
 
 === 1671 backend/tests/support/failing.rs
 use uuid::Uuid;

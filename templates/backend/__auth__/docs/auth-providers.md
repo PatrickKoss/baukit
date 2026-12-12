@@ -154,7 +154,9 @@ native app. `auth.allow_missing_azp`
 present `azp` must still be in the list. It defaults to
 `{{ "true" if context.mobile else "false" }}` for this product. Any Clerk
 application on the same instance can mint a token without `azp`, so leave it
-off when no native app calls the API.
+off when no native app calls the API.{% if not context.mobile %} In staging and production the
+process refuses to start with it on, until `config_loader` registers it with
+`allow_outside_local` and a reason.{% endif %}
 Clerk session tokens do not require an audience. They authenticate REST,
 while MCP uses separate OAuth access tokens. Set `mcp.oauth_client_id` for a
 dedicated OAuth client, or `mcp.required_scopes` for clients that register

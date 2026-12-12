@@ -35,6 +35,16 @@ without a row in `permissions.rs` fails, and so does a row for an operation you 
 
 The [`baukit-test` README](../../rust/crates/baukit-test/README.md) documents all three suites.
 
+### Settings that turn a check off
+
+`ConfigLoader` refuses to start in staging and production while a product setting whose name starts
+with `allow_` is true, such as `suite.allow_loopback`, `suite.allow_dev_scheme` or
+`platform_hub.allow_local_http`. `config_loader` in `crates/<product>-bin/src/config.rs` lists the
+exceptions with a reason. The template has one, `auth.allow_missing_azp`, in products with a mobile
+app. The snapshots in `backend/tests/snapshots/` show every setting per environment, so a default that
+turns weaker is a diff in review. See
+[the backend guide](backend.md#configuration).
+
 ### Composed-router tests
 
 `backend/tests/composed/` runs against the router `compose_api` returns, the one the binary serves:

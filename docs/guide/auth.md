@@ -70,7 +70,8 @@ missing or not listed fails. The list is empty by default. The environment key i
 Clerk uses the same key differently. `ClerkVerifier` compares `azp` against the list, which holds
 web origins in production and the Keycloak client IDs locally. `auth.allow_missing_azp` accepts Clerk
 tokens without `azp`, which native Clerk sessions need. The generated `config/local.toml` sets it to
-`true` only when the product has a mobile app.
+`true` only when the product has a mobile app. In a product without one, the process refuses to start
+in staging and production while the setting is true.
 
 The MCP endpoint has its own verifier and does not read this list. See [the MCP guide](mcp.md).
 
