@@ -39,6 +39,16 @@ pub enum CassetteStoreError {
         /// The directory.
         path: PathBuf,
     },
+    /// The request id is empty, too long, or holds characters other than ASCII
+    /// letters, digits, `-` and `_`.
+    #[error("request id is not usable as a cassette name")]
+    InvalidRequestId,
+    /// A cassette for this request id exists already; the store never replaces one.
+    #[error("cassette {path} exists already")]
+    Exists {
+        /// The existing cassette.
+        path: PathBuf,
+    },
     /// A cassette could not be encoded.
     #[error("cassette could not be encoded")]
     Encode(#[source] serde_json::Error),
@@ -98,40 +108,46 @@ impl CassetteStore {
     }
 
     /// The path of the cassette for `request_id`.
-    #[must_use]
-    pub fn path_for(&self, request_id: &str) -> PathBuf {
-        self.directory
-            .join(format!("{request_id}.{CASSETTE_EXTENSION}"))
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CassetteStoreError::InvalidRequestId`] when [`file_stem`] rejects it.
+    pub fn path_for(&self, request_id: &str) -> Result<PathBuf, CassetteStoreError> {
+        let stem = file_stem(request_id).ok_or(CassetteStoreError::InvalidRequestId)?;
+        Ok(self.directory.join(format!("{stem}.{CASSETTE_EXTENSION}")))
     }
 
-    /// Writes `cassette` atomically: a 0600 temporary file, synced, then renamed.
+    /// Writes `cassette` atomically: a 0600 temporary file, synced, then hard-linked
+    /// to its final name, which fails when that name exists.
     ///
     /// Purges expired cassettes first when the last purge is a day older than the
     /// cassette's `recorded_at`.
     ///
     /// # Errors
     ///
-    /// Returns [`CassetteStoreError::Encode`] or [`CassetteStoreError::Io`].
+    /// Returns [`CassetteStoreError::InvalidRequestId`] for an unusable request id,
+    /// [`CassetteStoreError::Exists`] when a cassette for the request id exists,
+    /// and [`CassetteStoreError::Encode`] or [`CassetteStoreError::Io`] otherwise.
     pub fn write(&self, cassette: &Cassette) -> Result<PathBuf, CassetteStoreError> {
+        let target = self.path_for(&cassette.header.request_id)?;
         self.purge_if_due(system_time(cassette.header.recorded_at))?;
         let text = cassette.to_ndjson().map_err(CassetteStoreError::Encode)?;
-        let target = self.path_for(&cassette.header.request_id);
-        let temporary = self.directory.join(format!(
-            ".{}.{}.tmp",
-            cassette.header.request_id,
-            uuid::Uuid::new_v4()
-        ));
-        let io_error = |source| CassetteStoreError::Io {
-            path: target.clone(),
-            source,
-        };
-        let written =
-            write_new(&temporary, text.as_bytes()).and_then(|()| fs::rename(&temporary, &target));
-        if let Err(error) = written {
-            let _already_gone = fs::remove_file(&temporary);
-            return Err(io_error(error));
+        let temporary = self
+            .directory
+            .join(format!(".{}.tmp", uuid::Uuid::new_v4()));
+        let linked = write_new(&temporary, text.as_bytes())
+            .and_then(|()| fs::hard_link(&temporary, &target));
+        let _already_gone = fs::remove_file(&temporary);
+        match linked {
+            Ok(()) => Ok(target),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                Err(CassetteStoreError::Exists { path: target })
+            }
+            Err(source) => Err(CassetteStoreError::Io {
+                path: target,
+                source,
+            }),
         }
-        Ok(target)
     }
 
     /// Deletes every cassette whose file is older than [`CASSETTE_RETENTION`] at `now`.

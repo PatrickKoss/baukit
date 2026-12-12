@@ -281,3 +281,70 @@ fn request_ids_with_path_characters_are_not_file_stems() {
     assert_eq!(file_stem("../etc/passwd"), None);
     assert_eq!(file_stem(""), None);
 }
+
+fn cassette_for(request_id: &str, marker: &str) -> Cassette {
+    Cassette {
+        header: baukit_core::capture::CassetteHeader {
+            format: baukit_core::capture::CASSETTE_FORMAT,
+            baukit_version: "test".to_owned(),
+            key_id: marker.to_owned(),
+            request_id: request_id.to_owned(),
+            subject_hash: None,
+            recorded_at: Timestamp::now(),
+        },
+        entries: Vec::new(),
+    }
+}
+
+#[test]
+fn the_store_refuses_a_request_id_that_is_no_file_stem() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let store = CassetteStore::open(directory.path(), Timestamp::now()).expect("opens");
+    for request_id in ["../escape", "a/b", "", "x.ndjson"] {
+        assert!(matches!(
+            store.path_for(request_id),
+            Err(CassetteStoreError::InvalidRequestId)
+        ));
+        assert!(matches!(
+            store.write(&cassette_for(request_id, "k")),
+            Err(CassetteStoreError::InvalidRequestId)
+        ));
+    }
+    assert!(!directory.path().with_file_name("escape.ndjson").exists());
+    assert_eq!(cassettes(directory.path()).len(), 0);
+}
+
+#[test]
+fn a_reused_request_id_keeps_the_first_cassette() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let store = CassetteStore::open(directory.path(), Timestamp::now()).expect("opens");
+    let path = store
+        .write(&cassette_for("req-1", "first"))
+        .expect("first write");
+    let error = store
+        .write(&cassette_for("req-1", "second"))
+        .expect_err("second write is refused");
+    assert!(matches!(error, CassetteStoreError::Exists { .. }));
+    let text = fs::read_to_string(&path).expect("read");
+    assert!(text.contains("\"first\"") && !text.contains("\"second\""));
+    let leftovers = fs::read_dir(directory.path()).expect("dir").count();
+    assert_eq!(leftovers, 1, "no temporary file stays behind");
+}
+
+#[tokio::test]
+async fn a_body_over_the_capture_limit_is_refused_and_not_stored() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let small = CaptureConfig {
+        max_body_bytes: 8,
+        ..config(directory.path())
+    };
+    let layer = CaptureLayer::from_config(&small, Environment::Testing)
+        .expect("starts")
+        .expect("capture is on");
+    let response = app(layer)
+        .oneshot(post_items(true))
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(cassettes(directory.path()).len(), 0);
+}
