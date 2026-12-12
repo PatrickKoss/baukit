@@ -1,6 +1,6 @@
 use std::{env, error::Error, io, net::SocketAddr, sync::Arc, time::Duration};
 
-use baukit_config::{BaukitConfig, Environment, SecretReloader};
+use baukit_config::{BaukitConfig, DatabaseConfig, Environment, SecretReloader};
 use baukit_jobs::{JobHandler, JobTrace, PostgresJobStore, WorkerRunner};
 use baukit_ops::{TrafficGate, spawn_pool_metrics_sampler};
 use baukit_runtime::{
@@ -67,16 +67,7 @@ async fn run(
     )?);
     let mut tasks = TaskSupervisor::new(shutdown.clone());
     spawn_secret_reload(&mut tasks, secrets, &shutdown);
-    let job_timeout = Duration::from_secs(config.product.worker.job_timeout_seconds);
-    let mut worker_database = database.clone();
-    worker_database.statement_timeout = job_timeout;
-    let pool = connect_database(
-        &mut tasks,
-        &worker_database,
-        config.startup.budget,
-        &shutdown,
-    )
-    .await?;
+    let pool = open_pool(&config, database, &mut tasks, &shutdown).await?;
     let pool_metrics = spawn_pool_metrics_sampler(pool.clone(), POOL_METRICS_INTERVAL)?;
 {% if context.auth_enabled %}    let data_keys =
         DataKeys::start(pool.clone(), &config.product.data_keys, config.environment).await?;
@@ -130,6 +121,18 @@ async fn run(
         .await???;
     server_result?;
     Ok(())
+}
+
+async fn open_pool(
+    config: &BaukitConfig<ProductConfig>,
+    database: &DatabaseConfig,
+    tasks: &mut TaskSupervisor,
+    shutdown: &ShutdownToken,
+) -> Result<PgPool, Box<dyn Error>> {
+    let job_timeout = Duration::from_secs(config.product.worker.job_timeout_seconds);
+    let mut database = database.clone();
+    database.statement_timeout = job_timeout;
+    Ok(connect_database(tasks, &database, config.startup.budget, shutdown).await?)
 }
 
 fn init_telemetry(
