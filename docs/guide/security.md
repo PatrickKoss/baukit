@@ -76,9 +76,28 @@ CI runs `baukit check ... patterns ... fuzz-lockfile security security-txt --roo
   section 2.5.5), and when a product whose `baukit.toml` enables `backend`, `web` or `pwa` has no
   `security.txt` at all.
 
-The owner-in-WHERE rule, `rust-sql-unscoped-by-id`, has severity `hint`. `baukit check` prints it
-only with `--verbose` and never fails on it. The cross-tenant suite is the check that catches a
-query filtered by id alone.
+### Tables without an owner
+
+`rust-sql-unscoped-by-id` fails `baukit check patterns` when a function takes an id, takes no owner and
+runs a `SELECT` or `DELETE` with `WHERE id = $1` as its only filter. Take the owner and write
+`WHERE owner_id = $1 AND id = $2`.
+
+Some tables have no owner: a catalog that every account reads, or a queue that only the worker reads.
+List them in `baukit-check.toml` with the reason:
+
+```toml
+[patterns.global-tables]
+countries = "Reference data that every account reads."
+revocation_queue = "Only the worker reads it, with the id from the job it runs."
+```
+
+The reason says why no caller can reach the row of another owner. The check fails on an entry without a
+reason and on an entry that no query needs. The entry exempts every query on the table, so do not list a
+table with an owner column because one query is safe. Put `// ast-grep-ignore: rust-sql-unscoped-by-id --
+<reason>` on that query instead.
+
+The rule does not see an `UPDATE`, a `FOR UPDATE` lock, SQL in a constant or a function that takes the
+owner and leaves it out of the query. The cross-tenant suite covers those.
 
 ### Vulnerability disclosure
 

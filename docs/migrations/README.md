@@ -28,6 +28,10 @@ crates and packages your product uses.
 6. `DatabaseConfig::url` and `listen_url` are `LiveSecret`. Read them with `url.current().expose()`, and
    build them in tests with `LiveSecret::fixed(Secret::new(url))`. Configuration files and variables do
    not change. Struct literals that do not end in `..` add `credentials: DatabaseCredentials::Url`.
+7. `baukit check patterns` fails on a `SELECT` or `DELETE` by `WHERE id = $1` alone in a function that
+   takes no owner. Add the owner to the function and the query. List a table without an owner under
+   `[patterns.global-tables]` in `baukit-check.toml` with the reason, after the CLI bump, because an older
+   CLI rejects the key. See [tables without an owner](../guide/security.md#tables-without-an-owner).
 
 ## Upgrading 0.34 to the next release
 

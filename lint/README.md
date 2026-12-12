@@ -18,7 +18,7 @@ injection. baukit ships the same rules to every product.
 | `rust-sql-include-replace` | error | `replace` or `replacen` with a slot or placeholder literal (`{x}`, `$1`, `__X__`) on SQL from `include_str!("*.sql")`, direct or let-bound |
 | `rust-sql-assert-safe` | error | `AssertSqlSafe(...)` outside tests |
 | `rust-sql-format-const` | error | `format!` with a captured `{IDENT}` and an uppercase `SELECT`, `FROM` or `WHERE` |
-| `rust-sql-unscoped-by-id` | hint | SQL literal whose only predicate is `WHERE id = $1` |
+| `rust-sql-unscoped-by-id` | error | a `SELECT` or `DELETE` literal that filters by `WHERE id = $1` alone, in a function that takes an id and neither an owner nor a transaction or connection. It skips updates, `FOR UPDATE` locks, a query that only returns the owner column, tests and the tables under `[patterns.global-tables]` in `baukit-check.toml` |
 | `rust-async-trait` | error | `#[async_trait]` outside tests; declare `fn op(&self) -> impl Future<Output = T> + Send` |
 | `rust-dyn-port` | error | `Arc<dyn T>`, `Box<dyn T>`, `&dyn T` in fields, parameters, return types and type aliases; not `*Error`, `Any`, `Fn*`, `Future`, direct elements of a `Vec`, slice or map, or method signatures in `impl Trait for Type` |
 | `rust-boxed-future` | error | `Pin<Box<dyn Future>>` or `BoxFuture` outside a trait named `Dyn*`, its impls, and an impl's `type Future` |
