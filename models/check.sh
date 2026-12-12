@@ -23,7 +23,7 @@ run_tlc() {
     log="$scratch/$spec-$(basename "$cfg" .cfg).log"
     (
         cd "$dir"
-        java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers "$workers" -deadlock \
+        java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -noGenerateSpecTE -workers "$workers" -deadlock \
             -cleanup -metadir "$scratch/states-$(basename "$cfg" .cfg)" \
             -config "$cfg" "$spec.tla"
     ) >"$log" 2>&1 || true
