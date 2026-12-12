@@ -6,7 +6,7 @@ mobile_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$mobile_dir"
 export MAESTRO_CLI_NO_ANALYTICS=1
 
-# `maestro check-syntax` takes one flow and does not print its name.
+# Before Maestro 2.13, `maestro check-syntax` takes one flow and does not print its name.
 if [[ "${1:-}" == --syntax ]]; then
   output="$(maestro check-syntax "$2" 2>&1)" || {
     echo "qa: $2: $output" >&2
