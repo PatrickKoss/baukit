@@ -1,0 +1,124 @@
+import importlib.util
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location("release_diff", ROOT / "scripts/release_diff.py")
+release_diff = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = release_diff
+SPEC.loader.exec_module(release_diff)
+
+ENVELOPE = next(f for f in release_diff.FORMATS if f.family == "events")
+
+PREVIOUS_CHANGELOG = """# Changelog
+
+## [Unreleased]
+
+## [0.43.0]
+
+- Breaking: the event envelope dropped `legacyId`.
+"""
+
+
+class PreviousTagTests(unittest.TestCase):
+    def test_picks_the_highest_version_not_the_last_in_lexical_order(self):
+        tags = ["v0.9.0", "v0.10.2", "v0.10.10", "baukit-v0.11.0", "v0.10.11-rc.1"]
+        self.assertEqual(release_diff.newest_release(tags), "v0.10.10")
+
+    def test_no_release_tag_gives_none(self):
+        self.assertIsNone(release_diff.newest_release(["nightly", "baukit-v1.0.0"]))
+
+
+class BreakingAnnouncementTests(unittest.TestCase):
+    def test_a_new_breaking_line_naming_the_format_announces_it(self):
+        current = PREVIOUS_CHANGELOG.replace(
+            "## [Unreleased]\n",
+            "## [Unreleased]\n\n- Breaking: the Event Envelope renames `sourceApp`.\n",
+        )
+        lines = release_diff.added_breaking_lines(PREVIOUS_CHANGELOG, current)
+        self.assertTrue(release_diff.announces(ENVELOPE, lines))
+
+    def test_a_breaking_line_from_an_earlier_release_does_not_count(self):
+        lines = release_diff.added_breaking_lines(PREVIOUS_CHANGELOG, PREVIOUS_CHANGELOG)
+        self.assertFalse(release_diff.announces(ENVELOPE, lines))
+
+    def test_a_breaking_line_about_another_format_does_not_count(self):
+        current = PREVIOUS_CHANGELOG + "- Breaking: the HLC vectors gain a field.\n"
+        lines = release_diff.added_breaking_lines(PREVIOUS_CHANGELOG, current)
+        self.assertFalse(release_diff.announces(ENVELOPE, lines))
+
+    def test_a_plain_line_naming_the_format_does_not_count(self):
+        current = PREVIOUS_CHANGELOG + "- The event envelope accepts `traceparent`.\n"
+        lines = release_diff.added_breaking_lines(PREVIOUS_CHANGELOG, current)
+        self.assertFalse(release_diff.announces(ENVELOPE, lines))
+
+    def test_owners_are_the_changelogs_of_every_decoder(self):
+        self.assertEqual(
+            ENVELOPE.owner_changelogs(),
+            ["rust/crates/baukit-events/CHANGELOG.md", "typescript/packages/events/CHANGELOG.md"],
+        )
+
+
+class OutcomeTests(unittest.TestCase):
+    def test_counts_passed_tests_over_every_cargo_binary(self):
+        output = "\n".join(f"test result: ok. {count} passed; 0 failed" for count in (3, 0, 4))
+        self.assertEqual(release_diff.passed_count(output, release_diff.CARGO_RESULT), 7)
+
+    def test_counts_vitest_passes(self):
+        output = " Test Files  1 passed (1)\n      Tests  89 passed (89)\n"
+        self.assertEqual(release_diff.passed_count(output, release_diff.VITEST_RESULT), 89)
+
+    def test_a_filter_that_matched_nothing_fails(self):
+        result = release_diff.outcome("previous", "cargo test", 0, 0)
+        self.assertFalse(result.passed)
+        self.assertEqual(result.detail, "ran no tests")
+
+    def test_a_failing_command_fails(self):
+        self.assertFalse(release_diff.outcome("current", "vitest", 1, 5).passed)
+
+
+class TreeDiffTests(unittest.TestCase):
+    def test_reports_added_removed_and_changed_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            previous, current = Path(directory, "previous"), Path(directory, "current")
+            for tree in (previous, current):
+                (tree / "backend").mkdir(parents=True)
+                (tree / "backend/same.rs").write_text("same")
+            (previous / "backend/main.rs").write_text("old")
+            (current / "backend/main.rs").write_text("new")
+            (previous / "gone.md").write_text("x")
+            (current / "web").mkdir()
+            (current / "web/new.ts").write_text("x")
+            changes = release_diff.tree_changes(
+                release_diff.file_digests(previous), release_diff.file_digests(current)
+            )
+        self.assertEqual(
+            changes,
+            {"Added": ["web/new.ts"], "Removed": ["gone.md"], "Changed": ["backend/main.rs"]},
+        )
+
+    def test_the_report_flags_only_unannounced_breaks(self):
+        broken = release_diff.FormatResult(
+            ENVELOPE, [release_diff.CheckResult("previous", "cargo", False, "exit 101")]
+        )
+        report = release_diff.format_report("v0.1.0", [broken], ["HLC"], None)
+        self.assertIn("UNANNOUNCED BREAK", report)
+        broken.announced = True
+        self.assertNotIn("UNANNOUNCED", release_diff.format_report("v0.1.0", [broken], [], None))
+
+
+class FormatTableTests(unittest.TestCase):
+    def test_every_check_points_at_a_file_that_exists(self):
+        for wire_format in release_diff.FORMATS:
+            self.assertTrue((ROOT / "fixtures" / wire_format.family).is_dir(), wire_format.family)
+            for check in wire_format.rust:
+                self.assertTrue((ROOT / check.source).is_file(), check.source)
+            for check in wire_format.ts:
+                path = ROOT / "typescript/packages" / check.package / check.test_file
+                self.assertTrue(path.is_file(), path)
+
+
+if __name__ == "__main__":
+    unittest.main()
