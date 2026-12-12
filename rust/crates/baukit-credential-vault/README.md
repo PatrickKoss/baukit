@@ -213,6 +213,10 @@ file. Both are `LiveSecret`s and the crate reads them on every use.
 3. Keep the old root key as the previous one until the last database backup from before the change has
    expired. A restored backup opens only with it.
 
+`baukit_key_rings.root_key_since` holds the time at which the current root key first wrapped the ring. A new
+data key does not change it. `data_key_root_key_age_seconds` exports the age, and `BaukitRootKeyTooOld` fires
+after 365 days.
+
 `baukit keys new` does the first step for a SOPS file.
 [The runbook](../../../docs/runbooks/app/root-key.md) covers leaks, restores and a lost root key.
 

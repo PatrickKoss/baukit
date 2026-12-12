@@ -6,7 +6,7 @@ The root key wraps the data keys in PostgreSQL, and the data keys seal the secre
 environment has its own root key in `deploy/gitops/<environment>/runtime-secret.enc.yaml`, Secret
 `<app>-data-keys`, as `current` and `previous`. Use this page in four cases:
 
-- [Planned change](#planned-change): the root key is older than 365 days.
+- [Planned change](#planned-change): the root key is older than 365 days. `BaukitRootKeyTooOld` fires then.
 - [Suspected leak](#suspected-leak): someone else may have the root key.
 - [Restore from an older backup](#restore-from-an-older-backup): the backup is from before the last change.
 - [Lost root key](#lost-root-key): nobody has the value any more.
@@ -18,6 +18,12 @@ and need no restart. Without the root key that wrapped them, the data keys and e
 stay closed.
 
 ## First checks
+
+How long the current root key has wrapped the data keys. `BaukitRootKeyTooOld` compares this with 365 days:
+
+```promql triage id=root-key-age expect="> 0"
+max(data_key_root_key_age_seconds{service="<service>", environment="<environment>"})
+```
 
 Which root keys the file holds, how old they are, and whether the previous one may go. This needs no private
 key:
@@ -56,6 +62,8 @@ max(data_key_unopenable_keys{service="<service>", environment="<environment>"})
    ```promql
    sum(increase(data_key_state_changes_total{service="<service>", environment="<environment>", change="rewrapped"}[1h]))
    ```
+
+   The age of the root key then starts again at zero.
 
 5. Leave `previous` as it is. It opens the backups from before the change. The next planned change replaces it.
 

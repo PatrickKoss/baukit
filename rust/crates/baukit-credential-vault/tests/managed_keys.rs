@@ -6,12 +6,12 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use baukit_credential_vault::{
     CredentialSecrets, EncryptedCredentials,
     managed::{
-        DATA_KEY_AGE_SECONDS, DATA_KEY_ROTATION_OVERDUE_SECONDS, DATA_KEY_ROWS,
-        DATA_KEY_STATE_CHANGES_TOTAL, DATA_KEY_UNOPENABLE_KEYS, DATA_KEY_UNOPENABLE_ROWS,
-        KeyChangeKind, KeyRingStep as _, KeyRingStore as _, KeyRotation, KeyState, ManagedKeyError,
-        ManagedKeys, MemoryKeyChangeLog, MemoryKeyRingStep, MemoryKeyRingStore, MemorySealedRows,
-        PassTime, ResealBatch, RingKeys, RingName, RootKey, RotationRequest, RotationSchedule,
-        RowWriteError, ScheduleError, SealedRows, StoredKey,
+        DATA_KEY_AGE_SECONDS, DATA_KEY_ROOT_KEY_AGE_SECONDS, DATA_KEY_ROTATION_OVERDUE_SECONDS,
+        DATA_KEY_ROWS, DATA_KEY_STATE_CHANGES_TOTAL, DATA_KEY_UNOPENABLE_KEYS,
+        DATA_KEY_UNOPENABLE_ROWS, KeyChangeKind, KeyRingStep as _, KeyRingStore as _, KeyRotation,
+        KeyState, ManagedKeyError, ManagedKeys, MemoryKeyChangeLog, MemoryKeyRingStep,
+        MemoryKeyRingStore, MemorySealedRows, PassTime, ResealBatch, RingKeys, RingName, RootKey,
+        RotationRequest, RotationSchedule, RowWriteError, ScheduleError, SealedRows, StoredKey,
     },
 };
 use metrics_util::debugging::{DebugValue, DebuggingRecorder, Snapshotter};
@@ -290,6 +290,30 @@ async fn a_new_root_key_wraps_every_data_key_again_and_the_old_one_can_go() {
 }
 
 #[tokio::test]
+async fn the_age_of_the_root_key_starts_again_only_when_another_root_key_wraps_the_ring() {
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let _guard = metrics::set_default_local_recorder(&recorder);
+    let age = || exported(&snapshotter)[DATA_KEY_ROOT_KEY_AGE_SECONDS] / 86_400.0;
+    let (store, one) = started(1).await;
+
+    one.pass(91 * DAY).await;
+    one.pass(92 * DAY).await;
+    assert_eq!(states(&store).last(), Some(&(2, KeyState::Active)));
+    one.pass(100 * DAY).await;
+    assert_eq!(age(), 100.0);
+
+    let both = instance(&store, replaced_root(2, 1));
+    both.pass(366 * DAY).await;
+    both.pass(376 * DAY).await;
+    assert_eq!(age(), 10.0);
+
+    let only_new = instance(&store, root(2));
+    only_new.pass(386 * DAY).await;
+    assert_eq!(age(), 20.0);
+}
+
+#[tokio::test]
 async fn a_key_that_no_root_key_opens_stops_the_pass_and_makes_no_new_key() {
     let (store, one) = started(1).await;
     one.store("row", b"secret").await;
@@ -516,6 +540,11 @@ async fn a_ring_on_request_whose_rows_stay_rotates_only_on_request_and_shows_no_
     let shown = exported(&snapshotter);
     assert_eq!(shown[DATA_KEY_ROTATION_OVERDUE_SECONDS], 0.0);
     assert!(!shown.contains_key(DATA_KEY_AGE_SECONDS));
+    assert_eq!(
+        shown[DATA_KEY_ROOT_KEY_AGE_SECONDS],
+        2_000.0 * 86_400.0,
+        "a new data key under the same root key starts no new age"
+    );
 }
 
 #[tokio::test]

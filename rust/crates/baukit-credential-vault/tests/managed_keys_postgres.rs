@@ -233,9 +233,11 @@ async fn the_migration_applies_twice_and_allows_one_active_key() -> Result<(), T
     sqlx::raw_sql(DATA_KEYS_MIGRATION_SQL)
         .execute(&pool)
         .await?;
-    sqlx::query("INSERT INTO baukit_key_rings (ring) VALUES ('credentials')")
-        .execute(&pool)
-        .await?;
+    sqlx::query(
+        "INSERT INTO baukit_key_rings (ring, root_key_since) VALUES ('credentials', now())",
+    )
+    .execute(&pool)
+    .await?;
     let insert = "INSERT INTO baukit_data_keys (ring, version, state, wrapped_key, state_changed_at) VALUES ('credentials', $1, 'active', decode(repeat('00', 60), 'hex'), now())";
     sqlx::query(insert).bind(1).execute(&pool).await?;
     let second = sqlx::query(insert).bind(2).execute(&pool).await;

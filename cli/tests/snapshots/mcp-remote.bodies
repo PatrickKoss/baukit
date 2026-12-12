@@ -3510,7 +3510,7 @@ WHERE operation.state = 'failed'
     AND job.status IN ('pending', 'running')
     AND lower(job.payload->>'operationId') = operation.id::text;
 
-=== 1154 backend/migrations/0021_baukit_data_keys.sql
+=== 1195 backend/migrations/0021_baukit_data_keys.sql
 -- Data keys of every ring, wrapped by the root key. See baukit-credential-vault/README.md.
 --
 -- Every table with a secret sealed by a ring references its key, so that a key in use cannot go away:
@@ -3521,7 +3521,8 @@ SET statement_timeout = '1min';
 
 CREATE TABLE IF NOT EXISTS baukit_key_rings (
     ring text PRIMARY KEY CHECK (ring ~ '^[a-z][a-z0-9_]{0,62}$'),
-    rotation_requested boolean NOT NULL DEFAULT false
+    rotation_requested boolean NOT NULL DEFAULT false,
+    root_key_since timestamptz NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS baukit_data_keys (
@@ -3701,7 +3702,7 @@ CREATE INDEX IF NOT EXISTS erasure_operations_hash_key_idx
 CREATE INDEX IF NOT EXISTS erasure_fences_hash_key_idx
     ON erasure_fences (ring, key_version);
 
-=== 2616 backend/tests/browser_session_erasure.rs
+=== 2639 backend/tests/browser_session_erasure.rs
 use std::{error::Error, path::PathBuf};
 
 use baukit_erasure::ProductErasure as _;
@@ -3750,7 +3751,7 @@ async fn profile_erasure_deletes_only_the_erased_subjects_browser_sessions()
 
 async fn insert_data_key(pool: &PgPool) -> Result<(), sqlx::Error> {
     sqlx::raw_sql(
-        "INSERT INTO baukit_key_rings (ring) VALUES ('browser_sessions');
+        "INSERT INTO baukit_key_rings (ring, root_key_since) VALUES ('browser_sessions', now());
          INSERT INTO baukit_data_keys (ring, version, state, wrapped_key, state_changed_at)
          VALUES ('browser_sessions', 1, 'active', decode(repeat('00', 60), 'hex'), now());",
     )

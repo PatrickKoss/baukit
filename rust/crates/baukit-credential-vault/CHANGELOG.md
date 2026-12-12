@@ -14,6 +14,8 @@ All notable changes to `baukit-credential-vault` are documented here.
   table.
 - `ManagedKeys::lookup_keys_on` reads the whole ring on the connection of a lookup by keyed hash. It fails when a
   key that rows may name does not open.
+- `baukit_key_rings.root_key_since` holds the time at which the current root key first wrapped the ring, and
+  `data_key_root_key_age_seconds` exports its age.
 - The `test-support` feature adds `MemoryKeyRingStore`, `MemorySealedRows` and `MemoryKeyChangeLog`.
 
 ## [0.44.0] - 2026-12-12

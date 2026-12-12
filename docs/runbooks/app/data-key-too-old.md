@@ -34,7 +34,7 @@ The error that ends each pass:
 What the ring holds:
 
 ```sql
-SELECT r.rotation_requested, k.version, k.state, k.state_changed_at
+SELECT r.rotation_requested, r.root_key_since, k.version, k.state, k.state_changed_at
 FROM baukit_key_rings r JOIN baukit_data_keys k USING (ring)
 WHERE ring = '<ring>' ORDER BY k.version;
 ```

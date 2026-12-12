@@ -1539,7 +1539,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Compare with the interval of the loop. A line that keeps rising is a stuck or failing loop.",
+      "description": "Each age counts from the last success, or from the start of a loop that never succeeded. Compare it with the interval. BaukitBackgroundLoopStale fires at three intervals plus five minutes. A line that keeps rising is a stuck or failing loop.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1574,10 +1574,17 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "time() - max by (service, loop) (background_loop_last_success_timestamp_seconds{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"})",
+          "expr": "max by (service, loop) (time() - background_loop_last_success_timestamp_seconds{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"} or time() - background_loop_started_timestamp_seconds{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"})",
           "legendFormat": "{{service}} {{loop}}",
           "range": true,
           "refId": "A"
+        },
+        {
+          "editorMode": "code",
+          "expr": "max by (service, loop) (background_loop_interval_seconds{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"})",
+          "legendFormat": "{{service}} {{loop}} interval",
+          "range": true,
+          "refId": "B"
         }
       ],
       "title": "Time since a background loop succeeded",
@@ -2075,7 +2082,7 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 8,
+        "w": 6,
         "x": 0,
         "y": 137
       },
@@ -2111,6 +2118,55 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
+      "description": "Time since the data keys of the ring were first wrapped with the current root key. Every ring shows it. BaukitRootKeyTooOld fires after 365 days.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 6,
+        "y": 137
+      },
+      "id": 71,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "max by (service, ring) (data_key_root_key_age_seconds{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"})",
+          "legendFormat": "{{service}} {{ring}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Age of the root key",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
       "description": "During a rotation the rows move to the newest version. The old key is deleted once it has none.",
       "fieldConfig": {
         "defaults": {
@@ -2124,8 +2180,8 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 8,
-        "x": 8,
+        "w": 6,
+        "x": 12,
         "y": 137
       },
       "id": 69,
@@ -2173,8 +2229,8 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 8,
-        "x": 16,
+        "w": 6,
+        "x": 18,
         "y": 137
       },
       "id": 70,

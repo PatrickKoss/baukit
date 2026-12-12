@@ -8,7 +8,8 @@ SET statement_timeout = '1min';
 
 CREATE TABLE IF NOT EXISTS baukit_key_rings (
     ring text PRIMARY KEY CHECK (ring ~ '^[a-z][a-z0-9_]{0,62}$'),
-    rotation_requested boolean NOT NULL DEFAULT false
+    rotation_requested boolean NOT NULL DEFAULT false,
+    root_key_since timestamptz NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS baukit_data_keys (

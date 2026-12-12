@@ -1,7 +1,7 @@
 # ADR 0018: Stored secrets are sealed as credential vault v2 records
 
 ## Status
-Accepted, 2026-11-27.
+Accepted, 2026-11-27. Amended 2026-12-12.
 
 ## Context
 Services keep OAuth tokens, provider keys, browser sessions and suite link secrets in PostgreSQL. Anyone with write access to the table could paste a ciphertext from one row into another, or drop a field, and the first format had no way to notice.
@@ -11,7 +11,7 @@ Field-by-field sealing binds a ciphertext to its scope, key version and field na
 ## Decision
 `baukit-credential-vault` seals secrets with AES-256-GCM from a versioned keyring. The highest version writes and every listed version reads. `CredentialCipher::seal_record` and `open_record` bind each field to the scope, key version, a random per-seal `record_id` and the sorted list of all field names, under the `baukit-credential-vault/record/v2` label. Dropping, adding or renaming a field, or mixing fields from two seals, fails as `CredentialVaultError::DecryptionFailed`. `encrypt` and `decrypt` remain for v1 rows. See the [crate README](../../rust/crates/baukit-credential-vault/README.md).
 
-`baukit-auth` browser sessions, `baukit-suite` link secrets and PKCE verifiers and the credentials of `PostgresCredentialVault` are v2 records under managed data keys. The keys live in PostgreSQL, wrapped by one root key, and rotate every 90 days. Each row stores `(ring, key_version)` with a foreign key `ON DELETE RESTRICT`, so PostgreSQL refuses to delete a key that a row uses, and refuses a row whose key is gone. `SealedRows` seals the rows of older keys again in batches. `CredentialCipher::parse` remains for services that keep a keyring in their configuration.
+`baukit-auth` browser sessions, `baukit-suite` link secrets and PKCE verifiers and the credentials of `PostgresCredentialVault` are v2 records under managed data keys. The keys live in PostgreSQL, wrapped by one root key, and rotate every 90 days. Each row stores `(ring, key_version)` with a foreign key `ON DELETE RESTRICT`, so PostgreSQL refuses to delete a key that a row uses, and refuses a row whose key is gone. `SealedRows` seals the rows of older keys again in batches. [ADR 0042](0042-managed-data-keys.md) decides how the keys are made, rotated and wrapped. `CredentialCipher::parse` remains for services that keep a keyring in their configuration.
 
 ## Enforced by
 - `dropping_any_field_fails`, `substituting_a_field_from_an_earlier_seal_fails` and `truncating_below_the_tag_fails` in `rust/crates/baukit-credential-vault/src/record.rs`.
@@ -26,4 +26,4 @@ Products get tamper detection per record and key rotation with no deploy. They s
 ## History
 - 2026-11-25, `880ea9b4`: `seal_record` and `open_record` added. Before, v1 sealed every field on its own.
 - 2026-11-26, `96187ba4`: suite cleanup re-seals v1 link and request secrets.
-- 2026-12-12: managed data keys replace the configured keyrings of sessions and suite links, and the v1 read paths are gone.
+- 2026-12-12: managed data keys replace the configured keyrings of sessions and suite links, and the v1 read paths are gone. [ADR 0042](0042-managed-data-keys.md) amends this one.
