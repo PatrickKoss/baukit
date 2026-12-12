@@ -117,6 +117,24 @@ client sees its error; the pooler only cuts a server that stopped answering.
 `idle_transaction_timeout` 60 s matches `idle_in_transaction_session_timeout`.
 Keycloak connects directly and keeps its own timeouts.
 
+### No client certificates through the pooler
+
+Apps keep logging in to the pooler with a password. PgBouncer 1.26.1 does accept a
+client certificate and rejects one whose common name is not the requested role, but
+it cannot prove that identity to PostgreSQL. It opens its own server connection, and
+with the SCRAM hash that `auth_query` returns the server login fails with `wrong
+password type`. The variants in which a shared pooler worked all give the pooler a
+login as any tenant: MD5 hashes, which are enough to log in and which PostgreSQL is
+removing, a file with every tenant's clear-text password, which the CNPG `Pooler`
+cannot mount, or a `pg_ident.conf` map from the pooler's certificate to every tenant
+role. With that map, the pooler's key alone opened a direct session as a tenant. Only
+one pooler per tenant avoids this. Its `serverTLSSecret` holds that tenant's
+certificate and its `authQuery` returns no password. In a container test with the
+configuration CNPG renders, it served its own tenant and refused every other
+certificate, and its key could not log in as another tenant. That costs a `Pooler`
+per tenant, so use client certificates only on direct connections to
+`postgres-cluster-rw`.
+
 ## Synchronous replication
 
 An overlay with two or more instances sets
