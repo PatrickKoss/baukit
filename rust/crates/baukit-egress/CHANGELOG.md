@@ -4,6 +4,8 @@ All notable changes to `baukit-egress` are documented here.
 
 ## [Unreleased]
 
+- `Debug` of `EgressResponse` shows the status, the header names and the body length. It printed the body and header values, so a logged token response contained the tokens.
+
 ## [0.44.0] - 2026-12-12
 
 - `GuardedConnector::connect_tunnel` resolves, checks and dials a destination and returns the TCP stream, for a proxy that forwards `CONNECT` traffic. It uses the same allowlists, address policy, DNS pinning, circuit breaker and `egress.request` span as `GuardedClient`. Under a cassette transport it fails with `EgressError::Unrecorded` and the new reason `UnrecordedReason::Tunnel`.
