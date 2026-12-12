@@ -48,6 +48,11 @@ pub const POSTGRES_REONBOARDING_MIGRATION_SQL: &str =
 /// aborts the job's status update.
 pub const POSTGRES_OPERATION_ID_GUARD_MIGRATION_SQL: &str =
     include_str!("../migrations/0003_erasure_operation_id_guard.sql");
+/// Reference migration to copy after 0003. Requeueing a failed identity job reopens its failed
+/// operation in the same transaction, and the migration reopens failed operations whose job is
+/// already pending or running.
+pub const POSTGRES_OPERATION_REQUEUE_MIGRATION_SQL: &str =
+    include_str!("../migrations/0004_erasure_operation_requeue.sql");
 /// Durable job identifier.
 pub const IDENTITY_DELETE_JOB_TYPE: &str = "identity.account.delete";
 

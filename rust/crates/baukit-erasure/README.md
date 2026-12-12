@@ -91,8 +91,12 @@ erase requests, same-key replays, concurrent erases and identity jobs against bo
 and requires equal results and equal stored rows. The `MemoryErasureStore` docs list what
 the fake does not model.
 
-A failed operation is terminal: `complete` refuses it with `ErasureError::OperationFailed`,
-as `models/ErasureSaga` allows no step out of a failed job.
+A failed operation is one that no job will retry, and `complete` refuses it with
+`ErasureError::OperationFailed`. An operator repairs the cause and requeues the failed job
+with `PostgresJobStore::requeue_failed`. The `erasure_job_failed` trigger returns the
+operation to pending in the same transaction, so the next worker attempt can complete it.
+`MemoryErasureStore::requeue_failed_at` does both in one step. Without migration 0004 the
+operation stays failed and every requeued attempt fails again.
 
 ## Migrations
 
@@ -109,7 +113,14 @@ Copy `POSTGRES_OPERATION_ID_GUARD_MIGRATION_SQL` (0003) after 0002. It replaces
 `erasure_job_failed()` so a job payload whose `operationId` is not a UUID no
 longer aborts the job's failure update. The worker sets the operation to failed
 itself on a permanent error, a rejected payload or its last attempt, so the
-trigger is optional.
+part of the trigger that fails the operation is optional.
+
+Copy `POSTGRES_OPERATION_REQUEUE_MIGRATION_SQL` (0004) after 0003. It replaces
+`erasure_job_failed()` again, so requeueing a failed identity job returns its failed
+operation to pending. A completed operation stays completed, and a retry that the runner
+schedules changes nothing. The migration also returns failed operations to pending whose job
+is already pending or running. This trigger is required if operators requeue failed identity
+jobs.
 
 Re-erasure upserts the fence and sets `erased_at` again. An application role
 with column privileges needs `GRANT UPDATE (erased_at) ON erasure_fences` in

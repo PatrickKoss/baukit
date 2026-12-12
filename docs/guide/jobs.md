@@ -180,7 +180,8 @@ with the body `{"jobType": "<type>", "ids": ["<uuid>"]}` and the header
 `Authorization: Bearer <worker.admin_token>`. The route stays off while `worker.admin_token` is
 unset and allows 10 calls per 60 s per IP. Mount it with
 `baukit_ops::jobs_admin::requeue_failed_jobs_router` on the operations router only, never the
-public one.
+public one. A requeued `identity.account.delete` job needs the baukit-erasure migration 0004, see
+[Identity deletion jobs](#identity-deletion-jobs).
 
 ### Split job types across deployments
 
@@ -238,6 +239,13 @@ own supervisor. The generated stores call
 the outbox for repair. Apply the same builder to any store you create for maintenance. Keep the
 API deployed until pending identity deletion jobs finish. The [privacy guide](privacy.md) covers
 erasure itself.
+
+An operation is `failed` when no job will retry it, and the subject stays locked out until the
+erasure completes. Repair the cause, then [requeue the failed job](#requeue-failed-jobs). The
+`erasure_job_failed` trigger returns the operation to `pending` in the same transaction, and the
+next attempt completes it. That needs the baukit-erasure migration
+`POSTGRES_OPERATION_REQUEUE_MIGRATION_SQL` (0004). Without it the requeued job deletes the account
+but fails again, because nothing completes a failed operation.
 
 ## Deploy the worker
 

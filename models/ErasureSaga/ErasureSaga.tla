@@ -1,7 +1,9 @@
 ----------------------------- MODULE ErasureSaga -----------------------------
 \* M-06: one subject's erasure saga.
 \* Guards: rust/crates/baukit-erasure/src/keycloak.rs
+\* Guards: rust/crates/baukit-erasure/migrations/0004_erasure_operation_requeue.sql
 \* Mutant: models/ErasureSaga/ErasureSaga.tla: ` /\ Accept404 = "any"` -> ``
+\* Mutant: models/ErasureSaga/ErasureSaga.tla: `op' = "pending" /\ job' = "pending"` -> `op' = op /\ job' = "pending"`
 \* Synced: 9e8376f60b1ede4589a89ada8c29132e4b862ce6
 (* One subject's erasure: the erase transaction, the identity-deletion job
    with an inline attempt and a worker, a product request path, logins, and an
@@ -154,7 +156,7 @@ Claim ==
 \* delete_account, then complete_in_transaction + store.complete + delete job,
 \* or a failure. A retryable answer with attempts left requeues the job; a
 \* permanent one (a 404 the deleter does not accept) or the last attempt fails
-\* the job and the operation (fail_operation and the 0001 trigger).
+\* the job and the operation (fail_operation and the erasure_job_failed trigger).
 WorkerDelete(ans) ==
     /\ job = "running"
     /\ Possible(ans)
@@ -176,6 +178,17 @@ LeaseExpiry ==
        ELSE job' = "pending" /\ UNCHANGED op
     /\ UNCHANGED <<now, rows, account, erasedAt, attempts, authAt, ePc,
                    eDeleted, lockHeld, rPc, staleAdmit, crashed>>
+
+\* requeue_failed puts the failed job back to pending with zero attempts, and
+\* the erasure_job_failed trigger (0004) reopens the operation in the same
+\* transaction. The reset attempt count keeps the state space finite, so an
+\* operator may requeue any number of times.
+OperatorRequeue ==
+    /\ job = "failed" /\ op = "failed"
+    /\ op' = "pending" /\ job' = "pending"
+    /\ attempts' = 0
+    /\ UNCHANGED <<now, rows, account, erasedAt, authAt, ePc, eDeleted,
+                   lockHeld, rPc, staleAdmit, crashed>>
 
 (* ---- Product request that writes for the subject ---- *)
 
@@ -217,11 +230,11 @@ Next ==
     \/ Tick \/ Login
     \/ EraseLock \/ EraseProduct \/ EraseCommit \/ EraseCrash
     \/ \E a \in Answers : Inline(a) \/ WorkerDelete(a)
-    \/ Claim \/ LeaseExpiry
+    \/ Claim \/ LeaseExpiry \/ OperatorRequeue
     \/ RequestCheck \/ RequestWrite \/ RequestGuarded
 
 \* The job runner keeps claiming and running the job; the erase handler
-\* finishes its steps. Lease expiry and crashes are not fair.
+\* finishes its steps. Lease expiry, crashes and operator requeues are not fair.
 Fairness ==
     /\ WF_vars(Claim)
     /\ WF_vars(\E a \in Answers : WorkerDelete(a))
@@ -240,6 +253,9 @@ CompletedMeansErased ==
         /\ account = "deleted"
 
 NoStaleAdmission == ~staleAdmit
+
+\* A failed operation is one that no job will retry.
+FailedMeansNoRetry == (op = "failed") = (job = "failed")
 
 (* Liveness: every operation ends completed or failed. *)
 OperationEnds == (op = "pending") ~> (op \in {"completed", "failed"})

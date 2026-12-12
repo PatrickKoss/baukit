@@ -22,8 +22,9 @@ pub enum ErasureState {
     Pending,
     /// Product erasure and any requested provider deletion finished.
     Completed,
-    /// Terminal, as in the ErasureSaga model: nothing completes a failed operation. Operators
-    /// repair the cause and start a new erasure.
+    /// Provider deletion failed and no job will retry it, as in the ErasureSaga model. An
+    /// operator repairs the cause and requeues the failed job, which returns the operation to
+    /// [`Self::Pending`].
     Failed,
 }
 /// Safe response and replay receipt.
@@ -86,7 +87,7 @@ pub enum ErasureError {
     /// Recording the audit entry failed; the erasure rolled back.
     #[error("erasure audit entry failed")]
     Audit(#[from] AuditError),
-    /// The operation already failed. A failed operation is terminal, so it cannot complete.
+    /// The operation already failed. It can complete only after an operator requeued its job.
     #[error("erasure operation already failed")]
     OperationFailed,
 }

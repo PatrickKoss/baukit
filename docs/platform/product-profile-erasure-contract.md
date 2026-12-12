@@ -135,7 +135,8 @@ conflict.
 An asynchronous operation has an opaque erasure operation ID, receipt ID, and a
 safe status endpoint. The client persists enough non-sensitive operation state to
 resume reconciliation after a restart. Status values distinguish at least
-`pending`, `completed`, and `failed`. Completed receipts are immutable. Operators may repair failed operations and rerun their retained jobs. Status
+`pending`, `completed`, and `failed`. Completed receipts are immutable. Operators may repair the cause of a failed operation and requeue its
+retained job, which returns the operation to `pending`. Status
 lookup is authorized for the same identity and must not reveal whether another
 user's receipt exists.
 
@@ -246,6 +247,12 @@ erasure operation completes. Their pre-erasure sessions stay fenced.
 
 Copy `POSTGRES_OPERATION_ID_GUARD_MIGRATION_SQL` after 0002. It makes the
 `erasure_job_failed` trigger skip a non-UUID `operationId` instead of raising.
+
+Copy `POSTGRES_OPERATION_REQUEUE_MIGRATION_SQL` after 0003. A failed operation
+is one that no job will retry, and nothing completes it. With this migration,
+requeueing the failed job returns the operation to `pending` in the same
+transaction, and the worker can complete it. Until then every later session of
+the subject stays fenced.
 
 Pass the verified `principal.authenticated_at()` to `guard_subject`, `is_fenced`,
 `reject_fenced_subject`, and `ErasureService::erase`. A fenced session passes

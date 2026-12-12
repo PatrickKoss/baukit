@@ -138,7 +138,7 @@ impl<D, S: ErasureStore> IdentityDeletionHandler<D, S> {
     }
 }
 
-fn recoverable_operation_id(value: &serde_json::Value) -> Option<Uuid> {
+pub(crate) fn recoverable_operation_id(value: &serde_json::Value) -> Option<Uuid> {
     value.get("operationId")?.as_str()?.parse().ok()
 }
 

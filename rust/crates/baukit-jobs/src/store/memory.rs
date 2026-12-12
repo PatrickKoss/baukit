@@ -9,6 +9,7 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::lease::{attempt_param, lease_deadline};
+use super::requeue::validate_requeue;
 use super::validation::{bound_error, validate_job_types, validate_new_job, validate_worker_id};
 use crate::{
     ClaimedJob, EnqueueOutcome, FailureDisposition, Job, JobFailureReason, JobLease, JobStatus,
@@ -32,8 +33,9 @@ const DEFERRAL_FINAL_ATTEMPT_ERROR: &str = "deferral consumed the final attempt"
 ///   whole-second instants.
 /// - A duplicate job id is accepted as a second row. PostgreSQL rejects it with a
 ///   primary-key error, so the streams give every enqueue a fresh id.
-/// - The PostgreSQL-only inherent operations (deduplicated enqueue, requeue, cleanup,
-///   transactional variants, JobLease trace events) have no counterpart here.
+/// - The PostgreSQL-only inherent operations (deduplicated enqueue, cleanup, transactional
+///   variants, JobLease trace events) have no counterpart here. No row has a dedupe key, so
+///   [`Self::requeue_failed_at`] requeues every failed row it is given.
 ///
 /// Clones share one set of rows.
 #[derive(Clone, Debug, Default)]
@@ -73,6 +75,41 @@ impl MemoryJobStore {
         {
             row.run_after = row.run_after.min(at);
         }
+    }
+
+    /// Returns failed jobs of `job_type` among `ids` to pending, ready at `now`, like
+    /// [`crate::PostgresJobStore::requeue_failed_at`]. Ids of other types or statuses are
+    /// ignored. Returns the requeued ids in insertion order.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::InvalidInput`] for an invalid `job_type` or when `ids` is empty or
+    /// longer than [`crate::MAX_REQUEUE_BATCH_SIZE`].
+    pub fn requeue_failed_at(
+        &self,
+        job_type: &str,
+        ids: &[Uuid],
+        now: Timestamp,
+    ) -> Result<Vec<Uuid>, StoreError> {
+        validate_requeue(job_type, ids)?;
+        let mut rows = self.rows();
+        let failed = rows.iter_mut().filter(|row| {
+            row.status == JobStatus::Failed && row.job_type == job_type && ids.contains(&row.id)
+        });
+        Ok(failed
+            .map(|row| {
+                row.status = JobStatus::Pending;
+                row.attempts = 0;
+                row.deferrals = 0;
+                row.run_after = now;
+                unlock(row);
+                row.cancel_requested_at = None;
+                row.last_error = None;
+                row.failure_reason = None;
+                row.updated_at = now;
+                row.id
+            })
+            .collect())
     }
 
     /// Whether `lease` still owns a running job that has no cancellation request.
