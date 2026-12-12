@@ -6,8 +6,9 @@ import { AccessibleDialogExample } from './accessible-dialog';
 import { NavigationShell } from './navigation-shell';
 import { listItems, type Item } from './api';
 import { useItemsViewedEvent, useLocationSearch } from './app-hooks';
-import { ConsentPanel, ItemDetail, ItemList } from './app-panels';
-import { consentNoticeText, useConsent } from './consent';
+import { ConsentPanel, ItemDetail, ItemList, ItemsFailure } from './app-panels';
+import { useConsent } from './consent';
+import { ConsentNoticeText } from './consent-notice';
 import { useAuthSession, type AuthSession } from './auth-session';
 import { IdentityPanel } from './identity-panel';
 import {
@@ -39,7 +40,7 @@ function ItemsPanel({
         </p>
       ) : null}
       {partition !== undefined && items.isPending ? <p className="muted">Loading items…</p> : null}
-      {items.error === null ? null : <p className="error">{items.error.message}</p>}
+      <ItemsFailure error={items.error} onRetry={items.refetch} />
       {!session.authenticated ? (
         <p className="muted">Sign in to open your local data partition.</p>
       ) : null}
@@ -113,7 +114,7 @@ export function App(): ReactElement {
   const session = useAuthSession(useQueryClient());
   const { partition, user } = session;
   const items = useQuery(itemsQuery(partition?.subject));
-  const { consent, notice, choose } = useConsent(session.authenticated, user?.id);
+  const { consent, notice, choose, refresh } = useConsent(session.authenticated, user?.id);
   const [search, refreshSearch] = useLocationSearch();
   const searchParams = new URLSearchParams(search);
   useSignInReturn(session.authenticated, refreshSearch);
@@ -143,9 +144,11 @@ export function App(): ReactElement {
       <ItemsPanel session={session} items={items} />
       <AccessibleDialogExample />
 
-      <ConsentPanel onChoose={choose}>
+      <ConsentPanel
+        onChoose={choose}
+        notice={<ConsentNoticeText notice={notice} onRetry={refresh} />}
+      >
         Consent is {consent}. No events leave the app by default.
-        {notice === undefined ? null : <span role="status"> {consentNoticeText[notice]}</span>}
       </ConsentPanel>
     </main>
   );
