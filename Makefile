@@ -15,7 +15,7 @@ fmt: ts-fmt
 	cargo fmt --manifest-path $(RUST_MANIFEST) --all --check
 
 lint: ts-lint
-	cargo clippy --manifest-path $(RUST_MANIFEST) --all-targets -- -D warnings
+	sh scripts/ci-gate.sh --step rust-clippy
 
 test: ts-test
 	cargo test --manifest-path $(RUST_MANIFEST)

@@ -8978,7 +8978,7 @@ fi
 
 echo "migration immutability check: existing migration files are unchanged"
 
-=== 3084 scripts/check-migrations-immutable.test.sh
+=== 3225 scripts/check-migrations-immutable.test.sh
 #!/bin/sh
 set -eu
 
@@ -9056,6 +9056,10 @@ expect_failure "$migration_path" "$case_repository" "$case_base"
 create_repository staged_edit
 printf '%s\n' 'CREATE TABLE example (id bigint);' > "$case_repository/$migration_path"
 git -C "$case_repository" add "$migration_path"
+expect_failure "$migration_path" "$case_repository" "$case_base"
+
+create_repository uncommitted_delete
+rm "$case_repository/$migration_path"
 expect_failure "$migration_path" "$case_repository" "$case_base"
 
 create_repository untracked
