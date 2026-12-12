@@ -14,6 +14,12 @@ outage is minutes away.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=volume-usage expect="> 0.9"
+max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes)
+```
+
 ```bash
 kubectl -n <namespace> get pvc <pod> <pod>-wal
 kubectl -n <namespace> exec <pod> -c postgres -- df -h /var/lib/postgresql/data

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `baukit check runbooks` reports errors instead of notes. baukit's own runbooks tag a triage block each.
+
 ## [0.43.1] - 2026-12-12
 
 - The CLI requires `serde` 1.0.230, because crates.io yanked 1.0.229.

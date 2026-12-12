@@ -12,6 +12,12 @@ None yet. PostgreSQL refuses writes near 2.1 billion to prevent transaction ID w
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=xid-age expect="> 1e9"
+max by (namespace, pod, datname) (cnpg_pg_database_xid_age)
+```
+
 ```bash
 kubectl -n <namespace> exec <pod> -c postgres -- psql -d <datname> -c \
   "select relname, age(relfrozenxid) from pg_class where relkind in ('r','t','m') order by 2 desc limit 10"
