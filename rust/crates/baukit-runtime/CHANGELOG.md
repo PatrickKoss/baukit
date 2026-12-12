@@ -4,6 +4,8 @@ All notable changes to `baukit-runtime` are documented here.
 
 ## [Unreleased]
 
+- `serve_tls`, behind the off-by-default `tls` feature, serves a router over TLS with the limits, connect info and drain of `serve`. The handshake is bounded by the header read timeout, holds a connection slot and ends at shutdown. The caller builds the `rustls::ServerConfig` and picks the crypto provider.
+
 ## [0.43.1] - 2026-12-12
 
 ## [0.43.0] - 2026-12-11

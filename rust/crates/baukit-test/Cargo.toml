@@ -74,9 +74,9 @@ baukit-egress = { path = "../baukit-egress" }
 baukit-jobs = { path = "../baukit-jobs", features = ["test-support"] }
 baukit-config = { path = "../baukit-config" }
 baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
+hyper-rustls = { version = "0.27.10", default-features = false, features = ["aws-lc-rs", "rustls-native-certs"] }
 metrics.workspace = true
 metrics-exporter-prometheus.workspace = true
-rustls = { version = "0.23.45", default-features = false, features = ["std"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 url.workspace = true
