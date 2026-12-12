@@ -1899,12 +1899,171 @@
       "type": "timeseries"
     },
     {
-      "collapsed": true,
+      "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
         "y": 128
+      },
+      "id": 64,
+      "panels": [],
+      "title": "Secrets and credentials",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "Changed counts polls that published new values. Rejected counts the first failed poll of each reason.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 129
+      },
+      "id": 65,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "sum by (service, outcome) (increase(secret_reloads_total{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"}[1h]))",
+          "legendFormat": "{{service}} {{outcome}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Secret reloads (1h)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "The loop polls every 10 seconds. A line that keeps rising means that it rejects the files or is stuck.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 129
+      },
+      "id": 66,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "time() - min by (service) (secret_reload_last_success_timestamp_seconds{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"})",
+          "legendFormat": "{{service}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Time since the secret files were usable",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "A renewal makes the line jump up. Below zero the credential has expired.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 129
+      },
+      "id": 67,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "min by (service, credential) (credential_expiry_timestamp_seconds{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"}) - time()",
+          "legendFormat": "{{service}} {{credential}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Time until a loaded credential expires",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 137
       },
       "id": 57,
       "panels": [
@@ -1928,7 +2087,7 @@
             "h": 8,
             "w": 8,
             "x": 0,
-            "y": 129
+            "y": 138
           },
           "id": 37,
           "options": {
@@ -1977,7 +2136,7 @@
             "h": 8,
             "w": 8,
             "x": 8,
-            "y": 129
+            "y": 138
           },
           "id": 38,
           "options": {
@@ -2026,7 +2185,7 @@
             "h": 8,
             "w": 8,
             "x": 16,
-            "y": 129
+            "y": 138
           },
           "id": 39,
           "options": {
@@ -2082,7 +2241,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 137
+            "y": 146
           },
           "id": 40,
           "options": {
@@ -2131,7 +2290,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 137
+            "y": 146
           },
           "id": 41,
           "options": {
@@ -2170,7 +2329,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 129
+        "y": 138
       },
       "id": 58,
       "panels": [
@@ -2194,7 +2353,7 @@
             "h": 8,
             "w": 8,
             "x": 0,
-            "y": 130
+            "y": 139
           },
           "id": 42,
           "options": {
@@ -2243,7 +2402,7 @@
             "h": 8,
             "w": 8,
             "x": 8,
-            "y": 130
+            "y": 139
           },
           "id": 43,
           "options": {
@@ -2292,7 +2451,7 @@
             "h": 8,
             "w": 8,
             "x": 16,
-            "y": 130
+            "y": 139
           },
           "id": 44,
           "options": {
@@ -2331,7 +2490,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 130
+        "y": 139
       },
       "id": 59,
       "panels": [
@@ -2355,7 +2514,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 131
+            "y": 140
           },
           "id": 45,
           "options": {
@@ -2404,7 +2563,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 131
+            "y": 140
           },
           "id": 46,
           "options": {
@@ -2443,7 +2602,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 131
+        "y": 140
       },
       "id": 60,
       "panels": [
@@ -2467,7 +2626,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 132
+            "y": 141
           },
           "id": 47,
           "options": {
@@ -2516,7 +2675,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 132
+            "y": 141
           },
           "id": 48,
           "options": {
@@ -2565,7 +2724,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 140
+            "y": 149
           },
           "id": 49,
           "options": {
@@ -2614,7 +2773,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 140
+            "y": 149
           },
           "id": 50,
           "options": {
@@ -2653,7 +2812,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 132
+        "y": 141
       },
       "id": 61,
       "panels": [],
@@ -2669,7 +2828,7 @@
         "h": 12,
         "w": 24,
         "x": 0,
-        "y": 133
+        "y": 142
       },
       "id": 12,
       "options": {
@@ -2706,7 +2865,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 145
+        "y": 154
       },
       "id": 20,
       "options": {
@@ -2753,7 +2912,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 153
+        "y": 162
       },
       "id": 63,
       "options": {

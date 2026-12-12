@@ -608,6 +608,7 @@ name = "baukit-runtime"
 version = "0.44.0"
 dependencies = [
  "axum",
+ "baukit-config",
  "baukit-core",
  "baukit-telemetry",
  "hyper",
