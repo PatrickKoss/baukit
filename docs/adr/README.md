@@ -66,7 +66,7 @@ noticing. It is a candidate for a new check or for the `Proposed` status.
 | 0015 | [Every route sits inside the rate limiter and tenant SQL puts the owner in the WHERE](0015-request-admission.md) | Accepted |
 | 0016 | [All outbound HTTP goes through baukit-egress with DNS pinning](0016-outbound-http-through-egress.md) | Accepted |
 | 0017 | [Bearer tokens are verified by baukit-auth per provider profile, and Keycloak is for development only](0017-identity-providers-and-bearer-verification.md) | Amended 2026-12-12 |
-| 0018 | [Stored secrets are sealed as credential vault v2 records](0018-credential-vault-records.md) | Accepted |
+| 0018 | [Stored secrets are sealed as credential vault v2 records](0018-credential-vault-records.md) | Amended 2026-12-12 |
 | 0019 | [MCP servers are remote only, as OAuth protected resources](0019-remote-mcp-only.md) | Amended 2026-12-12 |
 | 0020 | [Durable jobs run from a PostgreSQL outbox with attempt-bound leases](0020-durable-jobs-outbox-and-leases.md) | Accepted |
 | 0021 | [Jobs carry an optional owner key so erasure can cancel and delete them](0021-job-ownership-keys-for-erasure.md) | Proposed |
@@ -90,3 +90,4 @@ noticing. It is a candidate for a new check or for the `Proposed` status.
 | 0039 | [Processes read secrets from mounted files and follow changes without a restart](0039-secret-reload.md) | Accepted |
 | 0040 | [Every OAuth client authenticates through one configurable type named after the standard methods](0040-oauth-client-authentication.md) | Accepted |
 | 0041 | [PostgreSQL and Redis logins are separate from the URL and open connections survive a rotation](0041-database-and-redis-credentials.md) | Accepted |
+| 0042 | [Data keys live in PostgreSQL, rotate in the application and are wrapped by one root key](0042-managed-data-keys.md) | Accepted |
