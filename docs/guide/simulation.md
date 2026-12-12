@@ -100,10 +100,10 @@ A third run requeues the failed job on the job store alone, and the test checks 
 stays failed.
 
 After every choice the test compares the store with a ledger of the commits it saw. An operation
-only leaves `pending` once, unless an operator requeues its job. It is failed exactly while its job is
-failed, and it completes only when the account and the job are gone. Rows written after a new login survive a replay of the first erasure and go
-with the second one. After a requeue and a provider that answers, the operation completes and the
-next login can write.
+only leaves `pending` once, unless an operator requeues its job. It is failed exactly while its job
+is failed, and it completes only when the account and the job are gone. Rows written after a new
+login survive a replay of the first erasure and go with the second one. After a requeue and a
+provider that answers, the operation completes and the next login can write.
 
 Each fault has an entry in the `Reached` list, and the test fails when a full run never reaches one
 of them. Do the same in your own simulation, or a fault that stopped happening looks like a pass.
