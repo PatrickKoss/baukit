@@ -93,6 +93,12 @@ const ownRules = {
   },
 };
 
+/** An app on a device shows the days of its user. A server or a dashboard may mean the UTC day. */
+const userDayRules = {
+  ...productionFiles,
+  rules: { 'baukit/no-utc-day': ['error', { today: true }] },
+};
+
 /** `@baukit/type-guards` declares the guards that the rule wants everyone to import. */
 const guardRules = {
   ...productionFiles,
@@ -167,6 +173,7 @@ export const kinds = {
     ...appRules(options),
     { ...productionFiles, ...reactAppRules },
     { ...productionFiles, ...reactNativeRules },
+    userDayRules,
     // Token files name their shadow levels `elevation`, like the style property the rule looks for.
     {
       ...productionFiles,

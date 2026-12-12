@@ -39,6 +39,8 @@ crates and packages your product uses.
    code gets the whole module, as in the template's `local-data.ts`. `@baukit/auth-native` now sets that
    value unless `secureStoreOptions` names another. A write over an existing iOS item keeps the old
    value, so delete the item first if installed apps must change.
+10. In mobile apps `baukit/no-utc-day` also fails on `new Date().toISOString().slice(0, 10)`. Use
+    `civilToday` from `@baukit/localization-core`.
 
 ## Upgrading 0.34 to the next release
 

@@ -74,6 +74,11 @@ the helper to use instead.
 | `baukit/stable-async-load`       | a load function that is new on every render                  | `useCallback`                          |
 | `baukit/typed-error-code`        | `new Error('some_code')` and `error.message === 'some_code'` | `CodedError`, `hasErrorCode`           |
 
+`mobileApp` sets `baukit/no-utc-day` to `{ today: true }`. The rule then also reports
+`new Date().toISOString().slice(0, 10)`, direct or through a variable, because a phone asks for the day
+of its user: use `civilToday`. The other factories leave it out, since a dashboard over daily costs or a
+release script means the UTC day.
+
 `mobileApp` also turns on `baukit/no-cast-env`. It reports `(process.env as Env).EXPO_PUBLIC_X`, which Expo
 does not inline. Write `process.env.EXPO_PUBLIC_X`.
 
