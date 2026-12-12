@@ -5554,7 +5554,7 @@ spec:
       image:
         tag: "000000000000" # web image
 
-=== 777 deploy/gitops/production/runtime-secret.enc.yaml
+=== 770 deploy/gitops/production/runtime-secret.enc.yaml
 # Replace the values, then encrypt in place for the tenant's age recipient:
 #   sops --config deploy/gitops/.sops.yaml --encrypt --in-place deploy/gitops/production/runtime-secret.enc.yaml
 # scripts/gitops-pins.py check refuses to release while a .enc.yaml file is unencrypted.
@@ -5568,7 +5568,7 @@ stringData:
   SNAPSHOT_APP__AUTH__ERASURE_HASH_KEY: REPLACE_ME
 ---
 # Root key that wraps the data keys in PostgreSQL. Generate it with: openssl rand -base64 32
-# Both keys hold the same value, except while a root key change is under way.
+# Give both keys the same value. `baukit keys new` changes them later.
 apiVersion: v1
 kind: Secret
 metadata:
@@ -5752,7 +5752,7 @@ spec:
       image:
         tag: "000000000000" # web image
 
-=== 774 deploy/gitops/testing/runtime-secret.enc.yaml
+=== 767 deploy/gitops/testing/runtime-secret.enc.yaml
 # Replace the values, then encrypt in place for the tenant's age recipient:
 #   sops --config deploy/gitops/.sops.yaml --encrypt --in-place deploy/gitops/testing/runtime-secret.enc.yaml
 # scripts/gitops-pins.py check refuses to release while a .enc.yaml file is unencrypted.
@@ -5766,7 +5766,7 @@ stringData:
   SNAPSHOT_APP__AUTH__ERASURE_HASH_KEY: REPLACE_ME
 ---
 # Root key that wraps the data keys in PostgreSQL. Generate it with: openssl rand -base64 32
-# Both keys hold the same value, except while a root key change is under way.
+# Give both keys the same value. `baukit keys new` changes them later.
 apiVersion: v1
 kind: Secret
 metadata:
