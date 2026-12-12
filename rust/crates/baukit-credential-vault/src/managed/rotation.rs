@@ -238,7 +238,7 @@ where
                         continue;
                     };
                     let wrapped = self.keys.root().wrap(self.keys.ring(), version, key)?;
-                    step.rewrap(version, &wrapped).await?;
+                    step.rewrap(version, &wrapped, at).await?;
                     changed.push((version, KeyChangeKind::Rewrapped));
                 }
             }
@@ -377,9 +377,10 @@ where
         age(active, now).checked_sub(self.schedule.rotate_after?)
     }
 
-    /// Exports age and delay. Without `rows`, a ring that cannot reseal shows no delayed deletion.
+    /// Exports ages and delay. Without `rows`, a ring that cannot reseal shows no delayed deletion.
     fn observe(&self, state: &RingState, rows: Option<&BTreeMap<i32, u64>>) {
         let ring = self.keys.ring();
+        metrics::root_key_age(ring, elapsed(state.root_key_since, state.now));
         if self.schedule.rotate_after.is_some()
             && let Some(active) = in_state(state, KeyState::Active).next()
         {
@@ -409,7 +410,12 @@ fn in_state(state: &RingState, wanted: KeyState) -> impl Iterator<Item = &Stored
     state.keys.iter().filter(move |key| key.state == wanted)
 }
 
-/// How long a key has been in its state, zero when the clock went back.
+/// How long a key has been in its state.
 fn age(key: &StoredKey, now: Timestamp) -> Duration {
-    Duration::try_from(now.duration_since(key.state_changed_at)).unwrap_or_default()
+    elapsed(key.state_changed_at, now)
+}
+
+/// The time since `since`, zero when the clock went back.
+fn elapsed(since: Timestamp, now: Timestamp) -> Duration {
+    Duration::try_from(now.duration_since(since)).unwrap_or_default()
 }

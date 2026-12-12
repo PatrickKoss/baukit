@@ -380,6 +380,52 @@ groups:
           description: 'Ring {{ $labels.ring }} in {{ $labels.service }} in {{ $labels.namespace }} has had rows or data keys that do not open for fifteen minutes. Reads of that data fail.'
           runbook_url: RUNBOOK_BASE_URL/data-key-unopenable
 
+      - alert: BaukitRootKeyTooOld
+        expr: |
+          max by (product, service, environment, namespace) (
+            data_key_root_key_age_seconds{service!=""}
+          ) > 365 * 86400
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: The root key is due for replacement
+          description: 'The same root key has wrapped data keys of {{ $labels.service }} in {{ $labels.namespace }} for {{ $value | humanizeDuration }}. Replace it once a year.'
+          runbook_url: RUNBOOK_BASE_URL/root-key
+
+      - alert: BaukitIdentityProviderUnavailable
+        expr: |
+          min by (product, service, environment, namespace) (
+            readiness_check_status{service!="", check="identity_provider_probe"}
+          ) == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: The identity provider does not accept the service
+          description: 'For ten minutes, the identity provider has refused the account deletion credential of {{ $labels.service }} in {{ $labels.namespace }} or has not answered. Account deletions wait.'
+          runbook_url: RUNBOOK_BASE_URL/identity-provider-unavailable
+
+  - name: baukit-loop-alerts
+    rules:
+      - alert: BaukitBackgroundLoopStale
+        expr: |
+          max by (product, service, environment, namespace, loop) (
+            (
+              time() - background_loop_last_success_timestamp_seconds{service!=""}
+              or
+              time() - background_loop_started_timestamp_seconds{service!=""}
+            )
+            > 3 * background_loop_interval_seconds{service!=""} + 300
+          )
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: A background loop stopped succeeding
+          description: 'Loop {{ $labels.loop }} in {{ $labels.service }} in {{ $labels.namespace }} last succeeded {{ $value | humanizeDuration }} ago, or has run that long without a success.'
+          runbook_url: RUNBOOK_BASE_URL/background-loop-stale
+
   - name: baukit-egress-alerts
     rules:
       - alert: BaukitEgressErrorRatioHigh

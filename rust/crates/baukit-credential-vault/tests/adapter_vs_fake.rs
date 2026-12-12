@@ -113,6 +113,7 @@ impl<S: KeyRingStep> KeyChangeLog<S> for NoLog {
 struct Observed {
     result: String,
     requested: bool,
+    root_key_since: Timestamp,
     keys: Vec<(i32, KeyState, usize, Timestamp)>,
     rows: Vec<Option<i32>>,
 }
@@ -254,6 +255,7 @@ where
         Ok(Observed {
             result,
             requested: state.rotation_requested,
+            root_key_since: state.root_key_since,
             keys: keys
                 .map(|key| {
                     (

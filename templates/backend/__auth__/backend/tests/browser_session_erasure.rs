@@ -46,7 +46,7 @@ async fn profile_erasure_deletes_only_the_erased_subjects_browser_sessions()
 
 async fn insert_data_key(pool: &PgPool) -> Result<(), sqlx::Error> {
     sqlx::raw_sql(
-        "INSERT INTO baukit_key_rings (ring) VALUES ('browser_sessions');
+        "INSERT INTO baukit_key_rings (ring, root_key_since) VALUES ('browser_sessions', now());
          INSERT INTO baukit_data_keys (ring, version, state, wrapped_key, state_changed_at)
          VALUES ('browser_sessions', 1, 'active', decode(repeat('00', 60), 'hex'), now());",
     )

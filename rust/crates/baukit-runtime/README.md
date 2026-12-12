@@ -216,7 +216,9 @@ configuration through its `Debug` output, so keep every secret in a
 ## Supervised loops
 
 `supervised_loop` runs a loop body on an interval until shutdown and records
-`background_loop_last_success_timestamp_seconds{loop}` after each success. A
+`background_loop_last_success_timestamp_seconds{loop}` after each success. At its start it
+records `background_loop_started_timestamp_seconds{loop}` and
+`background_loop_interval_seconds{loop}`. A
 failed iteration logs a `warn` line with the loop name and its error text at
 `debug`. An iteration that is running when shutdown begins finishes first.
 
@@ -232,8 +234,9 @@ supervised_loop(spec, &shutdown, sweep).await;
 # }
 ```
 
-The shared service dashboard shows the age of each loop's last success. Alert
-when it is older than a few intervals.
+The shared service dashboard shows the age of each loop's last success. The shipped alert
+`BaukitBackgroundLoopStale` fires when it is older than three intervals plus five minutes, also for a
+loop that never succeeded. Give a loop the interval at which it should succeed.
 
 ## Secret reload
 

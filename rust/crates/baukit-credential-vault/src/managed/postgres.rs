@@ -19,9 +19,9 @@ const LIMITS_SQL: [&str; 3] = [
     "SET LOCAL statement_timeout = '30s'",
     "SET LOCAL idle_in_transaction_session_timeout = '30s'",
 ];
-const LOCK_SQL: &str = "SELECT rotation_requested FROM baukit_key_rings WHERE ring = $1 FOR UPDATE";
-const CREATE_RING_SQL: &str =
-    "INSERT INTO baukit_key_rings (ring) VALUES ($1) ON CONFLICT (ring) DO NOTHING";
+const LOCK_SQL: &str =
+    "SELECT rotation_requested, root_key_since FROM baukit_key_rings WHERE ring = $1 FOR UPDATE";
+const CREATE_RING_SQL: &str = "INSERT INTO baukit_key_rings (ring, root_key_since) VALUES ($1, coalesce($2, clock_timestamp())) ON CONFLICT (ring) DO NOTHING";
 const CLOCK_SQL: &str = "SELECT clock_timestamp()";
 const INSERT_SQL: &str = "INSERT INTO baukit_data_keys (ring, version, state, wrapped_key, state_changed_at) VALUES ($1, $2, $3, $4, $5)";
 const CLEAR_REQUEST_SQL: &str =
@@ -30,10 +30,12 @@ const RETIRE_SQL: &str = "UPDATE baukit_data_keys SET state = 'retiring', state_
 const ACTIVATE_SQL: &str = "UPDATE baukit_data_keys SET state = 'active', state_changed_at = $3 WHERE ring = $1 AND version = $2 AND state = 'prepared'";
 const REWRAP_SQL: &str =
     "UPDATE baukit_data_keys SET wrapped_key = $3 WHERE ring = $1 AND version = $2";
+const ROOT_KEY_SINCE_SQL: &str = "UPDATE baukit_key_rings SET root_key_since = $2 WHERE ring = $1";
 const DELETE_SQL: &str =
     "DELETE FROM baukit_data_keys WHERE ring = $1 AND version = $2 AND state = 'retiring'";
 
 type KeyColumns = (i32, String, Vec<u8>, SqlTimestamp);
+type RingColumns = (bool, SqlTimestamp);
 
 /// [`KeyRingStore`] on the tables of [`DATA_KEYS_MIGRATION_SQL`](super::DATA_KEYS_MIGRATION_SQL).
 ///
@@ -66,6 +68,7 @@ pub struct PostgresKeyRingStep {
     transaction: Transaction<'static, Postgres>,
     ring: RingName,
     rotation_requested: bool,
+    root_key_since: Timestamp,
     now: Timestamp,
 }
 
@@ -110,11 +113,11 @@ impl KeyRingStore for PostgresKeyRingStore {
         ring: &RingName,
     ) -> Result<Option<RotationRequest>, ManagedKeyError> {
         let mut transaction = self.transaction().await?;
-        let locked: Option<bool> = sqlx::query_scalar(LOCK_SQL)
+        let locked: Option<RingColumns> = sqlx::query_as(LOCK_SQL)
             .bind(ring.as_str())
             .fetch_optional(&mut *transaction)
             .await?;
-        let Some(requested) = locked else {
+        let Some((requested, _)) = locked else {
             return Ok(None);
         };
         let prepared: bool = sqlx::query_scalar(PREPARED_SQL)
@@ -138,7 +141,7 @@ impl KeyRingStore for PostgresKeyRingStore {
         time: PassTime,
     ) -> Result<PostgresKeyRingStep, ManagedKeyError> {
         let mut transaction = self.transaction().await?;
-        let rotation_requested = lock(&mut transaction, ring).await?;
+        let (rotation_requested, root_key_since) = lock(&mut transaction, ring, time).await?;
         let now = match time {
             PassTime::At(at) => at,
             PassTime::StoreClock => sqlx::query_scalar::<_, SqlTimestamp>(CLOCK_SQL)
@@ -150,25 +153,35 @@ impl KeyRingStore for PostgresKeyRingStore {
             transaction,
             ring: ring.clone(),
             rotation_requested,
+            root_key_since: root_key_since.to_jiff(),
             now,
         })
     }
 }
 
-/// Locks the ring's row and returns its flag. Only the first start of a ring inserts the row.
-async fn lock(connection: &mut PgConnection, ring: &RingName) -> Result<bool, ManagedKeyError> {
-    let locked = sqlx::query_scalar(LOCK_SQL)
+/// Locks the ring's row and returns it. Only the first start of a ring inserts the row.
+async fn lock(
+    connection: &mut PgConnection,
+    ring: &RingName,
+    time: PassTime,
+) -> Result<RingColumns, ManagedKeyError> {
+    let locked = sqlx::query_as(LOCK_SQL)
         .bind(ring.as_str())
         .fetch_optional(&mut *connection)
         .await?;
-    if let Some(requested) = locked {
-        return Ok(requested);
+    if let Some(columns) = locked {
+        return Ok(columns);
     }
+    let created_at = match time {
+        PassTime::At(at) => Some(at.to_sqlx()),
+        PassTime::StoreClock => None,
+    };
     sqlx::query(CREATE_RING_SQL)
         .bind(ring.as_str())
+        .bind(created_at)
         .execute(&mut *connection)
         .await?;
-    Ok(sqlx::query_scalar(LOCK_SQL)
+    Ok(sqlx::query_as(LOCK_SQL)
         .bind(ring.as_str())
         .fetch_one(connection)
         .await?)
@@ -202,6 +215,7 @@ impl KeyRingStep for PostgresKeyRingStep {
     async fn ring(&mut self) -> Result<RingState, ManagedKeyError> {
         Ok(RingState {
             rotation_requested: self.rotation_requested,
+            root_key_since: self.root_key_since,
             keys: load(&mut self.transaction, &self.ring).await?,
             now: self.now,
         })
@@ -246,11 +260,21 @@ impl KeyRingStep for PostgresKeyRingStep {
         })
     }
 
-    async fn rewrap(&mut self, version: i32, wrapped: &[u8]) -> Result<(), ManagedKeyError> {
+    async fn rewrap(
+        &mut self,
+        version: i32,
+        wrapped: &[u8],
+        at: Timestamp,
+    ) -> Result<(), ManagedKeyError> {
         sqlx::query(REWRAP_SQL)
             .bind(self.ring.as_str())
             .bind(version)
             .bind(wrapped)
+            .execute(&mut *self.transaction)
+            .await?;
+        sqlx::query(ROOT_KEY_SINCE_SQL)
+            .bind(self.ring.as_str())
+            .bind(at.to_sqlx())
             .execute(&mut *self.transaction)
             .await?;
         Ok(())

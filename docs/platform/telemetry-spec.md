@@ -229,11 +229,14 @@ A check appears after the first `/readyz` run.
 | Metric | Type | Labels |
 |---|---|---|
 | `background_loop_last_success_timestamp_seconds` | gauge | `loop` |
+| `background_loop_started_timestamp_seconds` | gauge | `loop` |
+| `background_loop_interval_seconds` | gauge | `loop` |
 
 `baukit_runtime::supervised_loop` sets this gauge to the Unix time of each successful
-iteration. The service dashboard shows its age per loop. Alert on
-`time() - background_loop_last_success_timestamp_seconds` exceeding a few intervals of
-your loop. A failed iteration logs `background loop iteration failed` at
+iteration. When the loop starts, it sets the other two to its start time and to the interval of its
+`LoopSpec`. A loop that never succeeded has a start and no last success. The service dashboard shows the
+age per loop, and `BaukitBackgroundLoopStale` fires when the last success, or the start of a loop without
+one, is older than three intervals plus five minutes. A failed iteration logs `background loop iteration failed` at
 `warn` with `loop_name`, and its error text at `debug`.
 
 ### 2.18 Audit log (owned by `baukit-audit`)
@@ -298,6 +301,7 @@ credential only when a request needs it does not report it, because it would loo
 | Metric | Type | Labels |
 |---|---|---|
 | `data_key_age_seconds` | gauge, time since the active key of the ring became active | `ring` |
+| `data_key_root_key_age_seconds` | gauge, time since the current root key first wrapped a data key of the ring | `ring` |
 | `data_key_rotation_overdue_seconds` | gauge, how long the most delayed step of the rotation is past its due time, else 0 | `ring` |
 | `data_key_rows` | gauge, rows that the key version seals | `ring`, `version` |
 | `data_key_state_changes_total` | counter | `ring`, `change` (`created`, `prepared`, `activated`, `retired`, `rewrapped`, `deleted`) |
@@ -305,7 +309,8 @@ credential only when a request needs it does not report it, because it would loo
 | `data_key_unopenable_rows` | gauge, rows that the last reseal could not open | `ring` |
 
 The `managed-keys` feature exports them from every instance that runs the rotation, so aggregate with
-`max`, except for the counter. A ring that rotates only on request exports no age. `version` grows by one
+`max`, except for the counter. A ring that rotates only on request exports no
+`data_key_age_seconds`. It still exports the age of its root key. `version` grows by one
 per rotation and a process reports the versions that it saw, so the label stays small. A pass that fails
 updates no gauge after the failure. `background_loop_last_success_timestamp_seconds` shows that.
 

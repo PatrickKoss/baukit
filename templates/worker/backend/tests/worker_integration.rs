@@ -158,7 +158,7 @@ async fn retention_job_purges_expired_browser_sessions() -> Result<(), Box<dyn E
 
 async fn insert_data_key(pool: &sqlx::PgPool) -> Result<(), sqlx::Error> {
     sqlx::raw_sql(
-        "INSERT INTO baukit_key_rings (ring) VALUES ('browser_sessions');
+        "INSERT INTO baukit_key_rings (ring, root_key_since) VALUES ('browser_sessions', now());
          INSERT INTO baukit_data_keys (ring, version, state, wrapped_key, state_changed_at)
          VALUES ('browser_sessions', 1, 'active', decode(repeat('00', 60), 'hex'), now());",
     )

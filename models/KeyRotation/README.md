@@ -158,7 +158,9 @@ The wait without a read on a miss: the same trace, but i2 misses every refresh d
 
 ## Not modeled
 
-- Wrapping by the root key and its rotation.
+- Wrapping by the root key and its rotation. The loop wraps every key again that only the previous root key opens,
+  and sets `root_key_since` of the ring in the same transaction, under the same lock. Neither the version nor the
+  state of a key changes.
 - Rows that fail to open during the reseal. Such a row keeps its key alive, so the rotation never ends. An alert
   has to report it.
 - A ring that cannot reseal, such as the erasure hash keys. The safety properties hold for it, because they assume
