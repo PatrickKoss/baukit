@@ -220,6 +220,7 @@ step_scripts_tests() {
   python3 scripts/gate_admission.test.py
   python3 scripts/gate_sched.test.py
   python3 scripts/gate_host.test.py
+  python3 scripts/gate_main_branch.test.py
   python3 scripts/gate_locks.test.py
   python3 scripts/gate_results.test.py
   python3 scripts/gate_timing.test.py
@@ -607,8 +608,8 @@ step_proof_mutants() {
   python3 "$baukit_root/scripts/proof-mutants.py" --root backend
 }
 
-# mutants runs cargo-mutants on the branch diff when the estimate fits 60 seconds and defers to
-# the nightly workflow otherwise. mutants-full is not in --list-steps: the nightly workflow runs it.
+# mutants runs cargo-mutants on the branch diff when the estimate fits the budget and defers to the
+# nightly workflow otherwise. Without a nightly timing it tests what the budget allows. mutants-full is not in --list-steps: the nightly workflow runs it.
 step_mutants() {
   use_base_revision
   python3 scripts/mutants.py diff --base "$base_revision"
@@ -949,6 +950,7 @@ fi
 uncached_step_note() {
   if [ -z "${BAUKIT_GATE_RUN_ID:-}" ] && [ -z "${CI:-}" ]; then
     echo "gate: --step $1 neither reads nor stores the result cache; sh scripts/quality-gate.sh --only $1 does" >&2
+    python3 scripts/gate_main_branch.py
   fi
 }
 

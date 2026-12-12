@@ -4,6 +4,7 @@
 
 - `[egress.*]` entries of `data-inventory.toml` take `callers`, a list of `api`, `worker` and `migration-job`. `baukit architecture` draws each external call from those processes, with only the data classes their entries send. An entry without `callers`, or with a process the product does not run, is a line under `## Gaps` without an edge. Any other value is an error.
 - The protocols table of `docs/architecture.md` lists `JobLease` only for the processes that run jobs, `MembershipCache` only with sign-in, and `SuiteLink` only with an `[egress.suite-peer]` entry, between the callers and the peer apps. Run `make architecture` and commit the file.
+- `baukit new` writes `[quality.mutants_budget_seconds]` to `baukit.toml` for a strict product with a backend, and adds `scripts/gate_main_branch.py` and its test to strict products.
 
 ## [0.44.0] - 2026-12-12
 

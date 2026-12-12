@@ -28,6 +28,14 @@ crates and packages your product uses.
 6. `DatabaseConfig::url` and `listen_url` are `LiveSecret`. Read them with `url.current().expose()`, and
    build them in tests with `LiveSecret::fixed(Secret::new(url))`. Configuration files and variables do
    not change. Struct literals that do not end in `..` add `credentials: DatabaseCredentials::Url`.
+7. The `mutants` step of the strict gate no longer passes without testing anything when no nightly
+   timing exists. The first run tests mutants for up to 300 seconds, fails on a survivor in a
+   `kernels/` directory or a file with a Kani proof, and can fail a branch that did not touch that
+   file. Run `make mutants` before the upgrade and add the missing tests.
+   Add `[quality.mutants_budget_seconds]` to `baukit.toml` to change the budgets. Its build directory
+   `.mutants/` takes a few gigabytes.
+8. A full run of the strict gate exits 2 when `HEAD` does not contain `main` of `origin`. Run
+   `git merge origin/main` before it. `--affected`, `--only` and `--step` only warn.
 
 ## Upgrading 0.34 to the next release
 

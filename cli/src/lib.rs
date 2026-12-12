@@ -123,6 +123,8 @@ const EXPECTED_STRICT_FILES: &[&str] = &[
     "scripts/gate_host.test.py",
     "scripts/gate_locks.py",
     "scripts/gate_locks.test.py",
+    "scripts/gate_main_branch.py",
+    "scripts/gate_main_branch.test.py",
     "scripts/gate_results.py",
     "scripts/gate_results.test.py",
     "scripts/gate_sched.py",
