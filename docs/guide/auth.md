@@ -70,7 +70,8 @@ missing or not listed fails. The list is empty by default. The environment key i
 Clerk uses the same key differently. `ClerkVerifier` compares `azp` against the list, which holds
 web origins in production and the Keycloak client IDs locally. `auth.allow_missing_azp` accepts Clerk
 tokens without `azp`, which native Clerk sessions need. The generated `config/local.toml` sets it to
-`true` only when the product has a mobile app.
+`true` only when the product has a mobile app. In a product without one, the process refuses to start
+in staging and production while the setting is true.
 
 The MCP endpoint has its own verifier and does not read this list. See [the MCP guide](mcp.md).
 
@@ -115,7 +116,8 @@ browser session turned on. The other flavors get the same code with it turned of
 | --- | --- |
 | `baukit-auth` with the `browser-session` feature, and `baukit-ratelimit` with its `browser-session` feature | `backend/crates/<app>-bin/Cargo.toml` |
 | `BrowserSessionSettings` and `browser_session_router` | `backend/crates/<app>-bin/src/browser_session.rs` |
-| The session table migrations, copied from the crate | `backend/migrations/0008_baukit_auth_browser_sessions.sql`, `backend/migrations/0010_baukit_auth_browser_session_record_ids.sql` |
+| The session table migrations, copied from the crate | `backend/migrations/0008_baukit_auth_browser_sessions.sql`, `0010_baukit_auth_browser_session_record_ids.sql` and `0022` to `0024` |
+| The data keys of the sessions, their rotation and its operator route | `backend/crates/<app>-bin/src/data_keys.rs`, `backend/migrations/0021_baukit_data_keys.sql` |
 | Local settings with raised rate limits | `config/local.toml`, section `[auth.browser_session]` |
 | Chart values | `deploy/values.yaml`, section `browserSession` |
 | The web client | `web/src/auth.ts` |
@@ -130,11 +132,10 @@ Enable the feature in the crate that builds the router:
 baukit-auth = { workspace = true, features = ["browser-session"] }
 ```
 
-The feature pulls in `sqlx-postgres` and `baukit-credential-vault`. Two migrations create and extend
-the session table. The crate ships them as
-`rust/crates/baukit-auth/migrations/0002_baukit_auth_browser_sessions.sql` and
-`0003_baukit_auth_browser_session_record_ids.sql`, and exports them as
-`POSTGRES_BROWSER_SESSIONS_MIGRATION_SQL` and `POSTGRES_BROWSER_SESSION_RECORD_IDS_MIGRATION_SQL`.
+The feature pulls in `sqlx-postgres` and the managed data keys of `baukit-credential-vault`. The
+migrations `0002` to `0006` in `rust/crates/baukit-auth/migrations/` create the session table and tie
+each row to its data key. `0004` needs the tables of `0001_baukit_data_keys.sql` from
+`rust/crates/baukit-credential-vault/migrations/`.
 A generated product copies them into its own numbered sequence. When you add them by hand, follow
 the order in `rust/migrations.toml` and the rules in
 [authoring SQL migrations](../migrations/authoring-sql-migrations.md).
@@ -148,7 +149,6 @@ let mut config = BrowserSessionConfig::new(
     settings.client_id.clone(),
     settings.cookie_name.clone(),
     &settings.public_api_origin,
-    CredentialCipher::parse(&keys)?,
 )?
 .with_redirect_uris(settings.redirect_uris.iter().cloned())
 .with_idle_timeout(Duration::from_secs(settings.idle_timeout_seconds))?
@@ -157,14 +157,15 @@ let mut config = BrowserSessionConfig::new(
 .with_rate_limits(settings.rate_limits())?;
 ```
 
-`BrowserSessionState::discover(config, http, pool, limiter)` reads the IdP discovery document, and
+`BrowserSessionState::discover(config, http, pool, keys, limiter)` reads the IdP discovery document, and
 `browser_session::router(state)` returns the routes. `with_internal_issuer` points the backend at a
 realm URL that only the backend can reach, which Compose uses for `http://keycloak:8080`.
-`CredentialCipher::parse` takes the keyring that encrypts the stored tokens, written as
-`version:base64key,...`.
+`keys` are the `ManagedKeys` that encrypt the stored tokens. They live in PostgreSQL and rotate without
+a deploy. [Managed keys](../../rust/crates/baukit-credential-vault/README.md#managed-keys) describes the
+rotation, and `data_keys.rs` of a generated product runs it with `BrowserSessionRows` for the session rows.
 
 The generated settings default to a 30 day idle timeout and a 90 day absolute timeout. Outside local
-development the product refuses to start without `credential_keys` or without the shared Redis
+development the product refuses to start without `data_keys.root_key` or without the shared Redis
 rate-limit store. The rate limits from ADR 0006 are 30 requests per minute plus a burst of 10 per
 client IP, and 12 plus 4 per session. Only `config/local.toml` raises them, so end-to-end suites that
 sign in many times from one address pass.
@@ -185,21 +186,20 @@ browserSession:
   redirectUris: []
   postLogoutRedirectUri: ""
   publicApiOrigin: ""
-  credentialKeysSecretRef:
-    name: ""
-    key: keys
 ```
 
 With `enabled: true` the chart sets `AUTH__BROWSER_SESSION__ENABLED`,
 `AUTH__BROWSER_SESSION__REDIRECT_URIS`, `AUTH__BROWSER_SESSION__PUBLIC_API_ORIGIN` and, when set,
-`AUTH__BROWSER_SESSION__POST_LOGOUT_REDIRECT_URI`. It reads the keyring from the named Secret into
-`<PREFIX>__AUTH__BROWSER_SESSION__CREDENTIAL_KEYS`. `allowedOrigins` becomes
+`AUTH__BROWSER_SESSION__POST_LOGOUT_REDIRECT_URI`. `allowedOrigins` becomes
 `HTTP__CORS_ALLOWED_ORIGINS`, so the runtime Secret must not set CORS origins as well. Rendering
-fails when `allowedOrigins`, `redirectUris`, `publicApiOrigin` or the Secret name is empty. The web
+fails when `allowedOrigins`, `redirectUris` or `publicApiOrigin` is empty. The web
 and API hosts must share a registrable domain, or the backend fails at startup.
 
-Create the keyring Secret before the release. A keyring with one key looks like
-`1:<base64 of 32 random bytes>`. Add a new version in front to rotate keys.
+`dataKeys.rootKeySecretRef` names the Secret with the root key that wraps the data keys. Create it before
+the release, with the output of `openssl rand -base64 32`. The API and the worker read it as
+`<PREFIX>__DATA_KEYS__ROOT_KEY`, and with `previousKey` also as `<PREFIX>__DATA_KEYS__PREVIOUS_ROOT_KEY`.
+[Replace the root key](../../rust/crates/baukit-credential-vault/README.md#replace-the-root-key) has the
+steps of a change.
 
 ### The web client
 
@@ -291,13 +291,17 @@ During the gap:
   afterwards. A user whose sign-in failed has to start it again.
 - MCP requests answer 503 `authentication_policy_unavailable`, except for tokens in the introspection
   cache.
-- Keycloak account deletion goes on until the cached admin token runs out. After that the worker retries
-  the jobs, up to `max_attempts`.
-- Clerk and WorkOS answer a deletion with a refused API key with a 401. baukit counts that as permanent
-  and does not retry. [The erasure README](../../rust/crates/baukit-erasure/README.md) says how to rerun
-  a failed job. Rotate these keys with overlap.
-- Outside `local`, the `identity_provider` readiness check uses the deletion credential. While the
-  provider refuses it, the API pods are not ready and get no traffic.
+- Account deletions wait. The worker retries a deletion that the provider refused with a 401, up to
+  `max_attempts`. Keycloak deletions go on until the cached admin token runs out and wait after that.
+  The generated product makes 100 attempts with random delays, about 3.8 hours on average and at most
+  7.6 hours. A longer gap fails the operation, and
+  [the erasure README](../../rust/crates/baukit-erasure/README.md#identity-deletion-worker) says how to
+  rerun the job.
+- API pods that are ready stay ready. Their `identity_provider_probe` diagnostic fails, and
+  `readiness_check_status{check="identity_provider_probe"}` is `0` until the provider accepts the
+  credential again.
+- An API pod that starts in the gap does not become ready, because its `identity_provider` readiness
+  check needs one successful probe. Do not roll out during the gap. `local` skips both checks.
 
 Once the pod has the new file, the next OAuth request recovers by itself. When the provider refuses the
 client, baukit rereads the secret files and sends the request once more if the secret changed. It does
@@ -315,9 +319,10 @@ The reload does not show that the provider accepts the value. Use it once:
 
 - Sign in and reload the page for the browser session, or call an MCP tool with a fresh token for
   introspection.
-- For account deletion, check that the `identity_provider` readiness check passes. Its probe calls the
-  provider with the credential. Keycloak's deleter reuses its admin token until shortly before that
-  token expires, so wait for one token lifetime.
+- For account deletion, check that the `identity_provider_probe` diagnostic in `/readyz` passes. Each
+  API pod calls the provider with the credential every 15 seconds, and `/readyz` shows the last result.
+  Do not look at `identity_provider`, which stays green after its first success. Keycloak's deleter
+  reuses its admin token until shortly before that token expires, so wait for one token lifetime.
 - Search the logs for `OAuth client authentication failed`. The line has the `client_id`, the `method`
   and the provider's `error`. No metric counts these failures.
 - Clerk shows when each Secret Key was [last used](https://clerk.com/docs/guides/secure/rotate-api-keys),

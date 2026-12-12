@@ -84,17 +84,18 @@ class SecretFilesTest(unittest.TestCase):
                     ],
                 )
 
-    def test_only_the_api_mounts_the_session_keyring(self) -> None:
-        found = pods(
-            "browserSession.enabled=true",
-            "browserSession.allowedOrigins={https://a.example}",
-            "browserSession.redirectUris={https://a.example/}",
-            "browserSession.publicApiOrigin=https://api.example",
-            "browserSession.credentialKeysSecretRef.name=session",
-        )
-        keyring = self.mapped("session", "keys", "AUTH__BROWSER_SESSION__CREDENTIAL_KEYS")
-        self.assertEqual(secret_sources(found["api"]), [keyring])
-        self.assertEqual(secret_sources(found["worker"]), [])
+    def test_only_the_api_and_the_worker_mount_the_root_key_of_the_data_keys(self) -> None:
+        current = self.mapped("data-keys", "current", "DATA_KEYS__ROOT_KEY")
+        previous = self.mapped("data-keys", "old", "DATA_KEYS__PREVIOUS_ROOT_KEY")
+        name = "dataKeys.rootKeySecretRef.name=data-keys"
+        for settings, want in [
+            ([name], [current]),
+            ([name, "dataKeys.rootKeySecretRef.previousKey=old"], [current, previous]),
+        ]:
+            for process, spec in pods(*settings).items():
+                with self.subTest(process=process, settings=settings):
+                    expected = want if process in {"api", "worker"} else []
+                    self.assertEqual(secret_sources(spec), expected)
 
     def test_a_process_without_secrets_mounts_nothing(self) -> None:
         for process, spec in pods().items():

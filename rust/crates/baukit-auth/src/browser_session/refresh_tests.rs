@@ -1,15 +1,13 @@
 use super::*;
 
-fn stored_refresh_tokens(rows: &BTreeMap<Uuid, SessionRow>) -> Result<Vec<String>, TestError> {
-    let cipher = cipher()?;
-    rows.values()
-        .filter(|row| row.rotated_to.is_none() && row.revoked_at.is_none())
-        .map(|row| {
-            crypto::open(&cipher, row, REFRESH_TOKEN_FIELD)
-                .map(|token| token.to_string())
-                .map_err(Into::into)
-        })
-        .collect()
+async fn stored_refresh_tokens(harness: &Harness) -> Result<Vec<String>, TestError> {
+    let mut tokens = Vec::new();
+    for row in harness.store.snapshot().await.values() {
+        if row.rotated_to.is_none() && row.revoked_at.is_none() {
+            tokens.push(opened(&harness.store.keys, row, REFRESH_TOKEN_FIELD).await?);
+        }
+    }
+    Ok(tokens)
 }
 
 #[tokio::test]
@@ -18,7 +16,7 @@ async fn dropped_refresh_request_still_stores_the_rotated_token() -> TestResult 
         refresh_delay: Some(Duration::from_millis(50)),
         ..FakeIdp::default()
     };
-    let harness = harness(idp)?;
+    let harness = harness(idp).await?;
     let first = signed_in(&harness).await?;
     let dropped =
         tokio::time::timeout(Duration::from_millis(10), refreshed(&harness, &first)).await;
@@ -27,8 +25,7 @@ async fn dropped_refresh_request_still_stores_the_rotated_token() -> TestResult 
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     tokio::time::sleep(Duration::from_millis(50)).await;
-    let rows = harness.store.snapshot().await;
-    assert_eq!(stored_refresh_tokens(&rows)?, ["refresh-1"]);
+    assert_eq!(stored_refresh_tokens(&harness).await?, ["refresh-1"]);
     let replay = refreshed(&harness, &first).await?;
     assert_eq!(replay.status, StatusCode::OK);
     assert_eq!(replay.body["accessToken"], "access-1");
@@ -37,21 +34,20 @@ async fn dropped_refresh_request_still_stores_the_rotated_token() -> TestResult 
 
 #[tokio::test]
 async fn failed_commit_after_rotation_retries_with_the_new_token() -> TestResult {
-    let harness = harness(FakeIdp::default())?;
+    let harness = harness(FakeIdp::default()).await?;
     let first = signed_in(&harness).await?;
     harness.store.failing_commits.store(1, Ordering::SeqCst);
     let refreshed = refreshed(&harness, &first).await?;
     assert_eq!(refreshed.status, StatusCode::OK);
     assert_eq!(refreshed.body["accessToken"], "access-1");
-    let rows = harness.store.snapshot().await;
-    assert_eq!(stored_refresh_tokens(&rows)?, ["refresh-1"]);
+    assert_eq!(stored_refresh_tokens(&harness).await?, ["refresh-1"]);
     assert_eq!(harness.idp.refresh_count(), 1);
     Ok(())
 }
 
 #[tokio::test]
 async fn refresh_response_carries_relative_expiry() -> TestResult {
-    let harness = harness(FakeIdp::default())?;
+    let harness = harness(FakeIdp::default()).await?;
     let first = signed_in(&harness).await?;
     let refreshed = refreshed(&harness, &first).await?;
     assert_eq!(refreshed.body["expiresIn"], ACCESS_LIFETIME.as_secs());
@@ -63,7 +59,7 @@ async fn refresh_response_carries_relative_expiry() -> TestResult {
 
 #[tokio::test]
 async fn exchange_ends_the_previous_cookie_family() -> TestResult {
-    let harness = harness(FakeIdp::default())?;
+    let harness = harness(FakeIdp::default()).await?;
     let first = signed_in(&harness).await?;
     let response = send(
         &harness.app,
@@ -85,7 +81,7 @@ async fn exchange_ends_the_previous_cookie_family() -> TestResult {
 
 #[tokio::test]
 async fn logout_with_a_stale_rotated_cookie_keeps_the_live_family() -> TestResult {
-    let harness = harness(FakeIdp::default())?;
+    let harness = harness(FakeIdp::default()).await?;
     let first = signed_in(&harness).await?;
     let second = rotated_cookie(&harness, &first).await?;
     harness.clock.advance(SignedDuration::from_secs(11));
@@ -100,7 +96,7 @@ async fn logout_with_a_stale_rotated_cookie_keeps_the_live_family() -> TestResul
 
 #[tokio::test]
 async fn logout_inside_the_grace_window_ends_the_family() -> TestResult {
-    let harness = harness(FakeIdp::default())?;
+    let harness = harness(FakeIdp::default()).await?;
     let first = signed_in(&harness).await?;
     rotated_cookie(&harness, &first).await?;
     let response = send(&harness.app, request("logout", Some(&first), None)?).await?;
@@ -111,7 +107,7 @@ async fn logout_inside_the_grace_window_ends_the_family() -> TestResult {
 
 #[tokio::test]
 async fn lost_refresh_response_is_recovered_by_the_previous_cookie() -> TestResult {
-    let harness = harness(FakeIdp::default())?;
+    let harness = harness(FakeIdp::default()).await?;
     let first = signed_in(&harness).await?;
     rotated_cookie(&harness, &first).await?;
     harness.clock.advance(SignedDuration::from_secs(30));
@@ -126,7 +122,7 @@ async fn lost_refresh_response_is_recovered_by_the_previous_cookie() -> TestResu
 
 #[tokio::test]
 async fn previous_cookie_after_the_head_was_used_still_revokes_the_family() -> TestResult {
-    let harness = harness(FakeIdp::default())?;
+    let harness = harness(FakeIdp::default()).await?;
     let first = signed_in(&harness).await?;
     let second = rotated_cookie(&harness, &first).await?;
     rotated_cookie(&harness, &second).await?;

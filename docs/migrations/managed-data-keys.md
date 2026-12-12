@@ -1,0 +1,86 @@
+# Managed data keys
+
+The next release after 0.44 moves the keys of stored secrets from the configuration into PostgreSQL. The
+application rotates them every 90 days without a deploy. One root key in the configuration wraps them.
+[Managed keys](../../rust/crates/baukit-credential-vault/README.md#managed-keys) explains the rotation.
+
+It covers browser sessions (`baukit-auth`), link secrets and PKCE verifiers (`baukit-suite`), and
+credentials (`PostgresCredentialVault` in `baukit-credential-vault`). The erasure hash key,
+`AUTH__ERASURE_HASH_KEY`, does not change.
+
+## No data carries over
+
+The new code does not open rows from before. There is no data migration. Recreate
+development and testing databases.
+
+The migrations also run on a database with rows. They end every browser session, so users sign in again,
+and they delete suite links and open link requests, so users link again.
+
+## Settings
+
+| Before | After |
+|---|---|
+| `auth.browser_session.credential_keys`, `<PREFIX>__AUTH__BROWSER_SESSION__CREDENTIAL_KEYS` | `data_keys.root_key`, `<PREFIX>__DATA_KEYS__ROOT_KEY` |
+| the keyring your product passed to `SuiteSettings` | the same root key |
+| the keyring your product used for stored credentials, such as `<PREFIX>__CREDENTIAL_VAULT__KEYRING` | the same root key |
+| none | `data_keys.previous_root_key`, `<PREFIX>__DATA_KEYS__PREVIOUS_ROOT_KEY` |
+| chart `browserSession.credentialKeysSecretRef` | chart `dataKeys.rootKeySecretRef` with `name`, `key` and `previousKey` |
+| Secret `<app>-browser-session`, key `keys` | Secret `<app>-data-keys`, keys `current` and `previous` |
+
+The root key is the output of `openssl rand -base64 32`, without a version in front. Give `previous` the
+same value as `current`, so that a later change needs no restart. Use a different root key in each
+environment.
+
+Every process that owns a database pool needs the root key. In a generated product with sign-in these are
+the API and the worker, also without a web app. They do not start without it, except in local
+development.
+
+The root key is as valuable as the old keyring. Without it, nobody can open the sealed rows. Keep a
+replaced root key until the last database backup from before the change has expired.
+
+`CredentialCipher::parse` and `CredentialVaultConfig` stay for services that use the library without
+managed keys.
+
+## Migrations
+
+Add these under your next numbers, in this order, as `rust/migrations.toml` lists them:
+
+| Crate | Files | Needed for |
+|---|---|---|
+| `baukit-credential-vault` | `0001_baukit_data_keys.sql` | everything below |
+| `baukit-credential-vault` | `0002_baukit_credentials.sql` | `PostgresCredentialVault` |
+| `baukit-auth` | `0004` to `0006` | browser sessions |
+| `baukit-suite` | `008` to `012` | suite links |
+
+The auth template ships the data keys and the session migrations as `0021` to `0024`. The index
+migrations run outside a transaction.
+
+## Code
+
+1. Copy `backend/crates/<app>-bin/src/data_keys.rs` from a product that `baukit new` renders with your
+   name. `DataKeys::start` opens the ring, `DataKeys::spawn` runs the rotation and the cache refresh under
+   the supervisor, and `DataKeys::mount_rotation` adds the operator route. Call the three in `api.rs`
+   and `worker.rs`.
+2. Enable `managed-keys` of `baukit-credential-vault` and `data-keys` of `baukit-ops`.
+3. Pass the keys on:
+
+   | Item | Before | After |
+   |---|---|---|
+   | `BrowserSessionConfig::new` | last argument `cipher` | no cipher |
+   | `BrowserSessionState::discover` | `(config, http, pool, limiter)` | `(config, http, pool, keys, limiter)` |
+   | `SuiteSettings::new`, `SuiteSettings::with_catalog`, `SuiteConfig::validate_for` | `Option<CredentialCipher>` | `Option<ManagedKeys<_>>` |
+
+4. A product with suite links or credentials runs one `KeyRotation` per ring, with `SuiteSecretRows` or
+   the vault as its rows. Give each ring its own name and reuse the root key.
+5. Remove calls of `SuiteDeliveryService::reseal_legacy_secrets` and reads of `resealed_secrets` and
+   `unreadable_secrets`. The rotation seals the rows of every older key again.
+
+Each state change of a key writes one audit entry in the same transaction, with an action such as
+`data_key_activated` and a target such as `browser_sessions:2`.
+
+## Rotate early
+
+`POST /admin/keys/rotate` on the operations port starts a rotation before the 90 days are over. It needs
+`ops.admin_token` and the body `{"ring":"browser_sessions"}`. See
+[observability](../guide/observability.md). The new key seals rows 5 minutes later, and the old one is gone
+24 hours after that, when no row uses it.

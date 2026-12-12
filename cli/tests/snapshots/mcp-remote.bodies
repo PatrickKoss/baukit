@@ -1821,7 +1821,7 @@ fn export_error(error: PortableExportError) -> ApiError {
     ApiError::internal(error)
 }
 
-=== 3482 backend/crates/snapshot-app-bin/Cargo.toml
+=== 3757 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -1837,7 +1837,7 @@ baukit-core.workspace = true
 jiff.workspace = true
 axum.workspace = true
 baukit-auth = { workspace = true, features = ["browser-session"] }
-baukit-credential-vault.workspace = true
+baukit-credential-vault = { workspace = true, features = ["managed-keys"] }
 baukit-audit.workspace = true
 baukit-data-subject.workspace = true
 baukit-erasure.workspace = true
@@ -1849,7 +1849,7 @@ baukit-mcp.workspace = true
 snapshot-app-mcp.workspace = true
 baukit-config.workspace = true
 baukit-openapi.workspace = true
-baukit-ops = { workspace = true, features = ["sqlx-postgres", "log-level"] }
+baukit-ops = { workspace = true, features = ["sqlx-postgres", "log-level", "data-keys"] }
 baukit-runtime.workspace = true
 baukit-sync = { workspace = true, features = ["sqlx-postgres"] }
 baukit-telemetry.workspace = true
@@ -1869,8 +1869,10 @@ uuid.workspace = true
 jiff-sqlx.workspace = true
 baukit-erasure = { workspace = true, features = ["test-support"] }
 jsonschema = { version = "0.58.5", default-features = false }
+baukit-config = { workspace = true, features = ["test-support"] }
 baukit-sim.workspace = true
 baukit-test = { workspace = true, features = ["observability", "sqlx-postgres", "test-support"] }
+insta = "1.49.0"
 proptest = "1.12.0"
 serde_json.workspace = true
 tempfile = "3.27.0"
@@ -1943,6 +1945,10 @@ name = "consent_conformance"
 path = "../../tests/consent_conformance.rs"
 
 [[test]]
+name = "data_keys"
+path = "../../tests/data_keys.rs"
+
+[[test]]
 name = "browser_session_erasure"
 path = "../../tests/browser_session_erasure.rs"
 
@@ -1953,6 +1959,10 @@ path = "../../tests/profile_erasure.rs"
 [[test]]
 name = "identity_erasure_conformance"
 path = "../../tests/identity_erasure_conformance.rs"
+
+[[test]]
+name = "identity_readiness"
+path = "../../tests/identity_readiness.rs"
 
 [[test]]
 name = "provider_config"
@@ -2018,17 +2028,24 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-=== 471 backend/crates/snapshot-app-bin/src/config.rs
+=== 787 backend/crates/snapshot-app-bin/src/config.rs
 use baukit_config::{ConfigLoader, Environment, LoadError};
 
 const PRODUCT: &str = "snapshot-app";
 
 pub fn config_loader(environment: Environment) -> Result<ConfigLoader, LoadError> {
-    Ok(ConfigLoader::new(PRODUCT, environment)?
+    let loader = ConfigLoader::new(PRODUCT, environment)?;
+    let loader = loader
         .environment_collection("auth.authorized_parties")
         .environment_collection("auth.browser_session.redirect_uris")
+        .environment_collection("consent.purposes")
+        .environment_collection("consent.exempt_purposes")
+        .environment_collection("consent.global_privacy_control_purposes");
+    let loader = loader
         .environment_collection("mcp.allowed_hosts")
-        .environment_collection("mcp.allowed_origins"))
+        .environment_collection("mcp.allowed_origins")
+        .environment_collection("mcp.required_scopes");
+    Ok(loader)
 }
 
 === 3219 backend/crates/snapshot-app-bin/src/consent.rs
@@ -2193,6 +2210,72 @@ mod tests {
         assert!(matches!(feature_flags(&config, [])?, Flags::Flagd(_)));
         Ok(())
     }
+}
+
+=== 2599 backend/crates/snapshot-app-bin/src/identity_readiness.rs
+use std::{error::Error, time::Duration};
+
+use baukit_ops::{BackgroundProbe, ReadinessError, ReadinessRegistry};
+use baukit_runtime::{LoopSpec, RestartPolicy, ShutdownToken, TaskSupervisor, supervised_loop};
+
+use crate::IdentityErasureService;
+
+/// Gating check that passes once the identity provider has accepted the deletion credential.
+pub const IDENTITY_PROVIDER_CHECK: &str = "identity_provider";
+/// Diagnostic check with the latest probe result, and the name of the loop that runs the probe.
+pub const IDENTITY_PROVIDER_PROBE: &str = "identity_provider_probe";
+/// How long one probe result is reused.
+pub const IDENTITY_PROVIDER_PROBE_INTERVAL: Duration = Duration::from_secs(15);
+
+const PROBE_RESTARTS: usize = 3;
+
+/// Probes the identity provider every `interval` with the deletion credential until shutdown.
+///
+/// The process is not ready until one probe passes, so a wrong base URL or credential stops a
+/// rollout. After that a refused credential fails only the [`IDENTITY_PROVIDER_PROBE`] diagnostic
+/// and its `readiness_check_status` gauge, because every other route still works. Local stacks skip
+/// the probe because they run with placeholder provider secrets.
+///
+/// # Errors
+///
+/// Returns an error when a check name is taken or `interval` is zero.
+pub fn register_identity_provider_readiness(
+    readiness: &ReadinessRegistry,
+    service: IdentityErasureService,
+    tasks: &mut TaskSupervisor,
+    shutdown: &ShutdownToken,
+    interval: Duration,
+) -> Result<(), Box<dyn Error>> {
+    let spec = LoopSpec::new(IDENTITY_PROVIDER_PROBE, interval)?;
+    let probe = BackgroundProbe::new();
+    readiness.register_default(IDENTITY_PROVIDER_CHECK, probe.first_success())?;
+    readiness.register_diagnostic_default(IDENTITY_PROVIDER_PROBE, probe.latest())?;
+    let shutdown = shutdown.child_token();
+    tasks.spawn(
+        IDENTITY_PROVIDER_PROBE,
+        RestartPolicy::Restart {
+            max_restarts: PROBE_RESTARTS,
+        },
+        move || {
+            let (spec, service) = (spec.clone(), service.clone());
+            let (probe, shutdown) = (probe.clone(), shutdown.clone());
+            async move {
+                supervised_loop(spec, &shutdown, || run_probe(&service, &probe)).await;
+            }
+        },
+    );
+    Ok(())
+}
+
+async fn run_probe(
+    service: &IdentityErasureService,
+    probe: &BackgroundProbe,
+) -> Result<(), std::convert::Infallible> {
+    let result = service.probe_identity_provider().await;
+    probe.record(
+        result.map_err(|_| ReadinessError::new("identity provider deletion is unavailable")),
+    );
+    Ok(())
 }
 
 === 3172 backend/crates/snapshot-app-bin/src/probe.rs
@@ -3410,7 +3493,124 @@ WHERE operation.state = 'failed'
     AND job.status IN ('pending', 'running')
     AND lower(job.payload->>'operationId') = operation.id::text;
 
-=== 2141 backend/tests/browser_session_erasure.rs
+=== 1154 backend/migrations/0021_baukit_data_keys.sql
+-- Data keys of every ring, wrapped by the root key. See baukit-credential-vault/README.md.
+--
+-- Every table with a secret sealed by a ring references its key, so that a key in use cannot go away:
+--   FOREIGN KEY (ring, key_version) REFERENCES baukit_data_keys (ring, version) ON DELETE RESTRICT
+
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+CREATE TABLE IF NOT EXISTS baukit_key_rings (
+    ring text PRIMARY KEY CHECK (ring ~ '^[a-z][a-z0-9_]{0,62}$'),
+    rotation_requested boolean NOT NULL DEFAULT false
+);
+
+CREATE TABLE IF NOT EXISTS baukit_data_keys (
+    ring text NOT NULL REFERENCES baukit_key_rings (ring),
+    -- The associated data of every sealed field holds the version in four bytes.
+    -- squawk-ignore prefer-bigint-over-int
+    version integer NOT NULL CHECK (version >= 1),
+    state text NOT NULL CHECK (state IN ('prepared', 'active', 'retiring')),
+    wrapped_key bytea NOT NULL CHECK (octet_length(wrapped_key) = 60),
+    state_changed_at timestamptz NOT NULL,
+    PRIMARY KEY (ring, version)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS baukit_data_keys_one_active ON baukit_data_keys (ring)
+    WHERE state = 'active';
+
+=== 2250 backend/migrations/0022_baukit_auth_browser_session_data_keys.sql
+-- Copy after 0003_baukit_auth_browser_session_record_ids.sql and after
+-- 0001_baukit_data_keys.sql of baukit-credential-vault.
+--
+-- Each row names the managed data key that sealed its tokens. A rotated or revoked row drops its
+-- tokens and its key, so that it keeps no old key alive. The migration deletes the rows that the
+-- configured key ring sealed, because no managed key opens them. Their users sign in again.
+--
+-- The constraints start NOT VALID. 0005 validates them without blocking writes, and 0006 creates
+-- the index.
+
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+ALTER TABLE baukit_auth_browser_sessions ADD COLUMN IF NOT EXISTS ring text;
+-- A rotated or revoked row has no tokens and no key.
+-- squawk-ignore ban-drop-not-null
+ALTER TABLE baukit_auth_browser_sessions ALTER COLUMN key_version DROP NOT NULL;
+-- squawk-ignore ban-drop-not-null
+ALTER TABLE baukit_auth_browser_sessions ALTER COLUMN refresh_token DROP NOT NULL;
+
+DELETE FROM baukit_auth_browser_sessions WHERE ring IS NULL AND refresh_token IS NOT NULL;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'baukit_auth_browser_sessions_sealed_tokens'
+          AND conrelid = 'baukit_auth_browser_sessions'::regclass
+    ) THEN
+        ALTER TABLE baukit_auth_browser_sessions
+            ADD CONSTRAINT baukit_auth_browser_sessions_sealed_tokens CHECK (
+                (num_nulls(ring, key_version, record_id, refresh_token) = 0)
+                OR (
+                    num_nonnulls(
+                        ring, key_version, record_id, refresh_token, id_token, grace_access_token
+                    ) = 0
+                    AND (rotated_to IS NOT NULL OR revoked_at IS NOT NULL)
+                )
+            ) NOT VALID;
+    END IF;
+END
+$$;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'baukit_auth_browser_sessions_data_key'
+          AND conrelid = 'baukit_auth_browser_sessions'::regclass
+    ) THEN
+        ALTER TABLE baukit_auth_browser_sessions
+            ADD CONSTRAINT baukit_auth_browser_sessions_data_key FOREIGN KEY (ring, key_version)
+            REFERENCES baukit_data_keys (ring, version) ON DELETE RESTRICT NOT VALID;
+    END IF;
+END
+$$;
+
+=== 503 backend/migrations/0023_baukit_auth_browser_session_data_keys_validate.sql
+-- Copy after 0004_baukit_auth_browser_session_data_keys.sql.
+--
+-- Validates the constraints that 0004 added NOT VALID. It runs in its own transaction, so the
+-- scan holds only a SHARE UPDATE EXCLUSIVE lock and writes continue.
+
+SET lock_timeout = '5s';
+SET statement_timeout = '15min';
+
+ALTER TABLE baukit_auth_browser_sessions
+    VALIDATE CONSTRAINT baukit_auth_browser_sessions_sealed_tokens;
+ALTER TABLE baukit_auth_browser_sessions
+    VALIDATE CONSTRAINT baukit_auth_browser_sessions_data_key;
+
+=== 777 backend/migrations/0024_baukit_auth_browser_session_data_key_index.sql
+-- no-transaction
+--
+-- Copy after 0005_baukit_auth_browser_session_data_keys_validate.sql.
+--
+-- The rotation counts the rows of each data key and walks the rows of older keys in id order.
+-- Rows that ended name no key and stay out of the index.
+
+-- sqlx sends the file as one query, and PostgreSQL runs a query with several
+-- statements as one transaction block, where CONCURRENTLY fails. A SET in this
+-- file would break it, so the file holds only the index. Its SHARE UPDATE
+-- EXCLUSIVE lock does not queue reads or writes behind it.
+-- squawk-ignore require-lock-timeout, require-statement-timeout
+CREATE INDEX CONCURRENTLY IF NOT EXISTS baukit_auth_browser_sessions_data_key_idx
+    ON baukit_auth_browser_sessions (ring, key_version, id)
+    WHERE ring IS NOT NULL;
+
+=== 2616 backend/tests/browser_session_erasure.rs
 use std::{error::Error, path::PathBuf};
 
 use baukit_erasure::ProductErasure as _;
@@ -3438,6 +3638,7 @@ async fn profile_erasure_deletes_only_the_erased_subjects_browser_sessions()
         .ok_or("missing owner URL")?;
     let pool = PgPool::connect(owner_url).await?;
     let expires_at = Timestamp::now() + SignedDuration::from_hours(24);
+    insert_data_key(&pool).await?;
     insert_session(&pool, ERASED, expires_at).await?;
     insert_session(&pool, ERASED, expires_at).await?;
     insert_session(&pool, KEPT, expires_at).await?;
@@ -3456,6 +3657,17 @@ async fn profile_erasure_deletes_only_the_erased_subjects_browser_sessions()
     Ok(())
 }
 
+async fn insert_data_key(pool: &PgPool) -> Result<(), sqlx::Error> {
+    sqlx::raw_sql(
+        "INSERT INTO baukit_key_rings (ring) VALUES ('browser_sessions');
+         INSERT INTO baukit_data_keys (ring, version, state, wrapped_key, state_changed_at)
+         VALUES ('browser_sessions', 1, 'active', decode(repeat('00', 60), 'hex'), now());",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 async fn insert_session(
     pool: &PgPool,
     subject: &str,
@@ -3463,9 +3675,9 @@ async fn insert_session(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO baukit_auth_browser_sessions (
-             id, secret_hash, family_id, subject, key_version, refresh_token,
+             id, secret_hash, family_id, subject, ring, key_version, record_id, refresh_token,
              created_at, last_used_at, idle_expires_at, absolute_expires_at
-         ) VALUES ($1, $2, $3, $4, 1, $5, now(), now(), $6, $6)",
+         ) VALUES ($1, $2, $3, $4, 'browser_sessions', 1, $1, $5, now(), now(), $6, $6)",
     )
     .bind(Uuid::new_v4())
     .bind(vec![0_u8; 32])
@@ -4045,6 +4257,85 @@ fn openapi_names_are_camel_case() {
     baukit_test::assert_openapi_camel_case(&document, STANDARD_DEFINED_NAMES);
 }
 
+=== 1864 backend/tests/snapshots/config_loader__effective_changes.snap
+---
+source: tests/config_loader.rs
+expression: config.changes
+---
+# local
+
+## empty sections that change nothing
+
+[http]
+[ops]
+[rate_limit]
+[rate_limit.identity]
+[rate_limit.ip]
+[telemetry]
+[telemetry.resource]
+[shutdown]
+[startup]
+[flags]
+[auth]
+[auth.browser_session]
+[consent]
+[data_keys]
+[mcp]
+
+## empty [database]
+
+- database = None
++ database = DatabaseConfig
++ database.url = [redacted]
++ database.credentials = Url
++ database.listen_url = None
++ database.max_connections = 10
++ database.min_connections = 1
++ database.acquire_timeout = 5s
++ database.statement_timeout = 29s
++ database.lock_timeout = 5s
++ database.idle_in_transaction_session_timeout = 60s
++ database.max_lifetime = 1800s
++ database.idle_timeout = 600s
+
+## empty [database.credentials]
+
+fails to load: failed to load configuration: missing configuration field "database.credentials.method"
+
+## empty [rate_limit.redis_credentials]
+
+fails to load: failed to load configuration: missing configuration field "rate_limit.redis_credentials.method"
+
+## empty [auth.identity_admin_client_auth]
+
+fails to load: failed to load configuration: missing configuration field "auth.identity_admin_client_auth.method"
+
+## empty [auth.browser_session.client_auth]
+
+fails to load: failed to load configuration: missing configuration field "auth.browser_session.client_auth.method"
+
+## empty [mcp.introspection_client_auth]
+
+fails to load: failed to load configuration: missing configuration field "mcp.introspection_client_auth.method"
+
+# staging, compared with local
+
+- environment = Local
+- http.hsts_max_age = None
++ environment = Staging
++ http.hsts_max_age = 31536000s
+
+Empty sections change the same as in local.
+
+# production, compared with local
+
+- environment = Local
+- http.hsts_max_age = None
++ environment = Production
++ http.hsts_max_age = 31536000s
+
+Empty sections change the same as in local.
+
 === 1839 backend/tests/support/erasure.rs
 use std::{error::Error, path::PathBuf, sync::Arc, time::Duration};
 
@@ -4469,6 +4760,39 @@ async fn assert_pulls_are_owner_scoped(
     Ok(())
 }
 
+=== 1284 backend/tests/support/permissions.rs
+use baukit_test::{
+    Access::{self, Allowed, NotFound, Unauthenticated},
+    Caller, PermissionTable,
+};
+
+/// Anonymous and the owner of the item.
+const CALLERS: usize = 2;
+
+const SIGNED_IN: [Access; CALLERS] = [Unauthenticated, Allowed];
+const OWNER_ONLY: [Access; CALLERS] = [Unauthenticated, Allowed];
+const UNKNOWN_ID: [Access; CALLERS] = [Unauthenticated, NotFound];
+
+/// What every caller gets from every documented operation.
+///
+/// The rows run from top to bottom: the ones that delete the item and the account come last.
+pub fn table(callers: [Caller; CALLERS]) -> PermissionTable<CALLERS> {
+    PermissionTable::new(callers)
+        .route("get", "/me", SIGNED_IN)
+        .route("get", "/me/export", SIGNED_IN)
+        .route("get", "/me/consents", SIGNED_IN)
+        .route("get", "/me/consents/history", SIGNED_IN)
+        .route("put", "/me/consents/{purpose}", SIGNED_IN)
+        .route("get", "/me/erasures/{operationId}", UNKNOWN_ID)
+        .route("get", "/items", SIGNED_IN)
+        .route("post", "/items", SIGNED_IN)
+        .route("get", "/sync/items", SIGNED_IN)
+        .route("get", "/items/{id}", OWNER_ONLY)
+        .route("put", "/items/{id}", OWNER_ONLY)
+        .route("delete", "/items/{id}", OWNER_ONLY)
+        .route("delete", "/me", SIGNED_IN)
+}
+
 === 1785 backend/tests/support/ports.rs
 use std::sync::Arc;
 
@@ -4713,7 +5037,7 @@ spec:
         - name: snapshot-app
           port: 80
 
-=== 2524 deploy/gitops/base/helmrelease.yaml
+=== 2650 deploy/gitops/base/helmrelease.yaml
 # Environment identity, hosts, auth and image pins come from the testing and production overlays.
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
@@ -4756,6 +5080,11 @@ spec:
       otlpEndpoint: http://otel-collector.observability.svc.cluster.local:4317
       existingSecretRefs:
         - name: snapshot-app-runtime
+    dataKeys:
+      rootKeySecretRef:
+        name: snapshot-app-data-keys
+        key: current
+        previousKey: previous
     api:
       replicas: 1
       image:
@@ -4963,7 +5292,7 @@ spec:
       image:
         tag: "000000000000" # migrate image
 
-=== 463 deploy/gitops/production/runtime-secret.enc.yaml
+=== 777 deploy/gitops/production/runtime-secret.enc.yaml
 # Replace the values, then encrypt in place for the tenant's age recipient:
 #   sops --config deploy/gitops/.sops.yaml --encrypt --in-place deploy/gitops/production/runtime-secret.enc.yaml
 # scripts/gitops-pins.py check refuses to release while a .enc.yaml file is unencrypted.
@@ -4975,6 +5304,17 @@ type: Opaque
 stringData:
   SNAPSHOT_APP__DATABASE__URL: REPLACE_ME
   SNAPSHOT_APP__AUTH__ERASURE_HASH_KEY: REPLACE_ME
+---
+# Root key that wraps the data keys in PostgreSQL. Generate it with: openssl rand -base64 32
+# Both keys hold the same value, except while a root key change is under way.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: snapshot-app-data-keys
+type: Opaque
+stringData:
+  current: REPLACE_ME
+  previous: REPLACE_ME
 
 === 527 deploy/gitops/testing/backing/postgres-dedicated/kustomization.yaml
 # Lists in ../../kustomization.yaml `components` to move this environment to its own CNPG Cluster.
@@ -5120,7 +5460,7 @@ spec:
       image:
         tag: "000000000000" # migrate image
 
-=== 460 deploy/gitops/testing/runtime-secret.enc.yaml
+=== 774 deploy/gitops/testing/runtime-secret.enc.yaml
 # Replace the values, then encrypt in place for the tenant's age recipient:
 #   sops --config deploy/gitops/.sops.yaml --encrypt --in-place deploy/gitops/testing/runtime-secret.enc.yaml
 # scripts/gitops-pins.py check refuses to release while a .enc.yaml file is unencrypted.
@@ -5132,6 +5472,17 @@ type: Opaque
 stringData:
   SNAPSHOT_APP__DATABASE__URL: REPLACE_ME
   SNAPSHOT_APP__AUTH__ERASURE_HASH_KEY: REPLACE_ME
+---
+# Root key that wraps the data keys in PostgreSQL. Generate it with: openssl rand -base64 32
+# Both keys hold the same value, except while a root key change is under way.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: snapshot-app-data-keys
+type: Opaque
+stringData:
+  current: REPLACE_ME
+  previous: REPLACE_ME
 
 === 655 deploy/observability/rules/api.rules.yml
 groups:
@@ -5152,7 +5503,7 @@ groups:
           description: The 5xx share of snapshot-app API requests has stayed above 5% for 10 minutes.
           runbook_url: docs/runbooks/api-high-error-ratio.md
 
-=== 1026 deploy/values.yaml
+=== 1236 deploy/values.yaml
 product: snapshot-app
 deploymentEnvironment: staging
 
@@ -5192,6 +5543,13 @@ mcp:
   issuer: https://identity.example.com/realms/snapshot-app
   allowedHosts: [mcp.example.com]
   allowedOrigins: []
+
+# The root key that wraps the data keys in PostgreSQL. The API and the worker do not start without it.
+dataKeys:
+  rootKeySecretRef:
+    name: snapshot-app-data-keys
+    key: current
+    previousKey: previous
 
 serviceMonitor:
   enabled: false

@@ -17,8 +17,8 @@ use axum::{
     },
     response::Response,
 };
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-use baukit_credential_vault::CredentialCipher;
+use base64::Engine as _;
+use baukit_credential_vault::managed::{ManagedKeys, MemoryKeyRingStore, RowWriteError};
 use baukit_egress::EgressError;
 use baukit_http::HttpOptions;
 use jiff::{SignedDuration, Timestamp};
@@ -34,8 +34,11 @@ use super::{
     BrowserSessionRateLimits, BrowserSessionState, RateLimitOutcome, RateLimitSubject,
     config::{is_same_site, parse_origin},
     cookie::CookieSettings,
-    crypto::{self, GRACE_ACCESS_TOKEN_FIELD, REFRESH_TOKEN_FIELD, SessionCredential},
+    crypto::{
+        self, GRACE_ACCESS_TOKEN_FIELD, REFRESH_TOKEN_FIELD, SealedTokens, SessionCredential,
+    },
     idp::{IdTokenVerifier, IdentityProvider, IdpError, TokenSet},
+    ring_tests::{memory_keys, opened},
     router,
     service::Clock,
     store::{SessionRow, SessionStore, SessionTransaction},
@@ -50,13 +53,24 @@ const REDIRECT_URI: &str = "http://localhost:5173/auth/callback";
 const SUBJECT: &str = "alice";
 const ACCESS_LIFETIME: Duration = Duration::from_secs(300);
 
-#[derive(Default)]
 struct MemoryStore {
     rows: Arc<Mutex<BTreeMap<Uuid, SessionRow>>>,
     failing_commits: Arc<AtomicUsize>,
+    ring: MemoryKeyRingStore,
+    keys: ManagedKeys<MemoryKeyRingStore>,
 }
 
 impl MemoryStore {
+    async fn new() -> Result<Self, TestError> {
+        let (ring, keys) = memory_keys().await?;
+        Ok(Self {
+            rows: Arc::default(),
+            failing_commits: Arc::default(),
+            ring,
+            keys,
+        })
+    }
+
     async fn snapshot(&self) -> BTreeMap<Uuid, SessionRow> {
         self.rows.lock().await.clone()
     }
@@ -66,24 +80,32 @@ struct MemoryTransaction {
     guard: OwnedMutexGuard<BTreeMap<Uuid, SessionRow>>,
     working: BTreeMap<Uuid, SessionRow>,
     failing_commits: Arc<AtomicUsize>,
+    data_keys: Vec<i32>,
 }
 
 impl SessionStore for MemoryStore {
+    type Keys = MemoryKeyRingStore;
     type Transaction = MemoryTransaction;
+
+    fn keys(&self) -> &ManagedKeys<MemoryKeyRingStore> {
+        &self.keys
+    }
 
     async fn begin(&self) -> Result<MemoryTransaction, sqlx::Error> {
         let guard = Arc::clone(&self.rows).lock_owned().await;
+        let stored = self.ring.keys(self.keys.ring());
         let working = guard.clone();
         Ok(MemoryTransaction {
             guard,
             working,
             failing_commits: Arc::clone(&self.failing_commits),
+            data_keys: stored.iter().map(|key| key.version).collect(),
         })
     }
 }
 
-fn clear_grace(row: &mut SessionRow) {
-    row.grace_access_token = None;
+fn clear_tokens(row: &mut SessionRow) {
+    row.tokens = None;
     row.grace_expires_at = None;
     row.grace_until = None;
 }
@@ -96,7 +118,14 @@ impl SessionTransaction for MemoryTransaction {
         std::future::ready(Ok(self.working.get(&id).cloned()))
     }
 
-    fn insert(&mut self, row: &SessionRow) -> impl Future<Output = Result<(), sqlx::Error>> + Send {
+    fn insert(
+        &mut self,
+        row: &SessionRow,
+    ) -> impl Future<Output = Result<(), RowWriteError>> + Send {
+        let version = row.tokens.as_ref().map(|tokens| tokens.key_version);
+        if version.is_some_and(|version| !self.data_keys.contains(&version)) {
+            return std::future::ready(Err(RowWriteError::KeyGone));
+        }
         self.working.insert(row.id, row.clone());
         std::future::ready(Ok(()))
     }
@@ -110,7 +139,7 @@ impl SessionTransaction for MemoryTransaction {
         if let Some(row) = self.working.get_mut(&id) {
             row.rotated_to = Some(successor);
             row.last_used_at = now;
-            clear_grace(row);
+            clear_tokens(row);
         }
         std::future::ready(Ok(()))
     }
@@ -123,7 +152,7 @@ impl SessionTransaction for MemoryTransaction {
         for row in self.working.values_mut() {
             if row.family_id == family_id && row.revoked_at.is_none() {
                 row.revoked_at = Some(now);
-                clear_grace(row);
+                clear_tokens(row);
             }
         }
         std::future::ready(Ok(()))
@@ -336,20 +365,12 @@ impl BrowserSessionRateLimiter for RecordingLimiter {
     }
 }
 
-fn cipher() -> Result<CredentialCipher, TestError> {
-    Ok(CredentialCipher::parse(&format!(
-        "1:{}",
-        STANDARD.encode([9_u8; 32])
-    ))?)
-}
-
 fn local_config() -> Result<BrowserSessionConfig, TestError> {
     Ok(BrowserSessionConfig::new(
         "http://localhost:8180/realms/test",
         "web",
         "acme-session",
         API_ORIGIN,
-        cipher()?,
     )?
     .with_redirect_uris([REDIRECT_URI]))
 }
@@ -360,7 +381,6 @@ fn production_config() -> Result<BrowserSessionConfig, TestError> {
         "web",
         "acme-session",
         "https://api.example.com",
-        cipher()?,
     )?
     .with_redirect_uris(["https://app.example.com/auth/callback"]))
 }
@@ -401,13 +421,13 @@ pub(super) struct Harness {
     limiter: Arc<RecordingLimiter>,
 }
 
-fn harness_with(
+async fn harness_with(
     config: BrowserSessionConfig,
     origins: &[&str],
     idp: FakeIdp,
     limiter: RecordingLimiter,
 ) -> Result<Harness, TestError> {
-    let store = Arc::new(MemoryStore::default());
+    let store = Arc::new(MemoryStore::new().await?);
     let idp = Arc::new(idp);
     let clock = Arc::new(FakeClock::new());
     let limiter = Arc::new(limiter);
@@ -428,13 +448,14 @@ fn harness_with(
     })
 }
 
-pub(super) fn harness(idp: FakeIdp) -> Result<Harness, TestError> {
+pub(super) async fn harness(idp: FakeIdp) -> Result<Harness, TestError> {
     harness_with(
         local_config()?.with_insecure_local_cookie(true),
         &[WEB_ORIGIN],
         idp,
         RecordingLimiter::default(),
     )
+    .await
 }
 
 fn request(
@@ -553,7 +574,7 @@ fn production_cookie_has_host_prefix_and_secure_attributes() -> TestResult {
 
 #[tokio::test]
 async fn insecure_local_cookie_drops_prefix_and_secure() -> TestResult {
-    let harness = harness(FakeIdp::default())?;
+    let harness = harness(FakeIdp::default()).await?;
     let response = send(
         &harness.app,
         request("exchange", None, Some(&exchange_body()))?,
@@ -587,8 +608,8 @@ fn insecure_local_cookie_is_refused_with_a_non_local_origin() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn router_refuses_empty_origins_and_disabled_credentials() -> TestResult {
+#[tokio::test]
+async fn router_refuses_empty_origins_and_disabled_credentials() -> TestResult {
     let config = local_config()?;
     let result = config.validate(&http_options(&[])?);
     assert!(matches!(
@@ -613,7 +634,8 @@ fn router_refuses_empty_origins_and_disabled_credentials() -> TestResult {
         &[],
         FakeIdp::default(),
         RecordingLimiter::default(),
-    );
+    )
+    .await;
     assert!(result.is_err());
     Ok(())
 }
@@ -699,7 +721,8 @@ async fn csrf_matrix_rejects_every_incomplete_request() -> TestResult {
         &[WEB_ORIGIN, "http://localhost:9000"],
         FakeIdp::default(),
         RecordingLimiter::default(),
-    )?;
+    )
+    .await?;
     for (name, origin, marker) in csrf_cases() {
         for path in ["exchange", "refresh", "logout"] {
             let mut builder = Request::post(format!("/auth/session/{path}"));
@@ -729,7 +752,7 @@ async fn csrf_matrix_rejects_every_incomplete_request() -> TestResult {
 
 #[tokio::test]
 async fn exchange_rejects_an_unknown_redirect_uri_and_a_bad_code() -> TestResult {
-    let harness = harness(FakeIdp::default())?;
+    let harness = harness(FakeIdp::default()).await?;
     let mut body = exchange_body();
     body["redirectUri"] = Value::from("https://evil.example/callback");
     let response = send(&harness.app, request("exchange", None, Some(&body))?).await?;
@@ -745,7 +768,7 @@ async fn exchange_rejects_an_unknown_redirect_uri_and_a_bad_code() -> TestResult
 
 #[tokio::test]
 async fn exchange_returns_the_access_token_and_stores_only_ciphertext() -> TestResult {
-    let harness = harness(FakeIdp::default())?;
+    let harness = harness(FakeIdp::default()).await?;
     let response = send(
         &harness.app,
         request("exchange", None, Some(&exchange_body()))?,
@@ -767,7 +790,10 @@ async fn exchange_returns_the_access_token_and_stores_only_ciphertext() -> TestR
     let rows = harness.store.snapshot().await;
     let row = rows.values().next().ok_or("no row")?;
     assert!(
-        !row.refresh_token
+        !row.tokens
+            .as_ref()
+            .ok_or("no tokens")?
+            .refresh_token
             .windows(9)
             .any(|window| window == b"refresh-0")
     );
@@ -778,7 +804,7 @@ async fn exchange_returns_the_access_token_and_stores_only_ciphertext() -> TestR
 
 #[tokio::test]
 async fn refresh_rotates_the_cookie() -> TestResult {
-    let harness = harness(FakeIdp::default())?;
+    let harness = harness(FakeIdp::default()).await?;
     let first = signed_in(&harness).await?;
     let refreshed_once = refreshed(&harness, &first).await?;
     assert_eq!(refreshed_once.status, StatusCode::OK);
@@ -793,7 +819,7 @@ async fn refresh_rotates_the_cookie() -> TestResult {
 
 #[tokio::test]
 async fn old_secret_inside_the_grace_window_gets_the_successor_token() -> TestResult {
-    let harness = harness(FakeIdp::default())?;
+    let harness = harness(FakeIdp::default()).await?;
     let first = signed_in(&harness).await?;
     let rotated = refreshed(&harness, &first).await?;
     harness.clock.advance(SignedDuration::from_secs(10));
@@ -809,7 +835,7 @@ async fn old_secret_inside_the_grace_window_gets_the_successor_token() -> TestRe
 
 #[tokio::test]
 async fn old_secret_after_the_grace_window_revokes_the_family() -> TestResult {
-    let harness = harness(FakeIdp::default())?;
+    let harness = harness(FakeIdp::default()).await?;
     let first = signed_in(&harness).await?;
     let second = rotated_cookie(&harness, &first).await?;
     rotated_cookie(&harness, &second).await?;
@@ -848,7 +874,7 @@ async fn concurrent_refreshes_make_one_idp_call_and_one_successor() -> TestResul
         refresh_delay: Some(Duration::from_millis(50)),
         ..FakeIdp::default()
     };
-    let harness = harness(idp)?;
+    let harness = harness(idp).await?;
     let first = signed_in(&harness).await?;
     let (left, right) = tokio::join!(refreshed(&harness, &first), refreshed(&harness, &first));
     let (left, right) = (left?, right?);
@@ -865,8 +891,8 @@ async fn concurrent_refreshes_make_one_idp_call_and_one_successor() -> TestResul
 }
 
 #[tokio::test]
-async fn rotating_the_successor_clears_its_grace_token() -> TestResult {
-    let harness = harness(FakeIdp::default())?;
+async fn rotated_rows_hold_no_tokens() -> TestResult {
+    let harness = harness(FakeIdp::default()).await?;
     let first = signed_in(&harness).await?;
     let second = rotated_cookie(&harness, &first).await?;
     rotated_cookie(&harness, &second).await?;
@@ -876,7 +902,7 @@ async fn rotating_the_successor_clears_its_grace_token() -> TestResult {
         .filter(|row| row.rotated_to.is_some())
         .collect::<Vec<_>>();
     assert_eq!(rotated.len(), 2);
-    assert!(rotated.iter().all(|row| row.grace_access_token.is_none()));
+    assert!(rotated.iter().all(|row| row.tokens.is_none()));
     assert_eq!(
         refreshed(&harness, &first).await?.status,
         StatusCode::UNAUTHORIZED
@@ -886,25 +912,25 @@ async fn rotating_the_successor_clears_its_grace_token() -> TestResult {
 
 #[tokio::test]
 async fn grace_token_sealed_for_one_row_fails_under_another_aad() -> TestResult {
-    let harness = harness(FakeIdp::default())?;
+    let harness = harness(FakeIdp::default()).await?;
     let first = signed_in(&harness).await?;
     rotated_cookie(&harness, &first).await?;
     let rows = harness.store.snapshot().await;
     let successor = rows
         .values()
-        .find(|row| row.grace_access_token.is_some())
+        .find(|row| row.rotated_to.is_none())
         .ok_or("no successor")?;
     let original = rows
         .values()
         .find(|row| row.rotated_to.is_some())
         .ok_or("no original")?;
-    let sealed = successor
-        .grace_access_token
-        .as_ref()
-        .ok_or("no grace token")?;
-    let cipher = cipher()?;
-    let opened = crypto::open(&cipher, successor, GRACE_ACCESS_TOKEN_FIELD)?;
-    assert_eq!(opened.as_str(), "access-1");
+    let tokens = successor.tokens.as_ref().ok_or("no tokens")?;
+    let sealed = tokens.grace_access_token.as_ref().ok_or("no grace token")?;
+    let keys = &harness.store.keys;
+    assert_eq!(
+        opened(keys, successor, GRACE_ACCESS_TOKEN_FIELD).await?,
+        "access-1"
+    );
     let moved = SessionRow {
         id: original.id,
         ..successor.clone()
@@ -914,19 +940,23 @@ async fn grace_token_sealed_for_one_row_fails_under_another_aad() -> TestResult 
         ..successor.clone()
     };
     let swapped_columns = SessionRow {
-        refresh_token: sealed.clone(),
+        tokens: Some(SealedTokens {
+            refresh_token: sealed.clone(),
+            ..tokens.clone()
+        }),
         ..successor.clone()
     };
     for row in [moved, other_subject, swapped_columns] {
-        assert!(crypto::open(&cipher, &row, GRACE_ACCESS_TOKEN_FIELD).is_err());
-        assert!(crypto::open(&cipher, &row, REFRESH_TOKEN_FIELD).is_err());
+        for field in [GRACE_ACCESS_TOKEN_FIELD, REFRESH_TOKEN_FIELD] {
+            assert!(opened(keys, &row, field).await.is_err());
+        }
     }
     Ok(())
 }
 
 #[tokio::test]
 async fn logout_revokes_deletes_and_returns_the_end_session_url() -> TestResult {
-    let harness = harness(FakeIdp::default())?;
+    let harness = harness(FakeIdp::default()).await?;
     let first = signed_in(&harness).await?;
     let response = send(&harness.app, request("logout", Some(&first), None)?).await?;
     assert_eq!(response.status(), StatusCode::OK);
@@ -953,7 +983,7 @@ async fn logout_revokes_deletes_and_returns_the_end_session_url() -> TestResult 
 
 #[tokio::test]
 async fn refresh_without_a_valid_cookie_is_expired() -> TestResult {
-    let harness = harness(FakeIdp::default())?;
+    let harness = harness(FakeIdp::default()).await?;
     let refreshed = refreshed(&harness, "acme-session=garbage").await?;
     assert_eq!(refreshed.status, StatusCode::UNAUTHORIZED);
     assert_eq!(refreshed.body["error"]["code"], "session_expired");
@@ -966,7 +996,8 @@ async fn idp_outage_is_retryable_and_keeps_the_session() -> TestResult {
     let harness = harness(FakeIdp {
         unavailable: true,
         ..FakeIdp::default()
-    })?;
+    })
+    .await?;
     let first = signed_in(&harness).await?;
     let refreshed = refreshed(&harness, &first).await?;
     assert_eq!(refreshed.status, StatusCode::SERVICE_UNAVAILABLE);
@@ -983,7 +1014,7 @@ async fn idp_outage_is_retryable_and_keeps_the_session() -> TestResult {
 
 #[tokio::test]
 async fn idle_timeout_ends_the_session_without_an_idp_call() -> TestResult {
-    let harness = harness(FakeIdp::default())?;
+    let harness = harness(FakeIdp::default()).await?;
     let first = signed_in(&harness).await?;
     harness.clock.advance(SignedDuration::from_hours(24 * 30));
     assert_eq!(
@@ -996,7 +1027,7 @@ async fn idle_timeout_ends_the_session_without_an_idp_call() -> TestResult {
 
 #[tokio::test]
 async fn rate_limits_use_the_ip_and_session_buckets() -> TestResult {
-    let harness = harness(FakeIdp::default())?;
+    let harness = harness(FakeIdp::default()).await?;
     let first = signed_in(&harness).await?;
     refreshed(&harness, &first).await?;
     assert_eq!(
@@ -1015,7 +1046,8 @@ async fn rate_limits_use_the_ip_and_session_buckets() -> TestResult {
             limited_group: Some(AUTH_SESSION_IP_LIMIT.group),
             ..RecordingLimiter::default()
         },
-    )?;
+    )
+    .await?;
     let response = send(
         &limited.app,
         request("exchange", None, Some(&exchange_body()))?,
@@ -1043,7 +1075,8 @@ async fn unavailable_limiter_returns_503_with_a_short_retry_after() -> TestResul
             unavailable: true,
             ..RecordingLimiter::default()
         },
-    )?;
+    )
+    .await?;
     let response = send(
         &harness.app,
         request("exchange", None, Some(&exchange_body()))?,
@@ -1082,7 +1115,8 @@ async fn configured_rate_limits_reach_the_limiter_with_fixed_group_names() -> Te
         &[WEB_ORIGIN],
         FakeIdp::default(),
         RecordingLimiter::default(),
-    )?;
+    )
+    .await?;
     let first = signed_in(&harness).await?;
     refreshed(&harness, &first).await?;
     let limits = harness.limiter.limits();
@@ -1112,7 +1146,8 @@ async fn exchange_with_id_token(
         id_tokens: Some(verifier),
         exchange_id_token: Some(id_token),
         ..FakeIdp::default()
-    })?;
+    })
+    .await?;
     let response = send(
         &harness.app,
         request("exchange", None, Some(&exchange_body()))?,
@@ -1176,13 +1211,16 @@ fn forge_signature(token: &str) -> Result<String, TestError> {
 #[path = "refresh_tests.rs"]
 mod refresh;
 
+#[path = "rotation_tests.rs"]
+mod rotation;
+
 #[tokio::test]
 async fn exchange_records_one_login_per_issued_session() -> TestResult {
     let audit = baukit_audit::RecordingAuditEvents::new();
     let state = BrowserSessionState::from_parts(
         local_config()?.with_insecure_local_cookie(true),
         &http_options(&[WEB_ORIGIN])?,
-        Arc::new(MemoryStore::default()),
+        Arc::new(MemoryStore::new().await?),
         Arc::new(FakeIdp::default()),
         Arc::new(FakeClock::new()),
         Arc::new(RecordingLimiter::default()),

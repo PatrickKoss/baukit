@@ -99,6 +99,46 @@ Durations in the standard sections deserialize from integer seconds.
 `http.hsts_max_age` (seconds) sets the `Strict-Transport-Security` max-age. Omitted, it is off in
 `local` and one year elsewhere; `0` turns it off.
 
+## Settings that relax a check
+
+Name a setting that turns a check off `allow_...`. The loader refuses to start in staging and
+production while such a product setting is true, at any nesting level, and names it in the error:
+
+```text
+product.suite.allow_loopback: must not be true outside local, unless `allow_outside_local` gives a reason
+```
+
+If the product needs one there, register it with the reason:
+
+```rust
+use baukit_config::{ConfigLoader, Environment};
+
+let loader = ConfigLoader::new("myapp", Environment::Production)?.allow_outside_local(
+    "auth.allow_missing_azp",
+    "the native app sends no Origin, so the provider leaves azp out of its tokens",
+);
+# Ok::<(), baukit_config::LoadError>(())
+```
+
+## Test the configuration
+
+The `test-support` feature has two checks. Enable it under `[dev-dependencies]` only.
+
+`effective_config::<ProductConfig>(config_loader)` returns the configuration that the process runs
+with as two texts. `settings` has one `path = value` line per setting in local. `changes` lists what
+differs in staging and production. It also says what each section changes when it is present but
+empty, because such a section takes the defaults of its own type and can lose the ones your product
+sets. Compare both with snapshots, and a changed default shows up in review. The text comes from `Debug`, so
+every `Secret` and `LiveSecret` prints `[redacted]`.
+
+`EnvironmentKeys::new(loader).check::<ProductConfig>()` sets every key through its environment
+variable and fails unless it reads back as the same value from a file. It derives the keys from the
+config types. `.sample(path, json)` supplies a value where the type accepts only certain ones, and
+`.exempt(path, reason)` leaves a key out. A sample or an exemption that names no key fails.
+`environment` is left out, since the process chooses it before it loads the rest.
+
+Neither check reads the `.env` file, the variables or the secrets directory of the machine it runs on.
+
 ## Secrets
 
 Wrap a secret in `Secret<T>`. Its `Debug` and `Display` both print `[redacted]`, and the inner value

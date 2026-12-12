@@ -13,7 +13,7 @@ The paths below are those of a product rendered with
 ### Cross-tenant and invalid-token suites
 
 `backend/tests/conformance.rs` has the test `item_routes_deny_other_tenants_and_invalid_tokens`.
-It seeds an item as Alice, then runs two `baukit_test` suites over the product's OpenAPI document
+It seeds an item as Alice, then runs three `baukit_test` suites over the product's OpenAPI document
 against the composed router:
 
 - `assert_cross_tenant_denied` calls every operation as Bob with Alice's ids. Each operation with a
@@ -23,13 +23,27 @@ against the composed router:
   expects 401: missing, expired, other audience, unknown key, `alg: none`, wrong issuer, not yet
   valid, HS256 keyed with the public JWK, random `kid`, a duplicate `Authorization` header and a
   `Basic` header. It also sends one valid token per operation, which must not get 401.
+- `assert_permission_table` compares what each caller gets from each operation with
+  `backend/tests/support/permissions.rs`: allowed, 401, 403 or 404. The callers are anonymous and the
+  owner, plus an organization member in a platform product.
 
 A new route with a path parameter and no fixture value fails the cross-tenant suite until the
 test names a value or an exclusion with a reason. An operation documented without security fails
-the auth suite until the case declares it with `.public(method, path, reason)`. The test is marked
+the auth suite until the case declares it with `.public(method, path, reason)`. A new operation
+without a row in `permissions.rs` fails, and so does a row for an operation you removed. The test is marked
 `#[ignore = "requires Docker PostgreSQL"]`, so it runs with `cargo test -- --include-ignored`.
 
-The [`baukit-test` README](../../rust/crates/baukit-test/README.md) documents both suites.
+The [`baukit-test` README](../../rust/crates/baukit-test/README.md) documents all three suites.
+
+### Settings that turn a check off
+
+`ConfigLoader` refuses to start in staging and production while a product setting whose name starts
+with `allow_` is true, such as `suite.allow_loopback`, `suite.allow_dev_scheme` or
+`platform_hub.allow_local_http`. `config_loader` in `crates/<product>-bin/src/config.rs` lists the
+exceptions with a reason. The template has one, `auth.allow_missing_azp`, in products with a mobile
+app. The snapshots in `backend/tests/snapshots/` show every setting per environment, so a default that
+turns weaker is a diff in review. See
+[the backend guide](backend.md#configuration).
 
 ### Composed-router tests
 
@@ -167,7 +181,11 @@ The ops listener serves metrics and admin endpoints on its own port, see
 Repository queries on tenant data take the owner and the id together:
 `WHERE owner_id = $1 AND id = $2`. When you add a route that takes an id, add its path parameter
 to the `OperationFixtures` in `conformance.rs` with a value the first principal owns, and a body
-with `.body(method, path, json)` for writes. If the route acts only on the caller, exclude it
+with `.body(method, path, json)` for writes. The permission table sends the same values. Add the
+operation's row to `tests/support/permissions.rs` with what each caller gets, above the rows that
+delete the item or the account. A caller counts as allowed only when the route answers 2xx, so the
+body has to be valid. A product with personal tokens adds a caller to `CALLERS`, and the compiler then
+asks for its outcome in every row. If the route acts only on the caller, exclude it
 with a reason, as the template does for `DELETE /me`. Organization routes need a second run with
 two organizations.
 
@@ -401,6 +419,7 @@ These come from the known gaps in [verification targets](../verification.md#know
 - [ADR 0015: request admission](../adr/0015-request-admission.md)
 - [ADR 0016: outbound HTTP through egress](../adr/0016-outbound-http-through-egress.md)
 - [ADR 0017: identity providers and bearer verification](../adr/0017-identity-providers-and-bearer-verification.md)
+- [Managed data keys](../migrations/managed-data-keys.md)
 - [ADR 0018: credential vault records](../adr/0018-credential-vault-records.md)
 - [ADR 0027: verification strategy](../adr/0027-verification-strategy.md)
 - [Migration: security suites and composed API](../migrations/security-suites-and-composed-api.md)

@@ -53,14 +53,24 @@ pub use security_txt::{SECURITY_TXT_ROUTE, security_txt_router};
 
 {% if context.auth_enabled %}mod browser_session;
 mod consent;
+mod data_keys;
 mod identity;
+mod identity_readiness;
 pub use browser_session::{
     BrowserSessionDependencies, BrowserSessionSettings, browser_session_router,
 };
 pub use consent::ConsentConfig;
+pub use data_keys::{
+    BROWSER_SESSION_RING, BrowserSessionKeys, DataKeySettings, DataKeys,
+    ROTATE_KEYS_REQUESTS_PER_PERIOD, browser_session_keys, mount_rotate_keys_route,
+};
 {% if context.mcp %}pub use identity::{auth_verifier, mcp_policy, mcp_verifier};
 {% else %}pub use identity::auth_verifier;
-{% endif %}
+{% endif %}pub use identity_readiness::{
+    IDENTITY_PROVIDER_CHECK, IDENTITY_PROVIDER_PROBE, IDENTITY_PROVIDER_PROBE_INTERVAL,
+    register_identity_provider_readiness,
+};
+
 const PRODUCT: &str = "{{ context.app_name }}";
 
 {% endif %}#[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -69,6 +79,7 @@ pub struct ProductConfig {
     pub flags: FlagsConfig,
 {% if context.auth_enabled %}    pub auth: AuthConfig,
     pub consent: ConsentConfig,
+    pub data_keys: DataKeySettings,
 {% if context.mcp %}    pub mcp: baukit_mcp::McpConfig,
 {% endif %}{% endif %}{% if context.worker %}    pub worker: WorkerProductConfig,
 {% endif %}{% if context.platform %}    pub platform: baukit_suite::platform::PlatformConfig,
@@ -663,7 +674,7 @@ impl IdentityAccountDeleter for IdentityDeleter {
 pub const AUDIT_TENANT: &str = "{{ context.app_name }}";
 pub type ProductAuditEvents = baukit_audit::PostgresAuditEvents;
 
-/// Records erasures, sign-ins and log-level changes in the hash-chained audit log.
+/// Records erasures, sign-ins, data key changes and log-level changes in the hash-chained audit log.
 pub fn audit_events(pool: sqlx::PgPool) -> Result<ProductAuditEvents, baukit_audit::AuditError> {
     Ok(baukit_audit::PostgresAuditEvents::new(
         pool,
@@ -686,23 +697,6 @@ pub fn consent_store(pool: sqlx::PgPool) -> Result<ProductConsentStore, baukit_a
 pub type IdentityErasureService =
     baukit_erasure::ErasureService<Arc<IdentityDeleter>, ProductAuditEvents>;
 pub type IdentityDeletionHandler = baukit_erasure::IdentityDeletionHandler<Arc<IdentityDeleter>>;
-
-/// Fails readiness while the identity provider rejects the deleter's base URL or credentials.
-/// Local stacks skip it because they run with placeholder provider secrets.
-pub fn register_identity_provider_readiness(
-    readiness: &ReadinessRegistry,
-    service: IdentityErasureService,
-) -> Result<(), RegistrationError> {
-    readiness.register_fn_default("identity_provider", move || {
-        let service = service.clone();
-        async move {
-            service
-                .probe_identity_provider()
-                .await
-                .map_err(|_| ReadinessError::new("identity provider deletion is unavailable"))
-        }
-    })
-}
 
 fn local_backend_auth() -> baukit_auth::client_auth::ClientAuth {
     baukit_auth::client_auth::ClientAuth::ClientSecretPost {
@@ -795,7 +789,7 @@ pub fn identity_erasure(
             deleter,
             provider_id: provider.into(),
             inline_timeout: std::time::Duration::from_secs(3),
-            max_attempts: 12,
+            max_attempts: 100,
         },
     )?
     .with_audit_events(audit);

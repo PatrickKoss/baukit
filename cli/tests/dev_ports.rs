@@ -41,6 +41,7 @@ const RENDERED_FILES: &[&str] = &[
     "keycloak/reconcile.json",
     "backend/crates/dev-ports-product-bin/src/lib.rs",
     "backend/crates/dev-ports-product-bin/src/browser_session.rs",
+    "backend/tests/snapshots/config_loader__effective_settings.snap",
     "config/local.toml",
     "scripts/pkce-login.py",
     "scripts/test-keycloak-theme-patches.sh",
@@ -369,6 +370,7 @@ fn web_extra_parses_and_every_declared_web_port_is_an_allowed_origin() -> anyhow
         "keycloak/reconcile.json",
         "config/local.toml",
         "backend/crates/dev-ports-product-bin/src/browser_session.rs",
+        "backend/tests/snapshots/config_loader__effective_settings.snap",
     ];
     for relative in origin_files {
         let baseline_source = fs::read_to_string(baseline.join(relative))?;

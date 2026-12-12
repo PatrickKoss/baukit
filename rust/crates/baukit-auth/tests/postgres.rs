@@ -1,5 +1,5 @@
 #![cfg(test)]
-use std::{collections::BTreeSet, error::Error, num::NonZeroU32, path::PathBuf, sync::Arc};
+use std::{collections::BTreeSet, error::Error, num::NonZeroU32, sync::Arc};
 
 use baukit_auth::{
     ApiTokenError, ApiTokenPolicyRejection, ApiTokenService, ApiTokenStore, ApiTokenVerifier,
@@ -35,9 +35,13 @@ fn instant() -> Timestamp {
         .expect("valid test instant")
 }
 
+#[path = "support/migrations.rs"]
+mod merged;
+use merged::migrations;
+
 async fn fixture() -> Result<(PostgresTestContainer, PgPool), TestError> {
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
-    let fixture = baukit_test::start_postgres_with_migrations(migrations).await?;
+    let migrations = migrations()?;
+    let fixture = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
     let pool = PgPool::connect(fixture.connection_url()).await?;
     sqlx::raw_sql(
         "CREATE TABLE owners (id UUID PRIMARY KEY);

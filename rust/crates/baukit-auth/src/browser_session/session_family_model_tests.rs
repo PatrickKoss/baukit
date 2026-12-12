@@ -14,7 +14,7 @@
 //! unit tests. With `--features trace-validation` and `BAUKIT_TRACE_DIR` set,
 //! the service writes `BffSessionFamily/bff_session_model_<case>-0.ndjson` for
 //! every case, and `models/trace-check.sh` checks it.
-use std::{cell::Cell, path::PathBuf, sync::atomic::AtomicBool};
+use std::{cell::Cell, sync::atomic::AtomicBool};
 
 use proptest::{
     prelude::*,
@@ -24,7 +24,11 @@ use proptest_state_machine::ReferenceStateMachine;
 use sqlx::PgPool;
 use tracing::Instrument;
 
-use super::{super::SessionTrace, super::store::PostgresSessionStore, *};
+use super::{
+    super::SessionTrace,
+    super::ring_tests::{migrations, postgres_store},
+    *,
+};
 
 const STEPS: usize = 24;
 const CASES: u32 = 12;
@@ -263,8 +267,8 @@ struct Browser {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn session_family_matches_the_model() -> TestResult {
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
-    let fixture = baukit_test::start_postgres_with_migrations(migrations).await?;
+    let migrations = migrations()?;
+    let fixture = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
     let pool = PgPool::connect(fixture.connection_url()).await?;
     let runtime = tokio::runtime::Handle::current();
     let outcome = tokio::task::spawn_blocking(move || {
@@ -330,7 +334,7 @@ impl Browser {
         let state = BrowserSessionState::from_parts(
             local_config()?.with_insecure_local_cookie(true),
             &http_options(&[WEB_ORIGIN])?,
-            Arc::new(PostgresSessionStore::new(pool.clone())),
+            Arc::new(postgres_store(pool).await?),
             Arc::clone(&idp),
             Arc::clone(&clock),
             Arc::new(RecordingLimiter::default()),

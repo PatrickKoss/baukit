@@ -125,6 +125,7 @@ async fn retention_job_purges_expired_browser_sessions() -> Result<(), Box<dyn E
     let pool = sqlx::PgPool::connect(owner_url).await?;
     let now = jiff::Timestamp::now();
     let three_days = jiff::SignedDuration::from_hours(72);
+    insert_data_key(&pool).await?;
     insert_browser_session(&pool, "expired", now - three_days).await?;
     insert_browser_session(&pool, "active", now + three_days).await?;
 
@@ -155,6 +156,17 @@ async fn retention_job_purges_expired_browser_sessions() -> Result<(), Box<dyn E
     Ok(())
 }
 
+async fn insert_data_key(pool: &sqlx::PgPool) -> Result<(), sqlx::Error> {
+    sqlx::raw_sql(
+        "INSERT INTO baukit_key_rings (ring) VALUES ('browser_sessions');
+         INSERT INTO baukit_data_keys (ring, version, state, wrapped_key, state_changed_at)
+         VALUES ('browser_sessions', 1, 'active', decode(repeat('00', 60), 'hex'), now());",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 async fn insert_browser_session(
     pool: &sqlx::PgPool,
     subject: &str,
@@ -162,9 +174,9 @@ async fn insert_browser_session(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO baukit_auth_browser_sessions (
-             id, secret_hash, family_id, subject, key_version, refresh_token,
+             id, secret_hash, family_id, subject, ring, key_version, record_id, refresh_token,
              created_at, last_used_at, idle_expires_at, absolute_expires_at
-         ) VALUES ($1, $2, $3, $4, 1, $5, now(), now(), $6, $6)",
+         ) VALUES ($1, $2, $3, $4, 'browser_sessions', 1, $1, $5, now(), now(), $6, $6)",
     )
     .bind(uuid::Uuid::new_v4())
     .bind(vec![0_u8; 32])

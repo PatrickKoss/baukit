@@ -4,19 +4,24 @@
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use baukit_credential_vault::{
-    EncryptedCredentials,
+    CredentialSecrets, EncryptedCredentials,
     managed::{
         DATA_KEY_AGE_SECONDS, DATA_KEY_ROTATION_OVERDUE_SECONDS, DATA_KEY_ROWS,
         DATA_KEY_STATE_CHANGES_TOTAL, DATA_KEY_UNOPENABLE_KEYS, DATA_KEY_UNOPENABLE_ROWS,
         KeyChangeKind, KeyRotation, KeyState, ManagedKeyError, ManagedKeys, MemoryKeyChangeLog,
         MemoryKeyRingStep, MemoryKeyRingStore, MemorySealedRows, PassTime, ResealBatch, RingKeys,
-        RingName, RootKey, RotationSchedule, RowWriteError, ScheduleError, SealedRows,
+        RingName, RootKey, RotationRequest, RotationSchedule, RowWriteError, ScheduleError,
+        SealedRows,
     },
 };
 use metrics_util::debugging::{DebugValue, DebuggingRecorder, Snapshotter};
+use uuid::Uuid;
 
+#[path = "support/rows.rs"]
+mod rows;
 mod support;
-use support::{DAY, HOUR, RING, at, opened, read, replaced_root, ring, root, seal};
+use rows::{opened, read, replaced_root, seal};
+use support::{DAY, HOUR, RING, at, ring, root};
 
 const FIVE_MINUTES: i64 = 5 * 60;
 
@@ -156,20 +161,19 @@ async fn the_log_holds_one_entry_for_each_change() {
 }
 
 #[tokio::test]
-async fn a_request_during_a_rotation_gets_a_key_of_its_own() {
+async fn a_request_changes_nothing_until_the_new_key_is_active() {
     let (_, one) = started(1).await;
-    one.keys.request_rotation().await.expect("request");
+    let request = async || one.keys.request_rotation().await.expect("request");
+    assert_eq!(request().await, RotationRequest::Accepted);
+    assert_eq!(request().await, RotationRequest::AlreadyRunning);
     assert_eq!(one.pass(0).await, [(2, KeyChangeKind::Prepared)]);
-    one.keys.request_rotation().await.expect("request");
-    assert_eq!(one.pass(1).await, []);
+    assert_eq!(request().await, RotationRequest::AlreadyRunning);
     assert_eq!(
         one.pass(FIVE_MINUTES).await,
-        [
-            (1, KeyChangeKind::Retired),
-            (2, KeyChangeKind::Activated),
-            (3, KeyChangeKind::Prepared),
-        ]
+        [(1, KeyChangeKind::Retired), (2, KeyChangeKind::Activated)]
     );
+    assert_eq!(request().await, RotationRequest::Accepted);
+    assert_eq!(one.pass(FIVE_MINUTES).await, [(3, KeyChangeKind::Prepared)]);
 }
 
 #[tokio::test]
@@ -582,4 +586,30 @@ async fn the_supervised_loops_run_until_shutdown() {
         [(1, KeyState::Active), (2, KeyState::Prepared)]
     );
     assert!(one.keys.refresh().await.expect("keys").holds(2));
+}
+
+#[tokio::test]
+async fn a_record_of_an_old_key_is_sealed_again_with_the_active_key() {
+    let (_, one) = started(1).await;
+    let secrets = CredentialSecrets::new()
+        .with("access_token", b"access".to_vec())
+        .and_then(|secrets| secrets.with("refresh_token", b"refresh".to_vec()))
+        .expect("secrets");
+    let first = one.keys.active_keys().await.expect("keys");
+    let old = first
+        .cipher()
+        .seal_record(Uuid::from_u128(1), &secrets)
+        .expect("seal");
+    one.keys.request_rotation().await.expect("request");
+    one.pass(0).await;
+    one.pass(FIVE_MINUTES).await;
+
+    let keys = one.keys.refresh().await.expect("keys");
+    let sealed = keys.seal_again(&old).expect("seal").expect("it opens");
+    assert_eq!(sealed.key_version, 2);
+    assert!(keys.cipher().open_record(&sealed).expect("open") == secrets);
+
+    let mut incomplete = old;
+    incomplete.fields.remove("refresh_token");
+    assert_eq!(keys.seal_again(&incomplete).expect("no failure"), None);
 }

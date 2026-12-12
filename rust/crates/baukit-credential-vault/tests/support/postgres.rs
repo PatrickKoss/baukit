@@ -106,14 +106,7 @@ impl SealedRows<PostgresKeyRingStep> for PostgresRows {
         &self,
         step: &mut PostgresKeyRingStep,
     ) -> Result<BTreeMap<i32, u64>, ManagedKeyError> {
-        let counts: Vec<(i32, i64)> = sqlx::query_as(COUNT_SQL)
-            .bind(self.ring.as_str())
-            .fetch_all(step.connection())
-            .await?;
-        Ok(counts
-            .into_iter()
-            .map(|(version, rows)| (version, rows.unsigned_abs()))
-            .collect())
+        step.count_rows(COUNT_SQL).await
     }
 
     async fn reseal(

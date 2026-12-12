@@ -1,0 +1,242 @@
+#![cfg(test)]
+//! The credentials ring on PostgreSQL: requests during a rotation, stale writers and ownership.
+
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+use baukit_credential_vault::{
+    CredentialSecrets, CredentialVault as _, CredentialVaultError,
+    managed::{
+        CREDENTIALS_MIGRATION_SQL, KeyChange, KeyChangeLog, KeyRingStore as _, KeyRotation,
+        KeyState, ManagedKeyError, ManagedKeys, PassTime, PostgresCredentialVault,
+        PostgresKeyRingStep, PostgresKeyRingStore, ResealBatch, RingKeys, RotationSchedule,
+        SealedRows,
+    },
+};
+use baukit_test::PostgresTestContainer;
+use sqlx::PgPool;
+use uuid::Uuid;
+
+mod support;
+use support::{DAY, at, ring, root};
+
+type TestError = Box<dyn std::error::Error + Send + Sync>;
+
+const FIVE_MINUTES: i64 = 5 * 60;
+const WRITERS: u128 = 4;
+const MAX_PASSES: usize = 50;
+
+struct NoLog;
+
+impl KeyChangeLog<PostgresKeyRingStep> for NoLog {
+    async fn record(
+        &self,
+        _: &mut PostgresKeyRingStep,
+        _: &KeyChange,
+    ) -> Result<(), ManagedKeyError> {
+        Ok(())
+    }
+}
+
+/// Counts the rows and never seals one again.
+struct WithoutReseal(PostgresCredentialVault);
+
+impl SealedRows<PostgresKeyRingStep> for WithoutReseal {
+    type Cursor = Uuid;
+
+    async fn count_by_version(
+        &self,
+        step: &mut PostgresKeyRingStep,
+    ) -> Result<BTreeMap<i32, u64>, ManagedKeyError> {
+        self.0.count_by_version(step).await
+    }
+
+    async fn reseal(
+        &self,
+        _: &mut PostgresKeyRingStep,
+        _: &RingKeys,
+        _: Option<&Uuid>,
+        limit: u32,
+    ) -> Result<ResealBatch<Uuid>, ManagedKeyError> {
+        Ok(ResealBatch::after_rows(&[], limit, |id: &Uuid| *id))
+    }
+}
+
+type Rotation<R> = KeyRotation<PostgresKeyRingStore, R, NoLog>;
+
+struct Instance {
+    keys: ManagedKeys<PostgresKeyRingStore>,
+    vault: PostgresCredentialVault,
+}
+
+impl Instance {
+    fn new(pool: &PgPool) -> Self {
+        let keys = ManagedKeys::new(PostgresKeyRingStore::new(pool.clone()), ring(), root(1));
+        let vault = PostgresCredentialVault::new(pool.clone(), keys.clone());
+        Self { keys, vault }
+    }
+
+    fn rotation<R: SealedRows<PostgresKeyRingStep>>(&self, rows: R) -> Rotation<R> {
+        KeyRotation::new(self.keys.clone(), rows, NoLog, RotationSchedule::default())
+            .expect("the default schedule")
+    }
+}
+
+async fn database() -> Result<(PostgresTestContainer, PgPool), TestError> {
+    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let fixture = baukit_test::start_postgres_with_migrations(migrations).await?;
+    let pool = PgPool::connect(fixture.connection_url()).await?;
+    Ok((fixture, pool))
+}
+
+fn token(value: &str) -> Result<CredentialSecrets, CredentialVaultError> {
+    CredentialSecrets::new()
+        .with("access_token", value.as_bytes())?
+        .with("refresh_token", value.as_bytes())
+}
+
+async fn versions(pool: &PgPool) -> Result<Vec<i32>, TestError> {
+    let sql = "SELECT DISTINCT key_version FROM baukit_credentials ORDER BY 1";
+    Ok(sqlx::query_scalar(sql).fetch_all(pool).await?)
+}
+
+async fn states(pool: &PgPool) -> Result<Vec<(i32, KeyState)>, TestError> {
+    let keys = PostgresKeyRingStore::new(pool.clone())
+        .load(&ring())
+        .await?;
+    Ok(keys.iter().map(|key| (key.version, key.state)).collect())
+}
+
+/// Takes every step of one rotation, with the wait of each state as already over.
+async fn rotate<R: SealedRows<PostgresKeyRingStep>>(
+    instance: &Instance,
+    rotation: &Rotation<R>,
+) -> Result<(), TestError> {
+    instance.keys.request_rotation().await?;
+    for seconds in [0, FIVE_MINUTES, FIVE_MINUTES + DAY] {
+        rotation.pass(PassTime::At(at(seconds))).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn requests_during_a_rotation_lose_no_credential() -> Result<(), TestError> {
+    let (_fixture, pool) = database().await?;
+    let one = Instance::new(&pool);
+    let rotation = one.rotation(one.vault.clone());
+    rotation.start(PassTime::At(at(0))).await?;
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut writers = tokio::task::JoinSet::new();
+    for writer in 1..=WRITERS {
+        let (vault, stop) = (one.vault.clone(), Arc::clone(&stop));
+        writers.spawn(async move {
+            let (owner, scope) = (Uuid::from_u128(writer), Uuid::from_u128(writer));
+            let mut round = 0_u32;
+            while round == 0 || !stop.load(Ordering::Relaxed) {
+                round += 1;
+                let value = format!("{writer}/{round}");
+                vault.store(owner, scope, &token(&value)?).await?;
+                let loaded = vault.load(scope).await?;
+                assert!(
+                    loaded == token(&value)?,
+                    "writer {writer} lost round {round}"
+                );
+            }
+            Ok::<_, CredentialVaultError>((scope, format!("{writer}/{round}")))
+        });
+    }
+    rotate(&one, &rotation).await?;
+    one.keys.refresh().await?;
+    for _ in 0..MAX_PASSES {
+        if states(&pool).await? == [(2, KeyState::Active)] {
+            break;
+        }
+        let late = PassTime::At(at(FIVE_MINUTES + DAY));
+        rotation.pass(late).await?;
+    }
+    stop.store(true, Ordering::Relaxed);
+
+    let last: Vec<_> = writers.join_all().await;
+    assert_eq!(states(&pool).await?, [(2, KeyState::Active)]);
+    assert_eq!(versions(&pool).await?, [2]);
+    let other = Instance::new(&pool);
+    for written in last {
+        let (scope, value) = written?;
+        assert!(other.vault.load(scope).await? == token(&value)?);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_instance_that_never_refreshes_reads_and_writes_after_a_rotation()
+-> Result<(), TestError> {
+    let (_fixture, pool) = database().await?;
+    let (one, stale) = (Instance::new(&pool), Instance::new(&pool));
+    let rotation = one.rotation(one.vault.clone());
+    rotation.start(PassTime::At(at(0))).await?;
+    let (owner, scope, late) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+    one.vault.store(owner, scope, &token("before")?).await?;
+    assert_eq!(stale.keys.active_keys().await?.active_version(), 1);
+    rotate(&one, &rotation).await?;
+    assert_eq!(states(&pool).await?, [(2, KeyState::Active)]);
+
+    stale.vault.store(owner, late, &token("after")?).await?;
+    assert!(stale.vault.load(scope).await? == token("before")?);
+    assert!(one.vault.load(late).await? == token("after")?);
+    assert_eq!(versions(&pool).await?, [2]);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_key_stays_while_its_rows_are_not_sealed_again() -> Result<(), TestError> {
+    let (_fixture, pool) = database().await?;
+    let one = Instance::new(&pool);
+    let rotation = one.rotation(WithoutReseal(one.vault.clone()));
+    rotation.start(PassTime::At(at(0))).await?;
+    let scope = Uuid::from_u128(2);
+    let secrets = token("kept")?;
+    one.vault.store(Uuid::from_u128(1), scope, &secrets).await?;
+    rotate(&one, &rotation).await?;
+    assert_eq!(
+        states(&pool).await?,
+        [(1, KeyState::Retiring), (2, KeyState::Active)]
+    );
+    assert!(one.vault.load(scope).await? == secrets);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn only_the_owner_replaces_or_deletes_a_credential() -> Result<(), TestError> {
+    let (_fixture, pool) = database().await?;
+    sqlx::raw_sql(CREDENTIALS_MIGRATION_SQL)
+        .execute(&pool)
+        .await?;
+    let one = Instance::new(&pool);
+    one.rotation(one.vault.clone())
+        .start(PassTime::StoreClock)
+        .await?;
+    let (owner, stranger, scope) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+    one.vault.store(owner, scope, &token("mine")?).await?;
+
+    let replaced = one.vault.store(stranger, scope, &token("theirs")?).await;
+    assert!(matches!(replaced, Err(CredentialVaultError::NotFound)));
+    let deleted = one.vault.delete(stranger, scope).await;
+    assert!(matches!(deleted, Err(CredentialVaultError::NotFound)));
+    assert!(one.vault.load(scope).await? == token("mine")?);
+
+    one.vault.delete(owner, scope).await?;
+    let gone = one.vault.load(scope).await;
+    assert!(matches!(gone, Err(CredentialVaultError::NotFound)));
+    Ok(())
+}

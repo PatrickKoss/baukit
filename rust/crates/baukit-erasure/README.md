@@ -48,7 +48,7 @@ let service = ErasureService::new(
         deleter,
         provider_id: "clerk".into(),
         inline_timeout: Duration::from_secs(3),
-        max_attempts: 12,
+        max_attempts: 100,
     },
 )?;
 # Ok(service)
@@ -157,14 +157,23 @@ dropped, so keep it for at least the client retry window.
 
 In delete mode, register `IdentityDeletionHandler` with a `WorkerRunner`.
 Permanent failures, exhausted attempts, timeouts and expired final leases mark
-the operation failed.
+the operation failed. A 401 is retryable, because the provider refused the deletion
+credential and said nothing about the account. A 403 is permanent.
+
+`max_attempts` and the `WorkerConfig` delays decide how long an outage or a credential
+rotation may last. With the default delays, 100 attempts end after about 3.8 hours on
+average and after 7.6 hours at the latest. 12 attempts last 9 minutes on average.
+
 Alert on failed operations. Repair credentials or permissions, then reset the
 job's attempts and status to pending to rerun it. Never delete failed identity
 jobs through general retention cleanup. The fence remains active. Successful
 completion deletes the job payload in the same transaction as the receipt update.
 
-Call `ErasureService::probe_identity_provider` at startup and report it as readiness.
-It fails when the base URL or credentials are wrong, before any erasure runs.
+Run `ErasureService::probe_identity_provider` in a loop and record each result in a
+`baukit_ops::BackgroundProbe`. It fails when the base URL or credentials are wrong,
+before any erasure runs. Register `first_success()` as a gating readiness check, so a
+process with a broken credential does not become ready, and `latest()` as a diagnostic
+check, so a credential refused later does not take down processes that work.
 
 ## Fences and guarded writes
 

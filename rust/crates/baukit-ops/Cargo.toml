@@ -19,6 +19,7 @@ workspace = true
 default = []
 sqlx-postgres = ["dep:sqlx", "dep:baukit-config", "dep:baukit-resilience", "dep:baukit-runtime", "dep:rustls", "dep:x509-parser"]
 log-level = ["dep:baukit-audit", "dep:baukit-config", "dep:baukit-http", "dep:jiff", "dep:subtle"]
+data-keys = ["dep:baukit-config", "dep:baukit-credential-vault", "dep:baukit-http", "dep:subtle"]
 jobs = ["dep:baukit-config", "dep:baukit-http", "dep:baukit-jobs", "dep:subtle", "dep:uuid"]
 
 [dependencies]
@@ -26,6 +27,7 @@ axum.workspace = true
 baukit-audit = { workspace = true, optional = true }
 baukit-config = { workspace = true, optional = true }
 baukit-core.workspace = true
+baukit-credential-vault = { workspace = true, optional = true, features = ["managed-keys"] }
 baukit-http = { workspace = true, optional = true }
 baukit-jobs = { workspace = true, optional = true }
 baukit-resilience = { workspace = true, optional = true, features = ["startup"] }

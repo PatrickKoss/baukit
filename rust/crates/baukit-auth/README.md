@@ -596,7 +596,9 @@ out after 30 days and end after 90 days by default. Change that with
 # #[cfg(feature = "browser-session")]
 # async fn example(
 #     pool: sqlx::PgPool,
-#     cipher: baukit_credential_vault::CredentialCipher,
+#     keys: baukit_credential_vault::managed::ManagedKeys<
+#         baukit_credential_vault::managed::PostgresKeyRingStore,
+#     >,
 #     limiter: impl baukit_auth::browser_session::BrowserSessionRateLimiter,
 # ) -> Result<(), Box<dyn std::error::Error>> {
 use axum::Router;
@@ -610,10 +612,9 @@ let config = BrowserSessionConfig::new(
     "orders-web",
     "orders-session",
     "https://api.example.com",
-    cipher,
 )?
 .with_redirect_uris(["https://app.example.com/auth/callback"]);
-let state = BrowserSessionState::discover(config, &http, pool, limiter).await?;
+let state = BrowserSessionState::discover(config, &http, pool, keys, limiter).await?;
 let _app: Router = Router::new().merge(browser_session::router(state));
 # Ok(())
 # }
@@ -639,17 +640,26 @@ lines and the single-replica limit.
 ### Store and migrations
 
 Sessions live in PostgreSQL, in `baukit_auth_browser_sessions`. The refresh
-token, ID token and grace access token are sealed with the
-`baukit-credential-vault` cipher. Copy both reference migrations into the
-product, in order. Nothing migrates on startup.
+token, ID token and grace access token are sealed together with the active key
+of a `ManagedKeys` ring from `baukit-credential-vault`. A foreign key keeps each
+data key until no row uses it. A row that was rotated or revoked drops its tokens.
+Copy the data key migration of `baukit-credential-vault` and then these reference
+migrations into the product, in order. Nothing migrates on startup.
 
 | File | Constant |
 |---|---|
 | `migrations/0002_baukit_auth_browser_sessions.sql` | `POSTGRES_BROWSER_SESSIONS_MIGRATION_SQL` |
 | `migrations/0003_baukit_auth_browser_session_record_ids.sql` | `POSTGRES_BROWSER_SESSION_RECORD_IDS_MIGRATION_SQL` |
+| `migrations/0004_baukit_auth_browser_session_data_keys.sql` | `POSTGRES_BROWSER_SESSION_DATA_KEYS_MIGRATION_SQL` |
+| `migrations/0005_baukit_auth_browser_session_data_keys_validate.sql` | `POSTGRES_BROWSER_SESSION_DATA_KEYS_VALIDATE_MIGRATION_SQL` |
+| `migrations/0006_baukit_auth_browser_session_data_key_index.sql` | `POSTGRES_BROWSER_SESSION_DATA_KEY_INDEX_MIGRATION_SQL` |
 
-0003 adds the nullable vault v2 `record_id` column without a table rewrite.
-Rows from before it keep a `NULL` `record_id` and open through the v1 path.
+0004 deletes the sessions that a configured key ring sealed. Their users sign in
+again.
+
+Run a `KeyRotation` with `BrowserSessionRows` in every process that serves
+sessions. Await `KeyRotation::start` before the router serves a request, because
+the store refuses a session while its ring has no key.
 
 `purge_browser_sessions(executor, cutoff, limit)` deletes at most `limit` whole
 families that were revoked or expired before `cutoff`. Run it from a daily job.

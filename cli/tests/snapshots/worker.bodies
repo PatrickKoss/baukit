@@ -1707,7 +1707,7 @@ serde_json.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
 
-=== 3029 backend/crates/snapshot-app-bin/Cargo.toml
+=== 3112 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -1747,8 +1747,10 @@ uuid.workspace = true
 
 [dev-dependencies]
 jiff.workspace = true
+baukit-config = { workspace = true, features = ["test-support"] }
 baukit-sim.workspace = true
 baukit-test = { workspace = true, features = ["observability", "sqlx-postgres", "test-support", "jobs"] }
+insta = "1.49.0"
 proptest = "1.12.0"
 serde_json.workspace = true
 tempfile = "3.27.0"
@@ -3357,129 +3359,6 @@ fn random_requests_fail_closed_without_server_errors() -> Result<(), Box<dyn Err
     Ok(())
 }
 
-=== 3705 backend/tests/config_loader.rs
-use std::{
-    error::Error,
-    ffi::OsStr,
-    fs::File,
-    io::{Read, Seek, SeekFrom},
-    process::{Command, ExitStatus, Stdio},
-    sync::mpsc,
-    thread,
-    time::Duration,
-};
-
-use baukit_config::Environment;
-
-use snapshot_app_bin::{ProductConfig, config_loader};
-
-const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
-const CHILD_MODE: &str = "BAUKIT_CONFIG_LOADER_TEST_MODE";
-const ENV_PREFIX: &str = "SNAPSHOT_APP";
-const ORIGINS: &str = r#"["https://app.example.com", "http://127.0.0.1:5173"]"#;
-
-#[test]
-fn parses_json_array_environment_values() -> Result<(), Box<dyn Error>> {
-    if let Ok(mode) = std::env::var(CHILD_MODE) {
-        let config = config_loader(Environment::Staging)?
-            .without_local_file()
-            .without_dotenv()
-            .load::<ProductConfig>()?;
-        let origins = if mode == "empty" {
-            Vec::new()
-        } else {
-            vec!["https://app.example.com", "http://127.0.0.1:5173"]
-        };
-        assert_eq!(config.http.cors_allowed_origins, origins);
-        return Ok(());
-    }
-
-    for mode in ["empty", "populated"] {
-        let output = configured_command(std::env::current_exe()?, mode)
-            .args([
-                "--exact",
-                "parses_json_array_environment_values",
-                "--nocapture",
-            ])
-            .run_bounded()?;
-        assert!(
-            output.status.success(),
-            "configuration subprocess failed: {}",
-            String::from_utf8_lossy(&output.stderr),
-        );
-    }
-    Ok(())
-}
-
-struct CommandOutput {
-    status: ExitStatus,
-    stderr: Vec<u8>,
-}
-
-trait RunBounded {
-    fn run_bounded(&mut self) -> Result<CommandOutput, Box<dyn Error>>;
-}
-
-impl RunBounded for Command {
-    fn run_bounded(&mut self) -> Result<CommandOutput, Box<dyn Error>> {
-        let mut stderr = tempfile::tempfile()?;
-        let mut child = self
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(stderr.try_clone()?)
-            .spawn()?;
-        let pid = child.id();
-        let (sender, receiver) = mpsc::channel();
-        thread::spawn(move || sender.send(child.wait()));
-        let status = match receiver.recv_timeout(COMMAND_TIMEOUT) {
-            Ok(status) => status?,
-            Err(_) => {
-                let state = process_state(pid);
-                Command::new("kill")
-                    .args(["-KILL", &pid.to_string()])
-                    .status()?;
-                receiver.recv()??;
-                return Err(format!(
-                    "{self:?} ran longer than {COMMAND_TIMEOUT:?}; child state: {state}"
-                )
-                .into());
-            }
-        };
-        Ok(CommandOutput {
-            status,
-            stderr: read_all(&mut stderr)?,
-        })
-    }
-}
-
-fn process_state(pid: u32) -> String {
-    let read = |name: &str| std::fs::read_to_string(format!("/proc/{pid}/{name}")).ok();
-    let status = read("status").unwrap_or_default();
-    let state = status.lines().find(|line| line.starts_with("State:"));
-    format!(
-        "{} wchan={}",
-        state.unwrap_or("unknown"),
-        read("wchan").unwrap_or_default()
-    )
-}
-
-fn read_all(file: &mut File) -> Result<Vec<u8>, Box<dyn Error>> {
-    file.seek(SeekFrom::Start(0))?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
-    Ok(bytes)
-}
-
-fn configured_command(executable: impl AsRef<OsStr>, mode: &str) -> Command {
-    let mut command = Command::new(executable);
-    let origins = if mode == "empty" { "[]" } else { ORIGINS };
-    command
-        .env_clear()
-        .env(CHILD_MODE, mode)
-        .env(format!("{ENV_PREFIX}__HTTP__CORS_ALLOWED_ORIGINS"), origins);
-    command
-}
-
 === 4093 backend/tests/database_credentials.rs
 use std::{error::Error, io, net::Ipv4Addr, path::Path, time::Duration};
 
@@ -3611,6 +3490,130 @@ fn openapi_names_are_camel_case() {
     let document = openapi_document();
     baukit_test::assert_openapi_camel_case(&document, STANDARD_DEFINED_NAMES);
 }
+
+=== 1340 backend/tests/snapshots/config_loader__effective_changes.snap
+---
+source: tests/config_loader.rs
+expression: config.changes
+---
+# local
+
+## empty sections that change nothing
+
+[http]
+[ops]
+[rate_limit]
+[rate_limit.identity]
+[rate_limit.ip]
+[telemetry]
+[telemetry.resource]
+[shutdown]
+[startup]
+[flags]
+[worker]
+
+## empty [database]
+
+- database = None
++ database = DatabaseConfig
++ database.url = [redacted]
++ database.credentials = Url
++ database.listen_url = None
++ database.max_connections = 10
++ database.min_connections = 1
++ database.acquire_timeout = 5s
++ database.statement_timeout = 29s
++ database.lock_timeout = 5s
++ database.idle_in_transaction_session_timeout = 60s
++ database.max_lifetime = 1800s
++ database.idle_timeout = 600s
+
+## empty [database.credentials]
+
+fails to load: failed to load configuration: missing configuration field "database.credentials.method"
+
+## empty [rate_limit.redis_credentials]
+
+fails to load: failed to load configuration: missing configuration field "rate_limit.redis_credentials.method"
+
+# staging, compared with local
+
+- environment = Local
+- http.hsts_max_age = None
++ environment = Staging
++ http.hsts_max_age = 31536000s
+
+Empty sections change the same as in local.
+
+# production, compared with local
+
+- environment = Local
+- http.hsts_max_age = None
++ environment = Production
++ http.hsts_max_age = 31536000s
+
+Empty sections change the same as in local.
+
+=== 1760 backend/tests/snapshots/config_loader__effective_settings.snap
+---
+source: tests/config_loader.rs
+expression: config.settings
+---
+environment = Local
+http = HttpConfig
+http.bind_address = 0.0.0.0
+http.port = 8080
+http.request_timeout = 30s
+http.body_size_limit = 2097152
+http.concurrency_limit = 1024
+http.cors_allowed_origins = []
+http.hsts_max_age = None
+ops = OpsConfig
+ops.bind_address = 0.0.0.0
+ops.port = 9090
+ops.admin_token = None
+database = None
+rate_limit = RateLimitConfig
+rate_limit.redis_url = [redacted]
+rate_limit.redis_credentials = Url
+rate_limit.redis_ca_file = None
+rate_limit.identity = RateLimitScopeConfig
+rate_limit.identity.enabled = true
+rate_limit.identity.requests_per_period = 60
+rate_limit.identity.period = 60s
+rate_limit.identity.burst = 10
+rate_limit.ip = RateLimitScopeConfig
+rate_limit.ip.enabled = true
+rate_limit.ip.requests_per_period = 6000
+rate_limit.ip.period = 60s
+rate_limit.ip.burst = 500
+rate_limit.fail_mode = Open
+rate_limit.trusted_proxy_hops = 0
+rate_limit.ipv6_prefix_len = 64
+rate_limit.key_prefix = "rl:"
+rate_limit.redis_key_namespace = ""
+telemetry = TelemetryConfig
+telemetry.otlp_endpoint = None
+telemetry.trace_sampling_ratio = 1.0
+telemetry.log_format = Auto
+telemetry.resource = TelemetryResourceConfig
+telemetry.resource.service_name = None
+telemetry.resource.service_version = None
+telemetry.resource.service_commit = None
+telemetry.resource.product = None
+shutdown = ShutdownConfig
+shutdown.drain_timeout = 35s
+startup = StartupConfig
+startup.budget = 60s
+product = ProductConfig
+product.flags = FlagsConfig
+product.flags.ofrep_url = None
+product.worker = WorkerProductConfig
+product.worker.concurrency = 5
+product.worker.admin_token = None
+product.worker.job_timeout_seconds = 600
+product.worker.poll_interval_milliseconds = 250
+product.worker.worker_id = None
 
 === 1671 backend/tests/support/failing.rs
 use uuid::Uuid;

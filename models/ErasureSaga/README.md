@@ -13,7 +13,7 @@ account it still has. Settles F-40 and F-42.
 | `EraseCommit` | operation row, fence (`erased_at = now()`), job enqueue, commit |
 | `EraseCrash` | any error or crash before commit (rollback) |
 | `Inline` | `inline`: only an unclaimed job; success completes the operation and deletes the job |
-| `Claim`, `WorkerDelete`, `LeaseExpiry` | `worker.rs` `IdentityDeletionHandler` on baukit-jobs. A retryable answer with attempts left requeues the job; a permanent one or the last attempt fails the job, and the `erasure_job_failed` trigger fails the operation in the same transaction. A worker that dies before it is a `LeaseExpiry` |
+| `Claim`, `WorkerDelete`, `LeaseExpiry` | `worker.rs` `IdentityDeletionHandler` on baukit-jobs. A retryable answer (a `5xx`, a `429`, or a `401` that refuses the deletion credential) with attempts left requeues the job; a permanent one or the last attempt fails the job, and the `erasure_job_failed` trigger fails the operation in the same transaction. A worker that dies before it is a `LeaseExpiry` |
 | `OperatorRequeue` | `PostgresJobStore::requeue_failed` puts the failed job back to pending with zero attempts, and the `erasure_job_failed` trigger (migration 0004) returns the operation to pending in the same transaction |
 | `Accepts` | `api.rs:63` and `keycloak.rs:139`: today any 404 is success |
 | `RequestCheck`, `RequestWrite` | `reject_fenced_subject` then a separate insert (lock-free) |

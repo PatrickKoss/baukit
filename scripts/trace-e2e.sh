@@ -95,11 +95,11 @@ revert_membership_no_epoch() {
 # Every complete prepares its own link id and secret instead of the one the request stored.
 revert_suitelink_fresh_prepare() {
   local src=$1/crates/baukit-suite/src
-  sed -i 's/prepared_exchange(&mut tx, id, user\.id, request\.exchange\.clone())/prepared_exchange(\&mut tx, id, user.id, None)/' \
+  sed -i 's/if let Some(exchange) = &request\.exchange {/if let Some(exchange) = None::<\&PreparedExchange> {/' \
     "$src/services/link.rs"
   sed -i '/UPDATE suite_link_requests SET initiator_link_id=/s/ AND initiator_link_id IS NULL//' \
     "$src/adapters/postgres/mod.rs"
-  grep -q 'prepared_exchange(&mut tx, id, user\.id, None)' "$src/services/link.rs" \
+  grep -q 'Some(exchange) = None::<&PreparedExchange> {' "$src/services/link.rs" \
     && ! grep -q 'SET initiator_link_id=.*AND initiator_link_id IS NULL' "$src/adapters/postgres/mod.rs"
 }
 
@@ -422,9 +422,9 @@ purge_state() { sql "SELECT status || ' attempt ' || attempts FROM job_outbox WH
 # slow retention purge past its lease, process 2 reclaims it as attempt 2, then process 1 completes.
 scenario_f05() {
   local job
-  sql "INSERT INTO baukit_auth_browser_sessions (id, secret_hash, family_id, subject, key_version, refresh_token,
+  sql "INSERT INTO baukit_auth_browser_sessions (id, secret_hash, family_id, subject, revoked_at,
          created_at, last_used_at, idle_expires_at, absolute_expires_at)
-       SELECT gen_random_uuid(), decode(repeat('00', 32), 'hex'), gen_random_uuid(), 's', 1, '\\x00'::bytea,
+       SELECT gen_random_uuid(), decode(repeat('00', 32), 'hex'), gen_random_uuid(), 's', now() - interval '9 days',
          now() - interval '10 days', now() - interval '10 days', now() - interval '9 days', now() - interval '9 days'
        FROM generate_series(1, 300000)" >/dev/null
   compose pause trace-worker-2 >/dev/null
@@ -655,14 +655,14 @@ SUITE_PEER_PORT=8098
 SUITE_PEER_OPS_PORT=9098
 SUITE_PEER_URL=http://localhost:$SUITE_PEER_PORT
 # Base64 of 32 zero bytes. The scenario's link secrets live as long as its containers.
-SUITE_CIPHER_KEYS="1:$(printf 'A%.0s' $(seq 43))="
+SUITE_ROOT_KEY="$(printf 'A%.0s' $(seq 43))="
 SUITE_BARRIER_POLLS=40
 SUITE_CODES_LOCK="relation = 'suite_link_codes'::regclass"
 
 suite_link_settings() {
   local app_id=$1 own=$2 other=$3 other_url=$4
-  printf '      SUITE_LINK_SETTINGS: >-\n        {"app_id": "%s", "cipher_keys": "%s", "suite": {"allow_loopback": true,\n' \
-    "$app_id" "$SUITE_CIPHER_KEYS"
+  printf '      SUITE_LINK_SETTINGS: >-\n        {"app_id": "%s", "root_key": "%s", "suite": {"allow_loopback": true,\n' \
+    "$app_id" "$SUITE_ROOT_KEY"
   printf '        "public_api_url": "%s", "public_web_url": "%s",\n' "$own" "$own"
   printf '        "peers": {"%s": {"api_url": "%s", "web_url": "%s"}}}}\n' "$other" "$other_url" "$other_url"
 }

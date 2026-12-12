@@ -26,7 +26,9 @@ use tokio::net::TcpListener;
 {% if context.auth_enabled %}use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_api::ErasureApi;
 {% endif %}use {{ context.app_crate }}_bin::ApiDependencies;
-{% if context.auth_enabled %}use {{ context.app_crate }}_bin::IdentityDeletionHandler;
+{% if context.auth_enabled %}use {{ context.app_crate }}_bin::DataKeys;
+use {{ context.app_crate }}_bin::IDENTITY_PROVIDER_PROBE_INTERVAL;
+use {{ context.app_crate }}_bin::IdentityDeletionHandler;
 {% endif %}{% if not context.auth_enabled and not context.platform %}use {{ context.app_crate }}_bin::InMemoryItemRepository;
 use {{ context.app_crate }}_bin::ItemStore;
 {% endif %}use {{ context.app_crate }}_bin::ProductApiDependencies;
@@ -131,7 +133,8 @@ async fn connect_pool(
 struct Backend {
     api: ProductApiDependencies,
     pool_metrics: Option<PoolMetricsSampler>,
-{% if context.auth_enabled %}    erasure_runner: WorkerRunner<IdentityDeletionHandler>,
+{% if context.auth_enabled %}    data_keys: DataKeys,
+    erasure_runner: WorkerRunner<IdentityDeletionHandler>,
 {% endif %}}
 
 impl Backend {
@@ -143,6 +146,9 @@ impl Backend {
         let (pool, pool_metrics) = connect_pool(config, tasks, shutdown)
             .await?
             .ok_or("authenticated backend requires database configuration")?;
+        let data_keys =
+            DataKeys::start(pool.clone(), &config.product.data_keys, config.environment).await?;
+        data_keys.spawn(tasks, shutdown);
         let (erasure_service, erasure_handler) =
             identity_erasure(pool.clone(), &config.product.auth, config.environment)?;
         let erasure_runner = WorkerRunner::new(
@@ -187,12 +193,14 @@ impl Backend {
             api: ApiDependencies {
                 pool,
                 item_service,
+                session_keys: data_keys.browser_sessions(),
                 api_state,
                 auth,
 {% if context.mcp %}                verifier,
 {% endif %}                rate_limit_store: None,
             },
             pool_metrics: Some(pool_metrics),
+            data_keys,
             erasure_runner,
         })
     }
@@ -255,7 +263,7 @@ impl Backend {
 
 async fn serve(
     config: &BaukitConfig<ProductConfig>,
-    tasks: TaskSupervisor,
+    {% if context.auth_enabled %}mut {% endif %}tasks: TaskSupervisor,
     shutdown: ShutdownToken,
     service_info: &ServiceInfo,
     telemetry: Arc<Telemetry>,
@@ -287,10 +295,17 @@ async fn serve(
         config.ops.admin_token.as_ref(),
 {% if context.auth_enabled %}        audit,
 {% endif %}    )?;
-{% if context.auth_enabled %}    if config.environment == Environment::Local {
+{% if context.auth_enabled %}    let operations = backend.data_keys.mount_rotation(operations, &config.ops)?;
+    if config.environment == Environment::Local {
         drop((readiness, erasure));
     } else {
-        register_identity_provider_readiness(&readiness, erasure)?;
+        register_identity_provider_readiness(
+            &readiness,
+            erasure,
+            &mut tasks,
+            &shutdown,
+            IDENTITY_PROVIDER_PROBE_INTERVAL,
+        )?;
     }
 {% else %}    drop(readiness);
 {% endif %}    let api_listener =

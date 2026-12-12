@@ -17,7 +17,8 @@ use tokio::{
 
 use super::{
     DeleteOutcome, KeyChange, KeyChangeLog, KeyRingStep, KeyRingStore, KeyState, ManagedKeyError,
-    PassTime, ResealBatch, RingKeys, RingName, RingState, RowWriteError, SealedRows, StoredKey,
+    PassTime, ResealBatch, RingKeys, RingName, RingState, RotationRequest, RowWriteError,
+    SealedRows, StoredKey,
 };
 use crate::EncryptedCredentials;
 
@@ -209,20 +210,28 @@ impl KeyRingStore for MemoryKeyRingStore {
         Ok(self.keys(ring))
     }
 
-    async fn request_rotation(&self, ring: &RingName) -> Result<bool, ManagedKeyError> {
+    async fn request_rotation(
+        &self,
+        ring: &RingName,
+    ) -> Result<Option<RotationRequest>, ManagedKeyError> {
         yield_now().await;
         let Some(_lock) = self.lock(ring).await else {
-            return Ok(false);
+            return Ok(None);
         };
         let mut state = self.state();
-        let already = state
-            .rings
-            .get_mut(ring)
-            .is_some_and(|ring| std::mem::replace(&mut ring.requested, true));
-        if !already {
-            state.event(&self.instance, ring, MemoryEventKind::RequestRotation);
+        let Some(found) = state.rings.get_mut(ring) else {
+            return Ok(None);
+        };
+        let prepared = found
+            .keys
+            .values()
+            .any(|key| key.state == KeyState::Prepared);
+        if found.requested || prepared {
+            return Ok(Some(RotationRequest::AlreadyRunning));
         }
-        Ok(true)
+        found.requested = true;
+        state.event(&self.instance, ring, MemoryEventKind::RequestRotation);
+        Ok(Some(RotationRequest::Accepted))
     }
 
     async fn begin(

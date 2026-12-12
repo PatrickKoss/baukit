@@ -4,6 +4,7 @@
 
 - Breaking: `KeycloakDeletionConfig::client_auth` replaces `client_secret` and takes any `baukit_auth::client_auth::ClientAuth` but `none`. The old field sent the secret in the form, which is `client_secret_post`. The probe returns `IdentityDeletionError::Permanent` when the realm's discovery document does not list the method. The `keycloak` feature enables `baukit-auth/client-auth`. See `docs/migrations/oauth-client-auth.md`.
 - Breaking: `ApiDeletionConfig::api_key` is a `LiveSecret`. The Clerk and WorkOS deleters read it for each request, so a rotated key needs no restart.
+- A deletion that Clerk or WorkOS answers with a 401 is retryable instead of permanent. `kernel::deletion_status_outcome` returns `IdentityDeletionError::Retryable` and `kernel::deletion_answer` returns `DeletionAnswer::Retryable` for it, so a refused API key no longer fails the operation on the first attempt. A 403 stays permanent.
 
 ## [0.44.0] - 2026-12-12
 

@@ -63,7 +63,8 @@ Only `LiveSecret` fields reload. OAuth client secrets are `LiveSecret`s too, see
 when `baukit_ops::refresh_credentials` runs for it. A product from the template copies
 `connect_database` from `backend/crates/<app>-bin/src/lib.rs`, replaces
 `baukit_ops::connect_with_backoff` with it in `bin/api.rs` and `bin/worker.rs`, and creates the
-`TaskSupervisor` before it connects. Key rings need a restart.
+`TaskSupervisor` before it connects. The root key of the data keys reloads too, see
+[managed-data-keys.md](managed-data-keys.md).
 
 ## Keep the previous value mounted
 

@@ -6,6 +6,9 @@ All notable changes to `baukit-test` are documented here.
 
 ### Added
 
+- `assert_permission_table` and `check_permission_table` call every documented operation as every
+  caller of a `PermissionTable` and compare the outcome: allowed, 401, 403 or 404. An operation
+  without a row fails, and so does a row for an operation that is gone.
 - `MockOidcServer::register_client` registers a client with one authentication method (`MockClientAuth`: none, `client_secret_basic`, `client_secret_post` or a client assertion). The server then requires that method for every grant and for introspection, and answers `invalid_client` otherwise.
 - `MockOidcServer` serves an introspection endpoint and lists it in discovery.
 - `MockOidcServer::trust_assertion_issuer` accepts client assertions of another issuer. The server checks the signature, issuer, audience, subject and expiry.
@@ -16,6 +19,7 @@ All notable changes to `baukit-test` are documented here.
 
 ### Changed
 
+- `start_toxiproxy` waits until the API answers. It waited for a log line that Toxiproxy writes before it listens, so the first request could fail with `Connection reset by peer`.
 - `MockOidcServer` form-decodes both parts of an HTTP Basic credential, as RFC 6749 (section 2.3.1) requires. A test that sends a secret with `+` or `%` in plain must encode it.
 - `MockOidcServer` refuses a refresh token that another client presents, with `invalid_grant`.
 

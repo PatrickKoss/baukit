@@ -6,12 +6,18 @@ All notable changes to `baukit-ops` are documented here.
 
 ### Added
 
+- The `data-keys` feature adds `keys_admin::rotate_keys_router`, which serves
+  `POST /admin/keys/rotate` on the operations listener. The body names a ring of managed data keys.
+  A second call while a rotation runs changes nothing and says so.
 - `refresh_credentials` gives a running PostgreSQL pool new connect options after a credential
   rotation. Run it in a `TaskSupervisor`. It reports a heartbeat as loop `database_credentials`.
 - `connect_options`, `connect_with_backoff` and `connect_for_migrations` read the login from
   `DatabaseConfig::credentials` and refuse a client certificate whose key does not belong to it.
 - A client certificate for the database reports its lifetime as `credential_issued_timestamp_seconds`
   and `credential_expiry_timestamp_seconds`.
+
+- `BackgroundProbe` keeps the results of a probe that runs in a background loop. `first_success()` is a
+  readiness check that stays green after the first success, and `latest()` one with the last result.
 
 ### Changed
 
