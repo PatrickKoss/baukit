@@ -55,7 +55,7 @@ artifacts_dir=${BAUKIT_E2E_ARTIFACTS:-$repo_root/.ci-gate/platform-e2e}
 state_parent=${BAUKIT_E2E_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/baukit-platform-e2e}
 flux_version=
 # Suites that run the trace-enabled generated backend (trace-fixture.sh).
-trace_suites=(postgres-failover node-drain)
+trace_suites=(postgres-failover node-drain secret-reload)
 tla2tools_jar=${TLA2TOOLS_JAR:-${BAUKIT_TOOLS_DIR:-$repo_root/.tools}/bin/tla2tools}
 
 usage() {

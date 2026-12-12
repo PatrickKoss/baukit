@@ -1,0 +1,18 @@
+# The API of the generated backend that trace-fixture.sh builds, without a database. Its ops admin
+# token comes from a Secret that the test rotates.
+fullnameOverride: reload
+product: trace-fixture
+deploymentEnvironment: local
+config:
+  existingSecretRefs:
+    - name: reload-runtime
+api:
+  image:
+    repository: localhost/baukit-e2e/trace-fixture
+    tag: local
+    pullPolicy: Never
+migration:
+  enabled: false
+networkPolicy:
+  dns:
+    k3sCompatible: true
