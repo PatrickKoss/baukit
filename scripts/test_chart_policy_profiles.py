@@ -303,8 +303,11 @@ class ProfilesTest(unittest.TestCase):
 
     def test_multi_node_overlays_can_require_the_spread(self) -> None:
         docs = render(PROFILES["all-options"])
-        for doc in docs:
-            if doc["kind"] in SERVING:
+        serving = [d for d in docs if d["kind"] in SERVING]
+        single = [name(d) for d in serving if d["spec"].get("replicas") == 1]
+        self.assertEqual(single, ["Deployment/profile-test-baukit-app-loadtester"])
+        for doc in serving:
+            if name(doc) not in single:
                 with self.subTest(workload=name(doc)):
                     [constraint] = pod_spec(doc)["topologySpreadConstraints"]
                     self.assertEqual(constraint["whenUnsatisfiable"], "DoNotSchedule")

@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- The canary's `error-percent` and `error-budget-burn` gates return 0 for a canary that answered requests and never a 5xx. The query read nothing, because Prometheus has no 5xx series before the first 5xx, and Flagger rolled back every release of a healthy service. A canary without any request still has no value and fails the check. A copy of the query in a product's own `MetricTemplate` needs the same change.
+- `canary.traffic.enabled` runs a Flagger loadtester 0.39.0, pinned by digest, that sends requests to the canary pods before the first step and in each check, so a service without traffic of its own can promote. Its NetworkPolicy admits only the Flagger pods of `networkPolicy.flagger`. It needs the Flagger NetworkPolicy of the same platform release. Off by default.
+
 ## [0.43.2] - 2026-12-12
 
 ## [0.43.1] - 2026-12-12

@@ -57,6 +57,8 @@ autoscaling:
   maxReplicas: 4
 canary:
   enabled: true
+  traffic:
+    enabled: true
 worker:
   enabled: true
   replicas: 2
