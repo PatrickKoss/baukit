@@ -17,6 +17,10 @@ copy of the repository under the workspace's target/mutants, because the tests o
 read files outside their workspace (fixtures/, models/, templates/). Each shard has its own copy and
 build directory, so shards run side by side.
 
+In `rust/` the tests behind `#[ignore]` run too, against one PostgreSQL server that starts with the
+first test run and goes when the script ends. Each package gets a cargo-mutants call of its own,
+with the features scripts/rust-test-features.py names for it.
+
 Every run ends with scripts/mutant-survivors.py, which fails on survivors in proof or kernel files.
 """
 
@@ -39,11 +43,13 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from functools import cache
+from functools import cache, partial
 from pathlib import Path
 from types import ModuleType
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "templates/backend/scripts"))
 from process_runner import run_process, start_process
+from shared_postgres import URL_VARIABLE, SharedPostgres, remove_leftover_containers
 
 ROOT = Path(__file__).resolve().parents[1]
 SETTINGS = Path("scripts", "ci-gate.toml")
@@ -57,7 +63,8 @@ RUNS_WITHOUT_A_MUTANT = 2
 INTERRUPTED_EXIT = 130
 REGEX_SPECIAL = re.compile(r"[\\.+*?()|\[\]{}^$]")
 UNTESTED = {"Unviable", "CompileError", "Ignored", "Pending"}
-RUST_WORKSPACES = ("rust", "cli")
+DATABASE_WORKSPACE = "rust"
+RUST_WORKSPACES = (DATABASE_WORKSPACE, "cli")
 TYPESCRIPT = "typescript"
 PACKAGES = Path(TYPESCRIPT, "packages")
 # Its own lockfile: Stryker's Babel 8 would otherwise resolve the Babel 7 peers of React Native.
@@ -167,13 +174,17 @@ def survivors(arguments: list[str]) -> int:
 
 
 @cache
-def survivor_policy() -> ModuleType:
-    path = Path(__file__).with_name("mutant-survivors.py")
-    spec = importlib.util.spec_from_file_location("mutant_survivors", path)
+def load_script(name: str) -> ModuleType:
+    path = Path(__file__).with_name(name)
+    spec = importlib.util.spec_from_file_location(path.stem.replace("-", "_"), path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def survivor_policy() -> ModuleType:
+    return load_script("mutant-survivors.py")
 
 
 # A run under a budget
@@ -353,25 +364,70 @@ def rust_diff_file(workspace: str, base: str, work: Path) -> Path:
     return path
 
 
-def listed_mutants(workspace: str, diff: Path) -> list[dict]:
-    command = ["cargo", "mutants", "--list", "--json", "--in-diff", str(diff)]
+def listed_mutants(workspace: str, *filters: str) -> list[dict]:
+    command = ["cargo", "mutants", "--list", "--json", *filters]
     result = run_process(command, cwd=ROOT / workspace, capture_output=True, text=True, check=True)
     return json.loads(result.stdout) if result.stdout.strip() else []
 
 
+def mutated_crates(mutants: list[dict]) -> list[str]:
+    return sorted({mutant["package"] for mutant in mutants})
+
+
+def test_features(workspace: str, package: str) -> list[str]:
+    """The cargo-mutants arguments that turn on the features rust-tests.sh tests `package` with."""
+    command = ["cargo", "metadata", "--format-version", "1", "--no-deps"]
+    found = run_process(command, cwd=ROOT / workspace, capture_output=True, text=True, check=True)
+    features = load_script("rust-test-features.py").test_features(
+        json.loads(found.stdout), ["--package", package]
+    )
+    return ["--features", ",".join(features)] if features else []
+
+
+@dataclass(frozen=True)
+class CargoRun:
+    """One cargo-mutants call. It has one package, because cargo tests a mutant with only that."""
+
+    workspace: str
+    package: str
+    label: str
+    output: Path
+    filters: list[str]
+
+    @property
+    def copy(self) -> Path:
+        return ROOT / self.workspace / "target" / "mutants" / self.label / "copy"
+
+
+def shared_postgres() -> SharedPostgres:
+    command = ["sh", "scripts/shared-postgres.sh", f"baukit-mutants-postgres-{os.getpid()}"]
+    return SharedPostgres(command, ROOT)
+
+
 def run_cargo_mutants(
-    workspace: str, label: str, output: Path, extra: list[str], deadline: float | None = None
+    database: SharedPostgres, run: CargoRun, deadline: float | None = None
 ) -> int | None:
-    work = ROOT / workspace / "target" / "mutants" / label
-    copy = work / "copy"
+    workspace, copy = run.workspace, run.copy
     sync_copy(copy)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    environment = {**os.environ, "CARGO_TARGET_DIR": str(work / "build")}
-    command = ["cargo", "mutants", "--in-place", "--output", str(output), *extra]
-    with start_process(command, cwd=copy / workspace, env=environment) as process:
-        status = wait_until(process, deadline)
+    shutil.rmtree(run.output, ignore_errors=True)
+    run.output.parent.mkdir(parents=True, exist_ok=True)
+    environment = {**os.environ, "CARGO_TARGET_DIR": str(copy.with_name("build"))}
+    if workspace == DATABASE_WORKSPACE:
+        address = database.url(deadline)
+        if address is None:
+            print("mutants: the shared PostgreSQL server was not ready in time", file=sys.stderr)
+            return None
+        environment[URL_VARIABLE] = address
+    selection = ["--package", run.package, *test_features(workspace, run.package), *run.filters]
+    command = ["cargo", "mutants", "--in-place", "--output", str(run.output), *selection]
+    try:
+        with start_process(command, cwd=copy / workspace, env=environment) as process:
+            status = wait_until(process, deadline)
+    finally:
+        if workspace == DATABASE_WORKSPACE:
+            remove_leftover_containers(copy)
     if status is not None and status not in CARGO_FINISHED:
-        print(f"mutants: cargo mutants in {workspace} exited {status}", file=sys.stderr)
+        print(f"mutants: cargo mutants for {run.package} exited {status}", file=sys.stderr)
     return status
 
 
@@ -418,20 +474,24 @@ def name_pattern(name: str) -> str:
 
 
 def rust_batch(
-    candidates: list[Candidate], number: int, deadline: float, record: Callable[[Batch], None]
+    database: SharedPostgres,
+    candidates: list[Candidate],
+    number: int,
+    deadline: float,
+    record: Callable[[Batch], None],
 ) -> None:
-    workspace = candidates[0].group
+    workspace, package = candidates[0].group, candidates[0].package
     output = ROOT / STATE / f"budget-{workspace}-{number}"
-    shutil.rmtree(output, ignore_errors=True)
     patterns = [part for item in candidates for part in ("--re", name_pattern(item.name))]
     # cargo-mutants 27.1.0 applies no name filter to its "delete field" mutants.
     files = [
         part for name in sorted({item.file for item in candidates}) for part in ("--file", name)
     ]
     diff = ["--in-diff", str(ROOT / STATE / "diff" / f"{workspace}.diff")]
+    run = CargoRun(workspace, package, "diff", output, [*diff, *files, *patterns])
     status = None
     try:
-        status = run_cargo_mutants(workspace, "diff", output, [*diff, *files, *patterns], deadline)
+        status = run_cargo_mutants(database, run, deadline)
     finally:
         record(rust_results(candidates, workspace, output, status))
 
@@ -469,7 +529,10 @@ def rust_diff(arguments: argparse.Namespace) -> int:
     diffs = {
         workspace: rust_diff_file(workspace, base, state / "diff") for workspace in RUST_WORKSPACES
     }
-    listed = {workspace: listed_mutants(workspace, diff) for workspace, diff in diffs.items()}
+    listed = {
+        workspace: listed_mutants(workspace, "--in-diff", str(diff))
+        for workspace, diff in diffs.items()
+    }
     counts = {workspace: len(mutants) for workspace, mutants in listed.items()}
     found = estimate(sum(counts.values()), full_timing(load_timing(state).get("rust", {})))
     print(f"rust mutants in the diff since {base[:12]}: {counts}")
@@ -479,50 +542,78 @@ def rust_diff(arguments: argparse.Namespace) -> int:
         if found.seconds is None:
             guarded = survivor_policy().guarded_files(ROOT, list(RUST_WORKSPACES))
             candidates = rust_candidates(listed, guarded)
-            run = BudgetedRun("rust", candidates, rust_batch, "make mutants-diff", "mutants")
-            return run.run(started, arguments.budget)
+            with shared_postgres() as database:
+                batch = partial(rust_batch, database)
+                run = BudgetedRun("rust", candidates, batch, "make mutants-diff", "mutants")
+                return run.run(started, arguments.budget)
         budget = arguments.budget or budget_seconds()["later"]
         if not found.fits(budget):
             defer("rust", found, budget, "make mutants-diff")
             return 0
-    policy = []
-    failed = False
-    for workspace, diff in diffs.items():
-        if counts[workspace] == 0:
-            continue
-        output = state / f"diff-{workspace}"
-        status = run_cargo_mutants(workspace, "diff", output, ["--in-diff", str(diff)])
-        failed |= status not in CARGO_FINISHED
-        policy += ["--cargo", f"{workspace}={cargo_outcomes(output)}"]
+    runs = [
+        CargoRun(
+            workspace,
+            package,
+            "diff",
+            state / f"diff-{workspace}" / package,
+            ["--in-diff", str(diff)],
+        )
+        for workspace, diff in diffs.items()
+        for package in mutated_crates(listed[workspace])
+    ]
+    with shared_postgres() as database:
+        statuses = [run_cargo_mutants(database, run) for run in runs]
     print(f"rust mutants: ran in {time.monotonic() - started:.0f} s")
-    return 1 if failed else survivors(policy)
+    return rust_verdict(runs, statuses)
 
 
-def rust_shard(workspace: str, shard: int, shards: int, extra: list[str]) -> tuple[int, Path]:
-    output = ROOT / STATE / f"full-{workspace}-{shard}"
-    status = run_cargo_mutants(
-        workspace, f"shard-{shard}", output, ["--shard", f"{shard - 1}/{shards}", *extra]
-    )
-    return status, cargo_outcomes(output)
+def rust_verdict(runs: list[CargoRun], statuses: list[int | None]) -> int:
+    policy = [
+        argument
+        for run in runs
+        for argument in ("--cargo", f"{run.workspace}={cargo_outcomes(run.output)}")
+    ]
+    blocked = survivors(policy)
+    return 1 if any(status not in CARGO_FINISHED for status in statuses) else blocked
 
 
 def rust_full(arguments: argparse.Namespace) -> int:
     shards = list(range(1, FULL_SHARDS + 1)) if arguments.shard is None else [arguments.shard]
-    jobs = [(workspace, shard) for workspace in arguments.workspace for shard in shards]
-    with ThreadPoolExecutor(max_workers=len(shards)) as pool:
-        results = list(pool.map(lambda job: rust_shard(*job, FULL_SHARDS, arguments.extra), jobs))
-    outcomes = [path for _, path in results]
-    if measured := seconds_per_mutant(outcomes):
+    packages = [
+        (workspace, package)
+        for workspace in arguments.workspace
+        for package in mutated_crates(listed_mutants(workspace))
+        if not arguments.package or package in arguments.package
+    ]
+    if not packages:
+        raise SystemExit("mutants: the selected packages have no mutants")
+    shard_runs = [
+        [
+            CargoRun(
+                workspace,
+                package,
+                f"shard-{shard}",
+                ROOT / STATE / f"full-{workspace}-{shard}" / package,
+                ["--shard", f"{shard - 1}/{FULL_SHARDS}", *arguments.extra],
+            )
+            for workspace, package in packages
+        ]
+        for shard in shards
+    ]
+    with (
+        shared_postgres() as database,
+        ThreadPoolExecutor(max_workers=len(shards)) as pool,
+    ):
+        found = pool.map(
+            lambda shard: [run_cargo_mutants(database, run) for run in shard], shard_runs
+        )
+        statuses = [status for shard in found for status in shard]
+    runs = [run for shard in shard_runs for run in shard]
+    if measured := seconds_per_mutant([cargo_outcomes(run.output) for run in runs]):
         store_timing(
             ROOT / STATE, "rust", {"seconds_per_mutant": measured[0], "mutants": measured[1]}
         )
-    policy = [
-        argument
-        for (workspace, _), path in zip(jobs, outcomes, strict=True)
-        for argument in ("--cargo", f"{workspace}={path}")
-    ]
-    failed = any(status not in CARGO_FINISHED for status, _ in results)
-    return 1 if failed else survivors(policy)
+    return rust_verdict(runs, statuses)
 
 
 # Stryker
@@ -718,6 +809,7 @@ def main(argv: list[str] | None = None) -> int:
     full = commands.add_parser("rust-full", help="mutate both Cargo workspaces")
     full.add_argument("--shard", type=int, choices=range(1, FULL_SHARDS + 1))
     full.add_argument("--workspace", action="append", choices=RUST_WORKSPACES)
+    full.add_argument("--package", action="append", help="crate name")
     full.add_argument("extra", nargs="*", help="arguments for cargo mutants, after --")
     full.set_defaults(handler=rust_full)
     typescript = commands.add_parser("ts-full", help="mutate every package with a mutate script")

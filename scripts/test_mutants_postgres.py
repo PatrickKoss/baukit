@@ -1,0 +1,274 @@
+"""The mutation steps run Docker-gated tests against one PostgreSQL server and remove it after."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from process_runner import run_process, start_process
+
+SCRIPTS = Path(__file__).resolve().parent
+COPIED = (
+    "mutants.py",
+    "mutant-survivors.py",
+    "proof_headers.py",
+    "process_runner.py",
+    "shared-postgres.sh",
+    "nextest-postgres.sh",
+    "rust-test-features.py",
+)
+PORT = 54321
+WAIT_SECONDS = 20
+FAKE_DOCKER = f"""#!/bin/sh
+cd "$FAKE_STATE"
+case $1 in
+  run)
+    echo run >> docker-calls
+    if [ -f start-fails ]; then exit 1; fi
+    while [ "$1" != --name ]; do shift; done
+    touch "server-$2"
+    echo id ;;
+  exec) [ ! -f never-ready ] ;;
+  port) echo 127.0.0.1:{PORT} ;;
+  ps) if [ -f leftovers.json ]; then echo ids; fi ;;
+  inspect) cat leftovers.json ;;
+  rm)
+    for container in "$@"; do :; done
+    echo "rm $container" >> docker-calls
+    rm -f "server-$container" ;;
+esac
+"""
+FAKE_CARGO = """#!INTERPRETER
+import json, os, sys, time
+from pathlib import Path
+
+arguments = sys.argv[1:]
+state = Path(os.environ["FAKE_STATE"])
+workspace = Path.cwd().name
+listed = json.loads((state / "mutants.json").read_text())[workspace]
+if arguments[0] == "metadata":
+    features = {"default": [], "postgres": []}
+    packages = [{"name": name, "features": features} for name in ("store", "api")]
+    print(json.dumps({"packages": packages}))
+    sys.exit(0)
+if "--list" in arguments:
+    print(json.dumps(listed))
+    sys.exit(0)
+package = arguments[arguments.index("--package") + 1]
+run = {
+    "package": package,
+    "features": arguments[arguments.index("--features") + 1].split(","),
+    "url": os.environ.get("BAUKIT_TEST_POSTGRES_SERVER_URL"),
+    "servers": len(list(state.glob("server-*"))),
+}
+with (state / "runs").open("a") as runs:
+    runs.write(json.dumps(run) + "\\n")
+if (state / "hangs").exists():
+    parent = os.getppid()
+    while os.getppid() == parent:
+        time.sleep(0.1)
+output = Path(arguments[arguments.index("--output") + 1], "mutants.out")
+output.mkdir(parents=True)
+outcomes = [{"scenario": "Baseline", "summary": "Success"}]
+outcomes += [
+    {"scenario": {"Mutant": mutant}, "summary": "CaughtMutant", "phase_results": [{"duration": 1}]}
+    for mutant in listed
+    if mutant["package"] == package
+]
+(output / "outcomes.json").write_text(json.dumps({"outcomes": outcomes}))
+"""
+
+
+def mutant(package: str) -> dict:
+    return {
+        "name": f"src/{package}.rs:1:1: replace {package} with ()",
+        "file": f"src/{package}.rs",
+        "package": package,
+        "span": {"start": {"line": 1}},
+    }
+
+
+class SharedServerTest(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name) / "repository"
+        self.state = Path(directory.name) / "state"
+        self.state.mkdir()
+        self.write(
+            "scripts/ci-gate.toml", "[quality.mutants_budget_seconds]\nfirst_run = 60\nlater = 60\n"
+        )
+        for name in COPIED:
+            shutil.copy(SCRIPTS / name, self.root / "scripts" / name)
+        module = "templates/backend/scripts/shared_postgres.py"
+        self.write(module, (SCRIPTS.parent / module).read_text())
+        self.write(".gitignore", "target/\n.ci-gate/\n__pycache__/\n")
+        self.write("cli/Cargo.toml", "[workspace]\n")
+        for package in ("store", "api"):
+            self.write(f"rust/src/{package}.rs", "fn f() {}\n")
+        self.list_mutants(rust=[mutant("store"), mutant("api")])
+        programs = Path(directory.name) / "bin"
+        programs.mkdir()
+        for name, text in (
+            ("docker", FAKE_DOCKER),
+            ("cargo", FAKE_CARGO.replace("INTERPRETER", sys.executable)),
+        ):
+            (programs / name).write_text(text)
+            (programs / name).chmod(0o755)
+        self.environment = {
+            **os.environ,
+            "PATH": f"{programs}{os.pathsep}{os.environ['PATH']}",
+            "FAKE_STATE": str(self.state),
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+        for command in (["init", "-q"], ["add", "-A"], [*identity, "commit", "-qm", "a"]):
+            run_process(["git", *command], cwd=self.root, check=True)
+
+    def write(self, name: str, text: str) -> None:
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def list_mutants(self, rust: list[dict]) -> None:
+        (self.state / "mutants.json").write_text(json.dumps({"rust": rust, "cli": []}))
+
+    def start(self, *arguments: str) -> subprocess.Popen:
+        return start_process(
+            [sys.executable, "scripts/mutants.py", *arguments],
+            cwd=self.root,
+            env=self.environment,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+
+    def step(self, *arguments: str) -> tuple[int, str]:
+        with self.start(*(arguments or ("rust-diff", "--base", "HEAD"))) as process:
+            output, _ = process.communicate(timeout=60)
+        return process.returncode, output
+
+    def runs(self) -> list[dict]:
+        path = self.state / "runs"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def docker_calls(self) -> list[str]:
+        path = self.state / "docker-calls"
+        return path.read_text().split("\n")[:-1] if path.exists() else []
+
+    def wait_for(self, condition) -> None:
+        gives_up = time.monotonic() + WAIT_SECONDS
+        while not condition():
+            self.assertLess(time.monotonic(), gives_up, "condition not met in time")
+            time.sleep(0.05)
+
+    def servers(self) -> list[Path]:
+        return list(self.state.glob("server-*"))
+
+    def assert_one_server_for_every_package(self) -> None:
+        url = f"postgres://postgres:postgres@127.0.0.1:{PORT}/postgres"
+        self.assertEqual(
+            sorted(self.runs(), key=lambda run: run["package"]),
+            [
+                {"package": name, "features": features, "url": url, "servers": 1}
+                for name, features in (
+                    ("api", ["api/default", "api/postgres"]),
+                    ("store", ["store/default", "store/postgres"]),
+                )
+            ],
+        )
+        self.assertEqual(self.docker_calls().count("run"), 1)
+        self.assertEqual(self.servers(), [])
+
+    def test_the_budgeted_diff_shares_one_server_and_removes_it(self) -> None:
+        status, output = self.step()
+        self.assertEqual(status, 0, output)
+        self.assertIn("tested 2 in", output)
+        self.assert_one_server_for_every_package()
+
+    def test_the_diff_without_a_budget_shares_one_server_and_removes_it(self) -> None:
+        status, output = self.step("rust-diff", "--base", "HEAD", "--no-budget")
+        self.assertEqual(status, 0, output)
+        self.assert_one_server_for_every_package()
+
+    def test_a_full_shard_shares_one_server_and_removes_it(self) -> None:
+        status, output = self.step("rust-full", "--shard", "1")
+        self.assertEqual(status, 0, output)
+        self.assert_one_server_for_every_package()
+
+    def test_a_run_that_tests_no_rust_mutant_starts_no_server(self) -> None:
+        self.list_mutants(rust=[])
+        self.assertEqual(self.step()[0], 0)
+        self.list_mutants(rust=[mutant("store")])
+        self.write(".ci-gate/mutants/timing.json", '{"rust": {"seconds_per_mutant": 1000}}')
+        status, output = self.step()
+        self.assertIn("deferred to nightly", output)
+        self.assertEqual((status, self.docker_calls()), (0, []))
+
+    def test_a_run_with_every_mutant_tested_before_starts_no_server(self) -> None:
+        self.step()
+        calls = self.docker_calls()
+        status, output = self.step()
+        self.assertIn("earlier runs tested every changed line", output)
+        self.assertEqual((status, self.docker_calls()), (0, calls))
+
+    def test_the_server_start_counts_against_the_budget(self) -> None:
+        (self.state / "never-ready").touch()
+        started = time.monotonic()
+        status, output = self.step("rust-diff", "--base", "HEAD", "--budget", "1")
+        self.assertLess(time.monotonic() - started, WAIT_SECONDS)
+        self.assertEqual((status, self.runs()), (0, []), output)
+        self.assertIn("PostgreSQL server was not ready in time", output)
+        self.assertIn("0 mutants tested, build not finished after", output.splitlines()[-1])
+        self.assertEqual(self.servers(), [])
+
+    def test_a_server_that_does_not_start_fails_the_run(self) -> None:
+        (self.state / "start-fails").touch()
+        status, output = self.step()
+        self.assertEqual((status, self.runs()), (1, []), output)
+        self.assertIn("the shared PostgreSQL server did not start", output)
+
+    def test_the_budget_stop_removes_the_server(self) -> None:
+        (self.state / "hangs").touch()
+        self.step("rust-diff", "--base", "HEAD", "--budget", "3")
+        self.assertEqual(len(self.runs()), 1)
+        self.assertEqual(self.servers(), [])
+
+    def test_an_interrupted_or_killed_run_removes_the_server(self) -> None:
+        (self.state / "hangs").touch()
+        for stop in (signal.SIGINT, signal.SIGTERM, signal.SIGKILL):
+            with self.subTest(stop.name):
+                (self.state / "runs").unlink(missing_ok=True)
+                with self.start("rust-diff", "--base", "HEAD") as process:
+                    self.wait_for(self.runs)
+                    self.assertEqual(len(self.servers()), 1)
+                    process.send_signal(stop)
+                    process.wait(WAIT_SECONDS)
+                self.wait_for(lambda: not self.servers())
+
+    def test_only_containers_of_the_mutated_copy_are_removed(self) -> None:
+        mine = self.root / "rust/target/mutants/diff/copy/rust/crates/store"
+        elsewhere = self.root / "rust/crates/store"
+        label = "dev.baukit.test.manifest-dir"
+        containers = [
+            {"Id": "mine", "Config": {"Labels": {label: str(mine)}}},
+            {"Id": "other", "Config": {"Labels": {label: str(elsewhere)}}},
+            {"Id": "unlabelled", "Config": {"Labels": {}}},
+        ]
+        (self.state / "leftovers.json").write_text(json.dumps(containers))
+        self.step()
+        removed = {call.removeprefix("rm ") for call in self.docker_calls() if call != "run"}
+        self.assertIn("mine", removed)
+        self.assertTrue(removed.isdisjoint({"other", "unlabelled"}))
+
+
+if __name__ == "__main__":
+    unittest.main()

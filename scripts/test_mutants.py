@@ -43,7 +43,9 @@ class RustDiffBudgetTest(unittest.TestCase):
             mock.patch.object(mutants, "ROOT", self.root),
             mock.patch.object(mutants, "rust_diff_file", lambda workspace, *_: Path(workspace)),
             mock.patch.object(
-                mutants, "listed_mutants", lambda workspace, _: [{}] * self.counts[workspace]
+                mutants,
+                "listed_mutants",
+                lambda workspace, *_: [{"package": "demo"}] * self.counts[workspace],
             ),
             mock.patch.object(mutants, "run_cargo_mutants", self.fake_run),
             mock.patch.object(mutants, "survivors", lambda _: 0),
@@ -54,8 +56,8 @@ class RustDiffBudgetTest(unittest.TestCase):
         write_budget(self.root, 300, 60)
         self.counts = {"rust": 10, "cli": 0}
 
-    def fake_run(self, workspace: str, *_: object) -> int:
-        self.ran.append(workspace)
+    def fake_run(self, _database: object, run: mutants.CargoRun) -> int:
+        self.ran.append(run.workspace)
         return 0
 
     def store(self, seconds_per_mutant: float) -> None:
@@ -131,7 +133,7 @@ class BudgetedStepTest(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
 
-    def listed(self, workspace: str, _diff: Path) -> list[dict]:
+    def listed(self, workspace: str, *_: str) -> list[dict]:
         if workspace != "rust":
             return []
         return [self.mutant(name) for name in self.summaries]
@@ -144,13 +146,11 @@ class BudgetedStepTest(unittest.TestCase):
             "span": {"start": {"line": 1}},
         }
 
-    def run_cargo(
-        self, _workspace: str, _label: str, output: Path, extra: list[str], deadline: float
-    ) -> int | None:
+    def run_cargo(self, _database: object, run: mutants.CargoRun, deadline: float) -> int | None:
         if time.monotonic() + self.build_seconds > deadline:
             return None
         outcomes = [{"scenario": "Baseline", "summary": "Success"}]
-        for flag, pattern in zip(extra[::2], extra[1::2], strict=True):
+        for flag, pattern in zip(run.filters[::2], run.filters[1::2], strict=True):
             if flag != "--re":
                 continue
             name = next(
@@ -167,8 +167,8 @@ class BudgetedStepTest(unittest.TestCase):
         for name in self.unfiltered:
             scenario = {"Mutant": self.mutant(name)}
             outcomes.append({"scenario": scenario, "summary": "CaughtMutant"})
-        path = mutants.cargo_outcomes(output)
-        path.parent.mkdir(parents=True)
+        path = mutants.cargo_outcomes(run.output)
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"outcomes": outcomes}))
         return 0
 
@@ -253,9 +253,26 @@ class BudgetedStepTest(unittest.TestCase):
         self.assertEqual(self.tested, ["src/kernels/fee.ts:3-3"])
 
 
+class StrykerSandboxTest(unittest.TestCase):
+    """Package tests read `../../../../fixtures` and the shared vitest and TypeScript settings."""
+
+    def test_relative_paths_out_of_a_package_also_hold_in_its_sandbox(self) -> None:
+        package = mutants.ROOT / mutants.PACKAGES / "events"
+        configuration = mutants.ROOT / mutants.TYPESCRIPT / "stryker.config.json"
+        settings = json.loads(configuration.read_text())
+        sandbox = Path(os.path.normpath(package / settings["tempDirName"] / "sandbox"))
+        outside = Path("..", "..")
+        self.assertEqual((sandbox / outside).resolve(), (package / outside).resolve())
+        self.assertTrue((sandbox / settings["vitest"]["configFile"]).resolve().is_file())
+
+
 class CleanCheckoutTest(unittest.TestCase):
     def test_a_full_run_stores_its_timing_in_a_clean_checkout(self) -> None:
         cargo = """#!/bin/sh
+case "$*" in
+  metadata*) echo '{"packages": []}'; exit ;;
+  *--list*) echo '[{"package": "demo"}]'; exit ;;
+esac
 while [ "$1" != --output ]; do shift; done
 mkdir "$2" || exit 1
 mkdir "$2/mutants.out"
@@ -268,8 +285,8 @@ echo '{"outcomes": [{"scenario": {"Mutant": {"name": "a", "file": "src/lib.rs"}}
             binaries.mkdir()
             (binaries / "cargo").write_text(cargo)
             (binaries / "cargo").chmod(0o755)
-            (root / "rust").mkdir(parents=True)
-            (root / "rust" / "Cargo.toml").write_text("[workspace]\n")
+            (root / "cli").mkdir(parents=True)
+            (root / "cli" / "Cargo.toml").write_text("[workspace]\n")
             mutants.run_process(["git", "init", "-q", str(root)], check=True)
             path = f"{binaries}{os.pathsep}{os.environ['PATH']}"
             with (
@@ -277,7 +294,7 @@ echo '{"outcomes": [{"scenario": {"Mutant": {"name": "a", "file": "src/lib.rs"}}
                 mock.patch.object(mutants, "survivors", return_value=0),
                 mock.patch.dict(os.environ, {"PATH": path}),
             ):
-                status = mutants.main(["rust-full", "--workspace", "rust"])
+                status = mutants.main(["rust-full", "--workspace", "cli"])
             self.assertEqual(status, 0)
             timing = mutants.load_timing(root / mutants.STATE)
         self.assertEqual(timing["rust"]["seconds_per_mutant"], 2)

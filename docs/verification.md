@@ -159,9 +159,16 @@ restores the newest one, so hosted runs use the last nightly's timing. Before th
 there is no cache entry and the steps work within the budget. Locally the file comes from `make mutants` or
 `make ts-mutants`; the gate deletes only the top-level logs in `.ci-gate/`, so it survives runs.
 
+In `rust/` the mutants face the same tests as in `scripts/rust-tests.sh`: the ignored ones run, and
+the crate features of `scripts/rust-test-features.py` are on. So the steps need Docker. One
+PostgreSQL server starts with the first test run, counts against the budget, and goes when the
+script ends, is interrupted or is killed. A run that tests no Rust mutant starts none. Each package
+gets its own cargo-mutants call, because cargo tests a mutant with only its package selected, and
+the features of another package would fail that build.
+
 cargo-mutants runs in a copy of the repository under `<workspace>/target/mutants`, because tests read
 `fixtures/`, `models/` and `templates/` outside the Cargo workspace. Each shard has its own copy and
-build directory. `make mutants` and `make ts-mutants` lease a `docker-heavy` slot when
+build directory. `make mutants`, `make mutants-diff` and `make ts-mutants` lease a `docker-heavy` slot when
 `BAUKIT_HEAVY_SLOT_DIR` is set. Results land in `.ci-gate/mutants/`, Stryker reports in each
 package's `reports/mutation/`.
 

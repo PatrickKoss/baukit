@@ -1,4 +1,7 @@
 # cargo-mutants settings for this workspace. scripts/mutants.py runs it: in the gate's `mutants`
-# step on the branch diff when the estimate fits the budget, and in `mutants-full` nightly.
+# step on the branch diff when the estimate fits the budget, and in `mutants-full` nightly. The
+# ignored tests run too, so that script starts the PostgreSQL server they share and names the
+# crate features.
 test_tool = "nextest"
 timeout_multiplier = 3.0
+additional_cargo_test_args = ["--run-ignored=all", "--test-threads=8"]
