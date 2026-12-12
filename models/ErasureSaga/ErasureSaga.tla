@@ -4,7 +4,7 @@
 \* Guards: rust/crates/baukit-erasure/migrations/0004_erasure_operation_requeue.sql
 \* Mutant: models/ErasureSaga/ErasureSaga.tla: ` /\ Accept404 = "any"` -> ``
 \* Mutant: models/ErasureSaga/ErasureSaga.tla: `op' = "pending" /\ job' = "pending"` -> `op' = op /\ job' = "pending"`
-\* Synced: c215841c12ee6738644c04f91bcf0f6038bed719
+\* Synced: a36642819ce51cca9493377c35274d5ddac635ae
 (* One subject's erasure: the erase transaction, the identity-deletion job
    with an inline attempt and a worker, a product request path, logins, and an
    IdP that may answer 404 for an account it still has. See README.md for the
