@@ -217,9 +217,9 @@ The snapshot is named `baukit-clean-<hash>`. The hash covers the system image pa
 
 ## Extension points
 
-The template owns `.github/workflows/ci.yml`, `scripts/quality-gate.sh` and the scripts it calls. Set these instead of editing them.
+The template owns the files in `.github/workflows`, `scripts/quality-gate.sh` and the scripts it calls. Set these instead of editing them.
 
-`ci.yml` calls two composite actions when the product has them. `.github/actions/product-setup/action.yml` runs right after checkout in every job that builds product code. Use it to install a tool or to give Cargo read access to a private repository. It must declare an optional input `key`, which gets the repository secret `PRODUCT_SETUP_KEY`. `ci.yml` passes no other secret. GitHub gives a pull request from a fork no secrets, so the action must also pass with an empty `key`:
+The workflows call two composite actions when the product has them. `.github/actions/product-setup/action.yml` runs right after checkout in every job of `ci.yml`{% if context.backend %}, `nightly.yml`{% endif %}{% if context.mobile %}, `native.yml`{% endif %} that builds product code.{% if context.mobile %} The iOS job of `native.yml` runs it on macOS.{% endif %} Use it to install a tool or to give Cargo read access to a private repository. It must declare an optional input `key`, which gets the repository secret `PRODUCT_SETUP_KEY`. It gets no other secret. GitHub gives a pull request from a fork no secrets, so the action must also pass with an empty `key`:
 
 ```yaml
 name: Product setup
@@ -239,7 +239,7 @@ runs:
       run: sh scripts/install-deploy-key.sh
 ```
 
-`.github/actions/product-artifacts/action.yml` runs last in the `strict-quality` job, also after a failed gate, and takes no input. Use it for uploads the template does not know. `nightly.yml`{% if context.mobile %} and `native.yml` call{% else %} calls{% endif %} neither action.
+`.github/actions/product-artifacts/action.yml` runs last in the `strict-quality` job, also after a failed gate, and takes no input. Use it for uploads the template does not know. Only `ci.yml` calls it.
 
 `quality.shell_lint_exclude` lists globs `shell-lint` skips, such as scanner fixtures that are no real scripts:
 

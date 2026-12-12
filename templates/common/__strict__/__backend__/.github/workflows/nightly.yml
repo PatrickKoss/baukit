@@ -25,6 +25,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Product setup
+        if: {% raw %}${{ hashFiles('.github/actions/product-setup/action.yml') != '' }}{% endraw %}
+        uses: ./.github/actions/product-setup # zizmor: ignore[self-repository] -- `$/` is fetched before the step `if`, so a missing action fails the job
+        with:
+          key: {% raw %}${{ secrets.PRODUCT_SETUP_KEY }}{% endraw %}
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: "1.100.0"
@@ -48,6 +53,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Product setup
+        if: {% raw %}${{ hashFiles('.github/actions/product-setup/action.yml') != '' }}{% endraw %}
+        uses: ./.github/actions/product-setup # zizmor: ignore[self-repository] -- `$/` is fetched before the step `if`, so a missing action fails the job
+        with:
+          key: {% raw %}${{ secrets.PRODUCT_SETUP_KEY }}{% endraw %}
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: "1.100.0"
@@ -73,6 +83,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Product setup
+        if: {% raw %}${{ hashFiles('.github/actions/product-setup/action.yml') != '' }}{% endraw %}
+        uses: ./.github/actions/product-setup # zizmor: ignore[self-repository] -- `$/` is fetched before the step `if`, so a missing action fails the job
+        with:
+          key: {% raw %}${{ secrets.PRODUCT_SETUP_KEY }}{% endraw %}
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: nightly
@@ -97,6 +112,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Product setup
+        if: {% raw %}${{ hashFiles('.github/actions/product-setup/action.yml') != '' }}{% endraw %}
+        uses: ./.github/actions/product-setup # zizmor: ignore[self-repository] -- `$/` is fetched before the step `if`, so a missing action fails the job
+        with:
+          key: {% raw %}${{ secrets.PRODUCT_SETUP_KEY }}{% endraw %}
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: "1.100.0"

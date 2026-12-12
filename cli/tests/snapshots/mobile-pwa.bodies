@@ -1714,7 +1714,7 @@ python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --rules deploy/observability/rules/api.rules.yml
 ```
 
-=== 3271 docs/threat-model.md
+=== 3320 docs/threat-model.md
 # snapshot-app threat model
 
 The template generated this file from the capabilities in `baukit.toml`. Each pre-filled row names a boundary the generated code has and the test or check that covers it. Replace every `TODO(owner)` before the first release, and add a row when you add a route, webhook, integration, queue or file upload.
@@ -1741,7 +1741,7 @@ The zones are the subgraphs of the container view in [architecture.md](architect
 |---|---|---|
 | device to native app | deep links and the local store | device owner |
 | API to third parties | TODO(owner) | TODO(owner) |
-| CI to product setup code | `.github/actions/product-setup`, which `.github/workflows/ci.yml` runs when it exists | the repository secret `PRODUCT_SETUP_KEY`, the only secret it gets; empty on pull requests from forks |
+| CI to product setup code | `.github/actions/product-setup`, which the jobs of `.github/workflows/ci.yml`, `native.yml` that build product code run when it exists | the repository secret `PRODUCT_SETUP_KEY`, the only secret it gets; empty on pull requests from forks |
 
 ## Threats
 

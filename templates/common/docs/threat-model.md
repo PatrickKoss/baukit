@@ -44,7 +44,7 @@ The zones are the subgraphs of the container view in [architecture.md](architect
 {% endif %}{% if context.platform %}| platform hub to API | `POST /platform/inbound` | HMAC signature with the receiver secret |
 | API to platform hub | entitlement ticket pull{% if context.auth_enabled %}, organization membership read{% endif %}{% if not context.auth_enabled %}, erasure completion report{% endif %} | service token out, ticket signed with the hub JWKS in |
 {% endif %}| API to third parties | TODO(owner) | TODO(owner) |
-| CI to product setup code | `.github/actions/product-setup`, which `.github/workflows/ci.yml` runs when it exists | the repository secret `PRODUCT_SETUP_KEY`, the only secret it gets; empty on pull requests from forks |
+| CI to product setup code | `.github/actions/product-setup`, which the jobs of `.github/workflows/ci.yml`{% if context.quality_strict and context.backend %}, `nightly.yml`{% endif %}{% if context.mobile %}, `native.yml`{% endif %} that build product code run when it exists | the repository secret `PRODUCT_SETUP_KEY`, the only secret it gets; empty on pull requests from forks |
 
 ## Threats
 

@@ -1,6 +1,5 @@
 #![cfg(unix)]
 use std::{
-    collections::BTreeSet,
     fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
@@ -76,10 +75,10 @@ fn succeeded(output: Output) -> Result<String> {
     Ok(String::from_utf8(output.stdout)?)
 }
 
-fn ci_jobs(root: &Path) -> Result<Vec<(String, Vec<Value>)>> {
-    let text = fs::read_to_string(root.join(".github/workflows/ci.yml"))?;
+fn workflow_jobs(root: &Path, file: &str) -> Result<Vec<(String, Vec<Value>)>> {
+    let text = fs::read_to_string(root.join(".github/workflows").join(file))?;
     let workflow: Value = serde_yaml_ng::from_str(&text)?;
-    let jobs = workflow["jobs"].as_mapping().context("ci.yml has jobs")?;
+    let jobs = workflow["jobs"].as_mapping().context("workflow has jobs")?;
     jobs.iter()
         .map(|(name, job)| {
             let name = name.as_str().context("job name")?.to_owned();
@@ -94,41 +93,54 @@ fn uses(step: &Value) -> &str {
 }
 
 #[test]
-fn ci_calls_the_product_actions_only_when_their_files_exist() -> Result<()> {
-    for quality in [QualityProfile::Standard, QualityProfile::Strict] {
+fn workflows_call_the_product_actions_only_when_their_files_exist() -> Result<()> {
+    for (quality, files) in [
+        (QualityProfile::Standard, &["ci.yml", "native.yml"][..]),
+        (
+            QualityProfile::Strict,
+            &["ci.yml", "native.yml", "nightly.yml"][..],
+        ),
+    ] {
         let parent = tempfile::tempdir()?;
         let components = [Component::Backend, Component::Web, Component::Mobile];
         let root = render(parent.path(), components, quality)?;
-        let mut hooked = BTreeSet::new();
-        for (job, steps) in ci_jobs(&root)? {
-            if JOBS_WITHOUT_PRODUCT_BUILDS.contains(&job.as_str()) {
-                continue;
-            }
-            assert!(uses(&steps[0]).starts_with("actions/checkout@"), "{job}");
-            assert_eq!(uses(&steps[1]), SETUP_HOOK, "{job}");
-            assert_eq!(
-                steps[1]["if"].as_str(),
-                Some("${{ hashFiles('.github/actions/product-setup/action.yml') != '' }}")
-            );
-            assert_eq!(
-                serde_yaml_ng::to_string(&steps[1]["with"])?,
-                "key: ${{ secrets.PRODUCT_SETUP_KEY }}\n"
-            );
-            hooked.insert(job.clone());
-            if job == "strict-quality" {
-                let last = steps.last().context("strict job has steps")?;
-                assert_eq!(uses(last), ARTIFACTS_HOOK);
-                assert_eq!(
-                    last["if"].as_str(),
-                    Some(
-                        "${{ always() && hashFiles('.github/actions/product-artifacts/action.yml') != '' }}"
-                    )
+        for file in files {
+            let mut hooked = 0;
+            for (job, steps) in workflow_jobs(&root, file)? {
+                let calls_artifacts = steps.iter().any(|step| uses(step) == ARTIFACTS_HOOK);
+                assert_eq!(calls_artifacts, job == "strict-quality", "{file} {job}");
+                if JOBS_WITHOUT_PRODUCT_BUILDS.contains(&job.as_str()) {
+                    continue;
+                }
+                assert!(
+                    uses(&steps[0]).starts_with("actions/checkout@"),
+                    "{file} {job}"
                 );
+                assert_eq!(uses(&steps[1]), SETUP_HOOK, "{file} {job}");
+                assert_eq!(
+                    steps[1]["if"].as_str(),
+                    Some("${{ hashFiles('.github/actions/product-setup/action.yml') != '' }}")
+                );
+                assert_eq!(
+                    serde_yaml_ng::to_string(&steps[1]["with"])?,
+                    "key: ${{ secrets.PRODUCT_SETUP_KEY }}\n"
+                );
+                hooked += 1;
+                if calls_artifacts {
+                    let last = steps.last().context("strict job has steps")?;
+                    assert_eq!(uses(last), ARTIFACTS_HOOK);
+                    assert_eq!(
+                        last["if"].as_str(),
+                        Some(
+                            "${{ always() && hashFiles('.github/actions/product-artifacts/action.yml') != '' }}"
+                        )
+                    );
+                }
             }
+            assert!(hooked > 0, "{quality:?} {file}");
+            let workflow = fs::read_to_string(root.join(".github/workflows").join(file))?;
+            assert!(!workflow.contains("toJSON(secrets"), "{file}");
         }
-        assert!(!hooked.is_empty(), "{quality:?}");
-        let workflow = fs::read_to_string(root.join(".github/workflows/ci.yml"))?;
-        assert!(!workflow.contains("toJSON(secrets"));
         assert!(!root.join(".github/actions").exists());
     }
     Ok(())
