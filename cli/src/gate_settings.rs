@@ -191,7 +191,7 @@ pub fn render_quality_extras(name: &str, capabilities: &Capabilities, strict: bo
         "\n[quality.gate_budget_minutes]\nfull = {}\naffected = {}\n\n{}\n[quality.affected]\n",
         budget.full,
         budget.affected,
-        cache::render_cache(capabilities)
+        mutants_budget::render_mutants_budget(capabilities) + &cache::render_cache(capabilities)
     ));
     for (glob, tokens) in default_affected(capabilities) {
         let list = tokens
@@ -571,6 +571,7 @@ pub fn validate(
 mod admission;
 mod cache;
 mod deploy_values;
+mod mutants_budget;
 mod step_costs;
 pub mod tiers;
 pub mod webkit;

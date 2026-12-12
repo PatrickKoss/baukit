@@ -92,3 +92,54 @@ fn local_steps_run_on_demand_and_unknown_steps_exit_with_usage_status() -> anyho
     assert!(String::from_utf8(unknown.stderr)?.contains("gate: unknown step no-such-step"));
     Ok(())
 }
+
+const FAKE_MUTANTS_DOCKER: &str = r#"#!/bin/sh
+case $1 in
+  run) echo run >> "$DOCKER_CALLS" ;;
+  port) echo 127.0.0.1:54321 ;;
+  rm) echo removed >> "$DOCKER_CALLS" ;;
+esac
+"#;
+const FAKE_MUTANTS_CARGO: &str = r#"#!/bin/sh
+[ "$*" != "mutants --version" ] || exit 0
+echo "tests with $BAUKIT_TEST_POSTGRES_SERVER_URL" >> "$DOCKER_CALLS"
+"#;
+
+#[test]
+fn the_strict_mutation_run_shares_one_postgres_server_and_removes_it() -> anyhow::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let parent = tempfile::tempdir()?;
+    let root = generate_new(&strict_options(parent.path(), &[Component::Backend], None))?;
+    let initialized = Command::new("git")
+        .args(["init", "--quiet"])
+        .current_dir(&root)
+        .status()?;
+    anyhow::ensure!(initialized.success());
+    let tools = parent.path().join("tools");
+    std::fs::create_dir(&tools)?;
+    for (name, body) in [
+        ("docker", FAKE_MUTANTS_DOCKER),
+        ("cargo", FAKE_MUTANTS_CARGO),
+    ] {
+        std::fs::write(tools.join(name), body)?;
+        std::fs::set_permissions(tools.join(name), std::fs::Permissions::from_mode(0o755))?;
+    }
+    let calls = parent.path().join("calls");
+    let run = Command::new("sh")
+        .args(["scripts/quality-gate.sh", "--step", "mutants-full"])
+        .current_dir(&root)
+        .env(
+            "PATH",
+            format!("{}:{}", tools.display(), std::env::var("PATH")?),
+        )
+        .env("CI", "true")
+        .env("DOCKER_CALLS", &calls)
+        .output()?;
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(
+        std::fs::read_to_string(calls)?,
+        "run\ntests with postgres://postgres:postgres@127.0.0.1:54321/postgres\nremoved\n"
+    );
+    Ok(())
+}

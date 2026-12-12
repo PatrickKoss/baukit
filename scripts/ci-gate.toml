@@ -163,6 +163,11 @@ release_only = ["models-inductive", "runbook-queries", "platform-e2e", "native-a
 full = 30
 affected = 15
 
+# mutants and ts-mutants, build included, until a full run has stored a timing.
+[quality.mutants_budget_seconds]
+first_run = 300
+later = 60
+
 # Lanes over budget print a warning; enforce = true makes them fail the gate.
 [quality.lane_budget_seconds]
 full = 600

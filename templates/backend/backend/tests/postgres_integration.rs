@@ -11,6 +11,7 @@ use std::{
 
 use baukit_sync::purge::{TombstoneTable, purge_tombstones};
 
+use {{ context.app_crate }}_domain::Item;
 use {{ context.app_crate }}_domain::ItemPull;
 use {{ context.app_crate }}_domain::SyncCursor;
 use {{ context.app_crate }}_ports::ItemRepository;
@@ -157,6 +158,41 @@ async fn postgres_adapter_crud() -> Result<(), Box<dyn Error>> {
     let second = users.resolve_subject("oidc-subject", None).await?;
     assert_eq!(first, second);
 {% endif %}
+    pool.close().await;
+    drop(fixture);
+    Ok(())
+}
+
+/// Only a second item with the same id is a conflict. The `CHECK` on a blank name also fails in the
+/// database, and no caller can settle that by choosing another id.
+#[tokio::test]
+#[ignore = "requires a reachable Docker daemon; run explicitly for PostgreSQL adapter verification"]
+async fn only_a_duplicate_item_id_is_a_conflict() -> Result<(), Box<dyn Error>> {
+    let (fixture, pool) = start_pool().await?;
+    let repository = PostgresItemRepository::new(pool.clone());
+    let item = Item {
+        id: uuid::Uuid::from_u128(1),
+        owner_id: OWNER.to_owned(),
+        name: "first".to_owned(),
+    };
+    let blank = Item {
+        id: uuid::Uuid::from_u128(2),
+        name: " ".to_owned(),
+        ..item.clone()
+    };
+    repository.create(item.clone()).await?;
+
+    let duplicate = repository.create(item).await;
+    assert!(
+        matches!(duplicate, Err(RepositoryError::Conflict)),
+        "{duplicate:?}"
+    );
+    let refused = repository.create(blank).await;
+    assert!(
+        matches!(refused, Err(RepositoryError::Unavailable(_))),
+        "{refused:?}"
+    );
+
     pool.close().await;
     drop(fixture);
     Ok(())

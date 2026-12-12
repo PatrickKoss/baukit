@@ -726,10 +726,7 @@ async fn memory_store_matches_postgres_on_generated_streams() -> Result<(), Box<
     Ok(())
 }
 
-async fn assert_failed_operation_never_completes(
-    store: &impl ErasureStore,
-    jobs: &impl JobStore,
-) -> Result<(), Box<dyn Error>> {
+async fn record_pending_operation(store: &impl ErasureStore) -> Result<Uuid, Box<dyn Error>> {
     let operation_id = Uuid::new_v4();
     let mut work = store.begin().await?;
     let pending = ErasureOutcome {
@@ -745,6 +742,14 @@ async fn assert_failed_operation_never_completes(
         .enqueue_job(&mut work, NewJob::new(IDENTITY_DELETE_JOB_TYPE, payload, 1))
         .await?;
     store.commit(work).await?;
+    Ok(operation_id)
+}
+
+async fn assert_failed_operation_never_completes(
+    store: &impl ErasureStore,
+    jobs: &impl JobStore,
+) -> Result<(), Box<dyn Error>> {
+    let operation_id = record_pending_operation(store).await?;
     let now = Timestamp::now() + SignedDuration::from_hours(1);
     let claimed = jobs
         .claim(WORKER, &[IDENTITY_DELETE_JOB_TYPE], now, LEASE)
@@ -782,4 +787,30 @@ async fn postgres_store_never_completes_a_failed_operation() -> Result<(), Box<d
     let postgres = Postgres::new(&container).await?;
     let jobs = PostgresJobStore::new(postgres.pool.clone());
     assert_failed_operation_never_completes(&postgres.store, &jobs).await
+}
+
+const SKIP_COMPLETION: &str = "CREATE FUNCTION skip_completion() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END; $$; CREATE TRIGGER skip_completion BEFORE UPDATE ON erasure_operations FOR EACH ROW EXECUTE FUNCTION skip_completion();";
+
+/// The trigger leaves what a requeue leaves when it commits between the two statements of
+/// `complete`: an update that changed no row, and an operation that is pending again.
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn postgres_completion_lost_to_a_requeue_is_not_a_failed_operation()
+-> Result<(), Box<dyn Error>> {
+    let container = baukit_test::start_postgres().await?;
+    let postgres = Postgres::new(&container).await?;
+    let operation_id = record_pending_operation(&postgres.store).await?;
+    sqlx::raw_sql(SKIP_COMPLETION)
+        .execute(&postgres.pool)
+        .await?;
+    let mut work = postgres.store.begin().await?;
+    let refused = postgres.store.complete(&mut work, operation_id).await;
+    assert!(
+        matches!(
+            refused,
+            Err(ErasureError::Database(sqlx::Error::RowNotFound))
+        ),
+        "{refused:?}"
+    );
+    Ok(())
 }
