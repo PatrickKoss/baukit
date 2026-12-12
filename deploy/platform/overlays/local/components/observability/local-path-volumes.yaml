@@ -1,0 +1,14 @@
+# Local clusters store PVCs on k3s local-path, so the kubelet reports the host filesystem for every
+# volume and the upstream PV fill alerts track the host disk, not the volume. Production overlays on
+# CSI volumes keep them.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: kube-prometheus-stack
+  namespace: observability
+spec:
+  values:
+    defaultRules:
+      disabled:
+        KubePersistentVolumeFillingUp: true
+        KubePersistentVolumeInodesFillingUp: true

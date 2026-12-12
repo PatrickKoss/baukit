@@ -11,7 +11,8 @@ set -euo pipefail
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 policy=allow-sync-target-from-traefik
-selector=app.kubernetes.io/name=traefik
+not_a_probe_pod='!baukit.dev/netpol-probe'
+selector="app.kubernetes.io/name=traefik,$not_a_probe_pod"
 state=traefik-sync-gate
 target=traefik-sync-target
 target_port=8090

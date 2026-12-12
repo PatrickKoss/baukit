@@ -26,6 +26,8 @@ import image_digests
 
 LINT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = LINT_DIR.parents[2]
+CONSUMER_SOURCE_DIRS = ("lint", "overlays")
+POLICY_EXCEPTION_LINE = re.compile(r"^kind:[ \t]*PolicyException[ \t]*$", re.MULTILINE)
 RUNBOOK_DOC_URL = re.compile(r"runbook_url:\s*\S*/docs/runbooks/([a-z0-9-]+)/([a-z0-9-]+)")
 CHART_RUNBOOK_URL = re.compile(r"runbook_url:.*\"%s/([a-z0-9-]+)\" \$runbookBaseUrl")
 CRD_KIND_LINE = re.compile(r"^kind:[ \t]*['\"]?CustomResourceDefinition['\"]?[ \t]*$", re.MULTILINE)
@@ -125,6 +127,7 @@ class Context:
     privileged_namespaces: set[str] = field(default_factory=set)
     network_policy_exempt: set[str] = field(default_factory=set)
     policy_exception_budget: int = 0
+    baukit_policy_exceptions: set[tuple[str, str]] = field(default_factory=set)
     digest_exemptions: image_digests.Exemptions = field(
         default_factory=lambda: image_digests.Exemptions({}, {})
     )
@@ -568,7 +571,7 @@ def rule_policy_exception_budget(context: Context) -> Iterable[str]:
         (resource.namespace, resource.name)
         for _, resource in all_resources(context)
         if resource.kind == "PolicyException"
-    }
+    } & context.baukit_policy_exceptions
     count = len(exceptions)
     budget = context.policy_exception_budget
     if count > budget:
@@ -1058,6 +1061,29 @@ def build_installs(rendered: dict[Path, list[dict]]) -> dict[str, list[Resource]
     }
 
 
+def policy_exception_sources(platform_dir: Path) -> list[Path]:
+    """YAML files baukit ships under deploy/platform that declare a PolicyException.
+
+    Overlays and lint fixtures stay out: a consumer adds its own exceptions there, and
+    those do not count against baukit's budget.
+    """
+    return [
+        path
+        for path in sorted(platform_dir.rglob("*.yaml"))
+        if path.relative_to(platform_dir).parts[0] not in CONSUMER_SOURCE_DIRS
+        and POLICY_EXCEPTION_LINE.search(path.read_text())
+    ]
+
+
+def declared_policy_exceptions(parsed: dict[Path, list[dict]]) -> set[tuple[str, str]]:
+    return {
+        (resource.namespace, resource.name)
+        for objects in parsed.values()
+        for resource in resources_of(objects, default_namespace=DEFAULT_NAMESPACE, kustomize=True)
+        if resource.kind == "PolicyException"
+    }
+
+
 def build_context(
     rendered_dir: Path, chart_cache: Path, repo_root: Path, config: dict, budget: dict
 ) -> Context:
@@ -1066,7 +1092,8 @@ def build_context(
         raise ConventionError(f"no rendered manifests in {rendered_dir}")
     packs = rule_pack_files(repo_root)
     tests = promtool_test_files(repo_root)
-    parsed = parse_files([*rendered_paths, *packs, *tests])
+    exception_sources = policy_exception_sources(repo_root / "deploy/platform")
+    parsed = parse_files([*rendered_paths, *packs, *tests, *exception_sources])
     universes = build_universes({path: parsed[path] for path in rendered_paths})
     sources = {
         key: obj
@@ -1105,6 +1132,9 @@ def build_context(
         privileged_namespaces=set(config.get("privileged_namespaces") or []),
         network_policy_exempt=set(config.get("network_policy_exempt_namespaces") or []),
         policy_exception_budget=int(budget.get("policy_exceptions", 0)),
+        baukit_policy_exceptions=declared_policy_exceptions(
+            {path: parsed[path] for path in exception_sources}
+        ),
         installs=build_installs({path: parsed[path] for path in rendered_paths}),
         chart_sources=sources,
     )

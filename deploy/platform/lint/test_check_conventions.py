@@ -552,23 +552,79 @@ class DashboardsSelectedTest(unittest.TestCase):
 
 
 class PolicyExceptionBudgetTest(unittest.TestCase):
-    def exceptions(self, count: int) -> list[cc.Resource]:
-        return [resource("PolicyException", f"e{index}", "kyverno") for index in range(count)]
+    def exceptions(self, count: int, prefix: str = "e") -> list[cc.Resource]:
+        return [
+            resource("PolicyException", f"{prefix}{index}", "kyverno") for index in range(count)
+        ]
+
+    def declared(self, count: int) -> set[tuple[str, str]]:
+        return {("kyverno", f"e{index}") for index in range(count)}
 
     def test_count_above_budget_fails(self) -> None:
-        ctx = context(*self.exceptions(2), policy_exception_budget=1)
-        self.assertIn("exceed the budget of 1", violations("policy-exception-budget", ctx)[0])
+        ctx = context(
+            *self.exceptions(24),
+            policy_exception_budget=23,
+            baukit_policy_exceptions=self.declared(24),
+        )
+        self.assertIn(
+            "24 PolicyExceptions exceed the budget of 23",
+            violations("policy-exception-budget", ctx)[0],
+        )
 
     def test_count_below_budget_asks_to_lower_it(self) -> None:
-        ctx = context(*self.exceptions(1), policy_exception_budget=2)
+        ctx = context(
+            *self.exceptions(1),
+            policy_exception_budget=2,
+            baukit_policy_exceptions=self.declared(1),
+        )
         self.assertIn("lower budget.toml", violations("policy-exception-budget", ctx)[0])
 
     def test_duplicates_across_overlays_count_once(self) -> None:
         ctx = cc.Context(
             universes={"bases": self.exceptions(1), "overlays/local": self.exceptions(1)},
             policy_exception_budget=1,
+            baukit_policy_exceptions=self.declared(1),
         )
         self.assertEqual(violations("policy-exception-budget", ctx), [])
+
+    def test_consumer_exceptions_do_not_count(self) -> None:
+        ctx = cc.Context(
+            universes={
+                "bases": self.exceptions(23),
+                "overlays/product": self.exceptions(23) + self.exceptions(5, prefix="product-"),
+            },
+            policy_exception_budget=23,
+            baukit_policy_exceptions=self.declared(23),
+        )
+        self.assertEqual(violations("policy-exception-budget", ctx), [])
+
+    def test_sources_skip_overlays_and_lint_fixtures(self) -> None:
+        exception = (
+            "apiVersion: policies.kyverno.io/v1\nkind: PolicyException\n"
+            "metadata:\n  name: {}\n  namespace: kyverno\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            platform = Path(directory)
+            for relative in (
+                "kyverno-policies/exceptions/a.yaml",
+                "components/x/b.yaml",
+                "overlays/product/c.yaml",
+                "lint/fixtures/d.yaml",
+            ):
+                path = platform / relative
+                path.parent.mkdir(parents=True)
+                path.write_text(exception.format(path.stem))
+            (platform / "other.yaml").write_text("kind: ConfigMap\n")
+            sources = cc.policy_exception_sources(platform)
+            self.assertEqual([path.stem for path in sources], ["b", "a"])
+            declared = cc.declared_policy_exceptions(cc.parse_files(sources))
+        self.assertEqual(declared, {("kyverno", "a"), ("kyverno", "b")})
+
+    def test_checked_in_sources_match_the_budget(self) -> None:
+        sources = cc.policy_exception_sources(cc.REPO_ROOT / "deploy/platform")
+        declared = cc.declared_policy_exceptions(cc.parse_files(sources))
+        budget = cc.tomllib.loads((cc.LINT_DIR / "budget.toml").read_text())
+        self.assertEqual(len(declared), budget["policy_exceptions"])
 
 
 class PruneDisabledTest(unittest.TestCase):
@@ -1065,6 +1121,13 @@ psa-labels = "N1"
 default-deny-network-policy = "N2"
 default-service-account = "S5"
 """
+BAUKIT_EXCEPTION = """\
+apiVersion: kyverno.io/v2
+kind: PolicyException
+metadata:
+  name: legacy
+  namespace: app
+"""
 
 ALERT_PACK = """\
 groups:
@@ -1111,6 +1174,8 @@ class MainTest(unittest.TestCase):
             (root / "conventions.toml").write_text(textwrap.dedent(CONFIG))
             (root / "budget.toml").write_text(f"policy_exceptions = {budget}\n")
             (root / "exempt.toml").write_text("")
+            (root / "deploy/platform/policies").mkdir(parents=True)
+            (root / "deploy/platform/policies/legacy.yaml").write_text(BAUKIT_EXCEPTION)
             stdout, stderr = io.StringIO(), io.StringIO()
             argv = [
                 "--rendered",
