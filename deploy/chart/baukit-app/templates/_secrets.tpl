@@ -23,6 +23,10 @@
 {{- else if include "baukit-app.postgresDirect" . -}}
 {{- $entries = append $entries (dict "name" "DATABASE__URL" "secret" $direct.name "key" $direct.key) -}}
 {{- end -}}
+{{- with include "baukit-app.postgresPasswordSecret" .root -}}
+{{- $entries = append $entries (dict "name" "DATABASE__CREDENTIALS__USERNAME" "secret" . "key" "username") -}}
+{{- $entries = append $entries (dict "name" "DATABASE__CREDENTIALS__PASSWORD" "secret" . "key" "password") -}}
+{{- end -}}
 {{- if and (eq .process "api") $values.browserSession.enabled -}}
 {{- $ref := $values.browserSession.credentialKeysSecretRef -}}
 {{- $secret := required "browserSession.credentialKeysSecretRef.name is required" $ref.name -}}
@@ -75,9 +79,18 @@ envFrom:
 {{- end -}}
 {{- end }}
 
+{{/*
+Name of the secrets volume. A key that a Secret lacks keeps the pod in ContainerCreating, and the
+kubelet's event names the volume and the key but not the Secret, so the volume carries its name.
+*/}}
+{{- define "baukit-app.secretVolumeName" -}}
+{{- $password := include "baukit-app.postgresPasswordSecret" .root -}}
+{{- printf "baukit-secrets-%s" $password | replace "." "-" | trunc 63 | trimSuffix "-" -}}
+{{- end }}
+
 {{- define "baukit-app.secretVolumeMount" -}}
 {{- if include "baukit-app.secretSources" . -}}
-- name: baukit-secrets
+- name: {{ include "baukit-app.secretVolumeName" . }}
   mountPath: {{ include "baukit-app.secretsDir" .root }}
   readOnly: true
 {{- end -}}
@@ -85,8 +98,9 @@ envFrom:
 
 {{/* World-readable inside the pod: the files belong to root and the container runs as another user. */}}
 {{- define "baukit-app.secretVolume" -}}
+{{- $name := include "baukit-app.secretVolumeName" . -}}
 {{- with include "baukit-app.secretSources" . -}}
-- name: baukit-secrets
+- name: {{ $name }}
   projected:
     defaultMode: 0444
     sources:

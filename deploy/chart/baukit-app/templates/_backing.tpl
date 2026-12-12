@@ -7,6 +7,19 @@
 {{- $mode -}}
 {{- end }}
 
+{{/* Secret with the database login; empty means the URL carries it. */}}
+{{- define "baukit-app.postgresPasswordSecret" -}}
+{{- with .Values.backing.postgres.passwordSecretRef.name -}}
+{{- if eq (include "baukit-app.postgresMode" $) "dedicated" -}}
+{{- fail "backing.postgres.passwordSecretRef needs mode shared or empty: a dedicated cluster's URL carries its login" -}}
+{{- end -}}
+{{- if not (include "baukit-app.secretFiles" $) -}}
+{{- fail "backing.postgres.passwordSecretRef needs config.secretDelivery files: a process never sees a rotated env variable" -}}
+{{- end -}}
+{{- . -}}
+{{- end -}}
+{{- end }}
+
 {{/* Validated backing.redis.mode; empty means the values wire Redis. */}}
 {{- define "baukit-app.redisMode" -}}
 {{- $mode := toString .Values.backing.redis.mode -}}
@@ -56,6 +69,10 @@
 {{- if and (include "baukit-app.redisClient" .) (eq (include "baukit-app.redisMode" $root) "dedicated") }}
 - name: {{ printf "%s__RATE_LIMIT__REDIS_URL" $prefix }}
   value: {{ include "baukit-app.redisUrl" $root | quote }}
+{{- end }}
+{{- if include "baukit-app.postgresPasswordSecret" $root }}
+- name: {{ printf "%s__DATABASE__CREDENTIALS__METHOD" $prefix }}
+  value: password
 {{- end }}
 {{- if include "baukit-app.flagsClient" . }}
 - name: {{ printf "%s__FLAGS__OFREP_URL" $prefix }}

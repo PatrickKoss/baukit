@@ -3,6 +3,8 @@ from __future__ import annotations
 import unittest
 
 from test_chart_canary import RELEASE, find, render
+from test_chart_secret_volumes import ALL_OPTIONS
+from test_chart_secret_volumes import render as render_result
 
 SHARED = (
     "backing.postgres.mode=shared",
@@ -11,6 +13,8 @@ SHARED = (
     "product=shop",
 )
 DIRECT = (*SHARED, "backing.postgres.shared.directUrlSecretRef.name=shop-db-direct")
+PASSWORD_SECRET = "backing.postgres.passwordSecretRef.name=platform-db-shop-owner"
+PROCESSES = [("Deployment", "api"), ("Deployment", "worker"), ("Job", "migrate")]
 URL = "SHOP__DATABASE__URL"
 POOLER = {"cnpg.io/poolerName": "postgres-cluster-pooler-rw"}
 
@@ -53,6 +57,57 @@ class SharedPostgresSplitTest(unittest.TestCase):
                 self.assertIn({"cnpg.io/cluster": "postgres-cluster"}, pod_selectors(docs, process))
         self.assertEqual(database_secret(docs, "Deployment", "api"), [])
         self.assertIn(POOLER, pod_selectors(docs, "api"))
+
+    def test_password_secret_reaches_every_process_as_files(self) -> None:
+        docs = render(*SHARED, PASSWORD_SECRET)
+        for kind, process in PROCESSES:
+            with self.subTest(process=process):
+                [workload] = find(docs, kind, f"{RELEASE}-baukit-app-{process}")
+                spec = workload["spec"]["template"]["spec"]
+                [container] = spec["containers"]
+                env = {entry["name"]: entry.get("value") for entry in container["env"]}
+                self.assertEqual(env["SHOP__DATABASE__CREDENTIALS__METHOD"], "password")
+                [mount] = [
+                    mount
+                    for mount in container["volumeMounts"]
+                    if mount["mountPath"] == env["SHOP_SECRETS_DIR"]
+                ]
+                [volume] = [v for v in spec["volumes"] if v["name"] == mount["name"]]
+                login = [
+                    item
+                    for source in volume["projected"]["sources"]
+                    if source["secret"]["name"] == "platform-db-shop-owner"
+                    for item in source["secret"]["items"]
+                ]
+                self.assertEqual(
+                    login,
+                    [
+                        {"key": "username", "path": "SHOP__DATABASE__CREDENTIALS__USERNAME"},
+                        {"key": "password", "path": "SHOP__DATABASE__CREDENTIALS__PASSWORD"},
+                    ],
+                )
+
+    def test_the_volume_names_the_password_secret_for_the_kubelet_event(self) -> None:
+        for secret, volume in [
+            ("platform-db-shop-owner", "baukit-secrets-platform-db-shop-owner"),
+            ("db.login", "baukit-secrets-db-login"),
+            ("a" * 47 + "-" + "b" * 60, "baukit-secrets-" + "a" * 47),
+        ]:
+            with self.subTest(secret=secret):
+                docs = render(*SHARED, f"backing.postgres.passwordSecretRef.name={secret}")
+                [api] = find(docs, "Deployment", f"{RELEASE}-baukit-app-api")
+                names = [v["name"] for v in api["spec"]["template"]["spec"]["volumes"]]
+                self.assertIn(volume, names)
+
+    def test_a_process_that_cannot_follow_the_password_does_not_render(self) -> None:
+        for setting, reason in [
+            ("config.secretDelivery=env", "needs config.secretDelivery files"),
+            ("backing.postgres.mode=dedicated", "needs mode shared or empty"),
+        ]:
+            with self.subTest(setting=setting):
+                result = render_result(ALL_OPTIONS, PASSWORD_SECRET, setting)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(reason, result.stderr)
 
 
 if __name__ == "__main__":

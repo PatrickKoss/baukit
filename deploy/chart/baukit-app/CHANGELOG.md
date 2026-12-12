@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `backing.postgres.passwordSecretRef.name` reads the database login from a Secret with the keys `username` and `password` instead of the URL, as files that a process follows through a rotation. While a key is missing, the pod stays in `ContainerCreating` and its event names the Secret. Unset by default.
 - Breaking: `config.secretDelivery` defaults to `files`. A release that relies on the old default `env` sets it, or moves to files first. The README says who still needs `env`, and `docs/migrations/secrets-reload.md` has the steps.
 - `serviceAccount.projectedToken` mounts a ServiceAccount token with its own audience and a lifetime of 600 to 3600 s into the API and the worker. It works while `automountToken` is `false`. Off by default.
 - `web.runtime.POPUP_SIGN_IN: "true"` makes the web image keep the opener of a sign-in popup on another origin. Unset, every response keeps `Cross-Origin-Opener-Policy: same-origin`. The chart passes it like every other runtime value.

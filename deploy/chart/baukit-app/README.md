@@ -78,6 +78,37 @@ Persistence is disabled in both modes: Redis data, Sentinel configuration, and s
 
 Kubernetes metadata carries `app.kubernetes.io/part-of` and `baukit.dev/product` for the telemetry `product` identity, plus `app.kubernetes.io/component` and `baukit.dev/process` for `api`, `worker`, `migrate`, `seed`, or the optional `redis` component. The application continues to own OpenTelemetry resource attributes such as `service.name=<product>-<process>` and its build version/commit.
 
+### Rotated database passwords
+
+`backing.postgres.passwordSecretRef.name` names a Secret with the keys `username` and `password`. The process
+reads both as files, so it follows a rotation without a restart. Take the login out of every URL the release
+uses, also out of `backing.postgres.shared.directUrlSecretRef`, because `baukit-config` refuses a URL with a
+login next to it:
+
+```yaml
+backing:
+  postgres:
+    mode: shared
+    passwordSecretRef:
+      name: platform-db-shop-owner
+config:
+  existingSecretRefs:
+    # SHOP__DATABASE__URL: postgres://postgres-cluster-pooler-rw.postgres.svc:5432/shop?sslmode=require
+    - name: shop-runtime
+```
+
+The chart does not care who writes the Secret. On the baukit platform,
+`deploy/platform/components/tenant-database` does. For a managed or self-hosted PostgreSQL, leave `mode` empty,
+admit the server with `networkPolicy`, and let your own tool write the two keys, for example External Secrets
+Operator from your provider's secret store. Such a tool changes the password on the server first and then the
+Secret, and it keeps the old password valid until the pods have the new one. The kubelet takes up to 90 seconds
+to refresh the file, and the process another 15.
+
+While the Secret or one of its keys is missing, the pod stays in `ContainerCreating` and is not ready. The
+volume carries the Secret's name, so the event starts with `MountVolume.SetUp failed for volume
+"baukit-secrets-platform-db-shop-owner"` and lists the missing keys. The pod starts on its
+own once the keys are there.
+
 ## Networking and scraping
 
 Only the API and web Services are route backends. The private ops Service exposes the ops container port inside the cluster and no route references it. Liveness uses `/healthz`, readiness uses `/readyz`, and Prometheus uses `/metrics`.
@@ -277,6 +308,7 @@ Redis uses a fixed image-specific UID/GID security context (`999:1000`), drops a
 | `serviceMonitor.enabled` | `false` | Request capability-gated API/worker ServiceMonitors. |
 | `serviceMonitor.interval` / `scrapeTimeout` | `30s` / `10s` | ServiceMonitor endpoint timing. |
 | `serviceMonitor.labels` | `{}` | Extra labels used by the Prometheus Operator's monitor selector. |
+| `backing.postgres.passwordSecretRef.name` | `""` | Secret with the database login in its keys `username` and `password`, such as the copy that `deploy/platform/components/tenant-database` keeps. Every process gets them as the files `<PREFIX>__DATABASE__CREDENTIALS__USERNAME` and `__PASSWORD` plus `<PREFIX>__DATABASE__CREDENTIALS__METHOD=password`, and follows a rotation without a restart. `<PREFIX>__DATABASE__URL` then carries no user and no password. See "Rotated database passwords". |
 | `backing.postgres.shared.poolerName` | `""` | PgBouncer Pooler the API may reach in shared mode. Empty means `<clusterName>-pooler-rw`. |
 | `backing.postgres.shared.directUrlSecretRef.name` / `key` | `""` / `uri` | Secret holding a URL to `<clusterName>-rw`. When set, the worker, migrate and seed processes read `<PREFIX>__DATABASE__URL` from it and get no egress to the pooler; only the API keeps the pooled URL from `config.existingSecretRefs`. Transaction pooling drops the worker's `statement_timeout` and the pooler's 35 s `query_timeout` cuts longer jobs. Without it the worker's `LISTEN` for enqueue wakeups runs through the pooler, never hears a `NOTIFY`, and the worker falls back to idle polling. |
 | `canary.enabled` | `false` | Render a Flagger `Canary` for the API Deployment, its three `MetricTemplate`s and no API `HTTPRoute`, which Flagger writes. See "Progressive delivery". |
