@@ -10,6 +10,8 @@ const PAGE_SIZE = '1';
 const MAX_PAGES = 50;
 const UNAUTHORIZED = 401;
 const ERASURE_POLLS = 60;
+/** Polls in which an erasure that must stay `pending` may not reach an end state. */
+const PENDING_POLLS = 10;
 /** A pull caught up with an account keeps pulling until the erase refuses it. */
 const REFUSAL_DEADLINE_MS = 60_000;
 const TEST_MARGIN_MS = 30_000;
@@ -19,9 +21,10 @@ const CREATED = 201;
 const CONFLICT = 409;
 const TOO_MANY_REQUESTS = 429;
 /**
- * The state the erasure ends in. A stack that cannot delete the identity sets
- * `E2E_ERASURE_STATE=failed`: one without the provider's admin API, such as a Clerk or WorkOS app
- * signing in through Keycloak, or one whose admin URL answers a bare 404.
+ * The state the erasure reaches. A stack that cannot delete the identity sets `E2E_ERASURE_STATE`:
+ * `pending` when the provider refuses the placeholder credential, such as a Clerk or WorkOS app
+ * signing in through Keycloak, because the erasure keeps retrying; `failed` when the admin URL
+ * answers a bare 404.
  */
 const expectedErasureState = process.env['E2E_ERASURE_STATE'] ?? 'completed';
 
@@ -278,7 +281,8 @@ test('erasing the account while two devices pull stops both devices', async ({ c
     throw new Error('the erasure carried no operation id');
   const location = `/me/erasures/${body['operationId']}`;
   let state = await erasureState(page.request, token, location);
-  for (let poll = 0; state === 'pending' && poll < ERASURE_POLLS; poll += 1) {
+  const polls = expectedErasureState === 'pending' ? PENDING_POLLS : ERASURE_POLLS;
+  for (let poll = 0; state === 'pending' && poll < polls; poll += 1) {
     await page.waitForTimeout(500);
     state = await erasureState(page.request, token, location);
   }

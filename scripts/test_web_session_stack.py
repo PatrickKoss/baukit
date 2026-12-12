@@ -46,7 +46,7 @@ class WebSessionStackTest(unittest.TestCase):
     def test_only_the_keycloak_flavor_keeps_its_admin_secret_and_completes_erasure(self) -> None:
         cases = (
             ("    APP__AUTH__IDENTITY_ADMIN_BASE_URL: http://keycloak:8080\n", "completed", None),
-            ("    APP__AUTH__ISSUER: http://keycloak:8080\n", "failed", "stack-test-placeholder"),
+            ("    APP__AUTH__ISSUER: http://keycloak:8080\n", "pending", "stack-test-placeholder"),
         )
         for compose, state, secret in cases:
             with self.subTest(state=state), tempfile.TemporaryDirectory() as temporary:
