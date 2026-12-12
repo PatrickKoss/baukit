@@ -36,7 +36,7 @@ pub struct KeycloakDeletionConfig {
 #[derive(Clone)]
 pub struct KeycloakAccountDeleter {
     client: GuardedClient,
-    oauth: OAuthClient,
+    oauth: Box<OAuthClient>,
     base: Url,
     config: KeycloakDeletionConfig,
     token: Arc<Mutex<Option<CachedToken>>>,
@@ -87,7 +87,7 @@ impl KeycloakAccountDeleter {
         .map_err(|_| IdentityDeletionError::Permanent)?;
         Ok(Self {
             client,
-            oauth,
+            oauth: Box::new(oauth),
             base,
             config,
             token: Arc::new(Mutex::new(None)),
