@@ -17,11 +17,12 @@ class PlatformChartTest(unittest.TestCase):
             command.extend(["--set", setting])
         return run_process(command, capture_output=True, text=True, check=False)
 
-    def test_receiver_secret_is_opt_in_and_api_only(self) -> None:
+    def test_receiver_secret_is_opt_in_and_api_only_with_env_delivery(self) -> None:
         disabled = self.render()
         self.assertEqual(disabled.returncode, 0, disabled.stderr)
         self.assertNotIn("PLATFORM__RECEIVER_SECRET", disabled.stdout)
         enabled = self.render(
+            "config.secretDelivery=env",
             "worker.enabled=true",
             "seed.enabled=true",
             "config.envPrefix=MY_PRODUCT",
@@ -45,6 +46,7 @@ class PlatformChartTest(unittest.TestCase):
         current = self.render("platform.receiverSecretRef.name=hub-receiver")
         self.assertEqual(current.returncode, 0, current.stderr)
         self.assertIn('key: "receiver-secret"', current.stdout)
+        self.assertIn("path: MINIMAL_API__PLATFORM__RECEIVER_SECRET", current.stdout)
         self.assertNotIn("PREVIOUS_RECEIVER_SECRET", current.stdout)
         invalid = self.render(
             "platform.receiverSecretRef.name=hub-receiver", "platform.receiverSecretRef.key="

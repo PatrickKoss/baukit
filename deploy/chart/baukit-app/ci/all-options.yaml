@@ -1,14 +1,17 @@
 # Every optional feature on: all processes, dedicated backing services with Sentinel Redis, both
-# Ingresses with TLS, MCP, browser sessions, flagd, the platform receiver, the HPA with a canary,
-# ServiceMonitors, a priority class and a multi-node spread.
+# Ingresses with TLS, MCP, browser sessions, flagd, the platform receiver, a projected token,
+# the HPA with a canary, ServiceMonitors, a priority class and a multi-node spread.
 product: ci-all-options
 deploymentEnvironment: staging
 priorityClassName: tenant-standard
 allowedPriorityClasses: [tenant-standard]
+serviceAccount:
+  projectedToken:
+    enabled: true
+    audience: https://identity.ci-all-options.example/realms/apps
 topologySpread:
   whenUnsatisfiable: DoNotSchedule
 config:
-  secretDelivery: files
   otlpEndpoint: http://otel-collector.observability.svc.cluster.local:4317
   tracesSampler: parentbased_traceidratio
   tracesSamplerArg: "0.5"

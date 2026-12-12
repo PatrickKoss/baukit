@@ -1,8 +1,10 @@
 product: chart-options
 fullnameOverride: chart-options
 
-config:
-  secretDelivery: files
+serviceAccount:
+  projectedToken:
+    enabled: true
+    audience: https://identity.chart-options.example/realms/apps
 
 browserSession:
   enabled: true

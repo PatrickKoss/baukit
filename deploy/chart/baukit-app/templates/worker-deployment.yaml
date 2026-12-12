@@ -108,12 +108,18 @@ spec:
             {{- with include "baukit-app.secretVolumeMount" (dict "root" . "process" "worker") }}
             {{- . | nindent 12 }}
             {{- end }}
+            {{- with include "baukit-app.projectedTokenVolumeMount" . }}
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- with .Values.worker.volumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
       volumes:
         {{- include "baukit-app.tmpVolume" . | nindent 8 }}
         {{- with include "baukit-app.secretVolume" (dict "root" . "process" "worker") }}
+        {{- . | nindent 8 }}
+        {{- end }}
+        {{- with include "baukit-app.projectedTokenVolume" . }}
         {{- . | nindent 8 }}
         {{- end }}
         {{- with .Values.worker.volumes }}
