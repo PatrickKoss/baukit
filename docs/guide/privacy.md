@@ -17,7 +17,8 @@ A product generated with `--auth` already uses `baukit-erasure`. The template wi
 - `identity_erasure` in `templates/backend/backend/crates/__app__-bin/src/lib.rs`, which
   builds a `PostgresErasureStore`, an `IdentityDeletionHandler` and an `ErasureService`
   with `IdentityRetention::Delete`. It picks `KeycloakAccountDeleter`,
-  `ClerkAccountDeleter` or `WorkOsAccountDeleter` from the auth provider.
+  `ClerkAccountDeleter` or `WorkOsAccountDeleter` from the auth provider. The auth guide says
+  [how to rotate their credentials](auth.md#authenticate-to-the-provider-and-rotate-the-credential).
 - `register_identity_provider_readiness`, which reports
   `ErasureService::probe_identity_provider` as the `identity_provider` readiness check.
 - the request guard in `templates/backend/backend/crates/__app__-api/src/lib.rs`, which

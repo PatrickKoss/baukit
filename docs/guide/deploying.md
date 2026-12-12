@@ -137,7 +137,8 @@ rings still need a restart. Name every key like the environment variable it repl
 `NOTES__DATABASE__URL`. The "Runtime contract" section of `deploy/chart/baukit-app/README.md` lists
 who still needs `config.secretDelivery: env`, and how to mount a ServiceAccount token for an identity
 provider with `serviceAccount.projectedToken`. "ServiceAccount tokens as client assertions" in
-`deploy/platform/keycloak/README.md` has the Keycloak side.
+`deploy/platform/keycloak/README.md` has the Keycloak side. [The auth guide](auth.md#authenticate-to-the-provider-and-rotate-the-credential)
+has the steps to rotate a provider credential.
 
 The `*.enc.yaml` files under `deploy/gitops/` start as plaintext placeholders. Put the tenant's age recipients into `deploy/gitops/.sops.yaml`, fill in the values, and encrypt each file in place:
 

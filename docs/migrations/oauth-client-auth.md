@@ -67,4 +67,7 @@ Matches on `IdpError` need an arm for `ClientRefused`, and matches on `IdpDiscov
   again once the secret is right.
 - After `invalid_client`, or 401 with `unauthorized_client` from Keycloak, a client rereads the secret
   files once and repeats the request if the secret changed. During a rotation, the requests that meet
-  the old secret succeed on the second attempt.
+  the old secret succeed on the second attempt once the pod has the new file.
+
+[Authenticate to the provider and rotate the credential](../guide/auth.md#authenticate-to-the-provider-and-rotate-the-credential)
+says which method to pick for each provider and how to rotate with overlap.
