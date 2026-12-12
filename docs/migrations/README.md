@@ -28,20 +28,35 @@ crates and packages your product uses.
 6. `DatabaseConfig::url` and `listen_url` are `LiveSecret`. Read them with `url.current().expose()`, and
    build them in tests with `LiveSecret::fixed(Secret::new(url))`. Configuration files and variables do
    not change. Struct literals that do not end in `..` add `credentials: DatabaseCredentials::Url`.
-7. Optional: copy the permission table of the auth template. Take `backend/tests/support/permissions.rs`
-   and the changed test `item_routes_deny_other_tenants_and_invalid_tokens` of
-   `backend/tests/conformance.rs`. With `--platform`, also take `tests/support/organization_hub.rs` and
-   the shorter `organization_membership.rs`. Then add a row per operation of yours. Until each
-   operation has a row, the test fails and names the missing ones.
-8. A product setting whose name starts with `allow_` stops the process when it is true in staging or
-   production. Search the configuration of these environments for `ALLOW_` before you deploy. Turn the
-   setting off, or register it in `config_loader` with
-   `.allow_outside_local("auth.allow_missing_azp", "<reason>")`. A product with a mobile app needs this
-   line for `auth.allow_missing_azp` if the setting is true there.
-9. Register the lists `consent.purposes`, `consent.exempt_purposes` and
-   `consent.global_privacy_control_purposes` with `environment_collection` in `config_loader`, and
-   `mcp.required_scopes` with MCP. Until then their variables fail the load.
-10. Optional: copy the tests `effective_configuration` and
+7. `baukit check patterns` fails on a `SELECT` or `DELETE` by `WHERE id = $1` alone in a function that
+   takes no owner. Add the owner to the function and the query. List a table without an owner under
+   `[patterns.global-tables]` in `baukit-check.toml` with the reason, after the CLI bump, because an older
+   CLI rejects the key. See [tables without an owner](../guide/security.md#tables-without-an-owner).
+8. `baukit check patterns` fails on a function that reads the `email` claim and never reads
+   `email_verified`. See [the email claim](../guide/security.md#the-email-claim).
+9. `baukit/secure-store-accessible` fails on a `SecureStore` write without `keychainAccessible`. Pass
+   `{ keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY }`, and wrap `setItemAsync` where
+   code gets the whole module, as in the template's `local-data.ts`. `@baukit/auth-native` now sets that
+   value unless `secureStoreOptions` names another. A write over an existing iOS item keeps the old
+   value, so delete the item first if installed apps must change.
+10. In mobile apps `baukit/no-utc-day` also fails on `new Date().toISOString().slice(0, 10)`. Use
+    `civilToday` from `@baukit/localization-core`.
+11. The `webApp` preset of `@baukit/eslint-config` reports internal links that reload the page, and the
+    web template has new browser specs and screenshots. See [web-browser-checks.md](web-browser-checks.md).
+12. Optional: copy the permission table of the auth template. Take `backend/tests/support/permissions.rs`
+    and the changed test `item_routes_deny_other_tenants_and_invalid_tokens` of
+    `backend/tests/conformance.rs`. With `--platform`, also take `tests/support/organization_hub.rs` and
+    the shorter `organization_membership.rs`. Then add a row per operation of yours. Until each
+    operation has a row, the test fails and names the missing ones.
+13. A product setting whose name starts with `allow_` stops the process when it is true in staging or
+    production. Search the configuration of these environments for `ALLOW_` before you deploy. Turn the
+    setting off, or register it in `config_loader` with
+    `.allow_outside_local("auth.allow_missing_azp", "<reason>")`. A product with a mobile app needs this
+    line for `auth.allow_missing_azp` if the setting is true there.
+14. Register the lists `consent.purposes`, `consent.exempt_purposes` and
+    `consent.global_privacy_control_purposes` with `environment_collection` in `config_loader`, and
+    `mcp.required_scopes` with MCP. Until then their variables fail the load.
+15. Optional: copy the tests `effective_configuration` and
     `every_setting_loads_from_its_environment_variable` from `backend/tests/config_loader.rs`. Add
     `baukit-config` with the `test-support` feature and `insta` to the dev-dependencies of the `-bin`
     crate. Create the two snapshots once with `INSTA_UPDATE=always`, read them and commit them. From then on, a

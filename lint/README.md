@@ -18,7 +18,8 @@ injection. baukit ships the same rules to every product.
 | `rust-sql-include-replace` | error | `replace` or `replacen` with a slot or placeholder literal (`{x}`, `$1`, `__X__`) on SQL from `include_str!("*.sql")`, direct or let-bound |
 | `rust-sql-assert-safe` | error | `AssertSqlSafe(...)` outside tests |
 | `rust-sql-format-const` | error | `format!` with a captured `{IDENT}` and an uppercase `SELECT`, `FROM` or `WHERE` |
-| `rust-sql-unscoped-by-id` | hint | SQL literal whose only predicate is `WHERE id = $1` |
+| `rust-sql-unscoped-by-id` | error | a `SELECT` or `DELETE` literal that filters by `WHERE id = $1` alone, in a function that takes an id and neither an owner nor a transaction or connection. It skips updates, `FOR UPDATE` locks, a query that only returns the owner column, tests and the tables under `[patterns.global-tables]` in `baukit-check.toml` |
+| `rust-email-claim-unverified` | error | `profile_claim("email")`, `profile_claims().get("email")` or a local `claim("email")` in a function that never names `email_verified`, outside tests |
 | `rust-async-trait` | error | `#[async_trait]` outside tests; declare `fn op(&self) -> impl Future<Output = T> + Send` |
 | `rust-dyn-port` | error | `Arc<dyn T>`, `Box<dyn T>`, `&dyn T` in fields, parameters, return types and type aliases; not `*Error`, `Any`, `Fn*`, `Future`, direct elements of a `Vec`, slice or map, or method signatures in `impl Trait for Type` |
 | `rust-boxed-future` | error | `Pin<Box<dyn Future>>` or `BoxFuture` outside a trait named `Dyn*`, its impls, and an impl's `type Future` |
@@ -62,8 +63,9 @@ ESLint runs the rules that need types or data flow. `@baukit/eslint-config` ship
 | `baukit/no-test-branch` | `NODE_ENV === 'test'` |
 | `baukit/no-unchecked-fixture` | `JSON.parse(...) as T` in tests |
 | `baukit/no-updater-side-effect` | a call with an unused result in a `useState` updater |
-| `baukit/no-utc-day` | `created_at.slice(0, 10)` |
+| `baukit/no-utc-day` | `created_at.slice(0, 10)`; in mobile apps also the first 10 characters of `new Date().toISOString()`, direct or through a variable |
 | `baukit/prefer-async-action` | `setBusy(true)` with `finally { setBusy(false) }` |
+| `baukit/secure-store-accessible` | a `setItem` or `setItemAsync` of `expo-secure-store` whose options do not name `keychainAccessible`, or the whole module handed to other code |
 | `baukit/stable-async-load` | a load function that is new on every render |
 | `baukit/typed-error-code` | `new Error('some_code')` and comparing `error.message` |
 

@@ -121,17 +121,12 @@ fn agent_docs_fix_refuses_a_differing_agents_md() -> Result<()> {
 }
 
 #[test]
-fn patterns_fail_on_errors_and_show_hints_only_when_verbose() -> Result<()> {
+fn patterns_fail_on_errors_and_unexplained_suppressions() -> Result<()> {
     let root = tempfile::tempdir()?;
     write(
         root.path(),
         "web/src/cast.ts",
         "export const value = input as unknown as string;\n",
-    )?;
-    write(
-        root.path(),
-        "backend/src/repo.rs",
-        "pub const SQL: &str = \"SELECT name FROM items WHERE id = $1\";\n",
     )?;
     write(
         root.path(),
@@ -154,15 +149,7 @@ fn patterns_fail_on_errors_and_show_hints_only_when_verbose() -> Result<()> {
         "{output}"
     );
     assert!(!output.contains("vendor/"), "{output}");
-    assert!(!output.contains("rust-sql-unscoped-by-id"), "{output}");
     assert!(output.ends_with("patterns: 2 findings\n"), "{output}");
-
-    let (_, verbose) = baukit_check(root.path(), &["patterns", "--verbose"])?;
-    assert!(
-        verbose.contains("patterns: backend/src/repo.rs:1: note: rust-sql-unscoped-by-id: "),
-        "{verbose}"
-    );
-    assert!(verbose.ends_with("patterns: 2 findings\n"), "{verbose}");
     Ok(())
 }
 

@@ -1,0 +1,32 @@
+id: rust-email-claim-unverified
+language: rust
+severity: error
+message: This function reads the `email` claim and never reads `email_verified`. Use the address only when `email_verified` is true.
+note: "Some identity providers let a person sign up with an address they do not own and send it as `email` with `email_verified` false. An account that keeps, shows or matches that address passes the person off as its owner."
+ignores:
+  - "**/tests/**"
+  - "**/benches/**"
+  - "**/examples/**"
+  - "**/test-support/**"
+  - "**/*-test-support/**"
+  - "**/*_test.rs"
+  - "**/*_tests.rs"
+  - "**/tests.rs"
+  - "**/tests_*.rs"
+rule:
+  any:
+    - pattern: $PRINCIPAL.profile_claim("email")
+    - pattern: $PRINCIPAL.profile_claims().get("email")
+    - pattern: claim("email")
+  inside:
+    stopBy: end
+    kind: function_item
+    not:
+      regex: '\bemail_verified\b'
+  not:
+    inside:
+      stopBy: end
+      kind: mod_item
+      follows:
+        kind: attribute_item
+        regex: 'cfg\(test\)'

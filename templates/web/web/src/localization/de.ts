@@ -12,6 +12,8 @@ export const germanCatalog = {
   },
   status: {
     unavailable: 'Der Dienst ist nicht erreichbar. Neuer Versuch um {time}.',
+    itemsFailed: 'Die Einträge konnten nicht geladen werden.',
+    retry: 'Erneut versuchen',
     crashed: 'Etwas ist schiefgelaufen',
     crashedDetail:
       'Die Seite hatte einen unerwarteten Fehler. Lade sie neu, um es erneut zu versuchen.',

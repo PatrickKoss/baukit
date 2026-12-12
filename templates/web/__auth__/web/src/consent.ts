@@ -31,6 +31,8 @@ export const consentNoticeText: Readonly<Record<ConsentNotice, string>> = {
 
 export interface Consent extends AccountConsentSnapshot {
   readonly choose: (next: ConsentState) => void;
+  /** Reads the account's choice from the server again. */
+  readonly refresh: () => void;
 }
 
 /** The analytics choice of the signed-in account, or of this browser while signed out. */
@@ -52,6 +54,9 @@ export function useConsent(signedIn: boolean, accountId: string | undefined): Co
     ...snapshot,
     choose: (next) => {
       void accountConsent.choose(next);
+    },
+    refresh: () => {
+      void accountConsent.refresh();
     },
   };
 }

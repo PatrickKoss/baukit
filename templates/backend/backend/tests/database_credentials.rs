@@ -20,7 +20,11 @@ const ASK_FOR_PASSWORD: &[u8] = b"R\0\0\0\x08\0\0\0\x03";
 const LOGIN_ACCEPTED: &[u8] = b"R\0\0\0\x08\0\0\0\0Z\0\0\0\x05I";
 
 fn load(directory: &Path) -> Result<(BaukitConfig<ProductConfig>, SecretReloader), Box<dyn Error>> {
-    Ok(config_loader(Environment::Local)?
+{% if context.auth_clerk %}    let issuer_file = "{{ context.app_env }}__AUTH__ISSUER";
+    std::fs::write(directory.join(issuer_file), "https://identity.example.com")?;
+{% elif context.auth_workos %}    let client_id_file = "{{ context.app_env }}__AUTH__CLIENT_ID";
+    std::fs::write(directory.join(client_id_file), "config-test")?;
+{% endif %}    Ok(config_loader(Environment::Local)?
         .without_local_file()
         .without_dotenv()
         .secrets_dir(directory)

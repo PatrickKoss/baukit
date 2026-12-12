@@ -1,0 +1,12 @@
+---
+source: tests/check_output.rs
+expression: output
+---
+exit: 1
+--- stdout
+patterns: baukit-check.toml: [patterns.global-tables] `currencies` has no reason; say why its rows have no owner
+patterns: baukit-check.toml: [patterns.global-tables] `languages` matches no query that looks a row up by id alone; remove the entry
+patterns: backend/crates/app-postgres/src/currencies.rs:2: rust-sql-unscoped-by-id: This function takes an id and no owner, and its query filters by that id alone. Take the owner and add it to the WHERE (owner_id = $1 AND id = $2), or name the table in [patterns.global-tables] of baukit-check.toml.
+patterns: backend/crates/app-postgres/src/notes.rs:2: rust-sql-unscoped-by-id: This function takes an id and no owner, and its query filters by that id alone. Take the owner and add it to the WHERE (owner_id = $1 AND id = $2), or name the table in [patterns.global-tables] of baukit-check.toml.
+patterns: 4 findings
+--- stderr

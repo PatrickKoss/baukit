@@ -56,25 +56,37 @@ Extend the compiler flags in `tsconfig.json`:
 The factories turn on the rules of the `baukit` plugin for production TypeScript. Each message names
 the helper to use instead.
 
-| Rule                            | Reports                                                      | Use instead                            |
-| ------------------------------- | ------------------------------------------------------------ | -------------------------------------- |
-| `baukit/no-deferred-set-state`  | a state update that an effect puts in a microtask            | `useAsyncData`, `useSyncExternalStore` |
-| `baukit/no-discarded-error`     | a `catch` that sets state or does nothing, without the error | `useAsyncData`, `ignoreFailure`        |
-| `baukit/no-error-message-text`  | `error.message` as a text for users, in apps only            | error codes, `hasErrorCode`            |
-| `baukit/no-hook-result-prop`    | a prop typed `ReturnType<typeof useX>` when it has a method  | the fields the component uses          |
-| `baukit/no-local-type-guard`    | a local copy of `isRecord`                                   | `@baukit/type-guards`                  |
-| `baukit/no-number-fallback`     | `Number(x) \|\| y`, which replaces a 0                       | parse, then check                      |
-| `baukit/no-setter-bag`          | a type with 3 or more `Dispatch` fields                      | `useReducer`, named functions          |
-| `baukit/no-sticky-rejection`    | `this.loading ??= load()` that keeps a failed load           | `retryableOnce`                        |
-| `baukit/no-test-branch`         | `NODE_ENV === 'test'`                                        | pass the dependency in                 |
-| `baukit/no-updater-side-effect` | a call with an unused result in a `useState` updater         | move the call out                      |
-| `baukit/no-utc-day`             | `created_at.slice(0, 10)`                                    | `civilDateForInstant`                  |
-| `baukit/prefer-async-action`    | `setBusy(true)` with `finally { setBusy(false) }`            | `useAsyncAction`                       |
-| `baukit/stable-async-load`      | a load function that is new on every render                  | `useCallback`                          |
-| `baukit/typed-error-code`       | `new Error('some_code')` and `error.message === 'some_code'` | `CodedError`, `hasErrorCode`           |
+| Rule                             | Reports                                                      | Use instead                            |
+| -------------------------------- | ------------------------------------------------------------ | -------------------------------------- |
+| `baukit/no-deferred-set-state`   | a state update that an effect puts in a microtask            | `useAsyncData`, `useSyncExternalStore` |
+| `baukit/no-discarded-error`      | a `catch` that sets state or does nothing, without the error | `useAsyncData`, `ignoreFailure`        |
+| `baukit/no-error-message-text`   | `error.message` as a text for users, in apps only            | error codes, `hasErrorCode`            |
+| `baukit/no-hook-result-prop`     | a prop typed `ReturnType<typeof useX>` when it has a method  | the fields the component uses          |
+| `baukit/no-local-type-guard`     | a local copy of `isRecord`                                   | `@baukit/type-guards`                  |
+| `baukit/no-number-fallback`      | `Number(x) \|\| y`, which replaces a 0                       | parse, then check                      |
+| `baukit/no-setter-bag`           | a type with 3 or more `Dispatch` fields                      | `useReducer`, named functions          |
+| `baukit/no-sticky-rejection`     | `this.loading ??= load()` that keeps a failed load           | `retryableOnce`                        |
+| `baukit/no-test-branch`          | `NODE_ENV === 'test'`                                        | pass the dependency in                 |
+| `baukit/no-updater-side-effect`  | a call with an unused result in a `useState` updater         | move the call out                      |
+| `baukit/no-utc-day`              | `created_at.slice(0, 10)`                                    | `civilDateForInstant`                  |
+| `baukit/prefer-async-action`     | `setBusy(true)` with `finally { setBusy(false) }`            | `useAsyncAction`                       |
+| `baukit/secure-store-accessible` | a `SecureStore` write without `keychainAccessible`           | `WHEN_UNLOCKED_THIS_DEVICE_ONLY`       |
+| `baukit/stable-async-load`       | a load function that is new on every render                  | `useCallback`                          |
+| `baukit/typed-error-code`        | `new Error('some_code')` and `error.message === 'some_code'` | `CodedError`, `hasErrorCode`           |
+
+`mobileApp` sets `baukit/no-utc-day` to `{ today: true }`. The rule then also reports
+`new Date().toISOString().slice(0, 10)`, direct or through a variable, because a phone asks for the day
+of its user: use `civilToday`. The other factories leave it out, since a dashboard over daily costs or a
+release script means the UTC day.
 
 `mobileApp` also turns on `baukit/no-cast-env`. It reports `(process.env as Env).EXPO_PUBLIC_X`, which Expo
 does not inline. Write `process.env.EXPO_PUBLIC_X`.
+
+`webApp` also turns on `baukit/no-reloading-link`. It reports an `<a>` with an `href` to a page of the same
+app and no `onClick`, because the browser then loads the whole document again and the app loses its state.
+Use the router's link. Links to `/api/`, to files, with `download` or with a `target` are fine. A page
+outside the app, such as a static callback page, gets
+`{/* eslint-disable-next-line baukit/no-reloading-link -- reason */}`.
 
 ### Rules for tests
 

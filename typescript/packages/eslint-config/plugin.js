@@ -9,6 +9,7 @@ import noLocalTypeGuard from './rules/no-local-type-guard.js';
 import noNumberFallback from './rules/no-number-fallback.js';
 import noPartialFake from './rules/no-partial-fake.js';
 import noReactMock from './rules/no-react-mock.js';
+import noReloadingLink from './rules/no-reloading-link.js';
 import noSetterBag from './rules/no-setter-bag.js';
 import noStickyRejection from './rules/no-sticky-rejection.js';
 import noTestBranch from './rules/no-test-branch.js';
@@ -16,6 +17,7 @@ import noUncheckedFixture from './rules/no-unchecked-fixture.js';
 import noUpdaterSideEffect from './rules/no-updater-side-effect.js';
 import noUtcDay from './rules/no-utc-day.js';
 import preferAsyncAction from './rules/prefer-async-action.js';
+import secureStoreAccessible from './rules/secure-store-accessible.js';
 import stableAsyncLoad from './rules/stable-async-load.js';
 import typedErrorCode from './rules/typed-error-code.js';
 
@@ -34,6 +36,7 @@ export const baukitPlugin = {
     'no-number-fallback': noNumberFallback,
     'no-partial-fake': noPartialFake,
     'no-react-mock': noReactMock,
+    'no-reloading-link': noReloadingLink,
     'no-setter-bag': noSetterBag,
     'no-sticky-rejection': noStickyRejection,
     'no-test-branch': noTestBranch,
@@ -41,6 +44,7 @@ export const baukitPlugin = {
     'no-updater-side-effect': noUpdaterSideEffect,
     'no-utc-day': noUtcDay,
     'prefer-async-action': preferAsyncAction,
+    'secure-store-accessible': secureStoreAccessible,
     'stable-async-load': stableAsyncLoad,
     'typed-error-code': typedErrorCode,
   },
