@@ -214,8 +214,9 @@ user baukit-acl-reload on #<sha256 of a per-pod random password> resetkeys reset
 The password is 32 random bytes the redis container writes to the pod's `tmp`
 volume on first start, readable only by the Redis user. That user may run
 `ACL LOAD` and nothing else, so the reload needs no admin user in the Secret.
-With `components/redis-ha-tls` it may also run `CONFIG SET`, which loads a new
-certificate.
+With `components/redis-ha-tls` the line ends in `+acl|load +config|set`, its only
+other right. `CONFIG SET` loads a new certificate. Redis cannot limit it to the
+TLS settings, so the user could change others too.
 `acl-reload` rewrites the copy before each `ACL LOAD`. The user name
 `baukit-acl-reload` is reserved; a Secret that defines it fails with
 `Duplicate user`. Because the copy appends at the end, line numbers in Redis
@@ -364,7 +365,11 @@ rediss+sentinel://redis-0.redis-headless.platform-redis.svc.cluster.local:26379,
 ```
 
 A failed load is logged by `acl-reload` and tried again. It counts in
-`redis_commands_failed_calls_total{cmd="config|set"}`. No alert watches that series.
+`redis_commands_failed_calls_total{cmd="config|set"}`, and
+`BaukitRedisCertificateLoadFailing` fires after 10 minutes of failures. Its
+[runbook](../../../docs/runbooks/platform/redis-certificate-load-failing.md) has the checks.
+Sentinel cannot keep the previous certificate, because it starts again with the new files. A broken
+Secret therefore takes the Sentinels down, and `BaukitRedisSentinelQuorumLost` fires.
 
 Redis checks a client certificate only when the connection opens. A connection
 stays open after its certificate expires, until either side closes it.
