@@ -6,6 +6,8 @@ All notable changes to `baukit-test` are documented here.
 
 ### Added
 
+- `OperationFixtures::path_value_for` sets a path value for one route, for documents where `{id}` names a
+  different resource on each path.
 - `assert_permission_table` and `check_permission_table` call every documented operation as every
   caller of a `PermissionTable` and compare the outcome: allowed, 401, 403 or 404. An operation
   without a row fails, and so does a row for an operation that is gone.

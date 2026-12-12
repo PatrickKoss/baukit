@@ -367,7 +367,7 @@ async fn probe<const CALLERS: usize>(
     violations: &mut Vec<String>,
 ) {
     let label = operation.label();
-    let uri = match substitute(&operation.path, fixtures.path_values()) {
+    let uri = match substitute(&operation.path, &fixtures.path_values(&operation.path)) {
         Ok(uri) => uri,
         Err(message) => {
             violations.push(format!("{label}: {message}"));

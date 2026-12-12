@@ -284,7 +284,7 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `trace-build` | A `Dockerfile*` or a `.github/workflows/*.yml` sets `BAUKIT_TRACE_VALIDATION` to `1` or `true`. That arg builds the `trace-validation` feature, which refuses to start in staging and production. Compose files may set it. |
 | `model-traces` | A `models/<Name>/<Name>Trace.tla` has no emitter, no test that writes its traces, or an `IsEvent("<event>")` in the spec names an event whose literal no emitter file holds. An emitter is a Rust file that calls `trace_event!`, `protocol_event!` or `TraceRecord::new(` and holds the literal `"<Name>"`, or a `*.test.ts` file that imports `@baukit/trace-validation`, calls `.emit(` and holds `'<Name>'` or `"<Name>"`. A test writes traces when it creates a `TraceRun`, or calls a function that does such as `ModelTrace::to_dir(`, and belongs to the emitter's crate or package or to a crate that depends on it. A Rust test belongs to a crate when it sits under the crate's `tests/`, or is a `[[test]]` target the crate declares, such as `path = "../../tests/flows.rs"`, or a module in that target's directory. An emitter argument is read as tokens, and a `const` string in the same file counts. An event an emitter sends that no `IsEvent` matches also fails. When `models/<Name>/<Name>.tla` exists, every action its `Next` names needs a trace-spec definition with `IsEvent(` that names it, directly or through the actions it is defined from, or a `\* trace: not observed (reason)` comment directly above its definition. A renamed event in code fails here before TLC runs. Without trace specs it passes. |
 
-`security` reads non-test Rust, YAML and TOML files. It reports:
+`security` reads Rust, YAML and TOML files and Dockerfiles. It reports:
 
 - `axum::serve` without `into_make_service_with_connect_info`, because the IP rate limiter then
   cannot see the client address.
@@ -302,7 +302,18 @@ With no rule it runs all of them, in the order below. It prints one line per fin
   `http://localhost`, `http://127.0.0.1` and `http://[::1]`, with any port, also pass in compose
   files, CI workflows and `e2e` directories.
 
-The rule splits JSON arrays and comma-separated lists and judges each origin, and it resolves
+- A manifest that passes a secret through the environment, mounts one with `subPath`, projects a
+  ServiceAccount token without an audience or for more than an hour, or holds a database URL without
+  `sslmode=verify-full`.
+- A Dockerfile that runs `cargo --manifest-path` where Cargo does not read the `.cargo/config.toml` next
+  to that manifest.
+- A product with sign-in that does not call `assert_cross_tenant_denied` and
+  `assert_auth_negative_suite`.
+
+[Secure a product](security.md#secrets-tokens-and-database-urls-in-manifests) describes the last three
+and their exceptions.
+
+For CORS origins, the rule splits JSON arrays and comma-separated lists and judges each origin, and it resolves
 `${VAR:-default}` to its default. Test code is skipped: `tests.rs`, `*_tests.rs`, `tests`,
 `benches`, `examples`, `e2e`, `baukit-test` and `*-test-support` directories, and everything after
 the first `#[cfg(test)]`.

@@ -81,7 +81,8 @@ CI runs `baukit check ... patterns ... fuzz-lockfile security security-txt --roo
   bin crate merges a router without `rate_limited(`, `protect_routes(` or
   `baukit_ratelimit::layers(`, when `opsService.type` in any YAML file is not `ClusterIP`, and
   when a config lists a `null` CORS origin or a plain `http` one outside a file whose path
-  contains `local`.
+  contains `local`. It also checks manifests, image builds and the access probes, as the next sections
+  describe.
 - `proofs` fails when a proof header names a function or a mutant text that is gone, when a Kani
   harness does not call the function it guards, and when a product has more proofs than
   [its caps](#a-proof-for-the-critical-kernels).
@@ -89,6 +90,58 @@ CI runs `baukit check ... patterns ... fuzz-lockfile security security-txt --roo
   missing, when `Expires` has passed, is within 30 days or is more than a year ahead (RFC 9116
   section 2.5.5), and when a product whose `baukit.toml` enables `backend`, `web` or `pwa` has no
   `security.txt` at all.
+
+### Secrets, tokens and database URLs in manifests
+
+`security` reads the product's YAML files, Helm templates and kustomize patches included, and fails on:
+
+- A variable with `valueFrom.secretKeyRef`, an `envFrom` entry with `secretRef`, and
+  `secretDelivery: env`. Every child process inherits the environment, and a rotation needs a restart.
+  Mount the Secret as a file.
+- `subPath` on a volume that holds a Secret. The kubelet never updates such a mount, so the process keeps
+  the old secret. Mount the directory. The rule needs the volume and the mount in one YAML document, or
+  the chart's volume name `baukit-secrets`.
+- A projected `serviceAccountToken` without `audience`, or with `expirationSeconds` above 3600. Without
+  an audience the token also opens the API server. A volume that also projects `kube-root-ca.crt` is for
+  the API server, so it may leave the audience out.
+- A `postgres://` or `postgresql://` URL without `sslmode=verify-full`, in YAML and TOML. `require` and
+  `verify-ca` fail too, because they accept a server with another name. Loopback hosts pass, and so do
+  compose files, CI workflows, files with `local` in their path, and YAML documents that set the product's
+  environment to `local`. The rule cannot read a URL in an encrypted Secret, so check that one yourself.
+
+Directories named `tests`, `test`, `testdata`, `fixtures`, `e2e`, `smoke`, `benches` or `examples` are
+skipped. So is a YAML file that does not parse after the Helm actions are removed.
+
+Some programs read a secret only from the environment, such as a proxy that calls `getenv`. List the
+manifest in `baukit-check.toml` with the reason:
+
+```toml
+[security.env-secrets]
+"deploy/media-proxy.yaml" = "The proxy reads its signing key with getenv."
+```
+
+The key is the path from the repository root. An entry without a reason fails, and so does one for a file
+that no longer passes a secret that way. The other findings have no exception.
+
+### Cargo settings in image builds
+
+Cargo reads `.cargo/config.toml` from the directory it runs in and the directories above it, not from the
+directory of `--manifest-path`. `security` follows `WORKDIR`, `COPY` and `cd` through the stages of each
+Dockerfile, the generated one included, and fails when the manifest has settings that Cargo does not
+read there. Run `cd tool && cargo build` instead of `cargo build --manifest-path tool/Cargo.toml`.
+
+### Access probes are required
+
+For a product with `[capabilities] auth` in `baukit.toml`, `security` reads the OpenAPI document and fails
+when:
+
+- a signed-in route has an id in its path, and no Rust code calls `assert_cross_tenant_denied`
+- a route needs sign-in, and no Rust code calls `assert_auth_negative_suite`
+
+The `check_` variants of both count as well. `assert_permission_table` is optional and replaces neither.
+[ADR 0013](../adr/0013-code-rules-enforced-by-baukit-check.md#which-access-probes-the-check-requires)
+compares the three. [The migration page](../migrations/security-check-rules.md) shows how to add the
+probes to an existing product.
 
 ### Tables without an owner
 

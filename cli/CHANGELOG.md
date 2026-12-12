@@ -10,6 +10,9 @@
 - The protocols table of `docs/architecture.md` lists `JobLease` only for the processes that run jobs, `MembershipCache` only with sign-in, and `SuiteLink` only with an `[egress.suite-peer]` entry, between the callers and the peer apps. Run `make architecture` and commit the file.
 - `baukit new` copies PNG files of a template byte for byte, so the web template ships screenshot baselines.
 - Products with `--auth oidc` get `backend/tests/local_realm.rs`, which deletes a user of their own `keycloak/realm.json` through the backend's service account. Clerk and WorkOS products already had the file for their sign-in test.
+- Breaking: `baukit check security` fails a product with sign-in that does not call `assert_cross_tenant_denied` or `assert_auth_negative_suite` of `baukit-test`. It reads the OpenAPI document to decide which one the product needs. See `docs/migrations/security-check-rules.md`.
+- Breaking: `baukit check security` fails on a secret in the environment of a manifest, `subPath` on a Secret volume, a projected ServiceAccount token without an audience or above 3600 seconds, and a database URL without `sslmode=verify-full` outside local stacks. `[security.env-secrets]` in `baukit-check.toml` accepts a manifest whose program reads only its environment, with the reason.
+- `baukit check security` fails on a Dockerfile that runs `cargo --manifest-path` in a directory where Cargo does not read the `.cargo/config.toml` of that manifest.
 
 ## [0.44.0] - 2026-12-12
 

@@ -49,13 +49,15 @@ impl SecurityTarget {
 /// Path values, request bodies and headers the probes use for each operation.
 ///
 /// Path values map an OpenAPI path parameter name, such as `itemId`, to the
-/// value substituted into every path that names it. Bodies are keyed by method
+/// value substituted into every path that names it, unless
+/// [`path_value_for`](Self::path_value_for) sets another for that path. Bodies are keyed by method
 /// and path template, for example `("put", "/items/{itemId}")`, and are sent
 /// as JSON. Headers go on every request, for example `if-match` or
 /// `idempotency-key` that a product requires before its owner check runs.
 #[derive(Clone, Debug, Default)]
 pub struct OperationFixtures {
     path_values: BTreeMap<String, String>,
+    route_path_values: BTreeMap<String, BTreeMap<String, String>>,
     bodies: BTreeMap<(String, String), Value>,
     headers: Vec<(String, String)>,
 }
@@ -74,6 +76,22 @@ impl OperationFixtures {
         self
     }
 
+    /// Substitutes `value` for the parameter `name` of the one path template `path`, for documents
+    /// where `{id}` names a different resource on each path.
+    #[must_use]
+    pub fn path_value_for(
+        mut self,
+        path: impl Into<String>,
+        name: impl Into<String>,
+        value: impl Into<String>,
+    ) -> Self {
+        self.route_path_values
+            .entry(path.into())
+            .or_default()
+            .insert(name.into(), value.into());
+        self
+    }
+
     /// Sends `body` as JSON to the operation `method path`.
     #[must_use]
     pub fn body(mut self, method: &str, path: impl Into<String>, body: Value) -> Self {
@@ -89,8 +107,15 @@ impl OperationFixtures {
         self
     }
 
-    pub(crate) fn path_values(&self) -> &BTreeMap<String, String> {
-        &self.path_values
+    pub(crate) fn path_values(&self, path: &str) -> BTreeMap<String, String> {
+        let mut values = self.path_values.clone();
+        values.extend(
+            self.route_path_values
+                .get(path)
+                .cloned()
+                .unwrap_or_default(),
+        );
+        values
     }
 
     pub(crate) fn headers(&self) -> &[(String, String)] {
