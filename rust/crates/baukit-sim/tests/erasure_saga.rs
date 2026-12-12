@@ -32,14 +32,18 @@ use baukit_trace::TraceRecord;
 use jiff::{SignedDuration, Timestamp};
 use support::{
     coverage::{BEYOND_REACHES, Coverage, JOB_ALONE_REACHES, MODEL_REACHES, Reached},
+    failed,
     ledger::{Ledger, Operation},
+    line, operation_id,
     processes::{
         Attempt, Erase, EraseStage, GuardedWrite, ProductDelete, Reply, Rows, SUBJECT, Shared,
         Store, WriteGuard, store,
     },
+    put,
+    scope::{Planted, Scope, config, untraced},
+    take,
 };
 
-const MODEL: &str = "ErasureSaga";
 const LEASE: Duration = Duration::from_secs(30);
 const LOGIN_TICK: Duration = Duration::from_millis(1);
 const ERASERS: usize = 2;
@@ -60,29 +64,6 @@ const LOST_ANSWER_PERCENT: u64 = 50;
 const REQUEUE_PERCENT: u64 = 50;
 const FOLLOW_UP_PERCENT: u64 = 50;
 const DEFAULT_SEEDS: u64 = 200;
-const BEYOND_STEPS: usize = 150;
-const BEYOND_CRASH_PERCENT: u64 = 15;
-
-/// Which steps a run takes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Scope {
-    /// Only steps the ErasureSaga model has.
-    Model,
-    /// Also the faults the model cannot express.
-    Beyond,
-    /// Like [`Self::Beyond`], but the operator requeues the job on the job store alone, which
-    /// leaves the operation failed.
-    JobRequeuedAlone,
-}
-
-/// A bug planted in the product's side of the contract, to prove that the invariants catch it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Planted {
-    /// The product deletes its rows outside the unit of work, so a crash does not bring them back.
-    DeleteRightAway,
-    /// A product write skips the session fence.
-    UnguardedWrite,
-}
 
 /// The user's session. Every login is one tick of the model's clock, and its number tags the rows
 /// the session writes.
@@ -122,11 +103,10 @@ impl ErasureSagaSim {
         scope: Scope,
         planted: Option<Planted>,
         coverage: &Coverage,
-    ) -> Self {
-        let store = store(MemoryJobStore::new(), context.clock())
-            .expect("the simulation's hash key is long enough");
+    ) -> Result<Self, ErasureError> {
+        let store = store(MemoryJobStore::new(), context.clock())?;
         let first_row: BTreeSet<i64> = [0].into_iter().collect();
-        Self {
+        Ok(Self {
             scope,
             planted,
             coverage: coverage.clone(),
@@ -145,7 +125,7 @@ impl ErasureSagaSim {
             erasers: [None, None],
             write: None,
             slots: [None, None, None],
-        }
+        })
     }
 
     fn reached(&self, event: Reached) {
@@ -249,7 +229,7 @@ impl ErasureSagaSim {
     }
 
     async fn erase_step(&mut self, slot: usize, context: &mut SimContext) -> Result<(), Violation> {
-        let erase = match self.erasers[slot].take() {
+        let erase = match take(&mut self.erasers, slot) {
             None => match self.start_erase(context)? {
                 Some(erase) => erase,
                 None => return Ok(()),
@@ -323,7 +303,7 @@ impl ErasureSagaSim {
                 context.record(&record.state("rows", self.row_tags()))?;
             }
         }
-        self.erasers[slot] = Some(erase);
+        put(&mut self.erasers, slot, erase);
         Ok(())
     }
 
@@ -426,7 +406,7 @@ impl ErasureSagaSim {
 
     /// The model rolls one erasure back per run.
     fn crash_erase(&mut self, slot: usize, context: &mut SimContext) -> Result<(), Violation> {
-        let Some(erase) = self.erasers[slot].take() else {
+        let Some(erase) = take(&mut self.erasers, slot) else {
             return Ok(());
         };
         if !erase.holds_lock() {
@@ -437,7 +417,7 @@ impl ErasureSagaSim {
             return Ok(());
         }
         if self.scope == Scope::Model && self.crashed {
-            self.erasers[slot] = Some(erase);
+            put(&mut self.erasers, slot, erase);
             return Ok(());
         }
         self.crashed = true;
@@ -522,14 +502,14 @@ impl ErasureSagaSim {
         slot: usize,
         context: &mut SimContext,
     ) -> Result<(), Violation> {
-        match self.slots[slot].take() {
+        match take(&mut self.slots, slot) {
             None => self.claim(slot, context).await,
             Some(Slot::Unsettled(lease, error)) => {
                 self.settle(&lease, &error, context.clock().now()).await
             }
             Some(Slot::Running(mut attempt)) if attempt.stalled => {
                 attempt.stalled = false;
-                self.slots[slot] = Some(Slot::Running(attempt));
+                put(&mut self.slots, slot, Slot::Running(attempt));
                 Ok(())
             }
             Some(Slot::Running(attempt)) => self.delete(slot, attempt, context).await,
@@ -537,7 +517,7 @@ impl ErasureSagaSim {
     }
 
     async fn claim(&mut self, slot: usize, context: &mut SimContext) -> Result<(), Violation> {
-        let worker = SLOTS[slot];
+        let worker = worker_name(slot);
         let now = context.clock().now();
         let expired = self.ledger.latest().is_some_and(|operation| {
             self.job(operation).is_some_and(|job| {
@@ -569,7 +549,7 @@ impl ErasureSagaSim {
         ensure(ended.is_none() && attempt.at_provider(), || {
             format!("the handler ended before it called the provider: {ended:?}")
         })?;
-        self.slots[slot] = Some(Slot::Running(attempt));
+        put(&mut self.slots, slot, Slot::Running(attempt));
         Ok(())
     }
 
@@ -625,13 +605,15 @@ impl ErasureSagaSim {
                     self.reached(Reached::Rejected);
                 }
                 if self.beyond(UNSETTLED_PERCENT, context) {
-                    self.slots[slot] = Some(Slot::Unsettled(attempt.lease, error));
+                    put(&mut self.slots, slot, Slot::Unsettled(attempt.lease, error));
                 } else {
                     self.settle(&attempt.lease, &error, now).await?;
                 }
             }
         }
-        let record = self.answered(SLOTS[slot], "WorkerDelete", answer).await?;
+        let record = self
+            .answered(worker_name(slot), "WorkerDelete", answer)
+            .await?;
         context.record(&record)
     }
 
@@ -721,7 +703,7 @@ impl ErasureSagaSim {
             return Ok(());
         };
         self.claim(slot, context).await?;
-        let Some(Slot::Running(attempt)) = self.slots[slot].take() else {
+        let Some(Slot::Running(attempt)) = take(&mut self.slots, slot) else {
             return Err(Violation::new("no worker could claim the requeued job"));
         };
         self.provider_repaired = true;
@@ -744,7 +726,9 @@ impl ErasureSagaSim {
 
     async fn observe_operations(&mut self) -> Result<(), Violation> {
         for index in 0..self.ledger.operations.len() {
-            let operation = &self.ledger.operations[index];
+            let Some(operation) = self.ledger.operations.get(index) else {
+                continue;
+            };
             let state = self.state(operation).await?;
             let job = self.job(operation).map(|job| job.status);
             let job_exists = job.is_some();
@@ -763,7 +747,7 @@ impl ErasureSagaSim {
     }
 
     fn crash_worker(&mut self, slot: usize, context: &mut SimContext) {
-        match self.slots[slot].take() {
+        match take(&mut self.slots, slot) {
             None => {}
             Some(Slot::Unsettled(_, error)) => {
                 self.reached(Reached::WorkerCrashed);
@@ -779,18 +763,6 @@ impl ErasureSagaSim {
     }
 }
 
-fn line(node: &str, event: &str) -> TraceRecord {
-    TraceRecord::new(MODEL, node, event).arg("subject", SUBJECT)
-}
-
-fn failed(call: &str, error: &dyn std::error::Error) -> Violation {
-    Violation::new(format!("{call} failed: {error}"))
-}
-
-fn operation_id(job: &Job) -> Option<uuid::Uuid> {
-    job.payload.get("operationId")?.as_str()?.parse().ok()
-}
-
 const fn answer_of(reply: Reply) -> DeletionAnswer {
     match reply {
         Reply::Answer { status, missing } => deletion_answer(status, missing),
@@ -798,15 +770,7 @@ const fn answer_of(reply: Reply) -> DeletionAnswer {
     }
 }
 
-impl Simulation for ErasureSagaSim {
-    fn actors(&self) -> usize {
-        OPERATOR + 1
-    }
-
-    async fn setup(&mut self, _: &mut SimContext) -> Result<(), Violation> {
-        Ok(())
-    }
-
+impl ErasureSagaSim {
     async fn step(&mut self, actor: usize, context: &mut SimContext) -> Result<(), Violation> {
         match actor {
             0..USER => self.erase_step(actor, context).await,
@@ -816,7 +780,7 @@ impl Simulation for ErasureSagaSim {
         }
     }
 
-    async fn crash(&mut self, actor: usize, context: &mut SimContext) -> Result<(), Violation> {
+    fn crash(&mut self, actor: usize, context: &mut SimContext) -> Result<(), Violation> {
         match actor {
             0..USER => self.crash_erase(actor, context)?,
             USER => self.write = None,
@@ -826,7 +790,7 @@ impl Simulation for ErasureSagaSim {
         Ok(())
     }
 
-    async fn check(&mut self, _: &SimContext) -> Result<(), Violation> {
+    async fn check(&mut self) -> Result<(), Violation> {
         let stored = self.store.snapshot().operations.len();
         ensure(stored == self.ledger.operations.len(), || {
             format!("the store holds {stored} operations nobody saw commit")
@@ -839,28 +803,49 @@ impl Simulation for ErasureSagaSim {
     }
 }
 
-fn config() -> SimConfig {
-    SimConfig::new("erasure_saga")
+/// A simulation whose store may have refused its settings, which the first choice reports.
+struct Started(Result<ErasureSagaSim, ErasureError>);
+
+impl Started {
+    fn sim(&mut self) -> Result<&mut ErasureSagaSim, Violation> {
+        self.0.as_mut().map_err(|error| failed("setup", error))
+    }
 }
 
-/// Runs beyond the model write no trace files, because the model rejects their steps.
-fn untraced(scope: Scope) -> SimConfig {
-    let traced = config();
-    let (steps, crash_percent) = match scope {
-        Scope::Model => (traced.steps, traced.crash_percent),
-        Scope::Beyond | Scope::JobRequeuedAlone => (BEYOND_STEPS, BEYOND_CRASH_PERCENT),
-    };
-    SimConfig {
-        trace_dir: None,
-        steps,
-        crash_percent,
-        ..traced
+impl Simulation for Started {
+    fn actors(&self) -> usize {
+        OPERATOR + 1
     }
+
+    async fn setup(&mut self, _: &mut SimContext) -> Result<(), Violation> {
+        self.sim().map(drop)
+    }
+
+    async fn step(&mut self, actor: usize, context: &mut SimContext) -> Result<(), Violation> {
+        self.sim()?.step(actor, context).await
+    }
+
+    async fn crash(&mut self, actor: usize, context: &mut SimContext) -> Result<(), Violation> {
+        self.sim()?.crash(actor, context)
+    }
+
+    async fn check(&mut self, _: &SimContext) -> Result<(), Violation> {
+        self.sim()?.check().await
+    }
+}
+
+fn worker_name(slot: usize) -> &'static str {
+    SLOTS.get(slot).copied().unwrap_or("no such worker")
 }
 
 fn run(scope: Scope, seed: u64, planted: Option<Planted>) -> Result<String, SimFailure> {
     run_seed(&untraced(scope), seed, |context| {
-        ErasureSagaSim::new(context, scope, planted, &Coverage::default())
+        Started(ErasureSagaSim::new(
+            context,
+            scope,
+            planted,
+            &Coverage::default(),
+        ))
     })
     .map(|trace| trace.to_ndjson())
 }
@@ -872,7 +857,7 @@ fn holds_on_every_seed(
 ) -> Result<(), SimError> {
     let coverage = Coverage::default();
     let passed = run_env_seeds(config, DEFAULT_SEEDS, |context| {
-        ErasureSagaSim::new(context, scope, None, &coverage)
+        Started(ErasureSagaSim::new(context, scope, None, &coverage))
     })?;
     assert!(passed >= 1);
     if passed >= DEFAULT_SEEDS {
@@ -888,10 +873,9 @@ fn holds_on_every_seed(
 }
 
 /// The first failing seed of a planted bug, after checking that it replays the same failure.
-fn first_failure(planted: Planted) -> SimFailure {
-    let failure = (1..=DEFAULT_SEEDS)
-        .find_map(|seed| run(Scope::Model, seed, Some(planted)).err())
-        .unwrap_or_else(|| panic!("no seed among {DEFAULT_SEEDS} found {planted:?}"));
+fn first_failure(planted: Planted) -> Option<SimFailure> {
+    let failure =
+        (1..=DEFAULT_SEEDS).find_map(|seed| run(Scope::Model, seed, Some(planted)).err())?;
     let replay = run(Scope::Model, failure.seed, Some(planted)).err();
     assert_eq!(replay.as_ref(), Some(&failure));
     let message = failure.to_string();
@@ -899,7 +883,7 @@ fn first_failure(planted: Planted) -> SimFailure {
         message.ends_with(&format!("reproduce with BAUKIT_SIM_SEED={}", failure.seed)),
         "{message}"
     );
-    failure
+    Some(failure)
 }
 
 #[test]
@@ -934,7 +918,7 @@ fn one_seed_gives_the_same_trace_bytes_twice() -> Result<(), SimFailure> {
 
 #[test]
 fn a_product_delete_outside_the_unit_of_work_is_found_and_replays() {
-    let failure = first_failure(Planted::DeleteRightAway);
+    let failure = first_failure(Planted::DeleteRightAway).expect("a seed finds the bug");
     assert!(
         failure.to_string().contains("but the commits leave"),
         "{failure}"
@@ -943,7 +927,7 @@ fn a_product_delete_outside_the_unit_of_work_is_found_and_replays() {
 
 #[test]
 fn a_product_write_without_the_fence_is_found_and_replays() {
-    let failure = first_failure(Planted::UnguardedWrite);
+    let failure = first_failure(Planted::UnguardedWrite).expect("a seed finds the bug");
     assert!(
         failure
             .to_string()
