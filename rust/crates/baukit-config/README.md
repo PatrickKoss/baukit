@@ -111,9 +111,86 @@ Reading the value is spelled `expose` on purpose. `secret.expose()` is greppable
 `secret.get()` or a `Deref` would not be. The point is that revealing a secret has to be a visible
 choice in the diff rather than something a `{:?}` in a log line does by accident.
 
+## Secrets that change without a restart
+
+Give a field the type `LiveSecret` and load the configuration with `load_reloadable`. The field then
+follows its file in the secrets directory.
+
+```rust,no_run
+use baukit_config::{
+    BaukitConfig, ConfigLoader, Environment, LiveSecret, PollOutcome, Validate, ValidationErrors,
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+struct ProductConfig {
+    #[serde(skip_serializing)]
+    api_key: Option<LiveSecret>,
+}
+
+impl Validate for ProductConfig {
+    fn validate(&self) -> Result<(), ValidationErrors> {
+        Ok(())
+    }
+}
+
+let (config, reloader): (BaukitConfig<ProductConfig>, _) =
+    ConfigLoader::new("myapp", Environment::Production)?.load_reloadable()?;
+
+match reloader.poll() {
+    PollOutcome::Unchanged => {}
+    PollOutcome::Changed(files) => println!("now using new values from {files:?}"),
+    PollOutcome::Rejected(reason) => println!("kept the old values: {reason}"),
+}
+if let Some(api_key) = &config.product.api_key {
+    let version = api_key.current();
+    let (_value, _generation) = (version.expose(), version.generation());
+}
+# Ok::<(), baukit_config::LoadError>(())
+```
+
+Call `current()` each time you send the secret. An adapter that keeps connections open compares
+`generation()` with the one it connected with. `reread()` polls at once, for a caller whose secret was
+just refused.
+
+Only `LiveSecret` fields reload. A value from the environment, the local file or a default never
+changes, and neither does a plain `Secret` or any other setting. `load` returns `LiveSecret` fields
+that never change.
+
+A poll checks the new secrets like startup does, together with the settings that startup read. If a
+file is missing, unreadable or blank, or validation fails, every secret keeps its old value and
+`poll` returns `Rejected`. The reason names the file or the field and never contains a value, so it
+leaves out the message of a product's own check. At startup the same problems stop the process, and
+there the message of the check is shown.
+
+A file that did not exist at startup has no effect until a restart, and deleting a live file is
+rejected. For a secret that is only sometimes needed, such as the previous value of a webhook secret,
+always mount the file and give it the current value while no rotation runs.
+
+Read secrets that belong together through a `LiveSecretGroup`. Two separate `current()` calls can
+fall on both sides of a reload.
+
+```rust
+use baukit_config::{LiveSecret, LiveSecretGroup, Secret};
+
+let username = LiveSecret::fixed(Secret::new("app".to_owned()));
+let password = LiveSecret::fixed(Secret::new("s3cr3t".to_owned()));
+let login = LiveSecretGroup::new([username, password])?;
+
+let current = login.current();
+let [_username, _password] = current.expose();
+let _generation = current.generation();
+# Ok::<(), baukit_config::SecretGroupError>(())
+```
+
+With a Kubernetes volume, a poll reads all files from one version of the volume. In a directory of
+plain files, such as on a development machine, it reads each file on its own. Replace such a file by
+renaming a finished one over it, and expect that a poll can see one file of a pair before the other.
+
 ## Scope
 
-The crate does not fetch from a secret manager, watch for changes, or reload at runtime. Configuration
-is read once at startup and stays fixed for the life of the process, which is what makes it safe to
-validate once. Environment and log-format vocabulary comes from `baukit-core` and is re-exported here,
-so configuration and telemetry cannot disagree about what `production` means.
+The crate does not fetch from a secret manager, and it starts no thread or timer. The process decides
+when to call `poll`, which does blocking file I/O. Environment and log-format vocabulary comes from
+`baukit-core` and is re-exported here, so configuration and telemetry cannot disagree about what
+`production` means.

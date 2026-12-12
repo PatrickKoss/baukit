@@ -15,6 +15,9 @@
 //! `http.cors_allowed_origins` is registered automatically; product collection
 //! fields must be declared with [`ConfigLoader::environment_collection`].
 //!
+//! A [`LiveSecret`] field loaded with [`ConfigLoader::load_reloadable`] follows its
+//! secret file while the process runs. Every other setting needs a restart.
+//!
 //! Durations in the standard sections are represented as [`Duration`] values and
 //! deserialize from integer seconds.
 //!
@@ -59,7 +62,7 @@ use std::{
 pub use baukit_core::{
     DeploymentEnvironment, DeploymentEnvironment as Environment, LogFormat, ParseEnvironmentError,
 };
-use config::{Config, File, Map as ConfigMap, Source, Value, ValueKind};
+use config::{Value, ValueKind};
 use serde::{Deserialize, Deserializer};
 use thiserror::Error;
 use zeroize::Zeroize;
@@ -314,19 +317,6 @@ impl<T: Default> Default for BaukitConfig<T> {
     }
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct StandardConfig {
-    environment: Environment,
-    http: HttpConfig,
-    ops: OpsConfig,
-    database: Option<DatabaseConfig>,
-    rate_limit: RateLimitConfig,
-    telemetry: TelemetryConfig,
-    shutdown: ShutdownConfig,
-    startup: StartupConfig,
-}
-
 impl<T> Validate for BaukitConfig<T>
 where
     T: Default + Validate,
@@ -452,6 +442,7 @@ pub struct ConfigLoader {
     local_file: Option<PathBuf>,
     dotenv_file: Option<PathBuf>,
     environment_collections: BTreeSet<String>,
+    secrets_dir: Option<PathBuf>,
 }
 
 impl ConfigLoader {
@@ -472,6 +463,7 @@ impl ConfigLoader {
             local_file: Some(PathBuf::from(DEFAULT_LOCAL_FILE)),
             dotenv_file: Some(PathBuf::from(DEFAULT_DOTENV_FILE)),
             environment_collections: BTreeSet::from(["http.cors_allowed_origins".to_owned()]),
+            secrets_dir: None,
         })
     }
 
@@ -502,6 +494,13 @@ impl ConfigLoader {
     #[must_use]
     pub fn without_dotenv(mut self) -> Self {
         self.dotenv_file = None;
+        self
+    }
+
+    /// Reads secret files from `path` instead of the directory `<PREFIX>_SECRETS_DIR` names.
+    #[must_use]
+    pub fn secrets_dir(mut self, path: impl Into<PathBuf>) -> Self {
+        self.secrets_dir = Some(path.into());
         self
     }
 
@@ -558,51 +557,36 @@ impl ConfigLoader {
         T: Default + Validate + serde::Serialize + serde::de::DeserializeOwned,
     {
         self.load_dotenv()?;
+        let files = self.secrets_directory().read_all(&self.prefix)?;
+        Layers::capture::<T>(self, files)?.assemble(BTreeMap::new())
+    }
 
-        let defaults = ProductDefaults::of::<T>()?;
-        let mixed_case_keys = defaults.mixed_case_keys().clone();
-        let mut builder = Config::builder().add_source(defaults);
-        if let Some(path) = &self.local_file {
-            builder = builder.add_source(File::from(path.clone()).required(false));
-        }
-        let environment = config::Environment::with_prefix(&self.prefix)
-            .prefix_separator("__")
-            .separator("__")
-            // Keep the source representation intact so values destined for
-            // `Secret<String>` cannot lose leading zeroes or exponent syntax.
-            // `config` still converts strings when deserializing typed fields.
-            .try_parsing(false);
-        let secret_files = secret_files::from_environment(&self.prefix)?;
-        for source in [environment.clone().source(Some(secret_files)), environment] {
-            builder = builder.add_source(CollectionEnvironment::new(
-                source,
-                self.environment_collections.clone(),
-                mixed_case_keys.clone(),
-            ));
-        }
-        // The bootstrap environment is authoritative because it controls whether
-        // reading a dotenv file is safe.
-        builder = builder.set_override("environment", self.environment.to_string())?;
+    /// Loads like [`ConfigLoader::load`] and keeps the [`LiveSecret`] fields current.
+    ///
+    /// A `LiveSecret` field whose value comes from the secrets directory changes when
+    /// [`SecretReloader::poll`] publishes a new version of its file. One whose value comes
+    /// from the environment, the local file or a default never changes. Every other field
+    /// keeps its startup value, including a plain [`Secret`]. [`ConfigLoader::load`] returns
+    /// `LiveSecret` fields that never change.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`ConfigLoader::load`].
+    pub fn load_reloadable<T>(&self) -> Result<(BaukitConfig<T>, SecretReloader), LoadError>
+    where
+        T: Default + Validate + serde::Serialize + serde::de::DeserializeOwned,
+    {
+        self.load_dotenv()?;
+        let directory = self.secrets_directory();
+        let files = directory.read_all(&self.prefix)?;
+        reload::start(directory, Layers::capture::<T>(self, files)?)
+    }
 
-        let merged = builder.build()?;
-        let standard = merged.clone().try_deserialize::<StandardConfig>()?;
-        let hsts_configured = http::hsts_configured(&merged)?;
-        let product = deserialize_product_config::<T>(merged.cache)?;
-        let loaded = BaukitConfig {
-            environment: standard.environment,
-            http: standard
-                .http
-                .with_hsts_default(standard.environment, hsts_configured),
-            ops: standard.ops,
-            database: standard.database,
-            rate_limit: standard.rate_limit,
-            telemetry: standard.telemetry,
-            shutdown: standard.shutdown,
-            startup: standard.startup,
-            product,
-        };
-        loaded.validate()?;
-        Ok(loaded)
+    fn secrets_directory(&self) -> SecretsDirectory {
+        match &self.secrets_dir {
+            Some(path) => SecretsDirectory::at(path.clone()),
+            None => SecretsDirectory::from_environment(&self.prefix),
+        }
     }
 
     fn load_dotenv(&self) -> Result<(), LoadError> {
@@ -623,61 +607,6 @@ impl ConfigLoader {
             }),
         }
     }
-}
-
-#[derive(Clone, Debug)]
-struct CollectionEnvironment {
-    inner: config::Environment,
-    keys: BTreeSet<String>,
-    mixed_case_keys: BTreeMap<String, String>,
-}
-
-impl CollectionEnvironment {
-    fn new(
-        inner: config::Environment,
-        keys: BTreeSet<String>,
-        mixed_case_keys: BTreeMap<String, String>,
-    ) -> Self {
-        Self {
-            inner,
-            keys,
-            mixed_case_keys,
-        }
-    }
-}
-
-impl Source for CollectionEnvironment {
-    fn clone_into_box(&self) -> Box<dyn Source + Send + Sync> {
-        Box::new(self.clone())
-    }
-
-    fn collect(&self) -> Result<ConfigMap<String, Value>, config::ConfigError> {
-        let mut values = ConfigMap::new();
-        for (key, mut value) in self.inner.collect()? {
-            if self.keys.contains(&key) {
-                parse_json_array(&mut value);
-            }
-            let key = self.mixed_case_keys.get(&key).cloned().unwrap_or(key);
-            values.insert(key, value);
-        }
-        Ok(values)
-    }
-}
-
-fn parse_json_array(value: &mut Value) {
-    let ValueKind::String(raw) = &value.kind else {
-        return;
-    };
-    let Ok(serde_json::Value::Array(items)) = serde_json::from_str(raw) else {
-        return;
-    };
-    let origin = value.origin().map(str::to_owned);
-    value.kind = ValueKind::Array(
-        items
-            .into_iter()
-            .map(|item| json_to_config_value(item, origin.as_ref()))
-            .collect(),
-    );
 }
 
 fn json_to_config_value(value: serde_json::Value, origin: Option<&String>) -> Value {
@@ -720,21 +649,6 @@ const STANDARD_KEYS: [&str; 8] = [
     "shutdown",
     "startup",
 ];
-
-fn deserialize_product_config<T>(mut merged: Value) -> Result<T, config::ConfigError>
-where
-    T: Default + serde::de::DeserializeOwned,
-{
-    if let ValueKind::Table(table) = &mut merged.kind {
-        for standard_key in STANDARD_KEYS {
-            table.remove(standard_key);
-        }
-        if table.is_empty() {
-            return Ok(T::default());
-        }
-    }
-    merged.try_deserialize()
-}
 
 /// An error that prevents configuration from being loaded for startup.
 #[derive(Debug, Error)]
@@ -828,12 +742,20 @@ fn extend_validation(
 
 mod database;
 mod http;
+mod layers;
+mod live_secret;
 mod product_defaults;
+mod reload;
 
-use product_defaults::ProductDefaults;
+use layers::Layers;
+use secret_files::SecretsDirectory;
 
 pub use database::DatabaseConfig;
 pub use http::{DEFAULT_HSTS_MAX_AGE, HttpConfig};
+pub use live_secret::{
+    LiveSecret, LiveSecretGroup, SecretGroupError, SecretGroupVersion, SecretVersion,
+};
+pub use reload::{PollOutcome, RejectReason, SecretReloader};
 mod secret_files;
 mod startup;
 pub use startup::StartupConfig;
