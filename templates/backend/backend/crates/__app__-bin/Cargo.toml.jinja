@@ -49,7 +49,8 @@ uuid.workspace = true
 {% endif %}{% if context.platform %}ed25519-dalek = "3.0.0"
 {% endif %}{% if context.auth_enabled or context.platform %}jiff-sqlx.workspace = true
 {% endif %}{% if not context.auth_enabled and not context.platform %}jiff.workspace = true
-{% endif %}{% if context.auth_enabled %}jsonschema = { version = "0.58.5", default-features = false }
+{% endif %}{% if context.auth_enabled %}baukit-erasure = { workspace = true, features = ["test-support"] }
+jsonschema = { version = "0.58.5", default-features = false }
 {% endif %}baukit-sim.workspace = true
 baukit-test = { workspace = true, features = ["observability", "sqlx-postgres", "test-support"{% if context.worker %}, "jobs"{% endif %}] }
 proptest = "1.12.0"
@@ -153,6 +154,10 @@ path = "../../tests/consent_conformance.rs"
 [[test]]
 name = "browser_session_erasure"
 path = "../../tests/browser_session_erasure.rs"
+
+[[test]]
+name = "profile_erasure"
+path = "../../tests/profile_erasure.rs"
 
 [[test]]
 name = "identity_erasure_conformance"

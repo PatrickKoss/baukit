@@ -2978,7 +2978,7 @@ CREATE TABLE platform_erasures (
 CREATE INDEX platform_erasures_subject_digest ON platform_erasures (subject_digest);
 CREATE INDEX platform_erasures_unreported ON platform_erasures (erased_at) WHERE reported_at IS NULL;
 
-=== 828 backend/migrations/0020_platform.sql
+=== 828 backend/migrations/0021_platform.sql
 -- Independent of peer-link tables. Copy into the product's forward migrations.
 CREATE TABLE platform_inbound_receipts (
     event_id text PRIMARY KEY,
@@ -3857,7 +3857,7 @@ schema = "backend/openapi.json"
 consumers = ["generated/openapi.d.ts"]
 
 [platform]
-migration = "backend/migrations/0020_platform.sql"
+migration = "backend/migrations/0021_platform.sql"
 
 [gitops]
 domain = "lab.example.com"

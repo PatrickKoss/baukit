@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- The auth template adds `0020_identity_erasure_operation_requeue.sql`, so new platform products get `backend/migrations/0021_platform.sql`. Existing products keep the path recorded in `baukit.toml`.
 - `baukit check runbooks` reports errors instead of notes. baukit's own runbooks tag a triage block each.
 - Doctor accepts `[quality.cache] opt_in_probes` and rejects a name in it that `[quality.cache.probes]` does not define.
 

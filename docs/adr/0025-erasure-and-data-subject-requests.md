@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, 2026-11-27.
+Accepted, 2026-11-27. Amended 2026-12-12.
 
 ## Context
 
@@ -93,5 +93,11 @@ hash key breaks receipt authorization and fences.
 - 2026-10-09, `9ebcd858`: `IdentityRetention` became required and added
   `Retain`, for apps that share one provider account.
 - 2026-10-20, `eea53d8a`: the data subject v1 contract and receipt core added.
+- 2026-12-12: `ErasureService` drives the saga through the `ErasureStore` port,
+  and `ProductErasure::erase` takes the store's unit of work instead of a
+  `PgConnection`. On PostgreSQL the unit of work is still one transaction, so
+  the decision stands. Operator repair became a requeue of the failed identity
+  job: migration 0004 returns the operation to `pending` in the same
+  transaction, and nothing else completes a failed operation.
 - This ADR replaces the erasure bullet in
   [ADR 0001](0001-product-experience-package-boundaries.md).

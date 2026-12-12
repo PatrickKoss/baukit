@@ -241,7 +241,8 @@ type to the generic APIs, or name it in `StoreBrowserSessionRateLimiter<MyStore>
 | `IdentityDeletionHandler::new(store, provider_id, Arc<dyn IdentityAccountDeleter>)` | `IdentityDeletionHandler<D>::new(store, provider_id, deleter: D)` |
 
 `ErasureFuture` is removed. Write `async fn delete_account(&self, subject: &str)` and
-`async fn erase(&self, connection: &mut PgConnection, subject: &str)`.
+`async fn erase(&self, connection: &mut PgConnection, subject: &str)`. Since 0.44.0 `erase` takes
+`&mut PgUnitOfWork` instead, see [erasure-store-port.md](erasure-store-port.md).
 
 Retain mode has no deleter, so nothing fixes `D`. Name the new uninhabited `NoAccountDeleter` there:
 `IdentityRetention::<NoAccountDeleter>::Retain` or `ErasureService<NoAccountDeleter>`. A deleter
