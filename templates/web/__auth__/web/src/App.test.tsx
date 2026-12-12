@@ -8,7 +8,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   currentUser: vi.fn(),
   listItems: vi.fn(() => Promise.resolve([])),
-  apiFetch: vi.fn(() => Promise.reject(new Error('offline'))),
+  apiFetch: vi.fn<() => Promise<Response>>(),
+  captureError: vi.fn(() => Promise.resolve()),
   identify: vi.fn(),
   subscribeSessionExpired: vi.fn(),
   session: vi.fn(),
@@ -21,6 +22,7 @@ vi.mock('./api', () => ({
   currentUser: mocks.currentUser,
   listItems: mocks.listItems,
   apiFetch: mocks.apiFetch,
+  telemetry: { captureError: mocks.captureError },
 }));
 vi.mock('./auth', () => ({
   authClient: {
@@ -59,6 +61,7 @@ beforeEach(() => {
   window.history.replaceState(null, '', '/');
   vi.clearAllMocks();
   mocks.session.mockResolvedValue(undefined);
+  mocks.apiFetch.mockRejectedValue(new Error('offline'));
   mocks.hasSession.mockReturnValue(true);
   mocks.subscribeSessionExpired.mockImplementation(
     (listener: (event: SessionExpiredEvent) => void) => {
@@ -131,6 +134,25 @@ it('keeps the account and offers a retry when the session is temporarily unreach
   expect(mocks.session).toHaveBeenCalledTimes(2);
 });
 
+it('loads the user again when the first attempt failed', async () => {
+  mocks.currentUser.mockRejectedValueOnce(new Error('upstream detail'));
+  const queryClient = new QueryClient();
+  render(
+    <QueryClientProvider client={queryClient}>
+      <App />
+    </QueryClientProvider>,
+  );
+  const retry = await screen.findByRole('button', { name: 'Retry' });
+  expect(document.body.textContent).not.toContain('upstream detail');
+  expect(mocks.captureError).toHaveBeenCalledTimes(1);
+
+  mocks.currentUser.mockResolvedValue({ id: 'late-profile', subject: 'late-subject' });
+  fireEvent.click(retry);
+
+  await screen.findByText(/Signed in as late-subject/u);
+  expect(screen.queryByText('Could not reach sign-in. You are still signed in.')).toBeNull();
+});
+
 it('reports a session failure that retrying cannot fix', async () => {
   mocks.session.mockRejectedValueOnce(new Error('upstream detail'));
   await renderProfile('failed-profile');
@@ -200,4 +222,18 @@ it('tells the user when the server has not confirmed the analytics choice', asyn
   await renderProfile('profile-consent');
   fireEvent.click(screen.getByRole('button', { name: 'Allow analytics' }));
   expect(await screen.findByText('We could not confirm your choice with the server.')).toBeTruthy();
+});
+
+it('reads the analytics choice again after the server could not be reached', async () => {
+  await renderProfile('profile-consent-retry');
+  const retry = await screen.findByRole('button', { name: 'Check again' });
+
+  mocks.apiFetch.mockResolvedValue(
+    Response.json({ policyVersion: '1', purposes: ['analytics'], exempt: [], consents: [] }),
+  );
+  fireEvent.click(retry);
+
+  await waitFor(() => {
+    expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull();
+  });
 });

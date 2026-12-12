@@ -41,6 +41,8 @@ crates and packages your product uses.
    value, so delete the item first if installed apps must change.
 10. In mobile apps `baukit/no-utc-day` also fails on `new Date().toISOString().slice(0, 10)`. Use
     `civilToday` from `@baukit/localization-core`.
+11. The `webApp` preset of `@baukit/eslint-config` reports internal links that reload the page, and the
+    web template has new browser specs and screenshots. See [web-browser-checks.md](web-browser-checks.md).
 
 ## Upgrading 0.34 to the next release
 

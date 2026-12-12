@@ -45,6 +45,20 @@ describe('AccessibleDialogExample', () => {
     expect(document.activeElement).toBe(opener);
   });
 
+  it('closes when the address changes and leaves the page usable', async () => {
+    const result = render(<AccessibleDialogExample />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open dialog example' }));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+
+    act(() => {
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(result.container.hasAttribute('inert')).toBe(false);
+    await flushFocusRestore();
+  });
+
   it('announces validation and focuses the first invalid field', () => {
     render(<AccessibleDialogExample />);
     fireEvent.click(screen.getByRole('button', { name: 'Open dialog example' }));
