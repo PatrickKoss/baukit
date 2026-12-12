@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Minor Changes
+
+- `webApp` reports `baukit/no-reloading-link`: an `<a>` to a page of the app without a click handler,
+  which loads the whole document again.
+
 ## 0.44.0
 
 ### Minor Changes

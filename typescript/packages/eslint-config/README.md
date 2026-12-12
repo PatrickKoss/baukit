@@ -76,6 +76,12 @@ the helper to use instead.
 `mobileApp` also turns on `baukit/no-cast-env`. It reports `(process.env as Env).EXPO_PUBLIC_X`, which Expo
 does not inline. Write `process.env.EXPO_PUBLIC_X`.
 
+`webApp` also turns on `baukit/no-reloading-link`. It reports an `<a>` with an `href` to a page of the same
+app and no `onClick`, because the browser then loads the whole document again and the app loses its state.
+Use the router's link. Links to `/api/`, to files, with `download` or with a `target` are fine. A page
+outside the app, such as a static callback page, gets
+`{/* eslint-disable-next-line baukit/no-reloading-link -- reason */}`.
+
 ### Rules for tests
 
 These apply to `*.test.*` and `*.spec.*` files and to everything under `e2e/`. Callbacks that run in the

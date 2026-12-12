@@ -9,6 +9,7 @@ import noLocalTypeGuard from './rules/no-local-type-guard.js';
 import noNumberFallback from './rules/no-number-fallback.js';
 import noPartialFake from './rules/no-partial-fake.js';
 import noReactMock from './rules/no-react-mock.js';
+import noReloadingLink from './rules/no-reloading-link.js';
 import noSetterBag from './rules/no-setter-bag.js';
 import noStickyRejection from './rules/no-sticky-rejection.js';
 import noTestBranch from './rules/no-test-branch.js';
@@ -34,6 +35,7 @@ export const baukitPlugin = {
     'no-number-fallback': noNumberFallback,
     'no-partial-fake': noPartialFake,
     'no-react-mock': noReactMock,
+    'no-reloading-link': noReloadingLink,
     'no-setter-bag': noSetterBag,
     'no-sticky-rejection': noStickyRejection,
     'no-test-branch': noTestBranch,

@@ -155,6 +155,7 @@ export const kinds = {
     ...shared({ ...options, globals: { ...globals.browser, ...globals.node } }),
     ...appRules(options),
     { ...productionFiles, ...reactAppRules },
+    { ...productionFiles, rules: { 'baukit/no-reloading-link': 'error' } },
     domAccessibility(jsxFiles),
     { ...reactRefresh.configs.vite, files: ['**/src/**/*.tsx'] },
     ...tanstackRoutes(tanstackRouteFiles),
