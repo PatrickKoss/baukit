@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- `baukit-http-error-percent` and `baukit-http-error-budget-burn` return 0 for a canary that answered requests and never a 5xx, and no value for one without requests. They returned no value for the healthy one too, and Flagger rolled it back. `baukit-worker-p95-seconds` returns 0 for a worker that ran no job, where it returned NaN; the other worker templates already returned a number. `deploy/observability/lint/test_canary_queries.py` evaluates the rendered queries with promtool.
+- Flagger's NetworkPolicy admits egress to pods with `app.kubernetes.io/name: loadtester` on port 8080 in tenant namespaces, which the loadtester of the app chart's `canary.traffic` and the upstream loadtester chart both match. Upgrade note: a product that added its own egress policy to `flagger-system` for its loadtester can drop it. A product that runs the upstream chart sets `cmd.namespaceRegexp: ^<namespace>$`, as "Per-app loadtester pattern" in `flagger/README.md` describes.
+- The e2e echo image counts the requests it answers and publishes no 5xx series before its first 5xx. The `canary` suite promotes a release with `canary.traffic` as its only traffic, and the `netpol` matrix checks Flagger's way to a loadtester.
 - The local overlay also disables the upstream `NodeDiskIOSaturation`, `NodeCPUHighUsage` and `NodeSystemSaturation` alerts, as it already did for `NodeMemoryMajorPagesFaults`. On k3d node-exporter reads the workstation, so they fired whenever a build ran. `NodeMemoryHighUtilization` and the filesystem alerts stay on, and the Hetzner and baremetal overlays keep every rule. `lint/test_local_host_alerts.py`, renamed from `lint/test_pv_fill_alerts.py`, checks this. A consumer that patched these rules out can drop its patch.
 
 ## [0.43.2] - 2026-12-12

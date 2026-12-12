@@ -1,6 +1,7 @@
 # The echo app with a Flagger Canary that queries the platform Prometheus directly. The test
 # namespace is not a tenant, so it needs no tenant-metrics-proxy. Short intervals keep each
-# analysis near a minute; the echo metrics carry a 1/s rate without traffic.
+# analysis near a minute. The echo counts the requests it answers, so canary.traffic alone gives
+# the checks their samples.
 fullnameOverride: echo
 product: e2e-canary
 deploymentEnvironment: local
@@ -59,3 +60,5 @@ canary:
     maxWeight: 50
   metrics:
     interval: 30s
+  traffic:
+    enabled: true
