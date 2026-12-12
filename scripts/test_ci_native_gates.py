@@ -6,8 +6,11 @@ from pathlib import Path
 from process_runner import run_process
 
 CI_WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
-IOS_BUILD = "generated-mobile-ios-build"
-IOS_GATE = "generated-mobile-ios-gate"
+IOS_JOBS = (
+    ("generated-mobile-ios", "mobile"),
+    ("expo-sqlite-ios", "sqlite"),
+    ("expo-notifications-ios", "notifications"),
+)
 NOT_GREEN = ("failure", "cancelled", "skipped")
 
 
@@ -24,33 +27,44 @@ def gate_script(name):
 
 
 class IosGateTests(unittest.TestCase):
-    def run_gate(self, relevant, result):
-        environment = {"MOBILE_RELEVANT": relevant, "BUILD_RESULT": result, "PATH": "/usr/bin:/bin"}
+    def run_gate(self, job, output, relevant, result):
+        environment = {
+            f"{output.upper()}_RELEVANT": relevant,
+            "BUILD_RESULT": result,
+            "PATH": "/usr/bin:/bin",
+        }
         return run_process(
-            ["bash", "-e", "-c", gate_script(IOS_GATE)],
+            ["bash", "-e", "-c", gate_script(f"{job}-gate")],
             env=environment,
             capture_output=True,
             text=True,
         )
 
     def test_a_build_that_did_not_succeed_fails_the_gate(self):
-        for result in NOT_GREEN:
-            with self.subTest(result=result):
-                gate = self.run_gate("true", result)
-                self.assertEqual(gate.returncode, 1, gate.stdout)
-                self.assertIn(f"build result was {result}", gate.stderr)
+        for job, output in IOS_JOBS:
+            for result in NOT_GREEN:
+                with self.subTest(job=job, result=result):
+                    gate = self.run_gate(job, output, "true", result)
+                    self.assertEqual(gate.returncode, 1, gate.stdout)
+                    self.assertIn(f"result was {result}", gate.stderr)
 
     def test_a_successful_build_or_unrelated_paths_pass_the_gate(self):
-        for relevant, result in (("true", "success"), ("false", "skipped")):
-            with self.subTest(relevant=relevant, result=result):
-                gate = self.run_gate(relevant, result)
-                self.assertEqual(gate.returncode, 0, gate.stderr)
+        for job, output in IOS_JOBS:
+            for relevant, result in (("true", "success"), ("false", "skipped")):
+                with self.subTest(job=job, relevant=relevant, result=result):
+                    gate = self.run_gate(job, output, relevant, result)
+                    self.assertEqual(gate.returncode, 0, gate.stderr)
 
     def test_the_gate_runs_whatever_the_build_did_and_reads_its_result(self):
-        body = job_body(IOS_GATE)
-        self.assertRegex(body, r"(?m)^    if: always\(\)$")
-        self.assertIn("MOBILE_RELEVANT: ${{ needs.native-changes.outputs.mobile }}", body)
-        self.assertIn(f"BUILD_RESULT: ${{{{ needs.{IOS_BUILD}.result }}}}", body)
+        for job, output in IOS_JOBS:
+            with self.subTest(job=job):
+                body = job_body(f"{job}-gate")
+                self.assertRegex(body, r"(?m)^    if: always\(\)$")
+                self.assertIn(
+                    f"{output.upper()}_RELEVANT: ${{{{ needs.native-changes.outputs.{output} }}}}",
+                    body,
+                )
+                self.assertIn(f"BUILD_RESULT: ${{{{ needs.{job}-build.result }}}}", body)
 
 
 if __name__ == "__main__":
