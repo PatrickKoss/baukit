@@ -19,6 +19,7 @@ const KEYCLOAK_TAG: &str =
     "26.8.2@sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0";
 const KEYCLOAK_PORT: u16 = 8080;
 const IMPORT_PATH: &str = "/opt/keycloak/data/import/realm.json";
+const ADMIN_USERNAME: &str = "admin";
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(180);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -29,6 +30,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 pub struct KeycloakTestContainer {
     base_url: String,
     realm: String,
+    admin_password: String,
     _container: ContainerAsync<GenericImage>,
 }
 
@@ -73,11 +75,14 @@ impl KeycloakTestContainer {
         realm: impl Into<String>,
         realm_json: impl Into<Vec<u8>>,
     ) -> Result<Self, KeycloakTestError> {
+        let admin_password = uuid::Uuid::new_v4().simple().to_string();
         let container = GenericImage::new(KEYCLOAK_IMAGE, KEYCLOAK_TAG)
             .with_exposed_port(KEYCLOAK_PORT.tcp())
             .with_wait_for(WaitFor::message_on_stdout("Listening on:"))
             .with_cmd(["start-dev", "--import-realm"])
             .with_env_var("KC_HOSTNAME_STRICT", "false")
+            .with_env_var("KC_BOOTSTRAP_ADMIN_USERNAME", ADMIN_USERNAME)
+            .with_env_var("KC_BOOTSTRAP_ADMIN_PASSWORD", &admin_password)
             .with_copy_to(IMPORT_PATH, realm_json.into())
             .with_labels(crate::container_labels())
             .with_startup_timeout(STARTUP_TIMEOUT)
@@ -89,6 +94,7 @@ impl KeycloakTestContainer {
         Ok(Self {
             base_url: format!("http://127.0.0.1:{port}"),
             realm: realm.into(),
+            admin_password,
             _container: container,
         })
     }
@@ -103,6 +109,66 @@ impl KeycloakTestContainer {
     #[must_use]
     pub fn jwks_uri(&self) -> String {
         format!("{}/protocol/openid-connect/certs", self.issuer())
+    }
+
+    /// Sets the secret of a confidential client through the admin API.
+    ///
+    /// Keycloak refuses the previous secret at once.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KeycloakTestError::Http`] when a request to Keycloak fails and
+    /// [`KeycloakTestError::UnknownClient`] when the realm has no client `client_id`.
+    pub async fn set_client_secret(
+        &self,
+        client_id: &str,
+        client_secret: &str,
+    ) -> Result<(), KeycloakTestError> {
+        let http = crate::test_http_client().timeout(REQUEST_TIMEOUT).build()?;
+        let login: serde_json::Value = http
+            .post(format!(
+                "{}/realms/master/protocol/openid-connect/token",
+                self.base_url
+            ))
+            .form(&[
+                ("grant_type", "password"),
+                ("client_id", "admin-cli"),
+                ("username", ADMIN_USERNAME),
+                ("password", &self.admin_password),
+            ])
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        let token = login["access_token"]
+            .as_str()
+            .ok_or(KeycloakTestError::Login("admin login has no access token"))?;
+        let clients_url = format!("{}/admin/realms/{}/clients", self.base_url, self.realm);
+        let search = reqwest::Url::parse_with_params(&clients_url, [("clientId", client_id)])
+            .map_err(|_| KeycloakTestError::Login("admin URL is invalid"))?;
+        let clients: Vec<serde_json::Value> = http
+            .get(search)
+            .bearer_auth(token)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        let unknown = || KeycloakTestError::UnknownClient(client_id.to_owned());
+        let mut client = clients
+            .into_iter()
+            .find(|client| client["clientId"] == client_id)
+            .ok_or_else(unknown)?;
+        let id = client["id"].as_str().ok_or_else(unknown)?.to_owned();
+        client["secret"] = client_secret.into();
+        http.put(format!("{clients_url}/{id}"))
+            .bearer_auth(token)
+            .json(&client)
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(())
     }
 
     /// Signs a user in through the login form and returns the access token.
@@ -243,6 +309,9 @@ pub enum KeycloakTestError {
     /// The login flow did not produce an authorization code or token.
     #[error("Keycloak login failed: {0}")]
     Login(&'static str),
+    /// The realm has no client with this ID.
+    #[error("Keycloak realm has no client `{0}`")]
+    UnknownClient(String),
 }
 
 #[cfg(test)]

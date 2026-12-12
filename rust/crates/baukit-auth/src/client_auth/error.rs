@@ -66,8 +66,12 @@ pub enum OAuthClientError {
     /// The client's own configuration is at fault. Nothing was sent.
     #[error("the OAuth client credential cannot be used")]
     Credential(#[from] ClientAuthError),
-    /// The server answered `invalid_client`. Either the credential is wrong, or the server does
-    /// not accept the method for this client.
+    /// The server answered `invalid_client`, or 401 with `unauthorized_client`. Either the
+    /// credential is wrong, or the server does not accept the method for this client.
+    ///
+    /// The token endpoint of Keycloak answers a wrong client secret with 401 and
+    /// `unauthorized_client`. RFC 6749 (section 5.2) uses 401 only for a failed client
+    /// authentication.
     #[error("the authorization server refused the OAuth client")]
     ClientRefused {
         /// The response status.
@@ -86,7 +90,7 @@ pub enum OAuthClientError {
     Request(#[source] EgressError),
 }
 
-/// An OAuth error code other than `invalid_client` (RFC 6749, section 5.2).
+/// An OAuth error code that does not mean a refused client (RFC 6749, section 5.2).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum OAuthErrorCode {
@@ -94,7 +98,7 @@ pub enum OAuthErrorCode {
     InvalidRequest,
     /// `invalid_grant`.
     InvalidGrant,
-    /// `unauthorized_client`.
+    /// `unauthorized_client` with status 400: the client may not use this grant.
     UnauthorizedClient,
     /// `unsupported_grant_type`.
     UnsupportedGrantType,
@@ -117,6 +121,14 @@ impl OAuthErrorCode {
     }
 }
 
+fn refuses_client(status: StatusCode, code: &str) -> bool {
+    match code {
+        "invalid_client" => true,
+        "unauthorized_client" => status == StatusCode::UNAUTHORIZED,
+        _ => false,
+    }
+}
+
 impl From<EgressError> for OAuthClientError {
     fn from(failed: EgressError) -> Self {
         #[derive(Deserialize)]
@@ -133,7 +145,7 @@ impl From<EgressError> for OAuthClientError {
         };
         let status = *status;
         match serde_json::from_slice::<OAuthErrorBody>(body.bytes()) {
-            Ok(OAuthErrorBody { error }) if error == "invalid_client" => {
+            Ok(OAuthErrorBody { error }) if refuses_client(status, &error) => {
                 Self::ClientRefused { status }
             }
             Ok(OAuthErrorBody { error }) => Self::Rejected {

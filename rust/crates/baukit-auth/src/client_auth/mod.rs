@@ -247,8 +247,9 @@ impl<K: Clock> OAuthClient<K> {
     ///
     /// `fields` must not contain `client_id`, `client_secret` or a `client_assertion` parameter.
     ///
-    /// When the server refuses a client secret with `invalid_client`, the call rereads the
-    /// secret files and sends the request once more, but only if the secret changed. The reread
+    /// When the server refuses a client secret, the call rereads the secret files and sends the
+    /// request once more, but only if the secret changed. The server refuses a secret with
+    /// `invalid_client`, or with 401 and `unauthorized_client` as Keycloak does. The reread
     /// and the second request get what the first one left of the request timeout of the
     /// [`GuardedClient`], so the whole call stays within one timeout.
     ///
@@ -257,7 +258,7 @@ impl<K: Clock> OAuthClient<K> {
     /// # Errors
     ///
     /// [`OAuthClientError::Credential`] when nothing was sent because the credential cannot be
-    /// used, [`OAuthClientError::ClientRefused`] for `invalid_client`,
+    /// used, [`OAuthClientError::ClientRefused`] when the server refused the client,
     /// [`OAuthClientError::Rejected`] for another OAuth error, and
     /// [`OAuthClientError::Request`] for everything else.
     pub async fn post_form(

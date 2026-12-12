@@ -2,7 +2,11 @@ use std::sync::Arc;
 
 use baukit_auth::{OidcConfig, OidcVerifier, VerificationError};
 
-use super::*;
+use super::{
+    clients::Caller,
+    endpoints::{TokenEndpointRequest, authorization_code, pkce_matches},
+    *,
+};
 
 #[tokio::test]
 async fn expired_authorization_codes_are_rejected() -> Result<(), Box<dyn std::error::Error>> {
@@ -25,14 +29,18 @@ async fn expired_authorization_codes_are_rejected() -> Result<(), Box<dyn std::e
     let request = TokenEndpointRequest {
         grant_type: "authorization_code".to_owned(),
         code: Some(code),
-        client_id: Some("web".to_owned()),
         redirect_uri: Some("https://app.example/callback".to_owned()),
         code_verifier: Some("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk".to_owned()),
-        client_secret: None,
         refresh_token: None,
     };
-    let response = authorization_code(&server.state, &request);
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let response = authorization_code(
+        &server.state,
+        &Caller::Unchecked {
+            client_id: Some("web".to_owned()),
+        },
+        &request,
+    );
+    assert_eq!(response.status(), axum::http::StatusCode::BAD_REQUEST);
     let body = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
     assert_eq!(
         serde_json::from_slice::<Value>(&body)?["error"],

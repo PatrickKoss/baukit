@@ -11,24 +11,22 @@ use std::{
 use aws_lc_rs::{digest, hmac, rand::SystemRandom, signature};
 use axum::{
     Json, Router,
-    body::Bytes,
     extract::State,
-    http::{
-        HeaderMap, HeaderValue, StatusCode,
-        header::{AUTHORIZATION, InvalidHeaderValue},
-    },
-    response::{IntoResponse, Response},
+    http::{HeaderValue, header::InvalidHeaderValue},
     routing::{get, post},
 };
-use base64::{
-    Engine as _,
-    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
-};
-use baukit_auth::constant_time_eq;
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use thiserror::Error;
 use tokio::{net::TcpListener, task::JoinHandle, time::sleep};
+
+mod clients;
+mod endpoints;
+
+use clients::ClientRegistry;
+pub use clients::{MockClientAuth, MockWrongSecretAnswer};
+use endpoints::{TokenEndpointResponse, discovery, introspection_endpoint, token_endpoint};
 
 const REALM_PATH: &str = "/realms/baukit-test";
 const JWKS_PATH: &str = "/realms/baukit-test/protocol/openid-connect/certs";
@@ -250,6 +248,10 @@ impl MockOidcServer {
                 &format!("{REALM_PATH}/protocol/openid-connect/token"),
                 post(token_endpoint),
             )
+            .route(
+                &format!("{REALM_PATH}/protocol/openid-connect/token/introspect"),
+                post(introspection_endpoint),
+            )
             .with_state(state.clone());
         let task = tokio::spawn(async move { axum::serve(listener, router).await });
         Ok(Self {
@@ -401,43 +403,6 @@ impl MockOidcServer {
         Ok(code)
     }
 
-    /// Registers a confidential test client for the `client_credentials` grant.
-    ///
-    /// The token endpoint accepts HTTP Basic authentication or form `client_id` and
-    /// `client_secret`. Issued tokens use the client ID as their subject, carry `azp`
-    /// and `client_id`, and have the supplied audience and a five-minute lifetime.
-    /// No refresh token is issued. Registering the same client again replaces its secret.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`JwtFixtureError::InvalidClientCredentials`] when the client ID,
-    /// secret or audience is empty.
-    pub fn register_client_credentials(
-        &self,
-        client_id: impl Into<String>,
-        client_secret: impl Into<String>,
-        audience: impl Into<String>,
-    ) -> Result<(), JwtFixtureError> {
-        let client_id = client_id.into();
-        let client_secret = client_secret.into();
-        let audience = audience.into();
-        if client_id.is_empty() || client_secret.is_empty() || audience.is_empty() {
-            return Err(JwtFixtureError::InvalidClientCredentials);
-        }
-        self.state
-            .clients
-            .write()
-            .expect("mock client lock")
-            .insert(
-                client_id,
-                MockClient {
-                    secret_hash: digest::digest(&digest::SHA256, client_secret.as_bytes()),
-                    audience,
-                },
-            );
-        Ok(())
-    }
-
     /// Requests a new access token from the mock token endpoint.
     ///
     /// Rejected or revoked refresh tokens return [`JwtFixtureError::RefreshRejected`],
@@ -566,7 +531,7 @@ struct MockState {
     refresh_requests: Arc<AtomicUsize>,
     codes: Arc<RwLock<BTreeMap<String, MockAuthorizationCode>>>,
     next_code: Arc<AtomicU64>,
-    clients: Arc<RwLock<BTreeMap<String, MockClient>>>,
+    registry: Arc<ClientRegistry>,
 }
 
 impl MockState {
@@ -583,7 +548,7 @@ impl MockState {
             refresh_requests: Arc::new(AtomicUsize::new(0)),
             codes: Arc::new(RwLock::new(BTreeMap::new())),
             next_code: Arc::new(AtomicU64::new(0)),
-            clients: Arc::new(RwLock::new(BTreeMap::new())),
+            registry: Arc::default(),
         }
     }
 }
@@ -637,50 +602,6 @@ struct MockAuthorizationCode {
     issued_at: Instant,
 }
 
-#[derive(Clone)]
-struct MockClient {
-    secret_hash: digest::Digest,
-    audience: String,
-}
-
-#[derive(Deserialize)]
-struct TokenEndpointRequest {
-    grant_type: String,
-    refresh_token: Option<String>,
-    code: Option<String>,
-    client_id: Option<String>,
-    client_secret: Option<String>,
-    redirect_uri: Option<String>,
-    code_verifier: Option<String>,
-}
-
-#[derive(Deserialize, Serialize)]
-struct TokenEndpointResponse {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    access_token: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    refresh_token: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    expires_in: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    token_type: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    error: Option<String>,
-}
-
-async fn discovery(State(state): State<MockState>) -> Json<Value> {
-    Json(json!({
-        "issuer": state.issuer,
-        "jwks_uri": format!("{}{JWKS_PATH}", origin(&state.issuer)),
-        "authorization_endpoint": format!("{}/protocol/openid-connect/auth", state.issuer),
-        "token_endpoint": format!("{}/protocol/openid-connect/token", state.issuer),
-        "grant_types_supported": ["authorization_code", "refresh_token", "client_credentials"],
-        "code_challenge_methods_supported": ["S256"],
-        "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post", "none"],
-        "id_token_signing_alg_values_supported": ["RS256"]
-    }))
-}
-
 async fn jwks(State(state): State<MockState>) -> Json<Value> {
     state.jwks_requests.fetch_add(1, Ordering::SeqCst);
     let delay = state.jwks_delay_millis.load(Ordering::SeqCst);
@@ -689,198 +610,6 @@ async fn jwks(State(state): State<MockState>) -> Json<Value> {
     }
     let keys = state.keys.read().expect("mock JWKS lock").clone();
     Json(json!({"keys": keys}))
-}
-
-async fn token_endpoint(
-    State(state): State<MockState>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
-    let Ok(request) = serde_html_form::from_bytes::<TokenEndpointRequest>(&body) else {
-        return token_error(StatusCode::BAD_REQUEST, "invalid_request");
-    };
-    match request.grant_type.as_str() {
-        "refresh_token" => refresh_token(&state, &request).await,
-        "authorization_code" => authorization_code(&state, &request),
-        "client_credentials" => client_credentials(&state, &headers, &request),
-        _ => token_error(StatusCode::BAD_REQUEST, "unsupported_grant_type"),
-    }
-}
-
-async fn refresh_token(state: &MockState, request: &TokenEndpointRequest) -> Response {
-    state.refresh_requests.fetch_add(1, Ordering::SeqCst);
-    let delay = state.refresh_delay_millis.load(Ordering::SeqCst);
-    if delay > 0 {
-        sleep(Duration::from_millis(delay)).await;
-    }
-    let Some(refresh_token) = &request.refresh_token else {
-        return token_error(StatusCode::BAD_REQUEST, "invalid_request");
-    };
-    let session = state
-        .sessions
-        .read()
-        .expect("mock session lock")
-        .get(refresh_token)
-        .cloned();
-    let Some(session) = session else {
-        return token_error(StatusCode::BAD_REQUEST, "invalid_grant");
-    };
-    if session.refresh_rejected || session.revoked {
-        return token_error(StatusCode::BAD_REQUEST, "invalid_grant");
-    }
-    match mint_session_access_token(state, &session) {
-        Ok(access_token) => token_success(
-            access_token,
-            Some(refresh_token.clone()),
-            session.access_token_lifetime,
-        ),
-        Err(_) => token_error(StatusCode::INTERNAL_SERVER_ERROR, "server_error"),
-    }
-}
-
-fn token_error(status: StatusCode, code: &str) -> Response {
-    (
-        status,
-        Json(TokenEndpointResponse {
-            access_token: None,
-            refresh_token: None,
-            expires_in: None,
-            token_type: None,
-            error: Some(code.to_owned()),
-        }),
-    )
-        .into_response()
-}
-
-fn authorization_code(state: &MockState, request: &TokenEndpointRequest) -> Response {
-    let (Some(code), Some(client_id), Some(redirect_uri), Some(verifier)) = (
-        &request.code,
-        &request.client_id,
-        &request.redirect_uri,
-        &request.code_verifier,
-    ) else {
-        return token_error(StatusCode::BAD_REQUEST, "invalid_request");
-    };
-    let code = state.codes.write().expect("mock code lock").remove(code);
-    let Some(code) = code else {
-        return token_error(StatusCode::BAD_REQUEST, "invalid_grant");
-    };
-    if code.client_id != *client_id
-        || code.redirect_uri != *redirect_uri
-        || code.issued_at.elapsed() >= AUTHORIZATION_CODE_LIFETIME
-        || !pkce_matches(verifier, &code.code_challenge)
-    {
-        return token_error(StatusCode::BAD_REQUEST, "invalid_grant");
-    }
-    let session = MockSession {
-        subject: code.subject,
-        audience: code.client_id.clone(),
-        client_id: Some(code.client_id),
-        access_token_lifetime: GRANT_ACCESS_TOKEN_LIFETIME,
-        refresh_rejected: false,
-        revoked: false,
-    };
-    match issue_session(state, session) {
-        Ok(session) => token_success(
-            session.access_token,
-            Some(session.refresh_token),
-            session.expires_in,
-        ),
-        Err(_) => token_error(StatusCode::INTERNAL_SERVER_ERROR, "server_error"),
-    }
-}
-
-fn pkce_matches(verifier: &str, challenge: &str) -> bool {
-    if !(MIN_PKCE_VERIFIER_LENGTH..=MAX_PKCE_VERIFIER_LENGTH).contains(&verifier.len())
-        || !verifier
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"-._~".contains(&byte))
-    {
-        return false;
-    }
-    let expected = URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, verifier.as_bytes()));
-    constant_time_eq(expected.as_bytes(), challenge.as_bytes())
-}
-
-fn client_credentials(
-    state: &MockState,
-    headers: &HeaderMap,
-    request: &TokenEndpointRequest,
-) -> Response {
-    let Some((client_id, secret)) = client_authentication(headers, request) else {
-        return invalid_client();
-    };
-    let client = state
-        .clients
-        .read()
-        .expect("mock client lock")
-        .get(&client_id)
-        .cloned();
-    let Some(client) = client else {
-        return invalid_client();
-    };
-    let presented = digest::digest(&digest::SHA256, secret.as_bytes());
-    if !constant_time_eq(client.secret_hash.as_ref(), presented.as_ref()) {
-        return invalid_client();
-    }
-    let session = MockSession {
-        subject: client_id.clone(),
-        audience: client.audience,
-        client_id: Some(client_id),
-        access_token_lifetime: GRANT_ACCESS_TOKEN_LIFETIME,
-        refresh_rejected: false,
-        revoked: false,
-    };
-    match mint_session_access_token(state, &session) {
-        Ok(token) => token_success(token, None, session.access_token_lifetime),
-        Err(_) => token_error(StatusCode::INTERNAL_SERVER_ERROR, "server_error"),
-    }
-}
-
-fn client_authentication(
-    headers: &HeaderMap,
-    request: &TokenEndpointRequest,
-) -> Option<(String, String)> {
-    if let Some(authorization) = headers.get(AUTHORIZATION) {
-        if request.client_id.is_some() || request.client_secret.is_some() {
-            return None;
-        }
-        let (scheme, encoded) = authorization.to_str().ok()?.split_once(' ')?;
-        if !scheme.eq_ignore_ascii_case("Basic") {
-            return None;
-        }
-        let decoded = String::from_utf8(STANDARD.decode(encoded).ok()?).ok()?;
-        let (client_id, secret) = decoded.split_once(':')?;
-        return Some((client_id.to_owned(), secret.to_owned()));
-    }
-    Some((request.client_id.clone()?, request.client_secret.clone()?))
-}
-
-fn invalid_client() -> Response {
-    let mut response = token_error(StatusCode::UNAUTHORIZED, "invalid_client");
-    response.headers_mut().insert(
-        axum::http::header::WWW_AUTHENTICATE,
-        HeaderValue::from_static("Basic realm=\"baukit-test\""),
-    );
-    response
-}
-
-fn token_success(
-    access_token: String,
-    refresh_token: Option<String>,
-    lifetime: Duration,
-) -> Response {
-    (
-        StatusCode::OK,
-        Json(TokenEndpointResponse {
-            access_token: Some(access_token),
-            refresh_token,
-            expires_in: Some(lifetime.as_secs()),
-            token_type: Some("Bearer".to_owned()),
-            error: None,
-        }),
-    )
-        .into_response()
 }
 
 fn issue_session(

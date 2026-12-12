@@ -65,5 +65,5 @@ Matches on `IdpError` need an arm for `ClientRefused`, and matches on `IdpDiscov
   with it the readiness check that uses it. `none` is not checked.
 - A wrong client secret no longer ends browser sessions. The refresh answers 503 and the session works
   again once the secret is right.
-- After `invalid_client`, a client rereads the secret files once and repeats the request if the secret
-  changed. During a rotation, the requests that meet the old secret succeed on the second attempt.
+- After `invalid_client`, or 401 with `unauthorized_client` from Keycloak, a client rereads the secret
+  files once and repeats the request if the secret changed. During a rotation, the requests that meet the old secret succeed on the second attempt.
