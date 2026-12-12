@@ -1115,61 +1115,76 @@ jobs:
     timeout-minutes: 90
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      FIXTURE_FLAGS: ${{ matrix.flags }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - provider: none
             flags: ''
+          - provider: oidc
+            flags: --auth oidc
+          - provider: clerk
+            flags: --auth clerk
+          - provider: workos
+            flags: --auth workos
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Show Xcode, simulator runtimes and free disk
+      - &ios-show-mac
+        name: Show Xcode, simulator runtimes and free disk
         run: |
           sw_vers
           xcodebuild -version
           xcrun simctl list runtimes
           df -h /
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - &ios-rust
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: "1.100.0"
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - &ios-node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: typescript/.nvmrc
-      - name: Enable pinned pnpm
+      - &ios-pnpm
+        name: Enable pinned pnpm
         working-directory: typescript
         run: |
           npm install --global corepack@0.36.0
           corepack enable
           corepack install
-      - name: Find pnpm store
+      - &ios-pnpm-store
+        name: Find pnpm store
         id: ios-pnpm-store
         working-directory: typescript
         run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - &ios-pnpm-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.ios-pnpm-store.outputs.path }}
           key: ${{ runner.os }}-pnpm-native-${{ hashFiles('typescript/pnpm-lock.yaml') }}
           restore-keys: ${{ runner.os }}-pnpm-native-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - &ios-pods-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/Library/Caches/CocoaPods
-          key: ${{ runner.os }}-cocoapods-${{ matrix.provider }}-${{ hashFiles('templates/mobile/**/package.json') }}
+          key: ${{ runner.os }}-cocoapods-${{ hashFiles('templates/mobile/**/package.json') }}
           restore-keys: ${{ runner.os }}-cocoapods-
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - &ios-cargo-cache
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: cli -> target
-          key: generated-native-fixture-cli
-      - name: Build local mobile dependencies
+          shared-key: generated-ios-fixture-cli
+      - &ios-packages
+        name: Build local mobile dependencies
         run: |
           pnpm --dir typescript install --frozen-lockfile
           scripts/build-fixture-ts-packages.sh
-      - name: Generate mobile fixture
-        env:
-          FIXTURE_FLAGS: ${{ matrix.flags }}
+      - &ios-generate
+        name: Generate mobile fixture
         run: |
-          read -r -a fixture_flags <<< "$FIXTURE_FLAGS"
+          read -r -a fixture_flags <<< "${FIXTURE_FLAGS:-}"
           cargo build --manifest-path cli/Cargo.toml --bin baukit
           cli/target/debug/baukit new fixture --mobile ${fixture_flags[@]+"${fixture_flags[@]}"} --dir .generated-native-fixture --baukit-path rust
       - name: Build the Simulator app
@@ -1192,6 +1207,81 @@ jobs:
             .generated-native-fixture/fixture/mobile/ios/Podfile
             .generated-native-fixture/fixture/mobile/ios/Podfile.lock
             .generated-native-fixture/fixture/mobile/ios-build/Logs/
+
+  generated-mobile-ios-e2e:
+    name: Run generated mobile iOS flows
+    needs: native-changes
+    if: needs.native-changes.outputs.mobile == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      MAESTRO_CLI_NO_ANALYTICS: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - *ios-show-mac
+      - *ios-rust
+      - *ios-node
+      - *ios-pnpm
+      - *ios-pnpm-store
+      - *ios-pnpm-cache
+      - *ios-pods-cache
+      - *ios-cargo-cache
+      - *ios-packages
+      - *ios-generate
+      - name: Install what qa-ios-setup asks for
+        working-directory: .generated-native-fixture/fixture/mobile
+        run: |
+          brew install bash
+          /bin/bash scripts/qa/install-maestro.sh
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+      - name: Check the Mac and create the Simulator
+        run: make -C .generated-native-fixture/fixture/mobile qa-ios-setup
+      - name: PROBE
+        if: always()
+        run: |
+          find /Applications/Xcode_27.2.app/Contents -maxdepth 4 -name '*.app' -prune | head -50
+          find /System/Applications /System/Library/CoreServices/Applications -maxdepth 1 -iname '*sim*' -o -maxdepth 1 -iname '*dev*'
+          df -g /
+      - name: Check the flows without a device
+        working-directory: .generated-native-fixture/fixture/mobile
+        run: bash scripts/qa/maestro-lint.sh
+      - name: Build the app and run every flow
+        run: |
+          df -h /
+          time make -C .generated-native-fixture/fixture/mobile e2e-ios
+          df -h /
+      - name: PROBE crash
+        if: always()
+        working-directory: .generated-native-fixture/fixture/mobile
+        run: |
+          set -x +e
+          udid="$(cat .qa/ios-udid)"; bundle=dev.baukit.fixture
+          xcrun simctl boot "$udid"; xcrun simctl bootstatus "$udid" -b | tail -2
+          xcrun simctl listapps "$udid" | grep -A12 "$bundle"
+          for signal in ABRT SEGV; do
+            start="$(date '+%Y-%m-%d %H:%M:%S')"
+            xcrun simctl launch "$udid" "$bundle" | tee launch; sleep 8
+            kill "-$signal" "$(awk '{print $2}' launch)"
+            for second in 1 2 3 5 10 20; do sleep "$second"; date; ls -l ~/Library/Logs/DiagnosticReports; done
+            xcrun simctl spawn "$udid" log show --start "$start" --style compact --predicate 'process == "launchd_sim" OR process == "SpringBoard" OR process == "ReportCrash"' | grep -i -e fixture -e exited | tail -20
+          done
+          find ~/Library/Logs "$HOME/Library/Developer/CoreSimulator/Devices/$udid/data/Library/Logs" -name '*.ips' -o -name '*.crash' | head
+          for report in ~/Library/Logs/DiagnosticReports/*.ips; do head -c 3000 "$report"; echo; done
+          xcrun simctl shutdown "$udid"
+      - name: Upload iOS flow diagnostics
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: generated-mobile-ios-e2e-failure
+          if-no-files-found: warn
+          retention-days: 7
+          include-hidden-files: true
+          path: |
+            .generated-native-fixture/fixture/mobile/.qa/ios-build.log
+            .generated-native-fixture/fixture/mobile/maestro-debug-ios/
 
   generated-mobile-ios-gate:
     name: Generated mobile iOS gate

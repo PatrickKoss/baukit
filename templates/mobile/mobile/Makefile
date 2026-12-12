@@ -6,6 +6,7 @@ qa-android-setup:
 	bash scripts/qa/android-sdk.sh
 
 qa-ios-setup:
+	bash scripts/qa/ios-setup.sh
 	bash scripts/qa/ios-simulator.sh prepare
 
 qa-android-build: qa-android-setup
@@ -39,8 +40,10 @@ e2e-android:
 
 e2e-ios:
 	@set -eu; \
-		cleanup() { $(MAKE) --no-print-directory qa-ios-down; }; \
-		trap cleanup EXIT INT TERM; \
+		cleanup() { status=$$?; $(MAKE) --no-print-directory qa-ios-down || status=$$?; exit "$$status"; }; \
+		trap cleanup EXIT; \
+		trap 'exit 130' INT; \
+		trap 'exit 143' TERM; \
 		$(MAKE) --no-print-directory qa-ios; \
 		$(MAKE) --no-print-directory e2e-ios-live
 
