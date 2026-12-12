@@ -77,6 +77,18 @@ crates and packages your product uses.
     `subPath` on a Secret, wide or long-lived ServiceAccount tokens, database URLs without
     `sslmode=verify-full`, and image builds that miss a `.cargo/config.toml`. See
     [security-check-rules.md](security-check-rules.md).
+19. Text with a NUL character is invalid input. Copy `limits.rs` from the domain crate of the backend
+    template, because its `check_text` and `check_json_document` return the new `LimitError::NulCharacter`,
+    and check each text field that a client can send with one of them. PostgreSQL cannot store the
+    character, so an unchecked field answers 503. Code that matches on
+    `baukit_data_subject::ValidationError` or `baukit_integrations::oauth_state::OAuthStateError` without a
+    wildcard adds `IdentifierNul` or `InvalidInput`. `baukit-events` and `@baukit/events` reject the
+    character in `eventId` and `userId`.
+20. The OpenAPI document of the template states the limits that the handlers enforce. Copy the schema
+    functions and the test that the product changelog names, then run `scripts/openapi.sh` and
+    `scripts/openapi-client.sh`. `quality.openapi_compatibility` can report the narrower request schemas
+    as breaks, although the API rejected such requests before. Accept them in
+    `docs/openapi-accepted-breaks.json`.
 
 ## Upgrading 0.34 to the next release
 

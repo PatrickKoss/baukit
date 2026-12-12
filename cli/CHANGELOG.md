@@ -13,6 +13,8 @@
 - Breaking: `baukit check security` fails a product with sign-in that does not call `assert_cross_tenant_denied` or `assert_auth_negative_suite` of `baukit-test`. It reads the OpenAPI document to decide which one the product needs. See `docs/migrations/security-check-rules.md`.
 - Breaking: `baukit check security` fails on a secret in the environment of a manifest, `subPath` on a Secret volume, a projected ServiceAccount token without an audience or above 3600 seconds, and a database URL without `sslmode=verify-full` outside local stacks. `[security.env-secrets]` in `baukit-check.toml` accepts a manifest whose program reads only its environment, with the reason.
 - `baukit check security` fails on a Dockerfile that runs `cargo --manifest-path` in a directory where Cargo does not read the `.cargo/config.toml` of that manifest.
+- The template rejects a NUL character in text with 400 `validation_failed`. An item name with one answered 503 before.
+- The OpenAPI document of new products states the length and the characters of an item name, the page size range of `GET /sync/items` and the accepted `Idempotency-Key` of `DELETE /me`. With `--platform` it also describes the event envelope of `POST /platform/inbound`.
 
 ## [0.44.0] - 2026-12-12
 

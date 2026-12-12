@@ -1,6 +1,7 @@
 //! Runtime-neutral resource-budget measurements.
 
 use serde::Serialize;
+use serde_json::Value;
 use thiserror::Error;
 
 /// A measured amount and the maximum amount allowed by a caller.
@@ -147,6 +148,41 @@ pub enum CompactJsonLimitError {
     Limit(#[from] LimitExceeded),
 }
 
+/// Text or JSON holds U+0000, which PostgreSQL `text` and `jsonb` columns cannot store.
+#[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
+#[error("must not contain a NUL character")]
+pub struct NulCharacter;
+
+/// Checks that text holds no NUL character. Call it where client text enters the domain, so the
+/// client gets a validation error instead of a failed database write.
+///
+/// # Errors
+///
+/// Returns [`NulCharacter`] when `value` contains U+0000.
+pub fn check_no_nul(value: &str) -> Result<(), NulCharacter> {
+    if value.contains('\0') {
+        return Err(NulCharacter);
+    }
+    Ok(())
+}
+
+/// Checks that no string and no object key of a JSON value holds a NUL character.
+///
+/// # Errors
+///
+/// Returns [`NulCharacter`] when a string or a key contains U+0000.
+pub fn check_json_no_nul(value: &Value) -> Result<(), NulCharacter> {
+    match value {
+        Value::Null | Value::Bool(_) | Value::Number(_) => Ok(()),
+        Value::String(text) => check_no_nul(text),
+        Value::Array(elements) => elements.iter().try_for_each(check_json_no_nul),
+        Value::Object(fields) => fields.iter().try_for_each(|(key, field)| {
+            check_no_nul(key)?;
+            check_json_no_nul(field)
+        }),
+    }
+}
+
 /// Counts Unicode scalar values after trimming Unicode whitespace from both ends.
 #[must_use]
 pub fn trimmed_unicode_scalar_count(value: &str) -> usize {
@@ -273,9 +309,23 @@ pub const fn check_collection<Element>(
 #[cfg(test)]
 mod tests {
     use serde::Deserialize;
-    use serde_json::{Value, json};
+    use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn nul_characters_are_rejected_wherever_json_holds_text() {
+        for text in ["", "plain", "\u{1}\t\n", "\\u0000", "é"] {
+            assert_eq!(check_no_nul(text), Ok(()));
+            assert_eq!(check_json_no_nul(&json!({text: [text]})), Ok(()));
+        }
+        for text in ["\0", "a\0", "\0a"] {
+            assert_eq!(check_no_nul(text), Err(NulCharacter));
+            assert_eq!(check_json_no_nul(&json!([{"a": text}])), Err(NulCharacter));
+            assert_eq!(check_json_no_nul(&json!({text: 1})), Err(NulCharacter));
+        }
+        assert_eq!(check_json_no_nul(&json!([null, true, 1])), Ok(()));
+    }
 
     #[derive(Debug, Deserialize)]
     struct FixtureCorpus {

@@ -1508,11 +1508,23 @@ fn platform_openapi_describes_signature_headers_and_delivery_responses() {
         );
     }
     assert_eq!(route["parameters"].as_array().expect("headers").len(), 4);
-    assert!(
-        route["requestBody"]["content"]
-            .get("application/json")
-            .is_some()
+    let body = &route["requestBody"]["content"]["application/json"]["schema"];
+    assert_eq!(body["properties"]["eventId"]["maxLength"], 64);
+    assert_eq!(body["properties"]["userId"]["maxLength"], 255);
+    assert_eq!(body["properties"]["payload"]["maxProperties"], 32);
+    assert_eq!(
+        body["required"],
+        json!([
+            "eventId",
+            "type",
+            "userId",
+            "occurredAt",
+            "sourceApp",
+            "schemaVersion",
+            "payload"
+        ])
     );
+    assert_eq!(body["additionalProperties"], false);
     baukit_test::assertions::check();
 }
 

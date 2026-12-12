@@ -109,6 +109,17 @@ Each uses the shared error envelope. A response the operation already documents 
 themselves. The error codes are exported as `PRECONDITION_REQUIRED_CODE`,
 `PRECONDITION_FAILED_CODE`, and `INVALID_IF_MATCH_CODE`, and `baukit-http` uses the same constants.
 
+## Idempotency keys
+
+`idempotency_key_parameter` returns the required `Idempotency-Key` header parameter with its length
+bounds and its character pattern. Pass the bounds of the route's `baukit_http::IdempotencyKeyRule`, so
+the schema states what the handler enforces:
+
+```rust
+let parameter = baukit_openapi::idempotency_key_parameter(16, 128);
+assert_eq!(parameter.name, "Idempotency-Key");
+```
+
 ## Error responses
 
 `ErrorResponseRules` documents the error responses and response headers a product's middleware adds

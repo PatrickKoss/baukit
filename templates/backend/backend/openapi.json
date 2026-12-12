@@ -129,6 +129,9 @@
       "SaveItemRequest": {
         "properties": {
           "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\u0000]*[^\\s\\u0000\\u0085][^\\u0000]*$",
             "type": "string"
           }
         },
@@ -1047,6 +1050,7 @@
             "required": false,
             "schema": {
               "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
@@ -1071,12 +1075,14 @@
             }
           },
           {
-            "description": "Page size, 1 to 500. Defaults to 100.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
-              "minimum": 0,
+              "default": 100,
+              "description": "Page size.",
+              "maximum": 500,
+              "minimum": 1,
               "type": "integer"
             }
           },

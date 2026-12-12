@@ -86,6 +86,29 @@ async fn unknown_state_is_unknown() {
 }
 
 #[tokio::test]
+async fn a_nul_character_in_the_input_is_invalid_and_not_a_store_failure() {
+    let service = service();
+    let valid = || input(Pkce::S256);
+    for broken in [
+        StartOAuthFlow {
+            user: "a\0".into(),
+            ..valid()
+        },
+        StartOAuthFlow {
+            provider: "a\0".into(),
+            ..valid()
+        },
+        StartOAuthFlow {
+            redirect: "/\0".into(),
+            ..valid()
+        },
+    ] {
+        let error = service.start(broken).await.expect_err("NUL");
+        assert!(matches!(error, OAuthStateError::InvalidInput(_)));
+    }
+}
+
+#[tokio::test]
 async fn expired_state_is_expired_and_burned() {
     let service = service();
     let now = Timestamp::now();

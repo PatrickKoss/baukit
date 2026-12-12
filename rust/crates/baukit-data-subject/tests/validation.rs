@@ -196,6 +196,25 @@ fn empty_normalized_values_are_invalid() {
 }
 
 #[test]
+fn identifiers_with_a_nul_character_are_invalid() {
+    for kind in [
+        IdentifierType::Email,
+        IdentifierType::AccountId,
+        IdentifierType::CustomerId,
+        "x-fixture".parse().expect("custom type"),
+    ] {
+        assert_eq!(
+            normalize_request(
+                &request(kind.clone(), "a\0b"),
+                &Limits::default(),
+                std::slice::from_ref(&kind)
+            ),
+            Err(ValidationError::IdentifierNul)
+        );
+    }
+}
+
+#[test]
 fn phone_requires_plus_and_eight_to_fifteen_ascii_digits() {
     for value in ["+12345678", "+123456789012345", "+00000000"] {
         assert!(
@@ -322,6 +341,7 @@ fn errors_map_to_contract_codes_and_never_include_inputs() {
         ValidationError::IdentifierCount,
         ValidationError::IdentifierLength,
         ValidationError::IdentifierEmpty,
+        ValidationError::IdentifierNul,
         ValidationError::Phone,
         ValidationError::IdentifierType,
     ] {
