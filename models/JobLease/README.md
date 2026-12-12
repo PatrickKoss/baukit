@@ -8,6 +8,8 @@ cancellation. Settles F-05.
 | Model | Code (`rust/crates/baukit-jobs/src/store.rs`) |
 |---|---|
 | `Claim` | `claim`: the candidate CTE and `attempts = attempts + 1`, `locked_by`, `locked_until` |
+| `StopWaiting` | `runner.rs` `claim_one`: `store_call_timeout` passes while the claim is in flight, and `ClaimInFlight` keeps it |
+| `LateClaim`, `LateClaimEmpty` | that claim commits after the timeout, or finds no job or fails |
 | `Sweep` | the two sweeps at the top of `claim` (expired and cancel requested, expired and exhausted) |
 | `Expire` | time passing `locked_until` while a handler stalls |
 | `Owns` | `owned_lease_predicate`: `status = 'running' AND locked_by = $2 AND locked_until > $3` |
@@ -16,7 +18,8 @@ cancellation. Settles F-05.
 | `RequestCancel` | `request_cancellation` (`cancellation_assignments`) |
 
 Fixed design: `Owns` also requires `attempts = <the slot's attempt>`, the attempt number in every terminal
-write predicate.
+write predicate. A slot also keeps a claim that outlived its timeout as its only one, so it receives the job
+when the claim commits.
 
 ## Properties
 
@@ -24,6 +27,8 @@ write predicate.
   completed by the latest attempt", applied to every terminal write).
 - `OneTerminalWritePerLease`: at most one terminal write per attempt number.
 - `AttemptsBounded`: `attempts <= max_attempts`.
+- `EveryAttemptReceived`: every attempt the row counts reached a slot that can run it. `received` counts the
+  claims a slot got the result of.
 - `PendingEventuallyClaimed` (liveness): `status = pending ~> status # pending`, under weak fairness on
   "some idle slot claims" and on each slot finishing its attempt. Expiry and cancellation are not fair.
 
@@ -33,6 +38,7 @@ write predicate.
 |---|---|
 | `JobLease.cfg` | pass (fixed predicate) |
 | `JobLease_current.cfg` | violation of `WriteByLatestAttempt` |
+| `JobLease_lost_claim_current.cfg` | violation of `EveryAttemptReceived` |
 
 `MaxAttempts = 3`.
 
@@ -41,6 +47,15 @@ write predicate.
 Slot s1 (worker w1) claims the job as attempt 1. Its lease expires while the handler stalls. Slot s2, same
 worker id, reclaims it as attempt 2. s1 wakes up and calls `complete`: `locked_by = w1` and the lease is
 live (s2's lease), so the write succeeds and the job is marked succeeded while attempt 2 still runs.
+
+## Counterexample for a dropped claim
+
+`Design = "lost_claim"` has the fixed predicate, but a slot drops a claim when its call timeout passes. The
+claim commits afterwards: the row is running with `attempts = 1`, and no slot holds the attempt. Only the lease
+expiry frees the job, and on its last attempt the sweep fails it without a run.
+
+The runner gives back a late claim whose lease ends before the first renewal (`release_claimed`). The model has
+no action for that, as for every other `release`.
 
 ## Trace validation
 
@@ -110,7 +125,7 @@ row id; the split removes it before the schema check. `locked_by` is
 | Event | Model action | Emitted in (`rust/crates/baukit-jobs/src/`) | `args` | `state` |
 |---|---|---|---|---|
 | `Enqueue` | trace spec `IsEnqueue`: the row's insert, only as a part's first line | `store.rs` `enqueue`, or `enqueue_in_transaction` in the caller's transaction, when the row was created | `job` | `attempt` (0), `status` (`pending`) |
-| `Claim` | `Claim(s)` | `store.rs` `claim_with_key_limit`, in its transaction, from the `TAKE_SQL` row `store/claim.rs` `claim_on` returned | `attempt`, `job`, `worker` | `attempt`, `lease_live` (`locked_until > now`), `locked_by`, `status` |
+| `Claim` | `Claim(s)` or `LateClaim(s)` | `store.rs` `claim_with_key_limit`, in its transaction, from the `TAKE_SQL` row `store/claim.rs` `claim_on` returned | `attempt`, `job`, `worker` | `attempt`, `lease_live` (`locked_until > now`), `locked_by`, `status` |
 | `Sweep` | `Sweep` | `store.rs` `claim_with_key_limit`, in its transaction and before `Claim`, once per row `RECLAIM_CANCELLED_SQL` or `FAIL_EXPIRED_FINAL_SQL` returned | `job` | `attempt`, `locked_by`, `status` (`cancelled` or `failed`) |
 | `Complete` | `Complete(s)` | `store.rs` `complete` and `complete_lease_in_transaction`, from the row `store/lease.rs` `finish_on` returned | `attempt`, `job`, `owned`, `worker` | `attempt`, `locked_by`, `status` (`succeeded`) when owned, else empty |
 | `Fail` | `Fail(s, retry)` | `store.rs` `record_failure`, from its `RETURNING` row | `attempt`, `job`, `owned`, `retry`, `worker` | `attempt`, `locked_by`, `status` (`pending` or `failed`) when owned, else empty |
@@ -118,8 +133,10 @@ row id; the split removes it before the schema check. `locked_by` is
 | `RequestCancel` | `RequestCancel` | `store.rs` `request_cancellation`, once per row its update returned | `job` | `attempt`, `cancel_requested`, `locked_by`, `status` (`cancelled` for a pending row, `running` otherwise) |
 | none | `Expire` | no emission point: time passes `locked_until` | | |
 | none | `Abandon(s)` | no emission point: `runner/attempt.rs` `process_in_span` drops the attempt when the store call that records its outcome fails (`Unsettled::Store`); the row keeps its lease until it expires | | |
+| none | `StopWaiting(s)`, `LateClaimEmpty(s)` | no emission point: the claim has not committed yet, or it took no row | | |
 
-`Expire` and `Abandon(s)` are the silent actions: before every line the trace spec may take one of them or none.
+`Expire`, `Abandon(s)`, `StopWaiting(s)` and `LateClaimEmpty(s)` are the silent actions: before every line the trace
+spec may take any of them or none.
 `state` logs only what the model tracks. `locked_until` appears as `lease_live` on `Claim`, the one event
 where the model sets `leaseLive`; the terminal writes clear the column, while the model leaves `leaseLive`
 alone once the row is terminal. `Sweep` leaves out `cancel_requested`: the sweep clears the column, but the
