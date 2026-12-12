@@ -16,6 +16,20 @@ pub struct ResealBatch<C> {
     pub next: Option<C>,
 }
 
+impl<C> ResealBatch<C> {
+    /// A batch of `rows`, which are all that a query with `limit` returned, before any is sealed.
+    /// `cursor` names the position of a row.
+    #[must_use]
+    pub fn after_rows<R>(rows: &[R], limit: u32, cursor: impl FnOnce(&R) -> C) -> Self {
+        let full = u32::try_from(rows.len()).is_ok_and(|rows| rows >= limit);
+        Self {
+            resealed: 0,
+            unopenable: 0,
+            next: rows.last().filter(|_| full).map(cursor),
+        }
+    }
+}
+
 /// The rows that one ring seals.
 ///
 /// `S` is the step of the store, so both methods run in the transaction that holds the ring's

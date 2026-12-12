@@ -6,7 +6,8 @@ use std::{
 use tokio::sync::Mutex;
 
 use super::{
-    BoxError, KeyRingStore, ManagedKeyError, RingKeys, RingName, RootKey, RowWriteError, metrics,
+    BoxError, KeyRingStore, ManagedKeyError, RingKeys, RingName, RootKey, RotationRequest,
+    RowWriteError, metrics,
 };
 
 const STORE_ATTEMPTS: usize = 3;
@@ -205,16 +206,18 @@ impl<S: KeyRingStore> ManagedKeys<S> {
 
     /// Asks for a new key, which the next passes make and activate.
     ///
-    /// Requests that arrive before the next new key count as one.
+    /// [`RotationRequest::AlreadyRunning`] means that a key is on its way to activation and that
+    /// this request changed nothing.
     ///
     /// # Errors
     ///
     /// [`ManagedKeyError::NoActiveKey`] when the ring does not exist and
     /// [`ManagedKeyError::Storage`].
-    pub async fn request_rotation(&self) -> Result<(), ManagedKeyError> {
-        if self.shared.store.request_rotation(self.ring()).await? {
-            return Ok(());
-        }
-        Err(ManagedKeyError::NoActiveKey(self.ring().to_string()))
+    pub async fn request_rotation(&self) -> Result<RotationRequest, ManagedKeyError> {
+        self.shared
+            .store
+            .request_rotation(self.ring())
+            .await?
+            .ok_or_else(|| ManagedKeyError::NoActiveKey(self.ring().to_string()))
     }
 }

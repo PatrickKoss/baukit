@@ -16,9 +16,12 @@ use sqlx::PgPool;
 
 #[path = "support/postgres.rs"]
 mod postgres;
+#[path = "support/rows.rs"]
+mod rows;
 mod support;
 use postgres::{PostgresRows, TestError, postgres};
-use support::{DAY, at, read, replaced_root, ring, root, seal};
+use rows::{read, replaced_root, seal};
+use support::{DAY, at, ring, root};
 
 const ROWS: [&str; 3] = ["row-0", "row-1", "row-2"];
 const WAITS: [i64; 5] = [60, 5 * 60, 60 * 60, DAY, 90 * DAY];

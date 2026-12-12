@@ -13,9 +13,12 @@ use sqlx::PgPool;
 
 #[path = "support/postgres.rs"]
 mod postgres;
+#[path = "support/rows.rs"]
+mod rows;
 mod support;
 use postgres::{PostgresRows, TestError, postgres};
-use support::{DAY, at, read, replaced_root, ring, root, seal};
+use rows::{read, replaced_root, seal};
+use support::{DAY, at, ring, root};
 
 const INSTANCES: usize = 4;
 const FIVE_MINUTES: i64 = 5 * 60;

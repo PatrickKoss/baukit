@@ -10,6 +10,7 @@
 //! - [`KeyRotation`] changes the ring. Every instance runs it, and the lock on the ring's row lets
 //!   one instance at a time take a step.
 //! - [`SealedRows`] is the port a product implements for the tables a ring seals.
+//! - [`PostgresCredentialVault`] is the [`CredentialVault`](crate::CredentialVault) of a ring.
 //! - [`KeyChangeLog`] is the port that writes the audit entry of a state change.
 //!
 //! ```no_run
@@ -54,6 +55,7 @@ mod rotation;
 mod rows;
 mod schedule;
 mod store;
+mod vault;
 
 pub use change::{KeyChange, KeyChangeKind, KeyChangeLog};
 pub use error::{BoxError, ManagedKeyError, RowWriteError};
@@ -76,11 +78,18 @@ pub use schedule::{
     ACTIVATION_WAIT, REFRESH_INTERVAL, RETIREMENT, ROTATE_AFTER, RotationSchedule, ScheduleError,
 };
 pub use store::{
-    DeleteOutcome, KeyRingStep, KeyRingStore, KeyState, PassTime, RingState, StoredKey,
+    DeleteOutcome, KeyRingStep, KeyRingStore, KeyState, PassTime, RingState, RotationRequest,
+    StoredKey,
 };
+pub use vault::PostgresCredentialVault;
 
 /// The reference migration for `baukit_key_rings` and `baukit_data_keys`.
 ///
 /// Copy it into the product's own ordered migrations. The crate never runs it.
 pub const DATA_KEYS_MIGRATION_SQL: &str =
     include_str!("../../migrations/0001_baukit_data_keys.sql");
+
+/// The reference migration for the table of [`PostgresCredentialVault`]. It applies after
+/// [`DATA_KEYS_MIGRATION_SQL`].
+pub const CREDENTIALS_MIGRATION_SQL: &str =
+    include_str!("../../migrations/0002_baukit_credentials.sql");

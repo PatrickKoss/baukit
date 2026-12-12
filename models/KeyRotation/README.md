@@ -51,9 +51,9 @@ configs answer whether safety depends on that:
 | `BeginStep` | `PostgresKeyRingStore::begin` in `postgres.rs`: the loop locks the ring's row and reads what to do |
 | `CommitPrepare`, `CommitActivate`, `CommitReseal`, `CommitDelete` | the commit of that one step in `rotation.rs` |
 
-A request during a running rotation is kept. If a key is already prepared, that key becomes active first,
-then the loop prepares another one. The requester always gets a key that did not exist at the request.
-Requests before the next `CommitPrepare` count as one.
+The code refuses a request while the flag is set or a key is prepared, and says that a rotation is running.
+An accepted request always leads to a key that did not exist at the request. The model also allows a request
+while a key is prepared and keeps it, so the code takes a subset of the model's steps.
 
 ## Transactions the code must use
 
@@ -80,7 +80,8 @@ Instances:
    returned the row. If the key is gone too, the row was sealed again in between, so read the row
    again. Only a row whose second read still names a missing key is an error. A join that returns the row
    and its wrapped key in one statement needs no second read.
-4. **Request.** `UPDATE baukit_key_rings SET rotation_requested = true WHERE ring = $1`. Do not replace the flag by
+4. **Request.** Lock the ring's row as the rotation loop does. If the flag is set or a key is prepared, change
+   nothing. Otherwise `UPDATE baukit_key_rings SET rotation_requested = true WHERE ring = $1`. Do not replace the flag by
    comparing timestamps. `now()` is the start of a transaction, so a request that waited for the ring's lock
    can commit after a key that looks newer.
 

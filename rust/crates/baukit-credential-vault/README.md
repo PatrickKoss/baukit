@@ -175,8 +175,10 @@ refresh. `rotate_after: None` is for a ring that rotates only on request.
    It is required. Without it, a writer that pauses during a rotation can store a row whose key is gone.
    For the same reason, do not seal data outside the database with a managed key, such as a cookie or a
    queue message.
-3. Implement `SealedRows` for the tables of the ring and `KeyChangeLog` for the audit entries. Both get the
-   step, and `PostgresKeyRingStep::connection` is its transaction.
+3. Implement `SealedRows` for the tables of the ring, with `PostgresKeyRingStep::count_rows` for the count
+   and `RingKeys::seal_again` for each record. `PostgresCredentialVault` below already does.
+   Implement `KeyChangeLog` for the audit entries. Both get the step, and
+   `PostgresKeyRingStep::connection` is its transaction.
 4. Call `KeyRotation::start` before the service seals anything. It makes the first key of an empty ring.
    Then run `KeyRotation::run` and `KeyRotation::run_refresh` as two tasks.
 
@@ -186,6 +188,14 @@ Seal and write with `ManagedKeys::store_row`, read and open with `ManagedKeys::o
 table when the cached keys do not fit, and repeat the write or the read once the keys changed in between.
 Code that looks a row up by a keyed hash cannot notice a missing key. It must read the ring in the
 transaction of the lookup.
+
+`PostgresCredentialVault` is the `CredentialVault` port on managed keys. Copy
+[`0002_baukit_credentials.sql`](migrations/0002_baukit_credentials.sql) after the first migration, and hand a
+clone of the vault to `KeyRotation` as its rows. The first store of a scope makes its caller the owner, and
+every later store and delete needs the same owner.
+
+`ManagedKeys::request_rotation` rotates on demand. It answers `AlreadyRunning` and changes nothing while a
+request waits or a new key waits for its activation.
 
 `KeyChangeLog::record` gets each change before it commits. This crate does not write to an audit log itself,
 because the product decides on the tenant and the actor of the entry.

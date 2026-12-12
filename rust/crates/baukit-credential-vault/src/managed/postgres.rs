@@ -1,14 +1,18 @@
+use std::collections::BTreeMap;
+
 use baukit_core::clock::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx as _};
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
 use super::{
     DeleteOutcome, KeyRingStep, KeyRingStore, KeyState, ManagedKeyError, PassTime, RingName,
-    RingState, StoredKey,
+    RingState, RotationRequest, StoredKey,
 };
 
 const LOAD_SQL: &str = "SELECT version, state, wrapped_key, state_changed_at FROM baukit_data_keys WHERE ring = $1 ORDER BY version";
 const REQUEST_SQL: &str = "UPDATE baukit_key_rings SET rotation_requested = true WHERE ring = $1";
+const PREPARED_SQL: &str =
+    "SELECT EXISTS (SELECT FROM baukit_data_keys WHERE ring = $1 AND state = 'prepared')";
 const BEGIN_SQL: &str = "BEGIN ISOLATION LEVEL READ COMMITTED";
 const LIMITS_SQL: [&str; 3] = [
     "SET LOCAL lock_timeout = '10s'",
@@ -46,6 +50,14 @@ impl PostgresKeyRingStore {
     pub const fn new(pool: PgPool) -> Self {
         Self { pool }
     }
+
+    async fn transaction(&self) -> Result<Transaction<'static, Postgres>, ManagedKeyError> {
+        let mut transaction = self.pool.begin_with(BEGIN_SQL).await?;
+        for sql in LIMITS_SQL {
+            sqlx::query(sql).execute(&mut *transaction).await?;
+        }
+        Ok(transaction)
+    }
 }
 
 /// A transaction that holds `FOR UPDATE` on the row of one ring.
@@ -63,6 +75,26 @@ impl PostgresKeyRingStep {
     pub fn connection(&mut self) -> &mut PgConnection {
         &mut self.transaction
     }
+
+    /// Runs `sql`, which takes the ring as `$1` and returns a key version and a row count in each
+    /// row, for an adapter of [`SealedRows::count_by_version`](super::SealedRows::count_by_version).
+    ///
+    /// # Errors
+    ///
+    /// [`ManagedKeyError::Storage`] when the query fails.
+    pub async fn count_rows(
+        &mut self,
+        sql: &'static str,
+    ) -> Result<BTreeMap<i32, u64>, ManagedKeyError> {
+        let counts: Vec<(i32, i64)> = sqlx::query_as(sql)
+            .bind(self.ring.as_str())
+            .fetch_all(&mut *self.transaction)
+            .await?;
+        Ok(counts
+            .into_iter()
+            .map(|(version, rows)| (version, rows.unsigned_abs()))
+            .collect())
+    }
 }
 
 impl KeyRingStore for PostgresKeyRingStore {
@@ -73,12 +105,31 @@ impl KeyRingStore for PostgresKeyRingStore {
         load(&mut connection, ring).await
     }
 
-    async fn request_rotation(&self, ring: &RingName) -> Result<bool, ManagedKeyError> {
-        let updated = sqlx::query(REQUEST_SQL)
+    async fn request_rotation(
+        &self,
+        ring: &RingName,
+    ) -> Result<Option<RotationRequest>, ManagedKeyError> {
+        let mut transaction = self.transaction().await?;
+        let locked: Option<bool> = sqlx::query_scalar(LOCK_SQL)
             .bind(ring.as_str())
-            .execute(&self.pool)
+            .fetch_optional(&mut *transaction)
             .await?;
-        Ok(updated.rows_affected() > 0)
+        let Some(requested) = locked else {
+            return Ok(None);
+        };
+        let prepared: bool = sqlx::query_scalar(PREPARED_SQL)
+            .bind(ring.as_str())
+            .fetch_one(&mut *transaction)
+            .await?;
+        if requested || prepared {
+            return Ok(Some(RotationRequest::AlreadyRunning));
+        }
+        sqlx::query(REQUEST_SQL)
+            .bind(ring.as_str())
+            .execute(&mut *transaction)
+            .await?;
+        transaction.commit().await?;
+        Ok(Some(RotationRequest::Accepted))
     }
 
     async fn begin(
@@ -86,10 +137,7 @@ impl KeyRingStore for PostgresKeyRingStore {
         ring: &RingName,
         time: PassTime,
     ) -> Result<PostgresKeyRingStep, ManagedKeyError> {
-        let mut transaction = self.pool.begin_with(BEGIN_SQL).await?;
-        for sql in LIMITS_SQL {
-            sqlx::query(sql).execute(&mut *transaction).await?;
-        }
+        let mut transaction = self.transaction().await?;
         let rotation_requested = lock(&mut transaction, ring).await?;
         let now = match time {
             PassTime::At(at) => at,

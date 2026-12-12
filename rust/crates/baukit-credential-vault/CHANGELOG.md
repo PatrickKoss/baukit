@@ -10,6 +10,8 @@ All notable changes to `baukit-credential-vault` are documented here.
   rotates them without a deploy. `ManagedKeys` seals and opens rows, `KeyRotation` is the loop, and
   `SealedRows` and `KeyChangeLog` are the ports a product implements. The reference migration creates
   `baukit_key_rings` and `baukit_data_keys`.
+- `PostgresCredentialVault` stores credentials under managed keys. `0002_baukit_credentials.sql` creates its
+  table.
 - The `test-support` feature adds `MemoryKeyRingStore`, `MemorySealedRows` and `MemoryKeyChangeLog`.
 
 ## [0.44.0] - 2026-12-12

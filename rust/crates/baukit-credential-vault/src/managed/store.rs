@@ -70,6 +70,16 @@ pub enum DeleteOutcome {
     InUse,
 }
 
+/// What a request for a rotation did.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RotationRequest {
+    /// The next passes make a new key and activate it.
+    Accepted,
+    /// A rotation is requested, or a new key waits for its activation. The request changed
+    /// nothing. A key that only waits for its deletion does not refuse a request.
+    AlreadyRunning,
+}
+
 /// The key table.
 pub trait KeyRingStore: Send + Sync {
     /// A transaction that holds the lock on one ring.
@@ -81,11 +91,12 @@ pub trait KeyRingStore: Send + Sync {
         ring: &RingName,
     ) -> impl Future<Output = Result<Vec<StoredKey>, ManagedKeyError>> + Send;
 
-    /// Sets the ring's flag for a rotation. Returns whether the ring exists.
+    /// Sets the ring's flag for a rotation, unless one is requested or prepared already. `None`
+    /// means that the ring does not exist.
     fn request_rotation(
         &self,
         ring: &RingName,
-    ) -> impl Future<Output = Result<bool, ManagedKeyError>> + Send;
+    ) -> impl Future<Output = Result<Option<RotationRequest>, ManagedKeyError>> + Send;
 
     /// Starts a transaction and locks `ring`, which it creates first if necessary.
     fn begin(
