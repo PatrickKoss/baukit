@@ -92,12 +92,24 @@ class TreeDiffTests(unittest.TestCase):
             (current / "web").mkdir()
             (current / "web/new.ts").write_text("x")
             changes = release_diff.tree_changes(
-                release_diff.file_digests(previous), release_diff.file_digests(current)
+                release_diff.file_digests(previous, "previous"),
+                release_diff.file_digests(current, "current"),
             )
         self.assertEqual(
             changes,
             {"Added": ["web/new.ts"], "Removed": ["gone.md"], "Changed": ["backend/main.rs"]},
         )
+
+    def test_the_path_of_a_sides_own_checkout_is_no_change(self):
+        digests = []
+        with tempfile.TemporaryDirectory() as directory:
+            for side in release_diff.SIDES:
+                tree = Path(directory) / side
+                tree.mkdir()
+                (tree / "Cargo.toml").write_text(f'path = "/work/{side}/rust/crates/baukit-core"')
+                (tree / "package.json").write_text(f'"file:../../{side}/typescript/packages/csp"')
+                digests.append(release_diff.file_digests(tree, side))
+        self.assertEqual(digests[0], digests[1])
 
     def test_the_report_flags_only_unannounced_breaks(self):
         broken = release_diff.FormatResult(

@@ -8,7 +8,8 @@ and the run fails unless a CHANGELOG of a crate or package that owns the format 
 `Breaking:` line naming it since the previous release.
 
 Part (b) renders the combined fixture product with both CLIs and reports the changed files.
-It never fails the run.
+It never fails the run. Each product depends on its own side's checkout, because a release commit
+carries a version that no registry has yet.
 
 Both sides are git worktrees under .release-diff/, removed when the run ends.
 """
@@ -436,12 +437,14 @@ def is_announced(wire_format: WireFormat, previous: str, current_tree: Path) -> 
     return False
 
 
-def file_digests(tree: Path) -> dict[str, str]:
+def file_digests(tree: Path, side: str) -> dict[str, str]:
+    """Digest every file, with the side's checkout path masked so that only content differs."""
+    checkout_path = re.compile(rf"/{side}/(rust|typescript)\b".encode())
     digests = {}
     for path in sorted(tree.rglob("*")):
         if path.is_file() and not path.is_symlink():
             digests[path.relative_to(tree).as_posix()] = hashlib.sha256(
-                path.read_bytes()
+                checkout_path.sub(rb"/checkout/\1", path.read_bytes())
             ).hexdigest()
     return digests
 
@@ -478,6 +481,8 @@ def render_fixture(side: Side, output: Path) -> Path:
         *RENDER_FLAGS,
         "--dir",
         str(output),
+        "--baukit-path",
+        str(side.tree / "rust"),
     ]
     code, _ = run_logged(render, side.tree, side.log, side.env)
     if code != 0:
@@ -560,7 +565,10 @@ def run(args: argparse.Namespace) -> int:
             trees = {
                 name: render_fixture(side, work / "render" / name) for name, side in sides.items()
             }
-            changes = tree_changes(file_digests(trees["previous"]), file_digests(trees["current"]))
+            changes = tree_changes(
+                file_digests(trees["previous"], "previous"),
+                file_digests(trees["current"], "current"),
+            )
         swap_fixtures(sides["previous"].tree, sides["current"].tree, work / "fixtures-swap")
         results = [check_format(wire_format, sides) for wire_format in formats]
         for result in results:
