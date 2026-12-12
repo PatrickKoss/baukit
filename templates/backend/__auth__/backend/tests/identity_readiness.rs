@@ -14,6 +14,7 @@ use axum::{
     http::{Request, StatusCode},
 };
 use baukit_config::{Environment, LiveSecret, Secret};
+use baukit_erasure::{ErasureHashKeys, test_support::test_root_key};
 use baukit_ops::{OpsRouter, ReadinessRegistry};
 use baukit_runtime::{ProcessKind, ServiceInfo, ShutdownToken, TaskSupervisor, build_info};
 use baukit_telemetry::{PrometheusHandle, TelemetryBuilder};
@@ -100,7 +101,8 @@ impl Process {
             ..AuthConfig::default()
         };
         let pool = PgPool::connect_lazy("postgres://postgres:postgres@localhost/readiness-test")?;
-        let (service, _handler) = identity_erasure(pool, &config, Environment::Local)?;
+        let hash_keys = ErasureHashKeys::new(pool.clone(), test_root_key())?;
+        let (service, _handler) = identity_erasure(pool, &config, Environment::Local, hash_keys)?;
         let readiness = ReadinessRegistry::new();
         let shutdown = ShutdownToken::new(DRAIN);
         let mut tasks = TaskSupervisor::new(shutdown.clone());

@@ -186,8 +186,9 @@ The documentation of the `managed` module has the code.
 
 Seal and write with `ManagedKeys::store_row`, read and open with `ManagedKeys::open_row`. They read the key
 table when the cached keys do not fit, and repeat the write or the read once the keys changed in between.
-Code that looks a row up by a keyed hash cannot notice a missing key. It must read the ring in the
-transaction of the lookup.
+Code that looks a row up by a keyed hash cannot notice a missing key. It calls
+`ManagedKeys::lookup_keys_on` with the connection of its transaction, after it took the lock that the
+writers of the row take, and searches the hash under every version. `baukit-erasure` does.
 
 `PostgresCredentialVault` is the `CredentialVault` port on managed keys. Copy
 [`0002_baukit_credentials.sql`](migrations/0002_baukit_credentials.sql) after the first migration, and hand a

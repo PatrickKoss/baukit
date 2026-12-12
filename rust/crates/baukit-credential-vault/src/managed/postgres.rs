@@ -5,8 +5,8 @@ use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx as _};
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
 use super::{
-    DeleteOutcome, KeyRingStep, KeyRingStore, KeyState, ManagedKeyError, PassTime, RingName,
-    RingState, RotationRequest, StoredKey,
+    DeleteOutcome, KeyRingStep, KeyRingStore, KeyState, ManagedKeyError, ManagedKeys, PassTime,
+    RingKeys, RingName, RingState, RotationRequest, StoredKey,
 };
 
 const LOAD_SQL: &str = "SELECT version, state, wrapped_key, state_changed_at FROM baukit_data_keys WHERE ring = $1 ORDER BY version";
@@ -57,6 +57,30 @@ impl PostgresKeyRingStore {
             sqlx::query(sql).execute(&mut *transaction).await?;
         }
         Ok(transaction)
+    }
+}
+
+impl ManagedKeys<PostgresKeyRingStore> {
+    /// Every key of the ring as `connection` sees it now, for a lookup by keyed hash.
+    ///
+    /// Hash the value under each of [`RingKeys::versions`] and look the hashes up on the same
+    /// connection. Nothing may commit a row between the two statements, or the lookup can miss it:
+    /// hold the lock that the writers of the row take, or use one `REPEATABLE READ` snapshot. Write
+    /// new rows with [`RingKeys::active_version`] of the keys this returned.
+    ///
+    /// It never takes a second connection, so it is safe inside a transaction.
+    ///
+    /// # Errors
+    ///
+    /// [`ManagedKeyError::NoActiveKey`] for a ring without keys,
+    /// [`ManagedKeyError::UnopenableKey`] when no root key opens a key that rows may name, and
+    /// [`ManagedKeyError::Storage`].
+    pub async fn lookup_keys_on(
+        &self,
+        connection: &mut PgConnection,
+    ) -> Result<RingKeys, ManagedKeyError> {
+        let stored = load(connection, self.ring()).await?;
+        self.open_for_lookup(&stored)
     }
 }
 

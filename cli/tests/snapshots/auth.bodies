@@ -3426,6 +3426,80 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS baukit_auth_browser_sessions_data_key_id
     ON baukit_auth_browser_sessions (ring, key_version, id)
     WHERE ring IS NOT NULL;
 
+=== 3128 backend/migrations/0025_identity_erasure_hash_keys.sql
+-- Copy after 0004_erasure_operation_requeue.sql and after 0001_baukit_data_keys.sql of
+-- baukit-credential-vault.
+--
+-- Each fence and operation names the managed key that hashed it, and no key goes while a row names
+-- it. The ring cannot recompute a hash of the configured secret, so a fence from before would stop
+-- blocking without a sign. The migration fails instead while either table holds such a row.
+--
+-- The tables hold no row when the statements below that scan or index them first run. A second run
+-- finds everything in place.
+
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+ALTER TABLE erasure_operations ADD COLUMN IF NOT EXISTS ring text;
+-- The type of baukit_data_keys.version.
+-- squawk-ignore prefer-bigint-over-int
+ALTER TABLE erasure_operations ADD COLUMN IF NOT EXISTS key_version integer;
+ALTER TABLE erasure_fences ADD COLUMN IF NOT EXISTS ring text;
+-- The type of baukit_data_keys.version.
+-- squawk-ignore prefer-bigint-over-int
+ALTER TABLE erasure_fences ADD COLUMN IF NOT EXISTS key_version integer;
+
+DO $$
+BEGIN
+    IF EXISTS (SELECT FROM erasure_fences WHERE ring IS NULL)
+        OR EXISTS (SELECT FROM erasure_operations WHERE ring IS NULL) THEN
+        RAISE EXCEPTION 'erasure fences or operations were hashed with the configured secret'
+            USING HINT = 'Recreate the database with its accounts. See docs/migrations/managed-data-keys.md.';
+    END IF;
+END
+$$;
+
+-- squawk-ignore adding-not-nullable-field
+ALTER TABLE erasure_operations ALTER COLUMN ring SET NOT NULL;
+-- squawk-ignore adding-not-nullable-field
+ALTER TABLE erasure_operations ALTER COLUMN key_version SET NOT NULL;
+-- squawk-ignore adding-not-nullable-field
+ALTER TABLE erasure_fences ALTER COLUMN ring SET NOT NULL;
+-- squawk-ignore adding-not-nullable-field
+ALTER TABLE erasure_fences ALTER COLUMN key_version SET NOT NULL;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'erasure_operations_hash_key'
+          AND conrelid = 'erasure_operations'::regclass
+    ) THEN
+        ALTER TABLE erasure_operations
+            ADD CONSTRAINT erasure_operations_hash_ring CHECK (ring = 'erasure_hashes'),
+            ADD CONSTRAINT erasure_operations_hash_key FOREIGN KEY (ring, key_version)
+                REFERENCES baukit_data_keys (ring, version) ON DELETE RESTRICT;
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'erasure_fences_hash_key'
+          AND conrelid = 'erasure_fences'::regclass
+    ) THEN
+        ALTER TABLE erasure_fences
+            ADD CONSTRAINT erasure_fences_hash_ring CHECK (ring = 'erasure_hashes'),
+            ADD CONSTRAINT erasure_fences_hash_key FOREIGN KEY (ring, key_version)
+                REFERENCES baukit_data_keys (ring, version) ON DELETE RESTRICT;
+    END IF;
+END
+$$;
+
+-- squawk-ignore require-concurrent-index-creation
+CREATE INDEX IF NOT EXISTS erasure_operations_hash_key_idx
+    ON erasure_operations (ring, key_version);
+-- squawk-ignore require-concurrent-index-creation
+CREATE INDEX IF NOT EXISTS erasure_fences_hash_key_idx
+    ON erasure_fences (ring, key_version);
+
 === 2616 backend/tests/browser_session_erasure.rs
 use std::{error::Error, path::PathBuf};
 
@@ -4177,7 +4251,7 @@ Empty sections change the same as in local.
 
 Empty sections change the same as in local.
 
-=== 3639 backend/tests/snapshots/config_loader__effective_settings.snap
+=== 3602 backend/tests/snapshots/config_loader__effective_settings.snap
 ---
 source: tests/config_loader.rs
 expression: config.settings
@@ -4244,7 +4318,6 @@ product.auth.identity_admin_base_url = "http://localhost:8081"
 product.auth.identity_admin_realm = "snapshot-app"
 product.auth.identity_admin_client_secret = None
 product.auth.identity_admin_client_auth = None
-product.auth.erasure_hash_key = None
 product.auth.browser_session = BrowserSessionSettings
 product.auth.browser_session.enabled = true
 product.auth.browser_session.client_id = "snapshot-app-web"
@@ -4275,11 +4348,13 @@ product.data_keys = DataKeySettings
 product.data_keys.root_key = None
 product.data_keys.previous_root_key = None
 
-=== 1839 backend/tests/support/erasure.rs
+=== 1999 backend/tests/support/erasure.rs
 use std::{error::Error, path::PathBuf, sync::Arc, time::Duration};
 
-use baukit_config::Secret;
-use baukit_erasure::{ErasureService, IdentityRetention, PostgresErasureStore};
+use baukit_erasure::{
+    ErasureHashKeys, ErasureService, IdentityRetention, PostgresErasureStore,
+    test_support::{started_hash_keys, test_root_key},
+};
 use baukit_test::{FakeIdentityAccountDeleter, PostgresTestContainer};
 use sqlx::PgPool;
 
@@ -4304,18 +4379,18 @@ pub async fn erasure_fixture() -> Result<ErasureFixture, Box<dyn Error>> {
         .owner_connection_url()
         .ok_or("missing owner URL")?;
     let pool = PgPool::connect(owner_url).await?;
+    started_hash_keys(&pool).await?;
     Ok(ErasureFixture {
         erasure: erasure_api(pool)?,
         _container: container,
     })
 }
 
-/// The erasure API over `pool`, with a fake identity deleter.
+/// The erasure API over `pool`, with a fake identity deleter. An erasure needs
+/// [`started_hash_keys`] on the same database first.
 pub fn erasure_api(pool: PgPool) -> Result<FixtureErasureApi, Box<dyn Error>> {
-    let store = PostgresErasureStore::new(
-        pool,
-        Secret::new("test-hash-key-with-at-least-32-bytes".into()),
-    )?;
+    let hash_keys = ErasureHashKeys::new(pool.clone(), test_root_key())?;
+    let store = PostgresErasureStore::new(pool, hash_keys);
     Ok(ErasureApi {
         service: ErasureService::new(
             store,
@@ -5256,7 +5331,7 @@ spec:
       image:
         tag: "000000000000" # web image
 
-=== 777 deploy/gitops/production/runtime-secret.enc.yaml
+=== 726 deploy/gitops/production/runtime-secret.enc.yaml
 # Replace the values, then encrypt in place for the tenant's age recipient:
 #   sops --config deploy/gitops/.sops.yaml --encrypt --in-place deploy/gitops/production/runtime-secret.enc.yaml
 # scripts/gitops-pins.py check refuses to release while a .enc.yaml file is unencrypted.
@@ -5267,7 +5342,6 @@ metadata:
 type: Opaque
 stringData:
   SNAPSHOT_APP__DATABASE__URL: REPLACE_ME
-  SNAPSHOT_APP__AUTH__ERASURE_HASH_KEY: REPLACE_ME
 ---
 # Root key that wraps the data keys in PostgreSQL. Generate it with: openssl rand -base64 32
 # Both keys hold the same value, except while a root key change is under way.
@@ -5448,7 +5522,7 @@ spec:
       image:
         tag: "000000000000" # web image
 
-=== 774 deploy/gitops/testing/runtime-secret.enc.yaml
+=== 723 deploy/gitops/testing/runtime-secret.enc.yaml
 # Replace the values, then encrypt in place for the tenant's age recipient:
 #   sops --config deploy/gitops/.sops.yaml --encrypt --in-place deploy/gitops/testing/runtime-secret.enc.yaml
 # scripts/gitops-pins.py check refuses to release while a .enc.yaml file is unencrypted.
@@ -5459,7 +5533,6 @@ metadata:
 type: Opaque
 stringData:
   SNAPSHOT_APP__DATABASE__URL: REPLACE_ME
-  SNAPSHOT_APP__AUTH__ERASURE_HASH_KEY: REPLACE_ME
 ---
 # Root key that wraps the data keys in PostgreSQL. Generate it with: openssl rand -base64 32
 # Both keys hold the same value, except while a root key change is under way.

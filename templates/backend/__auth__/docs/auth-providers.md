@@ -398,8 +398,12 @@ runs. It fails when the client loses a role or client scope that deletion needs.
 {% endif %}
 ## Erasure secrets
 
-Set `{{ context.app_env }}__AUTH__ERASURE_HASH_KEY` to at least 32 random bytes.
-Keep it stable so erased identities remain fenced. Clerk and WorkOS always
+The database keeps erased subjects and idempotency keys as hashes. Their keys are the ring
+`erasure_hashes` in PostgreSQL, wrapped by the same root key as the browser session keys. The
+ring rotates only on request, with `POST /admin/keys/rotate` and the body
+`{"ring":"erasure_hashes"}`. New erasures use the new key five minutes later. An old key stays
+until no erasure names it, so a fence blocks under every key. If you lose the root key, sign-in and
+erasure fail until you restore it. Clerk and WorkOS always
 require their deletion API key, including local development. Only the bundled
 Keycloak flavor supplies a local admin secret, and only for local development.
 Configure `identity_admin_base_url` only for an HTTPS API proxy. The generated

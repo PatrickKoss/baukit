@@ -43,8 +43,9 @@ crates and packages your product uses.
     `civilToday` from `@baukit/localization-core`.
 11. The `webApp` preset of `@baukit/eslint-config` reports internal links that reload the page, and the
     web template has new browser specs and screenshots. See [web-browser-checks.md](web-browser-checks.md).
-12. Move browser sessions, suite link secrets and stored credentials to managed data keys. Add the
-    migrations, create the Secret with the root key and recreate development databases. See
+12. Move browser sessions, suite link secrets, stored credentials and the hashes of erased subjects to
+    managed data keys. Let open erasures finish, add the migrations, create the Secret with the root
+    key and recreate development databases. See
     [managed-data-keys.md](managed-data-keys.md).
 13. A refused account deletion credential no longer makes ready API pods unready. Copy
     `identity_readiness.rs` from the auth template with its test, delete the old

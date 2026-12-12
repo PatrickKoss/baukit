@@ -3,7 +3,8 @@
 ## [Unreleased]
 
 - Breaking: new products seal browser sessions with data keys in PostgreSQL. `data_keys.root_key` replaces `auth.browser_session.credential_keys`, the API and the worker rotate the keys, and `POST /admin/keys/rotate` starts a rotation early. See `docs/migrations/managed-data-keys.md`.
-- The auth template adds migrations `0021` to `0024` for the data keys, so new platform products get `backend/migrations/0025_platform.sql`. Existing products keep the path recorded in `baukit.toml`.
+- Breaking: new products hash erased subjects and idempotency keys with the data key ring `erasure_hashes`. `auth.erasure_hash_key` and `<PREFIX>__AUTH__ERASURE_HASH_KEY` are gone, and `POST /admin/keys/rotate` rotates the ring on request. Migration `0025` fails while erasures hashed with the old secret exist. See `docs/migrations/managed-data-keys.md`.
+- The auth template adds migrations `0021` to `0025` for the data keys, so new platform products get `backend/migrations/0026_platform.sql`. Existing products keep the path recorded in `baukit.toml`.
 - `[egress.*]` entries of `data-inventory.toml` take `callers`, a list of `api`, `worker` and `migration-job`. `baukit architecture` draws each external call from those processes, with only the data classes their entries send. An entry without `callers`, or with a process the product does not run, is a line under `## Gaps` without an edge. Any other value is an error.
 - `rust-sql-unscoped-by-id` is an error instead of a hint. It reports a read or delete by `WHERE id = $1` alone in a function that takes an id and no owner, transaction or connection. `[patterns.global-tables]` in `baukit-check.toml` lists the tables without an owner, each with a reason. An entry without a reason, or one that no query needs, fails the check.
 - The new rule `rust-email-claim-unverified` fails `baukit check patterns` when a function reads the `email` claim of a `Principal` and never reads `email_verified`.

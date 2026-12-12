@@ -147,8 +147,12 @@ impl Backend {
         let data_keys =
             DataKeys::start(pool.clone(), &config.product.data_keys, config.environment).await?;
         data_keys.spawn(tasks, shutdown);
-        let (erasure_service, erasure_handler) =
-            identity_erasure(pool.clone(), &config.product.auth, config.environment)?;
+        let (erasure_service, erasure_handler) = identity_erasure(
+            pool.clone(),
+            &config.product.auth,
+            config.environment,
+            data_keys.erasure_hashes(),
+        )?;
         let erasure_runner = WorkerRunner::new(
             Arc::new(
                 PostgresJobStore::new(pool.clone())
@@ -926,7 +930,8 @@ pub use browser_session::{
 pub use consent::ConsentConfig;
 pub use data_keys::{
     BROWSER_SESSION_RING, BrowserSessionKeys, DataKeySettings, DataKeys,
-    ROTATE_KEYS_REQUESTS_PER_PERIOD, browser_session_keys, mount_rotate_keys_route,
+    ROTATE_KEYS_REQUESTS_PER_PERIOD, browser_session_keys, erasure_hash_keys,
+    mount_rotate_keys_route,
 };
 pub use identity::auth_verifier;
 pub use identity_readiness::{
@@ -988,8 +993,6 @@ pub struct AuthConfig {
     /// OIDC only: how the backend client authenticates to Keycloak for account deletion.
     #[serde(skip_serializing)]
     pub identity_admin_client_auth: Option<baukit_auth::client_auth::ClientAuth>,
-    #[serde(skip_serializing)]
-    pub erasure_hash_key: Option<baukit_config::Secret<String>>,
     pub browser_session: BrowserSessionSettings,
 }
 
@@ -1008,7 +1011,6 @@ impl Default for AuthConfig {
             identity_admin_realm: PRODUCT.to_owned(),
             identity_admin_client_secret: None,
             identity_admin_client_auth: None,
-            erasure_hash_key: None,
             browser_session: BrowserSessionSettings::default(),
         }
     }
@@ -1338,33 +1340,15 @@ pub fn identity_erasure(
     pool: sqlx::PgPool,
     auth: &AuthConfig,
     environment: baukit_config::Environment,
+    hash_keys: baukit_erasure::ErasureHashKeys,
 ) -> Result<(IdentityErasureService, IdentityDeletionHandler), Box<dyn std::error::Error>> {
-    let local = environment == baukit_config::Environment::Local;
-    let secret = |value: &Option<baukit_config::Secret<String>>, default: &str| {
-        value
-            .clone()
-            .or_else(|| local.then(|| baukit_config::Secret::new(default.to_owned())))
-            .ok_or_else(|| {
-                std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "identity erasure secrets must be configured outside local development",
-                )
-            })
-    };
     let deleter = identity_deleter(auth, environment)?;
     let provider = deleter.provider_id();
     let deleter = Arc::new(deleter);
     let audit = audit_events(pool.clone())?;
-    let store = baukit_erasure::PostgresErasureStore::new(
-        pool,
-        secret(
-            &auth.erasure_hash_key,
-            "local-erasure-hash-key-not-for-production",
-        )?,
-    )?
-    .with_trace(baukit_erasure::ErasureTrace::from_env(&trace_process(
-        "api",
-    ))?);
+    let store = baukit_erasure::PostgresErasureStore::new(pool, hash_keys).with_trace(
+        baukit_erasure::ErasureTrace::from_env(&trace_process("api"))?,
+    );
     let handler = baukit_erasure::IdentityDeletionHandler::new(
         store.clone(),
         provider.into(),

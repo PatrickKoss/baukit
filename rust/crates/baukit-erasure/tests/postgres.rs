@@ -8,9 +8,9 @@ use jiff_sqlx::ToSqlx;
 use postgres_fixture::{Product, count, database, fixture};
 
 use baukit_erasure::{
-    ErasureError, ErasurePreflight, ErasureService, ErasureState, IdentityDeletionError,
-    IdentityDeletionHandler, IdentityRetention, NoAccountDeleter, PostgresErasureStore,
-    reject_fenced_subject,
+    ErasureError, ErasureHashKeys, ErasurePreflight, ErasureService, ErasureState,
+    IdentityDeletionError, IdentityDeletionHandler, IdentityRetention, NoAccountDeleter,
+    PostgresErasureStore, reject_fenced_subject, test_support::test_root_key,
 };
 use baukit_jobs::{JobStore, PostgresJobStore, WorkerConfig, WorkerRunner};
 use baukit_runtime::ShutdownToken;
@@ -37,8 +37,8 @@ async fn preflight_proceeds_with_read_only_connections_and_no_subject_lock()
         .await?;
     let read_only_store = PostgresErasureStore::new(
         read_only_pool.clone(),
-        baukit_config::Secret::new("test-key-with-at-least-32-bytes-of-entropy".into()),
-    )?;
+        ErasureHashKeys::new(read_only_pool.clone(), test_root_key())?,
+    );
     let service = ErasureService::new(
         read_only_store,
         IdentityRetention::<NoAccountDeleter>::Retain,
@@ -711,8 +711,8 @@ async fn all_fence_checks_require_a_later_login_and_every_operation_completed()
         .await?;
     assert_eq!(operation.status, ErasureState::Pending);
     let erased_at: jiff_sqlx::Timestamp =
-        sqlx::query_scalar("SELECT erased_at FROM erasure_fences WHERE subject_hash = $1")
-            .bind(store.subject_hash("alice"))
+        sqlx::query_scalar("SELECT erased_at FROM erasure_fences WHERE subject_hash = ANY($1)")
+            .bind(store.subject_hashes("alice").await?)
             .fetch_one(&pool)
             .await?;
     let erased_at = erased_at.to_jiff();
@@ -737,7 +737,7 @@ async fn all_fence_checks_require_a_later_login_and_every_operation_completed()
         }
     }
     // A completed latest operation cannot hide an earlier unfinished operation.
-    sqlx::query("INSERT INTO erasure_operations (id, subject_hash, key_hash, state, response) SELECT $1, subject_hash, $2, 'failed', response FROM erasure_operations WHERE id = $3")
+    sqlx::query("INSERT INTO erasure_operations (id, subject_hash, key_hash, ring, key_version, state, response) SELECT $1, subject_hash, $2, ring, key_version, 'failed', response FROM erasure_operations WHERE id = $3")
         .bind(uuid::Uuid::now_v7()).bind(vec![42_u8; 32]).bind(operation.operation_id).execute(&pool).await?;
     assert_session_checks(&store, "alice", sessions[3].0, true).await?;
     baukit_test::assertions::check();
@@ -755,8 +755,8 @@ async fn reonboarding_can_erase_again_and_old_keys_keep_their_receipts()
         .erase("alice", None, "first-erasure-key-01", &Product)
         .await?;
     let first_fence: jiff_sqlx::Timestamp =
-        sqlx::query_scalar("SELECT erased_at FROM erasure_fences WHERE subject_hash = $1")
-            .bind(store.subject_hash("alice"))
+        sqlx::query_scalar("SELECT erased_at FROM erasure_fences WHERE subject_hash = ANY($1)")
+            .bind(store.subject_hashes("alice").await?)
             .fetch_one(&pool)
             .await?;
     let first_fence = first_fence.to_jiff();
@@ -782,8 +782,8 @@ async fn reonboarding_can_erase_again_and_old_keys_keep_their_receipts()
     assert_eq!(count(&pool, "erasure_operations").await?, 2);
     assert_eq!(count(&pool, "erasure_fences").await?, 1);
     let second_fence: jiff_sqlx::Timestamp =
-        sqlx::query_scalar("SELECT erased_at FROM erasure_fences WHERE subject_hash = $1")
-            .bind(store.subject_hash("alice"))
+        sqlx::query_scalar("SELECT erased_at FROM erasure_fences WHERE subject_hash = ANY($1)")
+            .bind(store.subject_hashes("alice").await?)
             .fetch_one(&pool)
             .await?;
     let second_fence = second_fence.to_jiff();
@@ -809,8 +809,8 @@ async fn reonboarding_can_erase_again_and_old_keys_keep_their_receipts()
         );
     }
     let unchanged: jiff_sqlx::Timestamp =
-        sqlx::query_scalar("SELECT erased_at FROM erasure_fences WHERE subject_hash = $1")
-            .bind(store.subject_hash("alice"))
+        sqlx::query_scalar("SELECT erased_at FROM erasure_fences WHERE subject_hash = ANY($1)")
+            .bind(store.subject_hashes("alice").await?)
             .fetch_one(&pool)
             .await?;
     let unchanged = unchanged.to_jiff();
@@ -831,8 +831,8 @@ async fn clerk_sessions_pass_the_fence_only_with_a_sign_in_time_after_it()
         .await?;
     assert_eq!(operation.status, ErasureState::Completed);
     let erased_at: jiff_sqlx::Timestamp =
-        sqlx::query_scalar("SELECT erased_at FROM erasure_fences WHERE subject_hash = $1")
-            .bind(store.subject_hash("alice"))
+        sqlx::query_scalar("SELECT erased_at FROM erasure_fences WHERE subject_hash = ANY($1)")
+            .bind(store.subject_hashes("alice").await?)
             .fetch_one(&pool)
             .await?;
     let erased_at = erased_at.to_jiff();

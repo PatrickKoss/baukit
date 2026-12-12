@@ -216,7 +216,7 @@ async fn insert_case(
     let Some((erased, states)) = &case.fence else {
         return Ok(());
     };
-    sqlx::query("INSERT INTO erasure_fences (subject_hash, erased_at) VALUES ($1, $2)")
+    sqlx::query("INSERT INTO erasure_fences (subject_hash, ring, key_version, erased_at) VALUES ($1, 'erasure_hashes', 1, $2)")
         .bind(hash)
         .bind((base + SignedDuration::from_secs(*erased)).to_sqlx())
         .execute(pool)
@@ -227,7 +227,7 @@ async fn insert_case(
             Uuid::new_v4().as_bytes(),
         ]
         .concat();
-        sqlx::query("INSERT INTO erasure_operations (id, subject_hash, key_hash, state, response, completed_at) VALUES ($1, $2, $3, $4, '{}', CASE WHEN $4 = 'completed' THEN now() END)")
+        sqlx::query("INSERT INTO erasure_operations (id, subject_hash, key_hash, ring, key_version, state, response, completed_at) VALUES ($1, $2, $3, 'erasure_hashes', 1, $4, '{}', CASE WHEN $4 = 'completed' THEN now() END)")
             .bind(Uuid::new_v4()).bind(hash).bind(key).bind(*state)
             .execute(pool).await?;
     }

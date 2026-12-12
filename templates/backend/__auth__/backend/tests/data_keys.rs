@@ -14,6 +14,7 @@ use baukit_config::{Environment, LiveSecret, Secret};
 use baukit_credential_vault::managed::{
     ManagedKeyError, PostgresKeyRingStore, RingName, RotationRequest,
 };
+use baukit_erasure::ERASURE_HASH_RING;
 use baukit_ops::keys_admin::{KeyRotationRequests, ROTATE_KEYS_PATH};
 use sqlx::PgPool;
 use tower::ServiceExt as _;
@@ -43,12 +44,18 @@ fn admin_token() -> LiveSecret {
 }
 
 async fn rotate(router: &Router, token: &str) -> Result<(StatusCode, String), Box<dyn Error>> {
+    rotate_ring(router, token, BROWSER_SESSION_RING).await
+}
+
+async fn rotate_ring(
+    router: &Router,
+    token: &str,
+    ring: &str,
+) -> Result<(StatusCode, String), Box<dyn Error>> {
     let mut request = Request::post(ROTATE_KEYS_PATH)
         .header(header::AUTHORIZATION, format!("Bearer {token}"))
         .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(
-            serde_json::json!({"ring": BROWSER_SESSION_RING}).to_string(),
-        ))?;
+        .body(Body::from(serde_json::json!({"ring": ring}).to_string()))?;
     request
         .extensions_mut()
         .insert(ConnectInfo(SocketAddr::from((
@@ -94,7 +101,7 @@ async fn the_rotation_route_answers_429_once_the_ip_quota_is_used_up() -> Result
 
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
-async fn the_first_start_creates_an_audited_key_and_a_rotation_can_be_requested_once()
+async fn the_first_start_creates_audited_keys_and_a_rotation_can_be_requested_once()
 -> Result<(), Box<dyn Error>> {
     let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
     let container = baukit_test::start_postgres_with_owner_migrations(
@@ -118,19 +125,19 @@ async fn the_first_start_creates_an_audited_key_and_a_rotation_can_be_requested_
     .await?;
     assert_eq!(
         entries,
-        [(
-            "data_key_created".to_owned(),
-            format!("{BROWSER_SESSION_RING}:1")
-        )]
+        [BROWSER_SESSION_RING, ERASURE_HASH_RING]
+            .map(|ring| ("data_key_created".to_owned(), format!("{ring}:1")))
     );
 
     let rings = PostgresKeyRingStore::new(pool);
     let operations = mount_rotate_keys_route(Router::new(), rings, Some(&admin_token()))?;
-    let (status, body) = rotate(&operations, TOKEN).await?;
-    assert_eq!(
-        (status, body.as_str()),
-        (StatusCode::ACCEPTED, r#"{"rotation":"accepted"}"#)
-    );
+    for ring in [BROWSER_SESSION_RING, ERASURE_HASH_RING] {
+        let (status, body) = rotate_ring(&operations, TOKEN, ring).await?;
+        assert_eq!(
+            (status, body.as_str()),
+            (StatusCode::ACCEPTED, r#"{"rotation":"accepted"}"#)
+        );
+    }
     let (status, body) = rotate(&operations, TOKEN).await?;
     assert_eq!(
         (status, body.as_str()),
