@@ -5,7 +5,7 @@ metadata:
   labels:
     app.kubernetes.io/part-of: baukit-platform
   annotations:
-    policies.kyverno.io/title: Keep tenant Canaries on their product Gateway and their own metrics
+    policies.kyverno.io/title: Keep tenant Canaries on their product Gateway, metrics and webhooks
     policies.kyverno.io/severity: high
     policies.kyverno.io/description: >-
       Flagger runs a Canary metric's inline query, and a MetricTemplate in another namespace, against
@@ -15,6 +15,8 @@ metadata:
       Flagger writes the HTTPRoute, so the provider is `gatewayapi:v1`, which is also the platform's
       default, and every gatewayRef names a listener of the tenant's product Gateway: the Gateway in
       namespace traefik named after the tenant namespace.
+      Flagger's NetworkPolicy reaches the loadtester of every tenant, and a loadtester runs the command
+      in the call, so a webhook URL names a Service in the Canary's own namespace.
 spec:
   validationActions:
     - Deny
@@ -39,6 +41,12 @@ spec:
           m.?query.orValue("") != "" ||
           !(string(m.?templateRef.?namespace.orValue("")) in ["", variables.namespace]))
         .map(m, m.?name.orValue(""))
+    - name: foreignWebhooks
+      expression: >-
+        object.spec.?analysis.?webhooks.orValue([]).filter(w,
+          !w.url.matches("^http://[a-z0-9-]+[.]" + variables.namespace +
+            "([.]svc([.]cluster[.]local)?)?(:[0-9]+)?(/.*)?$"))
+        .map(w, w.?name.orValue(""))
     - name: gatewayRefs
       expression: object.spec.?service.gatewayRefs.orValue([])
     - name: foreignGateways
@@ -61,3 +69,7 @@ spec:
         "Canary " + object.metadata.name + " metrics " + variables.escaping.join(", ") +
         " must reference a MetricTemplate in namespace " + object.metadata.namespace +
         " and carry no inline query."
+    - expression: size(variables.foreignWebhooks) == 0
+      messageExpression: >-
+        "Canary " + object.metadata.name + " webhooks " + variables.foreignWebhooks.join(", ") +
+        " must call http://<service>." + variables.namespace + ".svc.cluster.local."

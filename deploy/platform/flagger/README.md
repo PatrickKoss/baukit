@@ -62,10 +62,10 @@ keeps the upstream label and `nameOverride` changes it, so leave `nameOverride` 
 NetworkPolicy must admit pods with `app.kubernetes.io/name: flagger` from namespace `flagger-system` on
 8080, and nothing else. Outside a tenant namespace, add your own egress policy for Flagger.
 
-Flagger can reach the loadtester of every tenant, and a tenant chooses the webhook URLs of its Canary.
-Flagger puts the Canary's namespace into each webhook call, and the loadtester answers 403 when it does
+Flagger can reach the loadtester of every tenant, so `restrict-tenant-canaries` denies a tenant Canary
+whose webhook URL is not `http://<service>.<own namespace>`, with or without `.svc.cluster.local`. Flagger also puts the Canary's namespace into each webhook call, and the loadtester answers 403 when it does
 not match `-namespace-regexp`. The app chart sets that argument to its own namespace. With the upstream
-chart set `cmd.namespaceRegexp`, which is empty by default and then admits every namespace.
+chart set `cmd.namespaceRegexp` too, which is empty by default and then admits every namespace.
 
 ### A rollout gate of your own
 

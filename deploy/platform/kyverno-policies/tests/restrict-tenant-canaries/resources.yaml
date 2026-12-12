@@ -296,3 +296,114 @@ spec:
     port: 80
     gatewayRefs:
       - {name: platform, namespace: traefik, sectionName: https}
+---
+apiVersion: flagger.app/v1beta1
+kind: Canary
+metadata:
+  name: own-webhooks
+  namespace: shop
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: api
+  service:
+    port: 80
+    gatewayRefs:
+      - {name: shop, namespace: traefik, sectionName: api}
+  analysis:
+    webhooks:
+      - {name: hook-0, type: rollout, url: "http://loadtester.shop/"}
+      - {name: hook-1, type: rollout, url: "http://loadtester.shop.svc:8080/gate/check"}
+      - {name: hook-2, type: rollout, url: "http://loadtester.shop.svc.cluster.local"}
+---
+apiVersion: flagger.app/v1beta1
+kind: Canary
+metadata:
+  name: other-tenant-webhook
+  namespace: shop
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: api
+  service:
+    port: 80
+    gatewayRefs:
+      - {name: shop, namespace: traefik, sectionName: api}
+  analysis:
+    webhooks:
+      - {name: hook-0, type: rollout, url: "http://loadtester.shop.svc.cluster.local/"}
+      - {name: hook-1, type: rollout, url: "http://loadtester.other.svc.cluster.local/"}
+---
+apiVersion: flagger.app/v1beta1
+kind: Canary
+metadata:
+  name: short-webhook
+  namespace: shop
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: api
+  service:
+    port: 80
+    gatewayRefs:
+      - {name: shop, namespace: traefik, sectionName: api}
+  analysis:
+    webhooks:
+      - {name: hook-0, type: rollout, url: "http://loadtester/"}
+---
+apiVersion: flagger.app/v1beta1
+kind: Canary
+metadata:
+  name: external-webhook
+  namespace: shop
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: api
+  service:
+    port: 80
+    gatewayRefs:
+      - {name: shop, namespace: traefik, sectionName: api}
+  analysis:
+    webhooks:
+      - {name: hook-0, type: rollout, url: "https://hooks.example.com/shop"}
+---
+apiVersion: flagger.app/v1beta1
+kind: Canary
+metadata:
+  name: userinfo-webhook
+  namespace: shop
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: api
+  service:
+    port: 80
+    gatewayRefs:
+      - {name: shop, namespace: traefik, sectionName: api}
+  analysis:
+    webhooks:
+      - {name: hook-0, type: rollout, url: "http://loadtester.shop:80@loadtester.other.svc.cluster.local/"}
+---
+apiVersion: flagger.app/v1beta1
+kind: Canary
+metadata:
+  name: prefix-webhook
+  namespace: shop
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: api
+  service:
+    port: 80
+    gatewayRefs:
+      - {name: shop, namespace: traefik, sectionName: api}
+  analysis:
+    webhooks:
+      - {name: hook-0, type: rollout, url: "http://loadtester.shop.other.svc.cluster.local/"}
