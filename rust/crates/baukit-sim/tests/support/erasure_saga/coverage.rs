@@ -18,6 +18,7 @@ pub enum Reached {
     InlineTimedOut,
     WorkerCompleted,
     WorkerCrashed,
+    CrashBeforeJobFailure,
     LeaseLost,
     LeaseExpired,
     AttemptsExhausted,
@@ -54,7 +55,9 @@ pub const BEYOND_REACHES: [Reached; 7] = [
     Reached::RequeueCompleted,
     Reached::Deferred,
     Reached::UnnoticedLeaseLoss,
-    Reached::CompletionOfFailedRefused,
+    Reached::CrashBeforeJobFailure,
     Reached::ReplayedOverNewRows,
     Reached::SecondErasure,
 ];
+
+pub const JOB_ALONE_REACHES: [Reached; 2] = [Reached::Requeued, Reached::CompletionOfFailedRefused];

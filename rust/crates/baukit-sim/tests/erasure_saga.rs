@@ -7,8 +7,8 @@
 //!
 //! [`Scope::Model`] keeps to steps `models/ErasureSaga/ErasureSaga.tla` has, and its traces are
 //! checked against the model. [`Scope::Beyond`] adds what the model has no step for: a second
-//! erasure after the account is onboarded again, a crash between the operation's failure and the
-//! job's, answers lost after the provider deleted the account, deferred attempts, and a worker
+//! erasure after the account is onboarded again, a crash between a permanent rejection and the
+//! job's failure, answers lost after the provider deleted the account, deferred attempts, and a worker
 //! that does not notice its lost lease. `support/erasure_saga/ledger.rs` holds the invariants.
 
 #[path = "support/erasure_saga/mod.rs"]
@@ -31,7 +31,7 @@ use baukit_sim::{
 use baukit_trace::TraceRecord;
 use jiff::{SignedDuration, Timestamp};
 use support::{
-    coverage::{BEYOND_REACHES, Coverage, MODEL_REACHES, Reached},
+    coverage::{BEYOND_REACHES, Coverage, JOB_ALONE_REACHES, MODEL_REACHES, Reached},
     ledger::{Ledger, Operation},
     processes::{
         Attempt, Erase, EraseStage, GuardedWrite, ProductDelete, Reply, Rows, SUBJECT, Shared,
@@ -70,6 +70,9 @@ enum Scope {
     Model,
     /// Also the faults the model cannot express.
     Beyond,
+    /// Like [`Self::Beyond`], but the operator requeues the job on the job store alone, which
+    /// leaves the operation failed.
+    JobRequeuedAlone,
 }
 
 /// A bug planted in the product's side of the contract, to prove that the invariants catch it.
@@ -150,7 +153,7 @@ impl ErasureSagaSim {
     }
 
     fn beyond(&self, percent: u64, context: &mut SimContext) -> bool {
-        self.scope == Scope::Beyond && context.chance(percent)
+        self.scope != Scope::Model && context.chance(percent)
     }
 
     fn jobs(&self) -> &MemoryJobStore {
@@ -269,7 +272,7 @@ impl ErasureSagaSim {
         let authenticated_at = self.session.authenticated_at;
         let key = if self.next_key > 0 && context.chance(REPLAY_PERCENT) {
             context.index(self.next_key)
-        } else if self.scope == Scope::Beyond
+        } else if self.scope != Scope::Model
             || self.ledger.latest().is_none()
             || self.ledger.fences(authenticated_at)
         {
@@ -478,7 +481,7 @@ impl ErasureSagaSim {
             authenticated_at: context.clock().now(),
             logins: self.session.logins + 1,
         };
-        if self.scope == Scope::Beyond {
+        if self.scope != Scope::Model {
             self.account_exists = true;
         }
         context.record(&line("user", "Tick").state("now", self.session.tag))?;
@@ -677,18 +680,28 @@ impl ErasureSagaSim {
         if !context.chance(REQUEUE_PERCENT) {
             return Ok(());
         }
-        let requeued = self
-            .store
-            .requeue_failed_at(IDENTITY_DELETE_JOB_TYPE, &[job.id], context.clock().now())
-            .map_err(|error| failed("requeue", &error))?;
+        let now = context.clock().now();
+        let alone = self.scope == Scope::JobRequeuedAlone;
+        let requeued = if alone {
+            self.jobs()
+                .requeue_failed_at(IDENTITY_DELETE_JOB_TYPE, &[job.id], now)
+        } else {
+            self.store
+                .requeue_failed_at(IDENTITY_DELETE_JOB_TYPE, &[job.id], now)
+        }
+        .map_err(|error| failed("requeue", &error))?;
         ensure(requeued == [job.id], || {
             format!("the requeue took {requeued:?} instead of job {}", job.id)
         })?;
-        self.ledger.requeue();
+        if alone {
+            self.ledger.requeue_job_alone();
+        } else {
+            self.ledger.requeue();
+        }
         self.reached(Reached::Requeued);
         let record = self.with_saga(line("operator", "OperatorRequeue")).await?;
         context.record(&record)?;
-        if context.chance(FOLLOW_UP_PERCENT) {
+        if !alone && context.chance(FOLLOW_UP_PERCENT) {
             return self.follow_requeue(context).await;
         }
         Ok(())
@@ -733,7 +746,16 @@ impl ErasureSagaSim {
         for index in 0..self.ledger.operations.len() {
             let operation = &self.ledger.operations[index];
             let state = self.state(operation).await?;
-            let job_exists = self.job(operation).is_some();
+            let job = self.job(operation).map(|job| job.status);
+            let job_exists = job.is_some();
+            let (failed, job_failed) = (
+                state == ErasureState::Failed,
+                job == Some(JobStatus::Failed),
+            );
+            let left_behind = self.scope == Scope::JobRequeuedAlone && failed;
+            ensure(failed == job_failed || left_behind, || {
+                format!("operation {index} is {state:?} while its job is {job:?}")
+            })?;
             self.ledger
                 .observe(index, state, self.account_exists, job_exists)?;
         }
@@ -743,7 +765,12 @@ impl ErasureSagaSim {
     fn crash_worker(&mut self, slot: usize, context: &mut SimContext) {
         match self.slots[slot].take() {
             None => {}
-            Some(Slot::Unsettled(..)) => self.reached(Reached::WorkerCrashed),
+            Some(Slot::Unsettled(_, error)) => {
+                self.reached(Reached::WorkerCrashed);
+                if !error.is_retryable() && error.deferral().is_none() {
+                    self.reached(Reached::CrashBeforeJobFailure);
+                }
+            }
             Some(Slot::Running(_)) => {
                 self.reached(Reached::WorkerCrashed);
                 self.maybe_lose_answer(context);
@@ -821,7 +848,7 @@ fn untraced(scope: Scope) -> SimConfig {
     let traced = config();
     let (steps, crash_percent) = match scope {
         Scope::Model => (traced.steps, traced.crash_percent),
-        Scope::Beyond => (BEYOND_STEPS, BEYOND_CRASH_PERCENT),
+        Scope::Beyond | Scope::JobRequeuedAlone => (BEYOND_STEPS, BEYOND_CRASH_PERCENT),
     };
     SimConfig {
         trace_dir: None,
@@ -883,6 +910,15 @@ fn erasure_saga_holds_on_every_seed() -> Result<(), SimError> {
 #[test]
 fn erasures_beyond_the_model_hold_on_every_seed() -> Result<(), SimError> {
     holds_on_every_seed(&untraced(Scope::Beyond), Scope::Beyond, &BEYOND_REACHES)
+}
+
+#[test]
+fn a_job_requeued_alone_never_completes_its_failed_operation() -> Result<(), SimError> {
+    holds_on_every_seed(
+        &untraced(Scope::JobRequeuedAlone),
+        Scope::JobRequeuedAlone,
+        &JOB_ALONE_REACHES,
+    )
 }
 
 #[test]

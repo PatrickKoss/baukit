@@ -145,8 +145,8 @@ The simulation also runs seeds that write no traces, because the model has no st
 
 - A second erasure. `EraseLock` requires `op = "none"`, so the model has one erasure per run.
 - More than one rolled-back erase per run. `EraseCrash` sets `crashed` for good.
-- A `WorkerDelete` that stops halfway: the provider deleted the account and the answer was lost, or the
-  operation failed and the worker died before the job did.
+- A `WorkerDelete` that stops halfway: the provider answered and the worker died before
+  it recorded the answer, whether the account was deleted or the request rejected.
 - An answer to a worker that lost its lease, and a deferred attempt.
 
 ## Production emission

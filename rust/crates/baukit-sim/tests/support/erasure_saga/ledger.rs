@@ -121,8 +121,15 @@ impl Ledger {
     /// An operator's requeue is the one way back: the latest operation is pending again, and its
     /// job starts over with no attempts.
     pub fn requeue(&mut self) {
+        self.requeue_job_alone();
         if let Some(operation) = self.operations.last_mut() {
             operation.state = ErasureState::Pending;
+        }
+    }
+
+    /// The job starts over while its operation stays failed.
+    pub fn requeue_job_alone(&mut self) {
+        if let Some(operation) = self.operations.last() {
             self.jobs.remove(&operation.job);
         }
     }
