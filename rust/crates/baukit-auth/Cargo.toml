@@ -16,6 +16,8 @@ workspace = true
 
 [features]
 sqlx-postgres = ["dep:sqlx", "dep:jiff-sqlx"]
+# OAuth client authentication for requests to an authorization server.
+client-auth = ["dep:baukit-config"]
 # Hidden hooks for the fuzz targets. Not a public API.
 fuzzing = []
 # Emits BffSessionFamily trace events from the browser session service. Tests
@@ -34,6 +36,7 @@ browser-session = [
 
 [dependencies]
 baukit-audit.workspace = true
+baukit-config = { workspace = true, optional = true }
 baukit-core = { workspace = true, features = ["capture"] }
 baukit-telemetry.workspace = true
 axum.workspace = true
@@ -66,7 +69,7 @@ baukit-audit = { path = "../baukit-audit", default-features = false, features = 
 baukit-trace = { path = "../baukit-trace" }
 proptest = "1.12.0"
 proptest-state-machine.workspace = true
-baukit-auth = { path = ".", features = ["browser-session"] }
+baukit-auth = { path = ".", features = ["browser-session", "client-auth"] }
 baukit-config = { path = "../baukit-config" }
 baukit-core = { path = "../baukit-core" }
 baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }

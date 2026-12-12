@@ -679,6 +679,63 @@ A rotated cookie that comes back is handled by time since the rotation:
 The TLA+ model in `models/BffSessionFamily/` covers the rotation and grace
 rules. Its README lists the lost-response cases that still log a user out.
 
+## OAuth client authentication
+
+The `client-auth` feature sends form requests to an authorization server and proves the client's
+identity with the method from the configuration. Use it for token, revocation and introspection
+endpoints.
+
+| `method` | Other setting | What it sends |
+|---|---|---|
+| `none` | none | `client_id` in the form |
+| `client_secret_basic` | `client_secret` | the form-encoded id and secret in the `Authorization` header |
+| `client_secret_post` | `client_secret` | `client_id` and `client_secret` in the form |
+| `client_assertion_file` | `path` | `client_id` and the JWT from the file in the form (RFC 7523) |
+
+`ClientAuth` is a field type for a product's configuration. A setting that the method does not use
+stops the process at startup. `client_secret` is a `LiveSecret`, so it follows its file in the
+secrets directory.
+
+```rust,no_run
+# #[cfg(feature = "client-auth")]
+# async fn example(auth: baukit_auth::client_auth::ClientAuth) -> Result<(), Box<dyn std::error::Error>> {
+use baukit_auth::client_auth::{OAuthClient, OAuthClientError};
+use baukit_egress::{EgressOptions, GuardedClient};
+use url::Url;
+
+let egress = GuardedClient::new("idp", EgressOptions::default().with_error_body_limit(4096)?)?;
+let client = OAuthClient::new(egress, "orders-api", auth)?;
+let token_endpoint = Url::parse("https://identity.example.com/token")?;
+
+match client.post_form(&token_endpoint, &[("grant_type", "client_credentials")]).await {
+    Ok(response) => drop(response.into_body()),
+    Err(OAuthClientError::Credential(fault)) => tracing::error!(%fault, "fix the configuration"),
+    Err(OAuthClientError::ClientRefused { status }) => tracing::error!(%status, "wrong credential"),
+    Err(error) => tracing::warn!(%error, "no token"),
+}
+# Ok(())
+# }
+```
+
+The egress client needs an error body limit, because the OAuth error code is in the body.
+
+When the server answers `invalid_client` to a secret, the client rereads the secret files and sends
+the request once more if the secret changed. Requests that the server refuses at the same time share
+the reread. An unchanged secret is not sent again, and neither is an assertion.
+
+`client_assertion_file` reads the file for each request, so a renewed token needs no reload. An
+expired assertion is not sent and gives `ClientAuthError::AssertionExpired`. The check compares the
+`exp` claim with the local clock and allows no difference. It does not verify the token; the server
+does that. A missing or broken file fails the first request that needs it, not the startup.
+
+The client sends `client_id` along with the assertion. RFC 7521 makes it optional because the subject
+of the assertion names the client. The subject of a Kubernetes token is the ServiceAccount and not the
+client id, so the request states both.
+
+If you read the server's discovery document, pass its `token_endpoint_auth_methods_supported` to
+`ClientAuth::check_supported` at startup. Without that list, RFC 8414 allows only
+`client_secret_basic`. `client_assertion_file` needs `private_key_jwt` in the list.
+
 ## ID tokens and secret comparisons
 
 Configure an ID-token verifier with `with_client_id("orders-web")`. ID tokens

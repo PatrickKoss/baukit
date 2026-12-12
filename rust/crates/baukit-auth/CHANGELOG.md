@@ -4,6 +4,8 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+- The `client-auth` feature adds `client_auth::ClientAuth`, the configured OAuth client authentication method (`none`, `client_secret_basic`, `client_secret_post` or `client_assertion_file`), and `client_auth::OAuthClient`, which sends authenticated form requests through a `GuardedClient`. It uses the current value of a `LiveSecret`, reads an assertion file for each request, refuses an expired assertion, and repeats a request once when the server refused a secret that has changed since.
+
 ## [0.44.0] - 2026-12-12
 
 ## [0.43.2] - 2026-12-12
