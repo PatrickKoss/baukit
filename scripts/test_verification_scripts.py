@@ -480,8 +480,7 @@ class ModelsStepTest(unittest.TestCase):
             )
 
         self.assertNotEqual(result.returncode, 0)
-        self.assertNotIn("install-deploy-tools", result.stdout + result.stderr)
-        self.assertIn("FAIL", result.stdout)
+        self.assertIn(f"missing {jar}; run scripts/install-deploy-tools.sh", result.stderr)
 
 
 FAKE_CARGO = """#!/bin/sh
