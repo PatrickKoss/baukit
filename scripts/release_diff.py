@@ -139,7 +139,7 @@ FORMATS: tuple[WireFormat, ...] = (
     WireFormat(
         "erasure receipt",
         "erasure",
-        rust=(rust_unit("baukit-erasure", "store::tests", "store_tests.rs"),),
+        rust=(rust_unit("baukit-erasure", "model::tests", "model_tests.rs"),),
         ts=(ts("api-runtime", "erasure.test.ts"), ts("data-contracts", "erasure.test.ts")),
     ),
     WireFormat(
