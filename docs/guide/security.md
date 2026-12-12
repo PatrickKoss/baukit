@@ -271,7 +271,7 @@ pub async fn guard_subject(
 ) -> Result<(), ErasureError>
 ```
 
-Source: `rust/crates/baukit-erasure/src/store.rs`. It returns `ErasureError::ProfileErased` for a
+Source: `rust/crates/baukit-erasure/src/postgres/mod.rs`. It returns `ErasureError::ProfileErased` for a
 session the fence rejects. `begin_guarded_write(subject, authenticated_at)` opens the transaction
 and calls it for you. The template's `backend/crates/<app>-postgres/src/lib.rs` calls
 `guard_subject` before it resolves the user. See [privacy](privacy.md).

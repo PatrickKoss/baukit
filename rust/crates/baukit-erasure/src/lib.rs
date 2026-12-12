@@ -5,10 +5,16 @@
 mod api;
 #[cfg(any(feature = "api-providers", feature = "keycloak"))]
 mod egress;
+mod hash;
 pub mod kernel;
 #[cfg(feature = "keycloak")]
 mod keycloak;
+#[cfg(feature = "test-support")]
+mod memory;
 mod metrics;
+mod model;
+mod port;
+mod postgres;
 mod store;
 mod trace;
 mod worker;
@@ -20,11 +26,15 @@ use std::{future::Future, pin::Pin, sync::Arc};
 pub use api::{ApiDeletionConfig, ClerkAccountDeleter, WorkOsAccountDeleter};
 #[cfg(feature = "keycloak")]
 pub use keycloak::{KeycloakAccountDeleter, KeycloakDeletionConfig};
+#[cfg(feature = "test-support")]
+pub use memory::{ErasureSnapshot, MemoryErasureService, MemoryErasureStore, MemoryUnitOfWork};
 pub use metrics::ERASURE_STEPS_TOTAL;
-pub use store::{
-    DynProductErasure, ErasureError, ErasureOutcome, ErasurePreflight, ErasureService,
-    ErasureState, IdentityRetention, PostgresErasureStore, ProductErasure, reject_fenced_subject,
+pub use model::{
+    DynProductErasure, ErasureError, ErasureOutcome, ErasurePreflight, ErasureState, ProductErasure,
 };
+pub use port::{ErasureAudit, ErasureStore, KeyReceipt, SagaStep};
+pub use postgres::{PgUnitOfWork, PostgresErasureStore, reject_fenced_subject};
+pub use store::{ErasureService, IdentityRetention, PostgresErasureService};
 pub use trace::{ErasureTrace, observe_deletion_status};
 pub use worker::IdentityDeletionHandler;
 pub use write_fence::{WriteFence, begin_fenced_write, with_write_fence};
@@ -38,6 +48,11 @@ pub const POSTGRES_REONBOARDING_MIGRATION_SQL: &str =
 /// aborts the job's status update.
 pub const POSTGRES_OPERATION_ID_GUARD_MIGRATION_SQL: &str =
     include_str!("../migrations/0003_erasure_operation_id_guard.sql");
+/// Reference migration to copy after 0003. Requeueing a failed identity job reopens its failed
+/// operation in the same transaction, and the migration reopens failed operations whose job is
+/// already pending or running.
+pub const POSTGRES_OPERATION_REQUEUE_MIGRATION_SQL: &str =
+    include_str!("../migrations/0004_erasure_operation_requeue.sql");
 /// Durable job identifier.
 pub const IDENTITY_DELETE_JOB_TYPE: &str = "identity.account.delete";
 
@@ -140,7 +155,7 @@ impl IdentityAccountDeleter for dyn DynIdentityAccountDeleter {
 pub mod internals {
     #[cfg(any(feature = "api-providers", feature = "keycloak"))]
     pub use crate::egress::{MissingUserDialect, body_says_missing, user_url};
-    pub use crate::store::REJECTED_SESSION_SQL;
+    pub use crate::postgres::REJECTED_SESSION_SQL;
     pub use crate::trace::observe_deletion_status_with;
     pub use crate::worker::parse_payload;
 }

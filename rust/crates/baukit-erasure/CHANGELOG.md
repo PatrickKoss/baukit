@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- Breaking: `ErasureService` drives the saga through the new `ErasureStore` port, with an associated `UnitOfWork` that the receipt, fence, lock and job calls share. `ErasureService<D, A, S>` takes the store last and defaults it to `PostgresErasureStore`; `PostgresErasureService<D, A, C>` names the PostgreSQL service with a clock. `ProductErasure::erase` takes `&mut PgUnitOfWork` instead of `&mut PgConnection`; call `work.connection()` for the transaction. `ProductErasure<U>` and `DynProductErasure<U>` take the unit of work type. `IdentityDeletionHandler` is generic over the store.
+- Breaking: completing a failed operation fails with `ErasureError::OperationFailed`, and the identity worker treats it as a permanent job error. A failed operation is one that no job will retry; requeueing its failed job reopens it.
+- Migration `0004_erasure_operation_requeue.sql` (`POSTGRES_OPERATION_REQUEUE_MIGRATION_SQL`), required. `PostgresJobStore::requeue_failed` on an `identity.account.delete` job returns the failed operation to pending in the same transaction, so the worker can complete it. The migration also returns failed operations to pending whose job is already pending or running.
+- Breaking: the `erasure_job_failed` trigger on `job_outbox` is required. It is the only writer of a failed operation, in the transaction that fails the job. The identity worker no longer fails the operation in its own statement, so a worker that dies before the job failure is recorded leaves the operation pending and the next attempt can complete it. A product that dropped the trigger recreates it with the statement in the README, because 0003 and 0004 replace only its function.
+- `MemoryErasureStore::requeue_failed_at` requeues a failed job and reopens its operation in one step. The store also fails a pending operation whose identity job a lease sweep failed.
+- `MemoryErasureStore`, `MemoryUnitOfWork` and `MemoryErasureService` (new feature `test-support`) keep the erasure rows in memory. `tests/adapter_vs_fake.rs` holds them equal to the PostgreSQL store on generated command streams.
+
 ## [0.43.1] - 2026-12-12
 
 ## [0.43.0] - 2026-12-11

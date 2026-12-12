@@ -2509,9 +2509,10 @@ struct ProductDeletion {
 impl baukit_erasure::ProductErasure for ProductDeletion {
     async fn erase(
         &self,
-        connection: &mut sqlx::PgConnection,
+        work: &mut baukit_erasure::PgUnitOfWork,
         subject: &str,
     ) -> Result<(), sqlx::Error> {
+        let connection = work.connection();
         assert_eq!(self.peer.calls(), self.expected_calls);
         let owner =
             Uuid::parse_str(subject).map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
@@ -3880,9 +3881,9 @@ async fn erasure_waits_for_product_writes_before_deleting_their_suite_jobs() -> 
         .await?;
     let pool = db.pool.clone();
     let erasure = tokio::spawn(async move {
-        let mut transaction = pool.begin().await?;
+        let mut transaction = baukit_erasure::PgUnitOfWork::new(pool.begin().await?);
         adapter.erase(&mut transaction, &owner.to_string()).await?;
-        transaction.commit().await
+        transaction.into_transaction().commit().await
     });
     wait_for_blocked_connection(&db.pool, blocker).await?;
     assert_eq!(
@@ -4019,9 +4020,9 @@ async fn unfenced_product_inserts_and_updates_cannot_enqueue_during_erasure() ->
         );
         let pool = db.pool.clone();
         let erasure = tokio::spawn(async move {
-            let mut transaction = pool.begin().await?;
+            let mut transaction = baukit_erasure::PgUnitOfWork::new(pool.begin().await?);
             adapter.erase(&mut transaction, &owner.to_string()).await?;
-            transaction.commit().await
+            transaction.into_transaction().commit().await
         });
         wait_for_blocked_connection(&db.pool, blocker).await?;
         assert_eq!(
