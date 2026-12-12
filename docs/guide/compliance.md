@@ -59,6 +59,21 @@ record of processing for a reviewer to judge.
 
 `[egress.<name>]` lists every outbound destination with its recipient, role (`subprocessor`,
 `own-infrastructure` or `third-party`), purpose, location and the data categories it receives.
+`callers` names the processes that open the connection, any of `api`, `worker` and `migration-job`:
+
+```toml
+[egress.bookkeeping]
+recipient = "Ledger Cloud"
+role = "subprocessor"
+purpose = "book the day's orders"
+location = "EU"
+data = ["purchase"]
+callers = ["worker"]
+```
+
+When two processes send different data to one recipient, write one entry per destination, each with
+its own `data` and `callers`.
+
 `[store]` holds the app store answers the tables cannot give: the account deletion URL, whether
 the app tracks users, and the iOS required-reason APIs it calls.
 
@@ -160,7 +175,9 @@ It reads `baukit.toml`, `data-inventory.toml`, `deploy/values.yaml`, the Network
 `deploy/gitops`, `backend/openapi.json` and `models/`. The file holds a context view and a container
 view in Mermaid, a data flow table with the control on each edge, the hosts, the network policies,
 the interfaces per OpenAPI tag and auth scheme, and the protocol models. A missing input shows as a
-line under `## Gaps`. Name the operator in `baukit.toml` to close the first gap:
+line under `## Gaps`. Each external call starts at the processes its `[egress.*]` entry names in
+`callers` and carries only the data of the entries that name that process. An entry without
+`callers` is a gap and gets no edge. Name the operator in `baukit.toml` to close the first gap:
 
 ```toml
 [architecture.operator]

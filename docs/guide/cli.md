@@ -472,6 +472,12 @@ edges they cover. The file holds a context view and a container view in Mermaid,
 data flows, hosts, network policies, interfaces and protocols. Runtime traces stay out, so the same
 inputs always give the same bytes.
 
+An external call starts at the processes that `callers` names in its `[egress.*]` entry: `api`,
+`worker` or `migration-job`. Entries with the same recipient and caller share one edge, and the edge
+carries only their data classes. An entry without `callers`, or with a process the product does not
+run, gets no edge for it and a line under `## Gaps`. Any other value fails the render and
+`baukit check data-inventory`.
+
 An input that is missing shows up under `## Gaps` instead of failing the render. Name who runs the
 product in `baukit.toml`; without it the context view shows `operator: TODO`:
 

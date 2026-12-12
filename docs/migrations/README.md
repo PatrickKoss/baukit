@@ -11,6 +11,13 @@ crates and packages your product uses.
    secrets are `LiveSecret`, which reloads without a restart. Set `config.secretDelivery: env` where an
    image cannot read files, and change the code that passes these secrets. See
    [secrets-reload.md](secrets-reload.md).
+3. Add `callers` to every `[egress.*]` entry of `data-inventory.toml`, with the processes that make the
+   call: `api`, `worker` or `migration-job`. The template's `oidc`, `idp`, `keycloak-admin`,
+   `mcp-introspection` and `hub` entries take `callers = ["api"]`. Until an entry has it,
+   `docs/architecture.md` lists a gap and shows no edge for the call. Bump the CLI first, because an
+   older one rejects the key. Then run `make architecture` and commit the file. The protocols table can
+   lose rows: `JobLease` without sign-in and worker, `MembershipCache` without sign-in, and `SuiteLink`
+   without an `[egress.suite-peer]` entry.
 
 ## Upgrading 0.34 to the next release
 
