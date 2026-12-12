@@ -1563,7 +1563,11 @@ set `Expires` 364 days ahead in every `security.txt`, then commit and deploy.
 test_tool = "nextest"
 timeout_multiplier = 3.0
 
-=== 101 backend/.config/nextest.toml
+=== 178 backend/.config/nextest.toml
+[[profile.default.overrides]]
+filter = 'binary(local_realm)'
+priority = 100
+
 [[profile.default.overrides]]
 filter = 'binary(postgres_outage) | binary(conformance)'
 priority = 50
@@ -3986,6 +3990,101 @@ async fn a_rotated_database_password_works_without_a_restart() -> Result<(), Box
     "product": "snapshot_app",
     "revision": 7
   }
+}
+
+=== 3376 backend/tests/local_realm.rs
+use std::{error::Error, path::PathBuf};
+
+use baukit_auth::IdentityVerifier;
+use baukit_config::{BaukitConfig, ConfigLoader, Environment};
+use baukit_erasure::IdentityAccountDeleter;
+use baukit_test::{KeycloakLogin, KeycloakTestContainer};
+use serde_json::Value;
+
+use snapshot_app_bin::AuthConfig;
+use snapshot_app_bin::AuthProvider;
+use snapshot_app_bin::ProductConfig;
+use snapshot_app_bin::auth_verifier;
+use snapshot_app_bin::identity_deleter;
+
+const STARTUP_BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
+
+const PRODUCT: &str = "snapshot-app";
+
+fn product_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..")
+}
+
+fn realm_export() -> Result<Value, Box<dyn Error>> {
+    let export = std::fs::read(product_root().join("keycloak/realm.json"))?;
+    Ok(serde_json::from_slice(&export)?)
+}
+
+fn registered_redirect(client_id: &str) -> Result<String, Box<dyn Error>> {
+    let realm = realm_export()?;
+    let redirect = realm
+        .get("clients")
+        .and_then(Value::as_array)
+        .ok_or("realm has no clients")?
+        .iter()
+        .find(|client| client.get("clientId").is_some_and(|id| id == client_id))
+        .and_then(|client| client.pointer("/redirectUris/0"))
+        .and_then(Value::as_str)
+        .ok_or("the sign-in client has no redirect")?;
+    Ok(redirect.trim_end_matches('*').to_owned())
+}
+
+async fn start_product_realm() -> Result<(KeycloakTestContainer, AuthConfig), Box<dyn Error>> {
+    let mut realm = realm_export()?;
+    realm
+        .as_object_mut()
+        .ok_or("realm export is not an object")?
+        .remove("loginTheme");
+    let keycloak = KeycloakTestContainer::start(PRODUCT, serde_json::to_vec(&realm)?).await?;
+    let config: BaukitConfig<ProductConfig> =
+        ConfigLoader::new("local-realm-test", Environment::Local)?
+            .local_file(product_root().join("config/local.toml"))
+            .without_dotenv()
+            .load()?;
+    let mut auth = config.product.auth;
+    assert!(auth.issuer.ends_with(&format!("/realms/{PRODUCT}")));
+    auth.issuer = keycloak.issuer();
+    Ok((keycloak, auth))
+}
+
+#[tokio::test]
+#[ignore = "requires Docker Keycloak"]
+async fn the_backend_service_account_deletes_a_user_of_the_local_realm()
+-> Result<(), Box<dyn Error>> {
+    let (keycloak, mut auth) = start_product_realm().await?;
+    assert_eq!(auth.provider, AuthProvider::Oidc);
+    auth.identity_admin_base_url = keycloak.base_url().to_owned();
+    let client_id = format!("{PRODUCT}-web");
+    let token = keycloak
+        .access_token(&KeycloakLogin {
+            client_id: &client_id,
+            redirect_uri: &registered_redirect(&client_id)?,
+            username: "test",
+            password: "development-password",
+            scope: "openid",
+        })
+        .await?;
+    let principal = auth_verifier(&auth, STARTUP_BUDGET)
+        .await?
+        .verify(&token)
+        .await?;
+    let subject = principal.subject().to_owned();
+    assert_eq!(keycloak.user_id("test").await?, Some(subject.clone()));
+
+    let deleter = identity_deleter(&auth, Environment::Local)?;
+    assert_eq!(deleter.delete_account(&subject).await, Ok(()));
+    assert_eq!(keycloak.user_id("test").await?, None);
+    assert_eq!(
+        deleter.delete_account(&subject).await,
+        Ok(()),
+        "a retried erasure must accept that the user is gone"
+    );
+    Ok(())
 }
 
 === 546 backend/tests/openapi_drift.rs

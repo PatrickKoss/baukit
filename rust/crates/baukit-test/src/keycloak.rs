@@ -8,6 +8,7 @@ use reqwest::{
     header::{COOKIE, LOCATION, SET_COOKIE},
     redirect::Policy,
 };
+use serde::Deserialize;
 use testcontainers::{
     ContainerAsync, GenericImage, ImageExt as _,
     core::{IntoContainerPort as _, WaitFor},
@@ -64,6 +65,11 @@ impl fmt::Debug for KeycloakLogin<'_> {
     }
 }
 
+#[derive(Deserialize)]
+struct RealmUser {
+    id: String,
+}
+
 impl KeycloakTestContainer {
     /// Starts Keycloak with `realm_json` imported as realm `realm`.
     ///
@@ -99,6 +105,12 @@ impl KeycloakTestContainer {
         })
     }
 
+    /// Returns Keycloak's root URL, which the admin API hangs off.
+    #[must_use]
+    pub fn base_url(&self) -> &str {
+        &self.base_url
+    }
+
     /// Returns the issuer Keycloak writes into tokens for the imported realm.
     #[must_use]
     pub fn issuer(&self) -> String {
@@ -125,6 +137,61 @@ impl KeycloakTestContainer {
         client_secret: &str,
     ) -> Result<(), KeycloakTestError> {
         let http = crate::test_http_client().timeout(REQUEST_TIMEOUT).build()?;
+        let token = self.admin_token(&http).await?;
+        let clients_url = format!("{}/admin/realms/{}/clients", self.base_url, self.realm);
+        let search = reqwest::Url::parse_with_params(&clients_url, [("clientId", client_id)])
+            .map_err(|_| KeycloakTestError::Login("admin URL is invalid"))?;
+        let clients: Vec<serde_json::Value> = http
+            .get(search)
+            .bearer_auth(&token)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        let unknown = || KeycloakTestError::UnknownClient(client_id.to_owned());
+        let mut client = clients
+            .into_iter()
+            .find(|client| client["clientId"] == client_id)
+            .ok_or_else(unknown)?;
+        let id = client["id"].as_str().ok_or_else(unknown)?.to_owned();
+        client["secret"] = client_secret.into();
+        http.put(format!("{clients_url}/{id}"))
+            .bearer_auth(&token)
+            .json(&client)
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(())
+    }
+
+    /// Looks a user up by exact username and returns its ID, the `sub` of its tokens.
+    ///
+    /// Returns `None` when the realm has no such user.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KeycloakTestError::Http`] when a request to Keycloak fails.
+    pub async fn user_id(&self, username: &str) -> Result<Option<String>, KeycloakTestError> {
+        let http = crate::test_http_client().timeout(REQUEST_TIMEOUT).build()?;
+        let token = self.admin_token(&http).await?;
+        let search = reqwest::Url::parse_with_params(
+            &format!("{}/admin/realms/{}/users", self.base_url, self.realm),
+            [("username", username), ("exact", "true")],
+        )
+        .map_err(|_| KeycloakTestError::Login("admin URL is invalid"))?;
+        let users: Vec<RealmUser> = http
+            .get(search)
+            .bearer_auth(token)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        Ok(users.into_iter().next().map(|user| user.id))
+    }
+
+    async fn admin_token(&self, http: &reqwest::Client) -> Result<String, KeycloakTestError> {
         let login: serde_json::Value = http
             .post(format!(
                 "{}/realms/master/protocol/openid-connect/token",
@@ -141,34 +208,10 @@ impl KeycloakTestContainer {
             .error_for_status()?
             .json()
             .await?;
-        let token = login["access_token"]
+        login["access_token"]
             .as_str()
-            .ok_or(KeycloakTestError::Login("admin login has no access token"))?;
-        let clients_url = format!("{}/admin/realms/{}/clients", self.base_url, self.realm);
-        let search = reqwest::Url::parse_with_params(&clients_url, [("clientId", client_id)])
-            .map_err(|_| KeycloakTestError::Login("admin URL is invalid"))?;
-        let clients: Vec<serde_json::Value> = http
-            .get(search)
-            .bearer_auth(token)
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
-        let unknown = || KeycloakTestError::UnknownClient(client_id.to_owned());
-        let mut client = clients
-            .into_iter()
-            .find(|client| client["clientId"] == client_id)
-            .ok_or_else(unknown)?;
-        let id = client["id"].as_str().ok_or_else(unknown)?.to_owned();
-        client["secret"] = client_secret.into();
-        http.put(format!("{clients_url}/{id}"))
-            .bearer_auth(token)
-            .json(&client)
-            .send()
-            .await?
-            .error_for_status()?;
-        Ok(())
+            .map(str::to_owned)
+            .ok_or(KeycloakTestError::Login("admin login has no access token"))
     }
 
     /// Signs a user in through the login form and returns the access token.

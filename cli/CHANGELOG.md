@@ -7,6 +7,7 @@
 - The new rule `rust-email-claim-unverified` fails `baukit check patterns` when a function reads the `email` claim of a `Principal` and never reads `email_verified`.
 - The protocols table of `docs/architecture.md` lists `JobLease` only for the processes that run jobs, `MembershipCache` only with sign-in, and `SuiteLink` only with an `[egress.suite-peer]` entry, between the callers and the peer apps. Run `make architecture` and commit the file.
 - `baukit new` copies PNG files of a template byte for byte, so the web template ships screenshot baselines.
+- Products with `--auth oidc` get `backend/tests/local_realm.rs`, which deletes a user of their own `keycloak/realm.json` through the backend's service account. Clerk and WorkOS products already had the file for their sign-in test.
 
 ## [0.44.0] - 2026-12-12
 

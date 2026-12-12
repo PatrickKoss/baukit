@@ -3736,7 +3736,7 @@ fn random_requests_fail_closed_without_server_errors() -> Result<(), Box<dyn Err
     Ok(())
 }
 
-=== 3622 backend/tests/local_realm.rs
+=== 3962 backend/tests/local_realm.rs
 use std::{error::Error, path::PathBuf};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -3745,7 +3745,10 @@ use baukit_config::{BaukitConfig, ConfigLoader, Environment};
 use baukit_test::{KeycloakLogin, KeycloakTestContainer};
 use serde_json::Value;
 
-use snapshot_app_bin::{AuthProvider, ProductConfig, auth_verifier};
+use snapshot_app_bin::AuthConfig;
+use snapshot_app_bin::AuthProvider;
+use snapshot_app_bin::ProductConfig;
+use snapshot_app_bin::auth_verifier;
 
 const STARTUP_BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -3753,6 +3756,29 @@ const PRODUCT: &str = "snapshot-app";
 
 fn product_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..")
+}
+
+fn realm_export() -> Result<Value, Box<dyn Error>> {
+    let export = std::fs::read(product_root().join("keycloak/realm.json"))?;
+    Ok(serde_json::from_slice(&export)?)
+}
+
+async fn start_product_realm() -> Result<(KeycloakTestContainer, AuthConfig), Box<dyn Error>> {
+    let mut realm = realm_export()?;
+    realm
+        .as_object_mut()
+        .ok_or("realm export is not an object")?
+        .remove("loginTheme");
+    let keycloak = KeycloakTestContainer::start(PRODUCT, serde_json::to_vec(&realm)?).await?;
+    let config: BaukitConfig<ProductConfig> =
+        ConfigLoader::new("local-realm-test", Environment::Local)?
+            .local_file(product_root().join("config/local.toml"))
+            .without_dotenv()
+            .load()?;
+    let mut auth = config.product.auth;
+    assert!(auth.issuer.ends_with(&format!("/realms/{PRODUCT}")));
+    auth.issuer = keycloak.issuer();
+    Ok((keycloak, auth))
 }
 
 fn token_claims(token: &str) -> Result<Value, Box<dyn Error>> {
@@ -3764,23 +3790,8 @@ fn token_claims(token: &str) -> Result<Value, Box<dyn Error>> {
 #[ignore = "requires Docker Keycloak"]
 async fn local_realm_issues_clerk_shaped_tokens_for_the_production_verifier()
 -> Result<(), Box<dyn Error>> {
-    let root = product_root();
-    let mut realm: Value =
-        serde_json::from_slice(&std::fs::read(root.join("keycloak/realm.json"))?)?;
-    realm
-        .as_object_mut()
-        .ok_or("realm export is not an object")?
-        .remove("loginTheme");
-    let keycloak = KeycloakTestContainer::start(PRODUCT, serde_json::to_vec(&realm)?).await?;
-    let config: BaukitConfig<ProductConfig> =
-        ConfigLoader::new("local-realm-test", Environment::Local)?
-            .local_file(root.join("config/local.toml"))
-            .without_dotenv()
-            .load()?;
-    let mut auth = config.product.auth;
+    let (keycloak, mut auth) = start_product_realm().await?;
     assert_eq!(auth.provider, AuthProvider::Clerk);
-    assert!(auth.issuer.ends_with(&format!("/realms/{PRODUCT}")));
-    auth.issuer = keycloak.issuer();
     auth.jwks_uri = Some(keycloak.jwks_uri());
     let token = keycloak
         .access_token(&KeycloakLogin {
