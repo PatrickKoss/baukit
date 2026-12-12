@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Breaking: managed data keys seal the link secrets and PKCE verifiers. `SuiteSettings::new`, `SuiteSettings::with_catalog`, `SuiteConfig::validate_for` and `SuiteServiceConfig::keys` take `ManagedKeys` instead of a `CredentialCipher`. `SuiteSecretRows` seals the rows again during a rotation. `EncryptedPayload` gains `ring`, and its `record_id` is no longer optional. `SuiteStoreError::DataKeyGone` and `SuiteServiceError::Keys` are new. Five new migrations add the rings, the foreign keys to the data keys and their indexes, and delete the links and link requests from before. See `docs/migrations/managed-data-keys.md`.
+- Breaking: the reseal of v1 secrets is gone, because the rotation covers every older key. `SuiteDeliveryService::reseal_legacy_secrets`, `SUITE_RESEAL_BATCH`, `LegacySecret`, `LegacySecretKind` and the fields `resealed_secrets` and `unreadable_secrets` of `SuiteCleanupOutcome` are removed.
 - Breaking: `PlatformConfig::receiver_secret`, `PlatformConfig::previous_receiver_secret` and the secrets `PlatformReceiver::new` takes are `LiveSecret`s. The receiver reads the pair on every request from one reload, so a rotation needs no restart. The previous secret may equal the current one, which is its value outside a rotation. An empty secret fails when the configuration loads.
 - Breaking: `HubClientConfig::client_auth` replaces `client_secret` and takes any `baukit_auth::client_auth::ClientAuth` but `none`. The old field sent the secret in the form, which is `client_secret_post`. The `platform` feature enables `baukit-auth/client-auth`. See `docs/migrations/oauth-client-auth.md`.
 - Breaking: `HubClientConfig::token` is a `LiveSecret`. Each request reads the current value, so a rotated service token needs no restart.

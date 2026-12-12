@@ -1,13 +1,16 @@
 use crate::domain::*;
 use crate::ports::*;
 pub use crate::{
-    SUITE_DELIVERY_PROBES_MIGRATION_SQL, SUITE_LOCK_ORDER_MIGRATION_SQL, SUITE_MIGRATION_SQL,
-    SUITE_RECORD_IDS_MIGRATION_SQL, SUITE_RUNTIME_MIGRATION_SQL,
+    SUITE_DATA_KEYS_MIGRATION_SQL, SUITE_DATA_KEYS_VALIDATE_MIGRATION_SQL,
+    SUITE_DELIVERY_PROBES_MIGRATION_SQL, SUITE_LINK_DATA_KEY_INDEX_MIGRATION_SQL,
+    SUITE_LOCK_ORDER_MIGRATION_SQL, SUITE_MIGRATION_SQL, SUITE_RECORD_IDS_MIGRATION_SQL,
+    SUITE_REQUEST_SECRET_DATA_KEY_INDEX_MIGRATION_SQL,
+    SUITE_REQUEST_VERIFIER_DATA_KEY_INDEX_MIGRATION_SQL, SUITE_RUNTIME_MIGRATION_SQL,
     SUITE_VALIDATE_LINK_CHECKS_MIGRATION_SQL,
 };
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{Connection as _, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 mod cleanup;
@@ -15,11 +18,20 @@ mod erasure;
 use cleanup::cleanup_in_transaction;
 mod outbox;
 mod probe;
-mod reseal;
+#[cfg(feature = "runtime")]
+mod secret_rows;
 pub use erasure::{PostgresSuiteErasure, SuiteErasureOwnerLookup};
+#[cfg(feature = "runtime")]
+pub use secret_rows::{SuiteSecretKind, SuiteSecretRows};
 mod rows;
 pub use outbox::PostgresSuiteEventOutbox;
 use rows::{CodeRow, DeliveryRow, InboxRow, LinkRow, RequestRow, same_microsecond};
+
+const DATA_KEY_CONSTRAINTS: [&str; 3] = [
+    "suite_links_secret_data_key",
+    "suite_link_requests_verifier_data_key",
+    "suite_link_requests_secret_data_key",
+];
 
 pub type SuiteTransaction = Transaction<'static, Postgres>;
 
@@ -94,8 +106,16 @@ pub(crate) fn storage(e: impl std::fmt::Display + std::any::Any) -> SuiteStoreEr
             _ => None,
         }
     });
+    let database = database.and_then(sqlx::Error::as_database_error);
+    if database.is_some_and(|error| {
+        error.is_foreign_key_violation()
+            && error
+                .constraint()
+                .is_some_and(|name| DATA_KEY_CONSTRAINTS.contains(&name))
+    }) {
+        return SuiteStoreError::DataKeyGone;
+    }
     if database
-        .and_then(sqlx::Error::as_database_error)
         .and_then(|error| error.code())
         .is_some_and(|code| matches!(code.as_ref(), "57014" | "55P03"))
     {
@@ -164,7 +184,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         lock_owner(tx, r.user_id).await?;
         sqlx::query(
             r#"UPDATE suite_link_requests SET consumed_at=$3, initiator_link_id=NULL,
-            secret_ciphertext=NULL, secret_nonce=NULL, secret_key_version=NULL, secret_record_id=NULL WHERE user_id=$1
+            secret_ciphertext=NULL, secret_nonce=NULL, secret_ring=NULL, secret_key_version=NULL, secret_record_id=NULL WHERE user_id=$1
             AND peer_app=$2
             AND consumed_at IS NULL"#,
         )
@@ -174,6 +194,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         .execute(&mut *tx)
         .await
         .map_err(storage)?;
+        let mut savepoint = tx.begin().await.map_err(storage)?;
         sqlx::query(
             r#"INSERT INTO suite_link_requests(id,
             user_id,
@@ -181,13 +202,14 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
             state_hash,
             verifier_ciphertext,
             verifier_nonce,
+            verifier_ring,
             verifier_key_version,
             verifier_record_id,
             client_state_nonce,
             return_url,
             expires_at,
             created_at)
-            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)"#,
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)"#,
         )
         .bind(r.id)
         .bind(r.user_id)
@@ -195,16 +217,17 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         .bind(r.state_hash.as_slice())
         .bind(&r.verifier.ciphertext)
         .bind(&r.verifier.nonce)
+        .bind(&r.verifier.ring)
         .bind(r.verifier.key_version)
         .bind(r.verifier.record_id)
         .bind(&r.client_state_nonce)
         .bind(&r.return_url)
         .bind(r.expires_at.to_sqlx())
         .bind(r.created_at.to_sqlx())
-        .execute(&mut *tx)
+        .execute(&mut *savepoint)
         .await
         .map_err(storage)?;
-        Ok(())
+        savepoint.commit().await.map_err(storage)
     }
     #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn find_request_by_state_hash(
@@ -212,8 +235,8 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         hash: [u8; 32],
     ) -> Result<Option<LinkRequest>, SuiteStoreError> {
         sqlx::query_as::<_, RequestRow>(r#"SELECT id, user_id, peer_app, state_hash, verifier_ciphertext, verifier_nonce,
-            verifier_key_version, verifier_record_id, client_state_nonce, return_url, link_id, initiator_link_id,
-            secret_ciphertext, secret_nonce, secret_key_version, secret_record_id, expires_at, consumed_at, created_at FROM suite_link_requests WHERE state_hash=$1"#)
+            verifier_ring, verifier_key_version, verifier_record_id, client_state_nonce, return_url, link_id, initiator_link_id,
+            secret_ciphertext, secret_nonce, secret_ring, secret_key_version, secret_record_id, expires_at, consumed_at, created_at FROM suite_link_requests WHERE state_hash=$1"#)
 .bind(hash.as_slice())
             .fetch_optional(&self.pool)
             .await
@@ -230,8 +253,8 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
     ) -> Result<Option<LinkRequest>, SuiteStoreError> {
         lock_owner(tx, owner).await?;
         sqlx::query_as::<_, RequestRow>(r#"SELECT id, user_id, peer_app, state_hash, verifier_ciphertext, verifier_nonce,
-            verifier_key_version, verifier_record_id, client_state_nonce, return_url, link_id, initiator_link_id,
-            secret_ciphertext, secret_nonce, secret_key_version, secret_record_id, expires_at, consumed_at, created_at FROM suite_link_requests WHERE id=$1 AND user_id=$2 FOR UPDATE"#)
+            verifier_ring, verifier_key_version, verifier_record_id, client_state_nonce, return_url, link_id, initiator_link_id,
+            secret_ciphertext, secret_nonce, secret_ring, secret_key_version, secret_record_id, expires_at, consumed_at, created_at FROM suite_link_requests WHERE id=$1 AND user_id=$2 FOR UPDATE"#)
 .bind(id)
 .bind(owner)
         .fetch_optional(&mut *tx)
@@ -248,7 +271,8 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         owner: Uuid,
         exchange: &PreparedExchange,
     ) -> Result<(), SuiteStoreError> {
-        let count = sqlx::query(r#"UPDATE suite_link_requests SET initiator_link_id=$3, secret_ciphertext=$4, secret_nonce=$5, secret_key_version=$6, secret_record_id=$7 WHERE id=$1 AND user_id=$2 AND consumed_at IS NULL AND initiator_link_id IS NULL"#)
+        let mut savepoint = tx.begin().await.map_err(storage)?;
+        let count = sqlx::query(r#"UPDATE suite_link_requests SET initiator_link_id=$3, secret_ciphertext=$4, secret_nonce=$5, secret_ring=$8, secret_key_version=$6, secret_record_id=$7 WHERE id=$1 AND user_id=$2 AND consumed_at IS NULL AND initiator_link_id IS NULL"#)
 .bind(id)
 .bind(owner)
 .bind(exchange.link_id)
@@ -256,11 +280,12 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
 .bind(&exchange.secret.nonce)
 .bind(exchange.secret.key_version)
 .bind(exchange.secret.record_id)
-            .execute(&mut *tx).await.map_err(storage)?.rows_affected();
+.bind(&exchange.secret.ring)
+            .execute(&mut *savepoint).await.map_err(storage)?.rows_affected();
         if count != 1 {
             return Err(SuiteStoreError::CodeInvalid);
         }
-        Ok(())
+        savepoint.commit().await.map_err(storage)
     }
     #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn replay_retry_after(
@@ -291,7 +316,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         let n = sqlx::query(
             r#"UPDATE suite_link_requests
             SET consumed_at=$3, initiator_link_id=NULL, secret_ciphertext=NULL,
-                secret_nonce=NULL, secret_key_version=NULL, secret_record_id=NULL
+                secret_nonce=NULL, secret_ring=NULL, secret_key_version=NULL, secret_record_id=NULL
             WHERE id=$1
             AND user_id=$2
             AND consumed_at IS NULL
@@ -460,7 +485,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         lock_owner(tx, owner).await?;
         sqlx::query_as::<_, LinkRow>(r#"SELECT id, user_id, peer_app, role, remote_link_id, remote_subject,
             remote_display_name, suite_subject, status, secret_ciphertext, secret_nonce,
-            secret_key_version, secret_record_id, sends, receives, share_xp, reward_mode, delivery_health,
+            secret_ring, secret_key_version, secret_record_id, sends, receives, share_xp, reward_mode, delivery_health,
             consecutive_failures, next_probe_at, failed_probes, last_delivery_at, last_failure_at, last_failure_code,
             last_received_at, created_at, updated_at, revoked_at FROM suite_links WHERE user_id=$1 AND peer_app=$2 AND status<>'revoked' ORDER BY id FOR UPDATE"#)
 .bind(owner)
@@ -476,6 +501,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         l: &SuiteLink,
     ) -> Result<(), SuiteStoreError> {
         lock_owner(tx, l.user_id).await?;
+        let mut savepoint = tx.begin().await.map_err(storage)?;
         sqlx::query(
             r#"INSERT INTO suite_links(id,
             user_id,
@@ -488,6 +514,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
             status,
             secret_ciphertext,
             secret_nonce,
+            secret_ring,
             secret_key_version,
             secret_record_id,
             sends,
@@ -497,7 +524,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
             delivery_health,
             created_at,
             updated_at)
-            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)"#,
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)"#,
         )
         .bind(l.id)
         .bind(l.user_id)
@@ -510,6 +537,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         .bind(l.status.as_str())
         .bind(&l.secret.ciphertext)
         .bind(&l.secret.nonce)
+        .bind(&l.secret.ring)
         .bind(l.secret.key_version)
         .bind(l.secret.record_id)
         .bind(&l.sends)
@@ -519,10 +547,10 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         .bind(l.delivery_health.as_str())
         .bind(l.created_at.to_sqlx())
         .bind(l.updated_at.to_sqlx())
-        .execute(&mut *tx)
+        .execute(&mut *savepoint)
         .await
         .map_err(storage)?;
-        Ok(())
+        savepoint.commit().await.map_err(storage)
     }
     #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn revoke_in_transaction(
@@ -546,7 +574,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         sqlx::query_as::<_, LinkRow>(
             r#"SELECT id, user_id, peer_app, role, remote_link_id, remote_subject,
             remote_display_name, suite_subject, status, secret_ciphertext, secret_nonce,
-            secret_key_version, secret_record_id, sends, receives, share_xp, reward_mode, delivery_health,
+            secret_ring, secret_key_version, secret_record_id, sends, receives, share_xp, reward_mode, delivery_health,
             consecutive_failures, next_probe_at, failed_probes, last_delivery_at, last_failure_at, last_failure_code,
             last_received_at, created_at, updated_at, revoked_at FROM suite_links WHERE id=$1"#,
         )
@@ -577,7 +605,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         sqlx::query_as::<_, LinkRow>(
             r#"SELECT id, user_id, peer_app, role, remote_link_id, remote_subject,
             remote_display_name, suite_subject, status, secret_ciphertext, secret_nonce,
-            secret_key_version, secret_record_id, sends, receives, share_xp, reward_mode, delivery_health,
+            secret_ring, secret_key_version, secret_record_id, sends, receives, share_xp, reward_mode, delivery_health,
             consecutive_failures, next_probe_at, failed_probes, last_delivery_at, last_failure_at, last_failure_code,
             last_received_at, created_at, updated_at, revoked_at FROM suite_links WHERE id=$1 AND user_id=$2"#,
         )
@@ -593,7 +621,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
     async fn list_links(&self, owner: Uuid) -> Result<Vec<SuiteLink>, SuiteStoreError> {
         sqlx::query_as::<_, LinkRow>(r#"SELECT id, user_id, peer_app, role, remote_link_id, remote_subject,
             remote_display_name, suite_subject, status, secret_ciphertext, secret_nonce,
-            secret_key_version, secret_record_id, sends, receives, share_xp, reward_mode, delivery_health,
+            secret_ring, secret_key_version, secret_record_id, sends, receives, share_xp, reward_mode, delivery_health,
             consecutive_failures, next_probe_at, failed_probes, last_delivery_at, last_failure_at, last_failure_code,
             last_received_at, created_at, updated_at, revoked_at FROM suite_links WHERE user_id=$1 AND status<>'revoked' ORDER BY created_at,id"#)
 .bind(owner)
@@ -622,7 +650,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
             AND status<>'revoked'
             RETURNING id, user_id, peer_app, role, remote_link_id, remote_subject,
             remote_display_name, suite_subject, status, secret_ciphertext, secret_nonce,
-            secret_key_version, secret_record_id, sends, receives, share_xp, reward_mode, delivery_health,
+            secret_ring, secret_key_version, secret_record_id, sends, receives, share_xp, reward_mode, delivery_health,
             consecutive_failures, next_probe_at, failed_probes, last_delivery_at, last_failure_at, last_failure_code,
             last_received_at, created_at, updated_at, revoked_at"#,
         )
@@ -655,7 +683,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
             AND status='active'
             RETURNING id, user_id, peer_app, role, remote_link_id, remote_subject,
             remote_display_name, suite_subject, status, secret_ciphertext, secret_nonce,
-            secret_key_version, secret_record_id, sends, receives, share_xp, reward_mode, delivery_health,
+            secret_ring, secret_key_version, secret_record_id, sends, receives, share_xp, reward_mode, delivery_health,
             consecutive_failures, next_probe_at, failed_probes, last_delivery_at, last_failure_at, last_failure_code,
             last_received_at, created_at, updated_at, revoked_at"#)
 .bind(id)
@@ -883,26 +911,6 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         self.commit_transaction(tx).await?;
         Ok(outcome)
     }
-    #[tracing::instrument(skip_all, err(level = "warn"))]
-    async fn legacy_secrets_in_transaction(
-        &self,
-        tx: &mut sqlx::PgConnection,
-        kind: LegacySecretKind,
-        after: Uuid,
-        limit: u32,
-    ) -> Result<Vec<LegacySecret>, SuiteStoreError> {
-        reseal::lock_legacy_secrets(tx, kind, after, limit).await
-    }
-    #[tracing::instrument(skip_all, err(level = "warn"))]
-    async fn reseal_secret_in_transaction(
-        &self,
-        tx: &mut sqlx::PgConnection,
-        kind: LegacySecretKind,
-        row_id: Uuid,
-        sealed: &EncryptedPayload,
-    ) -> Result<bool, SuiteStoreError> {
-        reseal::store_resealed_secret(tx, kind, row_id, sealed).await
-    }
 }
 
 pub(crate) async fn links_for_erasure(
@@ -912,7 +920,7 @@ pub(crate) async fn links_for_erasure(
     let rows = sqlx::query_as::<_, LinkRow>(
         r#"SELECT id, user_id, peer_app, role, remote_link_id, remote_subject,
             remote_display_name, suite_subject, status, secret_ciphertext, secret_nonce,
-            secret_key_version, secret_record_id, sends, receives, share_xp, reward_mode, delivery_health,
+            secret_ring, secret_key_version, secret_record_id, sends, receives, share_xp, reward_mode, delivery_health,
             consecutive_failures, next_probe_at, failed_probes, last_delivery_at, last_failure_at, last_failure_code,
             last_received_at, created_at, updated_at, revoked_at FROM suite_links
             WHERE user_id=$1 AND (status IN ('active','needs_attention') OR (status='revoked'

@@ -151,7 +151,7 @@ class TraceE2eRevertTest(unittest.TestCase):
         self.assertIn("if false && members.epoch(&key) != started {", reverted)
 
     def test_suite_link_revert_prepares_a_new_link_for_every_complete(self) -> None:
-        stored = "request.exchange.clone())"
+        stored = "if let Some(exchange) = &request.exchange {"
         guard = "AND consumed_at IS NULL AND initiator_link_id IS NULL"
         self.assertIn(stored, (ROOT / "rust" / LINK).read_text())
         self.assertIn(guard, (ROOT / "rust" / SUITE_STORE).read_text())

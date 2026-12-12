@@ -6,7 +6,7 @@ use crate::domain::*;
 use crate::ports::*;
 use baukit_core::clock::Clock;
 use baukit_core::rng::SecretRng;
-use baukit_credential_vault::CredentialCipher;
+use baukit_credential_vault::managed::{ManagedKeyError, ManagedKeys, PostgresKeyRingStore};
 use baukit_events::IngestOutcome;
 use baukit_ratelimit::{Quota, RateLimitStore};
 use baukit_telemetry::MetricLabel;
@@ -15,7 +15,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use super::types::*;
-use crate::secret_cipher::SecretCipher;
+use crate::secrets::{LINK_SECRET, SuiteSecrets};
 
 #[path = "delivery.rs"]
 mod delivery;
@@ -27,14 +27,11 @@ mod ingest;
 mod link;
 #[path = "link_trace.rs"]
 pub(crate) mod link_trace;
-#[path = "reseal.rs"]
-pub(crate) mod reseal;
 pub use delivery::SuiteDeliveryService;
 pub use erasure::{SuiteErasureNotificationService, erase_with_suite};
 pub use ingest::{IngestResult, NoSuiteApplier, SignedHeaders, SuiteIngestService};
 pub use link::SuiteLinkService;
 pub use link_trace::{SuiteLinkTrace, SuiteLinkTraceError};
-pub use reseal::SUITE_RESEAL_BATCH;
 
 #[derive(Debug, Error)]
 pub enum SuiteServiceError {
@@ -62,6 +59,8 @@ pub enum SuiteServiceError {
     RateLimited(u64),
     #[error("suite credentials could not be processed")]
     Cipher,
+    #[error("suite data keys are unavailable")]
+    Keys(#[from] ManagedKeyError),
     #[error("suite rate limiter is unavailable")]
     RateLimiter,
 }
@@ -96,9 +95,12 @@ impl SuiteServiceError {
             Self::Store(SuiteStoreError::LinkRevoked) => SuiteErrorCode::SuiteLinkRevoked,
             Self::Cipher
             | Self::RateLimiter
-            | Self::Store(SuiteStoreError::Storage(_) | SuiteStoreError::Timeout) => {
-                SuiteErrorCode::InternalError
-            }
+            | Self::Keys(_)
+            | Self::Store(
+                SuiteStoreError::Storage(_)
+                | SuiteStoreError::Timeout
+                | SuiteStoreError::DataKeyGone,
+            ) => SuiteErrorCode::InternalError,
         }
     }
 }
@@ -127,7 +129,7 @@ pub struct SuiteContext<P: SuitePorts> {
     pub identities: Arc<P::Identities>,
     pub clock: Arc<P::Clock>,
     pub secret_rng: Arc<P::SecretRng>,
-    cipher: SecretCipher,
+    secrets: SuiteSecrets,
     link_trace: SuiteLinkTrace,
     pub initial_replay_days: u32,
     pub share_xp: bool,
@@ -148,7 +150,7 @@ where
             identities: Arc::clone(&self.identities),
             clock: Arc::clone(&self.clock),
             secret_rng: Arc::clone(&self.secret_rng),
-            cipher: self.cipher.clone(),
+            secrets: self.secrets.clone(),
             link_trace: self.link_trace.clone(),
             initial_replay_days: self.initial_replay_days,
             share_xp: self.share_xp,
@@ -205,7 +207,7 @@ impl<P: SuitePorts> SuiteContext<P> {
             identities: dependencies.identities,
             clock: Arc::new(dependencies.clock),
             secret_rng: Arc::new(dependencies.secret_rng),
-            cipher: SecretCipher::new(config.cipher),
+            secrets: SuiteSecrets::new(config.keys),
             link_trace: SuiteLinkTrace::disabled(),
             initial_replay_days: config.initial_replay_days,
             share_xp: config.share_xp,
@@ -215,6 +217,25 @@ impl<P: SuitePorts> SuiteContext<P> {
     #[must_use]
     pub fn with_link_trace(self, link_trace: SuiteLinkTrace) -> Self {
         Self { link_trace, ..self }
+    }
+    /// Opens the secret of `link`, and reads the link again when its key is gone.
+    async fn link_secret(&self, link: &SuiteLink) -> Result<Vec<u8>, SuiteServiceError> {
+        if let Some(secret) = self
+            .secrets
+            .open(link.id, LINK_SECRET, &link.secret)
+            .await?
+        {
+            return Ok(secret);
+        }
+        let link = self
+            .store
+            .find_link(link.id)
+            .await?
+            .ok_or(SuiteStoreError::NotFound)?;
+        self.secrets
+            .open(link.id, LINK_SECRET, &link.secret)
+            .await?
+            .ok_or(SuiteServiceError::Cipher)
     }
     async fn limit(&self, key: &str, count: u32) -> Result<(), SuiteServiceError> {
         let quota = Quota::new(
@@ -261,7 +282,8 @@ pub struct SuiteDependencies<P: SuitePorts> {
 }
 
 pub struct SuiteServiceConfig {
-    pub cipher: Option<CredentialCipher>,
+    /// Keys of the suite ring. `None` without configured peers.
+    pub keys: Option<ManagedKeys<PostgresKeyRingStore>>,
     pub initial_replay_days: u32,
     pub share_xp: bool,
 }

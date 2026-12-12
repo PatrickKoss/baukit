@@ -36,7 +36,6 @@ pub(super) async fn cleanup_in_transaction(
         revoked_links,
         unused_links,
         terminal_jobs,
-        ..SuiteCleanupOutcome::default()
     })
 }
 

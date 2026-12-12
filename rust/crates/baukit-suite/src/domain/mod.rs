@@ -66,9 +66,12 @@ pub const SUITE_CONNECTION_TEST_TYPE: &str = "suite.connection.tested";
 pub struct EncryptedPayload {
     pub ciphertext: Vec<u8>,
     pub nonce: Vec<u8>,
+    /// Ring of the managed data key that sealed the payload.
+    pub ring: String,
+    /// Version of that data key.
     pub key_version: i32,
-    /// Vault v2 record id. `None` marks a v1 payload written before record ids existed.
-    pub record_id: Option<Uuid>,
+    /// Vault v2 record id.
+    pub record_id: Uuid,
 }
 
 macro_rules! string_enum {

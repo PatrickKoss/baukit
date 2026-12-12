@@ -1,11 +1,14 @@
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use baukit_credential_vault::managed::RingKeys;
 use jiff::SignedDuration;
 use sha2::{Digest as _, Sha256};
+use tokio::sync::Mutex;
 use url::Url;
 
 use super::link_trace::Step;
 use super::*;
 use crate::adapters::postgres::SuiteTransaction;
+use crate::secrets::{PKCE_VERIFIER, seal};
 
 pub struct SuiteLinkService<P: SuitePorts> {
     pub(super) context: Arc<SuiteContext<P>>,
@@ -49,7 +52,7 @@ impl<P: SuitePorts> SuiteLinkService<P> {
     ///
     /// `Protocol(PeerUnknown | Disabled)` for an unknown or inactive peer, `Protocol(ReturnUrlInvalid)`
     /// for a disallowed return URL, `Protocol(PayloadInvalid)` for an empty, oversized or control-char
-    /// state nonce, `Cipher` when the PKCE verifier does not encrypt, `PayloadInvalid` for an
+    /// state nonce, `Cipher` or `Keys` when the PKCE verifier does not seal, `PayloadInvalid` for an
     /// unparsable peer web URL, and `Store` when persisting the request fails.
     #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn start(
@@ -62,18 +65,15 @@ impl<P: SuitePorts> SuiteLinkService<P> {
         let state = random_secret(&*self.context.secret_rng)?;
         let verifier = random_secret(&*self.context.secret_rng)?;
         let id = Uuid::now_v7();
-        let request = LinkRequest {
+        let state_hash = hash(&state);
+        let request = |verifier| LinkRequest {
             id,
             user_id: user.id,
-            peer_app: input.peer_app,
-            state_hash: hash(&state),
-            verifier: self
-                .context
-                .cipher
-                .encrypt(id, "pkce_verifier", verifier.as_bytes())
-                .map_err(|_| SuiteServiceError::Cipher)?,
-            client_state_nonce: input.state_nonce,
-            return_url: input.return_url,
+            peer_app: input.peer_app.clone(),
+            state_hash,
+            verifier,
+            client_state_nonce: input.state_nonce.clone(),
+            return_url: input.return_url.clone(),
             link_id: None,
             exchange: None,
             expires_at: now + SignedDuration::from_secs(SUITE_REQUEST_LIFETIME_SECONDS),
@@ -93,24 +93,29 @@ impl<P: SuitePorts> SuiteLinkService<P> {
                     "code_challenge",
                     &pkce_challenge(&verifier).map_err(|_| SuiteServiceError::PayloadInvalid)?,
                 );
-            if let Some(subject) = user.suite_subject {
-                pairs.append_pair("hint", &hint_for(&subject));
+            if let Some(subject) = &user.suite_subject {
+                pairs.append_pair("hint", &hint_for(subject));
                 if let Some((domain, _)) = subject.split_once('|') {
                     pairs.append_pair("hint_domain", domain);
                 }
             }
         }
         let mut tx = self.context.store.begin_transaction().await?;
+        let connection = Mutex::new(&mut tx);
         self.context
-            .store
-            .create_request_in_transaction(&mut tx, &request, now)
+            .secrets
+            .store(async |keys| {
+                let request = request(seal(&keys, id, PKCE_VERIFIER, verifier.as_bytes())?);
+                let mut connection = connection.lock().await;
+                let store = &self.context.store;
+                Ok(store
+                    .create_request_in_transaction(&mut connection, &request, now)
+                    .await?)
+            })
             .await?;
         let step = self.context.link_trace.step();
         self.context.store.commit_transaction(tx).await?;
-        self.context
-            .link_trace
-            .started(step, &request.state_hash)
-            .await;
+        self.context.link_trace.started(step, &state_hash).await;
         Ok(LinkStartResponse {
             request_id: id,
             authorize_url: url.into(),
@@ -141,8 +146,7 @@ impl<P: SuitePorts> SuiteLinkService<P> {
     ///
     /// `Protocol(NotFound | CodeInvalid | AccountMismatch | Disabled | PeerUnknown)` for a missing,
     /// expired or revoked request, a malformed code, a peer 422 or 409, mismatched accounts or an
-    /// inactive peer, `Cipher` when a secret does not encrypt or decrypt, `PayloadInvalid` when the
-    /// link secret is not 32 bytes, `PeerUnreachable` when the peer exchange fails or answers with an
+    /// inactive peer, `Cipher` or `Keys` when a secret does not seal or open, `PeerUnreachable` when the peer exchange fails or answers with an
     /// invalid response, and `Store` when persistence, replay or the identity lookup fails.
     #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn complete(
@@ -174,30 +178,19 @@ impl<P: SuitePorts> SuiteLinkService<P> {
         }
         let request = request.ok_or(LinkProtocolError::NotFound)?;
         let peer = self.context.active_peer(&request.peer_app)?;
-        let verifier = self.pkce_verifier(&request)?;
-        let prepared = self
-            .prepared_exchange(&mut tx, id, user.id, request.exchange.clone())
-            .await?;
+        let verifier = self.pkce_verifier(&request).await?;
+        let (link_id, secret) = self.prepared_exchange(&mut tx, &request).await?;
         let trace = &self.context.link_trace;
         let step = trace.step();
         self.context.store.commit_transaction(tx).await?;
-        let completer = trace
-            .prepared(step, &request.state_hash, prepared.link_id)
-            .await;
-        let secret = URL_SAFE_NO_PAD.encode(
-            self.context
-                .cipher
-                .decrypt(id, "link_secret", &prepared.secret)
-                .map_err(|_| SuiteServiceError::Cipher)?,
-        );
-        let link_id = prepared.link_id;
+        let completer = trace.prepared(step, &request.state_hash, link_id).await;
         let identity = self.context.identities.identity(user.id).await?;
         let exchange = ExchangeRequest {
             client: self.context.registry.own().id.clone(),
             code,
             code_verifier: verifier,
             initiator_link_id: link_id,
-            link_secret: secret.clone(),
+            link_secret: URL_SAFE_NO_PAD.encode(&secret),
             initiator_subject: identity.subject,
             initiator_suite_subject: user.suite_subject.clone(),
             initiator_display_name: identity.display_name,
@@ -210,7 +203,7 @@ impl<P: SuitePorts> SuiteLinkService<P> {
             response.suite_subject.as_deref(),
         )
         .map_err(|_| LinkProtocolError::AccountMismatch)?;
-        let link = self.new_link(NewLink {
+        let link = NewLink {
             id: link_id,
             owner: user.id,
             peer,
@@ -221,7 +214,7 @@ impl<P: SuitePorts> SuiteLinkService<P> {
             shared,
             secret,
             now,
-        })?;
+        };
         let (link, step) = self
             .persist_completed(&user, id, &request.peer_app, &link, now)
             .await?;
@@ -255,41 +248,49 @@ impl<P: SuitePorts> SuiteLinkService<P> {
     async fn prepared_exchange(
         &self,
         tx: &mut SuiteTransaction,
-        id: Uuid,
-        owner: Uuid,
-        existing: Option<PreparedExchange>,
-    ) -> Result<PreparedExchange, SuiteServiceError> {
-        let prepared = match existing {
-            Some(exchange) => exchange,
-            None => {
-                let mut secret = [0_u8; 32];
-                self.context
-                    .secret_rng
-                    .fill_secret(&mut secret)
-                    .map_err(|_| SuiteServiceError::Cipher)?;
+        request: &LinkRequest,
+    ) -> Result<(Uuid, Vec<u8>), SuiteServiceError> {
+        if let Some(exchange) = &request.exchange {
+            let secrets = &self.context.secrets;
+            let secret = secrets.open(request.id, LINK_SECRET, &exchange.secret);
+            let secret = secret.await?.ok_or(SuiteServiceError::Cipher)?;
+            return Ok((exchange.link_id, secret));
+        }
+        let link_id = Uuid::now_v7();
+        let mut secret = [0_u8; 32];
+        self.context
+            .secret_rng
+            .fill_secret(&mut secret)
+            .map_err(|_| SuiteServiceError::Cipher)?;
+        let connection = Mutex::new(tx);
+        self.context
+            .secrets
+            .store(async |keys| {
                 let exchange = PreparedExchange {
-                    link_id: Uuid::now_v7(),
-                    secret: self
-                        .context
-                        .cipher
-                        .encrypt(id, "link_secret", &secret)
-                        .map_err(|_| SuiteServiceError::Cipher)?,
+                    link_id,
+                    secret: seal(&keys, request.id, LINK_SECRET, &secret)?,
                 };
-                self.context
-                    .store
-                    .prepare_exchange_in_transaction(tx, id, owner, &exchange)
-                    .await?;
-                exchange
-            }
-        };
-        Ok(prepared)
+                let mut connection = connection.lock().await;
+                let store = &self.context.store;
+                Ok(store
+                    .prepare_exchange_in_transaction(
+                        &mut connection,
+                        request.id,
+                        request.user_id,
+                        &exchange,
+                    )
+                    .await?)
+            })
+            .await?;
+        Ok((link_id, secret.to_vec()))
     }
-    fn pkce_verifier(&self, request: &LinkRequest) -> Result<String, SuiteServiceError> {
+    async fn pkce_verifier(&self, request: &LinkRequest) -> Result<String, SuiteServiceError> {
         let verifier = self
             .context
-            .cipher
-            .decrypt(request.id, "pkce_verifier", &request.verifier)
-            .map_err(|_| SuiteServiceError::Cipher)?;
+            .secrets
+            .open(request.id, PKCE_VERIFIER, &request.verifier)
+            .await?
+            .ok_or(SuiteServiceError::Cipher)?;
         String::from_utf8(verifier).map_err(|_| SuiteServiceError::Cipher)
     }
     /// The link a consumed request already created. A revoked one is not found.
@@ -316,7 +317,7 @@ impl<P: SuitePorts> SuiteLinkService<P> {
         user: &SuiteUser,
         id: Uuid,
         peer_app: &str,
-        link: &SuiteLink,
+        link: &NewLink<'_>,
         now: Timestamp,
     ) -> Result<(SuiteLink, Step), SuiteServiceError> {
         let mut tx = self.context.store.begin_transaction().await?;
@@ -338,12 +339,12 @@ impl<P: SuitePorts> SuiteLinkService<P> {
             .store
             .consume_request_in_transaction(&mut tx, id, user.id, now)
             .await?;
-        self.replace(&mut tx, link, now).await?;
+        let link = self.replace(&mut tx, link, now).await?;
         self.context
             .store
             .record_request_link_in_transaction(&mut tx, id, user.id, link.id)
             .await?;
-        self.initial_replay(&mut tx, link, now).await?;
+        self.initial_replay(&mut tx, &link, now).await?;
         let persisted = self
             .context
             .store
@@ -459,7 +460,7 @@ impl<P: SuitePorts> SuiteLinkService<P> {
     ///
     /// `PayloadInvalid` for an oversized client id or invalid request, `Protocol` for an inactive
     /// peer, an invalid code or mismatched accounts, `RateLimited` or `RateLimiter` after repeated
-    /// failures for the peer, `Cipher` when the secret does not encrypt, and `Store` when persistence fails.
+    /// failures for the peer, `Cipher` or `Keys` when the secret does not seal, and `Store` when persistence fails.
     #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn exchange(
         &self,
@@ -537,7 +538,10 @@ impl<P: SuitePorts> SuiteLinkService<P> {
         let ExchangeDecision::CreateLink { suite_subject } = decision else {
             return Err(LinkProtocolError::CodeInvalid.into());
         };
-        let link = self.new_link(NewLink {
+        let secret = URL_SAFE_NO_PAD
+            .decode(input.link_secret)
+            .map_err(|_| SuiteServiceError::PayloadInvalid)?;
+        let link = NewLink {
             id: Uuid::now_v7(),
             owner: code.user_id,
             peer,
@@ -546,10 +550,10 @@ impl<P: SuitePorts> SuiteLinkService<P> {
             remote_subject: input.initiator_subject,
             display_name: input.initiator_display_name,
             shared: suite_subject,
-            secret: input.link_secret,
+            secret,
             now,
-        })?;
-        self.replace(&mut tx, &link, now).await?;
+        };
+        let link = self.replace(&mut tx, &link, now).await?;
         self.context
             .store
             .consume_code_in_transaction(&mut tx, code.code_hash, link.id, now)
@@ -565,71 +569,40 @@ impl<P: SuitePorts> SuiteLinkService<P> {
             identity.display_name,
         ))
     }
-    fn new_link(&self, i: NewLink<'_>) -> Result<SuiteLink, SuiteServiceError> {
-        let raw = URL_SAFE_NO_PAD
-            .decode(i.secret)
-            .map_err(|_| SuiteServiceError::PayloadInvalid)?;
-        if raw.len() != 32 {
-            return Err(SuiteServiceError::PayloadInvalid);
-        }
-        Ok(SuiteLink {
-            id: i.id,
-            user_id: i.owner,
-            peer_app: i.peer.metadata.id.clone(),
-            role: i.role,
-            remote_link_id: i.remote_id,
-            remote_subject: i.remote_subject,
-            remote_display_name: i.display_name,
-            suite_subject: i.shared,
-            status: LinkStatus::Active,
-            secret: self
-                .context
-                .cipher
-                .encrypt(i.id, "link_secret", &raw)
-                .map_err(|_| SuiteServiceError::Cipher)?,
-            sends: i.peer.sends.clone(),
-            receives: i.peer.receives.clone(),
-            share_xp: true,
-            reward_mode: RewardMode::Native,
-            delivery_health: DeliveryHealth::Healthy,
-            consecutive_failures: 0,
-            next_probe_at: None,
-            failed_probes: 0,
-            last_delivery_at: None,
-            last_failure_at: None,
-            last_failure_code: None,
-            last_received_at: None,
-            created_at: i.now,
-            updated_at: i.now,
-            revoked_at: None,
-        })
-    }
     async fn replace(
         &self,
         tx: &mut sqlx::PgConnection,
-        link: &SuiteLink,
+        link: &NewLink<'_>,
         now: Timestamp,
-    ) -> Result<(), SuiteServiceError> {
+    ) -> Result<SuiteLink, SuiteServiceError> {
         if let Some(old) = self
             .context
             .store
-            .active_link_for_update(tx, link.user_id, &link.peer_app)
+            .active_link_for_update(tx, link.owner, &link.peer.metadata.id)
             .await?
         {
             self.context
                 .store
-                .revoke_in_transaction(tx, link.user_id, old.id, now)
+                .revoke_in_transaction(tx, link.owner, old.id, now)
                 .await?;
             self.context
                 .outbox
                 .enqueue_revoke_in_transaction(tx, old.id)
                 .await?;
         }
+        let connection = Mutex::new(tx);
         self.context
-            .store
-            .insert_link_in_transaction(tx, link)
-            .await?;
-        Ok(())
+            .secrets
+            .store(async |keys| {
+                let link = link.seal(&keys)?;
+                let mut connection = connection.lock().await;
+                self.context
+                    .store
+                    .insert_link_in_transaction(&mut connection, &link)
+                    .await?;
+                Ok(link)
+            })
+            .await
     }
     async fn initial_replay(
         &self,
@@ -747,8 +720,39 @@ struct NewLink<'a> {
     remote_subject: String,
     display_name: Option<String>,
     shared: Option<String>,
-    secret: String,
+    secret: Vec<u8>,
     now: Timestamp,
+}
+impl NewLink<'_> {
+    fn seal(&self, keys: &RingKeys) -> Result<SuiteLink, SuiteServiceError> {
+        Ok(SuiteLink {
+            id: self.id,
+            user_id: self.owner,
+            peer_app: self.peer.metadata.id.clone(),
+            role: self.role,
+            remote_link_id: self.remote_id,
+            remote_subject: self.remote_subject.clone(),
+            remote_display_name: self.display_name.clone(),
+            suite_subject: self.shared.clone(),
+            status: LinkStatus::Active,
+            secret: seal(keys, self.id, LINK_SECRET, &self.secret)?,
+            sends: self.peer.sends.clone(),
+            receives: self.peer.receives.clone(),
+            share_xp: true,
+            reward_mode: RewardMode::Native,
+            delivery_health: DeliveryHealth::Healthy,
+            consecutive_failures: 0,
+            next_probe_at: None,
+            failed_probes: 0,
+            last_delivery_at: None,
+            last_failure_at: None,
+            last_failure_code: None,
+            last_received_at: None,
+            created_at: self.now,
+            updated_at: self.now,
+            revoked_at: None,
+        })
+    }
 }
 fn exchange_response(
     link: &SuiteLink,
