@@ -39,6 +39,28 @@ options are not part of `baukit_config::BaukitConfig`. Your product builds
 To limit a whole deployment to known hosts, set `BAUKIT_EGRESS_ALLOWED_HOSTS`. See
 [the EU-only profile](tr-03161.md#keep-backend-traffic-in-the-eu).
 
+## Open a raw tunnel or a local socket
+
+A proxy that accepts HTTP `CONNECT` forwards bytes it cannot read, so it needs a TCP
+stream instead of a response. `GuardedConnector` applies the same allowlists, policy, DNS
+pinning and circuit breaker, dials the destination itself and returns the stream:
+
+```rust,ignore
+use baukit_egress::{EgressOptions, GuardedConnector};
+
+let connector = GuardedConnector::new("registry", EgressOptions::default())?;
+let mut upstream = connector.connect_tunnel(&Url::parse("https://registry.example.com:443")?).await?;
+tokio::io::copy_bidirectional(&mut downstream, &mut upstream).await?;
+```
+
+The connector limits the lookup and the connect. The caller limits how long the tunnel
+stays open, how many are open and which ports a client may ask for.
+
+A daemon on the same host that serves gRPC on a unix-domain socket is not network egress.
+Enable the `unix-socket` feature and connect with `UnixSocketChannel::connect(path)`.
+`baukit check patterns` flags `tonic::transport::Channel`, because that type can also reach
+the network.
+
 ## Pick the policy by who chose the destination
 
 The question that decides the policy is who wrote the URL.
@@ -161,7 +183,8 @@ Each call takes the next recording in order. It matches when the method and the 
 credentials, query and fragment are equal. A call without a matching recording fails with
 `EgressError::Unrecorded` (`unrecorded`, `Permanent`), and its `reason` says whether the recordings
 ran out, the next one is for another call, or the recorded body was not JSON. Nothing reaches the
-network in either case.
+network in either case. A `GuardedConnector` with a cassette transport fails every tunnel with
+`EgressError::Unrecorded`, because a cassette holds no raw bytes.
 
 ## Open the path in the chart NetworkPolicy
 

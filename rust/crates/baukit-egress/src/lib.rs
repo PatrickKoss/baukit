@@ -49,6 +49,10 @@
 //! empty-body redirect responses with [`EgressOptions::with_redirect_responses`].
 //! Send each next URL through the guard again; redirects are never followed.
 //!
+//! [`GuardedConnector::connect_tunnel`] applies the same checks and returns a raw
+//! TCP stream, for a proxy that forwards bytes it cannot read. The `unix-socket`
+//! feature adds `UnixSocketChannel`, a gRPC channel to a local daemon's socket.
+//!
 //! # Example
 //!
 //! ```rust,no_run
@@ -98,6 +102,7 @@ mod breaker;
 mod capture;
 mod cassette;
 mod client;
+mod connector;
 mod endpoint;
 mod error;
 mod host_allowlist;
@@ -105,6 +110,8 @@ mod metrics;
 mod options;
 mod policy;
 mod resolver;
+#[cfg(all(unix, feature = "unix-socket"))]
+mod unix_socket;
 
 pub use baukit_resilience::BreakerPolicy;
 pub use cassette::{CassetteTransport, EgressTransport, UnrecordedReason};
@@ -112,6 +119,7 @@ pub use client::{
     EgressClientError, EgressRequest, EgressResponse, EgressStreamResponse, GuardedClient,
     ResponseBody, validate_destination,
 };
+pub use connector::GuardedConnector;
 pub use endpoint::{AllowedEndpoint, AllowedEndpointError, EndpointOrigin};
 pub use error::{DestinationRejection, EgressError, ErrorBody};
 pub use host_allowlist::{ALLOWED_HOSTS_ENV, HostAllowlist, HostAllowlistError};
@@ -124,6 +132,8 @@ pub use policy::{
     AddressPolicy, PrivateNetwork, PrivateNetworkError, PrivateNetworks, is_public_address,
 };
 pub use resolver::{ResolveError, Resolver, StaticResolver, SystemResolver, resolve_destination};
+#[cfg(all(unix, feature = "unix-socket"))]
+pub use unix_socket::UnixSocketChannel;
 
 // Compiles the README's examples so they cannot drift from the API.
 #[doc = include_str!("../README.md")]

@@ -2,7 +2,13 @@ id: rust-raw-net-client
 language: rust
 severity: error
 message: Raw network client outside baukit-egress. Make outbound calls through baukit-egress.
-note: baukit-egress enforces the egress allowlist, blocks private and metadata addresses, sets timeouts and opens an egress.request span. A raw hyper client, TcpStream::connect or tonic channel skips all of that.
+note: |
+  baukit-egress enforces the egress allowlist, blocks private and metadata addresses, sets timeouts and opens an
+  egress.request span. A raw hyper client, TcpStream::connect or tonic channel skips all of that.
+  For a raw TCP tunnel, use baukit_egress::GuardedConnector::connect_tunnel.
+  A unix-domain socket is not network egress: UnixStream::connect passes, and a gRPC channel over one is
+  baukit_egress::UnixSocketChannel (feature unix-socket). tonic::transport::Channel is flagged even over a
+  unix socket, because the type does not say where the channel connects.
 ignores:
   - "**/baukit-egress/src/**"
   - "**/baukit-test/**"

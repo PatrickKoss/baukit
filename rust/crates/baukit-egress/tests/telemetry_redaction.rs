@@ -12,7 +12,8 @@ use std::{
 
 use axum::http::{HeaderMap, HeaderValue, header::AUTHORIZATION};
 use baukit_egress::{
-    AddressPolicy, EgressError, EgressOptions, EgressRequest, GuardedClient, StaticResolver,
+    AddressPolicy, EgressError, EgressOptions, EgressRequest, GuardedClient, GuardedConnector,
+    StaticResolver,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -140,7 +141,30 @@ async fn errors_and_telemetry_do_not_leak_url_secrets() {
     for oversized in [false, true] {
         assert_stream_failure_redacted(oversized).await;
     }
+    assert_tunnels_redacted().await;
     assert_logs_redacted(&logs.text());
+}
+
+async fn assert_tunnels_redacted() {
+    let resolver =
+        StaticResolver::new().with_host("tunnel.test", [IpAddr::V4(Ipv4Addr::LOCALHOST)]);
+    let options = EgressOptions::default().with_policy(AddressPolicy::AllowLoopback);
+    let connector =
+        GuardedConnector::with_resolver("test", resolver, options).expect("connector should build");
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .expect("listener should bind");
+    let port = listener.local_addr().expect("address").port();
+
+    connector
+        .connect_tunnel(&secret_url(&format!("tunnel.test:{port}")))
+        .await
+        .expect("the tunnel opens");
+    let error = connector
+        .connect_tunnel(&secret_url("user:url-secret@tunnel.test"))
+        .await
+        .expect_err("credentials are refused");
+    assert_no_secret(&format!("{error} {error:?}"));
 }
 
 async fn assert_failed_requests_redacted() {
@@ -238,6 +262,8 @@ fn assert_logs_redacted(logs: &str) {
         "failures were logged: {logs}"
     );
     assert!(logs.contains("hooks.test"), "the host is recorded: {logs}");
+    let tunnel_span = "egress.request{http.request.method=CONNECT server.address=\"tunnel.test\"";
+    assert!(logs.contains(tunnel_span), "the tunnel is traced: {logs}");
     assert!(
         logs.contains("problem_code=\"inventory_sequence_gap\""),
         "problem code is recorded: {logs}"
