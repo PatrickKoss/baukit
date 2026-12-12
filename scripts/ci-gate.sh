@@ -203,6 +203,7 @@ step_scripts_slow_tests() {
 
 step_rust_clippy() {
   cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+  cargo clippy --manifest-path rust/Cargo.toml --all-targets --all-features -- -D warnings
 }
 
 step_rust_tests() {
