@@ -21,6 +21,8 @@ sends today.
 |---|---|---|
 | `mcp.introspection_client_secret` | `mcp.introspection_client_auth` | `client_secret_basic` |
 | `client_secret` of `HubClientConfig` | `client_auth` | `client_secret_post` |
+| `auth.browser_session.client_secret` of a generated backend | `auth.browser_session.client_auth` | `client_secret_basic` |
+| `auth.identity_admin_client_secret` of a generated OIDC backend | `auth.identity_admin_client_auth` | `client_secret_post` |
 
 For example, `APP__MCP__INTROSPECTION_CLIENT_SECRET` becomes two variables:
 
@@ -31,7 +33,10 @@ APP__MCP__INTROSPECTION_CLIENT_AUTH__CLIENT_SECRET=...
 
 Keep the secret in the secret store and rename its key along with the setting. The process stops at
 startup when `mcp.introspection_client_secret` is still set, when the method is unknown, or when a key
-does not belong to the method.
+does not belong to the method. Generated backends ignore the two old `auth` settings. Without the new
+ones the browser session sends no secret, and the API does not start outside `local` because the
+deletion client has no credential. Clerk and WorkOS keep `auth.identity_admin_client_secret` for their
+API key.
 
 ## Code
 

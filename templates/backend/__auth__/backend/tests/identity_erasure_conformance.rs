@@ -6,8 +6,8 @@ use axum::{
     body::{Body, to_bytes},
     http::{Request, header},
 };
-use baukit_auth::{AuthState, OidcConfig, OidcVerifier};
-use baukit_config::{Environment, HttpConfig, Secret};
+use baukit_auth::{AuthState, OidcConfig, OidcVerifier, client_auth::ClientAuth};
+use baukit_config::{Environment, HttpConfig, LiveSecret, Secret};
 use baukit_data_subject::consent::{ConsentService, PostgresConsentStore};
 use baukit_erasure::{
     ErasureService, ErasureState, IdentityDeletionHandler, IdentityRetention, NoAccountDeleter,
@@ -366,7 +366,11 @@ async fn identity_configuration_requires_production_secrets_and_https() -> Resul
     );
     config.identity_admin_base_url = "https://keycloak.example.test".into();
     assert!(identity_erasure(pool.clone(), &config, Environment::Production).is_err());
-    config.identity_admin_client_secret = Some(Secret::new("configured-client-secret".into()));
+    let secret = LiveSecret::fixed(Secret::new("configured-client-secret".into()));
+    config.identity_admin_client_secret = Some(secret.clone());
+    config.identity_admin_client_auth = Some(ClientAuth::ClientSecretBasic {
+        client_secret: secret,
+    });
     assert!(identity_erasure(pool.clone(), &config, Environment::Production).is_err());
     config.erasure_hash_key = Some(Secret::new(
         "configured-hash-key-with-at-least-32-bytes".into(),

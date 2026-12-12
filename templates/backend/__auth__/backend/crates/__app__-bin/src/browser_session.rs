@@ -5,6 +5,7 @@ use baukit_auth::browser_session::{
     self, AUTH_SESSION_ID_LIMIT, AUTH_SESSION_IP_LIMIT, BrowserSessionConfig,
     BrowserSessionRateLimit, BrowserSessionRateLimits, BrowserSessionState, SessionTrace,
 };
+use baukit_auth::client_auth::ClientAuth;
 use baukit_config::{Environment, Secret, Validate, ValidationError, ValidationErrors};
 use baukit_credential_vault::CredentialCipher;
 use baukit_http::HttpOptions;
@@ -29,7 +30,7 @@ pub struct BrowserSessionSettings {
     pub enabled: bool,
     pub client_id: String,
     #[serde(skip_serializing)]
-    pub client_secret: Option<Secret<String>>,
+    pub client_auth: ClientAuth,
     /// Realm URL the backend calls when the public issuer is only reachable from browsers.
     pub internal_issuer: Option<String>,
     pub redirect_uris: Vec<String>,
@@ -55,7 +56,7 @@ impl Default for BrowserSessionSettings {
         Self {
             enabled: {{ "true" if (context.web or context.pwa) and context.auth_oidc else "false" }},
             client_id: format!("{PRODUCT}-web"),
-            client_secret: None,
+            client_auth: ClientAuth::None,
             internal_issuer: None,
             redirect_uris: LOCAL_WEB_PORTS
                 .iter()
@@ -179,12 +180,10 @@ pub async fn browser_session_router(
     .with_absolute_timeout(Duration::from_secs(settings.absolute_timeout_seconds))?
     .with_insecure_local_cookie(settings.insecure_local_cookie)
     .with_rate_limits(settings.rate_limits())?
+    .with_client_auth(settings.client_auth.clone())
     .with_startup_budget(dependencies.startup_budget)?;
     if let Some(internal_issuer) = &settings.internal_issuer {
         config = config.with_internal_issuer(internal_issuer)?;
-    }
-    if let Some(secret) = &settings.client_secret {
-        config = config.with_client_secret(secret.expose().clone());
     }
     if let Some(uri) = &settings.post_logout_redirect_uri {
         config = config.with_post_logout_redirect_uri(uri.clone());
