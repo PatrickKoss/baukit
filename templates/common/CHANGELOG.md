@@ -10,6 +10,7 @@
 {% endif %}{% if context.quality_strict and context.backend %}- `scripts/check-migrations-immutable.test.sh` covers an uncommitted delete of an applied migration. Copy it.
 {% endif %}{% if context.backend and context.auth_enabled %}- `auth.browser_session.client_auth` replaces `client_secret`, and `auth.identity_admin_client_auth` replaces `identity_admin_client_secret` for Keycloak. Clerk and WorkOS keep `identity_admin_client_secret` for their API key.{% if context.mcp %} `mcp.introspection_client_auth` replaces `mcp.introspection_client_secret`.{% endif %} Each takes a `method`. Copy the changes in `backend/crates/<app>-bin/src/browser_session.rs`, `identity.rs` and `lib.rs`, then rename the settings as `docs/migrations/oauth-client-auth.md` in baukit describes. A browser session `client_secret` that stays behind is ignored, and the client then sends no secret.
 {% endif %}{% if context.platform %}- `platform_hub.service_token` is a `LiveSecret`, and the ticket source reads it for each request. Copy `backend/crates/<app>-api/src/platform.rs`.
+{% endif %}{% if context.backend and (context.auth_enabled or context.platform) %}- Every `[egress.*]` entry of `data-inventory.toml` names its calling processes in `callers`. Add the key to each entry, with `api`, `worker` or `migration-job`, then run `make architecture`.
 {% endif %}
 ## [0.44.0] - 2026-12-12
 

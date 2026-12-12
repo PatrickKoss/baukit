@@ -13,6 +13,13 @@ crates and packages your product uses.
    [secrets-reload.md](secrets-reload.md).
 3. Replace the client secret settings of the browser session, Keycloak deletion, MCP introspection and
    the hub client with a client authentication method. See [oauth-client-auth.md](oauth-client-auth.md).
+4. Add `callers` to every `[egress.*]` entry of `data-inventory.toml`, with the processes that make the
+   call: `api`, `worker` or `migration-job`. The template's `oidc`, `idp`, `keycloak-admin`,
+   `mcp-introspection` and `hub` entries take `callers = ["api"]`. Until an entry has it,
+   `docs/architecture.md` lists a gap and shows no edge for the call. Bump the CLI first, because an
+   older one rejects the key. Then run `make architecture` and commit the file. The protocols table can
+   lose rows: `JobLease` without sign-in and worker, `MembershipCache` without sign-in, and `SuiteLink`
+   without an `[egress.suite-peer]` entry.
 
 ## Upgrading 0.34 to the next release
 

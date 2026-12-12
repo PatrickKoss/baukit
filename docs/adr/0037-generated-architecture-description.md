@@ -29,6 +29,9 @@ OpenAPI document and the TLA+ models.
   status. The container view's subgraphs are the trust zones: Clients,
   Application, Data and External services.
 - A missing input becomes a line under `## Gaps`, never a guess.
+- Each `[egress.*]` entry names its calling processes in `callers`. An edge to
+  a recipient starts at such a process and carries only the data classes of the
+  entries that name it. An entry without `callers` is a gap without an edge.
 - The output is deterministic: sorted, no timestamps, no absolute paths.
 - `baukit new` renders the file, the template-owned `make/baukit.mk` adds a
   `make architecture` target, and the product's `docs/README.md` links it.
@@ -62,3 +65,5 @@ networks and firewalls stay outside it.
 
 - 2026-12-11: accepted with `baukit architecture` and the `architecture`
   rule of `baukit check`.
+- 2026-12-12: external calls start at the processes `callers` names, no longer
+  always at the API.
