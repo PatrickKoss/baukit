@@ -98,7 +98,7 @@ make qa-ios-down
 
 Android setup supports Linux and Intel or Apple silicon macOS. It installs Android API 36 command-line tools, chooses the host's emulator architecture, and creates the persistent `{{ context.app_name }}-qa` AVD. Android needs Maestro for the `e2e-*` targets. The first build downloads dependencies and takes longer than later runs.
 
-`make qa-ios-setup` checks the Mac and prints every missing item with the command that installs it: Xcode with an iOS Simulator runtime, bash 5, CocoaPods, Node.js with Corepack, Java, Maestro{% if context.backend %}, Rust, a running Docker{% endif %} and free disk space. Xcode 27 needs macOS 26.6 or newer. macOS ships bash 3.2, so install bash with Homebrew. `bash mobile/scripts/qa/install-maestro.sh` installs the pinned Maestro version after checking its checksum. The check passes before the target creates the `{{ context.app_name }}-qa` Simulator, the newest numbered iPhone that the newest iOS runtime supports.
+`make qa-ios-setup` checks the Mac and prints every missing item with the command that installs it: Xcode with an iOS Simulator runtime, bash 5, CocoaPods, Node.js with Corepack, Java, Maestro, free disk space and, for a product with a backend, Rust and a running Docker. Xcode 27 needs macOS 26.6 or newer. macOS ships bash 3.2, so install bash with Homebrew. `bash mobile/scripts/qa/install-maestro.sh` installs the pinned Maestro version after checking its checksum. The check passes before the target creates the `{{ context.app_name }}-qa` Simulator, the newest numbered iPhone that the newest iOS runtime supports.
 
 After the flows, `e2e-ios` also fails when the app crashed during the run, even if every flow passed.
 

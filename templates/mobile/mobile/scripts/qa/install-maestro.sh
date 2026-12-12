@@ -29,6 +29,6 @@ actual_sha256="$(shasum -a 256 "$download_dir/maestro.zip" | cut -d' ' -f1)"
 }
 unzip -q "$download_dir/maestro.zip" -d "$download_dir"
 mkdir -p "$install_dir"
-rm -rf "$install_dir/bin" "$install_dir/lib"
+rm -rf "${install_dir:?}/bin" "${install_dir:?}/lib"
 mv "$download_dir/maestro/bin" "$download_dir/maestro/lib" "$install_dir/"
 echo "qa: installed Maestro $maestro_version; add $install_dir/bin to PATH"
