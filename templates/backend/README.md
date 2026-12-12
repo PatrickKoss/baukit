@@ -196,7 +196,7 @@ Ordinary requests from fenced subjects return 401 `profile_erased`. Status
 lookup and DELETE replay remain available to the original token's subject.
 Subject resolution checks the fence in the profile-insert transaction.
 
-Configure the deletion API credential and a stable erasure hash key as described
+Configure the deletion API credential and the root key of the data keys as described
 in [authentication provider setup](docs/auth-providers.md). The selected provider's
 adapter deletes the identity after the product transaction commits. A provider
 404 completes deletion; 5xx and 429 responses use the durable retry worker.

@@ -8,7 +8,6 @@ mod support;
 use std::{error::Error, sync::Arc, time::Duration};
 
 use baukit_audit::NoAuditEvents;
-use baukit_config::Secret;
 use baukit_data_subject::consent::{
     ConsentChange, ConsentDecision, ConsentSource, ConsentStore, InMemoryConsentStore,
     PolicyVersion, PostgresConsentStore, Purpose,
@@ -17,6 +16,7 @@ use baukit_erasure::{
     ErasureAudit, ErasureError, ErasureOutcome, ErasureService, ErasureState, ErasureStore,
     IDENTITY_DELETE_JOB_TYPE, IdentityDeletionError, IdentityDeletionHandler, IdentityRetention,
     MemoryErasureStore, MemoryUnitOfWork, PostgresErasureStore, ProductErasure,
+    test_support::started_memory_store,
 };
 use baukit_jobs::{
     JobCancellation, JobHandler as _, JobLease, JobStore, MemoryJobStore, PostgresJobStore,
@@ -45,7 +45,6 @@ const PROVIDER_DOWN_KEY: &str = "profile-erase-key-03";
 const PROVIDER: &str = "keycloak";
 const WORKER: &str = "profile-erasure-worker";
 const LEASE: Duration = Duration::from_secs(60);
-const HASH_KEY: &str = "test-hash-key-with-at-least-32-bytes";
 
 /// One erasure store with the product rows its erasure deletes.
 struct World<S, P, I, C> {
@@ -305,7 +304,7 @@ async fn profile_erasure_on_the_memory_store() -> Result<(), Box<dyn Error>> {
     let items = InMemoryItemRepository::new();
     let consents = InMemoryConsentStore::default();
     check_profile_erasure(World {
-        store: MemoryErasureStore::new(MemoryJobStore::new(), Secret::new(HASH_KEY.into()))?,
+        store: started_memory_store(MemoryJobStore::new()).await?,
         product: MemoryProfileErasure {
             items: items.clone(),
             consents: consents.clone(),

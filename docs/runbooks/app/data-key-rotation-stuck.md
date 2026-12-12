@@ -19,7 +19,8 @@ The alert's own signal first:
 max by (ring) (data_key_rotation_overdue_seconds{service="<service>", environment="<environment>"})
 ```
 
-The rows that each key still seals. Every version below the active one must fall to zero:
+The rows that each key still seals. Every version below the active one must fall to zero, except in the
+ring `erasure_hashes`, whose rows stay and never raise this alert:
 
 ```promql
 max by (ring, version) (data_key_rows{service="<service>", environment="<environment>"})

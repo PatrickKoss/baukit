@@ -138,8 +138,8 @@ async fn postgres_adapter_crud() -> Result<(), Box<dyn Error>> {
         pool.clone(),
         baukit_erasure::PostgresErasureStore::new(
             pool.clone(),
-            baukit_config::Secret::new("test-hash-key-with-at-least-32-bytes".into()),
-        )?,
+            baukit_erasure::test_support::started_hash_keys(&pool).await?,
+        ),
     )));
 {% endif %}
     let created = service.create(OWNER, "postgres item".to_owned()).await?;

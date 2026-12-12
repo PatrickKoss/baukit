@@ -116,7 +116,7 @@ browser session turned on. The other flavors get the same code with it turned of
 | `baukit-auth` with the `browser-session` feature, and `baukit-ratelimit` with its `browser-session` feature | `backend/crates/<app>-bin/Cargo.toml` |
 | `BrowserSessionSettings` and `browser_session_router` | `backend/crates/<app>-bin/src/browser_session.rs` |
 | The session table migrations, copied from the crate | `backend/migrations/0008_baukit_auth_browser_sessions.sql`, `0010_baukit_auth_browser_session_record_ids.sql` and `0022` to `0024` |
-| The data keys of the sessions, their rotation and its operator route | `backend/crates/<app>-bin/src/data_keys.rs`, `backend/migrations/0021_baukit_data_keys.sql` |
+| The data keys of the sessions and of erasure hashes, their rotation and its operator route | `backend/crates/<app>-bin/src/data_keys.rs`, `backend/migrations/0021_baukit_data_keys.sql` and `0025_identity_erasure_hash_keys.sql` |
 | Local settings with raised rate limits | `config/local.toml`, section `[auth.browser_session]` |
 | Chart values | `deploy/values.yaml`, section `browserSession` |
 | The web client | `web/src/auth.ts` |

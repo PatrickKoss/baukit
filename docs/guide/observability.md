@@ -136,7 +136,8 @@ curl -X POST http://localhost:9090/admin/keys/rotate \
 ```
 
 It answers 202 with `{"rotation":"accepted"}`. While a rotation runs it changes nothing and answers 200
-with `{"rotation":"already_running"}`. An unknown ring is 404. Hand-written binaries mount it with
+with `{"rotation":"already_running"}`. An unknown ring is 404. The ring `erasure_hashes`, whose keys hash
+erased subjects, rotates only through this route. Hand-written binaries mount it with
 `baukit_ops::keys_admin::rotate_keys_router(rings, token)` behind a rate limiter, with the `data-keys`
 feature of `baukit-ops` on.
 

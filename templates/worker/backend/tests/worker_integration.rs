@@ -9,8 +9,7 @@ use std::{
     time::Duration,
 };
 
-{% if context.auth_enabled %}use baukit_config::Secret;
-use baukit_erasure::{
+{% if context.auth_enabled %}use baukit_erasure::{
     ErasureService, ErasureState, IdentityDeletionError, IdentityRetention, PostgresErasureStore,
 };
 {% endif %}use baukit_jobs::{
@@ -204,8 +203,8 @@ async fn pending_erasure(
     let erasure = ErasureService::new(
         PostgresErasureStore::new(
             pool.clone(),
-            Secret::new("worker-test-hash-key-with-at-least-32-bytes".into()),
-        )?,
+            baukit_erasure::test_support::started_hash_keys(pool).await?,
+        ),
         IdentityRetention::Delete {
             deleter: Arc::<baukit_test::FakeIdentityAccountDeleter>::clone(&fake),
             provider_id: "keycloak".into(),

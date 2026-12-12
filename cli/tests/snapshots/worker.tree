@@ -74,7 +74,7 @@ dbedfa7b21b829256f67fdd9c571324b711351f5b47936a0ddc86859b11256ab  backend/Docker
 bc747dfc8352fdfa298b2c4123b3a64f5d33e8f187ec9e2d55421a2d0bb3972b  backend/crates/snapshot-app-bin/src/bin/api.rs
 2abd3cb01d4321cc4067185a22af4ac8ecc01a9cc77998f96a3f59d9393dc57a  backend/crates/snapshot-app-bin/src/bin/migrate.rs
 5c76cff169307e504f0eae77e32463a45fe8278b1af010034476bd859c0d0587  backend/crates/snapshot-app-bin/src/bin/openapi.rs
-b214943e1f2cd77ff2d6b916d2c769e787c19e7ad2f423f7181a06e411dfa04b  backend/crates/snapshot-app-bin/src/bin/worker.rs
+52392e88bc2d7f0c6b3b0173352c454c81954eae8597c9fa8040c1c3ec8ca0e4  backend/crates/snapshot-app-bin/src/bin/worker.rs
 5472de85d350e9e43aa2b5dde4f47ac4d76750653ee2290ddfa97fbfca1ed982  backend/crates/snapshot-app-bin/src/compose.rs
 e1fb24f67cb3c99c747b4302ef72ddbdeddc67ea295ac9754696cfbd80f4be42  backend/crates/snapshot-app-bin/src/config.rs
 22c84756b590ab49d7e7b3ecb23f1cf10bef140f14f16b7a3ef3ba61b3344cb0  backend/crates/snapshot-app-bin/src/flags.rs

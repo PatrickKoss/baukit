@@ -167,9 +167,9 @@ pub async fn compose_with<V: IdentityVerifier>(
 
 fn unreachable_erasure(pool: sqlx::PgPool) -> Result<TestErasureApi, Box<dyn Error>> {
     let store = baukit_erasure::PostgresErasureStore::new(
-        pool,
-        baukit_config::Secret::new("test-hash-key-with-at-least-32-bytes".into()),
-    )?;
+        pool.clone(),
+        baukit_erasure::ErasureHashKeys::new(pool, baukit_erasure::test_support::test_root_key())?,
+    );
     Ok(ErasureApi {
         service: baukit_erasure::ErasureService::new(
             store,
