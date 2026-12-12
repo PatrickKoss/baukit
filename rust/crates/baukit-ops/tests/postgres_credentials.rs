@@ -196,9 +196,10 @@ impl TlsLoginServer {
         roots
             .add(CertificateDer::from_pem_slice(ca.pem.as_bytes()).expect("CA"))
             .expect("trusted CA");
-        let verifier = WebPkiClientVerifier::builder_with_provider(roots.into(), provider.clone())
-            .build()
-            .expect("client verifier");
+        let verifier =
+            WebPkiClientVerifier::builder_with_provider(roots.into(), Arc::clone(&provider))
+                .build()
+                .expect("client verifier");
         let server = ca.issue("server", &SERVER_NAMES);
         let config = ServerConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
