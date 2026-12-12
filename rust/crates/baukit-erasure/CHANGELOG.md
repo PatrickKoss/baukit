@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.43.1] - 2026-12-12
+
 ## [0.43.0] - 2026-12-11
 
 - Breaking: `PostgresErasureStore`, `ErasureService` and `IdentityDeletionHandler` gain a clock type parameter that defaults to `SystemClock`. `PostgresErasureStore::with_clock` sets it, and fence, release and completion times come from it instead of SQL `now()`. See `docs/migrations/clock-and-rng-ports.md`.

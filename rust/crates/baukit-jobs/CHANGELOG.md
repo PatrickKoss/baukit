@@ -4,6 +4,8 @@ All notable changes to `baukit-jobs` are documented here.
 
 ## [Unreleased]
 
+## [0.43.1] - 2026-12-12
+
 ## [0.43.0] - 2026-12-11
 
 - Breaking: `WorkerRunner` gains a clock type parameter and `with_clock`, and claim, lease and requeue queries bind the clock's time instead of SQL `now()`. `NewJob::new_at` and `PostgresJobStore::requeue_failed_at` take the time. See `docs/migrations/clock-and-rng-ports.md`.

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.43.1] - 2026-12-12
+
 ## [0.43.0] - 2026-12-11
 
 - `make observe-forward` port-forwards Prometheus, Alertmanager, Loki, Tempo and Grafana and prints the environment `baukit observe` reads. It provisions the Grafana service account `baukit-agent` with the Viewer role and keeps its token in Secret `observability/grafana-agent-viewer`; `platform-up.sh up` provisions it too. mcp-grafana 2.7.0 is pinned in `deploy/tools.toml` as an optional agent route, run with `--disable-write` and the Viewer token. The new e2e suite `observe-access` checks that Grafana refuses the Viewer's writes with 403 and runs `baukit observe` against a posted alert.

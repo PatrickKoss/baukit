@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.43.1] - 2026-12-12
+
 {% if context.backend %}- The backend workspace requires `serde` 1.0.230, because crates.io yanked 1.0.229. Change the `serde` line in `backend/Cargo.toml` and run `cargo update -p serde`.{% endif %}
 
 ## [0.43.0] - 2026-12-11

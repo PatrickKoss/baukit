@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.43.1] - 2026-12-12
+
 ## [0.43.0] - 2026-12-11
 
 - Fix: `PostgresSuiteEventOutbox` enqueues events for a disabled link once its probe is due, so the next event becomes the probe delivery. Since 0.32.0 `can_enqueue` rejected the link the SQL had admitted, and a disabled link never got a probe.

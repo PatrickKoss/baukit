@@ -248,10 +248,10 @@ importers:
   packages/analytics-core:
     dependencies:
       '@baukit/async':
-        specifier: ^0.43.0
+        specifier: ^0.43.1
         version: link:../async
       '@baukit/type-guards':
-        specifier: ^0.43.0
+        specifier: ^0.43.1
         version: link:../type-guards
     devDependencies:
       typescript:
@@ -261,7 +261,7 @@ importers:
   packages/analytics-posthog-native:
     dependencies:
       '@baukit/async':
-        specifier: ^0.43.0
+        specifier: ^0.43.1
         version: link:../async
     devDependencies:
       '@baukit/analytics-core':
@@ -289,10 +289,10 @@ importers:
   packages/api-runtime:
     dependencies:
       '@baukit/async':
-        specifier: ^0.43.0
+        specifier: ^0.43.1
         version: link:../async
       '@baukit/type-guards':
-        specifier: ^0.43.0
+        specifier: ^0.43.1
         version: link:../type-guards
       openapi-fetch:
         specifier: ^0.17.0
@@ -341,10 +341,10 @@ importers:
   packages/auth-native:
     dependencies:
       '@baukit/async':
-        specifier: ^0.43.0
+        specifier: ^0.43.1
         version: link:../async
       '@baukit/type-guards':
-        specifier: ^0.43.0
+        specifier: ^0.43.1
         version: link:../type-guards
     devDependencies:
       '@clerk/expo':
@@ -384,10 +384,10 @@ importers:
   packages/auth-node:
     dependencies:
       '@baukit/async':
-        specifier: ^0.43.0
+        specifier: ^0.43.1
         version: link:../async
       '@baukit/type-guards':
-        specifier: ^0.43.0
+        specifier: ^0.43.1
         version: link:../type-guards
     devDependencies:
       '@playwright/test':
@@ -406,10 +406,10 @@ importers:
   packages/auth-web:
     dependencies:
       '@baukit/async':
-        specifier: ^0.43.0
+        specifier: ^0.43.1
         version: link:../async
       '@baukit/type-guards':
-        specifier: ^0.43.0
+        specifier: ^0.43.1
         version: link:../type-guards
       jose:
         specifier: 6.2.12
@@ -449,14 +449,14 @@ importers:
   packages/data-contracts:
     dependencies:
       '@baukit/async':
-        specifier: ^0.43.0
+        specifier: ^0.43.1
         version: link:../async
     devDependencies:
       '@baukit/trace-validation':
-        specifier: ^0.43.0
+        specifier: ^0.43.1
         version: link:../trace-validation
       '@baukit/type-guards':
-        specifier: ^0.43.0
+        specifier: ^0.43.1
         version: link:../type-guards
       '@testing-library/react':
         specifier: 16.3.3
@@ -525,7 +525,7 @@ importers:
   packages/eslint-config:
     dependencies:
       '@baukit/ui-tokens':
-        specifier: ^0.43.0
+        specifier: ^0.43.1
         version: link:../ui-tokens
       '@eslint-community/eslint-plugin-eslint-comments':
         specifier: 4.8.1
@@ -596,7 +596,7 @@ importers:
         version: 4.6.6
     devDependencies:
       '@baukit/type-guards':
-        specifier: ^0.43.0
+        specifier: ^0.43.1
         version: link:../type-guards
       '@types/node':
         specifier: 26.6.4
@@ -611,7 +611,7 @@ importers:
   packages/flags-core:
     dependencies:
       '@baukit/type-guards':
-        specifier: ^0.43.0
+        specifier: ^0.43.1
         version: link:../type-guards
     devDependencies:
       '@testing-library/react':
@@ -651,7 +651,7 @@ importers:
   packages/localization-core:
     devDependencies:
       '@baukit/type-guards':
-        specifier: ^0.43.0
+        specifier: ^0.43.1
         version: link:../type-guards
       '@types/node':
         specifier: 26.6.4
@@ -741,7 +741,7 @@ importers:
         specifier: workspace:*
         version: link:../localization-core
       '@baukit/type-guards':
-        specifier: ^0.43.0
+        specifier: ^0.43.1
         version: link:../type-guards
       '@types/node':
         specifier: 26.6.4
@@ -774,7 +774,7 @@ importers:
   packages/preferences-core:
     devDependencies:
       '@baukit/type-guards':
-        specifier: ^0.43.0
+        specifier: ^0.43.1
         version: link:../type-guards
       typescript:
         specifier: 6.0.3
@@ -786,10 +786,10 @@ importers:
   packages/purchases-core:
     dependencies:
       '@baukit/async':
-        specifier: ^0.43.0
+        specifier: ^0.43.1
         version: link:../async
       '@baukit/type-guards':
-        specifier: ^0.43.0
+        specifier: ^0.43.1
         version: link:../type-guards
     devDependencies:
       '@testing-library/react':
@@ -847,10 +847,10 @@ importers:
   packages/suite-client:
     dependencies:
       '@baukit/async':
-        specifier: ^0.43.0
+        specifier: ^0.43.1
         version: link:../async
       '@baukit/type-guards':
-        specifier: ^0.43.0
+        specifier: ^0.43.1
         version: link:../type-guards
       '@noble/curves':
         specifier: 1.9.7
@@ -878,11 +878,11 @@ importers:
   packages/sync-client:
     dependencies:
       '@baukit/async':
-        specifier: ^0.43.0
+        specifier: ^0.43.1
         version: link:../async
     devDependencies:
       '@baukit/type-guards':
-        specifier: ^0.43.0
+        specifier: ^0.43.1
         version: link:../type-guards
       '@types/node':
         specifier: 26.6.4
@@ -912,7 +912,7 @@ importers:
   packages/telemetry-native:
     dependencies:
       '@baukit/telemetry-web':
-        specifier: ^0.43.0
+        specifier: ^0.43.1
         version: link:../telemetry-web
     devDependencies:
       '@baukit/api-runtime':
@@ -943,7 +943,7 @@ importers:
   packages/telemetry-web:
     dependencies:
       '@baukit/type-guards':
-        specifier: ^0.43.0
+        specifier: ^0.43.1
         version: link:../type-guards
     devDependencies:
       '@baukit/api-runtime':
@@ -977,7 +977,7 @@ importers:
   packages/trace-validation:
     devDependencies:
       '@baukit/type-guards':
-        specifier: ^0.43.0
+        specifier: ^0.43.1
         version: link:../type-guards
       '@types/node':
         specifier: 26.6.4
@@ -1004,7 +1004,7 @@ importers:
   packages/ui-tokens:
     dependencies:
       '@baukit/type-guards':
-        specifier: ^0.43.0
+        specifier: ^0.43.1
         version: link:../type-guards
     devDependencies:
       '@types/estree':

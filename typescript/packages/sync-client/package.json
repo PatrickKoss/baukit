@@ -1,6 +1,6 @@
 {
   "name": "@baukit/sync-client",
-  "version": "0.43.0",
+  "version": "0.43.1",
   "description": "Client-side scheduling, transport, status reporting, and ordering for offline-capable sync loops.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -63,10 +63,10 @@
     "mutate": "../../tools/mutation/node_modules/.bin/stryker run ../../stryker.config.json"
   },
   "dependencies": {
-    "@baukit/async": "^0.43.0"
+    "@baukit/async": "^0.43.1"
   },
   "devDependencies": {
-    "@baukit/type-guards": "^0.43.0",
+    "@baukit/type-guards": "^0.43.1",
     "@types/node": "26.6.4",
     "dexie": "4.4.6",
     "expo-network": "57.0.2",

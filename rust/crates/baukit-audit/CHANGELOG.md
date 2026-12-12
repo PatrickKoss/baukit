@@ -4,6 +4,8 @@ All notable changes to `baukit-audit` are documented here.
 
 ## [Unreleased]
 
+## [0.43.1] - 2026-12-12
+
 ## [0.43.0] - 2026-12-11
 
 - Breaking: `AuditMaintenanceJob` gains a clock type parameter and `with_clock`; retention and purge cutoffs come from the clock. See `docs/migrations/clock-and-rng-ports.md`.
