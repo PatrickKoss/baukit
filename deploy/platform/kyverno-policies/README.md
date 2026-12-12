@@ -149,14 +149,19 @@ count covers the exceptions declared in files under `deploy/platform/` outside `
 | `kured` | kured DaemonSet | it reboots the node through `nsenter` in the host PID namespace |
 | `alloy` | Alloy DaemonSet | it reads root-owned logs under `/var/log/pods` |
 | `node-exporter` | node-exporter DaemonSet | host metrics need the host network, PID namespace and filesystems |
-| `cnpg-tenant-pods` | CNPG instance and job pods in tenant namespaces | the instance manager uses the mounted service account token and the operator leaves `automountServiceAccountToken` unset; only pods the CNPG operator or the Job controller creates, whose service account is named after their `cnpg.io/cluster`, qualify |
-| `cnpg-tenant-jobs` | CNPG Jobs in tenant namespaces, `validate-jobs` only | CloudNativePG 1.30.2 has no Cluster field for a Job's `ttlSecondsAfterFinished` or `backoffLimit` and deletes the Jobs itself; only Jobs the operator creates, owned by the Cluster named in `cnpg.io/cluster`, qualify |
-| `cnpg-tenant-roles` | Per-Cluster Roles from the CNPG operator and plugin-barman-cloud, `restrict-rbac-escalation` only | CloudNativePG 1.30.2 (`pkg/specs/roles.go`) lets each instance manager `get` and `watch` its Cluster's Secrets to reload certificates and passwords; plugin-barman-cloud 0.16.0 (`specs/role.go`) grants `get`, `watch` and `list` on the ObjectStore credentials. Both name the Secrets in `resourceNames`; the Role must be owned by the Cluster and created by that operator's service account |
-| `cnpg-barman-plugin-volume` | CNPG pods and Jobs, `require-emptydir-sizelimit` only | plugin-barman-cloud 0.16.0 adds the socket emptyDir `plugins` without a `sizeLimit` and offers no setting; every other emptyDir must still be bounded, the Cluster's through `ephemeralVolumesSizeLimit` |
+| `cnpg-tenant-jobs` | The major-upgrade Job of a CNPG Cluster in a tenant namespace, `validate-jobs` only | CloudNativePG 1.31.0 sets no `ttlSecondsAfterFinished` on it, has no Cluster field for one and deletes the Job itself; only a Job with `cnpg.io/jobRole: major-upgrade` that the operator creates, owned by the Cluster named in `cnpg.io/cluster`, qualifies |
+| `cnpg-tenant-roles` | Per-Cluster Roles from the CNPG operator and plugin-barman-cloud, `restrict-rbac-escalation` only | CloudNativePG 1.31.0 (`pkg/specs/roles.go`) lets each instance manager `get` and `watch` its Cluster's Secrets to reload certificates and passwords; plugin-barman-cloud 0.16.0 (`specs/role.go`) grants `get`, `watch` and `list` on the ObjectStore credentials. Both name the Secrets in `resourceNames`; the Role must be owned by the Cluster and created by that operator's service account |
+| `cnpg-barman-plugin-volume` | CNPG instance pods, `require-emptydir-sizelimit` only | plugin-barman-cloud 0.16.0 adds the socket emptyDir `plugins` without a `sizeLimit` and offers no setting; every other emptyDir must still be bounded, the Cluster's through `ephemeralVolumesSizeLimit` |
 | `prometheus-operator-rbac`, `delivery-controller-rbac` (Flagger and the `flux install` ClusterRoles), `kyverno-migrate-rbac` | chart and `flux install` ClusterRoles | upstream RBAC with `*` verbs or resources; the first two also list Secrets that monitors and Canaries reference, see each reason |
 | `operator-secret-rbac` (cert-manager, CNPG and barman-cloud, Traefik), `tailscale-secret-rbac` | operator ClusterRoles and the `tailscale` Roles, `restrict-secret-list-rbac` only | each operator reconciles Secrets that user objects name at runtime (certificates and ACME keys, Cluster credentials and ObjectStore keys, route TLS, proxy state), so `resourceNames` cannot list them |
 | `posthog-env-secrets` | PostHog web, events, plugins, migrate and ClickHouse, `disallow-secrets-in-env` only | `posthog/posthog` release-1.43.1 and `clickhouse-server` 22.8 read their credentials from env alone |
 | `falcosidekick-env-config` | falcosidekick Deployment, `disallow-secrets-in-env` only | chart 0.14.1 loads its output config Secret through `envFrom` with no file option; it holds no credential |
+
+CNPG instance pods need no exception from `disallow-sa-token-automount`: since 1.31 the operator sets
+`automountServiceAccountToken: false` and mounts a projected token volume. `disallow-secrets-in-env`
+(Audit) reports the first instance pod of a Cluster with `bootstrap.initdb`, because its
+`bootstrap-instance` init container reads the owner's username from the Secret through env. The entry
+goes away when the operator next replaces the pod.
 
 `tests/policy-exceptions` proves that an exception lifts only its own workload;
 `tests/cnpg-operator-exceptions` and `tests/cnpg-operator-exceptions-tenant` do the same for the

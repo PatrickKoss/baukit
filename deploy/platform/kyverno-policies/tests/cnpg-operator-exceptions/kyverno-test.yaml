@@ -30,12 +30,12 @@ results:
   policy: validate-jobs
   kind: Job
   resources:
-  - db-1-initdb
-  - db-1-full-recovery
+  - db-1-major-upgrade
   result: skip
 - isValidatingPolicy: true
   policy: validate-jobs
   kind: Job
   resources:
   - db-wrong-owner
+  - db-1-initdb
   result: fail

@@ -8,7 +8,6 @@ policies:
 - ../../policies/validate-jobs.yaml
 - ../../policies/restrict-rbac-escalation.yaml
 exceptions:
-- ../../exceptions/cnpg-tenant-pods.yaml
 - ../../exceptions/cnpg-tenant-jobs.yaml
 - ../../exceptions/cnpg-barman-plugin-volume.yaml
 - ../../exceptions/cnpg-tenant-roles.yaml
@@ -22,46 +21,38 @@ results:
   kind: Pod
   resources:
   - db-1
-  - db-1-initdb-abcde
-  result: skip
+  - db-forged
+  result: pass
 - isValidatingPolicy: true
   policy: disallow-sa-token-automount
   kind: Pod
   resources:
-  - db-forged
-  - db-forged-initdb
+  - db-token-unset
   result: fail
 - isValidatingPolicy: true
   policy: disallow-sa-token-automount
   kind: Job
   resources:
-  - db-1-initdb
-  result: skip
-- isValidatingPolicy: true
-  policy: disallow-sa-token-automount
-  kind: Job
-  resources:
-  - db-forged-job
-  result: fail
+  - db-1-major-upgrade
+  result: pass
 - isValidatingPolicy: true
   policy: require-emptydir-sizelimit
   kind: Pod
   resources:
   - db-1
-  - db-1-initdb-abcde
+  - db-token-unset
   result: skip
 - isValidatingPolicy: true
   policy: require-emptydir-sizelimit
   kind: Pod
   resources:
   - db-forged
-  - db-forged-initdb
   result: fail
 - isValidatingPolicy: true
   policy: validate-jobs
   kind: Job
   resources:
-  - db-1-initdb
+  - db-1-major-upgrade
   result: skip
 - isValidatingPolicy: true
   policy: validate-jobs
