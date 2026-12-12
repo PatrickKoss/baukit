@@ -65,6 +65,7 @@ ESLint runs the rules that need types or data flow. `@baukit/eslint-config` ship
 | `baukit/no-updater-side-effect` | a call with an unused result in a `useState` updater |
 | `baukit/no-utc-day` | `created_at.slice(0, 10)` |
 | `baukit/prefer-async-action` | `setBusy(true)` with `finally { setBusy(false) }` |
+| `baukit/secure-store-accessible` | a `setItem` or `setItemAsync` of `expo-secure-store` whose options do not name `keychainAccessible`, or the whole module handed to other code |
 | `baukit/stable-async-load` | a load function that is new on every render |
 | `baukit/typed-error-code` | `new Error('some_code')` and comparing `error.message` |
 

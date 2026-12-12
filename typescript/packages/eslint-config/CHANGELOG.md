@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The new rule `baukit/secure-store-accessible` fails on a write to `expo-secure-store` that does not set
+  `keychainAccessible`, and on code that hands the whole module over. It follows options through a
+  `const` and accepts options that come from a parameter or another module.
+
 ## 0.44.0
 
 ### Minor Changes

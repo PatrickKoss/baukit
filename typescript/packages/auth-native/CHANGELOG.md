@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The Expo storage writes every item with `keychainAccessible: WHEN_UNLOCKED_THIS_DEVICE_ONLY`, so an
+  encrypted iOS backup no longer carries a session to another device. `secureStoreOptions` can name
+  another value.
+
 ## 0.44.0
 
 ### Minor Changes

@@ -87,6 +87,7 @@ const ownRules = {
     'baukit/no-updater-side-effect': 'error',
     'baukit/no-utc-day': 'error',
     'baukit/prefer-async-action': 'error',
+    'baukit/secure-store-accessible': 'error',
     'baukit/stable-async-load': 'error',
     'baukit/typed-error-code': 'error',
   },

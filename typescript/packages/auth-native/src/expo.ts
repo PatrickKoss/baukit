@@ -32,6 +32,7 @@ export interface ExpoOidcEnvironmentOptions extends ExpoBrowserFlowOptions {
   readonly now?: () => number;
   /** Overrides SecureStore for universal Expo apps or product-owned migration adapters. */
   readonly storage?: SecureStoragePort;
+  /** Added to `keychainAccessible: WHEN_UNLOCKED_THIS_DEVICE_ONLY`, which keeps tokens out of a restored backup. */
   readonly secureStoreOptions?: SecureStore.SecureStoreOptions;
 }
 
@@ -127,8 +128,12 @@ async function authorizeWithAuthSession(
 }
 
 function createExpoSecureStorage(
-  options: SecureStore.SecureStoreOptions | undefined,
+  overrides: SecureStore.SecureStoreOptions | undefined,
 ): SecureStoragePort {
+  const options = {
+    keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+    ...overrides,
+  };
   return {
     get: (key) => SecureStore.getItemAsync(key, options),
     set: (key, value) => SecureStore.setItemAsync(key, value, options),
