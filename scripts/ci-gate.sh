@@ -229,6 +229,7 @@ step_assertion_coverage() {
 
 step_rust_check() {
   RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path rust/Cargo.toml --workspace --all-features --no-deps
+  cargo package --manifest-path rust/Cargo.toml --workspace --locked --no-verify --allow-dirty
 }
 step_suite_features() { ./scripts/check-suite-features.sh; }
 step_rust_msrv() {

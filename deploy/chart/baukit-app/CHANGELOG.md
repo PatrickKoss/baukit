@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.43.1] - 2026-12-12
+
 ## [0.43.0] - 2026-12-11
 
 - `canary.analysis.stepWeights` lists the traffic steps of a canary, such as `[1, 5, 10, 25, 50]`, in place of `stepWeight` and `maxWeight`. Empty keeps the linear steps.

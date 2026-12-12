@@ -4,6 +4,8 @@ All notable changes to `baukit-egress` are documented here.
 
 ## [Unreleased]
 
+## [0.43.1] - 2026-12-12
+
 ## [0.43.0] - 2026-12-11
 
 - The address tables of the egress policy are exported to `fixtures/egress/generated-v1.json`, and the `policy-smt` gate step proves with Z3 that only `AllowPrivate` and operator endpoints reach private, loopback, shared or link-local space, including IPv4-mapped and NAT64 forms.

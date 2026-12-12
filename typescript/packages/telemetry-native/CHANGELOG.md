@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## 0.43.1
+
+### Patch Changes
+
+- Release the coordinated baukit 0.43.1 train.
+- Updated dependencies
+  - @baukit/telemetry-web@0.43.1
+
 ## 0.43.0
 
 ### Minor Changes

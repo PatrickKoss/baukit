@@ -4,6 +4,8 @@ All notable changes to `baukit-test` are documented here.
 
 ## [Unreleased]
 
+## [0.43.1] - 2026-12-12
+
 ## [0.43.0] - 2026-12-11
 
 - `SimClock` implements the `baukit-core` `Clock` on tokio's paused clock, and `SeededSecretRng` (feature `test-support`) is a repeatable `SecretRng`.

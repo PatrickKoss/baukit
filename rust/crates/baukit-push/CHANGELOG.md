@@ -4,6 +4,8 @@ All notable changes to `baukit-push` are documented here.
 
 ## [Unreleased]
 
+## [0.43.1] - 2026-12-12
+
 ## [0.43.0] - 2026-12-11
 
 - `tests/adapter_vs_fake.rs` holds the memory device registry, delivery claim store and pending receipt store equal to PostgreSQL on generated command streams.

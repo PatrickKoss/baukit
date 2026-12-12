@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.43.1] - 2026-12-12
+
+- The CLI requires `serde` 1.0.230, because crates.io yanked 1.0.229.
+
 ## [0.43.0] - 2026-12-11
 
 - `rust-ambient-time-rng` scans only `backend/crates/`, `rust/crates/` and `cli/src/`, so a product's fake servers elsewhere no longer fail it. `[patterns] adapter-crates` in `baukit-check.toml` lists product crates that are adapters; a name without a directory under `backend/crates/` fails `baukit check patterns`.

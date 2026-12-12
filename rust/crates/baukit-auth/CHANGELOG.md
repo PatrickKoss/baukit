@@ -4,6 +4,8 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+## [0.43.1] - 2026-12-12
+
 ## [0.43.0] - 2026-12-11
 
 - Breaking: the browser session and key set cache use the `baukit-core` `Clock`. `ApiTokenService` gains a clock type parameter and `with_clock`. See `docs/migrations/clock-and-rng-ports.md`.

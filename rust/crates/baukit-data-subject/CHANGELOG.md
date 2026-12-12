@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.43.1] - 2026-12-12
+
 ## [0.43.0] - 2026-12-11
 
 - Breaking: `DataSubjectConfig`, `PostgresDataSubjectStore`, `DataSubjectHandler` and the router state gain a clock type parameter; purge deadlines, worker leases and identity deletion read the erasure store's clock instead of SQL `now()`. See `docs/migrations/clock-and-rng-ports.md`.

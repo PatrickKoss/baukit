@@ -1,6 +1,6 @@
 {
   "name": "@baukit/telemetry-web",
-  "version": "0.43.0",
+  "version": "0.43.1",
   "description": "Client error reports for web apps: unhandled errors, a root error boundary and traceparent for @baukit/api-runtime, sent as OTLP to the API relay.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -53,7 +53,7 @@
     "mutate": "../../tools/mutation/node_modules/.bin/stryker run ../../stryker.config.json"
   },
   "dependencies": {
-    "@baukit/type-guards": "^0.43.0"
+    "@baukit/type-guards": "^0.43.1"
   },
   "devDependencies": {
     "@baukit/api-runtime": "workspace:*",

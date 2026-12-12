@@ -4,6 +4,8 @@ All notable changes to `baukit-sync` are documented here.
 
 ## [Unreleased]
 
+## [0.43.1] - 2026-12-12
+
 ## [0.43.0] - 2026-12-11
 
 - `memory::MemorySyncStore` (new feature `test-support`) keeps revision counters, purge horizons and synced tables in memory and pulls through the same window and merge code as PostgreSQL. `tests/adapter_vs_fake.rs` holds it equal to the reference schema, and it passes the pull-conformance helper.
