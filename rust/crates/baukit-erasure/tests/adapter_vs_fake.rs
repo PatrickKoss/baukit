@@ -1,47 +1,56 @@
 #![cfg(test)]
 
+use baukit_audit::NoAuditEvents;
 use baukit_config::Secret;
 use baukit_erasure::{
-    ErasureError, ErasureOutcome, ErasureService, ErasureSnapshot, ErasureState, ErasureStore,
-    IDENTITY_DELETE_JOB_TYPE, IdentityDeletionError, IdentityDeletionHandler, IdentityRetention,
-    MemoryErasureService, MemoryErasureStore, MemoryUnitOfWork, PgUnitOfWork,
-    PostgresErasureService, PostgresErasureStore, ProductErasure,
+    ErasureAudit, ErasureError, ErasureOutcome, ErasureService, ErasureSnapshot, ErasureState,
+    ErasureStore, IDENTITY_DELETE_JOB_TYPE, IdentityAccountDeleter, IdentityDeletionError,
+    IdentityDeletionHandler, IdentityRetention, MemoryErasureStore, MemoryUnitOfWork, PgUnitOfWork,
+    PostgresErasureStore, ProductErasure,
 };
 use baukit_jobs::{
     JobCancellation, JobHandler, JobLease, JobStatus, JobStore, MemoryJobStore, PostgresJobStore,
 };
 use baukit_test::{
-    DifferentialConfig, DifferentialRng, DifferentialSubject, FakeIdentityAccountDeleter,
-    PostgresTestContainer, PostgresTestDatabase, check_differential,
+    DifferentialConfig, DifferentialRng, DifferentialSubject, PostgresTestContainer,
+    PostgresTestDatabase, check_differential,
 };
 use jiff::{SignedDuration, Timestamp};
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use std::{
     collections::BTreeSet,
     error::Error,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
+use tokio::sync::watch;
+use uuid::Uuid;
 
 const SUBJECTS: [&str; 2] = ["alice", "bob"];
-const KEYS: u64 = 4;
+const KEYS: usize = 4;
+const RACERS: usize = 2;
 const HASH_KEY: &str = "differential-key-with-at-least-32-bytes";
 const PROVIDER: &str = "test";
 const MAX_ATTEMPTS: u32 = 2;
 const WORKER: &str = "differential-worker";
 const LEASE: Duration = Duration::from_secs(60);
 const PG_CONNECTIONS: u32 = 4;
+const STEPS: usize = 12;
 
 #[derive(Clone, Debug)]
 enum Command {
     Erase {
         subject: usize,
-        key: u64,
+        key: usize,
         inline_fails: bool,
     },
     Concurrent {
         subject: usize,
-        keys: (u64, u64),
+        keys: (usize, usize),
+        inline_fails: bool,
     },
     RunJob {
         fails: bool,
@@ -66,20 +75,21 @@ fn generate(rng: &mut DifferentialRng) -> Command {
     match rng.below(4) {
         0 => Command::Concurrent {
             subject,
-            keys: (rng.below(KEYS), rng.below(KEYS)),
+            keys: (rng.index(KEYS), rng.index(KEYS)),
+            inline_fails: rng.chance(1, 2),
         },
         1 => Command::RunJob {
             fails: rng.chance(1, 2),
         },
         _ => Command::Erase {
             subject,
-            key: rng.below(KEYS),
+            key: rng.index(KEYS),
             inline_fails: rng.chance(1, 2),
         },
     }
 }
 
-fn key(index: u64) -> String {
+fn key(index: usize) -> String {
     format!("differential-key-{index:04}")
 }
 
@@ -90,9 +100,7 @@ fn shown<T: std::fmt::Debug, E: std::fmt::Display>(result: Result<T, E>) -> Stri
     }
 }
 
-fn retention(
-    fake: &Arc<FakeIdentityAccountDeleter>,
-) -> IdentityRetention<Arc<FakeIdentityAccountDeleter>> {
+fn retention(fake: &Arc<RacingDeleter>) -> IdentityRetention<Arc<RacingDeleter>> {
     IdentityRetention::Delete {
         deleter: Arc::clone(fake),
         provider_id: PROVIDER.into(),
@@ -101,11 +109,187 @@ fn retention(
     }
 }
 
-fn deletion(fails: bool) -> Result<(), IdentityDeletionError> {
-    if fails {
-        Err(IdentityDeletionError::Retryable)
-    } else {
-        Ok(())
+/// A provider that answers no deletion of a race before both racers deleted or returned.
+/// Otherwise the loser on an equal key replays the receipt while the winner completes it, and
+/// reads either state.
+struct RacingDeleter {
+    fails: AtomicBool,
+    arrived: watch::Sender<usize>,
+}
+
+impl RacingDeleter {
+    fn new() -> Self {
+        Self {
+            fails: AtomicBool::new(false),
+            arrived: watch::Sender::new(RACERS),
+        }
+    }
+
+    fn alone(&self, fails: bool) {
+        self.fails.store(fails, Ordering::SeqCst);
+        self.arrived.send_replace(RACERS);
+    }
+
+    fn race(&self, fails: bool) {
+        self.fails.store(fails, Ordering::SeqCst);
+        self.arrived.send_replace(0);
+    }
+
+    fn arrive(&self) {
+        self.arrived.send_modify(|arrived| *arrived += 1);
+    }
+}
+
+impl IdentityAccountDeleter for RacingDeleter {
+    async fn delete_account(&self, _subject: &str) -> Result<(), IdentityDeletionError> {
+        self.arrive();
+        let mut arrived = self.arrived.subscribe();
+        let waited = arrived.wait_for(|arrived| *arrived >= RACERS).await;
+        if waited.is_err() || self.fails.load(Ordering::SeqCst) {
+            Err(IdentityDeletionError::Retryable)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// Names operations and keys alike on both sides of the comparison.
+///
+/// When two unused keys race for one subject, either may win, and the winner decides how later
+/// commands on both keys answer. Until then the keys are interchangeable, so the winner takes
+/// the name of the first key from there on.
+struct Names {
+    keys: [usize; KEYS],
+    operations: Vec<Uuid>,
+}
+
+impl Names {
+    fn new() -> Self {
+        Self {
+            keys: std::array::from_fn(|index| index),
+            operations: Vec::new(),
+        }
+    }
+
+    fn key(&self, name: usize) -> String {
+        key(self.keys[name])
+    }
+
+    fn is_new(&self, erased: &Erased) -> bool {
+        erased
+            .as_ref()
+            .is_ok_and(|outcome| !self.operations.contains(&outcome.operation_id))
+    }
+
+    fn shown(&mut self, erased: Erased) -> String {
+        shown(erased.map(|outcome| {
+            let known = self
+                .operations
+                .iter()
+                .position(|id| *id == outcome.operation_id);
+            let operation = known.unwrap_or_else(|| {
+                self.operations.push(outcome.operation_id);
+                self.operations.len() - 1
+            });
+            (outcome.status, operation)
+        }))
+    }
+
+    fn shown_race(&mut self, names: (usize, usize), first: Erased, second: Erased) -> Vec<String> {
+        let second_won = matches!(first, Err(ErasureError::ProfileErased)) && self.is_new(&second);
+        if second_won {
+            self.keys.swap(names.0, names.1);
+            return vec![self.shown(second), self.shown(first)];
+        }
+        let mut results = vec![self.shown(first), self.shown(second)];
+        if names.0 == names.1 {
+            results.sort();
+        }
+        results
+    }
+}
+
+type Erased = Result<ErasureOutcome, ErasureError>;
+
+#[derive(Clone, Copy)]
+enum RaceStart {
+    FirstKey,
+    SecondKey,
+}
+
+struct Runner<S, P, J> {
+    service: ErasureService<Arc<RacingDeleter>, NoAuditEvents, S>,
+    handler: IdentityDeletionHandler<Arc<RacingDeleter>, S>,
+    jobs: J,
+    product: P,
+    deleter: Arc<RacingDeleter>,
+    names: Names,
+    race_start: RaceStart,
+}
+
+impl<S, P, J> Runner<S, P, J>
+where
+    S: ErasureStore + Clone,
+    NoAuditEvents: ErasureAudit<S::UnitOfWork>,
+    P: ProductErasure<S::UnitOfWork>,
+    J: JobStore,
+{
+    fn new(store: S, jobs: J, product: P, race_start: RaceStart) -> Result<Self, ErasureError> {
+        let deleter = Arc::new(RacingDeleter::new());
+        Ok(Self {
+            service: ErasureService::new(store.clone(), retention(&deleter))?,
+            handler: IdentityDeletionHandler::new(store, PROVIDER.into(), Arc::clone(&deleter)),
+            jobs,
+            product,
+            deleter,
+            names: Names::new(),
+            race_start,
+        })
+    }
+
+    async fn erase(&self, subject: usize, key: &str) -> Erased {
+        let erased = self
+            .service
+            .erase(SUBJECTS[subject], None, key, &self.product)
+            .await;
+        self.deleter.arrive();
+        erased
+    }
+
+    async fn run(&mut self, command: &Command) -> Vec<String> {
+        match *command {
+            Command::Erase {
+                subject,
+                key,
+                inline_fails,
+            } => {
+                self.deleter.alone(inline_fails);
+                let erased = self.erase(subject, &self.names.key(key)).await;
+                vec![self.names.shown(erased)]
+            }
+            Command::Concurrent {
+                subject,
+                keys,
+                inline_fails,
+            } => {
+                self.deleter.race(inline_fails);
+                let (first_key, second_key) = (self.names.key(keys.0), self.names.key(keys.1));
+                let first = self.erase(subject, &first_key);
+                let second = self.erase(subject, &second_key);
+                let (first, second) = match self.race_start {
+                    RaceStart::FirstKey => tokio::join!(first, second),
+                    RaceStart::SecondKey => {
+                        let (second, first) = tokio::join!(second, first);
+                        (first, second)
+                    }
+                };
+                self.names.shown_race(keys, first, second)
+            }
+            Command::RunJob { fails } => {
+                self.deleter.alone(fails);
+                vec![run_job(&self.jobs, &self.handler).await]
+            }
+        }
     }
 }
 
@@ -113,7 +297,7 @@ fn deletion(fails: bool) -> Result<(), IdentityDeletionError> {
 /// the way the job runner does.
 async fn run_job<S: ErasureStore, J: JobStore>(
     jobs: &J,
-    handler: &IdentityDeletionHandler<Arc<FakeIdentityAccountDeleter>, S>,
+    handler: &IdentityDeletionHandler<Arc<RacingDeleter>, S>,
 ) -> String {
     let now = Timestamp::now() + SignedDuration::from_hours(1);
     let claimed = jobs
@@ -141,11 +325,9 @@ fn status_name(status: JobStatus) -> String {
 }
 
 struct Memory {
-    service: MemoryErasureService<Arc<FakeIdentityAccountDeleter>>,
-    handler: IdentityDeletionHandler<Arc<FakeIdentityAccountDeleter>, MemoryErasureStore>,
     store: MemoryErasureStore,
-    fake: Arc<FakeIdentityAccountDeleter>,
     product: MemoryProfiles,
+    runner: Runner<MemoryErasureStore, MemoryProfiles, MemoryJobStore>,
 }
 
 #[derive(Clone)]
@@ -167,24 +349,16 @@ impl ProductErasure<MemoryUnitOfWork> for MemoryProfiles {
 }
 
 impl Memory {
-    fn new() -> Result<Self, Box<dyn Error>> {
-        let store = MemoryErasureStore::new(MemoryJobStore::new(), Secret::new(HASH_KEY.into()))?;
-        let fake = Arc::new(FakeIdentityAccountDeleter::default());
+    fn new(race_start: RaceStart) -> Result<Self, Box<dyn Error>> {
+        let jobs = MemoryJobStore::new();
+        let store = MemoryErasureStore::new(jobs.clone(), Secret::new(HASH_KEY.into()))?;
+        let profiles = SUBJECTS.map(str::to_owned).into_iter().collect();
+        let product = MemoryProfiles(Arc::new(Mutex::new(profiles)));
+        let runner = Runner::new(store.clone(), jobs, product.clone(), race_start)?;
         Ok(Self {
-            service: ErasureService::new(store.clone(), retention(&fake))?,
-            handler: IdentityDeletionHandler::new(
-                store.clone(),
-                PROVIDER.into(),
-                Arc::clone(&fake),
-            ),
             store,
-            fake,
-            product: MemoryProfiles(Arc::new(Mutex::new(
-                SUBJECTS
-                    .iter()
-                    .map(|subject| (*subject).to_owned())
-                    .collect(),
-            ))),
+            product,
+            runner,
         })
     }
 
@@ -213,58 +387,21 @@ impl Memory {
 }
 
 impl DifferentialSubject<Command> for Memory {
-    type Output = Observed;
+    type Output = Result<Observed, String>;
 
-    async fn apply(&mut self, command: &Command) -> Observed {
-        let results = match command {
-            Command::Erase {
-                subject,
-                key: index,
-                inline_fails,
-            } => {
-                self.fake.push_outcome(deletion(*inline_fails));
-                let outcome = self
-                    .service
-                    .erase(SUBJECTS[*subject], None, &key(*index), &self.product)
-                    .await;
-                vec![shown(outcome.map(|outcome| outcome.status))]
-            }
-            Command::Concurrent { subject, keys } => {
-                let (first_key, second_key) = (key(keys.0), key(keys.1));
-                let (first, second) = tokio::join!(
-                    self.service
-                        .erase(SUBJECTS[*subject], None, &first_key, &self.product),
-                    self.service
-                        .erase(SUBJECTS[*subject], None, &second_key, &self.product),
-                );
-                sorted(Vec::from(
-                    [first, second].map(|outcome| shown(outcome.map(|o| o.status))),
-                ))
-            }
-            Command::RunJob { fails } => {
-                self.fake.push_outcome(deletion(*fails));
-                vec![run_job(self.store.jobs(), &self.handler).await]
-            }
-        };
-        Observed {
-            results,
+    async fn apply(&mut self, command: &Command) -> Result<Observed, String> {
+        Ok(Observed {
+            results: self.runner.run(command).await,
             stored: self.stored(),
-        }
+        })
     }
-}
-
-fn sorted(mut results: Vec<String>) -> Vec<String> {
-    results.sort();
-    results
 }
 
 struct Postgres {
     _database: PostgresTestDatabase,
     pool: PgPool,
-    service: PostgresErasureService<Arc<FakeIdentityAccountDeleter>>,
-    handler: IdentityDeletionHandler<Arc<FakeIdentityAccountDeleter>, PostgresErasureStore>,
-    jobs: PostgresJobStore,
-    fake: Arc<FakeIdentityAccountDeleter>,
+    store: PostgresErasureStore,
+    runner: Runner<PostgresErasureStore, PostgresProfiles, PostgresJobStore>,
 }
 
 struct PostgresProfiles;
@@ -313,14 +450,13 @@ impl Postgres {
         .execute(&pool)
         .await?;
         let store = PostgresErasureStore::new(pool.clone(), Secret::new(HASH_KEY.into()))?;
-        let fake = Arc::new(FakeIdentityAccountDeleter::default());
+        let jobs = PostgresJobStore::new(pool.clone());
+        let runner = Runner::new(store.clone(), jobs, PostgresProfiles, RaceStart::FirstKey)?;
         Ok(Self {
             _database: database,
-            service: ErasureService::new(store.clone(), retention(&fake))?,
-            handler: IdentityDeletionHandler::new(store, PROVIDER.into(), Arc::clone(&fake)),
-            jobs: PostgresJobStore::new(pool.clone()),
             pool,
-            fake,
+            store,
+            runner,
         })
     }
 
@@ -372,51 +508,28 @@ impl DifferentialSubject<Command> for Postgres {
     type Output = Result<Observed, String>;
 
     async fn apply(&mut self, command: &Command) -> Result<Observed, String> {
-        let results = match command {
-            Command::Erase {
-                subject,
-                key: index,
-                inline_fails,
-            } => {
-                self.fake.push_outcome(deletion(*inline_fails));
-                let outcome = self
-                    .service
-                    .erase(SUBJECTS[*subject], None, &key(*index), &PostgresProfiles)
-                    .await;
-                vec![shown(outcome.map(|outcome| outcome.status))]
-            }
-            Command::Concurrent { subject, keys } => {
-                let (first_key, second_key) = (key(keys.0), key(keys.1));
-                let (first, second) = tokio::join!(
-                    self.service
-                        .erase(SUBJECTS[*subject], None, &first_key, &PostgresProfiles),
-                    self.service
-                        .erase(SUBJECTS[*subject], None, &second_key, &PostgresProfiles),
-                );
-                sorted(Vec::from(
-                    [first, second].map(|outcome| shown(outcome.map(|o| o.status))),
-                ))
-            }
-            Command::RunJob { fails } => {
-                self.fake.push_outcome(deletion(*fails));
-                vec![run_job(&self.jobs, &self.handler).await]
-            }
-        };
+        let results = self.runner.run(command).await;
         let stored = self.stored().await.map_err(|error| error.to_string())?;
         Ok(Observed { results, stored })
     }
 }
 
-/// Lifts the memory output into the PostgreSQL output type, which also carries a failure to
-/// read the stored rows.
-struct Lifted(Memory);
-
-impl DifferentialSubject<Command> for Lifted {
-    type Output = Result<Observed, String>;
-
-    async fn apply(&mut self, command: &Command) -> Result<Observed, String> {
-        Ok(self.0.apply(command).await)
-    }
+/// The streams PostgreSQL runs, on two memory stores whose races start with opposite keys.
+#[tokio::test]
+async fn the_winner_of_a_race_never_changes_the_comparison() -> Result<(), Box<dyn Error>> {
+    let config = DifferentialConfig {
+        first_seed: 1,
+        seeds: 256,
+        steps: STEPS,
+    };
+    check_differential(
+        config,
+        generate,
+        async || Memory::new(RaceStart::FirstKey).map_err(|error| error.to_string()),
+        async || Memory::new(RaceStart::SecondKey).map_err(|error| error.to_string()),
+    )
+    .await?;
+    Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -426,7 +539,7 @@ async fn memory_store_matches_postgres_on_generated_streams() -> Result<(), Box<
     let config = DifferentialConfig {
         first_seed: 1,
         seeds: 8,
-        steps: 12,
+        steps: STEPS,
     };
     check_differential(
         config,
@@ -436,7 +549,7 @@ async fn memory_store_matches_postgres_on_generated_streams() -> Result<(), Box<
                 .await
                 .map_err(|error| error.to_string())
         },
-        async || Memory::new().map(Lifted).map_err(|error| error.to_string()),
+        async || Memory::new(RaceStart::FirstKey).map_err(|error| error.to_string()),
     )
     .await?;
     Ok(())
@@ -445,7 +558,7 @@ async fn memory_store_matches_postgres_on_generated_streams() -> Result<(), Box<
 async fn assert_failed_operation_never_completes(
     store: &impl ErasureStore,
 ) -> Result<(), Box<dyn Error>> {
-    let operation_id = uuid::Uuid::new_v4();
+    let operation_id = Uuid::new_v4();
     let mut work = store.begin().await?;
     let pending = ErasureOutcome {
         status: ErasureState::Pending,
@@ -475,7 +588,7 @@ async fn assert_failed_operation_never_completes(
 
 #[tokio::test]
 async fn memory_store_never_completes_a_failed_operation() -> Result<(), Box<dyn Error>> {
-    assert_failed_operation_never_completes(&Memory::new()?.store).await
+    assert_failed_operation_never_completes(&Memory::new(RaceStart::FirstKey)?.store).await
 }
 
 #[tokio::test]
@@ -483,6 +596,5 @@ async fn memory_store_never_completes_a_failed_operation() -> Result<(), Box<dyn
 async fn postgres_store_never_completes_a_failed_operation() -> Result<(), Box<dyn Error>> {
     let container = baukit_test::start_postgres().await?;
     let postgres = Postgres::new(&container).await?;
-    let store = PostgresErasureStore::new(postgres.pool.clone(), Secret::new(HASH_KEY.into()))?;
-    assert_failed_operation_never_completes(&store).await
+    assert_failed_operation_never_completes(&postgres.store).await
 }
