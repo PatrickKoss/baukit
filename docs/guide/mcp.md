@@ -259,7 +259,8 @@ Provider errors answer 503 `authentication_policy_unavailable` with no fallback 
 Inactive tokens answer 401 `invalid_token`.
 
 Keycloak only lets confidential clients introspect. Add a confidential backend client with client
-authentication and no interactive flow, and store its secret in the deployment secret store. Give
+authentication and no interactive flow, and store its secret in the deployment secret store. The
+[auth guide](auth.md#authenticate-to-the-provider-and-rotate-the-credential) covers rotation. Give
 the MCP public client a second audience mapper with `included.client.audience` set to that backend
 client ID, and keep the first mapper with `included.custom.audience` set to the resource URL.
 Keycloak 26.8 requires the introspecting client in the token audience. See the
