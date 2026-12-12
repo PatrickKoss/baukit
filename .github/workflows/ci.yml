@@ -49,6 +49,8 @@ jobs:
               - 'scripts/android-sdk-setup.sh'
               - 'scripts/ci-free-disk.sh'
               - 'scripts/ci-android-ndk.sh'
+              - 'scripts/build-fixture-ts-packages.sh'
+              - 'scripts/fixture-ts-packages.txt'
               - 'scripts/check-gradle-deprecations.py'
               - 'cli/**'
               - 'templates/common/.github/**'
@@ -1102,6 +1104,112 @@ jobs:
             echo "Generated mobile Android fixture compiled successfully."
           else
             echo "Relevant Android build result was $BUILD_RESULT; skipped or unavailable is not green." >&2
+            exit 1
+          fi
+
+  generated-mobile-ios-build:
+    name: Build generated mobile iOS fixture (${{ matrix.provider }})
+    needs: native-changes
+    if: needs.native-changes.outputs.mobile == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - provider: none
+            flags: ''
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Show Xcode, simulator runtimes and free disk
+        run: |
+          sw_vers
+          xcodebuild -version
+          xcrun simctl list runtimes
+          df -h /
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.0"
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: typescript/.nvmrc
+      - name: Enable pinned pnpm
+        working-directory: typescript
+        run: |
+          npm install --global corepack@0.36.0
+          corepack enable
+          corepack install
+      - name: Find pnpm store
+        id: ios-pnpm-store
+        working-directory: typescript
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.ios-pnpm-store.outputs.path }}
+          key: ${{ runner.os }}-pnpm-native-${{ hashFiles('typescript/pnpm-lock.yaml') }}
+          restore-keys: ${{ runner.os }}-pnpm-native-
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/CocoaPods
+          key: ${{ runner.os }}-cocoapods-${{ matrix.provider }}-${{ hashFiles('templates/mobile/**/package.json') }}
+          restore-keys: ${{ runner.os }}-cocoapods-
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: cli -> target
+          key: generated-native-fixture-cli
+      - name: Build local mobile dependencies
+        run: |
+          pnpm --dir typescript install --frozen-lockfile
+          scripts/build-fixture-ts-packages.sh
+      - name: Generate mobile fixture
+        env:
+          FIXTURE_FLAGS: ${{ matrix.flags }}
+        run: |
+          read -r -a fixture_flags <<< "$FIXTURE_FLAGS"
+          cargo build --manifest-path cli/Cargo.toml --bin baukit
+          cli/target/debug/baukit new fixture --mobile ${fixture_flags[@]+"${fixture_flags[@]}"} --dir .generated-native-fixture --baukit-path rust
+      - name: Build the Simulator app
+        working-directory: .generated-native-fixture/fixture/mobile
+        run: |
+          df -h /
+          time bash scripts/qa/build-ios.sh
+          df -h /
+          du -sh node_modules ios ios-build
+      - name: Upload iOS failure diagnostics
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: generated-mobile-ios-failure-${{ matrix.provider }}
+          if-no-files-found: warn
+          retention-days: 7
+          include-hidden-files: true
+          path: |
+            .generated-native-fixture/fixture/mobile/.qa/ios-build.log
+            .generated-native-fixture/fixture/mobile/ios/Podfile
+            .generated-native-fixture/fixture/mobile/ios/Podfile.lock
+            .generated-native-fixture/fixture/mobile/ios-build/Logs/
+
+  generated-mobile-ios-gate:
+    name: Generated mobile iOS gate
+    needs: [native-changes, generated-mobile-ios-build]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enforce relevant iOS build result
+        env:
+          MOBILE_RELEVANT: ${{ needs.native-changes.outputs.mobile }}
+          BUILD_RESULT: ${{ needs.generated-mobile-ios-build.result }}
+        run: |
+          if [[ "$MOBILE_RELEVANT" != "true" ]]; then
+            echo "No mobile, config, CLI, or dependency paths changed; gate is not applicable."
+          elif [[ "$BUILD_RESULT" == "success" ]]; then
+            echo "Generated mobile iOS fixture compiled successfully."
+          else
+            echo "Relevant iOS build result was $BUILD_RESULT; skipped or unavailable is not green." >&2
             exit 1
           fi
 
