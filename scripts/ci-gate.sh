@@ -468,14 +468,14 @@ step_cli_clippy() {
 # The fixture lanes run this CLI. It builds once here, before they start, instead of in each lane.
 step_fixture_cli() { cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target; }
 step_cli_tests() {
-  BAUKIT_INSTA_UNREFERENCED=reject sh scripts/cli-tests.sh -E 'not test(policy_check_)' --test-threads "$workers"
+  BAUKIT_INSTA_UNREFERENCED=reject sh scripts/cli-tests.sh -E 'not (test(policy_check_) | binary(keys_sops))' --test-threads "$workers"
 }
 step_cli_image_matrix() {
   BAUKIT_FULL_IMAGE_MATRIX=1 cargo test --manifest-path cli/Cargo.toml --test dockerfile -- --include-ignored buildkit_checks_and_builds_every_binary
 }
 step_cli_policy_tests() {
-  scripts/install-deploy-tools.sh --only helm,kustomize,kyverno
-  cargo test --manifest-path cli/Cargo.toml --test policy_check -- --include-ignored --test-threads "$workers"
+  scripts/install-deploy-tools.sh --only helm,kustomize,kyverno,sops
+  cargo test --manifest-path cli/Cargo.toml --test policy_check --test keys_sops -- --include-ignored --test-threads "$workers"
 }
 step_cli_check() {
   RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path cli/Cargo.toml --no-deps

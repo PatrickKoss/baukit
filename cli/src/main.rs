@@ -66,6 +66,7 @@ fn main() -> ExitCode {
         Commands::Models {
             command: ModelsCommand::Stale { root },
         } => report(model_drift(&root, &GitHistory { root: &root })),
+        Commands::Keys { command } => report(baukit_cli::keys::run(&command)),
         Commands::Observe(command) => report(baukit_cli::observe::run(&command)),
         Commands::Architecture(command) => findings_report(architecture::run(
             &command.root,

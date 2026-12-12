@@ -97,6 +97,13 @@ member = "flux"
 version_args = ["version", "--client"]
 sha256 = { linux-amd64 = "bb8d4e122bbd22224ecbbd519e0ef65d74e2468410f4293ad56926d1db769544", linux-arm64 = "08465ab8689552fa14cf595e83ce643f2a8576eb8b01251d7d7e5604302a82c6", darwin-arm64 = "2528aa7412f54b4db95526ced887439d4900487b65ffecd772d08d6cf9016ca1" }
 
+# `baukit keys new` runs it. The CLI tests use this version.
+[tools.sops]
+version = "3.13.3"
+url = "https://github.com/getsops/sops/releases/download/v{version}/sops-v{version}.{os}.{arch}"
+version_args = ["--version"]
+sha256 = { linux-amd64 = "e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b", linux-arm64 = "53b0abacd38ef1b12a66d6c100956691b9cefce018d91f81e73ddf7438b94d77", darwin-arm64 = "b97c0d434aab577dc40310e8d22ff9e45eef4c80638ab978daae9b4681c59286" }
+
 # Matches the local k3s v1.37 pin and stays within one minor of the v1.36 infrastructure channel.
 [tools.kubectl]
 version = "1.37.2"
