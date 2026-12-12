@@ -6,7 +6,7 @@ import { NavigationShell } from './navigation-shell';
 import { AccessibleDialogExample } from './accessible-dialog';
 import { listItems } from './api';
 import { useItemsViewedEvent, useLocationSearch } from './app-hooks';
-import { ConsentPanel, ItemDetail, ItemList } from './app-panels';
+import { ConsentPanel, ItemDetail, ItemList, ItemsFailure } from './app-panels';
 import { useConsent } from './consent';
 
 import { PRODUCT_NAME } from './product';
@@ -33,7 +33,7 @@ export function App(): ReactElement {
         <section className="panel" aria-labelledby="items-title">
           <h2 id="items-title">Items</h2>
           {items.isPending ? <p className="muted">Loading items…</p> : null}
-          {items.error === null ? null : <p className="error">{items.error.message}</p>}
+          <ItemsFailure error={items.error} onRetry={items.refetch} />
           {items.data?.length === 0 ? <p className="muted">No items yet.</p> : null}
           <ItemList items={items.data} />
         </section>

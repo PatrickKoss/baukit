@@ -1,0 +1,5 @@
+/* The template's heading is the name of the product. Remove this rule to cover your own heading. */
+h1 {
+  visibility: hidden;
+  block-size: 1lh;
+}

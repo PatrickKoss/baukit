@@ -1,4 +1,4 @@
-{% if context.auth_clerk or context.auth_workos %}[[profile.default.overrides]]
+{% if context.auth_enabled %}[[profile.default.overrides]]
 filter = 'binary(local_realm)'
 priority = 100
 

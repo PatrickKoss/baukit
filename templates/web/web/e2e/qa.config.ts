@@ -138,6 +138,34 @@ export interface QaConfig {
   readonly accounts: readonly QaAccount[];
   /** Browser state installed before a case marked `authenticated` opens. */
   readonly authentication?: QaAuthentication;
+  /** API calls that may fail without a message, each with the reason the user loses nothing. */
+  readonly silentCalls?: readonly QaException[];
+  /** Links that load the whole document again on purpose. */
+  readonly reloadingLinks?: readonly QaException[];
+  /** Compared with `e2e/screenshots/baselines`, light and dark. Keep this list short. */
+  readonly screenshots?: readonly QaScreenshot[];
+}
+
+export interface QaScreenshot {
+  /** File name of the baseline, followed by the theme. */
+  readonly name: string;
+  readonly path: string;
+  /** Text that shows once the screen is complete. */
+  readonly ready: string;
+  /** Accessible name of a button to press first. */
+  readonly open?: string;
+  /** CSS selector of the one component to capture. Leave it out to capture the whole page. */
+  readonly component?: string;
+  /** Defaults to `desktop`. */
+  readonly viewport?: 'desktop' | 'mobile';
+  readonly authenticated?: boolean;
+  readonly apiStubs?: readonly QaApiStub[];
+}
+
+export interface QaException {
+  /** Path as the browser requests it, without origin and query. */
+  readonly path: string;
+  readonly reason: string;
 }
 
 export interface QaGeometry {
@@ -243,7 +271,7 @@ export const qaConfig: QaConfig = {
       path: '/',
       api: '**/items',
 {% if context.auth_enabled %}      expiredMessage: 'Sign in to open your local data partition.',
-{% else %}      expiredMessage: 'HTTP 401',
+{% else %}      expiredMessage: 'Could not load the items.',
 {% endif %}      privateText: 'Owner item',
 {% if context.auth_enabled %}      authenticated: true,
 {% endif %}    },
@@ -275,6 +303,44 @@ export const qaConfig: QaConfig = {
 {% else %}      apiStubs: [{ url: '**/items', status: 200, body: OTHER_ITEMS }],
 {% endif %}      privateText: 'Other item',
     },
+  ],
+  screenshots: [
+    {
+      name: 'home',
+      path: '/',
+      ready: 'Owner item',
+{% if context.auth_enabled %}      authenticated: true,
+{% endif %}    },
+    {
+      name: 'home-mobile',
+      path: '/',
+      ready: 'Owner item',
+      viewport: 'mobile',
+{% if context.auth_enabled %}      authenticated: true,
+{% endif %}    },
+    {
+      name: 'dialog',
+      path: '/',
+      open: 'Open dialog example',
+      ready: 'Example note',
+      component: '.dialog',
+{% if context.auth_enabled %}      authenticated: true,
+{% endif %}    },
+    {
+      name: 'route-state',
+      path: '/?item=not-a-uuid',
+      ready: 'Invalid link',
+      component: '.route-state',
+{% if context.auth_enabled %}      authenticated: true,
+{% endif %}    },
+    {
+      name: 'load-failure',
+      path: '/',
+      ready: 'Could not load the items.',
+      component: '.load-failure',
+      apiStubs: [{ url: '**/items', status: 500, body: { title: 'Internal Server Error' } }],
+{% if context.auth_enabled %}      authenticated: true,
+{% endif %}    },
   ],
   screenSelector: '.shell',
   geometry: {

@@ -51,7 +51,17 @@ For QA files generated before this template version, `field` and `value` still w
 
 {% else %}Vitest covers both sign-in adapters against the port: the local adapter with a mocked discovery and token endpoint, and the production adapter with the provider SDK mocked. The browser gate stubs the API and runs the local adapter, since `pnpm test:e2e` builds with `--mode e2e`.
 
-{% endif %}{% if context.auth_oidc or context.backend %}## Keycloak stack test
+{% endif %}`qa-api-failure` fails each API call a route sends, with a 500 and with a dropped connection. The page must show a `role="alert"` with a button or a link, and using it must recover. `qa-navigation` checks that internal links keep the document and that a route change closes an open overlay. List exceptions with a reason in `silentCalls` and `reloadingLinks` of `e2e/qa.config.ts`.
+
+## Screenshots
+
+`pnpm test:screenshots` builds the app, opens each entry of `screenshots` in `e2e/qa.config.ts` in light and dark, and compares it with the PNG in `e2e/screenshots/baselines`. `scripts/screenshots.sh` runs Playwright in one image pinned by version and digest, so fonts and rendering are the same on your machine and in CI. It needs Docker and no browser on the host. The container has no network. The clock, locale and time zone are fixed, and animations are off.
+
+After a design change, run `pnpm test:screenshots:update`, look at every changed PNG in the diff, and commit them with the change. A failed comparison writes the expected, actual and diff images to `test-results/screenshots`. Keep the list short: a few key screens, and shared components through `component`. `e2e/screenshots/screenshots.css` hides the page heading, because the template's heading is the product name. Remove that rule to cover your own heading.
+
+The image tag and `@playwright/test` must have the same version, and the script fails when they differ. Change both together and record the baselines again.
+
+{% if context.auth_oidc or context.backend %}## Keycloak stack test
 
 `e2e/stack` signs a real user in through the composed Keycloak and reads their subject back from the running API. The helpers come from `@baukit/auth-node/keycloak-testing`, a dev dependency, and `e2e/stack/keycloak.ts` holds only this product's defaults. `createKeycloakTestUser` uses the Keycloak admin API to create a verified user with a random password and returns its subject. `signInWithKeycloak` waits for the Keycloak page, fills `#username` and `#password`, and submits. `revokeKeycloakUserSessions` ends a user's sessions for expiry tests.
 

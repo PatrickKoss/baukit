@@ -41,7 +41,9 @@ crates and packages your product uses.
    value, so delete the item first if installed apps must change.
 10. In mobile apps `baukit/no-utc-day` also fails on `new Date().toISOString().slice(0, 10)`. Use
     `civilToday` from `@baukit/localization-core`.
-11. Move browser sessions, suite link secrets and stored credentials to managed data keys. Add the
+11. The `webApp` preset of `@baukit/eslint-config` reports internal links that reload the page, and the
+    web template has new browser specs and screenshots. See [web-browser-checks.md](web-browser-checks.md).
+12. Move browser sessions, suite link secrets and stored credentials to managed data keys. Add the
     migrations, create the Secret with the root key and recreate development databases. See
     [managed-data-keys.md](managed-data-keys.md).
 
