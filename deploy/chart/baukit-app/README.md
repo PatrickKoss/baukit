@@ -354,8 +354,8 @@ check. Both send `GET canary.traffic.path` to `<fullname>-api-canary` for one `c
 and answer when that time is over, so the metric checks that follow read a full window. One check
 therefore takes `canary.metrics.interval` or `canary.analysis.interval`, whichever is longer.
 
-The requests never decide about the release themselves. A canary that answers 5xx or refuses the
-connection still gets its webhook a 200, and the 5xx fails the error gates. The synthetic requests
+The webhooks never decide about the release. They succeed also when the canary answers 5xx or refuses
+the connection, and the error gates then fail on the 5xx or on the missing data. The synthetic requests
 count in the error share next to those of users, so a high `requestsPerSecond` hides the 5xx that only
 user requests hit. At the default of one request a second, one 5xx in a window of one minute is above
 `canary.metrics.maxErrorPercent`. Turn the option off once the service has steady traffic.
