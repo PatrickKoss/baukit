@@ -1,0 +1,2 @@
+{"v":1,"model":"KeyRotation","seq":1,"clock":1,"node":"i1","event":"Refresh","args":{},"state":{"active":1,"newst":1,"requested":false}}
+{"v":1,"model":"KeyRotation","seq":2,"clock":2,"node":"i2","event":"Refresh","args":{},"state":{"active":1,"newest":1,"requested":false}}

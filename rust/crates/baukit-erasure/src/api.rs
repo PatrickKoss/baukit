@@ -1,5 +1,5 @@
 use crate::{IdentityAccountDeleter, IdentityDeletionError};
-use baukit_config::Secret;
+use baukit_config::LiveSecret;
 use baukit_egress::{EgressRequest, GuardedClient};
 use url::Url;
 
@@ -13,8 +13,8 @@ use crate::kernel::deletion_status_outcome;
 pub struct ApiDeletionConfig {
     /// Provider API root, including its version prefix where required.
     pub base_url: String,
-    /// Server-side API credential loaded through the secret configuration.
-    pub api_key: Secret<String>,
+    /// Server-side API credential. Each request uses the current value.
+    pub api_key: LiveSecret,
     /// Explicit permission for loopback HTTP in tests and local development.
     pub allow_local_http: bool,
 }
@@ -25,7 +25,7 @@ const PROBE_QUERY: &str = "limit=1";
 struct ApiDeleter {
     client: GuardedClient,
     base: Url,
-    key: Secret<String>,
+    key: LiveSecret,
     parts: &'static [&'static str],
     dialect: MissingUserDialect,
 }
@@ -44,7 +44,7 @@ impl ApiDeleter {
             || base.password().is_some()
             || base.query().is_some()
             || base.fragment().is_some()
-            || config.api_key.expose().is_empty()
+            || config.api_key.current().expose().is_empty()
         {
             return Err(IdentityDeletionError::Permanent);
         }
@@ -61,7 +61,7 @@ impl ApiDeleter {
     async fn delete(&self, subject: &str) -> Result<(), IdentityDeletionError> {
         let url = user_url(&self.base, self.parts, subject)?;
         let request = EgressRequest::new(axum::http::Method::DELETE, url)
-            .with_headers(bearer(self.key.expose())?);
+            .with_headers(bearer(self.key.current().expose())?);
         deletion_outcome(self.dialect, &status(&self.client, request).await?)
     }
 
@@ -73,7 +73,7 @@ impl ApiDeleter {
             .extend(self.parts);
         url.set_query(Some(PROBE_QUERY));
         let request = EgressRequest::new(axum::http::Method::GET, url)
-            .with_headers(bearer(self.key.expose())?);
+            .with_headers(bearer(self.key.current().expose())?);
         let (status, _) = status(&self.client, request).await?;
         deletion_status_outcome(status.as_u16(), false)
     }

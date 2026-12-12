@@ -10,7 +10,7 @@ use axum::{
     http::{HeaderMap, HeaderName, HeaderValue},
     routing::get,
 };
-use baukit_config::Secret;
+use baukit_config::{LiveSecret, Secret};
 use baukit_egress::{AddressPolicy, EgressOptions, GuardedClient};
 use baukit_suite::platform::{
     HubClient, HubClientConfig, HubOrganizations, OrganizationGrants, OrganizationRole,
@@ -67,7 +67,10 @@ async fn hub(tracestate: &'static [&'static str]) -> Result<Hub, Box<dyn std::er
 fn organizations(hub: &Hub) -> Result<HubOrganizations, Box<dyn std::error::Error>> {
     let config = HubClientConfig {
         api_url: format!("{}/api", hub.base),
-        token: Some(Secret::new(format!("sbsvc_{}", Uuid::new_v4().simple()))),
+        token: Some(LiveSecret::fixed(Secret::new(format!(
+            "sbsvc_{}",
+            Uuid::new_v4().simple()
+        )))),
         ..HubClientConfig::default()
     };
     let guarded = GuardedClient::new(

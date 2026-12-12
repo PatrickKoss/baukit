@@ -293,6 +293,22 @@ The adapter that parses a certificate or token calls `baukit_telemetry::record_c
 time it starts to use a new one. `credential` is the name of a file or setting. An adapter that reads a
 credential only when a request needs it does not report it, because it would look expired while idle.
 
+### 2.23 Data keys (owned by `baukit-credential-vault`)
+
+| Metric | Type | Labels |
+|---|---|---|
+| `data_key_age_seconds` | gauge, time since the active key of the ring became active | `ring` |
+| `data_key_rotation_overdue_seconds` | gauge, how long the most delayed step of the rotation is past its due time, else 0 | `ring` |
+| `data_key_rows` | gauge, rows that the key version seals | `ring`, `version` |
+| `data_key_state_changes_total` | counter | `ring`, `change` (`created`, `prepared`, `activated`, `retired`, `rewrapped`, `deleted`) |
+| `data_key_unopenable_keys` | gauge, data keys that neither root key opens | `ring` |
+| `data_key_unopenable_rows` | gauge, rows that the last reseal could not open | `ring` |
+
+The `managed-keys` feature exports them from every instance that runs the rotation, so aggregate with
+`max`, except for the counter. A ring that rotates only on request exports no age. `version` grows by one
+per rotation and a process reports the versions that it saw, so the label stays small. A pass that fails
+updates no gauge after the failure. `background_loop_last_success_timestamp_seconds` shows that.
+
 ## 3. Logs
 
 - JSON to stdout in deployed environments; human-readable format in local development. The switch follows `deployment.environment.name`.

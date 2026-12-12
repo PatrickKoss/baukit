@@ -2,7 +2,7 @@ use super::{
     PlatformEventDecoder, PlatformEventHandler, PlatformInbox, PlatformReceiver,
     StandaloneEntitlements, TicketVerifier,
 };
-use baukit_config::{Secret, Validate, ValidationError, ValidationErrors};
+use baukit_config::{LiveSecret, Validate, ValidationError, ValidationErrors};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use url::Url;
@@ -21,10 +21,14 @@ pub struct PlatformConfig {
     pub product_id: String,
     pub source_app: String,
     pub event_type_prefix: Option<String>,
+    /// Secret the hub signs its events with. The receiver reads it on every request, so a reload
+    /// replaces it without a restart.
     #[serde(skip_serializing)]
-    pub receiver_secret: Option<Secret<String>>,
+    pub receiver_secret: Option<LiveSecret>,
+    /// Secret the receiver also accepts. Outside a rotation it holds the same value as
+    /// `receiver_secret`, so its file exists at startup and a later rotation reaches the process.
     #[serde(skip_serializing)]
-    pub previous_receiver_secret: Option<Secret<String>>,
+    pub previous_receiver_secret: Option<LiveSecret>,
     pub standalone_default: StandaloneEntitlements,
 }
 impl Validate for PlatformConfig {
@@ -67,7 +71,7 @@ impl Validate for PlatformConfig {
             if !self
                 .receiver_secret
                 .as_ref()
-                .is_some_and(|s| !s.expose().is_empty())
+                .is_some_and(|s| !s.current().expose().is_empty())
             {
                 invalid("platform.receiver_secret", "is required in hub mode");
             }
@@ -85,7 +89,7 @@ impl Validate for PlatformConfig {
         if self
             .previous_receiver_secret
             .as_ref()
-            .is_some_and(|s| s.expose().is_empty())
+            .is_some_and(|s| s.current().expose().is_empty())
         {
             invalid("platform.previous_receiver_secret", "must not be empty");
         }
@@ -236,13 +240,15 @@ fn http_url(value: &str) -> bool {
 mod tests {
     use super::*;
     use crate::platform::HubClientConfig;
+    use baukit_auth::client_auth::ClientAuth;
+    use baukit_config::Secret;
 
     #[test]
     fn serialized_sections_round_trip_without_secrets() {
         let platform = PlatformConfig {
             hub_issuer: Some("https://hub.example".into()),
             product_id: "alpha".into(),
-            receiver_secret: Some(Secret::new("hidden".into())),
+            receiver_secret: Some(LiveSecret::fixed(Secret::new("hidden".into()))),
             ..PlatformConfig::default()
         };
         let value = serde_json::to_value(&platform).expect("serialize platform");
@@ -253,11 +259,13 @@ mod tests {
 
         let hub = HubClientConfig {
             api_url: "https://hub.example/api".into(),
-            client_secret: Some(Secret::new("hidden".into())),
+            client_auth: Some(ClientAuth::ClientSecretBasic {
+                client_secret: LiveSecret::fixed(Secret::new("hidden".into())),
+            }),
             ..HubClientConfig::default()
         };
         let value = serde_json::to_value(&hub).expect("serialize hub client");
-        assert!(value.get("client_secret").is_none());
+        assert!(value.get("client_auth").is_none());
         let restored: HubClientConfig =
             serde_json::from_value(value).expect("deserialize hub client");
         assert_eq!(restored.api_url, "https://hub.example/api");

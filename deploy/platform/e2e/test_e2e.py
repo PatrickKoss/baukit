@@ -5,7 +5,6 @@ import os
 import re
 import sys
 import tempfile
-import time
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -220,12 +219,11 @@ class HeavySlotTests(unittest.TestCase):
             descriptor = os.open(slot, os.O_RDWR | os.O_CREAT, 0o600)
             fcntl.flock(descriptor, fcntl.LOCK_EX)
             process = self.start_hold(slot_dir)
-            time.sleep(1)
+            self.assertIn("Waiting for a free docker-heavy slot", process.stdout.readline())
             self.assertIsNone(process.poll(), "the lease returned while the only slot was held")
             os.close(descriptor)
             output, _ = process.communicate(timeout=20)
         self.assertEqual(process.returncode, 0)
-        self.assertIn("Waiting for a free docker-heavy slot", output)
         self.assertTrue(output.endswith(f"held={slot}\n"), output)
 
     def test_a_slot_held_by_the_gate_step_is_not_leased_again(self):

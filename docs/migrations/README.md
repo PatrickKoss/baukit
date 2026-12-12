@@ -7,7 +7,13 @@ crates and packages your product uses.
 
 1. Code that matches on `StartupError::BudgetExhausted { first, .. }` gets `Option<Box<E>>` instead of
    `Option<E>`. See [startup-budget-and-postgres-timeouts.md](startup-budget-and-postgres-timeouts.md).
-2. `DatabaseConfig::url` and `listen_url` are `LiveSecret`. Read them with `url.current().expose()`, and
+2. The `baukit-app` chart mounts secrets as files by default, and admin tokens and platform receiver
+   secrets are `LiveSecret`, which reloads without a restart. Set `config.secretDelivery: env` where an
+   image cannot read files, and change the code that passes these secrets. See
+   [secrets-reload.md](secrets-reload.md).
+3. Replace the client secret settings of the browser session, Keycloak deletion, MCP introspection and
+   the hub client with a client authentication method. See [oauth-client-auth.md](oauth-client-auth.md).
+4. `DatabaseConfig::url` and `listen_url` are `LiveSecret`. Read them with `url.current().expose()`, and
    build them in tests with `LiveSecret::fixed(Secret::new(url))`. Configuration files and variables do
    not change. Struct literals that do not end in `..` add `credentials: DatabaseCredentials::Url`.
 

@@ -29,6 +29,15 @@ serviceAccount:
   name: ""
   annotations: {}
   automountToken: false
+  # A token of this ServiceAccount for a service outside the API server, such as an identity
+  # provider. The API and the worker read it from /var/run/secrets/baukit/serviceaccount/token.
+  # Works with automountToken false. The kubelet replaces the file before the token expires.
+  projectedToken:
+    enabled: false
+    # The one service that accepts the token. Required when enabled.
+    audience: ""
+    # From 600 to 3600.
+    expirationSeconds: 3600
 
 # Every replicated process (more than one replica, or the API HPA with
 # maxReplicas above one) spreads across kubernetes.io/hostname; one replica
@@ -65,9 +74,9 @@ config:
   overrides:
     # Assumes one ingress hop (Traefik) in front of the API.
     RATE_LIMIT__TRUSTED_PROXY_HOPS: "1"
-  # env passes secrets as environment variables. files mounts them and sets <PREFIX>_SECRETS_DIR,
-  # which older images ignore. The README lists what to check before switching.
-  secretDelivery: env
+  # files mounts secrets and sets <PREFIX>_SECRETS_DIR, which older images ignore. env passes them as
+  # environment variables, which a process cannot reload. The README says who still needs env.
+  secretDelivery: files
   # Existing Secrets whose keys are full variable names. Secret values never belong here.
   existingSecretRefs: []
 

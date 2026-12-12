@@ -15,10 +15,15 @@ URL = "SHOP__DATABASE__URL"
 POOLER = {"cnpg.io/poolerName": "postgres-cluster-pooler-rw"}
 
 
-def database_env(docs: list[dict], kind: str, process: str) -> list[dict]:
+def database_secret(docs: list[dict], kind: str, process: str) -> list[dict]:
     [workload] = find(docs, kind, f"{RELEASE}-baukit-app-{process}")
-    container = workload["spec"]["template"]["spec"]["containers"][0]
-    return [entry for entry in container.get("env", []) if entry["name"] == URL]
+    return [
+        {"name": source["secret"]["name"], "key": item["key"]}
+        for volume in workload["spec"]["template"]["spec"]["volumes"]
+        for source in volume.get("projected", {}).get("sources", [])
+        for item in source["secret"].get("items", [])
+        if item["path"] == URL
+    ]
 
 
 def pod_selectors(docs: list[dict], process: str) -> list[dict]:
@@ -35,20 +40,18 @@ class SharedPostgresSplitTest(unittest.TestCase):
         docs = render(*SHARED)
         for kind, process in [("Deployment", "api"), ("Deployment", "worker"), ("Job", "migrate")]:
             with self.subTest(process=process):
-                self.assertEqual(database_env(docs, kind, process), [])
+                self.assertEqual(database_secret(docs, kind, process), [])
                 self.assertIn(POOLER, pod_selectors(docs, process))
 
     def test_direct_url_moves_worker_and_migrations_off_the_pooler(self) -> None:
         docs = render(*DIRECT)
-        expected = [
-            {"name": URL, "valueFrom": {"secretKeyRef": {"name": "shop-db-direct", "key": "uri"}}}
-        ]
+        expected = [{"name": "shop-db-direct", "key": "uri"}]
         for kind, process in [("Deployment", "worker"), ("Job", "migrate")]:
             with self.subTest(process=process):
-                self.assertEqual(database_env(docs, kind, process), expected)
+                self.assertEqual(database_secret(docs, kind, process), expected)
                 self.assertNotIn(POOLER, pod_selectors(docs, process))
                 self.assertIn({"cnpg.io/cluster": "postgres-cluster"}, pod_selectors(docs, process))
-        self.assertEqual(database_env(docs, "Deployment", "api"), [])
+        self.assertEqual(database_secret(docs, "Deployment", "api"), [])
         self.assertIn(POOLER, pod_selectors(docs, "api"))
 
 

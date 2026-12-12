@@ -17,7 +17,7 @@ workspace = true
 
 [features]
 default = []
-sqlx-postgres = ["dep:sqlx", "dep:baukit-config", "dep:baukit-resilience", "dep:rustls", "dep:x509-parser"]
+sqlx-postgres = ["dep:sqlx", "dep:baukit-config", "dep:baukit-resilience", "dep:baukit-runtime", "dep:rustls", "dep:x509-parser"]
 log-level = ["dep:baukit-audit", "dep:baukit-config", "dep:baukit-http", "dep:jiff", "dep:subtle"]
 jobs = ["dep:baukit-config", "dep:baukit-http", "dep:baukit-jobs", "dep:subtle", "dep:uuid"]
 
@@ -29,6 +29,7 @@ baukit-core.workspace = true
 baukit-http = { workspace = true, optional = true }
 baukit-jobs = { workspace = true, optional = true }
 baukit-resilience = { workspace = true, optional = true, features = ["startup"] }
+baukit-runtime = { workspace = true, optional = true }
 baukit-telemetry = { workspace = true, features = ["tokio-metrics"] }
 jiff = { workspace = true, optional = true }
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std"], optional = true }

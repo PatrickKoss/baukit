@@ -227,11 +227,15 @@ exports `KeycloakAccountDeleter` and `KeycloakDeletionConfig`. The
 `api-providers` feature exports `ClerkAccountDeleter`, `WorkOsAccountDeleter`
 and their shared `ApiDeletionConfig`. Both features are on by default. A
 deleter returns `IdentityDeletionError::Retryable` or `Permanent`, and its
-errors never carry provider bodies, subjects or credentials.
+errors never carry provider bodies, subjects or credentials. The Clerk and WorkOS API key is a
+`LiveSecret`: each request uses its current value.
 
 `KeycloakAccountDeleter` uses the backend confidential client's service account.
 Grant `realm-management/manage-users`, which allows more than deletion because
-Keycloak has no delete-only role. It uses HTTPS, bounded timeouts, no proxy and
+Keycloak has no delete-only role. `KeycloakDeletionConfig::client_auth` sets how that client
+authenticates; see "OAuth client authentication" in the `baukit-auth` README. `none` is refused. The
+probe fails with `Permanent` when the realm's discovery document does not list the method, so a service
+that uses the probe for readiness stays unready. The deleter uses HTTPS, bounded timeouts, no proxy and
 no redirects. Set `allow_local_http` only in local development.
 
 ## Decision kernel

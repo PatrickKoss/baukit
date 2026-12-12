@@ -429,7 +429,11 @@ async fn keycloak_introspection_rejects_api_tokens_without_contacting_provider()
     let policy = KeycloakIntrospectionPolicy::new(KeycloakIntrospectionConfig::new(
         format!("http://{}", listener.local_addr()?),
         "resource",
-        baukit_config::Secret::new("secret".into()),
+        baukit_auth::client_auth::ClientAuth::ClientSecretBasic {
+            client_secret: baukit_config::LiveSecret::fixed(baukit_config::Secret::new(
+                "secret".into(),
+            )),
+        },
     ))?;
     let app = router(
         config.clone(),

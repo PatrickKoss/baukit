@@ -369,6 +369,12 @@ class ScriptTests(unittest.TestCase):
             if "trace-fixture.sh collect" in path.read_text()
         }
         self.assertEqual(users, {"postgres-failover", "node-drain"})
+        users |= {
+            path.parent.name
+            for path in (E2E / "tests").glob("*/values.yaml")
+            if "baukit-e2e/trace-fixture" in path.read_text()
+        }
+        self.assertIn("secret-reload", users)
         for suite in users:
             self.assertEqual(self.needs_fixture(suite), 0, suite)
 

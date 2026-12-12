@@ -3,6 +3,11 @@
 {{- if eq .Values.config.secretDelivery "files" }}true{{ end -}}
 {{- end }}
 
+{{/* Directory of the projected ServiceAccount token; no secret file lives there. */}}
+{{- define "baukit-app.projectedTokenDir" -}}
+/var/run/secrets/baukit/serviceaccount
+{{- end }}
+
 {{- define "baukit-app.secretsDir" -}}
 /etc/baukit/secrets
 {{- end }}
@@ -86,5 +91,28 @@ envFrom:
     defaultMode: 0444
     sources:
       {{- . | trim | nindent 6 }}
+{{- end -}}
+{{- end }}
+
+{{- define "baukit-app.projectedTokenVolumeMount" -}}
+{{- if .Values.serviceAccount.projectedToken.enabled -}}
+- name: baukit-serviceaccount-token
+  mountPath: {{ include "baukit-app.projectedTokenDir" . }}
+  readOnly: true
+{{- end -}}
+{{- end }}
+
+{{- define "baukit-app.projectedTokenVolume" -}}
+{{- with .Values.serviceAccount.projectedToken -}}
+{{- if .enabled -}}
+- name: baukit-serviceaccount-token
+  projected:
+    defaultMode: 0444
+    sources:
+      - serviceAccountToken:
+          path: token
+          audience: {{ required "serviceAccount.projectedToken.audience is required" .audience | quote }}
+          expirationSeconds: {{ .expirationSeconds }}
+{{- end -}}
 {{- end -}}
 {{- end }}

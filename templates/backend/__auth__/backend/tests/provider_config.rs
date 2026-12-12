@@ -1,6 +1,8 @@
 use baukit_auth::IdentityVerifier;
-use baukit_config::{BaukitConfig, ConfigLoader, Environment};
-
+{% if context.mcp %}use baukit_auth::client_auth::ClientAuth;
+use baukit_config::{BaukitConfig, ConfigLoader, Environment, LiveSecret, Secret};
+{% else %}use baukit_config::{BaukitConfig, ConfigLoader, Environment};
+{% endif %}
 use std::{error::Error, time::Duration};
 
 use {{ context.app_crate }}_bin::AuthProvider;
@@ -10,6 +12,36 @@ use {{ context.app_crate }}_bin::auth_verifier;
 const STARTUP_BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
 {% if context.mcp %}use {{ context.app_crate }}_bin::mcp_verifier;
 {% endif %}
+#[test]
+fn every_client_auth_method_is_configurable() -> Result<(), Box<dyn Error>> {
+    for (method, credential) in [
+        ("none", ""),
+        ("client_secret_basic", "client_secret = \"secret\""),
+        ("client_secret_post", "client_secret = \"secret\""),
+        ("client_assertion_file", "path = \"/run/token\""),
+    ] {
+        let file = tempfile::Builder::new().suffix(".toml").tempfile()?;
+        let mut settings = String::from("[auth]\nissuer = \"https://id.example\"\n");
+        settings.push_str("client_id = \"client_app\"\n");
+        for section in ["identity_admin_client_auth", "browser_session.client_auth"] {
+            settings.push_str(&format!(
+                "[auth.{section}]\nmethod = {method:?}\n{credential}\n"
+            ));
+        }
+        std::fs::write(file.path(), settings)?;
+        let auth = ConfigLoader::new("client-auth-test", Environment::Local)?
+            .local_file(file.path())
+            .without_dotenv()
+            .load::<ProductConfig>()?
+            .product
+            .auth;
+        assert_eq!(auth.browser_session.client_auth.method(), method);
+        let admin = auth.identity_admin_client_auth.map(|auth| auth.method());
+        assert_eq!(admin, Some(method));
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn external_issuer_configuration_selects_the_verifier_end_to_end()
 -> Result<(), Box<dyn Error>> {
@@ -212,7 +244,9 @@ async fn mcp_enforces_provider_token_binding_and_introspection_is_restricted()
                 .is_err()
         );
         config.introspection_client_id = Some("resource".into());
-        config.introspection_client_secret = Some(baukit_config::Secret::new("secret".into()));
+        config.introspection_client_auth = Some(ClientAuth::ClientSecretBasic {
+            client_secret: LiveSecret::fixed(Secret::new("secret".into())),
+        });
         assert_eq!(
             {{ context.app_crate }}_bin::mcp_policy(&auth, &config).is_ok(),
             provider == AuthProvider::Oidc
@@ -267,7 +301,7 @@ fn startup_rejects_unsupported_introspection_and_unbound_clerk_oauth() -> Result
         std::fs::write(
             file.path(),
             format!(
-                "[auth]\nprovider = {provider:?}\nissuer = \"https://identity.example\"\nclient_id = \"client_app\"\n[mcp]\nintrospection_client_id = \"resource\"\nintrospection_client_secret = \"secret\"\n",
+                "[auth]\nprovider = {provider:?}\nissuer = \"https://identity.example\"\nclient_id = \"client_app\"\n[mcp]\nintrospection_client_id = \"resource\"\nintrospection_client_auth.method = \"client_secret_basic\"\nintrospection_client_auth.client_secret = \"secret\"\n",
             ),
         )?;
         let result = ConfigLoader::new("provider-startup-test", Environment::Local)?

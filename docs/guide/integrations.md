@@ -53,7 +53,7 @@ impl Validate for ProductConfig {
 
 Generate a key with `openssl rand -base64 32` and set it through your app prefix, for example `ORDERS__CREDENTIAL_VAULT__KEYRING=1:<key>`. A malformed ring fails validation at startup.
 
-Then implement `CredentialVault` over your own table. `store` and `delete` take `owner_id` so the SQL can check ownership in the same statement. Use `seal_record` and `open_record` when an access token and refresh token must always open together, and store the returned `record_id` next to the fields. The crate README has the port skeleton and the rotation steps. Never derive `Debug` on a type that holds a decrypted field. `CredentialSecrets` implements neither `Debug` nor `Display`.
+Then implement `CredentialVault` over your own table. `store` and `delete` take `owner_id` so the SQL can check ownership in the same statement. Use `seal_record` and `open_record` when an access token and refresh token must always open together, and store the returned `record_id` next to the fields. The crate README has the port skeleton and the rotation steps. With the `managed-keys` feature the keys live in PostgreSQL and rotate without a deploy, see [Managed keys](../../rust/crates/baukit-credential-vault/README.md#managed-keys). Never derive `Debug` on a type that holds a decrypted field. `CredentialSecrets` implements neither `Debug` nor `Display`.
 
 ## Step 2: link the account with OAuth state
 
@@ -171,6 +171,8 @@ The handler order is fixed by the [integration reliability contract](../platform
 3. Deduplicate on the delivery id.
 4. In one PostgreSQL transaction, insert the inbox row and call `PostgresJobStore::enqueue_in_transaction`.
 5. Respond 2xx only after the commit.
+
+Hold the signing secret as two `LiveSecret` config fields, the current and the previous value, in one `LiveSecretGroup`, and call `current()` once per request. Accept a signature that matches either value. Then you can rotate the secret without a restart. Mount both keys at all times and give them the same value outside a rotation, because a file that is missing at startup has no effect until a restart. The [baukit-config README](../../rust/crates/baukit-config/README.md) shows the group, and `PlatformReceiver` in `baukit-suite` uses it.
 
 Scope the inbox unique key by owner, connection and source event id, not the event id alone. The webhook route takes no bearer, so mount it inside the rate limiter. Add it to your threat model, as `lint/agent-rules.md` requires for every new trust boundary.
 

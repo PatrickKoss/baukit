@@ -79,6 +79,33 @@ with `make db-up`. Do not run the Keycloak reconciliation targets. The generated
 `provider_config` test loads an external issuer from TOML and calls the verifier
 and authenticated product route with its signed token.
 
+### Client authentication
+
+The backend authenticates to the authorization server with the method you
+configure. Each section below takes `method` and the key that the method needs.
+
+| Section | Client | Default |
+|---|---|---|
+| `auth.browser_session.client_auth` | `auth.browser_session.client_id` | `none` |
+| `auth.identity_admin_client_auth` | `auth.audience`, for account deletion in Keycloak | the realm's local secret, only in `local` |
+{% if context.mcp %}| `mcp.introspection_client_auth` | `mcp.introspection_client_id` | unset |
+{% endif %}
+| `method` | Other key |
+|---|---|
+| `none`, for a public client | none |
+| `client_secret_basic` | `client_secret` |
+| `client_secret_post` | `client_secret` |
+| `client_assertion_file` | `path`, a file with a JWT that the server trusts |
+
+For example, set
+`{{ context.app_env }}__AUTH__IDENTITY_ADMIN_CLIENT_AUTH__METHOD=client_secret_basic`
+and put `{{ context.app_env }}__AUTH__IDENTITY_ADMIN_CLIENT_AUTH__CLIENT_SECRET` into
+the runtime Secret. Only the browser session accepts `none`. The API does not start
+when the issuer's discovery document does not list the browser session's method, and
+it stays unready when the document does not list the deletion client's method.
+
+### Account deletion
+
 OIDC defines no account-deletion API. The OIDC flavor's deletion adapter is
 Keycloak-specific. For another issuer, supply its `IdentityAccountDeleter` in
 `identity_erasure`; do not point the Keycloak Admin API adapter at its OIDC URL.

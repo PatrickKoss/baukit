@@ -93,7 +93,7 @@ impl Validate for ProductConfig {
         }
 {% endif %}{% if context.mcp %}        if self.auth.provider != AuthProvider::Oidc
             && (self.mcp.introspection_client_id.is_some()
-                || self.mcp.introspection_client_secret.is_some())
+                || self.mcp.introspection_client_auth.is_some())
         {
             errors.push(ValidationError::new(
                 "mcp.introspection_client_id",
@@ -154,8 +154,12 @@ pub struct AuthConfig {
     pub audience: String,
     pub identity_admin_base_url: String,
     pub identity_admin_realm: String,
+    /// Clerk and WorkOS only: the API key that deletes accounts.
     #[serde(skip_serializing)]
-    pub identity_admin_client_secret: Option<baukit_config::Secret<String>>,
+    pub identity_admin_client_secret: Option<baukit_config::LiveSecret>,
+    /// OIDC only: how the backend client authenticates to Keycloak for account deletion.
+    #[serde(skip_serializing)]
+    pub identity_admin_client_auth: Option<baukit_auth::client_auth::ClientAuth>,
     #[serde(skip_serializing)]
     pub erasure_hash_key: Option<baukit_config::Secret<String>>,
     pub browser_session: BrowserSessionSettings,
@@ -175,6 +179,7 @@ impl Default for AuthConfig {
             identity_admin_base_url: {% if context.auth_oidc %}"http://localhost:{{ context.keycloak_host_port }}"{% elif context.auth_clerk %}"https://api.clerk.com/v1"{% else %}"https://api.workos.com"{% endif %}.to_owned(),
             identity_admin_realm: PRODUCT.to_owned(),
             identity_admin_client_secret: None,
+            identity_admin_client_auth: None,
             erasure_hash_key: None,
             browser_session: BrowserSessionSettings::default(),
         }
@@ -214,7 +219,7 @@ pub struct WorkerProductConfig {
     /// Bearer token for `POST /admin/jobs/requeue` on the operations listener.
     /// The route stays off while this is unset.
     #[serde(skip_serializing)]
-    pub admin_token: Option<baukit_config::Secret<String>>,
+    pub admin_token: Option<baukit_config::LiveSecret>,
     pub job_timeout_seconds: u64,
     pub poll_interval_milliseconds: u64,
     /// Fixed worker id. Unset, the runner picks `worker-<uuid>`. A trace run
@@ -444,6 +449,27 @@ pub const LOG_LEVEL_REQUESTS_PER_PERIOD: u64 = 10;
 /// Refill period of the log-level route's IP quota.
 pub const LOG_LEVEL_PERIOD: std::time::Duration = std::time::Duration::from_secs(60);
 
+const SECRET_RELOAD_RESTARTS: usize = 3;
+
+/// Keeps every `LiveSecret` of the configuration equal to its mounted file until shutdown.
+pub fn spawn_secret_reload(
+    tasks: &mut baukit_runtime::TaskSupervisor,
+    secrets: baukit_config::SecretReloader,
+    shutdown: &baukit_runtime::ShutdownToken,
+) {
+    let shutdown = shutdown.child_token();
+    tasks.spawn(
+        "secret-reload",
+        baukit_runtime::RestartPolicy::Restart {
+            max_restarts: SECRET_RELOAD_RESTARTS,
+        },
+        move || {
+            let (secrets, shutdown) = (secrets.clone(), shutdown.clone());
+            async move { baukit_runtime::reload_secrets(secrets, &shutdown).await }
+        },
+    );
+}
+
 /// Merges `PUT /ops/log-level` into `operations` only when `ops.admin_token` is configured.
 ///
 {% if context.auth_enabled %}/// The route sits behind its own in-memory IP limiter. Every accepted change records a
@@ -456,7 +482,7 @@ pub const LOG_LEVEL_PERIOD: std::time::Duration = std::time::Duration::from_secs
 pub fn mount_log_level_route<A>(
     operations: Router,
     control: baukit_telemetry::LogLevelControl,
-    admin_token: Option<&baukit_config::Secret<String>>,
+    admin_token: Option<&baukit_config::LiveSecret>,
     audit: A,
 ) -> Result<Router, baukit_ratelimit::QuotaError>
 where
@@ -474,7 +500,7 @@ where
 pub fn mount_log_level_route(
     operations: Router,
     control: baukit_telemetry::LogLevelControl,
-    admin_token: Option<&baukit_config::Secret<String>>,
+    admin_token: Option<&baukit_config::LiveSecret>,
 ) -> Result<Router, baukit_ratelimit::QuotaError> {
     let Some(token) = admin_token else {
         return Ok(operations);
@@ -550,7 +576,7 @@ pub fn mount_requeue_route<R: baukit_ops::jobs_admin::FailedJobRequeue>(
     operations: Router,
     requeue: std::sync::Arc<R>,
     job_types: &'static [&'static str],
-    admin_token: Option<&baukit_config::Secret<String>>,
+    admin_token: Option<&baukit_config::LiveSecret>,
 ) -> Result<Router, baukit_ratelimit::QuotaError> {
     let Some(token) = admin_token else {
         return Ok(operations);
@@ -648,6 +674,14 @@ pub fn register_identity_provider_readiness(
     })
 }
 
+fn local_backend_auth() -> baukit_auth::client_auth::ClientAuth {
+    baukit_auth::client_auth::ClientAuth::ClientSecretPost {
+        client_secret: baukit_config::LiveSecret::fixed(baukit_config::Secret::new(
+            "local-backend-secret".to_owned(),
+        )),
+    }
+}
+
 pub fn identity_erasure(
     pool: sqlx::PgPool,
     auth: &AuthConfig,
@@ -683,7 +717,11 @@ pub fn identity_erasure(
                 base_url: auth.identity_admin_base_url.clone(),
                 realm: auth.identity_admin_realm.clone(),
                 client_id: auth.audience.clone(),
-                client_secret: secret(&auth.identity_admin_client_secret, "local-backend-secret")?,
+                client_auth: auth
+                    .identity_admin_client_auth
+                    .clone()
+                    .or_else(|| local.then(local_backend_auth))
+                    .ok_or("auth.identity_admin_client_auth is required for identity erasure")?,
                 allow_local_http: local,
             })?,
         ),

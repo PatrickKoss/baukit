@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A generated backend built with the trace-validation feature, for the postgres-failover and
-# node-drain suites. See deploy/platform/e2e/README.md.
+# node-drain suites. The secret-reload suite runs its API image without the traces. See deploy/platform/e2e/README.md.
 #
 #   trace-fixture.sh build STATE_DIR
 #   trace-fixture.sh import CLUSTER

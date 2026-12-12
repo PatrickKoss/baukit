@@ -26,6 +26,7 @@ tokio = { workspace = true, features = ["test-util"] }
 
 [dev-dependencies]
 baukit-config = { path = "../baukit-config" }
+baukit-credential-vault = { path = "../baukit-credential-vault", features = ["test-support"] }
 baukit-erasure = { path = "../baukit-erasure", default-features = false, features = ["test-support"] }
 baukit-jobs = { path = "../baukit-jobs", features = ["test-support"] }
 baukit-sync = { path = "../baukit-sync", features = ["test-support"] }

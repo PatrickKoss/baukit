@@ -1,5 +1,8 @@
-use axum::http::{HeaderMap, HeaderValue, header};
-use baukit_config::{Secret, ValidationError, ValidationErrors};
+use axum::http::{
+    HeaderMap,
+    header::{self, HeaderValue, InvalidHeaderValue},
+};
+use baukit_config::{LiveSecret, ValidationError, ValidationErrors};
 use baukit_egress::{AddressPolicy, EgressError, EgressOptions, EgressRequest, GuardedClient};
 {% if context.auth_enabled %}use baukit_suite::platform::{
     EntitlementSnapshot, EntitlementSource, EntitlementSourceError, PlatformConfig, TicketVerifier,
@@ -20,7 +23,7 @@ const SATURATED_RETRY_AFTER: std::time::Duration = std::time::Duration::from_sec
 pub struct PlatformHubConfig {
     pub ticket_url: Option<String>,
     #[serde(skip_serializing)]
-    pub service_token: Option<Secret<String>>,
+    pub service_token: Option<LiveSecret>,
     pub allow_local_http: bool,
 {% if context.auth_enabled %}    /// Hub API base URL. When set in hub mode, organization membership reads go to
     /// `<api_url>/platform/v1/accounts/{suiteSubject}/organizations`.
@@ -57,8 +60,7 @@ impl PlatformHubConfig {
                     .as_deref()
                     .is_some_and(|value| self.valid_hub_url(value))
 {% endif %}                && self.service_token.as_ref().is_some_and(|token| {
-                    !token.expose().is_empty()
-                        && HeaderValue::from_str(&format!("Bearer {}", token.expose())).is_ok()
+                    !token.current().expose().is_empty() && json_headers(token).is_ok()
                 })
         };
         if valid {
@@ -95,22 +97,18 @@ impl PlatformHubConfig {
                 .with_error_body_limit(RESPONSE_LIMIT)?,
         )?)
     }
+}
 
-    fn json_headers(&self) -> Result<HeaderMap, Box<dyn std::error::Error>> {
-        let token = self
-            .service_token
-            .as_ref()
-            .ok_or("hub service token is required")?;
-        let mut authorization = HeaderValue::from_str(&format!("Bearer {}", token.expose()))?;
-        authorization.set_sensitive(true);
-        let mut headers = HeaderMap::new();
-        headers.insert(header::AUTHORIZATION, authorization);
-        headers.insert(
-            header::CONTENT_TYPE,
-            HeaderValue::from_static("application/json"),
-        );
-        Ok(headers)
-    }
+fn json_headers(token: &LiveSecret) -> Result<HeaderMap, InvalidHeaderValue> {
+    let mut authorization = HeaderValue::from_str(&format!("Bearer {}", token.current().expose()))?;
+    authorization.set_sensitive(true);
+    let mut headers = HeaderMap::new();
+    headers.insert(header::AUTHORIZATION, authorization);
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    Ok(headers)
 }
 
 {% if context.auth_enabled %}fn valid_identity_domain(domain: &str) -> bool {
@@ -124,7 +122,7 @@ impl PlatformHubConfig {
 pub struct HubTicketSource {
     client: GuardedClient,
     url: Url,
-    headers: HeaderMap,
+    service_token: LiveSecret,
     verifier: TicketVerifier,
 {% if context.auth_enabled %}    pub(crate) product_id: String,
 {% endif %}}
@@ -144,11 +142,14 @@ impl HubTicketSource {
         let verifier = platform
             .ticket_verifier(client.clone())?
             .ok_or("hub mode is required")?;
-        let headers = hub.json_headers()?;
+        let service_token = hub
+            .service_token
+            .clone()
+            .ok_or("hub service token is required")?;
         Ok(Self {
             client,
             url,
-            headers,
+            service_token,
             verifier,
 {% if context.auth_enabled %}            product_id: platform.product_id.clone(),
 {% endif %}        })
@@ -165,11 +166,13 @@ impl HubTicketSource {
             "productId": product_id,
         }))
         .map_err(|_| EntitlementSourceError::Invalid)?;
+        let headers =
+            json_headers(&self.service_token).map_err(|_| EntitlementSourceError::Unavailable)?;
         let response = self
             .client
             .execute(
                 EgressRequest::post(self.url.clone())
-                    .with_headers(self.headers.clone())
+                    .with_headers(headers)
                     .with_body(body),
             )
             .await

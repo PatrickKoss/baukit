@@ -18,6 +18,9 @@ use baukit_egress::EgressError;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
+use crate::client_auth::{ClientAuth, ClientAuthError, OAuthClientError};
+use baukit_config::{LiveSecret, Secret};
+
 use super::{
     BrowserSessionConfig, IdpDiscoveryError,
     idp::{IdentityProvider, IdpError, OidcTokenClient},
@@ -229,5 +232,104 @@ async fn an_open_idp_circuit_fails_fast_as_unavailable_not_as_a_rejected_grant()
         "an open circuit maps to idp_unavailable (503) and keeps the session: {outcome:?}"
     );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+/// An IdP that lists `methods` and answers each token request with `status` and an OAuth error.
+async fn serve_refusing_idp(
+    methods: Option<&[&str]>,
+    status: StatusCode,
+    error: &'static str,
+) -> Result<String, TestError> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let origin = format!("http://{}", listener.local_addr()?);
+    let mut document = json!({
+        "issuer": origin,
+        "jwks_uri": format!("{origin}/jwks"),
+        "token_endpoint": format!("{origin}/token"),
+    });
+    if let Some(methods) = methods {
+        document["token_endpoint_auth_methods_supported"] = json!(methods);
+    }
+    let router = Router::new()
+        .route(
+            "/.well-known/openid-configuration",
+            get(|State(document): State<Value>| async move { Json(document) }),
+        )
+        .route(
+            "/token",
+            post(move || async move { (status, Json(json!({"error": error}))) }),
+        )
+        .with_state(document);
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    Ok(origin)
+}
+
+fn secret_post() -> ClientAuth {
+    ClientAuth::ClientSecretPost {
+        client_secret: LiveSecret::fixed(Secret::new("secret".to_owned())),
+    }
+}
+
+#[tokio::test]
+async fn startup_fails_when_the_idp_does_not_list_the_client_auth_method() -> Result<(), TestError>
+{
+    for (methods, auth, supported) in [
+        (
+            Some(["client_secret_basic"].as_slice()),
+            secret_post(),
+            false,
+        ),
+        (None, secret_post(), false),
+        (Some(["client_secret_post"].as_slice()), secret_post(), true),
+        (
+            Some(["client_secret_basic"].as_slice()),
+            ClientAuth::None,
+            true,
+        ),
+    ] {
+        let origin = serve_refusing_idp(methods, StatusCode::OK, "").await?;
+        let config = config_for_issuer(&origin, None)?.with_client_auth(auth);
+        let outcome = OidcTokenClient::discover(&config).await;
+        match outcome {
+            Ok(_) => assert!(supported, "{methods:?}"),
+            Err(IdpDiscoveryError::ClientAuth(ClientAuthError::UnsupportedMethod { .. })) => {
+                assert!(!supported, "{methods:?}");
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_a_refused_grant_is_an_invalid_grant() -> Result<(), TestError> {
+    for (status, code, invalid_grant) in [
+        (StatusCode::BAD_REQUEST, "invalid_grant", true),
+        (StatusCode::BAD_REQUEST, "invalid_request", true),
+        (StatusCode::BAD_REQUEST, "invalid_client", false),
+        (StatusCode::UNAUTHORIZED, "invalid_client", false),
+        (StatusCode::BAD_REQUEST, "unauthorized_client", false),
+        (StatusCode::BAD_REQUEST, "unsupported_grant_type", false),
+        (StatusCode::UNAUTHORIZED, "other", false),
+    ] {
+        let origin = serve_refusing_idp(Some(&["client_secret_post"]), status, code).await?;
+        let config = config_for_issuer(&origin, None)?.with_client_auth(secret_post());
+        let client = OidcTokenClient::discover(&config).await?;
+        let Err(error) = client.refresh("refresh-token").await else {
+            return Err("the IdP refused the refresh".into());
+        };
+        assert_eq!(
+            matches!(error, IdpError::InvalidGrant),
+            invalid_grant,
+            "{status} {code}"
+        );
+        if code == "invalid_client" {
+            assert!(matches!(
+                error,
+                IdpError::ClientRefused(OAuthClientError::ClientRefused { .. })
+            ));
+        }
+    }
     Ok(())
 }

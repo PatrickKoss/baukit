@@ -123,7 +123,8 @@ the token, 413 for a body over 1 KiB, and 429 after 10 calls a minute from one I
 leaves one INFO line `log level raised` with `principal`, `filter` and `ttl_seconds`. Without
 `ops.admin_token` the route does not exist. Hand-written binaries mount it with
 `baukit_ops::log_level::log_level_router(telemetry.log_level().clone(), token)` behind a rate
-limiter, with the `log-level` feature of `baukit-ops` on.
+limiter, with the `log-level` feature of `baukit-ops` on. The token is a `LiveSecret`, so a reloaded
+file replaces it on the next request.
 
 `audited_log_level_router(control, token, audit)` takes any `baukit_audit::AuditEvents` and
 records one `config_changed` event with key `log_level` and actor `ops-admin-token` before it
@@ -278,7 +279,8 @@ The shipped alerts cover error budget burn, p95 and p99 latency, scrape and
 target absence, missing `build_info`, database pool saturation and acquire
 timeouts, rate-limit store errors, MCP errors, failed privacy operations, worker
 failure, retry, queue age and failed jobs, egress error ratio, latency and
-open circuits, rejected secret reloads, credentials close to expiry, and failed runtime assertions (`always!` and `unreachable!` from
+open circuits, rejected secret reloads, credentials close to expiry, data keys that are
+too old, stuck or do not open, and failed runtime assertions (`always!` and `unreachable!` from
 `baukit-trace`). The
 thresholds and the 99.9% SLO they assume are described in the pack README.
 Change them there, then run `promtool check rules`.
