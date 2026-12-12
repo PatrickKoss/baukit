@@ -28,7 +28,7 @@ spec:
         object.metadata.name in ["cluster-admin", "admin", "edit", "view"]
     - name: wildcards
       expression: >-
-        object.?rules.orValue([]).filter(r,
+        (object.?rules.orValue(null) == null ? [] : object.rules).filter(r,
           "*" in r.?verbs.orValue([]) || "*" in r.?resources.orValue([]))
   validations:
     - expression: variables.exempt || size(variables.wildcards) == 0

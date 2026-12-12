@@ -14,7 +14,7 @@ updated to match.
 
 Guards: deploy/platform/kyverno-policies/policies/restrict-rbac-escalation.yaml
 Mutant: deploy/platform/kyverno-policies/policies/restrict-rbac-escalation.yaml: `== ""` -> `!= ""`
-Synced: 9e8376f60b1ede4589a89ada8c29132e4b862ce6
+Synced: 9681784129fe6e70b71f73a3a0894abcea591a26
 """
 
 from __future__ import annotations
@@ -65,7 +65,7 @@ ESCALATION_VERBS = ("escalate", "bind", "impersonate")
 IMPERSONATION_RESOURCES = ("users", "groups", "serviceaccounts", "userextras", "uids")
 ESCALATION_RESOURCES = ("roles", "clusterroles", *IMPERSONATION_RESOURCES)
 POLICY_PINS = {
-    "restrict-rbac-escalation": "2fd865407386ddb6572b12cf5b3946105b39815a64cee825fdc834d4c9e80d30",
+    "restrict-rbac-escalation": "3a895e377abb4458ed118adeb04c316e2fd19688321cfa755d563dcc67fbf00e",
 }
 
 

@@ -21,14 +21,16 @@ Settings that matter:
   background, cleanup and reports controllers.
 - `PolicyException` objects are accepted only in the `kyverno` namespace, which tenants cannot write.
 - the admission webhook timeout is 5 seconds (`--webhookTimeout=5`).
-- `cert-manager-rbac.yaml` lets the reports controller read Certificates and CertificateRequests, which
-  `restrict-tenant-client-certificates` scans in the background. It grants no access to Secrets.
+- `background-scan-rbac.yaml` lets the reports controller read the RBAC, Traefik, Flagger,
+  ServiceMonitor and cert-manager kinds that background policies match. Kyverno checks these rights when a policy
+  changes and not when a role does (`pkg/controllers/policystatus/controller.go`), so a role that a
+  later base installs would leave the policy not ready. It grants no access to Secrets.
 - the reports controller has 192Mi. Its background scan compiles every matching `ValidatingPolicy`
   and its exceptions again for each resource it scans (`ScanResource` in Kyverno's
   `pkg/controllers/report/utils/scanner.go`), and two workers do that at once. A heap profile showed
   93% of its allocations there, with a live heap near 40 MiB. Kyverno sets `GOMEMLIMIT` to 0.9 of the
   container limit (`--autoMemLimitRatio`), so at 144Mi the GC ran thousands of times a minute and
-  spikes still hit the limit. The platform e2e suites peak at 134 MiB with 192Mi.
+  spikes still hit the limit. The platform e2e suites peak at 141 MiB with 192Mi.
 - the admission controller has 448Mi and shows about 400 MiB in the e2e memory peaks. That is
   Kyverno's `GOMEMLIMIT` (0.9 of the limit) at work, not need: the GC lets the heap grow to the soft
   limit. A heap profile under eight parallel suites showed a live heap of 146-175 MiB and 60 GCs in
