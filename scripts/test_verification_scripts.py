@@ -501,6 +501,7 @@ class RustClippyStepTest(unittest.TestCase):
                 env={
                     "PATH": f"{directory}:/usr/bin:/bin",
                     "FAILING_CARGO_ARGUMENT": failing_argument,
+                    "CARGO_TARGET_DIR": directory,
                 },
                 capture_output=True,
                 text=True,
