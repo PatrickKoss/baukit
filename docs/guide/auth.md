@@ -70,7 +70,8 @@ missing or not listed fails. The list is empty by default. The environment key i
 Clerk uses the same key differently. `ClerkVerifier` compares `azp` against the list, which holds
 web origins in production and the Keycloak client IDs locally. `auth.allow_missing_azp` accepts Clerk
 tokens without `azp`, which native Clerk sessions need. The generated `config/local.toml` sets it to
-`true` only when the product has a mobile app.
+`true` only when the product has a mobile app. In a product without one, the process refuses to start
+in staging and production while the setting is true.
 
 The MCP endpoint has its own verifier and does not read this list. See [the MCP guide](mcp.md).
 
@@ -290,13 +291,17 @@ During the gap:
   afterwards. A user whose sign-in failed has to start it again.
 - MCP requests answer 503 `authentication_policy_unavailable`, except for tokens in the introspection
   cache.
-- Keycloak account deletion goes on until the cached admin token runs out. After that the worker retries
-  the jobs, up to `max_attempts`.
-- Clerk and WorkOS answer a deletion with a refused API key with a 401. baukit counts that as permanent
-  and does not retry. [The erasure README](../../rust/crates/baukit-erasure/README.md) says how to rerun
-  a failed job. Rotate these keys with overlap.
-- Outside `local`, the `identity_provider` readiness check uses the deletion credential. While the
-  provider refuses it, the API pods are not ready and get no traffic.
+- Account deletions wait. The worker retries a deletion that the provider refused with a 401, up to
+  `max_attempts`. Keycloak deletions go on until the cached admin token runs out and wait after that.
+  The generated product makes 100 attempts with random delays, about 3.8 hours on average and at most
+  7.6 hours. A longer gap fails the operation, and
+  [the erasure README](../../rust/crates/baukit-erasure/README.md#identity-deletion-worker) says how to
+  rerun the job.
+- API pods that are ready stay ready. Their `identity_provider_probe` diagnostic fails, and
+  `readiness_check_status{check="identity_provider_probe"}` is `0` until the provider accepts the
+  credential again.
+- An API pod that starts in the gap does not become ready, because its `identity_provider` readiness
+  check needs one successful probe. Do not roll out during the gap. `local` skips both checks.
 
 Once the pod has the new file, the next OAuth request recovers by itself. When the provider refuses the
 client, baukit rereads the secret files and sends the request once more if the secret changed. It does
@@ -314,9 +319,10 @@ The reload does not show that the provider accepts the value. Use it once:
 
 - Sign in and reload the page for the browser session, or call an MCP tool with a fresh token for
   introspection.
-- For account deletion, check that the `identity_provider` readiness check passes. Its probe calls the
-  provider with the credential. Keycloak's deleter reuses its admin token until shortly before that
-  token expires, so wait for one token lifetime.
+- For account deletion, check that the `identity_provider_probe` diagnostic in `/readyz` passes. Each
+  API pod calls the provider with the credential every 15 seconds, and `/readyz` shows the last result.
+  Do not look at `identity_provider`, which stays green after its first success. Keycloak's deleter
+  reuses its admin token until shortly before that token expires, so wait for one token lifetime.
 - Search the logs for `OAuth client authentication failed`. The line has the `client_id`, the `method`
   and the provider's `error`. No metric counts these failures.
 - Clerk shows when each Secret Key was [last used](https://clerk.com/docs/guides/secure/rotate-api-keys),

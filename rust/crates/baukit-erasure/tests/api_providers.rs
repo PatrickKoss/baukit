@@ -89,7 +89,7 @@ async fn deletion_is_authenticated_idempotent_and_classifies_failures() -> Resul
             (204, Ok(())),
             (429, Err(IdentityDeletionError::Retryable)),
             (503, Err(IdentityDeletionError::Retryable)),
-            (401, Err(IdentityDeletionError::Permanent)),
+            (401, Err(IdentityDeletionError::Retryable)),
             (403, Err(IdentityDeletionError::Permanent)),
         ] {
             server.reset().await;

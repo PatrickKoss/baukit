@@ -9,6 +9,7 @@
 - The advisory locks on the subject and the idempotency key no longer depend on a key. Instances of this release and of an older one do not wait for each other.
 - The `test-support` feature adds `test_support` with `started_hash_keys` and `started_memory_store`.
 - Breaking: `ApiDeletionConfig::api_key` is a `LiveSecret`. The Clerk and WorkOS deleters read it for each request, so a rotated key needs no restart.
+- A deletion that Clerk or WorkOS answers with a 401 is retryable instead of permanent. `kernel::deletion_status_outcome` returns `IdentityDeletionError::Retryable` and `kernel::deletion_answer` returns `DeletionAnswer::Retryable` for it, so a refused API key no longer fails the operation on the first attempt. A 403 stays permanent.
 
 ## [0.44.0] - 2026-12-12
 

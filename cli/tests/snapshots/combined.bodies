@@ -1603,7 +1603,7 @@ serde_json.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
 
-=== 2395 backend/crates/snapshot-app-bin/Cargo.toml
+=== 2478 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -1640,8 +1640,10 @@ uuid.workspace = true
 
 [dev-dependencies]
 jiff.workspace = true
+baukit-config = { workspace = true, features = ["test-support"] }
 baukit-sim.workspace = true
 baukit-test = { workspace = true, features = ["observability", "sqlx-postgres", "test-support"] }
+insta = "1.49.0"
 proptest = "1.12.0"
 serde_json.workspace = true
 tempfile = "3.27.0"
@@ -2951,129 +2953,6 @@ fn random_requests_fail_closed_without_server_errors() -> Result<(), Box<dyn Err
     Ok(())
 }
 
-=== 3705 backend/tests/config_loader.rs
-use std::{
-    error::Error,
-    ffi::OsStr,
-    fs::File,
-    io::{Read, Seek, SeekFrom},
-    process::{Command, ExitStatus, Stdio},
-    sync::mpsc,
-    thread,
-    time::Duration,
-};
-
-use baukit_config::Environment;
-
-use snapshot_app_bin::{ProductConfig, config_loader};
-
-const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
-const CHILD_MODE: &str = "BAUKIT_CONFIG_LOADER_TEST_MODE";
-const ENV_PREFIX: &str = "SNAPSHOT_APP";
-const ORIGINS: &str = r#"["https://app.example.com", "http://127.0.0.1:5173"]"#;
-
-#[test]
-fn parses_json_array_environment_values() -> Result<(), Box<dyn Error>> {
-    if let Ok(mode) = std::env::var(CHILD_MODE) {
-        let config = config_loader(Environment::Staging)?
-            .without_local_file()
-            .without_dotenv()
-            .load::<ProductConfig>()?;
-        let origins = if mode == "empty" {
-            Vec::new()
-        } else {
-            vec!["https://app.example.com", "http://127.0.0.1:5173"]
-        };
-        assert_eq!(config.http.cors_allowed_origins, origins);
-        return Ok(());
-    }
-
-    for mode in ["empty", "populated"] {
-        let output = configured_command(std::env::current_exe()?, mode)
-            .args([
-                "--exact",
-                "parses_json_array_environment_values",
-                "--nocapture",
-            ])
-            .run_bounded()?;
-        assert!(
-            output.status.success(),
-            "configuration subprocess failed: {}",
-            String::from_utf8_lossy(&output.stderr),
-        );
-    }
-    Ok(())
-}
-
-struct CommandOutput {
-    status: ExitStatus,
-    stderr: Vec<u8>,
-}
-
-trait RunBounded {
-    fn run_bounded(&mut self) -> Result<CommandOutput, Box<dyn Error>>;
-}
-
-impl RunBounded for Command {
-    fn run_bounded(&mut self) -> Result<CommandOutput, Box<dyn Error>> {
-        let mut stderr = tempfile::tempfile()?;
-        let mut child = self
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(stderr.try_clone()?)
-            .spawn()?;
-        let pid = child.id();
-        let (sender, receiver) = mpsc::channel();
-        thread::spawn(move || sender.send(child.wait()));
-        let status = match receiver.recv_timeout(COMMAND_TIMEOUT) {
-            Ok(status) => status?,
-            Err(_) => {
-                let state = process_state(pid);
-                Command::new("kill")
-                    .args(["-KILL", &pid.to_string()])
-                    .status()?;
-                receiver.recv()??;
-                return Err(format!(
-                    "{self:?} ran longer than {COMMAND_TIMEOUT:?}; child state: {state}"
-                )
-                .into());
-            }
-        };
-        Ok(CommandOutput {
-            status,
-            stderr: read_all(&mut stderr)?,
-        })
-    }
-}
-
-fn process_state(pid: u32) -> String {
-    let read = |name: &str| std::fs::read_to_string(format!("/proc/{pid}/{name}")).ok();
-    let status = read("status").unwrap_or_default();
-    let state = status.lines().find(|line| line.starts_with("State:"));
-    format!(
-        "{} wchan={}",
-        state.unwrap_or("unknown"),
-        read("wchan").unwrap_or_default()
-    )
-}
-
-fn read_all(file: &mut File) -> Result<Vec<u8>, Box<dyn Error>> {
-    file.seek(SeekFrom::Start(0))?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
-    Ok(bytes)
-}
-
-fn configured_command(executable: impl AsRef<OsStr>, mode: &str) -> Command {
-    let mut command = Command::new(executable);
-    let origins = if mode == "empty" { "[]" } else { ORIGINS };
-    command
-        .env_clear()
-        .env(CHILD_MODE, mode)
-        .env(format!("{ENV_PREFIX}__HTTP__CORS_ALLOWED_ORIGINS"), origins);
-    command
-}
-
 === 4093 backend/tests/database_credentials.rs
 use std::{error::Error, io, net::Ipv4Addr, path::Path, time::Duration};
 
@@ -3205,6 +3084,123 @@ fn openapi_names_are_camel_case() {
     let document = openapi_document();
     baukit_test::assert_openapi_camel_case(&document, STANDARD_DEFINED_NAMES);
 }
+
+=== 1331 backend/tests/snapshots/config_loader__effective_changes.snap
+---
+source: tests/config_loader.rs
+expression: config.changes
+---
+# local
+
+## empty sections that change nothing
+
+[http]
+[ops]
+[rate_limit]
+[rate_limit.identity]
+[rate_limit.ip]
+[telemetry]
+[telemetry.resource]
+[shutdown]
+[startup]
+[flags]
+
+## empty [database]
+
+- database = None
++ database = DatabaseConfig
++ database.url = [redacted]
++ database.credentials = Url
++ database.listen_url = None
++ database.max_connections = 10
++ database.min_connections = 1
++ database.acquire_timeout = 5s
++ database.statement_timeout = 29s
++ database.lock_timeout = 5s
++ database.idle_in_transaction_session_timeout = 60s
++ database.max_lifetime = 1800s
++ database.idle_timeout = 600s
+
+## empty [database.credentials]
+
+fails to load: failed to load configuration: missing configuration field "database.credentials.method"
+
+## empty [rate_limit.redis_credentials]
+
+fails to load: failed to load configuration: missing configuration field "rate_limit.redis_credentials.method"
+
+# staging, compared with local
+
+- environment = Local
+- http.hsts_max_age = None
++ environment = Staging
++ http.hsts_max_age = 31536000s
+
+Empty sections change the same as in local.
+
+# production, compared with local
+
+- environment = Local
+- http.hsts_max_age = None
++ environment = Production
++ http.hsts_max_age = 31536000s
+
+Empty sections change the same as in local.
+
+=== 1537 backend/tests/snapshots/config_loader__effective_settings.snap
+---
+source: tests/config_loader.rs
+expression: config.settings
+---
+environment = Local
+http = HttpConfig
+http.bind_address = 0.0.0.0
+http.port = 8080
+http.request_timeout = 30s
+http.body_size_limit = 2097152
+http.concurrency_limit = 1024
+http.cors_allowed_origins = []
+http.hsts_max_age = None
+ops = OpsConfig
+ops.bind_address = 0.0.0.0
+ops.port = 9090
+ops.admin_token = None
+database = None
+rate_limit = RateLimitConfig
+rate_limit.redis_url = [redacted]
+rate_limit.redis_credentials = Url
+rate_limit.redis_ca_file = None
+rate_limit.identity = RateLimitScopeConfig
+rate_limit.identity.enabled = true
+rate_limit.identity.requests_per_period = 60
+rate_limit.identity.period = 60s
+rate_limit.identity.burst = 10
+rate_limit.ip = RateLimitScopeConfig
+rate_limit.ip.enabled = true
+rate_limit.ip.requests_per_period = 6000
+rate_limit.ip.period = 60s
+rate_limit.ip.burst = 500
+rate_limit.fail_mode = Open
+rate_limit.trusted_proxy_hops = 0
+rate_limit.ipv6_prefix_len = 64
+rate_limit.key_prefix = "rl:"
+rate_limit.redis_key_namespace = ""
+telemetry = TelemetryConfig
+telemetry.otlp_endpoint = None
+telemetry.trace_sampling_ratio = 1.0
+telemetry.log_format = Auto
+telemetry.resource = TelemetryResourceConfig
+telemetry.resource.service_name = None
+telemetry.resource.service_version = None
+telemetry.resource.service_commit = None
+telemetry.resource.product = None
+shutdown = ShutdownConfig
+shutdown.drain_timeout = 35s
+startup = StartupConfig
+startup.budget = 60s
+product = ProductConfig
+product.flags = FlagsConfig
+product.flags.ofrep_url = None
 
 === 1671 backend/tests/support/failing.rs
 use uuid::Uuid;
@@ -10379,14 +10375,14 @@ web/test-results
 **/target
 **/.git
 
-=== 2006 web/csp/check-build.test.ts
+=== 2835 web/csp/check-build.test.ts
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { findUnhashedInlineScripts } from './check-build.ts';
+import { checkBuild, findEmbeddedFonts, findUnhashedInlineScripts } from './check-build.ts';
 import { contentSecurityPolicyTemplate, policySlot } from '@baukit/csp';
 import { POLICY_TEMPLATE_FILE, scriptHashSources } from './vite-plugin.ts';
 
@@ -10434,9 +10430,26 @@ describe('build check', () => {
 
     await expect(findUnhashedInlineScripts(outDir)).resolves.toEqual([]);
   });
+
+  it('fails and names the stylesheet when a font is in a data: URL', async () => {
+    const font = '@font-face{font-family:App;src:url(data:font/woff2;base64,d09GMg==)}';
+    const outDir = await builtApp({ 'assets/index.css': font }, "default-src 'self'");
+
+    const { findings } = await checkBuild(outDir, '{"scripts":{}}');
+
+    expect(findings).toEqual(['font in a data: URL, which the policy blocks: assets/index.css']);
+  });
+
+  it('accepts a font file next to an image in a data: URL', async () => {
+    const css =
+      '@font-face{font-family:App;src:url(/assets/app.woff2)}.icon{background:url(data:image/png;base64,iVBO)}';
+    const outDir = await builtApp({ 'assets/index.css': css }, "default-src 'self'");
+
+    await expect(findEmbeddedFonts(outDir)).resolves.toEqual([]);
+  });
 });
 
-=== 3343 web/csp/check-build.ts
+=== 4054 web/csp/check-build.ts
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 
@@ -10454,10 +10467,13 @@ import {
 } from './script-inventory.ts';
 import { POLICY_TEMPLATE_FILE, sha256Base64 } from './vite-plugin.ts';
 
-async function htmlFiles(directory: string): Promise<string[]> {
+const FONT_FACE = /@font-face\s*\{[^}]*\}/giu;
+const DATA_URL = /url\(\s*["']?data:/iu;
+
+async function builtFiles(directory: string, extension: string): Promise<string[]> {
   const entries = await readdir(directory, { recursive: true, withFileTypes: true });
   return entries
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.html'))
+    .filter((entry) => entry.isFile() && entry.name.endsWith(extension))
     .map((entry) => join(entry.parentPath, entry.name));
 }
 
@@ -10465,9 +10481,19 @@ async function htmlFiles(directory: string): Promise<string[]> {
 export async function findUnhashedInlineScripts(outDir: string): Promise<string[]> {
   const policy = await readFile(join(outDir, POLICY_TEMPLATE_FILE), 'utf8');
   const findings: string[] = [];
-  for (const file of await htmlFiles(outDir)) {
+  for (const file of await builtFiles(outDir, '.html')) {
     const missing = unhashedInlineScripts(await readFile(file, 'utf8'), policy, sha256Base64);
     findings.push(...missing.map((source) => `${relative(outDir, file)}: ${source}`));
+  }
+  return findings;
+}
+
+/** Lists every built stylesheet with a font in a `data:` URL, which `font-src 'self'` blocks. */
+export async function findEmbeddedFonts(outDir: string): Promise<string[]> {
+  const findings: string[] = [];
+  for (const file of await builtFiles(outDir, '.css')) {
+    const fontFaces = (await readFile(file, 'utf8')).match(FONT_FACE) ?? [];
+    if (fontFaces.some((rule) => DATA_URL.test(rule))) findings.push(relative(outDir, file));
   }
   return findings;
 }
@@ -10477,7 +10503,7 @@ export interface BuildCheck extends InventoryResult {
   readonly findings: readonly string[];
 }
 
-/** Checks the scripts of a build and writes `script-inventory.json` next to them. */
+/** Checks the scripts and stylesheets of a build and writes `script-inventory.json` next to them. */
 export async function checkBuild(outDir: string, committedInventory: string): Promise<BuildCheck> {
   const inventory = parseInventory(committedInventory);
   const scripts = await emittedScripts(outDir);
@@ -10490,6 +10516,9 @@ export async function checkBuild(outDir: string, committedInventory: string): Pr
         (finding) => `no ${POLICY_TEMPLATE_FILE} hash: ${finding}`,
       ),
       ...(await findScriptIntegrityProblems(outDir)),
+      ...(await findEmbeddedFonts(outDir)).map(
+        (file) => `font in a data: URL, which the policy blocks: ${file}`,
+      ),
       ...result.unlisted.map((script) => `no purpose in ${INVENTORY_FILE}: ${script}`),
     ],
   };
@@ -10521,9 +10550,7 @@ if (import.meta.main) {
     process.stdout.write(`Changed since ${INVENTORY_FILE} was generated: ${changed.join(', ')}\n`);
   }
   if (findings.length > 0) {
-    process.stderr.write(
-      `The scripts in ${outDir} fail the build check:\n${findings.join('\n')}\n`,
-    );
+    process.stderr.write(`The build in ${outDir} fails its check:\n${findings.join('\n')}\n`);
     process.exitCode = 1;
   } else {
     process.stdout.write(`Every script in ${outDir} is pinned and listed in ${INVENTORY_FILE}.\n`);
@@ -10641,6 +10668,138 @@ export default defineConfig({
     timeout: 120_000,
   },
 });
+
+=== 945 web/e2e/playwright.screenshots.config.ts
+import { defineConfig } from '@playwright/test';
+
+/** Run this through `scripts/screenshots.sh`. Outside its image the fonts differ. */
+export default defineConfig({
+  testDir: './screenshots',
+  outputDir: '../test-results/screenshots',
+  snapshotPathTemplate: '{testDir}/baselines/{arg}{ext}',
+  fullyParallel: true,
+  forbidOnly: Boolean(process.env['CI']),
+  workers: 2,
+  reporter: [
+    ['line'],
+    ['html', { open: 'never', outputFolder: '../playwright-report/screenshots' }],
+  ],
+  expect: {
+    timeout: 20_000,
+    toHaveScreenshot: {
+      animations: 'disabled',
+      caret: 'hide',
+      // Every run uses the same browser, so this only absorbs rounding between CPU models.
+      threshold: 0.01,
+      stylePath: './screenshots/screenshots.css',
+    },
+  },
+  use: {
+    browserName: 'chromium',
+    locale: 'en-US',
+    timezoneId: 'UTC',
+    contextOptions: { reducedMotion: 'reduce' },
+    serviceWorkers: 'block',
+  },
+});
+
+=== 149 web/e2e/screenshots/screenshots.css
+/* The template's heading is the name of the product. Remove this rule to cover your own heading. */
+h1 {
+  visibility: hidden;
+  block-size: 1lh;
+}
+
+=== 3472 web/e2e/screenshots/screenshots.spec.ts
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+import { expect, test, type Locator, type Page } from '@playwright/test';
+
+import { RUNTIME_DEFAULTS } from '../../csp/origins.ts';
+import {
+  readRuntimeValueSpecs,
+  runtimeConfigBody,
+  runtimeValues,
+} from '../../csp/runtime-values.ts';
+import { qaConfig, type QaScreenshot } from '../qa.config';
+import { openRoute, stubApi } from '../tests/qa';
+
+const WEB_ROOT = fileURLToPath(new URL('../..', import.meta.url));
+const APP_ORIGIN = 'http://localhost';
+const NOW = new Date('2026-01-15T09:30:00Z');
+const THEMES = ['light', 'dark'] as const;
+const VIEWPORTS = {
+  desktop: { width: 1440, height: 900 },
+  mobile: { width: 390, height: 844 },
+} as const;
+
+/** Serves the built app without a server. Unknown paths get `index.html`, as in the image. */
+async function serveApp(page: Page): Promise<void> {
+  const specs = await readRuntimeValueSpecs(WEB_ROOT);
+  const runtimeConfig = runtimeConfigBody(specs, runtimeValues(specs, {}, RUNTIME_DEFAULTS));
+  await page.route(`${APP_ORIGIN}/**`, async (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === '/runtime-config.json') return route.fulfill({ json: runtimeConfig });
+    const file = `${WEB_ROOT}dist${pathname}`;
+    const isFile = !pathname.endsWith('/') && existsSync(file);
+    return route.fulfill({ path: isFile ? file : `${WEB_ROOT}dist/index.html` });
+  });
+}
+
+async function openScreen(page: Page, screen: QaScreenshot, theme: string): Promise<void> {
+  await page.clock.setFixedTime(NOW);
+  await serveApp(page);
+  await stubApi(page, qaConfig.apiStubs);
+  await stubApi(page, screen.apiStubs ?? []);
+  await openRoute(page, `${APP_ORIGIN}${screen.path}`, screen.authenticated);
+  await page.evaluate((value) => {
+    document.documentElement.dataset['theme'] = value;
+  }, theme);
+  const loading = page.getByText('Loading', { exact: false });
+  if (screen.open !== undefined) {
+    const opener = page.getByRole('button', { name: screen.open });
+    await expect(opener).toBeVisible();
+    await expect(loading).toHaveCount(0);
+    await opener.click();
+  }
+  await expect(page.getByText(screen.ready)).toBeVisible();
+  await expect(loading).toHaveCount(0);
+  await page.evaluate(() => document.fonts.ready);
+}
+
+/** Puts the component alone on gray, so that its corners show and nothing behind it does. */
+async function isolate(page: Page, selector: string): Promise<Locator> {
+  const component = page.locator(selector);
+  await component.evaluate((element) => {
+    document.documentElement.style.background = 'gray';
+    document.body.style.visibility = 'hidden';
+    if (element instanceof HTMLElement) element.style.visibility = 'visible';
+  });
+  return component;
+}
+
+for (const theme of THEMES) {
+  test.describe(theme, () => {
+    test.use({ colorScheme: theme });
+
+    for (const screen of qaConfig.screenshots ?? []) {
+      test.describe(() => {
+        test.use({ viewport: VIEWPORTS[screen.viewport ?? 'desktop'] });
+
+        test(`${screen.name} looks the same`, async ({ page }) => {
+          await openScreen(page, screen, theme);
+          const name = `${screen.name}-${theme}.png`;
+          if (screen.component === undefined) {
+            await expect(page).toHaveScreenshot(name, { fullPage: true });
+          } else {
+            await expect(await isolate(page, screen.component)).toHaveScreenshot(name);
+          }
+        });
+      });
+    }
+  });
+}
 
 === 2571 web/e2e/tests/console-warnings.ts
 import type { Page } from '@playwright/test';
@@ -11418,7 +11577,7 @@ add_header Cross-Origin-Resource-Policy "same-origin" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "no-referrer" always;
 
-=== 2160 web/package.json
+=== 2326 web/package.json
 {
   "name": "snapshot-app-web",
   "version": "0.1.0",
@@ -11437,7 +11596,9 @@ add_header Referrer-Policy "no-referrer" always;
     "test:scripts": "node --test scripts/build-sw.test.mjs scripts/generate-tokens.test.mjs",
     "test:coverage": "vitest run --coverage",
     "build:e2e": "pnpm run tokens && tsc --noEmit -p e2e/tsconfig.json && vite build --mode e2e && node csp/check-build.ts dist",
-    "test:e2e": "pnpm run build:e2e && playwright test --config e2e/playwright.config.ts"
+    "test:e2e": "pnpm run build:e2e && playwright test --config e2e/playwright.config.ts",
+    "test:screenshots": "pnpm run build:e2e && sh scripts/screenshots.sh",
+    "test:screenshots:update": "pnpm run build:e2e && sh scripts/screenshots.sh --update"
   },
   "dependencies": {
     "@baukit/a11y-core": "0.44.0",
@@ -11805,7 +11966,50 @@ test('design-tokens.json that misses WCAG contrast fails without writing output'
   await assert.rejects(access(join(directory, 'tokens.css')));
 });
 
-=== 1976 web/src/App.tsx
+=== 1515 web/scripts/screenshots.sh
+#!/bin/sh
+# Compares the screens in e2e/qa.config.ts with e2e/screenshots/baselines, or records them anew
+# with --update. It runs Playwright in one pinned image, so fonts and rendering are the same on
+# every machine. It reads web/dist, so build the app first.
+set -eu
+
+image=mcr.microsoft.com/playwright:v1.63.0-noble@sha256:eff16c30e6f3f4af0a03fa4b706120d5e9b0891c344a27d64559aff5900a4a27
+
+web=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+root=$(dirname -- "$web")
+
+case "${1:-}" in
+  "") mode=none ;;
+  --update) mode=all ;;
+  *) echo "usage: scripts/screenshots.sh [--update]" >&2; exit 2 ;;
+esac
+
+if [ ! -f "$web/dist/index.html" ]; then
+  echo "screenshots: $web/dist is missing; run 'pnpm run build:e2e' first" >&2
+  exit 1
+fi
+
+installed=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$web/node_modules/@playwright/test/package.json")
+case "$image" in
+  *":v$installed-"*) ;;
+  *)
+    echo "screenshots: @playwright/test is $installed, but the image is $image; change both together" >&2
+    exit 1
+    ;;
+esac
+
+if [ "$mode" = all ]; then
+  rm -f "$web"/e2e/screenshots/baselines/*.png
+fi
+
+# The container has no network: the specs serve dist/ and the API stubs through page.route.
+exec docker run --rm --init --ipc=host --network none --platform linux/amd64 \
+  --user "$(id -u):$(id -g)" --env HOME=/tmp --env CI="${CI:-}" \
+  --volume "$root:$root" --workdir "$web" "$image" \
+  node node_modules/@playwright/test/cli.js test \
+  --config e2e/playwright.screenshots.config.ts --update-snapshots="$mode"
+
+=== 1972 web/src/App.tsx
 import type { ReactElement } from 'react';
 import { queryOptions, useQuery } from '@tanstack/react-query';
 import { useAriaHiddenInert } from '@baukit/a11y-core/web';
@@ -11814,7 +12018,7 @@ import { NavigationShell } from './navigation-shell';
 import { AccessibleDialogExample } from './accessible-dialog';
 import { listItems } from './api';
 import { useItemsViewedEvent, useLocationSearch } from './app-hooks';
-import { ConsentPanel, ItemDetail, ItemList } from './app-panels';
+import { ConsentPanel, ItemDetail, ItemList, ItemsFailure } from './app-panels';
 import { useConsent } from './consent';
 
 import { PRODUCT_NAME } from './product';
@@ -11841,7 +12045,7 @@ export function App(): ReactElement {
         <section className="panel" aria-labelledby="items-title">
           <h2 id="items-title">Items</h2>
           {items.isPending ? <p className="muted">Loading items…</p> : null}
-          {items.error === null ? null : <p className="error">{items.error.message}</p>}
+          <ItemsFailure error={items.error} onRetry={items.refetch} />
           {items.data?.length === 0 ? <p className="muted">No items yet.</p> : null}
           <ItemList items={items.data} />
         </section>
@@ -11909,7 +12113,7 @@ describe('generated accessibility scan', () => {
   });
 });
 
-=== 2651 web/src/accessible-dialog.test.tsx
+=== 3163 web/src/accessible-dialog.test.tsx
 // @vitest-environment jsdom
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -11955,6 +12159,20 @@ describe('AccessibleDialogExample', () => {
 
     await flushFocusRestore();
     expect(document.activeElement).toBe(opener);
+  });
+
+  it('closes when the address changes and leaves the page usable', async () => {
+    const result = render(<AccessibleDialogExample />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open dialog example' }));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+
+    act(() => {
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(result.container.hasAttribute('inert')).toBe(false);
+    await flushFocusRestore();
   });
 
   it('announces validation and focuses the first invalid field', () => {
@@ -12327,12 +12545,39 @@ export function useLocationSearch(): readonly [string, () => void] {
   ];
 }
 
-=== 2713 web/src/app-panels.tsx
+=== 901 web/src/app-panels.test.tsx
+// @vitest-environment jsdom
+
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+
+import { ItemsFailure } from './app-panels';
+
+afterEach(cleanup);
+
+it('shows a translated text and a retry instead of the error of the API', () => {
+  const retry = vi.fn(() => Promise.resolve());
+  render(<ItemsFailure error={new Error('HTTP 500 from pod-7')} onRetry={retry} />);
+
+  const alert = screen.getByRole('alert');
+  expect(alert.textContent).toContain('Could not load the items.');
+  expect(alert.textContent).not.toContain('pod-7');
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(retry).toHaveBeenCalledTimes(1);
+});
+
+it('shows nothing while the items are fine', () => {
+  render(<ItemsFailure error={null} onRetry={() => Promise.resolve()} />);
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+=== 3597 web/src/app-panels.tsx
 import type { ReactElement, ReactNode } from 'react';
 import type { ConsentState } from '@baukit/analytics-core';
 import { backOrReplace, browserNavigation, deriveDetailRouteState } from '@baukit/navigation';
 
 import type { Item } from './api';
+import { statusCopy } from './api-status';
 import { DetailRouteStateView } from './route-state-view';
 
 const ITEM_ID_PATTERN =
@@ -12383,6 +12628,44 @@ export function ItemDetail({
   );
 }
 
+export function LoadFailure({
+  children,
+  onRetry,
+  retryLabel,
+}: {
+  readonly children: ReactNode;
+  readonly onRetry: () => void;
+  readonly retryLabel?: string;
+}): ReactElement {
+  return (
+    <div className="load-failure" role="alert">
+      <p className="error">{children}</p>
+      <button className="action secondary" type="button" onClick={onRetry}>
+        {retryLabel ?? statusCopy().retry}
+      </button>
+    </div>
+  );
+}
+
+export function ItemsFailure({
+  error,
+  onRetry,
+}: {
+  readonly error: Error | null;
+  readonly onRetry: () => Promise<unknown>;
+}): ReactElement | null {
+  if (error === null) return null;
+  return (
+    <LoadFailure
+      onRetry={() => {
+        void onRetry();
+      }}
+    >
+      {statusCopy().itemsFailed}
+    </LoadFailure>
+  );
+}
+
 export function ItemList({ items }: { readonly items: readonly Item[] | undefined }): ReactElement {
   return (
     <ul className="items">
@@ -12398,15 +12681,18 @@ export function ItemList({ items }: { readonly items: readonly Item[] | undefine
 
 export function ConsentPanel({
   onChoose,
+  notice,
   children,
 }: {
   readonly onChoose: (next: ConsentState) => void;
+  readonly notice?: ReactNode;
   readonly children: ReactNode;
 }): ReactElement {
   return (
     <aside className="consent" aria-labelledby="privacy-title">
       <h2 id="privacy-title">Analytics privacy</h2>
       <p className="muted">{children}</p>
+      {notice}
       <div className="actions">
         <button
           className="action"
@@ -12695,7 +12981,7 @@ export function AppFlags({ values = NO_FLAG_VALUES, children }: AppFlagsProps): 
   return <FlagStoreProvider store={store}>{children}</FlagStoreProvider>;
 }
 
-=== 797 web/src/localization/de.ts
+=== 892 web/src/localization/de.ts
 export const germanCatalog = {
   navigation: {
     primary: 'Hauptnavigation',
@@ -12710,6 +12996,8 @@ export const germanCatalog = {
   },
   status: {
     unavailable: 'Der Dienst ist nicht erreichbar. Neuer Versuch um {time}.',
+    itemsFailed: 'Die Einträge konnten nicht geladen werden.',
+    retry: 'Erneut versuchen',
     crashed: 'Etwas ist schiefgelaufen',
     crashedDetail:
       'Die Seite hatte einen unerwarteten Fehler. Lade sie neu, um es erneut zu versuchen.',
@@ -12720,7 +13008,7 @@ export const germanCatalog = {
   },
 } as const;
 
-=== 695 web/src/localization/en.ts
+=== 761 web/src/localization/en.ts
 export const englishCatalog = {
   navigation: {
     primary: 'Primary',
@@ -12735,6 +13023,8 @@ export const englishCatalog = {
   },
   status: {
     unavailable: 'The service is unavailable. Retrying at {time}.',
+    itemsFailed: 'Could not load the items.',
+    retry: 'Retry',
     crashed: 'Something went wrong',
     crashedDetail: 'The page hit an unexpected error. Reload to try again.',
     reload: 'Reload',
@@ -13369,12 +13659,14 @@ export function validationAccessibilityProps({
   "include": ["src", "csp", "*.config.ts"]
 }
 
-=== 502 web/vite.config.ts
+=== 743 web/vite.config.ts
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
 import { PAYMENT_PROVIDER, policyOrigins, RUNTIME_DEFAULTS } from './csp/origins.ts';
 import { contentSecurityPolicyPlugin } from './csp/vite-plugin.ts';
+
+const FONT_FILE = /\.(?:woff2?|ttf|otf)$/iu;
 
 export default defineConfig({
   plugins: [
@@ -13386,6 +13678,10 @@ export default defineConfig({
       runtimeDefaults: RUNTIME_DEFAULTS,
     }),
   ],
+  build: {
+    // The policy blocks fonts in `data:` URLs. `undefined` keeps Vite's size limit for other assets.
+    assetsInlineLimit: (file) => (FONT_FILE.test(file) ? false : undefined),
+  },
   server: {
     port: 5173,
   },

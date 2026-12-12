@@ -112,6 +112,7 @@ web_checks() {
         scripts/with-loopback-network.sh sh scripts/check-web-headers.sh "$fixture/web"
         corepack pnpm --dir "$fixture/web" exec playwright install chromium
         scripts/with-loopback-network.sh corepack pnpm --dir "$fixture/web" run test:e2e --project=desktop-chromium
+        sh "$fixture/web/scripts/screenshots.sh"
     fi
     if [[ "$flavor" == clerk || "$flavor" == workos ]]; then
         corepack pnpm --dir "$fixture/web" run check:bundle

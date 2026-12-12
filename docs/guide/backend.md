@@ -40,6 +40,20 @@ product config derives `Serialize` for this. Secret fields such as `Option<Secre
 serialize, so mark them `#[serde(skip_serializing)]`. Environment keys arrive lowercased, so keep
 field names snake_case.
 
+Two tests in `backend/tests/config_loader.rs` cover the configuration:
+
+- `effective_configuration` compares the settings with two snapshots in `backend/tests/snapshots/`.
+  `config_loader__effective_settings.snap` lists every setting in local.
+  `config_loader__effective_changes.snap` lists what staging and production change, and what each
+  section changes when it is present but empty. A changed default fails the test, whether you or a baukit release changed it. Run
+  it with `INSTA_UPDATE=always` and read the diff before you commit it. Secrets print as `[redacted]`.
+- `every_setting_loads_from_its_environment_variable` sets each key through its variable. A new list
+  fails until `config_loader` registers it with `environment_collection`.
+
+A setting whose name starts with `allow_` turns a check off, so a process with one set to true refuses
+to start in staging and production. If you need it there, register it in `config_loader` with
+`allow_outside_local(path, reason)`.
+
 `serve_listener_pair` from `baukit-runtime` runs two listeners. The API listens on 8080. The ops
 listener on 9090 serves `/healthz`, `/readyz`, `/metrics` and `/buildinfo` and has none of the
 public layers. [ADR 0011](../adr/0011-separate-api-and-ops-listeners.md) explains why.

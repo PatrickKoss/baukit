@@ -99,6 +99,7 @@ use axum::{
     response::IntoResponse,
     routing::get,
 };
+pub use background_probe::{BackgroundProbe, FirstSuccess, LatestResult};
 pub use baukit_core::ServiceIdentity;
 use baukit_telemetry::OPENMETRICS_CONTENT_TYPE;
 pub use baukit_telemetry::{ExemplarStore, PrometheusHandle};
@@ -109,6 +110,7 @@ use tracing::Instrument as _;
 
 #[cfg(any(feature = "data-keys", feature = "jobs", feature = "log-level"))]
 mod admin_auth;
+mod background_probe;
 #[cfg(feature = "jobs")]
 pub mod jobs_admin;
 #[cfg(feature = "data-keys")]

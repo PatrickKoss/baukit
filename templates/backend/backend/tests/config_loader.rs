@@ -9,7 +9,10 @@ use std::{
     time::Duration,
 };
 
-use baukit_config::Environment;
+use baukit_config::{
+    Environment,
+    test_support::{EnvironmentKeys, effective_config},
+};
 
 use {{ context.app_crate }}_bin::{ProductConfig, config_loader};
 
@@ -76,6 +79,22 @@ fn parses_json_array_environment_values() -> Result<(), Box<dyn Error>> {
             String::from_utf8_lossy(&output.stderr),
         );
     }
+    Ok(())
+}
+
+/// Fails when a bump or a code change moves a default. To accept the new text, run the test with
+/// `INSTA_UPDATE=always` and read the diff of the snapshots.
+#[test]
+fn effective_configuration() -> Result<(), Box<dyn Error>> {
+    let config = effective_config::<ProductConfig>(config_loader)?;
+    insta::assert_snapshot!("effective_settings", config.settings);
+    insta::assert_snapshot!("effective_changes", config.changes);
+    Ok(())
+}
+
+#[test]
+fn every_setting_loads_from_its_environment_variable() -> Result<(), Box<dyn Error>> {
+    EnvironmentKeys::new(config_loader(Environment::Local)?).check::<ProductConfig>()?;
     Ok(())
 }
 

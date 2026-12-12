@@ -9,9 +9,10 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use crate::{
     BaukitConfig, ConfigLoader, DatabaseConfig, Environment, HttpConfig, LoadError, OpsConfig,
     RateLimitConfig, STANDARD_KEYS, Secret, ShutdownConfig, StartupConfig, TelemetryConfig,
-    Validate, http, json_to_config_value,
+    Validate, ValidationError, extend_validation, http, json_to_config_value,
     live_secret::{LiveSecret, handout, placeholder},
     product_defaults::ProductDefaults,
+    relaxation, validation_result,
 };
 
 /// The configuration sources as startup read them.
@@ -27,6 +28,7 @@ pub(crate) struct Layers {
     mixed_case_keys: BTreeMap<String, String>,
     prefix: String,
     files: BTreeMap<String, Secret<String>>,
+    allowed_outside_local: BTreeMap<String, String>,
 }
 
 impl Layers {
@@ -34,14 +36,39 @@ impl Layers {
         loader: &ConfigLoader,
         files: BTreeMap<String, Secret<String>>,
     ) -> Result<Self, LoadError> {
-        let defaults = ProductDefaults::of::<T>()?;
-        let mixed_case_keys = defaults.mixed_case_keys().clone();
         let local_file = match &loader.local_file {
             Some(path) => File::from(path.clone()).required(false).collect()?,
             None => ConfigMap::new(),
         };
-        let variables = CollectionEnvironment::new(
+        Self::new::<T>(
+            loader,
+            local_file,
+            files,
             environment_source(&loader.prefix),
+        )
+    }
+
+    /// The sources of a process that has only these settings and variables.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn isolated<T: Default + Serialize>(
+        loader: &ConfigLoader,
+        local_file: ConfigMap<String, Value>,
+        variables: ConfigMap<String, String>,
+    ) -> Result<Self, LoadError> {
+        let variables = environment_source(&loader.prefix).source(Some(variables));
+        Self::new::<T>(loader, local_file, BTreeMap::new(), variables)
+    }
+
+    fn new<T: Default + Serialize>(
+        loader: &ConfigLoader,
+        local_file: ConfigMap<String, Value>,
+        files: BTreeMap<String, Secret<String>>,
+        variables: config::Environment,
+    ) -> Result<Self, LoadError> {
+        let defaults = ProductDefaults::of::<T>()?;
+        let mixed_case_keys = defaults.mixed_case_keys().clone();
+        let variables = CollectionEnvironment::new(
+            variables,
             loader.environment_collections.clone(),
             mixed_case_keys.clone(),
         );
@@ -54,6 +81,7 @@ impl Layers {
             mixed_case_keys,
             prefix: loader.prefix.clone(),
             files,
+            allowed_outside_local: loader.allowed_outside_local.clone(),
         })
     }
 
@@ -90,9 +118,43 @@ impl Layers {
     where
         T: Default + Validate + DeserializeOwned,
     {
-        let loaded = self.deserialize::<T>(live)?;
-        loaded.validate()?;
+        let merged = self.merge(live.keys())?;
+        let relaxed = self.relaxed(&merged);
+        let loaded = handout(live, || from_merged::<T>(merged))?;
+        validation_result(problems(&loaded, relaxed))?;
         Ok(loaded)
+    }
+
+    /// Builds the configuration and returns it with every reason startup would refuse it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn inspect<T>(&self) -> Result<(BaukitConfig<T>, Vec<ValidationError>), LoadError>
+    where
+        T: Default + Validate + DeserializeOwned,
+    {
+        let merged = self.merged()?;
+        let relaxed = self.relaxed(&merged);
+        let loaded = from_merged::<T>(merged)?;
+        let problems = problems(&loaded, relaxed);
+        Ok((loaded, problems))
+    }
+
+    /// Builds the configuration without validating it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn load_unchecked<T>(&self) -> Result<BaukitConfig<T>, LoadError>
+    where
+        T: Default + DeserializeOwned,
+    {
+        from_merged(self.merged()?)
+    }
+
+    /// The sources in one tree, without live secrets.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn merged(&self) -> Result<Config, LoadError> {
+        self.merge(std::iter::empty())
+    }
+
+    fn relaxed(&self, merged: &Config) -> Vec<ValidationError> {
+        relaxation::unexplained(&merged.cache, self.environment, &self.allowed_outside_local)
     }
 
     fn deserialize<T>(
@@ -128,6 +190,14 @@ impl Layers {
             .set_override("environment", self.environment.to_string())?
             .build()?)
     }
+}
+
+fn problems<T: Default + Validate>(
+    loaded: &BaukitConfig<T>,
+    mut errors: Vec<ValidationError>,
+) -> Vec<ValidationError> {
+    extend_validation(&mut errors, loaded.validate(), None);
+    errors
 }
 
 fn environment_source(prefix: &str) -> config::Environment {
@@ -184,7 +254,7 @@ impl Source for Collected {
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
-struct StandardConfig {
+pub(crate) struct StandardConfig {
     environment: Environment,
     http: HttpConfig,
     ops: OpsConfig,

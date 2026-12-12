@@ -11,6 +11,7 @@ use super::*;
 
 mod live_secrets;
 mod product_defaults;
+mod relaxation;
 mod secret_files;
 
 #[derive(Debug, Default, Deserialize, Serialize)]

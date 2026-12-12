@@ -16,6 +16,9 @@ All notable changes to `baukit-ops` are documented here.
 - A client certificate for the database reports its lifetime as `credential_issued_timestamp_seconds`
   and `credential_expiry_timestamp_seconds`.
 
+- `BackgroundProbe` keeps the results of a probe that runs in a background loop. `first_success()` is a
+  readiness check that stays green after the first success, and `latest()` one with the last result.
+
 ### Changed
 
 - Breaking: `log_level_router`, `audited_log_level_router` and `requeue_failed_jobs_router` take the

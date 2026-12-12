@@ -51,8 +51,10 @@ uuid.workspace = true
 {% endif %}{% if not context.auth_enabled and not context.platform %}jiff.workspace = true
 {% endif %}{% if context.auth_enabled %}baukit-erasure = { workspace = true, features = ["test-support"] }
 jsonschema = { version = "0.58.5", default-features = false }
-{% endif %}baukit-sim.workspace = true
+{% endif %}baukit-config = { workspace = true, features = ["test-support"] }
+baukit-sim.workspace = true
 baukit-test = { workspace = true, features = ["observability", "sqlx-postgres", "test-support"{% if context.worker %}, "jobs"{% endif %}] }
+insta = "1.49.0"
 proptest = "1.12.0"
 serde_json.workspace = true
 tempfile = "3.27.0"
@@ -174,12 +176,16 @@ path = "../../tests/profile_erasure.rs"
 [[test]]
 name = "identity_erasure_conformance"
 path = "../../tests/identity_erasure_conformance.rs"
+
+[[test]]
+name = "identity_readiness"
+path = "../../tests/identity_readiness.rs"
 {% endif %}{% if context.auth_enabled %}
 [[test]]
 name = "provider_config"
 path = "../../tests/provider_config.rs"
 {% endif -%}
-{% if context.auth_clerk or context.auth_workos %}
+{% if context.auth_enabled %}
 [[test]]
 name = "local_realm"
 path = "../../tests/local_realm.rs"

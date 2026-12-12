@@ -71,7 +71,9 @@ Set backend `auth.audience` to the audience issued for the application.
 See [Authentik OAuth configuration](https://docs.goauthentik.io/add-secure-apps/providers/oauth2/).
 
 Remove the `keycloak` service, its volume and `keycloak/` tree when using an
-external issuer. If you use the optional Compose backend profile, also remove
+external issuer. Remove `backend/tests/local_realm.rs` too, with its `[[test]]`
+entry and its override in `backend/.config/nextest.toml`.
+If you use the optional Compose backend profile, also remove
 its Keycloak dependency and set `AUTH__JWKS_URI` and `MCP__JWKS_URI` under the
 product prefix to that provider's key endpoints. Keep both issuers public.
 Start Redis with `docker compose up -d redis` and PostgreSQL
@@ -103,6 +105,11 @@ and put `{{ context.app_env }}__AUTH__IDENTITY_ADMIN_CLIENT_AUTH__CLIENT_SECRET`
 the runtime Secret. Only the browser session accepts `none`. The API does not start
 when the issuer's discovery document does not list the browser session's method, and
 it stays unready when the document does not list the deletion client's method.
+
+The API probes account deletion every 15 seconds outside `local`. A pod becomes ready after
+the first success. When the provider refuses the credential later, the pod stays ready, the
+`identity_provider_probe` diagnostic in `/readyz` fails, and
+`readiness_check_status{check="identity_provider_probe"}` is `0`.
 
 ### Account deletion
 
@@ -165,7 +172,9 @@ native app. `auth.allow_missing_azp`
 present `azp` must still be in the list. It defaults to
 `{{ "true" if context.mobile else "false" }}` for this product. Any Clerk
 application on the same instance can mint a token without `azp`, so leave it
-off when no native app calls the API.
+off when no native app calls the API.{% if not context.mobile %} In staging and production the
+process refuses to start with it on, until `config_loader` registers it with
+`allow_outside_local` and a reason.{% endif %}
 Clerk session tokens do not require an audience. They authenticate REST,
 while MCP uses separate OAuth access tokens. Set `mcp.oauth_client_id` for a
 dedicated OAuth client, or `mcp.required_scopes` for clients that register
@@ -382,7 +391,11 @@ locally. Keycloak has no delete-only role, so treat that client secret as a
 user-management credential. Access tokens carry `auth_time` from the `basic`
 client scope, and refresh keeps it. After `profile_erased`, a shared SSO client
 must sign in again with `prompt=login` to get a fresh login time.
-
+{% if context.auth_oidc %}
+The ignored `local_realm` test imports `realm.json` into a disposable Keycloak
+and deletes `test` through that client, with the deleter that account deletion
+runs. It fails when the client loses a role or client scope that deletion needs.
+{% endif %}
 ## Erasure secrets
 
 The database keeps erased subjects and idempotency keys as hashes. Their keys are the ring
