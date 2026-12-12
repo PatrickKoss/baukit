@@ -91,6 +91,12 @@ erase requests, same-key replays, concurrent erases and identity jobs against bo
 and requires equal results and equal stored rows. The `MemoryErasureStore` docs list what
 the fake does not model.
 
+The store fails a pending operation in the transaction that fails its identity job, whether the
+provider rejected the deletion, the attempts ran out, the payload was invalid or the last lease
+expired. In PostgreSQL the `erasure_job_failed` trigger on `job_outbox` is the only writer of
+that state, so it is required. A worker that dies before its failure is recorded leaves the
+operation pending for the next attempt.
+
 A failed operation is one that no job will retry, and `complete` refuses it with
 `ErasureError::OperationFailed`. An operator repairs the cause and requeues the failed job
 with `PostgresJobStore::requeue_failed`. The `erasure_job_failed` trigger returns the
@@ -111,16 +117,22 @@ stay fenced.
 
 Copy `POSTGRES_OPERATION_ID_GUARD_MIGRATION_SQL` (0003) after 0002. It replaces
 `erasure_job_failed()` so a job payload whose `operationId` is not a UUID no
-longer aborts the job's failure update. The worker sets the operation to failed
-itself on a permanent error, a rejected payload or its last attempt, so the
-part of the trigger that fails the operation is optional.
+longer aborts the job's failure update.
 
 Copy `POSTGRES_OPERATION_REQUEUE_MIGRATION_SQL` (0004) after 0003. It replaces
 `erasure_job_failed()` again, so requeueing a failed identity job returns its failed
 operation to pending. A completed operation stays completed, and a retry that the runner
 schedules changes nothing. The migration also returns failed operations to pending whose job
-is already pending or running. This trigger is required if operators requeue failed identity
-jobs.
+is already pending or running.
+
+0003 and 0004 replace the trigger's function, not the trigger. Without the trigger an operation
+stays pending after its job failed. A product that dropped it recreates it in the migration
+that adds 0004:
+
+```sql
+CREATE OR REPLACE TRIGGER erasure_job_failed AFTER UPDATE OF status ON job_outbox
+    FOR EACH ROW EXECUTE FUNCTION erasure_job_failed();
+```
 
 Re-erasure upserts the fence and sets `erased_at` again. An application role
 with column privileges needs `GRANT UPDATE (erased_at) ON erasure_fences` in

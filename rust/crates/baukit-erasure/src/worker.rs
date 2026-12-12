@@ -8,7 +8,7 @@ use crate::{
 use baukit_jobs::{ClaimedJob, JobCancellation, JobError, JobHandler};
 
 use serde::Deserialize;
-use uuid::Uuid;
+use uuid::{Uuid, fmt::Hyphenated};
 
 /// A validated identity deletion job payload.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -60,14 +60,13 @@ impl<D: IdentityAccountDeleter, S: ErasureStore> IdentityDeletionHandler<D, S> {
     }
 }
 impl<D: IdentityAccountDeleter, S: ErasureStore> IdentityDeletionHandler<D, S> {
-    /// Fails the operation of a payload the worker will never run, so nothing waits on it.
-    /// A store failure is retryable, so a later attempt records the failure again.
+    /// Refuses a payload the worker will never run.
     async fn reject_payload(&self, job: &ClaimedJob, error: JobError) -> JobError {
         let Some(operation_id) = recoverable_operation_id(&job.payload) else {
             tracing::error!(job_id = %job.id, "identity deletion payload has no operation id");
             return error;
         };
-        self.fail_operation(
+        self.fail_for_good(
             job,
             operation_id,
             error,
@@ -77,9 +76,10 @@ impl<D: IdentityAccountDeleter, S: ErasureStore> IdentityDeletionHandler<D, S> {
         .await
     }
 
-    /// Records a terminal failure without relying on the `erasure_job_failed` trigger,
-    /// which products may drop. A store failure is retryable while attempts remain.
-    async fn fail_operation(
+    /// Reports a failure after which no attempt follows. The store fails the operation in the
+    /// transaction that fails the job, so a worker that dies before that leaves both to the
+    /// next attempt.
+    async fn fail_for_good(
         &self,
         job: &ClaimedJob,
         operation_id: Uuid,
@@ -87,9 +87,6 @@ impl<D: IdentityAccountDeleter, S: ErasureStore> IdentityDeletionHandler<D, S> {
         reason: &'static str,
         attempt: Option<(&str, Option<DeletionAnswer>)>,
     ) -> JobError {
-        if self.store.fail(operation_id).await.is_err() {
-            return JobError::retryable("erasure failure receipt unavailable");
-        }
         if let Some((subject, answer)) = attempt
             && let Err(trace) = self
                 .trace_attempt(None, subject, job, answer, Saga::FAILED)
@@ -101,7 +98,7 @@ impl<D: IdentityAccountDeleter, S: ErasureStore> IdentityDeletionHandler<D, S> {
             job_id = %job.id,
             operation_id = %operation_id,
             reason,
-            "identity deletion failed, operation failed",
+            "identity deletion failed for good, the operation fails with its job",
         );
         error
     }
@@ -138,8 +135,11 @@ impl<D, S: ErasureStore> IdentityDeletionHandler<D, S> {
     }
 }
 
+/// The operation id in the hyphenated form the producer writes, the only one the
+/// `erasure_job_failed` trigger reads.
 pub(crate) fn recoverable_operation_id(value: &serde_json::Value) -> Option<Uuid> {
-    value.get("operationId")?.as_str()?.parse().ok()
+    let id: Hyphenated = value.get("operationId")?.as_str()?.parse().ok()?;
+    Some(id.into_uuid())
 }
 
 impl<D: IdentityAccountDeleter, S: ErasureStore> JobHandler for IdentityDeletionHandler<D, S> {
@@ -187,7 +187,7 @@ impl<D: IdentityAccountDeleter, S: ErasureStore> IdentityDeletionHandler<D, S> {
                     return Err(error);
                 }
                 return Err(self
-                    .fail_operation(
+                    .fail_for_good(
                         job,
                         payload.operation_id,
                         error,
@@ -204,7 +204,7 @@ impl<D: IdentityAccountDeleter, S: ErasureStore> IdentityDeletionHandler<D, S> {
             }
             Err(IdentityDeletionError::Permanent) => {
                 return Err(self
-                    .fail_operation(
+                    .fail_for_good(
                         job,
                         payload.operation_id,
                         JobError::permanent("identity deletion rejected permanently"),
@@ -277,6 +277,7 @@ mod tests {
         for unreadable in [
             serde_json::json!({"subject": "a"}),
             serde_json::json!({"operationId": "not-a-uuid"}),
+            serde_json::json!({"operationId": id.simple().to_string()}),
             serde_json::json!("garbage"),
         ] {
             assert_eq!(recoverable_operation_id(&unreadable), None);

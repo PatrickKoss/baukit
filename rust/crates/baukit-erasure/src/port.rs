@@ -32,6 +32,10 @@ pub struct SagaStep(pub(crate) Event);
 /// A unit of work is one transaction: [`Self::begin`] opens it, the calls that take it stage
 /// their writes in it, [`Self::commit`] makes them visible together, and dropping it rolls them
 /// back. Locks taken in a unit of work hold until it ends.
+///
+/// No call fails an operation. The store fails a pending operation in the transaction that
+/// fails its identity job, whoever fails the job; in PostgreSQL the required
+/// `erasure_job_failed` trigger does it.
 pub trait ErasureStore: Send + Sync + 'static {
     /// One transaction of the store.
     type UnitOfWork: Send;
@@ -112,9 +116,6 @@ pub trait ErasureStore: Send + Sync + 'static {
         work: &mut Self::UnitOfWork,
         operation_id: Uuid,
     ) -> impl Future<Output = Result<ErasureOutcome, ErasureError>> + Send;
-
-    /// Fails a pending operation in its own unit of work. Returns whether it was pending.
-    fn fail(&self, operation_id: Uuid) -> impl Future<Output = Result<bool, ErasureError>> + Send;
 
     /// The receipt of `operation_id` when it belongs to `subject`.
     fn status(
