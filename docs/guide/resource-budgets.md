@@ -49,6 +49,10 @@ export function checkInterval(field: string, seconds: number): void {
 
 The backend returns these stable reason codes, and client checks use the same ones: `text_too_long`, `jsonb_too_large`, `too_many_elements`, `too_many_rows`, `body_too_large`, `batch_too_large`, and `out_of_range`. Products own the copy shown for each code.
 
+`check_text` and `check_json_document` also reject a NUL character, with the code `validation_failed` and the field name as the key in `details`. PostgreSQL cannot store the character, so text that skips the check fails in the database and answers 503.
+
+The OpenAPI document of the backend takes the maximum length of an item name from `limits.json`. After a change to `text.max_characters`, run `scripts/openapi.sh` and `scripts/openapi-client.sh`.
+
 Increment `limits.json`'s policy version only when its shape or interpretation changes. A value change within the current shape keeps version 1. The parsers still accept maximum-only policies with their existing schema. Maximum-only entries remain positive integers, unless a product explicitly allows zero. Range entries accept zero, require both bounds, and reject negative or fractional bounds, unknown fields, and inverted bounds. Shared range bounds must fit JavaScript's safe integer range, 0 through 9007199254740991.
 
 Declare an inclusive range in `limits.json`:

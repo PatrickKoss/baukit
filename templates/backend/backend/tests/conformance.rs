@@ -198,6 +198,12 @@ static CAPTURE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
             StatusCode::PAYLOAD_TOO_LARGE,
             "payload_too_large",
         ),
+        (
+            Some("application/json"),
+            r#"{"name":"a\u0000b"}"#.to_owned(),
+            StatusCode::BAD_REQUEST,
+            "validation_failed",
+        ),
     ] {
         let request = Request::builder().method(Method::POST).uri("/items");
 {% if context.auth_enabled %}        let request = request.header(
@@ -216,6 +222,101 @@ static CAPTURE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         assert_eq!(response_body["error"]["code"], code);
     }
 
+    Ok(())
+}
+
+/// The number at `pointer` in the schema, which the API must enforce.
+fn bound(document: &Value, pointer: &str) -> Result<usize, Box<dyn Error>> {
+    let number = document.pointer(pointer).and_then(Value::as_u64);
+    Ok(usize::try_from(
+        number.ok_or_else(|| format!("the schema has no {pointer}"))?,
+    )?)
+}
+
+fn parameter_bound(
+    document: &Value,
+    operation: &str,
+    parameter: &str,
+    keyword: &str,
+) -> Result<usize, Box<dyn Error>> {
+    let parameters = document
+        .pointer(&format!("{operation}/parameters"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("{operation} has no parameters"))?;
+    let found = parameters
+        .iter()
+        .find(|entry| entry["name"] == parameter)
+        .ok_or_else(|| format!("{operation} does not document {parameter}"))?;
+    bound(found, &format!("/schema/{keyword}"))
+}
+
+#[tokio::test]
+{% if context.auth_enabled %}#[ignore = "requires Docker PostgreSQL"]
+{% endif %}async fn requests_are_accepted_up_to_the_bounds_of_the_schema() -> Result<(), Box<dyn Error>> {
+{% if context.auth_enabled %}    let fixture = erasure::erasure_fixture().await?;
+    let users = UserService::new(Arc::new(InMemoryUserRepository::new()));
+    let issuer = baukit_test::MockOidcServer::start().await?;
+    let verifier = OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?;
+    let claims = issuer.claims("bounds-user", AUDIENCE, Duration::from_secs(60))?;
+    let token = issuer.mint(&claims)?;
+{% endif %}    let app = router(
+        ApiState::<InMemoryPorts> {
+            items: ports::sim_item_service(Arc::new(InMemoryItemRepository::new())),
+{% if context.auth_enabled %}            users,
+            auth: AuthState::new(verifier.into()),
+            erasure: fixture.erasure.clone(),
+            consent: test_consent()?,
+{% endif %}        },
+        &HttpConfig::default(),
+        baukit_config::Environment::Local,
+    )?;
+    let document = api_document()?;
+    let app = conforming(app, document.clone());
+
+    let name = "/components/schemas/SaveItemRequest/properties/name";
+    let shortest = bound(&document, &format!("{name}/minLength"))?;
+    let longest = bound(&document, &format!("{name}/maxLength"))?;
+    let save = |length: usize| {
+        let body = serde_json::json!({"name": "x".repeat(length)}).to_string();
+        Request::post("/items")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body))
+    };
+    let pull =
+        |limit: usize| Request::get(format!("/sync/items?limit={limit}")).body(Body::empty());
+    let smallest = parameter_bound(&document, "/paths/~1sync~1items/get", "limit", "minimum")?;
+    let largest = parameter_bound(&document, "/paths/~1sync~1items/get", "limit", "maximum")?;
+{% if context.auth_enabled %}    let erase = |length: usize| {
+        Request::delete("/me")
+            .header("idempotency-key", "k".repeat(length))
+            .body(Body::empty())
+    };
+    let header = "Idempotency-Key";
+    let key_min = parameter_bound(&document, "/paths/~1me/delete", header, "minLength")?;
+    let key_max = parameter_bound(&document, "/paths/~1me/delete", header, "maxLength")?;
+{% endif %}
+    let rejected = StatusCode::BAD_REQUEST;
+    for (case, request, status) in [
+        ("name too short", save(shortest - 1)?, rejected),
+        ("name too long", save(longest + 1)?, rejected),
+        ("shortest name", save(shortest)?, StatusCode::CREATED),
+        ("longest name", save(longest)?, StatusCode::CREATED),
+        ("limit too small", pull(smallest - 1)?, rejected),
+        ("limit too large", pull(largest + 1)?, rejected),
+        ("smallest limit", pull(smallest)?, StatusCode::OK),
+        ("largest limit", pull(largest)?, StatusCode::OK),
+{% if context.auth_enabled %}        ("key too short", erase(key_min - 1)?, rejected),
+        ("key too long", erase(key_max + 1)?, rejected),
+        ("longest key", erase(key_max)?, StatusCode::OK),
+{% endif %}    ] {
+{% if context.auth_enabled %}        let mut request = request;
+        request.headers_mut().insert(
+            header::AUTHORIZATION,
+            baukit_test::authorization_header(&token)?,
+        );
+{% endif %}        let response = app.clone().oneshot(request).await?;
+        assert_eq!(response.status(), status, "{case}");
+    }
     Ok(())
 }
 

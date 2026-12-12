@@ -72,6 +72,18 @@ crates and packages your product uses.
     `baukit-config` with the `test-support` feature and `insta` to the dev-dependencies of the `-bin`
     crate. Create the two snapshots once with `INSTA_UPDATE=always`, read them and commit them. From then on, a
     bump that changes a default fails the test until you accept the diff.
+18. Text with a NUL character is invalid input. Copy `limits.rs` from the domain crate of the backend
+    template, because its `check_text` and `check_json_document` return the new `LimitError::NulCharacter`,
+    and check each text field that a client can send with one of them. PostgreSQL cannot store the
+    character, so an unchecked field answers 503. Code that matches on
+    `baukit_data_subject::ValidationError` or `baukit_integrations::oauth_state::OAuthStateError` without a
+    wildcard adds `IdentifierNul` or `InvalidInput`. `baukit-events` and `@baukit/events` reject the
+    character in `eventId` and `userId`.
+19. The OpenAPI document of the template states the limits that the handlers enforce. Copy the schema
+    functions and the test that the product changelog names, then run `scripts/openapi.sh` and
+    `scripts/openapi-client.sh`. `quality.openapi_compatibility` can report the narrower request schemas
+    as breaks, although the API rejected such requests before. Accept them in
+    `docs/openapi-accepted-breaks.json`.
 
 ## Upgrading 0.34 to the next release
 
