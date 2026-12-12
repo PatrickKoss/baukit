@@ -64,6 +64,8 @@ Set `config.secretDelivery: env` while one of these is true:
 - An image the environment pins was built with a `baukit-config` that does not read `<PREFIX>_SECRETS_DIR`. It would start without its secrets. Set `env` in the overlay of that environment until it runs the new image.
 - A program in the image reads a key of `config.existingSecretRefs` with `getenv`, or a key lacks the `<PREFIX>__` prefix. The loader ignores files without the prefix. Rename the key and read it through the configuration.
 
+`baukit check security` fails on `secretDelivery: env` until `[security.env-secrets]` in `baukit-check.toml` names the values file and the reason.
+
 Before you drop `env`, also move `secretKeyRef` entries from `api.env`, `worker.env`, `migration.env` and `seed.env` into a Secret that `config.existingSecretRefs` lists.
 
 `serviceAccount.projectedToken` gives the API and the worker a token of the release's ServiceAccount for one service outside the API server, such as an identity provider that accepts it as a client assertion. The token is in `/var/run/secrets/baukit/serviceaccount/token`. `audience` names the service that accepts it and has no default. The kubelet replaces the file before `expirationSeconds` pass, so read it on each use. It needs no `automountToken`, which stays `false`, and the platform policy `disallow-sa-token-automount` admits it. Anyone who copies a token can use it until it expires.
