@@ -1,24 +1,62 @@
 id: rust-sql-unscoped-by-id
 snapshots:
-  "const Q: &str = \"DELETE FROM notes WHERE id = $1 RETURNING id\";\n":
+  "async fn delete(&self, id: NoteId) -> Result<()> {\n    query(\"DELETE FROM notes WHERE id = $1 RETURNING id\").execute(&self.pool).await\n}\n":
     labels:
     - source: "\"DELETE FROM notes WHERE id = $1 RETURNING id\""
       style: primary
-      start: 16
-      end: 62
-  "const Q: &str = \"SELECT * FROM notes WHERE id = $1\";\n":
+      start: 61
+      end: 107
+    - source: "(&self, id: NoteId)"
+      style: secondary
+      start: 15
+      end: 34
+    - source: |-
+        async fn delete(&self, id: NoteId) -> Result<()> {
+            query("DELETE FROM notes WHERE id = $1 RETURNING id").execute(&self.pool).await
+        }
+      style: secondary
+      start: 0
+      end: 136
+  "async fn find(&self, id: Uuid) -> Result<Note> {\n    query(\"SELECT * FROM notes WHERE id = $1\").fetch_one(&self.pool).await\n}\n":
     labels:
     - source: "\"SELECT * FROM notes WHERE id = $1\""
       style: primary
-      start: 16
-      end: 51
-  "const Q: &str = r#\"\n    UPDATE notes SET body = $2\n    WHERE id = $1\n\"#;\n":
+      start: 59
+      end: 94
+    - source: "(&self, id: Uuid)"
+      style: secondary
+      start: 13
+      end: 30
+    - source: |-
+        async fn find(&self, id: Uuid) -> Result<Note> {
+            query("SELECT * FROM notes WHERE id = $1").fetch_one(&self.pool).await
+        }
+      style: secondary
+      start: 0
+      end: 125
+  "async fn unregister(&self, id: Uuid, secret: String) -> Result<()> {\n    query(r#\"\n        SELECT secret_hash, updated_at\n        FROM installations\n        WHERE id = $1\n    \"#).fetch_one(&self.pool).await\n}\n":
     labels:
     - source: |-
         r#"
-            UPDATE notes SET body = $2
-            WHERE id = $1
-        "#
+                SELECT secret_hash, updated_at
+                FROM installations
+                WHERE id = $1
+            "#
       style: primary
-      start: 16
-      end: 71
+      start: 79
+      end: 177
+    - source: "(&self, id: Uuid, secret: String)"
+      style: secondary
+      start: 19
+      end: 52
+    - source: |-
+        async fn unregister(&self, id: Uuid, secret: String) -> Result<()> {
+            query(r#"
+                SELECT secret_hash, updated_at
+                FROM installations
+                WHERE id = $1
+            "#).fetch_one(&self.pool).await
+        }
+      style: secondary
+      start: 0
+      end: 208

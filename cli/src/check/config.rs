@@ -34,6 +34,10 @@ pub struct PatternsConfig {
     /// client. `rust-ambient-time-rng` skips them. Each must exist.
     #[serde(default)]
     pub adapter_crates: Vec<String>,
+    /// Tables whose rows have no owner, each with the reason. `rust-sql-unscoped-by-id` skips
+    /// queries on them. Each must match a query.
+    #[serde(default)]
+    pub global_tables: BTreeMap<String, String>,
 }
 
 /// The budget of `exclude_re` and `exclude_globs` entries across the cargo-mutants configs.

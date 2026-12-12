@@ -421,8 +421,9 @@ Web Crypto polyfill before calling the default helper, or inject a
 `ScopedPersistenceDigest`; the generated Expo template injects `expo-crypto`.
 
 Keep `ScopedPersistenceRegistryStore` outside the domain database (for example,
-SecureStore or localStorage). `resolveScopedStore` serializes access through one
-registry instance and validates all versioned metadata.
+SecureStore or localStorage). Give `SecureStoreScopedPersistenceRegistryStore` an object whose
+`setItemAsync` sets `keychainAccessible`, not the SecureStore module itself. `resolveScopedStore`
+serializes access through one registry instance and validates all versioned metadata.
 Malformed, unknown-version, inconsistent, or digest-mismatched metadata throws
 `PersistenceIdentityMismatchError` with code
 `persistence_identity_mismatch` before a domain store is opened.

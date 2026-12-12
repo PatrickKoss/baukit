@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import shutil
@@ -27,6 +28,7 @@ FAKE_CARGO = """#!/bin/sh
 case "$1 $2" in
   "nextest --version") echo "cargo-nextest ${FAKE_NEXTEST_VERSION} (abc 2026-01-01)" ;;
   "nextest run")
+    echo "nextest arguments $*" >> "$FAKE_LOG"
     echo "nextest $BAUKIT_TEST_POSTGRES_SERVER_URL" >> "$FAKE_LOG"
     echo "insta update=$INSTA_UPDATE" >> "$FAKE_LOG"
     references=$INSTA_SNAPSHOT_REFERENCES_FILE
@@ -38,10 +40,17 @@ case "$1 $2" in
       sleep "$FAKE_NEXTEST_SLEEP"
     fi
     exit "${FAKE_NEXTEST_STATUS:-0}" ;;
-  "metadata --manifest-path") echo "{\\"target_directory\\": \\"$FAKE_TARGET\\"}" ;;
+  "metadata --manifest-path")
+    echo "{\\"target_directory\\": \\"$FAKE_TARGET\\", \\"packages\\": $FAKE_PACKAGES}" ;;
   "test --manifest-path") echo "doctests $*" >> "$FAKE_LOG" ;;
 esac
 """
+
+PACKAGES = [
+    {"name": "baukit-ops", "features": {"default": [], "sqlx-postgres": []}},
+    {"name": "baukit-jobs", "features": {"egress": [], "trace-validation": []}},
+    {"name": "baukit-http", "features": {}},
+]
 
 
 def pinned_nextest() -> str:
@@ -73,6 +82,7 @@ class RustTestsScriptTests(unittest.TestCase):
             "PATH": f"{bin_directory}:{os.environ['PATH']}",
             "FAKE_LOG": str(self.log),
             "FAKE_TARGET": str(self.target),
+            "FAKE_PACKAGES": json.dumps(PACKAGES),
             "FAKE_NEXTEST_VERSION": pinned_nextest(),
             "BAUKIT_GATE_TEST_REPORT_DIR": str(self.reports),
             "BAUKIT_INSTA_SNAPSHOT_ROOT": str(self.scratch / "crate"),
@@ -97,6 +107,21 @@ class RustTestsScriptTests(unittest.TestCase):
         self.assertEqual(lines[-1], "rm --force --volumes shared-postgres")
         self.assertTrue(any(line.startswith("doctests ") for line in lines))
         self.assertTrue((self.reports / "rust-tests.xml").is_file())
+
+    def features_of(self, command: str) -> str:
+        line = next(line for line in self.logged() if line.startswith(command))
+        return re.search(r"--features (\S*)", line).group(1)
+
+    def test_a_workspace_run_turns_on_every_feature_except_traces(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        expected = "baukit-jobs/egress,baukit-ops/default,baukit-ops/sqlx-postgres"
+        self.assertEqual(self.features_of("nextest arguments"), expected)
+        self.assertEqual(self.features_of("doctests"), expected)
+
+    def test_a_package_run_names_only_features_of_its_packages(self):
+        selection = ("--package", "baukit-http", "--package", "baukit-jobs")
+        self.assertEqual(self.run_script(*selection).returncode, 0)
+        self.assertEqual(self.features_of("nextest arguments"), "baukit-jobs/egress")
 
     def test_snapshots_are_never_written_by_the_run(self):
         self.assertEqual(self.run_script().returncode, 0)
