@@ -2757,14 +2757,14 @@ web/test-results
 **/target
 **/.git
 
-=== 2006 web/csp/check-build.test.ts
+=== 2835 web/csp/check-build.test.ts
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { findUnhashedInlineScripts } from './check-build.ts';
+import { checkBuild, findEmbeddedFonts, findUnhashedInlineScripts } from './check-build.ts';
 import { contentSecurityPolicyTemplate, policySlot } from '@baukit/csp';
 import { POLICY_TEMPLATE_FILE, scriptHashSources } from './vite-plugin.ts';
 
@@ -2812,9 +2812,26 @@ describe('build check', () => {
 
     await expect(findUnhashedInlineScripts(outDir)).resolves.toEqual([]);
   });
+
+  it('fails and names the stylesheet when a font is in a data: URL', async () => {
+    const font = '@font-face{font-family:App;src:url(data:font/woff2;base64,d09GMg==)}';
+    const outDir = await builtApp({ 'assets/index.css': font }, "default-src 'self'");
+
+    const { findings } = await checkBuild(outDir, '{"scripts":{}}');
+
+    expect(findings).toEqual(['font in a data: URL, which the policy blocks: assets/index.css']);
+  });
+
+  it('accepts a font file next to an image in a data: URL', async () => {
+    const css =
+      '@font-face{font-family:App;src:url(/assets/app.woff2)}.icon{background:url(data:image/png;base64,iVBO)}';
+    const outDir = await builtApp({ 'assets/index.css': css }, "default-src 'self'");
+
+    await expect(findEmbeddedFonts(outDir)).resolves.toEqual([]);
+  });
 });
 
-=== 3343 web/csp/check-build.ts
+=== 4054 web/csp/check-build.ts
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 
@@ -2832,10 +2849,13 @@ import {
 } from './script-inventory.ts';
 import { POLICY_TEMPLATE_FILE, sha256Base64 } from './vite-plugin.ts';
 
-async function htmlFiles(directory: string): Promise<string[]> {
+const FONT_FACE = /@font-face\s*\{[^}]*\}/giu;
+const DATA_URL = /url\(\s*["']?data:/iu;
+
+async function builtFiles(directory: string, extension: string): Promise<string[]> {
   const entries = await readdir(directory, { recursive: true, withFileTypes: true });
   return entries
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.html'))
+    .filter((entry) => entry.isFile() && entry.name.endsWith(extension))
     .map((entry) => join(entry.parentPath, entry.name));
 }
 
@@ -2843,9 +2863,19 @@ async function htmlFiles(directory: string): Promise<string[]> {
 export async function findUnhashedInlineScripts(outDir: string): Promise<string[]> {
   const policy = await readFile(join(outDir, POLICY_TEMPLATE_FILE), 'utf8');
   const findings: string[] = [];
-  for (const file of await htmlFiles(outDir)) {
+  for (const file of await builtFiles(outDir, '.html')) {
     const missing = unhashedInlineScripts(await readFile(file, 'utf8'), policy, sha256Base64);
     findings.push(...missing.map((source) => `${relative(outDir, file)}: ${source}`));
+  }
+  return findings;
+}
+
+/** Lists every built stylesheet with a font in a `data:` URL, which `font-src 'self'` blocks. */
+export async function findEmbeddedFonts(outDir: string): Promise<string[]> {
+  const findings: string[] = [];
+  for (const file of await builtFiles(outDir, '.css')) {
+    const fontFaces = (await readFile(file, 'utf8')).match(FONT_FACE) ?? [];
+    if (fontFaces.some((rule) => DATA_URL.test(rule))) findings.push(relative(outDir, file));
   }
   return findings;
 }
@@ -2855,7 +2885,7 @@ export interface BuildCheck extends InventoryResult {
   readonly findings: readonly string[];
 }
 
-/** Checks the scripts of a build and writes `script-inventory.json` next to them. */
+/** Checks the scripts and stylesheets of a build and writes `script-inventory.json` next to them. */
 export async function checkBuild(outDir: string, committedInventory: string): Promise<BuildCheck> {
   const inventory = parseInventory(committedInventory);
   const scripts = await emittedScripts(outDir);
@@ -2868,6 +2898,9 @@ export async function checkBuild(outDir: string, committedInventory: string): Pr
         (finding) => `no ${POLICY_TEMPLATE_FILE} hash: ${finding}`,
       ),
       ...(await findScriptIntegrityProblems(outDir)),
+      ...(await findEmbeddedFonts(outDir)).map(
+        (file) => `font in a data: URL, which the policy blocks: ${file}`,
+      ),
       ...result.unlisted.map((script) => `no purpose in ${INVENTORY_FILE}: ${script}`),
     ],
   };
@@ -2899,9 +2932,7 @@ if (import.meta.main) {
     process.stdout.write(`Changed since ${INVENTORY_FILE} was generated: ${changed.join(', ')}\n`);
   }
   if (findings.length > 0) {
-    process.stderr.write(
-      `The scripts in ${outDir} fail the build check:\n${findings.join('\n')}\n`,
-    );
+    process.stderr.write(`The build in ${outDir} fails its check:\n${findings.join('\n')}\n`);
     process.exitCode = 1;
   } else {
     process.stdout.write(`Every script in ${outDir} is pinned and listed in ${INVENTORY_FILE}.\n`);
@@ -6010,12 +6041,14 @@ export function validationAccessibilityProps({
   "include": ["src", "csp", "*.config.ts"]
 }
 
-=== 502 web/vite.config.ts
+=== 743 web/vite.config.ts
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
 import { PAYMENT_PROVIDER, policyOrigins, RUNTIME_DEFAULTS } from './csp/origins.ts';
 import { contentSecurityPolicyPlugin } from './csp/vite-plugin.ts';
+
+const FONT_FILE = /\.(?:woff2?|ttf|otf)$/iu;
 
 export default defineConfig({
   plugins: [
@@ -6027,6 +6060,10 @@ export default defineConfig({
       runtimeDefaults: RUNTIME_DEFAULTS,
     }),
   ],
+  build: {
+    // The policy blocks fonts in `data:` URLs. `undefined` keeps Vite's size limit for other assets.
+    assetsInlineLimit: (file) => (FONT_FILE.test(file) ? false : undefined),
+  },
   server: {
     port: 5173,
   },
