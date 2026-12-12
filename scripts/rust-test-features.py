@@ -8,6 +8,7 @@ Reads `cargo metadata --no-deps` from stdin. Arguments are the selectors of rust
 
 import json
 import sys
+from itertools import pairwise
 
 # The gate step `model-traces` runs the tests behind this feature. Others assert that it is off.
 EXCLUDED = frozenset({"trace-validation"})
@@ -15,11 +16,7 @@ EXCLUDED = frozenset({"trace-validation"})
 
 def selected_packages(selectors: list[str]) -> set[str] | None:
     """The names after `--package`, or None when the selectors take the whole workspace."""
-    names = {
-        name
-        for flag, name in zip(selectors, selectors[1:])
-        if flag in ("--package", "-p")
-    }
+    names = {name for flag, name in pairwise(selectors) if flag in ("--package", "-p")}
     return names or None
 
 
