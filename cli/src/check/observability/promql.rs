@@ -66,6 +66,11 @@ pub const CATALOG_METRICS: &[&str] = &[
     "background_loop_last_success_timestamp_seconds",
     "baukit_assertion_failures_total",
     "baukit_feature_flag_evaluations_total",
+    "credential_issued_timestamp_seconds",
+    "credential_expiry_timestamp_seconds",
+    "secret_reloads_total",
+    "secret_reload_rejected",
+    "secret_reload_last_success_timestamp_seconds",
 ];
 
 /// `HISTOGRAM_METRICS` in check-metric-names.py.

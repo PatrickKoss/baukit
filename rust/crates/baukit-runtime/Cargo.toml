@@ -20,6 +20,7 @@ default = []
 tls = ["dep:rustls", "dep:tokio-rustls"]
 
 [dependencies]
+baukit-config.workspace = true
 baukit-telemetry.workspace = true
 metrics.workspace = true
 axum.workspace = true
@@ -37,10 +38,13 @@ tracing.workspace = true
 [dev-dependencies]
 baukit-runtime = { path = ".", features = ["tls"] }
 baukit-test = { path = "../baukit-test" }
-baukit-config = { path = "../baukit-config" }
+baukit-ops = { path = "../baukit-ops" }
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std"] }
 tracing-subscriber.workspace = true
+metrics-exporter-prometheus.workspace = true
 metrics-util.workspace = true
+serde.workspace = true
 baukit-telemetry = { path = "../baukit-telemetry" }
 tokio = { workspace = true, features = ["test-util"] }
+tower = { workspace = true, features = ["util"] }
