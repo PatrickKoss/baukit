@@ -43,6 +43,11 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Product setup
+        if: {% raw %}${{ hashFiles('.github/actions/product-setup/action.yml') != '' }}{% endraw %}
+        uses: ./.github/actions/product-setup # zizmor: ignore[self-repository] -- `$/` is fetched before the step `if`, so a missing action fails the job
+        with:
+          key: {% raw %}${{ secrets.PRODUCT_SETUP_KEY }}{% endraw %}
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
         with:
           version: 2026.8.11
@@ -102,6 +107,11 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Product setup
+        if: {% raw %}${{ hashFiles('.github/actions/product-setup/action.yml') != '' }}{% endraw %}
+        uses: ./.github/actions/product-setup # zizmor: ignore[self-repository] -- `$/` is fetched before the step `if`, so a missing action fails the job
+        with:
+          key: {% raw %}${{ secrets.PRODUCT_SETUP_KEY }}{% endraw %}
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
         with:
           version: 2026.8.11
@@ -180,13 +190,20 @@ jobs:
             web/test-results
           if-no-files-found: warn
           retention-days: 7
-{% endif -%}
+{% endif %}      - name: Product artifacts
+        if: {% raw %}${{ always() && hashFiles('.github/actions/product-artifacts/action.yml') != '' }}{% endraw %}
+        uses: ./.github/actions/product-artifacts # zizmor: ignore[self-repository] -- `$/` is fetched before the step `if`, so a missing action fails the job
 {% else %}{% if context.backend %}  backend:
     runs-on: {% raw %}${{ fromJSON(vars.BAUKIT_RUNS_ON || '"ubuntu-latest"') }}{% endraw %}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Product setup
+        if: {% raw %}${{ hashFiles('.github/actions/product-setup/action.yml') != '' }}{% endraw %}
+        uses: ./.github/actions/product-setup # zizmor: ignore[self-repository] -- `$/` is fetched before the step `if`, so a missing action fails the job
+        with:
+          key: {% raw %}${{ secrets.PRODUCT_SETUP_KEY }}{% endraw %}
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: "1.100.0"
@@ -209,6 +226,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Product setup
+        if: {% raw %}${{ hashFiles('.github/actions/product-setup/action.yml') != '' }}{% endraw %}
+        uses: ./.github/actions/product-setup # zizmor: ignore[self-repository] -- `$/` is fetched before the step `if`, so a missing action fails the job
+        with:
+          key: {% raw %}${{ secrets.PRODUCT_SETUP_KEY }}{% endraw %}
       # Read the floor from the manifest so it is stated once. A literal here
       # would drift silently the first time Cargo.toml is bumped.
       - name: Read rust-version from the workspace manifest
@@ -241,6 +263,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Product setup
+        if: {% raw %}${{ hashFiles('.github/actions/product-setup/action.yml') != '' }}{% endraw %}
+        uses: ./.github/actions/product-setup # zizmor: ignore[self-repository] -- `$/` is fetched before the step `if`, so a missing action fails the job
+        with:
+          key: {% raw %}${{ secrets.PRODUCT_SETUP_KEY }}{% endraw %}
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: "1.100.0"
@@ -259,9 +286,10 @@ jobs:
           set -euo pipefail
           committed="$(mktemp)"
           trap 'rm -f "$committed"' EXIT
-          cp backend/openapi.json "$committed"
+          schema="$(python3 -c 'import tomllib; print(tomllib.load(open("baukit.toml", "rb"))["openapi"]["schema"])')"
+          cp "$schema" "$committed"
           sh scripts/openapi.sh
-          diff -u "$committed" backend/openapi.json
+          diff -u "$committed" "$schema"
 {% if context.web or context.mobile %}      # Every consumer that is committed is regenerated and compared. A product
       # that has not generated its client yet has nothing to drift from.
       - name: Regenerate and verify the committed TypeScript consumers
@@ -281,6 +309,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Product setup
+        if: {% raw %}${{ hashFiles('.github/actions/product-setup/action.yml') != '' }}{% endraw %}
+        uses: ./.github/actions/product-setup # zizmor: ignore[self-repository] -- `$/` is fetched before the step `if`, so a missing action fails the job
+        with:
+          key: {% raw %}${{ secrets.PRODUCT_SETUP_KEY }}{% endraw %}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       # Build only. Publishing belongs to the release workflow, not to CI.
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -301,6 +334,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Product setup
+        if: {% raw %}${{ hashFiles('.github/actions/product-setup/action.yml') != '' }}{% endraw %}
+        uses: ./.github/actions/product-setup # zizmor: ignore[self-repository] -- `$/` is fetched before the step `if`, so a missing action fails the job
+        with:
+          key: {% raw %}${{ secrets.PRODUCT_SETUP_KEY }}{% endraw %}
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 26.10.0
@@ -323,6 +361,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Product setup
+        if: {% raw %}${{ hashFiles('.github/actions/product-setup/action.yml') != '' }}{% endraw %}
+        uses: ./.github/actions/product-setup # zizmor: ignore[self-repository] -- `$/` is fetched before the step `if`, so a missing action fails the job
+        with:
+          key: {% raw %}${{ secrets.PRODUCT_SETUP_KEY }}{% endraw %}
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 26.10.0
@@ -361,6 +404,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Product setup
+        if: {% raw %}${{ hashFiles('.github/actions/product-setup/action.yml') != '' }}{% endraw %}
+        uses: ./.github/actions/product-setup # zizmor: ignore[self-repository] -- `$/` is fetched before the step `if`, so a missing action fails the job
+        with:
+          key: {% raw %}${{ secrets.PRODUCT_SETUP_KEY }}{% endraw %}
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 26.10.0
@@ -399,6 +447,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Product setup
+        if: {% raw %}${{ hashFiles('.github/actions/product-setup/action.yml') != '' }}{% endraw %}
+        uses: ./.github/actions/product-setup # zizmor: ignore[self-repository] -- `$/` is fetched before the step `if`, so a missing action fails the job
+        with:
+          key: {% raw %}${{ secrets.PRODUCT_SETUP_KEY }}{% endraw %}
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 26.10.0
@@ -430,6 +483,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Product setup
+        if: {% raw %}${{ hashFiles('.github/actions/product-setup/action.yml') != '' }}{% endraw %}
+        uses: ./.github/actions/product-setup # zizmor: ignore[self-repository] -- `$/` is fetched before the step `if`, so a missing action fails the job
+        with:
+          key: {% raw %}${{ secrets.PRODUCT_SETUP_KEY }}{% endraw %}
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 26.10.0

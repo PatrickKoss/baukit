@@ -66,6 +66,7 @@ DEFAULT_SCOPED = frozenset(
         "mobile-unit",
         "openapi",
         "migrations",
+        "mutants",
         "proof-mutants",
         "ts-duplicates",
     }

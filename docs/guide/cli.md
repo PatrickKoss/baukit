@@ -110,7 +110,7 @@ The checks run in this order, from `doctor_with_host` in `cli/src/doctor.rs`:
 6. OpenAPI compatibility. `webkit_repeats` is above 0, and `openapi_compatibility` other than
    `off` has the strict profile and a backend.
 7. Critical paths. Each `quality.critical_paths` entry is an existing `e2e/tests/*.spec.ts` file
-   under `web/`.
+   under `web/`, and `quality.webkit_config` is an existing `e2e/*.config.ts` file there.
 8. Capability combinations. PWA has web or mobile, platform and MCP have a backend, MCP has auth,
    and `capabilities.platform` matches the `[platform]` table.
 9. Versions. `schema_version` and `template_version` match the CLI.

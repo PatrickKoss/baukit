@@ -803,9 +803,16 @@ step_webkit_repeats() {
   for critical_path in $critical; do
     set -- "$@" "$critical_path"
   done
+  set -- "$@" --project=webkit-desktop --project=mobile-safari \
+    --repeat-each "$(manifest_value quality.webkit_repeats)"
+  webkit_config=$(manifest_value quality.webkit_config "")
+  if [ -n "$webkit_config" ]; then
+    E2E_ALL_PURPOSES=1 corepack "$pnpm_package" --dir web exec playwright test "$@" \
+      --config "$webkit_config"
+    return
+  fi
   run_on_loopback env E2E_ALL_PURPOSES=1 corepack "$pnpm_package" --dir web exec playwright test "$@" \
-    --config e2e/playwright.config.ts --project=webkit-desktop \
-    --project=mobile-safari --repeat-each "$(manifest_value quality.webkit_repeats)"
+    --config e2e/playwright.config.ts
 }
 {% endif %}{% if context.mobile %}
 step_mobile_install() {

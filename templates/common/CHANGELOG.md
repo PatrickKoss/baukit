@@ -4,6 +4,14 @@
 
 {% if context.backend %}- `baukit check runbooks` reports errors instead of notes, so CI fails on an alert without a runbook, a runbook without the five sections or a tagged triage block, or a broken block. Run `baukit check runbooks` and tag one First checks block in each runbook, such as ```` ```promql triage id=error-ratio expect="> 0.05" ````. Triage blocks may use only the placeholders `<service>`, `<environment>`, `<namespace>` and `<window>`.
 {% endif %}{% if context.quality_strict %}- `[quality.cache] opt_in_probes` lists probes that only the steps naming them in `[quality.cache.step_probes]` put into their key, so a step that reads a release tag or other outside data can key on it instead of sitting in `never`. Copy `scripts/gate_results.py` and `scripts/gate_results.test.py`.
+{% endif %}- `ci.yml` runs `.github/actions/product-setup` after checkout in every job that builds product code{% if context.quality_strict %} and `.github/actions/product-artifacts` at the end of the strict job{% endif %}, when the file exists. `product-setup` gets the secret `PRODUCT_SETUP_KEY` as its input `key`, which is empty on pull requests from forks. Move product changes out of `ci.yml` into {% if context.quality_strict %}these actions{% else %}this action{% endif %}, then copy `.github/workflows/ci.yml` and the new line in `docs/threat-model.md`.
+- `quality.shell_lint_exclude` in `baukit.toml` lists globs the shell lint skips. Copy `scripts/repo-lint.sh` and `scripts/repo-lint.test.py`.
+{% if context.backend %}- `backend.image.target_cache_prefix` in `baukit.toml`, or `CARGO_TARGET_CACHE_PREFIX` in the environment, makes `scripts/setup.sh` write a Cargo target cache prefix per checkout to `.env`. Copy `scripts/setup.sh`, `scripts/reconcile-env.py` and `scripts/reconcile-env.test.py`.
+- `scripts/openapi.sh` and `scripts/openapi-client.sh` run from any directory, read the schema path from `baukit.toml` and use the pinned pnpm. Copy both.
+{% endif %}{% if context.quality_strict %}{% if context.backend %}- `scripts/check-migrations-immutable.sh` also fails on an uncommitted edit to a migration the base revision has. Copy it and `scripts/check-migrations-immutable.test.sh`.
+- The `mutants` step keys its cached pass on the run's scope and base, so `[quality.cache] scoped = ["mutants"]` is no longer needed. Copy `scripts/gate_results.py`.
+{% endif %}{% if context.web %}- `quality.webkit_config` in `baukit.toml` names the Playwright config `webkit-repeats` runs, for critical paths that need the running stack. Copy `scripts/quality-gate.sh`.
+{% endif %}- `docs/quality-gate.md` describes every extension point, including `[quality.waits_for]` for a replaced step that must start after a product step such as `reap`. Copy it and `scripts/gate.test.py`.
 {% endif %}
 ## [0.43.1] - 2026-12-12
 

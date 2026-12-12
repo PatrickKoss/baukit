@@ -11844,9 +11844,12 @@ class SurvivorPolicyTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 1068 scripts/openapi-client.sh
+=== 1285 scripts/openapi-client.sh
 #!/bin/sh
 set -eu
+
+repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$repository_root"
 
 schema=$(python3 - <<'PY'
 import tomllib
@@ -11873,10 +11876,11 @@ if [ -z "$consumers" ]; then
   exit 1
 fi
 
+pnpm_package=$(python3 -c 'import json; print(json.load(open("web/package.json"))["packageManager"].split("+")[0])')
 for output in $consumers; do
   mkdir -p "$(dirname "$output")"
   if command -v corepack >/dev/null 2>&1; then
-    corepack pnpm dlx openapi-typescript@7.13.0 "$schema" -o "$output"
+    corepack "$pnpm_package" dlx openapi-typescript@7.13.0 "$schema" -o "$output"
   elif command -v npx >/dev/null 2>&1; then
     npx --yes openapi-typescript@7.13.0 "$schema" -o "$output"
   else
@@ -11889,11 +11893,15 @@ for output in $consumers; do
   rm "$marked"
 done
 
-=== 122 scripts/openapi.sh
+=== 307 scripts/openapi.sh
 #!/bin/sh
 set -eu
 
-cargo run --manifest-path backend/Cargo.toml -p snapshot-app-bin --bin openapi -- backend/openapi.json
+repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$repository_root"
+
+schema=$(python3 -c 'import tomllib; print(tomllib.load(open("baukit.toml", "rb"))["openapi"]["schema"])')
+cargo run --manifest-path backend/Cargo.toml -p snapshot-app-bin --bin openapi -- "$schema"
 
 === 2524 scripts/osv-resolved-lock.py
 #!/usr/bin/env python3
@@ -12479,7 +12487,7 @@ fi
 gitops_commit_and_push "$repo_root" "chore(release): promote ${tag} to production" "$production_file"
 printf 'Promoted %s to production.\n' "$tag"
 
-=== 1924 scripts/reconcile-env.py
+=== 3210 scripts/reconcile-env.py
 #!/usr/bin/env python3
 
 import argparse
@@ -12522,20 +12530,52 @@ def stale_keys(example_path: Path, env_path: Path) -> list[str]:
     ]
 
 
+def fill(env_path: Path, key: str, value: str) -> bool:
+    current = env_path.read_bytes() if env_path.exists() else b""
+    lines = current.splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        match = ASSIGNMENT.match(line)
+        if match is None or match.group(1) != key.encode():
+            continue
+        if line[match.end() :].strip() not in (b"", b'""', b"''"):
+            return False
+        ending = line[len(line.rstrip(b"\r\n")) :]
+        lines[index] = line[: match.end()] + value.encode() + ending
+        env_path.write_bytes(b"".join(lines))
+        return True
+    separator = b"" if not current or current.endswith((b"\n", b"\r")) else b"\n"
+    env_path.write_bytes(current + separator + f"{key}={value}\n".encode())
+    return True
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Append assignments missing from a local environment file."
     )
     parser.add_argument("example", type=Path)
     parser.add_argument("env", type=Path)
+    parser.add_argument(
+        "--fill",
+        metavar="KEY=VALUE",
+        help="set KEY in the environment file when it is absent or empty; EXAMPLE may be missing",
+    )
     args = parser.parse_args()
+    filled, _, value = (args.fill or "").partition("=")
+    if filled and not args.example.exists():
+        if fill(args.env, filled, value):
+            print(f"filled {filled}")
+        return
     for key in stale_keys(args.example, args.env):
+        if key == filled:
+            continue
         print(
             f"warning: {args.env} sets {key}, which {args.example} no longer lists",
             file=sys.stderr,
         )
     for key in reconcile(args.example, args.env):
         print(f"added {key}")
+    if filled and fill(args.env, filled, value):
+        print(f"filled {filled}")
 
 
 if __name__ == "__main__":
@@ -12625,160 +12665,6 @@ fi
 gitops_commit_and_push "$repo_root" "chore(release): pin ${tag} in testing" "$release_file"
 printf 'Released %s to testing.\n' "$tag"
 
-=== 3926 scripts/repo-lint.sh
-#!/bin/sh
-set -eu
-
-repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
-cd "$repository_root"
-
-usage() {
-  echo "usage: sh scripts/repo-lint.sh workflow-lint|secret-scan|osv|deny|python-lint|shell-lint" >&2
-  exit 2
-}
-
-in_git_repository() {
-  [ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$repository_root" ]
-}
-
-# Prints NUL-separated repository files matching the patterns, tracked or not, without ignored files.
-repository_files() {
-  if in_git_repository; then
-    git ls-files -z --cached --others --exclude-standard -- "$@"
-    return
-  fi
-  for pattern in "$@"; do
-    find . -name node_modules -prune -o -name target -prune -o -name .git -prune \
-      -o -type f -name "$pattern" -print0
-  done
-}
-
-has_files() {
-  [ -n "$(repository_files "$@" | tr -d '\0')" ]
-}
-
-# Prints files matching the patterns, one per line, without test fixtures, vendored code and node_modules.
-lockfiles() {
-  repository_files "$@" | tr '\0' '\n' | sed 's#^\./##' \
-    | grep -Ev '(^|/)(fixtures|vendor|node_modules)/' | sort
-}
-
-cargo_lockfiles() {
-  lockfiles '*Cargo.lock' | grep -E '(^|/)Cargo\.lock$' || true
-}
-
-js_lockfiles() {
-  lockfiles '*pnpm-lock.yaml' '*package-lock.json' \
-    | grep -E '(^|/)(pnpm-lock\.yaml|package-lock\.json)$' || true
-}
-
-# Prints backend/ when it has a Cargo.toml, then each other directory with a Cargo.toml next to a Cargo.lock.
-cargo_workspaces() {
-  if [ -f backend/Cargo.toml ]; then
-    echo backend
-  fi
-  cargo_lockfiles | while IFS= read -r lockfile; do
-    workspace=$(dirname -- "$lockfile")
-    if [ "$workspace" != backend ] && [ -f "$workspace/Cargo.toml" ]; then
-      echo "$workspace"
-    fi
-  done
-}
-
-workflow_lint() {
-  actionlint .github/workflows/*.yml
-  zizmor --offline --persona regular --config zizmor.yml .github/workflows
-}
-
-secret_scan() {
-  if in_git_repository && git rev-parse --verify HEAD >/dev/null 2>&1; then
-    gitleaks git --no-banner --redact .
-  else
-    gitleaks dir --no-banner --redact .
-  fi
-}
-
-osv() {
-  resolved=$(mktemp -d)
-  trap 'rm -rf "$resolved"' EXIT
-  set --
-  while IFS= read -r lockfile; do
-    [ -f "$lockfile" ] || continue
-    workspace=$(dirname -- "$lockfile")
-    if [ ! -f "$workspace/Cargo.toml" ]; then
-      set -- "$@" -L "$lockfile"
-      continue
-    fi
-    python3 scripts/osv-resolved-lock.py "$workspace/Cargo.toml" "$resolved/$workspace"
-    set -- "$@" -L "$resolved/$workspace/Cargo.lock"
-  done <<EOF
-$(cargo_lockfiles)
-EOF
-  while IFS= read -r lockfile; do
-    if [ -f "$lockfile" ]; then
-      set -- "$@" -L "$lockfile"
-    fi
-  done <<EOF
-$(js_lockfiles)
-EOF
-  if [ "$#" -eq 0 ]; then
-    echo "repo lint: no lockfile to scan"
-    return
-  fi
-  osv-scanner scan source --config osv-scanner.toml "$@"
-}
-
-deny() {
-  workspaces=$(cargo_workspaces)
-  if [ -z "$workspaces" ]; then
-    echo "repo lint: no Rust workspace to check"
-    return
-  fi
-  failed=""
-  while IFS= read -r workspace; do
-    config=backend/deny.toml
-    if [ -f "$workspace/deny.toml" ]; then
-      config=$workspace/deny.toml
-    fi
-    echo "repo lint: cargo deny $workspace with $config"
-    cargo deny --manifest-path "$workspace/Cargo.toml" --config "$config" check || failed="$failed $workspace"
-  done <<EOF
-$workspaces
-EOF
-  if [ -n "$failed" ]; then
-    echo "repo lint: cargo deny failed for:$failed" >&2
-    return 1
-  fi
-}
-
-python_lint() {
-  if ! has_files '*.py'; then
-    echo "repo lint: no Python files"
-    return
-  fi
-  repository_files '*.py' | xargs -0 ruff check --force-exclude
-  repository_files '*.py' | xargs -0 ruff format --check --force-exclude
-}
-
-shell_lint() {
-  if ! has_files '*.sh'; then
-    echo "repo lint: no shell scripts"
-    return
-  fi
-  repository_files '*.sh' | xargs -0 shellcheck
-}
-
-[ "$#" -eq 1 ] || usage
-case "$1" in
-  workflow-lint) workflow_lint ;;
-  secret-scan) secret_scan ;;
-  osv) osv ;;
-  deny) deny ;;
-  python-lint) python_lint ;;
-  shell-lint) shell_lint ;;
-  *) usage ;;
-esac
-
 === 1044 scripts/rust-toolchain-pin.test.py
 #!/usr/bin/env python3
 
@@ -12812,11 +12698,26 @@ class RustToolchainPinTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 560 scripts/setup.sh
+=== 1217 scripts/setup.sh
 #!/bin/sh
 set -eu
 
-repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
+
+cache_prefix=$(python3 - "$repository_root" <<'PY'
+import hashlib
+import os
+import sys
+import tomllib
+from pathlib import Path
+
+root = sys.argv[1]
+image = tomllib.loads(Path(root, "baukit.toml").read_text()).get("backend", {}).get("image", {})
+prefix = image.get("target_cache_prefix")
+checkout = hashlib.sha256(root.encode()).hexdigest()[:12]
+print(os.environ.get("CARGO_TARGET_CACHE_PREFIX") or (f"{prefix}-{checkout}" if prefix else ""))
+PY
+)
 
 found_example=false
 for example in "$repository_root/.env.example" "$repository_root/web/.env.example" "$repository_root/mobile/.env.example"; do
@@ -12827,6 +12728,12 @@ for example in "$repository_root/.env.example" "$repository_root/web/.env.exampl
   env_file=${example%.example}
   python3 "$repository_root/scripts/reconcile-env.py" "$example" "$env_file"
 done
+
+if [ -n "$cache_prefix" ]; then
+  python3 "$repository_root/scripts/reconcile-env.py" \
+    --fill "CARGO_TARGET_CACHE_PREFIX=$cache_prefix" \
+    "$repository_root/.env.example" "$repository_root/.env"
+fi
 
 if [ "$found_example" = "false" ]; then
   echo "setup: no .env.example files found"
