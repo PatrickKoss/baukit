@@ -49,6 +49,9 @@ const baseConfig = ({ config }: ConfigContext): ExpoConfig => ({
     ...(config.plugins ?? []),
 {% if context.auth_clerk %}    ['@clerk/expo', { appleSignIn: false }],
 {% endif %}    ...(isQaBuild ? ['./plugins/with-qa-local-network.cjs'] : []),
+    // iOS 27 ends an app built with its SDK at launch without scenes, and Expo 57 leaves them off:
+    // https://docs.expo.dev/versions/v57.0.0/sdk/build-properties/
+    ['expo-build-properties', { ios: { enableSceneSupport: true } }],
     ['./plugins/with-data-protection.cjs', { cleartextTraffic: isQaBuild }],
   ],
   extra: {

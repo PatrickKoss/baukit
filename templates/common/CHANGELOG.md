@@ -2,7 +2,9 @@
 
 ## [Unreleased]
 
-{% if context.mobile %}- `make qa-ios-setup` checks the Mac in one pass and prints every missing item with the command that installs it, through the new `mobile/scripts/qa/ios-setup.sh`. It needs bash 5 and the Maestro version that the new `mobile/scripts/qa/install-maestro.sh` installs. The QA Simulator is an iPhone that the newest iOS runtime supports, and it boots with Xcode 27, which ships without Simulator.app. `make e2e-ios` keeps the exit status of a failed or interrupted run, and `mobile/scripts/qa/ios-app-crashes.py` fails it when the app crashed. Copy the three scripts, `ios-simulator.sh`, `run-maestro.sh` and the `qa-ios-setup` and `e2e-ios` targets.{% endif %}
+{% if context.mobile %}- `make qa-ios-setup` checks the Mac in one pass and prints every missing item with the command that installs it, through the new `mobile/scripts/qa/ios-setup.sh`. It needs bash 5 and the Maestro version that the new `mobile/scripts/qa/install-maestro.sh` installs. The QA Simulator is an iPhone that the newest iOS runtime supports, and it boots with Xcode 27, which ships without Simulator.app. `make e2e-ios` keeps the exit status of a failed or interrupted run, and `mobile/scripts/qa/ios-app-crashes.py` fails it when the app crashed. Copy the three scripts, `ios-simulator.sh`, `run-maestro.sh` and the `qa-ios-setup` and `e2e-ios` targets.
+- The iOS app starts when Xcode 27 builds it. iOS 27 ends an app without the UIKit scene life cycle at launch, and Expo 57 leaves it off, so `mobile/app.config.ts` sets `enableSceneSupport` through the new dependency `expo-build-properties` 57.0.23. Add both and run `expo prebuild --clean`.
+- `mobile/scripts/qa/build-ios.sh` builds only the Mac's own architecture, and `ios-env.sh` boots the Simulator after the build. Copy both.{% endif %}
 
 ## [0.43.2] - 2026-12-12
 

@@ -2111,7 +2111,7 @@ function RootNavigator() {
   );
 }
 
-=== 1885 mobile/app.config.ts
+=== 2123 mobile/app.config.ts
 import { buildVariantFrom, withBuildVariant } from '@baukit/api-runtime/build-variant';
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 
@@ -2148,6 +2148,9 @@ const baseConfig = ({ config }: ConfigContext): ExpoConfig => ({
   plugins: [
     ...(config.plugins ?? []),
     ...(isQaBuild ? ['./plugins/with-qa-local-network.cjs'] : []),
+    // iOS 27 ends an app built with its SDK at launch without scenes, and Expo 57 leaves them off:
+    // https://docs.expo.dev/versions/v57.0.0/sdk/build-properties/
+    ['expo-build-properties', { ios: { enableSceneSupport: true } }],
     ['./plugins/with-data-protection.cjs', { cleartextTraffic: isQaBuild }],
   ],
   extra: {
@@ -2302,7 +2305,7 @@ config.resolver.blockList = [
 
 export default config;
 
-=== 3143 mobile/package.json
+=== 3183 mobile/package.json
 {
   "name": "snapshot-app-mobile",
   "version": "0.1.0",
@@ -2344,6 +2347,7 @@ export default config;
     "@baukit/flags-core": "0.43.2",
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "57.0.33",
+    "expo-build-properties": "57.0.23",
     "expo-constants": "catalog:",
     "expo-crypto": "57.0.4",
     "expo-linking": "57.0.14",
@@ -4386,7 +4390,7 @@ function isItem(value: unknown): value is Item {
   return isRecord(value) && typeof value['id'] === 'string' && typeof value['name'] === 'string';
 }
 
-=== 3776 mobile/src/app-config-variant.test.ts
+=== 4076 mobile/src/app-config-variant.test.ts
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 
 import { PRODUCT_NAME } from './product';
@@ -4451,6 +4455,12 @@ describe('app config variants', () => {
       plugin,
       { cleartextTraffic: true },
     ]);
+  });
+
+  it('starts with the UIKit scene life cycle in every build', () => {
+    const plugin = ['expo-build-properties', { ios: { enableSceneSupport: true } }];
+    expect(configFor({}).plugins).toContainEqual(plugin);
+    expect(configFor({ BAUKIT_QA_BUILD: '1' }).plugins).toContainEqual(plugin);
   });
 
   it('builds dev against the testing tenant and the lab realm', () => {

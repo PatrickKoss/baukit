@@ -65,6 +65,12 @@ describe('app config variants', () => {
     ]);
   });
 
+  it('starts with the UIKit scene life cycle in every build', () => {
+    const plugin = ['expo-build-properties', { ios: { enableSceneSupport: true } }];
+    expect(configFor({}).plugins).toContainEqual(plugin);
+    expect(configFor({ BAUKIT_QA_BUILD: '1' }).plugins).toContainEqual(plugin);
+  });
+
   it('builds dev against the testing tenant and the lab realm', () => {
     const config = configFor({
       APP_VARIANT: 'dev',

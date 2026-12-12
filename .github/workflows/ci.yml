@@ -1243,12 +1243,6 @@ jobs:
           echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
       - name: Check the Mac and create the Simulator
         run: make -C .generated-native-fixture/fixture/mobile qa-ios-setup
-      - name: PROBE
-        if: always()
-        run: |
-          find /Applications/Xcode_27.2.app/Contents -maxdepth 4 -name '*.app' -prune | head -50
-          find /System/Applications /System/Library/CoreServices/Applications -maxdepth 1 -iname '*sim*' -o -maxdepth 1 -iname '*dev*'
-          df -g /
       - name: Check the flows without a device
         working-directory: .generated-native-fixture/fixture/mobile
         run: bash scripts/qa/maestro-lint.sh
@@ -1257,24 +1251,32 @@ jobs:
           df -h /
           time make -C .generated-native-fixture/fixture/mobile e2e-ios
           df -h /
-      - name: PROBE crash
+      - name: PROBE failing flow and crash
         if: always()
         working-directory: .generated-native-fixture/fixture/mobile
+        env:
+          BAUKIT_QA_SKIP_BUILD: 1
         run: |
-          set -x +e
-          udid="$(cat .qa/ios-udid)"; bundle=dev.baukit.fixture
-          xcrun simctl boot "$udid"; xcrun simctl bootstatus "$udid" -b | tail -2
-          xcrun simctl listapps "$udid" | grep -A12 "$bundle"
-          for signal in ABRT SEGV; do
-            start="$(date '+%Y-%m-%d %H:%M:%S')"
-            xcrun simctl launch "$udid" "$bundle" | tee launch; sleep 8
-            kill "-$signal" "$(awk '{print $2}' launch)"
-            for second in 1 2 3 5 10 20; do sleep "$second"; date; ls -l ~/Library/Logs/DiagnosticReports; done
-            xcrun simctl spawn "$udid" log show --start "$start" --style compact --predicate 'process == "launchd_sim" OR process == "SpringBoard" OR process == "ReportCrash"' | grep -i -e fixture -e exited | tail -20
-          done
-          find ~/Library/Logs "$HOME/Library/Developer/CoreSimulator/Devices/$udid/data/Library/Logs" -name '*.ips' -o -name '*.crash' | head
-          for report in ~/Library/Logs/DiagnosticReports/*.ips; do head -c 3000 "$report"; echo; done
-          xcrun simctl shutdown "$udid"
+          mv maestro-debug-ios maestro-debug-ios-flows
+          mkdir kept && mv .maestro/*.yaml kept/
+          printf 'appId: dev.baukit.fixture\n---\n- launchApp\n- assertVisible: never on this screen\n' > .maestro/fails.yaml
+          status=0; make e2e-ios || status=$?
+          echo "PROBE failing flow: make e2e-ios exited $status"
+          rm .maestro/fails.yaml
+          printf 'appId: dev.baukit.fixture\n---\n- launchApp\n- assertVisible:\n    id: screen<.*>\n- extendedWaitUntil:\n    notVisible:\n      id: screen<.*>\n    timeout: 90000\n' > .maestro/crash.yaml
+          (
+            until grep -qs 'screen<.*> is visible... COMPLETED' maestro-debug-ios/maestro-output.log; do sleep 1; done
+            pid="$(pgrep -f 'fixture.app/fixture|dev.baukit.fixture[^/]*.app/fixture' | tail -1)"
+            echo "PROBE kill $pid at $(date +%T)"; kill -SEGV "$pid"
+            for _ in $(seq 60); do
+              report="$(find ~/Library/Logs/DiagnosticReports -name 'fixture-*.ips' -newer .maestro/crash.yaml)"
+              [[ -z "$report" ]] || { echo "PROBE report at $(date +%T)"; break; }
+              sleep 1
+            done
+          ) &
+          rm -rf maestro-debug-ios
+          status=0; make e2e-ios || status=$?
+          echo "PROBE crash: make e2e-ios exited $status"
       - name: Upload iOS flow diagnostics
         if: ${{ failure() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -1285,7 +1287,7 @@ jobs:
           include-hidden-files: true
           path: |
             .generated-native-fixture/fixture/mobile/.qa/ios-build.log
-            .generated-native-fixture/fixture/mobile/maestro-debug-ios/
+            .generated-native-fixture/fixture/mobile/maestro-debug-ios*/
 
   generated-mobile-ios-gate:
     name: Generated mobile iOS gate
