@@ -620,9 +620,11 @@ let _app: Router = Router::new().merge(browser_session::router(state));
 # }
 ```
 
-This is the module example from `src/browser_session/mod.rs`. Pass the same
-`HttpOptions` to `baukit_http::layers`. `discover` fails when the allowlist is
-empty or `allow_credentials` is off. `baukit-ratelimit`'s `browser-session`
+This is the module example from `src/browser_session/mod.rs`. Build the
+`HttpOptions` once, set `allow_credentials = true`, pass `&http` to `discover`
+and then `http` itself to `baukit_http::layers`. `discover` checks the value that
+it gets, so it fails with `CredentialsDisabled` when a second value was built
+without the flag. It also fails when the allowlist is empty. `baukit-ratelimit`'s `browser-session`
 feature has `StoreBrowserSessionRateLimiter`, which applies
 `AUTH_SESSION_IP_LIMIT` (30 per minute, burst 10, per client IP, all three
 routes) and `AUTH_SESSION_ID_LIMIT` (12 per minute, burst 4, per session id,

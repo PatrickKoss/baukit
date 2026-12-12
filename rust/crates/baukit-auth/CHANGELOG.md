@@ -10,6 +10,7 @@ All notable changes to `baukit-auth` are documented here.
 - Breaking: `IdpError::ClientRefused` is new. A token endpoint that answers `invalid_client`, `unauthorized_client`, `unsupported_grant_type` or 401 no longer counts as a refused grant, so a wrong client secret answers 503 and keeps the sessions. Before, a refresh with it ended the session.
 - The `client-auth` feature adds `client_auth::ClientAuth`, the configured OAuth client authentication method (`none`, `client_secret_basic`, `client_secret_post` or `client_assertion_file`), and `client_auth::OAuthClient`, which sends authenticated form requests through a `GuardedClient`. It uses the current value of a `LiveSecret`, reads an assertion file for each request, refuses an expired assertion, and repeats a request once when the server refused a secret that has changed since. `invalid_client` is a refusal, and so is 401 with `unauthorized_client`, which Keycloak sends for a wrong secret.
 - An API token name with a NUL character is `ApiTokenError::InvalidName`. Before, the database refused it and the caller got `ApiTokenError::Storage`.
+- `BrowserSessionConfigError::CredentialsDisabled` says that the `HttpOptions` given to `discover` miss `allow_credentials`.
 
 ## [0.44.0] - 2026-12-12
 
