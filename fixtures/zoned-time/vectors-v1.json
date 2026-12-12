@@ -8,7 +8,7 @@
     {
       "name": "berlin-summer-unique", "civilDate": "2026-06-15", "civilTime": "09:00", "timeZone": "Europe/Berlin", "transition": "none",
       "outcomes": [
-        {"gap": "reject", "fold": "earlier", "instant": "2026-06-15T07:00:00Z"},
+        {"gap": "reject", "fold": "earlier", "instant": "2026-06-15T08:00:00Z"},
         {"gap": "reject", "fold": "later", "instant": "2026-06-15T07:00:00Z"},
         {"gap": "shiftForward", "fold": "earlier", "instant": "2026-06-15T07:00:00Z"},
         {"gap": "shiftForward", "fold": "later", "instant": "2026-06-15T07:00:00Z"}

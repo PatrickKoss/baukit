@@ -1,5 +1,6 @@
 .expo/
 android/
 ios/
+ios-build/
 artifacts/
 node_modules/

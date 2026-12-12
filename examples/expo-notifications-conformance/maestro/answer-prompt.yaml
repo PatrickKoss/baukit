@@ -1,0 +1,9 @@
+appId: dev.baukit.notificationsconformance
+---
+- launchApp:
+    permissions:
+      notifications: unset
+- extendedWaitUntil:
+    visible: ${ANSWER}
+    timeout: 300000
+- tapOn: ${ANSWER}

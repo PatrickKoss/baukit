@@ -5050,6 +5050,18 @@ fn native_ios_workflow_embeds_the_bundle_in_the_installed_app() -> anyhow::Resul
 }
 
 #[test]
+fn native_ios_workflow_takes_maestro_from_the_one_pinned_installer() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = generate_new(&frontend_options(parent.path(), "ios-maestro", true, false))?;
+    let workflow = fs::read_to_string(root.join(".github/workflows/native.yml"))?;
+    assert!(workflow.contains("bash scripts/qa/install-maestro.sh"));
+    assert!(root.join("mobile/scripts/qa/install-maestro.sh").is_file());
+    assert!(!workflow.contains("maestro.zip"));
+    assert!(!workflow.contains("get.maestro"));
+    Ok(())
+}
+
+#[test]
 fn auth_conformance_does_not_wait_for_access_token_expiry() -> anyhow::Result<()> {
     let parent = tempfile::tempdir()?;
     let mut product = options(parent.path(), "auth-lifetime");

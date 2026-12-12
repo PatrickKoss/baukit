@@ -334,6 +334,9 @@ migrations = 30
 "scripts/affected-fixture-gate.sh" = ["affected-fixture"]
 "scripts/mcp-remote-smoke.py" = ["fixtures"]
 "scripts/expo-android-conformance.sh" = ["expo-sqlite", "expo-notifications"]
+"scripts/expo-conformance.sh" = ["expo-sqlite", "expo-notifications"]
+# Only the iOS jobs of ci.yml run it, on a hosted Mac.
+"scripts/expo-ios-conformance.sh" = []
 "scripts/check_docs_links.py" = ["docs-links"]
 # Runbook triage blocks and the alerts they answer; matching globs add up with docs/** and deploy/**.
 "docs/runbooks/**" = ["runbook-queries"]

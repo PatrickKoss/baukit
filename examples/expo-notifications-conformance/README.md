@@ -1,6 +1,7 @@
 # Hermes vectors and expo-notifications device conformance
 
-This Expo SDK 57 app runs two checks inside Hermes on an Android emulator.
+This Expo SDK 57 app runs two checks inside Hermes on an Android emulator or
+in the iOS Simulator.
 
 - The shared vectors. `fixtures/zoned-time/vectors-v1.json` goes through
   `zonedTimeVectorChecks` from `@baukit/localization-core/vectors`, and
@@ -33,4 +34,22 @@ SQLite conformance app shares. Set `METRO_PORT` to move Metro off 8081. Diagnost
 The app imports the fixtures from the repository through `metro.config.cjs`, which adds
 `../../fixtures` to Metro's watch folders.
 
-This is an emulator run, not a physical device. iOS needs macOS with Xcode and is not covered.
+On a Mac with Xcode 27.2, CocoaPods, bash 5 and the Maestro version that
+`templates/mobile/mobile/scripts/qa/install-maestro.sh` installs:
+
+```sh
+./examples/expo-notifications-conformance/scripts/run-ios.sh
+```
+
+`simctl` cannot set the notification permission, so the app asks for it and
+`maestro/answer-prompt.yaml` taps `Allow` in the system prompt. iOS shows that prompt once, so the
+script erases the Simulator before the second launch, where the flow taps `Don't Allow`. Both
+launches must report the markers above, read from `Documents/conformance-result.txt` in the app's
+data container. On iOS `expo-notifications` turns a date into a countdown, so the app checks that
+the countdown ends at the planned instant. The run fails when the app crashes, and it stops Metro
+and deletes its Simulator on exit.
+
+Baukit's CI runs it on a hosted Mac when a relevant path changes. On Linux the script fails, so a
+Linux result never counts as an iOS pass.
+
+These are emulator and Simulator runs, not physical devices.
