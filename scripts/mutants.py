@@ -730,6 +730,11 @@ class ShardRun:
             if status is None:
                 return
 
+    def delete_builds(self) -> None:
+        """A build takes over ten gigabytes, and the next night has another shard."""
+        for directory in {run.copy.parent for run in self.runs}:
+            shutil.rmtree(directory, ignore_errors=True)
+
     def report(self) -> None:
         if self.covered:
             print(f"rust mutants: {self.shard.name} is covered")
@@ -816,6 +821,7 @@ def rust_full(arguments: argparse.Namespace) -> int:
     finally:
         for shard_run in shard_runs:
             shard_run.report()
+            shard_run.delete_builds()
     if timing := package_timing(shard_runs):
         narrowed = bool(arguments.package or arguments.extra)
         store_timing(ROOT / STATE, "rust", timing | ({"scope": PARTIAL} if narrowed else {}))

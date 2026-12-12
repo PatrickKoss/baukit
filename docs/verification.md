@@ -174,7 +174,7 @@ mutant again with the feature on, and the second result counts. It survives only
 
 cargo-mutants runs in a copy of the repository under `<workspace>/target/mutants`, because tests read
 `fixtures/`, `models/` and `templates/` outside the Cargo workspace. Each shard has its own copy and
-build directory. `make mutants`, `make mutants-diff` and `make ts-mutants` lease a `docker-heavy` slot when
+build directory, which a full run deletes when it ends. `make mutants-diff` and the `mutants` step keep theirs for the next run. `make mutants`, `make mutants-diff` and `make ts-mutants` lease a `docker-heavy` slot when
 `BAUKIT_HEAVY_SLOT_DIR` is set. Results land in `.ci-gate/mutants/`, Stryker reports in each
 package's `reports/mutation/`.
 

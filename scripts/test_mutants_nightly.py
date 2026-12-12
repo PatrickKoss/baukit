@@ -49,6 +49,15 @@ class NightlyRunTest(MutationRun):
     def names_tested(self) -> list[str]:
         return (self.state / "tested").read_text().splitlines()
 
+    def build_directories(self) -> list[str]:
+        return [path.name for path in (self.root / "rust/target/mutants").glob("*")]
+
+    def test_a_full_run_deletes_its_builds_and_keeps_that_of_the_diff(self) -> None:
+        self.step("rust-diff", "--base", "HEAD")
+        self.step("rust-full")
+        self.assertEqual(self.build_directories(), ["diff"])
+        self.assertTrue((self.root / ".ci-gate/mutants/full-rust-1/store/mutants.out").is_dir())
+
     def timing(self) -> dict:
         path = self.root / ".ci-gate/mutants/timing.json"
         return json.loads(path.read_text())["rust"] if path.exists() else {}
@@ -96,6 +105,7 @@ class NightlyRunTest(MutationRun):
             self.wait_for(self.runs)
             os.killpg(process.pid, signal.SIGINT)
             output, _ = process.communicate(timeout=60)
+        self.assertEqual(self.build_directories(), [])
         self.assertNotEqual(process.returncode, 0)
         self.assertEqual((len(self.runs()), self.servers()), (1, []))
         self.assertIn("was cut off and does not count as covered", output)
