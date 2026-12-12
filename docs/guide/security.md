@@ -305,6 +305,7 @@ mean none exists.
 | ErasureSaga | an erasure completes while product rows survive (F-40), and a lock-free admission lets a fenced session write (F-42) |
 | ClientAccountSwitch | an erase signal deletes another account's partition (F-38), a push carries another subject's token (F-53), and a push leaves after erasure (F-54) |
 | MembershipCache | a Billing member passes a Member check, and a removed member stays cached after the removal event |
+| KeyRotation | rejected designs of a protocol that has no code yet: without the foreign key a row loses its data key, and without a database read on a cache miss an instance cannot open a new row |
 | SuiteLink, SuiteInbox | no `_current` config, only the fixed design |
 
 Each model checks small constants, such as three tabs or two replicas. A model is an abstraction,
