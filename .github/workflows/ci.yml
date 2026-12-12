@@ -1277,25 +1277,6 @@ jobs:
           df -h /
           trap 'df -h /' EXIT
           time make -C .generated-native-fixture/fixture/mobile e2e-ios
-      - name: PROBE deep-link approval
-        if: always()
-        working-directory: .generated-native-fixture/fixture/mobile
-        env:
-          BAUKIT_QA_SKIP_BUILD: 1
-          DOMAIN: com.apple.launchservices.schemeapproval
-        run: |
-          bash scripts/qa/ios-env.sh start
-          udid="$(<.qa/ios-udid)"
-          echo "PROBE approvals written"; xcrun simctl spawn "$udid" defaults read "$DOMAIN" || true
-          xcrun simctl openurl "$udid" fixture:///workspace/items; sleep 45
-          xcrun simctl spawn "$udid" log show --last 2m --predicate 'process == "SpringBoard" AND eventMessage CONTAINS "Received request to activate alertItem"' | tail -5
-          xcrun simctl spawn "$udid" defaults delete "$DOMAIN" || true
-          xcrun simctl openurl "$udid" fixture:///workspace/items
-          printf 'appId: dev.baukit.fixture\n---\n- extendedWaitUntil:\n    visible: Open in .*\n    timeout: 90000\n- tapOn: Open\n- extendedWaitUntil:\n    visible:\n      id: screen</workspace/items>\n    timeout: 90000\n' > "$RUNNER_TEMP/tap.yaml"
-          maestro --device "$udid" test "$RUNNER_TEMP/tap.yaml" || true
-          echo "PROBE approvals after tapping Open"; xcrun simctl spawn "$udid" defaults read "$DOMAIN" || true
-          find ~/Library/Developer/CoreSimulator/Devices/"$udid"/data -name '*schemeapproval*' -exec sh -c 'echo "PROBE $1"; plutil -p "$1"' _ {} \;
-          bash scripts/qa/ios-env.sh stop
       - name: Upload iOS flow diagnostics
         if: ${{ failure() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
