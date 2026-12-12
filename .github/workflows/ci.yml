@@ -1216,6 +1216,11 @@ jobs:
           read -r -a fixture_flags <<< "${FIXTURE_FLAGS:-}"
           cargo build --manifest-path cli/Cargo.toml --bin baukit
           cli/target/debug/baukit new fixture --mobile ${fixture_flags[@]+"${fixture_flags[@]}"} --dir .generated-native-fixture --baukit-path rust
+      - name: TEMPORARY break the Podfile
+        working-directory: .generated-native-fixture/fixture/mobile
+        run: |
+          sed -i '' 's|/ios" && pod install)|/ios" \&\& echo "pod '"'"'BaukitNoSuchPod'"'"'" >> Podfile \&\& pod install)|' scripts/qa/build-ios.sh
+          grep -n BaukitNoSuchPod scripts/qa/build-ios.sh
       - name: Build the Simulator app
         working-directory: .generated-native-fixture/fixture/mobile
         run: |
@@ -1238,11 +1243,15 @@ jobs:
             .generated-native-fixture/fixture/mobile/ios-build/Logs/
 
   generated-mobile-ios-e2e:
-    name: Run generated mobile iOS flows
+    name: Run generated mobile iOS flows (${{ matrix.run }})
     needs: native-changes
     if: needs.native-changes.outputs.mobile == 'true'
     runs-on: xcode-27
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       COCOAPODS_CDN_MAX_CONCURRENCY: 16
@@ -1281,7 +1290,7 @@ jobs:
         if: ${{ failure() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: generated-mobile-ios-e2e-failure
+          name: generated-mobile-ios-e2e-failure-${{ matrix.run }}
           if-no-files-found: warn
           retention-days: 7
           include-hidden-files: true
