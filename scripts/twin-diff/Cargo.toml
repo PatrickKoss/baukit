@@ -15,8 +15,8 @@ workspace = true
 
 [dependencies]
 baukit-erasure.workspace = true
-baukit-sync = { path = "../../rust/crates/baukit-sync" }
-baukit-test = { path = "../../rust/crates/baukit-test", default-features = false }
+baukit-sync.workspace = true
+baukit-test.workspace = true
 jiff.workspace = true
 serde_json.workspace = true
 uuid.workspace = true

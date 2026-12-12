@@ -63,6 +63,7 @@ baukit-ratelimit = { version = "=0.43.0", path = "crates/baukit-ratelimit" }
 baukit-ops = { version = "=0.43.0", path = "crates/baukit-ops" }
 baukit-runtime = { version = "=0.43.0", path = "crates/baukit-runtime" }
 baukit-suite = { version = "=0.43.0", path = "crates/baukit-suite" }
+baukit-sync = { version = "=0.43.0", path = "crates/baukit-sync" }
 baukit-test = { version = "=0.43.0", path = "crates/baukit-test", default-features = false }
 baukit-telemetry = { version = "=0.43.0", path = "crates/baukit-telemetry", default-features = false }
 baukit-trace = { version = "=0.43.0", path = "crates/baukit-trace" }
@@ -86,7 +87,7 @@ regex = "1.13.1"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
 redis = { version = "1.7.1", default-features = false, features = ["connection-manager", "sentinel", "tokio-comp"] }
 rmcp = { version = "3.12.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_html_form = "0.4.1"
 serde_json = "1.0.157"
 insta = { version = "1.49.0", features = ["json", "redactions", "yaml"] }

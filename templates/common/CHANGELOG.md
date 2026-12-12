@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+{% if context.backend %}- The backend workspace requires `serde` 1.0.230, because crates.io yanked 1.0.229. Change the `serde` line in `backend/Cargo.toml` and run `cargo update -p serde`.{% endif %}
+
 ## [0.43.0] - 2026-12-11
 
 {% if context.backend %}- `ItemService` reads time and randomness through the `Clock` and `SecretRng` ports that `<app>-ports` re-exports, and builds item ids from them. `ItemService::new` takes a clock and a secret generator, `ApiPorts` gains `type Clock` and `type SecretRng`, and the tests run on `SimClock` and `SeededSecretRng` through `sim_item_service`. `ItemService::get` asserts the owner scope with `always!`, and the composed tests call `baukit_test::assertions::check()` after each request. `baukit check` rejects `Timestamp::now`, `SystemTime::now`, std `Instant::now`, `Utc::now`, `thread_rng` and `rand::rng` outside adapter crates; see `docs/migrations/clock-and-rng-ports.md` in baukit.
