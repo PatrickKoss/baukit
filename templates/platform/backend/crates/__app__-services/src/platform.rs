@@ -1,7 +1,7 @@
-use baukit_telemetry::tracing;
-use {{ context.app_crate }}_ports::PlatformEvents;
-
 use baukit_suite::platform::{EventContext, PlatformError, PlatformEvent, PlatformEventKind};
+use baukit_telemetry::tracing;
+
+use {{ context.app_crate }}_ports::PlatformEvents;
 
 /// Replace with product policy before enabling hub erasure deliveries.
 pub struct LoggingPlatformEvents;

@@ -2,11 +2,24 @@
 @import '@baukit/navigation/web.css';
 
 :root {
+  --app-color-muted: #59636e;
+  --app-color-border: #d8dde3;
+  --app-color-field-border: #76808b;
+  --app-color-error: #b42318;
+  --app-color-success: #067647;
   color: var(--bk-color-text-primary);
   background: var(--bk-color-background-primary);
   font-family: var(--bk-typography-family-body);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
+}
+
+[data-theme='dark'] {
+  --app-color-muted: #b3bcc6;
+  --app-color-border: #3d454e;
+  --app-color-field-border: #8b96a2;
+  --app-color-error: #ff9c90;
+  --app-color-success: #62d29b;
 }
 
 * {
@@ -64,7 +77,7 @@ h1 {
 
 .lede,
 .muted {
-  color: #59636e;
+  color: var(--app-color-muted);
   line-height: var(--bk-typography-line-height-body);
 }
 
@@ -72,7 +85,7 @@ h1 {
 .consent {
   margin-top: 32px;
   padding: 24px;
-  border: 1px solid #d8dde3;
+  border: 1px solid var(--app-color-border);
   border-radius: 14px;
   box-shadow: var(--bk-elevation-raised);
 }
@@ -92,7 +105,7 @@ h1 {
   justify-content: space-between;
   gap: calc(var(--bk-space-medium) * 1px);
   padding: 12px 0;
-  border-bottom: 1px solid #e7eaee;
+  border-bottom: 1px solid var(--app-color-border);
 }
 
 .item:last-child {
@@ -101,7 +114,7 @@ h1 {
 
 .item-id {
   /* Matches .muted. #76808b renders at 4.01:1 here, under the 4.5:1 minimum. */
-  color: #59636e;
+  color: var(--app-color-muted);
   font-family: ui-monospace, monospace;
   font-size: 0.78rem;
 }
@@ -132,7 +145,17 @@ h1 {
 }
 
 .error {
-  color: #b42318;
+  color: var(--app-color-error);
+}
+
+.load-failure {
+  display: grid;
+  gap: calc(var(--bk-space-small) * 1px);
+  justify-items: start;
+}
+
+.load-failure .error {
+  margin: 0;
 }
 
 .status-banner {
@@ -172,7 +195,7 @@ h1 {
 .dialog input {
   min-block-size: 44px;
   padding: 8px 10px;
-  border: 1px solid #76808b;
+  border: 1px solid var(--app-color-field-border);
   border-radius: calc(var(--bk-radius-small) * 1px);
   color: inherit;
   background: inherit;
@@ -192,16 +215,16 @@ h1 {
 }
 
 .field-help {
-  color: #59636e;
+  color: var(--app-color-muted);
   font-size: 0.875rem;
 }
 
 .field-error {
-  color: #b42318;
+  color: var(--app-color-error);
 }
 
 .success {
-  color: #067647;
+  color: var(--app-color-success);
 }
 
 @media (max-width: 560px) {

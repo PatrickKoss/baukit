@@ -1,4 +1,12 @@
-import { useId, useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react';
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { createPortal } from 'react-dom';
 
 import { useFocusTrap, useInert, useSingleFlight } from '@baukit/a11y-core/web';
@@ -14,6 +22,17 @@ interface AccessibleDialogProps {
   readonly title: string;
 }
 
+/** Calls `onClose` when the address changes while `open`, so a dialog never covers the next page. */
+function useCloseOnRouteChange(open: boolean, onClose: () => void): void {
+  useEffect(() => {
+    if (!open) return;
+    window.addEventListener('popstate', onClose);
+    return () => {
+      window.removeEventListener('popstate', onClose);
+    };
+  }, [onClose, open]);
+}
+
 export function AccessibleDialog({
   children,
   initialFocusRef,
@@ -26,6 +45,7 @@ export function AccessibleDialog({
   const titleId = useId();
 
   useInert(backdropRef, open);
+  useCloseOnRouteChange(open, onClose);
   const { onKeyDown } = useFocusTrap({
     active: open,
     containerRef: dialogRef,

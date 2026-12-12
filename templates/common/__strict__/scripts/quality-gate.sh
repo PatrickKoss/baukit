@@ -792,6 +792,9 @@ step_playwright() {
     export E2E_WEBKIT_SKIP
   fi
   run_on_loopback corepack "$pnpm_package" --dir web exec playwright test "$@"
+  if [ -d web/e2e/screenshots ] && { [ "$gate_mode" != affected ] || has_token web || has_token web-e2e; }; then
+    sh web/scripts/screenshots.sh
+  fi
 }
 
 step_webkit_repeats() {

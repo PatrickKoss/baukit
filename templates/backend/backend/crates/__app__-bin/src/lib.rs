@@ -712,23 +712,12 @@ fn local_backend_auth() -> baukit_auth::client_auth::ClientAuth {
     }
 }
 
-pub fn identity_erasure(
-    pool: sqlx::PgPool,
+/// The account deleter that `identity_erasure` gives the API and the deletion jobs.
+pub fn identity_deleter(
     auth: &AuthConfig,
     environment: baukit_config::Environment,
-) -> Result<(IdentityErasureService, IdentityDeletionHandler), Box<dyn std::error::Error>> {
+) -> Result<IdentityDeleter, Box<dyn std::error::Error>> {
     let local = environment == baukit_config::Environment::Local;
-    let secret = |value: &Option<baukit_config::Secret<String>>, default: &str| {
-        value
-            .clone()
-            .or_else(|| local.then(|| baukit_config::Secret::new(default.to_owned())))
-            .ok_or_else(|| {
-                std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "identity erasure secrets must be configured outside local development",
-                )
-            })
-    };
     let api_config = || -> Result<baukit_erasure::ApiDeletionConfig, std::io::Error> {
         Ok(baukit_erasure::ApiDeletionConfig {
             base_url: auth.identity_admin_base_url.clone(),
@@ -741,7 +730,7 @@ pub fn identity_erasure(
             allow_local_http: local,
         })
     };
-    let deleter = match auth.provider {
+    Ok(match auth.provider {
         AuthProvider::Oidc => IdentityDeleter::Keycloak(
             baukit_erasure::KeycloakAccountDeleter::new(baukit_erasure::KeycloakDeletionConfig {
                 base_url: auth.identity_admin_base_url.clone(),
@@ -761,7 +750,27 @@ pub fn identity_erasure(
         AuthProvider::Workos => {
             IdentityDeleter::WorkOs(baukit_erasure::WorkOsAccountDeleter::new(api_config()?)?)
         }
+    })
+}
+
+pub fn identity_erasure(
+    pool: sqlx::PgPool,
+    auth: &AuthConfig,
+    environment: baukit_config::Environment,
+) -> Result<(IdentityErasureService, IdentityDeletionHandler), Box<dyn std::error::Error>> {
+    let local = environment == baukit_config::Environment::Local;
+    let secret = |value: &Option<baukit_config::Secret<String>>, default: &str| {
+        value
+            .clone()
+            .or_else(|| local.then(|| baukit_config::Secret::new(default.to_owned())))
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "identity erasure secrets must be configured outside local development",
+                )
+            })
     };
+    let deleter = identity_deleter(auth, environment)?;
     let provider = deleter.provider_id();
     let deleter = Arc::new(deleter);
     let audit = audit_events(pool.clone())?;

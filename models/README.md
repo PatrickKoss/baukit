@@ -41,15 +41,15 @@ sh models/check.sh                 # every model
 sh models/check.sh JobLease        # one model
 ```
 
-`check.sh` uses `$TLA2TOOLS_JAR` (default `~/.local/share/tla/tla2tools.jar`) and `$TLC_WORKERS` (default 4),
-runs TLC with `-deadlock` (the models are finite and stop when their bounds are reached), and exits
+`check.sh` uses `$TLA2TOOLS_JAR` (default `.tools/bin/tla2tools`, the version the gate pins, installed by
+`scripts/install-deploy-tools.sh --only tla2tools`) and `$TLC_WORKERS` (default 4), runs TLC with `-deadlock` (the models are finite and stop when their bounds are reached), and exits
 non-zero if any config gives the wrong verdict.
 
 One config by hand:
 
 ```sh
 cd models/JobLease
-java -XX:+UseParallelGC -cp ~/.local/share/tla/tla2tools.jar tlc2.TLC -workers 4 -deadlock \
+java -XX:+UseParallelGC -cp ../../.tools/bin/tla2tools tlc2.TLC -workers 4 -deadlock \
   -config JobLease_current.cfg JobLease.tla
 ```
 

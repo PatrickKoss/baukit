@@ -428,6 +428,9 @@ jobs:
           fi
       - name: Run the qa specs
         run: sh ../scripts/with-loopback-network.sh corepack pnpm exec playwright test --config e2e/playwright.config.ts {% raw %}${{ matrix.projects }}{% endraw %}
+      - name: Compare the screenshots
+        if: {% raw %}${{ matrix.browser == 'chromium' && hashFiles('web/e2e/screenshots/**') != '' }}{% endraw %}
+        run: sh scripts/screenshots.sh
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: {% raw %}${{ failure() }}{% endraw %}
         with:

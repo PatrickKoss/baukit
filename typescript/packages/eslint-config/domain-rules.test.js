@@ -114,3 +114,19 @@ for (const kind of ['webApp', 'mobileApp']) {
     });
   });
 }
+
+describe('no-reloading-link in the app presets', () => {
+  const severity = async (kind, file) => {
+    const config = await linters[kind].calculateConfigForFile(join(root, file));
+    return config.rules['baukit/no-reloading-link']?.[0];
+  };
+
+  it('is an error in the source of a web app', async () => {
+    assert.equal(await severity('webApp', 'src/App.tsx'), 2);
+  });
+
+  it('stays off in web tests and in mobile apps', async () => {
+    assert.equal(await severity('webApp', 'src/App.test.tsx'), undefined);
+    assert.equal(await severity('mobileApp', 'src/App.tsx'), undefined);
+  });
+});

@@ -1525,7 +1525,11 @@ timeout_multiplier = 3.0
 # the unmutated run, which sets the timeout, with the tests of the mutated crate alone.
 additional_cargo_test_args = ["--workspace", "--run-ignored=all"]
 
-=== 101 backend/.config/nextest.toml
+=== 178 backend/.config/nextest.toml
+[[profile.default.overrides]]
+filter = 'binary(local_realm)'
+priority = 100
+
 [[profile.default.overrides]]
 filter = 'binary(postgres_outage) | binary(conformance)'
 priority = 50
@@ -1821,7 +1825,7 @@ fn export_error(error: PortableExportError) -> ApiError {
     ApiError::internal(error)
 }
 
-=== 3415 backend/crates/snapshot-app-bin/Cargo.toml
+=== 3482 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -1957,6 +1961,10 @@ path = "../../tests/identity_erasure_conformance.rs"
 [[test]]
 name = "provider_config"
 path = "../../tests/provider_config.rs"
+
+[[test]]
+name = "local_realm"
+path = "../../tests/local_realm.rs"
 
 === 1223 backend/crates/snapshot-app-bin/src/bin/migrate.rs
 use std::{
@@ -3953,6 +3961,71 @@ async fn a_rotated_database_password_works_without_a_restart() -> Result<(), Box
     shutdown.trigger();
     tasks.join().await?;
     server.abort();
+    Ok(())
+}
+
+=== 2215 backend/tests/local_realm.rs
+use std::{error::Error, path::PathBuf};
+
+use baukit_config::{BaukitConfig, ConfigLoader, Environment};
+use baukit_erasure::IdentityAccountDeleter;
+use baukit_test::KeycloakTestContainer;
+use serde_json::Value;
+
+use snapshot_app_bin::AuthConfig;
+use snapshot_app_bin::AuthProvider;
+use snapshot_app_bin::ProductConfig;
+use snapshot_app_bin::identity_deleter;
+
+const PRODUCT: &str = "snapshot-app";
+
+fn product_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..")
+}
+
+fn realm_export() -> Result<Value, Box<dyn Error>> {
+    let export = std::fs::read(product_root().join("keycloak/realm.json"))?;
+    Ok(serde_json::from_slice(&export)?)
+}
+
+async fn start_product_realm() -> Result<(KeycloakTestContainer, AuthConfig), Box<dyn Error>> {
+    let mut realm = realm_export()?;
+    realm
+        .as_object_mut()
+        .ok_or("realm export is not an object")?
+        .remove("loginTheme");
+    let keycloak = KeycloakTestContainer::start(PRODUCT, serde_json::to_vec(&realm)?).await?;
+    let config: BaukitConfig<ProductConfig> =
+        ConfigLoader::new("local-realm-test", Environment::Local)?
+            .local_file(product_root().join("config/local.toml"))
+            .without_dotenv()
+            .load()?;
+    let mut auth = config.product.auth;
+    assert!(auth.issuer.ends_with(&format!("/realms/{PRODUCT}")));
+    auth.issuer = keycloak.issuer();
+    Ok((keycloak, auth))
+}
+
+#[tokio::test]
+#[ignore = "requires Docker Keycloak"]
+async fn the_backend_service_account_deletes_a_user_of_the_local_realm()
+-> Result<(), Box<dyn Error>> {
+    let (keycloak, mut auth) = start_product_realm().await?;
+    assert_eq!(auth.provider, AuthProvider::Oidc);
+    auth.identity_admin_base_url = keycloak.base_url().to_owned();
+    let subject = keycloak
+        .user_id("test")
+        .await?
+        .ok_or("the realm has no user `test`")?;
+
+    let deleter = identity_deleter(&auth, Environment::Local)?;
+    assert_eq!(deleter.delete_account(&subject).await, Ok(()));
+    assert_eq!(keycloak.user_id("test").await?, None);
+    assert_eq!(
+        deleter.delete_account(&subject).await,
+        Ok(()),
+        "a retried erasure must accept that the user is gone"
+    );
     Ok(())
 }
 

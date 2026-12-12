@@ -41,7 +41,9 @@ crates and packages your product uses.
    value, so delete the item first if installed apps must change.
 10. In mobile apps `baukit/no-utc-day` also fails on `new Date().toISOString().slice(0, 10)`. Use
     `civilToday` from `@baukit/localization-core`.
-11. The `mutants` step of the strict gate no longer passes without testing anything when no nightly
+11. The `webApp` preset of `@baukit/eslint-config` reports internal links that reload the page, and the
+    web template has new browser specs and screenshots. See [web-browser-checks.md](web-browser-checks.md).
+12. The `mutants` step of the strict gate no longer passes without testing anything when no nightly
     timing exists. The first run tests mutants for up to 300 seconds, fails on a survivor in a
     `kernels/` directory or a file with a Kani proof, and can fail a branch that did not touch that
     file. Run `make mutants` before the upgrade and add the missing tests.
@@ -51,7 +53,7 @@ crates and packages your product uses.
     does `make mutants` in standard products, and both need Docker. Copy
     `additional_cargo_test_args` in `backend/.cargo/mutants.toml` and `scripts/shared_postgres.py`
     with `scripts/mutants.py`.
-12. A full run of the strict gate exits 2 when `HEAD` does not contain `main` of `origin`. Run
+13. A full run of the strict gate exits 2 when `HEAD` does not contain `main` of `origin`. Run
     `git merge origin/main` before it. `--affected`, `--only` and `--step` only warn.
 
 ## Upgrading 0.34 to the next release
