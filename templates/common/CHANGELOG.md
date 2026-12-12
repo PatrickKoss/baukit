@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+{% if context.web %}- `BAUKIT_WEB_POPUP_SIGN_IN=true`, or `web.runtime.POPUP_SIGN_IN` in the chart, lets a sign-in popup on another origin hand its result back: pages send `Cross-Origin-Opener-Policy: same-origin-allow-popups` and the sign-in callback sends none. Unset, every response keeps `same-origin`. Copy `web/nginx/30-baukit-runtime.sh`, `web/nginx/default.conf`, `web/nginx/security-headers.conf`, `web/csp/vite-plugin.ts` and `web/scripts/image-smoke.sh` together, add the `POPUP_SIGN_IN` line to `web/nginx/runtime-values.conf`, and remove any opener policy of your own from `web/nginx/product.d/`.
+{% endif %}{% if context.quality_strict and (context.web or context.mobile) %}- The `ts-duplicates` step skips the generated files in `openapi.consumers` of `baukit.toml`. It already skipped `*.d.ts`, but a consumer with another name, such as `openapi.ts`, failed the step when a new response repeated a block. Copy `scripts/new-clones.py` and remove your own pattern for the client from `.jscpd.json`.
+{% endif %}{% if context.quality_strict and context.backend %}- `scripts/check-migrations-immutable.test.sh` covers an uncommitted delete of an applied migration. Copy it.
+{% endif %}
 ## [0.44.0] - 2026-12-12
 
 {% if context.backend %}- The error ratio query in `docs/runbooks/canary-aborted.md` returns 0 for a canary that never answered a 5xx, and the runbook names the chart's `canary.traffic` option. Copy it.

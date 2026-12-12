@@ -234,3 +234,29 @@ supervised_loop(spec, &shutdown, sweep).await;
 
 The shared service dashboard shows the age of each loop's last success. Alert
 when it is older than a few intervals.
+
+## Secret reload
+
+`reload_secrets` polls the files behind the `LiveSecret` fields of a configuration every 10 seconds
+until shutdown. Take the `SecretReloader` from `ConfigLoader::load_reloadable` in `baukit-config`:
+
+```rust,no_run
+use baukit_config::SecretReloader;
+use baukit_runtime::{RestartPolicy, ShutdownToken, TaskSupervisor, reload_secrets};
+
+# fn run(reloader: SecretReloader, shutdown: ShutdownToken, mut workers: TaskSupervisor) {
+workers.spawn("secret-reload", RestartPolicy::Restart { max_restarts: 3 }, move || {
+    let (reloader, shutdown) = (reloader.clone(), shutdown.child_token());
+    async move { reload_secrets(reloader, &shutdown).await }
+});
+# }
+```
+
+At startup the loop logs the names of the files it watches, also when there are none. A field that is
+missing from that line needs a restart to change.
+
+When the files are broken, the process keeps the old values and readiness does not change. The log has
+one `warn` line for each new reason and one line when the files are usable again. The metrics are
+`secret_reloads_total{outcome}`, `secret_reload_rejected` and
+`secret_reload_last_success_timestamp_seconds`. `BaukitSecretReloadRejected` fires after 15 minutes of
+rejection.

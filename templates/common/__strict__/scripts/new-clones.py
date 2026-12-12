@@ -4,12 +4,14 @@
 jscpd reports a clone as new when its text is not in the base, so editing an old clone makes it new.
 This check also requires that the branch added at least half of the lines of one copy. A line that a
 commit in .git-blame-ignore-revs reformatted counts for the commit that last changed it before.
+The files in openapi.consumers of baukit.toml are generated, so they never count.
 """
 
 import json
 import re
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 from process_runner import run_process
@@ -18,6 +20,8 @@ ADDED_SHARE = 0.5
 HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 BLAME_HEADER = re.compile(r"^[0-9a-f]{40,64} \d+ (\d+)")
 IGNORE_REVS = ".git-blame-ignore-revs"
+MANIFEST = "baukit.toml"
+JSCPD_CONFIG = ".jscpd.json"
 
 
 def git(*arguments):
@@ -94,6 +98,25 @@ def added_lines(base, root):
     return added
 
 
+def generated_clients():
+    manifest = Path(MANIFEST)
+    if not manifest.is_file():
+        return []
+    openapi = tomllib.loads(manifest.read_text()).get("openapi", {})
+    single = [openapi["typescript"]] if "typescript" in openapi else []
+    return openapi.get("consumers") or single
+
+
+def ignore_options():
+    """jscpd drops the config's ignore list when it gets --ignore, so this passes that list too."""
+    clients = generated_clients()
+    if not clients:
+        return []
+    config = Path(JSCPD_CONFIG)
+    configured = json.loads(config.read_text()).get("ignore", []) if config.is_file() else []
+    return [part for glob in [*configured, *clients] for part in ("--ignore", glob)]
+
+
 def scan(base, jscpd, options):
     with tempfile.TemporaryDirectory() as output:
         command = [
@@ -107,7 +130,7 @@ def scan(base, jscpd, options):
             "--output",
             output,
         ]
-        command += ["--baseline-from-ref", base, *options]
+        command += ["--baseline-from-ref", base, *ignore_options(), *options]
         result = run_process(command, capture_output=True, text=True)
         if result.returncode != 0:
             sys.exit(f"new-clones: jscpd failed\n{result.stdout}{result.stderr}")

@@ -53,7 +53,7 @@ the check verifies that no copied artifact is present.
 
 The build pins every script with `integrity` and fails when `csp/script-inventory.json` does not list a script with its purpose. Run `pnpm run scripts:inventory` to add new scripts and refresh the hashes, fill in each empty purpose, and commit the file. Chunks that share a name are numbered in file name order (`assets/index.js`, `assets/index.js#2`), so rebuilds can swap their entries. Browsers post policy violations to `/csp-reports`, and nginx logs each one as a JSON line. Set `PAYMENT_PROVIDER` in `csp/origins.ts` when the app embeds payment fields.
 
-The image fills the slots at start from the same `BAUKIT_WEB_*` values it writes to `/runtime-config.json`. A URL fills its slot with its origin, an unset value drops out, and a directive left empty becomes `'none'`. `vite preview` fills the template the same way and sends it with COOP and CORP `same-origin`, `nosniff` and `Referrer-Policy: no-referrer`. COEP stays unset because `require-corp` blocks third-party images and analytics that do not opt in. Only `vite` dev sends the relaxed variant with inline styles and the HMR socket.
+The image fills the slots at start from the same `BAUKIT_WEB_*` values it writes to `/runtime-config.json`. A URL fills its slot with its origin, an unset value drops out, and a directive left empty becomes `'none'`. `vite preview` fills the template the same way and sends it with COOP and CORP `same-origin`, `nosniff` and `Referrer-Policy: no-referrer`. COOP is weaker with `BAUKIT_WEB_POPUP_SIGN_IN=true`, which a sign-in popup on another origin needs; the frontend guide of baukit says what that gives up. COEP stays unset because `require-corp` blocks third-party images and analytics that do not opt in. Only `vite` dev sends the relaxed variant with inline styles and the HMR socket.
 
 ## Image
 
@@ -72,6 +72,7 @@ The image is the same in every environment. nginx serves `dist/` as uid 101 on p
 | `BAUKIT_WEB_POSTHOG_HOST`      | no                                               | `posthogHost`    |
 | `BAUKIT_WEB_MEDIA_ORIGIN`      | no                                               | `mediaOrigin`    |
 | `BAUKIT_WEB_SUITE_HUB_API_URL` | no                                               | `suiteHubApiUrl` |
+| `BAUKIT_WEB_POPUP_SIGN_IN`     | no, `true` when the app signs in through a popup | `popupSignIn`    |
 {% if context.auth_oidc %}| `BAUKIT_WEB_OIDC_ISSUER` | yes | `oidcIssuer` |
 | `BAUKIT_WEB_OIDC_CLIENT_ID` | no | `oidcClientId` |
 | `BAUKIT_WEB_OIDC_AUDIENCE` | no | `oidcAudience` |

@@ -334,7 +334,7 @@ jobs:
         run: scripts/ci-gate.sh --step package-dependencies
       - name: Restore an empty Ubuntu apt source
         run: bash scripts/ci-apt-sources.sh
-      - name: Test Dexie conformance in Chromium and WebKit
+      - name: Test the browser suites in Chromium and WebKit
         working-directory: typescript
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/typescript/.playwright-browsers
@@ -345,6 +345,7 @@ jobs:
           fi
           ../scripts/with-loopback-network.sh pnpm --filter @baukit/data-contracts-dexie run test:browser
           ../scripts/with-loopback-network.sh pnpm --filter @baukit/navigation run test:browser
+          ../scripts/with-loopback-network.sh pnpm --filter @baukit/csp run test:browser
 
   observability-lint:
     name: Observability metric names

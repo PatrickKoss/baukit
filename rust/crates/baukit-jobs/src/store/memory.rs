@@ -106,7 +106,7 @@ impl MemoryJobStore {
                 row.cancel_requested_at = None;
                 row.last_error = None;
                 row.failure_reason = None;
-                row.updated_at = now;
+                touch(row, now);
                 row.id
             })
             .collect())
@@ -170,7 +170,7 @@ impl MemoryJobStore {
         row.locked_until = Some(locked_until);
         row.last_error = None;
         row.failure_reason = None;
-        row.updated_at = now;
+        touch(row, now);
         Ok(Some(row.clone()))
     }
 
@@ -203,7 +203,7 @@ impl MemoryJobStore {
             row.cancel_requested_at = None;
             row.last_error = None;
             row.failure_reason = None;
-            row.updated_at = now;
+            touch(row, now);
         })
         .map(|row| row.is_some())
     }
@@ -221,7 +221,7 @@ impl MemoryJobStore {
             unlock(row);
             row.cancel_requested_at = None;
             row.last_error = Some(bound_error(error));
-            row.updated_at = now;
+            touch(row, now);
             if retry {
                 row.status = JobStatus::Pending;
                 row.run_after = retry_at;
@@ -252,7 +252,7 @@ impl MemoryJobStore {
         } else {
             row.cancel_requested_at = Some(now);
         }
-        row.updated_at = now;
+        touch(row, now);
         true
     }
 
@@ -280,7 +280,7 @@ impl MemoryJobStore {
         self.with_owned_row(lease, now, false, |row| {
             let exhausted = reason.consumes_attempt() && row.attempts >= row.max_attempts;
             unlock(row);
-            row.updated_at = now;
+            touch(row, now);
             if reason.counts_deferral() {
                 row.deferrals = row.deferrals.saturating_add(1);
             }
@@ -374,6 +374,10 @@ fn new_row(job: NewJob) -> Job {
     }
 }
 
+fn touch(row: &mut Job, now: Timestamp) {
+    row.updated_at = now.max(row.created_at);
+}
+
 fn unlock(row: &mut Job) {
     row.locked_by = None;
     row.locked_until = None;
@@ -401,7 +405,7 @@ fn sweep_expired(rows: &mut [Job], now: Timestamp) {
             row.status = JobStatus::Cancelled;
             unlock(row);
             row.cancel_requested_at = None;
-            row.updated_at = now;
+            touch(row, now);
         }
     }
     for row in rows.iter_mut() {
@@ -412,7 +416,7 @@ fn sweep_expired(rows: &mut [Job], now: Timestamp) {
             row.last_error
                 .get_or_insert_with(|| EXPIRED_FINAL_ATTEMPT_ERROR.to_owned());
             row.failure_reason = Some(JobFailureReason::AttemptsExhausted);
-            row.updated_at = now;
+            touch(row, now);
         }
     }
 }

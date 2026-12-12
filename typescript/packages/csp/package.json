@@ -37,13 +37,15 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "prepare": "pnpm run build",
-    "test": "tsc -p tsconfig.test.json && vitest run --config ../../vitest.config.ts && node ../../scripts/test-packed-exports.mjs",
+    "test": "tsc -p tsconfig.test.json && vitest run --config ../../vitest.config.ts --exclude 'src/**/*.browser.test.ts' && node ../../scripts/test-packed-exports.mjs",
+    "test:browser": "vitest run --config vitest.browser.config.ts",
     "lint": "eslint . --max-warnings=0",
-    "format:check": "prettier --check src package.json tsconfig.json tsconfig.test.json README.md",
+    "format:check": "prettier --check src vitest.browser.config.ts package.json tsconfig.json tsconfig.test.json README.md",
     "mutate": "../../tools/mutation/node_modules/.bin/stryker run ../../stryker.config.json"
   },
   "devDependencies": {
     "@types/node": "26.6.4",
+    "playwright": "1.63.0",
     "typescript": "6.0.3",
     "vitest": "5.0.5"
   }

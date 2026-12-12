@@ -45,6 +45,19 @@ the rest.
    that adds a dependency on another crate's table updates that entry. The checker fails when the list
    contradicts `after` or misses a crate.
 
+9. **Compare timestamps from one clock only.** A CHECK such as `created_at >= generated_at` fails
+   when the app binds one column and the other takes `DEFAULT now()`. The database and each pod run
+   on separate hosts, and their clocks differ by milliseconds, so a row written at once can violate
+   the CHECK on every attempt. Two pods that each bind one side have the same problem. Make the
+   invariant hold in the statement that writes the row. Bind both columns from one clock reading, or
+   write both with `now()`. When a later statement from another pod sets the second column, write
+   `GREATEST($1, created_at)`. Deadlines that lie minutes after their start are safe. A trigger that
+   compares a value with `clock_timestamp()` needs that value to come from the database too.
+
+   `baukit check` has no rule for this. The migration shows the column default, but the INSERT
+   decides whether the default applies, and a default on both columns does not stop a pod from
+   binding one of them. Look for it in review.
+
 ## What CI checks
 
 | Check | Command | Catches |

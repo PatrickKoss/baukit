@@ -66,7 +66,7 @@ pub(super) async fn release_on(
          deferrals = CASE WHEN $6 THEN deferrals + 1 ELSE deferrals END, \
          failure_reason = CASE WHEN $5 AND attempts >= max_attempts THEN 'attempts_exhausted' ELSE NULL END, \
          last_error = CASE WHEN $5 AND attempts >= max_attempts THEN COALESCE(last_error, 'deferral consumed the final attempt') ELSE last_error END, \
-         locked_by = NULL, locked_until = NULL, updated_at = $3 \
+         locked_by = NULL, locked_until = NULL, updated_at = GREATEST($3, created_at) \
          WHERE id = $1 AND status = 'running' AND locked_by = $2 AND locked_until > $3 AND cancel_requested_at IS NULL AND attempts = $7 \
          RETURNING status",
     )
@@ -145,7 +145,7 @@ pub(super) async fn finish_on(
     let status = status_name(status);
     let allow_cancellation = status == "cancelled";
     let row = sqlx::query(concat!(
-        "UPDATE job_outbox SET status = $6, locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, last_error = NULL, failure_reason = NULL, updated_at = $3 WHERE id = $1 AND ",
+        "UPDATE job_outbox SET status = $6, locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, last_error = NULL, failure_reason = NULL, updated_at = GREATEST($3, created_at) WHERE id = $1 AND ",
         owned_lease_predicate!("$5"),
         " RETURNING ",
         lease_state_columns!()

@@ -4,6 +4,8 @@ All notable changes to `baukit-jobs` are documented here.
 
 ## [Unreleased]
 
+- Fix: a worker whose clock is behind the enqueuing pod's no longer fails `CHECK (updated_at >= created_at)` when it claims a recurring slot or cancels a fresh job. Every write to `job_outbox` sets `updated_at` to the later of its own time and `created_at`. `MemoryJobStore` does the same.
+
 ## [0.44.0] - 2026-12-12
 
 - Upgrade note, since 0.43.0: the runner's future carries the clock type, so a `JobHandler` with deeply nested futures can fail to compile in a test binary with `queries overflow the depth limit`. `cargo clippy` does not report it. Box the handler's inner future as [the job guide](../../../docs/guide/jobs.md#write-the-handler) shows.
