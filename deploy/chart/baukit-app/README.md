@@ -59,6 +59,24 @@ For `product: minimal-api`, the chart normalizes the configuration prefix to `MI
 
 A process reads its environment once, so with `env` a changed secret needs a restart. With `files` the kubelet updates the volume, and a process that runs `baukit_runtime::reload_secrets` uses the new value of each `LiveSecret` field within the kubelet's sync period plus ten seconds. Other settings still need a restart. A file that did not exist at startup has no effect until a restart either, so keep optional keys such as the previous receiver secret in the Secret at all times and give them the current value outside a rotation. The kubelet never updates a `subPath` mount. The chart mounts no secret with one, so do not add a `subPath` for a secret in `*.volumeMounts`.
 
+A Secret that another controller writes has its own key names. cert-manager always writes `tls.crt`, `tls.key` and `ca.crt`. Map them with `items`:
+
+```yaml
+config:
+  existingSecretRefs:
+    - name: shop-runtime
+    - name: redis-client
+      items:
+        - key: tls.crt
+          path: SHOP__RATE_LIMIT__REDIS_CREDENTIALS__CERT
+        - key: tls.key
+          path: SHOP__RATE_LIMIT__REDIS_CREDENTIALS__KEY
+        - key: ca.crt
+          path: redis-ca.crt
+```
+
+A `path` that is a full variable name becomes that setting. The loader ignores any other file, and a setting that takes a file name can point at it, such as `config.overrides.RATE_LIMIT__REDIS_CA_FILE: /etc/baukit/secrets/redis-ca.crt`. The kubelet updates mapped files after a renewal like the others. Kubernetes rejects a Deployment that maps two keys to one `path`. Every process of the release that gets secrets mounts the files.
+
 Set `config.secretDelivery: env` while one of these is true:
 
 - An image the environment pins was built with a `baukit-config` that does not read `<PREFIX>_SECRETS_DIR`. It would start without its secrets. Set `env` in the overlay of that environment until it runs the new image.
@@ -143,6 +161,7 @@ Most CNIs can apply the pod-selected CoreDNS rule. K3s installations may enforce
 | `config.overrides` | `{}` | Non-secret config suffix/value map rendered with the `<APP>__` prefix. |
 | `config.secretDelivery` | `files` | `files` mounts secrets and sets `<PREFIX>_SECRETS_DIR`. `env` passes them as environment variables, which a process cannot reload. |
 | `config.existingSecretRefs` | `[]` | Existing Secrets whose keys are full variable names, with required `name` and optional `optional`. |
+| `config.existingSecretRefs[].items` | unset | Maps Secret keys to file names in `/etc/baukit/secrets`, as `key` and `path`. Only the listed keys are mounted. Needs `config.secretDelivery: files`. |
 | `dataKeys.rootKeySecretRef.name` | `""` | Existing Secret with the root key that wraps the data keys in PostgreSQL. Only the API and the worker receive it. Empty disables injection. |
 | `dataKeys.rootKeySecretRef.key` | `current` | Secret key injected as `<APP>__DATA_KEYS__ROOT_KEY`. |
 | `dataKeys.rootKeySecretRef.previousKey` | `""` | Optional second key injected as `<APP>__DATA_KEYS__PREVIOUS_ROOT_KEY`, so a root key change needs no restart. Outside a change it holds the same value as `key`. |

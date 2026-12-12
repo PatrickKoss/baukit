@@ -318,36 +318,23 @@ name, other usages, alternative names, client certificates from another issuer, 
 a CertificateRequest the tenant sends to `redis-ca` itself. It checks namespaces
 labelled `baukit.dev/tenant: "true"`. Platform namespaces are not checked.
 
-The `baukit-app` chart mounts whole Secrets and has no value that renames the keys
-of a cert-manager Secret. Add the files to its secrets volume with a
-`postRenderers` patch on the HelmRelease. Replace `SHOP` with the product's
-environment prefix and `shop` with the Deployment's name:
+The `baukit-app` chart maps the keys of the cert-manager Secret to the file names
+the settings expect. Replace `SHOP` with the product's environment prefix:
 
 ```yaml
-postRenderers:
-  - kustomize:
-      patches:
-        - target:
-            kind: Deployment
-            name: shop
-          patch: |-
-            - op: add
-              path: /spec/template/spec/volumes/1/projected/sources/-
-              value:
-                secret:
-                  name: redis-client
-                  items:
-                    - key: tls.crt
-                      path: SHOP__RATE_LIMIT__REDIS_CREDENTIALS__CERT
-                    - key: tls.key
-                      path: SHOP__RATE_LIMIT__REDIS_CREDENTIALS__KEY
-                    - key: ca.crt
-                      path: redis-ca.crt
+config:
+  existingSecretRefs:
+    - name: redis-client
+      items:
+        - key: tls.crt
+          path: SHOP__RATE_LIMIT__REDIS_CREDENTIALS__CERT
+        - key: tls.key
+          path: SHOP__RATE_LIMIT__REDIS_CREDENTIALS__KEY
+        - key: ca.crt
+          path: redis-ca.crt
 ```
 
-`volumes/1` is the projected volume `baukit-secrets`, which exists when
-`config.existingSecretRefs` names a Secret. The remaining settings are
-`RATE_LIMIT__REDIS_URL`
+The remaining settings are `RATE_LIMIT__REDIS_URL`
 (`rediss+sentinel://redis-sentinel.platform-redis.svc:26379/mymaster`),
 `RATE_LIMIT__REDIS_CA_FILE` (`/etc/baukit/secrets/redis-ca.crt`),
 `RATE_LIMIT__REDIS_CREDENTIALS__METHOD` (`client_certificate`) and
