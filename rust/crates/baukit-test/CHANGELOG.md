@@ -19,6 +19,7 @@ All notable changes to `baukit-test` are documented here.
 
 ### Changed
 
+- `start_toxiproxy` waits until the API answers. It waited for a log line that Toxiproxy writes before it listens, so the first request could fail with `Connection reset by peer`.
 - `MockOidcServer` form-decodes both parts of an HTTP Basic credential, as RFC 6749 (section 2.3.1) requires. A test that sends a secret with `+` or `%` in plain must encode it.
 - `MockOidcServer` refuses a refresh token that another client presents, with `invalid_grant`.
 
