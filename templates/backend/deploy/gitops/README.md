@@ -230,7 +230,8 @@ testing moves 25 then 50 percent before promotion, production 1, 5, 10, 25 and 5
 platform must run Flagger with its Gateway API provider and the Prometheus the checks query.
 A check without requests to the canary fails. When the service has little traffic, set
 `canary.traffic.enabled: true` next to `canary.enabled`: the chart then runs a loadtester that sends
-requests to the canary pods during the analysis.
+requests to the canary pods during the analysis. Users reach the new image only after it answered a first
+round of these requests with 2xx.
 {% endif %}
 ## Releases
 

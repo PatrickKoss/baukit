@@ -6172,7 +6172,7 @@ increase(db_pool_acquire_timeouts_total{product="snapshot-app", environment="<en
 
 Page the snapshot-app owner if the ratio stays above 5% for 15 minutes after a rollback.
 
-=== 2847 docs/runbooks/canary-aborted.md
+=== 3168 docs/runbooks/canary-aborted.md
 # Canary aborted
 
 No alert links this page. Use it when Flagger rolled a canary back: the Canary shows `Failed`, the
@@ -6219,6 +6219,11 @@ error-percent` or `Rolling back <release>-api failed checks threshold reached 5`
 that the release is bad. Check the ServiceMonitor before you blame the code, and whether anything
 sends requests to the canary. The chart's `canary.traffic.enabled` does, and the log of
 `<release>-loadtester` shows how the canary answered.
+
+`pre-rollout check traffic-before-rollout failed` means the canary answered at least one of the
+loadtester's requests with something other than 2xx, or refused it. Users got no request to this
+revision. The loadtester's log lists the status codes. `canary.traffic.path` must exist on the API and
+answer without a login.
 
 ## Fix
 
