@@ -1,12 +1,6 @@
 appId: ${APP_ID}
 ---
 - openLink: {{ context.app_name }}://${SCREEN}
-- runFlow:
-    when:
-      platform: iOS
-      visible: Open in .*
-    commands:
-      - tapOn: Open
 - extendedWaitUntil:
     visible:
       id: screen<${SCREEN}>

@@ -1,5 +1,6 @@
 import json
 import os
+import plistlib
 import shutil
 import subprocess
 import tempfile
@@ -320,6 +321,43 @@ class IosCrashTests(IosQaTests):
 
     def test_a_failed_flow_keeps_its_status(self):
         self.assertEqual(self.run_flows(maestro_status=7).returncode, 7)
+
+
+class IosEnvironmentTests(IosQaTests):
+    def test_start_approves_the_deep_links_of_the_app_before_it_launches(self):
+        self.template("ios-env.sh")
+        for name in ("services.sh", "build-ios.sh", "ios-simulator.sh"):
+            (self.scripts / name).touch()
+        self.tool("xcrun", 'echo "$*" >> "$EVENTS"')
+        app = self.root / "test.app"
+        app.mkdir()
+        url_types = [
+            {"CFBundleURLSchemes": ["test", "dev.baukit.test"]},
+            {"CFBundleURLName": "no schemes"},
+        ]
+        (app / "Info.plist").write_bytes(plistlib.dumps({"CFBundleURLTypes": url_types}))
+        state = self.mobile / ".qa"
+        state.mkdir()
+        (state / "ios-udid").write_text("QA-UDID\n")
+        (state / "ios-app").write_text(f"{app}\n")
+        self.environment["BAUKIT_QA_IOS_BUNDLE_ID"] = "dev.baukit.test"
+
+        result = self.run_script("ios-env.sh", "start")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        approve = (
+            "simctl spawn QA-UDID defaults write com.apple.launchservices.schemeapproval"
+            " com.apple.CoreSimulator.CoreSimulatorBridge-->{} -string dev.baukit.test"
+        )
+        self.assertEqual(
+            self.events.read_text().splitlines(),
+            [
+                f"simctl install QA-UDID {app}",
+                approve.format("test"),
+                approve.format("dev.baukit.test"),
+                "simctl launch QA-UDID dev.baukit.test",
+            ],
+        )
 
 
 class IosMakeTests(IosQaTests):
