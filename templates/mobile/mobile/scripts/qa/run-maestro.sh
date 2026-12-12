@@ -88,7 +88,7 @@ logcat_start_seconds=10
 ios_run_started="$state_dir/ios-run-started"
 ios_crash_reports="$HOME/Library/Logs/DiagnosticReports"
 # macOS writes a crash report after the app has exited.
-ios_crash_report_seconds="${BAUKIT_QA_IOS_CRASH_REPORT_SECONDS:-10}"
+ios_crash_report_seconds="${BAUKIT_QA_IOS_CRASH_REPORT_SECONDS:-45}"
 
 fail_device() {
   mark_device_failed "$1"

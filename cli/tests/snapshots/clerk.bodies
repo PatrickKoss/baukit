@@ -6129,10 +6129,16 @@ appId: ${APP_ID}
     env:
       SCREEN: /workspace/privacy
 
-=== 180 mobile/.maestro/shared/open-screen.yaml
+=== 281 mobile/.maestro/shared/open-screen.yaml
 appId: ${APP_ID}
 ---
 - openLink: snapshot-app://${SCREEN}
+- runFlow:
+    when:
+      platform: iOS
+      visible: Open in .*
+    commands:
+      - tapOn: Open
 - extendedWaitUntil:
     visible:
       id: screen<${SCREEN}>

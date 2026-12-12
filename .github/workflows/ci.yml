@@ -1275,34 +1275,8 @@ jobs:
       - name: Build the app and run every flow
         run: |
           df -h /
+          trap 'df -h /' EXIT
           time make -C .generated-native-fixture/fixture/mobile e2e-ios
-          df -h /
-      - name: PROBE failing flow and crash
-        if: always()
-        working-directory: .generated-native-fixture/fixture/mobile
-        env:
-          BAUKIT_QA_SKIP_BUILD: 1
-        run: |
-          mv maestro-debug-ios maestro-debug-ios-flows
-          mkdir kept && mv .maestro/*.yaml kept/
-          printf 'appId: dev.baukit.fixture\n---\n- launchApp\n- assertVisible: never on this screen\n' > .maestro/fails.yaml
-          status=0; make e2e-ios || status=$?
-          echo "PROBE failing flow: make e2e-ios exited $status"
-          rm .maestro/fails.yaml
-          printf 'appId: dev.baukit.fixture\n---\n- launchApp\n- assertVisible:\n    id: screen<.*>\n- extendedWaitUntil:\n    notVisible:\n      id: screen<.*>\n    timeout: 90000\n' > .maestro/crash.yaml
-          (
-            until grep -qs 'screen<.*> is visible... COMPLETED' maestro-debug-ios/maestro-output.log; do sleep 1; done
-            pid="$(pgrep -f 'fixture.app/fixture|dev.baukit.fixture[^/]*.app/fixture' | tail -1)"
-            echo "PROBE kill $pid at $(date +%T)"; kill -SEGV "$pid"
-            for _ in $(seq 60); do
-              report="$(find ~/Library/Logs/DiagnosticReports -name 'fixture-*.ips' -newer .maestro/crash.yaml)"
-              [[ -z "$report" ]] || { echo "PROBE report at $(date +%T)"; break; }
-              sleep 1
-            done
-          ) &
-          rm -rf maestro-debug-ios
-          status=0; make e2e-ios || status=$?
-          echo "PROBE crash: make e2e-ios exited $status"
       - name: Upload iOS flow diagnostics
         if: ${{ failure() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -1313,7 +1287,7 @@ jobs:
           include-hidden-files: true
           path: |
             .generated-native-fixture/fixture/mobile/.qa/ios-build.log
-            .generated-native-fixture/fixture/mobile/maestro-debug-ios*/
+            .generated-native-fixture/fixture/mobile/maestro-debug-ios/
 
   generated-mobile-ios-gate:
     name: Generated mobile iOS gate

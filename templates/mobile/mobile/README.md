@@ -100,7 +100,7 @@ Android setup supports Linux and Intel or Apple silicon macOS. It installs Andro
 
 `make qa-ios-setup` checks the Mac and prints every missing item with the command that installs it: Xcode with an iOS Simulator runtime, bash 5, CocoaPods, Node.js with Corepack, Java, Maestro, free disk space and, for a product with a backend, Rust and a running Docker. Xcode 27 needs macOS 26.6 or newer. macOS ships bash 3.2, so install bash with Homebrew. `bash mobile/scripts/qa/install-maestro.sh` installs the pinned Maestro version after checking its checksum. The check passes before the target creates the `{{ context.app_name }}-qa` Simulator, the newest numbered iPhone that the newest iOS runtime supports.
 
-After the flows, `e2e-ios` also fails when the app crashed during the run, even if every flow passed.
+After the flows, `e2e-ios` also fails when the app crashed during the run, even if every flow passed. It waits 45 seconds for macOS to write the crash report. `BAUKIT_QA_IOS_CRASH_REPORT_SECONDS` changes that.
 
 Android QA uses a stock `pixel_6` AVD without editing `config.ini` by default. Set `BAUKIT_QA_AVD_CONFIG` to whitespace-separated `key=value` overrides, such as `hw.ramSize=4096 hw.cpu.ncore=4`, if the host needs custom settings.
 
