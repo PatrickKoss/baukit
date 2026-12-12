@@ -5,6 +5,7 @@ metadata:
   name: admission
 spec:
   description: >-
+    Every platform policy is ready, so Kyverno also reports on existing objects, ClusterRoles among them.
     Every Kyverno policy in Deny mode rejects its violating manifest with an error that names the policy
     and admits its compliant one. Each cases/<policy>/ holds deny.yaml, admit.yaml, more
     deny-*.yaml and admit-*.yaml for a policy with several rules, an optional
@@ -18,6 +19,29 @@ spec:
   timeouts:
     exec: 5m
   steps:
+    - name: policies-ready
+      try:
+        - script:
+            content: |
+              set -eu
+              for policy in $(kubectl get validatingpolicies.policies.kyverno.io,imagevalidatingpolicies.policies.kyverno.io \
+                -l app.kubernetes.io/part-of!=e2e-tenant-policies -o name); do
+                kubectl wait "$policy" --for='jsonpath={.status.conditionStatus.ready}=true' --timeout=1m >/dev/null || {
+                  kubectl get "$policy" -o jsonpath='{.metadata.name}: {.status.conditionStatus.conditions}{"\n"}'
+                  exit 1
+                }
+              done
+        - script:
+            content: |
+              set -eu
+              tries=60
+              until kubectl get clusterpolicyreports.wgpolicyk8s.io -o json | jq -e '
+                any(.items[]; .scope.kind == "ClusterRole" and
+                  any(.results[]?; .policy == "restrict-rbac-escalation"))' >/dev/null; do
+                tries=$((tries - 1))
+                [ "$tries" -gt 0 ] || { echo "no background report on any ClusterRole"; exit 1; }
+                sleep 2
+              done
     - name: deny-and-admit
       try:
         - script:

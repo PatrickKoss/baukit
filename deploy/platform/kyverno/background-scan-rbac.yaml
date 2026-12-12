@@ -1,0 +1,34 @@
+# Kyverno checks the reports controller's rights only when a policy changes, so these kinds are
+# readable before kyverno-policies installs. Secrets stay out: deny-legacy-sa-token-secrets runs at
+# admission only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: baukit-kyverno-background-scan-view
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+    rbac.kyverno.io/aggregate-to-reports-controller: "true"
+rules:
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources:
+      - clusterrolebindings
+      - clusterroles
+      - rolebindings
+      - roles
+    verbs: [get, list, watch]
+  - apiGroups: [traefik.io]
+    resources:
+      - ingressroutes
+      - ingressroutetcps
+      - middlewares
+      - traefikservices
+    verbs: [get, list, watch]
+  - apiGroups: [flagger.app]
+    resources:
+      - canaries
+      - metrictemplates
+    verbs: [get, list, watch]
+  - apiGroups: [monitoring.coreos.com]
+    resources:
+      - servicemonitors
+    verbs: [get, list, watch]
