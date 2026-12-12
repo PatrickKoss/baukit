@@ -3656,7 +3656,7 @@ CREATE TABLE platform_entitlement_cache (
     PRIMARY KEY (subject, product_id)
 );
 
-=== 2108 backend/tests/browser_session_erasure.rs
+=== 2141 backend/tests/browser_session_erasure.rs
 use std::{error::Error, path::PathBuf};
 
 use baukit_erasure::ProductErasure as _;
@@ -3688,11 +3688,11 @@ async fn profile_erasure_deletes_only_the_erased_subjects_browser_sessions()
     insert_session(&pool, ERASED, expires_at).await?;
     insert_session(&pool, KEPT, expires_at).await?;
 
-    let mut transaction = pool.begin().await?;
+    let mut work = baukit_erasure::PgUnitOfWork::new(pool.begin().await?);
     PostgresProfileErasure::default()
-        .erase(&mut transaction, ERASED)
+        .erase(&mut work, ERASED)
         .await?;
-    transaction.commit().await?;
+    work.into_transaction().commit().await?;
 
     let subjects: Vec<String> =
         sqlx::query_scalar("SELECT subject FROM baukit_auth_browser_sessions")

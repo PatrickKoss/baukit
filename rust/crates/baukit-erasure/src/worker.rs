@@ -1,11 +1,11 @@
 use crate::kernel::DeletionAnswer;
 use crate::metrics::{Step, record_job};
+use crate::port::{ErasureStore, SagaStep};
 use crate::trace::{Event, Saga, answer_of, observing};
 use crate::{
     IDENTITY_DELETE_JOB_TYPE, IdentityAccountDeleter, IdentityDeletionError, PostgresErasureStore,
 };
-use baukit_core::clock::{Clock, SystemClock};
-use baukit_jobs::{ClaimedJob, JobCancellation, JobError, JobHandler, PostgresJobStore};
+use baukit_jobs::{ClaimedJob, JobCancellation, JobError, JobHandler};
 
 use serde::Deserialize;
 use uuid::Uuid;
@@ -41,15 +41,17 @@ pub fn parse_payload(value: &serde_json::Value, provider_id: &str) -> Result<Pay
 }
 
 /// Lease-aware identity deletion handler. WorkerRunner supplies retry backoff.
+///
+/// `S` is the [`ErasureStore`] the erasure service wrote the operation to.
 #[derive(Clone)]
-pub struct IdentityDeletionHandler<D, C = SystemClock> {
-    store: PostgresErasureStore<C>,
+pub struct IdentityDeletionHandler<D, S = PostgresErasureStore> {
+    store: S,
     provider_id: String,
     deleter: D,
 }
-impl<D: IdentityAccountDeleter, C: Clock> IdentityDeletionHandler<D, C> {
+impl<D: IdentityAccountDeleter, S: ErasureStore> IdentityDeletionHandler<D, S> {
     /// Registers the provider used by the producer. The handler reads time from the store's clock.
-    pub fn new(store: PostgresErasureStore<C>, provider_id: String, deleter: D) -> Self {
+    pub const fn new(store: S, provider_id: String, deleter: D) -> Self {
         Self {
             store,
             provider_id,
@@ -57,7 +59,7 @@ impl<D: IdentityAccountDeleter, C: Clock> IdentityDeletionHandler<D, C> {
         }
     }
 }
-impl<D: IdentityAccountDeleter, C: Clock> IdentityDeletionHandler<D, C> {
+impl<D: IdentityAccountDeleter, S: ErasureStore> IdentityDeletionHandler<D, S> {
     /// Fails the operation of a payload the worker will never run, so nothing waits on it.
     /// A store failure is retryable, so a later attempt records the failure again.
     async fn reject_payload(&self, job: &ClaimedJob, error: JobError) -> JobError {
@@ -105,13 +107,13 @@ impl<D: IdentityAccountDeleter, C: Clock> IdentityDeletionHandler<D, C> {
     }
 }
 
-impl<D, C: Clock> IdentityDeletionHandler<D, C> {
-    /// `Claim` and `WorkerDelete` for an attempt whose request reached the provider, on
-    /// `conn` when the attempt's outcome commits there. The claim is logged with the answer,
+impl<D, S: ErasureStore> IdentityDeletionHandler<D, S> {
+    /// `Claim` and `WorkerDelete` for an attempt whose request reached the provider, in
+    /// `work` when the attempt's outcome commits there. The claim is logged with the answer,
     /// because a deferred job consumes no attempt and the model has no step for it.
     async fn trace_attempt(
         &self,
-        conn: Option<&mut sqlx::PgConnection>,
+        work: Option<&mut S::UnitOfWork>,
         subject: &str,
         job: &ClaimedJob,
         answer: Option<DeletionAnswer>,
@@ -120,16 +122,15 @@ impl<D, C: Clock> IdentityDeletionHandler<D, C> {
         let Some(answer) = answer else {
             return Ok(());
         };
-        let tracer = self.store.trace().tracer();
-        let claim = Event::claim(job.attempts);
-        let delete = Event::worker_delete(answer, state);
-        let emitted = match conn {
-            Some(conn) => match tracer.emit(conn, subject, claim).await {
-                Ok(()) => tracer.emit(conn, subject, delete).await,
+        let claim = SagaStep(Event::claim(job.attempts));
+        let delete = SagaStep(Event::worker_delete(answer, state));
+        let emitted = match work {
+            Some(work) => match self.store.emit(work, subject, claim).await {
+                Ok(()) => self.store.emit(work, subject, delete).await,
                 Err(error) => Err(error),
             },
-            None => match tracer.emit_on(self.store.pool(), subject, claim).await {
-                Ok(()) => tracer.emit_on(self.store.pool(), subject, delete).await,
+            None => match self.store.emit_now(subject, claim).await {
+                Ok(()) => self.store.emit_now(subject, delete).await,
                 Err(error) => Err(error),
             },
         };
@@ -141,7 +142,7 @@ fn recoverable_operation_id(value: &serde_json::Value) -> Option<Uuid> {
     value.get("operationId")?.as_str()?.parse().ok()
 }
 
-impl<D: IdentityAccountDeleter, C: Clock> JobHandler for IdentityDeletionHandler<D, C> {
+impl<D: IdentityAccountDeleter, S: ErasureStore> JobHandler for IdentityDeletionHandler<D, S> {
     fn job_types(&self) -> &'static [&'static str] {
         &[IDENTITY_DELETE_JOB_TYPE]
     }
@@ -155,7 +156,7 @@ impl<D: IdentityAccountDeleter, C: Clock> JobHandler for IdentityDeletionHandler
     }
 }
 
-impl<D: IdentityAccountDeleter, C: Clock> IdentityDeletionHandler<D, C> {
+impl<D: IdentityAccountDeleter, S: ErasureStore> IdentityDeletionHandler<D, S> {
     async fn delete_identity(
         &self,
         job: &ClaimedJob,
@@ -169,9 +170,7 @@ impl<D: IdentityAccountDeleter, C: Clock> IdentityDeletionHandler<D, C> {
             Err(error) => return Err(self.reject_payload(job, error).await),
         };
         self.store
-            .trace()
-            .tracer()
-            .prepare(self.store.pool())
+            .prepare_trace()
             .await
             .map_err(|_| JobError::retryable("erasure trace table unavailable"))?;
         let (result, recorded) = observing(self.deleter.delete_account(&payload.subject)).await;
@@ -227,18 +226,14 @@ impl<D: IdentityAccountDeleter, C: Clock> IdentityDeletionHandler<D, C> {
         payload: &Payload,
         answer: Option<DeletionAnswer>,
     ) -> Result<(), JobError> {
-        let mut transaction = self
+        let mut work = self
             .store
-            .pool()
             .begin()
             .await
             .map_err(|_| JobError::retryable("erasure completion database unavailable"))?;
-        let owned = PostgresJobStore::new(self.store.pool().clone())
-            .complete_lease_in_transaction(
-                &mut transaction,
-                cancellation.lease(),
-                self.store.clock().now(),
-            )
+        let owned = self
+            .store
+            .complete_lease(&mut work, cancellation.lease())
             .await
             .map_err(|_| JobError::retryable("erasure completion job store unavailable"))?;
         if !owned {
@@ -246,24 +241,23 @@ impl<D: IdentityAccountDeleter, C: Clock> IdentityDeletionHandler<D, C> {
         }
         crate::store::assert_identity_erased(answer, "worker");
         self.store
-            .complete(&mut transaction, payload.operation_id)
+            .complete(&mut work, payload.operation_id)
             .await
-            .map_err(|_| JobError::retryable("erasure completion receipt unavailable"))?;
+            .map_err(|error| match error {
+                crate::ErasureError::OperationFailed => {
+                    JobError::permanent("erasure operation already failed")
+                }
+                _ => JobError::retryable("erasure completion receipt unavailable"),
+            })?;
         self.store
-            .delete_job(&mut transaction, job.id)
+            .delete_job(&mut work, job.id)
             .await
             .map_err(|_| JobError::retryable("erasure completed job cleanup unavailable"))?;
         let completed = Saga::COMPLETED;
-        self.trace_attempt(
-            Some(&mut transaction),
-            &payload.subject,
-            job,
-            answer,
-            completed,
-        )
-        .await?;
-        transaction
-            .commit()
+        self.trace_attempt(Some(&mut work), &payload.subject, job, answer, completed)
+            .await?;
+        self.store
+            .commit(work)
             .await
             .map_err(|_| JobError::retryable("erasure completion commit unavailable"))?;
         Ok(())

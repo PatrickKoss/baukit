@@ -3,7 +3,7 @@ use std::{collections::BTreeSet, sync::Arc};
 
 use baukit_audit::NoAuditEvents;
 use baukit_config::Secret;
-use baukit_erasure::ErasureService;
+use baukit_erasure::{ErasureService, PostgresErasureStore};
 use jiff::SignedDuration;
 
 use crate::{
@@ -43,7 +43,7 @@ pub struct DataSubjectConfig<D, X = NoExport, A = NoAuditEvents, C = SystemClock
     /// Wait for identity deletion after local erasure, default 24 hours, at most 30 days.
     pub identity_deletion_timeout: SignedDuration,
     /// Product fence store and explicit identity retention policy, using the same database.
-    pub erasure: ErasureService<D, A, C>,
+    pub erasure: ErasureService<D, A, PostgresErasureStore<C>>,
 }
 
 impl<D, A, C> DataSubjectConfig<D, NoExport, A, C> {
@@ -54,7 +54,7 @@ impl<D, A, C> DataSubjectConfig<D, NoExport, A, C> {
         identifier_types: Vec<IdentifierType>,
         signer: ReceiptSigner,
         hash_key: Secret<String>,
-        erasure: ErasureService<D, A, C>,
+        erasure: ErasureService<D, A, PostgresErasureStore<C>>,
     ) -> Self {
         Self {
             service,

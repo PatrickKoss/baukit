@@ -489,6 +489,7 @@ dependencies = [
  "baukit-config",
  "baukit-core",
  "baukit-egress",
+ "baukit-erasure",
  "baukit-http",
  "baukit-jobs",
  "baukit-runtime",

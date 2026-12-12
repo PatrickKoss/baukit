@@ -16,7 +16,7 @@ use proptest::{
     strategy::ValueTree,
     test_runner::{Config, RngAlgorithm, TestRng, TestRunner},
 };
-use sqlx::{PgConnection, PgPool};
+use sqlx::PgPool;
 use std::{collections::HashMap, error::Error, time::Duration};
 use uuid::Uuid;
 
@@ -25,7 +25,12 @@ const LOCK_WAIT: Duration = Duration::from_millis(300);
 
 struct NotesProduct;
 impl ProductErasure for NotesProduct {
-    async fn erase(&self, connection: &mut PgConnection, subject: &str) -> Result<(), sqlx::Error> {
+    async fn erase(
+        &self,
+        work: &mut baukit_erasure::PgUnitOfWork,
+        subject: &str,
+    ) -> Result<(), sqlx::Error> {
+        let connection = work.connection();
         sqlx::query("DELETE FROM notes WHERE subject = $1")
             .bind(subject)
             .execute(connection)
@@ -549,8 +554,8 @@ fn classify(result: Result<(), ErasureError>) -> Result<Expected, ErasureError> 
 }
 
 /// P-14: erase, preflight and guarded writes against a replay, conflict and fence model.
-/// Guards: baukit_erasure::store::PostgresErasureStore::guard
-/// Mutant: crates/baukit-erasure/src/store.rs: `if fenced` -> `if fenced && authenticated_at.is_none()`
+/// Guards: baukit_erasure::postgres::PostgresErasureStore::guard
+/// Mutant: crates/baukit-erasure/src/postgres/mod.rs: `if fenced` -> `if fenced && authenticated_at.is_none()`
 #[test]
 #[ignore = "requires Docker PostgreSQL"]
 fn erasure_service_matches_the_model() -> Result<(), Box<dyn Error>> {

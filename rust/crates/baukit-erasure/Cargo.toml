@@ -27,6 +27,10 @@ trace-validation = [
     "baukit-auth/trace-validation",
 ]
 
+# `MemoryErasureStore`, an in-memory `ErasureStore` held equal to PostgreSQL by
+# `tests/adapter_vs_fake.rs`.
+test-support = ["baukit-jobs/test-support"]
+
 [dependencies]
 metrics.workspace = true
 axum.workspace = true
@@ -50,6 +54,7 @@ url = { workspace = true, optional = true }
 uuid.workspace = true
 
 [dev-dependencies]
+baukit-erasure = { path = ".", features = ["test-support"] }
 baukit-audit = { path = "../baukit-audit", default-features = false, features = ["postgres", "maintenance", "test-support"] }
 metrics-util.workspace = true
 baukit-auth = { path = "../baukit-auth" }
