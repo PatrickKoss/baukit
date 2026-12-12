@@ -10,7 +10,7 @@ use std::{
 
 use baukit_runtime::ShutdownToken;
 use tokio::{
-    task::{JoinError, JoinHandle, JoinSet},
+    task::{JoinError, JoinSet},
     time::Instant,
 };
 use tokio_util::sync::CancellationToken;
@@ -27,11 +27,13 @@ use crate::{
 
 mod attempt;
 mod backoff;
+mod claim;
 mod config;
 
-use attempt::{AttemptContext, process_claimed_job};
+use attempt::{AttemptContext, lease_outlasts_first_renewal, process_claimed_job};
 pub use backoff::StoreHealth;
 use backoff::{IdleBackoff, SharedJitter, StoreBackoff};
+use claim::{ClaimInFlight, ClaimTask};
 use config::validate_config;
 
 /// Product-owned dispatch and processing for static job types.
@@ -151,7 +153,8 @@ pub struct WorkerConfig {
     /// Time kept before the shutdown drain deadline to release attempts still running.
     pub release_reserve: Duration,
     /// Upper bound for each claim and queue sample in the runner loop. A call
-    /// that takes longer counts as a store error.
+    /// that takes longer counts as a store error. The claim stays in flight, and
+    /// the runner starts no other claim until it has the result of that one.
     pub store_call_timeout: Duration,
 }
 
@@ -320,7 +323,9 @@ impl<H: JobHandler, S: JobStore, C: Clock + Clone> WorkerRunner<H, S, C> {
     /// never claims a job type its handler does not declare.
     ///
     /// Store errors inside the loop are logged, flip [`Self::store_health`] to
-    /// unhealthy and are retried with jittered backoff capped at 30 s. A lost
+    /// unhealthy and are retried with jittered backoff capped at 30 s. A claim
+    /// that outlives [`WorkerConfig::store_call_timeout`] stays in flight, and its
+    /// job runs once it commits. A lost
     /// lease is a per-job warning. Running attempts are never aborted because
     /// of a store error.
     ///
@@ -350,18 +355,21 @@ impl<H: JobHandler, S: JobStore, C: Clock + Clone> WorkerRunner<H, S, C> {
             recurring: self.recurring.clone(),
         });
         let mut running = JoinSet::new();
+        let mut claim = ClaimInFlight::default();
         let mut backoff = StoreBackoff::new(self.config.poll_interval, self.jitter.clone());
         let mut idle = IdleBackoff::new(self.config.poll_interval, self.config.idle_poll_max);
         let mut next_sample = Instant::now();
         while !stopping(&shutdown, &context) {
             drain_finished(&mut running)?;
-            let step = match self.sample_queue_when_due(&mut next_sample).await {
-                Ok(()) => {
-                    self.claim_available(&mut running, &context, &shutdown)
-                        .await
-                }
-                Err(error) => Err(ClaimError::Store(error)),
-            };
+            let step = self
+                .poll_store(
+                    &mut claim,
+                    &mut running,
+                    &context,
+                    &shutdown,
+                    &mut next_sample,
+                )
+                .await;
             match step {
                 Ok(claimed) => {
                     self.health.set(true);
@@ -370,7 +378,10 @@ impl<H: JobHandler, S: JobStore, C: Clock + Clone> WorkerRunner<H, S, C> {
                         idle.reset();
                     }
                     let delay = idle.next_delay();
-                    if self.wait_for_work(&mut running, &shutdown, delay).await? {
+                    if self
+                        .wait_for_work(&mut claim, &mut running, &shutdown, delay)
+                        .await?
+                    {
                         idle.reset();
                     }
                 }
@@ -378,12 +389,41 @@ impl<H: JobHandler, S: JobStore, C: Clock + Clone> WorkerRunner<H, S, C> {
                     self.health.set(false);
                     let delay = backoff.next_delay();
                     tracing::error!(queue = self.config.queue, %error, retry_in_ms = delay.as_millis(), "worker store call failed");
-                    self.wait_for_work(&mut running, &shutdown, delay).await?;
+                    self.wait_for_work(&mut claim, &mut running, &shutdown, delay)
+                        .await?;
                 }
                 Err(ClaimError::Fatal(error)) => return Err(error),
             }
         }
-        drain_attempts(running, &context, &shutdown).await
+        let release_at = release_deadline(&shutdown, &self.config);
+        let ((), drained) = tokio::join!(
+            release_late_claim(&context, claim, release_at),
+            drain_attempts(running, &context, release_at),
+        );
+        drained
+    }
+
+    /// One round of store calls. Returns whether it claimed a job.
+    ///
+    /// A claim that finished since the last round goes first, because its lease is running and a
+    /// queue sample can take until its timeout.
+    async fn poll_store(
+        &self,
+        claim: &mut ClaimInFlight,
+        running: &mut JoinSet<Result<(), RunnerError>>,
+        context: &Arc<AttemptContext<H, S, C>>,
+        shutdown: &ShutdownToken,
+        next_sample: &mut Instant,
+    ) -> Result<bool, ClaimError> {
+        let claimed_late =
+            claim.is_finished() && self.claim_one(claim, running, context, shutdown).await?;
+        self.sample_queue_when_due(next_sample)
+            .await
+            .map_err(ClaimError::Store)?;
+        let claimed = self
+            .claim_available(claim, running, context, shutdown)
+            .await?;
+        Ok(claimed_late || claimed)
     }
 
     async fn sample_queue_when_due(&self, next_sample: &mut Instant) -> Result<(), StoreError> {
@@ -406,44 +446,57 @@ impl<H: JobHandler, S: JobStore, C: Clock + Clone> WorkerRunner<H, S, C> {
 
     async fn claim_available(
         &self,
+        claim: &mut ClaimInFlight,
         running: &mut JoinSet<Result<(), RunnerError>>,
         context: &Arc<AttemptContext<H, S, C>>,
         shutdown: &ShutdownToken,
     ) -> Result<bool, ClaimError> {
         let mut claimed_any = false;
-        while running.len() < self.config.concurrency && !stopping(shutdown, context) {
-            let mut claim = self.spawn_claim();
-            let claimed = tokio::select! {
-                biased;
-                result = tokio::time::timeout(self.config.store_call_timeout, &mut claim) => {
-                    let Ok(result) = result else {
-                        return Err(ClaimError::Store(StoreError::Timeout(self.config.store_call_timeout)));
-                    };
-                    claim_result(result)?
-                }
-                () = shutdown.cancelled() => {
-                    release_late_claim(context, claim, release_deadline(shutdown, &self.config)).await;
-                    return Ok(claimed_any);
-                }
-            };
-            let Some(job) = claimed else {
-                return Ok(claimed_any);
-            };
-            if stopping(shutdown, context) {
-                release_claimed(context, &job).await;
-                return Ok(claimed_any);
-            }
+        while running.len() < self.config.concurrency
+            && !stopping(shutdown, context)
+            && self.claim_one(claim, running, context, shutdown).await?
+        {
             claimed_any = true;
-            let context = Arc::clone(context);
-            running.spawn(process_claimed_job(context, job).in_current_span());
         }
         Ok(claimed_any)
     }
 
-    /// Waits for `delay`, a finished attempt, shutdown or a wake-up. Returns
-    /// whether a wake-up ended the wait.
+    /// Waits for the claim in flight, or a new one, and starts the job it leased. Returns whether
+    /// it leased one. On a timeout or at shutdown the claim stays in `claim`.
+    async fn claim_one(
+        &self,
+        claim: &mut ClaimInFlight,
+        running: &mut JoinSet<Result<(), RunnerError>>,
+        context: &Arc<AttemptContext<H, S, C>>,
+        shutdown: &ShutdownToken,
+    ) -> Result<bool, ClaimError> {
+        let limit = self.config.store_call_timeout;
+        let claimed = tokio::select! {
+            biased;
+            result = tokio::time::timeout(limit, claim.take_or_spawn(|| self.spawn_claim())) => {
+                let result = result.map_err(|_| ClaimError::Store(StoreError::Timeout(limit)))?;
+                claim_result(result)?
+            }
+            () = shutdown.cancelled() => return Ok(false),
+        };
+        let Some(job) = claimed else {
+            return Ok(false);
+        };
+        if stopping(shutdown, context)
+            || !lease_outlasts_first_renewal(&self.clock, &job, self.config.lease_duration)
+        {
+            release_claimed(context, &job).await;
+            return Ok(true);
+        }
+        running.spawn(process_claimed_job(Arc::clone(context), job).in_current_span());
+        Ok(true)
+    }
+
+    /// Waits for `delay`, a finished attempt, the result of the claim in flight, shutdown or a
+    /// wake-up. Returns whether a wake-up ended the wait.
     async fn wait_for_work(
         &self,
+        claim: &mut ClaimInFlight,
         running: &mut JoinSet<Result<(), RunnerError>>,
         shutdown: &ShutdownToken,
         delay: Duration,
@@ -456,12 +509,13 @@ impl<H: JobHandler, S: JobStore, C: Clock + Clone> WorkerRunner<H, S, C> {
         };
         tokio::select! {
             () = woken => return Ok(true),
+            () = claim.finished() => {},
             result = wait_for_attempt_or_delay(running, shutdown, delay) => result?,
         }
         Ok(false)
     }
 
-    fn spawn_claim(&self) -> JoinHandle<Result<Option<ClaimedJob>, StoreError>> {
+    fn spawn_claim(&self) -> ClaimTask {
         let store = Arc::clone(&self.store);
         let worker_id = self.config.worker_id.clone();
         let job_types = self.handler.job_types();
@@ -500,42 +554,42 @@ fn claim_result(
 /// A claim that commits after shutdown began goes straight back to pending.
 async fn release_late_claim<H, S: JobStore, C: Clock>(
     context: &AttemptContext<H, S, C>,
-    claim: JoinHandle<Result<Option<ClaimedJob>, StoreError>>,
+    mut claim: ClaimInFlight,
     release_at: Instant,
 ) {
-    let Ok(claimed) = tokio::time::timeout_at(release_at, claim).await else {
+    let Ok(claimed) = tokio::time::timeout_at(release_at, claim.take()).await else {
         tracing::warn!(
             "claim in flight at shutdown outlived the drain budget; its lease expiry recovers the job"
         );
         return;
     };
     match claimed {
-        Ok(Ok(Some(job))) => release_claimed(context, &job).await,
-        Ok(Ok(None)) => {}
-        Ok(Err(error)) => tracing::warn!(%error, "claim in flight at shutdown failed"),
-        Err(error) => tracing::error!(%error, "claim task in flight at shutdown failed"),
+        Some(Ok(Ok(Some(job)))) => release_claimed(context, &job).await,
+        None | Some(Ok(Ok(None))) => {}
+        Some(Ok(Err(error))) => tracing::warn!(%error, "claim in flight at shutdown failed"),
+        Some(Err(error)) => {
+            tracing::error!(%error, "claim task in flight at shutdown failed");
+        }
     }
 }
 
+/// Returns a claimed job that no handler ran to pending, with its attempt.
 async fn release_claimed<H, S: JobStore, C: Clock>(
     context: &AttemptContext<H, S, C>,
     job: &ClaimedJob,
 ) {
     let now = context.clock.now();
-    match context
+    let lease = JobLease::of(job, context.config.worker_id.as_str());
+    let release = context
         .store
-        .release(
-            &JobLease::of(job, context.config.worker_id.as_str()),
-            now,
-            ReleaseReason::Shutdown,
-            now,
-        )
-        .await
-    {
+        .release(&lease, now, ReleaseReason::Shutdown, now);
+    match bounded(context.config.store_call_timeout, release).await {
         Ok(Some(_)) => {}
-        Ok(None) => tracing::warn!(job_id = %job.id, "job claimed at shutdown was no longer owned"),
+        Ok(None) => {
+            tracing::warn!(job_id = %job.id, "claimed job was no longer owned when the worker released it");
+        }
         Err(error) => {
-            tracing::error!(job_id = %job.id, %error, "job claimed at shutdown was not released; it is reclaimed after its lease");
+            tracing::error!(job_id = %job.id, %error, "claimed job was not released; it is reclaimed after its lease");
         }
     }
 }
@@ -587,10 +641,9 @@ fn release_deadline(shutdown: &ShutdownToken, config: &WorkerConfig) -> Instant 
 async fn drain_attempts<H, S, C>(
     mut running: JoinSet<Result<(), RunnerError>>,
     context: &AttemptContext<H, S, C>,
-    shutdown: &ShutdownToken,
+    release_at: Instant,
 ) -> Result<(), RunnerError> {
     context.drain.cancel();
-    let release_at = release_deadline(shutdown, &context.config);
     let mut first_error = None;
     loop {
         let next = tokio::select! {

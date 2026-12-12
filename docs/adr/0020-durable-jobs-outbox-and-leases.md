@@ -15,7 +15,7 @@ Every terminal write takes a `JobLease` (`job_id`, `worker_id`, `attempt`), buil
 
 ## Enforced by
 - `JobStore` signatures take `&JobLease`, so the compiler rejects attempt-agnostic calls.
-- TLA+ model [M-02 JobLease](../../models/JobLease/README.md): `JobLease.cfg` must pass and `JobLease_current.cfg` must violate `WriteByLatestAttempt`. Gate step `models`.
+- TLA+ model [M-02 JobLease](../../models/JobLease/README.md): `JobLease.cfg` must pass and `JobLease_current.cfg` must violate `WriteByLatestAttempt`. `JobLease_lost_claim_current.cfg` must violate `EveryAttemptReceived`. Gate step `models`.
 - `stale_attempt_never_holds_the_lease` in `rust/crates/baukit-jobs/src/lease.rs`, and `stale_attempt_of_the_same_worker_loses_the_lease` and `sql_lease_predicate_agrees_with_the_mirror` in `rust/crates/baukit-jobs/tests/postgres_lease.rs`.
 - `succeeded_jobs_were_completed_by_their_latest_attempt` in `rust/crates/baukit-jobs/tests/postgres_state_machine.rs`. Gate step `rust-tests`.
 
