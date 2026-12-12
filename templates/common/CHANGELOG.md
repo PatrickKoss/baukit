@@ -14,6 +14,7 @@
 {% endif %}{% if context.platform %}- `platform_hub.service_token` is a `LiveSecret`, and the ticket source reads it for each request. Copy `backend/crates/<app>-api/src/platform.rs`.
 {% endif %}{% if context.backend and (context.auth_enabled or context.platform) %}- Every `[egress.*]` entry of `data-inventory.toml` names its calling processes in `callers`. Add the key to each entry, with `api`, `worker` or `migration-job`, then run `make architecture`.
 {% endif %}{% if context.mobile and context.auth_enabled %}- `erasure-marker.ts`, `delete-profile.ts` and `local-data.ts` in `mobile/src` write to SecureStore with `keychainAccessible: WHEN_UNLOCKED_THIS_DEVICE_ONLY`, as `auth-storage.ts` does, and `baukit/secure-store-accessible` fails on a write without it. Copy the three files and their tests.
+{% endif %}{% if context.backend and context.auth_enabled %}- A refused account deletion credential no longer makes a ready API pod unready. The API probes the provider every 15 seconds instead of on each `/readyz`. The `identity_provider` check passes after the first success, and the new `identity_provider_probe` diagnostic shows the last result. Copy `backend/crates/<app>-bin/src/identity_readiness.rs`, its lines in `src/lib.rs`, the call in `bin/api.rs`, and `tests/identity_readiness.rs` with its `[[test]]` entry. Delete the old `register_identity_provider_readiness` from `src/lib.rs`.
 {% endif %}
 ## [0.44.0] - 2026-12-12
 

@@ -28,6 +28,7 @@ use snapshot_app_api::ApiState;
 use snapshot_app_api::ErasureApi;
 use snapshot_app_bin::ApiDependencies;
 use snapshot_app_bin::DataKeys;
+use snapshot_app_bin::IDENTITY_PROVIDER_PROBE_INTERVAL;
 use snapshot_app_bin::IdentityDeletionHandler;
 use snapshot_app_bin::ProductApiDependencies;
 use snapshot_app_bin::ProductConfig;
@@ -201,7 +202,7 @@ impl Backend {
 
 async fn serve(
     config: &BaukitConfig<ProductConfig>,
-    tasks: TaskSupervisor,
+    mut tasks: TaskSupervisor,
     shutdown: ShutdownToken,
     service_info: &ServiceInfo,
     telemetry: Arc<Telemetry>,
@@ -232,7 +233,13 @@ async fn serve(
     if config.environment == Environment::Local {
         drop((readiness, erasure));
     } else {
-        register_identity_provider_readiness(&readiness, erasure)?;
+        register_identity_provider_readiness(
+            &readiness,
+            erasure,
+            &mut tasks,
+            &shutdown,
+            IDENTITY_PROVIDER_PROBE_INTERVAL,
+        )?;
     }
     let api_listener =
         TcpListener::bind(SocketAddr::new(config.http.bind_address, config.http.port)).await?;
@@ -1055,6 +1062,7 @@ mod browser_session;
 mod consent;
 mod data_keys;
 mod identity;
+mod identity_readiness;
 pub use browser_session::{
     BrowserSessionDependencies, BrowserSessionSettings, browser_session_router,
 };
@@ -1064,6 +1072,10 @@ pub use data_keys::{
     ROTATE_KEYS_REQUESTS_PER_PERIOD, browser_session_keys, mount_rotate_keys_route,
 };
 pub use identity::{auth_verifier, mcp_policy, mcp_verifier};
+pub use identity_readiness::{
+    IDENTITY_PROVIDER_CHECK, IDENTITY_PROVIDER_PROBE, IDENTITY_PROVIDER_PROBE_INTERVAL,
+    register_identity_provider_readiness,
+};
 
 const PRODUCT: &str = "snapshot-app";
 
@@ -1448,23 +1460,6 @@ pub fn consent_store(pool: sqlx::PgPool) -> Result<ProductConsentStore, baukit_a
 pub type IdentityErasureService =
     baukit_erasure::ErasureService<Arc<IdentityDeleter>, ProductAuditEvents>;
 pub type IdentityDeletionHandler = baukit_erasure::IdentityDeletionHandler<Arc<IdentityDeleter>>;
-
-/// Fails readiness while the identity provider rejects the deleter's base URL or credentials.
-/// Local stacks skip it because they run with placeholder provider secrets.
-pub fn register_identity_provider_readiness(
-    readiness: &ReadinessRegistry,
-    service: IdentityErasureService,
-) -> Result<(), RegistrationError> {
-    readiness.register_fn_default("identity_provider", move || {
-        let service = service.clone();
-        async move {
-            service
-                .probe_identity_provider()
-                .await
-                .map_err(|_| ReadinessError::new("identity provider deletion is unavailable"))
-        }
-    })
-}
 
 fn local_backend_auth() -> baukit_auth::client_auth::ClientAuth {
     baukit_auth::client_auth::ClientAuth::ClientSecretPost {

@@ -19,8 +19,9 @@ A product generated with `--auth` already uses `baukit-erasure`. The template wi
   with `IdentityRetention::Delete`. It picks `KeycloakAccountDeleter`,
   `ClerkAccountDeleter` or `WorkOsAccountDeleter` from the auth provider. The auth guide says
   [how to rotate their credentials](auth.md#authenticate-to-the-provider-and-rotate-the-credential).
-- `register_identity_provider_readiness`, which reports
-  `ErasureService::probe_identity_provider` as the `identity_provider` readiness check.
+- `register_identity_provider_readiness`, which runs `ErasureService::probe_identity_provider` every 15
+  seconds. The `identity_provider` readiness check passes after the first success, and the
+  `identity_provider_probe` diagnostic shows the last result.
 - the request guard in `templates/backend/backend/crates/__app__-api/src/lib.rs`, which
   calls `reject_fenced_subject` and wraps the request in `with_write_fence`.
 - migrations `0004_identity_erasure_jobs.sql`, `0005_identity_erasure.sql` and

@@ -104,6 +104,11 @@ the runtime Secret. Only the browser session accepts `none`. The API does not st
 when the issuer's discovery document does not list the browser session's method, and
 it stays unready when the document does not list the deletion client's method.
 
+The API probes account deletion every 15 seconds outside `local`. A pod becomes ready after
+the first success. When the provider refuses the credential later, the pod stays ready, the
+`identity_provider_probe` diagnostic in `/readyz` fails, and
+`readiness_check_status{check="identity_provider_probe"}` is `0`.
+
 ### Account deletion
 
 OIDC defines no account-deletion API. The OIDC flavor's deletion adapter is
