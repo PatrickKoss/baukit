@@ -7,7 +7,7 @@ PYTHONDONTWRITEBYTECODE=1
 export PYTHONDONTWRITEBYTECODE
 
 usage() {
-  echo "usage: sh scripts/quality-gate.sh [--affected BASE | --tier full|release] [--only STEP[,STEP...]] [--plan] [--no-cache] | --list-steps | --step NAME" >&2
+  echo "usage: sh scripts/quality-gate.sh [--affected BASE | --tier full|release] [--only STEP[,STEP...]] [--plan] [--no-cache] | --list-steps | --step NAME{% if context.backend %} | --test-postgres{% endif %}" >&2
   exit 2
 }
 
@@ -972,7 +972,15 @@ case "${1:-}" in
     exec python3 scripts/gate.py run --script "sh scripts/quality-gate.sh" --settings baukit.toml \
       --log-dir "${BAUKIT_GATE_LOG_DIR:-.quality-gate}"{% if context.backend %} --cargo-workspace backend/Cargo.toml{% endif %} "$@"
     ;;
-  *)
+{% if context.backend %}  # Holds the server of start_test_postgres for mutants.py: prints its URL and removes it when
+  # stdin closes, which also happens when the caller is killed.
+  --test-postgres)
+    trap 'exit 141' PIPE
+    start_test_postgres
+    printf '%s\n' "$BAUKIT_TEST_POSTGRES_SERVER_URL"
+    cat >/dev/null
+    ;;
+{% endif %}  *)
     usage
     ;;
 esac

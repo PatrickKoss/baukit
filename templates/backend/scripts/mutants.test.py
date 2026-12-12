@@ -107,8 +107,11 @@ if "--list" in arguments:
     sys.exit(0)
 
 signal.signal(signal.SIGINT, lambda *_: sys.exit(70))
+parent = os.getppid()
 with open(os.environ["FAKE_CALLS"], "a") as calls:
     calls.write("start\\n")
+with open(os.environ["FAKE_SERVER"], "a") as server:
+    server.write("tests with " + os.environ.get("BAUKIT_TEST_POSTGRES_SERVER_URL", "none") + "\\n")
 built = Path(os.environ["CARGO_TARGET_DIR"], "steps")
 built.parent.mkdir(parents=True, exist_ok=True)
 done = int(built.read_text()) if built.exists() else 0
@@ -125,7 +128,9 @@ for entry in plan["mutants"]:
         continue
     if "--in-diff" in arguments and not entry["changed"]:
         continue
-    time.sleep(entry.get("seconds", 0))
+    ends = time.monotonic() + entry.get("seconds", 0)
+    while time.monotonic() < ends and os.getppid() == parent:
+        time.sleep(0.05)
     with open(os.environ["FAKE_CALLS"], "a") as calls:
         calls.write(entry["name"] + "\\n")
     outcomes.append(
@@ -137,6 +142,16 @@ for entry in plan["mutants"]:
     )
     (output / "outcomes.json").write_text(json.dumps({"outcomes": outcomes}))
 sys.exit(0)
+"""
+SERVER_URL = "postgres://server"
+FAKE_GATE = f"""#!/bin/sh
+[ "$*" = --test-postgres ] || exit 2
+trap 'echo removed >> "$FAKE_SERVER"' EXIT
+trap 'exit 143' TERM
+echo started >> "$FAKE_SERVER"
+[ ! -f server-hangs ] || cat >/dev/null
+echo {SERVER_URL}
+cat >/dev/null
 """
 KERNEL = "crates/app-domain/src/kernels/fees.rs"
 ROUTES = "crates/app-api/src/routes.rs"
@@ -173,6 +188,8 @@ class DiffStepTest(unittest.TestCase):
         scripts.mkdir(parents=True)
         shutil.copy(mutants.__file__, scripts / "mutants.py")
         shutil.copy(sys.modules["process_runner"].__file__, scripts)
+        shutil.copy(sys.modules["shared_postgres"].__file__, scripts)
+        (scripts / "quality-gate.sh").write_text(FAKE_GATE)
         for name in (KERNEL, ROUTES):
             source = self.root / "backend" / name
             source.parent.mkdir(parents=True)
@@ -188,6 +205,7 @@ class DiffStepTest(unittest.TestCase):
             "HOME": str(self.base),
             "FAKE_PLAN": str(self.base / "plan.json"),
             "FAKE_CALLS": str(self.base / "calls"),
+            "FAKE_SERVER": str(self.base / "server"),
             "PYTHONDONTWRITEBYTECODE": "1",
             "BAUKIT_GATE_LOG_DIR": str(self.logs),
         }
@@ -226,6 +244,10 @@ class DiffStepTest(unittest.TestCase):
     def mutated(self) -> list[str]:
         calls = (self.base / "calls").read_text().splitlines()
         return [line.split()[2] for line in calls if line != "start"]
+
+    def server(self) -> list[str]:
+        path = self.base / "server"
+        return path.read_text().splitlines() if path.exists() else []
 
     def timing(self) -> dict:
         return json.loads((self.root / ".mutants/timing.json").read_text())
@@ -338,6 +360,56 @@ class DiffStepTest(unittest.TestCase):
                 self.assertEqual((status, self.mutated()), (0, tested), output)
                 self.assertEqual("deferred to nightly" in output, not tested)
                 self.assertEqual(self.timing(), timing)
+
+    def test_the_batches_of_a_run_share_one_server(self) -> None:
+        self.plan(planned("route", changed=True), planned("fee", KERNEL))
+        self.assertEqual(self.step()[0], 0)
+        tests = f"tests with {SERVER_URL}"
+        self.assertEqual(self.server(), ["started", tests, tests, "removed"])
+
+    def test_a_run_that_tests_nothing_starts_no_server(self) -> None:
+        self.plan(planned("rest"))
+        self.assertEqual(self.step("--no-budget")[0], 0)
+        self.assertEqual(self.server(), [])
+
+    def test_the_server_start_counts_against_the_budget(self) -> None:
+        self.budget(1, 1)
+        (self.root / "server-hangs").touch()
+        self.plan(planned("a"))
+        status, output = self.step()
+        self.assertEqual((status, self.server()), (0, ["started", "removed"]), output)
+        self.assertIn("PostgreSQL server was not ready in time", output)
+        self.assertIn("0 mutants tested", output.splitlines()[-1])
+
+    def test_a_server_that_does_not_start_fails_the_run(self) -> None:
+        (self.root / "scripts/quality-gate.sh").write_text("exit 1\n")
+        self.plan(planned("a"))
+        status, output = self.step()
+        self.assertEqual((status, self.mutated()), (1, []), output)
+        self.assertIn("the shared PostgreSQL server did not start", output)
+
+    def test_a_stopped_or_killed_run_removes_the_server(self) -> None:
+        self.plan(planned("slow", seconds=60))
+        for stop in (signal.SIGTERM, signal.SIGKILL):
+            with self.subTest(stop.name):
+                (self.base / "server").unlink(missing_ok=True)
+                with self.start() as process:
+                    self.wait_for(lambda: len(self.server()) == 2)
+                    process.send_signal(stop)
+                    process.wait(60)
+                self.wait_for(lambda: self.server()[-1] == "removed")
+
+    def test_a_product_without_the_strict_gate_gets_no_shared_server(self) -> None:
+        (self.root / "scripts/quality-gate.sh").unlink()
+        self.plan(planned("a"))
+        self.assertEqual(self.step()[0], 0)
+        self.assertEqual(self.server(), ["tests with none"])
+
+    def wait_for(self, condition) -> None:
+        gives_up = time.monotonic() + 60
+        while not condition():
+            self.assertLess(time.monotonic(), gives_up, "condition not met in time")
+            time.sleep(0.05)
 
     def test_a_bad_budget_is_refused(self) -> None:
         self.budget(0, 1)

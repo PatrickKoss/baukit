@@ -24,6 +24,10 @@ cargo-mutants copies only the workspace. So each run copies the repository's tra
 unignored files into .mutants/tree and mutates that copy in place, with a build directory in
 .mutants/target that later runs reuse. Only changed files are copied again, because an old
 modification time would make Cargo keep a build of mutated code. The working tree is never mutated.
+
+The tests behind `#[ignore]` run too. With scripts/quality-gate.sh they share one PostgreSQL server
+that starts with the first test run and goes when this script ends. Without it each test starts its
+own.
 """
 
 from __future__ import annotations
@@ -45,9 +49,11 @@ from enum import IntEnum
 from pathlib import Path, PurePosixPath
 
 from process_runner import run_process, start_process
+from shared_postgres import URL_VARIABLE, SharedPostgres, remove_leftover_containers
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE = "backend"
+GATE = Path("scripts", "quality-gate.sh")
 STATE = Path(".mutants")
 TIMING = "timing.json"
 PROGRESS = "progress.json"
@@ -265,16 +271,33 @@ def wait_until(process: subprocess.Popen, deadline: float | None) -> int | None:
         raise
 
 
+def shared_postgres() -> SharedPostgres:
+    return SharedPostgres(["sh", str(GATE), "--test-postgres"], ROOT)
+
+
 def cargo_mutants(
-    state: Path, output: Path, extra: list[str], deadline: float | None = None
+    database: SharedPostgres,
+    state: Path,
+    output: Path,
+    extra: list[str],
+    deadline: float | None = None,
 ) -> int | None:
     tree = state / "tree"
     copy_repository(tree)
     shutil.rmtree(output, ignore_errors=True)
     command = ["cargo", "mutants", "--in-place", "--output", str(output), *extra]
     environment = {**os.environ, "CARGO_TARGET_DIR": str(state / "target")}
-    with start_process(command, cwd=tree / WORKSPACE, env=environment) as process:
-        status = wait_until(process, deadline)
+    if (ROOT / GATE).is_file():
+        address = database.url(deadline)
+        if address is None:
+            print("mutants: the shared PostgreSQL server was not ready in time", file=sys.stderr)
+            return None
+        environment[URL_VARIABLE] = address
+    try:
+        with start_process(command, cwd=tree / WORKSPACE, env=environment) as process:
+            status = wait_until(process, deadline)
+    finally:
+        remove_leftover_containers(tree)
     if status is not None and status not in CARGO_FINISHED:
         print(f"mutants: cargo mutants exited {status}", file=sys.stderr)
     return status
@@ -347,6 +370,7 @@ def finished_mutants(outcomes: dict) -> tuple[set[str], int]:
 class BudgetedRun:
     """Tests pending mutants batch by batch until a deadline."""
 
+    database: SharedPostgres
     state: Path
     deadline: float
     progress: Progress
@@ -367,7 +391,9 @@ class BudgetedRun:
             ]
             status: int | None = None
             try:
-                status = cargo_mutants(self.state, output, [*files, *patterns], self.deadline)
+                status = cargo_mutants(
+                    self.database, self.state, output, [*files, *patterns], self.deadline
+                )
             finally:
                 recorded = self.record(read_outcomes(output))
             self.failed = status is not None and (status not in CARGO_FINISHED or not recorded)
@@ -435,8 +461,9 @@ def budgeted_diff(state: Path, changed: list[dict], budget: float, started: floa
         progress.tested.clear()
         pending = order
     print(f"mutants: no timing from a full run yet; testing for up to {budget:.0f} s")
-    run = BudgetedRun(state, started + budget, progress, pending)
-    run.run()
+    with shared_postgres() as database:
+        run = BudgetedRun(database, state, started + budget, progress, pending)
+        run.run()
     seconds = time.monotonic() - started
     if run.failed:
         report({"outcomes": run.outcomes}, ROOT)
@@ -474,7 +501,8 @@ def diff(arguments: argparse.Namespace) -> int:
             return 0
     if mutants == 0:
         return 0
-    status = cargo_mutants(state, state / "diff", ["--in-diff", str(patch)])
+    with shared_postgres() as database:
+        status = cargo_mutants(database, state, state / "diff", ["--in-diff", str(patch)])
     print(f"mutants: ran in {time.monotonic() - started:.0f} s")
     if status not in CARGO_FINISHED:
         return 1
@@ -484,7 +512,8 @@ def diff(arguments: argparse.Namespace) -> int:
 def full(arguments: argparse.Namespace) -> int:
     state = ROOT / STATE
     extra = ["--shard", arguments.shard] if arguments.shard else []
-    status = cargo_mutants(state, state / "full", extra)
+    with shared_postgres() as database:
+        status = cargo_mutants(database, state, state / "full", extra)
     outcomes = read_outcomes(state / "full")
     if measured := seconds_per_mutant(outcomes):
         store_timing(state, measured)
