@@ -210,6 +210,9 @@ class LockfileTest(unittest.TestCase):
                 ),
                 "rust/target/debug/Cargo.lock": self.lock("1.0.0"),
                 "templates/backend/Cargo.lock": self.lock("1.0.0"),
+                ".release-diff/render/previous/app/backend/Cargo.lock": self.lock("1.0.0"),
+                ".generated-fixture/flavors/app/backend/Cargo.lock": self.lock("1.0.0"),
+                ".generated-native-fixture/app/backend/Cargo.lock": self.lock("1.0.0"),
             }
         )
         self.assertEqual(check.lockfile_problems(root, "1.2.3"), (2, []))
