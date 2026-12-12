@@ -11,6 +11,35 @@
 //!   one instance at a time take a step.
 //! - [`SealedRows`] is the port a product implements for the tables a ring seals.
 //! - [`KeyChangeLog`] is the port that writes the audit entry of a state change.
+//!
+//! ```no_run
+//! use baukit_config::LiveSecret;
+//! use baukit_credential_vault::managed::{
+//!     KeyChangeLog, KeyRotation, ManagedKeyError, ManagedKeys, PassTime, PostgresKeyRingStep,
+//!     PostgresKeyRingStore, RingName, RootKey, RotationSchedule, SealedRows,
+//! };
+//! use baukit_runtime::ShutdownToken;
+//!
+//! async fn rotate(
+//!     pool: sqlx::PgPool,
+//!     (current, previous): (LiveSecret, LiveSecret),
+//!     rows: impl SealedRows<PostgresKeyRingStep>,
+//!     log: impl KeyChangeLog<PostgresKeyRingStep>,
+//!     shutdown: &ShutdownToken,
+//! ) -> Result<(), ManagedKeyError> {
+//!     let ring = RingName::new("credentials")?;
+//!     let root = RootKey::with_previous(current, previous)?;
+//!     let keys = ManagedKeys::new(PostgresKeyRingStore::new(pool), ring, root);
+//!     let rotation = KeyRotation::new(keys, rows, log, RotationSchedule::default())?;
+//!     rotation.start(PassTime::StoreClock).await?;
+//!     let (passes, refreshes) = tokio::join!(
+//!         rotation.run("credential_keys", shutdown),
+//!         rotation.run_refresh("credential_keys_refresh", shutdown),
+//!     );
+//!     passes.and(refreshes).expect("loop names that can label a metric");
+//!     Ok(())
+//! }
+//! ```
 
 mod change;
 mod error;

@@ -4,7 +4,8 @@ One ring of data keys in PostgreSQL. Each key row is `prepared`, `active`, `reti
 cache the keys, any of them may run the rotation loop under the ring's row lock, writers pause between
 choosing a key and storing a row, and any instance can crash at any point.
 
-The model came before the code. This page lists the transactions the code must use for the model to apply.
+The model came before the code in `rust/crates/baukit-credential-vault/src/managed`. This page lists the
+transactions the code must use for the model to apply.
 
 ## What the wait before activation buys
 
@@ -33,20 +34,22 @@ configs answer whether safety depends on that:
 
 ## What maps to what
 
+`keys.rs`, `rotation.rs` and `postgres.rs` are in `rust/crates/baukit-credential-vault/src/managed`.
+
 | Model | Implementation |
 |---|---|
 | `keyState`, `waited` | a row of the key table: its state, and the age of that state by the database clock |
 | `requested` | a flag on the ring's row |
 | `rowKey` | the key version column of a row that holds a sealed secret |
-| `cache`, `Refresh` | an instance's copy of the key table, replaced as a whole every 60 seconds |
-| `MissReadsDatabase` | an instance that meets an unknown version reads that key from the database |
-| `ChooseKey`, `StoreRow` | sealing with the cached active key, then the `INSERT` or `UPDATE`, any time later |
+| `cache`, `Refresh` | `ManagedKeys::refresh` in `keys.rs`: an instance's copy of the key table, replaced as a whole every 60 seconds |
+| `MissReadsDatabase` | `ManagedKeys::keys_for`: an instance that meets an unknown version reads the key table |
+| `ChooseKey`, `StoreRow` | `ManagedKeys::store_row`: sealing with the cached active key, then the `INSERT` or `UPDATE`, any time later |
 | `Crash` | process death and restart: its transaction rolls back and it starts with a fresh cache |
 | `ScheduleRotation` | the active key is older than 90 days and no key is prepared |
-| `RequestRotation` | `POST /admin/keys/rotate` |
+| `RequestRotation` | `ManagedKeys::request_rotation` |
 | `PassWait` | 5 minutes as `prepared`, or 24 hours as `retiring` |
-| `BeginStep` | the loop locks the ring's row and reads what to do |
-| `CommitPrepare`, `CommitActivate`, `CommitReseal`, `CommitDelete` | the commit of that one step |
+| `BeginStep` | `PostgresKeyRingStore::begin` in `postgres.rs`: the loop locks the ring's row and reads what to do |
+| `CommitPrepare`, `CommitActivate`, `CommitReseal`, `CommitDelete` | the commit of that one step in `rotation.rs` |
 
 A request during a running rotation is kept. If a key is already prepared, that key becomes active first,
 then the loop prepares another one. The requester always gets a key that did not exist at the request.
@@ -54,37 +57,38 @@ Requests before the next `CommitPrepare` count as one.
 
 ## Transactions the code must use
 
-Every transaction runs at `READ COMMITTED`. Table and column names are examples.
+Every transaction runs at `READ COMMITTED`. `baukit_key_rings` and `baukit_data_keys` come
+from the crate's migration. The sealed tables belong to the product.
 
 Schema:
 
-- `data_keys` has the primary key `(ring, version)`. A partial unique index on `(ring) WHERE state = 'active'`
+- `baukit_data_keys` has the primary key `(ring, version)`. A partial unique index on `(ring) WHERE state = 'active'`
   backs `OneActiveKey`.
-- Every table with a sealed secret has `FOREIGN KEY (ring, key_version) REFERENCES data_keys ON DELETE
+- Every table with a sealed secret has `FOREIGN KEY (ring, key_version) REFERENCES baukit_data_keys ON DELETE
   RESTRICT`, with both columns `NOT NULL` when a secret is present. It is not deferrable.
 - Sealed data that a ring protects lives only in such rows. The foreign key cannot protect a cookie, a queue
   message or a file sealed with a data key.
 
 Instances:
 
-1. **Refresh.** One `SELECT version, state, wrapped_key FROM data_keys WHERE ring = $1`. Replace the whole
+1. **Refresh.** One `SELECT version, state, wrapped_key FROM baukit_data_keys WHERE ring = $1`. Replace the whole
    cache with the result. Two statements could see two states of the ring.
 2. **Store.** Seal with the cached active key, then `INSERT` or `UPDATE` the ciphertext and `key_version` in one
    statement. On a foreign key violation, refresh, seal again with the new active key and retry. The caller's
    write must not get lost.
-3. **Open.** Read the row. If its version is not cached, select that key from `data_keys` on the same server
-   that returned the row. If the key is gone too, the row was sealed again in between, so read the row
+3. **Open.** Read the row. If its version is not cached, read `baukit_data_keys` on the same server that
+   returned the row. If the key is gone too, the row was sealed again in between, so read the row
    again. Only a row whose second read still names a missing key is an error. A join that returns the row
    and its wrapped key in one statement needs no second read.
-4. **Request.** `UPDATE key_rings SET rotation_requested = true WHERE ring = $1`. Do not replace the flag by
+4. **Request.** `UPDATE baukit_key_rings SET rotation_requested = true WHERE ring = $1`. Do not replace the flag by
    comparing timestamps. `now()` is the start of a transaction, so a request that waited for the ring's lock
    can commit after a key that looks newer.
 
 The rotation loop runs each step in its own transaction:
 
-1. `SELECT ... FROM key_rings WHERE ring = $1 FOR UPDATE`, as the first statement. Every statement after it
+1. `SELECT ... FROM baukit_key_rings WHERE ring = $1 FOR UPDATE`, as the first statement. Every statement after it
    then sees all earlier steps.
-2. Read `data_keys` and choose one step from what is there now. Keep nothing from an earlier transaction, so a
+2. Read `baukit_data_keys` and choose one step from what is there now. Keep nothing from an earlier transaction, so a
    crash needs no cleanup. Compare ages with the database clock.
    - **Prepare**, if a rotation is requested or due and no key is prepared. Insert the key with the next
      version and set `rotation_requested = false`.
@@ -97,7 +101,7 @@ The rotation loop runs each step in its own transaction:
      that a paused writer stored a row after the check. Roll back and let the next run reseal that row.
 3. `COMMIT`.
 
-Do not take `FOR UPDATE` on a `data_keys` row. The foreign key check of an insert holds `FOR KEY SHARE` on it,
+Do not take `FOR UPDATE` on a `baukit_data_keys` row. The foreign key check of an insert holds `FOR KEY SHARE` on it,
 so that lock would make the loop and the writers wait for each other.
 
 The first key of a ring is inserted as `active` under the same lock. No row exists yet, and the read on a miss
@@ -122,8 +126,8 @@ hangs, so the loop needs `idle_in_transaction_session_timeout` and a statement t
 
 ## Configs
 
-No code had this protocol when the model was written. Here a `_current` config describes a design that must not
-be built, not today's code.
+No code had this protocol when the model was written. A `_current` config describes a design that was rejected,
+not today's code.
 
 | Config | Expect |
 |---|---|
@@ -160,7 +164,46 @@ The wait without a read on a miss: the same trace, but i2 misses every refresh d
   nothing about the reseal. `RetiringKeyIsDeleted` then depends on the rows going away.
 - Two rows for one subject under two hash versions.
 
+## Trace validation
+
+`KeyRotationTrace.tla` checks the trace of one ring. `node` is the instance, `i1` or `i2`. Every line but
+`Crash` carries the ring after the step: `active`, `newest` and `requested`.
+
+| Event | Model action | When the code logs it | `args` |
+|---|---|---|---|
+| `Refresh` | `Refresh`, or no change when the cache was current | an instance has read the key table | |
+| `StoreRow` | `StoreRow` | the foreign key accepted the row, or refused it | `row`, `key`, `stored` |
+| `RequestRotation` | `RequestRotation` | the flag is set | |
+| `CommitPrepare` | `CommitPrepare` | commit | `key` |
+| `CommitActivate` | `CommitActivate` | commit | `key` |
+| `CommitReseal` | `CommitReseal` | commit, one line for each row of the batch | `row` |
+| `CommitDelete` | `CommitDelete` | commit, or the foreign key refused the delete | `key`, `deleted` |
+| `Crash` | `Crash` | the instance lost its operations and its cache | |
+
+`ChooseKey`, `ScheduleRotation`, `PassWait` and `BeginStep` are silent. A trace cannot show when a writer
+chose its key, but `StoreRow` names the key and the spec requires the same choice. `Silent` steps may
+explain a due rotation at any time, so the trace check does not prove that the code waits. The unit tests
+in `rust/crates/baukit-credential-vault/tests/managed_keys.rs` do that.
+
+The code commits up to 100 rows in one transaction and the model one row per step. Nothing in the model
+depends on the size of the batch, because the rows do not affect each other.
+
+Golden traces in `traces/`:
+
+| Trace | Shows |
+|---|---|
+| `sim_seed7.ndjson` | several rotations, and a paused writer whose row the foreign key refuses after the delete |
+| `sim_seed150.ndjson` | a paused writer that stores its row first, so the foreign key refuses the delete |
+| `sim_seed7_stores_a_row_with_a_deleted_key_rejected_at_50.ndjson` | seed 7, but the refused row is stored |
+| `sim_seed150_deletes_a_key_in_use_rejected_at_45.ndjson` | seed 150, but the refused delete goes through |
+| `misspelled_state_key_invalid_at_1.ndjson` | a line that does not match the schema |
+
 ## Paired test
 
-None yet. The model has no trace spec, because `baukit check model-traces` requires code that emits the
-events. The change that adds the rotation loop also adds `KeyRotationTrace.tla` and its traces.
+`rust/crates/baukit-sim/tests/key_rotation.rs` runs the production loop, writers and readers of two
+instances on `MemoryKeyRingStore`. Each actor is a future that the test polls by hand, so a writer
+pauses between any two statements and a crash drops an instance at any of them. The `model-traces` step
+checks the traces of `key_rotation_holds_on_every_seed`. The same test finds the lost row when the store has
+no foreign key. `rust/crates/baukit-credential-vault/tests/adapter_vs_fake.rs` holds that store equal to
+PostgreSQL, and `tests/managed_keys_postgres.rs` next to it runs the two races with the foreign key on
+real transactions.

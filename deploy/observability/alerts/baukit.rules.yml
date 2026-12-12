@@ -337,6 +337,49 @@ groups:
           description: 'Credential {{ $labels.credential }} in {{ $labels.service }} in {{ $labels.namespace }} has {{ $value | humanizePercentage }} of its lifetime left and was not replaced. A negative value means that it has expired.'
           runbook_url: RUNBOOK_BASE_URL/credential-expiring
 
+      - alert: BaukitDataKeyTooOld
+        expr: |
+          max by (product, service, environment, namespace, ring) (
+            data_key_age_seconds{service!=""}
+          ) > 100 * 86400
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: A data key was not rotated
+          description: 'The active key of ring {{ $labels.ring }} in {{ $labels.service }} in {{ $labels.namespace }} is {{ $value | humanizeDuration }} old. The loop replaces it after 90 days.'
+          runbook_url: RUNBOOK_BASE_URL/data-key-too-old
+
+      - alert: BaukitDataKeyRotationStuck
+        expr: |
+          max by (product, service, environment, namespace, ring) (
+            data_key_rotation_overdue_seconds{service!=""}
+          ) > 86400
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: A data key rotation does not finish
+          description: 'A step of the key rotation of ring {{ $labels.ring }} in {{ $labels.service }} in {{ $labels.namespace }} is {{ $value | humanizeDuration }} past its due time.'
+          runbook_url: RUNBOOK_BASE_URL/data-key-rotation-stuck
+
+      - alert: BaukitDataKeyUnopenable
+        expr: |
+          max by (product, service, environment, namespace, ring) (
+            data_key_unopenable_rows{service!=""}
+          ) > 0
+          or
+          max by (product, service, environment, namespace, ring) (
+            data_key_unopenable_keys{service!=""}
+          ) > 0
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: Sealed data does not open
+          description: 'Ring {{ $labels.ring }} in {{ $labels.service }} in {{ $labels.namespace }} has had rows or data keys that do not open for fifteen minutes. Reads of that data fail.'
+          runbook_url: RUNBOOK_BASE_URL/data-key-unopenable
+
   - name: baukit-egress-alerts
     rules:
       - alert: BaukitEgressErrorRatioHigh
