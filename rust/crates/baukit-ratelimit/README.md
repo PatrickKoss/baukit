@@ -55,7 +55,8 @@ certificate fail at once. When Redis is
 still down after the budget, the API starts anyway with a degraded store (`connect_or_degraded`).
 Every decision then fails with `RateLimitStoreError`, so the layer applies `rate_limit.fail_mode`
 (open by default, closed returns `503`), and a background task keeps reconnecting until Redis
-answers. `is_connected` reports whether it has.
+answers. Each attempt uses the current credentials and CA file. `is_connected` reports whether the
+store has connected.
 
 ## Redis connection modes
 
@@ -85,6 +86,55 @@ not contain `@ / , % ? #` or whitespace. Sentinel URLs do not accept database
 paths, query strings, or fragments; unsupported forms fail during connection
 setup instead of being partially applied.
 
+The store speaks RESP3 and needs Redis 6 or later. It ignores a `protocol` parameter in the URL.
+
+### Login
+
+The URL can carry the login, as above. To keep it apart from the URL, set
+`rate_limit.redis_credentials.method` and leave the user and password out of the
+URL. Startup fails when the URL has them too.
+
+| `redis_credentials.method` | Further keys |
+| --- | --- |
+| `url`, the default | none |
+| `password` | `username`, `password` |
+| `client_certificate` | `username`, `cert`, `key`, both PEM text |
+
+Each key can be a file in the secrets directory, for example
+`<PREFIX>__RATE_LIMIT__REDIS_CREDENTIALS__PASSWORD`. The store sends a password
+as it is written, so it needs no URL escaping and may contain any character.
+
+`client_certificate` needs a TLS URL and a Redis server that maps the common name
+of the certificate to the ACL user (`tls-auth-clients-user CN`). The store
+sends no password then. It refuses a certificate whose common name is not `username`.
+
+Callers that build the store themselves pass
+`RedisConnectionSettings::from(url).with_credentials(credentials)`.
+
+### Changed credentials
+
+A running process follows changed files when `baukit_runtime::reload_secrets`
+runs and the configuration comes from `ConfigLoader::load_reloadable`. The store
+looks for a changed URL, login or CA file every 5 seconds. It opens a new
+connection, swaps it in, and closes the old one after its last command. Commands
+use the old connection until the swap. If the new connection fails, the store logs
+a warning, keeps the old one and tries again after 5 seconds.
+
+Redis accepts several passwords for one ACL user. Rotate without a failed decision
+in this order:
+
+1. Add the new password to the user.
+2. Change the file.
+3. Wait until every process has logged `rate-limit store uses the new credentials`.
+4. Remove the old password.
+
+When the server closes the connection, for example because the login expired, the
+next command opens a new one with the current credentials. Commands that were
+running when it closed fail, because they may have run.
+
+`RedisRateLimitStore::from_connection_manager` follows no changes. The connection
+manager keeps the credentials it was built with.
+
 ### TLS
 
 `rediss://` and `rediss+sentinel://` take the same URL parts and encrypt the
@@ -103,9 +153,8 @@ file when a private CA signed the server certificates. The client then trusts
 only the certificates in that file. Callers that build the store themselves pass
 `RedisConnectionSettings::new(url).with_ca_file(path)` to the connect functions.
 A CA file together with a `redis://` or `redis+sentinel://` URL is a
-configuration error. The store reads the file when it opens its connection.
-Reconnects and failovers reuse what it read, so a changed file takes effect
-after a restart.
+configuration error. A changed file takes effect without a restart, see
+[changed credentials](#changed-credentials).
 
 Without a CA file the client trusts the Mozilla roots that `webpki-roots`
 compiles into the binary. It ignores the operating system's trust store and
@@ -154,13 +203,12 @@ against the caller's ACL too, so the scripts need `TIME`, `HMGET`, `HSET`,
 discovered node is the master. The client's `CLIENT SETINFO` on connect may be
 refused; the redis crate ignores that reply.
 
-Sentinel mode resolves and verifies the writable master at startup. If a token
-script call fails, the store asks Sentinel for the master again. It retries once
-on the new connection only when the old one refused the connection, because the
-scripts are not idempotent and a call that may have run is never replayed. Requests can still observe a
-transient store error while Sentinel is converging; the existing fail-open or
-fail-closed middleware policy handles that error unchanged. Clones share the
-resolved connection and refresh state.
+Sentinel mode resolves and verifies the writable master at startup. If a script
+call fails, the store returns the error and asks Sentinel for the master again
+before the next call. It never sends a call twice, because the scripts are not
+idempotent and the first one may have run. Requests can observe a store error
+until Sentinel names the new master, and the fail mode handles it. Clones share
+the connection.
 
 Store failures are fail-open by default and can be configured fail-closed. In closed mode the
 middleware answers a store failure with `503 unavailable`, `Retry-After: 1` and the standard error

@@ -29,6 +29,7 @@ With `env` a changed secret still needs a restart.
 | `baukit_ops::jobs_admin::requeue_failed_jobs_router`, token | `Secret<String>` | `LiveSecret` |
 | `baukit_suite::platform::PlatformConfig::receiver_secret` and `previous_receiver_secret` | `Option<Secret<String>>` | `Option<LiveSecret>` |
 | `baukit_suite::platform::PlatformReceiver::new`, both secrets | `Secret<String>` | `LiveSecret` |
+| `baukit_config::RateLimitConfig::redis_url` | `Secret<String>` | `LiveSecret` |
 
 Wrap a value that never changes, such as one in a test, as `LiveSecret::fixed(secret)`.
 
@@ -57,8 +58,7 @@ A process that keeps `load()` works as before and needs a restart for a changed 
 the template copies `spawn_secret_reload` from `backend/crates/<app>-bin/src/lib.rs`, and the calls in
 `bin/api.rs` and `bin/worker.rs`. It also changes its own `worker.admin_token` field to `LiveSecret`.
 
-Only `LiveSecret` fields reload. The database and Redis URLs, OAuth client secrets and key rings need a
-restart.
+Only `LiveSecret` fields reload. The database URL, OAuth client secrets and key rings need a restart.
 
 ## Keep the previous value mounted
 

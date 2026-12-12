@@ -11,6 +11,11 @@ crates and packages your product uses.
    secrets are `LiveSecret`, which reloads without a restart. Set `config.secretDelivery: env` where an
    image cannot read files, and change the code that passes these secrets. See
    [secrets-reload.md](secrets-reload.md).
+3. `RateLimitConfig::redis_url` is a `LiveSecret`. Read it with `redis_url.current().expose()`, and build
+   it in tests with `LiveSecret::fixed(Secret::new(url))`. A blank value stops the process at startup,
+   also with both rate-limit scopes disabled, so remove the setting instead. Replace
+   `RateLimitOptions::redis_url()` with `redis_connection_settings()`. Struct literals that do not end in
+   `..` add `redis_credentials: RedisCredentials::Url`. The store needs Redis 6 or later.
 
 ## Upgrading 0.34 to the next release
 
