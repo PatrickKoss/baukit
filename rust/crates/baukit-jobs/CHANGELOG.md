@@ -4,6 +4,8 @@ All notable changes to `baukit-jobs` are documented here.
 
 ## [Unreleased]
 
+## [0.44.0] - 2026-12-12
+
 - Upgrade note, since 0.43.0: the runner's future carries the clock type, so a `JobHandler` with deeply nested futures can fail to compile in a test binary with `queries overflow the depth limit`. `cargo clippy` does not report it. Box the handler's inner future as [the job guide](../../../docs/guide/jobs.md#write-the-handler) shows.
 - `MemoryJobStore::delete`, `release_pending` and `owns_lease` let an in-memory erasure store delete a reserved job, return it to pending and check a lease inside its own unit of work.
 - `MemoryJobStore::requeue_failed_at` requeues failed jobs like `PostgresJobStore::requeue_failed_at`.

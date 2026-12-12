@@ -1532,20 +1532,20 @@ publish = false
 [workspace.dependencies]
 axum = "0.8.9"
 jiff = { version = "1.0.0", features = ["serde"] }
-baukit-core = "0.43.2"
-baukit-config = "0.43.2"
-baukit-egress = "0.43.2"
-baukit-flags = "0.43.2"
-baukit-http = "0.43.2"
-baukit-openapi = "0.43.2"
-baukit-ops = "0.43.2"
-baukit-ratelimit = "0.43.2"
-baukit-runtime = "0.43.2"
-baukit-sim = "0.43.2"
-baukit-sync = "0.43.2"
-baukit-telemetry = "0.43.2"
-baukit-test = "0.43.2"
-baukit-trace = "0.43.2"
+baukit-core = "0.44.0"
+baukit-config = "0.44.0"
+baukit-egress = "0.44.0"
+baukit-flags = "0.44.0"
+baukit-http = "0.44.0"
+baukit-openapi = "0.44.0"
+baukit-ops = "0.44.0"
+baukit-ratelimit = "0.44.0"
+baukit-runtime = "0.44.0"
+baukit-sim = "0.44.0"
+baukit-sync = "0.44.0"
+baukit-telemetry = "0.44.0"
+baukit-test = "0.44.0"
+baukit-trace = "0.44.0"
 url = "2.5.8"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -3643,7 +3643,7 @@ runbooks = "docs/runbooks"
 
 === 753 baukit.toml
 schema_version = 1
-template_version = "0.43.2"
+template_version = "0.44.0"
 
 [app]
 name = "snapshot-app"
@@ -3666,7 +3666,7 @@ pwa = false
 
 [dependencies.baukit]
 source = "registry"
-version = "0.43.2"
+version = "0.44.0"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -3774,7 +3774,7 @@ spec:
   timeout: 2m
   url: https://github.com/PatrickKoss/baukit.git
   ref:
-    tag: v0.43.2
+    tag: v0.44.0
   ignore: |
     /*
     !/deploy/chart/baukit-app/
@@ -4287,11 +4287,11 @@ done.
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.43.2/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.43.2/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
-- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.43.2/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
-- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.43.2/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.43.2/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
+- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
+- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1079 docs/adr/0001-backend-boundaries.md
 # ADR 0001: Enforce hexagonal backend boundaries with Cargo crates
@@ -4631,7 +4631,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.43.2 --depth 1 \
+git clone --branch v0.44.0 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \

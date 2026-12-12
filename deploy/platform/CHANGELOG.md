@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.44.0] - 2026-12-12
+
 - `baukit-http-error-percent` and `baukit-http-error-budget-burn` return 0 for a canary that answered requests and never a 5xx, and no value for one without requests. They returned no value for the healthy one too, and Flagger rolled it back. `baukit-worker-p95-seconds` returns 0 for a worker that ran no job, where it returned NaN; the other worker templates already returned a number. `deploy/observability/lint/test_canary_queries.py` evaluates the rendered queries with promtool.
 - Flagger's NetworkPolicy admits egress to pods with `app.kubernetes.io/name: loadtester` on port 8080 in tenant namespaces, which the loadtester of the app chart's `canary.traffic` and the upstream loadtester chart both match. Upgrade note: a product that added its own egress policy to `flagger-system` for its loadtester can drop it. A product that runs the upstream chart sets `cmd.namespaceRegexp: ^<namespace>$`, as "Per-app loadtester pattern" in `flagger/README.md` describes.
 - Breaking for tenants: `restrict-tenant-canaries` denies a Canary webhook whose URL is not `http://<service>.<namespace>` of the Canary's own namespace, with or without `.svc` or `.svc.cluster.local`. Flagger can now reach the loadtester of every tenant. Upgrade note: write the URL with the namespace; Flagger resolves a bare service name in `flagger-system`.

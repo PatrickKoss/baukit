@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.44.0] - 2026-12-12
+
 - The `rust-raw-server` finding names `baukit_runtime::serve_tls` for a listener that terminates TLS itself. The rule matches the same code as before.
 - `rust-raw-db` accepts `sqlx` queries in files named `sqlite.rs` or `sqlite_*.rs` and in directories named `sqlite/`, for an adapter that reads a SQLite file. Move such queries into one.
 - The auth template adds `0020_identity_erasure_operation_requeue.sql`, so new platform products get `backend/migrations/0021_platform.sql`. Existing products keep the path recorded in `baukit.toml`.

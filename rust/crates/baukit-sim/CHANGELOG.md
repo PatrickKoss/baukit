@@ -4,6 +4,8 @@ All notable changes to `baukit-sim` are documented here.
 
 ## [Unreleased]
 
+## [0.44.0] - 2026-12-12
+
 ### Changed
 
 - The ErasureSaga simulation runs `MemoryErasureService` and `IdentityDeletionHandler` instead of a
