@@ -4,6 +4,18 @@ All notable changes to `baukit-ratelimit` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- `rediss://` and `rediss+sentinel://` URLs connect over TLS. In Sentinel mode TLS covers the
+  Sentinel nodes and the master they name.
+- `RedisConnectionSettings::with_ca_file` and `rate_limit.redis_ca_file` trust a private CA. The
+  connect functions take the settings or a URL.
+
+### Changed
+
+- A server certificate that the client refuses fails startup at once instead of using up the
+  startup budget.
+
 ## [0.44.0] - 2026-12-12
 
 ## [0.43.2] - 2026-12-12

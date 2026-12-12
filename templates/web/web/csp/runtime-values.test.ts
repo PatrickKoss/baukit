@@ -11,7 +11,7 @@ import {
   runtimeConfigBody,
   runtimeValues,
 } from './runtime-values.ts';
-import { runtimeConfigMiddleware } from './vite-plugin.ts';
+import { runtimeConfigMiddleware, securityHeadersMiddleware } from './vite-plugin.ts';
 
 const SPEC = `# comment
 API_URL url required apiUrl
@@ -185,5 +185,31 @@ describe('runtime config middleware', () => {
 
     expect(next).toHaveBeenCalledOnce();
     expect(body).toBeUndefined();
+  });
+});
+
+describe('security headers middleware', () => {
+  function openerPolicy(popupSignIn: boolean, url: string): string | undefined {
+    const headers = new Map<string, string>();
+    const next = vi.fn();
+    securityHeadersMiddleware("default-src 'self'", popupSignIn)(
+      { url },
+      { setHeader: (name: string, value: string) => headers.set(name, value) },
+      next,
+    );
+    expect(next).toHaveBeenCalledOnce();
+    expect(headers.get('Content-Security-Policy')).toBe("default-src 'self'");
+    expect(headers.get('X-Content-Type-Options')).toBe('nosniff');
+    return headers.get('Cross-Origin-Opener-Policy');
+  }
+
+  it('isolates every page without popup sign-in', () => {
+    expect(openerPolicy(false, '/')).toBe('same-origin');
+    expect(openerPolicy(false, '/callback?code=x&state=y')).toBe('same-origin');
+  });
+
+  it('keeps the popup and its opener connected with popup sign-in', () => {
+    expect(openerPolicy(true, '/')).toBe('same-origin-allow-popups');
+    expect(openerPolicy(true, '/callback?code=x&state=y')).toBeUndefined();
   });
 });

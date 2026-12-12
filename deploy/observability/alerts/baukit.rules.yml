@@ -307,6 +307,36 @@ groups:
           description: '{{ $labels.kind }}!("{{ $labels.id }}") failed in {{ $labels.service }} in {{ $labels.namespace }} in the last 15 minutes. An invariant the code relies on did not hold.'
           runbook_url: RUNBOOK_BASE_URL/assertion-failed
 
+  - name: baukit-credential-alerts
+    rules:
+      - alert: BaukitSecretReloadRejected
+        expr: |
+          max by (product, service, environment, namespace) (
+            secret_reload_rejected{service!=""}
+          ) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: New secret files are rejected
+          description: '{{ $labels.service }} in {{ $labels.namespace }} has rejected its secret files for fifteen minutes and runs on the old values. A restart now fails.'
+          runbook_url: RUNBOOK_BASE_URL/secret-reload-rejected
+
+      - alert: BaukitCredentialExpiring
+        expr: |
+          min by (product, service, environment, namespace, credential) (
+            (credential_expiry_timestamp_seconds{service!=""} - time())
+            /
+            (credential_expiry_timestamp_seconds{service!=""} - credential_issued_timestamp_seconds{service!=""})
+          ) < 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: A loaded credential is about to expire
+          description: 'Credential {{ $labels.credential }} in {{ $labels.service }} in {{ $labels.namespace }} has {{ $value | humanizePercentage }} of its lifetime left and was not replaced. A negative value means that it has expired.'
+          runbook_url: RUNBOOK_BASE_URL/credential-expiring
+
   - name: baukit-egress-alerts
     rules:
       - alert: BaukitEgressErrorRatioHigh

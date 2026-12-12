@@ -314,6 +314,10 @@ fn rate_limit_environment_overrides_use_standard_nested_path() {
             ("RATE_LIMIT_APP__RATE_LIMIT__FAIL_MODE", "closed"),
             ("RATE_LIMIT_APP__RATE_LIMIT__TRUSTED_PROXY_HOPS", "2"),
             (
+                "RATE_LIMIT_APP__RATE_LIMIT__REDIS_CA_FILE",
+                "/etc/redis-ca/ca.crt",
+            ),
+            (
                 "RATE_LIMIT_APP__RATE_LIMIT__REDIS_KEY_NAMESPACE",
                 "leitbild:",
             ),
@@ -450,6 +454,10 @@ fn rate_limit_environment_helper() {
     assert_eq!(
         config.rate_limit.redis_url.expose(),
         "redis://redis.internal:6379/"
+    );
+    assert_eq!(
+        config.rate_limit.redis_ca_file.as_deref(),
+        Some(Path::new("/etc/redis-ca/ca.crt"))
     );
     assert_eq!(config.rate_limit.identity.requests_per_period, 25);
     assert_eq!(config.rate_limit.identity.period, Duration::from_secs(30));

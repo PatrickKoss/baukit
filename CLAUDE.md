@@ -117,6 +117,10 @@ Docker is available locally — never skip Docker-gated (`#[ignore]`) tests; run
 `cargo test --manifest-path rust/Cargo.toml -- --include-ignored` when your
 change touches anything they cover.
 
+The gate's `rust-clippy` step lints `rust/` twice, with default features and with `--all-features`.
+Code behind `cfg(not(feature = ...))`, such as the no-op side of `trace-validation`, compiles only in
+the first run. `make lint` and the release workflow call the same step.
+
 The gate's `rust-tests` step runs `scripts/rust-tests.sh`: cargo-nextest (pinned in `mise.toml`,
 installed by CI at the same version) with every ignored test, then the doctests. The script starts
 one PostgreSQL server, exports it as `BAUKIT_TEST_POSTGRES_SERVER_URL`, and removes it when the run

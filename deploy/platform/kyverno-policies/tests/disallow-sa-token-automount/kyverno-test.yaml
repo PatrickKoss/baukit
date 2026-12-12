@@ -24,3 +24,8 @@ results:
     kind: Pod
     resources: [platform-token]
     result: skip
+  - isValidatingPolicy: true
+    policy: disallow-sa-token-automount
+    kind: Deployment
+    resources: [default-token-workload]
+    result: fail

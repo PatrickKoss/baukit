@@ -1,10 +1,10 @@
-use std::{fmt, net::IpAddr};
+use std::{fmt, net::IpAddr, path::PathBuf};
 
 use baukit_config::{
     RateLimitConfig, RateLimitFailMode, RateLimitScopeConfig, Validate as _, ValidationErrors,
 };
 
-use crate::{Quota, QuotaError, ip_bucket};
+use crate::{Quota, QuotaError, RedisConnectionSettings, ip_bucket};
 
 const MAX_ROUTE_GROUP_NAME_LENGTH: usize = 64;
 
@@ -21,6 +21,7 @@ pub struct RateLimitScopeOptions {
 #[derive(Clone)]
 pub struct RateLimitOptions {
     redis_url: String,
+    redis_ca_file: Option<PathBuf>,
     /// Authenticated-principal policy.
     pub identity: RateLimitScopeOptions,
     /// Client-IP safety-net policy.
@@ -46,6 +47,7 @@ impl RateLimitOptions {
         validate_config(config)?;
         Ok(Self {
             redis_url: config.redis_url.expose().clone(),
+            redis_ca_file: config.redis_ca_file.clone(),
             identity: scope_options(&config.identity)?,
             ip: scope_options(&config.ip)?,
             fail_mode: config.fail_mode,
@@ -68,6 +70,16 @@ impl RateLimitOptions {
     #[must_use]
     pub fn redis_url(&self) -> &str {
         &self.redis_url
+    }
+
+    /// Returns the Redis URL together with the configured CA file.
+    #[must_use]
+    pub fn redis_connection_settings(&self) -> RedisConnectionSettings {
+        let settings = RedisConnectionSettings::new(&self.redis_url);
+        match &self.redis_ca_file {
+            Some(path) => settings.with_ca_file(path),
+            None => settings,
+        }
     }
 
     /// Returns whether either request scope needs a store.
@@ -124,6 +136,7 @@ impl fmt::Debug for RateLimitOptions {
         formatter
             .debug_struct("RateLimitOptions")
             .field("redis_url", &"[redacted]")
+            .field("redis_ca_file", &self.redis_ca_file)
             .field("identity", &self.identity)
             .field("ip", &self.ip)
             .field("fail_mode", &self.fail_mode)

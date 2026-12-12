@@ -52,6 +52,9 @@ timeout and lifetimes and sends the three session timeouts as startup parameters
 from `baukit_resilience::startup` together with `RetryAttempt`. `is_transient_connect_error` exposes the
 classification.
 
+The `first` field of `StartupError::BudgetExhausted` is `Option<Box<E>>`. Code that reads the first error
+by value dereferences it, for example `first.map(|error| *error)`.
+
 ```rust
 let pool = baukit_ops::connect_with_backoff(database, config.startup.budget).await?;
 ```

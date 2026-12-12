@@ -269,6 +269,30 @@ Every evaluation through `baukit_flags::Flags` adds one sample and the span even
 `feature_flag.evaluation` with the OpenTelemetry feature-flag attributes. Keys come from the product's
 `flags.toml` and variants from its flag file, so both are bounded by the source.
 
+### 2.21 Secret reload (owned by `baukit-runtime`)
+
+| Metric | Type | Labels |
+|---|---|---|
+| `secret_reloads_total` | counter | `outcome` (`changed`, `rejected`) |
+| `secret_reload_rejected` | gauge, 1 while the last poll rejected the files, else 0 | none |
+| `secret_reload_last_success_timestamp_seconds` | gauge, Unix time of the last poll that found usable files | none |
+
+`reload_secrets` polls every 10 seconds. A poll that finds nothing new updates the two gauges and counts
+no reload. `rejected` rises when polls start to fail and when the reason changes, not on every poll.
+The heartbeat `background_loop_last_success_timestamp_seconds{loop="secret_reload"}` continues during a
+rejection, so it shows a stuck loop only. File names are in the logs.
+
+### 2.22 Loaded credentials (owned by `baukit-telemetry`)
+
+| Metric | Type | Labels |
+|---|---|---|
+| `credential_issued_timestamp_seconds` | gauge, Unix time from which the credential is valid | `credential` |
+| `credential_expiry_timestamp_seconds` | gauge, Unix time at which the credential expires | `credential` |
+
+The adapter that parses a certificate or token calls `baukit_telemetry::record_credential_lifetime` each
+time it starts to use a new one. `credential` is the name of a file or setting. An adapter that reads a
+credential only when a request needs it does not report it, because it would look expired while idle.
+
 ## 3. Logs
 
 - JSON to stdout in deployed environments; human-readable format in local development. The switch follows `deployment.environment.name`.

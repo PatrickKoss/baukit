@@ -34,6 +34,11 @@ data:
   posthog.xml: |-
     <clickhouse>
       <default_database>posthog</default_database>
+      <max_server_memory_usage>805306368</max_server_memory_usage>
+      <mark_cache_size>134217728</mark_cache_size>
+      <metric_log remove="1"/>
+      <asynchronous_metric_log remove="1"/>
+      <trace_log remove="1"/>
       <remote_servers>
         <posthog>
           <shard>

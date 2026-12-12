@@ -84,5 +84,11 @@ silently.
 `same-origin`, `X-Content-Type-Options` to `nosniff`, and `Referrer-Policy` to `no-referrer`. COEP stays unset because `require-corp`
 blocks third-party images and analytics that do not opt in.
 
+`securityHeaders({ popupSignIn, requestUrl })` returns the headers for one request. With
+`popupSignIn: false` they are `SECURITY_HEADERS`. With `true`, pages send
+`Cross-Origin-Opener-Policy: same-origin-allow-popups`, and the sign-in callback, whose query has
+`state` with `code` or `error`, sends no opener policy. The
+[frontend guide](../../../docs/guide/frontend.md#sign-in-through-a-popup) says what that gives up.
+
 See the [frontend guide](../../../docs/guide/frontend.md) and
 [ADR 0006](../../../docs/adr/0006-browser-token-handling.md).

@@ -12,8 +12,9 @@ spec:
     sent as, and an optional file subresource naming the Pod subresource both manifests replace
     (ephemeralcontainers, on a Pod the setup's controller creates, waited for first). Manifests go through server-side dry run, so only setup objects
     persist, and those are deleted at the end. Flagger may scale the validate-hpa case's Deployment to
-    zero on the main resource, and nobody else may. test_admission_cases.py checks that the case
-    directories match the Deny policies.
+    zero on the main resource, and nobody else may. A Pod that runs with its token mounted when its
+    namespace becomes a tenant can still be labelled, while its Deployment cannot be updated as it is.
+    test_admission_cases.py checks that the case directories match the Deny policies.
   timeouts:
     exec: 5m
   steps:
@@ -74,6 +75,28 @@ spec:
                 exit 1
               fi
               printf '%s\n' "$output" | grep -F 'Policy validate-hpa failed:'
+        - script:
+            content: |
+              set -eu
+              ns=e2e-late-tenant
+              kubectl create namespace "$ns" --dry-run=client -o yaml |
+                kubectl label --local -f - -o yaml \
+                  pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/enforce-version=v1.37 \
+                  pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted |
+                kubectl apply -f -
+              sed "s/namespace: e2e-tenant/namespace: $ns/" cases/disallow-sa-token-automount/deny-workload.yaml |
+                kubectl apply -f -
+              kubectl -n "$ns" wait --for=create --timeout=2m pod -l app=admission-automount
+              kubectl label namespace "$ns" baukit.dev/tenant=true
+
+              tries=30
+              while output=$(kubectl -n "$ns" annotate deployment admission-automount e2e=updated --dry-run=server 2>&1); do
+                tries=$((tries - 1))
+                [ "$tries" -gt 0 ] || { echo "the policy never matched $ns" >&2; exit 1; }
+                sleep 2
+              done
+              printf '%s\n' "$output" | grep -F 'Policy disallow-sa-token-automount failed:'
+              kubectl -n "$ns" label pod -l app=admission-automount e2e=updated --dry-run=server
       finally:
         - script:
             content: |
@@ -81,3 +104,4 @@ spec:
               for setup in cases/*/setup.yaml; do
                 kubectl delete --ignore-not-found -f "$setup"
               done
+              kubectl delete --ignore-not-found namespace e2e-late-tenant

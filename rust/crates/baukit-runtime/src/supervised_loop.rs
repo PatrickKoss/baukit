@@ -15,8 +15,8 @@ const MAX_IDENTIFIER_BYTES: usize = 64;
 /// What [`supervised_loop`] runs: the loop name and the interval.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LoopSpec {
-    name: &'static str,
-    interval: Duration,
+    pub(crate) name: &'static str,
+    pub(crate) interval: Duration,
 }
 
 /// A [`LoopSpec`] that cannot label a metric or run.

@@ -93,9 +93,22 @@ Browsers post violations to `/csp-reports`, which nginx logs as JSON lines. Apps
 
 `contentSecurityPolicyTemplate` throws on any script source that is not a `'sha256-...'` hash, and `assertProductionOrigins` still checks the fixed vendor origins. `frame-ancestors` is `'none'`, so no other site can frame the app.
 
-At start, `web/nginx/30-baukit-runtime.sh` in the image reads each `BAUKIT_WEB_<NAME>` value listed in `web/nginx/runtime-values.conf`. It refuses a value that is not a plain absolute https URL and names the variable in the log. Then it writes `/runtime-config.json` for the app and fills each slot with the value's origin. An unset optional value drops out of both, and a directive left with no source becomes `'none'`. nginx sends the policy on every response with `SECURITY_HEADERS`: COOP and CORP `same-origin`, `nosniff` and `Referrer-Policy: no-referrer`. `vite preview` fills the same template from the local environment, and the dev server sends `developmentContentSecurityPolicy`, which adds inline styles and the HMR socket.
+At start, `web/nginx/30-baukit-runtime.sh` in the image reads each `BAUKIT_WEB_<NAME>` value listed in `web/nginx/runtime-values.conf`. It refuses a value that is not a plain absolute https URL and names the variable in the log. Then it writes `/runtime-config.json` for the app and fills each slot with the value's origin. An unset optional value drops out of both, and a directive left with no source becomes `'none'`. nginx sends the policy on every response with `SECURITY_HEADERS`: COOP and CORP `same-origin` (see [popup sign-in](#sign-in-through-a-popup) for the exception), `nosniff` and `Referrer-Policy: no-referrer`. `vite preview` fills the same template from the local environment, and the dev server sends `developmentContentSecurityPolicy`, which adds inline styles and the HMR socket.
 
 A value in `runtime-values.conf` is `required`, `optional` or `required-unless:<NAME>`. The last form lets a value stay unset when the named one is set. The Clerk key and the WorkOS client ID use it with `LOCAL_OIDC_ISSUER`, so one Clerk or WorkOS image can sign in against a Keycloak realm on a lab or testing cluster. The image refuses to start with `BAUKIT_WEB_LOCAL_OIDC_ISSUER` unless `BAUKIT_WEB_ENVIRONMENT` is `local` or `testing`, and the app shows its config error screen on the same condition. The chart sets `BAUKIT_WEB_ENVIRONMENT` from `deploymentEnvironment`. The [deploying guide](deploying.md) describes the testing overlay.
+
+### Sign in through a popup
+
+`Cross-Origin-Opener-Policy: same-origin` cuts a popup on another origin from the page that opened it, so a sign-in popup can never hand its result back. If your app signs in through a popup, set `POPUP_SIGN_IN` to `true`. It is a runtime value like the others, so it is `web.runtime.POPUP_SIGN_IN` in the chart and `BAUKIT_WEB_POPUP_SIGN_IN` for the image and `vite preview`. It is off by default.
+
+With it, every page sends `same-origin-allow-popups`. The callback sends no opener policy at all, because the popup arrives there from the identity provider and even `same-origin-allow-popups` would cut it off. A request counts as the callback when its query has `state` with `code` or `error`, on any path. The provider must therefore answer in the query, not in the fragment.
+
+You give up part of the isolation:
+
+- A page your app opens in a popup keeps a `window.opener` reference. It can navigate your app's window to another address and send it messages. Check `event.origin` on every message, and keep `rel="noopener"` on links to other sites.
+- Anyone can add `?state=x&code=y` to an address of your app and open it from their own page. That window has no opener policy, so the other page keeps a reference to it, can navigate it and can count its frames. It still cannot read the page, and `frame-ancestors 'none'` still blocks framing.
+
+Leave it off when your app signs in with a redirect, as the template's OIDC client does.
 
 When your app talks to a new origin, add a line to `web/nginx/product.d/<name>.values`, a slot to `csp/origins.ts` and a key to `src/runtime-config.ts`. Do not edit the directives.
 

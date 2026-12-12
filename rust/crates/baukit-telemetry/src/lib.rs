@@ -92,6 +92,7 @@ use tracing_subscriber::{
 
 #[cfg(any(test, feature = "test-support"))]
 mod capture;
+mod credential;
 mod exemplars;
 mod log_level;
 mod process;
@@ -103,6 +104,7 @@ use redaction::{RedactingExporter, redact_json};
 pub use sampler::{OTEL_TRACES_SAMPLER_ARG_ENV, OTEL_TRACES_SAMPLER_ENV, SamplerError};
 
 pub use baukit_core::{DeploymentEnvironment, LogFormat, ProcessKind, ServiceIdentity};
+pub use credential::record_credential_lifetime;
 pub use exemplars::{ExemplarRecorder, ExemplarStore, OPENMETRICS_CONTENT_TYPE};
 pub use label::MetricLabel;
 pub use log_level::{

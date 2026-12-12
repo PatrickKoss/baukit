@@ -50,7 +50,8 @@ scope still requires a valid Redis URL.
 
 `connect_if_enabled(&options, config.startup.budget)` waits for Redis with backoff, like
 `connect_with_backoff`. Connection refused, DNS, timeouts, `LOADING`, `MASTERDOWN` and Sentinel
-answers without a master are retried; authentication and URL errors fail at once. When Redis is
+answers without a master are retried; authentication errors, URL errors and a refused server
+certificate fail at once. When Redis is
 still down after the budget, the API starts anyway with a degraded store (`connect_or_degraded`).
 Every decision then fails with `RateLimitStoreError`, so the layer applies `rate_limit.fail_mode`
 (open by default, closed returns `503`), and a background task keeps reconnecting until Redis
@@ -81,8 +82,51 @@ authenticates to the discovered master as ACL user `user`, and `:password@`
 uses the `default` user. The Sentinel nodes themselves are contacted without
 credentials. Credentials are read verbatim, without percent-decoding, and must
 not contain `@ / , % ? #` or whitespace. Sentinel URLs do not accept database
-paths, query strings, fragments, or TLS; unsupported forms fail during
-connection setup instead of being partially applied.
+paths, query strings, or fragments; unsupported forms fail during connection
+setup instead of being partially applied.
+
+### TLS
+
+`rediss://` and `rediss+sentinel://` take the same URL parts and encrypt the
+connection:
+
+```text
+rediss://user:password@redis.example:6379/
+rediss+sentinel://user:password@sentinel-1:26379,sentinel-2:26379/mymaster
+```
+
+In Sentinel mode TLS covers the Sentinel nodes and the master they name, also
+after a failover. There is no mixed mode with TLS on only one of the two.
+
+Set `rate_limit.redis_ca_file` (`<PREFIX>__RATE_LIMIT__REDIS_CA_FILE`) to a PEM
+file when a private CA signed the server certificates. The client then trusts
+only the certificates in that file. Callers that build the store themselves pass
+`RedisConnectionSettings::new(url).with_ca_file(path)` to the connect functions.
+A CA file together with a `redis://` or `redis+sentinel://` URL is a
+configuration error. The store reads the file when it opens its connection.
+Reconnects and failovers reuse what it read, so a changed file takes effect
+after a restart.
+
+Without a CA file the client trusts the Mozilla roots that `webpki-roots`
+compiles into the binary. It ignores the operating system's trust store and
+`SSL_CERT_FILE`, so a CA that only the host trusts needs the CA file setting.
+
+The client always verifies the certificate chain and the name, and no setting or
+URL fragment turns that off. The server certificate needs a subject alternative
+name for the address the client connects to:
+
+- **Direct.** The host in the URL.
+- **Sentinel nodes.** Every host in the URL.
+- **Data nodes.** The address Sentinel answers with. By default that is an IP
+  address, so each data node needs its own IP address as an `IP` entry. DNS
+  entries do not match an IP address. Where addresses change, such as pods, set
+  `sentinel resolve-hostnames yes`, `sentinel announce-hostnames yes` and
+  `replica-announce-ip <host name>`. Sentinel then answers with host names, and
+  `DNS` entries match.
+
+The handshake uses `aws-lc-rs`. If the process has no default rustls provider
+yet, the store installs `aws-lc-rs` as the default before it connects. A product
+that wants another provider calls `CryptoProvider::install_default` earlier.
 
 ## Shared Redis and key namespaces
 
