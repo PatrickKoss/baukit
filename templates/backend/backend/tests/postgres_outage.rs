@@ -11,7 +11,7 @@ use axum::{
     body::Body,
     http::{Request, StatusCode},
 };
-use baukit_config::{DatabaseConfig, Secret};
+use baukit_config::{DatabaseConfig, LiveSecret, Secret};
 use baukit_ops::TrafficGate;
 use baukit_runtime::{DeploymentEnvironment, ProcessKind, ServiceInfo, build_info};
 use baukit_telemetry::{PrometheusHandle, TelemetryBuilder};
@@ -57,7 +57,7 @@ async fn start_postgres() -> Result<PostgresTestContainer, Box<dyn Error>> {
 fn database_config(postgres: &PostgresTestContainer) -> Result<DatabaseConfig, Box<dyn Error>> {
     let url = postgres.owner_connection_url().ok_or("missing owner URL")?;
     Ok(DatabaseConfig {
-        url: Secret::new(url.to_owned()),
+        url: LiveSecret::fixed(Secret::new(url.to_owned())),
         min_connections: 0,
         acquire_timeout: ACQUIRE_TIMEOUT,
         ..DatabaseConfig::default()

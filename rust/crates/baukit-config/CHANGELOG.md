@@ -12,12 +12,17 @@ All notable changes to `baukit-config` are documented here.
 - `LiveSecretGroup` reads secrets that belong together, such as a username and its password, from one
   reload.
 - `ConfigLoader::secrets_dir` sets the secrets directory without the environment variable.
+- `DatabaseConfig::credentials` sets the database login apart from the URL, as a username and password
+  or as a username and client certificate. Validation refuses a URL that then also carries a login.
 - `RateLimitConfig::redis_ca_file` names the CA file for a Redis TLS URL.
 - `RateLimitConfig::redis_credentials` logs in to Redis with a user and password or with a client
   certificate that are kept apart from the URL.
 
 ### Changed
 
+- Breaking: `DatabaseConfig::url` and `listen_url` are `LiveSecret`, so they can reload. Validation
+  also refuses a value that is not a URL. See
+  [the upgrade notes](../../../docs/migrations/README.md#upgrading-044-to-the-next-release).
 - Breaking: `RateLimitConfig::redis_url` is a `LiveSecret`. Configuration files and variables do not
   change, except that a blank value stops the process even when both scopes are disabled. Leave the
   key out instead.

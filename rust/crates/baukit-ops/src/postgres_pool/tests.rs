@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use super::*;
-use baukit_config::{DatabaseConfig, Secret};
+use baukit_config::{DatabaseConfig, LiveSecret, Secret};
 use baukit_test::start_postgres;
 
 const SHORT_STATEMENT_TIMEOUT: Duration = Duration::from_secs(1);
@@ -9,7 +9,7 @@ const QUERY_CANCELED: &str = "57014";
 
 fn config(url: &str) -> DatabaseConfig {
     DatabaseConfig {
-        url: Secret::new(url.to_owned()),
+        url: LiveSecret::fixed(Secret::new(url.to_owned())),
         max_connections: 1,
         min_connections: 0,
         statement_timeout: SHORT_STATEMENT_TIMEOUT,

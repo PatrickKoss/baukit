@@ -59,7 +59,11 @@ the template copies `spawn_secret_reload` from `backend/crates/<app>-bin/src/lib
 `bin/api.rs` and `bin/worker.rs`. It also changes its own `worker.admin_token` field to `LiveSecret`.
 
 Only `LiveSecret` fields reload. OAuth client secrets are `LiveSecret`s too, see
-[oauth-client-auth.md](oauth-client-auth.md). The database URL and key rings need a restart.
+[oauth-client-auth.md](oauth-client-auth.md). So are the database URL and login. A pool follows them
+when `baukit_ops::refresh_credentials` runs for it. A product from the template copies
+`connect_database` from `backend/crates/<app>-bin/src/lib.rs`, replaces
+`baukit_ops::connect_with_backoff` with it in `bin/api.rs` and `bin/worker.rs`, and creates the
+`TaskSupervisor` before it connects. Key rings need a restart.
 
 ## Keep the previous value mounted
 

@@ -4,6 +4,15 @@ All notable changes to `baukit-ops` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- `refresh_credentials` gives a running PostgreSQL pool new connect options after a credential
+  rotation. Run it in a `TaskSupervisor`. It reports a heartbeat as loop `database_credentials`.
+- `connect_options`, `connect_with_backoff` and `connect_for_migrations` read the login from
+  `DatabaseConfig::credentials` and refuse a client certificate whose key does not belong to it.
+- A client certificate for the database reports its lifetime as `credential_issued_timestamp_seconds`
+  and `credential_expiry_timestamp_seconds`.
+
 ### Changed
 
 - Breaking: `log_level_router`, `audited_log_level_router` and `requeue_failed_jobs_router` take the

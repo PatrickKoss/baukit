@@ -751,7 +751,7 @@ mod reload;
 use layers::Layers;
 use secret_files::SecretsDirectory;
 
-pub use database::DatabaseConfig;
+pub use database::{DatabaseConfig, DatabaseCredentials};
 pub use http::{DEFAULT_HSTS_MAX_AGE, HttpConfig};
 pub use live_secret::{
     LiveSecret, LiveSecretGroup, SecretGroupError, SecretGroupVersion, SecretVersion,

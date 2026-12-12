@@ -14,6 +14,7 @@ use tokio::net::TcpListener;
 use {{ context.app_crate }}_bin::ProductConfig;
 {% if context.auth_enabled %}use {{ context.app_crate }}_bin::audit_events;
 {% endif %}use {{ context.app_crate }}_bin::config_loader;
+use {{ context.app_crate }}_bin::connect_database;
 use {{ context.app_crate }}_bin::job_trace;
 use {{ context.app_crate }}_bin::mount_log_level_route;
 use {{ context.app_crate }}_bin::mount_requeue_route;
@@ -59,18 +60,26 @@ async fn run(
     let telemetry = init_telemetry(&config, &service_info)?;
     service_info.log_startup(&config);
 
-    let job_timeout = Duration::from_secs(config.product.worker.job_timeout_seconds);
-    let mut worker_database = database.clone();
-    worker_database.statement_timeout = job_timeout;
-    let pool = baukit_ops::connect_with_backoff(&worker_database, config.startup.budget).await?;
-    let pool_metrics = spawn_pool_metrics_sampler(pool.clone(), POOL_METRICS_INTERVAL)?;
-    let trace = job_trace("worker")?;
-    let (runner, job_types) = build_runner(&config, &pool, &trace){% if context.platform or context.auth_enabled %}.await{% endif %}?;
-
     let shutdown = ShutdownToken::with_budget(worker_drain_budget(
         config.shutdown.drain_timeout,
         &config.product.worker.worker_config(),
     )?);
+    let mut tasks = TaskSupervisor::new(shutdown.clone());
+    spawn_secret_reload(&mut tasks, secrets, &shutdown);
+    let job_timeout = Duration::from_secs(config.product.worker.job_timeout_seconds);
+    let mut worker_database = database.clone();
+    worker_database.statement_timeout = job_timeout;
+    let pool = connect_database(
+        &mut tasks,
+        &worker_database,
+        config.startup.budget,
+        &shutdown,
+    )
+    .await?;
+    let pool_metrics = spawn_pool_metrics_sampler(pool.clone(), POOL_METRICS_INTERVAL)?;
+    let trace = job_trace("worker")?;
+    let (runner, job_types) = build_runner(&config, &pool, &trace){% if context.platform or context.auth_enabled %}.await{% endif %}?;
+
     let traffic_gate = TrafficGate::new();
     shutdown.on_drain({
         let traffic_gate = traffic_gate.clone();
@@ -104,7 +113,7 @@ async fn run(
     );
 
     let signal_task = shutdown.spawn_signal_listener();
-    let server_result = supervise(&shutdown, secrets, runner, listener, operations).await?;
+    let server_result = supervise(&shutdown, tasks, runner, listener, operations).await?;
     if !signal_task.is_finished() {
         signal_task.abort();
     }
@@ -164,14 +173,12 @@ fn job_store(pool: &PgPool, trace: &JobTrace) -> PostgresJobStore {
 
 async fn supervise(
     shutdown: &ShutdownToken,
-    secrets: SecretReloader,
+    mut tasks: TaskSupervisor,
     runner: AppWorkerRunner,
     listener: TcpListener,
     operations: axum::Router,
 ) -> Result<std::io::Result<()>, Box<dyn Error>> {
     let worker_shutdown = shutdown.child_token();
-    let mut tasks = TaskSupervisor::new(shutdown.clone());
-    spawn_secret_reload(&mut tasks, secrets, shutdown);
     tasks.spawn(
         "durable-job-runner",
         RestartPolicy::FailProcess,

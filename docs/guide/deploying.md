@@ -131,9 +131,9 @@ Locking and expand, migrate, contract ordering stay the application's job. See [
 
 The chart mounts these Secrets as files by default, and `baukit-config` reads them. The API and the
 worker read the files again every 10 seconds. A changed admin token, platform receiver secret, OAuth
-client secret or rate-limit Redis login works without a restart once the kubelet has updated the volume.
-The database URL and key rings still need a restart. Name every key like the environment variable it
-replaces, for example
+client secret, database login or rate-limit Redis login works without a restart once the kubelet has
+updated the volume. [backend.md](backend.md#log-in-to-postgresql) describes the database login. Only key
+rings still need a restart. Name every key like the environment variable it replaces, for example
 `NOTES__DATABASE__URL`. The "Runtime contract" section of `deploy/chart/baukit-app/README.md` lists
 who still needs `config.secretDelivery: env`, and how to mount a ServiceAccount token for an identity
 provider with `serviceAccount.projectedToken`.

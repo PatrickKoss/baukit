@@ -25,6 +25,9 @@ crates and packages your product uses.
    also with both rate-limit scopes disabled, so remove the setting instead. Replace
    `RateLimitOptions::redis_url()` with `redis_connection_settings()`. Struct literals that do not end in
    `..` add `redis_credentials: RedisCredentials::Url`. The store needs Redis 6 or later.
+6. `DatabaseConfig::url` and `listen_url` are `LiveSecret`. Read them with `url.current().expose()`, and
+   build them in tests with `LiveSecret::fixed(Secret::new(url))`. Configuration files and variables do
+   not change. Struct literals that do not end in `..` add `credentials: DatabaseCredentials::Url`.
 
 ## Upgrading 0.34 to the next release
 

@@ -53,7 +53,15 @@ fn files_helper() {
         return;
     }
     let config = load().expect("valid config from files");
-    assert_eq!(config.database.expect("database section").url.expose(), URL);
+    assert_eq!(
+        config
+            .database
+            .expect("database section")
+            .url
+            .current()
+            .expose(),
+        URL
+    );
     let secret =
         |value: &Option<Secret<String>>| value.as_ref().map(|value| value.expose().clone());
     assert_eq!(

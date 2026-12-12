@@ -379,6 +379,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "url",
  "zeroize",
 ]
 
@@ -711,10 +712,14 @@ dependencies = [
  "baukit-jobs",
  "baukit-ops",
  "baukit-resilience",
+ "baukit-runtime",
  "baukit-telemetry",
  "baukit-test",
  "jiff 1.0.0",
+ "metrics",
  "metrics-exporter-prometheus",
+ "rcgen",
+ "rustls",
  "serde",
  "serde_json",
  "sqlx",
@@ -722,10 +727,12 @@ dependencies = [
  "tempfile",
  "testcontainers",
  "tokio",
+ "tokio-rustls",
  "tower",
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "x509-parser",
 ]
 
 [[package]]
