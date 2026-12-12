@@ -70,7 +70,8 @@ class WebChartTest(unittest.TestCase):
 
     def test_popup_sign_in_is_off_unless_the_release_sets_it(self) -> None:
         name = "BAUKIT_WEB_POPUP_SIGN_IN"
-        self.assertNotIn(name, [entry["name"] for entry in web_pod()["spec"]["containers"][0]["env"]])
+        env = web_pod()["spec"]["containers"][0]["env"]
+        self.assertNotIn(name, [entry["name"] for entry in env])
         pod = web_pod("--set-string", "web.runtime.POPUP_SIGN_IN=true")
         self.assertIn({"name": name, "value": "true"}, pod["spec"]["containers"][0]["env"])
 
