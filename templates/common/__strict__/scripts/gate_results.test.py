@@ -192,6 +192,35 @@ class KeyTests(unittest.TestCase):
         changed = {name for name in before if before[name] != after[name]}
         self.assertEqual(changed, {"rust-tests", "playwright"})
 
+    def test_an_opt_in_probe_keys_only_the_steps_that_name_it(self):
+        probes = {"node": "node --version", "release": "git rev-list -n 1 v1"}
+        cache = {
+            "probes": probes,
+            "opt_in_probes": ["release"],
+            "step_probes": {"lint": ["release"]},
+        }
+        settings = {"quality": {"cache": cache}}
+
+        def prober(tag_commit):
+            return lambda command: f"0:{tag_commit if command.startswith('git') else '20'}"
+
+        before = self.repository.keys(settings=settings, prober=prober("aaa"))
+        after = self.repository.keys(settings=settings, prober=prober("bbb"))
+        changed = {name for name in before if before[name] != after[name]}
+        self.assertEqual(changed, {"lint"})
+
+    def test_an_opt_in_probe_does_not_run_when_no_planned_step_names_it(self):
+        calls = []
+
+        def prober(command):
+            calls.append(command)
+            return "0:1"
+
+        probes = {"node": "node --version", "release": "git rev-list -n 1 v1"}
+        settings = {"quality": {"cache": {"probes": probes, "opt_in_probes": ["release"]}}}
+        self.repository.keys(settings=settings, prober=prober)
+        self.assertEqual(calls, ["node --version"])
+
     def test_each_probe_runs_once(self):
         calls = []
 
@@ -398,6 +427,10 @@ class SettingsTests(unittest.TestCase):
             (
                 {"step_probes": {"a": ["gcc"]}},
                 "gate: quality.cache.step_probes names unknown probes: gcc",
+            ),
+            (
+                {"opt_in_probes": ["tag"]},
+                "gate: quality.cache.opt_in_probes names unknown probes: tag",
             ),
             (
                 {"probes": {"x": ""}},

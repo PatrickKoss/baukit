@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+{% if context.quality_strict %}- `[quality.cache] opt_in_probes` lists probes that only the steps naming them in `[quality.cache.step_probes]` put into their key, so a step that reads a release tag or other outside data can key on it instead of sitting in `never`. Copy `scripts/gate_results.py` and `scripts/gate_results.test.py`.{% endif %}
+
 ## [0.43.1] - 2026-12-12
 
 {% if context.backend %}- The backend workspace requires `serde` 1.0.230, because crates.io yanked 1.0.229. Change the `serde` line in `backend/Cargo.toml` and run `cargo update -p serde`.{% endif %}

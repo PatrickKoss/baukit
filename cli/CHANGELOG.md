@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Doctor accepts `[quality.cache] opt_in_probes` and rejects a name in it that `[quality.cache.probes]` does not define.
+
 ## [0.43.1] - 2026-12-12
 
 - The CLI requires `serde` 1.0.230, because crates.io yanked 1.0.229.

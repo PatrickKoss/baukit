@@ -582,6 +582,12 @@ def run(args: argparse.Namespace) -> int:
     return 0
 
 
+def print_previous() -> int:
+    tag = previous_tag()
+    print(tag, git("rev-list", "-n", "1", tag).strip())
+    return 0
+
+
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -600,8 +606,14 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--skip-tree", action="store_true", help="skip part (b), the generated fixture tree diff"
     )
+    parser.add_argument(
+        "--print-previous",
+        action="store_true",
+        help="print the previous tag and its commit, then exit",
+    )
     return parser.parse_args(argv)
 
 
 if __name__ == "__main__":
-    sys.exit(run(parse_args(sys.argv[1:])))
+    arguments = parse_args(sys.argv[1:])
+    sys.exit(print_previous() if arguments.print_previous else run(arguments))
