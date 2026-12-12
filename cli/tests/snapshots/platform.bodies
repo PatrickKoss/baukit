@@ -3398,7 +3398,124 @@ WHERE operation.state = 'failed'
     AND job.status IN ('pending', 'running')
     AND lower(job.payload->>'operationId') = operation.id::text;
 
-=== 828 backend/migrations/0021_platform.sql
+=== 1154 backend/migrations/0021_baukit_data_keys.sql
+-- Data keys of every ring, wrapped by the root key. See baukit-credential-vault/README.md.
+--
+-- Every table with a secret sealed by a ring references its key, so that a key in use cannot go away:
+--   FOREIGN KEY (ring, key_version) REFERENCES baukit_data_keys (ring, version) ON DELETE RESTRICT
+
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+CREATE TABLE IF NOT EXISTS baukit_key_rings (
+    ring text PRIMARY KEY CHECK (ring ~ '^[a-z][a-z0-9_]{0,62}$'),
+    rotation_requested boolean NOT NULL DEFAULT false
+);
+
+CREATE TABLE IF NOT EXISTS baukit_data_keys (
+    ring text NOT NULL REFERENCES baukit_key_rings (ring),
+    -- The associated data of every sealed field holds the version in four bytes.
+    -- squawk-ignore prefer-bigint-over-int
+    version integer NOT NULL CHECK (version >= 1),
+    state text NOT NULL CHECK (state IN ('prepared', 'active', 'retiring')),
+    wrapped_key bytea NOT NULL CHECK (octet_length(wrapped_key) = 60),
+    state_changed_at timestamptz NOT NULL,
+    PRIMARY KEY (ring, version)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS baukit_data_keys_one_active ON baukit_data_keys (ring)
+    WHERE state = 'active';
+
+=== 2250 backend/migrations/0022_baukit_auth_browser_session_data_keys.sql
+-- Copy after 0003_baukit_auth_browser_session_record_ids.sql and after
+-- 0001_baukit_data_keys.sql of baukit-credential-vault.
+--
+-- Each row names the managed data key that sealed its tokens. A rotated or revoked row drops its
+-- tokens and its key, so that it keeps no old key alive. The migration deletes the rows that the
+-- configured key ring sealed, because no managed key opens them. Their users sign in again.
+--
+-- The constraints start NOT VALID. 0005 validates them without blocking writes, and 0006 creates
+-- the index.
+
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+ALTER TABLE baukit_auth_browser_sessions ADD COLUMN IF NOT EXISTS ring text;
+-- A rotated or revoked row has no tokens and no key.
+-- squawk-ignore ban-drop-not-null
+ALTER TABLE baukit_auth_browser_sessions ALTER COLUMN key_version DROP NOT NULL;
+-- squawk-ignore ban-drop-not-null
+ALTER TABLE baukit_auth_browser_sessions ALTER COLUMN refresh_token DROP NOT NULL;
+
+DELETE FROM baukit_auth_browser_sessions WHERE ring IS NULL AND refresh_token IS NOT NULL;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'baukit_auth_browser_sessions_sealed_tokens'
+          AND conrelid = 'baukit_auth_browser_sessions'::regclass
+    ) THEN
+        ALTER TABLE baukit_auth_browser_sessions
+            ADD CONSTRAINT baukit_auth_browser_sessions_sealed_tokens CHECK (
+                (num_nulls(ring, key_version, record_id, refresh_token) = 0)
+                OR (
+                    num_nonnulls(
+                        ring, key_version, record_id, refresh_token, id_token, grace_access_token
+                    ) = 0
+                    AND (rotated_to IS NOT NULL OR revoked_at IS NOT NULL)
+                )
+            ) NOT VALID;
+    END IF;
+END
+$$;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'baukit_auth_browser_sessions_data_key'
+          AND conrelid = 'baukit_auth_browser_sessions'::regclass
+    ) THEN
+        ALTER TABLE baukit_auth_browser_sessions
+            ADD CONSTRAINT baukit_auth_browser_sessions_data_key FOREIGN KEY (ring, key_version)
+            REFERENCES baukit_data_keys (ring, version) ON DELETE RESTRICT NOT VALID;
+    END IF;
+END
+$$;
+
+=== 503 backend/migrations/0023_baukit_auth_browser_session_data_keys_validate.sql
+-- Copy after 0004_baukit_auth_browser_session_data_keys.sql.
+--
+-- Validates the constraints that 0004 added NOT VALID. It runs in its own transaction, so the
+-- scan holds only a SHARE UPDATE EXCLUSIVE lock and writes continue.
+
+SET lock_timeout = '5s';
+SET statement_timeout = '15min';
+
+ALTER TABLE baukit_auth_browser_sessions
+    VALIDATE CONSTRAINT baukit_auth_browser_sessions_sealed_tokens;
+ALTER TABLE baukit_auth_browser_sessions
+    VALIDATE CONSTRAINT baukit_auth_browser_sessions_data_key;
+
+=== 777 backend/migrations/0024_baukit_auth_browser_session_data_key_index.sql
+-- no-transaction
+--
+-- Copy after 0005_baukit_auth_browser_session_data_keys_validate.sql.
+--
+-- The rotation counts the rows of each data key and walks the rows of older keys in id order.
+-- Rows that ended name no key and stay out of the index.
+
+-- sqlx sends the file as one query, and PostgreSQL runs a query with several
+-- statements as one transaction block, where CONCURRENTLY fails. A SET in this
+-- file would break it, so the file holds only the index. Its SHARE UPDATE
+-- EXCLUSIVE lock does not queue reads or writes behind it.
+-- squawk-ignore require-lock-timeout, require-statement-timeout
+CREATE INDEX CONCURRENTLY IF NOT EXISTS baukit_auth_browser_sessions_data_key_idx
+    ON baukit_auth_browser_sessions (ring, key_version, id)
+    WHERE ring IS NOT NULL;
+
+=== 828 backend/migrations/0025_platform.sql
 -- Independent of peer-link tables. Copy into the product's forward migrations.
 CREATE TABLE platform_inbound_receipts (
     event_id text PRIMARY KEY,
@@ -3421,7 +3538,7 @@ CREATE TABLE platform_entitlement_cache (
     PRIMARY KEY (subject, product_id)
 );
 
-=== 2141 backend/tests/browser_session_erasure.rs
+=== 2616 backend/tests/browser_session_erasure.rs
 use std::{error::Error, path::PathBuf};
 
 use baukit_erasure::ProductErasure as _;
@@ -3449,6 +3566,7 @@ async fn profile_erasure_deletes_only_the_erased_subjects_browser_sessions()
         .ok_or("missing owner URL")?;
     let pool = PgPool::connect(owner_url).await?;
     let expires_at = Timestamp::now() + SignedDuration::from_hours(24);
+    insert_data_key(&pool).await?;
     insert_session(&pool, ERASED, expires_at).await?;
     insert_session(&pool, ERASED, expires_at).await?;
     insert_session(&pool, KEPT, expires_at).await?;
@@ -3467,6 +3585,17 @@ async fn profile_erasure_deletes_only_the_erased_subjects_browser_sessions()
     Ok(())
 }
 
+async fn insert_data_key(pool: &PgPool) -> Result<(), sqlx::Error> {
+    sqlx::raw_sql(
+        "INSERT INTO baukit_key_rings (ring) VALUES ('browser_sessions');
+         INSERT INTO baukit_data_keys (ring, version, state, wrapped_key, state_changed_at)
+         VALUES ('browser_sessions', 1, 'active', decode(repeat('00', 60), 'hex'), now());",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 async fn insert_session(
     pool: &PgPool,
     subject: &str,
@@ -3474,9 +3603,9 @@ async fn insert_session(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO baukit_auth_browser_sessions (
-             id, secret_hash, family_id, subject, key_version, refresh_token,
+             id, secret_hash, family_id, subject, ring, key_version, record_id, refresh_token,
              created_at, last_used_at, idle_expires_at, absolute_expires_at
-         ) VALUES ($1, $2, $3, $4, 1, $5, now(), now(), $6, $6)",
+         ) VALUES ($1, $2, $3, $4, 'browser_sessions', 1, $1, $5, now(), now(), $6, $6)",
     )
     .bind(Uuid::new_v4())
     .bind(vec![0_u8; 32])
@@ -4507,7 +4636,7 @@ schema = "backend/openapi.json"
 consumers = ["generated/openapi.d.ts"]
 
 [platform]
-migration = "backend/migrations/0021_platform.sql"
+migration = "backend/migrations/0025_platform.sql"
 
 [gitops]
 domain = "lab.example.com"
@@ -4609,7 +4738,7 @@ spec:
         - name: snapshot-app-web
           port: 80
 
-=== 3187 deploy/gitops/base/helmrelease.yaml
+=== 3313 deploy/gitops/base/helmrelease.yaml
 # Environment identity, hosts, auth and image pins come from the testing and production overlays.
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
@@ -4656,6 +4785,11 @@ spec:
         WORKER__POLL_INTERVAL_MILLISECONDS: "250"
       existingSecretRefs:
         - name: snapshot-app-runtime
+    dataKeys:
+      rootKeySecretRef:
+        name: snapshot-app-data-keys
+        key: current
+        previousKey: previous
     api:
       replicas: 1
       image:
@@ -4797,7 +4931,7 @@ patches:
         value:
           name: snapshot-app-redis
 
-=== 1619 deploy/gitops/production/environment.yaml
+=== 1527 deploy/gitops/production/environment.yaml
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
@@ -4847,9 +4981,6 @@ spec:
       redirectUris: [https://snapshot-app-web.lab.example.com/]
       postLogoutRedirectUri: https://snapshot-app-web.lab.example.com/
       publicApiOrigin: https://snapshot-app.lab.example.com
-      credentialKeysSecretRef:
-        name: snapshot-app-browser-session
-        key: keys
 
 === 371 deploy/gitops/production/ghcr-pull-secret.enc.yaml
 # Replace the value with a registry pull credential, then encrypt in place:
@@ -4917,7 +5048,7 @@ spec:
       image:
         tag: "000000000000" # web image
 
-=== 755 deploy/gitops/production/runtime-secret.enc.yaml
+=== 777 deploy/gitops/production/runtime-secret.enc.yaml
 # Replace the values, then encrypt in place for the tenant's age recipient:
 #   sops --config deploy/gitops/.sops.yaml --encrypt --in-place deploy/gitops/production/runtime-secret.enc.yaml
 # scripts/gitops-pins.py check refuses to release while a .enc.yaml file is unencrypted.
@@ -4930,15 +5061,16 @@ stringData:
   SNAPSHOT_APP__DATABASE__URL: REPLACE_ME
   SNAPSHOT_APP__AUTH__ERASURE_HASH_KEY: REPLACE_ME
 ---
-# Keyring that encrypts the stored refresh tokens of browser sessions, as `version:base64key`.
-# Generate a 32-byte key with: printf '1:%s' "$(openssl rand -base64 32)"
+# Root key that wraps the data keys in PostgreSQL. Generate it with: openssl rand -base64 32
+# Both keys hold the same value, except while a root key change is under way.
 apiVersion: v1
 kind: Secret
 metadata:
-  name: snapshot-app-browser-session
+  name: snapshot-app-data-keys
 type: Opaque
 stringData:
-  keys: REPLACE_ME
+  current: REPLACE_ME
+  previous: REPLACE_ME
 
 === 527 deploy/gitops/testing/backing/postgres-dedicated/kustomization.yaml
 # Lists in ../../kustomization.yaml `components` to move this environment to its own CNPG Cluster.
@@ -5005,7 +5137,7 @@ patches:
         value:
           name: snapshot-app-redis
 
-=== 1446 deploy/gitops/testing/environment.yaml
+=== 1354 deploy/gitops/testing/environment.yaml
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
@@ -5047,9 +5179,6 @@ spec:
       redirectUris: [https://snapshot-app-web-testing.lab.example.com/]
       postLogoutRedirectUri: https://snapshot-app-web-testing.lab.example.com/
       publicApiOrigin: https://snapshot-app-testing.lab.example.com
-      credentialKeysSecretRef:
-        name: snapshot-app-browser-session
-        key: keys
 
 === 368 deploy/gitops/testing/ghcr-pull-secret.enc.yaml
 # Replace the value with a registry pull credential, then encrypt in place:
@@ -5117,7 +5246,7 @@ spec:
       image:
         tag: "000000000000" # web image
 
-=== 752 deploy/gitops/testing/runtime-secret.enc.yaml
+=== 774 deploy/gitops/testing/runtime-secret.enc.yaml
 # Replace the values, then encrypt in place for the tenant's age recipient:
 #   sops --config deploy/gitops/.sops.yaml --encrypt --in-place deploy/gitops/testing/runtime-secret.enc.yaml
 # scripts/gitops-pins.py check refuses to release while a .enc.yaml file is unencrypted.
@@ -5130,15 +5259,16 @@ stringData:
   SNAPSHOT_APP__DATABASE__URL: REPLACE_ME
   SNAPSHOT_APP__AUTH__ERASURE_HASH_KEY: REPLACE_ME
 ---
-# Keyring that encrypts the stored refresh tokens of browser sessions, as `version:base64key`.
-# Generate a 32-byte key with: printf '1:%s' "$(openssl rand -base64 32)"
+# Root key that wraps the data keys in PostgreSQL. Generate it with: openssl rand -base64 32
+# Both keys hold the same value, except while a root key change is under way.
 apiVersion: v1
 kind: Secret
 metadata:
-  name: snapshot-app-browser-session
+  name: snapshot-app-data-keys
 type: Opaque
 stringData:
-  keys: REPLACE_ME
+  current: REPLACE_ME
+  previous: REPLACE_ME
 
 === 655 deploy/observability/rules/api.rules.yml
 groups:
@@ -5159,7 +5289,7 @@ groups:
           description: The 5xx share of snapshot-app API requests has stayed above 5% for 10 minutes.
           runbook_url: docs/runbooks/api-high-error-ratio.md
 
-=== 2640 deploy/values.yaml
+=== 2770 deploy/values.yaml
 product: snapshot-app
 deploymentEnvironment: staging
 
@@ -5201,6 +5331,13 @@ worker:
     - /app/worker
 
 
+# The root key that wraps the data keys in PostgreSQL. The API and the worker do not start without it.
+dataKeys:
+  rootKeySecretRef:
+    name: snapshot-app-data-keys
+    key: current
+    previousKey: previous
+
 # The web client signs in through /auth/session (ADR 0006). The runtime Secret
 # above may not set CORS origins; browserSession.allowedOrigins owns them.
 browserSession:
@@ -5209,9 +5346,6 @@ browserSession:
   redirectUris: [https://app.example.com/]
   postLogoutRedirectUri: https://app.example.com/
   publicApiOrigin: https://api.example.com
-  credentialKeysSecretRef:
-    name: snapshot-app-browser-session
-    key: keys
 
 platform:
   receiverSecretRef:

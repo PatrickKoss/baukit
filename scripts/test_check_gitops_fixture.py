@@ -67,26 +67,24 @@ SESSION_ENV = [
         "value": "https://demo-testing.lab.example.com",
     },
 ]
-KEYS_VOLUME = {
+ROOT_KEY_VOLUME = {
     "name": "baukit-secrets",
     "projected": {
         "sources": [
             {"secret": {"name": "demo-runtime"}},
             {
                 "secret": {
-                    "name": "demo-browser-session",
-                    "items": [
-                        {"key": "keys", "path": "DEMO__AUTH__BROWSER_SESSION__CREDENTIAL_KEYS"}
-                    ],
+                    "name": "demo-data-keys",
+                    "items": [{"key": "current", "path": "DEMO__DATA_KEYS__ROOT_KEY"}],
                 }
             },
         ]
     },
 }
-SESSION_SECRET = {
+ROOT_KEY_SECRET = {
     "kind": "Secret",
-    "metadata": {"name": "demo-browser-session"},
-    "stringData": {"keys": "REPLACE_ME"},
+    "metadata": {"name": "demo-data-keys"},
+    "stringData": {"current": "REPLACE_ME"},
 }
 
 
@@ -394,10 +392,7 @@ class LocalSignInTest(unittest.TestCase):
         ]:
             with self.subTest(env=env):
                 api = deployment("demo-api", env)
-                api["spec"]["template"]["spec"]["volumes"] = [KEYS_VOLUME]
-                errors = check.check_api_origins(
-                    [SESSION_SECRET], values, [api], product, "testing"
-                )
+                errors = check.check_api_origins(values, [api], product, "testing")
                 self.assertEqual(errors == [], passes, errors)
 
 
@@ -435,13 +430,9 @@ class CheckApiOriginsTest(unittest.TestCase):
         product: dict,
         api_env: list[dict],
         values: dict = VALUES,
-        documents: list[dict] | None = None,
-        volumes: tuple[dict, ...] = (KEYS_VOLUME,),
     ) -> list[str]:
-        documents = [SESSION_SECRET] if documents is None else documents
         api = deployment("demo-api", api_env)
-        api["spec"]["template"]["spec"]["volumes"] = list(volumes)
-        return check.check_api_origins(documents, values, [api], product, "testing")
+        return check.check_api_origins(values, [api], product, "testing")
 
     def test_an_oidc_web_product_trusts_its_web_origin_for_browser_sessions(self) -> None:
         self.assertEqual(self.run_check(manifest(), SESSION_ENV), [])
@@ -462,36 +453,30 @@ class CheckApiOriginsTest(unittest.TestCase):
                 self.assertEqual(len(errors), 1)
                 self.assertIn(f"testing: API {suffix} is", errors[0])
 
-    def test_browser_sessions_need_redis_and_their_keys_secret(self) -> None:
+    def test_browser_sessions_need_redis(self) -> None:
         no_redis = {**VALUES, "backing": {"redis": {"mode": ""}}}
         self.assertEqual(
             self.run_check(manifest(), SESSION_ENV, values=no_redis),
             ["testing: browser sessions need Redis, backing.redis.mode is unset"],
         )
-        errors = self.run_check(manifest(), SESSION_ENV, documents=[])
-        self.assertEqual(len(errors), 1)
-        self.assertIn("browser session keys come from", errors[0])
-        errors = self.run_check(manifest(), SESSION_ENV, volumes=())
-        self.assertEqual(len(errors), 1)
-        self.assertIn("browser session keys come from None", errors[0])
 
     def test_vendor_and_no_auth_products_set_only_the_cors_origin(self) -> None:
         for auth in ["workos", None]:
             with self.subTest(auth=auth):
                 product = manifest(auth=auth)
-                self.assertEqual(self.run_check(product, CORS_ENV, documents=[]), [])
-                errors = self.run_check(product, [], documents=[])
+                self.assertEqual(self.run_check(product, CORS_ENV), [])
+                errors = self.run_check(product, [])
                 want = f"testing: API HTTP__CORS_ALLOWED_ORIGINS is None, want {[WEB_ORIGIN]}"
                 self.assertEqual(errors, [want])
 
     def test_clerk_also_trusts_the_web_origin_as_authorized_party(self) -> None:
         product = manifest(auth="clerk")
         parties = {"name": "DEMO__AUTH__AUTHORIZED_PARTIES", "value": f'["{WEB_ORIGIN}"]'}
-        self.assertEqual(self.run_check(product, [*CORS_ENV, parties], documents=[]), [])
+        self.assertEqual(self.run_check(product, [*CORS_ENV, parties]), [])
         localhost = dict(parties, value='["http://localhost:5173"]')
         for env, actual in [(CORS_ENV, None), ([*CORS_ENV, localhost], ["http://localhost:5173"])]:
             with self.subTest(actual=actual):
-                errors = self.run_check(product, env, documents=[])
+                errors = self.run_check(product, env)
                 want = f"testing: API AUTH__AUTHORIZED_PARTIES is {actual}, want {[WEB_ORIGIN]}"
                 self.assertEqual(errors, [want])
 
@@ -499,8 +484,41 @@ class CheckApiOriginsTest(unittest.TestCase):
         self.assertEqual(self.run_check(manifest(web=False), []), [])
 
     def test_a_missing_api_deployment_fails(self) -> None:
-        errors = check.check_api_origins([], VALUES, [], manifest(), "testing")
+        errors = check.check_api_origins(VALUES, [], manifest(), "testing")
         self.assertEqual(errors, ["testing: the chart renders no Deployment demo-api"])
+
+
+class CheckRootKeyTest(unittest.TestCase):
+    def run_check(
+        self,
+        auth: str | None = "oidc",
+        unmounted: str | None = None,
+        documents: tuple[dict, ...] = (ROOT_KEY_SECRET,),
+    ) -> list[str]:
+        rendered = [deployment(name, []) for name in ["demo-api", "demo-worker"]]
+        for process in rendered:
+            if process["metadata"]["name"] != unmounted:
+                process["spec"]["template"]["spec"]["volumes"] = [ROOT_KEY_VOLUME]
+        return check.check_root_key(list(documents), rendered, manifest(auth=auth), "testing")
+
+    def test_each_process_with_the_root_key_of_a_secret_here_passes(self) -> None:
+        for auth in ["oidc", "clerk", "workos"]:
+            with self.subTest(auth=auth):
+                self.assertEqual(self.run_check(auth), [])
+
+    def test_a_process_without_the_root_key_fails(self) -> None:
+        for name in ["demo-api", "demo-worker"]:
+            with self.subTest(name=name):
+                self.assertEqual(
+                    self.run_check(unmounted=name),
+                    [f"testing: the root key of {name} is None, not a Secret here"],
+                )
+
+    def test_a_root_key_from_a_missing_secret_fails(self) -> None:
+        self.assertEqual(len(self.run_check(documents=())), 2)
+
+    def test_a_product_without_auth_needs_no_root_key(self) -> None:
+        self.assertEqual(self.run_check(auth=None, documents=()), [])
 
 
 class ReplicaTest(unittest.TestCase):

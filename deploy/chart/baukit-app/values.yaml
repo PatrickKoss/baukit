@@ -568,6 +568,14 @@ mcp:
   maxRequestBodyBytes: 32768
   requestsPerMinute: 60
 
+# Root key that wraps the data keys in PostgreSQL, for the API and the worker.
+dataKeys:
+  rootKeySecretRef:
+    name: ""
+    key: current
+    # A key that holds the same value, except while a root key change is under way.
+    previousKey: ""
+
 # Browser session backend-for-frontend (ADR 0006), API only. Web and API must
 # share a registrable domain. allowedOrigins becomes the CORS allowlist.
 browserSession:
@@ -576,10 +584,6 @@ browserSession:
   redirectUris: []
   postLogoutRedirectUri: ""
   publicApiOrigin: ""
-  # Secret holding the `version:base64key,...` keyring for stored refresh tokens.
-  credentialKeysSecretRef:
-    name: ""
-    key: keys
 
 # The product web image (web/Dockerfile from `baukit generate dockerfile`). The
 # image carries its nginx config and CSP and reads its runtime values from env.

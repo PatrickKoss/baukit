@@ -53,6 +53,13 @@ worker:
   allowedHosts: [mcp.example.com]
   allowedOrigins: []
 
+{% endif %}{% if context.auth_enabled %}# The root key that wraps the data keys in PostgreSQL. The API and the worker do not start without it.
+dataKeys:
+  rootKeySecretRef:
+    name: {{ context.app_name }}-data-keys
+    key: current
+    previousKey: previous
+
 {% endif %}{% if context.auth_oidc and (context.web or context.pwa) %}# The web client signs in through /auth/session (ADR 0006). The runtime Secret
 # above may not set CORS origins; browserSession.allowedOrigins owns them.
 browserSession:
@@ -61,9 +68,6 @@ browserSession:
   redirectUris: [https://app.example.com/]
   postLogoutRedirectUri: https://app.example.com/
   publicApiOrigin: https://api.example.com
-  credentialKeysSecretRef:
-    name: {{ context.app_name }}-browser-session
-    key: keys
 
 {% endif %}{% if context.platform %}platform:
   receiverSecretRef:

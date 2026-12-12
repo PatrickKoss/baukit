@@ -11,7 +11,8 @@ use baukit_telemetry::{Telemetry, TelemetryBuilder, tracing};
 use sqlx::PgPool;
 use tokio::net::TcpListener;
 
-use {{ context.app_crate }}_bin::ProductConfig;
+{% if context.auth_enabled %}use {{ context.app_crate }}_bin::DataKeys;
+{% endif %}use {{ context.app_crate }}_bin::ProductConfig;
 {% if context.auth_enabled %}use {{ context.app_crate }}_bin::audit_events;
 {% endif %}use {{ context.app_crate }}_bin::config_loader;
 use {{ context.app_crate }}_bin::job_trace;
@@ -64,7 +65,9 @@ async fn run(
     worker_database.statement_timeout = job_timeout;
     let pool = baukit_ops::connect_with_backoff(&worker_database, config.startup.budget).await?;
     let pool_metrics = spawn_pool_metrics_sampler(pool.clone(), POOL_METRICS_INTERVAL)?;
-    let trace = job_trace("worker")?;
+{% if context.auth_enabled %}    let data_keys =
+        DataKeys::start(pool.clone(), &config.product.data_keys, config.environment).await?;
+{% endif %}    let trace = job_trace("worker")?;
     let (runner, job_types) = build_runner(&config, &pool, &trace){% if context.platform or context.auth_enabled %}.await{% endif %}?;
 
     let shutdown = ShutdownToken::with_budget(worker_drain_budget(
@@ -95,7 +98,8 @@ async fn run(
         config.ops.admin_token.as_ref(),
 {% if context.auth_enabled %}        audit_events(pool.clone())?,
 {% endif %}    )?;
-    let listener =
+{% if context.auth_enabled %}    let operations = data_keys.mount_rotation(operations, &config.ops)?;
+{% endif %}    let listener =
         TcpListener::bind(SocketAddr::new(config.ops.bind_address, config.ops.port)).await?;
     tracing::info!(
         listener = ListenerKind::Operations.as_str(),
@@ -104,8 +108,10 @@ async fn run(
     );
 
     let signal_task = shutdown.spawn_signal_listener();
-    let server_result = supervise(&shutdown, secrets, runner, listener, operations).await?;
-    if !signal_task.is_finished() {
+{% if context.auth_enabled %}    let server_result =
+        supervise(&shutdown, secrets, &data_keys, runner, listener, operations).await?;
+{% else %}    let server_result = supervise(&shutdown, secrets, runner, listener, operations).await?;
+{% endif %}    if !signal_task.is_finished() {
         signal_task.abort();
     }
     let _signal_result = signal_task.await;
@@ -165,14 +171,16 @@ fn job_store(pool: &PgPool, trace: &JobTrace) -> PostgresJobStore {
 async fn supervise(
     shutdown: &ShutdownToken,
     secrets: SecretReloader,
-    runner: AppWorkerRunner,
+{% if context.auth_enabled %}    data_keys: &DataKeys,
+{% endif %}    runner: AppWorkerRunner,
     listener: TcpListener,
     operations: axum::Router,
 ) -> Result<std::io::Result<()>, Box<dyn Error>> {
     let worker_shutdown = shutdown.child_token();
     let mut tasks = TaskSupervisor::new(shutdown.clone());
     spawn_secret_reload(&mut tasks, secrets, shutdown);
-    tasks.spawn(
+{% if context.auth_enabled %}    data_keys.spawn(&mut tasks, shutdown);
+{% endif %}    tasks.spawn(
         "durable-job-runner",
         RestartPolicy::FailProcess,
         move || {

@@ -135,9 +135,10 @@ stringData:
 ---
 kind: Secret
 metadata:
-  name: app-browser-session
+  name: app-data-keys
 stringData:
-  keys: REPLACE_ME
+  current: REPLACE_ME
+  previous: REPLACE_ME
 """
 KUSTOMIZATION = """components:
   # Redis is dedicated.

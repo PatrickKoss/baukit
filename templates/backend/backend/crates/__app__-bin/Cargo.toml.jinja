@@ -14,7 +14,7 @@ baukit-core.workspace = true
 {% endif %}{% if context.auth_enabled or context.platform %}jiff.workspace = true
 {% endif %}axum.workspace = true
 {% if context.auth_enabled %}baukit-auth = { workspace = true, features = ["browser-session"] }
-baukit-credential-vault.workspace = true
+baukit-credential-vault = { workspace = true, features = ["managed-keys"] }
 baukit-audit.workspace = true
 baukit-data-subject.workspace = true
 baukit-erasure.workspace = true
@@ -26,7 +26,7 @@ baukit-ratelimit = { workspace = true{% if context.auth_enabled %}, features = [
 {{ context.app_crate }}-mcp.workspace = true
 {% endif %}baukit-config.workspace = true
 baukit-openapi.workspace = true
-baukit-ops = { workspace = true, features = ["sqlx-postgres", "log-level"{% if context.worker %}, "jobs"{% endif %}] }
+baukit-ops = { workspace = true, features = ["sqlx-postgres", "log-level"{% if context.auth_enabled %}, "data-keys"{% endif %}{% if context.worker %}, "jobs"{% endif %}] }
 baukit-runtime.workspace = true
 baukit-sync = { workspace = true, features = ["sqlx-postgres"] }
 baukit-telemetry.workspace = true
@@ -155,6 +155,10 @@ name = "consent_conformance"
 path = "../../tests/consent_conformance.rs"
 {% endif -%}
 {% if context.auth_enabled %}
+[[test]]
+name = "data_keys"
+path = "../../tests/data_keys.rs"
+
 [[test]]
 name = "browser_session_erasure"
 path = "../../tests/browser_session_erasure.rs"

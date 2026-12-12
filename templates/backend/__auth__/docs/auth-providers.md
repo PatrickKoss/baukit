@@ -111,6 +111,19 @@ Keycloak-specific. For another issuer, supply its `IdentityAccountDeleter` in
 `identity_erasure`; do not point the Keycloak Admin API adapter at its OIDC URL.
 The product erasure transaction, fences and durable worker stay the same.
 
+### Data keys
+
+A data key in PostgreSQL encrypts the refresh tokens of browser sessions. The API{% if context.worker %} and the worker{% endif %}
+replace{% if not context.worker %}s{% endif %} it every 90 days, seal{% if not context.worker %}s{% endif %} the stored rows again with the new key and delete{% if not context.worker %}s{% endif %} the old one a day
+after its last row is gone. Each change writes an audit entry, such as `data_key_activated` for
+`browser_sessions:2`. `POST /admin/keys/rotate` on the operations listener, with `ops.admin_token`
+and the body `{"ring":"browser_sessions"}`, starts a rotation early.
+
+Outside local development set `{{ context.app_env }}__DATA_KEYS__ROOT_KEY` to the output of
+`openssl rand -base64 32`, and `{{ context.app_env }}__DATA_KEYS__PREVIOUS_ROOT_KEY` to the same value. The root
+key wraps the data keys, and no process starts without it. To change it, write a new value to the first
+setting only. The running processes read it and wrap the data keys again. Then write it to the second one.
+
 {% if context.web or context.pwa %}### Browser sessions
 
 The web client never holds a refresh token (baukit ADR 0006). It redirects to
@@ -128,9 +141,7 @@ Android keep their tokens in SecureStore. `corepack pnpm web` serves the build
 on the declared web port, the origin the realm and
 `[http] cors_allowed_origins` allow.
 {% endif %}
-Settings live under `[auth.browser_session]`. Outside local development set
-`{{ context.app_env }}__AUTH__BROWSER_SESSION__CREDENTIAL_KEYS` to a
-`1:<base64 of 32 random bytes>` keyring, list the web origins in
+Settings live under `[auth.browser_session]`. Outside local development list the web origins in
 `{{ context.app_env }}__HTTP__CORS_ALLOWED_ORIGINS`, the callback in
 `..__REDIRECT_URIS`, and the browser-facing API origin in `..__PUBLIC_API_ORIGIN`.
 Web and API must share a registrable domain, or startup fails. The Helm

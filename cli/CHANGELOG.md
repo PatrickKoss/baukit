@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Breaking: new products seal browser sessions with data keys in PostgreSQL. `data_keys.root_key` replaces `auth.browser_session.credential_keys`, the API and the worker rotate the keys, and `POST /admin/keys/rotate` starts a rotation early. See `docs/migrations/managed-data-keys.md`.
+- The auth template adds migrations `0021` to `0024` for the data keys, so new platform products get `backend/migrations/0025_platform.sql`. Existing products keep the path recorded in `baukit.toml`.
 - `[egress.*]` entries of `data-inventory.toml` take `callers`, a list of `api`, `worker` and `migration-job`. `baukit architecture` draws each external call from those processes, with only the data classes their entries send. An entry without `callers`, or with a process the product does not run, is a line under `## Gaps` without an edge. Any other value is an error.
 - The protocols table of `docs/architecture.md` lists `JobLease` only for the processes that run jobs, `MembershipCache` only with sign-in, and `SuiteLink` only with an `[egress.suite-peer]` entry, between the callers and the peer apps. Run `make architecture` and commit the file.
 

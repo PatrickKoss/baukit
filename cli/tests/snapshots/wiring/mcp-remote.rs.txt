@@ -27,6 +27,7 @@ use tokio::net::TcpListener;
 use snapshot_app_api::ApiState;
 use snapshot_app_api::ErasureApi;
 use snapshot_app_bin::ApiDependencies;
+use snapshot_app_bin::DataKeys;
 use snapshot_app_bin::IdentityDeletionHandler;
 use snapshot_app_bin::ProductApiDependencies;
 use snapshot_app_bin::ProductConfig;
@@ -111,6 +112,7 @@ async fn connect_pool(
 struct Backend {
     api: ProductApiDependencies,
     pool_metrics: Option<PoolMetricsSampler>,
+    data_keys: DataKeys,
     erasure_runner: WorkerRunner<IdentityDeletionHandler>,
 }
 
@@ -119,6 +121,8 @@ impl Backend {
         let (pool, pool_metrics) = connect_pool(config)
             .await?
             .ok_or("authenticated backend requires database configuration")?;
+        let data_keys =
+            DataKeys::start(pool.clone(), &config.product.data_keys, config.environment).await?;
         let (erasure_service, erasure_handler) =
             identity_erasure(pool.clone(), &config.product.auth, config.environment)?;
         let erasure_runner = WorkerRunner::new(
@@ -159,12 +163,14 @@ impl Backend {
             api: ApiDependencies {
                 pool,
                 item_service,
+                session_keys: data_keys.browser_sessions(),
                 api_state,
                 auth,
                 verifier,
                 rate_limit_store: None,
             },
             pool_metrics: Some(pool_metrics),
+            data_keys,
             erasure_runner,
         })
     }
@@ -202,6 +208,7 @@ async fn serve(
         config.ops.admin_token.as_ref(),
         audit,
     )?;
+    let operations = backend.data_keys.mount_rotation(operations, &config.ops)?;
     if config.environment == Environment::Local {
         drop((readiness, erasure));
     } else {
@@ -228,6 +235,7 @@ async fn serve(
     let erasure_task = tokio::spawn(erasure.in_current_span());
     let mut tasks = TaskSupervisor::new(shutdown.clone());
     spawn_secret_reload(&mut tasks, secrets, &shutdown);
+    backend.data_keys.spawn(&mut tasks, &shutdown);
     let signal_task = shutdown.spawn_signal_listener();
     let result = serve_listener_pair_with_shutdown_order(
         api_listener,
@@ -263,7 +271,10 @@ use axum::{Router, http::Method};
 use baukit_auth::{AuthState, IdentityVerifier, ProviderVerifier};
 use baukit_config::{BaukitConfig, Environment};
 use baukit_core::{clock::SystemClock, rng::OsSecretRng};
-use baukit_http::{CLIENT_TELEMETRY_ROUTE, ClientTelemetryOptions, client_telemetry_router};
+use baukit_http::{
+    CLIENT_TELEMETRY_ROUTE, ClientTelemetryOptions, HttpOptions, HttpOptionsError,
+    client_telemetry_router,
+};
 use baukit_ratelimit::{RateLimitOptions, RedisRateLimitStore, SharedRateLimitStore};
 use sqlx::PgPool;
 
@@ -276,7 +287,9 @@ use snapshot_app_postgres::PostgresProfileErasure;
 use snapshot_app_postgres::PostgresUserRepository;
 
 use crate::IdentityDeleter;
-use crate::{BrowserSessionDependencies, browser_session_router, protect_routes};
+use crate::{
+    BrowserSessionDependencies, BrowserSessionKeys, browser_session_router, protect_routes,
+};
 use crate::{
     ProductConfig, RateLimits, SECURITY_TXT_ROUTE, feature_flags, rate_limited, security_txt_router,
 };
@@ -324,6 +337,7 @@ fn client_telemetry() -> Router {
 pub struct ApiDependencies<P: ApiPorts, V = ProviderVerifier> {
     pub pool: PgPool,
     pub item_service: ApiItemService<P>,
+    pub session_keys: BrowserSessionKeys,
     pub api_state: ApiState<P>,
     pub auth: AuthState<V>,
     pub verifier: Arc<ProviderVerifier>,
@@ -366,10 +380,7 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
             store,
             options: rate_limit_options.clone(),
         });
-    let mut http = http_options(&config.http, config.environment)?;
-    if config.environment != Environment::Local {
-        http = http.with_hsts(HSTS_MAX_AGE);
-    }
+    let mut http = public_http_options(config)?;
     let mut late = Vec::new();
     let mut late_routes = vec![
         (Method::GET, SECURITY_TXT_ROUTE),
@@ -381,6 +392,7 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
             issuer: &config.product.auth.issuer,
             http: &http,
             pool: deps.pool.clone(),
+            keys: deps.session_keys.clone(),
             rate_limit: &rate_limit_options,
             rate_limit_store: redis,
             environment: config.environment,
@@ -427,6 +439,16 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
         router: finalize_with_options(api, http),
         late_routes,
     })
+}
+
+fn public_http_options(
+    config: &BaukitConfig<ProductConfig>,
+) -> Result<HttpOptions, HttpOptionsError> {
+    let options = http_options(&config.http, config.environment)?;
+    if config.environment == Environment::Local {
+        return Ok(options);
+    }
+    Ok(options.with_hsts(HSTS_MAX_AGE))
 }
 
 fn mcp_store(
@@ -709,8 +731,7 @@ use baukit_auth::browser_session::{
     BrowserSessionRateLimit, BrowserSessionRateLimits, BrowserSessionState, SessionTrace,
 };
 use baukit_auth::client_auth::ClientAuth;
-use baukit_config::{Environment, Secret, Validate, ValidationError, ValidationErrors};
-use baukit_credential_vault::CredentialCipher;
+use baukit_config::{Environment, Validate, ValidationError, ValidationErrors};
 use baukit_http::HttpOptions;
 use baukit_ratelimit::{
     InMemoryRateLimitStore, RateLimitOptions, RedisRateLimitStore, SharedRateLimitStore,
@@ -719,12 +740,13 @@ use baukit_ratelimit::{
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
+use crate::BrowserSessionKeys;
+
 const PRODUCT: &str = "snapshot-app";
 const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
 const DEFAULT_IDLE_TIMEOUT_DAYS: u64 = 30;
 const DEFAULT_ABSOLUTE_TIMEOUT_DAYS: u64 = 90;
 const LOCAL_WEB_PORTS: &[u16] = &[5173];
-const LOCAL_CREDENTIAL_KEYS: &str = "1:bG9jYWwtYnJvd3Nlci1zZXNzaW9uLWtleS1ub3Qtb2s=";
 
 /// Backend-for-frontend that keeps web refresh tokens server side (ADR 0006).
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -743,9 +765,6 @@ pub struct BrowserSessionSettings {
     pub idle_timeout_seconds: u64,
     pub absolute_timeout_seconds: u64,
     pub insecure_local_cookie: bool,
-    /// `version:base64key,...` keyring that encrypts stored refresh tokens.
-    #[serde(skip_serializing)]
-    pub credential_keys: Option<Secret<String>>,
     /// Per client IP bucket. Defaults to the ADR 0006 limit; raise it only in test stacks.
     pub ip_rate_per_minute: u64,
     pub ip_rate_burst: u64,
@@ -771,7 +790,6 @@ impl Default for BrowserSessionSettings {
             idle_timeout_seconds: DEFAULT_IDLE_TIMEOUT_DAYS * SECONDS_PER_DAY,
             absolute_timeout_seconds: DEFAULT_ABSOLUTE_TIMEOUT_DAYS * SECONDS_PER_DAY,
             insecure_local_cookie: false,
-            credential_keys: None,
             ip_rate_per_minute: AUTH_SESSION_IP_LIMIT.requests_per_minute,
             ip_rate_burst: AUTH_SESSION_IP_LIMIT.burst,
             session_rate_per_minute: AUTH_SESSION_ID_LIMIT.requests_per_minute,
@@ -846,6 +864,7 @@ pub struct BrowserSessionDependencies<'a> {
     pub issuer: &'a str,
     pub http: &'a HttpOptions,
     pub pool: PgPool,
+    pub keys: BrowserSessionKeys,
     pub rate_limit: &'a RateLimitOptions,
     pub rate_limit_store: Option<RedisRateLimitStore>,
     pub environment: Environment,
@@ -861,22 +880,11 @@ pub async fn browser_session_router(
         return Ok(None);
     }
     let local = dependencies.environment == Environment::Local;
-    let keys = match &settings.credential_keys {
-        Some(keys) => keys.expose().clone(),
-        None if local => LOCAL_CREDENTIAL_KEYS.to_owned(),
-        None => {
-            return Err(
-                "auth.browser_session.credential_keys must be configured outside local development"
-                    .into(),
-            );
-        }
-    };
     let mut config = BrowserSessionConfig::new(
         dependencies.issuer,
         settings.client_id.clone(),
         settings.cookie_name.clone(),
         &settings.public_api_origin,
-        CredentialCipher::parse(&keys)?,
     )?
     .with_redirect_uris(settings.redirect_uris.iter().cloned())
     .with_idle_timeout(Duration::from_secs(settings.idle_timeout_seconds))?
@@ -899,11 +907,16 @@ pub async fn browser_session_router(
     let audit = crate::audit_events(dependencies.pool.clone())?;
     let trace =
         SessionTrace::from_env("api")?.with_subject_logins("api", dependencies.pool.clone())?;
-    let state =
-        BrowserSessionState::discover(config, dependencies.http, dependencies.pool, limiter)
-            .await?
-            .with_audit_events(audit)
-            .with_trace(trace)?;
+    let state = BrowserSessionState::discover(
+        config,
+        dependencies.http,
+        dependencies.pool,
+        dependencies.keys,
+        limiter,
+    )
+    .await?
+    .with_audit_events(audit)
+    .with_trace(trace)?;
     Ok(Some(browser_session::router(state)))
 }
 
@@ -1023,11 +1036,16 @@ pub use security_txt::{SECURITY_TXT_ROUTE, security_txt_router};
 
 mod browser_session;
 mod consent;
+mod data_keys;
 mod identity;
 pub use browser_session::{
     BrowserSessionDependencies, BrowserSessionSettings, browser_session_router,
 };
 pub use consent::ConsentConfig;
+pub use data_keys::{
+    BROWSER_SESSION_RING, BrowserSessionKeys, DataKeySettings, DataKeys,
+    ROTATE_KEYS_REQUESTS_PER_PERIOD, browser_session_keys, mount_rotate_keys_route,
+};
 pub use identity::{auth_verifier, mcp_policy, mcp_verifier};
 
 const PRODUCT: &str = "snapshot-app";
@@ -1038,6 +1056,7 @@ pub struct ProductConfig {
     pub flags: FlagsConfig,
     pub auth: AuthConfig,
     pub consent: ConsentConfig,
+    pub data_keys: DataKeySettings,
     pub mcp: baukit_mcp::McpConfig,
 }
 
@@ -1359,7 +1378,7 @@ impl IdentityAccountDeleter for IdentityDeleter {
 pub const AUDIT_TENANT: &str = "snapshot-app";
 pub type ProductAuditEvents = baukit_audit::PostgresAuditEvents;
 
-/// Records erasures, sign-ins and log-level changes in the hash-chained audit log.
+/// Records erasures, sign-ins, data key changes and log-level changes in the hash-chained audit log.
 pub fn audit_events(pool: sqlx::PgPool) -> Result<ProductAuditEvents, baukit_audit::AuditError> {
     Ok(baukit_audit::PostgresAuditEvents::new(
         pool,

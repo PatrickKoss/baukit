@@ -344,8 +344,14 @@ async fn composed_router(
         OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?,
     ));
     let items = ports::sim_item_service(Arc::new(InMemoryItemRepository::new()));
+    let pool = sqlx::PgPool::connect_lazy("postgres://unused:unused@127.0.0.1:1/unused")?;
     let deps = ApiDependencies {
-        pool: sqlx::PgPool::connect_lazy("postgres://unused:unused@127.0.0.1:1/unused")?,
+        session_keys: {{ context.app_crate }}_bin::browser_session_keys(
+            pool.clone(),
+            &config.product.data_keys,
+            config.environment,
+        )?,
+        pool,
         item_service: items.clone(),
         api_state: ApiState::<InMemoryPorts> {
             items,

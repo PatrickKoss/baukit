@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Breaking: `dataKeys.rootKeySecretRef` replaces `browserSession.credentialKeysSecretRef`, and the schema refuses the old key. The API and the worker get `<APP>__DATA_KEYS__ROOT_KEY`, and with `previousKey` also `<APP>__DATA_KEYS__PREVIOUS_ROOT_KEY`. See `docs/migrations/managed-data-keys.md`.
 - Breaking: `config.secretDelivery` defaults to `files`. A release that relies on the old default `env` sets it, or moves to files first. The README says who still needs `env`, and `docs/migrations/secrets-reload.md` has the steps.
 - `serviceAccount.projectedToken` mounts a ServiceAccount token with its own audience and a lifetime of 600 to 3600 s into the API and the worker. It works while `automountToken` is `false`. Off by default.
 - `web.runtime.POPUP_SIGN_IN: "true"` makes the web image keep the opener of a sign-in popup on another origin. Unset, every response keeps `Cross-Origin-Opener-Policy: same-origin`. The chart passes it like every other runtime value.

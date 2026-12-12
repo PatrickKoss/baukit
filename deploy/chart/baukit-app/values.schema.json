@@ -1457,6 +1457,27 @@
       },
       "additionalProperties": false
     },
+    "dataKeys": {
+      "type": "object",
+      "properties": {
+        "rootKeySecretRef": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "previousKey": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
     "browserSession": {
       "type": "object",
       "properties": {
@@ -1480,9 +1501,6 @@
         },
         "publicApiOrigin": {
           "type": "string"
-        },
-        "credentialKeysSecretRef": {
-          "$ref": "#/$defs/secretKeyRef"
         }
       },
       "additionalProperties": false

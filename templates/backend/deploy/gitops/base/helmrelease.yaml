@@ -44,7 +44,12 @@ spec:
         WORKER__POLL_INTERVAL_MILLISECONDS: "250"
 {% endif %}      existingSecretRefs:
         - name: {{ context.app_name }}-runtime
-    api:
+{% if context.auth_enabled %}    dataKeys:
+      rootKeySecretRef:
+        name: {{ context.app_name }}-data-keys
+        key: current
+        previousKey: previous
+{% endif %}    api:
       replicas: 1
       image:
         repository: {{ context.gitops.pull_registry }}/{{ context.app_name }}-api

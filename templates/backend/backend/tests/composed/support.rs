@@ -141,6 +141,11 @@ pub async fn compose_with<V: IdentityVerifier>(
     };
     let items = crate::ports::sim_item_service(Arc::new(InMemoryItemRepository::new()));
     let deps = ApiDependencies {
+        session_keys: {{ context.app_crate }}_bin::browser_session_keys(
+            pool.clone(),
+            &config.product.data_keys,
+            config.environment,
+        )?,
         pool,
         item_service: items.clone(),
         api_state: ApiState::<InMemoryPorts> {

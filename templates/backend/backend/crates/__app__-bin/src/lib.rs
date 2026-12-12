@@ -53,11 +53,16 @@ pub use security_txt::{SECURITY_TXT_ROUTE, security_txt_router};
 
 {% if context.auth_enabled %}mod browser_session;
 mod consent;
+mod data_keys;
 mod identity;
 pub use browser_session::{
     BrowserSessionDependencies, BrowserSessionSettings, browser_session_router,
 };
 pub use consent::ConsentConfig;
+pub use data_keys::{
+    BROWSER_SESSION_RING, BrowserSessionKeys, DataKeySettings, DataKeys,
+    ROTATE_KEYS_REQUESTS_PER_PERIOD, browser_session_keys, mount_rotate_keys_route,
+};
 {% if context.mcp %}pub use identity::{auth_verifier, mcp_policy, mcp_verifier};
 {% else %}pub use identity::auth_verifier;
 {% endif %}
@@ -69,6 +74,7 @@ pub struct ProductConfig {
     pub flags: FlagsConfig,
 {% if context.auth_enabled %}    pub auth: AuthConfig,
     pub consent: ConsentConfig,
+    pub data_keys: DataKeySettings,
 {% if context.mcp %}    pub mcp: baukit_mcp::McpConfig,
 {% endif %}{% endif %}{% if context.worker %}    pub worker: WorkerProductConfig,
 {% endif %}{% if context.platform %}    pub platform: baukit_suite::platform::PlatformConfig,
@@ -633,7 +639,7 @@ impl IdentityAccountDeleter for IdentityDeleter {
 pub const AUDIT_TENANT: &str = "{{ context.app_name }}";
 pub type ProductAuditEvents = baukit_audit::PostgresAuditEvents;
 
-/// Records erasures, sign-ins and log-level changes in the hash-chained audit log.
+/// Records erasures, sign-ins, data key changes and log-level changes in the hash-chained audit log.
 pub fn audit_events(pool: sqlx::PgPool) -> Result<ProductAuditEvents, baukit_audit::AuditError> {
     Ok(baukit_audit::PostgresAuditEvents::new(
         pool,

@@ -30,8 +30,11 @@ browserSession:
   redirectUris: [https://app.ci-all-options.example/]
   postLogoutRedirectUri: https://app.ci-all-options.example/
   publicApiOrigin: https://api.ci-all-options.example
-  credentialKeysSecretRef:
-    name: ci-all-options-browser-session
+dataKeys:
+  rootKeySecretRef:
+    name: ci-all-options-data-keys
+    key: current
+    previousKey: previous
 platform:
   receiverSecretRef:
     name: ci-all-options-platform
