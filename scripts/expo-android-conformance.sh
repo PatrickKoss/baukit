@@ -7,6 +7,8 @@ RESULT_SECONDS=240
 # The apps' saveResult writes this file, relative to the app's data directory.
 RESULT_FILE=files/conformance-result.txt
 EXPO_ANDROID_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/expo-conformance.sh
+source "$EXPO_ANDROID_SCRIPTS/expo-conformance.sh"
 
 expo_android_init() {
   example_dir="$1"
@@ -98,17 +100,8 @@ expo_android_prepare() {
       ;;
   esac
 
-  local filters=()
-  local package
-  for package in "$@"; do filters+=(--filter "$package"); done
-
   "$repo_dir/scripts/android-sdk-setup.sh"
-  if [[ "${BAUKIT_TYPESCRIPT_BUILT:-0}" != 1 ]]; then
-    corepack pnpm --dir "$repo_dir/typescript" install --frozen-lockfile
-    corepack pnpm --dir "$repo_dir/typescript" "${filters[@]}" run build
-  fi
-  CI=1 corepack pnpm --dir "$example_dir" install --frozen-lockfile
-  corepack pnpm --dir "$example_dir" run typecheck
+  expo_prepare_example "$@"
   CI=1 corepack pnpm --dir "$example_dir" exec expo prebuild --clean --platform android
   if [[ "${BAUKIT_ANDROID_PHASE:-all}" == "prepare" ]]; then exit 0; fi
 }
@@ -186,14 +179,7 @@ expo_android_install() {
 expo_android_start_metro() {
   CI=1 setsid corepack pnpm --dir "$example_dir" exec expo start --dev-client --port "$METRO_PORT" >"$artifacts/metro.log" 2>&1 &
   metro_pid=$!
-  local metro_deadline=$((SECONDS + 120))
-  until curl --fail --silent "http://127.0.0.1:$METRO_PORT/status" | grep -q 'packager-status:running'; do
-    if (( SECONDS >= metro_deadline )); then
-      echo "Expo development server did not start" >&2
-      exit 1
-    fi
-    sleep 2
-  done
+  expo_await_metro
 }
 
 expo_android_launch() {
@@ -203,31 +189,14 @@ expo_android_launch() {
   expo_adb shell monkey -p "$app_id" -c android.intent.category.LAUNCHER 1 >"$artifacts/launch.txt" 2>&1
 }
 
+# The file does not exist until the app finishes.
+# shellcheck disable=SC2329 # expo_await_markers calls it by name
+expo_android_read_result() {
+  expo_adb logcat -d -v threadtime > "$artifacts/logcat.txt"
+  expo_adb exec-out run-as "$app_id" cat "$RESULT_FILE" > "$1" 2>/dev/null || true
+}
+
 # Arguments: the failure marker, then every marker this launch must report.
 expo_android_await_markers() {
-  local fail_marker="$1"
-  shift
-  local result="$artifacts/result.txt"
-  local result_deadline=$((SECONDS + RESULT_SECONDS))
-  local marker missing
-  while (( SECONDS < result_deadline )); do
-    expo_adb logcat -d -v threadtime > "$artifacts/logcat.txt"
-    # The file does not exist until the app finishes.
-    expo_adb exec-out run-as "$app_id" cat "$RESULT_FILE" > "$result" 2>/dev/null || true
-    if grep -Fq "$fail_marker" "$result"; then
-      cat "$result" >&2
-      return 1
-    fi
-    missing=0
-    for marker in "$@"; do
-      grep -Fq "$marker" "$result" || missing=1
-    done
-    if (( missing == 0 )); then
-      cat "$result"
-      return 0
-    fi
-    sleep 2
-  done
-  echo "Timed out waiting for: $*" >&2
-  return 1
+  expo_await_markers expo_android_read_result "$@"
 }
