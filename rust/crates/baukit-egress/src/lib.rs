@@ -95,6 +95,8 @@
 #![deny(missing_docs)]
 
 mod breaker;
+mod capture;
+mod cassette;
 mod client;
 mod endpoint;
 mod error;
@@ -105,6 +107,7 @@ mod policy;
 mod resolver;
 
 pub use baukit_resilience::BreakerPolicy;
+pub use cassette::{CassetteTransport, EgressTransport, UnrecordedReason};
 pub use client::{
     EgressClientError, EgressRequest, EgressResponse, EgressStreamResponse, GuardedClient,
     ResponseBody, validate_destination,

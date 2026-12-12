@@ -21,9 +21,11 @@ use tracing::{Instrument, Span, field::Empty};
 use url::{Host, Url};
 
 use crate::{
-    ALLOWED_HOSTS_ENV, AddressPolicy, DestinationRejection, EgressError, EgressOptions, ErrorBody,
-    HostAllowlist, HostAllowlistError, MAX_ERROR_HEADER_VALUE_BYTES, Resolver, SystemResolver,
+    ALLOWED_HOSTS_ENV, AddressPolicy, CassetteTransport, DestinationRejection, EgressError,
+    EgressOptions, EgressTransport, ErrorBody, HostAllowlist, HostAllowlistError,
+    MAX_ERROR_HEADER_VALUE_BYTES, Resolver, SystemResolver,
     breaker::{Guard, error_outcome, judges_destination, status_outcome},
+    capture::CallCapture,
     metrics::{record_duration, record_request},
     resolve_destination,
 };
@@ -209,6 +211,7 @@ pub struct GuardedClient {
     options: EgressOptions,
     deployment_hosts: Option<HostAllowlist>,
     guard: Guard,
+    transport: EgressTransport,
 }
 
 struct Sent {
@@ -278,7 +281,19 @@ impl GuardedClient {
             options,
             deployment_hosts,
             guard,
+            transport: EgressTransport::Live,
         })
+    }
+
+    /// Sends requests through `transport` instead of the network.
+    ///
+    /// With [`EgressTransport::Cassette`], every call is answered from the
+    /// recordings and a call without a matching recording fails with
+    /// [`EgressError::Unrecorded`]; nothing reaches the network.
+    #[must_use]
+    pub fn with_transport(mut self, transport: EgressTransport) -> Self {
+        self.transport = transport;
+        self
     }
 
     /// Returns the destination name used as the metric label.
@@ -311,7 +326,22 @@ impl GuardedClient {
     /// [`EgressError::Transport`] when a body read fails,
     /// [`EgressError::Timeout`] when it outlasts the request timeout, and
     /// [`EgressError::ResponseTooLarge`] when it exceeds the byte limit.
+    ///
+    /// Inside a request that `baukit-http` captures, the call and its response
+    /// or status error land in the request's cassette.
     pub async fn execute(&self, request: EgressRequest) -> Result<EgressResponse, EgressError> {
+        let capture = CallCapture::start(&request);
+        let result = self.execute_buffered(request).await;
+        if let Some(capture) = capture {
+            capture.finish(&result);
+        }
+        result
+    }
+
+    async fn execute_buffered(
+        &self,
+        request: EgressRequest,
+    ) -> Result<EgressResponse, EgressError> {
         let (mut response, _slot) = self.open(request).await?;
         let mut body = Vec::new();
         while let Some(chunk) = response.chunk().await? {
@@ -378,6 +408,10 @@ impl GuardedClient {
             http.response.status_code = Empty,
             error.type = Empty,
         );
+        if let EgressTransport::Cassette(cassette) = &self.transport {
+            let replayed = replay(cassette, &request, &self.options, span);
+            return replayed.map(|response| (response, None));
+        }
         let discard = request.response_body == ResponseBody::Discard;
         let Sent { response, slot } =
             match self.send_headers(request).instrument(span.clone()).await {
@@ -407,6 +441,7 @@ impl GuardedClient {
         }
         let stream = EgressStreamResponse {
             response,
+            recorded: None,
             status,
             headers,
             remaining: limit,
@@ -454,21 +489,7 @@ impl GuardedClient {
             let slot = self.guard.finish(admitted, Outcome::Success);
             return Ok(Sent { response, slot });
         }
-        let names: Vec<&str> = self
-            .options
-            .retry_after_headers()
-            .iter()
-            .map(HeaderName::as_str)
-            .collect();
-        let mut retry_headers =
-            RetryHeaderOptions::new(&names).with_max_retry_after(self.options.max_retry_after());
-        if self.options.retry_after_first_field() {
-            retry_headers = retry_headers.with_first_field();
-        }
-        if self.options.forbidden_rate_limit() {
-            retry_headers = retry_headers.with_forbidden_rate_limit();
-        }
-        let class = classify_http_status_with_options(status, response.headers(), retry_headers);
+        let class = classify_status(status, response.headers(), &self.options);
         let _slot = self.guard.finish(admitted, status_outcome(class));
         let headers = allowlisted_headers(response.headers(), self.options.error_headers());
         let body = match self.options.error_body_limit() {
@@ -706,6 +727,7 @@ async fn read_error_body(mut response: reqwest::Response, limit: usize) -> Optio
 /// Redirects returned by [`EgressOptions::with_redirect_responses`] have no body.
 pub struct EgressStreamResponse {
     response: Option<reqwest::Response>,
+    recorded: Option<Vec<u8>>,
     status: StatusCode,
     headers: HeaderMap,
     remaining: usize,
@@ -737,6 +759,9 @@ impl EgressStreamResponse {
     /// [`EgressError::Timeout`] when the request timeout passes, and
     /// [`EgressError::ResponseTooLarge`] when the body exceeds the byte limit.
     pub async fn chunk(&mut self) -> Result<Option<Vec<u8>>, EgressError> {
+        if let Some(body) = self.recorded.take() {
+            return Ok((!body.is_empty()).then_some(body));
+        }
         let Some(response) = &mut self.response else {
             return Ok(None);
         };
@@ -763,4 +788,75 @@ impl EgressStreamResponse {
         }
         outcome
     }
+}
+
+fn replay(
+    cassette: &CassetteTransport,
+    request: &EgressRequest,
+    options: &EgressOptions,
+    span: Span,
+) -> Result<EgressStreamResponse, EgressError> {
+    let answer = cassette
+        .answer(request.method.as_str(), &request.url)
+        .map_err(|reason| EgressError::Unrecorded {
+            method: request.method.clone(),
+            reason,
+        })?;
+    span.record("http.response.status_code", answer.status.as_u16());
+    let limit = options.max_response_bytes();
+    if answer.body.len() > limit {
+        return Err(EgressError::ResponseTooLarge { limit });
+    }
+    let redirect = answer.status.is_redirection() && options.redirect_responses();
+    if !answer.status.is_success() && !redirect {
+        let class = classify_status(answer.status, &answer.headers, options);
+        let body = options.error_body_limit().map(|limit| {
+            let truncated = answer.body.len() > limit;
+            let content_type = answer
+                .headers
+                .get(CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned);
+            let bytes = answer.body.into_iter().take(limit).collect();
+            ErrorBody::new(bytes, truncated, content_type)
+        });
+        let headers = allowlisted_headers(&answer.headers, options.error_headers());
+        return Err(EgressError::Status {
+            status: answer.status,
+            class,
+            body,
+            headers: Box::new(headers),
+        });
+    }
+    let discard = request.response_body == ResponseBody::Discard || redirect;
+    Ok(EgressStreamResponse {
+        response: None,
+        recorded: (!discard).then_some(answer.body),
+        status: answer.status,
+        headers: answer.headers,
+        remaining: limit,
+        limit,
+        span,
+    })
+}
+
+fn classify_status(
+    status: StatusCode,
+    headers: &HeaderMap,
+    options: &EgressOptions,
+) -> baukit_http::RetryClass {
+    let names: Vec<&str> = options
+        .retry_after_headers()
+        .iter()
+        .map(HeaderName::as_str)
+        .collect();
+    let mut retry_headers =
+        RetryHeaderOptions::new(&names).with_max_retry_after(options.max_retry_after());
+    if options.retry_after_first_field() {
+        retry_headers = retry_headers.with_first_field();
+    }
+    if options.forbidden_rate_limit() {
+        retry_headers = retry_headers.with_forbidden_rate_limit();
+    }
+    classify_http_status_with_options(status, headers, retry_headers)
 }

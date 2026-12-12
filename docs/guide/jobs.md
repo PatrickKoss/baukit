@@ -263,6 +263,13 @@ drain goes back to pending and runs again on another pod, so keep handlers idemp
 `baukit generate dockerfile` builds the `worker` stage when `capabilities.worker` is true. See
 [deploying](deploying.md) for images and releases.
 
+## Captured requests
+
+When a request that the `baukit-http` capture layer records enqueues a job, `PostgresJobStore` and
+`MemoryJobStore` add the job id, type and payload to the request's cassette, with the payload
+fields on the redaction list replaced by keyed hashes. An enqueue that returns an existing job
+through deduplication adds nothing.
+
 ## Test against the in-memory store
 
 The `test-support` feature adds `MemoryJobStore`, a `JobStore` in memory for unit tests of
