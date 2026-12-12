@@ -1,7 +1,9 @@
 # Changelog
 
 ## [Unreleased]
-
+{% if context.quality_strict and context.backend %}
+- `scripts/check-migrations-immutable.test.sh` covers an uncommitted delete of an applied migration. Copy it.
+{% endif %}
 ## [0.44.0] - 2026-12-12
 
 {% if context.backend %}- The error ratio query in `docs/runbooks/canary-aborted.md` returns 0 for a canary that never answered a 5xx, and the runbook names the chart's `canary.traffic` option. Copy it.
