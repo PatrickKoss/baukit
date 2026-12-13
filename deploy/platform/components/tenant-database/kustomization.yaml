@@ -1,0 +1,108 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+# One database, two logins that take turns with generated passwords, and the copy of the current one
+# in the tenant's namespace. Use it in a kustomization without `namespace:`; see README.md.
+resources:
+  - database.yaml
+  - credentials.yaml
+replacements:
+  - source:
+      kind: ConfigMap
+      name: baukit-tenant-database
+      fieldPath: data.namespace
+    targets:
+      - select:
+          kind: DatabaseRole
+          name: ^product-owner-[ab]$
+        fieldPaths:
+          - metadata.annotations.[baukit.dev/credentials-namespace]
+      - select:
+          namespace: product
+        fieldPaths:
+          - metadata.namespace
+  - source:
+      kind: ConfigMap
+      name: baukit-tenant-database
+      fieldPath: data.database
+    targets:
+      - select:
+          kind: DatabaseRole
+          name: product-database
+        fieldPaths:
+          - spec.name
+      - select:
+          kind: DatabaseRole
+          name: ^product-owner-[ab]$
+        fieldPaths:
+          - spec.inRoles.1
+      - select:
+          kind: DatabaseRole
+          name: ^product-owner-[ab]$
+        fieldPaths:
+          - spec.name
+        options:
+          delimiter: _
+          index: 0
+      - select:
+          kind: Database
+        fieldPaths:
+          - spec.name
+      - select:
+          kind: Database
+        fieldPaths:
+          - spec.owner
+  - source:
+      kind: ConfigMap
+      name: baukit-tenant-database
+      fieldPath: data.name
+    targets:
+      - select:
+          kind: Role
+          name: product-owner-password
+        fieldPaths:
+          - rules.0.resourceNames.*
+        options:
+          delimiter: "-"
+          index: 0
+      - select:
+          kind: Role
+          name: platform-db-product-owner
+        fieldPaths:
+          - rules.0.resourceNames.0
+        options:
+          delimiter: "-"
+          index: 2
+      - select:
+          kind: RoleBinding
+          name: product-owner-password
+        fieldPaths:
+          - roleRef.name
+        options:
+          delimiter: "-"
+          index: 0
+      - select:
+          kind: RoleBinding
+          name: platform-db-product-owner
+        fieldPaths:
+          - roleRef.name
+        options:
+          delimiter: "-"
+          index: 2
+      - select:
+          name: ^product-.*$
+        fieldPaths:
+          - metadata.name
+        options:
+          delimiter: "-"
+          index: 0
+      - select:
+          name: ^platform-db-product-owner$
+        fieldPaths:
+          - metadata.name
+        options:
+          delimiter: "-"
+          index: 2
+      - select:
+          kind: Database
+        fieldPaths:
+          - metadata.name

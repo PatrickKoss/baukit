@@ -1,0 +1,69 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-shared-postgres
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: login-probe
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: postgres
+      ports:
+        - {protocol: TCP, port: 5432}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: login-probe
+  labels:
+    app.kubernetes.io/name: login-probe
+    app.kubernetes.io/part-of: e2e
+    baukit.dev/process: probe
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 1200
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: login-probe
+        baukit.dev/postgres-client: "true"
+    spec:
+      restartPolicy: Never
+      terminationGracePeriodSeconds: 0
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 26
+        runAsGroup: 26
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: psql
+          image: PROBE_IMAGE
+          command: [bash, /probe/probe.sh]
+          env:
+            - {name: PGDATABASE, value: e2e_rotation}
+            - {name: PGSSLMODE, value: require}
+            - {name: PGCONNECT_TIMEOUT, value: "3"}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi, ephemeral-storage: 16Mi}
+            limits: {cpu: 200m, memory: 128Mi, ephemeral-storage: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: credentials, mountPath: /credentials, readOnly: true}
+            - {name: probe, mountPath: /probe, readOnly: true}
+      volumes:
+        - name: credentials
+          secret:
+            secretName: platform-db-e2e-rotation-owner
+        - name: probe
+          configMap:
+            name: login-probe

@@ -8,7 +8,7 @@ is checked as `docker.io/library/redis:8` or `docker.io/rancher/klipper-lb`, the
 runtime resolves it.
 
 All policies use the Kyverno 1.20 CEL types (`ValidatingPolicy`, `ImageValidatingPolicy`,
-`GeneratingPolicy`). Tenant namespaces are the ones labelled `baukit.dev/tenant=true`; include
+`GeneratingPolicy`, `MutatingPolicy`). Tenant namespaces are the ones labelled `baukit.dev/tenant=true`; include
 `../components/tenant` in the namespace's kustomization to get that label and the PSA labels.
 
 | Policy | Applies to | Mode |
@@ -39,6 +39,10 @@ All policies use the Kyverno 1.20 CEL types (`ValidatingPolicy`, `ImageValidatin
 | `protect-tenant-metrics-proxy` | tenant objects named `tenant-metrics-proxy*` or labelled `app.kubernetes.io/name=tenant-metrics-proxy`, exec, attach and ephemeral containers on its pods; only platform Flux, `system:masters`, nodes and kube-system controllers | Deny |
 | `verify-baukit-images` | tenant Pods with `ghcr.io/patrickkoss/*` images: digest pin and a cosign signature from the product key | Deny |
 | `generate-tenant-defaults` | tenant Namespaces | generates, synchronized |
+| `copy-database-credentials` | `DatabaseRole`s in `postgres` with `baukit.dev/credentials-namespace`, empty `platform-db-*-owner` Secrets and the ConfigMap of `resync-database-credentials`: copies the login that expires last into the tenant's Secret | mutates existing |
+| `copy-database-certificate` | `DatabaseRole`s `*-direct` in `postgres` with `baukit.dev/credentials-namespace`, empty `platform-db-*-direct` Secrets and the ConfigMap of `resync-database-credentials`: copies a renewed client certificate into the tenant's Secret | mutates existing |
+| `protect-platform-database-credentials` | Secrets, Roles and RoleBindings named `platform-db-*` in tenants: only platform Flux, `system:masters` and kube-system controllers create or delete them, and only Kyverno writes the password | Deny |
+| `resync-database-credentials` | ConfigMaps `platform-db-*` in `postgres`: changes a value every hour, which repeats a copy that Kyverno missed | mutates existing |
 | `restrict-tenant-container-max` | Namespaces: the `baukit.dev/container-max-memory` annotation is a quantity between 256Mi and 8Gi, and a namespace's own service accounts cannot change it | Deny |
 | `require-emptydir-sizelimit` | tenant Pods: every `emptyDir` sets `sizeLimit` | Deny |
 | `require-ephemeral-storage` | tenant Pods: every container requests and limits `ephemeral-storage` | Deny |

@@ -1,0 +1,29 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: platform-db-new-owner
+  namespace: postgres
+  labels:
+    baukit.dev/database-credentials: resync
+data:
+  turn: odd
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: platform-db-shop-owner
+  namespace: postgres
+  labels:
+    baukit.dev/database-credentials: resync
+data:
+  turn: even
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: platform-db-news-owner
+  namespace: postgres
+  labels:
+    baukit.dev/database-credentials: resync
+data:
+  turn: odd

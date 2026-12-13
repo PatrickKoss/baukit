@@ -91,6 +91,12 @@ backing:
     # namespace, created outside this release; the URL comes from its
     # <clusterName>-app Secret.
     mode: ""
+    # Secret with the database login in its keys username and password, for
+    # shared mode or your own PostgreSQL. Every process reads both as files and
+    # follows a rotation without a restart. <PREFIX>__DATABASE__URL then
+    # carries no user and no password. Needs secretDelivery: files.
+    passwordSecretRef:
+      name: ""
     shared:
       namespace: postgres
       clusterName: postgres-cluster
@@ -105,6 +111,12 @@ backing:
       directUrlSecretRef:
         name: ""
         key: uri
+      # Secret with a client certificate in its keys username, tls.crt and tls.key. The processes
+      # that use directUrlSecretRef then log in with it instead of a password. The API keeps its
+      # password, and so does a listener inside the API, because PgBouncer cannot pass a
+      # certificate on. Needs directUrlSecretRef and secretDelivery: files.
+      clientCertificateSecretRef:
+        name: ""
     dedicated:
       # Defaults to <release>-postgres.
       clusterName: ""

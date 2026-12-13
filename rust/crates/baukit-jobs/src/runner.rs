@@ -126,7 +126,10 @@ pub struct WorkerConfig {
     pub worker_id: String,
     /// Static queue identifier used for telemetry.
     pub queue: &'static str,
-    /// Maximum number of concurrently running attempts.
+    /// Maximum number of concurrently running attempts. Keep it below the size of the
+    /// connection pool, and one lower still when [`crate::spawn_enqueue_listener`] uses
+    /// that pool. A handler can hold a connection while it runs, and the runner needs one
+    /// to renew leases.
     pub concurrency: usize,
     /// First delay after an empty claim or a store error. Empty claims double
     /// it up to [`Self::idle_poll_max`]; a claim or a wake-up resets it.
@@ -163,7 +166,7 @@ impl Default for WorkerConfig {
         Self {
             worker_id: format!("worker-{}", Uuid::now_v7()),
             queue: "default",
-            concurrency: 5,
+            concurrency: 4,
             poll_interval: Duration::from_millis(250),
             idle_poll_max: Duration::from_secs(5),
             lease_duration: Duration::from_secs(60),

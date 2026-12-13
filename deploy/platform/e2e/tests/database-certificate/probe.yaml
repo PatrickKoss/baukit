@@ -1,0 +1,83 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-shared-postgres
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: certificate-probe
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: postgres
+      ports:
+        - {protocol: TCP, port: 5432}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: certificate-probe
+  labels:
+    app.kubernetes.io/name: certificate-probe
+    app.kubernetes.io/part-of: e2e
+    baukit.dev/process: probe
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 1200
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: certificate-probe
+        baukit.dev/postgres-client: "true"
+    spec:
+      restartPolicy: Never
+      terminationGracePeriodSeconds: 0
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 26
+        runAsGroup: 26
+        fsGroup: 26
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: psql
+          image: PROBE_IMAGE
+          command: [bash, /probe/probe.sh]
+          env:
+            - {name: TENANT, value: TENANT_LETTER}
+            - {name: OTHER_TENANT, value: OTHER_LETTER}
+            - {name: HOME, value: /tmp}
+            - {name: PGSSLMODE, value: require}
+            - {name: PGCONNECT_TIMEOUT, value: "3"}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi, ephemeral-storage: 16Mi}
+            limits: {cpu: 200m, memory: 128Mi, ephemeral-storage: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: certificate, mountPath: /certificate, readOnly: true}
+            - {name: foreign, mountPath: /foreign, readOnly: true}
+            - {name: password, mountPath: /password, readOnly: true}
+            - {name: probe, mountPath: /probe, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: certificate
+          secret:
+            secretName: platform-db-e2e-cert-TENANT_LETTER-direct
+        - name: foreign
+          secret:
+            secretName: foreign-certificate
+        - name: password
+          secret:
+            secretName: platform-db-e2e-cert-TENANT_LETTER-owner
+        - name: probe
+          configMap:
+            name: certificate-probe
+        - name: tmp
+          emptyDir: {medium: Memory, sizeLimit: 8Mi}

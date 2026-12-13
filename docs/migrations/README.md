@@ -128,6 +128,11 @@ crates and packages your product uses.
 
     The platform ships none of these kinds. Read each policy and delete what you did not create yourself.
     Then reconcile the objects that platform Flux applies in that namespace.
+27. On a shared cluster, the chart gives a worker with `backing.postgres.shared.directUrlSecretRef` a pool of 5
+    connections. A product that sets its own pool keeps it. Set `WORKER__CONCURRENCY` to at most 4, or the
+    runner can lose its leases. `postgres-cluster` restarts once for `max_connections: 175`, so update it
+    before the app. Then run `deploy/platform/lint/connection_budget.py` on the rendered release, with the
+    live one as `--from-app`. See "Connection budget" in `deploy/platform/postgres-cluster/README.md`.
 
 ## Upgrading 0.34 to the next release
 

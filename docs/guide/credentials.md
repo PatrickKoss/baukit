@@ -47,9 +47,11 @@ names an alert. "Overlap" means that the old and the new value both work for a w
 
 | Credential | Who rotates it, how often | Overlap | After a leak |
 |---|---|---|---|
-| Database password of a shared cluster, in `<APP>__DATABASE__URL` or `database.credentials` | By hand, in the Secret of the role and in `<app>-runtime` | No. New connections fail between the two changes. Open connections go on until `max_lifetime`. | Change it, then end the open sessions of the role with `pg_terminate_backend`. |
+| Database login of a shared cluster, Secret `platform-db-<name>-owner` | CloudNativePG, each of two logins about every 23 days. Kyverno copies the one that expires last. | Yes. The pods move to the other login while the old one still works. | [Rotate both logins](../../deploy/platform/components/tenant-database/README.md#rotate-now), then end the open sessions of the leaked one with `pg_terminate_backend`. |
+| Database password in `<APP>__DATABASE__URL`, or a role that you manage yourself | By hand, in the role and in `<app>-runtime` | No. New connections fail between the two changes. Open connections go on until `max_lifetime`. | Change it, then end the open sessions of the role with `pg_terminate_backend`. |
 | Database password of a dedicated cluster, Secret `<app>-postgres-app` | By hand. CloudNativePG creates it and does not rotate it. | No, as above | As above |
-| Database client certificate, `database.credentials.method: client_certificate` | Whoever issues it. `BaukitCredentialExpiring` fires when less than 5 % of its lifetime is left. | Yes, until the old one expires | Issue a new one. The old one works until it expires, unless the role loses its login. |
+| Database client certificate of a shared cluster, Secret `platform-db-<name>-direct` | CloudNativePG, 72 hours before its 168 hours end. Kyverno copies it. `BaukitCredentialExpiring` fires when less than 25 % is left. | Yes, until the old one expires | [Cut the login off](../../deploy/platform/components/tenant-database-certificate/README.md#a-leaked-key). CloudNativePG has no revocation list. |
+| Another database client certificate, `database.credentials.method: client_certificate` | Whoever issues it. It must [renew with at least a third of the lifetime left](#renew-client-certificates-early-enough). | Yes, until the old one expires | Issue a new one. The old one works until it expires, unless the role loses its login. |
 | Rate-limit Redis login, in `<APP>__RATE_LIMIT__REDIS_URL` or `rate_limit.redis_credentials` | By hand | Yes on `redis-ha` with the ACL component, with two passwords for one user. The dedicated and the shared Redis have no password. | Remove the old password from the ACL. |
 | Redis client certificate, Secret `redis-client`, with `rate_limit.redis_credentials.method: client_certificate` | cert-manager, 24 hours before the end of 72 hours in the [example](../../deploy/platform/redis-ha/README.md#giving-a-tenant-a-certificate). `BaukitCredentialExpiring` fires when it was not replaced. | Yes, until the old one expires | Nobody can revoke it. Remove the user from the ACL, see [When a certificate leaks](../../deploy/platform/redis-ha/README.md#when-a-certificate-leaks). |
 | OAuth client secrets for the browser session, MCP introspection, account deletion and the platform client | By hand | It depends on the provider. See the [table](auth.md#authenticate-to-the-provider-and-rotate-the-credential). | Create a new one, deploy it and delete the old one at the provider. `BaukitIdentityProviderUnavailable` fires when the provider refuses the service. |
@@ -100,7 +102,8 @@ publishes to crates.io and npm through trusted publishing and stores no registry
 | DNS or account credentials of the ACME issuer | By hand, in your overlay | It depends on the provider | Revoke them at the provider. |
 | Certificates between the Barman plugin and CloudNativePG | cert-manager, 15 days before the end of 90 days | Yes | Delete their Secrets. |
 | Server, client and replication certificates of a PostgreSQL cluster | CloudNativePG, 7 days before the end of 90 days | Yes | Delete their Secrets. The operator issues new ones. |
-| Passwords of database roles, `product-db-credentials` and one per product | By hand. PostgreSQL has one password per role. | No | Change the Secret of the role and that of the client. |
+| Passwords of the two logins per product, Secrets `<name>-owner-a-password` and `-b-password` in `postgres` | CloudNativePG, about every 23 days each | Yes, between the two logins | [Rotate both](../../deploy/platform/components/tenant-database/README.md#rotate-now), the one that the copy does not hold first. |
+| Passwords of `product-db-credentials` and `keycloak-db-credentials` | By hand. PostgreSQL has one password per role. | No | Change the Secret of the role and that of the client. |
 | Object store keys, `postgres-backup-credentials`, `rustfs-root` | By hand | It depends on the store. The RustFS of the platform uses one root login. | Change them and check the bucket. Whoever has them reads the database backups. |
 | Redis passwords, Secret `redis-ha-acl` | By hand, see the [README](../../deploy/platform/redis-ha/README.md#changing-users-without-a-restart) | Yes, with two passwords per user. [BaukitRedisAclLoadFailing](../runbooks/platform/redis-acl-load-failing.md) fires when Redis refuses the file. | Remove the old password. The connections of a changed user close. |
 | Redis server certificate, Secret `platform-redis/redis-server-tls` | cert-manager, 30 days before the end of 90 days. Redis loads it without a restart. [BaukitRedisCertificateLoadFailing](../runbooks/platform/redis-certificate-load-failing.md) fires when it cannot. | Yes | Delete its Secret for a new key. Nobody can revoke the old one, so someone in the path can pose as Redis until it expires. |
@@ -114,6 +117,21 @@ publishes to crates.io and npm through trusted publishing and stores no registry
 | PostHog, `posthog-secrets` and `posthog-object-storage` | By hand. Needs a restart. | No | Change the passwords. A new `posthog-secret` ends every PostHog session. |
 
 The scripts for the local cluster make random passwords for it and keep them in one file with mode `0600`.
+
+## Renew client certificates early enough
+
+`BaukitCredentialExpiring` watches the client certificates that a process loads for PostgreSQL and Redis. It fires
+when less than 25 % of the lifetime is left, or less than 5 % when the lifetime is shorter than a day. Renew such a
+certificate with at least a third of its lifetime left. Otherwise the alert fires in every cycle.
+
+cert-manager's default does that. CloudNativePG's default does not: a `DatabaseRole` with `clientCertificate` and no
+further settings gets 90 days and a renewal 7 days before the end. Set both values:
+
+```yaml
+clientCertificate:
+  duration: 168h
+  renewBefore: 72h
+```
 
 ## After a leak
 

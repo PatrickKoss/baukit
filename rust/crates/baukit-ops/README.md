@@ -159,9 +159,15 @@ After the budget (60 s by default, `startup.budget` in config) it returns
 `StartupError::BudgetExhausted` with the last error. Keep the budget inside the startup probe window.
 
 Migration binaries call `baukit_ops::connect_for_migrations(&database, config.startup.budget)`. It
-retries the same way and opens a single-connection pool that keeps `lock_timeout` but drops
-`statement_timeout` and `idle_in_transaction_session_timeout`, so a long migration step is not
-cancelled at the request limit. Run the migrator on the returned pool.
+retries the same way and opens a single-connection pool that keeps `lock_timeout` and turns
+`statement_timeout` and `idle_in_transaction_session_timeout` off, also when the role or the database
+sets them, so a long migration step is not cancelled at the request limit. Run the migrator on the
+returned pool.
+
+If another role owns the database and the login may act as it, that pool runs as the owner. A
+migration under one of two logins that take turns then leaves tables that the other login may alter.
+A superuser stays itself. Give the migration a direct URL, because a pooler in transaction mode
+spreads one session over several server connections.
 
 Both use `baukit_resilience::startup::retry_within`, the shared loop, and log each retry with
 `tracing`. `StartupError` and `RetryAttempt` are re-exported here.

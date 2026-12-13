@@ -20,6 +20,20 @@ const MIGRATION_CONNECTIONS: u32 = 1;
 const TOO_MANY_CONNECTIONS: &str = "53300";
 const CANNOT_CONNECT_NOW: &str = "57P03";
 const ADMIN_SHUTDOWN: &str = "57P01";
+/// Servers before PostgreSQL 16 know no `SET` privilege on a role, only membership.
+const ACT_AS_DATABASE_OWNER: &str = "
+    SELECT set_config('role', owner.rolname, false)
+    FROM pg_database
+    JOIN pg_roles AS owner ON owner.oid = pg_database.datdba
+    JOIN pg_roles AS login ON login.rolname = session_user
+    WHERE pg_database.datname = current_database()
+      AND owner.oid <> login.oid
+      AND NOT login.rolsuper
+      AND pg_has_role(
+            login.oid,
+            owner.oid,
+            CASE WHEN current_setting('server_version_num')::int >= 160000 THEN 'SET' ELSE 'MEMBER' END
+          )";
 
 /// Connects a pool like [`crate::connect_pool`], retrying transient failures
 /// within `budget`.
@@ -55,9 +69,16 @@ pub async fn connect_with_backoff(
 /// Connects a single-connection pool for a migration binary, retrying like
 /// [`connect_with_backoff`].
 ///
-/// The session keeps the configured `lock_timeout` but not the
-/// `statement_timeout` or `idle_in_transaction_session_timeout`, so a long
-/// migration step is not cancelled at the request-sized limit.
+/// The session keeps the configured `lock_timeout` and turns
+/// `statement_timeout` and `idle_in_transaction_session_timeout` off, also
+/// when the role or the database sets them, so a long migration step is not
+/// cancelled at the request-sized limit.
+///
+/// When another role owns the database and the login may act as it, the
+/// session does, as after `SET ROLE`. Two logins that take turns then create
+/// objects with one owner. A superuser stays itself. Use a direct connection:
+/// a pooler in transaction mode spreads the session over several server
+/// connections.
 ///
 /// # Errors
 ///
@@ -69,7 +90,15 @@ pub async fn connect_for_migrations(
     let pool = PgPoolOptions::new()
         .max_connections(MIGRATION_CONNECTIONS)
         .min_connections(0)
-        .acquire_timeout(config.acquire_timeout);
+        .acquire_timeout(config.acquire_timeout)
+        .after_connect(|connection, _| {
+            Box::pin(async move {
+                sqlx::query(ACT_AS_DATABASE_OWNER)
+                    .execute(connection)
+                    .await
+                    .map(drop)
+            })
+        });
     retry_within(
         DEPENDENCY,
         budget,
@@ -108,10 +137,14 @@ fn log_retry(retry: &RetryAttempt<'_, sqlx::Error>) {
 
 fn migration_connect_options(config: &DatabaseConfig) -> Result<PgConnectOptions, sqlx::Error> {
     let options = LoginSource::new(config)?.options()?;
-    Ok(options.options([(
-        "lock_timeout",
-        format!("{}ms", config.lock_timeout.as_millis()),
-    )]))
+    Ok(options.options([
+        (
+            "lock_timeout",
+            format!("{}ms", config.lock_timeout.as_millis()),
+        ),
+        ("statement_timeout", "0".to_owned()),
+        ("idle_in_transaction_session_timeout", "0".to_owned()),
+    ]))
 }
 
 #[cfg(test)]
