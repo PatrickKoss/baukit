@@ -286,8 +286,9 @@ pub trait SuiteLinkStore: Send + Sync + 'static {
         lease: &DeliveryLease,
         now: Timestamp,
     ) -> impl Future<Output = Result<(), SuiteStoreError>> + Send;
-    /// Finishes the leased job without a delivery and stores [`SUITE_DELIVERY_WITHHELD`] on its
-    /// row, in one transaction. The link stays unchanged.
+    /// Finishes the leased job without a delivery and stores
+    /// [`crate::domain::SUITE_DELIVERY_WITHHELD`] on its row, in one transaction. The link stays
+    /// unchanged.
     fn withhold_delivery(
         &self,
         lease: &DeliveryLease,
