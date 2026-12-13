@@ -12,7 +12,7 @@ spec:
     through the component's metrics Service and ServiceMonitor, all under the tenant's Kyverno policies
     and default-deny. On the shared postgres-cluster, a tenant owner from components/tenant-database
     reaches its own database and pg_hba rejects it on another tenant's database and on postgres. The
-    owner has connection limit 25, and through the pooler its session gets the role's timeouts even when
+    owner has connection limit 30, and through the pooler its session gets the role's timeouts even when
     the client asks for another statement_timeout in its startup options.
   timeouts:
     exec: 25m
@@ -158,7 +158,7 @@ spec:
                             done
                             printf 'own database: %s\n' "\$out"
                             limit="\$(psql -XtAq -v ON_ERROR_STOP=1 -d e2e_iso_a -c 'select rolconnlimit from pg_roles where rolname = current_user')"
-                            [ "\$limit" = 25 ] || { printf 'owner connection limit is %s, not 25\n' "\$limit"; exit 1; }
+                            [ "\$limit" = 30 ] || { printf 'owner connection limit is %s, not 30\n' "\$limit"; exit 1; }
                             # The owner sets its own timeouts directly, as components/tenant-database/README.md shows.
                             psql -XtAq -v ON_ERROR_STOP=1 -d e2e_iso_a \
                               -c "ALTER ROLE CURRENT_USER SET statement_timeout = '29s'" \

@@ -23,7 +23,7 @@ spec:
             content: |
               set -eu
               kubectl wait clusterissuer redis-ca --for=condition=Ready --timeout=1m
-              kubectl apply -k instance
+              kubectl apply --server-side -k instance >/dev/null
               kubectl -n e2e-redis-tls wait certificate redis-server --for=condition=Ready --timeout=2m
               kubectl -n e2e-redis-tls rollout status statefulset/redis --timeout=5m
               kubectl apply -f client.yaml
