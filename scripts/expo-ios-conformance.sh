@@ -9,7 +9,6 @@ RESULT_FILE=Documents/conformance-result.txt
 # The port a debug build asks for its JavaScript.
 METRO_PORT=8081
 BUNDLE_SECONDS=600
-SYSTEM_LOG_SPAN=15m
 EXPO_IOS_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 EXPO_IOS_QA_SCRIPTS="$EXPO_IOS_SCRIPTS/../templates/mobile/mobile/scripts/qa"
 # shellcheck source=scripts/expo-conformance.sh
@@ -60,13 +59,6 @@ expo_ios_check_crashes() {
     "$app_id" "$simulator_udid" "$artifacts/launched" "$artifacts"
 }
 
-# What iOS logged about the app and its notifications.
-expo_ios_save_system_log() {
-  xcrun simctl spawn "$simulator_udid" log show --last "$SYSTEM_LOG_SPAN" --info --style compact --predicate \
-    "process == 'usernotificationsd' OR subsystem BEGINSWITH 'com.apple.UserNotifications' OR eventMessage CONTAINS '$app_id'" \
-    >"$artifacts/system.log" 2>&1
-}
-
 expo_ios_cleanup() {
   local status=$?
   trap - EXIT
@@ -75,7 +67,6 @@ expo_ios_cleanup() {
     if ((status != 0)); then
       xcrun simctl io "$simulator_udid" screenshot "$artifacts/failure.png" >/dev/null 2>&1 || true
       if [[ -f "$artifacts/launched" ]]; then expo_ios_check_crashes || true; fi
-      expo_ios_save_system_log || true
     fi
     xcrun simctl shutdown "$simulator_udid" >/dev/null 2>&1 || true
     xcrun simctl delete "$simulator_udid" >/dev/null 2>&1 || true
