@@ -1452,6 +1452,7 @@ jobs:
         with:
           name: expo-sqlite-ios-failure
           if-no-files-found: warn
+          include-hidden-files: true
           retention-days: 7
           path: |
             examples/expo-sqlite-conformance/artifacts/
@@ -1617,6 +1618,7 @@ jobs:
         with:
           name: expo-notifications-ios-failure
           if-no-files-found: warn
+          include-hidden-files: true
           retention-days: 7
           path: |
             examples/expo-notifications-conformance/artifacts/

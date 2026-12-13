@@ -30,6 +30,7 @@ case "$1" in
   erase) rm -rf "$container" ;;
   get_app_container) [[ -d "$container" ]] && echo "$container" ;;
   launch) exec start-app "$APP_RESULT" ;;
+  spawn) echo "usernotificationsd: TEST LOG" ;;
 esac
 """
 
@@ -320,6 +321,7 @@ class NotificationsRunTest(ExpoIosTestCase):
 
         self.assertEqual(result.returncode, 1)
         self.assertIn(mismatch, result.stderr)
+        self.assertIn("TEST LOG", (self.artifacts / "system.log").read_text(encoding="utf-8"))
         self.assert_stopped()
 
     def test_another_maestro_version_fails_before_the_build(self) -> None:
