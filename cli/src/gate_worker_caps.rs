@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
+use crate::gate_remote::RemoteStep;
+
 /// Tool variables the strict gate sets to each lane's core share.
 pub const WORKER_VARIABLES: [&str; 8] = [
     "BAUKIT_GATE_WORKERS",
@@ -40,11 +42,17 @@ pub struct GateManifest {
         skip_serializing_if = "Option::is_none"
     )]
     pub nextest_threads: Option<i64>,
+    /// Steps that may run on another host while this one is busy; none without it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub remote: BTreeMap<String, RemoteStep>,
 }
 
 impl GateManifest {
     pub fn is_empty(&self) -> bool {
-        self.worker_caps.is_empty() && !self.compiler_cache && self.nextest_threads.is_none()
+        self.worker_caps.is_empty()
+            && !self.compiler_cache
+            && self.nextest_threads.is_none()
+            && self.remote.is_empty()
     }
 
     /// # Errors
@@ -110,9 +118,13 @@ mod tests {
     }
 
     #[test]
-    fn the_rust_settings_survive_a_round_trip() {
+    fn the_other_settings_survive_a_round_trip() {
         assert!(gate("").is_empty());
-        for source in ["compiler-cache = true\n", "nextest-threads = 12\n"] {
+        for source in [
+            "compiler-cache = true\n",
+            "nextest-threads = 12\n",
+            "[remote.rust-tests]\nmemory-gib = 12\n",
+        ] {
             let gate = gate(source);
             assert!(gate.validate().is_ok(), "{source}");
             assert!(!gate.is_empty(), "{source}");
