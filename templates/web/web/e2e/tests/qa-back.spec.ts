@@ -5,8 +5,8 @@ import { qaConfig } from '../qa.config';
 import { openRoute, stubApi } from './qa';
 
 interface BackStep {
-  /** Accessible name of the link or button to press. */
-  readonly press?: string;
+  /** Accessible name of the control to press, or each one in order when the first opens a menu. */
+  readonly press?: string | readonly string[];
   /** Address to load instead, as a link from another app does. */
   readonly open?: string;
   readonly screen: string;
@@ -62,9 +62,15 @@ async function expectVisit(page: Page, visit: Visit): Promise<void> {
     .toBe(visit.scrollY);
 }
 
-async function press(page: Page, name: string): Promise<void> {
-  const named = { name, exact: true } as const;
-  await page.getByRole('link', named).or(page.getByRole('button', named)).first().click();
+async function press(page: Page, names: string | readonly string[]): Promise<void> {
+  for (const name of [names].flat()) {
+    const named = { name, exact: true } as const;
+    const control = page
+      .getByRole('link', named)
+      .or(page.getByRole('button', named))
+      .or(page.getByRole('menuitem', named));
+    await control.first().click();
+  }
 }
 
 async function walk(page: Page, row: BackRow): Promise<readonly Visit[]> {

@@ -36,5 +36,14 @@
     "steps": [],
     "back": [],
     "button": { "press": "Back to items", "screen": "/" }
+  },
+  {
+    "name": "from the settings",
+    "start": "/",
+    "steps": [
+      { "press": "Workspace", "screen": "/#items-title" },
+      { "press": {% if context.auth_enabled %}["Profile", "App settings"]{% else %}"App settings"{% endif %}, "screen": "/?page=settings" }
+    ],
+    "back": ["/#items-title", "/"]
   }
 ]

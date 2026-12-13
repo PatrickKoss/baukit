@@ -36,6 +36,7 @@ cargo run --manifest-path cli/Cargo.toml --bin baukit -- doctor
 | `baukit generate release-age-excludes` | Prints the pnpm `minimumReleaseAgeExclude` blocks for a fresh `@baukit/*` pin. |
 | `baukit check [RULE...]` | Runs the shared code rules. |
 | `baukit policy check` | Runs the Kyverno policies offline over the product's chart renders and GitOps overlays. |
+| `baukit release check` | Asks the registry for the digests the GitOps overlays pin and compares the Baukit version of the product images with the chart. See [`baukit release check`](#baukit-release-check). |
 | `baukit compliance oscal` | Renders `compliance/oscal/component-definition.json` from `compliance/controls.toml`. |
 | `baukit compliance render` | Writes the TOM document, control matrix, ASVS checklist, OSCAL JSON and the documents from `data-inventory.toml`. See [Compliance](compliance.md). |
 | `baukit compliance inventory init` | Writes an unclassified `data-inventory.toml` with every migrated table and column. Refuses to overwrite one. See [Compliance](compliance.md). |
@@ -48,7 +49,7 @@ cargo run --manifest-path cli/Cargo.toml --bin baukit -- doctor
 | `baukit observe alerts\|query\|runbook\|trace\|triage` | Read-only, redacted queries against Alertmanager, Prometheus, Loki and Tempo, driven by the runbooks' `triage` blocks. See [`baukit observe`](#baukit-observe). |
 | `baukit architecture` | Renders `docs/architecture.md` from the product's files. See [`baukit architecture`](#baukit-architecture). |
 
-`new`, `doctor`, `generate`, `compliance`, `evidence` and `keys` exit 0 on success and 1 on any error. `check` and
+`new`, `doctor`, `generate`, `release`, `compliance`, `evidence` and `keys` exit 0 on success and 1 on any error. `check` and
 `policy check` have their own exit codes, listed below. `models check` exits 1 on a wrong verdict and
 `models trace` on a rejected trace; both exit 2 when they cannot run; the
 [models README](../../models/README.md#collecting-traces-from-several-processes) has the merge and split rules.
@@ -392,6 +393,33 @@ forms. The [quality gates guide](quality-gates.md) shows where the gate runs the
   treats only the lines that change as pins, so a literal that happens to equal the release
   version, like a `Cargo.lock` fixture entry, is never a pin.
 
+## `baukit release check`
+
+```sh
+baukit release check [--root DIR] [--baukit-root DIR] [--overlay NAME] [--between-releases]
+```
+
+It renders the overlays under `deploy/gitops/`, or only the one `--overlay` names, and looks up every
+image in the registry with `docker buildx imagetools`. `--baukit-root` and the tools work as in
+`baukit policy check`. It fails when:
+
+- the registry has no image with a pinned digest,
+- a product image, named `<app>-<process>`, has no digest, the placeholder digest of the template, or
+  no label `dev.baukit.version`,
+- that label differs from the version of the `baukit-app` chart the overlay installs, or
+- the registry cannot be reached or does not answer within a minute.
+
+`baukit generate dockerfile` writes the label into every image that runs. An image without it comes
+from an older Dockerfile. Generate the file again and release.
+
+`--between-releases` is for hosted CI on a commit that is no release. There a registry that the runner
+cannot reach skips the check and prints that it did. A missing pin and an image that is older than the
+chart are printed too, because a Baukit upgrade changes the chart version before the next release
+builds the images. A digest that the registry does not have still fails.
+
+Products call it through `scripts/check-release.sh`, which fetches the pinned Baukit version and its
+tools. See [Release and promote](deploying.md#release-and-promote).
+
 ## `baukit policy check`
 
 ```sh
@@ -412,8 +440,9 @@ policy sets the CLI embeds:
   still runs those, and the first output line names them.
 - the bundle checks from `deploy/platform/lint/ci-policies/bundle/`: a PodDisruptionBudget for
   every Deployment or StatefulSet with more than one replica or an HPA with `maxReplicas` above 1,
-  a NetworkPolicy with an ingress or egress rule for every workload, and Service and HPA selectors
-  that hit a workload in the render.
+  a NetworkPolicy with an ingress or egress rule for every workload, Service and HPA selectors that
+  hit a workload in the render, and a backup for stored data. See
+  [Backups of stored data](#backups-of-stored-data).
 
 The bundle lands in a namespace labelled like a production tenant (`components/tenant` plus
 `baukit.dev/environment: production`). Image tags in a chart render get a placeholder digest as a
@@ -437,7 +466,8 @@ Most cluster policies select tenant namespaces by the label `baukit.dev/tenant: 
 has to know which namespaces carry it:
 
 - When the overlay renders the Namespace object, its labels decide. Without the tenant label, the
-  tenant policies and the bundle checks skip the namespace, and a note says so.
+  tenant policies and the bundle checks skip the namespace, and a note says so. The backup check still
+  runs, because data needs a backup in every namespace.
 - Otherwise the namespace counts as a tenant, the stricter reading. A note says so when no
   `baukit-app` release installs into it.
 - `baukit-check.toml` can name a namespace that is no tenant:
@@ -448,6 +478,42 @@ has to know which namespaces carry it:
   ```
 
   The policies without a tenant selector still run on it, and a note names it on every run.
+
+### Backups of stored data
+
+The bundle check `bundle-backup` fails for an object that stores data and shows no backup:
+
+| Object | What counts as a backup |
+| --- | --- |
+| CNPG `Cluster` | An enabled plugin with `isWALArchiver: true`, and a `ScheduledBackup` with `method: plugin` that names the cluster and that plugin and is not suspended |
+| `PersistentVolumeClaim`, `StatefulSet` with `volumeClaimTemplates` | The annotation `baukit.dev/backup: cronjob/<name>`, where the render holds that CronJob and it is not suspended |
+| `Bucket`, `BucketClaim` or `ObjectBucketClaim` of any API group except Flux | The same annotation |
+
+The check reads manifests. It cannot tell whether the CronJob copies the volume, or whether a restore
+works. A volume that CNPG creates for a Cluster is in no render, so it needs no annotation. A bucket that
+no manifest declares, such as one named only in an environment variable, stays unchecked.
+
+Data that you can afford to lose opts out with a reason:
+
+```yaml
+metadata:
+  annotations:
+    baukit.dev/backup: none
+    baukit.dev/backup-reason: Test data. A seed Job recreates it.
+```
+
+`baukit.dev/backup: none` without a reason fails. To opt out a whole overlay, such as a testing
+environment, put both annotations into its `kustomization.yaml`:
+
+```yaml
+commonAnnotations:
+  baukit.dev/backup: none
+  baukit.dev/backup-reason: Test data. A seed Job recreates it.
+```
+
+kustomize also copies `commonAnnotations` into pod templates, so adding them restarts the pods once. Use
+a patch with a `target` to annotate only some objects. On the platform, the annotation on a Cluster also
+silences `BaukitCnpgBackupMissing` and `BaukitCnpgBackupStale`.
 
 ### What gets a note
 
@@ -499,7 +565,8 @@ baukit policy check --resources shop.yaml
 
 Each namespace in the file becomes one profile named after it, labelled like a production tenant.
 Objects without a namespace are left out with a note. Images are checked as they are, without the
-placeholder digest, and `--root` and `--baukit-root` are not read.
+placeholder digest, and `--root` and `--baukit-root` are not read. The backup check does not run on a
+dump, because a dump need not hold the ScheduledBackups and CronJobs.
 
 | Exit code | Meaning |
 | --- | --- |

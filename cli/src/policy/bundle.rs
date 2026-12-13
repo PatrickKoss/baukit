@@ -39,7 +39,8 @@ const BUILT_IN_GROUPS: [&str; 15] = [
     "scheduling.k8s.io",
 ];
 /// `(plural, kind)` for kinds a policy may list that a render need not contain.
-const KNOWN_KINDS: [(&str, &str); 17] = [
+const KNOWN_KINDS: [(&str, &str); 19] = [
+    ("clusters", "Cluster"),
     ("configmaps", "ConfigMap"),
     ("cronjobs", "CronJob"),
     ("daemonsets", "DaemonSet"),
@@ -55,6 +56,7 @@ const KNOWN_KINDS: [(&str, &str); 17] = [
     ("networkpolicies", "NetworkPolicy"),
     ("poddisruptionbudgets", "PodDisruptionBudget"),
     ("pods", "Pod"),
+    ("scheduledbackups", "ScheduledBackup"),
     ("services", "Service"),
     ("statefulsets", "StatefulSet"),
 ];
@@ -167,12 +169,16 @@ fn namespace_labels(
 }
 
 /// The bundle checks stand for rules of tenant namespaces, such as their default deny, and their
-/// policies select no namespace, so another namespace runs without them.
+/// policies select no namespace, so another namespace runs without them. Data needs a backup in any
+/// namespace, so the backup check runs on every render.
 pub fn apply_args(policies: &Policies, profile: &Profile, files: &ApplyFiles) -> Vec<String> {
     let path = |path: &Path| path.display().to_string();
     let mut args = vec!["apply".to_owned(), path(&policies.cluster_dir)];
     if profile.tenant {
         args.push(path(&policies.bundle_dir));
+    }
+    if profile.rendered {
+        args.push(path(&policies.backup_dir));
     }
     args.extend([
         "--resource".to_owned(),

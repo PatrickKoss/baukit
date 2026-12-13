@@ -275,11 +275,32 @@ spec:
               - ocirepositories
               - helmrepositories
             verbs: ["list", "watch"]
+          - apiGroups: [postgresql.cnpg.io]
+            resources: [clusters]
+            verbs: ["list", "watch"]
       customResourceState:
         enabled: true
         config:
           spec:
             resources:
+              # BaukitCnpgBackupMissing and BaukitCnpgBackupStale read the age and the opt-out of a
+              # cluster here, because a cluster without the backup plugin has no backup series.
+              - groupVersionKind:
+                  group: postgresql.cnpg.io
+                  version: v1
+                  kind: Cluster
+                metricNamePrefix: baukit_cnpg_cluster
+                metrics:
+                  - name: created_timestamp_seconds
+                    help: Creation time of a CNPG Cluster, labelled with its baukit.dev/backup annotation.
+                    each:
+                      type: Gauge
+                      gauge:
+                        path: [metadata, creationTimestamp]
+                    labelsFromPath:
+                      namespace: [metadata, namespace]
+                      cluster: [metadata, name]
+                      backup: [metadata, annotations, baukit.dev/backup]
               - groupVersionKind:
                   group: kustomize.toolkit.fluxcd.io
                   version: v1

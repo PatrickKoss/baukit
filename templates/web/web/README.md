@@ -47,6 +47,12 @@ The worker must never cache `/runtime-config.json`, so add `'/runtime-config.jso
 Run `pnpm build:sw:check` in CI to reject a missing or stale copy. When PWA support remains disabled,
 the check verifies that no copied artifact is present.
 
+## Settings
+
+`/?page=settings` is the settings page. `src/settings/settings-page.tsx` lists its groups. Their order and names follow `@baukit/preferences-core/settings`, and `src/settings/settings-page.test.tsx` fails when a shared group is missing, renamed or out of order. Put groups of your own between notifications and connections. Set a line of `APP` in that test to `true` when the app gets notifications, connections or sync, and it asks for the group.
+
+A choice applies at once. The browser keeps the appearance and the language in `localStorage`, without any account data, and `src/main.tsx` applies them before the first paint. `ACCENT_PRESETS` in `src/settings/accent-presets.ts` lists the colors. The first one and `ACCENT_SURFACES` must match `src/tokens.css`, and a test compares them.
+
 ## Content Security Policy
 
 `vite build` writes `dist/csp-template.txt` with `@baukit/csp` from `csp/origins.ts`. It holds a `'sha256-...'` source for every inline script and an `@NAME@` slot for every runtime origin, such as `@API_URL@`. `node csp/check-build.ts dist` then fails the build if any inline script lacks its hash. Scripts never get `'unsafe-inline'`. CSS and fonts ship as files, so `style-src` is `'self'` and the build fails when a stylesheet embeds a font as a `data:` URL. `frame-ancestors` is `'none'`, so no other site can frame the app.
@@ -65,14 +71,18 @@ docker build -f web/Dockerfile .
 
 The image is the same in every environment. nginx serves `dist/` as uid 101 on port 8080 with a read-only root; only `/tmp` and `/var/cache/nginx` need to be writable. `nginx/30-baukit-runtime.sh` runs before nginx starts. It checks every value listed in `nginx/runtime-values.conf`, then writes `/runtime-config.json` and the CSP header. A missing required value or one that is not a plain absolute URL stops the start with the variable's name in the log. Values must use https unless `BAUKIT_WEB_ALLOW_HTTP=true`.
 
-| Variable                       | Required                                         | JSON key         |
-| ------------------------------ | ------------------------------------------------ | ---------------- |
-| `BAUKIT_WEB_API_URL`           | yes                                              | `apiUrl`         |
-| `BAUKIT_WEB_ENVIRONMENT`       | no, the chart sets it to `deploymentEnvironment` | `environment`    |
-| `BAUKIT_WEB_POSTHOG_HOST`      | no                                               | `posthogHost`    |
-| `BAUKIT_WEB_MEDIA_ORIGIN`      | no                                               | `mediaOrigin`    |
-| `BAUKIT_WEB_SUITE_HUB_API_URL` | no                                               | `suiteHubApiUrl` |
-| `BAUKIT_WEB_POPUP_SIGN_IN`     | no, `true` when the app signs in through a popup | `popupSignIn`    |
+| Variable                        | Required                                         | JSON key           |
+| ------------------------------- | ------------------------------------------------ | ------------------ |
+| `BAUKIT_WEB_API_URL`            | yes                                              | `apiUrl`           |
+| `BAUKIT_WEB_ENVIRONMENT`        | no, the chart sets it to `deploymentEnvironment` | `environment`      |
+| `BAUKIT_WEB_POSTHOG_HOST`       | no                                               | `posthogHost`      |
+| `BAUKIT_WEB_MEDIA_ORIGIN`       | no                                               | `mediaOrigin`      |
+| `BAUKIT_WEB_SUITE_HUB_API_URL`  | no                                               | `suiteHubApiUrl`   |
+| `BAUKIT_WEB_IMPRINT_URL`        | no, the settings hide the link without it        | `imprintUrl`       |
+| `BAUKIT_WEB_PRIVACY_POLICY_URL` | no, the settings hide the link without it        | `privacyPolicyUrl` |
+| `BAUKIT_WEB_TERMS_URL`          | no, the settings hide the link without it        | `termsUrl`         |
+| `BAUKIT_WEB_ACCESSIBILITY_URL`  | no, the settings hide the link without it        | `accessibilityUrl` |
+| `BAUKIT_WEB_POPUP_SIGN_IN`      | no, `true` when the app signs in through a popup | `popupSignIn`      |
 {% if context.auth_oidc %}| `BAUKIT_WEB_OIDC_ISSUER` | yes | `oidcIssuer` |
 | `BAUKIT_WEB_OIDC_CLIENT_ID` | no | `oidcClientId` |
 | `BAUKIT_WEB_OIDC_AUDIENCE` | no | `oidcAudience` |

@@ -1,3 +1,5 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use baukit_audit::{
     AuditAction, Code, ConsentChange as AuditConsentChange, NoAuditEvents, TransactionalAuditEvents,
 };
@@ -6,8 +8,8 @@ use jiff_sqlx::{Timestamp as SqlxTimestamp, ToSqlx};
 use sqlx::{PgConnection, PgPool, Row, postgres::PgRow};
 
 use super::{
-    ConsentChange, ConsentDecision, ConsentError, ConsentRecord, ConsentSource, ConsentStore,
-    PolicyVersion, Purpose,
+    ConsentChange, ConsentDecision, ConsentError, ConsentPolicy, ConsentRecord, ConsentSource,
+    ConsentStore, PolicyVersion, Purpose,
 };
 
 /// Creates `consent_records` and the triggers that refuse `UPDATE` and `TRUNCATE`.
@@ -147,6 +149,95 @@ impl<A: TransactionalAuditEvents> ConsentStore for PostgresConsentStore<A> {
     }
 }
 
+/// Whether `policy` lets the product process data of one person for `purpose`, read on the
+/// caller's connection or transaction.
+///
+/// `accounts` lists every account name of that person. The latest decision among them counts. An
+/// exempt purpose is always permitted, and without a decision nothing else is.
+///
+/// # Errors
+///
+/// [`ConsentError::Store`] for a database error and [`ConsentError::Corrupt`] for a row that does
+/// not parse.
+pub async fn consent_permits(
+    connection: &mut PgConnection,
+    policy: &ConsentPolicy,
+    purpose: &Purpose,
+    accounts: &[&str],
+) -> Result<bool, ConsentError> {
+    if policy.exempt().contains(purpose) {
+        return Ok(true);
+    }
+    let accounts: Vec<((), &str)> = accounts.iter().map(|account| ((), *account)).collect();
+    let permitted = consent_permitted_subjects(connection, policy, purpose, &accounts).await?;
+    Ok(!permitted.is_empty())
+}
+
+/// [`consent_permits`] for many people in one query. `accounts` pairs the caller's key of a person
+/// with one account name, and a person with several accounts has several pairs. Returns the keys
+/// whose data may be processed.
+///
+/// # Errors
+///
+/// As [`consent_permits`].
+pub async fn consent_permitted_subjects<K: Clone + Ord>(
+    connection: &mut PgConnection,
+    policy: &ConsentPolicy,
+    purpose: &Purpose,
+    accounts: &[(K, &str)],
+) -> Result<BTreeSet<K>, ConsentError> {
+    if policy.exempt().contains(purpose) {
+        return Ok(accounts.iter().map(|(key, _)| key.clone()).collect());
+    }
+    let names: Vec<&str> = accounts.iter().map(|(_, account)| *account).collect();
+    let rows = sqlx::query(
+        "SELECT DISTINCT ON (account) \
+         id, account, purpose, decision, policy_version, source, recorded_at \
+         FROM consent_records WHERE account = ANY($1) AND purpose = $2 \
+         ORDER BY account, id DESC",
+    )
+    .bind(names)
+    .bind(purpose.as_str())
+    .fetch_all(connection)
+    .await
+    .map_err(store_error)?;
+    let mut latest = BTreeMap::new();
+    for row in &rows {
+        let account: String = row.try_get("account").map_err(store_error)?;
+        let id: i64 = row.try_get("id").map_err(store_error)?;
+        latest.insert(account, (id, record(row)?));
+    }
+    Ok(permitted_subjects(policy, purpose, accounts, &latest))
+}
+
+/// Keeps the newest decision of each person, by row id, and asks the policy about it.
+fn permitted_subjects<K: Clone + Ord>(
+    policy: &ConsentPolicy,
+    purpose: &Purpose,
+    accounts: &[(K, &str)],
+    latest: &BTreeMap<String, (i64, ConsentRecord)>,
+) -> BTreeSet<K> {
+    let mut decisions: BTreeMap<&K, &(i64, ConsentRecord)> = BTreeMap::new();
+    for (key, account) in accounts {
+        let Some(candidate) = latest.get(*account) else {
+            continue;
+        };
+        decisions
+            .entry(key)
+            .and_modify(|newest| {
+                if candidate.0 > newest.0 {
+                    *newest = candidate;
+                }
+            })
+            .or_insert(candidate);
+    }
+    decisions
+        .into_iter()
+        .filter(|(_, (_, record))| policy.permits(std::slice::from_ref(record), purpose))
+        .map(|(key, _)| key.clone())
+        .collect()
+}
+
 /// Deletes every consent record of `account`. Call it from the product's erasure transaction;
 /// the audit chain keeps the pseudonymous `consent_changed` entries.
 ///
@@ -162,4 +253,70 @@ pub async fn erase_consents(
         .execute(connection)
         .await?;
     Ok(result.rows_affected())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type TestResult = Result<(), ConsentError>;
+
+    fn decided(
+        id: i64,
+        decision: ConsentDecision,
+        version: &str,
+    ) -> Result<(i64, ConsentRecord), ConsentError> {
+        Ok((
+            id,
+            ConsentRecord {
+                purpose: Purpose::new("health")?,
+                decision,
+                policy_version: PolicyVersion::new(version)?,
+                source: ConsentSource::User,
+                recorded_at: Timestamp::UNIX_EPOCH,
+            },
+        ))
+    }
+
+    #[test]
+    fn the_newest_decision_among_a_persons_accounts_counts() -> TestResult {
+        let health = Purpose::new("health")?;
+        let policy = ConsentPolicy::new(
+            PolicyVersion::new("2")?,
+            BTreeSet::from([health.clone()]),
+            BTreeSet::new(),
+            BTreeSet::new(),
+        )?;
+        let latest = BTreeMap::from([
+            (
+                "old-grant".to_owned(),
+                decided(1, ConsentDecision::Granted, "2")?,
+            ),
+            (
+                "withdrawn".to_owned(),
+                decided(2, ConsentDecision::Withdrawn, "2")?,
+            ),
+            (
+                "new-grant".to_owned(),
+                decided(3, ConsentDecision::Granted, "2")?,
+            ),
+            (
+                "stale".to_owned(),
+                decided(4, ConsentDecision::Granted, "1")?,
+            ),
+        ]);
+        let accounts = [
+            (1, "old-grant"),
+            (1, "withdrawn"),
+            (2, "new-grant"),
+            (2, "withdrawn"),
+            (3, "stale"),
+            (4, "undecided"),
+        ];
+        assert_eq!(
+            permitted_subjects(&policy, &health, &accounts, &latest),
+            BTreeSet::from([2])
+        );
+        Ok(())
+    }
 }

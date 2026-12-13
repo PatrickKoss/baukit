@@ -8,6 +8,7 @@
 - Breaking: `PlatformConfig::receiver_secret`, `PlatformConfig::previous_receiver_secret` and the secrets `PlatformReceiver::new` takes are `LiveSecret`s. The receiver reads the pair on every request from one reload, so a rotation needs no restart. The previous secret may equal the current one, which is its value outside a rotation. An empty secret fails when the configuration loads.
 - Breaking: `HubClientConfig::client_auth` replaces `client_secret` and takes any `baukit_auth::client_auth::ClientAuth` but `none`. The old field sent the secret in the form, which is `client_secret_post`. The `platform` feature enables `baukit-auth/client-auth`. See `docs/migrations/oauth-client-auth.md`.
 - Breaking: `HubClientConfig::token` is a `LiveSecret`. Each request reads the current value, so a rotated service token needs no restart.
+- Breaking: `DeliveryAction::Withheld` is new, for an event the product holds back, for example because consent is missing. The outbox row ends `succeeded` with `last_error = 'suite_delivery_withheld'` (`SUITE_DELIVERY_WITHHELD`), `suite_deliveries_total` counts the outcome `withheld` and the link stays as it is. `SuiteDeliveryRunner::withhold` and `SuiteLinkStore::withhold_delivery` are new required methods. See `docs/migrations/withheld-suite-events.md`.
 - `PlatformOpenApi` documents the event envelope that `/platform/inbound` accepts and its size limit. The body schema was empty.
 
 ## [0.44.0] - 2026-12-12

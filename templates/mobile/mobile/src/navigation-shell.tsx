@@ -19,7 +19,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { AppRoute } from './routes';
 import { useTheme } from './theme';
 import { useTranslation } from 'react-i18next';
-import { blendColors } from '@baukit/ui-tokens';
+import { accentTint } from '@baukit/ui-tokens';
 
 function NavigationGlyph({
   active,
@@ -31,7 +31,7 @@ function NavigationGlyph({
     <Text
       style={{
         fontSize: size,
-        color: active ? theme.color.accent : theme.color.text,
+        color: active ? theme.color.accentText : theme.color.text,
       }}
     >
       {glyph}
@@ -73,9 +73,9 @@ function useNavigationTheme(): NavigationTheme {
     text: theme.color.text,
     muted: theme.color.muted,
     danger: theme.color.error,
-    activeBackground: blendColors(theme.color.accent, theme.color.surface, 0.14),
-    activeText: theme.color.accent,
-    ancestorText: theme.color.accent,
+    activeBackground: accentTint(theme.color.accent, theme.color.surface),
+    activeText: theme.color.accentText,
+    ancestorText: theme.color.accentText,
     border: theme.color.border,
     focus: theme.color.focus,
     spacing: theme.space.small,

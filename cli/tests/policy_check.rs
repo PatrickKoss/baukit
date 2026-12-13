@@ -593,3 +593,121 @@ fn policy_check_resources_dump_without_network_policies_fails() -> Result<()> {
     );
     Ok(())
 }
+
+/// Moves the testing overlay of the generated product to its own CNPG Cluster, as its README says.
+fn dedicated_postgres_product(parent: &Path) -> Result<(PathBuf, PathBuf)> {
+    let product = platform_product(parent)?;
+    let overlay = product.join("deploy/gitops/testing");
+    let kustomization = overlay.join("kustomization.yaml");
+    let text = fs::read_to_string(&kustomization)?;
+    fs::write(
+        &kustomization,
+        text.replacen(
+            "components:\n",
+            "components:\n  - backing/postgres-dedicated\n",
+            1,
+        ),
+    )?;
+    let component = overlay.join("backing/postgres-dedicated");
+    fs::write(
+        component.join("backup-credentials.enc.yaml"),
+        "apiVersion: v1\nkind: Secret\nmetadata: {name: policy-app-postgres-backup}\nstringData: {ACCESS_KEY_ID: 'ENC[AES256_GCM,data:ciphertext]'}\nsops: {mac: 'ENC[AES256_GCM,data:ciphertext]'}\n",
+    )?;
+    Ok((product, component.join("postgres.yaml")))
+}
+
+#[test]
+fn policy_check_dedicated_postgres_passes_until_its_scheduled_backup_is_gone() -> Result<()> {
+    let parent = tempfile::tempdir()?;
+    let (product, postgres) = dedicated_postgres_product(parent.path())?;
+    let (code, output) = policy_check(&product, &baukit_root())?;
+    assert_eq!(code, Some(0), "{output}");
+
+    let text = fs::read_to_string(&postgres)?;
+    let without: Vec<&str> = text
+        .split("\n---\n")
+        .filter(|document| !document.contains("kind: ScheduledBackup"))
+        .collect();
+    fs::write(&postgres, without.join("\n---\n"))?;
+    let (code, output) = policy_check(&product, &baukit_root())?;
+    assert_eq!(code, Some(1), "{output}");
+    let failure = output
+        .lines()
+        .find(|line| line.starts_with("FAIL "))
+        .context("a FAIL line")?;
+    assert!(
+        failure.starts_with(
+            "FAIL testing: bundle-backup: Cluster/policy-app-testing/policy-app-postgres: "
+        ),
+        "{output}"
+    );
+    for way_out in ["Add a ScheduledBackup", "baukit.dev/backup: none"] {
+        assert!(failure.contains(way_out), "{output}");
+    }
+    Ok(())
+}
+
+const STORAGE_WITHOUT_BACKUP: &str = "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: artifacts, namespace: shop}\nspec:\n  accessModes: [ReadWriteOnce]\n  resources: {requests: {storage: 1Gi}}\n---\napiVersion: postgresql.cnpg.io/v1\nkind: Cluster\nmetadata: {name: shop-postgres, namespace: shop}\nspec: {instances: 1, smartShutdownTimeout: 0, storage: {size: 1Gi}}\n";
+
+#[test]
+fn policy_check_common_annotations_opt_a_whole_overlay_out_of_backups() -> Result<()> {
+    let product = plain_product(STORAGE_WITHOUT_BACKUP)?;
+    let opt_out = |annotations: &str| {
+        fs::write(
+            product
+                .path()
+                .join("deploy/gitops/testing/kustomization.yaml"),
+            format!("{KUSTOMIZATION}{annotations}"),
+        )
+    };
+    let failures = |output: &str| -> Vec<String> {
+        output
+            .lines()
+            .filter_map(|line| line.strip_prefix("FAIL testing: bundle-backup: "))
+            .filter_map(|line| line.split(':').next().map(str::to_owned))
+            .collect()
+    };
+    let both = [
+        "Cluster/shop/shop-postgres",
+        "PersistentVolumeClaim/shop/artifacts",
+    ];
+    let (code, output) = policy_check(product.path(), &baukit_root())?;
+    assert_eq!(code, Some(1), "{output}");
+    let mut found = failures(&output);
+    found.sort_unstable();
+    assert_eq!(found, both, "{output}");
+
+    opt_out("commonAnnotations:\n  baukit.dev/backup: none\n")?;
+    let (code, output) = policy_check(product.path(), &baukit_root())?;
+    assert_eq!(code, Some(1), "{output}");
+    assert!(
+        output.contains("sets baukit.dev/backup: none without baukit.dev/backup-reason"),
+        "{output}"
+    );
+
+    opt_out(
+        "commonAnnotations:\n  baukit.dev/backup: none\n  baukit.dev/backup-reason: test data, the seed Job writes it again\n",
+    )?;
+    let (code, output) = policy_check(product.path(), &baukit_root())?;
+    assert_eq!(code, Some(0), "{output}");
+    Ok(())
+}
+
+#[test]
+fn policy_check_backups_matter_outside_tenants_but_not_in_a_dump() -> Result<()> {
+    let product = plain_product(STORAGE_WITHOUT_BACKUP)?;
+    fs::write(
+        product.path().join("baukit-check.toml"),
+        "[policy]\nnon-tenant-namespaces = [\"shop\"]\n",
+    )?;
+    let (code, output) = policy_check(product.path(), &baukit_root())?;
+    assert_eq!(code, Some(1), "{output}");
+    assert!(output.contains("FAIL testing: bundle-backup: "), "{output}");
+
+    let dump = product.path().join("live.yaml");
+    fs::write(&dump, STORAGE_WITHOUT_BACKUP)?;
+    let (_, output) = check_dump(&dump)?;
+    assert!(output.contains("policy check: shop passed "), "{output}");
+    assert!(!output.contains("bundle-backup"), "{output}");
+    Ok(())
+}

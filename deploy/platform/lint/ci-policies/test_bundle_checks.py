@@ -90,7 +90,9 @@ def apply(
         context = bundle_checks.write_context(
             [*objects, *(extra_context or [])], Path(work) / "context.json"
         )
-        code, output = run_command(bundle_checks.apply_command(resources, context))
+        code, output = run_command(
+            bundle_checks.apply_command(resources, context, bundle_checks.CNPG_CRDS)
+        )
     report = parse_report(output)
     if report is None:
         raise AssertionError(f"kyverno apply exited {code} without a report:\n{output}")
@@ -167,6 +169,23 @@ class SelectorTest(unittest.TestCase):
     def test_service_selecting_nothing_fails(self) -> None:
         results = apply([deployment(1), ALLOW, service({"app.kubernetes.io/name": "typo"})])
         self.assertEqual(results[("bundle-service-selector", "Service")], "fail")
+
+    def test_service_naming_a_cluster_passes_only_when_the_cluster_is_rendered(self) -> None:
+        database = {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
+            "metadata": {
+                "name": "api-postgres",
+                "namespace": "product",
+                "annotations": {"baukit.dev/backup": "none", "baukit.dev/backup-reason": "test"},
+            },
+            "spec": {"instances": 1},
+        }
+        for cluster, expected in (("api-postgres", "pass"), ("typo", "fail")):
+            with self.subTest(cluster=cluster):
+                metrics = service({"cnpg.io/cluster": cluster, "cnpg.io/podRole": "instance"})
+                results = apply([database, metrics])
+                self.assertEqual(results[("bundle-service-selector", "Service")], expected)
 
     def test_service_without_selector_is_not_checked(self) -> None:
         headless = copy.deepcopy(service(LABELS))

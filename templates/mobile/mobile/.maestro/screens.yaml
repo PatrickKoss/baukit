@@ -27,6 +27,10 @@ appId: ${APP_ID}
 {% endif %}- runFlow:
     file: shared/open-screen.yaml
     env:
+      SCREEN: /settings
+- runFlow:
+    file: shared/open-screen.yaml
+    env:
       SCREEN: /workspace/items
 - runFlow:
     file: shared/open-screen.yaml

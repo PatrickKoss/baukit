@@ -176,7 +176,8 @@ combined (mobile still runs `privacy-manifest.test.ts`, whose manifest differs).
 flavors run their tests with cargo-nextest and every ignored test, against one PostgreSQL server
 per fixture-gate run (named after `BAUKIT_FIXTURE_BUILD_NAME`), removed on exit or interrupt. The auth flavor
 adds `--worker` and ends with `scripts/mcp-remote-smoke.py`, which calls MCP over HTTP with a real
-Keycloak token. `make mcp-fixture-gate` runs only that flavor.
+Keycloak token. It also builds its backend images and starts the API image until `/readyz` answers,
+in a branch of its own beside the other checks. `make mcp-fixture-gate` runs only that flavor.
 
 The fixture scripts regenerate each product from scratch on every run, into
 `.generated-fixture/flavors/<flavor>`, `affected` and `native-android`.

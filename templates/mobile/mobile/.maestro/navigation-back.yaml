@@ -137,17 +137,48 @@ appId: ${APP_ID}
           notVisible:
             id: screen<.*>
           timeout: 30000
+      # from the settings: Back of the system
+      - stopApp
+      - runFlow:
+          file: shared/open-screen.yaml
+          env:
+            SCREEN: /
+      - tapOn: "Workspace"
+      - extendedWaitUntil:
+          visible:
+            id: screen</workspace/items>
+          timeout: 30000
+{% if context.auth_enabled %}      - tapOn: "Profile"
+{% endif %}      - tapOn: "App settings"
+      - extendedWaitUntil:
+          visible:
+            id: screen</settings>
+          timeout: 30000
+      - back
+      - extendedWaitUntil:
+          visible:
+            id: screen</workspace/items>
+          timeout: 30000
+      - back
+      - extendedWaitUntil:
+          visible:
+            id: screen</>
+          timeout: 30000
+      - back
+      - extendedWaitUntil:
+          notVisible:
+            id: screen<.*>
+          timeout: 30000
 {% if context.auth_enabled %}      # from a screen above the tabs: Back of the system
       - stopApp
       - runFlow:
           file: shared/open-screen.yaml
           env:
             SCREEN: /
-      - tapOn: "Profile"
-      - extendedWaitUntil:
-          visible:
-            id: screen</profile>
-          timeout: 30000
+      - runFlow:
+          file: shared/open-screen.yaml
+          env:
+            SCREEN: /profile
       - tapOn: "Delete profile"
       - extendedWaitUntil:
           visible:

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Copies the signed testing pins to deploy/gitops/production after verifying every signature.
+# Copies the signed testing pins to deploy/gitops/production after verifying every signature and,
+# with scripts/check-release.sh, every digest the production overlay pins.
 # Usage: scripts/promote.sh [--dry-run] [TAG]
 # TAG, when given, must be the tag testing pins, so a stale dispatch cannot promote by accident.
 # It refuses while the production overlay or a component it lists still holds REPLACE_ME.
@@ -23,7 +24,7 @@ source "$repo_root/scripts/gitops-git.sh"
 trap gitops_cleanup_key EXIT
 
 required=(git python3)
-[[ $dry_run == true ]] || required+=(cosign)
+[[ $dry_run == true ]] || required+=(cargo cosign docker)
 for command_name in "${required[@]}"; do
   command -v "$command_name" >/dev/null 2>&1 || {
     printf 'required command not found: %s\n' "$command_name" >&2
@@ -54,6 +55,10 @@ while IFS='=' read -r process pin; do
 done < <(python3 "$repo_root/scripts/gitops-pins.py" list "$repo_root/$testing_file")
 
 python3 "$repo_root/scripts/gitops-pins.py" copy "$repo_root/$testing_file" "$repo_root/$production_file"
+run bash "$repo_root/scripts/check-release.sh" --overlay production || {
+  git -C "$repo_root" restore -- "$production_file"
+  exit 1
+}
 if git -C "$repo_root" diff --quiet -- "$production_file"; then
   printf 'production already pins %s\n' "$tag"
   exit 0

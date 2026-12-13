@@ -12,7 +12,7 @@ use baukit_cli::{
     read_manifest,
 };
 
-const RELEASE_SET: [&str; 13] = [
+const RELEASE_SET: [&str; 14] = [
     "deploy/gitops/testing/release.yaml",
     "deploy/gitops/production/release.yaml",
     "deploy/cosign-signing-config.json",
@@ -20,6 +20,7 @@ const RELEASE_SET: [&str; 13] = [
     ".github/workflows/promote.yml",
     "scripts/release.sh",
     "scripts/promote.sh",
+    "scripts/check-release.sh",
     "scripts/image-signing.sh",
     "scripts/gitops-git.sh",
     "scripts/gitops-pins.py",
@@ -28,6 +29,23 @@ const RELEASE_SET: [&str; 13] = [
     "scripts/release-dry-run.test.py",
 ];
 const RELEASE_TESTS: [&str; 2] = ["gitops-pins.test.py", "release-dry-run.test.py"];
+
+const DIGEST_JOB: &str = "  release-digests:\n";
+
+fn without_release_steps(ci: &str) -> Result<String> {
+    for test in RELEASE_TESTS {
+        ensure!(ci.contains(test), "{test} is not in ci.yml");
+    }
+    let (before, job) = ci
+        .split_once(DIGEST_JOB)
+        .context("ci.yml has no digest job")?;
+    ensure!(job.contains("scripts/check-release.sh --between-releases\n"));
+    let end = job.find("\n\n").context("no job follows")? + 2;
+    Ok(format!("{before}{}", &job[end..])
+        .split_inclusive('\n')
+        .filter(|line| !RELEASE_TESTS.iter().any(|test| line.contains(test)))
+        .collect())
+}
 
 fn options(directory: &Path, quality: QualityProfile) -> NewOptions {
     NewOptions {
@@ -117,12 +135,7 @@ fn an_external_release_leaves_out_exactly_the_release_set() -> Result<()> {
 
         let ci = |root: &Path| fs::read_to_string(root.join(".github/workflows/ci.yml"));
         let default_ci = ci(&default)?;
-        let without_release_tests: String = default_ci
-            .split_inclusive('\n')
-            .filter(|line| !RELEASE_TESTS.iter().any(|test| line.contains(test)))
-            .collect();
-        ensure!(without_release_tests != default_ci);
-        assert_eq!(ci(&external)?, without_release_tests);
+        assert_eq!(ci(&external)?, without_release_steps(&default_ci)?);
     }
     Ok(())
 }
@@ -155,11 +168,7 @@ fn template_files_needs_every_owned_file_but_the_release_set() -> Result<()> {
 
     set_released_by(&root, "external")?;
     let ci = root.join(".github/workflows/ci.yml");
-    let kept: String = fs::read_to_string(&ci)?
-        .split_inclusive('\n')
-        .filter(|line| !RELEASE_TESTS.iter().any(|test| line.contains(test)))
-        .collect();
-    fs::write(&ci, kept)?;
+    fs::write(&ci, without_release_steps(&fs::read_to_string(&ci)?)?)?;
     let (passed, output) = check_template_files(&root, &["--update"])?;
     ensure!(passed, "{output}");
     assert_eq!(

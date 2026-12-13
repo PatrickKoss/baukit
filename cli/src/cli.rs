@@ -45,6 +45,11 @@ pub enum Commands {
         #[command(subcommand)]
         command: PolicyCommand,
     },
+    /// Check a release before Flux applies it.
+    Release {
+        #[command(subcommand)]
+        command: ReleaseCommand,
+    },
     /// Work with the control catalog in compliance/controls.toml.
     Compliance {
         #[command(subcommand)]
@@ -203,6 +208,31 @@ pub struct PolicyCheckCommand {
     /// the product's renders, one namespace at a time.
     #[arg(long)]
     pub resources: Option<PathBuf>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ReleaseCommand {
+    /// Ask the registry for every digest the deploy/gitops overlays pin, and compare the baukit
+    /// version label of each product image with the chart version; exits 1 on findings, 2 on setup
+    /// errors. Needs helm, kustomize and docker buildx.
+    Check(ReleaseCheckCommand),
+}
+
+#[derive(Debug, Args)]
+pub struct ReleaseCheckCommand {
+    /// Product root.
+    #[arg(long, default_value = ".")]
+    pub root: PathBuf,
+    /// Baukit checkout whose deploy/chart/baukit-app renders the product. Default: `$BAUKIT_ROOT`.
+    #[arg(long)]
+    pub baukit_root: Option<PathBuf>,
+    /// Check one directory under deploy/gitops, such as testing. Default: all of them.
+    #[arg(long)]
+    pub overlay: Option<String>,
+    /// For hosted CI on a commit that is no release: print an unreachable registry, a missing pin
+    /// and an image of another baukit version as notes. A digest the registry lacks still fails.
+    #[arg(long)]
+    pub between_releases: bool,
 }
 
 #[derive(Debug, Subcommand)]

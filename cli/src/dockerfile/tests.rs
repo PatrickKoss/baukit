@@ -71,6 +71,21 @@ fn defaults_and_worker_follow_capabilities() -> Result<()> {
 }
 
 #[test]
+fn every_runtime_stage_names_the_baukit_version() -> Result<()> {
+    let mut manifest = manifest("variants = [{name = 'smoke', features = ['stack-fixtures']}]")?;
+    manifest.capabilities.components =
+        crate::Components::from([crate::Component::Backend, crate::Component::Worker]);
+    let output = render_dockerfile(&manifest)?;
+    for stage in ["api", "worker", "migrate", "api-smoke", "migrate-smoke"] {
+        assert!(
+            rendered_stage(&output, stage).contains("\nLABEL dev.baukit.version=\"0.10.8\"\n"),
+            "{stage}: {output}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn every_option_renders_from_the_manifest() -> Result<()> {
     let manifest = manifest(
         r#"
@@ -313,6 +328,7 @@ fn omitted_variants_preserve_previous_default_bytes() -> Result<()> {
     let previous = output
             .replace(TRACE_ARG, "")
             .replace(TRACE_FEATURE, "")
+            .replace("LABEL dev.baukit.version=\"0.10.8\"\n", "")
             .replace("ARG CARGO_TARGET_CACHE_PREFIX=test-product\n", "")
             .replace("${CARGO_TARGET_CACHE_PREFIX}-target", "test-product-target")
             .replace(

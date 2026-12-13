@@ -1,22 +1,36 @@
 {% raw %}import type { ReactElement } from 'react';
 import { Tabs } from 'expo-router';
-import { useWindowDimensions } from 'react-native';
+import { Text, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getNavigationLayout } from '@baukit/navigation';
 import { fullTabHistory } from '@baukit/navigation/expo-router';
+import { useTranslation } from 'react-i18next';
 
 import { NavigationBar } from '../../src/navigation-shell';
 import { useTheme } from '../../src/theme';
 
 export default function TabLayout(): ReactElement {
   const { theme } = useTheme();
+  const { t } = useTranslation('settings');
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   return (
     <Tabs
       backBehavior="fullHistory"
       UNSTABLE_router={fullTabHistory}
-      tabBar={(tabs) => <NavigationBar tabs={tabs} />}
+      tabBar={(tabs) => (
+        <NavigationBar
+          tabs={tabs}
+          profile={{
+            label: t('menu.settings'),
+            initials: 'A',
+            renderAvatar: ({ size }) => (
+              <Text style={{ color: theme.color.text, fontSize: size }}>⚙</Text>
+            ),
+            href: '/settings',
+          }}
+        />
+      )}
       screenOptions={{
         headerShown: false,
         sceneStyle: { backgroundColor: theme.color.background, paddingTop: insets.top },
@@ -25,6 +39,7 @@ export default function TabLayout(): ReactElement {
     >
       <Tabs.Screen name="index" options={{ title: 'Today' }} />
       <Tabs.Screen name="workspace" options={{ title: 'Workspace' }} />
+      <Tabs.Screen name="settings" options={{ title: t('menu.settings') }} />
     </Tabs>
   );
 }

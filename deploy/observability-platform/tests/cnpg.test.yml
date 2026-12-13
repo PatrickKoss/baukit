@@ -148,11 +148,13 @@ tests:
         alertname: BaukitCnpgWalArchiveStale
         exp_alerts: []
 
-  - name: a backup older than 26 hours fires BaukitCnpgBackupStale
+  - name: a backup older than 26 hours fires BaukitCnpgBackupStale, next to a cluster that keeps up
     interval: 4m
     input_series:
       - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="postgres",pod="postgres-cluster-1"}'
-        values: '0x500'
+        values: '60x500'
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="postgres",pod="other-2"}'
+        values: '0+240x500'
     alert_rule_test:
       - eval_time: 26h
         alertname: BaukitCnpgBackupStale
@@ -164,20 +166,139 @@ tests:
               severity: critical
               component: cnpg
               namespace: postgres
+              cluster: postgres-cluster
             exp_annotations:
-              summary: The last PostgreSQL backup in postgres is older than 26 hours
+              summary: The last backup of PostgreSQL cluster postgres/postgres-cluster is older than 26 hours
               description: >-
-                The newest base backup in the object store for namespace postgres is
-                1d 3h 0m 0s old. The daily ScheduledBackup has missed a run.
+                The newest base backup of CNPG cluster postgres/postgres-cluster in the
+                object store is 1d 2h 59m 0s old. The daily ScheduledBackup has missed
+                a run.
               runbook_url: RUNBOOK_BASE_URL/cnpg-backup-stale
+      - eval_time: 27h
+        alertname: BaukitCnpgBackupMissing
+        exp_alerts: []
+  - name: a cluster without the backup plugin fires BaukitCnpgBackupMissing after 26 hours
+    interval: 4m
+    input_series:
+      - series: 'baukit_cnpg_cluster_created_timestamp_seconds{namespace="postgres",cluster="postgres-cluster"}'
+        values: '60x500'
+      - series: 'baukit_cnpg_cluster_created_timestamp_seconds{namespace="postgres",cluster="other"}'
+        values: '60x500'
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="postgres",pod="other-1"}'
+        values: '0+240x500'
+    alert_rule_test:
+      - eval_time: 26h
+        alertname: BaukitCnpgBackupMissing
+        exp_alerts: []
+      - eval_time: 27h
+        alertname: BaukitCnpgBackupMissing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: cnpg
+              namespace: postgres
+              cluster: postgres-cluster
+            exp_annotations:
+              summary: PostgreSQL cluster postgres/postgres-cluster has no backup
+              description: >-
+                CNPG cluster postgres/postgres-cluster is 1d 2h 59m 0s
+                old, and in the last 26 hours none of its instances reported a base backup. Losing its
+                volume loses the database.
+              runbook_url: RUNBOOK_BASE_URL/cnpg-backup-missing
+  # The plugin reports 0 until the first backup of a cluster finishes.
+  - name: a cluster with the plugin and no backup yet is missing one, not stale
+    interval: 4m
+    input_series:
+      - series: 'baukit_cnpg_cluster_created_timestamp_seconds{namespace="postgres",cluster="postgres-cluster"}'
+        values: '60x500'
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="postgres",pod="postgres-cluster-1"}'
+        values: '0x500'
+    alert_rule_test:
+      - eval_time: 26h
+        alertname: BaukitCnpgBackupMissing
+        exp_alerts: []
+      - eval_time: 27h
+        alertname: BaukitCnpgBackupStale
+        exp_alerts: []
+      - eval_time: 27h
+        alertname: BaukitCnpgBackupMissing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: cnpg
+              namespace: postgres
+              cluster: postgres-cluster
+            exp_annotations:
+              summary: PostgreSQL cluster postgres/postgres-cluster has no backup
+              description: >-
+                CNPG cluster postgres/postgres-cluster is 1d 2h 59m 0s
+                old, and in the last 26 hours none of its instances reported a base backup. Losing its
+                volume loses the database.
+              runbook_url: RUNBOOK_BASE_URL/cnpg-backup-missing
+  - name: a cluster that opted out raises no backup alert, not even with an old backup
+    interval: 4m
+    input_series:
+      - series: 'baukit_cnpg_cluster_created_timestamp_seconds{namespace="shop-testing",cluster="shop-postgres",backup="none"}'
+        values: '60x500'
+      - series: 'baukit_cnpg_cluster_created_timestamp_seconds{namespace="shop-testing",cluster="shop-events",backup="none"}'
+        values: '60x500'
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="shop-testing",pod="shop-events-1"}'
+        values: '60x500'
+    alert_rule_test:
+      - eval_time: 30h
+        alertname: BaukitCnpgBackupMissing
+        exp_alerts: []
+      - eval_time: 30h
+        alertname: BaukitCnpgBackupStale
+        exp_alerts: []
   - name: a backup that keeps up stays quiet
     interval: 4m
     input_series:
+      - series: 'baukit_cnpg_cluster_created_timestamp_seconds{namespace="postgres",cluster="postgres-cluster"}'
+        values: '60x500'
       - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="postgres",pod="postgres-cluster-1"}'
         values: '0+240x500'
     alert_rule_test:
       - eval_time: 27h
         alertname: BaukitCnpgBackupStale
+        exp_alerts: []
+      - eval_time: 27h
+        alertname: BaukitCnpgBackupMissing
+        exp_alerts: []
+
+  # 13 MiB a minute are 780 MiB an hour.
+  - name: steady WAL above 512 MiB per hour fires BaukitCnpgWalRateHigh
+    interval: 1m
+    input_series:
+      - series: 'cnpg_collector_wal_bytes{namespace="postgres",pod="postgres-cluster-1",stats_reset="-infinity"}'
+        values: '0+13631488x600'
+      - series: 'cnpg_collector_wal_bytes{namespace="postgres",pod="quiet-1",stats_reset="-infinity"}'
+        values: '0+1048576x600'
+    alert_rule_test:
+      - eval_time: 9h
+        alertname: BaukitCnpgWalRateHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: cnpg
+              namespace: postgres
+              pod: postgres-cluster-1
+            exp_annotations:
+              summary: PostgreSQL postgres/postgres-cluster-1 writes over 512 MiB of WAL per hour
+              description: >-
+                CNPG instance postgres/postgres-cluster-1 has written
+                780MiB of WAL per hour over the last 6 hours. The archive keeps
+                every byte, compressed, until the retention of the base backups ends, so the backup
+                bucket and each copy of it grow at that rate.
+              runbook_url: RUNBOOK_BASE_URL/cnpg-wal-rate-high
+  - name: one import of 2 GiB stays below BaukitCnpgWalRateHigh
+    interval: 1m
+    input_series:
+      - series: 'cnpg_collector_wal_bytes{namespace="postgres",pod="postgres-cluster-1",stats_reset="-infinity"}'
+        values: '0x120 2147483648x400'
+    alert_rule_test:
+      - eval_time: 4h
+        alertname: BaukitCnpgWalRateHigh
         exp_alerts: []
 
   - name: 90 of 100 connections fire BaukitCnpgConnectionsSaturated

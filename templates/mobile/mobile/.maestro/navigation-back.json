@@ -33,12 +33,21 @@
     "start": "/workspace/privacy",
     "steps": [],
     "back": ["/workspace/items"]
+  },
+  {
+    "name": "from the settings",
+    "start": "/",
+    "steps": [
+      { "press": "Workspace", "screen": "/workspace/items" },
+      { "press": {% if context.auth_enabled %}["Profile", "App settings"]{% else %}"App settings"{% endif %}, "screen": "/settings" }
+    ],
+    "back": ["/workspace/items", "/"]
   }{% if context.auth_enabled %},
   {
     "name": "from a screen above the tabs",
     "start": "/",
     "steps": [
-      { "press": "Profile", "screen": "/profile" },
+      { "open": "/profile", "screen": "/profile" },
       { "press": "Delete profile", "screen": "/delete-profile" }
     ],
     "back": ["/profile", "/"]

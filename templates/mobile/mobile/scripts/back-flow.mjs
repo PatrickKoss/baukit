@@ -25,10 +25,14 @@ const APP_IS_CLOSED = `- extendedWaitUntil:
     timeout: ${SETTLE_MS}
 `;
 
-const press = (name, path) => `- tapOn: ${pattern(name)}\n${expectScreen(path)}`;
+const press = (names, path) =>
+  [names]
+    .flat()
+    .map((name) => `- tapOn: ${pattern(name)}\n`)
+    .join('') + expectScreen(path);
 
-function step({ press: name, open, screen }) {
-  if (name !== undefined) return press(name, screen);
+function step({ press: names, open, screen }) {
+  if (names !== undefined) return press(names, screen);
   if (open !== undefined)
     return `${openScreen(open)}${open === screen ? '' : expectScreen(screen)}`;
   throw new Error(`The step to ${screen} needs "press" or "open".`);

@@ -42,6 +42,14 @@ test('a row with a button of the app walks its steps a second time and presses i
   );
 });
 
+test('a step presses each control on the way to its screen', () => {
+  const steps = [{ press: ['Profile', 'App settings'], screen: '/settings' }];
+  assert.match(
+    backFlow([{ ...ROW, steps }]),
+    /- tapOn: "Profile"\n\s+- tapOn: "App settings"\n\s+- extendedWaitUntil:\n\s+visible:\n\s+id: screen<\/settings>/,
+  );
+});
+
 test('a step opens a link in the running app', () => {
   const flow = backFlow([{ ...ROW, steps: [{ open: '/items/7', screen: '/items/7' }] }]);
   assert.match(flow, /SCREEN: \/\n[\s\S]*SCREEN: \/items\/7\n/);

@@ -152,12 +152,12 @@ Each key lookup counts once: `fresh` and `stale` were served from the cache, `fe
 
 | Metric | Type | Labels |
 |---|---|---|
-| `suite_deliveries_total` | counter | `outcome` (`delivered`, `retry`, `deferred`, `rejected`, `unauthorized`, `revoked`, `disabled`) |
+| `suite_deliveries_total` | counter | `outcome` (`delivered`, `retry`, `deferred`, `rejected`, `unauthorized`, `revoked`, `disabled`, `withheld`) |
 | `suite_events_ingested_total` | counter | `outcome` (`granted`, `no_rule`, `capped`, `duplicate`, `rejected`, `unauthorized`) |
 | `suite_emission_skipped_total` | counter | `reason` (`invalid`, `timeout`, `storage`) |
 | `suite_cleanup_failures_total` | counter | none |
 
-The names are fixed. The product comes from the scrape labels (`service`, `environment`), not from a name prefix. `suite_deliveries_total` counts each peer delivery attempt, and `deferred` means an open egress breaker held it back. `suite_emission_skipped_total` counts live events that never reached the jobs outbox. `suite_cleanup_failures_total` counts hourly cleanup runs that hit a storage error.
+The names are fixed. The product comes from the scrape labels (`service`, `environment`), not from a name prefix. `suite_deliveries_total` counts each peer delivery attempt, and `deferred` means an open egress breaker held it back. `withheld` means the product held the event back before any call. `suite_emission_skipped_total` counts live events that never reached the jobs outbox. `suite_cleanup_failures_total` counts hourly cleanup runs that hit a storage error.
 
 ### 2.12 Sync (owned by `baukit-sync`)
 

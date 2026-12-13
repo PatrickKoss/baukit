@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- The new rule `rust-egress-error-catch-all` fails `baukit check patterns` when a `_` arm on `EgressError` hides an open circuit breaker. See `docs/migrations/egress-error-arms.md`.
+- The PostgreSQL tests of new backends run with the app clock behind and ahead of the database clock, through `baukit_test::check_clock_skew`.
+- `baukit release check` asks the registry for every digest the GitOps overlays pin. It fails when one is missing, when a product image was built with another Baukit version than the `baukit-app` chart of its overlay, and when the registry cannot be reached. `--between-releases` prints the last two instead.
+- Breaking: `baukit generate dockerfile` writes the label `dev.baukit.version` into every image that runs, so `baukit generate dockerfile --check` fails until you generate the files again. See `docs/migrations/release-check-and-image-start.md`.
+- The default `[quality.affected]` table no longer selects `images` for `backend/crates/**` and `backend/Cargo.toml`. The `images` step of new products runs always and looks at the changed files itself.
 - New products stop outside local without the address of PostgreSQL, and with sign-in of Redis, or when it points at localhost. Every binary takes `--check-config`, and the new gate step `deploy-config` runs it for each process of each overlay. `baukit new` adds the step to `"deploy/**"` in `[quality.affected]`. See `docs/migrations/startup-configuration-checks.md`.
 - New products with sign-in list `backing/redis-dedicated` in both overlays. Before, a product without a web app, and production with Clerk or WorkOS, rendered an API without a Redis URL.
 - The overlays of new Clerk and WorkOS products set `AUTH__ISSUER`, `AUTH__JWKS_URI` and `AUTH__CLIENT_ID` in `config.overrides` instead of `api.env`. Before, the migration Job and the worker got no issuer and stopped at startup.
@@ -39,6 +44,8 @@
 - The OpenAPI document of new products states the length and the characters of an item name, the page size range of `GET /sync/items` and the accepted `Idempotency-Key` of `DELETE /me`. With `--platform` it also describes the event envelope of `POST /platform/inbound`.
 - `baukit doctor` and `baukit new` reject a relative `PLAYWRIGHT_BROWSERS_PATH` in `[quality.ci.env]`. The browser install runs in `web/` and the gate in the repository root, so a relative path named two directories.
 - New products install Corepack in their workflows from the lockfile in `.github/corepack` and keep every Playwright browser in `~/.cache/ms-playwright`. The template changelog names the files to copy.
+- Breaking: `baukit policy check` and the `policy` rule fail for a CNPG Cluster without a running ScheduledBackup and for a PersistentVolumeClaim, a StatefulSet with claim templates or a bucket that names no backup CronJob. The annotations `baukit.dev/backup: none` and `baukit.dev/backup-reason` opt an object or a whole overlay out. See `docs/migrations/backup-check.md`.
+- `baukit policy check` accepts a Service that selects the pods of a CNPG Cluster in the same render. Before, every overlay with the template's `backing/postgres-dedicated` failed `bundle-service-selector` on its metrics Service.
 
 ## [0.44.0] - 2026-12-12
 

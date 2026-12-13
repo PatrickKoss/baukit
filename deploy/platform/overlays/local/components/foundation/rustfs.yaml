@@ -5,6 +5,8 @@ metadata:
   namespace: postgres
   annotations:
     kustomize.toolkit.fluxcd.io/prune: disabled
+    baukit.dev/backup: none
+    baukit.dev/backup-reason: this local store is where the PostgreSQL backups and Loki chunks go
   labels:
     app.kubernetes.io/name: rustfs
     app.kubernetes.io/part-of: baukit-platform

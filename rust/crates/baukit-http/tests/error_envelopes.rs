@@ -66,7 +66,10 @@ fn constructors() -> Vec<(&'static str, ApiError)> {
         ("not_found", ApiError::not_found("The item does not exist")),
         ("conflict", ApiError::conflict("The item changed")),
         ("method_not_allowed", ApiError::method_not_allowed()),
-        ("rate_limited", ApiError::rate_limited()),
+        (
+            "rate_limited",
+            ApiError::rate_limited(Duration::from_secs(45)),
+        ),
         (
             "unavailable",
             ApiError::unavailable(Duration::from_secs(30)),

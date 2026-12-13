@@ -15,6 +15,7 @@ jest.mock('expo-localization', () => ({
 import { englishErasureCopy as copy, germanErasureCopy } from './delete-profile-copy';
 import { DeleteProfileScreen } from './delete-profile-screen';
 import { initializeI18n } from './localization/i18n';
+import { defaultAppearance } from './settings/appearance';
 import { AppThemeProvider } from './theme';
 
 const receipt = { status: 'pending', operationId: 'erase-1' } as const;
@@ -36,7 +37,7 @@ function renderScreen(
   available = true,
 ) {
   return render(
-    <AppThemeProvider mode="system" persistMode={() => Promise.resolve()}>
+    <AppThemeProvider appearance={defaultAppearance} persistAppearance={() => Promise.resolve()}>
       <DeleteProfileScreen
         erase={erase}
         {...(poll === undefined ? {} : { poll })}

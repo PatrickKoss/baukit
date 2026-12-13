@@ -16,7 +16,7 @@ The gate warns that main was not checked, and runs, when the fetch fails, when t
 | backend | rust-clippy, rust-msrv, rust-tests, rust-doctests, deploy-config |
 {% if context.backend %}| mutants | mutants |
 | fuzz | fuzz |
-{% endif %}| images | images |
+{% endif %}| images | images, which builds and starts the backend image when one of its inputs changed |
 {% if context.backend %}| kani | kani, only when a file under `backend/crates` has `cfg(kani)` |
 {% endif %}| web | web-install, web-build, web-lint, web-unit, web-service-worker, {% if context.auth_enabled and not context.auth_oidc %}web-bundle, {% endif %}playwright, webkit-repeats |
 | mobile | mobile-install, mobile-typecheck, mobile-lint, maestro-lint, native-lint, expo-doctor, mobile-unit, mobile-service-worker, {% if context.auth_enabled and not context.auth_oidc %}mobile-bundle, {% endif %}ios-check, android-build, android-boot, android-e2e |
@@ -51,6 +51,8 @@ Without the timing of a full run, the step tests mutants until its budget is use
 The step runs every test of the workspace against each mutant, the ignored ones included, so it needs Docker. The first test run starts one PostgreSQL server through `sh scripts/quality-gate.sh --test-postgres`, the start counts against the budget, and the server goes when the step ends, is interrupted or is killed. A run that tests no mutant starts none.
 
 A surviving mutant fails the step when its file lies under a `kernels/` directory or holds a Kani proof, and is listed otherwise. A timeout is listed as a timeout and does not fail the step. The nightly workflow runs `make mutants` in shards and refreshes the timing. CI installs cargo-mutants 27.1.0; on a workstation run `cargo install --locked cargo-mutants@27.1.0`. `backend/.cargo/mutants.toml` holds the settings, and `baukit check mutants` requires a `# reason` comment on each exclude.
+
+`images` looks at the changes since the base: `backend/Dockerfile`, `backend/Cargo.lock`, and every file that `include_str!` or `include_bytes!` reads in the backend sources. The debug build of the workspace hides a mistake in those three, because the image build sees only what the Dockerfile copies. Without such a change the step ends at once. Otherwise `scripts/backend-image-smoke.sh` builds every image of the Dockerfile that starts a process, applies the migrations with the `migrate` image to a fresh database, and runs the `api` image read-only and without capabilities until `/readyz` answers 200. The containers share the network of the gate's PostgreSQL container, so the step creates no Docker network and needs no lock. It removes its containers and its database, also after a failure, and keeps the images and the build cache. A full gate on the base commit itself has no change to look at and always builds. Write values the product needs to start, one `NAME=VALUE` per line, to `backend/image-smoke.env`. The file is committed, so it holds no real secret.
 
 `contract-breaking` runs `make contract-breaking`, which compares the OpenAPI document with the newest `v*` release tag through oasdiff. While the product is 0.x and `[release] live` is unset, it lists breaking changes and passes. After that each one fails unless `[openapi] breaking_waivers` in `baukit.toml` accepts it with a reason and a date.
 
@@ -120,7 +122,7 @@ Steps that wait for cores take them longest expected time first, lane order amon
 
 `quality.jobserver = true`, or `BAUKIT_GATE_JOBSERVER=on`, creates one GNU make jobserver FIFO sized to the gate's core share and passes it to every step through `MAKEFLAGS` and `CARGO_MAKEFLAGS`, with `CARGO_BUILD_JOBS` set to the same size. Every cargo process then draws its jobs from one pool. It is off by default and still experimental.
 
-`[gate.worker-caps]` in `baukit.toml` caps single variables for tools with a ceiling. The gate exports the smaller of the share and the cap, and at least 1, to every step. Playwright accepts at most 4 workers, for example:
+`[gate.worker-caps]` in `baukit.toml` caps single variables for tools with a ceiling. The gate exports the smaller of the share and the cap, and at least 1, to every step. `E2E_WORKERS` is capped at 8 without an entry, because each Playwright worker starts a browser with several processes of its own. An entry replaces that cap, up or down:
 
 ```toml
 [gate.worker-caps]
@@ -333,7 +335,7 @@ test('sticky header stays visible', { tag: '@browser' }, async ({ page }) => { /
 2. A changed file that matches no glob in `quality.affected` runs the full gate.
 3. Otherwise every matching glob adds its lanes or steps. With no changes, only the fast checks run.
 
-The fast checks always run: the whole `fast` lane plus format, lint and typecheck steps in the other lanes. A lane name selects every step in that lane. A step name selects that step. `web-e2e` selects the web build and Playwright, and `playwright:@tag` runs only Playwright tests with that tag. Selected Rust tests run with nextest for the changed crates and the crates that depend on them, found with `cargo metadata`. Selected Playwright runs use `--only-changed=<base>` unless a tag was chosen. Jest uses `--changedSince <base>` and Vitest uses `--changed <base>`. Android and Maestro run only when the mobile lane is selected. The affected gate skips coverage floors. The full gate still enforces them.
+The fast checks always run: the whole `fast` lane plus format, lint and typecheck steps in the other lanes, and `images`, which looks at the changed files itself and ends at once when no input of the image changed. A lane name selects every step in that lane. A step name selects that step. `web-e2e` selects the web build and Playwright, and `playwright:@tag` runs only Playwright tests with that tag. Selected Rust tests run with nextest for the changed crates and the crates that depend on them, found with `cargo metadata`. Selected Playwright runs use `--only-changed=<base>` unless a tag was chosen. Jest uses `--changedSince <base>` and Vitest uses `--changed <base>`. Android and Maestro run only when the mobile lane is selected. The affected gate skips coverage floors. The full gate still enforces them.
 
 The shared paths are lockfiles, `package.json` files, `pnpm-workspace.yaml`, Rust toolchain files, `.cargo/`, every `migrations/` directory, `baukit.toml`, `limits.json`, `scripts/`, `Makefile`, `mise.toml`, `.github/`, `compose.yaml`, the OpenAPI document, `mcp-tools.json` next to it, every `openapi.consumers` file and every glob in `quality.shared`.
 

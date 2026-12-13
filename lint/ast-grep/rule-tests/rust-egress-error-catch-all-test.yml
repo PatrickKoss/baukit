@@ -1,0 +1,99 @@
+id: rust-egress-error-catch-all
+valid:
+  - |
+    fn classify(error: &EgressError) -> FetchError {
+        match error {
+            EgressError::CircuitOpen { retry_after } => FetchError::CoolingDown(*retry_after),
+            EgressError::Saturated => FetchError::CoolingDown(SATURATED_RETRY_AFTER),
+            EgressError::Timeout => FetchError::Timeout,
+            _ => FetchError::Unavailable,
+        }
+    }
+  - |
+    fn classify(error: &EgressError) -> FetchError {
+        if let EgressError::CircuitOpen { .. } | EgressError::Saturated = error {
+            return FetchError::CoolingDown(error.retry_class());
+        }
+        match error {
+            EgressError::Timeout => FetchError::Timeout,
+            _ => FetchError::Unavailable,
+        }
+    }
+  - |
+    fn classify(error: EgressError) -> FetchError {
+        match error {
+            EgressError::Timeout => FetchError::Timeout,
+            _ => FetchError::from_class(error.retry_class()),
+        }
+    }
+  - |
+    fn classify(error: EgressError) -> FetchError {
+        match &error {
+            EgressError::Status { status, .. } if status.as_u16() == 413 => FetchError::TooLarge,
+            _ => shared_classify(&error),
+        }
+    }
+  - |
+    fn status(error: &EgressError) -> Option<u16> {
+        match error {
+            EgressError::Status { status, .. } => Some(status.as_u16()),
+            _ => None,
+        }
+    }
+  - |
+    fn other_enum(error: &DomainError) -> ApiError {
+        match error {
+            DomainError::NotFound => ApiError::not_found("gone"),
+            _ => ApiError::conflict("busy"),
+        }
+    }
+  - |
+    async fn check(&self) -> Result<(), ReadinessError> {
+        match self.keys.check().await {
+            Ok(()) => Ok(()),
+            Err(EgressError::Status { .. }) => Err(ReadinessError::new("bad status")),
+            Err(_) => Err(ReadinessError::new("unreachable")),
+        }
+    }
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn classify(error: &EgressError) -> FetchError {
+            match error {
+                EgressError::Timeout => FetchError::Timeout,
+                _ => FetchError::Unavailable,
+            }
+        }
+    }
+invalid:
+  - |
+    fn classify(error: &EgressError) -> FetchError {
+        match error {
+            EgressError::Timeout => FetchError::Timeout,
+            _ => FetchError::Unavailable,
+        }
+    }
+  - |
+    async fn send(&self, request: EgressRequest) -> Result<Vec<u8>, SendError> {
+        match self.client.execute(request).await {
+            Ok(response) => Ok(response.into_body()),
+            Err(baukit_egress::EgressError::Status { status, .. }) => Err(SendError::Status(status)),
+            Err(_) => Err(SendError::Unavailable),
+        }
+    }
+  - |
+    fn classify(error: EgressError, mutating: bool) -> TicketError {
+        match error {
+            EgressError::BlockedAddress | EgressError::Destination(_) => TicketError::Permanent,
+            _ if mutating && !is_connect_failure(&error) => TicketError::Ambiguous,
+            _ => TicketError::Retryable,
+        }
+    }
+  - |
+    fn classify(error: EgressError) -> BillingError {
+        let retry = BillingError::from(error.retry_class());
+        match error {
+            EgressError::Timeout => BillingError::Timeout,
+            _ => retry,
+        }
+    }

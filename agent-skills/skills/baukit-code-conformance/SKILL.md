@@ -84,6 +84,9 @@ count drops, lower the max (see "Lowering the budget").
 - `rust-boxed-future`: `Pin<Box<dyn Future>>` or `BoxFuture` outside a `Dyn*` trait. Return
   `impl Future`. A heterogeneous collection gets an object-safe `Dyn*` trait with a blanket impl,
   the only place a boxed future belongs (`DynReadinessCheck` in baukit-ops).
+- `rust-egress-error-catch-all`: a `_` arm on `EgressError` in a function that never names
+  `CircuitOpen`. Give `CircuitOpen` and `Saturated` an arm that keeps the wait: a job returns
+  `JobError::deferred`, an API `ApiError::unavailable`.
 - `rust-clone-call`: `Clone::clone(&x)`. Write `x.clone()`, or `Arc::clone(&x)` for an `Arc`.
 - `rust-rc-refcell`: `Rc<RefCell<_>>`. Give the value one owner and pass `&mut`, or send a message.
 - `rust-ambient-time-rng`: `SystemTime::now`, std `Instant::now`, `Utc::now`, `Timestamp::now`,

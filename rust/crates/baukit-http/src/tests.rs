@@ -196,12 +196,11 @@ fn api_error_stays_below_the_clippy_large_error_threshold() {
 #[tokio::test]
 async fn api_error_adds_headers_without_changing_the_envelope() {
     async fn handler() -> ApiError {
-        ApiError::rate_limited()
+        ApiError::rate_limited(std::time::Duration::from_secs(120))
             .with_header(
                 header::CACHE_CONTROL,
                 HeaderValue::from_static("private, no-store"),
             )
-            .with_retry_after(120)
             .with_header(X_REQUEST_ID, HeaderValue::from_static("error-request-id"))
     }
 

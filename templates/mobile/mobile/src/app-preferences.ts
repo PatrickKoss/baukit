@@ -2,6 +2,8 @@ import type { ConsentState } from '@baukit/analytics-core';
 import type { RecordStore } from '@baukit/data-contracts';
 import { normalizeLocalePreference } from '@baukit/localization-core';
 import {
+  type AppearanceValues,
+  type ColorMode,
   createPreferenceController,
   createRepositoryPreferenceStore,
   definePreferenceRegistry,
@@ -11,31 +13,31 @@ import {
 } from '@baukit/preferences-core';
 
 import { supportedLocales, type LocalePreference } from './localization/i18n';
+import { appearanceDefinitions, defaultAppearance } from './settings/appearance';
 
-export type ThemePreference = 'system' | 'light' | 'dark';
+export type ThemePreference = ColorMode;
 
-export interface AppPreferences {
+export interface AppPreferences extends AppearanceValues {
   readonly language: LocalePreference;
-  readonly theme: ThemePreference;
   readonly analyticsConsent: ConsentState;
 }
 
-export interface AppPreferenceRecord {
+export interface AppPreferenceRecord extends AppearanceValues {
   readonly id: string;
   readonly language: LocalePreference;
-  readonly theme: ThemePreference;
   readonly analytics_consent: ConsentState;
 }
 
 type AppPreferenceRecordPatch = Partial<Omit<AppPreferenceRecord, 'id'>>;
 
 export const defaultAppPreferences: AppPreferences = {
+  ...defaultAppearance,
   language: 'system',
-  theme: 'system',
   analyticsConsent: 'unknown',
 };
 
 export const appPreferenceDefinitions = definePreferenceRegistry<AppPreferences>({
+  ...appearanceDefinitions,
   language: {
     key: 'language',
     defaultValue: defaultAppPreferences.language,
@@ -45,13 +47,6 @@ export const appPreferenceDefinitions = definePreferenceRegistry<AppPreferences>
         supported: supportedLocales,
         fallback: 'en',
       }),
-    scope: 'identity',
-  },
-  theme: {
-    key: 'theme',
-    defaultValue: defaultAppPreferences.theme,
-    normalize: (value) =>
-      value === 'light' || value === 'dark' || value === 'system' ? value : 'system',
     scope: 'identity',
   },
   analyticsConsent: {
@@ -80,8 +75,8 @@ class RecordPreferenceRepository implements PreferenceRecordRepository<
     const current = await this.records.get(subjectId);
     const next: AppPreferenceRecord = {
       id: subjectId,
+      ...defaultAppearance,
       language: defaultAppPreferences.language,
-      theme: defaultAppPreferences.theme,
       analytics_consent: defaultAppPreferences.analyticsConsent,
       ...current,
       ...patch,
@@ -98,6 +93,7 @@ export class AppPreferenceRuntime {
   public constructor(
     records: RecordStore<AppPreferenceRecord>,
     onVisibleChange: (values: AppPreferences) => void,
+    private readonly signedOutAppearance: () => AppearanceValues = () => defaultAppearance,
   ) {
     this.#repository = new RecordPreferenceRepository(records);
     this.#controller = createPreferenceController({
@@ -114,21 +110,23 @@ export class AppPreferenceRuntime {
   public switchIdentity(subjectId: string | null): Promise<AppPreferences> {
     const store =
       subjectId === null
-        ? new InMemoryPreferenceStore(defaultAppPreferences)
+        ? new InMemoryPreferenceStore(defaultAppPreferences, {
+            ...defaultAppPreferences,
+            ...this.signedOutAppearance(),
+          })
         : createRepositoryPreferenceStore({
             repository: this.#repository,
             subjectId,
             toValues: (record) => ({
+              mode: record.mode,
+              primary: record.primary,
+              secondary: record.secondary,
               language: record.language,
-              theme: record.theme,
               analyticsConsent: record.analytics_consent,
             }),
-            toRecordPatch: (patch) => ({
-              ...(patch.language === undefined ? {} : { language: patch.language }),
-              ...(patch.theme === undefined ? {} : { theme: patch.theme }),
-              ...(patch.analyticsConsent === undefined
-                ? {}
-                : { analytics_consent: patch.analyticsConsent }),
+            toRecordPatch: ({ analyticsConsent, ...patch }) => ({
+              ...patch,
+              ...(analyticsConsent === undefined ? {} : { analytics_consent: analyticsConsent }),
             }),
           });
     return this.#controller.switchIdentity(store);

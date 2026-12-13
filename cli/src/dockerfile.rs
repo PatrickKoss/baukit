@@ -10,6 +10,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Manifest, doctor_layout, generate::validate_name, read_manifest};
 
+/// The image label with the baukit version that rendered the Dockerfile. `baukit release check`
+/// compares it with the version of the chart that deploys the image.
+pub const VERSION_LABEL: &str = "dev.baukit.version";
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct BackendManifest {
@@ -533,6 +537,8 @@ pub fn render_dockerfile(manifest: &Manifest) -> Result<String> {
     environment.render_str(include_str!("../../templates/backend/backend/Dockerfile.jinja"), context! {
         context => context! {
             app_name => &manifest.app.name,
+            version_label => VERSION_LABEL,
+            template_version => &manifest.template_version,
             bin_crate => image.bin_crate.clone().unwrap_or_else(|| format!("{}-bin", manifest.app.name)),
             backend_context => image.backend_context.as_deref().unwrap_or("."),
             binaries => binaries, builders => builders, stages => stages,

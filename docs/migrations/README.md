@@ -9,7 +9,21 @@ crates and packages your product uses.
    PostgreSQL or Redis it needs or with a local one. `ServiceInfo::log_startup` takes the whole
    `BaukitConfig`. See [startup-configuration-checks.md](startup-configuration-checks.md), which also adds
    the gate step `deploy-config`.
-2. Back in the browser stays in the app, tabs keep their history, and three lint rules check it.
+2. `ApiError::rate_limited` takes the wait it sends as `Retry-After`. See
+   [rate-limited-retry-after.md](rate-limited-retry-after.md).
+3. `baukit check patterns` fails on a `_` arm that hides an open circuit breaker. See
+   [egress-error-arms.md](egress-error-arms.md).
+4. `DeliveryAction::Withheld` is new, and `SuiteDeliveryRunner` has the new required method `withhold`.
+   See [withheld-suite-events.md](withheld-suite-events.md).
+5. `baukit policy check` fails for a database, volume or bucket without a backup. Add the backup, or say
+   in an annotation why the data needs none. See [backup-check.md](backup-check.md).
+6. A release checks its pinned images in the registry before it commits them, and the strict gate starts
+   the backend image when one of its inputs changed. Generate the Dockerfiles again and release once
+   before the first promotion. See [release-check-and-image-start.md](release-check-and-image-start.md).
+7. The templates have one settings page with a color mode and two accent colors. The web app follows the
+   dark mode of the system, the mobile preference `theme` is now `mode`, and sign out is the last entry of
+   the profile menu. See [settings-contract.md](settings-contract.md).
+8. Back in the browser stays in the app, tabs keep their history, and three lint rules check it.
    `browserNavigation()` takes a window with `navigation` instead of `history.length`. See
    [back-navigation.md](back-navigation.md).
 

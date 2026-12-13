@@ -220,6 +220,17 @@ sops --config deploy/gitops/.sops.yaml --encrypt --in-place deploy/gitops/testin
 metadata. `scripts/promote.sh` also refuses while the production overlay, or a backing component its
 `kustomization.yaml` lists, still holds `REPLACE_ME`. It names each file, line and key. Replace the
 placeholders in a secret before you encrypt it, because the check cannot read encrypted values.
+
+## Check the pinned images
+
+`scripts/release.sh` and `scripts/promote.sh` run `scripts/check-release.sh` before they commit the
+pins. It fails when the registry lacks a pinned digest, when a product image was built with another
+Baukit version than the chart of the overlay, and when it cannot reach the registry. The scripts then
+restore the old pins. Run it by hand with:
+
+```sh
+scripts/check-release.sh --overlay testing
+```
 {% if context.platform %}
 ## Canary releases
 

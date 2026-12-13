@@ -2,9 +2,10 @@ import * as Crypto from 'expo-crypto';
 import { createTelemetryClient } from '@baukit/telemetry-native';
 import type { RandomBytes, TelemetryClient, TelemetryFetch } from '@baukit/telemetry-native';
 
+import { APP_VERSION } from './app-version';
+
 /** The relay route `baukit-http` serves on the API. */
 export const TELEMETRY_PATH = '/telemetry/v1/logs';
-const APP_VERSION = '0.1.0';
 
 interface AppTelemetryOverrides {
   readonly fetch?: TelemetryFetch;

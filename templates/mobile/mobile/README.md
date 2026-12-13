@@ -25,7 +25,7 @@ npx expo start{% if context.metro_port %} --port {{ context.metro_port }}{% endi
 
 `EXPO_PUBLIC_API_URL` points at the backend's public listener and defaults to `http://localhost:{{ context.api_host_port }}`. A physical device cannot reach your computer through its own `localhost`; use the computer's LAN address instead.
 
-The app lists the backend template's `/items` resource through `@baukit/api-runtime`. `src/record-store.ts` creates the `RecordStore` that `src/app-preferences.ts` uses for language, theme, and analytics consent, on the shared `@baukit/data-contracts-expo-sqlite` adapter. A product adds its own stores there. `@baukit/ui-tokens` supplies the cross-platform token source used by `src/theme.ts`. `@baukit/analytics-core` starts with consent `unknown` and a `NoopTransport`; the inline privacy settings persist explicit grant, denial, and withdrawal through `@baukit/preferences-core` without sending data to a provider. `src/analytics.ts` keeps the pseudonymous analytics IDs in AsyncStorage through `HydratedAnalyticsStorage` from `@baukit/analytics-posthog-native/storage`, which does not load the PostHog SDK. Consent stays in the preference store, so it is not in that key list.
+The app lists the backend template's `/items` resource through `@baukit/api-runtime`. `src/record-store.ts` creates the `RecordStore` that `src/app-preferences.ts` uses for language, appearance, and analytics consent, on the shared `@baukit/data-contracts-expo-sqlite` adapter. A product adds its own stores there. `@baukit/ui-tokens` supplies the cross-platform token source used by `src/theme.ts`. `@baukit/analytics-core` starts with consent `unknown` and a `NoopTransport`; the settings persist explicit grant, denial, and withdrawal through `@baukit/preferences-core` without sending data to a provider. `src/analytics.ts` keeps the pseudonymous analytics IDs in AsyncStorage through `HydratedAnalyticsStorage` from `@baukit/analytics-posthog-native/storage`, which does not load the PostHog SDK. Consent stays in the preference store, so it is not in that key list.
 
 `src/localization/i18n.ts` composes `@baukit/localization-core`, i18next, react-i18next, and Expo Localization. It normalizes the identity-scoped preference from `src/app-preferences.ts`, checks the full ordered device-locale list, and registers every bundled catalog through literal imports. The app waits for preference hydration and localization before rendering product UI.
 
@@ -39,6 +39,7 @@ app/
   (tabs)/
     _layout.tsx        tab navigator
     index.tsx          today's items screen
+    settings.tsx       app settings
 src/
   app-shell.tsx        shared startup and analytics consent state
   app-preferences.ts  typed preferences over the SQLite record store
@@ -48,6 +49,12 @@ src/
 `src/domain/` holds rules that need no UI, platform, storage or network. The `mobileApp` lint config rejects imports of React, React Native, Expo, Dexie, `@baukit/api-runtime` and HTTP clients there, type-only imports included, and the globals `fetch`, `window`, `document`, `localStorage` and `sessionStorage`. Screens and adapters call into the domain with plain data.
 
 To add a screen, create its route file under `app/`. Add primary destinations to `(tabs)/_layout.tsx`; add detail and modal screens to the root `Stack` in `app/_layout.tsx`. For any screen that can open from a deep link, call `backOrReplace(router, parent)` from `@baukit/navigation`, with the router from `useRouter()` and that screen's semantic parent. It goes back when Router has usable history and replaces the direct load otherwise.
+
+## Settings
+
+`src/settings/settings-screen.tsx` lists the groups of the settings. Their order and names follow `@baukit/preferences-core/settings`, and `src/settings/settings-screen.test.tsx` fails when a shared group is missing, renamed or out of order. Put groups of your own between notifications and connections. Set a line of `APP` in that test to `true` when the app gets notifications, connections or sync, and it asks for the group.
+
+`ACCENT_PRESETS` in `src/settings/accent-presets.ts` lists the colors a person can pick, the product's own first. `src/settings/device-appearance.ts` keeps the last used mode and colors on the device, without account data, so the first paint and the sign-in screen match the app. The `EXPO_PUBLIC_*_URL` variables in `.env.example` set the legal pages. The settings hide a page without an address.
 
 ## Accessibility reference
 

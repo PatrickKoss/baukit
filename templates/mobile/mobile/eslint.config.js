@@ -5,7 +5,10 @@ import sensitiveData, { readPersonalFields } from './scripts/eslint-sensitive-da
 const personalFields = readPersonalFields(`${import.meta.dirname}/../data-inventory.toml`);
 
 export default [
-  ...mobileApp({ root: import.meta.dirname }),
+  ...mobileApp({
+    root: import.meta.dirname,
+    tokenFiles: ['src/tokens.ts', 'src/theme.ts', 'src/settings/accent-presets.ts'],
+  }),
   {
     files: ['**/*.{ts,tsx}'],
     plugins: { 'sensitive-data': sensitiveData },

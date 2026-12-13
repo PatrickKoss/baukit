@@ -94,9 +94,10 @@ listener without these layers, so the policy does not touch them.
 `baukit-openapi`, so the documented schema and the actual response body come from one type.
 
 Constructors cover the usual cases: `bad_request`, `validation_field`, `unauthenticated`,
-`permission_denied`, `not_found`, `conflict`, `rate_limited`, and `unavailable(retry_after)` for
-outages. `unavailable` returns `503` with `Retry-After` rounded up to whole seconds, never below 1,
-so a client can tell a database outage from a bug and back off. The interesting one is `internal`:
+`permission_denied`, `not_found`, `conflict`, `rate_limited(retry_after)` for `429`, and
+`unavailable(retry_after)` for outages. The last two send `Retry-After` rounded up to whole seconds,
+never below 1. `unavailable` returns `503`, so a client can tell a database outage from a bug and
+back off. The interesting one is `internal`:
 
 ```rust
 use baukit_http::ApiError;
@@ -112,15 +113,17 @@ and internal hostnames end up in someone's browser console. The type makes doing
 path.
 
 Use `with_header` to add response headers without wrapping `ApiError`. `with_retry_after` writes a
-`Retry-After` value in delta seconds, which covers the common quota response:
+`Retry-After` value in delta seconds on any other error. A quota response takes the wait the limiter
+reports:
 
 ```rust
+use std::time::Duration;
+
 use axum::http::{HeaderValue, header};
 use baukit_http::ApiError;
 
-# fn quota_error() -> ApiError {
-ApiError::rate_limited()
-    .with_retry_after(30)
+# fn quota_error(retry_after: Duration) -> ApiError {
+ApiError::rate_limited(retry_after)
     .with_header(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))
 # }
 ```

@@ -10,7 +10,7 @@ import { ConsentPanel, ItemDetail, ItemList, ItemsFailure } from './app-panels';
 import { useConsent } from './consent';
 import { ConsentNoticeText } from './consent-notice';
 import { useAuthSession, type AuthSession } from './auth-session';
-import { IdentityPanel } from './identity-panel';
+import { IdentityPanel, SignInError } from './identity-panel';
 import {
   DELETE_PROFILE_HREF,
   DELETE_PROFILE_PAGE,
@@ -18,7 +18,11 @@ import {
   takeSignInReturn,
 } from './account-deletion-link';
 import { DeleteProfileRoute } from './delete-profile-route';
-import { deleteProfileCopy } from './delete-profile-copy';
+import { useLanguage } from './localization/language';
+import { profileMenu } from './profile-menu';
+import { settingsCopy } from './settings/copy';
+import { SETTINGS_PAGE } from './settings/page';
+import { SettingsPage } from './settings/settings-page';
 
 import { PRODUCT_NAME } from './product';
 
@@ -59,29 +63,11 @@ function AccountNavigation({
   readonly onLocationChange: () => void;
 }): ReactElement {
   return (
-{% raw %}    <NavigationShell
+    <NavigationShell
       onLocationChange={onLocationChange}
-      profile={{
-        label: 'Account',
-        initials: 'A',
-        menu: [
-          { id: 'account', label: 'Profile', href: '/#identity-title' },
-          {
-            id: 'delete-profile',
-            label: deleteProfileCopy(navigator.language).title,
-            href: DELETE_PROFILE_HREF,
-          },
-          {
-            id: 'signout',
-            label: 'Sign out',
-            onSelect: () => {
-              void session.signOut();
-            },
-          },
-        ],
-      }}
+      profile={profileMenu(settingsCopy[useLanguage()].menu, session)}
     />
-{% endraw %}  );
+  );
 }
 
 const browserSessionStorage = (): Storage => window.sessionStorage;
@@ -108,11 +94,22 @@ export function App(): ReactElement {
   const session = useAuthSession(useQueryClient());
   const { partition, user } = session;
   const items = useQuery(itemsQuery(partition?.subject));
-  const { consent, notice, choose, refresh } = useConsent(session.authenticated, user?.id);
+  const analyticsSetting = useConsent(session.authenticated, user?.id);
+  const { consent, notice, choose, refresh } = analyticsSetting;
   const [search, refreshSearch] = useLocationSearch();
   const searchParams = new URLSearchParams(search);
   useSignInReturn(session.authenticated, refreshSearch);
   useItemsViewedEvent(items.data, consent);
+
+  if (searchParams.get('page') === SETTINGS_PAGE) {
+    return (
+      <main className="shell">
+        <AccountNavigation session={session} onLocationChange={refreshSearch} />
+        <SignInError message={session.authError} />
+        <SettingsPage analytics={analyticsSetting} />
+      </main>
+    );
+  }
 
   return (
     <main className="shell">

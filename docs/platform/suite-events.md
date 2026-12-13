@@ -182,6 +182,16 @@ When the egress breaker for the peer is open, or its concurrency limit is
 full, the job is deferred for the breaker's delay. Nothing reaches the peer
 and the attempt does not count. Its outcome is `deferred`.
 
+A product that must not send an event, for example because the account has not
+consented, wraps the delivery runner and returns `DeliveryAction::Withheld`. The
+job handler then calls `SuiteDeliveryRunner::withhold`, which finishes the job
+with `last_error = 'suite_delivery_withheld'` on its `job_outbox` row and counts
+the outcome `withheld`. The link stays active and healthy. The event is not
+sent later on its own. Once the account consents, `replay` sends the events of
+the replay window again. `SuiteLinkStore::find_link` gives the link's
+owner, and `consent_permits` in `baukit-data-subject` reads the decision on the
+product's connection.
+
 Metric names are fixed. The scrape labels (`service`, `environment`) name the product.
 
 | Metric | Labels |

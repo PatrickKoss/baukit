@@ -13,7 +13,9 @@ describe('app preference record store', () => {
     await store.put({
       id: 'appearance',
       language: 'system',
-      theme: 'dark',
+      mode: 'dark',
+      primary: 'product',
+      secondary: 'teal',
       analytics_consent: 'unknown',
     });
 

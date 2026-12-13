@@ -69,6 +69,8 @@ released_by = "external"
 
 The template then leaves out the overlays, `release.yml`, `promote.yml` and the scripts they call. In an existing product, delete those workflows and scripts, copy `.github/workflows/ci.yml` from a fresh render, and for the strict profile also `scripts/quality-gate.sh` and `docs/quality-gate.md`. Then run `baukit check template-files --update`. Overlays you keep under `deploy/gitops/` belong to the product and stay. `baukit generate gitops` refuses to run until you remove the key.
 
+The repository that writes the pins into such an overlay runs [`baukit release check`](cli.md#baukit-release-check) with `--root` on the product before it commits them.
+
 ## Testing and production namespaces
 
 Both environments run in their own namespace on the same platform:
@@ -156,13 +158,17 @@ Source: `templates/backend/deploy/gitops/README.md`. `scripts/release.sh` and `s
 2. pushes `<registry>/<app>-<process>:<sha12>`,
 3. signs each image by digest with cosign,
 4. attests a CycloneDX SBOM (`trivy image`), an OpenVEX document and a SLSA v1 provenance predicate onto each digest with `cosign attest --type cyclonedx`, `--type openvex` and `--type slsaprovenance1`, signed with the same key, then verifies all three,
-5. commits the `<sha12>@sha256:<digest>` pins to `deploy/gitops/testing/release.yaml`.
+5. writes the `<sha12>@sha256:<digest>` pins to `deploy/gitops/testing/release.yaml`,
+6. runs `scripts/check-release.sh --overlay testing`, and
+7. commits the pins.
 
 Flux picks up the commit and upgrades the testing HelmRelease.
 
 With `lab_registry` set, the release also copies each image and its signature to the lab registry with `cosign copy`. The digest stays the same, so the pins and signatures hold in both registries.
 
-`promote.yml` is manual. It verifies the signatures with `deploy/cosign.pub` and copies the pins to `deploy/gitops/production/release.yaml`. Try either script locally first:
+`scripts/check-release.sh` runs [`baukit release check`](cli.md#baukit-release-check). It asks the registry for every digest the overlay pins and compares the Baukit version each product image was built with to the version of the chart. When it fails, or cannot reach the registry, the script puts the old pins back and commits nothing. The `release-digests` job of `ci.yml` runs the same check with `--between-releases`, which prints an unreachable registry instead of failing on it.
+
+`promote.yml` is manual. It verifies the signatures with `deploy/cosign.pub`, copies the pins to `deploy/gitops/production/release.yaml` and runs the same check for `production` before it commits. Try either script locally first:
 
 ```sh
 scripts/release.sh --dry-run

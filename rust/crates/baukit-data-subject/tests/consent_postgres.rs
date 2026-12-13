@@ -5,7 +5,8 @@ use std::error::Error;
 
 use baukit_data_subject::consent::{
     CONSENT_MIGRATION_SQL, ConsentChange, ConsentDecision, ConsentPolicy, ConsentService,
-    ConsentSource, ConsentStore, PolicyVersion, PostgresConsentStore, Purpose, erase_consents,
+    ConsentSource, ConsentStore, PolicyVersion, PostgresConsentStore, Purpose, consent_permits,
+    consent_permitted_subjects, erase_consents,
 };
 use jiff::Timestamp;
 use sqlx::PgPool;
@@ -223,5 +224,50 @@ async fn a_repeated_decision_is_not_stored_again() -> Result<(), Box<dyn Error>>
     assert_eq!(store.record("alice", &withdraw, at(3)?).await?, 1);
     assert_eq!(store.record("alice", &grant, at(4)?).await?, 1);
     assert_eq!(store.history("alice").await?.len(), 3);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn the_check_reads_the_callers_transaction() -> Result<(), Box<dyn Error>> {
+    let (_container, pool) = database().await?;
+    let store = PostgresConsentStore::new(pool.clone());
+    let health = Purpose::new("health")?;
+    let exempt = Purpose::new("login")?;
+    let policy = ConsentPolicy::new(
+        PolicyVersion::new("2026-12")?,
+        BTreeSet::from([health.clone(), exempt.clone()]),
+        BTreeSet::from([exempt.clone()]),
+        BTreeSet::new(),
+    )?;
+    let grant = change("health", ConsentDecision::Granted)?;
+    for account in ["alice", "bob"] {
+        store
+            .record(account, std::slice::from_ref(&grant), at(1)?)
+            .await?;
+    }
+    store
+        .record(
+            "bob-2",
+            &[change("health", ConsentDecision::Withdrawn)?],
+            at(2)?,
+        )
+        .await?;
+
+    let mut transaction = pool.begin().await?;
+    assert!(consent_permits(&mut transaction, &policy, &health, &["alice"]).await?);
+    assert!(!consent_permits(&mut transaction, &policy, &health, &["bob", "bob-2"]).await?);
+    assert!(!consent_permits(&mut transaction, &policy, &health, &[]).await?);
+    assert!(consent_permits(&mut transaction, &policy, &exempt, &[]).await?);
+    let people = [(1, "alice"), (2, "bob"), (2, "bob-2"), (3, "carol")];
+    assert_eq!(
+        consent_permitted_subjects(&mut transaction, &policy, &health, &people).await?,
+        BTreeSet::from([1])
+    );
+    erase_consents(&mut transaction, "alice").await?;
+    assert!(!consent_permits(&mut transaction, &policy, &health, &["alice"]).await?);
+    transaction.rollback().await?;
+    let mut connection = pool.acquire().await?;
+    assert!(consent_permits(&mut connection, &policy, &health, &["alice"]).await?);
     Ok(())
 }

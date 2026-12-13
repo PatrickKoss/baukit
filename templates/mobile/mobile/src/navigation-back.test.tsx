@@ -10,11 +10,16 @@ import { initializeI18n } from './localization/i18n';
 
 jest.mock('./theme', () => {
   const theme = jest.requireActual<typeof import('./theme')>('./theme');
-  return { ...theme, useTheme: () => ({ theme: theme.lightTheme }) };
+  return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
 });
-
+{% if context.auth_enabled %}jest.mock('./auth', () => ({ useAuth: () => ({ signOut: jest.fn() }) }));
+jest.mock('./app-shell', () => ({
+  useAppPreferences: () => ({ resetPreferenceIdentity: jest.fn() }),
+}));
+{% endif %}
 interface Step {
-  readonly press?: string;
+  /** The control to press, or each one in order when the first opens a menu. */
+  readonly press?: string | readonly string[];
   readonly open?: string;
   readonly screen: string;
 }
@@ -43,6 +48,7 @@ const modules: Record<string, object & { readonly default: ComponentType }> = {
   './(tabs)/workspace/_layout.tsx': workspace,
   './(tabs)/workspace/items.tsx': { default: Path },
   './(tabs)/workspace/privacy.tsx': { default: Path },
+  './(tabs)/settings.tsx': { default: Path },
 {% if context.auth_enabled %}  './(tabs)/profile.tsx': { default: Profile },
   './delete-profile.tsx': { default: Path },
 {% endif %}};
@@ -62,7 +68,9 @@ async function take({ press, open, screen: path }: Step): Promise<void> {
       router.navigate((open ?? path) as Href);
     });
   } else {
-    await fireEvent.press(screen.getByRole('link', { name: press }));
+    for (const name of [press].flat()) {
+      await fireEvent.press(screen.getByRole(/^(?:link|button|menuitem)$/, { name }));
+    }
   }
   expectScreen(path);
 }

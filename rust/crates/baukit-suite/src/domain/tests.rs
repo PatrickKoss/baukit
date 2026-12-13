@@ -773,6 +773,7 @@ fn assert_delivery_action_outcomes() {
         (DeliveryAction::Rejected, Some("rejected")),
         (DeliveryAction::Unauthorized, Some("unauthorized")),
         (DeliveryAction::Revoked, Some("revoked")),
+        (DeliveryAction::Withheld, Some("withheld")),
     ] {
         assert_eq!(action.outcome(), outcome);
     }
@@ -780,6 +781,7 @@ fn assert_delivery_action_outcomes() {
         DeliveryAction::LinkMissing,
         DeliveryAction::LinkRevoked,
         DeliveryAction::Disabled,
+        DeliveryAction::Withheld,
     ] {
         assert_eq!(
             action.permanent_code(),

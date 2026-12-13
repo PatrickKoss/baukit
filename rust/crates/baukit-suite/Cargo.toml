@@ -73,6 +73,7 @@ baukit-credential-vault = { path = "../baukit-credential-vault", features = ["ma
 baukit-suite = { path = ".", features = ["postgres", "http", "jobs", "delivery", "platform", "hub-stand-in"] }
 baukit-test = { path = "../baukit-test", features = ["suite", "test-support"] }
 baukit-erasure = { path = "../baukit-erasure", features = ["test-support"] }
+baukit-jobs = { path = "../baukit-jobs", features = ["test-support"] }
 baukit-runtime = { path = "../baukit-runtime" }
 baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
 tempfile.workspace = true

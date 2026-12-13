@@ -1,0 +1,79 @@
+id: rust-egress-error-catch-all
+language: rust
+severity: error
+message: A catch-all arm hides an open circuit breaker. Name EgressError::CircuitOpen and EgressError::Saturated and keep the wait.
+note: |
+  CircuitOpen and Saturated mean that no request was sent. A `_` arm turns them into the same error as a
+  failed call, so a job spends an attempt while the breaker is open and an API answer loses its
+  Retry-After. Give both an arm. A job returns JobError::deferred with the wait, which costs no attempt,
+  and an API returns ApiError::unavailable with it. Reading EgressError::retry_class() in the same arm
+  also keeps the wait, because both variants classify as RetryAfter.
+  Not flagged: a function that names CircuitOpen anywhere, a `_` arm that passes the error itself on or
+  answers None, true, false or a ReadinessError, and tests.
+ignores:
+  - "**/baukit-egress/**"
+  - "**/baukit-test/**"
+  - "**/*-test-support/**"
+  - "**/e2e/**"
+  - "**/tests/**"
+  - "**/benches/**"
+  - "**/examples/**"
+  - "**/*_test.rs"
+  - "**/*_tests.rs"
+  - "**/tests.rs"
+  - "**/bin/seed.rs"
+utils:
+  swallowing-arm:
+    kind: match_arm
+    all:
+      - has:
+          field: pattern
+          regex: '^(Err\(\s*)?_\s*\)?$'
+      - not:
+          has:
+            field: value
+            regex: '^(None|true|false)$|\bReadinessError\b'
+rule:
+  kind: match_expression
+  all:
+    - has:
+        field: body
+        has:
+          kind: match_arm
+          has:
+            field: pattern
+            regex: '^(Err\(\s*)?&?(\w+::)*EgressError::'
+    - has:
+        field: body
+        has:
+          matches: swallowing-arm
+    - not:
+        all:
+          - has:
+              field: value
+              any:
+                - pattern: $ERROR
+                - has:
+                    pattern: $ERROR
+          - has:
+              field: body
+              has:
+                all:
+                  - matches: swallowing-arm
+                  - has:
+                      field: value
+                      has:
+                        stopBy: end
+                        pattern: $ERROR
+  not:
+    any:
+      - inside:
+          stopBy: end
+          kind: function_item
+          regex: '\bCircuitOpen\b'
+      - inside:
+          stopBy: end
+          kind: mod_item
+          follows:
+            kind: attribute_item
+            regex: 'cfg\(test\)'

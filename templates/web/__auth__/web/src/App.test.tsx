@@ -2,6 +2,7 @@
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { OidcError, type SessionExpiredEvent } from '@baukit/auth-web';
+import type { NavigationProfile } from '@baukit/navigation';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -17,6 +18,8 @@ const mocks = vi.hoisted(() => ({
   deleteProfile: vi.fn(),
   hasSession: vi.fn(() => true),
   signIn: vi.fn(() => Promise.resolve()),
+  signOut: vi.fn(() => Promise.resolve()),
+  navigation: vi.fn<(profile: NavigationProfile<string>) => void>(),
 }));
 vi.mock('./api', () => ({
   currentUser: mocks.currentUser,
@@ -33,7 +36,7 @@ vi.mock('./auth', () => ({
     session: mocks.session,
     clearSession: mocks.clearSession,
     signIn: mocks.signIn,
-    signOut: vi.fn(),
+    signOut: mocks.signOut,
   },
 }));
 vi.mock('./delete-profile', () => ({
@@ -49,7 +52,12 @@ vi.mock('./analytics', () => ({
     capture: vi.fn(),
   },
 }));
-vi.mock('./navigation-shell', () => ({ NavigationShell: () => null }));
+vi.mock('./navigation-shell', () => ({
+  NavigationShell: ({ profile }: { readonly profile: NavigationProfile<string> }) => {
+    mocks.navigation(profile);
+    return null;
+  },
+}));
 vi.mock('./accessible-dialog', () => ({ AccessibleDialogExample: () => null }));
 
 import { App } from './App';
@@ -236,6 +244,28 @@ it('keeps the deletion result on screen after erasure signs the user out', async
   await screen.findByText(/have been deleted. You are signed out/u);
   expect(screen.getByRole('button', { name: 'Sign in with local Keycloak' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Sign in to delete your account' })).toBeNull();
+});
+
+it('shows the analytics choice of the account in the settings, without sign out', async () => {
+  window.history.replaceState(null, '', '/?page=settings');
+  await renderProfile('profile-settings');
+  fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
+
+  expect(await screen.findByText('We could not confirm your choice with the server.')).toBeTruthy();
+  expect(screen.getByRole('heading', { level: 1, name: 'App settings' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
+});
+
+it('shows a failed sign out on the settings page', async () => {
+  window.history.replaceState(null, '', '/?page=settings');
+  mocks.signOut.mockRejectedValueOnce(new Error('offline'));
+  await renderProfile('profile-sign-out');
+
+  act(() => {
+    mocks.navigation.mock.lastCall?.[0].menu?.at(-1)?.onSelect?.();
+  });
+
+  expect(await screen.findByText('Could not close local account data.')).toBeTruthy();
 });
 
 it('tells the user when the server has not confirmed the analytics choice', async () => {

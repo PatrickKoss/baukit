@@ -2,7 +2,6 @@ import {
   createContext,
   createElement,
   type PropsWithChildren,
-  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -11,9 +10,11 @@ import {
 import { DarkTheme, DefaultTheme, ThemeProvider as NavigationThemeProvider } from 'expo-router';
 import type { Theme as NavigationTheme } from 'expo-router';
 import { Platform, StatusBar, useColorScheme } from 'react-native';
-import { parseTokens, type DesignTokens } from '@baukit/ui-tokens';
+import type { AppearanceValues } from '@baukit/preferences-core';
+import { deriveAccentRoles, parseTokens, type DesignTokens } from '@baukit/ui-tokens';
 
 import type { ThemePreference } from './app-preferences';
+import { defaultAppearance, presetColor } from './settings/appearance';
 import { tokens } from './tokens';
 
 export type ResolvedThemeScheme = Exclude<ThemePreference, 'system'>;
@@ -25,8 +26,17 @@ export interface AppTheme {
     readonly surface: string;
     readonly text: string;
     readonly muted: string;
+    /** The background of a primary button. Text on it is `onAccent`. */
     readonly accent: string;
     readonly onAccent: string;
+    /** The accent color for text and links. */
+    readonly accentText: string;
+    /** The accent color for icons and borders. */
+    readonly accentControl: string;
+    readonly secondary: string;
+    readonly onSecondary: string;
+    /** The secondary color for icons and borders. */
+    readonly secondaryControl: string;
     readonly border: string;
     readonly error: string;
     readonly focus: string;
@@ -47,12 +57,13 @@ export interface ThemeContextValue {
   readonly resolvedScheme: ResolvedThemeScheme;
   readonly theme: AppTheme;
   readonly navigationTheme: NavigationTheme;
-  readonly setMode: (mode: ThemePreference) => Promise<void>;
+  readonly appearance: AppearanceValues;
+  readonly setAppearance: (patch: Partial<AppearanceValues>) => Promise<void>;
 }
 
 export interface AppThemeProviderProps extends PropsWithChildren {
-  readonly mode: ThemePreference;
-  readonly persistMode: (mode: ThemePreference) => Promise<void>;
+  readonly appearance: AppearanceValues;
+  readonly persistAppearance: (patch: Partial<AppearanceValues>) => Promise<void>;
 }
 
 export const themeTokenSource = {
@@ -108,8 +119,24 @@ export const themeTokenSource = {
 
 parseTokens(themeTokenSource);
 
-function createTheme(scheme: ResolvedThemeScheme): AppTheme {
+/** Every background of this app that accent text and accent borders sit on. */
+export function accentSurfaces(scheme: ResolvedThemeScheme): readonly string[] {
+  const { background } = themeTokenSource.color;
+  return [background.primary[scheme], background.surface[scheme]];
+}
+
+export function createTheme(
+  scheme: ResolvedThemeScheme,
+  { primary, secondary }: Pick<AppearanceValues, 'primary' | 'secondary'> = defaultAppearance,
+): AppTheme {
   const colors = themeTokenSource.color;
+  const surfaces = accentSurfaces(scheme);
+  const accent = deriveAccentRoles({ color: presetColor(primary, scheme), mode: scheme, surfaces });
+  const second = deriveAccentRoles({
+    color: presetColor(secondary, scheme),
+    mode: scheme,
+    surfaces,
+  });
   return {
     scheme,
     color: {
@@ -117,8 +144,13 @@ function createTheme(scheme: ResolvedThemeScheme): AppTheme {
       surface: colors.background.surface[scheme],
       text: colors.text.primary[scheme],
       muted: colors.text.muted[scheme],
-      accent: colors.background.accent[scheme],
-      onAccent: colors.text.onAccent[scheme],
+      accent: accent.fill,
+      onAccent: accent.onFill,
+      accentText: accent.text,
+      accentControl: accent.control,
+      secondary: second.fill,
+      onSecondary: second.onFill,
+      secondaryControl: second.control,
       border: colors.border.default[scheme],
       error: colors.feedback.error[scheme],
       focus: colors.focus.ring[scheme],
@@ -135,14 +167,6 @@ function createTheme(scheme: ResolvedThemeScheme): AppTheme {
   };
 }
 
-export const lightTheme = createTheme('light');
-export const darkTheme = createTheme('dark');
-
-const themes: Readonly<Record<ResolvedThemeScheme, AppTheme>> = {
-  light: lightTheme,
-  dark: darkTheme,
-};
-
 export function resolveThemeScheme(
   mode: ThemePreference,
   systemScheme: ReturnType<typeof useColorScheme>,
@@ -158,7 +182,7 @@ export function createNavigationTheme(theme: AppTheme): NavigationTheme {
   return {
     ...base,
     colors: {
-      primary: theme.color.accent,
+      primary: theme.color.accentText,
       background: theme.color.background,
       card: theme.color.surface,
       text: theme.color.text,
@@ -189,13 +213,17 @@ export function applyWebFocusColor(
 const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
 
 export function AppThemeProvider({
+  appearance,
   children,
-  mode,
-  persistMode,
+  persistAppearance,
 }: AppThemeProviderProps): ReactElement {
   const systemScheme = useColorScheme();
+  const { mode, primary, secondary } = appearance;
   const resolvedScheme = resolveThemeScheme(mode, systemScheme);
-  const theme = themes[resolvedScheme];
+  const theme = useMemo(
+    () => createTheme(resolvedScheme, { primary, secondary }),
+    [primary, resolvedScheme, secondary],
+  );
   const navigationTheme = useMemo(() => createNavigationTheme(theme), [theme]);
 
   useEffect(() => {
@@ -206,10 +234,16 @@ export function AppThemeProvider({
     applyWebFocusColor(theme.color.focus);
   }, [theme.color.focus]);
 
-  const setMode = useCallback((nextMode: ThemePreference) => persistMode(nextMode), [persistMode]);
   const value = useMemo<ThemeContextValue>(
-    () => ({ mode, navigationTheme, resolvedScheme, setMode, theme }),
-    [mode, navigationTheme, resolvedScheme, setMode, theme],
+    () => ({
+      appearance,
+      mode,
+      navigationTheme,
+      resolvedScheme,
+      setAppearance: persistAppearance,
+      theme,
+    }),
+    [appearance, mode, navigationTheme, persistAppearance, resolvedScheme, theme],
   );
 
   return createElement(NavigationThemeProvider, {

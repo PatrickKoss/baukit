@@ -17,11 +17,12 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
 use crate::client_auth::{ClientAuth, ClientAuthError, OAuthClientError};
+use crate::test_discovery::{open_breaker, outage, within_time_limit};
 use baukit_config::{LiveSecret, Secret};
 
 use super::{
     BrowserSessionConfig, IdpDiscoveryError,
-    idp::{IdentityProvider, IdpError, OidcTokenClient},
+    idp::{IdentityProvider, IdpError, OidcTokenClient, client_with_own_breaker},
 };
 
 type TestError = Box<dyn std::error::Error + Send + Sync>;
@@ -121,6 +122,42 @@ async fn discovery_waits_for_an_idp_that_comes_up_late() -> Result<(), TestError
     assert!(client.is_ok());
     assert!(started.elapsed() >= IDP_COMES_UP_AFTER);
     Ok(())
+}
+
+#[tokio::test]
+async fn an_open_discovery_breaker_does_not_block_the_token_exchange() -> Result<(), TestError> {
+    within_time_limit(async {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let origin = format!("http://{}", listener.local_addr()?);
+        let issuer = format!("{origin}/realms/test");
+        let document = json!({
+            "issuer": issuer,
+            "jwks_uri": format!("{issuer}/protocol/openid-connect/certs"),
+            "token_endpoint": format!("{issuer}/protocol/openid-connect/token"),
+        });
+        let router = outage()
+            .route(
+                "/realms/test/.well-known/openid-configuration",
+                get(|| async { Json(document) }),
+            )
+            .route(
+                "/realms/test/protocol/openid-connect/token",
+                post(|| async { Json(json!({"access_token": "issued", "expires_in": 300})) }),
+            );
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        let config = config_for_issuer(&issuer, None)?;
+        let discovery = client_with_own_breaker(&config)?;
+        let client = OidcTokenClient::discover_through(&discovery, &config).await?;
+        open_breaker(&discovery, &origin).await;
+
+        let tokens = client
+            .exchange("code", "verifier", "http://localhost:5173/")
+            .await?;
+
+        assert_eq!(tokens.access_token.as_str(), "issued");
+        Ok(())
+    })
+    .await
 }
 
 async fn serve_root_discovery(issuer: &str) -> Result<String, TestError> {

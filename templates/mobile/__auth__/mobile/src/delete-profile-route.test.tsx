@@ -34,6 +34,7 @@ jest.mock('./delete-profile', () => ({
 import DeleteProfileRoute from '../app/delete-profile';
 import { englishErasureCopy, germanErasureCopy } from './delete-profile-copy';
 import { initializeI18n } from './localization/i18n';
+import { defaultAppearance } from './settings/appearance';
 import { AppThemeProvider } from './theme';
 import { createDeleteProfileClient, deleteProfile } from './delete-profile';
 
@@ -43,7 +44,7 @@ it.each([
 ])('uses the %s title in the native header and screen', async (language, title) => {
   await initializeI18n(language);
   await render(
-    <AppThemeProvider mode="system" persistMode={() => Promise.resolve()}>
+    <AppThemeProvider appearance={defaultAppearance} persistAppearance={() => Promise.resolve()}>
       <DeleteProfileRoute />
     </AppThemeProvider>,
   );
@@ -62,7 +63,7 @@ it('erases the server profile partition while authorizing deletion with the auth
     };
   });
   await render(
-    <AppThemeProvider mode="system" persistMode={() => Promise.resolve()}>
+    <AppThemeProvider appearance={defaultAppearance} persistAppearance={() => Promise.resolve()}>
       <DeleteProfileRoute />
     </AppThemeProvider>,
   );

@@ -20,7 +20,7 @@ test.describe('geometry', () => {
     await stubApi(page, qaConfig.apiStubs);
   });
 
-  for (const route of qaConfig.routes) {
+  for (const route of qaConfig.routes.filter(({ checkGeometry }) => checkGeometry !== false)) {
     test(`${route.name} clears fixed navigation at breakpoint boundaries`, async ({ page }) => {
       await stubApi(page, route.apiStubs ?? []);
       await openRoute(page, route.path, route.authenticated);

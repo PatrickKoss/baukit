@@ -7,6 +7,11 @@
   --app-color-field-border: #76808b;
   --app-color-error: #b42318;
   --app-color-success: #067647;
+  --app-color-accent-text: var(--bk-color-background-accent);
+  --app-color-accent-control: var(--bk-color-background-accent);
+  --app-color-secondary: var(--bk-color-background-accent);
+  --app-color-on-secondary: var(--bk-color-text-on-accent);
+  --app-color-secondary-control: var(--bk-color-background-accent);
   color: var(--bk-color-text-primary);
   background: var(--bk-color-background-primary);
   font-family: var(--bk-typography-family-body);
@@ -44,7 +49,7 @@ button,
 }
 
 :focus-visible {
-  outline: 3px solid var(--bk-color-background-accent);
+  outline: 3px solid var(--app-color-accent-control);
   outline-offset: 3px;
 }
 
@@ -57,7 +62,7 @@ button,
 /* Typography is visual only; App.tsx uses real h1/h2 elements for heading semantics. */
 .eyebrow {
   margin: 0 0 calc(var(--bk-space-small) * 1px);
-  color: var(--bk-color-background-accent);
+  color: var(--app-color-accent-text);
   font-size: 0.75rem;
   font-weight: var(--bk-typography-weight-bold);
   letter-spacing: 0.14em;
@@ -132,7 +137,7 @@ h1 {
   min-block-size: 44px;
   min-inline-size: 44px;
   padding: 10px 16px;
-  border: 1px solid var(--bk-color-background-accent);
+  border: 1px solid var(--app-color-accent-control);
   border-radius: calc(var(--bk-radius-small) * 1px);
   color: var(--bk-color-text-on-accent);
   background: var(--bk-color-background-accent);
@@ -140,8 +145,112 @@ h1 {
 }
 
 .action.secondary {
+  border-color: var(--app-color-secondary-control);
   color: var(--bk-color-text-primary);
   background: transparent;
+}
+
+.bk-navigation,
+.bk-navigation-picker {
+  --bk-navigation-active-text: var(--app-color-accent-text);
+  --bk-navigation-ancestor-text: var(--app-color-accent-text);
+}
+
+.choice-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--bk-space-small) * 1px);
+  margin: 0 0 24px;
+  padding: 0;
+  border: 0;
+}
+
+.choice-group legend {
+  margin-bottom: calc(var(--bk-space-small) * 1px);
+  padding: 0;
+  font-weight: var(--bk-typography-weight-bold);
+}
+
+.choice {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--bk-space-small) * 1px);
+  min-block-size: 48px;
+  min-inline-size: 48px;
+  padding: 8px 14px;
+  border: 2px solid var(--app-color-field-border);
+  border-radius: calc(var(--bk-radius-small) * 1px);
+  cursor: pointer;
+}
+
+/* The radio button covers its whole label, so the label is the touch target. */
+.choice input {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.choice:has(input:checked) {
+  border-color: var(--app-color-accent-control);
+  color: var(--app-color-accent-text);
+  font-weight: var(--bk-typography-weight-bold);
+}
+
+.choice:has(input:focus-visible) {
+  outline: 3px solid var(--app-color-accent-control);
+  outline-offset: 3px;
+}
+
+.swatch {
+  inline-size: 16px;
+  block-size: 16px;
+  border: 1px solid var(--app-color-field-border);
+  border-radius: 50%;
+}
+
+.preview-title {
+  margin-bottom: calc(var(--bk-space-small) * 1px);
+  color: var(--app-color-accent-text);
+  font-weight: var(--bk-typography-weight-bold);
+}
+
+.preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--bk-space-small) * 1px);
+  margin: 0;
+}
+
+.sample {
+  padding: 10px 16px;
+  border-radius: calc(var(--bk-radius-small) * 1px);
+  color: var(--bk-color-text-on-accent);
+  background: var(--bk-color-background-accent);
+}
+
+.sample.secondary {
+  color: var(--app-color-on-secondary);
+  background: var(--app-color-secondary);
+}
+
+.legal-links {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.text-link {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 44px;
+  min-inline-size: 44px;
+  color: var(--app-color-accent-text);
 }
 
 .error {
