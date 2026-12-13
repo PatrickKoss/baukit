@@ -21,7 +21,7 @@ mod postgres_database;
 use std::{error::Error, path::PathBuf, sync::Arc, time::Duration};
 
 use baukit_auth::browser_session::SessionTrace;
-use baukit_config::Secret;
+use baukit_config::{LiveSecret, Secret};
 use baukit_egress::{
     AddressPolicy, AllowedEndpoint, EgressError, EgressOptions, EgressRequest, GuardedClient,
 };
@@ -32,6 +32,7 @@ use baukit_erasure::{
     internals::{MissingUserDialect, body_says_missing, observe_deletion_status_with},
     kernel::deletion_status_outcome,
     reject_fenced_subject,
+    test_support::started_hash_keys,
 };
 use baukit_jobs::{PostgresJobStore, WorkerConfig, WorkerRunner};
 use baukit_runtime::ShutdownToken;
@@ -56,7 +57,6 @@ const MAX_ATTEMPTS: u32 = 2;
 const INLINE_TIMEOUT: Duration = Duration::from_secs(10);
 const WAIT: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(20);
-const HASH_KEY: &str = "test-key-with-at-least-32-bytes-of-entropy";
 /// How long a write holds its transaction while the erase waits on the lock.
 const HOLD: Duration = Duration::from_millis(200);
 
@@ -152,13 +152,14 @@ impl IdentityAccountDeleter for AnyNotFoundDeleter {
 }
 
 /// One process: its store and the trace it writes under its name.
-fn process(pool: &PgPool, name: &str) -> Result<PostgresErasureStore, TestError> {
+async fn process(pool: &PgPool, name: &str) -> Result<PostgresErasureStore, TestError> {
     let run = TraceRun::new(name, 0)?;
     let trace = ErasureTrace::from_sink(SelectedTraceSink::from_dir(
         Some(trace_root()?.as_os_str()),
         run,
     ));
-    Ok(PostgresErasureStore::new(pool.clone(), Secret::new(HASH_KEY.into()))?.with_trace(trace))
+    let keys = started_hash_keys(pool).await?;
+    Ok(PostgresErasureStore::new(pool.clone(), keys).with_trace(trace))
 }
 
 /// The sinks only need a run to write database lines; nothing lands here.
@@ -188,7 +189,7 @@ impl Cluster {
         let runner = WorkerRunner::new(
             Arc::new(PostgresJobStore::new(pool.clone())),
             Arc::new(IdentityDeletionHandler::new(
-                process(&pool, "worker")?,
+                process(&pool, "worker").await?,
                 PROVIDER.into(),
                 clerk(&idp)?,
             )),
@@ -204,7 +205,7 @@ impl Cluster {
         let shutdown = ShutdownToken::new(Duration::from_secs(1));
         let worker = tokio::spawn(runner.run(shutdown.clone()));
         let cluster = Self {
-            api: process(&pool, "api")?,
+            api: process(&pool, "api").await?,
             pool,
             auth,
             idp,
@@ -259,14 +260,15 @@ impl Cluster {
 
     /// Waits until the subject's operation left `pending`.
     async fn settled(&self, subject: &str) -> Result<String, TestError> {
-        let hash = self.api.subject_hash(subject);
+        let hash = self.api.subject_hashes(subject).await?;
         let deadline = tokio::time::Instant::now() + WAIT;
         loop {
-            let state: Option<String> =
-                sqlx::query_scalar("SELECT state FROM erasure_operations WHERE subject_hash = $1")
-                    .bind(&hash)
-                    .fetch_optional(&self.pool)
-                    .await?;
+            let state: Option<String> = sqlx::query_scalar(
+                "SELECT state FROM erasure_operations WHERE subject_hash = ANY($1)",
+            )
+            .bind(&hash)
+            .fetch_optional(&self.pool)
+            .await?;
             let job: Option<String> = sqlx::query_scalar(
                 "SELECT status FROM job_outbox WHERE payload->>'subject' = $1 AND status <> 'failed'",
             )
@@ -307,7 +309,7 @@ async fn insert_row(connection: &mut PgConnection, subject: &str) -> Result<(), 
 fn clerk(idp: &MockServer) -> Result<ClerkAccountDeleter, TestError> {
     Ok(ClerkAccountDeleter::new(ApiDeletionConfig {
         base_url: idp.uri(),
-        api_key: Secret::new("private-key".into()),
+        api_key: LiveSecret::fixed(Secret::new("private-key".into())),
         allow_local_http: true,
     })?)
 }

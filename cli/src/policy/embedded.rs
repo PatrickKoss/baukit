@@ -24,7 +24,8 @@ const ENVIRONMENT_LABEL: (&str, &str) = ("baukit.dev/environment", "production")
 
 #[derive(Debug)]
 pub struct Policies {
-    pub dir: PathBuf,
+    pub cluster_dir: PathBuf,
+    pub bundle_dir: PathBuf,
     pub modes: BTreeMap<String, Mode>,
     pub skipped: Vec<String>,
     /// `(apiVersion, plural)` of every `resource.List` call, which needs a stand-in object.
@@ -33,11 +34,15 @@ pub struct Policies {
 }
 
 pub fn write_policies(work: &Path) -> Result<Policies> {
-    let dir = work.join("policies");
-    fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    let cluster_dir = work.join("policies/cluster");
+    let bundle_dir = work.join("policies/bundle");
+    for dir in [&cluster_dir, &bundle_dir] {
+        fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
     let list_call = Regex::new(r#"resource\.List\(\s*"([^"]+)",\s*"([^"]+)""#)?;
     let mut policies = Policies {
-        dir,
+        cluster_dir,
+        bundle_dir,
         modes: BTreeMap::new(),
         skipped: Vec::new(),
         listed: BTreeSet::new(),
@@ -78,8 +83,12 @@ pub fn write_policies(work: &Path) -> Result<Policies> {
                 Mode::of(&policy)
             };
             policies.modes.insert(policy_name, mode);
-            let prefix = if bundle { "bundle-" } else { "cluster-" };
-            let target = policies.dir.join(format!("{prefix}{name}"));
+            let dir = if bundle {
+                &policies.bundle_dir
+            } else {
+                &policies.cluster_dir
+            };
+            let target = dir.join(&name);
             fs::write(&target, text).with_context(|| format!("writing {}", target.display()))?;
         }
     }

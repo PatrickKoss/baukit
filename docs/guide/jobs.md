@@ -32,6 +32,11 @@ order. `0008_baukit_jobs_running_key_index.sql` starts with `-- no-transaction` 
 index `CONCURRENTLY`. If your migration runner ignores that marker, run the file on its own. The crate README lists the extra steps for products that applied an older subset, and how
 to split `0004` on a large outbox.
 
+The table checks `updated_at >= created_at`, and the two values come from different pods. The crate
+writes the later of its own clock and `created_at`, so a worker whose clock is behind still claims.
+SQL of your own that updates `job_outbox` does the same:
+`updated_at = GREATEST($1, created_at)`.
+
 ## Enqueue in the domain transaction
 
 `PostgresJobStore::enqueue_in_transaction` writes the outbox row in a transaction the caller owns.
@@ -62,6 +67,46 @@ Two other modes deduplicate against a narrower set:
 Both have `_in_transaction` variants. Neither accepts a `NewJob` that also carries an idempotency
 key. The tables of outcomes are in the
 [baukit-jobs README](../../rust/crates/baukit-jobs/README.md#deduplicate-against-active-jobs).
+
+### Check the ids in a payload
+
+A worker has no signed-in user. It acts for the tenant and on the rows that the payload names, so the
+enqueue is the last place that can refuse a foreign id. Take the owner from the authenticated principal,
+never from the request body. Load every row the caller names with the owner in the `WHERE`, and put only
+ids that came back into the payload:
+
+```rust
+async fn request_export(
+    pool: &PgPool,
+    owner_id: &str,
+    report_id: i64,
+) -> Result<bool, Box<dyn Error>> {
+    let mut transaction = pool.begin().await?;
+    let report: Option<i64> =
+        sqlx::query_scalar("SELECT id FROM reports WHERE owner_id = $1 AND id = $2 FOR SHARE")
+            .bind(owner_id)
+            .bind(report_id)
+            .fetch_optional(&mut *transaction)
+            .await?;
+    let Some(report_id) = report else {
+        return Ok(false);
+    };
+    let payload = json!({ "owner_id": owner_id, "report_id": report_id });
+    PostgresJobStore::new(pool.clone())
+        .enqueue_in_transaction(&mut transaction, NewJob::new(REPORT_EXPORT, payload, 3))
+        .await?;
+    transaction.commit().await?;
+    Ok(true)
+}
+```
+
+Answer `false` with the same 404 as a missing report, so the caller cannot probe for ids of other
+tenants. The handler puts `owner_id` into the `WHERE` of its own queries too, because the row can change
+owner or disappear before the job runs.
+
+No lint can tell a checked id from an unchecked one. Write a test for each job whose payload names a
+tenant or a row: a second owner asks for the first owner's row, and the outbox stays empty.
+`rust/crates/baukit-jobs/tests/postgres_tenant_payload.rs` runs the function above that way.
 
 ## Write the handler
 
@@ -160,7 +205,7 @@ and checks live in `ProductConfig` in `backend/crates/<app>-bin/src/lib.rs`:
 | `worker.concurrency` | 5 | 1 to 64 |
 | `worker.job_timeout_seconds` | 600 | above zero |
 | `worker.poll_interval_milliseconds` | 250 | above zero |
-| `worker.admin_token` | unset | turns on the requeue route |
+| `worker.admin_token` | unset | not blank, turns on the requeue route |
 
 Set them with environment variables, for example `MY_PRODUCT__WORKER__CONCURRENCY=10`. The
 [baukit-config README](../../rust/crates/baukit-config/README.md#layering) explains the prefix and

@@ -76,6 +76,7 @@ mod log_hygiene;
 mod metrics;
 mod openapi_response;
 mod ops;
+mod permission_table;
 mod postgres;
 #[cfg(feature = "sqlx-postgres")]
 mod postgres_database;
@@ -156,7 +157,7 @@ pub use erasure::{
     CleanupKind, ErasureConformanceError, OwnedResourceCheck, ProductProfileErasureAdapter,
     check_product_profile_erasure_conformance,
 };
-pub use fault::{FaultError, PostgresFault, RedisFault};
+pub use fault::{FaultError, PostgresFault, RedisFault, reserve_host_port};
 pub use http_client::test_http_client;
 pub use identity_deleter::FakeIdentityAccountDeleter;
 pub use identity_erasure::{
@@ -180,8 +181,9 @@ pub use job_store_conformance::{
 #[cfg(feature = "jobs")]
 pub use job_tracing::{JobsTracedError, assert_jobs_traced, check_jobs_traced};
 pub use jwt::{
-    JwtClaims, JwtFixtureError, MockOidcServer, MockOidcSession, authorization_header, hs256_token,
-    rs256_token, rs256_token_with_key_id, unsigned_token,
+    JwtClaims, JwtFixtureError, MockClientAuth, MockOidcServer, MockOidcSession,
+    MockWrongSecretAnswer, authorization_header, hs256_token, rs256_token, rs256_token_with_key_id,
+    unsigned_token,
 };
 pub use keycloak::{KeycloakLogin, KeycloakTestContainer, KeycloakTestError};
 pub use limits::{
@@ -209,6 +211,10 @@ pub use ops::{
     OpsConformanceError, assert_ops_base_url_conformance, assert_ops_router_conformance,
     check_ops_base_url_conformance, check_ops_router_conformance,
 };
+pub use permission_table::{
+    Access, Caller, PermissionError, PermissionReport, PermissionTable, assert_permission_table,
+    check_permission_table,
+};
 pub use postgres::{
     EXTERNAL_DATABASE_URL_VAR, PostgresTestContainer, PostgresTestError, PostgresTestOptions,
     SHARED_SERVER_URL_VAR, start_postgres,
@@ -232,7 +238,7 @@ pub use purge_horizon::{
     assert_purge_horizon_conformance, check_purge_horizon_conformance,
 };
 pub use redis::{
-    RedisSentinelTestContainer, RedisTestContainer, RedisTestError, start_redis,
+    REDIS_IMAGE_TAG, RedisSentinelTestContainer, RedisTestContainer, RedisTestError, start_redis,
     start_redis_sentinel, start_redis_with_stable_port,
 };
 pub use replay_safe_mutation::{

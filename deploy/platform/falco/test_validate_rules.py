@@ -639,13 +639,16 @@ class RuntimeExecTest(unittest.TestCase):
         )
         self.assertNotRegex(plugin, r"proc\.name (=|in) \(?sh")
 
-    def test_recovery_exception_names_only_the_full_recovery_job_processes(self) -> None:
+    def test_recovery_exception_names_only_the_instance_bootstrap_processes(self) -> None:
         recovery = macro_condition(self.rules, "baukit_cnpg_recovery_child")
         exec_ = macro_condition(self.rules, "baukit_cnpg_runtime_exec")
 
         self.assertIn("or baukit_cnpg_recovery_child", exec_)
         self.assertIn("k8s.ns.name = postgres", recovery)
-        self.assertIn("k8s.pod.label[cnpg.io/jobRole] = full-recovery", recovery)
+        self.assertIn("k8s.pod.label[cnpg.io/podRole] = instance", recovery)
+        self.assertRegex(
+            recovery, r"container\.name = bootstrap-instance\s+and proc\.name = pg_ctl\b"
+        )
         self.assertEqual(
             set(re.findall(r"proc\.name = (\S+)", recovery)),
             {"barman-cloud-wa", "barman-cloud-re", "pg_ctl"},

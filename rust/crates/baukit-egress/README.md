@@ -106,8 +106,8 @@ timeout still counts. Tasks spawned by the handler do not inherit it; wrap them 
 | `egress_circuit_transitions_total` | counter | `destination`, `to` |
 
 `outcome` is one of `success`, `unavailable`, `timeout`, `rate_limited`,
-`revoked`, `permanent`, `circuit_open` and `saturated`. The duration covers
-requests that were sent, up to the response headers.
+`revoked`, `permanent`, `circuit_open`, `saturated` and `canceled`, which only gRPC
+calls have. The duration covers requests that were sent, up to the response headers.
 
 ## Address policy
 
@@ -264,6 +264,62 @@ part of it. The slot is released when the stream is returned, so the caller
 limits open tunnels, their duration and the ports a client may ask for. A tunnel
 counts in `egress_requests_total` with status `none` and has no duration sample.
 Under a cassette transport, every tunnel fails with `EgressError::Unrecorded`.
+
+## gRPC
+
+With the `grpc` feature, `GuardedGrpcChannel` is the channel a generated `tonic` client
+takes. Every new connection goes through the checks of `GuardedClient`: allowlists,
+address policy, DNS pinning, connect timeout, TLS roots and no proxy.
+
+```rust,ignore
+use baukit_egress::{AddressPolicy, AllowedEndpoint, EgressOptions, GuardedGrpcChannel};
+
+let endpoint = AllowedEndpoint::from_url(&url)?;
+let options = EgressOptions::default()
+    .with_policy(AddressPolicy::OnlyEndpoint(endpoint))
+    .with_extra_root_certificates_pem(&ca_pem)?;
+let channel = GuardedGrpcChannel::new("ingest", url, options)?
+    .with_client_identity_pem(&certificate_pem, &key_pem)?;
+
+let mut calls = IngestServiceClient::new(channel.clone());
+let mut streams = IngestServiceClient::new(channel.streaming());
+```
+
+The channel connects on the first call, so a process starts while the server is down. A
+URL the policy refuses fails each call with `FAILED_PRECONDITION`. The `EgressError`
+behind a status is its `source()`.
+
+Use `streaming()` for calls that stay open. The channel cannot tell them from unary
+calls, because both look the same on the wire.
+
+| | `channel` | `channel.streaming()` |
+|---|---|---|
+| Request timeout and request deadline | cover the whole call | cover the wait for the response headers |
+| `grpc-timeout` set with `Request::set_timeout` | shortens the call | limits the whole stream |
+| Response size | `max_response_bytes` for all messages of a call together | `tonic`'s `max_decoding_message_size` for each message |
+| `max_in_flight` | one cap for these calls | a second cap of the same size for open streams |
+
+A stream holds its slot until it ends, fails or is dropped. Some servers send the
+response headers only with their first message, so such a server must answer within the
+request timeout. Nothing else limits the life of a stream. The channel sends an HTTP/2
+ping every five minutes while a call is open, and ends all calls of a connection that
+does not answer within 20 seconds.
+
+The breaker judges a call by its gRPC status, in the headers or in the trailers:
+
+| Result | Breaker |
+|---|---|
+| `OK`, or a first response message | success |
+| `UNAVAILABLE`, `INTERNAL`, `UNKNOWN`, `DATA_LOSS`, no gRPC status, a transport error | failure |
+| `DEADLINE_EXCEEDED` or the request timeout | timeout |
+| every other status, and a call the caller drops | ignored |
+
+A failure after the first message does not count for the breaker. The `outcome` label of
+`egress_requests_total` still shows it, because the sample is recorded when the call ends.
+
+The options about redirects and error bodies have no effect on gRPC. The `grpc` feature
+turns on HTTP/2 in `reqwest`, so a `GuardedClient` in the same build uses HTTP/2 with
+servers that offer it.
 
 ## Local sockets
 

@@ -12,15 +12,63 @@ snapshots:
       style: primary
       start: 17
       end: 36
+  "pub(crate) use redis::Client as Cache;\n":
+    labels:
+    - source: pub(crate) use redis::Client as Cache;
+      style: primary
+      start: 0
+      end: 38
+    - source: redis::Client
+      style: secondary
+      start: 15
+      end: 28
+  "use redis as cache;\n":
+    labels:
+    - source: use redis as cache;
+      style: primary
+      start: 0
+      end: 19
+    - source: redis
+      style: secondary
+      start: 4
+      end: 9
   "use redis::AsyncCommands;\n":
     labels:
     - source: use redis::AsyncCommands;
       style: primary
       start: 0
       end: 25
+    - source: redis::AsyncCommands
+      style: secondary
+      start: 4
+      end: 24
+  "use redis::{aio::{ConnectionManager}, Client};\n":
+    labels:
+    - source: use redis::{aio::{ConnectionManager}, Client};
+      style: primary
+      start: 0
+      end: 46
+    - source: redis
+      style: secondary
+      start: 4
+      end: 9
   "use redis;\n":
     labels:
     - source: use redis;
       style: primary
       start: 0
       end: 10
+    - source: redis
+      style: secondary
+      start: 4
+      end: 9
+  "use {redis::AsyncCommands, std::sync::Arc};\n":
+    labels:
+    - source: use {redis::AsyncCommands, std::sync::Arc};
+      style: primary
+      start: 0
+      end: 43
+    - source: redis::AsyncCommands
+      style: secondary
+      start: 5
+      end: 25

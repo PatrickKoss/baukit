@@ -54,3 +54,151 @@ fn an_unknown_operator_field_is_an_error() {
     let files = tree(&[("baukit.toml", &manifest)]);
     assert!(render(&RenderedTree::new(&files)).is_err());
 }
+
+const LEDGER: &str = "[egress.ledger]\nrecipient = \"Ledger\"\nrole = \"subprocessor\"\n\
+purpose = \"book orders\"\nlocation = \"EU\"\ndata = [\"purchase\"]\n";
+
+fn backend(capabilities: &str) -> String {
+    WEB_ONLY.replace(
+        "backend = false\n",
+        &format!("backend = true\n{capabilities}"),
+    )
+}
+
+fn rendered(capabilities: &str, inventory: &str) -> anyhow::Result<String> {
+    let manifest = backend(capabilities);
+    let files = tree(&[
+        ("baukit.toml", &manifest),
+        ("data-inventory.toml", inventory),
+    ]);
+    render(&RenderedTree::new(&files))
+}
+
+fn called_from(document: &str, recipient: &str) -> Vec<String> {
+    document
+        .lines()
+        .filter_map(|line| {
+            line.strip_prefix("| ")?
+                .split_once(&format!(" → {recipient} ("))
+        })
+        .map(|(caller, _)| caller.to_owned())
+        .collect()
+}
+
+#[test]
+fn each_caller_gets_its_own_edge() -> anyhow::Result<()> {
+    let inventory = format!("{LEDGER}callers = [\"migration-job\", \"worker\", \"api\"]\n");
+    let document = rendered("worker = true\n", &inventory)?;
+    assert_eq!(
+        called_from(&document, "Ledger"),
+        ["API", "Worker", "Migration job"]
+    );
+    assert!(!document.contains("[egress.ledger]"));
+    Ok(())
+}
+
+#[test]
+fn an_entry_without_callers_is_a_gap_and_not_an_edge() -> anyhow::Result<()> {
+    for inventory in [LEDGER.to_owned(), format!("{LEDGER}callers = []\n")] {
+        let document = rendered("worker = true\n", &inventory)?;
+        assert!(document.contains("- `[egress.ledger]` in data-inventory.toml has no `callers`"));
+        assert!(called_from(&document, "Ledger").is_empty());
+        assert!(!document.contains("| c_ledger"));
+        assert!(document.contains("c_ledger[\"Ledger\"]"));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_caller_the_product_does_not_run_is_a_gap_and_not_an_edge() -> anyhow::Result<()> {
+    let inventory = format!("{LEDGER}callers = [\"api\", \"worker\"]\n");
+    let document = rendered("", &inventory)?;
+    assert!(document.contains(
+        "- `[egress.ledger]` in data-inventory.toml names the caller `worker`, which this product does not run"
+    ));
+    assert_eq!(called_from(&document, "Ledger"), ["API"]);
+    Ok(())
+}
+
+#[test]
+fn an_unknown_caller_is_an_error_that_lists_the_valid_ones() {
+    let inventory = format!("{LEDGER}callers = [\"cron\"]\n");
+    let error = rendered("", &inventory)
+        .err()
+        .map(|error| format!("{error:#}"))
+        .unwrap_or_default();
+    for part in [
+        "data-inventory.toml",
+        "`cron`",
+        "`api`",
+        "`worker`",
+        "`migration-job`",
+    ] {
+        assert!(error.contains(part), "missing {part} in: {error}");
+    }
+}
+
+fn protocol_edges<'a>(document: &'a str, model: &str) -> Option<&'a str> {
+    document
+        .lines()
+        .find_map(|line| line.strip_prefix(&format!("| {model} | baukit | ")))?
+        .split(" | ")
+        .next()
+}
+
+#[test]
+fn job_leases_show_only_the_processes_that_run_jobs() -> anyhow::Result<()> {
+    for (capabilities, edges) in [
+        ("", None),
+        ("worker = true\n", Some("Worker → PostgreSQL")),
+        ("auth = \"clerk\"\n", Some("API → PostgreSQL")),
+        (
+            "worker = true\nauth = \"clerk\"\n",
+            Some("API → PostgreSQL, Worker → PostgreSQL"),
+        ),
+    ] {
+        let document = rendered(capabilities, "")?;
+        assert_eq!(
+            protocol_edges(&document, "JobLease"),
+            edges,
+            "{capabilities}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn the_membership_cache_needs_sign_in() -> anyhow::Result<()> {
+    let document = rendered("platform = true\n", "")?;
+    assert_eq!(protocol_edges(&document, "MembershipCache"), None);
+    let document = rendered("platform = true\nauth = \"oidc\"\n", "")?;
+    assert_eq!(
+        protocol_edges(&document, "MembershipCache"),
+        Some("API → Suite hub")
+    );
+    Ok(())
+}
+
+#[test]
+fn suite_links_run_between_the_product_and_its_peer_apps() -> anyhow::Result<()> {
+    let platform = "platform = true\nworker = true\n";
+    let document = rendered(platform, "")?;
+    assert_eq!(protocol_edges(&document, "SuiteLink"), None);
+    let peer = LEDGER
+        .replace("egress.ledger", "egress.suite-peer")
+        .replace("\"Ledger\"", "\"Peer apps\"");
+    let document = rendered(
+        platform,
+        &format!("{peer}callers = [\"api\", \"worker\"]\n"),
+    )?;
+    assert_eq!(
+        protocol_edges(&document, "SuiteLink"),
+        Some("API → Peer apps, Worker → Peer apps")
+    );
+    let document = rendered(platform, &peer)?;
+    assert_eq!(
+        protocol_edges(&document, "SuiteLink"),
+        Some("TODO → Peer apps")
+    );
+    Ok(())
+}

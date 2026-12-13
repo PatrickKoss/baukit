@@ -9,6 +9,9 @@ valid:
     mod tests {
         fn f(q: String) { let _ = sqlx::AssertSqlSafe(q); }
     }
+  - |
+    use crate::Trusted as Safe;
+    fn f() { let q = sqlx::query(Safe(text)); }
 invalid:
   - |
     fn f(q: String) { let _ = sqlx::AssertSqlSafe(q); }
@@ -16,3 +19,6 @@ invalid:
     fn f(q: String) { let _ = AssertSqlSafe(q); }
   - |
     fn f() { let _ = sqlx::AssertSqlSafe(format!("{DEPENDENCIES} WHERE organization_id=$1")); }
+  - |
+    use sqlx::{AssertSqlSafe as Safe, Row};
+    fn f() { let q = sqlx::query(Safe(text)); }

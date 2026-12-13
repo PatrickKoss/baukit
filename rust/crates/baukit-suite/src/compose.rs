@@ -3,7 +3,7 @@
 //! ```no_run
 //! # use std::sync::Arc;
 //! # use axum::Router;
-//! # use baukit_credential_vault::CredentialCipher;
+//! # use baukit_credential_vault::managed::{ManagedKeys, PostgresKeyRingStore};
 //! # use baukit_erasure::ProductErasure;
 //! # use baukit_jobs::JobStore;
 //! # use baukit_ratelimit::SharedRateLimitStore;
@@ -48,9 +48,9 @@
 //! # impl PostgresRepository { fn new(_: PgPool, _: Arc<PostgresSuiteEventOutbox<ProductSuiteIdentitySource>>) -> Self { Self } }
 //! # fn wire<J: JobStore + 'static>(
 //! #     APP_ID: &str, PEERS_JSON: &str, CATALOG_JSON: &str, config: Config,
-//! #     cipher: Option<CredentialCipher>, pool: PgPool, limiter: SharedRateLimitStore, job_store: J,
+//! #     keys: Option<ManagedKeys<PostgresKeyRingStore>>, pool: PgPool, limiter: SharedRateLimitStore, job_store: J,
 //! # ) -> Result<(), Box<dyn std::error::Error>> {
-//! let settings = SuiteSettings::new(APP_ID, PEERS_JSON, CATALOG_JSON, &config.suite, cipher)?;
+//! let settings = SuiteSettings::new(APP_ID, PEERS_JSON, CATALOG_JSON, &config.suite, keys)?;
 //! let suite = PostgresSuite::builder(pool.clone(), settings, limiter)
 //!     .identity(Arc::new(ProductSuiteIdentitySource::new(pool.clone())))
 //!     .replay(Arc::new(ProductSuiteReplaySource))
@@ -72,7 +72,7 @@ use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 use std::sync::Arc;
 
 use baukit_config::ValidationErrors;
-use baukit_credential_vault::CredentialCipher;
+use baukit_credential_vault::managed::{ManagedKeys, PostgresKeyRingStore};
 use baukit_ratelimit::{RateLimitStore, SharedRateLimitStore};
 use sqlx::PgPool;
 
@@ -107,7 +107,8 @@ pub struct SuiteSettings {
     pub peers_json: String,
     pub catalog: Arc<PayloadCatalog>,
     pub config: SuiteConfig,
-    pub cipher: Option<CredentialCipher>,
+    /// Keys of the suite ring. Required when peers are configured.
+    pub keys: Option<ManagedKeys<PostgresKeyRingStore>>,
 }
 
 impl SuiteSettings {
@@ -121,11 +122,11 @@ impl SuiteSettings {
         peers_json: &str,
         catalog_json: &str,
         config: &SuiteConfig,
-        cipher: Option<CredentialCipher>,
+        keys: Option<ManagedKeys<PostgresKeyRingStore>>,
     ) -> Result<Self, SuiteComposeError> {
         let catalog = Arc::new(PayloadCatalog::from_json(catalog_json)?);
         Ok(Self::with_catalog(
-            app_id, peers_json, catalog, config, cipher,
+            app_id, peers_json, catalog, config, keys,
         ))
     }
 
@@ -135,14 +136,14 @@ impl SuiteSettings {
         peers_json: &str,
         catalog: Arc<PayloadCatalog>,
         config: &SuiteConfig,
-        cipher: Option<CredentialCipher>,
+        keys: Option<ManagedKeys<PostgresKeyRingStore>>,
     ) -> Self {
         Self {
             app_id: app_id.to_owned(),
             peers_json: peers_json.to_owned(),
             catalog,
             config: config.clone(),
-            cipher,
+            keys,
         }
     }
 }
@@ -589,12 +590,12 @@ where
     Q: SuitePeerSlot,
     L: RateLimitStore + Clone,
 {
-    /// Validates the configuration and requires a cipher whenever peers are configured.
+    /// Validates the configuration and requires data keys whenever peers are configured.
     ///
     /// # Errors
     ///
     /// `Missing` without an identity or replay source, `Config` when the suite config, peer registry
-    /// or cipher requirement fails validation, `Data` for an invalid registry, `Peer` when the default
+    /// or key requirement fails validation, `Data` for an invalid registry, `Peer` when the default
     /// peer client cannot be built, and `Quota` when the default public limit is invalid.
     pub fn build(self) -> SuiteBuild<I, R, A, O, E, Q::Peer, L> {
         let Self {
@@ -617,7 +618,7 @@ where
         config.validate_for(
             &settings.app_id,
             &settings.peers_json,
-            settings.cipher.as_ref(),
+            settings.keys.as_ref(),
         )?;
         let registry = Arc::new(config.registry(&settings.app_id, &settings.peers_json)?);
         let share_xp = share_xp.unwrap_or(config.share_xp);
@@ -644,7 +645,7 @@ where
                 secret_rng: OsSecretRng,
             },
             SuiteServiceConfig {
-                cipher: settings.cipher,
+                keys: settings.keys,
                 initial_replay_days: config.initial_replay_days,
                 share_xp,
             },

@@ -42,18 +42,18 @@ The generated manifest keeps `capabilities.pwa = false`. To add a PWA, first add
 `public/baukit-pwa-worker.js`. It does not generate `sw.js`, registration code, a manifest, icons,
 routes, cache names, offline copy, or identity partition keys.
 
-Load the copied artifact with `importScripts('/baukit-pwa-worker.js')` in a product-owned `sw.js`. Pass the fetch event's `Request` to the handler unchanged. The decider reads its headers, so requests carrying `Authorization` and every `/auth/session/*` call stay network-only and never land in a cache.
+Load the copied artifact with `importScripts('/baukit-pwa-worker.js')` in a product-owned `sw.js`, and register `globalThis.BaukitPwa.createFetchListener({...})` as its `fetch` listener. The listener answers GET requests and leaves every other method to the browser, so a CSP report keeps its content type. It reads the request headers, so requests carrying `Authorization` and every `/auth/session/*` call stay network-only and never land in a cache. If a listener of your own calls it, pass the event on unchanged.
 The worker must never cache `/runtime-config.json`, so add `'/runtime-config.json'` to the `neverCachedPathPrefixes` cache strategy option.
 Run `pnpm build:sw:check` in CI to reject a missing or stale copy. When PWA support remains disabled,
 the check verifies that no copied artifact is present.
 
 ## Content Security Policy
 
-`vite build` writes `dist/csp-template.txt` with `@baukit/csp` from `csp/origins.ts`. It holds a `'sha256-...'` source for every inline script and an `@NAME@` slot for every runtime origin, such as `@API_URL@`. `node csp/check-build.ts dist` then fails the build if any inline script lacks its hash. Scripts never get `'unsafe-inline'`. CSS ships as files, so `style-src` is `'self'`. `frame-ancestors` is `'none'`, so no other site can frame the app.
+`vite build` writes `dist/csp-template.txt` with `@baukit/csp` from `csp/origins.ts`. It holds a `'sha256-...'` source for every inline script and an `@NAME@` slot for every runtime origin, such as `@API_URL@`. `node csp/check-build.ts dist` then fails the build if any inline script lacks its hash. Scripts never get `'unsafe-inline'`. CSS and fonts ship as files, so `style-src` is `'self'` and the build fails when a stylesheet embeds a font as a `data:` URL. `frame-ancestors` is `'none'`, so no other site can frame the app.
 
 The build pins every script with `integrity` and fails when `csp/script-inventory.json` does not list a script with its purpose. Run `pnpm run scripts:inventory` to add new scripts and refresh the hashes, fill in each empty purpose, and commit the file. Chunks that share a name are numbered in file name order (`assets/index.js`, `assets/index.js#2`), so rebuilds can swap their entries. Browsers post policy violations to `/csp-reports`, and nginx logs each one as a JSON line. Set `PAYMENT_PROVIDER` in `csp/origins.ts` when the app embeds payment fields.
 
-The image fills the slots at start from the same `BAUKIT_WEB_*` values it writes to `/runtime-config.json`. A URL fills its slot with its origin, an unset value drops out, and a directive left empty becomes `'none'`. `vite preview` fills the template the same way and sends it with COOP and CORP `same-origin`, `nosniff` and `Referrer-Policy: no-referrer`. COEP stays unset because `require-corp` blocks third-party images and analytics that do not opt in. Only `vite` dev sends the relaxed variant with inline styles and the HMR socket.
+The image fills the slots at start from the same `BAUKIT_WEB_*` values it writes to `/runtime-config.json`. A URL fills its slot with its origin, an unset value drops out, and a directive left empty becomes `'none'`. `vite preview` fills the template the same way and sends it with COOP and CORP `same-origin`, `nosniff` and `Referrer-Policy: no-referrer`. COOP is weaker with `BAUKIT_WEB_POPUP_SIGN_IN=true`, which a sign-in popup on another origin needs; the frontend guide of baukit says what that gives up. COEP stays unset because `require-corp` blocks third-party images and analytics that do not opt in. Only `vite` dev sends the relaxed variant with inline styles and the HMR socket.
 
 ## Image
 
@@ -72,6 +72,7 @@ The image is the same in every environment. nginx serves `dist/` as uid 101 on p
 | `BAUKIT_WEB_POSTHOG_HOST`      | no                                               | `posthogHost`    |
 | `BAUKIT_WEB_MEDIA_ORIGIN`      | no                                               | `mediaOrigin`    |
 | `BAUKIT_WEB_SUITE_HUB_API_URL` | no                                               | `suiteHubApiUrl` |
+| `BAUKIT_WEB_POPUP_SIGN_IN`     | no, `true` when the app signs in through a popup | `popupSignIn`    |
 {% if context.auth_oidc %}| `BAUKIT_WEB_OIDC_ISSUER` | yes | `oidcIssuer` |
 | `BAUKIT_WEB_OIDC_CLIENT_ID` | no | `oidcClientId` |
 | `BAUKIT_WEB_OIDC_AUDIENCE` | no | `oidcAudience` |
@@ -127,6 +128,8 @@ When updating QA files generated before this template version, replace `field` a
 | `qa-keyboard`        | Modal focus entry, Tab containment, Escape, focus restoration, no tab stop on inert or hidden content, a distinct visible focus ring |
 | `qa-overlay-dismiss` | Every overlay closes without committing, by Escape, by its dismiss control, and by an outside click when one is configured           |
 | `qa-submit-guards`   | A double activation produces one result; a failed submit keeps every input and focuses the configured invalid field                  |
+| `qa-api-failure`     | Each API call of a route fails with a 500 and with a dropped connection: an alert offers a button or link, and using it recovers     |
+| `qa-navigation`      | An internal link keeps the document, and a route change closes an open overlay                                                       |
 | `qa-route-state`     | A deep link that cannot resolve renders a contextual state with a recovery control, never a blank page                               |
 | `qa-auth-expiry`     | An expired session removes private data and says so, and recovers when the session is valid again                                    |
 | `qa-auth-isolation`  | An account switch never leaks one account's records into another's view                                                              |
@@ -134,6 +137,16 @@ When updating QA files generated before this template version, replace `field` a
 | `qa-geometry`        | No horizontal overflow, fixed-navigation overlap, scroll-container clipping, or undersized targets at 320, 1023, and 1024 CSS pixels |
 | `qa-console`         | Every console warning matches an exact allowlist entry that records why the warning is safe                                          |
 
+`qa-api-failure` reads the calls from what each route sends, so there is no list to keep. The error must have `role="alert"` and contain a button or a link. If a call may fail without a message, such as a background refresh, add its path and the reason to `silentCalls`. If a link loads the document again on purpose, add its path and the reason to `reloadingLinks`.
+
 The product-root `limits.json` is the resource policy that backend and client checks share. Read [resource budgets](https://github.com/PatrickKoss/baukit/blob/v{{ context.template_version }}/docs/guide/resource-budgets.md) in baukit's guide before replacing its example values.
 
 Install the browsers once with `pnpm exec playwright install --with-deps chromium webkit`. Narrow a run with `pnpm exec playwright test --config e2e/playwright.config.ts --project=desktop-chromium`.
+
+## Screenshots
+
+`pnpm test:screenshots` builds the app, opens each entry of `screenshots` in `e2e/qa.config.ts` in light and dark, and compares it with the PNG in `e2e/screenshots/baselines`. `scripts/screenshots.sh` runs Playwright in one image pinned by version and digest, so fonts and rendering are the same on your machine and in CI. It needs Docker and no browser on the host. The container has no network. The clock, locale and time zone are fixed, and animations are off.
+
+After a design change, run `pnpm test:screenshots:update`, look at every changed PNG in the diff, and commit them with the change. A failed comparison writes the expected, actual and diff images to `test-results/screenshots`. Keep the list short: a few key screens, and shared components through `component`. `e2e/screenshots/screenshots.css` hides the page heading, because the template's heading is the product name. Remove that rule to cover your own heading.
+
+The image tag and `@playwright/test` must have the same version, and the script fails when they differ. Change both together and record the baselines again.

@@ -35,6 +35,7 @@ holds it. When the code changes, the code wins and this page is wrong; fix the p
 | Plan entitlements or credits unavailable | `503`, `Retry-After: 5` | `baukit-suite/src/platform/plan.rs` `PLAN_RETRY_AFTER_SECONDS` |
 | Suite service unavailable | `503`, `Retry-After: 300` | `baukit-suite/src/domain/mod.rs` `SUITE_UNAVAILABLE_RETRY_SECONDS` |
 | Failed-job requeue store error on the ops port | `503`, `Retry-After: 5` | `baukit-ops/src/jobs_admin.rs` `STORE_RETRY_AFTER` |
+| Key rotation request store error on the ops port | `503`, `Retry-After: 5` | `baukit-ops/src/keys_admin.rs` `STORE_RETRY_AFTER` |
 | Generated API: database or pool cannot serve | `503`, `Retry-After: 5` | `templates/backend/backend/crates/__app__-api/src/lib.rs` `REPOSITORY_RETRY_AFTER` |
 
 Build every other transient outage answer with `ApiError::unavailable(retry_after)`

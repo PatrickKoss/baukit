@@ -156,8 +156,10 @@ class SharedRedisTest(unittest.TestCase):
                 self.assertEqual(template["metadata"]["labels"].get(CLIENT_LABEL), "true")
                 self.assertIn(NAMESPACE, env_names(template))
                 self.assertNotIn(URL, env_names(template))
-                [container] = template["spec"]["containers"]
-                self.assertIn({"secretRef": {"name": "minimal-api-redis"}}, container["envFrom"])
+                [volume] = [v for v in template["spec"]["volumes"] if v["name"] == "baukit-secrets"]
+                self.assertIn(
+                    {"secret": {"name": "minimal-api-redis"}}, volume["projected"]["sources"]
+                )
                 self.assertTrue(
                     reaches_platform_redis(
                         specs.get(f"{RELEASE}-baukit-app-{process}-backing-egress")

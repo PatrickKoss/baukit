@@ -87,9 +87,16 @@ const ownRules = {
     'baukit/no-updater-side-effect': 'error',
     'baukit/no-utc-day': 'error',
     'baukit/prefer-async-action': 'error',
+    'baukit/secure-store-accessible': 'error',
     'baukit/stable-async-load': 'error',
     'baukit/typed-error-code': 'error',
   },
+};
+
+/** An app on a device shows the days of its user. A server or a dashboard may mean the UTC day. */
+const userDayRules = {
+  ...productionFiles,
+  rules: { 'baukit/no-utc-day': ['error', { today: true }] },
 };
 
 /** `@baukit/type-guards` declares the guards that the rule wants everyone to import. */
@@ -155,6 +162,7 @@ export const kinds = {
     ...shared({ ...options, globals: { ...globals.browser, ...globals.node } }),
     ...appRules(options),
     { ...productionFiles, ...reactAppRules },
+    { ...productionFiles, rules: { 'baukit/no-reloading-link': 'error' } },
     domAccessibility(jsxFiles),
     { ...reactRefresh.configs.vite, files: ['**/src/**/*.tsx'] },
     ...tanstackRoutes(tanstackRouteFiles),
@@ -166,6 +174,7 @@ export const kinds = {
     ...appRules(options),
     { ...productionFiles, ...reactAppRules },
     { ...productionFiles, ...reactNativeRules },
+    userDayRules,
     // Token files name their shadow levels `elevation`, like the style property the rule looks for.
     {
       ...productionFiles,

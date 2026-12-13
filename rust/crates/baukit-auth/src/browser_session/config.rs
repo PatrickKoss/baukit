@@ -1,11 +1,11 @@
 use std::{collections::BTreeSet, fmt, net::IpAddr, time::Duration};
 
-use baukit_credential_vault::CredentialCipher;
 use baukit_egress::{AddressPolicy, AllowedEndpoint, EgressOptions, EgressOptionsError};
 use baukit_http::HttpOptions;
 use thiserror::Error;
 use url::{Host, Url};
-use zeroize::Zeroizing;
+
+use crate::client_auth::ClientAuth;
 
 use super::rate_limit::{
     AUTH_SESSION_ID_LIMIT, AUTH_SESSION_IP_LIMIT, BrowserSessionRateLimit, BrowserSessionRateLimits,
@@ -28,11 +28,10 @@ pub struct BrowserSessionConfig {
     pub(crate) issuer_text: String,
     pub(crate) internal_issuer: Option<Url>,
     pub(crate) client_id: String,
-    pub(crate) client_secret: Option<Zeroizing<String>>,
+    pub(crate) client_auth: ClientAuth,
     pub(crate) redirect_uris: BTreeSet<String>,
     pub(crate) cookie_name: String,
     pub(crate) public_api_origin: Url,
-    pub(crate) cipher: CredentialCipher,
     pub(crate) idle_timeout: Duration,
     pub(crate) absolute_timeout: Duration,
     pub(crate) insecure_local_cookie: bool,
@@ -61,7 +60,6 @@ impl BrowserSessionConfig {
         client_id: impl Into<String>,
         cookie_name: impl Into<String>,
         public_api_origin: &str,
-        cipher: CredentialCipher,
     ) -> Result<Self, BrowserSessionConfigError> {
         let issuer_text = issuer.to_owned();
         let issuer = Url::parse(issuer).map_err(|_| BrowserSessionConfigError::InvalidIssuer)?;
@@ -83,11 +81,10 @@ impl BrowserSessionConfig {
             issuer_text,
             internal_issuer: None,
             client_id,
-            client_secret: None,
+            client_auth: ClientAuth::None,
             redirect_uris: BTreeSet::new(),
             cookie_name,
             public_api_origin,
-            cipher,
             idle_timeout: DEFAULT_IDLE_TIMEOUT,
             absolute_timeout: DEFAULT_ABSOLUTE_TIMEOUT,
             insecure_local_cookie: false,
@@ -139,10 +136,13 @@ impl BrowserSessionConfig {
         Ok(self)
     }
 
-    /// Sets a client secret for IdPs that require a confidential client.
+    /// Sets how the backend authenticates to the IdP. Defaults to [`ClientAuth::None`], a
+    /// public client.
+    ///
+    /// Startup fails when the IdP's discovery document does not list the method.
     #[must_use]
-    pub fn with_client_secret(mut self, client_secret: impl Into<String>) -> Self {
-        self.client_secret = Some(Zeroizing::new(client_secret.into()));
+    pub fn with_client_auth(mut self, client_auth: ClientAuth) -> Self {
+        self.client_auth = client_auth;
         self
     }
 
@@ -196,7 +196,9 @@ impl BrowserSessionConfig {
         self
     }
 
-    /// Sets the timeout for each IdP request. Defaults to 10 seconds.
+    /// Sets the timeout for each IdP request, including its repetition with a rotated client
+    /// secret. Defaults to 10 seconds. A login makes at most two: the code exchange and a fetch
+    /// of the signing keys.
     ///
     /// # Errors
     ///
@@ -378,10 +380,7 @@ impl fmt::Debug for BrowserSessionConfig {
             .debug_struct("BrowserSessionConfig")
             .field("issuer", &self.issuer.as_str())
             .field("client_id", &self.client_id)
-            .field(
-                "client_secret",
-                &self.client_secret.as_ref().map(|_| "[redacted]"),
-            )
+            .field("client_auth", &self.client_auth)
             .field("redirect_uris", &self.redirect_uris)
             .field("cookie_name", &self.cookie_name)
             .field("public_api_origin", &self.public_api_origin.as_str())
@@ -424,7 +423,9 @@ pub enum BrowserSessionConfigError {
     #[error("browser session needs at least one allowed CORS origin")]
     NoAllowedOrigins,
     /// `HttpOptions.allow_credentials` is off.
-    #[error("browser session needs CORS allow_credentials")]
+    #[error(
+        "browser session needs allow_credentials = true in the HttpOptions given to discover, the same value that goes to baukit_http::layers"
+    )]
     CredentialsDisabled,
     /// An allowed origin is not an http(s) origin.
     #[error("an allowed CORS origin is not an http(s) origin")]

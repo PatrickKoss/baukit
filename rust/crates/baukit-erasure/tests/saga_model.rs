@@ -329,7 +329,7 @@ impl Subject {
         let name = format!("model-{case}");
         let (inline_tx, inline_calls) = mpsc::unbounded_channel();
         let (worker_tx, worker_calls) = mpsc::unbounded_channel();
-        let store = traces::store(pool, "api", case)?;
+        let store = traces::store(pool, "api", case).await?;
         let service = ErasureService::new(
             store.clone(),
             IdentityRetention::Delete {
@@ -342,7 +342,7 @@ impl Subject {
         let runner = WorkerRunner::new(
             Arc::new(PostgresJobStore::new(pool.clone())),
             Arc::new(IdentityDeletionHandler::new(
-                traces::store(pool, "worker", case)?,
+                traces::store(pool, "worker", case).await?,
                 PROVIDER.into(),
                 ScriptedIdp { calls: worker_tx },
             )),
@@ -480,8 +480,8 @@ impl Subject {
 
     async fn status(&self) -> Result<(String, String, i64), TestError> {
         let operation: Option<String> =
-            sqlx::query_scalar("SELECT state FROM erasure_operations WHERE subject_hash = $1")
-                .bind(self.store.subject_hash(&self.name))
+            sqlx::query_scalar("SELECT state FROM erasure_operations WHERE subject_hash = ANY($1)")
+                .bind(self.store.subject_hashes(&self.name).await?)
                 .fetch_optional(&self.pool)
                 .await?;
         let job: Option<(String, i32)> = sqlx::query_as(
@@ -533,11 +533,8 @@ async fn answered(
 mod traces {
     use super::{PgPool, PostgresErasureStore, TestError};
     use baukit_auth::browser_session::SessionTrace;
-    use baukit_config::Secret;
-    use baukit_erasure::ErasureTrace;
+    use baukit_erasure::{ErasureTrace, test_support::started_hash_keys};
     use baukit_trace::{SelectedTraceSink, TraceRun, database::database_trace_lines};
-
-    const HASH_KEY: &str = "test-key-with-at-least-32-bytes-of-entropy";
 
     fn root() -> std::path::PathBuf {
         std::env::temp_dir().join("baukit-saga-model")
@@ -549,14 +546,14 @@ mod traces {
     }
 
     /// One process's store, logging its lines into `baukit_trace_events`.
-    pub(super) fn store(
+    pub(super) async fn store(
         pool: &PgPool,
         name: &str,
         case: u64,
     ) -> Result<PostgresErasureStore, TestError> {
         let trace = ErasureTrace::from_sink(sink(name, case)?);
         Ok(
-            PostgresErasureStore::new(pool.clone(), Secret::new(HASH_KEY.into()))?
+            PostgresErasureStore::new(pool.clone(), started_hash_keys(pool).await?)
                 .with_trace(trace),
         )
     }

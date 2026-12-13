@@ -80,6 +80,8 @@ mod authorized_party;
 mod axum_integration;
 #[cfg(feature = "browser-session")]
 pub mod browser_session;
+#[cfg(feature = "client-auth")]
+pub mod client_auth;
 mod config;
 mod decision_metrics;
 mod kernels;

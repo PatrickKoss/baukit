@@ -53,14 +53,25 @@ pub use security_txt::{SECURITY_TXT_ROUTE, security_txt_router};
 
 {% if context.auth_enabled %}mod browser_session;
 mod consent;
+mod data_keys;
 mod identity;
+mod identity_readiness;
 pub use browser_session::{
     BrowserSessionDependencies, BrowserSessionSettings, browser_session_router,
 };
 pub use consent::ConsentConfig;
+pub use data_keys::{
+    BROWSER_SESSION_RING, BrowserSessionKeys, DataKeySettings, DataKeys,
+    ROTATE_KEYS_REQUESTS_PER_PERIOD, browser_session_keys, erasure_hash_keys,
+    mount_rotate_keys_route,
+};
 {% if context.mcp %}pub use identity::{auth_verifier, mcp_policy, mcp_verifier};
 {% else %}pub use identity::auth_verifier;
-{% endif %}
+{% endif %}pub use identity_readiness::{
+    IDENTITY_PROVIDER_CHECK, IDENTITY_PROVIDER_PROBE, IDENTITY_PROVIDER_PROBE_INTERVAL,
+    register_identity_provider_readiness,
+};
+
 const PRODUCT: &str = "{{ context.app_name }}";
 
 {% endif %}#[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -69,6 +80,7 @@ pub struct ProductConfig {
     pub flags: FlagsConfig,
 {% if context.auth_enabled %}    pub auth: AuthConfig,
     pub consent: ConsentConfig,
+    pub data_keys: DataKeySettings,
 {% if context.mcp %}    pub mcp: baukit_mcp::McpConfig,
 {% endif %}{% endif %}{% if context.worker %}    pub worker: WorkerProductConfig,
 {% endif %}{% if context.platform %}    pub platform: baukit_suite::platform::PlatformConfig,
@@ -93,7 +105,7 @@ impl Validate for ProductConfig {
         }
 {% endif %}{% if context.mcp %}        if self.auth.provider != AuthProvider::Oidc
             && (self.mcp.introspection_client_id.is_some()
-                || self.mcp.introspection_client_secret.is_some())
+                || self.mcp.introspection_client_auth.is_some())
         {
             errors.push(ValidationError::new(
                 "mcp.introspection_client_id",
@@ -154,10 +166,12 @@ pub struct AuthConfig {
     pub audience: String,
     pub identity_admin_base_url: String,
     pub identity_admin_realm: String,
+    /// Clerk and WorkOS only: the API key that deletes accounts.
     #[serde(skip_serializing)]
-    pub identity_admin_client_secret: Option<baukit_config::Secret<String>>,
+    pub identity_admin_client_secret: Option<baukit_config::LiveSecret>,
+    /// OIDC only: how the backend client authenticates to Keycloak for account deletion.
     #[serde(skip_serializing)]
-    pub erasure_hash_key: Option<baukit_config::Secret<String>>,
+    pub identity_admin_client_auth: Option<baukit_auth::client_auth::ClientAuth>,
     pub browser_session: BrowserSessionSettings,
 }
 
@@ -175,7 +189,7 @@ impl Default for AuthConfig {
             identity_admin_base_url: {% if context.auth_oidc %}"http://localhost:{{ context.keycloak_host_port }}"{% elif context.auth_clerk %}"https://api.clerk.com/v1"{% else %}"https://api.workos.com"{% endif %}.to_owned(),
             identity_admin_realm: PRODUCT.to_owned(),
             identity_admin_client_secret: None,
-            erasure_hash_key: None,
+            identity_admin_client_auth: None,
             browser_session: BrowserSessionSettings::default(),
         }
     }
@@ -214,7 +228,7 @@ pub struct WorkerProductConfig {
     /// Bearer token for `POST /admin/jobs/requeue` on the operations listener.
     /// The route stays off while this is unset.
     #[serde(skip_serializing)]
-    pub admin_token: Option<baukit_config::Secret<String>>,
+    pub admin_token: Option<baukit_config::LiveSecret>,
     pub job_timeout_seconds: u64,
     pub poll_interval_milliseconds: u64,
     /// Fixed worker id. Unset, the runner picks `worker-<uuid>`. A trace run
@@ -444,6 +458,57 @@ pub const LOG_LEVEL_REQUESTS_PER_PERIOD: u64 = 10;
 /// Refill period of the log-level route's IP quota.
 pub const LOG_LEVEL_PERIOD: std::time::Duration = std::time::Duration::from_secs(60);
 
+const SECRET_RELOAD_RESTARTS: usize = 3;
+const DATABASE_CREDENTIALS_RESTARTS: usize = 3;
+
+/// Keeps every `LiveSecret` of the configuration equal to its mounted file until shutdown.
+pub fn spawn_secret_reload(
+    tasks: &mut baukit_runtime::TaskSupervisor,
+    secrets: baukit_config::SecretReloader,
+    shutdown: &baukit_runtime::ShutdownToken,
+) {
+    let shutdown = shutdown.child_token();
+    tasks.spawn(
+        "secret-reload",
+        baukit_runtime::RestartPolicy::Restart {
+            max_restarts: SECRET_RELOAD_RESTARTS,
+        },
+        move || {
+            let (secrets, shutdown) = (secrets.clone(), shutdown.clone());
+            async move { baukit_runtime::reload_secrets(secrets, &shutdown).await }
+        },
+    );
+}
+
+/// Connects a pool and keeps it on the current login of `database` until shutdown.
+///
+/// Start [`spawn_secret_reload`] first, so that each attempt during startup reads a rotated login.
+///
+/// # Errors
+///
+/// Returns the error of [`baukit_ops::connect_with_backoff`].
+pub async fn connect_database(
+    tasks: &mut baukit_runtime::TaskSupervisor,
+    database: &baukit_config::DatabaseConfig,
+    startup_budget: std::time::Duration,
+    shutdown: &baukit_runtime::ShutdownToken,
+) -> Result<sqlx::PgPool, baukit_ops::StartupError<sqlx::Error>> {
+    let pool = baukit_ops::connect_with_backoff(database, startup_budget).await?;
+    let (refreshed, database, shutdown) = (pool.clone(), database.clone(), shutdown.child_token());
+    tasks.spawn(
+        "database-credentials",
+        baukit_runtime::RestartPolicy::Restart {
+            max_restarts: DATABASE_CREDENTIALS_RESTARTS,
+        },
+        move || {
+            let (pool, database, shutdown) =
+                (refreshed.clone(), database.clone(), shutdown.clone());
+            async move { baukit_ops::refresh_credentials(&pool, &database, &shutdown).await }
+        },
+    );
+    Ok(pool)
+}
+
 /// Merges `PUT /ops/log-level` into `operations` only when `ops.admin_token` is configured.
 ///
 {% if context.auth_enabled %}/// The route sits behind its own in-memory IP limiter. Every accepted change records a
@@ -456,7 +521,7 @@ pub const LOG_LEVEL_PERIOD: std::time::Duration = std::time::Duration::from_secs
 pub fn mount_log_level_route<A>(
     operations: Router,
     control: baukit_telemetry::LogLevelControl,
-    admin_token: Option<&baukit_config::Secret<String>>,
+    admin_token: Option<&baukit_config::LiveSecret>,
     audit: A,
 ) -> Result<Router, baukit_ratelimit::QuotaError>
 where
@@ -474,7 +539,7 @@ where
 pub fn mount_log_level_route(
     operations: Router,
     control: baukit_telemetry::LogLevelControl,
-    admin_token: Option<&baukit_config::Secret<String>>,
+    admin_token: Option<&baukit_config::LiveSecret>,
 ) -> Result<Router, baukit_ratelimit::QuotaError> {
     let Some(token) = admin_token else {
         return Ok(operations);
@@ -550,7 +615,7 @@ pub fn mount_requeue_route<R: baukit_ops::jobs_admin::FailedJobRequeue>(
     operations: Router,
     requeue: std::sync::Arc<R>,
     job_types: &'static [&'static str],
-    admin_token: Option<&baukit_config::Secret<String>>,
+    admin_token: Option<&baukit_config::LiveSecret>,
 ) -> Result<Router, baukit_ratelimit::QuotaError> {
     let Some(token) = admin_token else {
         return Ok(operations);
@@ -607,7 +672,8 @@ impl IdentityAccountDeleter for IdentityDeleter {
 pub const AUDIT_TENANT: &str = "{{ context.app_name }}";
 pub type ProductAuditEvents = baukit_audit::PostgresAuditEvents;
 
-/// Records erasures, sign-ins and log-level changes in the hash-chained audit log.
+/// Records erasures, sign-ins, data key changes and the calls of operator routes in the
+/// hash-chained audit log.
 pub fn audit_events(pool: sqlx::PgPool) -> Result<ProductAuditEvents, baukit_audit::AuditError> {
     Ok(baukit_audit::PostgresAuditEvents::new(
         pool,
@@ -631,40 +697,20 @@ pub type IdentityErasureService =
     baukit_erasure::ErasureService<Arc<IdentityDeleter>, ProductAuditEvents>;
 pub type IdentityDeletionHandler = baukit_erasure::IdentityDeletionHandler<Arc<IdentityDeleter>>;
 
-/// Fails readiness while the identity provider rejects the deleter's base URL or credentials.
-/// Local stacks skip it because they run with placeholder provider secrets.
-pub fn register_identity_provider_readiness(
-    readiness: &ReadinessRegistry,
-    service: IdentityErasureService,
-) -> Result<(), RegistrationError> {
-    readiness.register_fn_default("identity_provider", move || {
-        let service = service.clone();
-        async move {
-            service
-                .probe_identity_provider()
-                .await
-                .map_err(|_| ReadinessError::new("identity provider deletion is unavailable"))
-        }
-    })
+fn local_backend_auth() -> baukit_auth::client_auth::ClientAuth {
+    baukit_auth::client_auth::ClientAuth::ClientSecretPost {
+        client_secret: baukit_config::LiveSecret::fixed(baukit_config::Secret::new(
+            "local-backend-secret".to_owned(),
+        )),
+    }
 }
 
-pub fn identity_erasure(
-    pool: sqlx::PgPool,
+/// The account deleter that `identity_erasure` gives the API and the deletion jobs.
+pub fn identity_deleter(
     auth: &AuthConfig,
     environment: baukit_config::Environment,
-) -> Result<(IdentityErasureService, IdentityDeletionHandler), Box<dyn std::error::Error>> {
+) -> Result<IdentityDeleter, Box<dyn std::error::Error>> {
     let local = environment == baukit_config::Environment::Local;
-    let secret = |value: &Option<baukit_config::Secret<String>>, default: &str| {
-        value
-            .clone()
-            .or_else(|| local.then(|| baukit_config::Secret::new(default.to_owned())))
-            .ok_or_else(|| {
-                std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "identity erasure secrets must be configured outside local development",
-                )
-            })
-    };
     let api_config = || -> Result<baukit_erasure::ApiDeletionConfig, std::io::Error> {
         Ok(baukit_erasure::ApiDeletionConfig {
             base_url: auth.identity_admin_base_url.clone(),
@@ -677,13 +723,17 @@ pub fn identity_erasure(
             allow_local_http: local,
         })
     };
-    let deleter = match auth.provider {
+    Ok(match auth.provider {
         AuthProvider::Oidc => IdentityDeleter::Keycloak(
             baukit_erasure::KeycloakAccountDeleter::new(baukit_erasure::KeycloakDeletionConfig {
                 base_url: auth.identity_admin_base_url.clone(),
                 realm: auth.identity_admin_realm.clone(),
                 client_id: auth.audience.clone(),
-                client_secret: secret(&auth.identity_admin_client_secret, "local-backend-secret")?,
+                client_auth: auth
+                    .identity_admin_client_auth
+                    .clone()
+                    .or_else(|| local.then(local_backend_auth))
+                    .ok_or("auth.identity_admin_client_auth is required for identity erasure")?,
                 allow_local_http: local,
             })?,
         ),
@@ -693,20 +743,22 @@ pub fn identity_erasure(
         AuthProvider::Workos => {
             IdentityDeleter::WorkOs(baukit_erasure::WorkOsAccountDeleter::new(api_config()?)?)
         }
-    };
+    })
+}
+
+pub fn identity_erasure(
+    pool: sqlx::PgPool,
+    auth: &AuthConfig,
+    environment: baukit_config::Environment,
+    hash_keys: baukit_erasure::ErasureHashKeys,
+) -> Result<(IdentityErasureService, IdentityDeletionHandler), Box<dyn std::error::Error>> {
+    let deleter = identity_deleter(auth, environment)?;
     let provider = deleter.provider_id();
     let deleter = Arc::new(deleter);
     let audit = audit_events(pool.clone())?;
-    let store = baukit_erasure::PostgresErasureStore::new(
-        pool,
-        secret(
-            &auth.erasure_hash_key,
-            "local-erasure-hash-key-not-for-production",
-        )?,
-    )?
-    .with_trace(baukit_erasure::ErasureTrace::from_env(&trace_process(
-        "api",
-    ))?);
+    let store = baukit_erasure::PostgresErasureStore::new(pool, hash_keys).with_trace(
+        baukit_erasure::ErasureTrace::from_env(&trace_process("api"))?,
+    );
     let handler = baukit_erasure::IdentityDeletionHandler::new(
         store.clone(),
         provider.into(),
@@ -718,7 +770,7 @@ pub fn identity_erasure(
             deleter,
             provider_id: provider.into(),
             inline_timeout: std::time::Duration::from_secs(3),
-            max_attempts: 12,
+            max_attempts: 100,
         },
     )?
     .with_audit_events(audit);

@@ -4,12 +4,9 @@ use axum::{
     body::Body,
     http::{Request, StatusCode},
 };
-use base64::{
-    Engine as _,
-    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
-};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use baukit_core::webhook_signature::{sign_webhook_hmac_sha256, verify_webhook_hmac_sha256};
-use baukit_credential_vault::{CredentialCipher, EncryptedField, SealedCredentials};
+use baukit_credential_vault::{CredentialSecrets, EncryptedField, SealedCredentials};
 use baukit_events::EventEnvelope;
 use baukit_jobs::{
     JobStore, NewJob, PostgresJobStore, TerminalJobCleanupOutcome, TerminalJobCutoffs,
@@ -27,6 +24,9 @@ use baukit_suite::domain::*;
 use baukit_suite::ports::*;
 use baukit_suite::services::*;
 use baukit_test::SeededSecretRng;
+
+#[path = "support/ring.rs"]
+mod ring;
 
 struct TestPorts;
 impl SuitePorts for TestPorts {
@@ -179,8 +179,22 @@ impl SuiteEventApplier for Applier {
         })
     }
 }
-fn cipher() -> CredentialCipher {
-    CredentialCipher::parse(&format!("1:{}", STANDARD.encode([7u8; 32]))).expect("valid test value")
+async fn seal_link_secret(
+    pool: &PgPool,
+    scope_id: Uuid,
+    secret: Vec<u8>,
+) -> Result<EncryptedPayload, Box<dyn Error>> {
+    let keys = ring::postgres_keys(pool)?.active_keys().await?;
+    let secrets = CredentialSecrets::new().with("link_secret", secret)?;
+    let mut sealed = keys.cipher().seal_record(scope_id, &secrets)?;
+    let field = sealed.fields.remove("link_secret").ok_or("no field")?;
+    Ok(EncryptedPayload {
+        ciphertext: field.ciphertext,
+        nonce: field.nonce,
+        ring: keys.ring().to_string(),
+        key_version: sealed.key_version,
+        record_id: sealed.record_id,
+    })
 }
 
 fn registry(own: &str, peer: &str, own_port: u16, peer_port: u16) -> Arc<PeerRegistry> {
@@ -257,24 +271,33 @@ fn query(url: &str, key: &str) -> String {
         .into_owned()
 }
 
-fn secret(link: &SuiteLink) -> Vec<u8> {
-    cipher()
-        .open_record(&SealedCredentials {
-            scope_id: link.id,
-            record_id: link.secret.record_id.expect("new links carry a record id"),
-            key_version: link.secret.key_version,
-            fields: BTreeMap::from([(
-                "link_secret".to_owned(),
-                EncryptedField {
-                    ciphertext: link.secret.ciphertext.clone(),
-                    nonce: link.secret.nonce.clone(),
-                },
-            )]),
-        })
-        .expect("valid test value")
-        .get("link_secret")
-        .expect("valid test value")
-        .to_vec()
+async fn secret(pool: &PgPool, link: &SuiteLink) -> Vec<u8> {
+    opened(pool, link.id, "link_secret", &link.secret)
+        .await
+        .expect("the link secret opens")
+}
+
+async fn opened(
+    pool: &PgPool,
+    scope_id: Uuid,
+    name: &str,
+    sealed: &EncryptedPayload,
+) -> Result<Vec<u8>, Box<dyn Error>> {
+    let field = EncryptedField {
+        ciphertext: sealed.ciphertext.clone(),
+        nonce: sealed.nonce.clone(),
+    };
+    let keys = ring::postgres_keys(pool)?
+        .keys_for(sealed.key_version)
+        .await?
+        .ok_or("the key of the row is gone")?;
+    let secrets = keys.cipher().open_record(&SealedCredentials {
+        scope_id,
+        record_id: sealed.record_id,
+        key_version: sealed.key_version,
+        fields: BTreeMap::from([(name.to_owned(), field)]),
+    })?;
+    Ok(secrets.get(name).ok_or("missing field")?.to_vec())
 }
 
 fn registry_with_hebkit() -> Result<Arc<PeerRegistry>, Box<dyn Error>> {
@@ -510,14 +533,20 @@ async fn assert_delete_is_idempotent(
     Ok(())
 }
 
-fn assert_mirrored_links(a_link: &SuiteLink, b_link: &SuiteLink, a_user: Uuid, b_user: Uuid) {
+async fn assert_mirrored_links(
+    pool: &PgPool,
+    a_link: &SuiteLink,
+    b_link: &SuiteLink,
+    a_user: Uuid,
+    b_user: Uuid,
+) {
     assert_eq!(a_link.role, LinkRole::Initiator);
     assert_eq!(b_link.role, LinkRole::Authorizer);
     assert_eq!(a_link.remote_subject, b_user.to_string());
     assert_eq!(b_link.remote_subject, a_user.to_string());
     assert_eq!(a_link.remote_display_name.as_deref(), Some("suite-b"));
     assert_eq!(b_link.remote_display_name.as_deref(), Some("suite-a"));
-    assert_eq!(secret(a_link), secret(b_link));
+    assert_eq!(secret(pool, a_link).await, secret(pool, b_link).await);
 }
 
 #[tokio::test]
@@ -563,7 +592,7 @@ async fn two_routers_link_both_roles_reconnect_relay_and_disconnect() -> TestRes
         let a_id = Uuid::parse_str(completed["id"].as_str().expect("valid test value"))?;
         let a_link = a_api.get(a_user, a_id).await?.link;
         let b_link = b_api.get(b_user, a_link.remote_link_id).await?.link;
-        assert_mirrored_links(&a_link, &b_link, a_user, b_user);
+        assert_mirrored_links(&db.pool, &a_link, &b_link, a_user, b_user).await;
         if let Some((old_a, old_b)) = old_links {
             assert_old_links_revoked(&a_context, &b_context, old_a, old_b).await?;
         }
@@ -814,19 +843,9 @@ async fn assert_start_supersedes_prepared_exchange(
         )
         .await?;
     let first = service.start(u.clone(), start.clone(), now()).await?;
-    let sealed = cipher().encrypt(
-        first.request_id,
-        &baukit_credential_vault::CredentialSecrets::new().with("link_secret", vec![9_u8; 32])?,
-    )?;
-    let field = sealed.fields.get("link_secret").expect("valid test value");
     let prepared = PreparedExchange {
         link_id: Uuid::now_v7(),
-        secret: EncryptedPayload {
-            ciphertext: field.ciphertext.clone(),
-            nonce: field.nonce.clone(),
-            key_version: sealed.key_version,
-            record_id: None,
-        },
+        secret: seal_link_secret(pool, first.request_id, vec![9_u8; 32]).await?,
     };
     let mut tx = c.store.begin_transaction().await?;
     c.store
@@ -844,7 +863,7 @@ async fn assert_start_supersedes_prepared_exchange(
     }
     let cleared: bool = sqlx::query_scalar(
         "SELECT consumed_at IS NOT NULL AND initiator_link_id IS NULL AND \
-         secret_ciphertext IS NULL AND secret_nonce IS NULL AND secret_key_version IS NULL \
+         secret_ciphertext IS NULL AND secret_nonce IS NULL AND secret_key_version IS NULL AND secret_ring IS NULL \
          FROM suite_link_requests WHERE id=$1",
     )
     .bind(first.request_id)
@@ -1382,7 +1401,7 @@ async fn inbound_limits_isolate_known_links_from_unknown_id_traffic() -> TestRes
     for index in 0..25 {
         let owner = user(&db.pool, &format!("suite-inbound-rate-{index}")).await?;
         let (link, _) = exchange_link(&service, owner, None, None).await?;
-        let key = secret(&link);
+        let key = secret(&db.pool, &link).await;
         envelope.event_id = Uuid::new_v5(
             &SUITE_EVENT_NAMESPACE,
             format!("peer-inbound-rate-{index}").as_bytes(),
@@ -1445,19 +1464,9 @@ async fn receiving_signature_fixture_matrix_uses_raw_bytes() -> TestResult {
         "../../../../fixtures/suite-events/v1/signature.json"
     ))?;
     for case in fixture["suiteCases"].as_array().expect("valid test value") {
-        let encrypted = cipher().encrypt(
-            link.id,
-            &baukit_credential_vault::CredentialSecrets::new().with(
-                "link_secret",
-                case["secret"]
-                    .as_str()
-                    .expect("valid test value")
-                    .as_bytes()
-                    .to_vec(),
-            )?,
-        )?;
-        let field = &encrypted.fields["link_secret"];
-        sqlx::query("UPDATE suite_links SET secret_ciphertext=$2,secret_nonce=$3,secret_key_version=$4,secret_record_id=NULL WHERE id=$1").bind(link.id).bind(&field.ciphertext).bind(&field.nonce).bind(encrypted.key_version).execute(&db.pool).await?;
+        let secret = case["secret"].as_str().expect("valid test value");
+        let sealed = seal_link_secret(&db.pool, link.id, secret.as_bytes().to_vec()).await?;
+        sqlx::query("UPDATE suite_links SET secret_ciphertext=$2,secret_nonce=$3,secret_key_version=$4,secret_record_id=$5 WHERE id=$1").bind(link.id).bind(&sealed.ciphertext).bind(&sealed.nonce).bind(sealed.key_version).bind(sealed.record_id).execute(&db.pool).await?;
         let stamp = case["timestamp"]
             .as_i64()
             .expect("valid test value")
@@ -1604,7 +1613,7 @@ async fn worker_retries_then_commits_delivery_and_health_with_its_lease() -> Tes
     let received = receiver.received_requests();
     assert_eq!(received.len(), 2);
     assert_eq!(received[0].body(), received[1].body());
-    let key = secret(&link);
+    let key = secret(&db.pool, &link).await;
     assert_deliveries_signed_with(&received, &key)?;
     let fresh = links.get(owner, link.id).await?;
     assert_eq!(fresh.delivery_health, DeliveryHealth::Healthy);
@@ -1775,6 +1784,7 @@ async fn unavailable_appliers_and_corrupt_storage_fail_with_retryable_or_interna
     event.user_id = "remote".to_owned();
     event.occurred_at = Timestamp::now();
     let raw = serde_json::to_vec(&event)?;
+    let link_secret = secret(&db.pool, &link).await;
     let request = || {
         Request::builder()
             .method("POST")
@@ -1789,7 +1799,7 @@ async fn unavailable_appliers_and_corrupt_storage_fail_with_retryable_or_interna
             .header(
                 "x-suite-signature",
                 sign_webhook_hmac_sha256(
-                    &secret(&link),
+                    &link_secret,
                     event.occurred_at.as_second(),
                     &event.event_id,
                     &raw,
@@ -2092,7 +2102,7 @@ fn make_seeded_context(
             secret_rng,
         },
         SuiteServiceConfig {
-            cipher: Some(cipher()),
+            keys: Some(ring::postgres_keys(pool).expect("ring keys")),
             initial_replay_days: 90,
             share_xp: true,
         },
@@ -2153,6 +2163,7 @@ mod common {
         ] {
             sqlx::raw_sql(migration).execute(&database.pool).await?;
         }
+        ring::migrate(&database.pool).await?;
         Ok(database)
     }
     pub async fn postgres_database_before_probes() -> Result<TestDatabase, Box<dyn Error>> {
@@ -2345,7 +2356,7 @@ async fn receiving_deduplicates_conflicts_isolates_owners_and_makes_replay_rewar
     );
     let mut event = activity(24, Some(24)).envelope("remote", "beta");
     event.event_type = "beta.activity.completed".into();
-    let key = secret(&link);
+    let key = secret(&db.pool, &link).await;
     for (status, outcome) in [
         (StatusCode::ACCEPTED, "granted"),
         (StatusCode::OK, "duplicate"),
@@ -2366,8 +2377,14 @@ async fn receiving_deduplicates_conflicts_isolates_owners_and_makes_replay_rewar
     let conflict = signed_route(&app, link.id, &event, &key, false).await?;
     assert_eq!(conflict.0, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(conflict.1["error"]["code"], "suite_event_id_conflict");
-    let other_response =
-        signed_route(&app, other_link.id, &event, &secret(&other_link), false).await?;
+    let other_response = signed_route(
+        &app,
+        other_link.id,
+        &event,
+        &secret(&db.pool, &other_link).await,
+        false,
+    )
+    .await?;
     assert_eq!(other_response.0, StatusCode::ACCEPTED);
     event.event_id = Uuid::new_v5(&SUITE_EVENT_NAMESPACE, b"replayed").to_string();
     event.occurred_at = Timestamp::now() - SignedDuration::from_hours(24 * 200);
@@ -2578,7 +2595,7 @@ async fn seed_owner_suite_rows(
         module(pool, Arc::clone(context), Arc::new(Applier::default())),
     );
     assert_eq!(
-        signed_route(&app, link.id, &inbound, &secret(link), false)
+        signed_route(&app, link.id, &inbound, &secret(pool, link).await, false)
             .await?
             .0,
         StatusCode::ACCEPTED
@@ -2610,7 +2627,8 @@ async fn assert_owner_suite_rows_erased(pool: &PgPool, owner: Uuid) -> TestResul
     Ok(())
 }
 
-fn assert_last_request_is_signed_revoke(
+async fn assert_last_request_is_signed_revoke(
+    pool: &PgPool,
     receiver: &ScriptedWebhookReceiver,
     link: &SuiteLink,
 ) -> TestResult {
@@ -2623,7 +2641,7 @@ fn assert_last_request_is_signed_revoke(
     );
     assert_eq!(request.header("x-suite-source"), Some("alpha"));
     assert!(verify_webhook_hmac_sha256(
-        [secret(link).as_slice()],
+        [secret(pool, link).await.as_slice()],
         request
             .header("x-suite-timestamp")
             .expect("timestamp")
@@ -2645,6 +2663,8 @@ async fn use_single_connection_with_erasure_schema(db: &mut common::TestDatabase
     for migration in [
         baukit_erasure::POSTGRES_MIGRATION_SQL,
         baukit_erasure::POSTGRES_REONBOARDING_MIGRATION_SQL,
+        baukit_credential_vault::managed::DATA_KEYS_MIGRATION_SQL,
+        baukit_erasure::POSTGRES_HASH_KEYS_MIGRATION_SQL,
     ] {
         sqlx::raw_sql(migration).execute(&db.pool).await?;
     }
@@ -2698,8 +2718,8 @@ async fn check_suite_erasure(
         let service = baukit_erasure::ErasureService::new(
             baukit_erasure::PostgresErasureStore::new(
                 db.pool.clone(),
-                baukit_config::Secret::new("suite-erasure-key-material-32-bytes".into()),
-            )?,
+                baukit_erasure::test_support::started_hash_keys(&db.pool).await?,
+            ),
             identity_retention.clone(),
         )?;
         let receipt = erase_with_suite(
@@ -2723,7 +2743,7 @@ async fn check_suite_erasure(
         );
         assert!(service.store().is_fenced(&owner.to_string(), None).await?);
         assert_owner_suite_rows_erased(&db.pool, owner).await?;
-        assert_last_request_is_signed_revoke(&receiver, &link)?;
+        assert_last_request_is_signed_revoke(&db.pool, &receiver, &link).await?;
     }
     Ok(())
 }
@@ -2889,7 +2909,10 @@ async fn in_process_peer_links_the_second_app_and_delivers_to_its_real_router() 
         link,
     } = in_process_pair().await?;
     let remote = b_api.get(b_owner, link.remote_link_id).await?.link;
-    assert_eq!(secret(&link), secret(&remote));
+    assert_eq!(
+        secret(&db.pool, &link).await,
+        secret(&db.pool, &remote).await
+    );
     let event = activity(15, Some(4));
     let delivery = SuiteDeliveryService::new(Arc::clone(&a_context));
     assert_eq!(
@@ -3218,18 +3241,13 @@ async fn ingest_authenticates_before_locking_and_rechecks_revocation_after_the_l
     )
     .await??;
     assert_eq!(response.0, StatusCode::UNAUTHORIZED);
-    let signed_link = link.clone();
+    let link_secret = secret(&db.pool, &link).await;
+    let link_id = link.id;
     let server = app.clone();
     let request = tokio::spawn(async move {
-        signed_route(
-            &server,
-            signed_link.id,
-            &event,
-            &secret(&signed_link),
-            false,
-        )
-        .await
-        .map_err(|error| error.to_string())
+        signed_route(&server, link_id, &event, &link_secret, false)
+            .await
+            .map_err(|error| error.to_string())
     });
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
@@ -3344,7 +3362,7 @@ async fn signed_http_matrix_hides_revocation_and_protocol_tests_skip_the_applier
     );
     let event =
         SuiteEvent::connection_test(Uuid::now_v7(), Timestamp::now()).envelope("remote", "beta");
-    let key = secret(&link);
+    let key = secret(&db.pool, &link).await;
     assert_missing_headers_and_stale_timestamps_rejected(&app, link.id, &event, &key).await?;
     let mut wrong_source = event.clone();
     wrong_source.source_app = "hebkit".into();
@@ -3698,7 +3716,8 @@ async fn a_replay_grant_or_ledger_entry_rolls_back_the_inbox_and_product_write()
                 Arc::new(ReplayGrantApplier { ledger_only }),
             ),
         );
-        let response = signed_route(&app, link.id, &event, &secret(&link), true).await?;
+        let response =
+            signed_route(&app, link.id, &event, &secret(&db.pool, &link).await, true).await?;
         assert_eq!(response.0, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(response.1["error"]["code"], "internal_server_error");
         let rows: (i64,i64) = sqlx::query_as("SELECT (SELECT count(*) FROM suite_inbound_events),(SELECT count(*) FROM applied_events)").fetch_one(&db.pool).await?;
@@ -4190,7 +4209,7 @@ async fn ingest_locks_the_product_owner_before_the_link_and_applies_in_that_tran
     );
     let mut event = activity(5, None).envelope("remote", "beta");
     event.event_type = "beta.activity.completed".into();
-    let key = secret(&link);
+    let key = secret(&db.pool, &link).await;
     let ingest = tokio::spawn(async move {
         signed_route(&app, link.id, &event, &key, false)
             .await
@@ -4265,7 +4284,8 @@ async fn typed_payload_rejection_returns_422_and_rolls_back_all_writes() -> Test
     );
     let mut event = activity(24, None).envelope("remote", "beta");
     event.event_type = "beta.activity.completed".into();
-    let response = signed_route(&app, link.id, &event, &secret(&link), false).await?;
+    let response =
+        signed_route(&app, link.id, &event, &secret(&db.pool, &link).await, false).await?;
     assert_eq!(response.0, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(response.1["error"]["code"], "suite_payload_invalid");
     assert!(!response.2.contains_key("retry-after"));
@@ -4286,7 +4306,7 @@ async fn typed_payload_rejection_returns_422_and_rolls_back_all_writes() -> Test
     );
     event.payload.insert("minutes".into(), json!(5));
     assert_eq!(
-        signed_route(&app, link.id, &event, &secret(&link), false)
+        signed_route(&app, link.id, &event, &secret(&db.pool, &link).await, false)
             .await?
             .0,
         StatusCode::ACCEPTED
@@ -4330,7 +4350,8 @@ async fn owner_quota_returns_429_with_retry_after_and_rolls_back_all_writes() ->
                 Arc::new(QuotaApplier(retry_after_seconds)),
             ),
         );
-        let response = signed_route(&app, link.id, &event, &secret(&link), false).await?;
+        let response =
+            signed_route(&app, link.id, &event, &secret(&db.pool, &link).await, false).await?;
         assert_eq!(response.0, StatusCode::TOO_MANY_REQUESTS);
         assert_eq!(response.1["error"]["code"], "suite_quota_exceeded");
         assert_eq!(
@@ -4515,12 +4536,10 @@ async fn probes_migration_drops_sql_accounting_and_schedules_disabled_links() ->
             .fetch_one(&db.pool)
             .await?;
     assert_eq!(accounting, None);
-    let store = PostgresSuiteLinkStore::new(db.pool.clone());
-    let upgraded = store.find_link(disabled).await?.ok_or("disabled link")?;
-    assert_eq!(upgraded.consecutive_failures, 20);
-    assert!(upgraded.next_probe_at.is_some());
-    let kept = store.find_link(degraded).await?.ok_or("degraded link")?;
-    assert_eq!((kept.consecutive_failures, kept.next_probe_at), (3, None));
+    let (failures, probe) = delivery_failures(&db.pool, disabled).await?;
+    assert_eq!(failures, 20);
+    assert!(probe.is_some());
+    assert_eq!(delivery_failures(&db.pool, degraded).await?, (3, None));
 
     let jobs = PostgresJobStore::new(db.pool.clone());
     let job = jobs
@@ -4534,11 +4553,7 @@ async fn probes_migration_drops_sql_accounting_and_schedules_disabled_links() ->
     sqlx::query("UPDATE job_outbox SET status='failed',failure_reason='permanent',last_error='suite_rejected' WHERE id=$1")
         .bind(job.id).execute(&db.pool).await?;
     assert_eq!(
-        store
-            .find_link(degraded)
-            .await?
-            .ok_or("degraded link")?
-            .consecutive_failures,
+        delivery_failures(&db.pool, degraded).await?.0,
         3,
         "failed jobs no longer count in SQL"
     );
@@ -4548,6 +4563,16 @@ async fn probes_migration_drops_sql_accounting_and_schedules_disabled_links() ->
         .await
         .map_err(|error| format!("the counter is no longer capped in SQL: {error}"))?;
     Ok(())
+}
+
+async fn delivery_failures(
+    pool: &PgPool,
+    link: Uuid,
+) -> Result<(i32, Option<jiff_sqlx::Timestamp>), sqlx::Error> {
+    sqlx::query_as("SELECT consecutive_failures, next_probe_at FROM suite_links WHERE id = $1")
+        .bind(link)
+        .fetch_one(pool)
+        .await
 }
 
 #[tokio::test]
@@ -4698,20 +4723,14 @@ async fn start_preserves_default_and_hosted_authorize_paths_and_protocol_paramet
             })
             .await?
             .ok_or("missing request")?;
-        let verifier = cipher().open_record(&SealedCredentials {
-            scope_id: response.request_id,
-            record_id: request.verifier.record_id.ok_or("no record id")?,
-            key_version: request.verifier.key_version,
-            fields: BTreeMap::from([(
-                "pkce_verifier".into(),
-                EncryptedField {
-                    ciphertext: request.verifier.ciphertext,
-                    nonce: request.verifier.nonce,
-                },
-            )]),
-        })?;
-        let verifier =
-            std::str::from_utf8(verifier.get("pkce_verifier").ok_or("missing verifier")?)?;
+        let verifier = opened(
+            &db.pool,
+            response.request_id,
+            "pkce_verifier",
+            &request.verifier,
+        )
+        .await?;
+        let verifier = std::str::from_utf8(&verifier)?;
         let mut expected = Url::parse(hosted.unwrap_or("https://beta.example/suite/authorize"))?;
         expected
             .query_pairs_mut()

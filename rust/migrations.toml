@@ -10,8 +10,12 @@ name = "baukit-jobs"
 after = []
 
 [[crate]]
-name = "baukit-auth"
+name = "baukit-credential-vault"
 after = []
+
+[[crate]]
+name = "baukit-auth"
+after = ["baukit-credential-vault"]
 
 [[crate]]
 name = "baukit-sync"
@@ -27,7 +31,7 @@ after = []
 
 [[crate]]
 name = "baukit-erasure"
-after = ["baukit-jobs"]
+after = ["baukit-jobs", "baukit-credential-vault"]
 
 [[crate]]
 name = "baukit-data-subject"
@@ -35,7 +39,7 @@ after = ["baukit-jobs"]
 
 [[crate]]
 name = "baukit-suite"
-after = ["baukit-jobs"]
+after = ["baukit-jobs", "baukit-credential-vault"]
 
 [[crate]]
 name = "baukit-audit"

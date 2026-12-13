@@ -49,3 +49,42 @@ spec:
         scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: created-by-helm}
         minReplicas: 1
         maxReplicas: 4
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: broker
+        namespace: shop
+        annotations: {baukit.dev/single-instance: "true"}
+      spec:
+        selector: {matchLabels: {app: broker}}
+        template:
+          metadata: {labels: {app: broker}}
+          spec:
+            containers:
+              - {name: api, image: ghcr.io/example/shop:1.0.0}
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: undeclared
+        namespace: shop
+        annotations: {baukit.dev/single-instance: "false"}
+      spec:
+        selector: {matchLabels: {app: undeclared}}
+        template:
+          metadata: {labels: {app: undeclared}}
+          spec:
+            containers:
+              - {name: api, image: ghcr.io/example/shop:1.0.0}
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: elsewhere
+        namespace: platform
+        annotations: {baukit.dev/single-instance: "true"}
+      spec:
+        selector: {matchLabels: {app: elsewhere}}
+        template:
+          metadata: {labels: {app: elsewhere}}
+          spec:
+            containers:
+              - {name: api, image: ghcr.io/example/shop:1.0.0}

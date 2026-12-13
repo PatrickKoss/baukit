@@ -3,6 +3,109 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
+## Upgrading 0.44 to the next release
+
+1. Code that matches on `StartupError::BudgetExhausted { first, .. }` gets `Option<Box<E>>` instead of
+   `Option<E>`. See [startup-budget-and-postgres-timeouts.md](startup-budget-and-postgres-timeouts.md).
+2. The `baukit-app` chart mounts secrets as files by default, and admin tokens and platform receiver
+   secrets are `LiveSecret`, which reloads without a restart. Set `config.secretDelivery: env` where an
+   image cannot read files, and change the code that passes these secrets. See
+   [secrets-reload.md](secrets-reload.md).
+3. Replace the client secret settings of the browser session, Keycloak deletion, MCP introspection and
+   the hub client with a client authentication method. See [oauth-client-auth.md](oauth-client-auth.md).
+4. Add `callers` to every `[egress.*]` entry of `data-inventory.toml`, with the processes that make the
+   call: `api`, `worker` or `migration-job`. The template's `oidc`, `idp`, `keycloak-admin`,
+   `mcp-introspection` and `hub` entries take `callers = ["api"]`. Until an entry has it,
+   `docs/architecture.md` lists a gap and shows no edge for the call. Bump the CLI first, because an
+   older one rejects the key. Then run `make architecture` and commit the file. The protocols table can
+   lose rows: `JobLease` without sign-in and worker, `MembershipCache` without sign-in, and `SuiteLink`
+   without an `[egress.suite-peer]` entry.
+5. `RateLimitConfig::redis_url` is a `LiveSecret`. Read it with `redis_url.current().expose()`, and build
+   it in tests with `LiveSecret::fixed(Secret::new(url))`. A blank value stops the process at startup,
+   also with both rate-limit scopes disabled, so remove the setting instead. Replace
+   `RateLimitOptions::redis_url()` with `redis_connection_settings()`. Struct literals that do not end in
+   `..` add `redis_credentials: RedisCredentials::Url`. The store needs Redis 6 or later.
+6. `DatabaseConfig::url` and `listen_url` are `LiveSecret`. Read them with `url.current().expose()`, and
+   build them in tests with `LiveSecret::fixed(Secret::new(url))`. Configuration files and variables do
+   not change. Struct literals that do not end in `..` add `credentials: DatabaseCredentials::Url`.
+7. `baukit check patterns` fails on a `SELECT` or `DELETE` by `WHERE id = $1` alone in a function that
+   takes no owner. Add the owner to the function and the query. List a table without an owner under
+   `[patterns.global-tables]` in `baukit-check.toml` with the reason, after the CLI bump, because an older
+   CLI rejects the key. See [tables without an owner](../guide/security.md#tables-without-an-owner).
+8. `baukit check patterns` fails on a function that reads the `email` claim and never reads
+   `email_verified`. See [the email claim](../guide/security.md#the-email-claim).
+9. `baukit/secure-store-accessible` fails on a `SecureStore` write without `keychainAccessible`. Pass
+   `{ keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY }`, and wrap `setItemAsync` where
+   code gets the whole module, as in the template's `local-data.ts`. `@baukit/auth-native` now sets that
+   value unless `secureStoreOptions` names another. A write over an existing iOS item keeps the old
+   value, so delete the item first if installed apps must change.
+10. In mobile apps `baukit/no-utc-day` also fails on `new Date().toISOString().slice(0, 10)`. Use
+    `civilToday` from `@baukit/localization-core`.
+11. The `webApp` preset of `@baukit/eslint-config` reports internal links that reload the page, and the
+    web template has new browser specs and screenshots. See [web-browser-checks.md](web-browser-checks.md).
+12. Move browser sessions, suite link secrets, stored credentials and the hashes of erased subjects to
+    managed data keys. Let open erasures finish, add the migrations, create the Secret with the root
+    key and recreate development databases. See
+    [managed-data-keys.md](managed-data-keys.md).
+13. A refused account deletion credential no longer makes ready API pods unready. Copy
+    `identity_readiness.rs` from the auth template with its test, delete the old
+    `register_identity_provider_readiness` from `src/lib.rs`, and pass the supervisor, the shutdown token
+    and the interval in `bin/api.rs`. Move an alert or a check on `identity_provider` to
+    `readiness_check_status{check="identity_provider_probe"}`, because `identity_provider` stays green
+    after its first success. Code that expects `deletion_status_outcome(401, _)` to be permanent changes
+    to `IdentityDeletionError::Retryable`. Raise `max_attempts` from 12 to 100 in `identity_erasure`, so a
+    deletion outlasts a rotation: 12 attempts end after about 9 minutes, 100 after about 3.8 hours.
+14. Optional: copy the permission table of the auth template. Take `backend/tests/support/permissions.rs`
+    and the changed test `item_routes_deny_other_tenants_and_invalid_tokens` of
+    `backend/tests/conformance.rs`. With `--platform`, also take `tests/support/organization_hub.rs` and
+    the shorter `organization_membership.rs`. Then add a row per operation of yours. Until each
+    operation has a row, the test fails and names the missing ones.
+15. A product setting whose name starts with `allow_` stops the process when it is true in staging or
+    production. Search the configuration of these environments for `ALLOW_` before you deploy. Turn the
+    setting off, or register it in `config_loader` with
+    `.allow_outside_local("auth.allow_missing_azp", "<reason>")`. A product with a mobile app needs this
+    line for `auth.allow_missing_azp` if the setting is true there.
+16. Register the lists `consent.purposes`, `consent.exempt_purposes` and
+    `consent.global_privacy_control_purposes` with `environment_collection` in `config_loader`, and
+    `mcp.required_scopes` with MCP. Until then their variables fail the load.
+17. Optional: copy the tests `effective_configuration` and
+    `every_setting_loads_from_its_environment_variable` from `backend/tests/config_loader.rs`. Add
+    `baukit-config` with the `test-support` feature and `insta` to the dev-dependencies of the `-bin`
+    crate. Create the two snapshots once with `INSTA_UPDATE=always`, read them and commit them. From then on, a
+    bump that changes a default fails the test until you accept the diff.
+18. Run `baukit check security`. It now requires the calls of `assert_cross_tenant_denied` and
+    `assert_auth_negative_suite` in a product with sign-in. It also rejects secrets in the environment,
+    `subPath` on a Secret, wide or long-lived ServiceAccount tokens, database URLs without
+    `sslmode=verify-full`, and image builds that miss a `.cargo/config.toml`. See
+    [security-check-rules.md](security-check-rules.md).
+19. Text with a NUL character is invalid input. Copy `limits.rs` from the domain crate of the backend
+    template, because its `check_text` and `check_json_document` return the new `LimitError::NulCharacter`,
+    and check each text field that a client can send with one of them. PostgreSQL cannot store the
+    character, so an unchecked field answers 503. Code that matches on
+    `baukit_data_subject::ValidationError` or `baukit_integrations::oauth_state::OAuthStateError` without a
+    wildcard adds `IdentifierNul` or `InvalidInput`. `baukit-events` and `@baukit/events` reject the
+    character in `eventId` and `userId`.
+20. The OpenAPI document of the template states the limits that the handlers enforce. Copy the schema
+    functions and the test that the product changelog names, then run `scripts/openapi.sh` and
+    `scripts/openapi-client.sh`. `quality.openapi_compatibility` can report the narrower request schemas
+    as breaks, although the API rejected such requests before. Accept them in
+    `docs/openapi-accepted-breaks.json`.
+21. The `mutants` step of the strict gate no longer passes without testing anything when no nightly
+    timing exists. The first run tests mutants for up to 300 seconds, fails on a survivor in a
+    `kernels/` directory or a file with a Kani proof, and can fail a branch that did not touch that
+    file. Run `make mutants` before the upgrade and add the missing tests.
+    Add `[quality.mutants_budget_seconds]` to `baukit.toml` to change the budgets. Its build directory
+    `.mutants/` takes a few gigabytes.
+    The step now runs every test of the workspace against a mutant, the ignored ones included. So
+    does `make mutants` in standard products, and both need Docker. Copy
+    `additional_cargo_test_args` in `backend/.cargo/mutants.toml` and `scripts/shared_postgres.py`
+    with `scripts/mutants.py`.
+22. A full run of the strict gate exits 2 when `HEAD` does not contain `main` of `origin`. Run
+    `git merge origin/main` before it. `--affected`, `--only` and `--step` only warn.
+23. With `canary.traffic.enabled`, request `canary.traffic.path` on the API without a login before you
+    upgrade the chart. It must answer 2xx. Flagger now rolls the release back when one of the
+    first requests gets another status, a 404 and a 429 included.
+
 ## Upgrading 0.34 to the next release
 
 1. Add `baukit-jobs` `0009_baukit_jobs_trace_context.sql` after `0008` and apply it before deploying

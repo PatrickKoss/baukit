@@ -135,9 +135,10 @@ stringData:
 ---
 kind: Secret
 metadata:
-  name: app-browser-session
+  name: app-data-keys
 stringData:
-  keys: REPLACE_ME
+  current: REPLACE_ME
+  previous: REPLACE_ME
 """
 KUSTOMIZATION = """components:
   # Redis is dedicated.
@@ -177,14 +178,15 @@ class PlaceholderTest(unittest.TestCase):
             pins.placeholder_keys(environment),
             [(7, "APP__AUTH__ISSUER"), (13, "CLERK_PUBLISHABLE_KEY")],
         )
-        self.assertEqual(pins.placeholder_keys(secrets), [(10, "keys")])
+        self.assertEqual(pins.placeholder_keys(secrets), [(10, "current"), (11, "previous")])
         self.assertEqual(pins.placeholder_keys(redis), [(1, "auth")])
         with self.assertRaises(SystemExit) as refused:
             pins.main(["check-placeholders", str(self.overlay)])
         message = str(refused.exception.code)
         self.assertIn(f"{environment}:7 APP__AUTH__ISSUER", message)
         self.assertIn(f"{environment}:13 CLERK_PUBLISHABLE_KEY", message)
-        self.assertIn(f"{secrets}:10 keys", message)
+        self.assertIn(f"{secrets}:10 current", message)
+        self.assertIn(f"{secrets}:11 previous", message)
         self.assertIn(f"{redis}:1 auth", message)
         self.assertNotIn("postgres", message)
 

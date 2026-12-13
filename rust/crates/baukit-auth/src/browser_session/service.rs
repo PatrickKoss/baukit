@@ -9,8 +9,9 @@ use std::{
 use tracing::Instrument as _;
 
 use aws_lc_rs::rand::SystemRandom;
-use baukit_credential_vault::CredentialCipher;
+use baukit_credential_vault::{CredentialCipher, managed::ManagedKeyError};
 use jiff::{SignedDuration, Timestamp};
+use tokio::sync::Mutex;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -18,7 +19,7 @@ use super::{
     config::normalize_uri,
     crypto::{
         self, CryptoError, GRACE_ACCESS_TOKEN_FIELD, ID_TOKEN_FIELD, REFRESH_TOKEN_FIELD,
-        SessionCredential,
+        SessionCredential, Tokens,
     },
     idp::{IdentityProvider, IdpError, TokenSet},
     store::{SessionRow, SessionStore, SessionTransaction},
@@ -56,6 +57,8 @@ pub(crate) enum SessionError {
     Store(#[from] sqlx::Error),
     #[error("browser session encryption failed")]
     Crypto(#[from] CryptoError),
+    #[error("the data keys of the browser sessions failed")]
+    Keys(#[from] ManagedKeyError),
     #[error("the IdP response is invalid")]
     InvalidIdpResponse(#[source] IdpError),
     #[error("the detached session refresh did not complete")]
@@ -65,7 +68,7 @@ pub(crate) enum SessionError {
 fn idp_error(error: IdpError) -> SessionError {
     match error {
         IdpError::InvalidGrant => SessionError::InvalidGrant,
-        IdpError::Unavailable(_) | IdpError::KeysUnavailable(_) => {
+        IdpError::Unavailable(_) | IdpError::ClientRefused(_) | IdpError::KeysUnavailable(_) => {
             SessionError::IdpUnavailable(error)
         }
         IdpError::InvalidResponse(_) | IdpError::InvalidIdToken(_) => {
@@ -75,7 +78,6 @@ fn idp_error(error: IdpError) -> SessionError {
 }
 
 pub(crate) struct SessionSettings {
-    pub(crate) cipher: CredentialCipher,
     pub(crate) redirect_uris: BTreeSet<String>,
     pub(crate) idle_timeout: Duration,
     pub(crate) absolute_timeout: Duration,
@@ -95,6 +97,38 @@ pub(crate) struct SessionService<S, P, C = SystemClock> {
     random: SystemRandom,
     checked_refresh_lifetime: AtomicBool,
     trace: SessionTrace,
+}
+
+/// A row whose tokens no key has sealed yet.
+struct NewRow<'a> {
+    credential: &'a SessionCredential,
+    family_id: Uuid,
+    subject: &'a str,
+    tokens: Tokens<'a>,
+    grace_expires_at: Option<Timestamp>,
+    now: Timestamp,
+    lifetimes: &'a Lifetimes,
+}
+
+impl NewRow<'_> {
+    fn seal(&self, cipher: &CredentialCipher) -> Result<SessionRow, CryptoError> {
+        let id = self.credential.id;
+        Ok(SessionRow {
+            id,
+            secret_hash: self.credential.secret_hash(),
+            family_id: self.family_id,
+            subject: self.subject.to_owned(),
+            tokens: Some(crypto::seal(cipher, id, self.subject, self.tokens)?),
+            created_at: self.now,
+            last_used_at: self.now,
+            idle_expires_at: self.lifetimes.idle_expires_at,
+            absolute_expires_at: self.lifetimes.absolute_expires_at,
+            revoked_at: None,
+            rotated_to: None,
+            grace_expires_at: self.grace_expires_at,
+            grace_until: self.grace_expires_at.map(|_| after(self.now, GRACE_WINDOW)),
+        })
+    }
 }
 
 struct Lifetimes {
@@ -160,25 +194,29 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         let absolute_expires_at = after(now, self.settings.absolute_timeout);
         let credential = SessionCredential::generate(&self.random)?;
         let lifetimes = self.lifetimes(now, absolute_expires_at, tokens.refresh_expires_in);
-        let row = self.new_row(
-            &credential,
-            credential.id,
-            &subject,
-            refresh_token,
-            Some(id_token),
-            None,
+        let row = NewRow {
+            credential: &credential,
+            family_id: credential.id,
+            subject: &subject,
+            tokens: Tokens {
+                refresh_token,
+                id_token: Some(id_token),
+                grace_access_token: None,
+            },
+            grace_expires_at: None,
             now,
-            &lifetimes,
-        )?;
+            lifetimes: &lifetimes,
+        };
+        self.load_keys().await?;
         let mut transaction = self.store.begin().await?;
         if let Some(previous) = previous
             && let Ok(previous) = locked_match(&mut transaction, previous).await
         {
             transaction.revoke_family(previous.family_id, now).await?;
         }
-        transaction.insert(&row).await?;
+        self.insert(&mut transaction, &row).await?;
         transaction.commit().await?;
-        self.trace.exchanged(row.family_id, row.id);
+        self.trace.exchanged(row.family_id, credential.id);
         self.trace.signed_in(&subject).await?;
         Ok(Issued {
             access_token: tokens.access_token.clone(),
@@ -205,6 +243,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         &self,
         credential: &SessionCredential,
     ) -> Result<Issued, SessionError> {
+        self.load_keys().await?;
         let turn = self.trace.turn().await;
         let mut transaction = self.store.begin().await?;
         let row = locked_match(&mut transaction, credential).await?;
@@ -217,7 +256,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
             transaction.commit().await?;
             return Err(SessionError::SessionExpired);
         }
-        let refresh_token = self.open(&row, REFRESH_TOKEN_FIELD)?;
+        let refresh_token = self.open(&row, REFRESH_TOKEN_FIELD).await?;
         let tokens = match self.idp.refresh(&refresh_token).await {
             Ok(tokens) => tokens,
             Err(IdpError::InvalidGrant) => {
@@ -235,7 +274,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
             .rotate(transaction, &row, &refresh_token, &tokens, now)
             .await
         {
-            Err(SessionError::Store(error)) => {
+            Err(error @ (SessionError::Store(_) | SessionError::Keys(_))) => {
                 tracing::warn!(error = %error, "storing a rotated refresh token failed; retrying");
                 self.retry_rotation(&row, &refresh_token, &tokens, now)
                     .await
@@ -288,7 +327,9 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
                 .rotate(transaction, &current, refresh_token, tokens, now)
                 .await
             {
-                Err(SessionError::Store(error)) => last_error = SessionError::Store(error),
+                Err(error @ (SessionError::Store(_) | SessionError::Keys(_))) => {
+                    last_error = error;
+                }
                 outcome => return outcome,
             }
         }
@@ -311,11 +352,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
                 "refreshed ID token names another subject",
             )));
         }
-        let previous_id_token = row
-            .id_token
-            .as_ref()
-            .map(|_| self.open(row, ID_TOKEN_FIELD))
-            .transpose()?;
+        let previous_id_token = self.open_id_token(row).await?;
         let id_token = tokens.id_token.as_ref().or(previous_id_token.as_ref());
         let refresh_token = tokens
             .refresh_token
@@ -324,18 +361,21 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         let credential = SessionCredential::generate(&self.random)?;
         let lifetimes = self.lifetimes(now, row.absolute_expires_at, tokens.refresh_expires_in);
         let expires_at = after(now, tokens.expires_in);
-        let successor = self.new_row(
-            &credential,
-            row.family_id,
-            &row.subject,
-            refresh_token,
-            id_token.map(|token| token.as_str()),
-            Some((tokens.access_token.as_str(), expires_at)),
+        let successor = NewRow {
+            credential: &credential,
+            family_id: row.family_id,
+            subject: &row.subject,
+            tokens: Tokens {
+                refresh_token,
+                id_token: id_token.map(|token| token.as_str()),
+                grace_access_token: Some(tokens.access_token.as_str()),
+            },
+            grace_expires_at: Some(expires_at),
             now,
-            &lifetimes,
-        )?;
-        transaction.insert(&successor).await?;
-        transaction.mark_rotated(row.id, successor.id, now).await?;
+            lifetimes: &lifetimes,
+        };
+        self.insert(&mut transaction, &successor).await?;
+        transaction.mark_rotated(row.id, credential.id, now).await?;
         transaction.commit().await?;
         Ok(Issued {
             access_token: tokens.access_token.clone(),
@@ -367,14 +407,11 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
             .is_some_and(|successor| successor.grace_until.is_some_and(|until| now > until));
         if let Some(successor) = successor
             && successor.revoked_at.is_none()
-            && let (Some(_), Some(expires_at), Some(grace_until)) = (
-                &successor.grace_access_token,
-                successor.grace_expires_at,
-                successor.grace_until,
-            )
+            && let (Some(expires_at), Some(grace_until)) =
+                (successor.grace_expires_at, successor.grace_until)
             && now <= grace_until
         {
-            let access_token = self.open(&successor, GRACE_ACCESS_TOKEN_FIELD)?;
+            let access_token = self.open(&successor, GRACE_ACCESS_TOKEN_FIELD).await?;
             self.trace.grace_replay(turn, row.family_id, row.id).await;
             return Ok(Issued {
                 access_token,
@@ -385,15 +422,14 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
             });
         }
         let head = transaction.family_head(row.family_id).await?;
+        let refresh_token = self.token_to_revoke(head.as_ref()).await;
         transaction.revoke_family(row.family_id, now).await?;
         transaction.commit().await?;
         self.trace
             .revoked(turn, row.family_id, row.id, Revoke::Replay { lapsed })
             .await;
         tracing::warn!(family_id = %row.family_id, "rotated browser session reused; family revoked");
-        if let Some(head) = head {
-            self.revoke_at_idp(&head).await;
-        }
+        self.revoke_at_idp(refresh_token).await;
         Err(SessionError::SessionExpired)
     }
 
@@ -418,7 +454,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         now: Timestamp,
     ) -> Result<Issued, SessionError> {
         tracing::info!(family_id = %head.family_id, "re-issuing an unused session head");
-        let refresh_token = self.open(head, REFRESH_TOKEN_FIELD)?;
+        let refresh_token = self.open(head, REFRESH_TOKEN_FIELD).await?;
         let tokens = self.idp.refresh(&refresh_token).await.map_err(idp_error)?;
         self.trace
             .head_recovered(turn, head.family_id, presented.id)
@@ -451,18 +487,22 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         if !self.is_current(&mut transaction, &row).await? {
             return Ok(None);
         }
-        let head = transaction.family_head(row.family_id).await?;
+        let head = transaction
+            .family_head(row.family_id)
+            .await?
+            .filter(|head| head.revoked_at.is_none());
+        let refresh_token = self.token_to_revoke(head.as_ref()).await;
+        let id_token = match &head {
+            Some(head) => self.open_id_token(head).await,
+            None => Ok(None),
+        };
         transaction.delete_family(row.family_id).await?;
         transaction.commit().await?;
-        let Some(head) = head.filter(|head| head.revoked_at.is_none()) else {
+        if head.is_none() {
             return Ok(None);
-        };
-        self.revoke_at_idp(&head).await;
-        let id_token = head
-            .id_token
-            .as_ref()
-            .map(|_| self.open(&head, ID_TOKEN_FIELD))
-            .transpose()?;
+        }
+        self.revoke_at_idp(refresh_token).await;
+        let id_token = id_token?;
         Ok(self
             .idp
             .end_session_url(id_token.as_ref().map(|token| token.as_str())))
@@ -484,25 +524,84 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         }))
     }
 
-    async fn revoke_at_idp(&self, row: &SessionRow) {
-        let refresh_token = match self.open(row, REFRESH_TOKEN_FIELD) {
-            Ok(token) => token,
+    /// Opens the refresh token of a family that is about to end. Its row goes first, and its data
+    /// key may go with it, so the token cannot be opened afterwards.
+    async fn token_to_revoke(&self, head: Option<&SessionRow>) -> Option<Zeroizing<String>> {
+        match self.open(head?, REFRESH_TOKEN_FIELD).await {
+            Ok(token) => Some(token),
             Err(error) => {
                 tracing::warn!(error = %error, "could not decrypt refresh token for revocation");
-                return;
+                None
             }
-        };
-        if let Err(error) = self.idp.revoke(&refresh_token).await {
+        }
+    }
+
+    async fn revoke_at_idp(&self, refresh_token: Option<Zeroizing<String>>) {
+        if let Some(refresh_token) = refresh_token
+            && let Err(error) = self.idp.revoke(&refresh_token).await
+        {
             tracing::warn!(error = %error, "IdP refresh token revocation failed");
         }
     }
 
-    fn open(
+    /// Reads the keys before a transaction opens, so that no transaction holds its connection while
+    /// it waits for another one to read them.
+    async fn load_keys(&self) -> Result<(), SessionError> {
+        self.store.keys().active_keys().await?;
+        Ok(())
+    }
+
+    /// Opens a token of a row that the open transaction holds, so its data key cannot go away.
+    async fn open(
         &self,
         row: &SessionRow,
         field: &'static str,
-    ) -> Result<Zeroizing<String>, CryptoError> {
-        crypto::open(&self.settings.cipher, row, field)
+    ) -> Result<Zeroizing<String>, SessionError> {
+        let tokens = row
+            .tokens
+            .as_ref()
+            .ok_or(CryptoError::MissingField(field))?;
+        let keys = self.store.keys();
+        let version = tokens.key_version;
+        let opened_by =
+            keys.keys_for(version)
+                .await?
+                .ok_or_else(|| ManagedKeyError::MissingKey {
+                    ring: keys.ring().to_string(),
+                    version,
+                })?;
+        Ok(crypto::open(opened_by.cipher(), row, field)?)
+    }
+
+    async fn open_id_token(
+        &self,
+        row: &SessionRow,
+    ) -> Result<Option<Zeroizing<String>>, SessionError> {
+        let sealed = row
+            .tokens
+            .as_ref()
+            .and_then(|tokens| tokens.id_token.as_ref());
+        match sealed {
+            Some(_) => self.open(row, ID_TOKEN_FIELD).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// Seals and inserts a row, again with the current key when the ring has deleted the cached one.
+    async fn insert(
+        &self,
+        transaction: &mut S::Transaction,
+        row: &NewRow<'_>,
+    ) -> Result<(), SessionError> {
+        let transaction = Mutex::new(transaction);
+        self.store
+            .keys()
+            .store_row(async |keys| match row.seal(keys.cipher()) {
+                Ok(sealed) => transaction.lock().await.insert(&sealed).await.map(Ok),
+                Err(error) => Ok(Err(error)),
+            })
+            .await??;
+        Ok(())
     }
 
     fn lifetimes(
@@ -525,54 +624,6 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
             idle = idle.min(refresh_lifetime);
         }
         session_lifetimes(now, absolute_expires_at, idle)
-    }
-
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "one call site per grant builds a row from distinct token and lifetime values"
-    )]
-    fn new_row(
-        &self,
-        credential: &SessionCredential,
-        family_id: Uuid,
-        subject: &str,
-        refresh_token: &str,
-        id_token: Option<&str>,
-        grace: Option<(&str, Timestamp)>,
-        now: Timestamp,
-        lifetimes: &Lifetimes,
-    ) -> Result<SessionRow, CryptoError> {
-        let mut fields = vec![(REFRESH_TOKEN_FIELD, refresh_token)];
-        if let Some(id_token) = id_token {
-            fields.push((ID_TOKEN_FIELD, id_token));
-        }
-        if let Some((access_token, _)) = grace {
-            fields.push((GRACE_ACCESS_TOKEN_FIELD, access_token));
-        }
-        let mut sealed = crypto::seal(&self.settings.cipher, credential.id, subject, &fields)?;
-        let refresh_token = sealed
-            .fields
-            .remove(REFRESH_TOKEN_FIELD)
-            .ok_or(CryptoError::MissingField(REFRESH_TOKEN_FIELD))?;
-        Ok(SessionRow {
-            id: credential.id,
-            secret_hash: credential.secret_hash(),
-            family_id,
-            subject: subject.to_owned(),
-            key_version: sealed.key_version,
-            record_id: Some(sealed.record_id),
-            refresh_token,
-            id_token: sealed.fields.remove(ID_TOKEN_FIELD),
-            created_at: now,
-            last_used_at: now,
-            idle_expires_at: lifetimes.idle_expires_at,
-            absolute_expires_at: lifetimes.absolute_expires_at,
-            revoked_at: None,
-            rotated_to: None,
-            grace_access_token: sealed.fields.remove(GRACE_ACCESS_TOKEN_FIELD),
-            grace_expires_at: grace.map(|(_, expires_at)| expires_at),
-            grace_until: grace.map(|_| after(now, GRACE_WINDOW)),
-        })
     }
 }
 

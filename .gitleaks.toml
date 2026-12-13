@@ -61,3 +61,9 @@ paths = [
 [[allowlists]]
 description = "Generated golden bodies of template output; their template-files.toml SHA-256 pins match generic-api-key, and the template sources are scanned themselves"
 paths = ['''^cli/tests/snapshots/[^/]+\.bodies$''']
+
+[[allowlists]]
+description = "Made-up workload token in the OAuth client test; its signature part is the word signature"
+condition = "AND"
+commits = ["264f10a0699eba120a145ccceaa9d3f86c659ca3"]
+paths = ['''^rust/crates/baukit-auth/tests/client_auth\.rs$''']

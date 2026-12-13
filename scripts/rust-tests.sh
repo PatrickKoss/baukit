@@ -20,6 +20,9 @@ test_threads=${BAUKIT_RUST_TEST_THREADS:-8}
 . scripts/insta-snapshots.sh
 require_pinned_nextest rust-tests
 
+metadata=$(cargo metadata --manifest-path rust/Cargo.toml --format-version 1 --no-deps)
+features=$(printf '%s' "$metadata" | python3 scripts/rust-test-features.py "$@")
+
 trap 'remove_shared_postgres; insta_end' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -28,15 +31,16 @@ insta_begin
 
 status=0
 cargo nextest run --manifest-path rust/Cargo.toml --profile gate "$@" \
+  --features "$features" \
   --run-ignored all --test-threads "$test_threads" || status=$?
 
 if [ -n "${BAUKIT_GATE_TEST_REPORT_DIR:-}" ]; then
-  target_directory=$(cargo metadata --manifest-path rust/Cargo.toml --format-version 1 --no-deps |
+  target_directory=$(printf '%s' "$metadata" |
     python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
   cp "$target_directory/nextest/gate/junit.xml" "$BAUKIT_GATE_TEST_REPORT_DIR/rust-tests.xml" || status=1
 fi
 
-cargo test --manifest-path rust/Cargo.toml "$@" --doc -- --include-ignored || status=1
+cargo test --manifest-path rust/Cargo.toml "$@" --features "$features" --doc -- --include-ignored || status=1
 # Only a whole-workspace run reads every snapshot.
 if [ "$*" = --workspace ]; then
   insta_reject_unreferenced rust-tests "${BAUKIT_INSTA_SNAPSHOT_ROOT:-rust}" || status=1

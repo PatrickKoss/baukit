@@ -9,7 +9,10 @@ use std::{
     time::Duration,
 };
 
-use baukit_config::Environment;
+use baukit_config::{
+    Environment,
+    test_support::{EnvironmentKeys, effective_config},
+};
 
 use {{ context.app_crate }}_bin::{ProductConfig, config_loader};
 
@@ -79,6 +82,22 @@ fn parses_json_array_environment_values() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Fails when a bump or a code change moves a default. To accept the new text, run the test with
+/// `INSTA_UPDATE=always` and read the diff of the snapshots.
+#[test]
+fn effective_configuration() -> Result<(), Box<dyn Error>> {
+    let config = effective_config::<ProductConfig>(config_loader)?;
+    insta::assert_snapshot!("effective_settings", config.settings);
+    insta::assert_snapshot!("effective_changes", config.changes);
+    Ok(())
+}
+
+#[test]
+fn every_setting_loads_from_its_environment_variable() -> Result<(), Box<dyn Error>> {
+    EnvironmentKeys::new(config_loader(Environment::Local)?).check::<ProductConfig>()?;
+    Ok(())
+}
+
 {% if context.mcp %}#[test]
 fn shared_mcp_environment_reaches_database_setup_in_every_command() -> Result<(), Box<dyn Error>> {
     let directory = tempfile::tempdir()?;
@@ -93,12 +112,12 @@ fn shared_mcp_environment_reaches_database_setup_in_every_command() -> Result<()
             .env(format!("{ENV_PREFIX}_ENVIRONMENT"), "local")
             .env(
                 format!("{ENV_PREFIX}__DATABASE__URL"),
-                "postgres://127.0.0.1:invalid/config-test",
+                "postgres://127.0.0.1/config-test?sslmode=invalid",
             )
             .run_bounded()?;
         assert!(!output.status.success());
         assert!(
-            String::from_utf8_lossy(&output.stderr).contains("Configuration(InvalidPort)"),
+            String::from_utf8_lossy(&output.stderr).contains("for `ssl_mode`"),
             "command did not reach database setup: {}",
             String::from_utf8_lossy(&output.stderr),
         );

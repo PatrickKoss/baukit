@@ -7,8 +7,9 @@ metadata:
     policies.kyverno.io/description: >-
       A smart shutdown refuses new connections and waits for open sessions to end. Pooled
       clients never end their sessions, so a deleted or restarted primary refuses writes for the
-      whole smartShutdownTimeout (180 seconds by default in CNPG 1.30) before failover starts.
-      Every Cluster sets smartShutdownTimeout to 0, and an explicit stopDelay leaves at least
+      whole smartShutdownTimeout before failover starts. CNPG 1.31 defaults it to 0 for
+      new Clusters only, and one created earlier keeps the 180 seconds stored in its spec, so every
+      Cluster sets smartShutdownTimeout to 0 itself. An explicit stopDelay leaves at least
       15 seconds for the fast shutdown.
 spec:
   validationActions:

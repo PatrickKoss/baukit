@@ -19,6 +19,7 @@ use crate::{
 
 mod clock;
 mod future_size;
+mod late_claim;
 mod lifecycle;
 mod reliability;
 mod stop_worker;

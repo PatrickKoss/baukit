@@ -25,6 +25,10 @@
 //! `statement_timeout`, `lock_timeout` and `idle_in_transaction_session_timeout`
 //! as startup parameters on every connection.
 //!
+//! The process that loads its configuration with `load_reloadable` calls
+//! `baukit_ops::refresh_credentials` once for each long-lived pool. New connections
+//! then use rotated credentials.
+//!
 //! Use `baukit_ops::acquire` instead of
 //! `PgPool::acquire`, and pass `&mut *connection` to queries that would otherwise
 //! execute directly against `&PgPool`. Use `baukit_ops::begin` instead of
@@ -95,6 +99,7 @@ use axum::{
     response::IntoResponse,
     routing::get,
 };
+pub use background_probe::{BackgroundProbe, FirstSuccess, LatestResult};
 pub use baukit_core::ServiceIdentity;
 use baukit_telemetry::OPENMETRICS_CONTENT_TYPE;
 pub use baukit_telemetry::{ExemplarStore, PrometheusHandle};
@@ -103,18 +108,25 @@ use serde::Serialize;
 use tokio::task::JoinSet;
 use tracing::Instrument as _;
 
-#[cfg(any(feature = "jobs", feature = "log-level"))]
+#[cfg(any(feature = "data-keys", feature = "jobs", feature = "log-level"))]
 mod admin_auth;
+mod background_probe;
 #[cfg(feature = "jobs")]
 pub mod jobs_admin;
+#[cfg(feature = "data-keys")]
+pub mod keys_admin;
 #[cfg(feature = "log-level")]
 pub mod log_level;
+#[cfg(any(feature = "data-keys", feature = "log-level"))]
+mod operator_audit;
 mod readiness_metrics;
 #[cfg(feature = "sqlx-postgres")]
 pub use baukit_resilience::startup::{RetryAttempt, StartupError};
 
 #[cfg(feature = "sqlx-postgres")]
 mod postgres;
+#[cfg(feature = "sqlx-postgres")]
+mod postgres_credentials;
 #[cfg(feature = "sqlx-postgres")]
 mod postgres_pool;
 #[cfg(feature = "sqlx-postgres")]
@@ -124,6 +136,8 @@ mod postgres_startup;
 pub use postgres::{
     PoolMetricsSampler, PoolMetricsSamplerError, acquire, begin, spawn_pool_metrics_sampler,
 };
+#[cfg(feature = "sqlx-postgres")]
+pub use postgres_credentials::refresh_credentials;
 #[cfg(feature = "sqlx-postgres")]
 pub use postgres_pool::{connect_options, connect_pool, connect_pool_lazy, pool_options};
 #[cfg(feature = "sqlx-postgres")]

@@ -1204,6 +1204,46 @@ One of:
 Add a better evidence or acceptance command if the given one is weak.
 ```
 
+=== 774 .github/corepack/package-lock.json
+{
+  "name": "corepack-bootstrap",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "corepack-bootstrap",
+      "dependencies": {
+        "corepack": "0.37.0"
+      }
+    },
+    "node_modules/corepack": {
+      "version": "0.37.0",
+      "resolved": "https://registry.npmjs.org/corepack/-/corepack-0.37.0.tgz",
+      "integrity": "sha512-UUwGVbTx7z3torUdJiXulXyhbU5T1KCpXamE5ol0COoO17+brpf26jy5ehZvG0Lo4tj2KRI1/c7oQkhYGWrTiw==",
+      "license": "MIT",
+      "bin": {
+        "corepack": "dist/corepack.js",
+        "pnpm": "dist/pnpm.js",
+        "pnpx": "dist/pnpx.js",
+        "yarn": "dist/yarn.js",
+        "yarnpkg": "dist/yarnpkg.js"
+      },
+      "engines": {
+        "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+      }
+    }
+  }
+}
+
+=== 104 .github/corepack/package.json
+{
+  "name": "corepack-bootstrap",
+  "private": true,
+  "dependencies": {
+    "corepack": "0.37.0"
+  }
+}
+
 === 441 .github/workflows/native.yml
 name: Native quality unavailable
 
@@ -1620,6 +1660,57 @@ python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --rules deploy/observability/rules/api.rules.yml
 ```
 
+=== 3904 docs/threat-model.md
+# snapshot-app threat model
+
+The template generated this file from the capabilities in `baukit.toml`. Each pre-filled row names a boundary the generated code has and the test or check that covers it. Replace every `TODO(owner)` before the first release, and add a row when you add a route, webhook, integration, queue or file upload.
+
+## Data classes
+
+| Class | Kind | Stores | Retention and erasure |
+|---|---|---|---|
+| Local device data | product content | device storage scoped to the signed-in subject | TODO(owner) |
+| Telemetry and logs | operational | TODO(owner) | TODO(owner) |
+| Product data classes | TODO(owner) | TODO(owner) | TODO(owner) |
+
+## Trust zones
+
+The zones are the subgraphs of the container view in [architecture.md](architecture.md), which `baukit architecture` renders from the same capabilities. Each trust boundary below crosses from one zone to another.
+
+| Zone | Holds |
+|---|---|
+| Clients | web app |
+
+## Trust boundaries
+
+| Boundary | Entry points | Identity |
+|---|---|---|
+| browser to web app | static bundle and its Content Security Policy, `POST /csp-reports` (violation reports, no credentials) in `web/nginx/default.conf` | none |
+| API to third parties | TODO(owner) | TODO(owner) |
+| CI to product setup code | `.github/actions/product-setup`, which the jobs of `.github/workflows/ci.yml` that build product code run when it exists | the repository secret `PRODUCT_SETUP_KEY`, the only secret it gets; empty on pull requests from forks |
+
+## Threats
+
+| ID | Boundary | STRIDE | Threat | Control | Test | Proved by | Status |
+|---|---|---|---|---|---|---|---|
+| W-01 | browser to web app | T | Injected inline script runs | Content Security Policy hashes every inline script, the build check fails otherwise | `web/csp/check-build.test.ts` | - | covered |
+| W-02 | browser to web app | I | Token written to `localStorage`, `sessionStorage` or IndexedDB | `ts-token-web-storage` ast-grep rule | `baukit check patterns` | - | covered |
+| W-05 | browser to web app | T | A changed or added script skims the page | `integrity` on every script tag and an import map for `import()`; the build fails for a script `web/csp/script-inventory.json` does not list | `web/csp/script-inventory.test.ts` | - | covered |
+| W-06 | browser to web app | D, T | Anonymous callers flood `/csp-reports` or forge log lines | rate limit, 16 KiB body cap, content type allowlist, JSON-escaped log line | `web/scripts/image-smoke.sh`, which the product gate does not run | - | untested |
+| W-07 | browser to web app | I | An access log line or violation report logs a sign-in code or reset token from a URL's query string | nginx logs only named fields and cuts URLs at the query string | `web/scripts/image-smoke.sh`, which the product gate does not run | - | untested |
+| T-01 | API to third parties | S, I | TODO(owner) | outbound HTTP through `baukit-egress` | TODO(owner) | - | open |
+
+## Protocols to model
+
+A flow that spans transactions, processes or devices and retries can lose or double work in an interleaving no unit test reaches. List each such flow the product adds here, and write a TLA+ model in `models/` for it with the `baukit-model` skill. Baukit's gate already checks the protocols of its own crates (job leases, sync pull, erasure, suite delivery), so list only what the product builds on top of them. Typical candidates:
+
+| Protocol | Why it needs a model | Model | Status |
+|---|---|---|---|
+| Purchase reconciliation with RevenueCat or a store | a webhook, a client restore and a periodic sync can each grant or revoke the same entitlement in any order | TODO(owner) | candidate |
+| Inbound webhook handling with retries | the provider redelivers after a timeout while the first delivery still runs, so the side effect must happen once | TODO(owner) | candidate |
+
+Mark a row `modelled` once `models/README.md` lists its model, or `not needed` with the reason.
+
 === 268 eslint.config.mjs
 import { library } from './web/node_modules/@baukit/eslint-config/index.js';
 
@@ -1781,6 +1872,18 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "S", "PL"]
 # redirects Keycloak returns; every URL comes from the developer's command line or that server.
 "**/scripts/pkce-login.py" = ["S310"]
 "**/scripts/reconcile_keycloak.py" = ["S310"]
+
+=== 365 scripts/install-corepack.sh
+#!/bin/sh
+set -eu
+
+repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+install_root=${RUNNER_TEMP:?}/corepack
+
+mkdir -p "$install_root"
+cp "$repository_root/.github/corepack/package.json" "$repository_root/.github/corepack/package-lock.json" "$install_root/"
+npm ci --prefix "$install_root"
+echo "$install_root/node_modules/.bin" >>"${GITHUB_PATH:?}"
 
 === 425 scripts/lockfiles.sh
 #!/bin/sh
@@ -2179,7 +2282,7 @@ class ResolvedLockTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 3661 scripts/preflight.sh
+=== 3801 scripts/preflight.sh
 #!/bin/sh
 set -eu
 
@@ -2233,7 +2336,11 @@ if [ -f "$repository_root/web/package.json" ] && grep -Eq '"(@playwright/test|pl
 fi
 
 if [ "$has_playwright" = "true" ]; then
-  PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$repository_root/web/.playwright-browsers}"
+  PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright}"
+  case "$PLAYWRIGHT_BROWSERS_PATH" in
+    /*) ;;
+    *) PLAYWRIGHT_BROWSERS_PATH="$repository_root/$PLAYWRIGHT_BROWSERS_PATH" ;;
+  esac
   export PLAYWRIGHT_BROWSERS_PATH
   if ! command -v corepack >/dev/null 2>&1; then
     echo 'preflight: Playwright requires current Node.js LTS with corepack.' >&2
@@ -2717,7 +2824,7 @@ ARG BAUKIT_WORKSPACE
 # Where the product's file: dependencies expect the local Baukit packages.
 ARG BAUKIT_TYPESCRIPT_PACKAGES=/opt/baukit-typescript/packages
 ENV CI=true
-RUN npm install --global corepack@0.36.0
+RUN npm install --global corepack@0.37.0
 WORKDIR ${BAUKIT_WORKSPACE}
 COPY --from=baukit-typescript / ${BAUKIT_TYPESCRIPT_PACKAGES}/
 COPY limits.json limits.json
@@ -2757,14 +2864,14 @@ web/test-results
 **/target
 **/.git
 
-=== 2006 web/csp/check-build.test.ts
+=== 2835 web/csp/check-build.test.ts
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { findUnhashedInlineScripts } from './check-build.ts';
+import { checkBuild, findEmbeddedFonts, findUnhashedInlineScripts } from './check-build.ts';
 import { contentSecurityPolicyTemplate, policySlot } from '@baukit/csp';
 import { POLICY_TEMPLATE_FILE, scriptHashSources } from './vite-plugin.ts';
 
@@ -2812,9 +2919,26 @@ describe('build check', () => {
 
     await expect(findUnhashedInlineScripts(outDir)).resolves.toEqual([]);
   });
+
+  it('fails and names the stylesheet when a font is in a data: URL', async () => {
+    const font = '@font-face{font-family:App;src:url(data:font/woff2;base64,d09GMg==)}';
+    const outDir = await builtApp({ 'assets/index.css': font }, "default-src 'self'");
+
+    const { findings } = await checkBuild(outDir, '{"scripts":{}}');
+
+    expect(findings).toEqual(['font in a data: URL, which the policy blocks: assets/index.css']);
+  });
+
+  it('accepts a font file next to an image in a data: URL', async () => {
+    const css =
+      '@font-face{font-family:App;src:url(/assets/app.woff2)}.icon{background:url(data:image/png;base64,iVBO)}';
+    const outDir = await builtApp({ 'assets/index.css': css }, "default-src 'self'");
+
+    await expect(findEmbeddedFonts(outDir)).resolves.toEqual([]);
+  });
 });
 
-=== 3343 web/csp/check-build.ts
+=== 4054 web/csp/check-build.ts
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 
@@ -2832,10 +2956,13 @@ import {
 } from './script-inventory.ts';
 import { POLICY_TEMPLATE_FILE, sha256Base64 } from './vite-plugin.ts';
 
-async function htmlFiles(directory: string): Promise<string[]> {
+const FONT_FACE = /@font-face\s*\{[^}]*\}/giu;
+const DATA_URL = /url\(\s*["']?data:/iu;
+
+async function builtFiles(directory: string, extension: string): Promise<string[]> {
   const entries = await readdir(directory, { recursive: true, withFileTypes: true });
   return entries
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.html'))
+    .filter((entry) => entry.isFile() && entry.name.endsWith(extension))
     .map((entry) => join(entry.parentPath, entry.name));
 }
 
@@ -2843,9 +2970,19 @@ async function htmlFiles(directory: string): Promise<string[]> {
 export async function findUnhashedInlineScripts(outDir: string): Promise<string[]> {
   const policy = await readFile(join(outDir, POLICY_TEMPLATE_FILE), 'utf8');
   const findings: string[] = [];
-  for (const file of await htmlFiles(outDir)) {
+  for (const file of await builtFiles(outDir, '.html')) {
     const missing = unhashedInlineScripts(await readFile(file, 'utf8'), policy, sha256Base64);
     findings.push(...missing.map((source) => `${relative(outDir, file)}: ${source}`));
+  }
+  return findings;
+}
+
+/** Lists every built stylesheet with a font in a `data:` URL, which `font-src 'self'` blocks. */
+export async function findEmbeddedFonts(outDir: string): Promise<string[]> {
+  const findings: string[] = [];
+  for (const file of await builtFiles(outDir, '.css')) {
+    const fontFaces = (await readFile(file, 'utf8')).match(FONT_FACE) ?? [];
+    if (fontFaces.some((rule) => DATA_URL.test(rule))) findings.push(relative(outDir, file));
   }
   return findings;
 }
@@ -2855,7 +2992,7 @@ export interface BuildCheck extends InventoryResult {
   readonly findings: readonly string[];
 }
 
-/** Checks the scripts of a build and writes `script-inventory.json` next to them. */
+/** Checks the scripts and stylesheets of a build and writes `script-inventory.json` next to them. */
 export async function checkBuild(outDir: string, committedInventory: string): Promise<BuildCheck> {
   const inventory = parseInventory(committedInventory);
   const scripts = await emittedScripts(outDir);
@@ -2868,6 +3005,9 @@ export async function checkBuild(outDir: string, committedInventory: string): Pr
         (finding) => `no ${POLICY_TEMPLATE_FILE} hash: ${finding}`,
       ),
       ...(await findScriptIntegrityProblems(outDir)),
+      ...(await findEmbeddedFonts(outDir)).map(
+        (file) => `font in a data: URL, which the policy blocks: ${file}`,
+      ),
       ...result.unlisted.map((script) => `no purpose in ${INVENTORY_FILE}: ${script}`),
     ],
   };
@@ -2899,9 +3039,7 @@ if (import.meta.main) {
     process.stdout.write(`Changed since ${INVENTORY_FILE} was generated: ${changed.join(', ')}\n`);
   }
   if (findings.length > 0) {
-    process.stderr.write(
-      `The scripts in ${outDir} fail the build check:\n${findings.join('\n')}\n`,
-    );
+    process.stderr.write(`The build in ${outDir} fails its check:\n${findings.join('\n')}\n`);
     process.exitCode = 1;
   } else {
     process.stdout.write(`Every script in ${outDir} is pinned and listed in ${INVENTORY_FILE}.\n`);
@@ -3019,6 +3157,138 @@ export default defineConfig({
     timeout: 120_000,
   },
 });
+
+=== 945 web/e2e/playwright.screenshots.config.ts
+import { defineConfig } from '@playwright/test';
+
+/** Run this through `scripts/screenshots.sh`. Outside its image the fonts differ. */
+export default defineConfig({
+  testDir: './screenshots',
+  outputDir: '../test-results/screenshots',
+  snapshotPathTemplate: '{testDir}/baselines/{arg}{ext}',
+  fullyParallel: true,
+  forbidOnly: Boolean(process.env['CI']),
+  workers: 2,
+  reporter: [
+    ['line'],
+    ['html', { open: 'never', outputFolder: '../playwright-report/screenshots' }],
+  ],
+  expect: {
+    timeout: 20_000,
+    toHaveScreenshot: {
+      animations: 'disabled',
+      caret: 'hide',
+      // Every run uses the same browser, so this only absorbs rounding between CPU models.
+      threshold: 0.01,
+      stylePath: './screenshots/screenshots.css',
+    },
+  },
+  use: {
+    browserName: 'chromium',
+    locale: 'en-US',
+    timezoneId: 'UTC',
+    contextOptions: { reducedMotion: 'reduce' },
+    serviceWorkers: 'block',
+  },
+});
+
+=== 149 web/e2e/screenshots/screenshots.css
+/* The template's heading is the name of the product. Remove this rule to cover your own heading. */
+h1 {
+  visibility: hidden;
+  block-size: 1lh;
+}
+
+=== 3472 web/e2e/screenshots/screenshots.spec.ts
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+import { expect, test, type Locator, type Page } from '@playwright/test';
+
+import { RUNTIME_DEFAULTS } from '../../csp/origins.ts';
+import {
+  readRuntimeValueSpecs,
+  runtimeConfigBody,
+  runtimeValues,
+} from '../../csp/runtime-values.ts';
+import { qaConfig, type QaScreenshot } from '../qa.config';
+import { openRoute, stubApi } from '../tests/qa';
+
+const WEB_ROOT = fileURLToPath(new URL('../..', import.meta.url));
+const APP_ORIGIN = 'http://localhost';
+const NOW = new Date('2026-01-15T09:30:00Z');
+const THEMES = ['light', 'dark'] as const;
+const VIEWPORTS = {
+  desktop: { width: 1440, height: 900 },
+  mobile: { width: 390, height: 844 },
+} as const;
+
+/** Serves the built app without a server. Unknown paths get `index.html`, as in the image. */
+async function serveApp(page: Page): Promise<void> {
+  const specs = await readRuntimeValueSpecs(WEB_ROOT);
+  const runtimeConfig = runtimeConfigBody(specs, runtimeValues(specs, {}, RUNTIME_DEFAULTS));
+  await page.route(`${APP_ORIGIN}/**`, async (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === '/runtime-config.json') return route.fulfill({ json: runtimeConfig });
+    const file = `${WEB_ROOT}dist${pathname}`;
+    const isFile = !pathname.endsWith('/') && existsSync(file);
+    return route.fulfill({ path: isFile ? file : `${WEB_ROOT}dist/index.html` });
+  });
+}
+
+async function openScreen(page: Page, screen: QaScreenshot, theme: string): Promise<void> {
+  await page.clock.setFixedTime(NOW);
+  await serveApp(page);
+  await stubApi(page, qaConfig.apiStubs);
+  await stubApi(page, screen.apiStubs ?? []);
+  await openRoute(page, `${APP_ORIGIN}${screen.path}`, screen.authenticated);
+  await page.evaluate((value) => {
+    document.documentElement.dataset['theme'] = value;
+  }, theme);
+  const loading = page.getByText('Loading', { exact: false });
+  if (screen.open !== undefined) {
+    const opener = page.getByRole('button', { name: screen.open });
+    await expect(opener).toBeVisible();
+    await expect(loading).toHaveCount(0);
+    await opener.click();
+  }
+  await expect(page.getByText(screen.ready)).toBeVisible();
+  await expect(loading).toHaveCount(0);
+  await page.evaluate(() => document.fonts.ready);
+}
+
+/** Puts the component alone on gray, so that its corners show and nothing behind it does. */
+async function isolate(page: Page, selector: string): Promise<Locator> {
+  const component = page.locator(selector);
+  await component.evaluate((element) => {
+    document.documentElement.style.background = 'gray';
+    document.body.style.visibility = 'hidden';
+    if (element instanceof HTMLElement) element.style.visibility = 'visible';
+  });
+  return component;
+}
+
+for (const theme of THEMES) {
+  test.describe(theme, () => {
+    test.use({ colorScheme: theme });
+
+    for (const screen of qaConfig.screenshots ?? []) {
+      test.describe(() => {
+        test.use({ viewport: VIEWPORTS[screen.viewport ?? 'desktop'] });
+
+        test(`${screen.name} looks the same`, async ({ page }) => {
+          await openScreen(page, screen, theme);
+          const name = `${screen.name}-${theme}.png`;
+          if (screen.component === undefined) {
+            await expect(page).toHaveScreenshot(name, { fullPage: true });
+          } else {
+            await expect(await isolate(page, screen.component)).toHaveScreenshot(name);
+          }
+        });
+      });
+    }
+  });
+}
 
 === 2571 web/e2e/tests/console-warnings.ts
 import type { Page } from '@playwright/test';
@@ -3775,7 +4045,7 @@ export default webApp({ root: import.meta.dirname });
 === 80 web/nginx/product.d/.gitkeep
 Product nginx server snippets (*.conf) and runtime values (*.values) live here.
 
-=== 614 web/nginx/runtime-values.conf
+=== 654 web/nginx/runtime-values.conf
 # Runtime values the web image reads from BAUKIT_WEB_<NAME> at start.
 # Columns: NAME KIND REQUIRED JSON_KEY
 # REQUIRED is required, optional or required-unless:<NAME>, where NAME is on an earlier line.
@@ -3786,16 +4056,17 @@ ENVIRONMENT pattern:local|testing|staging|production optional environment
 POSTHOG_HOST url optional posthogHost
 MEDIA_ORIGIN url optional mediaOrigin
 SUITE_HUB_API_URL url optional suiteHubApiUrl
+POPUP_SIGN_IN bool optional popupSignIn
 
-=== 356 web/nginx/security-headers.conf
-# The 30-baukit-runtime.sh entrypoint writes csp.conf at start. nginx refuses to start without it.
+=== 347 web/nginx/security-headers.conf
+# The 30-baukit-runtime.sh entrypoint writes both includes at start. nginx refuses to start without them.
 include /tmp/baukit-web/csp.conf;
-add_header Cross-Origin-Opener-Policy "same-origin" always;
+include /tmp/baukit-web/opener-policy.conf;
 add_header Cross-Origin-Resource-Policy "same-origin" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "no-referrer" always;
 
-=== 2160 web/package.json
+=== 2326 web/package.json
 {
   "name": "snapshot-app-web",
   "version": "0.1.0",
@@ -3814,7 +4085,9 @@ add_header Referrer-Policy "no-referrer" always;
     "test:scripts": "node --test scripts/build-sw.test.mjs scripts/generate-tokens.test.mjs",
     "test:coverage": "vitest run --coverage",
     "build:e2e": "pnpm run tokens && tsc --noEmit -p e2e/tsconfig.json && vite build --mode e2e && node csp/check-build.ts dist",
-    "test:e2e": "pnpm run build:e2e && playwright test --config e2e/playwright.config.ts"
+    "test:e2e": "pnpm run build:e2e && playwright test --config e2e/playwright.config.ts",
+    "test:screenshots": "pnpm run build:e2e && sh scripts/screenshots.sh",
+    "test:screenshots:update": "pnpm run build:e2e && sh scripts/screenshots.sh --update"
   },
   "dependencies": {
     "@baukit/a11y-core": "0.44.0",
@@ -4182,7 +4455,50 @@ test('design-tokens.json that misses WCAG contrast fails without writing output'
   await assert.rejects(access(join(directory, 'tokens.css')));
 });
 
-=== 1976 web/src/App.tsx
+=== 1515 web/scripts/screenshots.sh
+#!/bin/sh
+# Compares the screens in e2e/qa.config.ts with e2e/screenshots/baselines, or records them anew
+# with --update. It runs Playwright in one pinned image, so fonts and rendering are the same on
+# every machine. It reads web/dist, so build the app first.
+set -eu
+
+image=mcr.microsoft.com/playwright:v1.63.0-noble@sha256:eff16c30e6f3f4af0a03fa4b706120d5e9b0891c344a27d64559aff5900a4a27
+
+web=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+root=$(dirname -- "$web")
+
+case "${1:-}" in
+  "") mode=none ;;
+  --update) mode=all ;;
+  *) echo "usage: scripts/screenshots.sh [--update]" >&2; exit 2 ;;
+esac
+
+if [ ! -f "$web/dist/index.html" ]; then
+  echo "screenshots: $web/dist is missing; run 'pnpm run build:e2e' first" >&2
+  exit 1
+fi
+
+installed=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$web/node_modules/@playwright/test/package.json")
+case "$image" in
+  *":v$installed-"*) ;;
+  *)
+    echo "screenshots: @playwright/test is $installed, but the image is $image; change both together" >&2
+    exit 1
+    ;;
+esac
+
+if [ "$mode" = all ]; then
+  rm -f "$web"/e2e/screenshots/baselines/*.png
+fi
+
+# The container has no network: the specs serve dist/ and the API stubs through page.route.
+exec docker run --rm --init --ipc=host --network none --platform linux/amd64 \
+  --user "$(id -u):$(id -g)" --env HOME=/tmp --env CI="${CI:-}" \
+  --volume "$root:$root" --workdir "$web" "$image" \
+  node node_modules/@playwright/test/cli.js test \
+  --config e2e/playwright.screenshots.config.ts --update-snapshots="$mode"
+
+=== 1972 web/src/App.tsx
 import type { ReactElement } from 'react';
 import { queryOptions, useQuery } from '@tanstack/react-query';
 import { useAriaHiddenInert } from '@baukit/a11y-core/web';
@@ -4191,7 +4507,7 @@ import { NavigationShell } from './navigation-shell';
 import { AccessibleDialogExample } from './accessible-dialog';
 import { listItems } from './api';
 import { useItemsViewedEvent, useLocationSearch } from './app-hooks';
-import { ConsentPanel, ItemDetail, ItemList } from './app-panels';
+import { ConsentPanel, ItemDetail, ItemList, ItemsFailure } from './app-panels';
 import { useConsent } from './consent';
 
 import { PRODUCT_NAME } from './product';
@@ -4218,7 +4534,7 @@ export function App(): ReactElement {
         <section className="panel" aria-labelledby="items-title">
           <h2 id="items-title">Items</h2>
           {items.isPending ? <p className="muted">Loading items…</p> : null}
-          {items.error === null ? null : <p className="error">{items.error.message}</p>}
+          <ItemsFailure error={items.error} onRetry={items.refetch} />
           {items.data?.length === 0 ? <p className="muted">No items yet.</p> : null}
           <ItemList items={items.data} />
         </section>
@@ -4286,7 +4602,7 @@ describe('generated accessibility scan', () => {
   });
 });
 
-=== 2651 web/src/accessible-dialog.test.tsx
+=== 3163 web/src/accessible-dialog.test.tsx
 // @vitest-environment jsdom
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -4332,6 +4648,20 @@ describe('AccessibleDialogExample', () => {
 
     await flushFocusRestore();
     expect(document.activeElement).toBe(opener);
+  });
+
+  it('closes when the address changes and leaves the page usable', async () => {
+    const result = render(<AccessibleDialogExample />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open dialog example' }));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+
+    act(() => {
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(result.container.hasAttribute('inert')).toBe(false);
+    await flushFocusRestore();
   });
 
   it('announces validation and focuses the first invalid field', () => {
@@ -4704,12 +5034,39 @@ export function useLocationSearch(): readonly [string, () => void] {
   ];
 }
 
-=== 2713 web/src/app-panels.tsx
+=== 901 web/src/app-panels.test.tsx
+// @vitest-environment jsdom
+
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+
+import { ItemsFailure } from './app-panels';
+
+afterEach(cleanup);
+
+it('shows a translated text and a retry instead of the error of the API', () => {
+  const retry = vi.fn(() => Promise.resolve());
+  render(<ItemsFailure error={new Error('HTTP 500 from pod-7')} onRetry={retry} />);
+
+  const alert = screen.getByRole('alert');
+  expect(alert.textContent).toContain('Could not load the items.');
+  expect(alert.textContent).not.toContain('pod-7');
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(retry).toHaveBeenCalledTimes(1);
+});
+
+it('shows nothing while the items are fine', () => {
+  render(<ItemsFailure error={null} onRetry={() => Promise.resolve()} />);
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+=== 3597 web/src/app-panels.tsx
 import type { ReactElement, ReactNode } from 'react';
 import type { ConsentState } from '@baukit/analytics-core';
 import { backOrReplace, browserNavigation, deriveDetailRouteState } from '@baukit/navigation';
 
 import type { Item } from './api';
+import { statusCopy } from './api-status';
 import { DetailRouteStateView } from './route-state-view';
 
 const ITEM_ID_PATTERN =
@@ -4760,6 +5117,44 @@ export function ItemDetail({
   );
 }
 
+export function LoadFailure({
+  children,
+  onRetry,
+  retryLabel,
+}: {
+  readonly children: ReactNode;
+  readonly onRetry: () => void;
+  readonly retryLabel?: string;
+}): ReactElement {
+  return (
+    <div className="load-failure" role="alert">
+      <p className="error">{children}</p>
+      <button className="action secondary" type="button" onClick={onRetry}>
+        {retryLabel ?? statusCopy().retry}
+      </button>
+    </div>
+  );
+}
+
+export function ItemsFailure({
+  error,
+  onRetry,
+}: {
+  readonly error: Error | null;
+  readonly onRetry: () => Promise<unknown>;
+}): ReactElement | null {
+  if (error === null) return null;
+  return (
+    <LoadFailure
+      onRetry={() => {
+        void onRetry();
+      }}
+    >
+      {statusCopy().itemsFailed}
+    </LoadFailure>
+  );
+}
+
 export function ItemList({ items }: { readonly items: readonly Item[] | undefined }): ReactElement {
   return (
     <ul className="items">
@@ -4775,15 +5170,18 @@ export function ItemList({ items }: { readonly items: readonly Item[] | undefine
 
 export function ConsentPanel({
   onChoose,
+  notice,
   children,
 }: {
   readonly onChoose: (next: ConsentState) => void;
+  readonly notice?: ReactNode;
   readonly children: ReactNode;
 }): ReactElement {
   return (
     <aside className="consent" aria-labelledby="privacy-title">
       <h2 id="privacy-title">Analytics privacy</h2>
       <p className="muted">{children}</p>
+      {notice}
       <div className="actions">
         <button
           className="action"
@@ -5072,7 +5470,7 @@ export function AppFlags({ values = NO_FLAG_VALUES, children }: AppFlagsProps): 
   return <FlagStoreProvider store={store}>{children}</FlagStoreProvider>;
 }
 
-=== 797 web/src/localization/de.ts
+=== 892 web/src/localization/de.ts
 export const germanCatalog = {
   navigation: {
     primary: 'Hauptnavigation',
@@ -5087,6 +5485,8 @@ export const germanCatalog = {
   },
   status: {
     unavailable: 'Der Dienst ist nicht erreichbar. Neuer Versuch um {time}.',
+    itemsFailed: 'Die Einträge konnten nicht geladen werden.',
+    retry: 'Erneut versuchen',
     crashed: 'Etwas ist schiefgelaufen',
     crashedDetail:
       'Die Seite hatte einen unerwarteten Fehler. Lade sie neu, um es erneut zu versuchen.',
@@ -5097,7 +5497,7 @@ export const germanCatalog = {
   },
 } as const;
 
-=== 695 web/src/localization/en.ts
+=== 761 web/src/localization/en.ts
 export const englishCatalog = {
   navigation: {
     primary: 'Primary',
@@ -5112,6 +5512,8 @@ export const englishCatalog = {
   },
   status: {
     unavailable: 'The service is unavailable. Retrying at {time}.',
+    itemsFailed: 'Could not load the items.',
+    retry: 'Retry',
     crashed: 'Something went wrong',
     crashedDetail: 'The page hit an unexpected error. Reload to try again.',
     reload: 'Reload',
@@ -5746,12 +6148,14 @@ export function validationAccessibilityProps({
   "include": ["src", "csp", "*.config.ts"]
 }
 
-=== 502 web/vite.config.ts
+=== 743 web/vite.config.ts
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
 import { PAYMENT_PROVIDER, policyOrigins, RUNTIME_DEFAULTS } from './csp/origins.ts';
 import { contentSecurityPolicyPlugin } from './csp/vite-plugin.ts';
+
+const FONT_FILE = /\.(?:woff2?|ttf|otf)$/iu;
 
 export default defineConfig({
   plugins: [
@@ -5763,6 +6167,10 @@ export default defineConfig({
       runtimeDefaults: RUNTIME_DEFAULTS,
     }),
   ],
+  build: {
+    // The policy blocks fonts in `data:` URLs. `undefined` keeps Vite's size limit for other assets.
+    assetsInlineLimit: (file) => (FONT_FILE.test(file) ? false : undefined),
+  },
   server: {
     port: 5173,
   },
@@ -5803,12 +6211,6 @@ export default defineConfig({
   },
 });
 
-=== 222 zizmor.yml
-rules:
-  # Every ad-hoc install pins an exact version (corepack@0.36.0). Global CLIs have no lockfile,
-  # so bump them together with the setup-node version.
-  adhoc-packages:
-    ignore:
-      - ci.yml
-      - native.yml
+=== 10 zizmor.yml
+rules: {}
 

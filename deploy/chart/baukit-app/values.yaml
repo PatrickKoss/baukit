@@ -29,6 +29,15 @@ serviceAccount:
   name: ""
   annotations: {}
   automountToken: false
+  # A token of this ServiceAccount for a service outside the API server, such as an identity
+  # provider. The API and the worker read it from /var/run/secrets/baukit/serviceaccount/token.
+  # Works with automountToken false. The kubelet replaces the file before the token expires.
+  projectedToken:
+    enabled: false
+    # The one service that accepts the token. Required when enabled.
+    audience: ""
+    # From 600 to 3600.
+    expirationSeconds: 3600
 
 # Every replicated process (more than one replica, or the API HPA with
 # maxReplicas above one) spreads across kubernetes.io/hostname; one replica
@@ -65,9 +74,9 @@ config:
   overrides:
     # Assumes one ingress hop (Traefik) in front of the API.
     RATE_LIMIT__TRUSTED_PROXY_HOPS: "1"
-  # env passes secrets as environment variables. files mounts them and sets <PREFIX>_SECRETS_DIR,
-  # which older images ignore. The README lists what to check before switching.
-  secretDelivery: env
+  # files mounts secrets and sets <PREFIX>_SECRETS_DIR, which older images ignore. env passes them as
+  # environment variables, which a process cannot reload. The README says who still needs env.
+  secretDelivery: files
   # Existing Secrets whose keys are full variable names. Secret values never belong here.
   existingSecretRefs: []
 
@@ -178,6 +187,10 @@ api:
 worker:
   enabled: false
   replicas: 1
+  # For a worker that must not run beside itself. A rollout ends the old pod before it starts the
+  # new one, so every release has a gap. More than one replica fails the render, and strategy below
+  # does not apply. A deleted pod or a lost node can still overlap with its replacement.
+  singleInstance: false
   image:
     repository: ghcr.io/example/minimal-worker
     # Set a release tag or a sha256 digest. latest is rejected.
@@ -488,7 +501,7 @@ canary:
   # own still gives the metric checks samples.
   traffic:
     enabled: false
-    # GET path on the API port. It must answer without a login.
+    # GET path on the API port. It must answer 2xx without a login.
     path: /.well-known/security.txt
     # Every answer counts in the error share, so a high rate hides the 5xx of real requests.
     requestsPerSecond: 1
@@ -559,6 +572,14 @@ mcp:
   maxRequestBodyBytes: 32768
   requestsPerMinute: 60
 
+# Root key that wraps the data keys in PostgreSQL, for the API and the worker.
+dataKeys:
+  rootKeySecretRef:
+    name: ""
+    key: current
+    # A key that holds the same value, except while a root key change is under way.
+    previousKey: ""
+
 # Browser session backend-for-frontend (ADR 0006), API only. Web and API must
 # share a registrable domain. allowedOrigins becomes the CORS allowlist.
 browserSession:
@@ -567,10 +588,6 @@ browserSession:
   redirectUris: []
   postLogoutRedirectUri: ""
   publicApiOrigin: ""
-  # Secret holding the `version:base64key,...` keyring for stored refresh tokens.
-  credentialKeysSecretRef:
-    name: ""
-    key: keys
 
 # The product web image (web/Dockerfile from `baukit generate dockerfile`). The
 # image carries its nginx config and CSP and reads its runtime values from env.

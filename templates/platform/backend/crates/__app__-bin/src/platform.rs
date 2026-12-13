@@ -7,7 +7,9 @@ use baukit_suite::platform::{
 };
 {% if context.auth_enabled %}use baukit_suite::platform::{MembershipEvictionHandler, MembershipTrace};
 {% endif %}{% if not context.auth_enabled %}use baukit_telemetry::tracing::Instrument as _;
-{% endif %}{% if not context.auth_enabled %}use {{ context.app_crate }}_api::HubErasureCompletions;
+{% endif %}use sqlx::PgPool;
+
+{% if not context.auth_enabled %}use {{ context.app_crate }}_api::HubErasureCompletions;
 {% endif %}use {{ context.app_crate }}_api::HubTicketSource;
 {% if context.auth_enabled %}use {{ context.app_crate }}_api::OrganizationApi;
 use {{ context.app_crate }}_api::organization_membership_router;
@@ -17,7 +19,6 @@ use {{ context.app_crate }}_api::organization_plan;
 use {{ context.app_crate }}_postgres::ProductPlatformHandler;
 {% if not context.auth_enabled %}use {{ context.app_crate }}_postgres::{ErasedSubjectFilter, PostgresPlatformErasures};
 {% endif %}use {{ context.app_crate }}_services::LoggingPlatformEvents;
-use sqlx::PgPool;
 
 use crate::ProductConfig;
 {% if not context.worker %}

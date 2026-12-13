@@ -407,3 +407,33 @@ spec:
   analysis:
     webhooks:
       - {name: hook-0, type: rollout, url: "http://loadtester.shop.other.svc.cluster.local/"}
+---
+apiVersion: flagger.app/v1beta1
+kind: Canary
+metadata:
+  name: single-instance-target
+  namespace: shop
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: broker
+  service:
+    port: 80
+    gatewayRefs:
+      - {name: shop, namespace: traefik, sectionName: api}
+---
+apiVersion: flagger.app/v1beta1
+kind: Canary
+metadata:
+  name: undeclared-target
+  namespace: shop
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: undeclared
+  service:
+    port: 80
+    gatewayRefs:
+      - {name: shop, namespace: traefik, sectionName: api}

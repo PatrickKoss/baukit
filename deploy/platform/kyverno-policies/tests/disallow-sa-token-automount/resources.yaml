@@ -28,3 +28,21 @@ spec:
   containers:
     - name: app
       image: ghcr.io/example/app:1.0.0
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: default-token-workload
+  namespace: shop
+spec:
+  selector:
+    matchLabels:
+      app: shop
+  template:
+    metadata:
+      labels:
+        app: shop
+    spec:
+      containers:
+        - name: app
+          image: ghcr.io/example/app:1.0.0

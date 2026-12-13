@@ -49,19 +49,38 @@ def deny_policies(policy_dir=POLICIES):
     return policies
 
 
+POD_CONTROLLERS = {
+    ("apps", "daemonsets"),
+    ("apps", "deployments"),
+    ("apps", "replicasets"),
+    ("apps", "statefulsets"),
+    ("batch", "cronjobs"),
+    ("batch", "jobs"),
+}
+
+
 def resource_of(manifest):
     group, _, _ = manifest["apiVersion"].rpartition("/")
     kind = manifest["kind"]
     return group, IRREGULAR_PLURALS.get(kind, kind.lower() + "s")
 
 
+def matched_resources(policy):
+    spec = policy["spec"]
+    matched = {
+        (group, resource)
+        for rule in spec.get("matchConstraints", {}).get("resourceRules", [])
+        for group in rule.get("apiGroups", [])
+        for resource in rule.get("resources", [])
+    }
+    derives_workload_rules = "podControllers" not in spec.get("autogen", {})
+    if ("", "pods") in matched and derives_workload_rules:
+        matched |= POD_CONTROLLERS
+    return matched
+
+
 def policy_matches(policy, manifest):
-    group, resource = resource_of(manifest)
-    rules = policy["spec"].get("matchConstraints", {}).get("resourceRules", [])
-    return any(
-        group in rule.get("apiGroups", []) and resource in rule.get("resources", [])
-        for rule in rules
-    )
+    return resource_of(manifest) in matched_resources(policy)
 
 
 def case_problems(policies, cases_dir=CASES):
@@ -101,6 +120,12 @@ class AdmissionCaseTest(unittest.TestCase):
     def test_deny_policies_are_found(self):
         self.assertIn("require-probes", deny_policies())
         self.assertNotIn("restrict-wildcard-rbac", deny_policies())
+
+    def test_a_pod_policy_matches_workloads_unless_autogen_is_off(self):
+        deployment = {"apiVersion": "apps/v1", "kind": "Deployment"}
+        policies = deny_policies()
+        self.assertTrue(policy_matches(policies["disallow-sa-token-automount"], deployment))
+        self.assertFalse(policy_matches(policies["prevent-bare-pods"], deployment))
 
     def write(self, path, text):
         path.parent.mkdir(parents=True, exist_ok=True)

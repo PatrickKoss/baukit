@@ -4,6 +4,10 @@ All notable changes to `baukit-egress` are documented here.
 
 ## [Unreleased]
 
+- The `grpc` feature adds `GuardedGrpcChannel`, a gRPC channel over TCP for generated `tonic` clients. Every connection and reconnect resolves and checks the host like `GuardedClient`. Calls get the request timeout, the circuit breaker, the in-flight cap, an `egress.request` span and an `egress_requests_total` sample. `streaming()` returns a channel for calls that outlive the request timeout, and `with_client_identity_pem` presents a client certificate. A dropped call has the new `outcome` label `canceled`. The feature turns on HTTP/2 in `reqwest`.
+- Breaking: `UnrecordedReason` has the new variant `Grpc`, for a gRPC call under a cassette transport.
+- `Debug` of `EgressResponse` shows the status, the header names and the body length. It printed the body and header values, so a logged token response contained the tokens.
+
 ## [0.44.0] - 2026-12-12
 
 - `GuardedConnector::connect_tunnel` resolves, checks and dials a destination and returns the TCP stream, for a proxy that forwards `CONNECT` traffic. It uses the same allowlists, address policy, DNS pinning, circuit breaker and `egress.request` span as `GuardedClient`. Under a cassette transport it fails with `EgressError::Unrecorded` and the new reason `UnrecordedReason::Tunnel`.

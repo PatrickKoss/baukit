@@ -23,6 +23,7 @@ results:
   kind: ClusterRole
   resources:
   - system:controller:test
+  - null-rules
   result: pass
 - isValidatingPolicy: true
   policy: restrict-secret-list-rbac

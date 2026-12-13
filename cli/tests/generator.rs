@@ -83,9 +83,12 @@ fn verify_corepack_bootstrap(path: &Path) -> anyhow::Result<()> {
                 continue;
             };
             for command in run.lines().map(str::trim) {
-                if command.starts_with("npm install --global corepack@") {
-                    installed = true;
-                }
+                anyhow::ensure!(
+                    !command.contains("npm install --global"),
+                    "{} installs a package without a lockfile: {command}",
+                    path.display()
+                );
+                installed |= command.ends_with("scripts/install-corepack.sh");
                 if command.contains("corepack ") {
                     anyhow::ensure!(
                         installed,
@@ -115,10 +118,23 @@ fn workflow_jobs_install_corepack_before_invoking_it() -> anyhow::Result<()> {
     for path in [
         repository.join(".github/workflows/ci.yml"),
         repository.join(".github/workflows/release.yml"),
+        repository.join(".github/workflows/nightly.yml"),
         root.join(".github/workflows/ci.yml"),
         root.join(".github/workflows/native.yml"),
     ] {
         verify_corepack_bootstrap(&path)?;
+    }
+    let bootstrap: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.join(".github/corepack/package.json"))?)?;
+    let version = bootstrap["dependencies"]["corepack"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("the bootstrap manifest pins no Corepack"))?;
+    for path in [root.join("web/Dockerfile"), repository.join("mise.toml")] {
+        assert!(
+            fs::read_to_string(&path)?.contains(&format!("corepack@{version}")),
+            "{} installs another Corepack than the workflows",
+            path.display()
+        );
     }
     Ok(())
 }
@@ -1788,117 +1804,6 @@ fn generated_preflight_fails_without_an_agent_and_supports_prebuilt_images() -> 
         assert!(String::from_utf8_lossy(&result.stderr).contains(expected));
     }
     assert_eq!(fs::read_to_string(calls)?, "1\n2\n");
-    Ok(())
-}
-
-#[cfg(unix)]
-#[test]
-fn generated_preflight_uses_one_playwright_cache_for_check_install_and_run() -> anyhow::Result<()> {
-    let parent = tempfile::tempdir()?;
-    let root = generate_new(&frontend_options(
-        parent.path(),
-        "playwright-app",
-        false,
-        true,
-    ))?;
-    fs::write(
-        root.join("web/package.json"),
-        "{\"devDependencies\":{\"@playwright/test\":\"1.0.0\"}}\n",
-    )?;
-    let fake_bin = parent.path().join("fake-bin");
-    fs::create_dir(&fake_bin)?;
-    write_executable(
-        &fake_bin.join("corepack"),
-        r#"#!/bin/sh
-case "$*" in
-  *"install --frozen-lockfile"*)
-    mkdir -p "$BAUKIT_TEST_PLAYWRIGHT_MODULE"
-    ;;
-  *"exec node -e"*)
-    [ -f "$BAUKIT_TEST_PLAYWRIGHT_MARKER" ]
-    ;;
-  *"exec playwright install chromium webkit"*)
-    printf '%s\n' "$PLAYWRIGHT_BROWSERS_PATH" >>"$BAUKIT_TEST_INSTALL_LOG"
-    mkdir -p "$PLAYWRIGHT_BROWSERS_PATH"
-    : >"$BAUKIT_TEST_PLAYWRIGHT_MARKER"
-    ;;
-  *) exit 2 ;;
-esac
-"#,
-    )?;
-    write_executable(
-        &fake_bin.join("record-playwright-cache"),
-        "#!/bin/sh\nprintf '%s\\n' \"$PLAYWRIGHT_BROWSERS_PATH\" >\"$BAUKIT_TEST_RUN_LOG\"\n",
-    )?;
-    let marker = root.join("web/.playwright-browsers/browser-installed");
-    let install_log = parent.path().join("install-cache");
-    let run_log = parent.path().join("run-cache");
-    let path = format!(
-        "{}:{}",
-        fake_bin.display(),
-        env::var("PATH").unwrap_or_default()
-    );
-    for run in 0..2 {
-        if run == 1 {
-            fs::remove_dir_all(root.join("web/node_modules"))?;
-            assert!(
-                marker.is_file(),
-                "dependency reinstalls must preserve the browser cache"
-            );
-        }
-        run_playwright_preflight(&root, &path, None, &marker, &install_log, &run_log)?;
-    }
-    let expected_cache = format!("{}\n", root.join("web/.playwright-browsers").display());
-    assert_eq!(fs::read_to_string(&install_log)?, expected_cache);
-    assert_eq!(fs::read_to_string(&run_log)?, expected_cache);
-    let shared = parent.path().join("shared-browsers");
-    let shared_marker = shared.join("browser-installed");
-    run_playwright_preflight(
-        &root,
-        &path,
-        Some(&shared),
-        &shared_marker,
-        &install_log,
-        &run_log,
-    )?;
-    let shared_cache = format!("{}\n", shared.display());
-    assert_eq!(fs::read_to_string(&run_log)?, shared_cache);
-    assert!(fs::read_to_string(&install_log)?.ends_with(&shared_cache));
-    Ok(())
-}
-
-#[cfg(unix)]
-fn run_playwright_preflight(
-    root: &Path,
-    path: &str,
-    browsers: Option<&Path>,
-    marker: &Path,
-    install_log: &Path,
-    run_log: &Path,
-) -> anyhow::Result<()> {
-    let mut command = Command::new("sh");
-    command
-        .args(["scripts/preflight.sh", "--", "record-playwright-cache"])
-        .current_dir(root)
-        .env("PATH", path)
-        .env("BAUKIT_PREBUILT_IMAGES", "true")
-        .env(
-            "BAUKIT_TEST_PLAYWRIGHT_MODULE",
-            root.join("web/node_modules/@playwright/test"),
-        )
-        .env("BAUKIT_TEST_PLAYWRIGHT_MARKER", marker)
-        .env("BAUKIT_TEST_INSTALL_LOG", install_log)
-        .env("BAUKIT_TEST_RUN_LOG", run_log);
-    match browsers {
-        Some(browsers) => command.env("PLAYWRIGHT_BROWSERS_PATH", browsers),
-        None => command.env_remove("PLAYWRIGHT_BROWSERS_PATH"),
-    };
-    let result = command.output()?;
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
     Ok(())
 }
 
@@ -6332,6 +6237,42 @@ fn authenticated_backends_copy_the_reonboarding_migration() -> anyhow::Result<()
                 "../../rust/crates/baukit-erasure/migrations/0004_erasure_operation_requeue.sql"
             )
         );
+        assert_eq!(
+            fs::read(root.join("backend/migrations/0021_baukit_data_keys.sql"))?,
+            include_bytes!(
+                "../../rust/crates/baukit-credential-vault/migrations/0001_baukit_data_keys.sql"
+            )
+        );
+        assert_eq!(
+            fs::read(
+                root.join("backend/migrations/0022_baukit_auth_browser_session_data_keys.sql")
+            )?,
+            include_bytes!(
+                "../../rust/crates/baukit-auth/migrations/0004_baukit_auth_browser_session_data_keys.sql"
+            )
+        );
+        assert_eq!(
+            fs::read(root.join(
+                "backend/migrations/0023_baukit_auth_browser_session_data_keys_validate.sql"
+            ))?,
+            include_bytes!(
+                "../../rust/crates/baukit-auth/migrations/0005_baukit_auth_browser_session_data_keys_validate.sql"
+            )
+        );
+        assert_eq!(
+            fs::read(
+                root.join("backend/migrations/0024_baukit_auth_browser_session_data_key_index.sql")
+            )?,
+            include_bytes!(
+                "../../rust/crates/baukit-auth/migrations/0006_baukit_auth_browser_session_data_key_index.sql"
+            )
+        );
+        assert_eq!(
+            fs::read(root.join("backend/migrations/0025_identity_erasure_hash_keys.sql"))?,
+            include_bytes!(
+                "../../rust/crates/baukit-erasure/migrations/0005_erasure_hash_keys.sql"
+            )
+        );
     }
     Ok(())
 }
@@ -6438,7 +6379,7 @@ fn assert_platform_receiver_wiring(
     let secret = &values["platform"]["receiverSecretRef"];
     assert_eq!(secret["name"].as_str(), Some(""));
     assert_eq!(secret["key"].as_str(), Some("current"));
-    assert_eq!(secret["previousKey"].as_str(), Some(""));
+    assert_eq!(secret["previousKey"].as_str(), Some("previous"));
     let example = values_source
         .lines()
         .skip_while(|line| *line != "# config:")
@@ -6509,7 +6450,7 @@ fn platform_generation_matches_golden_trees() -> anyhow::Result<()> {
 #[test]
 fn platform_existing_product_uses_the_next_free_migration_number() -> anyhow::Result<()> {
     let parent = tempfile::tempdir()?;
-    for highest in [21_u64, 22, 9999] {
+    for highest in [26_u64, 27, 9999] {
         let root = parent.path().join(format!("existing-{highest}"));
         fs::create_dir_all(root.join("backend/migrations"))?;
         let existing = root.join(format!("backend/migrations/{highest:04}_product.sql"));
@@ -6531,7 +6472,7 @@ fn platform_existing_product_uses_the_next_free_migration_number() -> anyhow::Re
             path
         );
         assert!(root.join(path).is_file());
-        assert!(!root.join("backend/migrations/0021_platform.sql").exists());
+        assert!(!root.join("backend/migrations/0026_platform.sql").exists());
     }
     Ok(())
 }
@@ -6562,8 +6503,8 @@ fn platform_existing_manifest_uses_its_migration_directory_without_platform_meta
     generated.directory = root.clone();
     assert_eq!(generate_new(&generated)?, root);
     assert_eq!(fs::read_to_string(root.join("baukit.toml"))?, source);
-    assert!(root.join("backend/schema/0021_platform.sql").is_file());
-    assert!(!root.join("backend/migrations/0021_platform.sql").exists());
+    assert!(root.join("backend/schema/0026_platform.sql").is_file());
+    assert!(!root.join("backend/migrations/0026_platform.sql").exists());
     Ok(())
 }
 
@@ -6574,7 +6515,7 @@ fn doctor_rejects_missing_platform_migration_and_capability_mismatch() -> anyhow
     generated.components.insert(Component::Platform);
     generated.baukit_path = Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../rust"));
     let root = generate_new(&generated)?;
-    fs::remove_file(root.join("backend/migrations/0021_platform.sql"))?;
+    fs::remove_file(root.join("backend/migrations/0026_platform.sql"))?;
     let error = doctor(&root)
         .expect_err("missing platform migration")
         .to_string();
@@ -6604,7 +6545,7 @@ fn platform_rerender_uses_the_declared_product_migration_path() -> anyhow::Resul
     let root = generate_new(&generated)?;
     let manifest_path = root.join("baukit.toml");
     let source =
-        fs::read_to_string(&manifest_path)?.replace("0021_platform.sql", "0022_platform.sql");
+        fs::read_to_string(&manifest_path)?.replace("0026_platform.sql", "0027_platform.sql");
     fs::remove_dir_all(&root)?;
     fs::create_dir(&root)?;
     fs::write(&manifest_path, &source)?;
@@ -6612,8 +6553,8 @@ fn platform_rerender_uses_the_declared_product_migration_path() -> anyhow::Resul
     generated.directory = root.clone();
     assert_eq!(generate_new(&generated)?, root);
     assert_eq!(fs::read_to_string(&manifest_path)?, source);
-    assert!(root.join("backend/migrations/0022_platform.sql").is_file());
-    assert!(!root.join("backend/migrations/0021_platform.sql").exists());
+    assert!(root.join("backend/migrations/0027_platform.sql").is_file());
+    assert!(!root.join("backend/migrations/0026_platform.sql").exists());
     Ok(())
 }
 

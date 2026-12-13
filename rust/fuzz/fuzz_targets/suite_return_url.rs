@@ -28,8 +28,9 @@ fuzz_target!(|data: &[u8]| {
         verifier: EncryptedPayload {
             ciphertext: Vec::new(),
             nonce: Vec::new(),
+            ring: "suite".into(),
             key_version: 1,
-            record_id: None,
+            record_id: Uuid::nil(),
         },
         exchange: None,
         client_state_nonce: "nonce".into(),

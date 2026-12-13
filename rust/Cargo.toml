@@ -85,7 +85,7 @@ pem = "4.0.0"
 proptest-state-machine = "0.9.0"
 regex = "1.13.1"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
-redis = { version = "1.7.1", default-features = false, features = ["connection-manager", "sentinel", "tokio-comp"] }
+redis = { version = "1.7.1", default-features = false, features = ["connection-manager", "sentinel", "tls-rustls-webpki-roots", "tokio-comp", "tokio-rustls-comp"] }
 rmcp = { version = "3.12.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_html_form = "0.4.1"
@@ -95,7 +95,7 @@ sha2 = "0.11.0"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "json", "uuid"] }
 subtle = "2.6.1"
 tempfile = "3.27.0"
-testcontainers = { version = "0.28.0", default-features = false, features = ["aws-lc-rs", "watchdog"] }
+testcontainers = { version = "0.28.0", default-features = false, features = ["aws-lc-rs", "http_wait_plain", "watchdog"] }
 thiserror = "2.0.21"
 tokio = { version = "1.53.2", features = ["full"] }
 tokio-util = { version = "0.7.19", features = ["rt"] }

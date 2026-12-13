@@ -5,8 +5,8 @@ use baukit_auth::browser_session::{
     self, AUTH_SESSION_ID_LIMIT, AUTH_SESSION_IP_LIMIT, BrowserSessionConfig,
     BrowserSessionRateLimit, BrowserSessionRateLimits, BrowserSessionState, SessionTrace,
 };
-use baukit_config::{Environment, Secret, Validate, ValidationError, ValidationErrors};
-use baukit_credential_vault::CredentialCipher;
+use baukit_auth::client_auth::ClientAuth;
+use baukit_config::{Environment, Validate, ValidationError, ValidationErrors};
 use baukit_http::HttpOptions;
 use baukit_ratelimit::{
     InMemoryRateLimitStore, RateLimitOptions, RedisRateLimitStore, SharedRateLimitStore,
@@ -15,12 +15,13 @@ use baukit_ratelimit::{
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
+use crate::BrowserSessionKeys;
+
 const PRODUCT: &str = "{{ context.app_name }}";
 const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
 const DEFAULT_IDLE_TIMEOUT_DAYS: u64 = 30;
 const DEFAULT_ABSOLUTE_TIMEOUT_DAYS: u64 = 90;
 const LOCAL_WEB_PORTS: &[u16] = &[{{ context.web_origin_ports | join(", ") }}];
-const LOCAL_CREDENTIAL_KEYS: &str = "1:bG9jYWwtYnJvd3Nlci1zZXNzaW9uLWtleS1ub3Qtb2s=";
 
 /// Backend-for-frontend that keeps web refresh tokens server side (ADR 0006).
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -29,7 +30,7 @@ pub struct BrowserSessionSettings {
     pub enabled: bool,
     pub client_id: String,
     #[serde(skip_serializing)]
-    pub client_secret: Option<Secret<String>>,
+    pub client_auth: ClientAuth,
     /// Realm URL the backend calls when the public issuer is only reachable from browsers.
     pub internal_issuer: Option<String>,
     pub redirect_uris: Vec<String>,
@@ -39,9 +40,6 @@ pub struct BrowserSessionSettings {
     pub idle_timeout_seconds: u64,
     pub absolute_timeout_seconds: u64,
     pub insecure_local_cookie: bool,
-    /// `version:base64key,...` keyring that encrypts stored refresh tokens.
-    #[serde(skip_serializing)]
-    pub credential_keys: Option<Secret<String>>,
     /// Per client IP bucket. Defaults to the ADR 0006 limit; raise it only in test stacks.
     pub ip_rate_per_minute: u64,
     pub ip_rate_burst: u64,
@@ -55,7 +53,7 @@ impl Default for BrowserSessionSettings {
         Self {
             enabled: {{ "true" if (context.web or context.pwa) and context.auth_oidc else "false" }},
             client_id: format!("{PRODUCT}-web"),
-            client_secret: None,
+            client_auth: ClientAuth::None,
             internal_issuer: None,
             redirect_uris: LOCAL_WEB_PORTS
                 .iter()
@@ -67,7 +65,6 @@ impl Default for BrowserSessionSettings {
             idle_timeout_seconds: DEFAULT_IDLE_TIMEOUT_DAYS * SECONDS_PER_DAY,
             absolute_timeout_seconds: DEFAULT_ABSOLUTE_TIMEOUT_DAYS * SECONDS_PER_DAY,
             insecure_local_cookie: false,
-            credential_keys: None,
             ip_rate_per_minute: AUTH_SESSION_IP_LIMIT.requests_per_minute,
             ip_rate_burst: AUTH_SESSION_IP_LIMIT.burst,
             session_rate_per_minute: AUTH_SESSION_ID_LIMIT.requests_per_minute,
@@ -142,6 +139,7 @@ pub struct BrowserSessionDependencies<'a> {
     pub issuer: &'a str,
     pub http: &'a HttpOptions,
     pub pool: PgPool,
+    pub keys: BrowserSessionKeys,
     pub rate_limit: &'a RateLimitOptions,
     pub rate_limit_store: Option<RedisRateLimitStore>,
     pub environment: Environment,
@@ -157,34 +155,21 @@ pub async fn browser_session_router(
         return Ok(None);
     }
     let local = dependencies.environment == Environment::Local;
-    let keys = match &settings.credential_keys {
-        Some(keys) => keys.expose().clone(),
-        None if local => LOCAL_CREDENTIAL_KEYS.to_owned(),
-        None => {
-            return Err(
-                "auth.browser_session.credential_keys must be configured outside local development"
-                    .into(),
-            );
-        }
-    };
     let mut config = BrowserSessionConfig::new(
         dependencies.issuer,
         settings.client_id.clone(),
         settings.cookie_name.clone(),
         &settings.public_api_origin,
-        CredentialCipher::parse(&keys)?,
     )?
     .with_redirect_uris(settings.redirect_uris.iter().cloned())
     .with_idle_timeout(Duration::from_secs(settings.idle_timeout_seconds))?
     .with_absolute_timeout(Duration::from_secs(settings.absolute_timeout_seconds))?
     .with_insecure_local_cookie(settings.insecure_local_cookie)
     .with_rate_limits(settings.rate_limits())?
+    .with_client_auth(settings.client_auth.clone())
     .with_startup_budget(dependencies.startup_budget)?;
     if let Some(internal_issuer) = &settings.internal_issuer {
         config = config.with_internal_issuer(internal_issuer)?;
-    }
-    if let Some(secret) = &settings.client_secret {
-        config = config.with_client_secret(secret.expose().clone());
     }
     if let Some(uri) = &settings.post_logout_redirect_uri {
         config = config.with_post_logout_redirect_uri(uri.clone());
@@ -197,11 +182,16 @@ pub async fn browser_session_router(
     let audit = crate::audit_events(dependencies.pool.clone())?;
     let trace =
         SessionTrace::from_env("api")?.with_subject_logins("api", dependencies.pool.clone())?;
-    let state =
-        BrowserSessionState::discover(config, dependencies.http, dependencies.pool, limiter)
-            .await?
-            .with_audit_events(audit)
-            .with_trace(trace)?;
+    let state = BrowserSessionState::discover(
+        config,
+        dependencies.http,
+        dependencies.pool,
+        dependencies.keys,
+        limiter,
+    )
+    .await?
+    .with_audit_events(audit)
+    .with_trace(trace)?;
     Ok(Some(browser_session::router(state)))
 }
 

@@ -75,3 +75,8 @@ fn error_text_is_bounded_on_character_boundaries() {
     let error = "é".repeat(MAX_ERROR_LENGTH + 1);
     assert_eq!(bound_error(&error).chars().count(), MAX_ERROR_LENGTH);
 }
+
+#[test]
+fn error_text_keeps_no_nul_character() {
+    assert_eq!(bound_error("read a\0b"), "read a\u{fffd}b");
+}

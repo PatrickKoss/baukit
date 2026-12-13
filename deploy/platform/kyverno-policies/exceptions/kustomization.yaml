@@ -4,7 +4,6 @@ resources:
   - alloy.yaml
   - cnpg-barman-plugin-volume.yaml
   - cnpg-tenant-jobs.yaml
-  - cnpg-tenant-pods.yaml
   - cnpg-tenant-roles.yaml
   - falco.yaml
   - hcloud-csi-node.yaml

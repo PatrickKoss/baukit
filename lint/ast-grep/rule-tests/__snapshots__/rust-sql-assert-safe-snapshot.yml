@@ -30,3 +30,13 @@ snapshots:
       style: secondary
       start: 26
       end: 45
+  "use sqlx::{AssertSqlSafe as Safe, Row};\nfn f() { let q = sqlx::query(Safe(text)); }\n":
+    labels:
+    - source: Safe(text)
+      style: primary
+      start: 69
+      end: 79
+    - source: Safe
+      style: secondary
+      start: 69
+      end: 73

@@ -12,7 +12,13 @@ results:
   - isValidatingPolicy: true
     policy: validate-rollout
     kind: Deployment
-    resources: [rolling, single-surge]
+    resources:
+      - rolling
+      - single-surge
+      - single-rolling-no-surge
+      - single-instance
+      - single-instance-default-replicas
+      - single-instance-stopped
     result: pass
   - isValidatingPolicy: true
     policy: validate-rollout
@@ -22,7 +28,20 @@ results:
   - isValidatingPolicy: true
     policy: validate-rollout
     kind: Deployment
-    resources: [default-history, recreate, all-unavailable, every-pod, mismatched-selector]
+    resources:
+      - default-history
+      - recreate
+      - all-unavailable
+      - every-pod
+      - mismatched-selector
+      - single-instance-rolling
+      - single-instance-default-strategy
+      - single-instance-two
+      - single-instance-false
+      - single-instance-capital
+      - single-instance-wrong-value-rolling
+      - single-instance-on-template
+      - single-instance-wrong-key
     result: fail
   - isValidatingPolicy: true
     policy: validate-rollout

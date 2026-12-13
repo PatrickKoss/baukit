@@ -110,19 +110,23 @@ pub fn mcp_policy(
 ) -> Result<baukit_mcp::SelectedPolicy<impl baukit_mcp::AuthenticationPolicy>, Box<dyn Error>> {
     match (
         &config.introspection_client_id,
-        &config.introspection_client_secret,
+        &config.introspection_client_auth,
     ) {
         (None, None) => Ok(baukit_mcp::SelectedPolicy::Product(
             {{ context.app_crate }}_mcp::authentication_policy(),
         )),
-        (Some(id), Some(secret)) if auth.provider == AuthProvider::Oidc => {
+        (Some(id), Some(client_auth)) if auth.provider == AuthProvider::Oidc => {
             Ok(baukit_mcp::KeycloakIntrospectionPolicy::new(
-                baukit_mcp::KeycloakIntrospectionConfig::new(&config.issuer, id, secret.clone()),
+                baukit_mcp::KeycloakIntrospectionConfig::new(
+                    &config.issuer,
+                    id,
+                    client_auth.clone(),
+                ),
             )?
             .into())
         }
         _ => Err(
-            "MCP introspection requires an OIDC Keycloak issuer and both client credentials".into(),
+            "MCP introspection requires an OIDC Keycloak issuer, client ID and client_auth".into(),
         ),
     }
 }

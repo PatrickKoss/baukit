@@ -39,6 +39,25 @@ pub(crate) struct KeyMaterial {
     bytes: [u8; KEY_LENGTH],
 }
 
+impl KeyMaterial {
+    /// Builds the key and takes over `bytes`, which it zeroizes on failure and on drop.
+    pub(crate) fn new(mut bytes: [u8; KEY_LENGTH]) -> Result<Self, CredentialVaultError> {
+        let Ok(unbound) = UnboundKey::new(&AES_256_GCM, &bytes) else {
+            bytes.zeroize();
+            return Err(CredentialVaultError::InvalidConfiguration);
+        };
+        Ok(Self {
+            key: LessSafeKey::new(unbound),
+            bytes,
+        })
+    }
+
+    #[cfg(feature = "managed-keys")]
+    pub(crate) const fn bytes(&self) -> &[u8; KEY_LENGTH] {
+        &self.bytes
+    }
+}
+
 impl Drop for KeyMaterial {
     fn drop(&mut self) {
         self.bytes.zeroize();
@@ -196,12 +215,17 @@ impl CredentialCipher {
         self.keys.get(&version)
     }
 
+    #[cfg(feature = "managed-keys")]
+    pub(crate) fn from_keys(active_version: i32, keys: BTreeMap<i32, KeyMaterial>) -> Self {
+        Self {
+            active_version,
+            keys: Arc::new(keys),
+            random: SystemRandom::new(),
+        }
+    }
+
     pub(crate) fn random_bytes<const N: usize>(&self) -> Result<[u8; N], CredentialVaultError> {
-        let mut bytes = [0_u8; N];
-        self.random
-            .fill(&mut bytes)
-            .map_err(|_| CredentialVaultError::InvalidConfiguration)?;
-        Ok(bytes)
+        random_bytes(&self.random)
     }
 
     pub(crate) fn seal_field(
@@ -210,21 +234,40 @@ impl CredentialCipher {
         aad: &[u8],
         plaintext: &[u8],
     ) -> Result<EncryptedField, CredentialVaultError> {
-        let nonce_bytes = self.random_bytes::<NONCE_LENGTH>()?;
-        let nonce = Nonce::assume_unique_for_key(nonce_bytes);
-        let mut buffer = plaintext.to_vec();
-        let result = key
-            .key
-            .seal_in_place_append_tag(nonce, Aad::from(aad), &mut buffer);
-        if result.is_err() {
-            buffer.zeroize();
-            return Err(CredentialVaultError::InvalidConfiguration);
-        }
-        Ok(EncryptedField {
-            ciphertext: buffer,
-            nonce: nonce_bytes.to_vec(),
-        })
+        seal_field(&self.random, key, aad, plaintext)
     }
+}
+
+pub(crate) fn random_bytes<const N: usize>(
+    random: &SystemRandom,
+) -> Result<[u8; N], CredentialVaultError> {
+    let mut bytes = [0_u8; N];
+    random
+        .fill(&mut bytes)
+        .map_err(|_| CredentialVaultError::InvalidConfiguration)?;
+    Ok(bytes)
+}
+
+pub(crate) fn seal_field(
+    random: &SystemRandom,
+    key: &KeyMaterial,
+    aad: &[u8],
+    plaintext: &[u8],
+) -> Result<EncryptedField, CredentialVaultError> {
+    let nonce_bytes = random_bytes::<NONCE_LENGTH>(random)?;
+    let nonce = Nonce::assume_unique_for_key(nonce_bytes);
+    let mut buffer = plaintext.to_vec();
+    let result = key
+        .key
+        .seal_in_place_append_tag(nonce, Aad::from(aad), &mut buffer);
+    if result.is_err() {
+        buffer.zeroize();
+        return Err(CredentialVaultError::InvalidConfiguration);
+    }
+    Ok(EncryptedField {
+        ciphertext: buffer,
+        nonce: nonce_bytes.to_vec(),
+    })
 }
 
 impl fmt::Debug for CredentialCipher {
@@ -237,7 +280,7 @@ impl fmt::Debug for CredentialCipher {
     }
 }
 
-fn parse_key(encoded: &str) -> Result<KeyMaterial, CredentialVaultError> {
+pub(crate) fn parse_key(encoded: &str) -> Result<KeyMaterial, CredentialVaultError> {
     let mut decoded = STANDARD
         .decode(encoded)
         .map_err(|_| CredentialVaultError::InvalidConfiguration)?;
@@ -248,14 +291,7 @@ fn parse_key(encoded: &str) -> Result<KeyMaterial, CredentialVaultError> {
     let mut bytes = [0_u8; KEY_LENGTH];
     bytes.copy_from_slice(&decoded);
     decoded.zeroize();
-    let Ok(unbound) = UnboundKey::new(&AES_256_GCM, &bytes) else {
-        bytes.zeroize();
-        return Err(CredentialVaultError::InvalidConfiguration);
-    };
-    Ok(KeyMaterial {
-        key: LessSafeKey::new(unbound),
-        bytes,
-    })
+    KeyMaterial::new(bytes)
 }
 
 pub(crate) fn open_field(

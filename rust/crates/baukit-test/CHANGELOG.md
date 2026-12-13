@@ -4,6 +4,27 @@ All notable changes to `baukit-test` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- `OperationFixtures::path_value_for` sets a path value for one route, for documents where `{id}` names a
+  different resource on each path.
+- `assert_permission_table` and `check_permission_table` call every documented operation as every
+  caller of a `PermissionTable` and compare the outcome: allowed, 401, 403 or 404. An operation
+  without a row fails, and so does a row for an operation that is gone.
+- `MockOidcServer::register_client` registers a client with one authentication method (`MockClientAuth`: none, `client_secret_basic`, `client_secret_post` or a client assertion). The server then requires that method for every grant and for introspection, and answers `invalid_client` otherwise.
+- `MockOidcServer` serves an introspection endpoint and lists it in discovery.
+- `MockOidcServer::trust_assertion_issuer` accepts client assertions of another issuer. The server checks the signature, issuer, audience, subject and expiry.
+- `rotate_client_secret`, `rotate_client_secret_with_overlap` and `retire_previous_client_secret` rotate a registered secret. `set_wrong_secret_answer` makes the token endpoint answer a wrong secret as Keycloak does, with 401 and `unauthorized_client`.
+- `KeycloakTestContainer::set_client_secret` changes a client secret in the running realm. `KeycloakTestError::UnknownClient` is new.
+- `KeycloakTestContainer::user_id` looks a user up by exact username, and `base_url` returns the root URL for an adapter that calls the admin API.
+- `REDIS_IMAGE_TAG` and `reserve_host_port` are public, for tests that start their own Redis topology.
+
+### Changed
+
+- `start_toxiproxy` waits until the API answers. It waited for a log line that Toxiproxy writes before it listens, so the first request could fail with `Connection reset by peer`.
+- `MockOidcServer` form-decodes both parts of an HTTP Basic credential, as RFC 6749 (section 2.3.1) requires. A test that sends a secret with `+` or `%` in plain must encode it.
+- `MockOidcServer` refuses a refresh token that another client presents, with `invalid_grant`.
+
 ## [0.44.0] - 2026-12-12
 
 - `PostgresTestOptions::with_stable_host_port` and `start_redis_with_stable_port` take a host port from 20000 to 29999. They took one from the ephemeral range, which Docker also assigns from, so a container started at the same time could bind it first and the fixture failed with `port is already allocated`.

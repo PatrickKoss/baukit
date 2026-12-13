@@ -1,31 +1,21 @@
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
-use baukit_config::{Secret, Validate, ValidationError, ValidationErrors};
+use baukit_auth::client_auth::{ClientAuth, OAuthClient};
+use baukit_config::{LiveSecret, Secret, Validate, ValidationError, ValidationErrors};
 use baukit_egress::{EgressError, EgressRequest, EgressResponse, GuardedClient};
-use baukit_resilience::{
-    CacheRead, Clock, Freshness, StaleCache, StaleCacheError, StalePolicy, SystemClock,
-};
+use baukit_resilience::{Clock, SystemClock};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Duration};
 use url::Url;
 use uuid::Uuid;
 
 pub use super::hub_request::HubRequest;
 use super::hub_request::Replay;
+use super::hub_token::HubCredentials;
+pub use super::hub_token::{TOKEN_FAILURE_COOLDOWN, TOKEN_REFRESH_MARGIN};
 
-/// Tokens are replaced this long before `expires_in` elapses, or at half their
-/// lifetime when that is shorter.
-pub const TOKEN_REFRESH_MARGIN: Duration = Duration::from_secs(30);
-/// Minimum gap between token requests after a failed one.
-pub const TOKEN_FAILURE_COOLDOWN: Duration = Duration::from_secs(5);
-/// Upper bound for a token's `expires_in`, and the cache's fresh window.
-const MAX_TOKEN_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
 const CLIENT_ID_PREFIX: &str = "platform-";
 const IDEMPOTENCY_KEY: HeaderName = HeaderName::from_static("idempotency-key");
 const JSON: &str = "application/json";
-const FORM: &str = "application/x-www-form-urlencoded";
 const ERASURES_SEGMENT: &str = "erasures";
 const COMPLETION_SEGMENT: &str = "completion";
 
@@ -37,33 +27,34 @@ struct ErasureCompletion<'a> {
 
 /// Service credentials for the hub's `/platform/v1` API. Embed it next to
 /// `PlatformConfig`, for example as `platform_client`. Set either `token` or
-/// `token_url` with `client_secret`, never both.
+/// `token_url` with `client_auth`, never both.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct HubClientConfig {
     /// Hub API base URL. Requests go to `<api_url>/platform/v1/...`.
     pub api_url: String,
     /// A hub-issued `sbsvc_` platform service token, sent as the bearer on
-    /// every request. It is never refreshed.
+    /// every request. Each request uses the current value.
     #[serde(skip_serializing)]
-    pub token: Option<Secret<String>>,
+    pub token: Option<LiveSecret>,
     /// The hub realm's OAuth token endpoint for client credentials.
     #[serde(deserialize_with = "crate::config::empty_string_as_none")]
     pub token_url: Option<String>,
     /// Defaults to `platform-<product_id>`.
     #[serde(deserialize_with = "crate::config::empty_string_as_none")]
     pub client_id: Option<String>,
+    /// How the client authenticates at `token_url`. `none` is refused.
     #[serde(skip_serializing)]
-    pub client_secret: Option<Secret<String>>,
+    pub client_auth: Option<ClientAuth>,
 }
 impl HubClientConfig {
-    fn static_token(&self) -> Option<&Secret<String>> {
+    fn static_token(&self) -> Option<&LiveSecret> {
         self.token
             .as_ref()
-            .filter(|token| !token.expose().is_empty())
+            .filter(|token| !token.current().expose().is_empty())
     }
     fn uses_client_credentials(&self) -> bool {
-        self.token_url.is_some() || self.client_id.is_some() || self.client_secret.is_some()
+        self.token_url.is_some() || self.client_id.is_some() || self.client_auth.is_some()
     }
 }
 impl Validate for HubClientConfig {
@@ -82,7 +73,7 @@ impl Validate for HubClientConfig {
                 "requires token or the client credentials",
             )),
             (Some(token), false) => {
-                if token.expose().chars().any(invalid_token_char) {
+                if token.current().expose().chars().any(invalid_token_char) {
                     errors.push(ValidationError::new(
                         "platform_client.token",
                         "must not contain whitespace or control characters",
@@ -119,15 +110,15 @@ fn validate_client_credentials(config: &HubClientConfig, errors: &mut Vec<Valida
             "must not contain whitespace padding or control characters",
         ));
     }
-    if !config
-        .client_secret
-        .as_ref()
-        .is_some_and(|secret| !secret.expose().is_empty())
-    {
-        errors.push(ValidationError::new(
-            "platform_client.client_secret",
-            "is required",
-        ));
+    let fault = match &config.client_auth {
+        Some(auth) => auth
+            .check_confidential()
+            .err()
+            .map(|error| error.to_string()),
+        None => Some("is required".to_owned()),
+    };
+    if let Some(fault) = fault {
+        errors.push(ValidationError::new("platform_client.client_auth", fault));
     }
 }
 
@@ -142,7 +133,7 @@ pub enum HubError {
     /// are cooling down after a failure. No request was sent.
     #[error("hub_unavailable")]
     CoolingDown { retry_after: Duration },
-    /// The token endpoint refused the credentials, the API returned 401
+    /// The token endpoint refused the credentials, they cannot be used, the API returned 401
     /// again with a freshly issued token, or it returned 401 for the static
     /// service token.
     #[error("hub_unauthorized")]
@@ -176,35 +167,6 @@ fn encoded_parts(segment: &[u8]) -> impl Iterator<Item = &str> {
     url::form_urlencoded::byte_serialize(segment).map(|part| if part == "+" { "%20" } else { part })
 }
 
-struct CachedToken {
-    value: Secret<String>,
-    refresh_at: Instant,
-    expires_at: Instant,
-}
-impl CachedToken {
-    fn needs_refresh(&self, now: Instant) -> bool {
-        now >= self.refresh_at
-    }
-    fn usable(&self, now: Instant) -> bool {
-        now < self.expires_at
-    }
-}
-
-struct TokenGrant {
-    token_url: Url,
-    client_id: String,
-    client_secret: Secret<String>,
-}
-
-type TokenCache<K> = StaleCache<Arc<CachedToken>, Arc<K>>;
-
-#[derive(Deserialize)]
-struct TokenResponse {
-    access_token: String,
-    token_type: String,
-    expires_in: u64,
-}
-
 #[derive(Deserialize)]
 struct ErrorEnvelope {
     error: ErrorCode,
@@ -214,38 +176,13 @@ struct ErrorCode {
     code: String,
 }
 
-enum Credentials<K> {
-    Static(Secret<String>),
-    ClientCredentials {
-        grant: Arc<TokenGrant>,
-        cache: Arc<TokenCache<K>>,
-        clock: Arc<K>,
-    },
-}
-impl<K> Clone for Credentials<K> {
-    fn clone(&self) -> Self {
-        match self {
-            Self::Static(token) => Self::Static(token.clone()),
-            Self::ClientCredentials {
-                grant,
-                cache,
-                clock,
-            } => Self::ClientCredentials {
-                grant: Arc::clone(grant),
-                cache: Arc::clone(cache),
-                clock: Arc::clone(clock),
-            },
-        }
-    }
-}
-
 /// Calls `/platform/v1` with a static service token or a client-credentials
 /// token. Clones share the token cache, so one token request serves
 /// concurrent callers.
 pub struct HubClient<K = SystemClock> {
     product_id: String,
     api_url: Url,
-    credentials: Credentials<K>,
+    credentials: HubCredentials<K>,
     client: GuardedClient,
 }
 impl<K> Clone for HubClient<K> {
@@ -265,7 +202,7 @@ impl HubClient {
     /// # Errors
     ///
     /// `ValidationErrors` when `config` is invalid, `product_id` is empty, the client does not
-    /// capture error bodies, or the API URL, token URL or client secret is missing or malformed.
+    /// capture error bodies, or the API URL, token URL or client authentication is missing or malformed.
     pub fn new(
         config: &HubClientConfig,
         product_id: &str,
@@ -302,26 +239,22 @@ impl<K: Clock> HubClient<K> {
         let settings_error = || invalid("platform_client", "invalid hub client settings");
         let api_url = base_url(&config.api_url).ok_or_else(settings_error)?;
         let credentials = match config.static_token() {
-            Some(token) => Credentials::Static(token.clone()),
-            None => Credentials::ClientCredentials {
-                grant: Arc::new(TokenGrant {
-                    token_url: config
-                        .token_url
-                        .as_deref()
-                        .and_then(base_url)
-                        .ok_or_else(settings_error)?,
-                    client_id: config
-                        .client_id
-                        .clone()
-                        .unwrap_or_else(|| format!("{CLIENT_ID_PREFIX}{product_id}")),
-                    client_secret: config.client_secret.clone().ok_or_else(settings_error)?,
-                }),
-                cache: Arc::new(StaleCache::with_clock(
-                    StalePolicy::new(MAX_TOKEN_LIFETIME, Duration::ZERO, TOKEN_FAILURE_COOLDOWN),
-                    Arc::clone(&clock),
-                )),
-                clock,
-            },
+            Some(token) => HubCredentials::service_token(token.clone()),
+            None => {
+                let token_url = config
+                    .token_url
+                    .as_deref()
+                    .and_then(base_url)
+                    .ok_or_else(settings_error)?;
+                let client_id = config
+                    .client_id
+                    .clone()
+                    .unwrap_or_else(|| format!("{CLIENT_ID_PREFIX}{product_id}"));
+                let auth = config.client_auth.clone().ok_or_else(settings_error)?;
+                let oauth = OAuthClient::new(client.clone(), client_id, auth)
+                    .map_err(|_| settings_error())?;
+                HubCredentials::client_credentials(oauth, token_url, clock)
+            }
         };
         Ok(Self {
             product_id: product_id.into(),
@@ -412,14 +345,14 @@ impl<K: Clock> HubClient<K> {
     }
     async fn send(&self, request: &HubRequest) -> Result<EgressResponse, HubError> {
         let egress = self.egress_request(request)?;
-        let token = self.token().await?;
+        let token = self.credentials.token().await?;
         let result = match self.execute(&egress, authorization(&token)?).await {
             Err(EgressError::Status { status, .. })
                 if status == StatusCode::UNAUTHORIZED
                     && request.replay() == Replay::Allowed
-                    && self.refreshes() =>
+                    && self.credentials.refreshes() =>
             {
-                let token = self.refreshed_token(&token).await?;
+                let token = self.credentials.refreshed_token(&token).await?;
                 self.execute(&egress, authorization(&token)?).await
             }
             result => result,
@@ -477,111 +410,6 @@ impl<K: Clock> HubClient<K> {
         self.egress_request(&HubRequest::get_with_query(segments, query))
             .map(|request| request.url().clone())
     }
-    fn refreshes(&self) -> bool {
-        matches!(self.credentials, Credentials::ClientCredentials { .. })
-    }
-    async fn token(&self) -> Result<Secret<String>, HubError> {
-        let (grant, cache, clock) = match &self.credentials {
-            Credentials::Static(token) => return Ok(token.clone()),
-            Credentials::ClientCredentials {
-                grant,
-                cache,
-                clock,
-            } => (grant, cache, clock),
-        };
-        let read = cache
-            .get_or_refresh(|| self.fetch_token(grant, clock.as_ref()))
-            .await
-            .map_err(token_error)?;
-        if !read.value.needs_refresh(clock.instant()) {
-            return Ok(read.value.value.clone());
-        }
-        let read = cache
-            .force_refresh(|| self.fetch_token(grant, clock.as_ref()))
-            .await
-            .map_err(token_error)?;
-        usable_token(&read, clock.instant())
-    }
-    /// A new token after the API refused `rejected`. Concurrent callers share
-    /// one token request. Within the cooldown after the last token request the
-    /// cached token is `rejected` itself, so the call is not repeated.
-    async fn refreshed_token(&self, rejected: &Secret<String>) -> Result<Secret<String>, HubError> {
-        let Credentials::ClientCredentials {
-            grant,
-            cache,
-            clock,
-        } = &self.credentials
-        else {
-            return Err(HubError::Unauthorized);
-        };
-        let read = cache
-            .force_refresh(|| self.fetch_token(grant, clock.as_ref()))
-            .await
-            .map_err(token_error)?;
-        let token = usable_token(&read, clock.instant())?;
-        if token.expose() == rejected.expose() {
-            return Err(HubError::Unauthorized);
-        }
-        Ok(token)
-    }
-    async fn fetch_token(
-        &self,
-        grant: &TokenGrant,
-        clock: &K,
-    ) -> Result<Arc<CachedToken>, HubError> {
-        let requested_at = clock.instant();
-        let body = url::form_urlencoded::Serializer::new(String::new())
-            .append_pair("grant_type", "client_credentials")
-            .append_pair("client_id", &grant.client_id)
-            .append_pair("client_secret", grant.client_secret.expose())
-            .finish();
-        let mut headers = HeaderMap::new();
-        headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(FORM));
-        headers.insert(header::ACCEPT, HeaderValue::from_static(JSON));
-        let response = self
-            .client
-            .execute(
-                EgressRequest::post(grant.token_url.clone())
-                    .with_headers(headers)
-                    .with_body(body),
-            )
-            .await
-            .map_err(|error| match classify(&error) {
-                HubError::Rejected { .. } => HubError::Unauthorized,
-                other => other,
-            })?;
-        let response: TokenResponse =
-            serde_json::from_slice(response.body()).map_err(|_| HubError::InvalidResponse)?;
-        if response.access_token.is_empty()
-            || !response.token_type.eq_ignore_ascii_case("bearer")
-            || response.expires_in == 0
-        {
-            return Err(HubError::InvalidResponse);
-        }
-        let lifetime = Duration::from_secs(response.expires_in).min(MAX_TOKEN_LIFETIME);
-        let expires_at = requested_at
-            .checked_add(lifetime)
-            .ok_or(HubError::InvalidResponse)?;
-        Ok(Arc::new(CachedToken {
-            value: Secret::new(response.access_token),
-            refresh_at: expires_at
-                .checked_sub(TOKEN_REFRESH_MARGIN.min(lifetime / 2))
-                .unwrap_or(requested_at),
-            expires_at,
-        }))
-    }
-}
-
-/// A token that is fresh, or still valid while a refresh failed or cools down.
-fn usable_token(
-    read: &CacheRead<Arc<CachedToken>>,
-    now: Instant,
-) -> Result<Secret<String>, HubError> {
-    let fetched = read.freshness == Freshness::Fetched && !read.refresh_failed;
-    if fetched || read.value.usable(now) {
-        return Ok(read.value.value.clone());
-    }
-    Err(HubError::Unavailable)
 }
 
 fn authorization(token: &Secret<String>) -> Result<HeaderValue, HubError> {
@@ -591,14 +419,7 @@ fn authorization(token: &Secret<String>) -> Result<HeaderValue, HubError> {
     Ok(value)
 }
 
-fn token_error(error: StaleCacheError<HubError>) -> HubError {
-    match error {
-        StaleCacheError::Fetch(error) => error,
-        StaleCacheError::CoolingDown { retry_after } => HubError::CoolingDown { retry_after },
-    }
-}
-
-fn classify(error: &EgressError) -> HubError {
+pub(super) fn classify(error: &EgressError) -> HubError {
     match error {
         EgressError::Status { status, body, .. } => {
             if *status == StatusCode::UNAUTHORIZED {
@@ -666,7 +487,9 @@ mod tests {
             token: None,
             token_url: Some("https://hub.example/token".into()),
             client_id: None,
-            client_secret: Some(Secret::new("secret".into())),
+            client_auth: Some(ClientAuth::ClientSecretBasic {
+                client_secret: LiveSecret::fixed(Secret::new("secret".into())),
+            }),
         };
         let guarded = GuardedClient::new(
             "hub",

@@ -142,6 +142,97 @@ version decrypts to `DecryptionFailed` afterwards, and the plaintext is not
 recoverable without the removed key. Keep the retired key in your secret
 manager's history until the backfill is confirmed complete.
 
+## Managed keys
+
+The `managed-keys` feature replaces the keyring in the configuration by data keys in PostgreSQL, which
+rotate without a deploy. `CredentialCipher::parse` and the keyring format above stay as they are.
+
+A ring is a named set of data keys. A root key from the configuration wraps each of them with
+AES-256-GCM, and the ring's name and the key's version are associated data, so a wrapped key does not open
+in another place. One key is active and seals new rows. The older ones open old rows.
+
+Every instance runs the loop of `KeyRotation`. The first one to lock the ring takes the next step:
+
+| Step | When | What it does |
+|---|---|---|
+| prepare | the active key is 90 days old, or someone asked for a rotation | makes the next key |
+| activate | 5 minutes later, so that every instance has read the key | the new key seals rows |
+| reseal | after the activation | seals the rows of older keys again, 100 per transaction |
+| delete | 24 hours after the activation, when no row uses the old key | removes it |
+
+`RotationSchedule` changes these times. It rejects a wait before activation that is shorter than one
+refresh. `rotate_after: None` is for a ring that rotates only on request.
+
+### Set it up
+
+1. Copy [`0001_baukit_data_keys.sql`](migrations/0001_baukit_data_keys.sql) into the product's migrations.
+2. Give each table with sealed data a `ring` and a `key_version` column, an index on both, and this key:
+
+   ```sql
+   FOREIGN KEY (ring, key_version) REFERENCES baukit_data_keys (ring, version) ON DELETE RESTRICT
+   ```
+
+   It is required. Without it, a writer that pauses during a rotation can store a row whose key is gone.
+   For the same reason, do not seal data outside the database with a managed key, such as a cookie or a
+   queue message.
+3. Implement `SealedRows` for the tables of the ring, with `PostgresKeyRingStep::count_rows` for the count
+   and `RingKeys::seal_again` for each record. `PostgresCredentialVault` below already does.
+   Implement `KeyChangeLog` for the audit entries. Both get the step, and
+   `PostgresKeyRingStep::connection` is its transaction.
+4. Call `KeyRotation::start` before the service seals anything. It makes the first key of an empty ring.
+   Then run `KeyRotation::run` and `KeyRotation::run_refresh` as two tasks.
+
+The documentation of the `managed` module has the code.
+
+Seal and write with `ManagedKeys::store_row`, read and open with `ManagedKeys::open_row`. They read the key
+table when the cached keys do not fit, and repeat the write or the read once the keys changed in between.
+Code that looks a row up by a keyed hash cannot notice a missing key. It calls
+`ManagedKeys::lookup_keys_on` with the connection of its transaction, after it took the lock that the
+writers of the row take, and searches the hash under every version. `baukit-erasure` does.
+
+`PostgresCredentialVault` is the `CredentialVault` port on managed keys. Copy
+[`0002_baukit_credentials.sql`](migrations/0002_baukit_credentials.sql) after the first migration, and hand a
+clone of the vault to `KeyRotation` as its rows. The first store of a scope makes its caller the owner, and
+every later store and delete needs the same owner.
+
+`ManagedKeys::request_rotation` rotates on demand. It answers `AlreadyRunning` and changes nothing while a
+request waits or a new key waits for its activation.
+
+`KeyChangeLog::record` gets each change before it commits. This crate does not write to an audit log itself,
+because the product decides on the tenant and the actor of the entry.
+
+### Replace the root key
+
+Each root key is 32 random bytes in base64, as `openssl rand -base64 32` prints them, in its own secret
+file. Both are `LiveSecret`s and the crate reads them on every use.
+
+1. Copy the current root key into the setting of the previous one, and then write the new one, in one change
+   of the Secret.
+2. Wait until `data_key_state_changes_total{change="rewrapped"}` rose by the number of data keys. The next
+   pass after the reload does that, without a restart.
+3. Keep the old root key as the previous one until the last database backup from before the change has
+   expired. A restored backup opens only with it.
+
+`baukit_key_rings.root_key_since` holds the time at which the current root key first wrapped the ring. A new
+data key does not change it. `data_key_root_key_age_seconds` exports the age, and `BaukitRootKeyTooOld` fires
+after 365 days.
+
+`baukit keys new` does the first step for a SOPS file.
+[The runbook](../../../docs/runbooks/app/root-key.md) covers leaks, restores and a lost root key.
+
+A data key that neither root key opens is an error. The loop then stops before any change and makes no new
+key, and `data_key_unopenable_keys` is above zero.
+
+[`docs/platform/telemetry-spec.md`](../../../docs/platform/telemetry-spec.md) lists the metrics. The alerts
+`BaukitDataKeyTooOld`, `BaukitDataKeyRotationStuck` and `BaukitDataKeyUnopenable` have runbooks in
+[`docs/runbooks/app/`](../../../docs/runbooks/app/). [`models/KeyRotation`](../../../models/KeyRotation/README.md)
+proves the protocol on a small model and explains each transaction.
+
+### Test it
+
+With the `test-support` feature, `MemoryKeyRingStore` stands in for PostgreSQL. `KeyRotation::pass` takes
+the time as an argument, so a test can run 90 days in a few calls.
+
 ## Implementing the port
 
 ```rust

@@ -136,6 +136,34 @@ fn check_ambient_time_rng_adapter_crates() -> Result<()> {
     Ok(())
 }
 
+/// A catalog table is listed with a reason and passes. A tenant table, a table without a reason and
+/// an entry that no query needs fail.
+#[test]
+fn check_sql_global_tables() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let find = |table: &str| {
+        format!(
+            "pub fn find(id: Uuid) -> Query {{\n    query(\"SELECT name FROM {table} WHERE id = $1\").bind(id)\n}}\n"
+        )
+    };
+    for table in ["countries", "currencies", "notes"] {
+        write(
+            root.path(),
+            &format!("backend/crates/app-postgres/src/{table}.rs"),
+            &find(table),
+        )?;
+    }
+    write(
+        root.path(),
+        "baukit-check.toml",
+        "[patterns.global-tables]\ncountries = \"Reference data that every account reads.\"\ncurrencies = \" \"\nlanguages = \"Reference data that every account reads.\"\n",
+    )?;
+    let root_text = root.path().display().to_string();
+    let output = baukit(root.path(), &["check", "patterns", "--root", &root_text])?;
+    snapshot_settings(root.path()).bind(|| insta::assert_snapshot!(output));
+    Ok(())
+}
+
 /// An adapter crate reads a SQLite file: the query passes in `sqlite.rs` and fails in `grype.rs`.
 #[test]
 fn check_raw_db_sqlite_module() -> Result<()> {
@@ -152,6 +180,23 @@ fn check_raw_db_sqlite_module() -> Result<()> {
             &format!("backend/crates/app-integrations/src/{module}"),
             query,
         )?;
+    }
+    let root_text = root.path().display().to_string();
+    let output = baukit(root.path(), &["check", "patterns", "--root", &root_text])?;
+    snapshot_settings(root.path()).bind(|| insta::assert_snapshot!(output));
+    Ok(())
+}
+
+#[test]
+fn check_raw_db_pool_outside_product_code() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let pool = "pub async fn open() {\n    sqlx::PgPool::connect(URL).await;\n}\n";
+    for file in [
+        "backend/crates/app-bin/src/bin/seed.rs",
+        "backend/crates/app-bin/src/import_tests/retention.rs",
+        "scripts/registration.rs",
+    ] {
+        write(root.path(), file, pool)?;
     }
     let root_text = root.path().display().to_string();
     let output = baukit(root.path(), &["check", "patterns", "--root", &root_text])?;

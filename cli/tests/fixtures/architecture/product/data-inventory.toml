@@ -10,6 +10,7 @@ role = "processor"
 purpose = "charge the card"
 location = "US"
 data = ["purchase", "user-id"]
+callers = ["api"]
 
 [egress.refunds]
 recipient = "Stripe"
@@ -17,3 +18,20 @@ role = "processor"
 purpose = "refund an order"
 location = "US"
 data = ["purchase"]
+callers = ["worker"]
+
+[egress.receipts]
+recipient = "Stripe"
+role = "processor"
+purpose = "send the receipt"
+location = "US"
+data = ["contact"]
+callers = ["api"]
+
+[egress.bookkeeping]
+recipient = "Ledger Cloud"
+role = "processor"
+purpose = "book the day's orders"
+location = "EU"
+data = ["purchase"]
+callers = ["worker"]

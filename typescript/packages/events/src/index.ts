@@ -50,19 +50,21 @@ export const EventPayloadSchema = z
     message: `payload must contain at most ${String(MAX_EVENT_PAYLOAD_KEYS)} keys`,
   });
 
-export const EventEnvelopeSchema = z.strictObject({
-  eventId: eventIdSchema,
-  type: eventTypeSchema,
-  userId: z.string().refine(validUserId),
-  occurredAt: z.string().refine((value) => parseUtcInstant(value) !== null),
-  sourceApp: z.string().refine(matchesWhole(SOURCE_APP_PATTERN)),
-  schemaVersion: z
-    .number()
-    .int()
-    .refine((value): boolean => value === EVENT_SCHEMA_VERSION, 'event_schema_unsupported'),
-  payload: EventPayloadSchema,
-  traceparent: z.string().refine(matchesWhole(TRACEPARENT_PATTERN)).nullish(),
-});
+export const EventEnvelopeSchema = buildWithoutEval(() =>
+  z.strictObject({
+    eventId: eventIdSchema,
+    type: eventTypeSchema,
+    userId: z.string().refine(validUserId),
+    occurredAt: z.string().refine((value) => parseUtcInstant(value) !== null),
+    sourceApp: z.string().refine(matchesWhole(SOURCE_APP_PATTERN)),
+    schemaVersion: z
+      .number()
+      .int()
+      .refine((value): boolean => value === EVENT_SCHEMA_VERSION, 'event_schema_unsupported'),
+    payload: EventPayloadSchema,
+    traceparent: z.string().refine(matchesWhole(TRACEPARENT_PATTERN)).nullish(),
+  }),
+);
 
 export type EventEnvelope = z.infer<typeof EventEnvelopeSchema>;
 
@@ -74,10 +76,12 @@ export const INGEST_OUTCOME_STATUSES = [
   'rejected',
 ] as const;
 
-export const IngestOutcomeSchema = z.strictObject({
-  outcome: z.enum(INGEST_OUTCOME_STATUSES),
-  ledgerEntryId: z.string().nullable(),
-});
+export const IngestOutcomeSchema = buildWithoutEval(() =>
+  z.strictObject({
+    outcome: z.enum(INGEST_OUTCOME_STATUSES),
+    ledgerEntryId: z.string().nullable(),
+  }),
+);
 
 export type IngestOutcome = z.infer<typeof IngestOutcomeSchema>;
 
@@ -101,6 +105,16 @@ export function validateEventEnvelope(
   return null;
 }
 
+function buildWithoutEval<Schema>(build: () => Schema): Schema {
+  const { jitless } = z.config();
+  z.config({ jitless: true });
+  try {
+    return build();
+  } finally {
+    z.config({ jitless });
+  }
+}
+
 function matchesWhole(pattern: RegExp): (value: string) => boolean {
   return (value) => pattern.test(value);
 }
@@ -115,12 +129,17 @@ function unpadded(value: string): boolean {
   );
 }
 
+// PostgreSQL text columns cannot store U+0000, so no identifier may hold it.
+function validIdentifier(value: string, maxCharacters: number): boolean {
+  return unpadded(value) && !value.includes('\0') && Array.from(value).length <= maxCharacters;
+}
+
 function validUserId(value: string): boolean {
-  return unpadded(value) && Array.from(value).length <= MAX_USER_ID_CHARACTERS;
+  return validIdentifier(value, MAX_USER_ID_CHARACTERS);
 }
 
 function validEventId(value: string): boolean {
-  return unpadded(value) && Array.from(value).length <= MAX_EVENT_ID_CHARACTERS;
+  return validIdentifier(value, MAX_EVENT_ID_CHARACTERS);
 }
 
 // Date.parse rolls 2026-02-30 over to March, so the calendar date must round-trip.

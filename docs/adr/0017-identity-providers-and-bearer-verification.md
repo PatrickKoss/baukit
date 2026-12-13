@@ -1,7 +1,7 @@
 # ADR 0017: Bearer tokens are verified by baukit-auth per provider profile, and Keycloak is for development only
 
 ## Status
-Accepted, 2026-11-27.
+Accepted, 2026-11-27. Amended 2026-12-12.
 
 ## Context
 Products sign users in with Clerk, WorkOS or a standard OIDC issuer. Each issues tokens with different claims. Clerk session tokens carry no `aud` and set `azp` from the request origin. Keycloak access tokens list several audiences. One verifier with one rule set either rejects valid tokens or accepts tokens meant for another client.
@@ -16,6 +16,8 @@ Running Keycloak in production also means operating it: upgrades, realm migratio
 - ID tokens must name the client in `aud`, and a present `azp` must equal it.
 
 Keycloak runs in the product compose stack, E2E and QA. `deploy/platform/keycloak` is an optional base for shared non-production clusters. Production has no Keycloak.
+
+Where the backend is itself an OAuth client of the provider, [ADR 0040](0040-oauth-client-authentication.md) decides how it authenticates.
 
 ## Enforced by
 - `profile_validation_matches_reference_table` (P-05, proptest) and `access_tokens_with_several_audiences_check_azp_only_with_an_allow_list` in `rust/crates/baukit-auth/src/verifier/claims_tests.rs`. Gate step `rust-tests`.
@@ -32,3 +34,4 @@ Products choose a provider and get its claim rules. A multi-audience OIDC produc
 - 2026-11-21, `3ab09ce0`: an optional Keycloak base returned for shared non-production clusters.
 - 2026-11-25, `fe8a82c2`: multi-audience access tokens required an `azp` equal to the configured client ID. F-25 reverted this on 2026-11-26 in `bfb8781b`, because Keycloak's default `aud: ["app-backend", "account"]` failed without an allowlist. `e45d5b59` kept the rule that such tokens carry a string `azp`.
 - 2026-11-25, `3ee7df1f`: the `trusted_proxy_hops` default in `baukit_config::RateLimitConfig` went from 1 to 0, so `X-Forwarded-For` is ignored until a deployment states its proxy count.
+- 2026-12-12, `264f10a06`: the OAuth client code for browser sessions and Keycloak account deletion moved to one `ClientAuth` type. Bearer verification did not change.

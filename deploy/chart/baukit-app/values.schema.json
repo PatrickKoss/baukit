@@ -366,6 +366,39 @@
         },
         "automountToken": {
           "type": "boolean"
+        },
+        "projectedToken": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "audience": {
+              "type": "string"
+            },
+            "expirationSeconds": {
+              "type": "integer",
+              "minimum": 600,
+              "maximum": 3600
+            }
+          },
+          "if": {
+            "required": ["enabled"],
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": ["audience"],
+            "properties": {
+              "audience": {
+                "pattern": "^\\S+$"
+              }
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false
@@ -718,6 +751,9 @@
           "$ref": "#/$defs/resources"
         },
         "enabled": {
+          "type": "boolean"
+        },
+        "singleInstance": {
           "type": "boolean"
         },
         "replicas": {
@@ -1424,6 +1460,27 @@
       },
       "additionalProperties": false
     },
+    "dataKeys": {
+      "type": "object",
+      "properties": {
+        "rootKeySecretRef": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "previousKey": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
     "browserSession": {
       "type": "object",
       "properties": {
@@ -1447,9 +1504,6 @@
         },
         "publicApiOrigin": {
           "type": "string"
-        },
-        "credentialKeysSecretRef": {
-          "$ref": "#/$defs/secretKeyRef"
         }
       },
       "additionalProperties": false

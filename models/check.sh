@@ -10,7 +10,11 @@
 set -eu
 
 root=$(cd "$(dirname "$0")" && pwd)
-jar=${TLA2TOOLS_JAR:-$HOME/.local/share/tla/tla2tools.jar}
+jar=${TLA2TOOLS_JAR:-$(dirname "$root")/.tools/bin/tla2tools}
+if [ ! -f "$jar" ]; then
+    printf 'missing %s; run scripts/install-deploy-tools.sh --only tla2tools\n' "$jar" >&2
+    exit 1
+fi
 workers=${TLC_WORKERS:-4}
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT INT TERM

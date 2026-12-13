@@ -77,9 +77,10 @@ lines use the trace schema of `models/README.md`. With the `trace-validation` fe
 `BAUKIT_TRACE_DIR` set, the first eight seeds and every failing seed write
 `<dir>/<Model>/<test>-<seed>.ndjson`, and `models/trace-check.sh <dir>/<Model>` checks each file
 against `models/<Model>/<Model>Trace.tla`. baukit's `model-traces` gate step does that for the
-JobLease and ErasureSaga simulations. `models/JobLease/traces/sim_seed4.ndjson` is the trace of
+JobLease, ErasureSaga and KeyRotation simulations. `models/JobLease/traces/sim_seed4.ndjson` is the trace of
 JobLease seed 4. `sim_seed22.ndjson` and `sim_seed47.ndjson` in `models/ErasureSaga/traces/` are the
-traces of those ErasureSaga seeds.
+traces of those ErasureSaga seeds, and `sim_seed7.ndjson` and `sim_seed150.ndjson` in
+`models/KeyRotation/traces/` those of the KeyRotation seeds.
 
 `crates/baukit-sim/tests/erasure_saga.rs` runs the production erasure code: `MemoryErasureService`
 and `IdentityDeletionHandler` on `MemoryJobStore`, with time from `SimClock`. Two erase requests, a

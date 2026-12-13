@@ -7,6 +7,10 @@ metadata:
   annotations:
     policies.kyverno.io/title: Disallow service account token automount
     policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      A running Pod's automountServiceAccountToken cannot change, so an UPDATE of a Pod passes.
+      Denying it would only stop a controller from labelling the Pod. Kyverno also checks the Pod
+      template of each workload, which can change, on CREATE and UPDATE.
 spec:
   validationActions:
     - Deny
@@ -23,7 +27,9 @@ spec:
       matchLabels:
         baukit.dev/tenant: "true"
   validations:
-    - expression: object.spec.?automountServiceAccountToken.orValue(true) == false
+    - expression: >-
+        (object.kind == "Pod" && request.?operation.orValue("") == "UPDATE") ||
+        object.spec.?automountServiceAccountToken.orValue(true) == false
       message: >-
         Tenant Pods must set spec.automountServiceAccountToken to false. Set
         serviceAccount.automountToken=false in the baukit-app values, or mount a projected token

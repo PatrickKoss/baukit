@@ -161,12 +161,14 @@ fn policy_check_values_without_network_policies_fail() -> Result<()> {
 }
 
 #[test]
-fn policy_check_product_without_deploy_values_is_skipped() -> Result<()> {
+fn policy_check_product_without_a_deployment_is_skipped() -> Result<()> {
     let product = tempfile::tempdir()?;
     let (code, output) = policy_check(product.path(), &baukit_root())?;
     assert_eq!(code, Some(0), "{output}");
     assert!(
-        output.contains("skipped, the product has no deploy/values.yaml"),
+        output.contains(
+            "skipped, the product has no deploy/values.yaml and no overlay under deploy/gitops"
+        ),
         "{output}"
     );
     Ok(())
@@ -284,27 +286,181 @@ fn policy_check_sibling_chart_directories_own_their_keys_and_typos_still_fail() 
     Ok(())
 }
 
-#[test]
-fn policy_check_overlay_without_an_app_release_gets_a_note() -> Result<()> {
-    let parent = tempfile::tempdir()?;
-    let product = platform_product(parent.path())?;
-    let overlay = product.join("deploy/gitops/devices");
+const KUSTOMIZATION: &str = "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - objects.yaml\n";
+const PINNED_IMAGE: &str = "registry.test/broker:1.0.0@sha256:0000000000000000000000000000000000000000000000000000000000000000";
+
+/// A NetworkPolicy and a Deployment that every tenant policy admits, in namespace `shop`.
+const PLAIN_WORKLOAD: &str = r#"---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: broker, namespace: shop}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: broker}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: api}}}]
+      ports: [{port: 8080}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: broker
+  namespace: shop
+  labels: &labels
+    app.kubernetes.io/name: broker
+    app.kubernetes.io/part-of: shop
+    baukit.dev/process: broker
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 1, maxUnavailable: 0}}
+  selector: {matchLabels: {app.kubernetes.io/name: broker}}
+  template:
+    metadata: {labels: *labels}
+    spec:
+      automountServiceAccountToken: false
+      priorityClassName: tenant-standard
+      terminationGracePeriodSeconds: 30
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: broker
+          image: registry.test/broker:1.0.0@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          ports: [{containerPort: 8080, name: http}]
+          resources:
+            requests: {cpu: 50m, memory: 64Mi, ephemeral-storage: 64Mi}
+            limits: {memory: 64Mi, ephemeral-storage: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          startupProbe: {httpGet: {path: /livez, port: 8080}}
+          livenessProbe: {httpGet: {path: /livez, port: 8080}}
+          readinessProbe: {httpGet: {path: /readyz, port: 8080}}
+          lifecycle: {preStop: {sleep: {seconds: 5}}}
+"#;
+
+/// A product whose only deployment is the overlay `testing` with these plain manifests.
+fn plain_product(objects: &str) -> Result<tempfile::TempDir> {
+    let product = tempfile::tempdir()?;
+    let overlay = product.path().join("deploy/gitops/testing");
     fs::create_dir_all(&overlay)?;
-    fs::write(
-        overlay.join("kustomization.yaml"),
-        "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - broker.yaml\n",
-    )?;
-    fs::write(
-        overlay.join("broker.yaml"),
-        "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: broker\n  namespace: devices\n",
-    )?;
-    let (code, output) = run_baukit(&["check", "policy"], &product)?;
+    fs::write(overlay.join("kustomization.yaml"), KUSTOMIZATION)?;
+    fs::write(overlay.join("objects.yaml"), objects)?;
+    Ok(product)
+}
+
+#[test]
+fn policy_check_plain_overlay_passes_and_a_missing_digest_fails() -> Result<()> {
+    let product = plain_product(PLAIN_WORKLOAD)?;
+    let (code, output) = run_baukit(&["check", "policy"], product.path())?;
     assert_eq!(code, Some(0), "{output}");
     assert!(
-        output.contains(
-            "deploy/gitops/devices renders no HelmRelease of the baukit-app chart, so no policy runs on it"
-        ),
+        output.contains("no Namespace object says whether shop is a tenant"),
         "{output}"
+    );
+
+    let floating = PLAIN_WORKLOAD.replace(PINNED_IMAGE, "registry.test/broker:1.0.0");
+    let product = plain_product(&floating)?;
+    let (code, output) = run_baukit(&["check", "policy"], product.path())?;
+    assert_eq!(code, Some(1), "{output}");
+    assert!(
+        output
+            .contains("deploy/gitops: FAIL testing: require-image-digest: Deployment/shop/broker"),
+        "{output}"
+    );
+    Ok(())
+}
+
+#[test]
+fn policy_check_plain_objects_next_to_a_release_share_its_bundle() -> Result<()> {
+    let parent = tempfile::tempdir()?;
+    let product = platform_product(parent.path())?;
+    let overlay = product.join("deploy/gitops/testing");
+    let kustomization = overlay.join("kustomization.yaml");
+    let text = fs::read_to_string(&kustomization)?;
+    fs::write(
+        &kustomization,
+        text.replacen("resources:\n", "resources:\n  - broker.yaml\n", 1),
+    )?;
+    let service = "---\napiVersion: v1\nkind: Service\nmetadata: {name: worker-alias}\nspec:\n  selector: {baukit.dev/process: worker}\n  ports: [{port: 9090}]\n";
+    fs::write(
+        overlay.join("broker.yaml"),
+        format!("{PLAIN_WORKLOAD}{service}"),
+    )?;
+    let (code, output) = policy_check(&product, &baukit_root())?;
+    assert_eq!(
+        code,
+        Some(0),
+        "the Service selects a workload of the chart: {output}"
+    );
+
+    let (_, workload) = PLAIN_WORKLOAD
+        .split_once("---\napiVersion: apps/v1")
+        .context("the fixture holds a Deployment")?;
+    fs::write(
+        overlay.join("broker.yaml"),
+        format!("apiVersion: apps/v1{workload}"),
+    )?;
+    let (code, output) = policy_check(&product, &baukit_root())?;
+    assert_eq!(code, Some(1), "{output}");
+    assert!(
+        output
+            .contains("FAIL testing: bundle-workload-netpol: Deployment/policy-app-testing/broker"),
+        "{output}"
+    );
+    Ok(())
+}
+
+#[test]
+fn policy_check_unknown_kinds_and_encrypted_secrets_break_nothing() -> Result<()> {
+    let product = plain_product(&format!(
+        "{PLAIN_WORKLOAD}---\napiVersion: shop.test/v1\nkind: ImagePins\nmetadata: {{name: pins, namespace: shop}}\nimages: [a]\n---\napiVersion: v1\nkind: Secret\nmetadata: {{name: runtime, namespace: shop}}\nstringData: {{url: 'ENC[AES256_GCM,data:ciphertext]'}}\nsops: {{mac: 'ENC[AES256_GCM,data:ciphertext]'}}\n"
+    ))?;
+    let (code, output) = policy_check(product.path(), &baukit_root())?;
+    assert_eq!(code, Some(0), "{output}");
+    assert!(output.contains("Secret/runtime encrypted"), "{output}");
+    assert!(!output.contains("ciphertext"), "{output}");
+    Ok(())
+}
+
+#[test]
+fn policy_check_non_tenant_namespaces_skip_tenant_policies_and_say_so() -> Result<()> {
+    let unlabelled = PLAIN_WORKLOAD
+        .replace("    baukit.dev/process: broker\n", "")
+        .replace("namespace: shop", "namespace: devices");
+    let product = plain_product(&format!("{PLAIN_WORKLOAD}{unlabelled}"))?;
+    let (code, output) = policy_check(product.path(), &baukit_root())?;
+    assert_eq!(code, Some(1), "{output}");
+    assert!(
+        output.contains("FAIL testing-devices: require-baukit-labels: Deployment/devices/broker"),
+        "{output}"
+    );
+    assert!(!output.contains("FAIL testing-shop"), "{output}");
+
+    fs::write(
+        product.path().join("baukit-check.toml"),
+        "[policy]\nnon-tenant-namespaces = [\"devices\"]\n",
+    )?;
+    let (code, output) = policy_check(product.path(), &baukit_root())?;
+    assert_eq!(code, Some(0), "{output}");
+    assert!(
+        output.contains("devices is no tenant by [policy] non-tenant-namespaces"),
+        "{output}"
+    );
+
+    let floating = format!(
+        "{PLAIN_WORKLOAD}{}",
+        unlabelled.replace(PINNED_IMAGE, "registry.test/broker:latest")
+    );
+    fs::write(
+        product.path().join("deploy/gitops/testing/objects.yaml"),
+        floating,
+    )?;
+    let (code, output) = policy_check(product.path(), &baukit_root())?;
+    assert_eq!(code, Some(0), "{output}");
+    assert!(
+        output.contains("AUDIT testing-devices: disallow-latest-image-tag"),
+        "policies without a tenant selector still run: {output}"
     );
     Ok(())
 }

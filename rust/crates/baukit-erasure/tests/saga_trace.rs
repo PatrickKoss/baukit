@@ -634,8 +634,8 @@ impl<'a> Saga<'a> {
 
     async fn op(&self) -> Result<String, TestError> {
         let state: Option<String> =
-            sqlx::query_scalar("SELECT state FROM erasure_operations WHERE subject_hash = $1")
-                .bind(self.store.subject_hash(&self.subject))
+            sqlx::query_scalar("SELECT state FROM erasure_operations WHERE subject_hash = ANY($1)")
+                .bind(self.store.subject_hashes(&self.subject).await?)
                 .fetch_optional(&self.pool)
                 .await?;
         Ok(state.unwrap_or_else(|| "none".into()))

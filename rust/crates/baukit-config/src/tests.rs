@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use super::*;
 
+mod live_secrets;
 mod product_defaults;
+mod relaxation;
 mod secret_files;
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -102,7 +104,7 @@ statement_timeout = 11
     assert_eq!(config.product.feature_limit, 7);
     let database = config.database.as_ref().expect("database section");
     assert_eq!(
-        database.url.expose(),
+        database.url.current().expose(),
         "postgres://file-secret@localhost/file"
     );
     assert_eq!(database.max_connections, 10);
@@ -313,6 +315,10 @@ fn rate_limit_environment_overrides_use_standard_nested_path() {
             ("RATE_LIMIT_APP__RATE_LIMIT__FAIL_MODE", "closed"),
             ("RATE_LIMIT_APP__RATE_LIMIT__TRUSTED_PROXY_HOPS", "2"),
             (
+                "RATE_LIMIT_APP__RATE_LIMIT__REDIS_CA_FILE",
+                "/etc/redis-ca/ca.crt",
+            ),
+            (
                 "RATE_LIMIT_APP__RATE_LIMIT__REDIS_KEY_NAMESPACE",
                 "leitbild:",
             ),
@@ -447,8 +453,12 @@ fn rate_limit_environment_helper() {
         .expect("valid rate-limit config");
 
     assert_eq!(
-        config.rate_limit.redis_url.expose(),
+        config.rate_limit.redis_url.current().expose(),
         "redis://redis.internal:6379/"
+    );
+    assert_eq!(
+        config.rate_limit.redis_ca_file.as_deref(),
+        Some(Path::new("/etc/redis-ca/ca.crt"))
     );
     assert_eq!(config.rate_limit.identity.requests_per_period, 25);
     assert_eq!(config.rate_limit.identity.period, Duration::from_secs(30));
@@ -554,7 +564,7 @@ fn secret_is_redacted_in_debug_display_and_validation_errors() {
 
     let config = BaukitConfig::<ProductConfig> {
         database: Some(DatabaseConfig {
-            url: Secret::new(secret_text.to_owned()),
+            url: LiveSecret::fixed(Secret::new(secret_text.to_owned())),
             max_connections: 0,
             ..DatabaseConfig::default()
         }),

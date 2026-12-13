@@ -260,6 +260,10 @@ requeueing the failed job returns the operation to `pending` in the same
 transaction, and the worker can complete it. Until then every later session of
 the subject stays fenced.
 
+Copy `POSTGRES_HASH_KEYS_MIGRATION_SQL` after 0004 and after the data key
+migration of `baukit-credential-vault`. Each fence and operation names the
+managed key that hashed it, and that key stays until no row names it.
+
 Pass the verified `principal.authenticated_at()` to `guard_subject`, `is_fenced`,
 `reject_fenced_subject`, and `ErasureService::erase`. A fenced session passes
 only when its `auth_time` is present and strictly greater than `erased_at`, and

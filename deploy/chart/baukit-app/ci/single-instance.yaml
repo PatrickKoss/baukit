@@ -1,0 +1,13 @@
+# A worker that must not run beside itself: Recreate and one replica.
+product: ci-single-instance
+api:
+  image:
+    tag: 1.0.0
+worker:
+  enabled: true
+  singleInstance: true
+  image:
+    tag: 1.0.0
+migration:
+  image:
+    tag: 1.0.0

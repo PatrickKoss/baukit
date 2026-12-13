@@ -14,6 +14,10 @@ This page is the navigation recipe for generated web and mobile apps. Use `@bauk
 
 Render destinations as anchors with real `href` values. Router code may intercept an unmodified primary-button click. Leave Ctrl-click, Command-click, Shift-click, Alt-click, and middle-click to the browser.
 
+A plain `<a href="/settings">` loads the whole document again and drops the app's state. `baukit/no-reloading-link` reports it in web apps. Use the router's link component, or `AppLink` from the template with sign-in. Give a link that reloads on purpose a lint suppression with the reason, and list its path in `reloadingLinks` of `e2e/qa.config.ts`.
+
+A route change closes an open overlay. `AccessibleDialog` in the template listens for `popstate`.
+
 ## Routes
 
 `AppRoute` in `src/routes.ts` is the type of every link in the navigation. In the mobile app it comes from the files in `app/`. `pnpm run typecheck` generates it first, so a link to a missing screen fails there.
@@ -62,6 +66,8 @@ Read `{ reducedMotion, resolved }` from `useReducedMotionPreference()`. Do not s
 ## Browser evidence
 
 Test widths 320, 1023, and 1024 with short and normal heights. The generated Playwright helpers check horizontal overflow, fixed-navigation overlap, scroll-container containment, and 44-by-44 CSS-pixel targets. The console check rejects every warning outside an exact allowlist. Each allowlist entry must state why it is safe.
+
+`qa-navigation` follows every visible internal link of each route and fails when the document loads again. It also opens each overlay, changes the route and fails when the overlay stays.
 
 ## Shared component integration
 

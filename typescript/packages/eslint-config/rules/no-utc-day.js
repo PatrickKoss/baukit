@@ -1,4 +1,4 @@
-import { ancestor, isCallTo, isFunction, propertyName, some } from './ast.js';
+import { ancestor, findVariable, isCallTo, isFunction, propertyName, some } from './ast.js';
 
 const DAY_LENGTH = 10;
 const CUTS = new Set(['slice', 'substring', 'substr']);
@@ -19,6 +19,28 @@ function cutValue(node) {
 /** Names such as `created_at`. A day computed with `toISOString()` is often a UTC day by design. */
 const isInstant = (node) => INSTANT.test(node.name ?? propertyName(node));
 
+/** The value of a variable that gets one value, or the node itself. */
+function resolved(sourceCode, node) {
+  if (node?.type !== 'Identifier') return node;
+  const variable = findVariable(sourceCode, node);
+  const { type, node: declarator } = variable?.defs[0] ?? {};
+  const isWrittenOnce =
+    variable?.references.filter((reference) => reference.isWrite()).length === 1;
+  return type === 'Variable' && isWrittenOnce && declarator.id.type === 'Identifier'
+    ? declarator.init
+    : node;
+}
+
+/** `new Date().toISOString()`, also through variables. */
+function isCurrentInstant(sourceCode, node) {
+  const text = resolved(sourceCode, node);
+  if (!isCallTo(text, 'toISOString')) return false;
+  const date = resolved(sourceCode, text.callee.object);
+  return (
+    date?.type === 'NewExpression' && date.callee.name === 'Date' && date.arguments.length === 0
+  );
+}
+
 /** Code that calculates with UTC days needs the UTC day back. */
 const isUtcMath = (node) =>
   (node.type === 'Identifier' && /^(UTC|[gs]etUTC\w+)$/.test(node.name)) ||
@@ -32,15 +54,30 @@ export default {
     messages: {
       day: 'This is the day in UTC, which is the wrong one for part of the day. Use `civilDateForInstant` or `civilToday` from `@baukit/localization-core`.',
     },
-    schema: [],
+    schema: [
+      {
+        type: 'object',
+        properties: {
+          today: {
+            type: 'boolean',
+            description:
+              'Also report the UTC day of `new Date()`. For code that runs on the device of the user.',
+          },
+        },
+        additionalProperties: false,
+      },
+    ],
   },
   create(context) {
+    const { sourceCode } = context;
+    const { today = false } = context.options[0] ?? {};
+    const isUserDay = (value) => isInstant(value) || (today && isCurrentInstant(sourceCode, value));
     const check = (node) => {
       if (node.parent.type === 'TemplateLiteral') return;
       const value = cutValue(node);
-      if (value === undefined || !isInstant(value)) return;
+      if (value === undefined || !isUserDay(value)) return;
       const scope = ancestor(node, isFunction) ?? node;
-      if (!some(context.sourceCode, scope, isUtcMath)) context.report({ node, messageId: 'day' });
+      if (!some(sourceCode, scope, isUtcMath)) context.report({ node, messageId: 'day' });
     };
     return { CallExpression: check, MemberExpression: check };
   },

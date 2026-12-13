@@ -41,7 +41,9 @@ function durableKeys(): IdempotencyKeyStorage {
   return {
     get: async (slot) => parseStoredKey(await SecureStore.getItemAsync(await storageKey(slot))),
     set: async (slot, value) => {
-      await SecureStore.setItemAsync(await storageKey(slot), JSON.stringify(value));
+      await SecureStore.setItemAsync(await storageKey(slot), JSON.stringify(value), {
+        keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+      });
     },
     delete: async (slot) => {
       await SecureStore.deleteItemAsync(await storageKey(slot));

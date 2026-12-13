@@ -4,6 +4,14 @@ All notable changes to `baukit-runtime` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- `reload_secrets` polls the secret files of a configuration every 10 seconds, logs each change and
+  each rejected reload once, and records `secret_reloads_total{outcome}`, `secret_reload_rejected` and
+  `secret_reload_last_success_timestamp_seconds`. A rejected reload does not change readiness.
+- `supervised_loop` records `background_loop_started_timestamp_seconds{loop}` and
+  `background_loop_interval_seconds{loop}` when the loop starts.
+
 ## [0.44.0] - 2026-12-12
 
 - `serve_tls`, behind the off-by-default `tls` feature, serves a router over TLS with the limits, connect info and drain of `serve`. The handshake is bounded by the header read timeout, holds a connection slot and ends at shutdown. The caller builds the `rustls::ServerConfig` and picks the crypto provider.

@@ -66,7 +66,7 @@ check_build_tools() {
   node_version="$(node --version 2>/dev/null || true)"
   (($(first_number "$node_version") >= minimum_node_major)) ||
     missing "Node.js $minimum_node_major or newer (found ${node_version:-none})" "brew install node"
-  corepack --version >/dev/null 2>&1 || missing "Corepack" "npm install --global corepack@0.36.0"
+  corepack --version >/dev/null 2>&1 || missing "Corepack" "npm install --global corepack@VERSION, with the version from .github/corepack/package.json"
 }
 
 check_maestro() {

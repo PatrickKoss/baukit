@@ -154,12 +154,24 @@ impl fmt::Debug for EgressRequest {
 }
 
 /// A successful or opted-in redirect response. The body stays within the
-/// configured limit, or is dropped under [`ResponseBody::Discard`].
-#[derive(Clone, Debug)]
+/// configured limit, or is dropped under [`ResponseBody::Discard`]. `Debug` shows the status, the
+/// header names and the body length.
+#[derive(Clone)]
 pub struct EgressResponse {
     status: StatusCode,
     headers: HeaderMap,
     body: Vec<u8>,
+}
+
+impl fmt::Debug for EgressResponse {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("EgressResponse")
+            .field("status", &self.status)
+            .field("headers", &self.headers.keys().collect::<Vec<_>>())
+            .field("body_len", &self.body.len())
+            .finish()
+    }
 }
 
 impl EgressResponse {
@@ -230,6 +242,20 @@ enum ClientBuildError {
     Http(reqwest::Error),
     #[error("{ALLOWED_HOSTS_ENV} is invalid")]
     AllowedHosts(#[source] HostAllowlistError),
+    #[cfg(feature = "grpc")]
+    #[error("the client identity PEM holds no certificate with its private key")]
+    Identity,
+}
+
+impl EgressClientError {
+    pub(crate) const fn http(error: reqwest::Error) -> Self {
+        Self(ClientBuildError::Http(error))
+    }
+
+    #[cfg(feature = "grpc")]
+    pub(crate) const fn identity() -> Self {
+        Self(ClientBuildError::Identity)
+    }
 }
 
 /// Reads the process-wide allowlist from [`ALLOWED_HOSTS_ENV`].
@@ -508,6 +534,7 @@ pub(crate) fn request_span(method: &Method, url: &Url) -> Span {
         server.address = url.host_str().unwrap_or_default(),
         server.port = url.port_or_known_default(),
         http.response.status_code = Empty,
+        rpc.grpc.status_code = Empty,
         error.type = Empty,
     )
 }
@@ -542,7 +569,7 @@ pub(crate) fn request_timeout(options: &EgressOptions) -> Result<(Duration, bool
 }
 
 /// Sets `traceparent` and `tracestate` for the current span, replacing any the caller set.
-fn with_trace_headers(mut headers: HeaderMap) -> HeaderMap {
+pub(crate) fn with_trace_headers(mut headers: HeaderMap) -> HeaderMap {
     for (name, value) in baukit_telemetry::current_trace_headers() {
         if let Ok(value) = HeaderValue::from_str(&value) {
             headers.insert(name, value);
@@ -551,7 +578,7 @@ fn with_trace_headers(mut headers: HeaderMap) -> HeaderMap {
     headers
 }
 
-fn allowlisted_headers(source: &HeaderMap, names: &[HeaderName]) -> HeaderMap {
+pub(crate) fn allowlisted_headers(source: &HeaderMap, names: &[HeaderName]) -> HeaderMap {
     let mut kept = HeaderMap::new();
     for name in names {
         for value in source.get_all(name) {
@@ -609,20 +636,32 @@ pub fn validate_destination(url: &Url, policy: &AddressPolicy) -> Result<(), Egr
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-enum Transport {
+pub(crate) enum Transport {
     Https,
     PlainHttp,
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the guarded client is the one place that builds a raw reqwest client; it pins DNS to checked answers and disables redirects and proxies"
-)]
 fn build_client<R: Resolver>(
     resolver: Arc<R>,
     options: &EgressOptions,
     transport: Transport,
 ) -> Result<reqwest::Client, EgressClientError> {
+    client_builder(resolver, options, transport)
+        .timeout(options.request_timeout())
+        .build()
+        .map_err(EgressClientError::http)
+}
+
+/// Starts a client that dials only checked addresses, without redirects and proxies.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the guarded client is the one place that builds a raw reqwest client; it pins DNS to checked answers and disables redirects and proxies"
+)]
+pub(crate) fn client_builder<R: Resolver>(
+    resolver: Arc<R>,
+    options: &EgressOptions,
+    transport: Transport,
+) -> reqwest::ClientBuilder {
     let pinned = PinnedResolver {
         resolver,
         policy: options.policy().clone(),
@@ -636,10 +675,7 @@ fn build_client<R: Resolver>(
         .referer(false)
         .https_only(transport == Transport::Https)
         .connect_timeout(options.connect_timeout())
-        .timeout(options.request_timeout())
         .tls_certs_merge(options.extra_root_certificates().iter().cloned())
-        .build()
-        .map_err(|error| EgressClientError(ClientBuildError::Http(error)))
 }
 
 /// Resolves `host` to addresses the policy allows for the scheme.
@@ -689,7 +725,7 @@ impl<R: Resolver> Resolve for PinnedResolver<R> {
     }
 }
 
-fn send_error(error: reqwest::Error) -> EgressError {
+pub(crate) fn send_error(error: reqwest::Error) -> EgressError {
     if let Some(resolution) = resolution_error(&error) {
         return resolution;
     }
@@ -868,7 +904,7 @@ fn replay(
     })
 }
 
-fn classify_status(
+pub(crate) fn classify_status(
     status: StatusCode,
     headers: &HeaderMap,
     options: &EgressOptions,

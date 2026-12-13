@@ -12,12 +12,30 @@ snapshots:
       style: primary
       start: 26
       end: 46
+    - source: PgPool::connect
+      style: secondary
+      start: 26
+      end: 41
   "async fn f() { let pool = PgPoolOptions::new().connect(url).await?; }\n":
     labels:
     - source: PgPoolOptions::new()
       style: primary
       start: 26
       end: 46
+    - source: PgPoolOptions::new
+      style: secondary
+      start: 26
+      end: 44
+  "async fn f() { let pool = sqlx::PgPool::connect_lazy(url)?; }\n":
+    labels:
+    - source: sqlx::PgPool::connect_lazy(url)
+      style: primary
+      start: 26
+      end: 57
+    - source: sqlx::PgPool::connect_lazy
+      style: secondary
+      start: 26
+      end: 52
   "async fn f() { let row = sqlx::query_as::<_, Row>(\"SELECT a FROM t\").fetch_one(&pool).await?; }\n":
     labels:
     - source: sqlx::query_as
@@ -36,3 +54,83 @@ snapshots:
       style: primary
       start: 15
       end: 26
+  "use sqlx as db;\nasync fn f() { db::query(\"SELECT 1\").execute(&pool).await; db::query!(\"SELECT 1\"); }\n":
+    labels:
+    - source: db::query
+      style: primary
+      start: 31
+      end: 40
+    - source: db
+      style: secondary
+      start: 31
+      end: 33
+  "use sqlx::postgres;\nasync fn f() { let pool = postgres::PgPoolOptions::new().connect(url).await?; }\n":
+    labels:
+    - source: postgres::PgPoolOptions::new()
+      style: primary
+      start: 46
+      end: 76
+    - source: postgres::PgPoolOptions::new
+      style: secondary
+      start: 46
+      end: 74
+  "use sqlx::query;\nasync fn f() { query(\"SELECT 1\").execute(&pool).await; }\n":
+    labels:
+    - source: sqlx::query
+      style: primary
+      start: 4
+      end: 15
+  "use sqlx::{PgPool as Pool};\nasync fn f() { let pool = Pool::connect(url).await?; }\n":
+    labels:
+    - source: Pool::connect(url)
+      style: primary
+      start: 54
+      end: 72
+    - source: Pool
+      style: secondary
+      start: 54
+      end: 58
+    - source: Pool::connect
+      style: secondary
+      start: 54
+      end: 67
+  "use sqlx::{Row, query_as};\nasync fn f() { let row = query_as::<_, Row>(\"SELECT a FROM t\").fetch_one(&pool).await?; }\n":
+    labels:
+    - source: query_as
+      style: primary
+      start: 52
+      end: 60
+    - source: query_as::<_, Row>
+      style: secondary
+      start: 52
+      end: 70
+  "use sqlx::{postgres::{PgPoolOptions as Options}};\nasync fn f() { let pool = Options::new().connect(url).await?; }\n":
+    labels:
+    - source: Options::new()
+      style: primary
+      start: 76
+      end: 90
+    - source: Options
+      style: secondary
+      start: 76
+      end: 83
+    - source: Options::new
+      style: secondary
+      start: 76
+      end: 88
+  "use sqlx::{query as statement};\nasync fn f() { statement!(\"SELECT 1\").execute(&pool).await; }\n":
+    labels:
+    - source: statement!("SELECT 1")
+      style: primary
+      start: 47
+      end: 69
+    - source: statement
+      style: secondary
+      start: 47
+      end: 56
+  "use {sqlx::query_scalar as scalar};\nasync fn f() { let n: i64 = scalar(\"SELECT 1\").fetch_one(&pool).await?; }\n":
+    labels:
+    - source: sqlx::query_scalar
+      style: primary
+      start: 5
+      end: 23

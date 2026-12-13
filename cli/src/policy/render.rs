@@ -1,30 +1,36 @@
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{fs, path::Path};
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
 
 use super::{
+    overlay::{self, OverlayContext},
     tools::{Tools, stdout_of},
     values,
 };
 
-const CHART_NAME: &str = "baukit-app";
-const SKIPPED_OVERLAYS: [&str; 1] = ["base"];
 const DEFAULT_RELEASE: &str = "product";
 const DEFAULT_NAMESPACE: &str = "product";
+/// A product release pins every image by digest; values files carry placeholder tags.
+const RELEASE_DIGEST: &str =
+    "@sha256:0000000000000000000000000000000000000000000000000000000000000000";
+const POD_SPEC_POINTERS: [&str; 3] = [
+    "/spec",
+    "/spec/template/spec",
+    "/spec/jobTemplate/spec/template/spec",
+];
+const CONTAINER_KEYS: [&str; 2] = ["containers", "initContainers"];
 
-/// One set of objects for `kyverno apply`: a `baukit-app` render or a namespace of a dump.
+/// One set of objects for `kyverno apply`: the `deploy/values.yaml` render, a namespace of an
+/// overlay or a namespace of a dump.
 #[derive(Debug)]
 pub struct Profile {
     pub name: String,
     pub namespace: String,
     pub objects: Vec<Value>,
-    /// Renders carry placeholder tags that a release pins; live objects are checked as they are.
-    pub pin_digests: bool,
+    /// The tenant policies select the namespace, and the bundle checks run.
+    pub tenant: bool,
 }
 
 /// The profiles to check and the notes about what was left out.
@@ -34,168 +40,66 @@ pub struct Profiles {
     pub notes: Vec<String>,
 }
 
-pub fn profiles(
-    root: &Path,
-    chart: &Path,
-    work: &Path,
-    siblings: &[String],
-    tools: &impl Tools,
-) -> Result<Profiles> {
-    let app = values::app_values(root, siblings)?;
-    let mut found = Profiles {
-        notes: app.notes,
-        ..Profiles::default()
-    };
-    if let Some(app_values) = app.values {
-        let release = app_values
-            .get("product")
-            .and_then(Value::as_str)
-            .unwrap_or(DEFAULT_RELEASE)
-            .to_owned();
-        let values_file = write_values(work, "values-values.json", &app_values)?;
-        found.profiles.push(render(
-            tools,
-            chart,
-            "values".to_owned(),
-            &release,
-            DEFAULT_NAMESPACE,
-            &values_file,
-        )?);
+pub fn profiles<T: Tools>(context: &OverlayContext<'_, T>) -> Result<Profiles> {
+    let mut found = Profiles::default();
+    if context.root.join(values::VALUES).is_file() {
+        let app = values::app_values(context.root, context.siblings)?;
+        found.notes = app.notes;
+        if let Some(app_values) = app.values {
+            let release = AppRelease {
+                name: app_values
+                    .get("product")
+                    .and_then(Value::as_str)
+                    .unwrap_or(DEFAULT_RELEASE),
+                namespace: DEFAULT_NAMESPACE,
+                values: &app_values,
+            };
+            let values_file = context.work.join("values-values.json");
+            let objects = render_app(context.tools, context.chart, &values_file, &release)
+                .context("rendering baukit-app for values")?;
+            found.profiles.push(Profile {
+                name: "values".to_owned(),
+                namespace: DEFAULT_NAMESPACE.to_owned(),
+                objects,
+                tenant: true,
+            });
+        }
     }
-    for overlay in overlays(root)? {
-        overlay_profiles(tools, chart, work, &overlay, &mut found)?;
-    }
+    overlay::add_profiles(context, &mut found)?;
     Ok(found)
 }
 
-fn overlay_profiles(
-    tools: &impl Tools,
-    chart: &Path,
-    work: &Path,
-    overlay: &Path,
-    found: &mut Profiles,
-) -> Result<()> {
-    let name = overlay
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let built = stdout_of(
-        tools,
-        "kustomize",
-        &["build".to_owned(), overlay.display().to_string()],
-    )?;
-    let releases = documents(&built)?
-        .into_iter()
-        .filter(is_app_release)
-        .collect::<Vec<_>>();
-    if releases.is_empty() {
-        found.notes.push(format!(
-            "deploy/gitops/{name} renders no HelmRelease of the {CHART_NAME} chart, so no policy runs on it"
-        ));
-        return Ok(());
-    }
-    for (index, helm_release) in releases.iter().enumerate() {
-        let release_values = helm_release
-            .pointer("/spec/values")
-            .cloned()
-            .unwrap_or(Value::Null);
-        let values_file = write_values(
-            work,
-            &format!("values-{name}-{index}.json"),
-            &release_values,
-        )?;
-        let text = |pointer: &str| helm_release.pointer(pointer).and_then(Value::as_str);
-        let release_name = text("/spec/releaseName")
-            .or_else(|| text("/metadata/name"))
-            .unwrap_or(DEFAULT_RELEASE);
-        let namespace = text("/spec/targetNamespace")
-            .or_else(|| text("/metadata/namespace"))
-            .unwrap_or(DEFAULT_NAMESPACE);
-        let label = if releases.len() == 1 {
-            name.clone()
-        } else {
-            format!("{name}-{release_name}")
-        };
-        found.profiles.push(render(
-            tools,
-            chart,
-            label,
-            release_name,
-            namespace,
-            &values_file,
-        )?);
-    }
-    Ok(())
+/// One installation of the `baukit-app` chart.
+pub struct AppRelease<'a> {
+    pub name: &'a str,
+    pub namespace: &'a str,
+    pub values: &'a Value,
 }
 
-fn write_values(work: &Path, file: &str, values: &Value) -> Result<PathBuf> {
-    let path = work.join(file);
-    fs::write(&path, serde_json::to_string(values)?)
-        .with_context(|| format!("writing {}", path.display()))?;
-    Ok(path)
-}
-
-fn render(
+/// The objects of the release, with the image digests a release pins.
+pub fn render_app(
     tools: &impl Tools,
     chart: &Path,
-    name: String,
-    release: &str,
-    namespace: &str,
-    values: &Path,
-) -> Result<Profile> {
+    values_file: &Path,
+    release: &AppRelease<'_>,
+) -> Result<Vec<Value>> {
+    fs::write(values_file, serde_json::to_string(release.values)?)
+        .with_context(|| format!("writing {}", values_file.display()))?;
     let args = [
         "template",
-        release,
+        release.name,
         &chart.display().to_string(),
         "--namespace",
-        namespace,
+        release.namespace,
         "--values",
-        &values.display().to_string(),
+        &values_file.display().to_string(),
     ]
     .map(str::to_owned);
-    let text = stdout_of(tools, "helm", &args)
-        .with_context(|| format!("rendering {CHART_NAME} for {name}"))?;
-    Ok(Profile {
-        name,
-        namespace: namespace.to_owned(),
-        objects: documents(&text)?,
-        pin_digests: true,
-    })
-}
-
-fn overlays(root: &Path) -> Result<Vec<PathBuf>> {
-    let gitops = root.join("deploy/gitops");
-    if !gitops.is_dir() {
-        return Ok(Vec::new());
+    let mut objects = documents(&stdout_of(tools, "helm", &args)?)?;
+    for object in &mut objects {
+        pin_release_digests(object);
     }
-    let mut found = Vec::new();
-    for entry in fs::read_dir(&gitops).with_context(|| format!("reading {}", gitops.display()))? {
-        let path = entry?.path();
-        let kustomization = path.join("kustomization.yaml");
-        let skipped = path
-            .file_name()
-            .is_some_and(|name| SKIPPED_OVERLAYS.iter().any(|skip| name == *skip));
-        if skipped || !kustomization.is_file() {
-            continue;
-        }
-        let text = fs::read_to_string(&kustomization)?;
-        let parsed: Value = serde_yaml_ng::from_str(&text)
-            .with_context(|| format!("parsing {}", kustomization.display()))?;
-        if parsed.get("kind").and_then(Value::as_str) != Some("Component") {
-            found.push(path);
-        }
-    }
-    found.sort();
-    Ok(found)
-}
-
-fn is_app_release(document: &Value) -> bool {
-    document.get("kind").and_then(Value::as_str) == Some("HelmRelease")
-        && document
-            .pointer("/spec/chart/spec/chart")
-            .and_then(Value::as_str)
-            .and_then(|chart| Path::new(chart).file_name())
-            .is_some_and(|name| name == CHART_NAME)
+    Ok(objects)
 }
 
 /// Every non-empty YAML document, with null fields dropped as the API server drops them.
@@ -230,8 +134,32 @@ fn without_nulls(value: Value) -> Value {
     }
 }
 
+fn pin_release_digests(object: &mut Value) {
+    for pointer in POD_SPEC_POINTERS {
+        let Some(spec) = object.pointer_mut(pointer) else {
+            continue;
+        };
+        for key in CONTAINER_KEYS {
+            let Some(containers) = spec.get_mut(key).and_then(Value::as_array_mut) else {
+                continue;
+            };
+            for container in containers {
+                if let Some(image) = container.get_mut("image")
+                    && let Some(text) = image.as_str()
+                    && !text.is_empty()
+                    && !text.contains("@sha256:")
+                {
+                    *image = Value::String(format!("{text}{RELEASE_DIGEST}"));
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]
@@ -241,16 +169,22 @@ mod tests {
         )?;
         assert_eq!(
             objects,
-            [serde_json::json!({"kind": "Service", "metadata": {"name": "a"}})]
+            [json!({"kind": "Service", "metadata": {"name": "a"}})]
         );
         Ok(())
     }
 
     #[test]
-    fn app_release_matches_the_chart_path_basename() {
-        let release = serde_json::json!({"kind": "HelmRelease", "spec": {"chart": {"spec": {"chart": "./deploy/chart/baukit-app"}}}});
-        let other = serde_json::json!({"kind": "HelmRelease", "spec": {"chart": {"spec": {"chart": "redis"}}}});
-        assert!(is_app_release(&release));
-        assert!(!is_app_release(&other));
+    fn pins_tags_and_keeps_digests() {
+        let mut object = json!({"spec": {"template": {"spec": {"containers": [{"image": "ghcr.io/a:1"}, {"image": "ghcr.io/b@sha256:ab"}]}}}});
+        pin_release_digests(&mut object);
+        assert_eq!(
+            object.pointer("/spec/template/spec/containers/0/image"),
+            Some(&json!(format!("ghcr.io/a:1{RELEASE_DIGEST}")))
+        );
+        assert_eq!(
+            object.pointer("/spec/template/spec/containers/1/image"),
+            Some(&json!("ghcr.io/b@sha256:ab"))
+        );
     }
 }

@@ -14,6 +14,10 @@ readme = "README.md"
 [lints]
 workspace = true
 
+[features]
+# Checks of the configuration for a product's tests. Enable it only as a dev-dependency.
+test-support = []
+
 [dependencies]
 baukit-core.workspace = true
 config.workspace = true
@@ -21,4 +25,5 @@ dotenvy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+url.workspace = true
 zeroize.workspace = true

@@ -56,6 +56,27 @@ messages from static text, never from a provider payload or a raw driver error.
 - `GET /metrics`: renders the `PrometheusHandle` that `baukit-telemetry` created.
 - `GET /buildinfo`: service name, version, commit, Rust version.
 
+## Rotating data keys on request
+
+The `data-keys` feature has `keys_admin::rotate_keys_router(rings, token)`, which serves
+`POST /admin/keys/rotate` for a `LiveSecret` bearer token. The body is `{"ring":"browser_sessions"}`.
+
+| Answer | Meaning |
+|---|---|
+| 202 `{"rotation":"accepted"}` | the next pass of the rotation makes a new key |
+| 200 `{"rotation":"already_running"}` | a rotation is under way, nothing changed |
+| 404 | no ring has that name |
+| 401 | the token is missing or wrong |
+| 503 | the key store or, with an audit log, the audit store does not answer. Nothing was requested if the code is `audit_unavailable` |
+
+`keys_admin::audited_rotate_keys_router(rings, token, audit)` records each call that has the right token in a
+`baukit_audit::AuditEvents` before it asks for the rotation. The event is `config_changed` with the key
+`rotate_keys:<ring>` and the actor `ops-admin-token`. It records the attempt, so a ring that does not exist or
+already rotates has an entry too.
+
+Any `KeyRotationRequests` works as `rings`, and `PostgresKeyRingStore` is one. Merge the router behind a
+rate limiter, and only when a token is configured.
+
 ## Gating versus diagnostics
 
 A gating check that fails makes the process unready and takes it out of the load balancer. A
@@ -67,6 +88,13 @@ seeing on the endpoint, but making it gate hands that upstream the power to take
 of rotation. Register it with `register_diagnostic_fn_default` and read it on the endpoint instead.
 
 `TrafficGate` is the manual override, for draining a process ahead of a deploy without killing it.
+
+Some dependencies must accept the process at startup, but a later refusal must not stop a process that
+works. A rotated credential for another service is one. Record the results of a background loop in a
+`BackgroundProbe`, then register `first_success()` as the gating check and `latest()` as a diagnostic
+check under another name. `first_success()` stays green once a probe passed. Neither check calls the
+dependency, so the result is as old as the loop's interval at most. Alert on
+`readiness_check_status` of the diagnostic check.
 
 Checks run concurrently and each carries its own timeout, so `/readyz` costs about as long as its
 slowest check rather than the sum. `DEFAULT_READINESS_TIMEOUT` is two seconds.
@@ -89,12 +117,44 @@ Queries handed a bare `&PgPool` bypass acquisition metrics. SQLx exposes no hook
 implicit executor acquisition, so this is a real limitation rather than an oversight. The periodic
 pool gauges from `spawn_pool_metrics_sampler` are unaffected.
 
+## Rotating database credentials
+
+`connect_options` reads the login from `DatabaseConfig::credentials`: the URL, a username and
+password, or a username and a client certificate. A pool keeps the options it was built with, so the
+process that builds a long-lived pool runs `refresh_credentials` for it in a `TaskSupervisor`:
+
+```rust,ignore
+let pool = baukit_ops::connect_with_backoff(&database, config.startup.budget).await?;
+let (refreshed, token) = (pool.clone(), shutdown.child_token());
+tasks.spawn("database-credentials", RestartPolicy::Restart { max_restarts: 3 }, move || {
+    let (pool, database, shutdown) = (refreshed.clone(), database.clone(), token.clone());
+    async move { baukit_ops::refresh_credentials(&pool, &database, &shutdown).await }
+});
+```
+
+The configuration must come from `ConfigLoader::load_reloadable`, and
+`baukit_runtime::reload_secrets` must run. Within 5 seconds of a reload the loop builds new options
+from the current values and calls `PgPool::set_connect_options`. Open connections stay until
+`max_lifetime` ends them. A pool that the server refused in between recovers on its next connection.
+The loop ends on shutdown and when the pool closes. Close the pool only after shutdown, because the
+supervisor treats an earlier end as a failure. The heartbeat is
+`background_loop_last_success_timestamp_seconds{loop="database_credentials"}`.
+
+A certificate whose key does not belong to it never reaches the pool. The loop logs a warning and
+keeps the last options that worked. Each time the crate builds options with a client certificate, it
+reports the lifetime as `credential_issued_timestamp_seconds` and
+`credential_expiry_timestamp_seconds` with `credential="DATABASE_CLIENT_CERTIFICATE"`.
+
+Set `sslmode=verify-full` and `sslrootcert` in the URL. SQLx defaults to `prefer`, which does not
+check the server's certificate.
+
 ## Waiting for PostgreSQL at startup
 
 `baukit_ops::connect_with_backoff(&database, config.startup.budget)` connects like `connect_pool`
 but retries while the server is not there yet: connection refused, DNS and other I/O errors, pool
 timeouts, and SQLSTATE `57P03`, `57P01` and `53300`. Wrong credentials, a missing database, TLS and
 URL errors fail on the first attempt. Each retry logs a warning with the attempt and the delay.
+Every attempt uses the current credentials.
 After the budget (60 s by default, `startup.budget` in config) it returns
 `StartupError::BudgetExhausted` with the last error. Keep the budget inside the startup probe window.
 

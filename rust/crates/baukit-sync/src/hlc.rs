@@ -575,7 +575,7 @@ mod tests {
 
     #[test]
     fn default_drift_bound_is_one_day_and_negative_bounds_are_rejected() {
-        let day = super::DEFAULT_MAX_DRIFT_MS;
+        let day = 86_400_000;
         let mut clock = HybridLogicalClock::open("device-a", || 0, None).expect("clock");
         assert!(clock.observe(encode(day, 0).expect("encode")).is_ok());
         assert_eq!(

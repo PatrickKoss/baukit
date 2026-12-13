@@ -35,8 +35,9 @@ The product backend is a narrow backend-for-frontend for token issuance only. AP
 - Table `baukit_auth_browser_sessions` holds one row per rotation, grouped by `family_id`. A row
   stores a SHA-256 of the secret. Its refresh token, ID token and grace access token are sealed
   together as one credential-vault v2 record (`seal_record`), keyed by `record_id`, with the row id
-  and subject as AAD. A column cannot be swapped in from another row. Rows written before migration
-  `0003_baukit_auth_browser_session_record_ids.sql` have no `record_id` and open field by field.
+  and subject as AAD. A column cannot be swapped in from another row. A managed data key seals the
+  record, and a foreign key from `(ring, key_version)` keeps that key until no row uses it. Rotated and
+  revoked rows drop their tokens.
 - Refresh locks the row, rotates it and runs in a detached task, so a dropped request cannot lose a
   token the IdP already rotated. An old secret inside the successor's 10-second `GRACE_WINDOW` gets
   the successor's grace access token and no new cookie. If the successor was never presented, the

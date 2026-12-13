@@ -13,7 +13,7 @@ The paths below are those of a product rendered with
 ### Cross-tenant and invalid-token suites
 
 `backend/tests/conformance.rs` has the test `item_routes_deny_other_tenants_and_invalid_tokens`.
-It seeds an item as Alice, then runs two `baukit_test` suites over the product's OpenAPI document
+It seeds an item as Alice, then runs three `baukit_test` suites over the product's OpenAPI document
 against the composed router:
 
 - `assert_cross_tenant_denied` calls every operation as Bob with Alice's ids. Each operation with a
@@ -23,13 +23,27 @@ against the composed router:
   expects 401: missing, expired, other audience, unknown key, `alg: none`, wrong issuer, not yet
   valid, HS256 keyed with the public JWK, random `kid`, a duplicate `Authorization` header and a
   `Basic` header. It also sends one valid token per operation, which must not get 401.
+- `assert_permission_table` compares what each caller gets from each operation with
+  `backend/tests/support/permissions.rs`: allowed, 401, 403 or 404. The callers are anonymous and the
+  owner, plus an organization member in a platform product.
 
 A new route with a path parameter and no fixture value fails the cross-tenant suite until the
 test names a value or an exclusion with a reason. An operation documented without security fails
-the auth suite until the case declares it with `.public(method, path, reason)`. The test is marked
+the auth suite until the case declares it with `.public(method, path, reason)`. A new operation
+without a row in `permissions.rs` fails, and so does a row for an operation you removed. The test is marked
 `#[ignore = "requires Docker PostgreSQL"]`, so it runs with `cargo test -- --include-ignored`.
 
-The [`baukit-test` README](../../rust/crates/baukit-test/README.md) documents both suites.
+The [`baukit-test` README](../../rust/crates/baukit-test/README.md) documents all three suites.
+
+### Settings that turn a check off
+
+`ConfigLoader` refuses to start in staging and production while a product setting whose name starts
+with `allow_` is true, such as `suite.allow_loopback`, `suite.allow_dev_scheme` or
+`platform_hub.allow_local_http`. `config_loader` in `crates/<product>-bin/src/config.rs` lists the
+exceptions with a reason. The template has one, `auth.allow_missing_azp`, in products with a mobile
+app. The snapshots in `backend/tests/snapshots/` show every setting per environment, so a default that
+turns weaker is a diff in review. See
+[the backend guide](backend.md#configuration).
 
 ### Composed-router tests
 
@@ -42,6 +56,7 @@ The [`baukit-test` README](../../rust/crates/baukit-test/README.md) documents bo
   binary serves it.
 - `auth_order.rs`: the IP limiter runs before token verification, so junk bearers cannot buy
   verifier work.
+- `operator_routes.rs`: the public API answers 404 on the log level, key rotation and requeue routes.
 - `router_proptest.rs`: random requests never succeed on secured paths, never return a 5xx and
   always carry the security headers.
 
@@ -67,7 +82,8 @@ CI runs `baukit check ... patterns ... fuzz-lockfile security security-txt --roo
   bin crate merges a router without `rate_limited(`, `protect_routes(` or
   `baukit_ratelimit::layers(`, when `opsService.type` in any YAML file is not `ClusterIP`, and
   when a config lists a `null` CORS origin or a plain `http` one outside a file whose path
-  contains `local`.
+  contains `local`. It also checks manifests, image builds and the access probes, as the next sections
+  describe.
 - `proofs` fails when a proof header names a function or a mutant text that is gone, when a Kani
   harness does not call the function it guards, and when a product has more proofs than
   [its caps](#a-proof-for-the-critical-kernels).
@@ -76,9 +92,97 @@ CI runs `baukit check ... patterns ... fuzz-lockfile security security-txt --roo
   section 2.5.5), and when a product whose `baukit.toml` enables `backend`, `web` or `pwa` has no
   `security.txt` at all.
 
-The owner-in-WHERE rule, `rust-sql-unscoped-by-id`, has severity `hint`. `baukit check` prints it
-only with `--verbose` and never fails on it. The cross-tenant suite is the check that catches a
-query filtered by id alone.
+### Secrets, tokens and database URLs in manifests
+
+`security` reads the product's YAML files, Helm templates and kustomize patches included, and fails on:
+
+- A variable with `valueFrom.secretKeyRef`, an `envFrom` entry with `secretRef`, and
+  `secretDelivery: env`. Every child process inherits the environment, and a rotation needs a restart.
+  Mount the Secret as a file.
+- `subPath` on a volume that holds a Secret. The kubelet never updates such a mount, so the process keeps
+  the old secret. Mount the directory. The rule needs the volume and the mount in one YAML document, or
+  the chart's volume name `baukit-secrets`.
+- A projected `serviceAccountToken` without `audience`, or with `expirationSeconds` above 3600. Without
+  an audience the token also opens the API server. A volume that also projects `kube-root-ca.crt` is for
+  the API server, so it may leave the audience out.
+- A `postgres://` or `postgresql://` URL without `sslmode=verify-full`, in YAML and TOML. `require` and
+  `verify-ca` fail too, because they accept a server with another name. Loopback hosts pass, and so do
+  compose files, CI workflows, files with `local` in their path, and YAML documents that set the product's
+  environment to `local`. The rule cannot read a URL in an encrypted Secret, so check that one yourself.
+
+Directories named `tests`, `test`, `testdata`, `fixtures`, `e2e`, `smoke`, `benches` or `examples` are
+skipped. So is a YAML file that does not parse after the Helm actions are removed.
+
+Some programs read a secret only from the environment, such as a proxy that calls `getenv`. List the
+manifest in `baukit-check.toml` with the reason:
+
+```toml
+[security.env-secrets]
+"deploy/media-proxy.yaml" = "The proxy reads its signing key with getenv."
+```
+
+The key is the path from the repository root. An entry without a reason fails, and so does one for a file
+that no longer passes a secret that way. The other findings have no exception.
+
+### Cargo settings in image builds
+
+Cargo reads `.cargo/config.toml` from the directory it runs in and the directories above it, not from the
+directory of `--manifest-path`. `security` follows `WORKDIR`, `COPY` and `cd` through the stages of each
+Dockerfile, the generated one included, and fails when the manifest has settings that Cargo does not
+read there. Run `cd tool && cargo build` instead of `cargo build --manifest-path tool/Cargo.toml`.
+
+### Access probes are required
+
+For a product with `[capabilities] auth` in `baukit.toml`, `security` reads the OpenAPI document and fails
+when:
+
+- a signed-in route has an id in its path, and no Rust code calls `assert_cross_tenant_denied`
+- a route needs sign-in, and no Rust code calls `assert_auth_negative_suite`
+
+The `check_` variants of both count as well. `assert_permission_table` is optional and replaces neither.
+[ADR 0013](../adr/0013-code-rules-enforced-by-baukit-check.md#which-access-probes-the-check-requires)
+compares the three. [The migration page](../migrations/security-check-rules.md) shows how to add the
+probes to an existing product.
+
+### Tables without an owner
+
+`rust-sql-unscoped-by-id` fails `baukit check patterns` when a function takes an id, takes no owner and
+runs a `SELECT` or `DELETE` with `WHERE id = $1` as its only filter. Take the owner and write
+`WHERE owner_id = $1 AND id = $2`.
+
+Some tables have no owner: a catalog that every account reads, or a queue that only the worker reads.
+List them in `baukit-check.toml` with the reason:
+
+```toml
+[patterns.global-tables]
+countries = "Reference data that every account reads."
+revocation_queue = "Only the worker reads it, with the id from the job it runs."
+```
+
+The reason says why no caller can reach the row of another owner. The check fails on an entry without a
+reason and on an entry that no query needs. The entry exempts every query on the table, so do not list a
+table with an owner column because one query is safe. Put `// ast-grep-ignore: rust-sql-unscoped-by-id --
+<reason>` on that query instead.
+
+The rule does not see an `UPDATE`, a `FOR UPDATE` lock, SQL in a constant or a function that takes the
+owner and leaves it out of the query. The cross-tenant suite covers those.
+
+### The email claim
+
+Some identity providers accept a sign-up with an address the person does not own. The token then carries
+`email` with `email_verified` false. `rust-email-claim-unverified` fails when a function reads the `email`
+claim and never reads `email_verified`. Select both with `ClaimMapping::profile_claims` and keep the address only when
+the second one is true:
+
+```rust
+fn verified_email(principal: &Principal) -> Option<&str> {
+    let verified = principal.profile_claim("email_verified").and_then(ProfileClaim::as_bool);
+    principal.profile_claim("email").filter(|_| verified == Some(true))?.as_str()
+}
+```
+
+The rule knows the claims of a `Principal`. It does not see a product that decodes a token or a userinfo
+response itself.
 
 ### Vulnerability disclosure
 
@@ -131,7 +235,11 @@ The ops listener serves metrics and admin endpoints on its own port, see
 Repository queries on tenant data take the owner and the id together:
 `WHERE owner_id = $1 AND id = $2`. When you add a route that takes an id, add its path parameter
 to the `OperationFixtures` in `conformance.rs` with a value the first principal owns, and a body
-with `.body(method, path, json)` for writes. If the route acts only on the caller, exclude it
+with `.body(method, path, json)` for writes. The permission table sends the same values. Add the
+operation's row to `tests/support/permissions.rs` with what each caller gets, above the rows that
+delete the item or the account. A caller counts as allowed only when the route answers 2xx, so the
+body has to be valid. A product with personal tokens adds a caller to `CALLERS`, and the compiler then
+asks for its outcome in every row. If the route acts only on the caller, exclude it
 with a reason, as the template does for `DELETE /me`. Organization routes need a second run with
 two organizations.
 
@@ -305,6 +413,7 @@ mean none exists.
 | ErasureSaga | an erasure completes while product rows survive (F-40), and a lock-free admission lets a fenced session write (F-42) |
 | ClientAccountSwitch | an erase signal deletes another account's partition (F-38), a push carries another subject's token (F-53), and a push leaves after erasure (F-54) |
 | MembershipCache | a Billing member passes a Member check, and a removed member stays cached after the removal event |
+| KeyRotation | designs that were rejected before the code was written: without the foreign key a row loses its data key, and without a database read on a cache miss an instance cannot open a new row |
 | SuiteLink, SuiteInbox | no `_current` config, only the fixed design |
 
 Each model checks small constants, such as three tabs or two replicas. A model is an abstraction,
@@ -364,6 +473,7 @@ These come from the known gaps in [verification targets](../verification.md#know
 - [ADR 0015: request admission](../adr/0015-request-admission.md)
 - [ADR 0016: outbound HTTP through egress](../adr/0016-outbound-http-through-egress.md)
 - [ADR 0017: identity providers and bearer verification](../adr/0017-identity-providers-and-bearer-verification.md)
+- [Managed data keys](../migrations/managed-data-keys.md)
 - [ADR 0018: credential vault records](../adr/0018-credential-vault-records.md)
 - [ADR 0027: verification strategy](../adr/0027-verification-strategy.md)
 - [Migration: security suites and composed API](../migrations/security-suites-and-composed-api.md)

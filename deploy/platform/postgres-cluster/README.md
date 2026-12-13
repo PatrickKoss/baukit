@@ -15,9 +15,9 @@ only the catalog. CNPG manages its own data directory and PVC mounts; the
 Docker Official Image mount convention does not apply here. Recreate local
 clusters and PVCs when switching major versions.
 
-18.7 is the newest PostgreSQL release with a `system-trixie` image. PostgreSQL 19
-has only `19rc2` tags on `ghcr.io/cloudnative-pg/postgresql` (checked
-2026-11-15), so the major stays at 18. Moving to 19 once it is GA is a separate
+18.7 is the newest PostgreSQL 18 release with a `system-trixie` image. CNPG 1.31
+uses PostgreSQL 19 for new clusters that name no image; the catalog and the
+operator's `POSTGRES_IMAGE_NAME` keep the major at 18. Moving to 19 is a separate
 migration: add a `major: 19` catalog entry, then upgrade the cluster with CNPG's
 offline in-place major upgrade or a new cluster imported from the old one.
 
@@ -117,6 +117,24 @@ client sees its error; the pooler only cuts a server that stopped answering.
 `idle_transaction_timeout` 60 s matches `idle_in_transaction_session_timeout`.
 Keycloak connects directly and keeps its own timeouts.
 
+### No client certificates through the pooler
+
+Apps keep logging in to the pooler with a password. PgBouncer 1.26.1 does accept a
+client certificate and rejects one whose common name is not the requested role, but
+it cannot prove that identity to PostgreSQL. It opens its own server connection, and
+with the SCRAM hash that `auth_query` returns the server login fails with `wrong
+password type`. The variants in which a shared pooler worked all give the pooler a
+login as any tenant: MD5 hashes, which are enough to log in and which PostgreSQL is
+removing, a file with every tenant's clear-text password, which the CNPG `Pooler`
+cannot mount, or a `pg_ident.conf` map from the pooler's certificate to every tenant
+role. With that map, the pooler's key alone opened a direct session as a tenant. Only
+one pooler per tenant avoids this. Its `serverTLSSecret` holds that tenant's
+certificate and its `authQuery` returns no password. In a container test with the
+configuration CNPG renders, it served its own tenant and refused every other
+certificate, and its key could not log in as another tenant. That costs a `Pooler`
+per tenant, so use client certificates only on direct connections to
+`postgres-cluster-rw`.
+
 ## Synchronous replication
 
 An overlay with two or more instances sets
@@ -126,7 +144,7 @@ for one standby to flush it, so a failover does not lose acknowledged writes.
 With `preferred`, CNPG drops the standby from `synchronous_standby_names` while
 it is unavailable, so the primary keeps accepting writes instead of blocking;
 those commits are async until the standby is back. `required` would block
-writes instead. Both fields exist in the CNPG 1.30.2 `Cluster` CRD pinned in
+writes instead. Both fields exist in the CNPG 1.31.0 `Cluster` CRD pinned in
 `deploy/platform/cnpg`.
 
 ## Node drains and PodDisruptionBudgets
@@ -164,15 +182,26 @@ The initial `Cluster.spec.bootstrap.initdb` pair encodes the convention as the
 placeholder database `product`, owner `product_owner`, and overlay-owned
 `product-db-credentials` Secret. For every subsequent product, copy
 `product-database.example.yaml` into the overlay and create two `DatabaseRole`
-objects plus one `Database`. Standalone `DatabaseRole` resources are the CNPG 1.30
+objects plus one `Database`. Standalone `DatabaseRole` resources are CNPG's
 GitOps-oriented role API; retain policies keep deleting a Kubernetes object from
 silently deleting a production role or database. Application migrations still
 own schemas and tables.
 
-Postgres grants `CONNECT` on every database to `PUBLIC`, and CNPG's default
-`pg_hba` admits every role to every database, so without more a product owner
-could log in to another product's database and to `postgres`. The Cluster adds
-two `pg_hba` lines ahead of CNPG's final `host all all all scram-sha-256`:
+Two layers keep a product owner out of another product's database and out of
+`postgres`. Since 1.31, CNPG revokes `CONNECT` from `PUBLIC` on `postgres`,
+`template1`, the initial application database and every database a `Database`
+object creates, so only the owner, superusers and the roles granted `CONNECT` can
+connect. Grant it to any other role under `permissions.connect` of the `Database`.
+CNPG leaves existing and restored databases alone, so one created before 1.31
+still admits `PUBLIC`. To close such a database, list a grant for
+`cnpg_metrics_exporter` and then a `revoke` for `public` under
+`permissions.connect`. To close `postgres`, which a `Database` cannot manage,
+first grant `CONNECT` on it to `streaming_replica`, `cnpg_pooler_pgbouncer` and
+`cnpg_metrics_exporter` as the superuser.
+
+The second layer is `pg_hba`, which covers databases of every age. CNPG's default
+admits every role to every database, so the Cluster adds two `pg_hba` lines ahead
+of CNPG's final `host all all all scram-sha-256`:
 
 ```text
 host samerole +baukit_tenants all scram-sha-256
@@ -184,8 +213,8 @@ database name equals a role it belongs to, and is rejected everywhere else.
 That is why the example creates a `NOLOGIN` role named like the database and
 lists both it and `baukit_tenants` in the owner's `inRoles`. An owner without
 `baukit_tenants` falls through to CNPG's default line and reaches every
-database, so consumers should check the pair in CI. The bootstrap
-`product_owner`, `keycloak_owner`, `streaming_replica` and the local `postgres`
+database that still admits `PUBLIC`, so consumers should check the pair in CI.
+The bootstrap `product_owner`, `keycloak_owner`, `streaming_replica` and the local `postgres`
 superuser are not tenants and keep their access. CNPG reloads `pg_hba` without
 a restart.
 
@@ -211,8 +240,9 @@ that a restored cluster turns `Ready`:
 4. A second container, `read-sentinel` (the pinned CNPG Postgres image), reads
    the sentinel back over the network. Once the cluster is `Ready`,
    `restore-test` writes the host `postgres-cluster-restore-test-rw` to the
-   shared `emptyDir`. `read-sentinel` retries `select 1` for up to
-   `WAIT_SECONDS` (300) and then queries the row. The restored cluster carries
+   shared `emptyDir`. `read-sentinel` queries the row and retries a lost
+   connection for up to `WAIT_SECONDS` (300), because CNPG replaces the restored
+   pod once after `Ready` to drop the Barman sidecar. The restored cluster carries
    the source's roles, so it logs in as the product owner with the password from
    `product-db-credentials`, which reaches psql through the environment, not the
    command line. It writes the token back to the `emptyDir`, or the reason it

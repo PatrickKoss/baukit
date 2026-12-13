@@ -1,5 +1,6 @@
 use std::{fmt, str::FromStr};
 
+use baukit_core::limits::check_no_nul;
 use serde::{Deserialize, Serialize};
 
 use crate::{DataSubjectRequest, Limits, codes};
@@ -19,6 +20,9 @@ pub enum ValidationError {
     /// Identifier is empty after normalization.
     #[error("data subject identifier is empty")]
     IdentifierEmpty,
+    /// Identifier contains a NUL character, which a PostgreSQL lookup cannot take.
+    #[error("data subject identifier contains a NUL character")]
+    IdentifierNul,
     /// Phone is not a plus followed by 8 to 15 ASCII digits.
     #[error("invalid data subject phone identifier")]
     Phone,
@@ -239,7 +243,8 @@ pub fn validate_idempotency_key(value: Option<&str>) -> Result<(), ValidationErr
 /// [`ValidationError::UnsupportedIdentifierType`] for a type not in `supported_types`,
 /// [`ValidationError::IdentifierLength`] for a value over the limit before or after
 /// normalization, [`ValidationError::Phone`] for a phone that is not `+` and 8 to 15 digits,
-/// and [`ValidationError::IdentifierEmpty`] for a value that normalizes to empty.
+/// [`ValidationError::IdentifierEmpty`] for a value that normalizes to empty, and
+/// [`ValidationError::IdentifierNul`] for a value with a NUL character.
 pub fn normalize_request(
     request: &DataSubjectRequest,
     limits: &Limits,
@@ -278,6 +283,7 @@ pub fn normalize_request(
             if value.is_empty() {
                 return Err(ValidationError::IdentifierEmpty);
             }
+            check_no_nul(&value).map_err(|_| ValidationError::IdentifierNul)?;
             if value.len() > limits.max_identifier_length {
                 return Err(ValidationError::IdentifierLength);
             }

@@ -1,4 +1,4 @@
-# The Role CNPG 1.30.2 builds in pkg/specs/roles.go CreateRole for Cluster db in namespace shop,
+# The Role CNPG 1.31.0 builds in pkg/specs/roles.go CreateRole for Cluster db in namespace shop,
 # owned through SetInheritedDataAndOwnership (utils.SetAsOwnedBy, controller true).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

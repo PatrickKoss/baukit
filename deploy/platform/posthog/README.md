@@ -122,6 +122,15 @@ An overlay that sets `ingress.enabled` must also set `ingress.secretName` and a
 cert-manager issuer. The `require-ingress-tls` policy refuses an Ingress whose
 host is not listed under `spec.tls`, and the HelmRelease then stays unready.
 
+ClickHouse 22.8 reads the memory limit of a container only from cgroup v1. On cgroup v2 it
+sees the memory of the node, so `posthog-clickhouse-config` sets the sizes by hand from the container
+limit: `max_server_memory_usage` is three quarters of it and `mark_cache_size` an eighth. The last
+quarter is for memory the server does not count, such as its binary and thread stacks. Over the cap
+a query fails with `Memory limit (total) exceeded` and the server stays up. Patch both values when you
+patch the limit; `scripts/test_platform_manifests.py` fails when they disagree in this base. The
+`metric_log`, `asynchronous_metric_log` and `trace_log` tables are off, because their background writes
+and merges use that memory and PostHog reads only `system.query_log`.
+
 The resource settings are the measured low-traffic local envelope documented
 by the consuming overlay. Re-measure before using this base on another node or
 enabling excluded PostHog products. PostgreSQL, ClickHouse, Redpanda, and

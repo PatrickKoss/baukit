@@ -3,6 +3,8 @@ use crate::domain::{
     SuiteDataError,
 };
 use baukit_config::{Validate, ValidationError, ValidationErrors};
+#[cfg(feature = "runtime")]
+use baukit_credential_vault::managed::{ManagedKeys, PostgresKeyRingStore};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 
@@ -71,22 +73,22 @@ impl SuiteConfig {
     /// # Errors
     ///
     /// Returns `ValidationErrors` when a field fails validation, the peer registry is invalid, or peers
-    /// are configured without a credential cipher.
+    /// are configured without managed data keys.
     #[cfg(feature = "runtime")]
     pub fn validate_for(
         &self,
         own_app: &str,
         peers_json: &str,
-        cipher: Option<&baukit_credential_vault::CredentialCipher>,
+        keys: Option<&ManagedKeys<PostgresKeyRingStore>>,
     ) -> Result<(), ValidationErrors> {
         self.validate()?;
         let registry = self.registry(own_app, peers_json).map_err(|error| {
             ValidationErrors::new(vec![ValidationError::new("suite", error.to_string())])
         })?;
-        if !registry.standalone() && cipher.is_none() {
+        if !registry.standalone() && keys.is_none() {
             return Err(ValidationErrors::new(vec![ValidationError::new(
                 "suite",
-                "Suite mode requires a credential cipher",
+                "Suite mode requires managed data keys",
             )]));
         }
         Ok(())
@@ -440,7 +442,7 @@ mod tests {
         assert!(!defaults.allow_loopback);
     }
     #[test]
-    fn settings_reject_invalid_identity_and_replay_and_require_active_cipher() {
+    fn settings_reject_invalid_identity_and_replay_and_require_data_keys() {
         for days in [366, u32::MAX] {
             assert!(
                 SuiteConfig {

@@ -6,7 +6,7 @@ Rendered from baukit.toml, data-inventory.toml, deploy/values.yaml, the NetworkP
 
 ## Gaps
 
-- Clerk (identity provider) has no `[egress.*]` entry in data-inventory.toml: role and location TODO.
+- Clerk (identity provider) has no `[egress.*]` entry in data-inventory.toml: role, location and calling process TODO.
 
 ## Context view
 
@@ -19,8 +19,10 @@ flowchart LR
   operator -->|"operates"| p_shop
   r_clerk["Clerk<br/>TODO, TODO"]
   p_shop -->|"TODO"| r_clerk
+  r_ledger_cloud["Ledger Cloud<br/>processor, EU"]
+  p_shop -->|"book the day's orders"| r_ledger_cloud
   r_stripe["Stripe<br/>processor, US"]
-  p_shop -->|"charge the card<br/>refund an order"| r_stripe
+  p_shop -->|"charge the card<br/>refund an order<br/>send the receipt"| r_stripe
 ```
 
 ## Container view
@@ -40,14 +42,16 @@ flowchart LR
   end
   subgraph z_external_services["External services"]
     c_clerk["Clerk"]
+    c_ledger_cloud["Ledger Cloud"]
     c_stripe["Stripe"]
   end
   c_mobile_app -->|"HTTPS<br/>bearer token"| c_api
   c_api -->|"PostgreSQL TCP 5432<br/>app role"| c_postgresql
   c_worker -->|"PostgreSQL TCP 5432<br/>app role"| c_postgresql
   c_migration_job -->|"PostgreSQL TCP 5432<br/>owner role"| c_postgresql
-  c_api -->|"HTTPS via baukit-egress<br/>outbound allowlist"| c_clerk
+  c_worker -->|"HTTPS via baukit-egress<br/>outbound allowlist"| c_ledger_cloud
   c_api -->|"HTTPS via baukit-egress<br/>outbound allowlist"| c_stripe
+  c_worker -->|"HTTPS via baukit-egress<br/>outbound allowlist"| c_stripe
 ```
 
 ## Data flows
@@ -58,8 +62,9 @@ flowchart LR
 | API → PostgreSQL (PostgreSQL TCP 5432) | contact, purchase, user-id | app role | BK-09 |
 | Worker → PostgreSQL (PostgreSQL TCP 5432) | contact, purchase, user-id | app role | BK-09 |
 | Migration job → PostgreSQL (PostgreSQL TCP 5432) | none | owner role | BK-11 |
-| API → Clerk (HTTPS via baukit-egress) | none | outbound allowlist | BK-10 |
-| API → Stripe (HTTPS via baukit-egress) | purchase, user-id | outbound allowlist | BK-10 |
+| Worker → Ledger Cloud (HTTPS via baukit-egress) | purchase | outbound allowlist | BK-10 |
+| API → Stripe (HTTPS via baukit-egress) | contact, purchase, user-id | outbound allowlist | BK-10 |
+| Worker → Stripe (HTTPS via baukit-egress) | purchase | outbound allowlist | BK-10 |
 
 ## Hosts
 

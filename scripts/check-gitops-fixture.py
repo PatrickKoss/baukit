@@ -263,34 +263,42 @@ def rendered_setting(env: list[dict], suffix: str, want: object) -> object:
     return value
 
 
-def credential_keys_source(deployment: dict) -> dict | None:
-    """The Secret name and key behind the mounted browser-session keyring file."""
+def redis_mode(values: dict) -> str | None:
+    return values.get("backing", {}).get("redis", {}).get("mode")
+
+
+def root_key_source(deployment: dict) -> dict | None:
+    """The Secret name and key behind the mounted root key of the data keys."""
     for volume in deployment["spec"]["template"]["spec"].get("volumes", []):
         for source in volume.get("projected", {}).get("sources", []):
             secret = source.get("secret", {})
             for item in secret.get("items", []):
-                if item["path"].endswith("__AUTH__BROWSER_SESSION__CREDENTIAL_KEYS"):
+                if item["path"].endswith("__DATA_KEYS__ROOT_KEY"):
                     return {"name": secret["name"], "key": item["key"]}
     return None
 
 
-def check_browser_session(
-    api: dict, values: dict, documents: list[dict], environment: str
+def check_root_key(
+    documents: list[dict], rendered: list[dict], manifest: dict, environment: str
 ) -> list[str]:
+    """The API and the worker of a product with sign-in do not start without the root key."""
+    if not manifest["capabilities"].get("auth"):
+        return []
+    app = manifest["app"]["name"]
     errors = []
-    if not values.get("backing", {}).get("redis", {}).get("mode"):
-        errors.append(f"{environment}: browser sessions need Redis, backing.redis.mode is unset")
-    source = credential_keys_source(api)
-    secret = source and find(documents, "Secret", source["name"])
-    if not secret or source["key"] not in secret.get("stringData", {}):
-        errors.append(
-            f"{environment}: the browser session keys come from {source}, not a Secret here"
-        )
+    for name in [f"{app}-api", f"{app}-worker"]:
+        deployment = find(rendered, "Deployment", name)
+        if deployment is None:
+            continue
+        source = root_key_source(deployment)
+        secret = source and find(documents, "Secret", source["name"])
+        if not secret or source["key"] not in secret.get("stringData", {}):
+            errors.append(f"{environment}: the root key of {name} is {source}, not a Secret here")
     return errors
 
 
 def check_api_origins(
-    documents: list[dict], values: dict, rendered: list[dict], manifest: dict, environment: str
+    values: dict, rendered: list[dict], manifest: dict, environment: str
 ) -> list[str]:
     if not manifest["capabilities"].get("web", False):
         return []
@@ -304,8 +312,8 @@ def check_api_origins(
         for suffix, want in expected_api_settings(manifest, values, environment).items()
         if (actual := rendered_setting(env, suffix, want)) != want
     ]
-    if uses_browser_sessions(values, manifest, environment):
-        errors.extend(check_browser_session(api, values, documents, environment))
+    if uses_browser_sessions(values, manifest, environment) and not redis_mode(values):
+        errors.append(f"{environment}: browser sessions need Redis, backing.redis.mode is unset")
     return errors
 
 
@@ -346,7 +354,8 @@ def check_environment(root: Path, manifest: dict, environment: str) -> tuple[lis
     }
     errors.extend(check_backends(list(routes.values()), services, environment))
     errors.extend(check_web(routes, values, rendered, manifest, environment))
-    errors.extend(check_api_origins(documents, values, rendered, manifest, environment))
+    errors.extend(check_api_origins(values, rendered, manifest, environment))
+    errors.extend(check_root_key(documents, rendered, manifest, environment))
     errors.extend(check_vendor_auth(values, manifest, environment))
     if canary:
         errors.extend(check_canary(app, rendered, environment, expected_host, listener))

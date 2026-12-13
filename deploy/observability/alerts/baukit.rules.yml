@@ -307,6 +307,125 @@ groups:
           description: '{{ $labels.kind }}!("{{ $labels.id }}") failed in {{ $labels.service }} in {{ $labels.namespace }} in the last 15 minutes. An invariant the code relies on did not hold.'
           runbook_url: RUNBOOK_BASE_URL/assertion-failed
 
+  - name: baukit-credential-alerts
+    rules:
+      - alert: BaukitSecretReloadRejected
+        expr: |
+          max by (product, service, environment, namespace) (
+            secret_reload_rejected{service!=""}
+          ) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: New secret files are rejected
+          description: '{{ $labels.service }} in {{ $labels.namespace }} has rejected its secret files for fifteen minutes and runs on the old values. A restart now fails.'
+          runbook_url: RUNBOOK_BASE_URL/secret-reload-rejected
+
+      - alert: BaukitCredentialExpiring
+        expr: |
+          min by (product, service, environment, namespace, credential) (
+            (credential_expiry_timestamp_seconds{service!=""} - time())
+            /
+            (credential_expiry_timestamp_seconds{service!=""} - credential_issued_timestamp_seconds{service!=""})
+          ) < 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: A loaded credential is about to expire
+          description: 'Credential {{ $labels.credential }} in {{ $labels.service }} in {{ $labels.namespace }} has {{ $value | humanizePercentage }} of its lifetime left and was not replaced. A negative value means that it has expired.'
+          runbook_url: RUNBOOK_BASE_URL/credential-expiring
+
+      - alert: BaukitDataKeyTooOld
+        expr: |
+          max by (product, service, environment, namespace, ring) (
+            data_key_age_seconds{service!=""}
+          ) > 100 * 86400
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: A data key was not rotated
+          description: 'The active key of ring {{ $labels.ring }} in {{ $labels.service }} in {{ $labels.namespace }} is {{ $value | humanizeDuration }} old. The loop replaces it after 90 days.'
+          runbook_url: RUNBOOK_BASE_URL/data-key-too-old
+
+      - alert: BaukitDataKeyRotationStuck
+        expr: |
+          max by (product, service, environment, namespace, ring) (
+            data_key_rotation_overdue_seconds{service!=""}
+          ) > 86400
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: A data key rotation does not finish
+          description: 'A step of the key rotation of ring {{ $labels.ring }} in {{ $labels.service }} in {{ $labels.namespace }} is {{ $value | humanizeDuration }} past its due time.'
+          runbook_url: RUNBOOK_BASE_URL/data-key-rotation-stuck
+
+      - alert: BaukitDataKeyUnopenable
+        expr: |
+          max by (product, service, environment, namespace, ring) (
+            data_key_unopenable_rows{service!=""}
+          ) > 0
+          or
+          max by (product, service, environment, namespace, ring) (
+            data_key_unopenable_keys{service!=""}
+          ) > 0
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: Sealed data does not open
+          description: 'Ring {{ $labels.ring }} in {{ $labels.service }} in {{ $labels.namespace }} has had rows or data keys that do not open for fifteen minutes. Reads of that data fail.'
+          runbook_url: RUNBOOK_BASE_URL/data-key-unopenable
+
+      - alert: BaukitRootKeyTooOld
+        expr: |
+          max by (product, service, environment, namespace) (
+            data_key_root_key_age_seconds{service!=""}
+          ) > 365 * 86400
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: The root key is due for replacement
+          description: 'The same root key has wrapped data keys of {{ $labels.service }} in {{ $labels.namespace }} for {{ $value | humanizeDuration }}. Replace it once a year.'
+          runbook_url: RUNBOOK_BASE_URL/root-key
+
+      - alert: BaukitIdentityProviderUnavailable
+        expr: |
+          min by (product, service, environment, namespace) (
+            readiness_check_status{service!="", check="identity_provider_probe"}
+          ) == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: The identity provider does not accept the service
+          description: 'For ten minutes, the identity provider has refused the account deletion credential of {{ $labels.service }} in {{ $labels.namespace }} or has not answered. Account deletions wait.'
+          runbook_url: RUNBOOK_BASE_URL/identity-provider-unavailable
+
+  - name: baukit-loop-alerts
+    rules:
+      - alert: BaukitBackgroundLoopStale
+        expr: |
+          max by (product, service, environment, namespace, loop) (
+            (
+              time() - background_loop_last_success_timestamp_seconds{service!=""}
+              or
+              time() - background_loop_started_timestamp_seconds{service!=""}
+            )
+            > 3 * background_loop_interval_seconds{service!=""} + 300
+          )
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: A background loop stopped succeeding
+          description: 'Loop {{ $labels.loop }} in {{ $labels.service }} in {{ $labels.namespace }} last succeeded {{ $value | humanizeDuration }} ago, or has run that long without a success.'
+          runbook_url: RUNBOOK_BASE_URL/background-loop-stale
+
   - name: baukit-egress-alerts
     rules:
       - alert: BaukitEgressErrorRatioHigh

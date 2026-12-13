@@ -1,10 +1,14 @@
 #![cfg(test)]
 #![cfg(feature = "api-providers")]
-use baukit_config::Secret;
+use baukit_config::{
+    BaukitConfig, ConfigLoader, Environment, LiveSecret, PollOutcome, Secret, Validate,
+    ValidationErrors,
+};
 use baukit_erasure::{
     ApiDeletionConfig, ClerkAccountDeleter, DynIdentityAccountDeleter, IdentityAccountDeleter,
     IdentityDeletionError, IdentityRetention, WorkOsAccountDeleter,
 };
+use serde::{Deserialize, Serialize};
 use std::{error::Error, sync::Arc, time::Duration};
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -21,7 +25,7 @@ struct DeletionCase {
 fn deleters(base: &str) -> Result<[DeletionCase; 2], IdentityDeletionError> {
     let config = ApiDeletionConfig {
         base_url: base.into(),
-        api_key: Secret::new("private-key".into()),
+        api_key: LiveSecret::fixed(Secret::new("private-key".into())),
         allow_local_http: true,
     };
     Ok([
@@ -85,7 +89,7 @@ async fn deletion_is_authenticated_idempotent_and_classifies_failures() -> Resul
             (204, Ok(())),
             (429, Err(IdentityDeletionError::Retryable)),
             (503, Err(IdentityDeletionError::Retryable)),
-            (401, Err(IdentityDeletionError::Permanent)),
+            (401, Err(IdentityDeletionError::Retryable)),
             (403, Err(IdentityDeletionError::Permanent)),
         ] {
             server.reset().await;
@@ -150,10 +154,54 @@ fn rejects_insecure_urls_and_redacts_keys() {
     }
     let config = ApiDeletionConfig {
         base_url: "https://api.example".into(),
-        api_key: Secret::new("private-key".into()),
+        api_key: LiveSecret::fixed(Secret::new("private-key".into())),
         allow_local_http: false,
     };
     assert!(!format!("{config:?}").contains("private-key"));
+}
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+struct Product {
+    #[serde(skip_serializing)]
+    api_key: Option<LiveSecret>,
+}
+
+impl Validate for Product {
+    fn validate(&self) -> Result<(), ValidationErrors> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_rotated_api_key_authenticates_the_next_request() -> Result<(), Box<dyn Error>> {
+    let directory = tempfile::TempDir::new()?;
+    let key_file = directory.path().join("DELETER__API_KEY");
+    std::fs::write(&key_file, "old-key")?;
+    let (config, reloader): (BaukitConfig<Product>, _) =
+        ConfigLoader::new("deleter", Environment::Production)?
+            .secrets_dir(directory.path())
+            .load_reloadable()?;
+    let server = MockServer::start().await;
+    let deleter = ClerkAccountDeleter::new(ApiDeletionConfig {
+        base_url: server.uri(),
+        api_key: config.product.api_key.ok_or("no API key")?,
+        allow_local_http: true,
+    })?;
+    for key in ["old-key", "new-key"] {
+        std::fs::write(&key_file, key)?;
+        let changed = matches!(reloader.poll(), PollOutcome::Changed(_));
+        assert_eq!(changed, key == "new-key");
+        server.reset().await;
+        Mock::given(header("authorization", format!("Bearer {key}")))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(2)
+            .mount(&server)
+            .await;
+        deleter.probe().await?;
+        deleter.delete_account("user_123").await?;
+        server.verify().await;
+    }
+    Ok(())
 }
 
 #[path = "support/postgres_fixture.rs"]

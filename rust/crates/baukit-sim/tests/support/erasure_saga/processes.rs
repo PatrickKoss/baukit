@@ -11,11 +11,11 @@ use std::{
     time::Duration,
 };
 
-use baukit_config::Secret;
 use baukit_erasure::{
     ErasureError, ErasureOutcome, ErasureService, ErasureStore as _, IdentityAccountDeleter,
     IdentityDeletionError, IdentityDeletionHandler, IdentityRetention, MemoryErasureService,
     MemoryErasureStore, MemoryUnitOfWork, ProductErasure, observe_deletion_status,
+    test_support::started_memory_store,
 };
 use baukit_jobs::{
     ClaimedJob, JobCancellation, JobError, JobHandler as _, JobLease, MemoryJobStore,
@@ -26,7 +26,8 @@ use jiff::Timestamp;
 pub const SUBJECT: &str = "alice";
 pub const MAX_ATTEMPTS: u32 = 2;
 const PROVIDER: &str = "sim";
-const HASH_KEY: &str = "simulation-key-with-at-least-32-bytes";
+/// More yields than the first key of a ring takes.
+const START_POLLS: usize = 100;
 const INLINE_TIMEOUT: Duration = Duration::from_secs(30);
 const OUTAGE: Duration = Duration::from_secs(10);
 
@@ -35,7 +36,11 @@ pub type Rows = Shared<BTreeSet<i64>>;
 type Process<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
 pub fn store(jobs: MemoryJobStore, clock: SimClock) -> Result<Store, ErasureError> {
-    Ok(MemoryErasureStore::new(jobs, Secret::new(HASH_KEY.into()))?.with_clock(clock))
+    let mut started = process(started_memory_store(jobs));
+    let store = (0..START_POLLS)
+        .find_map(|_| poll(&mut started))
+        .ok_or(ErasureError::Configuration)??;
+    Ok(store.with_clock(clock))
 }
 
 /// The idempotency key with number `key`.

@@ -77,6 +77,10 @@ printf '%s\n' 'CREATE TABLE example (id bigint);' > "$case_repository/$migration
 git -C "$case_repository" add "$migration_path"
 expect_failure "$migration_path" "$case_repository" "$case_base"
 
+create_repository uncommitted_delete
+rm "$case_repository/$migration_path"
+expect_failure "$migration_path" "$case_repository" "$case_base"
+
 create_repository untracked
 printf '%s\n' 'CREATE TABLE another_example (id integer);' \
   > "$case_repository/backend/migrations/20260102000000_another_example.sql"

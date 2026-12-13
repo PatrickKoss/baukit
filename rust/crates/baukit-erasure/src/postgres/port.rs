@@ -2,13 +2,12 @@ use baukit_audit::{AuditAction, AuditError, TransactionalAuditEvents};
 use baukit_core::clock::Clock;
 use baukit_jobs::{JobLease, NewJob, PostgresJobStore};
 use jiff::Timestamp;
-use jiff_sqlx::ToSqlx;
 use serde_json::Value;
 use sqlx::{PgConnection, Postgres, Transaction};
 use uuid::Uuid;
 
-use super::{PostgresErasureStore, REJECTED_SESSION_SQL};
-use crate::hash::KEY_DOMAIN;
+use super::{PostgresErasureStore, SNAPSHOT_SQL, lock_value};
+use crate::hash::{KEY_DOMAIN, SUBJECT_DOMAIN, active_hash, every_hash};
 use crate::port::{ErasureAudit, ErasureStore, KeyReceipt, SagaStep};
 use crate::{ErasureError, ErasureOutcome};
 
@@ -52,13 +51,14 @@ impl<C: Clock> PostgresErasureStore<C> {
         subject: &str,
         key: &str,
     ) -> Result<Option<KeyReceipt>, ErasureError> {
+        let keys = self.opened_keys(connection).await?;
         let previous: Option<(Vec<u8>, Value)> = sqlx::query_as(
             "SELECT subject_hash, response FROM erasure_operations WHERE key_hash = ANY($1)",
         )
-        .bind(self.keys.hashes(KEY_DOMAIN, key))
+        .bind(every_hash(&keys, KEY_DOMAIN, key))
         .fetch_optional(connection)
         .await?;
-        let subject_hashes = self.subject_hashes(subject);
+        let subject_hashes = every_hash(&keys, SUBJECT_DOMAIN, subject);
         Ok(previous.map(|(owner, response)| KeyReceipt {
             same_subject: subject_hashes.contains(&owner),
             response,
@@ -83,7 +83,7 @@ impl<C: Clock> ErasureStore for PostgresErasureStore<C> {
     }
 
     async fn lock_key(&self, work: &mut PgUnitOfWork, key: &str) -> Result<(), ErasureError> {
-        Ok(super::lock_all(work.connection(), &self.keys.hashes(KEY_DOMAIN, key)).await?)
+        lock_value(work.connection(), KEY_DOMAIN, key).await
     }
 
     async fn receipt_for_key(
@@ -100,8 +100,10 @@ impl<C: Clock> ErasureStore for PostgresErasureStore<C> {
         subject: &str,
         key: &str,
     ) -> Result<Option<KeyReceipt>, ErasureError> {
-        let mut connection = self.pool.acquire().await?;
-        self.find_receipt(&mut connection, subject, key).await
+        let mut snapshot = self.pool.begin_with(SNAPSHOT_SQL).await?;
+        let receipt = self.find_receipt(&mut snapshot, subject, key).await?;
+        snapshot.commit().await?;
+        Ok(receipt)
     }
 
     async fn guard(
@@ -118,11 +120,7 @@ impl<C: Clock> ErasureStore for PostgresErasureStore<C> {
         subject: &str,
         authenticated_at: Option<Timestamp>,
     ) -> Result<bool, ErasureError> {
-        Ok(sqlx::query_scalar(REJECTED_SESSION_SQL)
-            .bind(self.subject_hashes(subject))
-            .bind(authenticated_at.map(ToSqlx::to_sqlx))
-            .fetch_one(&self.pool)
-            .await?)
+        Self::is_fenced(self, subject, authenticated_at).await
     }
 
     async fn record_operation(
@@ -132,8 +130,10 @@ impl<C: Clock> ErasureStore for PostgresErasureStore<C> {
         key: &str,
         outcome: &ErasureOutcome,
     ) -> Result<(), ErasureError> {
-        let key_hash = self.keys.hash(KEY_DOMAIN, key);
-        self.insert_operation(work.connection(), subject, &key_hash, outcome)
+        let connection = work.connection();
+        let keys = self.opened_keys(connection).await?;
+        let key_hash = active_hash(&keys, KEY_DOMAIN, key)?;
+        self.insert_operation(connection, &keys, subject, &key_hash, outcome)
             .await
     }
 

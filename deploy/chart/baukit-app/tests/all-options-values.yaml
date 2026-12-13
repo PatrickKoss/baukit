@@ -1,8 +1,10 @@
 product: chart-options
 fullnameOverride: chart-options
 
-config:
-  secretDelivery: files
+serviceAccount:
+  projectedToken:
+    enabled: true
+    audience: https://identity.chart-options.example/realms/apps
 
 browserSession:
   enabled: true
@@ -10,9 +12,12 @@ browserSession:
   redirectUris: [https://app.chart-options.example/]
   postLogoutRedirectUri: https://app.chart-options.example/
   publicApiOrigin: https://api.chart-options.example
-  credentialKeysSecretRef:
-    name: chart-options-browser-session
-    key: keys
+
+dataKeys:
+  rootKeySecretRef:
+    name: chart-options-data-keys
+    key: current
+    previousKey: previous
 
 platform:
   receiverSecretRef:

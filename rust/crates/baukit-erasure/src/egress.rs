@@ -126,6 +126,7 @@ pub(crate) async fn status(
 }
 
 /// Sends `request` and returns the successful response.
+#[cfg(feature = "keycloak")]
 pub(crate) async fn success(
     client: &GuardedClient,
     request: EgressRequest,
@@ -136,7 +137,7 @@ pub(crate) async fn success(
         .map_err(|error| transport_error(&error))
 }
 
-fn transport_error(error: &EgressError) -> IdentityDeletionError {
+pub(crate) fn transport_error(error: &EgressError) -> IdentityDeletionError {
     match error {
         EgressError::Destination(_) | EgressError::BlockedAddress => {
             IdentityDeletionError::Permanent

@@ -58,11 +58,43 @@ pub enum Commands {
         #[command(subcommand)]
         command: ModelsCommand,
     },
+    /// Replace the root key of the data keys in a SOPS file, and see which root keys it holds.
+    Keys {
+        #[command(subcommand)]
+        command: KeysCommand,
+    },
     /// Read-only, redacted queries against Alertmanager, Prometheus, Loki and Tempo for triage.
     Observe(crate::observe::ObserveCommand),
     /// Render docs/architecture.md from the manifest, data inventory, deploy values, network
     /// policies, OpenAPI schema and models; exits 1 with `--check` when the file is stale.
     Architecture(ArchitectureCommand),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum KeysCommand {
+    /// Make a root key, move the current one to `previous`, and encrypt the file for its age recipients.
+    /// Needs `sops` and the private age key. Changes nothing while an earlier change is not merged.
+    New {
+        /// The SOPS file, such as deploy/gitops/testing/runtime-secret.enc.yaml.
+        file: PathBuf,
+        /// The git revision that is deployed. Default: origin/HEAD, else origin/main or origin/master.
+        #[arg(long)]
+        base: Option<String>,
+        /// Push a previous root key that differs from the current one out of the file.
+        #[arg(long)]
+        drop_previous: bool,
+    },
+    /// Show the age of the root keys and whether the previous one may go. Needs no private key.
+    Status {
+        /// The SOPS file, such as deploy/gitops/testing/runtime-secret.enc.yaml.
+        file: PathBuf,
+        /// The git revision that is deployed. Default: origin/HEAD, else origin/main or origin/master.
+        #[arg(long)]
+        base: Option<String>,
+        /// How many days the longest-lived database backup is kept.
+        #[arg(long)]
+        backup_retention_days: Option<u32>,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -154,7 +186,7 @@ pub enum ModelsCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum PolicyCommand {
-    /// Render baukit-app with deploy/values.yaml and each deploy/gitops overlay, then run the
+    /// Render baukit-app with deploy/values.yaml, build each deploy/gitops overlay, then run the
     /// cluster policies and the bundle checks; exits 1 on findings, 2 on setup errors.
     Check(PolicyCheckCommand),
 }

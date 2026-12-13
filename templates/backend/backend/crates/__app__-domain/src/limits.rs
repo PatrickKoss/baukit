@@ -1,8 +1,9 @@
 use std::{collections::BTreeMap, sync::OnceLock};
 
 use baukit_core::limits::{
-    CompactJsonLimitError, InvalidLimitRange, LimitExceeded, LimitRangeError,
-    check_compact_json_utf8_bytes, check_measurement, check_trimmed_unicode_scalars,
+    CompactJsonLimitError, InvalidLimitRange, LimitExceeded, LimitRangeError, NulCharacter,
+    check_compact_json_utf8_bytes, check_json_no_nul, check_measurement, check_no_nul,
+    check_trimmed_unicode_scalars,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -177,6 +178,11 @@ pub enum LimitError {
     },
     #[error(transparent)]
     InvalidRange(#[from] InvalidLimitRange),
+    #[error("{field} {source}")]
+    NulCharacter {
+        field: &'static str,
+        source: NulCharacter,
+    },
     #[error("{field} could not be encoded as JSON")]
     JsonEncoding { field: &'static str },
     #[error(transparent)]
@@ -188,6 +194,7 @@ impl LimitError {
         match self {
             Self::Exceeded { reason, .. } => reason.as_str(),
             Self::OutOfRange { .. } => LimitReason::OutOfRange.as_str(),
+            Self::NulCharacter { .. } => "validation_failed",
             Self::InvalidRange(_) | Self::JsonEncoding { .. } | Self::PolicyUnavailable(_) => {
                 "internal"
             }
@@ -217,6 +224,9 @@ impl LimitError {
                 ("minimum".to_owned(), Value::from(minimum)),
                 ("maximum".to_owned(), Value::from(maximum)),
             ]),
+            Self::NulCharacter { field, source } => {
+                BTreeMap::from([(field.to_owned(), Value::from(source.to_string()))])
+            }
             Self::InvalidRange(_) | Self::JsonEncoding { .. } | Self::PolicyUnavailable(_) => {
                 BTreeMap::new()
             }
@@ -244,6 +254,7 @@ pub fn check_range(
 }
 
 pub fn check_text(field: &'static str, value: &str) -> Result<(), LimitError> {
+    check_no_nul(value).map_err(|source| LimitError::NulCharacter { field, source })?;
     map_limit_exceeded(
         field,
         LimitReason::TextTooLong,
@@ -252,6 +263,7 @@ pub fn check_text(field: &'static str, value: &str) -> Result<(), LimitError> {
 }
 
 pub fn check_json_document(field: &'static str, value: &Value) -> Result<(), LimitError> {
+    check_json_no_nul(value).map_err(|source| LimitError::NulCharacter { field, source })?;
     match check_compact_json_utf8_bytes(value, limits_policy()?.document.max_bytes) {
         Ok(_) => Ok(()),
         Err(CompactJsonLimitError::Limit(error)) => Err(LimitError::Exceeded {
@@ -364,6 +376,22 @@ mod tests {
                     fixture.bounds
                 );
             }
+        }
+    }
+
+    #[test]
+    fn nul_characters_name_the_field() {
+        let errors = [
+            check_text("title", "a\0b"),
+            check_json_document("title", &json!({"a": ["\0"]})),
+        ];
+        for error in errors {
+            let error = error.expect_err("NUL should be rejected");
+            assert_eq!(error.code(), "validation_failed");
+            assert_eq!(
+                serde_json::to_value(error.details()).expect("details should serialize"),
+                json!({"title": "must not contain a NUL character"})
+            );
         }
     }
 

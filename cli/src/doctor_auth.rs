@@ -63,7 +63,7 @@ fn validate_auth_config(
     if provider != AuthProvider::Oidc
         && let Some(mcp) = config.get("mcp")
         && (mcp.get("introspection_client_id").is_some()
-            || mcp.get("introspection_client_secret").is_some())
+            || mcp.get("introspection_client_auth").is_some())
     {
         failures.push(format!(
             "`{name}` does not support the generated Keycloak MCP introspection policy"

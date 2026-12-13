@@ -51,19 +51,22 @@ export async function expectInitialDialogFocus(dialog: Locator, name: string): P
   await expect(dialog.locator(':focus')).toHaveAccessibleName(name);
 }
 
-export async function openRoute(page: Page, path: string, authenticated = false): Promise<void> {
-  if (authenticated) {
-    const authentication = qaConfig.authentication;
-    if (authentication === undefined) {
-      throw new Error('This QA case requires authentication, but no authentication state exists.');
-    }
-    await page.addInitScript((entries) => {
-      for (const entry of entries) {
-        localStorage.setItem(entry.key, entry.value);
-      }
-    }, authentication.localStorage);
-    await stubApi(page, authentication.apiStubs);
+/** Installs the signed-in state. Routes registered after this call win over its stubs. */
+export async function installSession(page: Page): Promise<void> {
+  const authentication = qaConfig.authentication;
+  if (authentication === undefined) {
+    throw new Error('This QA case requires authentication, but no authentication state exists.');
   }
+  await page.addInitScript((entries) => {
+    for (const entry of entries) {
+      localStorage.setItem(entry.key, entry.value);
+    }
+  }, authentication.localStorage);
+  await stubApi(page, authentication.apiStubs);
+}
+
+export async function openRoute(page: Page, path: string, authenticated = false): Promise<void> {
+  if (authenticated) await installSession(page);
   await page.goto(path);
 }
 

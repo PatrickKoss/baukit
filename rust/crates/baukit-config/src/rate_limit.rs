@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -6,7 +6,7 @@ const DEFAULT_IPV6_PREFIX_LEN: u8 = 64;
 const MAX_IPV6_PREFIX_LEN: u8 = 128;
 
 use crate::{
-    Environment, Secret, Validate, ValidationError, ValidationErrors, duration_seconds,
+    Environment, LiveSecret, Secret, Validate, ValidationError, ValidationErrors, duration_seconds,
     require_non_zero, validate_redis_key_namespace, validation_result,
 };
 
@@ -80,6 +80,82 @@ impl Default for RateLimitScopeConfig {
     }
 }
 
+/// How the store logs in to Redis.
+///
+/// With `password` and `client_certificate` the URL holds the hosts and TLS settings, and
+/// validation refuses one that also carries a user or password. The values go to the server as they
+/// are, so a password with URL special characters needs no escaping.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(tag = "method", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RedisCredentials {
+    /// The user and password in the URL, if it has any.
+    #[default]
+    Url,
+    /// An ACL user and its password.
+    Password {
+        /// ACL user.
+        username: LiveSecret,
+        /// Password of the user.
+        password: LiveSecret,
+    },
+    /// The client certificate that Redis maps to an ACL user. It needs a TLS URL.
+    ClientCertificate {
+        /// ACL user. Redis takes it from the common name of the certificate, so both must match.
+        username: LiveSecret,
+        /// PEM certificate chain, client certificate first.
+        cert: LiveSecret,
+        /// PEM private key of the client certificate.
+        key: LiveSecret,
+    },
+}
+
+impl RedisCredentials {
+    fn fields(&self) -> Vec<(&'static str, &LiveSecret)> {
+        match self {
+            Self::Url => Vec::new(),
+            Self::Password { username, password } => vec![
+                ("redis_credentials.username", username),
+                ("redis_credentials.password", password),
+            ],
+            Self::ClientCertificate {
+                username,
+                cert,
+                key,
+            } => vec![
+                ("redis_credentials.username", username),
+                ("redis_credentials.cert", cert),
+                ("redis_credentials.key", key),
+            ],
+        }
+    }
+
+    fn validate_url(&self, url: &str) -> Result<(), &'static str> {
+        if url.trim().is_empty() {
+            return Err("must not be empty");
+        }
+        if matches!(self, Self::Url) {
+            return Ok(());
+        }
+        if carries_login(url) {
+            return Err(
+                "must not carry a user or password, because rate_limit.redis_credentials sets them",
+            );
+        }
+        if matches!(self, Self::ClientCertificate { .. }) && !url.starts_with("rediss") {
+            return Err("must be a rediss:// or rediss+sentinel:// URL for a client certificate");
+        }
+        Ok(())
+    }
+}
+
+/// Works on the text, because `Url` cannot parse the host list of a Sentinel URL.
+fn carries_login(url: &str) -> bool {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    rest.split(['/', '?', '#'])
+        .next()
+        .is_some_and(|authority| authority.contains('@'))
+}
+
 /// Shared Redis-backed identity and client-IP rate-limit configuration.
 ///
 /// Environment overrides use the standard nested naming convention, for
@@ -89,7 +165,12 @@ impl Default for RateLimitScopeConfig {
 #[serde(default)]
 pub struct RateLimitConfig {
     /// Redis connection URL. Debug and display formatting redact its value.
-    pub redis_url: Secret<String>,
+    pub redis_url: LiveSecret,
+    /// Login for `redis_url`. Omitted, the URL carries it.
+    pub redis_credentials: RedisCredentials,
+    /// PEM file with the certificates to trust for a `rediss://` or
+    /// `rediss+sentinel://` URL. Unset trusts the bundled Mozilla roots.
+    pub redis_ca_file: Option<PathBuf>,
     /// Authenticated-principal scope, intentionally lower than the IP net.
     pub identity: RateLimitScopeConfig,
     /// Client-IP safety-net scope.
@@ -156,7 +237,9 @@ where
 impl Default for RateLimitConfig {
     fn default() -> Self {
         Self {
-            redis_url: Secret::new("redis://127.0.0.1/".to_owned()),
+            redis_url: LiveSecret::fixed(Secret::new("redis://127.0.0.1/".to_owned())),
+            redis_credentials: RedisCredentials::default(),
+            redis_ca_file: None,
             identity: RateLimitScopeConfig::identity_default(),
             ip: RateLimitScopeConfig::ip_default(),
             fail_mode: RateLimitFailMode::Open,
@@ -173,8 +256,23 @@ impl Validate for RateLimitConfig {
         let mut errors = Vec::new();
         self.identity.validate_into("identity", &mut errors);
         self.ip.validate_into("ip", &mut errors);
-        if self.redis_url.expose().trim().is_empty() {
-            errors.push(ValidationError::new("redis_url", "must not be empty"));
+        if let Err(message) = self
+            .redis_credentials
+            .validate_url(self.redis_url.current().expose())
+        {
+            errors.push(ValidationError::new("redis_url", message));
+        }
+        for (path, secret) in self.redis_credentials.fields() {
+            if secret.current().expose().trim().is_empty() {
+                errors.push(ValidationError::new(path, "must not be empty"));
+            }
+        }
+        if self
+            .redis_ca_file
+            .as_ref()
+            .is_some_and(|path| path.as_os_str().is_empty())
+        {
+            errors.push(ValidationError::new("redis_ca_file", "must not be empty"));
         }
         if self.key_prefix.trim().is_empty() {
             errors.push(ValidationError::new("key_prefix", "must not be empty"));
@@ -223,3 +321,7 @@ impl RateLimitConfig {
         validation_result(errors)
     }
 }
+
+#[cfg(test)]
+#[path = "tests/rate_limit.rs"]
+mod tests;

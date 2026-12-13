@@ -69,6 +69,8 @@ own Cargo metadata.
 The `limits` module measures trimmed Unicode scalar values, compact JSON UTF-8 bytes, byte slices,
 and collection slices. A check returns the measured and allowed values. Products map
 `LimitExceeded` into their own error code and keep the limit itself in product configuration.
+`check_no_nul` and `check_json_no_nul` reject a NUL character, which PostgreSQL `text` and `jsonb`
+cannot store.
 
 ```rust
 use baukit_core::limits::{check_compact_json_utf8_bytes, check_trimmed_unicode_scalars};

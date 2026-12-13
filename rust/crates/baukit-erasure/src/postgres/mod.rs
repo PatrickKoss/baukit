@@ -1,10 +1,11 @@
 //! The PostgreSQL erasure store. Products apply the reference migrations.
 
+mod hash_rows;
 mod operator;
 mod port;
 
-use baukit_config::Secret;
 use baukit_core::clock::{Clock, SystemClock};
+use baukit_credential_vault::managed::RingKeys;
 use baukit_trace::always;
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
@@ -12,14 +13,17 @@ use serde_json::Value;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
+pub use hash_rows::ErasureHashRows;
 pub use port::PgUnitOfWork;
 
-use crate::hash::{KeyRing, SUBJECT_DOMAIN};
+use crate::hash::{
+    ERASURE_HASH_RING, ErasureHashKeys, KeyedHash, SUBJECT_DOMAIN, active_hash, every_hash, lock_id,
+};
 use crate::trace::{ErasureTrace, Event};
 use crate::{ErasureError, ErasureOutcome, ErasureState};
 
 /// Mirrored by [`crate::kernel::fence_rejects`]; keep both in step. `$1` is every hash of
-/// the subject, one per configured key.
+/// the subject, one per key of the ring.
 pub const REJECTED_SESSION_SQL: &str = "SELECT EXISTS (
     SELECT 1 FROM erasure_fences AS fence
     WHERE fence.subject_hash = ANY($1) AND (
@@ -29,45 +33,30 @@ pub const REJECTED_SESSION_SQL: &str = "SELECT EXISTS (
         )
     )
 )";
+/// One snapshot for the ring and the rows. A fence moves to the active key when its subject erases
+/// again, so two snapshots could show neither the old fence nor the key of the new one.
+const SNAPSHOT_SQL: &str = "BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY";
+
 /// PostgreSQL receipt and fence store. Products apply the reference migration.
 #[derive(Clone)]
 pub struct PostgresErasureStore<C = SystemClock> {
     pool: PgPool,
     clock: C,
-    keys: KeyRing,
+    keys: ErasureHashKeys,
     trace: ErasureTrace,
 }
 impl PostgresErasureStore {
-    /// Requires at least 32 bytes of secret key material.
-    ///
-    /// # Errors
-    ///
-    /// [`ErasureError::Configuration`] when `hash_key` is shorter than 32 bytes.
-    pub fn new(pool: PgPool, hash_key: Secret<String>) -> Result<Self, ErasureError> {
-        Self::with_retired_keys(pool, hash_key, Vec::new())
-    }
-    /// Rotates to `hash_key` while rows hashed with `retired` keys still match.
-    ///
-    /// New rows use `hash_key`. Every locked access to a subject rewrites its rows to
-    /// `hash_key`, and [`Self::rehash_subjects`] does the same for a list of subjects. Drop a
-    /// retired key only after every erased subject was rehashed, or its fence stops matching.
-    ///
-    /// # Errors
-    ///
-    /// [`ErasureError::Configuration`] when any key is shorter than 32 bytes.
-    pub fn with_retired_keys(
-        pool: PgPool,
-        hash_key: Secret<String>,
-        retired: Vec<Secret<String>>,
-    ) -> Result<Self, ErasureError> {
-        let keys = KeyRing::new(hash_key, retired)?;
+    /// Keeps receipts and fences in `pool` and hashes with `keys`, whose ring is in the same
+    /// database.
+    #[must_use]
+    pub fn new(pool: PgPool, keys: ErasureHashKeys) -> Self {
         crate::metrics::describe();
-        Ok(Self {
+        Self {
             pool,
             clock: SystemClock,
             keys,
             trace: ErasureTrace::disabled(),
-        })
+        }
     }
 }
 impl<C: Clock> PostgresErasureStore<C> {
@@ -84,21 +73,34 @@ impl<C: Clock> PostgresErasureStore<C> {
     pub(crate) const fn clock(&self) -> &C {
         &self.clock
     }
-    /// Stores the pending `outcome` and fences the subject at the clock's now.
+    /// Stores the pending `outcome` and fences the subject at the clock's now. The fence under the
+    /// active key replaces those under other keys, so a subject keeps one fence and an old key
+    /// loses a row. The caller holds the subject lock.
     async fn insert_operation(
         &self,
         connection: &mut PgConnection,
+        keys: &RingKeys,
         subject: &str,
-        key_hash: &[u8],
+        key_hash: &KeyedHash,
         outcome: &ErasureOutcome,
     ) -> Result<(), ErasureError> {
-        let subject_hash = self.subject_hash(subject);
-        sqlx::query("INSERT INTO erasure_operations (id, subject_hash, key_hash, state, response) VALUES ($1, $2, $3, 'pending', $4)")
-            .bind(outcome.operation_id).bind(&subject_hash).bind(key_hash)
+        let subject_hash = active_hash(keys, SUBJECT_DOMAIN, subject)?;
+        sqlx::query("INSERT INTO erasure_operations (id, subject_hash, key_hash, ring, key_version, state, response) VALUES ($1, $2, $3, $4, $5, 'pending', $6)")
+            .bind(outcome.operation_id).bind(&subject_hash.bytes).bind(&key_hash.bytes)
+            .bind(ERASURE_HASH_RING).bind(key_hash.version)
             .bind(serde_json::to_value(outcome)?)
             .execute(&mut *connection).await?;
-        sqlx::query("INSERT INTO erasure_fences (subject_hash, erased_at) VALUES ($1, $2) ON CONFLICT (subject_hash) DO UPDATE SET erased_at = $2")
-            .bind(&subject_hash)
+        sqlx::query(
+            "DELETE FROM erasure_fences WHERE subject_hash = ANY($1) AND subject_hash <> $2",
+        )
+        .bind(every_hash(keys, SUBJECT_DOMAIN, subject))
+        .bind(&subject_hash.bytes)
+        .execute(&mut *connection)
+        .await?;
+        sqlx::query("INSERT INTO erasure_fences (subject_hash, ring, key_version, erased_at) VALUES ($1, $2, $3, $4) ON CONFLICT (subject_hash) DO UPDATE SET erased_at = $4")
+            .bind(&subject_hash.bytes)
+            .bind(ERASURE_HASH_RING)
+            .bind(subject_hash.version)
             .bind(self.clock.now().to_sqlx())
             .execute(connection)
             .await?;
@@ -119,69 +121,39 @@ impl<C: Clock> PostgresErasureStore<C> {
     pub fn pool(&self) -> &PgPool {
         &self.pool
     }
-    /// Keyed subject hash under the current key, never the provider subject itself.
-    pub fn subject_hash(&self, subject: &str) -> Vec<u8> {
-        self.keys.hash(SUBJECT_DOMAIN, subject)
+    /// The managed keys of the ring, for example to request a rotation.
+    #[must_use]
+    pub const fn hash_keys(&self) -> &ErasureHashKeys {
+        &self.keys
     }
-    fn subject_hashes(&self, subject: &str) -> Vec<Vec<u8>> {
-        self.keys.hashes(SUBJECT_DOMAIN, subject)
-    }
-    /// Locks `subject` and moves its fence and operations from retired keys to the current
-    /// key. Call it while still holding retired keys, then drop them.
+    /// The hash of `subject` under every key of the ring. A row of the subject has one of them.
     ///
     /// # Errors
     ///
-    /// [`ErasureError::Database`] when a lock, query or commit fails.
-    pub async fn rehash_subjects(&self, subjects: &[&str]) -> Result<u64, ErasureError> {
-        let mut moved = 0;
-        for subject in subjects {
-            let mut transaction = self.pool.begin().await?;
-            moved += self.lock_subject(&mut transaction, subject).await?;
-            transaction.commit().await?;
-        }
-        Ok(moved)
+    /// [`ErasureError::HashKeys`] when the hash keys do not load.
+    pub async fn subject_hashes(&self, subject: &str) -> Result<Vec<Vec<u8>>, ErasureError> {
+        let mut connection = self.pool.acquire().await?;
+        let keys = self.opened_keys(&mut connection).await?;
+        Ok(every_hash(&keys, SUBJECT_DOMAIN, subject))
     }
-    /// Locks every hash of `subject` and rewrites retired-key rows to the current key.
+    /// Every key of the ring as `connection` sees it. Take the lock on the value first.
+    async fn opened_keys(&self, connection: &mut PgConnection) -> Result<RingKeys, ErasureError> {
+        Ok(self.keys.managed().lookup_keys_on(connection).await?)
+    }
     async fn lock_subject(
         &self,
         connection: &mut PgConnection,
         subject: &str,
-    ) -> Result<u64, ErasureError> {
-        lock_all(connection, &self.subject_hashes(subject)).await?;
-        let current = self.subject_hash(subject);
-        let hashes = self.keys.retired_hashes(SUBJECT_DOMAIN, subject);
-        if hashes.is_empty() {
-            return Ok(0);
-        }
-        let fences = sqlx::query(
-            "WITH retired AS (DELETE FROM erasure_fences WHERE subject_hash = ANY($2) RETURNING erased_at)
-             INSERT INTO erasure_fences (subject_hash, erased_at)
-             SELECT $1, max(erased_at) FROM retired HAVING count(*) > 0
-             ON CONFLICT (subject_hash)
-             DO UPDATE SET erased_at = GREATEST(erasure_fences.erased_at, EXCLUDED.erased_at)",
-        )
-        .bind(&current)
-        .bind(&hashes)
-        .execute(&mut *connection)
-        .await?
-        .rows_affected();
-        let operations = sqlx::query(
-            "UPDATE erasure_operations SET subject_hash = $1 WHERE subject_hash = ANY($2)",
-        )
-        .bind(&current)
-        .bind(&hashes)
-        .execute(&mut *connection)
-        .await?
-        .rows_affected();
-        Ok(fences + operations)
+    ) -> Result<(), ErasureError> {
+        lock_value(connection, SUBJECT_DOMAIN, subject).await
     }
     /// Locks subject resolution against erasure and checks this session in the same transaction.
     /// Admission requires a login after the fence and no unfinished erasure operations.
     ///
     /// # Errors
     ///
-    /// [`ErasureError::ProfileErased`] when the session is fenced, and
-    /// [`ErasureError::Database`] when locking or the fence query fails.
+    /// [`ErasureError::ProfileErased`] when the session is fenced, [`ErasureError::HashKeys`] when
+    /// the hash keys do not load, and [`ErasureError::Database`] when locking or the fence query fails.
     pub async fn guard_subject(
         &self,
         transaction: &mut Transaction<'_, Postgres>,
@@ -212,16 +184,25 @@ impl<C: Clock> PostgresErasureStore<C> {
         authenticated_at: Option<Timestamp>,
     ) -> Result<(), ErasureError> {
         self.lock_subject(connection, subject).await?;
-        let fenced: bool = sqlx::query_scalar(REJECTED_SESSION_SQL)
-            .bind(self.subject_hashes(subject))
-            .bind(authenticated_at.map(ToSqlx::to_sqlx))
-            .fetch_one(&mut *connection)
-            .await?;
+        let fenced = self.fenced(connection, subject, authenticated_at).await?;
         if fenced {
             Err(ErasureError::ProfileErased)
         } else {
             Ok(())
         }
+    }
+    async fn fenced(
+        &self,
+        connection: &mut PgConnection,
+        subject: &str,
+        authenticated_at: Option<Timestamp>,
+    ) -> Result<bool, ErasureError> {
+        let keys = self.opened_keys(connection).await?;
+        Ok(sqlx::query_scalar(REJECTED_SESSION_SQL)
+            .bind(every_hash(&keys, SUBJECT_DOMAIN, subject))
+            .bind(authenticated_at.map(ToSqlx::to_sqlx))
+            .fetch_one(connection)
+            .await?)
     }
     /// Begins a product write transaction that already holds the subject lock and passed the
     /// fence. Run every product write for an authenticated subject through it: an erase
@@ -230,8 +211,8 @@ impl<C: Clock> PostgresErasureStore<C> {
     ///
     /// # Errors
     ///
-    /// [`ErasureError::ProfileErased`] when the session is fenced, and
-    /// [`ErasureError::Database`] when the transaction, lock or fence query fails.
+    /// [`ErasureError::ProfileErased`] when the session is fenced, [`ErasureError::HashKeys`] when
+    /// the hash keys do not load, and [`ErasureError::Database`] when the transaction, lock or fence query fails.
     pub async fn begin_guarded_write(
         &self,
         subject: &str,
@@ -249,36 +230,41 @@ impl<C: Clock> PostgresErasureStore<C> {
     ///
     /// # Errors
     ///
-    /// [`ErasureError::Database`] when the fence query fails.
+    /// [`ErasureError::HashKeys`] when the hash keys do not load, and [`ErasureError::Database`]
+    /// when the fence query fails.
     pub async fn is_fenced(
         &self,
         subject: &str,
         authenticated_at: Option<Timestamp>,
     ) -> Result<bool, ErasureError> {
-        Ok(sqlx::query_scalar(REJECTED_SESSION_SQL)
-            .bind(self.subject_hashes(subject))
-            .bind(authenticated_at.map(ToSqlx::to_sqlx))
-            .fetch_one(&self.pool)
-            .await?)
+        let mut snapshot = self.pool.begin_with(SNAPSHOT_SQL).await?;
+        let fenced = self
+            .fenced(&mut snapshot, subject, authenticated_at)
+            .await?;
+        snapshot.commit().await?;
+        Ok(fenced)
     }
     /// Subject-authorized status lookup. Unknown and foreign operations both return None.
     ///
     /// # Errors
     ///
-    /// [`ErasureError::Database`] when the query fails and [`ErasureError::Receipt`] when the
-    /// stored response does not decode.
+    /// [`ErasureError::HashKeys`] when the hash keys do not load, [`ErasureError::Database`] when
+    /// the query fails and [`ErasureError::Receipt`] when the stored response does not decode.
     pub async fn status(
         &self,
         subject: &str,
         operation_id: Uuid,
     ) -> Result<Option<ErasureOutcome>, ErasureError> {
+        let mut snapshot = self.pool.begin_with(SNAPSHOT_SQL).await?;
+        let keys = self.opened_keys(&mut snapshot).await?;
         let response: Option<Value> = sqlx::query_scalar(
             "SELECT response FROM erasure_operations WHERE id = $1 AND subject_hash = ANY($2)",
         )
         .bind(operation_id)
-        .bind(self.subject_hashes(subject))
-        .fetch_optional(&self.pool)
+        .bind(every_hash(&keys, SUBJECT_DOMAIN, subject))
+        .fetch_optional(&mut *snapshot)
         .await?;
+        snapshot.commit().await?;
         response
             .map(serde_json::from_value)
             .transpose()
@@ -363,27 +349,16 @@ impl<C: Clock> PostgresErasureStore<C> {
         }
     }
 }
-/// Takes one advisory lock per hash in ascending key order, so processes on old and new key
-/// rings still exclude each other during a rotation without deadlocking.
-async fn lock_all(connection: &mut PgConnection, hashes: &[Vec<u8>]) -> Result<(), sqlx::Error> {
-    let mut keys = hashes
-        .iter()
-        .map(|hash| {
-            hash.first_chunk::<8>()
-                .map(|bytes| i64::from_be_bytes(*bytes))
-                .ok_or_else(|| {
-                    sqlx::Error::Protocol("advisory lock hash is shorter than 8 bytes".into())
-                })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    keys.sort_unstable();
-    keys.dedup();
-    for key in keys {
-        sqlx::query("SELECT pg_advisory_xact_lock($1)")
-            .bind(key)
-            .execute(&mut *connection)
-            .await?;
-    }
+/// Serializes every transaction on one subject or idempotency key until the caller's ends.
+async fn lock_value(
+    connection: &mut PgConnection,
+    domain: &[u8],
+    value: &str,
+) -> Result<(), ErasureError> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(lock_id(domain, value))
+        .execute(connection)
+        .await?;
     Ok(())
 }
 /// Axum handler helper. Call after authentication to reject fenced sessions early.
@@ -394,8 +369,8 @@ async fn lock_all(connection: &mut PgConnection, hashes: &[Vec<u8>]) -> Result<(
 ///
 /// # Errors
 ///
-/// [`ErasureError::ProfileErased`] when the session is fenced, and
-/// [`ErasureError::Database`] when the fence query fails.
+/// [`ErasureError::ProfileErased`] when the session is fenced, [`ErasureError::HashKeys`] when the
+/// hash keys do not load, and [`ErasureError::Database`] when the fence query fails.
 pub async fn reject_fenced_subject(
     store: &PostgresErasureStore<impl Clock>,
     subject: &str,

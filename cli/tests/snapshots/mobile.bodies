@@ -1204,6 +1204,46 @@ One of:
 Add a better evidence or acceptance command if the given one is weak.
 ```
 
+=== 774 .github/corepack/package-lock.json
+{
+  "name": "corepack-bootstrap",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "corepack-bootstrap",
+      "dependencies": {
+        "corepack": "0.37.0"
+      }
+    },
+    "node_modules/corepack": {
+      "version": "0.37.0",
+      "resolved": "https://registry.npmjs.org/corepack/-/corepack-0.37.0.tgz",
+      "integrity": "sha512-UUwGVbTx7z3torUdJiXulXyhbU5T1KCpXamE5ol0COoO17+brpf26jy5ehZvG0Lo4tj2KRI1/c7oQkhYGWrTiw==",
+      "license": "MIT",
+      "bin": {
+        "corepack": "dist/corepack.js",
+        "pnpm": "dist/pnpm.js",
+        "pnpx": "dist/pnpx.js",
+        "yarn": "dist/yarn.js",
+        "yarnpkg": "dist/yarnpkg.js"
+      },
+      "engines": {
+        "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+      }
+    }
+  }
+}
+
+=== 104 .github/corepack/package.json
+{
+  "name": "corepack-bootstrap",
+  "private": true,
+  "dependencies": {
+    "corepack": "0.37.0"
+  }
+}
+
 === 143 .gitleaks.toml
 [extend]
 useDefault = true
@@ -1614,7 +1654,7 @@ python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --rules deploy/observability/rules/api.rules.yml
 ```
 
-=== 3320 docs/threat-model.md
+=== 2769 docs/threat-model.md
 # snapshot-app threat model
 
 The template generated this file from the capabilities in `baukit.toml`. Each pre-filled row names a boundary the generated code has and the test or check that covers it. Replace every `TODO(owner)` before the first release, and add a row when you add a route, webhook, integration, queue or file upload.
@@ -1648,7 +1688,6 @@ The zones are the subgraphs of the container view in [architecture.md](architect
 | ID | Boundary | STRIDE | Threat | Control | Test | Proved by | Status |
 |---|---|---|---|---|---|---|---|
 | M-01 | device to native app | I | Local data read by the next user of the device | TODO(owner) | TODO(owner) | - | open |
-| O-01 | operator to ops port | S, E, I | `PUT /ops/log-level` reachable without the admin token or from the public API, exposing `debug` fields | route mounted only with `ops.admin_token`, rate limited, absent from the API router; the override reverts after its TTL | `backend/tests/log_level_mount.rs::the_log_level_route_is_absent_without_an_admin_token`, `backend/tests/log_level_mount.rs::the_log_level_route_rejects_a_wrong_token`, `backend/tests/log_level_mount.rs::the_log_level_route_answers_429_once_the_ip_quota_is_used_up` | - | covered |
 | T-01 | API to third parties | S, I | TODO(owner) | outbound HTTP through `baukit-egress` | TODO(owner) | - | open |
 
 ## Protocols to model
@@ -5933,6 +5972,18 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "S", "PL"]
 "**/scripts/pkce-login.py" = ["S310"]
 "**/scripts/reconcile_keycloak.py" = ["S310"]
 
+=== 365 scripts/install-corepack.sh
+#!/bin/sh
+set -eu
+
+repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+install_root=${RUNNER_TEMP:?}/corepack
+
+mkdir -p "$install_root"
+cp "$repository_root/.github/corepack/package.json" "$repository_root/.github/corepack/package-lock.json" "$install_root/"
+npm ci --prefix "$install_root"
+echo "$install_root/node_modules/.bin" >>"${GITHUB_PATH:?}"
+
 === 428 scripts/lockfiles.sh
 #!/bin/sh
 set -eu
@@ -6330,7 +6381,7 @@ class ResolvedLockTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 3661 scripts/preflight.sh
+=== 3801 scripts/preflight.sh
 #!/bin/sh
 set -eu
 
@@ -6384,7 +6435,11 @@ if [ -f "$repository_root/web/package.json" ] && grep -Eq '"(@playwright/test|pl
 fi
 
 if [ "$has_playwright" = "true" ]; then
-  PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$repository_root/web/.playwright-browsers}"
+  PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright}"
+  case "$PLAYWRIGHT_BROWSERS_PATH" in
+    /*) ;;
+    *) PLAYWRIGHT_BROWSERS_PATH="$repository_root/$PLAYWRIGHT_BROWSERS_PATH" ;;
+  esac
   export PLAYWRIGHT_BROWSERS_PATH
   if ! command -v corepack >/dev/null 2>&1; then
     echo 'preflight: Playwright requires current Node.js LTS with corepack.' >&2
@@ -6754,12 +6809,6 @@ else
   echo "setup: local environment files are current"
 fi
 
-=== 222 zizmor.yml
-rules:
-  # Every ad-hoc install pins an exact version (corepack@0.36.0). Global CLIs have no lockfile,
-  # so bump them together with the setup-node version.
-  adhoc-packages:
-    ignore:
-      - ci.yml
-      - native.yml
+=== 10 zizmor.yml
+rules: {}
 

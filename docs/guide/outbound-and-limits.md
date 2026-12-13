@@ -39,6 +39,28 @@ options are not part of `baukit_config::BaukitConfig`. Your product builds
 To limit a whole deployment to known hosts, set `BAUKIT_EGRESS_ALLOWED_HOSTS`. See
 [the EU-only profile](tr-03161.md#keep-backend-traffic-in-the-eu).
 
+## Call a gRPC server
+
+Enable the `grpc` feature and give the generated `tonic` client a `GuardedGrpcChannel`. It
+applies the same allowlists, policy, DNS pinning, TLS roots and circuit breaker, and checks
+the host again on every reconnect:
+
+```rust,ignore
+use baukit_egress::{EgressOptions, GuardedGrpcChannel};
+
+let channel = GuardedGrpcChannel::new("ingest", url, options)?;
+let mut calls = IngestServiceClient::new(channel.clone());
+let mut streams = IngestServiceClient::new(channel.streaming());
+```
+
+The request timeout ends every call of `channel`. Use `channel.streaming()` for streams
+that stay open longer. They have an in-flight cap of their own, so open streams do not
+block other calls. The crate README lists what each limit covers and which gRPC statuses
+open the circuit.
+
+Plain `http` needs a policy for that endpoint, such as
+`AddressPolicy::OnlyEndpoint(AllowedEndpoint::from_url(&url)?)`.
+
 ## Open a raw tunnel or a local socket
 
 A proxy that accepts HTTP `CONNECT` forwards bytes it cannot read, so it needs a TCP
@@ -246,8 +268,11 @@ and the fail mode semantics. See the crate README for releases and windows.
 disabled and opens no connection. With a scope enabled it takes the startup budget and retries the connection
 within it. If Redis is still down after the budget, the process starts with a
 degraded store that reconnects in the background, and `is_connected()` reports
-which state it is in. A `redis://` URL selects a single node. A `redis+sentinel://` URL
-selects Sentinel mode, with the master name as the only path segment.
+which state it is in. The store follows a changed login or CA file without a restart, see
+[changed credentials](../../rust/crates/baukit-ratelimit/README.md#changed-credentials). A `redis://` URL selects a single node. A `redis+sentinel://` URL
+selects Sentinel mode, with the master name as the only path segment. `rediss://` and
+`rediss+sentinel://` do the same over TLS, with a private CA from `redis_ca_file`. The
+[crate README](../../rust/crates/baukit-ratelimit/README.md#tls) says which names the server certificates need.
 `InMemoryRateLimitStore` is bounded and per process, so it suits tests and local
 runs only. `tests/adapter_vs_fake.rs` in `baukit-ratelimit` keeps its decisions equal to the Redis
 store. It refills against its own clock, so a test should compare a `retry_after` only as zero or
@@ -314,6 +339,8 @@ The keys live under `rate_limit` in `BaukitConfig`, read from
 | Key | Default | Local | Testing, staging, production |
 |---|---|---|---|
 | `redis_url` | `redis://127.0.0.1/` | compose Redis, `redis://redis:6379/` in `templates/backend/compose.yaml` | from `config.existingSecretRefs` or `backing.redis` |
+| `redis_credentials.method` | `url`, the login is in `redis_url` | default | `password` or `client_certificate`, see the [crate README](../../rust/crates/baukit-ratelimit/README.md#login) |
+| `redis_ca_file` | unset, trusts the Mozilla roots | unset | PEM file of the private CA when the URL uses TLS |
 | `identity.enabled` | `true` | `true` | `true` |
 | `identity.requests_per_period` | `60` | default | tune per product |
 | `identity.period` | `60` (seconds) | default | default |

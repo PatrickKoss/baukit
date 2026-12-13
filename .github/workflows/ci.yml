@@ -308,11 +308,11 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: typescript/.nvmrc
+      - name: Install Corepack
+        run: sh templates/common/scripts/install-corepack.sh
       - name: Enable pinned pnpm
         working-directory: typescript
         run: |
-          npm install --global corepack@0.36.0
-          corepack enable
           corepack install
           pnpm --version
       - name: Find pnpm store
@@ -343,7 +343,7 @@ jobs:
         run: scripts/ci-gate.sh --step package-dependencies
       - name: Restore an empty Ubuntu apt source
         run: bash scripts/ci-apt-sources.sh
-      - name: Test Dexie conformance in Chromium and WebKit
+      - name: Test the browser suites in Chromium and WebKit
         working-directory: typescript
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/typescript/.playwright-browsers
@@ -354,6 +354,7 @@ jobs:
           fi
           ../scripts/with-loopback-network.sh pnpm --filter @baukit/data-contracts-dexie run test:browser
           ../scripts/with-loopback-network.sh pnpm --filter @baukit/navigation run test:browser
+          ../scripts/with-loopback-network.sh pnpm --filter @baukit/csp run test:browser
 
   observability-lint:
     name: Observability metric names
@@ -474,12 +475,11 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: typescript/.nvmrc
+      - name: Install Corepack
+        run: sh templates/common/scripts/install-corepack.sh
       - name: Enable pinned pnpm for release train tests
         working-directory: typescript
-        run: |
-          npm install --global corepack@0.36.0
-          corepack enable
-          corepack install
+        run: corepack install
       - name: Install TypeScript dependencies for package checks
         working-directory: typescript
         run: pnpm install --frozen-lockfile
@@ -665,7 +665,7 @@ jobs:
           version: 2026.8.11
           cache: true
           install_args: rust node cargo:cargo-mutants cargo:cargo-nextest
-      # The newest nightly timing per language; without one the steps defer.
+      # The newest nightly timing per language; without one the steps test what their budget allows.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ci-gate/mutants/timing.json
@@ -675,12 +675,11 @@ jobs:
           BAUKIT_GATE_BASE: ${{ github.event.pull_request.base.sha }}
         run: scripts/ci-gate.sh --step mutants
       - run: rm -f .ci-gate/mutants/timing.json
+      - name: Install Corepack
+        run: sh templates/common/scripts/install-corepack.sh
       - name: Enable pinned pnpm
         working-directory: typescript
-        run: |
-          npm install --global corepack@0.36.0
-          corepack enable
-          corepack install
+        run: corepack install
       - run: corepack pnpm --dir typescript install --frozen-lockfile
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -749,12 +748,11 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: typescript/.nvmrc
+      - name: Install Corepack
+        run: sh templates/common/scripts/install-corepack.sh
       - name: Enable pinned pnpm
         working-directory: typescript
-        run: |
-          npm install --global corepack@0.36.0
-          corepack enable
-          corepack install
+        run: corepack install
       - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2.90.2
         with:
           tool: cargo-nextest@0.9.140
@@ -776,12 +774,11 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: typescript/.nvmrc
+      - name: Install Corepack
+        run: sh templates/common/scripts/install-corepack.sh
       - name: Enable pinned pnpm
         working-directory: typescript
-        run: |
-          npm install --global corepack@0.36.0
-          corepack enable
-          corepack install
+        run: corepack install
       - run: scripts/ci-gate.sh --step release-diff
       - if: always()
         run: cat .release-diff/report.md >> "$GITHUB_STEP_SUMMARY" || true
@@ -923,11 +920,11 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: typescript/.nvmrc
+      - name: Install Corepack
+        run: sh templates/common/scripts/install-corepack.sh
       - name: Enable pinned pnpm
         working-directory: typescript
         run: |
-          npm install --global corepack@0.36.0
-          corepack enable
           corepack install
           pnpm --version
       - name: Find pnpm store
@@ -1019,12 +1016,11 @@ jobs:
         with:
           distribution: temurin
           java-version: "25.0.4+101.0.LTS"
+      - name: Install Corepack
+        run: sh templates/common/scripts/install-corepack.sh
       - name: Enable pinned pnpm
         working-directory: typescript
-        run: |
-          npm install --global corepack@0.36.0
-          corepack enable
-          corepack install
+        run: corepack install
       - name: Find pnpm store
         id: native-pnpm-store
         working-directory: typescript
@@ -1181,13 +1177,13 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: typescript/.nvmrc
+      - &ios-corepack
+        name: Install Corepack
+        run: sh templates/common/scripts/install-corepack.sh
       - &ios-pnpm
         name: Enable pinned pnpm
         working-directory: typescript
-        run: |
-          npm install --global corepack@0.36.0
-          corepack enable
-          corepack install
+        run: corepack install
       - &ios-pnpm-store
         name: Find pnpm store
         id: ios-pnpm-store
@@ -1260,6 +1256,7 @@ jobs:
       - *ios-show-mac
       - *ios-rust
       - *ios-node
+      - *ios-corepack
       - *ios-pnpm
       - *ios-pnpm-store
       - *ios-pnpm-cache
@@ -1333,11 +1330,10 @@ jobs:
         with:
           distribution: temurin
           java-version: "25.0.4+101.0.LTS"
+      - name: Install Corepack
+        run: sh templates/common/scripts/install-corepack.sh
       - name: Enable pinned pnpm
-        run: |
-          npm install --global corepack@0.36.0
-          corepack enable
-          corepack install
+        run: corepack install
       - name: Enable KVM for the runner user
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -1437,6 +1433,7 @@ jobs:
           persist-credentials: false
       - *ios-show-mac
       - *ios-node
+      - *ios-corepack
       - *ios-pnpm
       - *ios-pnpm-store
       - *ios-pnpm-cache
@@ -1496,11 +1493,10 @@ jobs:
         with:
           distribution: temurin
           java-version: "25.0.4+101.0.LTS"
+      - name: Install Corepack
+        run: sh templates/common/scripts/install-corepack.sh
       - name: Enable pinned pnpm
-        run: |
-          npm install --global corepack@0.36.0
-          corepack enable
-          corepack install
+        run: corepack install
       - name: Enable KVM for the runner user
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -1600,6 +1596,7 @@ jobs:
           persist-credentials: false
       - *ios-show-mac
       - *ios-node
+      - *ios-corepack
       - *ios-pnpm
       - *ios-pnpm-store
       - *ios-pnpm-cache

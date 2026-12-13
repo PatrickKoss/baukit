@@ -14,6 +14,7 @@ use axum::{
     routing::post,
 };
 use baukit_audit::{AuditAction, AuditEvents, LoginMethod, NoAuditEvents, Outcome};
+use baukit_credential_vault::managed::{ManagedKeys, PostgresKeyRingStore};
 use baukit_http::{ApiError, RetryClass};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -147,6 +148,10 @@ impl<L: BrowserSessionRateLimiter> BrowserSessionState<L> {
     /// allowlist is empty, `allow_credentials` is off, or any check in
     /// [`BrowserSessionConfig::validate`] fails.
     ///
+    /// `keys` seal the tokens. Run a [`KeyRotation`](baukit_credential_vault::managed::KeyRotation)
+    /// over [`BrowserSessionRows`](super::BrowserSessionRows) for their ring and start it before
+    /// the router serves a request, because an empty ring stores no session.
+    ///
     /// # Errors
     ///
     /// Returns [`BrowserSessionError::Config`] when [`BrowserSessionConfig::validate`]
@@ -156,6 +161,7 @@ impl<L: BrowserSessionRateLimiter> BrowserSessionState<L> {
         config: BrowserSessionConfig,
         http: &baukit_http::HttpOptions,
         pool: PgPool,
+        keys: ManagedKeys<PostgresKeyRingStore>,
         rate_limiter: L,
     ) -> Result<Self, BrowserSessionError> {
         config.validate(http)?;
@@ -163,7 +169,7 @@ impl<L: BrowserSessionRateLimiter> BrowserSessionState<L> {
         Self::from_parts(
             config,
             http,
-            PostgresSessionStore::new(pool),
+            PostgresSessionStore::new(pool, keys),
             idp,
             SystemClock,
             rate_limiter,
@@ -190,7 +196,6 @@ impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Cloc
         let rate_limits = config.rate_limits;
         let cookie = CookieSettings::new(config.cookie_name(), !config.insecure_local_cookie);
         let settings = SessionSettings {
-            cipher: config.cipher,
             redirect_uris: config.redirect_uris,
             idle_timeout: config.idle_timeout,
             absolute_timeout: config.absolute_timeout,
@@ -517,9 +522,10 @@ impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Cloc
                     "The identity provider returned an invalid response.",
                 )
             }
-            SessionError::Store(_) | SessionError::Crypto(_) | SessionError::Interrupted => {
-                ApiError::internal(error).into_response()
-            }
+            SessionError::Store(_)
+            | SessionError::Crypto(_)
+            | SessionError::Keys(_)
+            | SessionError::Interrupted => ApiError::internal(error).into_response(),
         }
     }
 }

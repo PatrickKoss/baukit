@@ -43,13 +43,11 @@ def env(container: dict) -> dict[str, object]:
     return {e["name"]: e.get("value", e.get("valueFrom")) for e in container["env"]}
 
 
-FILES = "config.secretDelivery=files"
 SECRETS_DIR = "/etc/baukit/secrets"
 
 
 class SecretFilesTest(unittest.TestCase):
     SETTINGS = (
-        FILES,
         "config.existingSecretRefs[0].name=runtime",
         "config.existingSecretRefs[1].name=extra",
         "config.existingSecretRefs[1].optional=true",
@@ -86,21 +84,21 @@ class SecretFilesTest(unittest.TestCase):
                     ],
                 )
 
-    def test_only_the_api_mounts_the_session_keyring(self) -> None:
-        found = pods(
-            FILES,
-            "browserSession.enabled=true",
-            "browserSession.allowedOrigins={https://a.example}",
-            "browserSession.redirectUris={https://a.example/}",
-            "browserSession.publicApiOrigin=https://api.example",
-            "browserSession.credentialKeysSecretRef.name=session",
-        )
-        keyring = self.mapped("session", "keys", "AUTH__BROWSER_SESSION__CREDENTIAL_KEYS")
-        self.assertEqual(secret_sources(found["api"]), [keyring])
-        self.assertEqual(secret_sources(found["worker"]), [])
+    def test_only_the_api_and_the_worker_mount_the_root_key_of_the_data_keys(self) -> None:
+        current = self.mapped("data-keys", "current", "DATA_KEYS__ROOT_KEY")
+        previous = self.mapped("data-keys", "old", "DATA_KEYS__PREVIOUS_ROOT_KEY")
+        name = "dataKeys.rootKeySecretRef.name=data-keys"
+        for settings, want in [
+            ([name], [current]),
+            ([name, "dataKeys.rootKeySecretRef.previousKey=old"], [current, previous]),
+        ]:
+            for process, spec in pods(*settings).items():
+                with self.subTest(process=process, settings=settings):
+                    expected = want if process in {"api", "worker"} else []
+                    self.assertEqual(secret_sources(spec), expected)
 
     def test_a_process_without_secrets_mounts_nothing(self) -> None:
-        for process, spec in pods(FILES).items():
+        for process, spec in pods().items():
             with self.subTest(process=process):
                 self.assertEqual([v["name"] for v in spec["volumes"]], ["tmp"])
                 self.assertNotIn("MINIMAL_API_SECRETS_DIR", env(own(spec, process)))
@@ -138,8 +136,9 @@ class EnvContractTest(unittest.TestCase):
         for job in ["migrate", "seed"]:
             self.assertNotIn("MINIMAL_API__OPS__PORT", env(found[job]))
 
-    def test_secrets_arrive_only_as_references(self) -> None:
+    def test_env_delivery_passes_secrets_only_as_references(self) -> None:
         found = containers(
+            "config.secretDelivery=env",
             "config.existingSecretRefs[0].name=runtime",
             "platform.receiverSecretRef.name=receiver",
         )

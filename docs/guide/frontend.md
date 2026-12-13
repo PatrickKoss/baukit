@@ -31,6 +31,8 @@ Screens in the mobile template pass `useRouteHeadingFocus(headingRef, ready)` fr
 
 The web template's Playwright suite runs axe on every route, overlay and route state in `e2e/qa.config.ts` and fails on any WCAG 2.2 level A or AA violation. `qa-smoke` also opens every page in `STATIC_ROUTES` from `src/routes.ts` and fails on an uncaught exception or a console error. Chromium logs every 4xx or 5xx response as a console error, so the smoke has no allowlist for them: stub each API call a page makes in `qaConfig.apiStubs`. An empty state the API answers with 404 fails the smoke, so either stub it with the empty success body or have the API answer it with 200 and an empty body. The mobile template's `eslint.config.js` turns on every `eslint-plugin-react-native-a11y` rule, and `pnpm lint` allows no warnings. A product with a web or mobile client also gets `docs/accessibility-statement.md`, a German (BFSG) and English accessibility statement with `TODO(owner)` fields to fill before launch.
 
+The same suite fails each API call of a route, once with a 500 and once with a dropped connection. The page must show a `role="alert"` with a button or a link, and using it must bring the page back. `LoadFailure` in `src/app-panels.tsx` is the template's version. A separate run compares a few screens and components with committed screenshots in a pinned browser image, in light and dark. After a design change, run `pnpm test:screenshots:update` and review the changed images.
+
 The [accessibility contract](../platform/accessibility-contract.md) states what a product must meet and names the export for each rule that has shared code.
 
 ## Navigation
@@ -65,7 +67,7 @@ Consent, identity and what may never leave the device are rules, not code choice
 
 `@baukit/pwa-web` decides the cache strategy for a service worker request. The decision is a pure function of method, URL, mode and destination, so tests run in Node.
 
-The generated web app ships without a service worker. To add one, follow the steps in `templates/web/web/README.md`: add `@baukit/pwa-web`, set `capabilities.pwa = true` in `baukit.toml`, and run `pnpm build:sw`. The script `scripts/build-sw.mjs` copies `@baukit/pwa-web/worker` to `public/baukit-pwa-worker.js`. Your own `sw.js` loads it with `importScripts`. Requests with an `Authorization` header and every `/auth/session/*` call stay network only. `baukit doctor` checks the worker build when the capability is on.
+The generated web app ships without a service worker. To add one, follow the steps in `templates/web/web/README.md`: add `@baukit/pwa-web`, set `capabilities.pwa = true` in `baukit.toml`, and run `pnpm build:sw`. The script `scripts/build-sw.mjs` copies `@baukit/pwa-web/worker` to `public/baukit-pwa-worker.js`. Your own `sw.js` loads it with `importScripts` and registers `createFetchListener({...})` as its `fetch` listener. The listener leaves every request that is not a GET to the browser. Requests with an `Authorization` header and every `/auth/session/*` call stay network only. `baukit doctor` checks the worker build when the capability is on.
 
 ## Content Security Policy with `@baukit/csp`
 
@@ -93,9 +95,22 @@ Browsers post violations to `/csp-reports`, which nginx logs as JSON lines. Apps
 
 `contentSecurityPolicyTemplate` throws on any script source that is not a `'sha256-...'` hash, and `assertProductionOrigins` still checks the fixed vendor origins. `frame-ancestors` is `'none'`, so no other site can frame the app.
 
-At start, `web/nginx/30-baukit-runtime.sh` in the image reads each `BAUKIT_WEB_<NAME>` value listed in `web/nginx/runtime-values.conf`. It refuses a value that is not a plain absolute https URL and names the variable in the log. Then it writes `/runtime-config.json` for the app and fills each slot with the value's origin. An unset optional value drops out of both, and a directive left with no source becomes `'none'`. nginx sends the policy on every response with `SECURITY_HEADERS`: COOP and CORP `same-origin`, `nosniff` and `Referrer-Policy: no-referrer`. `vite preview` fills the same template from the local environment, and the dev server sends `developmentContentSecurityPolicy`, which adds inline styles and the HMR socket.
+At start, `web/nginx/30-baukit-runtime.sh` in the image reads each `BAUKIT_WEB_<NAME>` value listed in `web/nginx/runtime-values.conf`. It refuses a value that is not a plain absolute https URL and names the variable in the log. Then it writes `/runtime-config.json` for the app and fills each slot with the value's origin. An unset optional value drops out of both, and a directive left with no source becomes `'none'`. nginx sends the policy on every response with `SECURITY_HEADERS`: COOP and CORP `same-origin` (see [popup sign-in](#sign-in-through-a-popup) for the exception), `nosniff` and `Referrer-Policy: no-referrer`. `vite preview` fills the same template from the local environment, and the dev server sends `developmentContentSecurityPolicy`, which adds inline styles and the HMR socket.
 
 A value in `runtime-values.conf` is `required`, `optional` or `required-unless:<NAME>`. The last form lets a value stay unset when the named one is set. The Clerk key and the WorkOS client ID use it with `LOCAL_OIDC_ISSUER`, so one Clerk or WorkOS image can sign in against a Keycloak realm on a lab or testing cluster. The image refuses to start with `BAUKIT_WEB_LOCAL_OIDC_ISSUER` unless `BAUKIT_WEB_ENVIRONMENT` is `local` or `testing`, and the app shows its config error screen on the same condition. The chart sets `BAUKIT_WEB_ENVIRONMENT` from `deploymentEnvironment`. The [deploying guide](deploying.md) describes the testing overlay.
+
+### Sign in through a popup
+
+`Cross-Origin-Opener-Policy: same-origin` cuts a popup on another origin from the page that opened it, so a sign-in popup can never hand its result back. If your app signs in through a popup, set `POPUP_SIGN_IN` to `true`. It is a runtime value like the others, so it is `web.runtime.POPUP_SIGN_IN` in the chart and `BAUKIT_WEB_POPUP_SIGN_IN` for the image and `vite preview`. It is off by default.
+
+With it, every page sends `same-origin-allow-popups`. The callback sends no opener policy at all, because the popup arrives there from the identity provider and even `same-origin-allow-popups` would cut it off. A request counts as the callback when its query has `state` with `code` or `error`, on any path. The provider must therefore answer in the query, not in the fragment.
+
+You give up part of the isolation:
+
+- A page your app opens in a popup keeps a `window.opener` reference. It can navigate your app's window to another address and send it messages. Check `event.origin` on every message, and keep `rel="noopener"` on links to other sites.
+- Anyone can add `?state=x&code=y` to an address of your app and open it from their own page. That window has no opener policy, so the other page keeps a reference to it, can navigate it and can count its frames. It still cannot read the page, and `frame-ancestors 'none'` still blocks framing.
+
+Leave it off when your app signs in with a redirect, as the template's OIDC client does.
 
 When your app talks to a new origin, add a line to `web/nginx/product.d/<name>.values`, a slot to `csp/origins.ts` and a key to `src/runtime-config.ts`. Do not edit the directives.
 
@@ -141,7 +156,7 @@ import { mobileApp } from '@baukit/eslint-config';
 export default mobileApp({ root: import.meta.dirname });
 ```
 
-- `webApp` is for a React app on Vite. It includes `eslint-plugin-jsx-a11y` and `no-raw-color`.
+- `webApp` is for a React app on Vite. It includes `eslint-plugin-jsx-a11y`, `no-raw-color` and `baukit/no-reloading-link`.
 - `mobileApp` is for an Expo app. It includes `eslint-plugin-react-native-a11y` and `no-raw-color`.
 - `extension` is for a browser extension and includes `eslint-plugin-jsx-a11y`.
 - `library` is for packages and tools without an app.

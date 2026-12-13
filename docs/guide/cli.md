@@ -35,7 +35,7 @@ cargo run --manifest-path cli/Cargo.toml --bin baukit -- doctor
 | `baukit generate scaffolds` | Adds `models/README.md` and `compliance/controls.toml` when they are missing. |
 | `baukit generate release-age-excludes` | Prints the pnpm `minimumReleaseAgeExclude` blocks for a fresh `@baukit/*` pin. |
 | `baukit check [RULE...]` | Runs the shared code rules. |
-| `baukit policy check` | Runs the Kyverno policies offline over the product's chart renders. |
+| `baukit policy check` | Runs the Kyverno policies offline over the product's chart renders and GitOps overlays. |
 | `baukit compliance oscal` | Renders `compliance/oscal/component-definition.json` from `compliance/controls.toml`. |
 | `baukit compliance render` | Writes the TOM document, control matrix, ASVS checklist, OSCAL JSON and the documents from `data-inventory.toml`. See [Compliance](compliance.md). |
 | `baukit compliance inventory init` | Writes an unclassified `data-inventory.toml` with every migrated table and column. Refuses to overwrite one. See [Compliance](compliance.md). |
@@ -43,10 +43,12 @@ cargo run --manifest-path cli/Cargo.toml --bin baukit -- doctor
 | `baukit models check [NAME...]` | Model-checks every TLA+ model under `models/`. |
 | `baukit models trace` | Checks the golden traces, or with `--collect DIR` the traces every process of a run wrote under `DIR`. |
 | `baukit models stale` | Lists the commits since each model's `Synced:` sha that touched the code it guards. See [`baukit models stale`](#baukit-models-stale). |
+| `baukit keys new FILE` | Puts a new root key into a SOPS file and moves the current one to `previous`. See [`baukit keys`](#baukit-keys). |
+| `baukit keys status FILE` | Shows the age of the root keys and whether the previous one may go. |
 | `baukit observe alerts\|query\|runbook\|trace\|triage` | Read-only, redacted queries against Alertmanager, Prometheus, Loki and Tempo, driven by the runbooks' `triage` blocks. See [`baukit observe`](#baukit-observe). |
 | `baukit architecture` | Renders `docs/architecture.md` from the product's files. See [`baukit architecture`](#baukit-architecture). |
 
-`new`, `doctor`, `generate`, `compliance` and `evidence` exit 0 on success and 1 on any error. `check` and
+`new`, `doctor`, `generate`, `compliance`, `evidence` and `keys` exit 0 on success and 1 on any error. `check` and
 `policy check` have their own exit codes, listed below. `models check` exits 1 on a wrong verdict and
 `models trace` on a rejected trace; both exit 2 when they cannot run; the
 [models README](../../models/README.md#collecting-traces-from-several-processes) has the merge and split rules.
@@ -196,6 +198,39 @@ Paste each block into the named file and remove it once the release is a day old
 one app pins two different `@baukit/*` versions. It skips `fixtures`, `node_modules`, `target` and
 `vendor` directories.
 
+## `baukit keys`
+
+```sh
+baukit keys new FILE [--base REV] [--drop-previous]
+baukit keys status FILE [--base REV] [--backup-retention-days N]
+```
+
+`FILE` is a SOPS file with age recipients, such as `deploy/gitops/testing/runtime-secret.enc.yaml`. It holds one
+Secret whose name ends in `-data-keys`, with `current` and `previous` under `stringData`.
+[The runbook](../runbooks/app/root-key.md) says when to use the commands and what follows the merge.
+
+`new` makes 32 random bytes, moves the current root key to `previous` and encrypts the file again for the same
+recipients. It needs `sops` on `PATH` and the private age key, because SOPS opens the file to move a value.
+SOPS then encrypts every value again, so the whole file changes in the diff. The keys pass between the two
+programs through pipes. They are in no argument, no output and no plaintext file. The file changes in one rename,
+so a run that was killed leaves the old version.
+
+`new` compares the current root key with the file on the deployed branch. If that branch has another key or none,
+the command changes nothing, says so and exits 0. You can run it again at any time before the merge.
+It also refuses to push out a previous key that differs from the current one, unless you pass `--drop-previous`.
+
+`status` reads only what SOPS leaves readable and git, so it needs no private key. The age comes from the
+annotation `baukit.dev/root-key-created` that `new` writes. For a key made by hand, it gives the date
+since when the encrypted value is on the branch, so the key is at least that old. The previous key may go when
+every backup from before the merge, plus one day for the rewrap, has expired. The merge date is the commit date
+in git.
+
+| Flag | Default | Effect |
+| --- | --- | --- |
+| `--base` | `origin/HEAD`, else `origin/main` or `origin/master` | The deployed branch, as of the last `git fetch`. |
+| `--drop-previous` | off | Lets `new` push out a previous key that differs from the current one. |
+| `--backup-retention-days` | none | Lets `status` give the date from which the previous key may go. |
+
 ## `baukit observe`
 
 `baukit observe` reads Alertmanager, Prometheus, Loki and Tempo and never writes to them. Every
@@ -261,7 +296,7 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `lints` | A Cargo workspace lacks the `lint/rust/lints.toml` baseline or the `clippy.toml` from `lint/rust/`, a member skips `[lints] workspace = true`, or an eslint config does not import `@baukit/eslint-config`. |
 | `file-size` | A Rust file passes 1000 lines or a TS or TSX file passes 500. Tests and generated files are exempt. |
 | `suppressions` | A suppression has no reason, `@ts-ignore` appears, a count passes its `[suppressions.max]`, or a bulk suppression exists. Needs `ruff` for `# noqa` in Python files. |
-| `patterns` | An error-level ast-grep rule from `lint/ast-grep/` matches, or `[patterns] adapter-crates` in `baukit-check.toml` names a directory that does not exist under `backend/crates/`. Crates listed there hold adapters, such as a bank or protocol client, and `rust-ambient-time-rng` skips them. That rule covers only the crates under `backend/crates/`, so fakes and test servers elsewhere stay outside it. The CLI embeds ast-grep 0.51.1. |
+| `patterns` | An error-level ast-grep rule from `lint/ast-grep/` matches, or `[patterns] adapter-crates` in `baukit-check.toml` names a directory that does not exist under `backend/crates/`. Crates listed there hold adapters, such as a bank or protocol client, and `rust-ambient-time-rng` skips them. `[patterns.global-tables]` maps a table without an owner to the reason, and `rust-sql-unscoped-by-id` skips it; an entry without a reason or without a query that needs it is an error. `rust-ambient-time-rng` covers only the crates under `backend/crates/`, so fakes and test servers elsewhere stay outside it. The CLI embeds ast-grep 0.51.1. |
 | `operability` | An `ob-` ast-grep rule matches (log format, adapter and service spans, spawn spans, sleep loops, metric labels, secret log fields), or a product metric is missing from the `[observability]` metrics lists. See `lint/README.md`. |
 | `agent-docs` | `CLAUDE.md` lacks exactly one managed block equal to `lint/agent-rules.md`, or `AGENTS.md` is not a symlink to `CLAUDE.md`. |
 | `docs` | A Markdown file under `docs/` has no link from `docs/README.md` or from a `README.md` index it links to (`unindexed`); an ADR is missing from `docs/adr/README.md`, has a status outside the vocabulary or lacks `## Enforced by` or `## History` (`adr`); a plan in `docs/plans/` has only `[x]` and `[-]` items, or a file named like a plan with a checklist item sits outside `docs/plans/` (`plan`); a file is named `baukit-*-upgrade.md`, `*-adoption.md` or `*AUDIT*.md` (`tracker`); a Markdown file under `docs/` or at the root names a Linux or macOS home directory path, with at least one folder after the user name, outside a URL (`home-path`); or `baukit.toml` sets `[release] live = true` and `docs/threat-model.md` still has a `TODO(owner)` outside a code span (`threat-model-todo`). Without `baukit.toml` it prints a note and passes, so it checks products and not the baukit repository. See [product docs](quality-gates.md#product-docs). |
@@ -275,7 +310,7 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `fuzz-lockfile` | A strict product with `backend/fuzz/Cargo.toml` tracks `backend/fuzz/Cargo.lock` in git. |
 | `security` | Production wiring skips a control. See below. |
 | `security-txt` | A `security.txt` lacks `Contact` or `Expires`, `Expires` has passed, is within 30 days or is more than a year ahead, a product with a backend, web app or PWA has none, or the API copy misses a `Canonical` for an API host. `--update` renews `Expires`. See [secure a product](security.md#vulnerability-disclosure). |
-| `policy` | `baukit policy check` reports a `FAIL` or `ERROR` line, each one a finding. Without `deploy/values.yaml` it prints a note and passes, and so does each render it leaves out (see `baukit policy check` below). It uses the Baukit checkout in `$BAUKIT_ROOT`, or else the one the CLI was built from, and exits 2 when `helm`, `kustomize` or `kyverno` is not on `PATH`. |
+| `policy` | `baukit policy check` reports a `FAIL` or `ERROR` line, each one a finding. Without `deploy/values.yaml` and without an overlay under `deploy/gitops/` it prints a note and passes. Whatever the check leaves out is a note too (see `baukit policy check` below). It uses the Baukit checkout in `$BAUKIT_ROOT`, or else the one the CLI was built from, and exits 2 when `helm`, `kustomize` or `kyverno` is not on `PATH`. |
 | `compliance` | `compliance/controls.toml` is malformed, maps a control to an undeclared framework, or has an `enforced_by` entry that does not resolve: a `step` that neither `scripts/ci-gate.sh` nor `scripts/quality-gate.sh` defines as `step_<name>()`, a `file` that does not exist, or a `test` file that defines no `fn`, `def` or quoted test with that `name`. It also fails when the committed OSCAL file is missing or stale. Without a catalog it passes. See [the control catalog](#the-control-catalog). |
 | `data-inventory` | `data-inventory.toml` misses a migrated column, names one no migration creates, leaves a personal table without erasure or export, gives a column an unknown `class`, leaves a `confidential-prototype` column without `read_audit`, names a delete text or route the product lacks, or misses an egress destination; a migration uses a statement the reader does not follow; or `mobile/privacy-manifest.json` is stale. See [Compliance](compliance.md). |
 | `replay-redaction` | A `config/*.toml` file sets up `[replay]` capture, and its `redact_fields` list misses a column that `data-inventory.toml` classifies as personal or as a credential. Names compare without case, `_` or `-`, so `display_name` also covers `displayName`. |
@@ -284,7 +319,7 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `trace-build` | A `Dockerfile*` or a `.github/workflows/*.yml` sets `BAUKIT_TRACE_VALIDATION` to `1` or `true`. That arg builds the `trace-validation` feature, which refuses to start in staging and production. Compose files may set it. |
 | `model-traces` | A `models/<Name>/<Name>Trace.tla` has no emitter, no test that writes its traces, or an `IsEvent("<event>")` in the spec names an event whose literal no emitter file holds. An emitter is a Rust file that calls `trace_event!`, `protocol_event!` or `TraceRecord::new(` and holds the literal `"<Name>"`, or a `*.test.ts` file that imports `@baukit/trace-validation`, calls `.emit(` and holds `'<Name>'` or `"<Name>"`. A test writes traces when it creates a `TraceRun`, or calls a function that does such as `ModelTrace::to_dir(`, and belongs to the emitter's crate or package or to a crate that depends on it. A Rust test belongs to a crate when it sits under the crate's `tests/`, or is a `[[test]]` target the crate declares, such as `path = "../../tests/flows.rs"`, or a module in that target's directory. An emitter argument is read as tokens, and a `const` string in the same file counts. An event an emitter sends that no `IsEvent` matches also fails. When `models/<Name>/<Name>.tla` exists, every action its `Next` names needs a trace-spec definition with `IsEvent(` that names it, directly or through the actions it is defined from, or a `\* trace: not observed (reason)` comment directly above its definition. A renamed event in code fails here before TLC runs. Without trace specs it passes. |
 
-`security` reads non-test Rust, YAML and TOML files. It reports:
+`security` reads Rust, YAML and TOML files and Dockerfiles. It reports:
 
 - `axum::serve` without `into_make_service_with_connect_info`, because the IP rate limiter then
   cannot see the client address.
@@ -302,7 +337,18 @@ With no rule it runs all of them, in the order below. It prints one line per fin
   `http://localhost`, `http://127.0.0.1` and `http://[::1]`, with any port, also pass in compose
   files, CI workflows and `e2e` directories.
 
-The rule splits JSON arrays and comma-separated lists and judges each origin, and it resolves
+- A manifest that passes a secret through the environment, mounts one with `subPath`, projects a
+  ServiceAccount token without an audience or for more than an hour, or holds a database URL without
+  `sslmode=verify-full`.
+- A Dockerfile that runs `cargo --manifest-path` where Cargo does not read the `.cargo/config.toml` next
+  to that manifest.
+- A product with sign-in that does not call `assert_cross_tenant_denied` and
+  `assert_auth_negative_suite`.
+
+[Secure a product](security.md#secrets-tokens-and-database-urls-in-manifests) describes the last three
+and their exceptions.
+
+For CORS origins, the rule splits JSON arrays and comma-separated lists and judges each origin, and it resolves
 `${VAR:-default}` to its default. Test code is skipped: `tests.rs`, `*_tests.rs`, `tests`,
 `benches`, `examples`, `e2e`, `baukit-test` and `*-test-support` directories, and everything after
 the first `#[cfg(test)]`.
@@ -353,9 +399,12 @@ baukit policy check --resources FILE
 ```
 
 It renders the `baukit-app` chart from `--baukit-root` (default `$BAUKIT_ROOT`) once with the
-product's `deploy/values.yaml` and once per overlay under `deploy/gitops/`, using the values of the
-overlay's `baukit-app` HelmRelease after `kustomize build`. `base` and kustomize Components are not
-overlays. Each render then goes through one `kyverno apply` with two policy sets the CLI embeds:
+product's `deploy/values.yaml`. Then it runs `kustomize build` on every overlay under
+`deploy/gitops/` and checks each namespace of the overlay as one bundle: the plain objects the
+overlay applies, together with the chart render of every `baukit-app` HelmRelease that installs into
+that namespace. A product that deploys only plain manifests needs no `deploy/values.yaml`. `base`
+and kustomize Components are not overlays. Each bundle goes through one `kyverno apply` with two
+policy sets the CLI embeds:
 
 - the cluster policies from `deploy/platform/kyverno-policies/policies/`, except the ones that read
   cluster state no render has (the registry allowlist ConfigMap and image signatures). Admission
@@ -365,16 +414,53 @@ overlays. Each render then goes through one `kyverno apply` with two policy sets
   a NetworkPolicy with an ingress or egress rule for every workload, and Service and HPA selectors
   that hit a workload in the render.
 
-The render lands in a namespace labelled like a production tenant (`components/tenant` plus
-`baukit.dev/environment: production`), image tags get a placeholder digest as a release would pin
-one, and custom kinds such as a Flagger `Canary` get a schemaless CRD so kyverno parses them.
+The bundle lands in a namespace labelled like a production tenant (`components/tenant` plus
+`baukit.dev/environment: production`). Image tags in a chart render get a placeholder digest as a
+release would pin one. Images in plain manifests stay as they are, so a tag without a digest fails
+as it would at admission. Custom kinds get a schemaless CRD so kyverno parses them, whether the
+platform knows the kind or not.
 `helm`, `kustomize` and `kyverno` come from `PATH`; install the pinned versions with
 `scripts/install-deploy-tools.sh --only helm,kustomize,kyverno`. Products run it as the `policy`
 rule of `baukit check`: generated CI installs the tools before its `baukit check` step, and the
-strict gate's `baukit-check` step installs them when `deploy/values.yaml` exists.
+strict gate's `baukit-check` step installs them when `deploy/values.yaml` or `deploy/gitops/`
+exists.
 
 It prints `FAIL`, `AUDIT` or `ERROR` lines as `profile: policy: Kind/namespace/name: message`,
-then one summary line per render. A product without `deploy/values.yaml` is skipped.
+then one summary line per bundle. The profile is the overlay's name, or `<overlay>-<namespace>` when
+the overlay has more than one namespace. A product without `deploy/values.yaml` and without an
+overlay is skipped.
+
+### Which namespaces are tenants
+
+Most cluster policies select tenant namespaces by the label `baukit.dev/tenant: "true"`, so the check
+has to know which namespaces carry it:
+
+- When the overlay renders the Namespace object, its labels decide. Without the tenant label, the
+  tenant policies and the bundle checks skip the namespace, and a note says so.
+- Otherwise the namespace counts as a tenant, the stricter reading. A note says so when no
+  `baukit-app` release installs into it.
+- `baukit-check.toml` can name a namespace that is no tenant:
+
+  ```toml
+  [policy]
+  non-tenant-namespaces = ["devices"]
+  ```
+
+  The policies without a tenant selector still run on it, and a note names it on every run.
+
+### What gets a note
+
+The check prints a note for everything it does not see:
+
+- a HelmRelease of another chart. The HelmRelease object itself is checked, the objects of its chart
+  are not.
+- `valuesFrom` or `postRenderers` on a `baukit-app` HelmRelease, because the render leaves them out.
+- a Flux Kustomization, which applies another path.
+- a Secret that SOPS encrypted. The check needs no key: it reads the name, type and keys, and never
+  prints or stores the values of any Secret.
+- objects without a namespace. They go into the overlay's only namespace, or into `product` when
+  there are several.
+- a kustomization below a directory of `deploy/gitops/` that is no overlay itself.
 
 ### Which values render baukit-app
 
@@ -394,9 +480,9 @@ then one summary line per render. A product without `deploy/values.yaml` is skip
 
   Every other key goes to helm, and the chart schema rejects an unknown one, so a typo such as
   `apii:` still fails with exit code 2. A note names the keys the check left out.
-- An overlay under `deploy/gitops/` that renders no `baukit-app` HelmRelease, such as one that
-  applies plain manifests from `deploy/k8s`, gets a note and passes. An overlay that renders one
-  is checked, and fails like any other render.
+- The values of a HelmRelease in an overlay lose the same sibling keys. The release counts as
+  `baukit-app` when the last segment of its chart path, or of the URL its `chartRef` points to, is
+  `baukit-app`.
 
 ### Live objects
 
@@ -471,6 +557,12 @@ Renders `docs/architecture.md` from files the product already has: `baukit.toml`
 edges they cover. The file holds a context view and a container view in Mermaid, and tables for
 data flows, hosts, network policies, interfaces and protocols. Runtime traces stay out, so the same
 inputs always give the same bytes.
+
+An external call starts at the processes that `callers` names in its `[egress.*]` entry: `api`,
+`worker` or `migration-job`. Entries with the same recipient and caller share one edge, and the edge
+carries only their data classes. An entry without `callers`, or with a process the product does not
+run, gets no edge for it and a line under `## Gaps`. Any other value fails the render and
+`baukit check data-inventory`.
 
 An input that is missing shows up under `## Gaps` instead of failing the render. Name who runs the
 product in `baukit.toml`; without it the context view shows `operator: TODO`:

@@ -41,7 +41,7 @@ use axum::{
     body::Body,
     http::{Request, StatusCode},
 };
-use baukit_config::Secret;
+use baukit_config::{LiveSecret, Secret};
 use baukit_suite::platform::{hub_stand_in::SignedDelivery, *};
 use baukit_trace::{TRACE_DIR_ENV, tracestate_with_clock};
 use jiff::Timestamp;
@@ -264,7 +264,7 @@ fn replica(
         .with_trace(trace.clone());
     let receiver = PlatformReceiver::new(
         PlatformEventDecoder::new(SOURCE.into(), None)?,
-        Secret::new(SECRET.into()),
+        LiveSecret::fixed(Secret::new(SECRET.into())),
         None,
         Arc::new(PostgresPlatformInbox::new(pool)),
         Arc::new(handler),

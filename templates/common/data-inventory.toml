@@ -98,6 +98,7 @@ record_id = { category = "identifier", personal = false }
 secret_hash = { category = "credential", personal = true }
 family_id = { category = "identifier", personal = false }
 subject = { category = "user-id", personal = true }
+ring = { category = "operational", personal = false }
 key_version = { category = "operational", personal = false }
 refresh_token = { category = "credential", personal = true }
 id_token = { category = "credential", personal = true }
@@ -122,6 +123,8 @@ export = { exempt = "holds no data about a living account" }
 id = { category = "identifier", personal = false }
 subject_hash = { category = "pseudonymous", personal = true }
 key_hash = { category = "pseudonymous", personal = true }
+ring = { category = "operational", personal = false }
+key_version = { category = "operational", personal = false }
 state = { category = "operational", personal = false }
 response = { category = "operational", personal = false }
 completed_at = { category = "operational", personal = false }
@@ -136,7 +139,29 @@ export = { exempt = "holds no data about a living account" }
 
 [tables.erasure_fences.columns]
 subject_hash = { category = "pseudonymous", personal = true }
+ring = { category = "operational", personal = false }
+key_version = { category = "operational", personal = false }
 erased_at = { category = "operational", personal = false }
+
+[tables.baukit_key_rings]
+purpose = "operations"
+retention = "for the life of the deployment; one row per ring of data keys"
+
+[tables.baukit_key_rings.columns]
+ring = { category = "operational", personal = false }
+rotation_requested = { category = "operational", personal = false }
+root_key_since = { category = "operational", personal = false }
+
+[tables.baukit_data_keys]
+purpose = "operations"
+retention = "until no row names the key, at least 24 hours after it was replaced; erasure hashes keep their key for as long as they exist"
+
+[tables.baukit_data_keys.columns]
+ring = { category = "operational", personal = false }
+version = { category = "operational", personal = false }
+state = { category = "operational", personal = false }
+wrapped_key = { category = "operational", personal = false }
+state_changed_at = { category = "operational", personal = false }
 
 [tables.baukit_audit_heads]
 purpose = "audit"
@@ -273,6 +298,7 @@ role = "own-infrastructure"
 purpose = "fetch entitlements and verify hub tickets{% if not context.auth_enabled %}, report completed erasures{% endif %}"
 location = "EU"
 data = ["user-id"]
+callers = ["api"]
 {% endif %}{% if context.backend and context.auth_enabled %}{% if context.auth_oidc %}{% set idp_name = "Keycloak" %}{% set idp_role = "own-infrastructure" %}{% set idp_location = "EU" %}{% elif context.auth_clerk %}{% set idp_name = "Clerk" %}{% set idp_role = "subprocessor" %}{% set idp_location = "US" %}{% else %}{% set idp_name = "WorkOS" %}{% set idp_role = "subprocessor" %}{% set idp_location = "US" %}{% endif %}
 [egress.oidc]
 recipient = "{{ idp_name }}"
@@ -280,6 +306,7 @@ role = "{{ idp_role }}"
 purpose = "verify sign-in tokens"
 location = "{{ idp_location }}"
 data = ["user-id"]
+callers = ["api"]
 
 [egress.idp]
 recipient = "{{ idp_name }}"
@@ -287,6 +314,7 @@ role = "{{ idp_role }}"
 purpose = "exchange and refresh browser session tokens"
 location = "{{ idp_location }}"
 data = ["user-id", "credential"]
+callers = ["api"]
 
 [egress.keycloak-admin]
 recipient = "{{ idp_name }}"
@@ -294,6 +322,7 @@ role = "{{ idp_role }}"
 purpose = "delete the identity when the user erases the account"
 location = "{{ idp_location }}"
 data = ["user-id"]
+callers = ["api"]
 {% if context.mcp %}
 [egress.mcp-introspection]
 recipient = "{{ idp_name }}"
@@ -301,6 +330,7 @@ role = "{{ idp_role }}"
 purpose = "introspect MCP access tokens"
 location = "{{ idp_location }}"
 data = ["user-id", "credential"]
+callers = ["api"]
 {% endif %}{% endif %}{% if context.mobile %}
 [store]
 account_deletion_url = "{% if context.auth_enabled %}{% if context.web %}https://example.com/?page=delete-profile (replace example.com with the web app origin){% elif context.pwa %}https://example.com/delete-profile (replace example.com with the PWA origin){% else %}https://example.com/account/delete (replace with a page that deletes an account without the app){% endif %}{% endif %}"

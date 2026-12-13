@@ -1,4 +1,5 @@
 import re
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,6 +8,7 @@ from process_runner import run_process
 
 ROOT = Path(__file__).resolve().parents[1]
 GATE = ROOT / "templates/common/__strict__/scripts/quality-gate.sh"
+PROCESS_RUNNER = ROOT / "templates/common/scripts/process_runner.py"
 FAKE_GIT = """#!/bin/sh
 printf '%s\\n' "$*" >> "$GIT_LOG"
 [ -n "${GIT_FAILS:-}" ] && exit 128
@@ -310,14 +312,25 @@ class StepDispatchTests(unittest.TestCase):
         )
 
     def test_step_by_hand_points_at_only_and_stays_quiet_under_the_gate_and_ci(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        scripts = Path(directory.name) / "scripts"
+        scripts.mkdir()
+        shutil.copy(GATE.parent / "gate_main_branch.py", scripts)
+        shutil.copy(PROCESS_RUNNER, scripts)
         for exported, noted in (("", True), ("BAUKIT_GATE_RUN_ID=run", False), ("CI=true", False)):
             with self.subTest(exported=exported):
                 script = "unset BAUKIT_GATE_RUN_ID CI\n"
                 script += f"export {exported}\n" if exported else ""
                 script += gate_function("uncached_step_note") + "uncached_step_note web-unit\n"
                 result = run_process(
-                    ["sh", "-c", script], capture_output=True, text=True, check=True
+                    ["sh", "-c", script],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                    cwd=directory.name,
                 )
+                self.assertEqual("main was not checked" in result.stderr, noted, result.stderr)
                 note = "sh scripts/quality-gate.sh --only web-unit does"
                 self.assertEqual(note in result.stderr, noted, result.stderr)
                 self.assertEqual(bool(result.stderr), noted, result.stderr)
