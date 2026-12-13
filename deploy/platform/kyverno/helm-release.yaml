@@ -36,6 +36,10 @@ spec:
   values:
     global:
       priorityClassName: platform-standard
+    rbac:
+      roles:
+        aggregate:
+          admin: false
     # The hook Jobs and the test pod run too briefly for the e2e peak; they keep the chart's
     # 256Mi limit as request and limit, and null drops its CPU limit
     # (require-memory-limit-equals-request).

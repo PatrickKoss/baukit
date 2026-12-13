@@ -114,6 +114,20 @@ crates and packages your product uses.
 25. In a web product, set up `make ui-explore` with the upgrade, because the new files in `web/e2e/explore/`
     need a dev dependency and a `spec.ts`. With sign-in, also copy the two fixes for a sign-in
     that cannot start and for the detail link of a signed-out visitor. See [ui-explore.md](ui-explore.md).
+26. Platform operators: look for Kyverno policies that a tenant created. From 0.26.0 to 0.44.0 every
+    tenant could write them in its namespace. One that exists stays active after the upgrade, and the
+    tenant can no longer delete it. Once the upgraded `kyverno` release is ready, list them:
+
+    ```sh
+    for kind in namespacedmutatingpolicies.policies namespacedgeneratingpolicies.policies \
+      namespaceddeletingpolicies.policies namespacedvalidatingpolicies.policies \
+      namespacedimagevalidatingpolicies.policies policies cleanuppolicies; do
+      kubectl get "$kind.kyverno.io" --all-namespaces
+    done
+    ```
+
+    The platform ships none of these kinds. Read each policy and delete what you did not create yourself.
+    Then reconcile the objects that platform Flux applies in that namespace.
 
 ## Upgrading 0.34 to the next release
 

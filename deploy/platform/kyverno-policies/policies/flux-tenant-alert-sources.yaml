@@ -5,8 +5,12 @@ metadata:
   labels:
     app.kubernetes.io/part-of: baukit-platform
   annotations:
-    policies.kyverno.io/title: Flux tenant alert sources
+    policies.kyverno.io/title: Flux tenant alert sources and receiver resources
     policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      notification-controller works across namespaces for the platform Alert. An Alert reports the events of
+      its eventSources, and a Receiver reconciles its resources on every webhook call, so both name objects
+      in the tenant's own namespace.
 spec:
   validationActions:
     - Deny
@@ -19,19 +23,23 @@ spec:
         apiVersions: [v1, v1beta3]
         operations: [CREATE, UPDATE]
         resources: [alerts]
+      - apiGroups: [notification.toolkit.fluxcd.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [receivers]
     namespaceSelector:
       matchLabels:
         baukit.dev/tenant: "true"
   variables:
     - name: namespace
       expression: object.metadata.?namespace.orValue("")
-    - name: foreignSources
+    - name: foreignObjects
       expression: >-
-        object.spec.?eventSources.orValue([])
+        (object.kind == "Receiver" ? object.spec.?resources : object.spec.?eventSources).orValue([])
         .filter(s, s.?namespace.orValue(variables.namespace) != variables.namespace)
         .map(s, s.kind + "/" + s.namespace + "/" + s.name)
   validations:
-    - expression: size(variables.foreignSources) == 0
+    - expression: size(variables.foreignObjects) == 0
       messageExpression: >-
-        "Alert event sources " + variables.foreignSources.join(", ") + " live in another namespace. " +
-        "Tenant Alerts watch objects in their own namespace only."
+        object.kind + " " + object.metadata.name + " names " + variables.foreignObjects.join(", ") +
+        " in another namespace. Tenant Alerts and Receivers name objects in their own namespace only."

@@ -5,7 +5,7 @@ metadata:
   labels:
     app.kubernetes.io/part-of: baukit-platform
   annotations:
-    policies.kyverno.io/title: Keep tenant Canaries on their product Gateway, metrics and webhooks
+    policies.kyverno.io/title: Keep tenant Canaries on their product Gateway, metrics, webhooks and alerts
     policies.kyverno.io/severity: high
     policies.kyverno.io/description: >-
       Flagger runs a Canary metric's inline query, and a MetricTemplate in another namespace, against
@@ -17,6 +17,8 @@ metadata:
       namespace traefik named after the tenant namespace.
       Flagger's NetworkPolicy reaches the loadtester of every tenant, and a loadtester runs the command
       in the call, so a webhook URL names a Service in the Canary's own namespace.
+      Flagger posts an alert with the address and the Secret of the AlertProvider it names, so the providerRef
+      stays in the Canary's own namespace.
       Flagger runs a primary beside the canary, so a Canary never targets a Deployment annotated
       baukit.dev/single-instance: "true".
 spec:
@@ -49,6 +51,11 @@ spec:
           !w.url.matches("^http://[a-z0-9-]+[.]" + variables.namespace +
             "([.]svc([.]cluster[.]local)?)?(:[0-9]+)?(/.*)?$"))
         .map(w, w.?name.orValue(""))
+    - name: foreignAlerts
+      expression: >-
+        object.spec.?analysis.?alerts.orValue([]).filter(a,
+          !(string(a.?providerRef.?namespace.orValue("")) in ["", variables.namespace]))
+        .map(a, a.?name.orValue(""))
     - name: gatewayRefs
       expression: object.spec.?service.gatewayRefs.orValue([])
     - name: foreignGateways
@@ -81,6 +88,10 @@ spec:
       messageExpression: >-
         "Canary " + object.metadata.name + " webhooks " + variables.foreignWebhooks.join(", ") +
         " must call http://<service>." + variables.namespace + ".svc.cluster.local."
+    - expression: size(variables.foreignAlerts) == 0
+      messageExpression: >-
+        "Canary " + object.metadata.name + " alerts " + variables.foreignAlerts.join(", ") +
+        " must reference an AlertProvider in namespace " + variables.namespace + "."
     - expression: >-
         object.spec.?targetRef.?kind.orValue("") != "Deployment" ||
         !(object.spec.?targetRef.?name.orValue("") in variables.singleInstances)

@@ -363,7 +363,14 @@ notification-controller runs without `--no-cross-namespace-refs`, although Flux 
 it. The platform Alert in `flux-system` (`observability-stack/flux-notifications.yaml`) watches
 Kustomizations, HelmReleases and GitRepositories in every platform namespace, and the flag would make
 it ignore all of them. The Kyverno policy `flux-tenant-alert-sources` denies a tenant Alert whose
-`eventSources` name another namespace, so a tenant cannot subscribe to platform events.
+`eventSources` name another namespace, so a tenant cannot subscribe to platform events. It also denies a
+tenant Receiver whose `resources` do, so a tenant webhook cannot make Flux reconcile platform objects.
+
+A tenant's `flux-reconciler` has ClusterRole `admin` in its namespace, and charts add rights to that role
+with `aggregate-to-admin` labels. `lint/tenant-write-access.toml` lists every write right they may add,
+and `lint/check_tenant_rbac.py` fails the validation when a rendered chart adds or drops one. The Kyverno
+release sets `rbac.roles.aggregate.admin: false`, because Kyverno would apply a tenant's policy to the
+objects that platform controllers create in the tenant's namespace.
 
 helm-controller keeps reconciling as itself. Platform HelmReleases live in their component namespaces,
 and `restrict-cluster-admin-binding` only lets cluster-admin go to service accounts in `flux-system`

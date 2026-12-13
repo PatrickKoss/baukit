@@ -1,0 +1,42 @@
+# The write rights that the platform's ClusterRoles add to ClusterRole admin, which every tenant's
+# flux-reconciler holds in its own namespace. check_tenant_rbac.py compares this list with the rendered
+# charts, bases and Flux install. A key is "<API group>/<resource>". Before you add one, name the
+# controller that reads the object and the control that keeps a tenant from acting through it.
+
+[writes]
+# Issuers name Secrets in their own namespace only. restrict-tenant-client-certificates limits what a
+# tenant may ask redis-ca for. cert-manager's webhook keeps the spec of a request or a challenge immutable.
+"acme.cert-manager.io/challenges" = ["delete", "deletecollection", "patch", "update"]
+"acme.cert-manager.io/orders" = ["delete", "deletecollection"]
+"cert-manager.io/certificaterequests" = ["create", "delete", "deletecollection", "patch", "update"]
+"cert-manager.io/certificates" = ["create", "delete", "deletecollection", "patch", "update"]
+"cert-manager.io/certificates/status" = ["update"]
+"cert-manager.io/issuers" = ["create", "delete", "deletecollection", "patch", "update"]
+
+# cnpg/tenant-rbac.yaml. The operator writes only into the Cluster's namespace.
+"barmancloud.cnpg.io/objectstores" = ["create", "delete", "deletecollection", "patch", "update"]
+"postgresql.cnpg.io/clusters" = ["create", "delete", "deletecollection", "patch", "update"]
+"postgresql.cnpg.io/imagecatalogs" = ["create", "delete", "deletecollection", "patch", "update"]
+"postgresql.cnpg.io/scheduledbackups" = ["create", "delete", "deletecollection", "patch", "update"]
+
+# flagger/tenant-rbac.yaml, guarded by restrict-tenant-canaries and restrict-tenant-metric-templates.
+"flagger.app/canaries" = ["create", "delete", "deletecollection", "patch", "update"]
+"flagger.app/metrictemplates" = ["create", "delete", "deletecollection", "patch", "update"]
+
+# traefik/tenant-rbac.yaml, guarded by restrict-tenant-http-routes and restrict-tenant-traefik-routes.
+"gateway.networking.k8s.io/httproutes" = ["create", "delete", "deletecollection", "patch", "update"]
+"traefik.io/ingressroutes" = ["create", "delete", "deletecollection", "patch", "update"]
+"traefik.io/middlewares" = ["create", "delete", "deletecollection", "patch", "update"]
+"traefik.io/traefikservices" = ["create", "delete", "deletecollection", "patch", "update"]
+
+# observability-stack/tenant-rbac.yaml, guarded by restrict-tenant-servicemonitors.
+"monitoring.coreos.com/servicemonitors" = ["create", "delete", "deletecollection", "patch", "update"]
+
+# The Flux install, guarded by components/flux-lockdown, flux-tenant-service-account and
+# flux-tenant-alert-sources.
+"helm.toolkit.fluxcd.io/*" = ["create", "delete", "deletecollection", "patch", "update"]
+"image.toolkit.fluxcd.io/*" = ["create", "delete", "deletecollection", "patch", "update"]
+"kustomize.toolkit.fluxcd.io/*" = ["create", "delete", "deletecollection", "patch", "update"]
+"notification.toolkit.fluxcd.io/*" = ["create", "delete", "deletecollection", "patch", "update"]
+"source.extensions.fluxcd.io/*" = ["create", "delete", "deletecollection", "patch", "update"]
+"source.toolkit.fluxcd.io/*" = ["create", "delete", "deletecollection", "patch", "update"]
