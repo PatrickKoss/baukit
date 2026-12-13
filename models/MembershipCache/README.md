@@ -11,7 +11,7 @@ and optional event delivery to each replica. Settles F-39.
 | `CachedRequest` | `is_member` with a fresh entry (`cached_member`) |
 | `StartRead`, `FinishRead` | `hub_member` (an await on the hub), then `members.insert` for a member |
 | `Allows` | current: `is_member` drops the role; fixed: `require_role(Member)` on the returned role |
-| `Remove`, `ChangeRole`, `DeliverEvent` | `organization.membership_changed` and role events; today no public `evict` exists |
+| `Remove`, `ChangeRole`, `DeliverEvent` | `organization.membership_changed` and role events; `MembershipEvictionHandler` evicts the member |
 | `Tick` | the clock (fixed design: injectable) |
 
 Fixed design: `evict(org, subject)` on every event, the role returned with membership, and an entry stored
@@ -35,7 +35,7 @@ by `FinishRead` only if no eviction ran on that replica since the hub read start
 
 Replicas r1 and r2, `TTL = 2`, `MaxTime = 4`. Time does not pass while a hub read is in flight.
 
-## Counterexamples on today's code
+## Counterexamples on the code before the fix
 
 Role: the hub changes the member's role to Billing. Replica r1 misses its cache, reads the hub, sees a
 member, and grants: `is_member` drops the role.

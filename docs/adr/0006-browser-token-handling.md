@@ -83,10 +83,9 @@ The product backend is a narrow backend-for-frontend for token issuance only. AP
 - `typescript/packages/auth-web/src/browser-session-expiry.test.ts`: "trusts expiresIn over expiresAt
   when the server clock is skewed".
 - The ast-grep rule `lint/ast-grep/rules/ts-token-web-storage.yml`, run by `baukit check patterns`.
-- `models/BffSessionFamily/` models the session family in TLA+. Its README still lists
-  `residual/LostResponse.cfg` as an open violation. The code now handles that case, as the
-  `lost_refresh_response_is_recovered_by_the_previous_cookie` test shows. The model has not been
-  updated.
+- `models/BffSessionFamily/` models the session family in TLA+, including the recovery after a lost
+  response. `residual/LostResponse.cfg` shows the cases that still log the user out.
+  `lost_refresh_response_is_recovered_by_the_previous_cookie` tests the recovery in the code.
 
 ## Consequences
 

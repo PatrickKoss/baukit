@@ -9,7 +9,7 @@ purge deletes it afterwards. Settles F-11 and F-27.
 | Model | Code (`rust/crates/baukit-auth/src/browser_session/service.rs`) |
 |---|---|
 | `Begin` | `refresh`: `store.begin()` and `locked_match` (row lock on the cookie's row) |
-| `Replay` | `replay`: a rotated row within `GRACE_WINDOW` gets the successor's grace access token and no cookie; after it the family is revoked, locally and at the IdP. The model does not include the unused-head path, see below |
+| `Replay` | `replay`: a rotated row within `GRACE_WINDOW` gets the successor's grace access token and no cookie; after it the family is revoked, locally and at the IdP. An unused head takes the path of `RecoverHead`, see below |
 | `IdpRefresh` | `idp.refresh(refresh_token)` inside the open transaction; `InvalidGrant` revokes the family |
 | `CommitStore` | `rotate`: insert successor, `mark_rotated`, commit, `Set-Cookie` |
 | `CancelAfterRotate` | the request future dropped (client disconnect) or the commit failing after the IdP rotated |
