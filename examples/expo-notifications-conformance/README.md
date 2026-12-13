@@ -45,11 +45,13 @@ On a Mac with Xcode 26.6 or newer, CocoaPods, bash 5 and the Maestro version tha
 `maestro/answer-prompt.yaml` taps `Allow` in the system prompt. iOS shows that prompt once, so the
 script erases the Simulator before the second launch, where the flow taps `Don't Allow`. iOS can
 cancel a tap, so the flow taps again while the prompt is still open, at most three times. The output
-names the taps on each button. Both
-launches must report the markers above, read from `Documents/conformance-result.txt` in the app's
-data container. On iOS `expo-notifications` turns a date into a countdown, so the app checks that
-the countdown ends at the planned instant. The run fails when the app crashes, and it stops Metro
-and deletes its Simulator on exit.
+names the taps on each button. On 2026-12-13 iOS cancelled 1 of 16 taps on hosted Macs, before the
+flow could repeat one. A repeated tap has not run on a Mac yet.
+
+Both launches must report the markers above, read from `Documents/conformance-result.txt` in the
+app's data container. On iOS `expo-notifications` turns a date into a countdown, so the app checks
+that the countdown ends at the planned instant. The run fails when the app crashes, and it stops
+Metro and deletes its Simulator on exit.
 
 With the permission denied, iOS accepts a scheduled request and then lists none, where Android lists
 it. So on iOS the denied launch checks that the list stays empty, and `replaceOwned` has no leftover
