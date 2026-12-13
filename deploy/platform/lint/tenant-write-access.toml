@@ -4,7 +4,8 @@
 # controller that reads the object and the control that keeps a tenant from acting through it.
 
 [writes]
-# Issuers name Secrets in their own namespace only. restrict-tenant-client-certificates limits what a
+# Issuers name Secrets in their own namespace only. restrict-tenant-certificate-names limits the names in a
+# tenant Certificate. restrict-tenant-client-certificates limits what a
 # tenant may ask redis-ca for. cert-manager's webhook keeps the spec of a request or a challenge immutable.
 "acme.cert-manager.io/challenges" = ["delete", "deletecollection", "patch", "update"]
 "acme.cert-manager.io/orders" = ["delete", "deletecollection"]

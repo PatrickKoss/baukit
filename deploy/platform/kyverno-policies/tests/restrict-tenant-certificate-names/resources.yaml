@@ -1,0 +1,289 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: gateway-host
+  namespace: shop
+spec:
+  secretName: c
+  commonName: shop.example.com
+  dnsNames:
+    - "shop.example.com"
+    - "SHOP-api.example.com."
+  issuerRef:
+    kind: ClusterIssuer
+    name: public
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: service-names
+  namespace: shop
+spec:
+  secretName: c
+  dnsNames:
+    - "api.shop.svc"
+    - "api.shop.svc.cluster.local"
+    - "db-0.db.shop.svc"
+  issuerRef:
+    kind: ClusterIssuer
+    name: public
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: client-certificate
+  namespace: shop
+spec:
+  secretName: c
+  commonName: shop
+  issuerRef:
+    kind: ClusterIssuer
+    name: public
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: foreign-host
+  namespace: shop
+spec:
+  secretName: c
+  dnsNames:
+    - "shop.example.com"
+    - "other.example.com"
+  issuerRef:
+    kind: ClusterIssuer
+    name: public
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: foreign-common-name
+  namespace: shop
+spec:
+  secretName: c
+  commonName: other.example.com
+  issuerRef:
+    kind: ClusterIssuer
+    name: public
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: subdomain-of-own-host
+  namespace: shop
+spec:
+  secretName: c
+  dnsNames:
+    - "www.shop.example.com"
+  issuerRef:
+    kind: ClusterIssuer
+    name: public
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: wildcard
+  namespace: shop
+spec:
+  secretName: c
+  dnsNames:
+    - "*.example.com"
+  issuerRef:
+    kind: ClusterIssuer
+    name: public
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: wildcard-service
+  namespace: shop
+spec:
+  secretName: c
+  dnsNames:
+    - "*.shop.svc"
+  issuerRef:
+    kind: ClusterIssuer
+    name: public
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: service-of-other-tenant
+  namespace: shop
+spec:
+  secretName: c
+  dnsNames:
+    - "api.other.svc"
+  issuerRef:
+    kind: ClusterIssuer
+    name: public
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: short-service-name
+  namespace: shop
+spec:
+  secretName: c
+  dnsNames:
+    - "api.shop"
+  issuerRef:
+    kind: ClusterIssuer
+    name: public
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: ip-address
+  namespace: shop
+spec:
+  secretName: c
+  dnsNames:
+    - "shop.example.com"
+  ipAddresses: [192.0.2.10]
+  issuerRef:
+    kind: ClusterIssuer
+    name: public
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: ip-address-as-name
+  namespace: shop
+spec:
+  secretName: c
+  dnsNames:
+    - "192.0.2.10"
+  issuerRef:
+    kind: ClusterIssuer
+    name: public
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: literal-subject
+  namespace: shop
+spec:
+  secretName: c
+  dnsNames:
+    - "shop.example.com"
+  literalSubject: CN=other.example.com
+  issuerRef:
+    kind: ClusterIssuer
+    name: public
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: host-of-wildcard-listener
+  namespace: bare
+spec:
+  secretName: c
+  dnsNames:
+    - "*.bare.example.com"
+  issuerRef:
+    kind: ClusterIssuer
+    name: public
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: no-gateway
+  namespace: fresh
+spec:
+  secretName: c
+  dnsNames:
+    - "shop.example.com"
+  issuerRef:
+    kind: ClusterIssuer
+    name: public
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: platform-wildcard
+  namespace: platform
+spec:
+  secretName: c
+  dnsNames:
+    - "*.example.com"
+  issuerRef:
+    kind: ClusterIssuer
+    name: public
+---
+apiVersion: cert-manager.io/v1
+kind: CertificateRequest
+metadata:
+  name: from-cert-manager
+  namespace: shop
+spec:
+  request: Y3Ny
+  issuerRef:
+    kind: ClusterIssuer
+    name: public
+  username: system:serviceaccount:cert-manager:cert-manager
+---
+apiVersion: cert-manager.io/v1
+kind: CertificateRequest
+metadata:
+  name: from-tenant
+  namespace: shop
+spec:
+  request: Y3Ny
+  issuerRef:
+    kind: ClusterIssuer
+    name: public
+  username: system:serviceaccount:shop:app
+---
+apiVersion: cert-manager.io/v1
+kind: CertificateRequest
+metadata:
+  name: without-username
+  namespace: shop
+spec:
+  request: Y3Ny
+  issuerRef:
+    kind: ClusterIssuer
+    name: public
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: uri
+  namespace: shop
+spec:
+  secretName: c
+  dnsNames:
+    - shop.example.com
+  uris:
+    - spiffe://example.com/other
+  issuerRef:
+    kind: ClusterIssuer
+    name: public
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: ca-of-cluster-issuer
+  namespace: shop
+spec:
+  secretName: c
+  dnsNames:
+    - shop.example.com
+  isCA: true
+  issuerRef:
+    kind: ClusterIssuer
+    name: public
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: ca-of-own-issuer
+  namespace: shop
+spec:
+  secretName: c
+  dnsNames:
+    - shop.example.com
+  isCA: true
+  issuerRef:
+    name: own

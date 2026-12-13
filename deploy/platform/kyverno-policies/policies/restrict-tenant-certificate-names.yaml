@@ -1,0 +1,93 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: restrict-tenant-certificate-names
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  annotations:
+    policies.kyverno.io/title: Limit tenant certificates to the tenant's own hosts
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      A cluster-wide issuer signs for every namespace. A tenant Certificate therefore names only hosts the
+      platform gave the tenant, which are the listener hostnames of its product Gateway traefik/<namespace>,
+      and Service names in its own namespace. It names no wildcard and no IP address, and is no CA of a
+      cluster-wide issuer. A CertificateRequest
+      carries an encoded request that a policy cannot read, so only cert-manager sends one.
+spec:
+  validationActions:
+    - Deny
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [cert-manager.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [certificates, certificaterequests]
+    namespaceSelector:
+      matchLabels:
+        baukit.dev/tenant: "true"
+  matchConditions:
+    - name: not-an-unchanged-object-in-deletion
+      expression: >-
+        request.?operation.orValue("") != "UPDATE" ||
+        !request.oldObject.?metadata.?deletionTimestamp.hasValue() ||
+        [request.object, request.oldObject].exists(o, o.exists(field,
+          !(field in ["metadata", "status"]) &&
+          request.object[?field] != request.oldObject[?field])) ||
+        request.object.?metadata.?labels.orValue({}) != request.oldObject.?metadata.?labels.orValue({}) ||
+        request.object.?metadata.?annotations.orValue({}) != request.oldObject.?metadata.?annotations.orValue({})
+  variables:
+    - name: commonName
+      expression: object.spec.?commonName.orValue("")
+    - name: names
+      expression: >-
+        (object.spec.?dnsNames.orValue([]) + [variables.commonName].filter(n,
+          n != "" && n != object.metadata.namespace))
+          .map(n, n.trim().lowerAscii())
+          .map(n, n.endsWith(".") ? n.substring(0, size(n) - 1) : n)
+    - name: serviceName
+      expression: >-
+        "^([a-z0-9]([-a-z0-9]*[a-z0-9])?[.])+" + object.metadata.namespace + "[.]svc([.]cluster[.]local)?$"
+    - name: gatewayHosts
+      expression: >-
+        dyn(resource.List("gateway.networking.k8s.io/v1", "gateways", "traefik").items)
+          .filter(g, g.metadata.name == object.metadata.namespace)
+          .map(g, g.spec.?listeners.orValue([]).map(l, l.?hostname.orValue("")))
+          .flatten()
+          .map(h, h.trim().lowerAscii())
+    - name: foreignNames
+      expression: >-
+        variables.names.filter(n,
+          n.contains("*") || (!n.matches(variables.serviceName) && !(n in variables.gatewayHosts)))
+  validations:
+    - expression: object.kind != "Certificate" || size(variables.foreignNames) == 0
+      messageExpression: >-
+        "Certificate " + object.metadata.name + " names " + variables.foreignNames.join(", ") +
+        ". Use a listener hostname of Gateway traefik/" + object.metadata.namespace +
+        " or a Service name that ends in ." + object.metadata.namespace + ".svc, without a wildcard."
+    - expression: >-
+        object.kind != "Certificate" ||
+        (object.spec.?ipAddresses.orValue([]).size() == 0 &&
+        object.spec.?uris.orValue([]).size() == 0 &&
+        object.spec.?emailAddresses.orValue([]).size() == 0 &&
+        object.spec.?otherNames.orValue([]).size() == 0 &&
+        !has(object.spec.literalSubject))
+      messageExpression: >-
+        "Certificate " + object.metadata.name +
+        " must not set ipAddresses, uris, emailAddresses, otherNames or literalSubject."
+    - expression: >-
+        object.kind != "Certificate" || !object.spec.?isCA.orValue(false) ||
+        object.spec.issuerRef.?kind.orValue("Issuer") == "Issuer"
+      messageExpression: >-
+        "Certificate " + object.metadata.name +
+        " must not set isCA. Only an Issuer in the tenant's own namespace may sign a CA for it."
+    # cert-manager's webhook writes spec.username from the request and keeps it immutable.
+    # https://cert-manager.io/docs/usage/certificaterequest/#userinfo
+    - expression: >-
+        object.kind != "CertificateRequest" ||
+        object.spec.?username.orValue("") == "system:serviceaccount:cert-manager:cert-manager"
+      messageExpression: >-
+        "CertificateRequest " + object.metadata.name +
+        " must come from cert-manager. Create a Certificate instead."

@@ -1,4 +1,5 @@
 # The route policies list every HTTPRoute, also when an Ingress is admitted before Traefik installs.
+# restrict-tenant-certificate-names lists the product Gateways.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -11,5 +12,6 @@ metadata:
 rules:
   - apiGroups: [gateway.networking.k8s.io]
     resources:
+      - gateways
       - httproutes
     verbs: [get, list, watch]

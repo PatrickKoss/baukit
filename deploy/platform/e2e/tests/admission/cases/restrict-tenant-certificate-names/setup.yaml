@@ -1,0 +1,12 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: e2e-tenant
+  namespace: traefik
+spec:
+  gatewayClassName: admission-no-class
+  listeners:
+    - name: web
+      protocol: HTTP
+      port: 8000
+      hostname: admission-certificate.example.test
