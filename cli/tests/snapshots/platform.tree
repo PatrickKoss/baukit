@@ -17,7 +17,7 @@ b55ceb3292af5ac9688a9949f3ce9d7a78cdc168eaeb3f472deb8fad39be2ea8  .agents/skills
 e8c2a7bf472a51f469cdad12423683a9dd9be37f5f6090ce7f4be416546883db  .agents/skills/baukit-log-analysis/SKILL.md
 932ff251270303cd98d5bfb6439cf650a522b82883daafef466cae2e1dac7c03  .agents/skills/baukit-metrics-analysis/SKILL.md
 c693b659e2b3dc9d1e7dd40d7114086b365c4f9c64c5610ffd350551a50331c6  .agents/skills/baukit-mirrored-domain-logic/SKILL.md
-9d11217f497a17192ca533e9df0b218eb60d8107635c60b25e83d05336df55eb  .agents/skills/baukit-model/SKILL.md
+c9cf6091ddca3b6ae10040be0fc155404508e9b0c4ba826e93a6a7817be116fd  .agents/skills/baukit-model/SKILL.md
 f66b67f1f17296c337d3bc39ea4c30e7b3095687a64952faac7469fd3ab580e7  .agents/skills/baukit-model-based-testing/SKILL.md
 34bfe078b8771a4df203717924e68220c010d6759feb2ff1620567a913fe7a67  .agents/skills/baukit-observability/SKILL.md
 78e554c80f88eae760f2b59f4da4dbd44efca83e7d495dd92315b86cf7d9fe39  .agents/skills/baukit-orchestrate/SKILL.md
@@ -28,7 +28,7 @@ f355d70f87e39cc211a0b79b9caf541cfa796bc04d55b7ba319dbf63b1520833  .agents/skills
 4f3fdd15fb43e745136a9e54605a995e36d890c037aad46350a3327424e84dcd  .agents/skills/baukit-plan/plan-template.md
 eb75f21a1deb197592b83e3a387c8522be0ff2bab62b575b18bf4e2148a1a3c0  .agents/skills/baukit-plan/research-brief.md
 228ff8b158fb5dd98d33bdcae15e797bded3594c7fa8de4fa4f1fb97ea8539c6  .agents/skills/baukit-postmortem/SKILL.md
-0d0c510bf8b849bd1675a655aafbe00e3463b0ecb129ef17b0063b43e8102e29  .agents/skills/baukit-quality-gates/SKILL.md
+b88e2188d6a5189f764c78404f996dff988b1f837dc4e24e50d6c5d949c9e3a1  .agents/skills/baukit-quality-gates/SKILL.md
 06ad2454447b0872ccde8b5c6879acd2bfe0df9914cc9427410a359d0ce1b417  .agents/skills/baukit-review/SKILL.md
 cbe724c62e03f38ee607157feb5144d6573a8c8b034fdba36e343ff1f7d0f568  .agents/skills/baukit-review/adoption-catalog.md
 ed463c414033aabf92bbcb2aae153fb5e5ba62854fb43829f8e4df4132b3ff29  .agents/skills/baukit-review/lanes.md
@@ -40,7 +40,7 @@ d9cb796230476ff762aa88499d3426d6c6517bd7c22844a1b902580592f74cb7  .agents/skills
 8c0fcc18440c4c00273233b8ec4aafbbab8b5757c3a6409ff2b48fa1490b130d  .agents/skills/baukit-upgrade/SKILL.md
 aaab8b5af3f0064d7dd267fb50b9709f351cd072b9f75f66ccb1737eb6489a5a  .agents/skills/qa/SKILL.md
 40f93793e369a5453c6d48e29f80098a8736481e226abbdc1704c0144b5eca4a  .agents/skills/qa/references/native-mobile.md
-700c98d09e7d0d71a3b03847cca1b70b99b2670f96f04e8a7176d81a9aa67545  .baukit/template-files.toml
+2e98ebee18f5b6adfafa47a8063374059137556381aaf1e73e0d055283b31325  .baukit/template-files.toml
 b25e4a2d0a7562470f166e8082f1ff2ee01bcd01cc222935e4fcffb15febfc4f  .cargo/config.toml
 38953fb9ab66250891abfac5684aed406f208a5027df65f265c96404216f0744  .claude/skills/baukit-accessibility/SKILL.md
 50e29b59bbb74862944b24f3d7e941f73d2c255a139f55105a56ba60a8e76653  .claude/skills/baukit-add-endpoint/SKILL.md
@@ -61,7 +61,7 @@ b55ceb3292af5ac9688a9949f3ce9d7a78cdc168eaeb3f472deb8fad39be2ea8  .claude/skills
 e8c2a7bf472a51f469cdad12423683a9dd9be37f5f6090ce7f4be416546883db  .claude/skills/baukit-log-analysis/SKILL.md
 932ff251270303cd98d5bfb6439cf650a522b82883daafef466cae2e1dac7c03  .claude/skills/baukit-metrics-analysis/SKILL.md
 c693b659e2b3dc9d1e7dd40d7114086b365c4f9c64c5610ffd350551a50331c6  .claude/skills/baukit-mirrored-domain-logic/SKILL.md
-9d11217f497a17192ca533e9df0b218eb60d8107635c60b25e83d05336df55eb  .claude/skills/baukit-model/SKILL.md
+c9cf6091ddca3b6ae10040be0fc155404508e9b0c4ba826e93a6a7817be116fd  .claude/skills/baukit-model/SKILL.md
 f66b67f1f17296c337d3bc39ea4c30e7b3095687a64952faac7469fd3ab580e7  .claude/skills/baukit-model-based-testing/SKILL.md
 34bfe078b8771a4df203717924e68220c010d6759feb2ff1620567a913fe7a67  .claude/skills/baukit-observability/SKILL.md
 78e554c80f88eae760f2b59f4da4dbd44efca83e7d495dd92315b86cf7d9fe39  .claude/skills/baukit-orchestrate/SKILL.md
@@ -72,7 +72,7 @@ f355d70f87e39cc211a0b79b9caf541cfa796bc04d55b7ba319dbf63b1520833  .claude/skills
 4f3fdd15fb43e745136a9e54605a995e36d890c037aad46350a3327424e84dcd  .claude/skills/baukit-plan/plan-template.md
 eb75f21a1deb197592b83e3a387c8522be0ff2bab62b575b18bf4e2148a1a3c0  .claude/skills/baukit-plan/research-brief.md
 228ff8b158fb5dd98d33bdcae15e797bded3594c7fa8de4fa4f1fb97ea8539c6  .claude/skills/baukit-postmortem/SKILL.md
-0d0c510bf8b849bd1675a655aafbe00e3463b0ecb129ef17b0063b43e8102e29  .claude/skills/baukit-quality-gates/SKILL.md
+b88e2188d6a5189f764c78404f996dff988b1f837dc4e24e50d6c5d949c9e3a1  .claude/skills/baukit-quality-gates/SKILL.md
 06ad2454447b0872ccde8b5c6879acd2bfe0df9914cc9427410a359d0ce1b417  .claude/skills/baukit-review/SKILL.md
 cbe724c62e03f38ee607157feb5144d6573a8c8b034fdba36e343ff1f7d0f568  .claude/skills/baukit-review/adoption-catalog.md
 ed463c414033aabf92bbcb2aae153fb5e5ba62854fb43829f8e4df4132b3ff29  .claude/skills/baukit-review/lanes.md
@@ -302,7 +302,7 @@ d818d23b2b41a3a9c217f5354b0b5ad81a0cbd575dc39ba216861fb2d6628f5d  keycloak/theme
 4b7862c469cf766cbd6088066243ab51186f0bf5812520181969a907041262c3  limits.json
 b8360f7866dd7efaf39ba19a36c9a058e97d36b464fac82cafbca6aec8e63fbb  make/baukit.mk
 c419e2c30c592eb0a6b32af9d7a02ad4e6dd7e262a145b526bf55c556e99fd8e  mise.toml
-72fd3f27145a2e077a39393f3582df70f0961b7351050d8b2fbc128edd4f9756  models/README.md
+6e08d775e550d54b10cf3b68dc5c2052572412a687569ca2c4be3b9d0f11ee3c  models/README.md
 4b4fe15de39c65b7529340f79c6423d3b217ed1cc6292cfa067f591b09f646e8  osv-scanner.toml
 b128c64c043f6f9c372386a3ec81266b89667db96e0840aa1e675efa8fabe895  postgres/initdb/10-owner.sql
 a13ba14f51c49479db159866a6fe3a7c6404645410139d63776e14dd5dc75db9  ruff.toml

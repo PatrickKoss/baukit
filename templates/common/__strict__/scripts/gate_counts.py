@@ -5,13 +5,15 @@ A step appends records to the file in BAUKIT_GATE_COUNTS, one per line:
 
     checked NUMBER WHAT     the tool worked on NUMBER of WHAT; 0 fails the step
     skipped NUMBER REASON   NUMBER of them were left out
+    shard RAN of TOTAL WHAT this shard of BAUKIT_GATE_SHARD ran RAN of the step's TOTAL
     empty REASON            the run or the manifest gives the step nothing to do
     uncounted REASON        the tool reports no number
 
 Scripts write these lines themselves. `gate_counts.py` writes them from a tool's report:
 `files WHAT PATTERN...`, `lines WHAT`, `cargo-targets MANIFEST`, `junit FILE...`, `jest FILE`,
-`playwright FILE`, `turbo DIRECTORY`, and `cargo-tests MANIFEST [ARGUMENT...]`, which lists the
-tests those `cargo test` arguments select. Two commands also run the tests they count:
+`playwright FILE`, `playwright-shard LIST FILE`, `turbo DIRECTORY`, and
+`cargo-tests MANIFEST [ARGUMENT...]`, which lists the tests those `cargo test` arguments select.
+Two commands also run the tests they count:
 `tests FILE...` for unittest files and `discover DIRECTORY PATTERN` for `unittest discover`.
 `--or-empty REASON` before a command writes an `empty` record when the tool found nothing, for a
 run that only looks at what a change touches.
@@ -41,7 +43,8 @@ from process_runner import run_process
 
 COUNTS_VARIABLE = "BAUKIT_GATE_COUNTS"
 COUNTS_DIRECTORY = "counts"
-KINDS_WITH_NUMBER = ("checked", "skipped")
+SHARD = "shard"
+KINDS_WITH_NUMBER = ("checked", "skipped", SHARD)
 KINDS = (*KINDS_WITH_NUMBER, "empty", "uncounted")
 USAGE_EXIT = 2
 SKIPPED_TESTS = "skipped by the test run"
@@ -113,6 +116,7 @@ def summarize(records: list[Record], allowed: str | None = None) -> StepCounts:
     empty, uncounted = merged(records, "empty"), merged(records, "uncounted")
     parts = [f"{number} {what}" for what, number in checked.items() if number]
     parts += [f"{number} {reason}" for reason, number in skipped.items() if number]
+    parts += [f"shard with {number} {text}" for text, number in merged(records, SHARD).items()]
     parts += empty
     if allowed is not None and sum(checked.values()) == 0:
         parts.append(allowed)
@@ -127,7 +131,7 @@ def summarize(records: list[Record], allowed: str | None = None) -> StepCounts:
 
 
 def verdict(step: str, records: list[Record], allowed: str | None, settings: str) -> str | None:
-    """Why the step fails, or None."""
+    """Why the step fails, or None. `gate_remote.py` judges the shards of a step together."""
     if not records:
         return (
             f"gate: {step} reported no count; write 'checked NUMBER WHAT' or 'uncounted REASON' "
@@ -135,6 +139,8 @@ def verdict(step: str, records: list[Record], allowed: str | None, settings: str
         )
     checked = merged(records, "checked")
     zero = [what for what, number in checked.items() if number == 0]
+    if any(record.kind == SHARD for record in records):
+        return None
     only_skipped = all(record.kind == "skipped" for record in records)
     if allowed is None and (zero or only_skipped):
         return (
@@ -318,6 +324,14 @@ def playwright_records(path: str) -> list[Record]:
     return tests_and_skips(ran + stats["skipped"], stats["skipped"])
 
 
+def playwright_shard_records(listing: str, report: str) -> list[Record]:
+    """How many of the tests that `playwright test --list` names the shard of REPORT ran."""
+    total, ran = (
+        sum(record.number for record in playwright_records(path)) for path in (listing, report)
+    )
+    return [Record(SHARD, ran, f"of {total} tests")]
+
+
 def turbo_records(directory: str) -> list[Record]:
     """The newest run summary that `turbo run --summarize` left under DIRECTORY."""
     summaries = list((Path(directory) / ".turbo" / "runs").glob("*.json"))
@@ -391,6 +405,7 @@ REPORTS: dict[str, Callable[[list[str]], list[Record]]] = {
     "junit": junit_records,
     "jest": lambda words: jest_records(words[0]),
     "playwright": lambda words: playwright_records(words[0]),
+    "playwright-shard": lambda words: playwright_shard_records(*words),
     "turbo": lambda words: turbo_records(words[0]),
     "tests": run_test_files,
     "discover": lambda words: run_discovered(*words),

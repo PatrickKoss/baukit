@@ -39,6 +39,7 @@
         "-p",
         "shop-bin",
         "--test",
+        "integration",
         "simulation"
       ]
     },

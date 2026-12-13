@@ -39,6 +39,8 @@ Use the smallest run that answers the question:
 
 `sh scripts/quality-gate.sh --step NAME` runs one step alone and stores nothing. On a clean tree the gate skips a step that already passed on the same inputs and prints `cached (passed at <sha>, <age>)`. A wrong cached pass is a bug in the step's inputs, so fix `[quality.affected]` and do not reach for `--no-cache`.
 
+`[gate.remote.STEP]` in `baukit.toml` allows a step to run on another host while this one is busy. The log then says `passed on HOST` or `failed on HOST`, and the reports of a failed step stay on that host. `lost HOST` means the connection broke, so rerun the step with `--only`. `BAUKIT_GATE_REMOTE=off` runs everything here. Never write a host name into the repository.
+
 A run over `[quality.gate_budget_minutes]` prints a warning with the slowest lane and its steps, and still passes. A lane over `[quality.lane_budget_seconds]` fails only with `enforce = true`. Make the slow step faster before you raise a budget. When the `mutants` step prints `deferred to nightly`, it tested nothing: run `make mutants-diff` yourself.
 
 A standard product has no `scripts/quality-gate.sh`. With a backend, run `make check` there. Then run the other commands of `.github/workflows/ci.yml`.

@@ -9314,17 +9314,34 @@ def main(arguments: list[str]) -> int:
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
 
-=== 489 mobile/scripts/qa/build-cache.init.gradle
+=== 1266 mobile/scripts/qa/build-cache.init.gradle
 // Gradle's local build cache lives in GRADLE_USER_HOME, which worktrees share. A cached
 // processManifest output holds absolute paths of the checkout that stored it, and Expo's
 // maxSdkVersion check then reads manifests of another worktree. Keep the cache per checkout.
 def directory = System.getenv('BAUKIT_QA_GRADLE_BUILD_CACHE')
+
+// Checkouts and hosts share a remote cache, which an init script of the host configures. These
+// Android Gradle plugin tasks write absolute paths of the checkout into their outputs, and Gradle
+// can't keep one task out of the remote cache only. https://docs.gradle.org/current/userguide/build_cache.html
+def holdsCheckoutPaths = ~/process\w*Manifest|(merge|package|verify)\w*Resources|compile\w*LibraryResources|extract\w*NativeSymbolTables/
 
 if (directory) {
   settingsEvaluated { settings ->
     settings.buildCache {
       local {
         setDirectory(new File(directory))
+      }
+    }
+  }
+}
+
+projectsLoaded { build ->
+  if (build.settings.buildCache.remote?.enabled) {
+    build.allprojects { project ->
+      project.tasks.configureEach { task ->
+        if (task.name ==~ holdsCheckoutPaths) {
+          task.outputs.doNotCacheIf('the output holds absolute paths of the checkout') { true }
+        }
       }
     }
   }
@@ -13457,7 +13474,7 @@ export type Tokens = typeof tokens;
   "exclude": ["expo-env.d.ts"]
 }
 
-=== 3801 models/README.md
+=== 3816 models/README.md
 # TLA+ protocol models
 
 A model describes a protocol of this product that spans transactions, processes or devices and
@@ -13512,7 +13529,7 @@ writes the trace into `$BAUKIT_TRACE_DIR/<Name>/`:
 ```toml
 [[paired]]
 model = "Payment"
-command = ["cargo", "test", "--manifest-path", "backend/Cargo.toml", "--test", "payment_trace", "--", "--include-ignored"]
+command = ["cargo", "test", "--manifest-path", "backend/Cargo.toml", "--test", "integration", "payment_trace", "--", "--include-ignored"]
 mutant = { file = "backend/crates/app/src/payment.rs", old = "AND attempt = $2", new = "" }
 ```
 

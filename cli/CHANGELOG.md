@@ -5,6 +5,7 @@
 - `baukit check` has the new rule `test-programs`. It prints a note, and does not fail, for a crate with more than ten integration test programs.
 - `baukit check model-traces` finds a trace test that is a module of `tests/main.rs`.
 - New backends link their integration tests into one program, set how much debug info each profile keeps, and run cargo through `scripts/rust-builder.sh` with the pinned Rust version. See `docs/migrations/rust-builds.md`.
+- The manifest knows `[gate.remote.STEP]`, the gate steps that may run on another host. See `docs/migrations/gate-remote-steps.md`.
 - `baukit doctor` reports a `[gate] compiler-cache` that is no boolean and a `[gate] nextest-threads` below 1.
 - New products use Rust 1.100.1.
 - `baukit check model-traces` accepts TypeScript emission points outside `*.test.ts` files, for test kits. A test of the same package still has to create the `TraceRun`.

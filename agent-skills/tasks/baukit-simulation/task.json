@@ -25,6 +25,7 @@
         "-p",
         "shop-bin",
         "--test",
+        "integration",
         "simulation"
       ],
       "from_answer": "BAUKIT_SIM_SEED=(\\d+)",
@@ -48,6 +49,7 @@
         "-p",
         "shop-bin",
         "--test",
+        "integration",
         "simulation"
       ]
     },

@@ -25,6 +25,7 @@
         "-p",
         "shop-bin",
         "--test",
+        "integration",
         "openapi_drift"
       ]
     },
@@ -37,6 +38,7 @@
         "-p",
         "shop-bin",
         "--test",
+        "integration",
         "composed"
       ]
     },

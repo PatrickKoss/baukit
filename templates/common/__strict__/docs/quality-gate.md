@@ -203,6 +203,38 @@ Tests that must not run in parallel belong in a nextest test group in `backend/.
 
 nextest starts the test binaries with the highest `priority` in `backend/.config/nextest.toml` first. Give a slow binary a priority there, so it does not start last and finish alone while the other threads sit idle.
 
+## Steps on another host
+
+A heavy step can run on another host over SSH while this one is busy. It is off until `baukit.toml` names the step and a file on your machine lists the hosts:
+
+```toml
+[gate.remote.playwright]
+memory-gib = 10
+shards = 2
+prepare = ["web-install", "web-build"]
+environment = ["E2E_WEB_PORT"]
+```
+
+`memory-gib` is the memory limit of the step on the other host. `shards` splits the step over up to that many hosts, and the step fails unless the tests of all shards add up to the full list. Of the template's steps only `playwright` can be split. `prepare` lists the steps that run there first; without it all steps run that this one starts after. `environment` names the variables that go along. The gate refuses names that look like secrets or point at Docker, so a step that needs a secret always runs here. When another `BAUKIT_*` variable is set that the host would not get, the step stays here and the gate names the variable. Android builds and emulators, the `images` step and the steps whose files later steps read can't leave.
+
+The hosts are in `~/.config/baukit/gate-hosts.toml`, or in the file `BAUKIT_GATE_HOSTS` names. The gate refuses a file inside the repository.
+
+```toml
+[[host]]
+name = "builder"
+ssh = "builder"
+path = ["~/.local/share/mise/shims", "~/.cargo/bin"]
+environment = { DOCKER_HOST = "unix:///run/user/1000/docker.sock" }
+```
+
+`ssh` is the destination, with user, port and key in your SSH config. `path` goes in front of the host's `PATH`, because a shell without a terminal often lacks the tool directories. `lock` names a lock file that other programs on that host take too, and `directory` moves the kept checkouts out of `~/.cache/baukit/gate-remote`. The host needs systemd with a user session, Python 3.11.4, git and the tools of the step, for Playwright also the browsers and their system packages. Connect once by hand first: the gate accepts only host keys it knows and never asks for a password.
+
+At the start the gate pushes the commit to each host, into a ref below `refs/baukit-gate/`, and asks for its tool versions. It names a host that does not answer and goes on without it. A step then leaves only when the admission sample says this host is over its limits. It draws no cores, locks or memory here, and the Android steps do not wait for it. When no host is free, the step runs here like any other.
+
+On the host the step runs in a systemd scope in `agents.slice` with the memory limit, and its output appears in the lane log. Containers the step starts run outside that scope and its limit. When you stop the gate, when it crashes or when the connection breaks, the host stops the scope and removes the containers the step left. A broken connection and a step killed for its memory fail the step. They never skip it. Reports and screenshots of a failed step stay on the host in `<directory>/<repository>/checkout` until the next run there.
+
+A pass on another host counts in the result cache with the tool versions of that host, and a hit reads `cached (passed at <sha> on builder, <age>)`. Hosts with different versions that share a step leave no pass. The gate runs everything here when the tree has uncommitted files, when baukit is a path dependency, and with `BAUKIT_GATE_REMOTE=off`.
+
 ## Single runs
 
 Each suite runs once. nextest runs every Rust test, including ignored ones, under `cargo llvm-cov`, and the coverage floor comes from that run. `rust-doctests` runs `cargo test --doc` because nextest can't run doctests. `rust-tests` starts one PostgreSQL container, exports its URL as `BAUKIT_TEST_POSTGRES_SERVER_URL`, and removes it when the step ends; each `baukit-test` PostgreSQL fixture creates its own database there instead of starting a container. A fixture that stops, pauses or networks its server, or creates roles, calls `with_own_container()`. Jest and Vitest coverage come from the only unit test run. `android-build` builds the debug and release APKs from one prebuild, and `android-e2e` installs that release APK for Maestro.
@@ -370,7 +402,7 @@ On a clean tree the gate skips a step that already passed on the same inputs. A 
 
 The key also holds the versions of the host tools. The gate runs each probe in `[quality.cache.probes]` once per run, in parallel, and puts its output in the key; a missing tool counts as `absent` and does not fail the gate. A step that probes rustc or cargo also keys on the name and version of the compiler cache, so a pass with kache never counts for a run without it. Without that table it probes Python, rustc and cargo (stable and nightly), node, corepack, Docker and the Android SDK build-tools and system images. `[quality.cache.step_probes]` maps a step to the probes it runs; a step without an entry uses every probe except those in `[quality.cache] opt_in_probes`, which go only into the keys of the steps that name them. `mise.toml` and the pinned `packageManager` are tracked files, so they are inputs already.
 
-`--plan` marks a cached step with the commit and age of its pass, and the run prints `cached (passed at <sha>, <age>)`. A cached step counts as passed and takes no cores, locks or disk floor. A step that really runs still runs the steps it lists as `after`, because a cached step installs and builds nothing. Each pass is stored as one JSON file in `${XDG_CACHE_HOME:-$HOME/.cache}/baukit/gate-results/<repo id>/`, keyed by the origin URL or the git common directory, so all worktrees of one repository share it. The gate stores passes only, and only when the tree is still clean and on the same commit after the step. With uncommitted or untracked files it neither reads nor writes the cache and says why.
+`--plan` marks a cached step with the commit and age of its pass, and the run prints `cached (passed at <sha>, <age>)`. A cached step counts as passed and takes no cores, locks or disk floor. A step that really runs still runs the steps it lists as `after`, because a cached step installs and builds nothing. Each pass is stored as one JSON file in `${XDG_CACHE_HOME:-$HOME/.cache}/baukit/gate-results/<repo id>/`, keyed by the host and path of the origin URL, so SSH and HTTPS clones share it, or by the git common directory, so all worktrees of one repository share it. The gate stores passes only, and only when the tree is still clean and on the same commit after the step. With uncommitted or untracked files it neither reads nor writes the cache and says why.
 
 A cached pass means the step passed on identical inputs and tools, not that it ran now. Passes do not expire. A cached pass that turns out wrong is a bug in the key: add the input the step reads to the key. `[quality.cache] never` lists steps that read data outside the tree: new products list `secret-scan` (git history), `osv` and `cargo-deny` (advisory databases) and `migrations` and `ts-duplicates` (the base revision). The run ends with `gate: N of M steps came from the result cache` and writes the cached and stored step names to `cache-stats.json` in the log directory. The cache is off when `CI` is set, with `BAUKIT_GATE_CACHE=off`, and when `dependencies.baukit` is a path source, because the gate cannot see that checkout.
 

@@ -1,0 +1,436 @@
+#!/usr/bin/env python3
+"""Runs on another host for `gate_remote.py`, which sends this file over SSH for each gate run.
+
+`gate_remote_host.py probe` and `gate_remote_host.py run` read one JSON request from stdin. Events
+leave on stderr, one line each, behind EVENT_PREFIX. The output of a step goes to stdout.
+
+`run` takes the lock of this host, reports `ready`, waits for a second line that names the shard,
+checks the commit out and runs the steps in one systemd scope each. The gate sends a line every few
+seconds. When they stop, or stdin closes, the gate, its host or the connection is gone, so this
+program stops the scope, removes the containers the step started and ends.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import hashlib
+import io
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from process_runner import run_process, start_process
+
+EVENT_PREFIX = "baukit-gate-remote: "
+REF_ROOT = "refs/baukit-gate"
+SHARD_VARIABLE = "BAUKIT_GATE_SHARD"
+SLICE = "agents.slice"
+KEPT_VARIABLES = ("HOME", "USER", "LOGNAME", "SHELL", "LANG", "PATH", "DBUS_SESSION_BUS_ADDRESS")
+REGULAR_FILE = "100"
+SECONDS_PER_DAY = 86_400
+POLL_SECONDS = 0.2
+STOP_SECONDS = 20
+SETTLE_SECONDS = 5
+MAX_RUN_SECONDS = 4 * 3600
+PROBE_TIMEOUT_SECONDS = 30
+KIB_PER_GIB = 1024 * 1024
+MB_PER_GIB = 1024
+LOST_EXIT = 1
+NO_STORE_SUFFIX = ".no-store"
+TEST_LABEL = "dev.baukit.test"
+COMPOSE_PROJECT = "com.docker.compose.project"
+
+
+def emit(event: str, **details: object) -> None:
+    line = f"{EVENT_PREFIX}{json.dumps({'event': event, **details})}\n"
+    with contextlib.suppress(OSError):
+        os.write(sys.stderr.fileno(), line.encode())
+
+
+class Link:
+    """The connection to the gate. `lost` is true once it closed or went silent."""
+
+    def __init__(self, silence: float):
+        self.silence = silence
+        self.heard = time.monotonic()
+        self.closed = threading.Event()
+        self.lines: list[str] = []
+        self.arrived = threading.Condition()
+        for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            signal.signal(signum, lambda *_: self.closed.set())
+        threading.Thread(target=self.listen, daemon=True).start()
+
+    def listen(self) -> None:
+        for line in sys.stdin:
+            self.heard = time.monotonic()
+            if line.strip():
+                with self.arrived:
+                    self.lines.append(line)
+                    self.arrived.notify()
+        self.closed.set()
+
+    def lost(self) -> bool:
+        return self.closed.is_set() or time.monotonic() - self.heard > self.silence
+
+    def receive(self) -> dict | None:
+        """The next request, or None once the gate is gone."""
+        while True:
+            with self.arrived:
+                if self.lines or self.arrived.wait(POLL_SECONDS):
+                    return json.loads(self.lines.pop(0))
+            if self.lost():
+                return None
+
+
+def expanded(path: str) -> str:
+    return str(Path(path).expanduser())
+
+
+def environment(host: dict, trusted: Path) -> dict[str, str]:
+    """The environment of every command: this host's basics and what its owner set for it."""
+    kept = {
+        name: value
+        for name, value in os.environ.items()
+        if name in KEPT_VARIABLES or name.startswith(("XDG_", "LC_"))
+    }
+    kept.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path={kept['XDG_RUNTIME_DIR']}/bus")
+    kept["PATH"] = os.pathsep.join([*map(expanded, host["path"]), kept.get("PATH", os.defpath)])
+    return {**kept, "MISE_TRUSTED_CONFIG_PATHS": str(trusted), **host["environment"]}
+
+
+class Repository:
+    def __init__(self, directory: Path):
+        self.directory = directory
+        self.checkout = directory / "checkout"
+
+    def git(self, *arguments: str, check: bool = True) -> str:
+        command = ["git", "-C", str(self.checkout), *arguments]
+        result = run_process(command, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        if check and result.returncode:
+            raise RuntimeError(f"{' '.join(command)}: {result.stderr.strip()}")
+        return result.stdout.strip()
+
+    def check_out(self, run: str) -> None:
+        """Puts the gate's commit into the kept checkout; ignored files such as target/ stay."""
+        commits = f"{REF_ROOT}/{run}"
+        self.git("checkout", "--quiet", "--force", "--detach", f"{commits}/head")
+        self.git("clean", "--quiet", "-ffd")
+        main = self.git("rev-parse", "--verify", "--quiet", f"{commits}/main", check=False)
+        if main:
+            self.git("update-ref", "refs/remotes/origin/main", main)
+        else:
+            self.git("update-ref", "-d", "refs/remotes/origin/main")
+
+    def forget_old_runs(self, now: float) -> None:
+        refs = self.git("for-each-ref", "--format=%(refname)", f"{REF_ROOT}/").splitlines()
+        for ref in refs:
+            if started_long_ago(ref[len(REF_ROOT) + 1 :], now):
+                self.git("update-ref", "-d", ref)
+
+    @contextlib.contextmanager
+    def root_files(self, run: str) -> Iterator[Path]:
+        """A folder with the commit's top-level files, which name the tool versions."""
+        commit = f"{REF_ROOT}/{run}/head"
+        listing = self.git("ls-tree", commit).splitlines()
+        names = [line.partition("\t")[2] for line in listing if line.startswith(REGULAR_FILE)]
+        command = ["git", "-C", str(self.checkout), "archive", "--format=tar", commit, "--", *names]
+        archive = run_process(command, capture_output=True, check=True).stdout if names else b""
+        with tempfile.TemporaryDirectory(prefix="baukit-gate-probe-") as work:
+            if archive:
+                with tarfile.open(fileobj=io.BytesIO(archive)) as files:
+                    files.extractall(work, filter="data")
+            yield Path(work)
+
+
+def started_long_ago(run: str, now: float) -> bool:
+    """Whether a run name, which starts with its epoch seconds, is older than a day."""
+    started = run.partition("-")[0]
+    return started.isdigit() and now - int(started) > SECONDS_PER_DAY
+
+
+def forget_old_programs(root: Path, now: float) -> None:
+    for program in root.glob("programs/*"):
+        if started_long_ago(program.name, now):
+            shutil.rmtree(program, ignore_errors=True)
+
+
+def probe(request: dict, root: Path) -> int:
+    host, repository = request["host"], Repository(root / request["repository"])
+    now = time.time()
+    forget_old_programs(root, now)
+    repository.forget_old_runs(now)
+    with repository.root_files(request["run"]) as files:
+        env = environment(host, files)
+
+        def output(command: str) -> str:
+            try:
+                result = run_process(
+                    ["sh", "-c", command],
+                    cwd=files,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    timeout=PROBE_TIMEOUT_SECONDS,
+                )
+            except subprocess.TimeoutExpired:
+                return "timeout"
+            text = result.stdout.strip()
+            return f"{result.returncode}:{text}" if text or not result.returncode else "absent"
+
+        with ThreadPoolExecutor() as pool:
+            versions = dict(
+                zip(request["probes"], pool.map(output, request["probes"].values()), strict=True)
+            )
+    emit("probed", versions=versions)
+    return 0
+
+
+@contextlib.contextmanager
+def host_lock(path: Path) -> Iterator[bool]:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        yield True
+
+
+def available_gib() -> float:
+    for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+        if line.startswith("MemAvailable:"):
+            return int(line.split()[1]) / KIB_PER_GIB
+    return 0
+
+
+def systemctl(*arguments: str) -> str:
+    command = ["systemctl", "--user", *arguments]
+    return run_process(command, stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout
+
+
+def stop_units(pattern: str) -> None:
+    listing = systemctl("list-units", "--all", "--plain", "--no-legend", pattern)
+    for unit in [line.split()[0] for line in listing.splitlines() if line.strip()]:
+        systemctl("stop", unit)
+        systemctl("reset-failed", unit)
+
+
+def unit_result(unit: str) -> str:
+    """How the unit ended. systemd learns of an out-of-memory kill after the process ended."""
+    deadline = time.monotonic() + SETTLE_SECONDS
+    while True:
+        lines = systemctl("show", "--property=ActiveState,Result", unit).splitlines()
+        state = dict(line.split("=", 1) for line in lines)
+        ended = state["ActiveState"] in ("inactive", "failed")
+        if ended or time.monotonic() > deadline:
+            return state["Result"]
+        time.sleep(POLL_SECONDS)
+
+
+class Containers:
+    """Removes the containers a step left behind. They run outside its scope."""
+
+    def __init__(self, checkout: Path, env: dict[str, str]):
+        self.checkout = checkout
+        self.env = env
+        self.program = shutil.which("docker", path=env["PATH"])
+        self.since = int(time.time())
+
+    def docker(self, *arguments: str) -> str:
+        if self.program is None:
+            return ""
+        result = run_process(
+            [self.program, *arguments],
+            env=self.env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+        )
+        return result.stdout if result.returncode == 0 else ""
+
+    def inside(self, path: str) -> bool:
+        return Path(path).is_relative_to(self.checkout)
+
+    def abandoned_fixture(self, labels: dict[str, str]) -> bool:
+        started = labels.get(f"{TEST_LABEL}.started-at", "")
+        return (
+            labels.get(TEST_LABEL) == "true"
+            and labels.get(f"{TEST_LABEL}.host")
+            == Path("/proc/sys/kernel/hostname").read_text(encoding="utf-8").strip()
+            and labels.get(f"{TEST_LABEL}.pid-ns") == os.readlink("/proc/self/ns/pid")
+            and started.isdigit()
+            and int(started) >= self.since
+            and not Path("/proc", labels.get(f"{TEST_LABEL}.pid", "self")).exists()
+        )
+
+    def left_behind(self, container: dict) -> bool:
+        labels = container["Config"]["Labels"] or {}
+        binds = [mount["Source"] for mount in container["Mounts"] if mount["Type"] == "bind"]
+        return (
+            self.abandoned_fixture(labels)
+            or self.inside(labels.get(f"{COMPOSE_PROJECT}.working_dir", "/"))
+            or any(map(self.inside, binds))
+        )
+
+    def remove(self) -> None:
+        ids = self.docker("ps", "--all", "--quiet").split()
+        found = [json.loads(self.docker("inspect", one) or "[]") for one in ids]
+        left = [container for group in found for container in group if self.left_behind(container)]
+        for container in left:
+            self.docker("rm", "--force", "--volumes", container["Id"])
+        projects = {(c["Config"]["Labels"] or {}).get(COMPOSE_PROJECT) for c in left} - {None}
+        for project in projects:
+            for kind in ("network", "volume"):
+                label = f"label={COMPOSE_PROJECT}={project}"
+                for one in self.docker(kind, "ls", "--quiet", "--filter", label).split():
+                    self.docker(kind, "rm", one)
+
+
+def worker_variables(request: dict) -> dict[str, str]:
+    """The gate's worker variables for this host's cores and the memory limit of the step."""
+    by_memory = request["memory_gib"] * MB_PER_GIB // max(1, request["worker_memory_mb"])
+    cores = max(1, min(os.cpu_count() or 1, by_memory))
+    return {
+        name: str(cores if limit is None else min(cores, limit))
+        for name, limit in request["workers"].items()
+    }
+
+
+class StepRun:
+    def __init__(self, request: dict, root: Path, link: Link, unit: str):
+        self.request = request
+        self.link = link
+        self.unit = unit
+        self.repository = Repository(root / request["repository"])
+        self.log_directory = root / request["repository"] / "gate"
+        self.env = {
+            **environment(request["host"], self.repository.checkout),
+            **worker_variables(request),
+            **request["environment"],
+            "BAUKIT_GATE_LOG_DIR": str(self.log_directory),
+        }
+
+    def scope(self, name: str) -> list[str]:
+        return [
+            "systemd-run",
+            "--user",
+            "--scope",
+            "--quiet",
+            f"--slice={SLICE}",
+            f"--unit={self.unit}-{name}",
+            f"--property=MemoryMax={self.request['memory_gib']}G",
+            "--property=MemorySwapMax=0",
+            "--property=OOMPolicy=kill",
+            f"--property=TimeoutStopSec={STOP_SECONDS}",
+            f"--property=RuntimeMaxSec={MAX_RUN_SECONDS}",
+            "--",
+        ]
+
+    def run_step(self, name: str) -> tuple[int | None, str]:
+        """The exit code of one step, None when the gate went away, and systemd's result."""
+        process = start_process(
+            [*self.scope(name), *self.request["script"], "--step", name],
+            cwd=self.repository.checkout,
+            env=self.env,
+            stdin=subprocess.DEVNULL,
+            stderr=subprocess.STDOUT,
+        )
+        lost = False
+        while process.poll() is None:
+            if self.link.lost():
+                lost = True
+                break
+            time.sleep(POLL_SECONDS)
+        unit = f"{self.unit}-{name}.scope"
+        result = "lost" if lost else unit_result(unit)
+        stop_units(unit)
+        process.wait()
+        return None if lost else process.returncode, result
+
+    def records(self, name: str) -> list[str]:
+        try:
+            text = (self.log_directory / "counts" / name).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return []
+        return [line for line in text.splitlines() if line.strip()]
+
+    def run(self, shard: str | None) -> int:
+        if shard is not None:
+            self.env[SHARD_VARIABLE] = shard
+        self.repository.check_out(self.request["run"])
+        shutil.rmtree(self.log_directory, ignore_errors=True)
+        self.log_directory.mkdir()
+        steps = self.request["steps"]
+        for name in steps:
+            emit("step", name=name)
+            code, result = self.run_step(name)
+            if code is None:
+                return LOST_EXIT
+            if code or result != "success":
+                emit("end", passed=False, step=name, exit=code, result=result)
+                return 0
+        last = steps[-1]
+        emit(
+            "end",
+            passed=True,
+            step=last,
+            exit=0,
+            result="success",
+            records=self.records(last),
+            no_store=(self.log_directory / f"{last}{NO_STORE_SUFFIX}").exists(),
+        )
+        return 0
+
+
+def run(request: dict, root: Path, link: Link) -> int:
+    lock = Path(expanded(request["host"]["lock"] or str(root / "host.lock")))
+    with host_lock(lock) as held:
+        if not held:
+            emit("busy", reason="another step runs there")
+            return 0
+        free = available_gib()
+        if free < request["memory_gib"]:
+            emit("busy", reason=f"{free:.1f} GiB free, the step may take {request['memory_gib']}")
+            return 0
+        unit = f"baukit-gate-{hashlib.sha256(str(lock).encode()).hexdigest()[:8]}"
+        stop_units(f"{unit}-*.scope")
+        step_run = StepRun(request, root, link, unit)
+        emit("ready")
+        start = link.receive()
+        if start is None:
+            return LOST_EXIT
+        containers = Containers(step_run.repository.checkout, step_run.env)
+        try:
+            return step_run.run(start["shard"])
+        finally:
+            containers.remove()
+
+
+def main(argv: list[str]) -> int:
+    action, root = argv[0], Path(argv[1]).resolve()
+    os.environ.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+    first = json.loads(sys.stdin.readline())
+    try:
+        if action == "probe":
+            return probe(first, root)
+        return run(first, root, Link(first["silence_seconds"]))
+    except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+        emit("error", reason=str(error))
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

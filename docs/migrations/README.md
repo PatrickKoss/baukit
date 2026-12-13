@@ -7,7 +7,7 @@ crates and packages your product uses.
 
 Do the steps in this order. [Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to
 render the fresh copy that the steps name. "Strict" means a product with `profile = "strict"` in `baukit.toml`.
-Steps 36 to 39 are for platform operators.
+Steps 37 to 40 are for platform operators.
 
 ### Pins and generated files
 
@@ -136,22 +136,24 @@ Steps 36 to 39 are for platform operators.
 34. In a mobile app with sign-in, bind profile deletion, sign-out, store, push and analytics to the account they
     belong to. See [account-session.md](account-session.md).
 35. Set `docs_policy = "enforce"` under `[quality]` once `baukit check docs` passes. The gate then runs the rule.
+36. In a strict product, gate steps can run on another host over SSH while this one is busy. See
+    [gate-remote-steps.md](gate-remote-steps.md).
 
 ### Platform operators
 
-36. Read the upgrade notes under the release in the
+37. Read the upgrade notes under the release in the
     [platform changelog](../../deploy/platform/CHANGELOG.md). They cover overlays that replace
     `kube-state-metrics.customResourceState` or `rbac.extraRules`, PostgreSQL volumes below 10Gi, your own Deny
     policies, and the k3s files.
-37. Compare the `dnsNames` of the tenant Certificates with the listeners of the product Gateways before you apply
+38. Compare the `dnsNames` of the tenant Certificates with the listeners of the product Gateways before you apply
     the policy `restrict-tenant-certificate-names`. One that does not match keeps its Secret but cannot change
     any more.
-38. Copy `network-policy.yaml`, the patch that deletes the NetworkPolicies of `flux bootstrap` and the two
+39. Copy `network-policy.yaml`, the patch that deletes the NetworkPolicies of `flux bootstrap` and the two
     `--concurrent` patches of `deploy/platform/components/flux-lockdown` into `flux-system/` of your GitOps
     repository. Before you apply the policies, add one of your own for each Git server, registry or bucket on a
     private address or a port other than 22 and 443, and for a Flux Receiver you expose. Otherwise Flux stops
     fetching from it. "Flux network policies" in `deploy/platform/README.md` has the details.
-39. Give the receiver of the `Watchdog` alert a name that ends in `heartbeat`, and send it at least every minute.
+40. Give the receiver of the `Watchdog` alert a name that ends in `heartbeat`, and send it at least every minute.
     `BaukitAlertmanagerNotDelivering` reads the metrics of those receivers, also of one from an
     `AlertmanagerConfig`, which the operator names `<namespace>/<config>/<receiver>`. Silences and dashboards
     that match `BaukitCnpgBackupStale` get the new label `cluster`.
