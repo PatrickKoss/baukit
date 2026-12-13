@@ -10,8 +10,9 @@ metadata:
     policies.kyverno.io/description: >-
       The shared Redis logs a client certificate in as the ACL user its common name names. A tenant gets
       such a certificate only from the ClusterIssuer redis-ca, through a Certificate whose common name is
-      its namespace, with client usages and no other name. No other issuer may sign client certificates for
-      a tenant, and only cert-manager sends certificate requests to redis-ca.
+      its namespace, with client usages, no other name and a duration of at most 168h. Redis checks no
+      revocation list, so the lifetime bounds how long a stolen key works. No other issuer may sign client
+      certificates for a tenant, and only cert-manager sends certificate requests to redis-ca.
 spec:
   validationActions:
     - Deny
@@ -79,6 +80,12 @@ spec:
       messageExpression: >-
         "Certificate " + object.metadata.name + " from " + variables.issuer.name +
         " must not set dnsNames, ipAddresses, uris, emailAddresses or otherNames."
+    - expression: >-
+        !variables.fromClientIssuer || object.kind != "Certificate" ||
+        (has(object.spec.duration) && duration(object.spec.duration) <= duration("168h"))
+      messageExpression: >-
+        "Certificate " + object.metadata.name + " from " + variables.issuer.name +
+        " must set duration to at most 168h. Without it cert-manager asks for 90 days."
     # cert-manager's webhook writes spec.username from the request and keeps it immutable.
     # https://cert-manager.io/docs/usage/certificaterequest/#userinfo
     - expression: >-

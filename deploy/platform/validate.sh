@@ -624,6 +624,11 @@ if ! PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_dropped_series.
   status=1
 fi
 
+printf '==> tenant write access\n'
+if ! PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_tenant_rbac.py" --rendered "$rendered_dir"; then
+  status=1
+fi
+
 printf '==> helm test network policies\n'
 if ! PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_helm_test_netpol.py" --rendered "$rendered_dir"; then
   status=1

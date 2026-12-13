@@ -316,7 +316,9 @@ spec:
 
 The Kyverno policy `restrict-tenant-client-certificates` denies any other common
 name, other usages, alternative names, client certificates from another issuer, and
-a CertificateRequest the tenant sends to `redis-ca` itself. It checks namespaces
+a CertificateRequest the tenant sends to `redis-ca` itself. It also denies a
+`duration` above 168h and a Certificate without one, for which cert-manager would
+ask for 90 days. It checks namespaces
 labelled `baukit.dev/tenant: "true"`. Platform namespaces are not checked.
 
 The `baukit-app` chart maps the keys of the cert-manager Secret to the file names
@@ -383,7 +385,7 @@ stays open after its certificate expires, until either side closes it.
 Redis keeps no revocation list and asks no OCSP server, so cert-manager cannot
 withdraw a certificate. Whoever has the key can log in as that user until the
 certificate expires, if the NetworkPolicy lets them reach Redis. Short lifetimes
-limit that time, and renewing alone does not end it: the old certificate stays
+limit that time, for a tenant to 168h at most, and renewing alone does not end it: the old certificate stays
 valid next to the new one.
 
 To stop one leaked certificate at once:

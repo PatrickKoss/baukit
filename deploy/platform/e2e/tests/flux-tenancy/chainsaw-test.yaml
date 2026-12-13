@@ -10,8 +10,9 @@ spec:
     itself with targetNamespace flux-system is forbidden, and a remote base is refused. The reconciler
     manages the Flagger, Traefik and ServiceMonitor kinds baukit-app products ship, and the tenant
     Kyverno guards refuse a ServiceMonitor, MetricTemplate, IngressRoute or forwardAuth that reaches
-    out of the namespace or spoofs its namespace label. A tenant MetricTemplate must query the
-    tenant-metrics-proxy in its own namespace, which the tenant cannot change, delete or exec into,
+    out of the namespace or spoofs its namespace label. The reconciler cannot write Kyverno policies,
+    which Kyverno would apply to the objects a platform controller creates there. A tenant
+    MetricTemplate must query the tenant-metrics-proxy in its own namespace, which the tenant cannot change, delete or exec into,
     and a Canary must not use another namespace's template. Through that proxy, as Flagger, sum(up)
     sees only the proxy's namespace, and a selector naming e2e-tenant from another tenant returns
     nothing. Flagger's -primary copy of a labelled tenant
@@ -333,6 +334,49 @@ spec:
                   answer=$(kubectl $scope auth can-i "$verb" "$resource" --as="$as" 2>/dev/null) || true
                   [ "$answer" = no ] ||
                     { printf '%s %s %s: %s\n' "$as" "$verb" "$resource" "$answer" >&2; exit 1; }
+                done
+              done
+              printf refused
+            check:
+              ($stdout): refused
+    - name: tenant-admin-cannot-write-kyverno-policies
+      try:
+        - script:
+            content: |
+              set -eu
+              as="system:serviceaccount:$NAMESPACE:flux-reconciler"
+              for entry in NamespacedMutatingPolicy:namespacedmutatingpolicies \
+                NamespacedGeneratingPolicy:namespacedgeneratingpolicies \
+                NamespacedDeletingPolicy:namespaceddeletingpolicies \
+                NamespacedValidatingPolicy:namespacedvalidatingpolicies \
+                NamespacedImageValidatingPolicy:namespacedimagevalidatingpolicies \
+                PolicyException:policyexceptions Policy:policies CleanupPolicy:cleanuppolicies; do
+                kind=${entry%%:*}
+                plural=${entry#*:}
+                case $kind in
+                  Policy) version=kyverno.io/v1 ;;
+                  CleanupPolicy) version=kyverno.io/v2 ;;
+                  *) version=policies.kyverno.io/v1 ;;
+                esac
+                if output=$(kubectl -n "$NAMESPACE" create --dry-run=server --validate=false --as="$as" -f - 2>&1 <<YAML
+              apiVersion: $version
+              kind: $kind
+              metadata:
+                name: escape
+              spec: {}
+              YAML
+                ); then
+                  printf '%s created %s\n' "$as" "$kind" >&2
+                  exit 1
+                fi
+                case $output in
+                  *"cannot create resource \"$plural\""*) ;;
+                  *) printf '%s: unexpected error: %s\n' "$kind" "$output" >&2; exit 1 ;;
+                esac
+                for verb in update patch delete deletecollection; do
+                  answer=$(kubectl -n "$NAMESPACE" auth can-i "$verb" "$plural.${version%/*}" --as="$as" 2>/dev/null) || true
+                  [ "$answer" = no ] ||
+                    { printf '%s %s %s: %s\n' "$as" "$verb" "$plural.${version%/*}" "$answer" >&2; exit 1; }
                 done
               done
               printf refused

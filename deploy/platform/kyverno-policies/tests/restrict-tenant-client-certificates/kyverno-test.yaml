@@ -15,6 +15,7 @@ results:
     resources:
       - own-user
       - no-issuer-group
+      - longest-duration
       - server-from-own-issuer
       - default-usages-from-own-issuer
     result: pass
@@ -40,6 +41,8 @@ results:
       - uri
       - email-address
       - other-name
+      - no-duration
+      - long-duration
     result: fail
   - isValidatingPolicy: true
     policy: restrict-tenant-client-certificates
