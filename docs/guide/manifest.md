@@ -314,6 +314,18 @@ past the cores they were granted, from Gradle daemons, emulators and cluster con
 | `compiler-cache` | boolean | `false` | The strict gate. Builds Rust through kache when it is installed, without incremental compilation. `--no-compiler-cache` turns it off for one run. |
 | `nextest-threads` | integer | `8` | The strict gate. Tests nextest runs at once in `rust-tests`, as far as the host's memory allows. |
 
+### `[gate.remote.STEP]`
+
+Lets the strict gate run STEP on another host over SSH while this one is busy. The gate does so only
+when a host file outside the repository lists a host.
+
+| Key | Type | Default | Read by |
+| --- | --- | --- | --- |
+| `memory-gib` | integer | required | The strict gate. Memory limit of the step on the other host. |
+| `shards` | integer | `1` | The strict gate. Hosts the step may spread over. |
+| `prepare` | list of step names | the steps STEP starts after | The strict gate. Steps that run on the host first. |
+| `environment` | list of variable names | `[]` | The strict gate. Variables that go along. Names of secrets are refused. |
+
 ### `[gate.worker-caps]`
 
 Caps one worker variable the strict gate exports. The gate uses the smaller of its share and the

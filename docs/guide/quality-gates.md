@@ -123,6 +123,8 @@ defaults.
 - `[gate] compiler-cache = true` builds Rust through kache when it is installed.
   `--no-compiler-cache` runs the gate without it, for a nightly run that a wrong cache hit cannot
   pass. `[gate] nextest-threads` sets how many Rust tests run at once, 8 by default.
+- `[gate.remote.STEP]` lets a step run on another host over SSH while yours is busy. The hosts are in
+  a file outside the repository. `docs/quality-gate.md` in a strict product has an example.
 - `[gate.worker-caps]` caps a worker variable. `E2E_WORKERS` is capped at 8 without an entry.
 - `quality.light` marks lanes that take no core share. `[quality.resources]` and its shared
   and creator variants lock host resources across concurrent gates when `BAUKIT_GATE_LOCK_DIR`

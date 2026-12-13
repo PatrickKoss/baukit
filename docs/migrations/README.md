@@ -60,6 +60,8 @@ crates and packages your product uses.
 19. Rust is 1.100.1. Optional with the same upgrade: cargo with the pinned version in every shell, smaller
     test builds, one integration test program per crate, and a compiler cache in the strict gate. See
     [rust-builds.md](rust-builds.md).
+20. Optional, for strict products: gate steps can run on another host over SSH while this one is busy.
+    See [gate-remote-steps.md](gate-remote-steps.md).
 
 ## Upgrading 0.44 to the next release
 
