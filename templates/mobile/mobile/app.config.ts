@@ -1,6 +1,7 @@
 import { buildVariantFrom, withBuildVariant } from '@baukit/api-runtime/build-variant';
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 
+import packageJson from './package.json';
 import privacyManifest from './privacy-manifest.json';
 import { MOBILE_OIDC_CLIENT_ID, PRODUCT_NAME } from './src/product.ts';
 
@@ -22,12 +23,19 @@ const revenueCat = {
   offeringId: environmentText('EXPO_PUBLIC_REVENUECAT_OFFERING_ID'),
 };
 
+const legal = {
+  imprint: environmentText('EXPO_PUBLIC_IMPRINT_URL'),
+  privacyPolicy: environmentText('EXPO_PUBLIC_PRIVACY_POLICY_URL'),
+  terms: environmentText('EXPO_PUBLIC_TERMS_URL'),
+  accessibility: environmentText('EXPO_PUBLIC_ACCESSIBILITY_URL'),
+};
+
 const baseConfig = ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: PRODUCT_NAME,
   slug: PRODUCT_NAME,
   scheme: PRODUCT_NAME,
-  version: '0.1.0',
+  version: packageJson.version,
   orientation: 'portrait',
   userInterfaceStyle: 'automatic',
   experiments: { typedRoutes: true },
@@ -42,6 +50,7 @@ const baseConfig = ({ config }: ConfigContext): ExpoConfig => ({
   extra: {
     ...(typeof configuredApiUrl === 'string' ? { apiBaseUrl: configuredApiUrl } : {}),
     revenueCat,
+    legal,
   },
   ios: {
     bundleIdentifier: `dev.baukit.${PRODUCT_NAME}`,

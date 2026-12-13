@@ -6,6 +6,7 @@ import { initReactI18next } from 'react-i18next';
 
 import { germanCatalog } from './de';
 import { englishCatalog } from './en';
+import { englishSettings, germanSettings } from '../settings/copy';
 
 export const supportedLocales = ['en', 'de'] as const;
 export type SupportedLocale = (typeof supportedLocales)[number];
@@ -35,11 +36,11 @@ export async function initializeI18n(rawPreference: unknown = 'system'): Promise
       initAsync: false,
       interpolation: { escapeValue: false },
       lng: locale,
-      ns: ['bootstrap', 'home', 'navigation', 'status'],
+      ns: ['bootstrap', 'home', 'navigation', 'settings', 'status'],
       react: { useSuspense: false },
       resources: {
-        de: germanCatalog,
-        en: englishCatalog,
+        de: { ...germanCatalog, settings: germanSettings },
+        en: { ...englishCatalog, settings: englishSettings },
       },
       supportedLngs: supportedLocales,
     })

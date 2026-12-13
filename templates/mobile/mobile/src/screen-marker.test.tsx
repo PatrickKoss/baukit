@@ -8,7 +8,7 @@ import { ScreenMarker } from './screen-marker';
 
 jest.mock('./theme', () => {
   const theme = jest.requireActual<typeof import('./theme')>('./theme');
-  return { ...theme, useTheme: () => ({ theme: theme.lightTheme }) };
+  return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
 });
 
 const telemetry = { captureError: jest.fn(() => Promise.resolve()) };

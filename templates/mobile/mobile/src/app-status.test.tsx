@@ -9,7 +9,7 @@ import { initializeI18n } from './localization/i18n';
 
 jest.mock('./theme', () => {
   const theme = jest.requireActual<typeof import('./theme')>('./theme');
-  return { ...theme, useTheme: () => ({ theme: theme.lightTheme }) };
+  return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
 });
 
 const RETRY_AT = Date.UTC(2030, 0, 1, 14, 5);

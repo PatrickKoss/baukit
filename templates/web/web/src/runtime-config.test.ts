@@ -5,6 +5,7 @@ import { loadRuntimeConfig, parseRuntimeConfig, RuntimeConfigError } from './run
 const VALID = {
   apiUrl: 'https://api.example.test',
   posthogHost: 'https://eu.posthog.example.test',
+  imprintUrl: 'https://example.test/imprint',
 {% if context.auth_oidc %}  oidcIssuer: 'https://login.example.test/realms/product',
   oidcOfflineAccess: false,
 {% elif context.auth_clerk %}  clerkPublishableKey: 'pk_test_example',
@@ -27,6 +28,10 @@ describe('parseRuntimeConfig', () => {
       posthogHost: 'https://eu.posthog.example.test',
       mediaOrigin: undefined,
       suiteHubApiUrl: undefined,
+      imprintUrl: 'https://example.test/imprint',
+      privacyPolicyUrl: undefined,
+      termsUrl: undefined,
+      accessibilityUrl: undefined,
 {% if context.auth_oidc %}      oidcIssuer: 'https://login.example.test/realms/product',
       oidcClientId: undefined,
       oidcAudience: undefined,

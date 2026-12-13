@@ -1,6 +1,6 @@
 import { parseAppRoute } from './routes';
 
-it.each(['/', '/workspace/items', '/workspace/privacy?from=reminder'])(
+it.each(['/', '/workspace/items', '/settings', '/workspace/privacy?from=reminder'])(
   'opens the screen %s',
   (route) => {
     expect(parseAppRoute(route)).toBe(route);

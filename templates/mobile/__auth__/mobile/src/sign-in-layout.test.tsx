@@ -13,7 +13,7 @@ jest.mock('./theme', () => {
   const theme = jest.requireActual<typeof import('./theme')>('./theme');
   return {
     ...theme,
-    useTheme: () => ({ mode: 'light', theme: theme.lightTheme }),
+    useTheme: () => ({ mode: 'light', theme: theme.createTheme('light') }),
   };
 });
 

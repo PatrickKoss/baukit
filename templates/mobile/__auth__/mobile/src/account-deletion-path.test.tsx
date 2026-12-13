@@ -1,5 +1,5 @@
 {% raw %}import type { PropsWithChildren } from 'react';
-import { Text } from 'react-native';
+import { Platform, Text } from 'react-native';
 import { act, fireEvent, screen } from '@testing-library/react-native';
 import { renderRouter } from 'expo-router/testing-library';
 
@@ -40,7 +40,7 @@ jest.mock('./delete-profile', () => ({
 }));
 jest.mock('./theme', () => {
   const theme = jest.requireActual<typeof import('./theme')>('./theme');
-  return { ...theme, useTheme: () => ({ theme: theme.lightTheme }) };
+  return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
 });
 
 import RootLayout from '../app/_layout';
@@ -69,6 +69,7 @@ function openApp(initialUrl: string) {
       '(tabs)/index': () => <Text>Today screen</Text>,
       '(tabs)/workspace': () => <Text>Workspace screen</Text>,
       '(tabs)/profile': ProfileScreen,
+      '(tabs)/settings': () => <Text>Settings screen</Text>,
       'delete-profile': DeleteProfileRoute,
     },
     { initialUrl },
@@ -80,12 +81,15 @@ beforeEach(async () => {
   mockAuth = { ...signedOut, accessToken: 'token', subject: 'subject-123' };
 });
 
-it('reaches account deletion in two taps from the start page', async () => {
+it('reaches account deletion through the profile menu', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'android');
   await openApp('/');
   expect(await screen.findByText('Today screen')).toBeOnTheScreen();
-  await fireEvent.press(screen.getByRole('link', { name: 'Profile' }), pressEvent);
+  await fireEvent.press(screen.getByRole('button', { name: 'Profile' }));
+  await fireEvent.press(await screen.findByRole('menuitem', { name: 'Profile' }), pressEvent);
   await fireEvent.press(await screen.findByRole('link', { name: 'Delete profile' }), pressEvent);
   expect(await screen.findByRole('button', { name: 'Continue to confirmation' })).toBeOnTheScreen();
+  platform.restore();
 });
 
 it('offers sign-in to a signed-out visitor of the deletion link', async () => {

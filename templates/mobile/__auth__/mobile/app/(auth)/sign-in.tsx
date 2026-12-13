@@ -50,7 +50,7 @@ function createStyles(theme: AppTheme) {
   return StyleSheet.create({
     safeArea: { flex: 1, backgroundColor: theme.color.background },
     page: { gap: theme.space.medium, padding: theme.space.large },
-    eyebrow: { color: theme.color.accent, fontSize: 12, fontWeight: '700', letterSpacing: 1.5 },
+    eyebrow: { color: theme.color.accentText, fontSize: 12, fontWeight: '700', letterSpacing: 1.5 },
     title: { color: theme.color.text, fontSize: 34, fontWeight: '700' },
     subtitle: { color: theme.color.muted, fontSize: 16 },
     card: {
