@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 
 const APP_CHART: &str = "baukit-app";
 const UMBRELLA: &str = "deploy/Chart.yaml";
-const VALUES: &str = "deploy/values.yaml";
+pub const VALUES: &str = "deploy/values.yaml";
 
 /// The values helm renders baukit-app with, or `None` when the umbrella chart has no baukit-app
 /// dependency.
@@ -36,17 +36,17 @@ struct Dependency {
 
 pub fn app_values(root: &Path, declared_siblings: &[String]) -> Result<AppValues> {
     let values = read_yaml(&root.join(VALUES))?;
-    let Value::Object(top) = values else {
-        return Ok(AppValues {
-            values: Some(values),
-            notes: Vec::new(),
-        });
-    };
     let umbrella = root.join(UMBRELLA);
-    if umbrella.is_file() {
+    if umbrella.is_file()
+        && let Value::Object(top) = values
+    {
         return umbrella_values(&umbrella, top);
     }
-    Ok(without_siblings(root, top, declared_siblings))
+    let (values, note) = without_siblings(root, VALUES, values, declared_siblings);
+    Ok(AppValues {
+        values: Some(values),
+        notes: note.into_iter().collect(),
+    })
 }
 
 fn umbrella_values(umbrella: &Path, mut top: Map<String, Value>) -> Result<AppValues> {
@@ -76,7 +76,16 @@ fn umbrella_values(umbrella: &Path, mut top: Map<String, Value>) -> Result<AppVa
     })
 }
 
-fn without_siblings(root: &Path, mut top: Map<String, Value>, declared: &[String]) -> AppValues {
+/// The values of `source` without the keys of sibling charts, and a note that names them.
+pub fn without_siblings(
+    root: &Path,
+    source: &str,
+    values: Value,
+    declared: &[String],
+) -> (Value, Option<String>) {
+    let Value::Object(mut top) = values else {
+        return (values, None);
+    };
     let declared: BTreeSet<&str> = declared.iter().map(String::as_str).collect();
     let siblings: Vec<String> = top
         .keys()
@@ -88,18 +97,13 @@ fn without_siblings(root: &Path, mut top: Map<String, Value>, declared: &[String
     for key in &siblings {
         top.remove(key);
     }
-    let notes = if siblings.is_empty() {
-        Vec::new()
-    } else {
-        vec![format!(
-            "{VALUES} holds values for sibling charts under {}, which {APP_CHART} does not read",
+    let note = (!siblings.is_empty()).then(|| {
+        format!(
+            "{source} holds values for sibling charts under {}, which {APP_CHART} does not read",
             siblings.join(", ")
-        )]
-    };
-    AppValues {
-        values: Some(Value::Object(top)),
-        notes,
-    }
+        )
+    });
+    (Value::Object(top), note)
 }
 
 fn read_yaml(path: &Path) -> Result<Value> {

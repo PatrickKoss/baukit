@@ -130,3 +130,212 @@ spec:
     spec:
       containers:
         - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: single-instance
+  namespace: shop
+  annotations: {baukit.dev/single-instance: "true"}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: single-instance}}
+  template:
+    metadata:
+      labels: {app: single-instance}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: single-instance-default-replicas
+  namespace: shop
+  annotations: {baukit.dev/single-instance: "true"}
+spec:
+  revisionHistoryLimit: 3
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: single-instance-default-replicas}}
+  template:
+    metadata:
+      labels: {app: single-instance-default-replicas}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: single-instance-stopped
+  namespace: shop
+  annotations: {baukit.dev/single-instance: "true"}
+spec:
+  replicas: 0
+  revisionHistoryLimit: 3
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: single-instance-stopped}}
+  template:
+    metadata:
+      labels: {app: single-instance-stopped}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: single-rolling-no-surge, namespace: shop}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 0, maxUnavailable: 1}}
+  selector: {matchLabels: {app: single-rolling-no-surge}}
+  template:
+    metadata:
+      labels: {app: single-rolling-no-surge}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: single-instance-rolling
+  namespace: shop
+  annotations: {baukit.dev/single-instance: "true"}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 0, maxUnavailable: 1}}
+  selector: {matchLabels: {app: single-instance-rolling}}
+  template:
+    metadata:
+      labels: {app: single-instance-rolling}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: single-instance-default-strategy
+  namespace: shop
+  annotations: {baukit.dev/single-instance: "true"}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector: {matchLabels: {app: single-instance-default-strategy}}
+  template:
+    metadata:
+      labels: {app: single-instance-default-strategy}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: single-instance-two
+  namespace: shop
+  annotations: {baukit.dev/single-instance: "true"}
+spec:
+  replicas: 2
+  revisionHistoryLimit: 3
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: single-instance-two}}
+  template:
+    metadata:
+      labels: {app: single-instance-two}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: single-instance-false
+  namespace: shop
+  annotations: {baukit.dev/single-instance: "false"}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: single-instance-false}}
+  template:
+    metadata:
+      labels: {app: single-instance-false}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: single-instance-capital
+  namespace: shop
+  annotations: {baukit.dev/single-instance: "True"}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: single-instance-capital}}
+  template:
+    metadata:
+      labels: {app: single-instance-capital}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: single-instance-wrong-value-rolling
+  namespace: shop
+  annotations: {baukit.dev/single-instance: "yes"}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 0, maxUnavailable: 1}}
+  selector: {matchLabels: {app: single-instance-wrong-value-rolling}}
+  template:
+    metadata:
+      labels: {app: single-instance-wrong-value-rolling}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: single-instance-on-template, namespace: shop}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: single-instance-on-template}}
+  template:
+    metadata:
+      labels: {app: single-instance-on-template}
+      annotations: {baukit.dev/single-instance: "true"}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: single-instance-wrong-key
+  namespace: shop
+  annotations: {baukit.dev/single_instance: "true"}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: single-instance-wrong-key}}
+  template:
+    metadata:
+      labels: {app: single-instance-wrong-key}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}

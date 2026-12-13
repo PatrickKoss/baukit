@@ -13,17 +13,12 @@ use std::{
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
-use super::{embedded::Policies, render::Profile};
+use super::{
+    embedded::Policies,
+    render::Profile,
+    scope::{in_namespace, is_cluster_scoped_kind, kind_of, name_of},
+};
 
-/// A product release pins every image by digest; values files carry placeholder tags.
-const RELEASE_DIGEST: &str =
-    "@sha256:0000000000000000000000000000000000000000000000000000000000000000";
-const POD_SPEC_POINTERS: [&str; 3] = [
-    "/spec",
-    "/spec/template/spec",
-    "/spec/jobTemplate/spec/template/spec",
-];
-const CONTAINER_KEYS: [&str; 2] = ["containers", "initContainers"];
 const STAND_IN_NAME: &str = "baukit-empty-list";
 const APPLIER: &str = "flux-reconciler";
 const BUILT_IN_GROUPS: [&str; 15] = [
@@ -42,15 +37,6 @@ const BUILT_IN_GROUPS: [&str; 15] = [
     "policy",
     "rbac.authorization.k8s.io",
     "scheduling.k8s.io",
-];
-const CLUSTER_SCOPED: [&str; 7] = [
-    "ClusterRole",
-    "ClusterRoleBinding",
-    "CustomResourceDefinition",
-    "GatewayClass",
-    "Namespace",
-    "PriorityClass",
-    "StorageClass",
 ];
 /// `(plural, kind)` for kinds a policy may list that a render need not contain.
 const KNOWN_KINDS: [(&str, &str); 17] = [
@@ -86,11 +72,19 @@ pub fn prepare(profile: &Profile, policies: &Policies, work: &Path) -> Result<Ap
     let dir = work.join(format!("profile-{}", profile.name));
     fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     let namespace = profile.namespace.as_str();
-    let mut objects = vec![json!({
-        "apiVersion": "v1",
-        "kind": "Namespace",
-        "metadata": {"name": namespace, "labels": policies.tenant_labels},
-    })];
+    let declared = profile
+        .objects
+        .iter()
+        .find(|object| kind_of(object) == "Namespace" && name_of(object) == namespace);
+    let labels = namespace_labels(profile, declared, policies);
+    let mut objects = Vec::new();
+    if profile.tenant && declared.is_none() {
+        objects.push(json!({
+            "apiVersion": "v1",
+            "kind": "Namespace",
+            "metadata": {"name": namespace, "labels": labels},
+        }));
+    }
     objects.extend(
         profile
             .objects
@@ -98,11 +92,6 @@ pub fn prepare(profile: &Profile, policies: &Policies, work: &Path) -> Result<Ap
             .cloned()
             .map(|object| in_namespace(object, namespace)),
     );
-    if profile.pin_digests {
-        for object in &mut objects {
-            pin_release_digests(object);
-        }
-    }
     let mut context_objects = objects.clone();
     context_objects.extend(stand_ins(&objects, &policies.listed)?);
     let stubs = stub_crds(&context_objects);
@@ -138,7 +127,7 @@ pub fn prepare(profile: &Profile, policies: &Policies, work: &Path) -> Result<Ap
             "apiVersion": "cli.kyverno.io/v1alpha1",
             "kind": "Values",
             "metadata": {"name": "namespaces"},
-            "namespaceSelector": [{"name": namespace, "labels": policies.tenant_labels}],
+            "namespaceSelector": [{"name": namespace, "labels": labels}],
         }),
     )?;
     write_json(
@@ -156,11 +145,36 @@ pub fn prepare(profile: &Profile, policies: &Policies, work: &Path) -> Result<Ap
     Ok(files)
 }
 
-pub fn apply_args(policies: &Policies, files: &ApplyFiles) -> Vec<String> {
+/// The labels the policies select on: those of the rendered Namespace, over the ones the platform
+/// gives a production tenant.
+fn namespace_labels(
+    profile: &Profile,
+    declared: Option<&Value>,
+    policies: &Policies,
+) -> BTreeMap<String, String> {
+    let mut labels = if profile.tenant {
+        policies.tenant_labels.clone()
+    } else {
+        BTreeMap::new()
+    };
+    let own = declared.and_then(|object| object.pointer("/metadata/labels"));
+    for (key, value) in own.and_then(Value::as_object).into_iter().flatten() {
+        if let Some(value) = value.as_str() {
+            labels.insert(key.clone(), value.to_owned());
+        }
+    }
+    labels
+}
+
+/// The bundle checks stand for rules of tenant namespaces, such as their default deny, and their
+/// policies select no namespace, so another namespace runs without them.
+pub fn apply_args(policies: &Policies, profile: &Profile, files: &ApplyFiles) -> Vec<String> {
     let path = |path: &Path| path.display().to_string();
-    let mut args = vec![
-        "apply".to_owned(),
-        path(&policies.dir),
+    let mut args = vec!["apply".to_owned(), path(&policies.cluster_dir)];
+    if profile.tenant {
+        args.push(path(&policies.bundle_dir));
+    }
+    args.extend([
         "--resource".to_owned(),
         path(&files.resources),
         format!("--values-file={}", path(&files.values)),
@@ -170,7 +184,7 @@ pub fn apply_args(policies: &Policies, files: &ApplyFiles) -> Vec<String> {
         "--policy-report".to_owned(),
         "--output-format".to_owned(),
         "json".to_owned(),
-    ];
+    ]);
     if let Some(crds) = &files.crds {
         args.extend(["--crd-paths".to_owned(), path(crds)]);
     }
@@ -191,56 +205,11 @@ fn write_json(path: &Path, value: &Value) -> Result<()> {
         .with_context(|| format!("writing {}", path.display()))
 }
 
-fn kind_of(object: &Value) -> &str {
-    object
-        .get("kind")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-}
-
 fn api_version_of(object: &Value) -> &str {
     object
         .get("apiVersion")
         .and_then(Value::as_str)
         .unwrap_or_default()
-}
-
-fn group_of(api_version: &str) -> &str {
-    api_version.rsplit_once('/').map_or("", |(group, _)| group)
-}
-
-fn in_namespace(mut object: Value, namespace: &str) -> Value {
-    if CLUSTER_SCOPED.contains(&kind_of(&object)) {
-        return object;
-    }
-    if let Some(metadata) = object.get_mut("metadata").and_then(Value::as_object_mut) {
-        metadata
-            .entry("namespace")
-            .or_insert_with(|| Value::String(namespace.to_owned()));
-    }
-    object
-}
-
-fn pin_release_digests(object: &mut Value) {
-    for pointer in POD_SPEC_POINTERS {
-        let Some(spec) = object.pointer_mut(pointer) else {
-            continue;
-        };
-        for key in CONTAINER_KEYS {
-            let Some(containers) = spec.get_mut(key).and_then(Value::as_array_mut) else {
-                continue;
-            };
-            for container in containers {
-                if let Some(image) = container.get_mut("image")
-                    && let Some(text) = image.as_str()
-                    && !text.is_empty()
-                    && !text.contains("@sha256:")
-                {
-                    *image = Value::String(format!("{text}{RELEASE_DIGEST}"));
-                }
-            }
-        }
-    }
 }
 
 /// Kubernetes' default plural: lowercase, `y` to `ies`, `s`, `x`, `ch` and `sh` take `es`.
@@ -286,20 +255,37 @@ fn stand_ins(objects: &[Value], listed: &BTreeSet<(String, String)>) -> Result<V
 }
 
 /// A schemaless CRD for each custom kind, so kyverno parses it. The platform owns the real CRDs;
-/// policies only read the fields.
+/// policies only read the fields. A kind in two versions is one CRD, as the API server has it.
 fn stub_crds(objects: &[Value]) -> Vec<Value> {
-    let custom: BTreeSet<(&str, &str)> = objects
-        .iter()
-        .map(|object| (api_version_of(object), kind_of(object)))
-        .filter(|(api_version, _)| !BUILT_IN_GROUPS.contains(&group_of(api_version)))
-        .collect();
+    let mut custom: BTreeMap<(&str, &str), BTreeSet<&str>> = BTreeMap::new();
+    for object in objects {
+        if let Some((group, version)) = api_version_of(object).rsplit_once('/')
+            && !BUILT_IN_GROUPS.contains(&group)
+        {
+            custom
+                .entry((group, kind_of(object)))
+                .or_default()
+                .insert(version);
+        }
+    }
     custom
         .into_iter()
-        .filter_map(|(api_version, kind)| {
-            let (group, version) = api_version.rsplit_once('/')?;
+        .map(|((group, kind), versions)| {
             let plural = plural_of(kind);
-            let scope = if CLUSTER_SCOPED.contains(&kind) { "Cluster" } else { "Namespaced" };
-            Some(json!({
+            let scope = if is_cluster_scoped_kind(kind) { "Cluster" } else { "Namespaced" };
+            let versions: Vec<Value> = versions
+                .iter()
+                .enumerate()
+                .map(|(index, version)| {
+                    json!({
+                        "name": version,
+                        "served": true,
+                        "storage": index == 0,
+                        "schema": {"openAPIV3Schema": {"type": "object", "x-kubernetes-preserve-unknown-fields": true}},
+                    })
+                })
+                .collect();
+            json!({
                 "apiVersion": "apiextensions.k8s.io/v1",
                 "kind": "CustomResourceDefinition",
                 "metadata": {"name": format!("{plural}.{group}")},
@@ -307,14 +293,9 @@ fn stub_crds(objects: &[Value]) -> Vec<Value> {
                     "group": group,
                     "names": {"kind": kind, "listKind": format!("{kind}List"), "plural": plural, "singular": kind.to_lowercase()},
                     "scope": scope,
-                    "versions": [{
-                        "name": version,
-                        "served": true,
-                        "storage": true,
-                        "schema": {"openAPIV3Schema": {"type": "object", "x-kubernetes-preserve-unknown-fields": true}},
-                    }],
+                    "versions": versions,
                 },
-            }))
+            })
         })
         .collect()
 }
@@ -389,20 +370,6 @@ mod tests {
     }
 
     #[test]
-    fn pins_tags_and_keeps_digests() {
-        let mut object = json!({"spec": {"template": {"spec": {"containers": [{"image": "ghcr.io/a:1"}, {"image": "ghcr.io/b@sha256:ab"}]}}}});
-        pin_release_digests(&mut object);
-        assert_eq!(
-            object.pointer("/spec/template/spec/containers/0/image"),
-            Some(&json!(format!("ghcr.io/a:1{RELEASE_DIGEST}")))
-        );
-        assert_eq!(
-            object.pointer("/spec/template/spec/containers/1/image"),
-            Some(&json!("ghcr.io/b@sha256:ab"))
-        );
-    }
-
-    #[test]
     fn stub_crds_only_for_custom_groups() {
         let objects = [
             json!({"apiVersion": "flagger.app/v1beta1", "kind": "Canary"}),
@@ -430,16 +397,21 @@ mod tests {
     }
 
     #[test]
-    fn namespaced_objects_get_the_release_namespace() {
-        let object = in_namespace(
-            json!({"kind": "Service", "metadata": {"name": "a"}}),
-            "shop",
+    fn a_kind_in_two_versions_is_one_stub_crd() {
+        let crds = stub_crds(&[
+            json!({"apiVersion": "gateway.networking.k8s.io/v1", "kind": "HTTPRoute"}),
+            json!({"apiVersion": "gateway.networking.k8s.io/v1beta1", "kind": "HTTPRoute"}),
+        ]);
+        let versions: Vec<_> = crds
+            .iter()
+            .filter_map(|crd| crd.pointer("/spec/versions").and_then(Value::as_array))
+            .flatten()
+            .map(|version| (version["name"].clone(), version["storage"].clone()))
+            .collect();
+        assert_eq!(crds.len(), 1);
+        assert_eq!(
+            versions,
+            [(json!("v1"), json!(true)), (json!("v1beta1"), json!(false))]
         );
-        let namespace = in_namespace(
-            json!({"kind": "Namespace", "metadata": {"name": "a"}}),
-            "shop",
-        );
-        assert_eq!(object.pointer("/metadata/namespace"), Some(&json!("shop")));
-        assert_eq!(namespace.pointer("/metadata/namespace"), None);
     }
 }

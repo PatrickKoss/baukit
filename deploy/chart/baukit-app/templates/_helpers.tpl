@@ -285,6 +285,17 @@ rollingUpdate:
   maxSurge: {{ include "baukit-app.intOrPercent" .strategy.maxSurge }}
 {{- end }}
 
+{{/* Recreate for a single-instance worker, else its RollingUpdate. */}}
+{{- define "baukit-app.workerStrategy" -}}
+{{- if not .Values.worker.singleInstance -}}
+{{- include "baukit-app.rollingUpdate" (dict "root" . "process" "worker" "strategy" .Values.worker.strategy) -}}
+{{- else if gt (int .Values.worker.replicas) 1 -}}
+{{- fail (printf "worker.singleInstance allows at most one replica, but worker.replicas is %d" (int .Values.worker.replicas)) -}}
+{{- else -}}
+type: Recreate
+{{- end -}}
+{{- end }}
+
 {{/* Container resources with memory limit equal to the request; the schema requires ephemeral-storage and forbids a CPU limit. */}}
 {{- define "baukit-app.resources" -}}
 {{- $requests := default dict .resources.requests -}}

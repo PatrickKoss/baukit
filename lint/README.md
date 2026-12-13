@@ -293,6 +293,9 @@ nolint = 0
 # Top-level deploy/values.yaml keys that feed another chart, not baukit-app.
 [policy]
 sibling-values = ["suite"]
+# Namespaces of the deploy/gitops overlays that are no tenants. `baukit policy check` runs no tenant
+# policy there and prints a note for each.
+non-tenant-namespaces = ["devices"]
 
 # Accepted `baukit check docs` findings. Each one needs a reason.
 [[docs.waivers]]

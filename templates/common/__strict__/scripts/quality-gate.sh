@@ -252,7 +252,7 @@ step_baukit_doctor() {
 step_baukit_check() {
   use_baukit_root
   deploy_tools=${BAUKIT_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/tools}
-  if [ -f deploy/values.yaml ]; then
+  if [ -f deploy/values.yaml ] || [ -d deploy/gitops ]; then
     BAUKIT_TOOLS_DIR=$deploy_tools "$baukit_root/scripts/install-deploy-tools.sh" --only helm,kustomize,kyverno
   fi
   PATH="$deploy_tools/bin:$PATH" BAUKIT_ROOT=$baukit_root run_baukit_cli \

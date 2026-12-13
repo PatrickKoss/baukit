@@ -41,7 +41,7 @@ pub fn profiles(dump: &Path) -> Result<Profiles> {
             name: namespace.clone(),
             namespace,
             objects,
-            pin_digests: false,
+            tenant: true,
         })
         .collect();
     Ok(Profiles { profiles, notes })
@@ -79,7 +79,7 @@ mod tests {
             .map(|profile| (profile.name.as_str(), profile.objects.len()))
             .collect();
         assert_eq!(names, [("blog", 1), ("shop", 2)]);
-        assert!(found.profiles.iter().all(|profile| !profile.pin_digests));
+        assert!(found.profiles.iter().all(|profile| profile.tenant));
         assert_eq!(found.notes.len(), 1);
         Ok(())
     }
