@@ -227,7 +227,8 @@ waits and the steps for offboarding. Rotate at once with the annotation
 `cnpg.io/rotatePassword` on the `DatabaseRole`.
 
 A rotation is not free of errors. Open connections survive it, but PostgreSQL refuses new logins until the pods
-have the new file, which took 33 to 87 seconds in a measurement through the pooler.
+have the new file. In a test with a rotation every three minutes that took between 2 and 71 seconds, most of it
+the kubelet's refresh.
 
 Two logins stay static. The bootstrap owner's `product-db-credentials` also creates the cluster and logs
 in to the restored one, so an `initdb` and a restore need it before any `DatabaseRole` exists. Keycloak reads
