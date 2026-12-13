@@ -3,5 +3,5 @@
   "compilerOptions": {
     "noEmit": true
   },
-  "include": ["*.d.ts"]
+  "include": ["*.d.ts", "rules/fixtures/*.d.ts"]
 }

@@ -20,7 +20,6 @@ import {
   scheduleTokenRenewal,
   type OidcSession,
   type SessionExpiredReason,
-  type SignInResult,
   type SignOutResult,
 } from '@baukit/auth-native';
 {% if context.auth_oidc %}import { completeExpoAuthSession, createExpoOidcClient } from '@baukit/auth-native/expo';
@@ -33,7 +32,7 @@ import { shouldReportRenewalError, signInFeedback } from './auth-feedback';
 {% endif %}{% if context.auth_oidc %}import { appScheme } from './app-scheme';
 import { authStorage } from './auth-storage';
 {% endif %}{% if context.auth_oidc and context.pwa and not context.web %}import { browserSignInClient } from './sign-in/browser-client';
-{% endif %}import type { {% if context.auth_oidc %}SignInAdapter, SignInClient, {% endif %}SignInSession } from './sign-in/port';
+{% endif %}import type { {% if context.auth_oidc %}SignInAdapter, SignInClient, {% endif %}SignInOutcome, SignInSession } from './sign-in/port';
 {% if context.auth_oidc %}
 import { {% if context.auth_oidc %}MOBILE_OIDC_CLIENT_ID, OIDC_REDIRECT_PATH, {% endif %}PRODUCT_NAME } from './product';
 
@@ -122,7 +121,7 @@ export interface ProductAuth {
   /** User and organization read from the access token's claims. */
   readonly session?: SignInSession;
   /** Passes the app's theme to the login page so it opens in the same mode. */
-  readonly signIn: (appearance?: ThemePreference) => Promise<SignInResult | undefined>;
+  readonly signIn: (appearance?: ThemePreference) => Promise<SignInOutcome | undefined>;
   readonly signOut: () => Promise<SignOutResult | undefined>;
 }
 
@@ -229,7 +228,7 @@ function useAuthState(): ProductAuth {
   useTokenRenewal(session, setNotice);
 
   const signIn = useCallback(
-    async (appearance?: ThemePreference): Promise<SignInResult | undefined> => {
+    async (appearance?: ThemePreference): Promise<SignInOutcome | undefined> => {
       setNotice({});
       try {
         const result = await authClient.signIn(

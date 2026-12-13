@@ -60,6 +60,14 @@ describe('parseCivilDate', () => {
   });
 });
 
+describe('a year below 100', () => {
+  it('is a real date and counts days like any other', () => {
+    expect(isCivilDate('0001-01-01')).toBe(true);
+    expect(isCivilDate('0099-02-29')).toBe(false);
+    expect(addCivilDays('0099-12-31', 1)).toBe('0100-01-01');
+  });
+});
+
 describe('assertCivilDate', () => {
   it('throws on an impossible date and stays silent on a real one', () => {
     expect(() => {

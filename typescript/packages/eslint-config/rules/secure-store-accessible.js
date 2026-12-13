@@ -1,25 +1,9 @@
-import { findVariable, propertyName, unwrap } from './ast.js';
+import { constantValue, unwrap } from './ast.js';
+import { isSecureStoreFunction, secureStoreImport } from './secure-store.js';
 
-const MODULE = 'expo-secure-store';
 const OPTION = 'keychainAccessible';
 const WRITES = new Set(['setItem', 'setItemAsync']);
 const HANDS_OVER = new Set(['ArrayExpression', 'CallExpression', 'NewExpression', 'Property']);
-
-/** The import of `expo-secure-store` behind `identifier`, as `{ namespace }` or `{ name }`. */
-function secureStoreImport(sourceCode, identifier) {
-  const definition = findVariable(sourceCode, identifier)?.defs[0];
-  if (definition?.type !== 'ImportBinding' || definition.parent.source.value !== MODULE) return {};
-  const { node } = definition;
-  return node.type === 'ImportSpecifier' ? { name: node.imported.name } : { namespace: true };
-}
-
-/** The value of a `const`, or `undefined` for a parameter, an import or a variable that can change. */
-function constantValue(sourceCode, identifier) {
-  const definition = findVariable(sourceCode, identifier)?.defs[0];
-  return definition?.type === 'Variable' && definition.parent.kind === 'const'
-    ? unwrap(definition.node.init)
-    : undefined;
-}
 
 /** Whether the options can name the option. Options that another function or module gives can. */
 function canNameOption(sourceCode, node) {
@@ -52,15 +36,12 @@ export default {
   },
   create(context) {
     const { sourceCode } = context;
-    const isWrite = (callee) =>
-      callee.type === 'Identifier'
-        ? WRITES.has(secureStoreImport(sourceCode, callee).name)
-        : WRITES.has(propertyName(callee)) &&
-          callee.object.type === 'Identifier' &&
-          secureStoreImport(sourceCode, callee.object).namespace === true;
     return {
       CallExpression(node) {
-        if (isWrite(node.callee) && !canNameOption(sourceCode, node.arguments[2])) {
+        if (
+          isSecureStoreFunction(sourceCode, node.callee, WRITES) &&
+          !canNameOption(sourceCode, node.arguments[2])
+        ) {
           context.report({ node, messageId: 'write' });
         }
       },

@@ -31,6 +31,7 @@ export {
   type LocalizedCodeEntry,
 } from './codes.js';
 export { createDateTimeFormatter, createNumberFormatter } from './formatters.js';
+export { compareInstants } from './instant.js';
 export { normalizeLocalePreference, resolveLocale, type LocalePreference } from './locale.js';
 export {
   INVALID_CIVIL_TIME_CODE,

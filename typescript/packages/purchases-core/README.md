@@ -26,12 +26,12 @@ const outcome = await flow.purchase(current!.packages[0]!);
 ```
 
 - `identify(suiteSubject)` must finish before `purchase`, `restore` or `purchaseCreditPack`. Without it they reject with `not_identified`.
-- `signOut()` clears the state and calls the port's `reset`.
+- `signOut()` clears the state at once, then calls the port's `reset` when earlier store calls have finished. Its promise resolves after the reset.
 - `purchase` returns `granted` once the backend serves an entitlement with a newer revision, or `pending` after `refreshAttempts` reads (default 5, 2 seconds apart).
 - `restore` returns `granted` or `unchanged`.
 - `purchaseCreditPack` accepts only `one_time` packages and returns `credited` once the credit balance revision advances, or `pending`.
 - Only one purchase runs at a time. A second one rejects with `busy`.
-- Failures are `PurchaseError` with `code` `cancelled`, `pending`, `network`, `store`, `unavailable`, `not_identified`, `identity_changed`, `subject_mismatch`, `invalid_subject`, `not_credit_pack` or `busy`.
+- Failures are `PurchaseError` with `code` `cancelled`, `pending`, `network`, `store`, `unavailable`, `not_identified`, `identity_changed`, `subject_mismatch`, `invalid_subject`, `not_credit_pack`, `busy` or `timeout`.
 
 `createAccountPlanBackend` reads the `GET /me/entitlement` and `GET /me/credits` routes that `baukit-suite`'s `account_plan_router` serves. It treats `suite_identity_missing` as no entitlement and raises `AccountPlanError` with `code` and `retryAfterSeconds` otherwise. A client that verifies tickets itself uses `entitlementFromTicket(claims, plansUrl)`.
 
@@ -57,7 +57,13 @@ Generated mobile apps read three variables in `app.config.ts` and pass them as `
 2. Call `flow.identify(suiteSubject)`. It runs RevenueCat `logIn`, then reads the entitlement. Do not let the user reach the paywall before it resolves.
 3. On sign-out, profile erasure or account switch, call `flow.signOut()` before the next user identifies. The generated `AppShell` calls it when the stored subject becomes null.
 
-An identify for a new user cancels work for the previous one. A late result for the old user rejects with `identity_changed` and never reaches state.
+The flow calls the store's `identify`, `reset`, `purchase` and `restore` one at a time, in call order. The store therefore ends on the account of the last `identify` or `signOut` that succeeded.
+
+- `signOut()` and a new `identify` change the flow's state at once. They can't stop a store call that already runs, so they wait for it. An open purchase sheet delays the account change until the user closes it, and the purchase stays with the account that started it. Don't make the user wait for the `signOut()` promise.
+- A newer `identify` or `signOut` replaces work that still waits. The replaced `identify`, `purchase` or `restore` never reaches the store and rejects with `identity_changed`.
+- A replaced call that already runs finishes in the store. Its result never reaches state, and it rejects with `identity_changed`, or with the store's error if it failed.
+- `identify` and `signOut` reject with `timeout` after `identityTimeoutMs`, 30 seconds by default, counted from the call. The store may still be working, so the flow starts no other store call and refuses purchases. When the store answers, the flow goes on with the latest `identify` or `signOut` and then reads the entitlement, so don't call `identify` again after a `timeout`. Show the waiting state until `getState()` has the new subject.
+- A failed call doesn't block the calls after it. If `reset` fails, `signOut()` rejects and the store keeps the old account. The flow refuses purchases until the next `identify` succeeds.
 
 ## Gating features
 

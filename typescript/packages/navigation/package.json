@@ -48,7 +48,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json && cp src/web.css src/web.css.d.ts dist/",
+    "build": "node ../../scripts/build-dist.mjs tsconfig.json && cp src/web.css src/web.css.d.ts dist/",
     "prepare": "pnpm run build",
     "test": "tsc -p tsconfig.test.json && vitest run --config vitest.config.ts --maxWorkers=4 && jest --ci --config jest.config.cjs --maxWorkers=4 && node ../../scripts/test-packed-exports.mjs",
     "lint": "eslint . --max-warnings=0",

@@ -50,6 +50,7 @@ describe('useSessionPersistence', () => {
 
   it.each([
     ['signed_out', { status: 'signed-out' }],
+    ['account_changed', { status: 'signed-out' }],
     ['refresh_rejected', { reason: 'session-expired' }],
     ['refresh_unavailable', { reason: 'session-expired' }],
     ['profile_erased', { reason: 'profile-erased', cleanup: 'complete' }],

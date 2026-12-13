@@ -58,6 +58,23 @@ addCivilDays('2026-03-07', 1); // '2026-03-08', DST does not shift a calendar da
 - `assertTimeZone(zone)` validates an IANA zone. `resolvedTimeZone()` reads the host zone; every
   other function takes the zone explicitly, so nothing silently depends on where the process runs.
 
+## Order of timestamps
+
+`compareInstants(left, right)` orders two RFC 3339 timestamps by the instant they name and returns -1, 0
+or 1. Comparing the texts puts `2026-03-01T10:00:00Z` after `2026-03-01T10:00:00.5Z` and ignores the
+offset. Servers also leave out trailing zeros of the fraction, so this happens with timestamps from one
+API.
+
+```ts
+import { compareInstants } from '@baukit/localization-core';
+
+rows.sort((a, b) => compareInstants(a.created_at, b.created_at));
+const expired = compareInstants(grant.expires_at, new Date().toISOString()) <= 0;
+```
+
+It keeps fractions of any length, so microseconds count. It throws `RangeError` for a text that is not a
+timestamp, such as a date without a time.
+
 ## Zoned local times
 
 `resolveZonedLocalTime` turns a civil date, a local time, and an IANA zone into an instant. A local

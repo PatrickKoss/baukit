@@ -84,6 +84,7 @@ const ownRules = {
     'baukit/no-setter-bag': 'error',
     'baukit/no-sticky-rejection': 'error',
     'baukit/no-test-branch': 'error',
+    'baukit/no-text-instant-order': 'error',
     'baukit/no-updater-side-effect': 'error',
     'baukit/no-utc-day': 'error',
     'baukit/prefer-async-action': 'error',
@@ -97,6 +98,17 @@ const ownRules = {
 const userDayRules = {
   ...productionFiles,
   rules: { 'baukit/no-utc-day': ['error', { today: true }] },
+};
+
+/** Code that Expo bundles for a device. Metro takes a `.web` file for the browser only. */
+const deviceRules = {
+  ...productionFiles,
+  files: ['**/*.{ts,tsx}'],
+  ignores: [...productionFiles.ignores, '**/*.web.{ts,tsx}'],
+  rules: {
+    'baukit/no-missing-hermes-api': 'error',
+    'baukit/secure-store-key': 'error',
+  },
 };
 
 /** `@baukit/type-guards` declares the guards that the rule wants everyone to import. */
@@ -175,6 +187,7 @@ export const kinds = {
     { ...productionFiles, ...reactAppRules },
     { ...productionFiles, ...reactNativeRules },
     userDayRules,
+    deviceRules,
     // Token files name their shadow levels `elevation`, like the style property the rule looks for.
     {
       ...productionFiles,

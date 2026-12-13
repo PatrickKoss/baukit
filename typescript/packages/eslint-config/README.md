@@ -67,6 +67,7 @@ the helper to use instead.
 | `baukit/no-setter-bag`           | a type with 3 or more `Dispatch` fields                      | `useReducer`, named functions          |
 | `baukit/no-sticky-rejection`     | `this.loading ??= load()` that keeps a failed load           | `retryableOnce`                        |
 | `baukit/no-test-branch`          | `NODE_ENV === 'test'`                                        | pass the dependency in                 |
+| `baukit/no-text-instant-order`   | `a.created_at < b.created_at` between two strings            | `compareInstants`                      |
 | `baukit/no-updater-side-effect`  | a call with an unused result in a `useState` updater         | move the call out                      |
 | `baukit/no-utc-day`              | `created_at.slice(0, 10)`                                    | `civilDateForInstant`                  |
 | `baukit/prefer-async-action`     | `setBusy(true)` with `finally { setBusy(false) }`            | `useAsyncAction`                       |
@@ -81,6 +82,22 @@ release script means the UTC day.
 
 `mobileApp` also turns on `baukit/no-cast-env`. It reports `(process.env as Env).EXPO_PUBLIC_X`, which Expo
 does not inline. Write `process.env.EXPO_PUBLIC_X`.
+
+`mobileApp` turns on two more rules for files that Metro bundles for a device, so not for `*.web.ts` and
+`*.web.tsx`:
+
+- `baukit/no-missing-hermes-api` reports a call to a JavaScript API that Hermes lacks. The code passes
+  in Jest, because Node has the API, and throws on a device. Examples are `signal.throwIfAborted()`,
+  `rows.toSorted()`, `Object.groupBy(...)`, iterator helpers such as `map.values().filter(...)`, and
+  every `Intl` class except `Collator`, `DateTimeFormat` and `NumberFormat`. The rule accepts a file
+  that tests for the API with `typeof Intl.PluralRules` or `'PluralRules' in Intl`, an optional call,
+  and an `Intl` call in a `try` with a `catch`. The list matches the Hermes release in the Expo SDK of
+  the mobile template. Compare it with that release's source when you change the SDK.
+- `baukit/secure-store-key` reports a key with a character other than letters, digits, `.`, `-` and `_`,
+  because SecureStore throws on it. It follows string constants, also from another file, and reports
+  `encodeURIComponent` in a key, which writes `%`. It checks calls to `expo-secure-store`, to
+  `SecureStoragePort` and to methods declared in a file that imports `expo-secure-store`. It does not
+  see a key that a function builds, or storage behind another port.
 
 `webApp` also turns on `baukit/no-reloading-link`. It reports an `<a>` with an `href` to a page of the same
 app and no `onClick`, because the browser then loads the whole document again and the app loses its state.

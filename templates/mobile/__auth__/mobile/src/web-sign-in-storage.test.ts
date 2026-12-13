@@ -203,7 +203,7 @@ describe('web build sign-in', () => {
     const browser = installBrowser();
     const client = webClient();
 
-    await expect(client.signIn()).resolves.toEqual({ status: 'cancelled', reason: 'dismiss' });
+    await expect(client.signIn()).resolves.toEqual({ status: 'redirecting' });
     const authorization = new URL(browser.navigations[0] ?? '');
     expect(authorization.searchParams.get('client_id')).toMatch(/-web$/u);
     expect(authorization.searchParams.get('redirect_uri')).toBe(`${ORIGIN}/`);

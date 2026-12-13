@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Patch Changes
+
+- `PurchaseFlow` runs the store's `identify`, `reset`, `purchase` and `restore` one at a time, in call order. A sign-out or account switch during a running `identify` left the store on the old account while the flow showed the new one or none. A replaced `identify`, `purchase` or `restore` that still waits no longer reaches the store and rejects with `identity_changed`. `signOut()` now resolves after earlier store calls have finished. The state still changes at once.
+- `identify` and `signOut` reject with the new code `timeout` when the store does not answer within `identityTimeoutMs`, 30 seconds by default. The flow starts no other store call while the old one is open, and goes on with the latest account when it ends. Add `timeout` where you translate every `PurchaseErrorCode`.
+
 ## 0.44.0
 
 ### Minor Changes

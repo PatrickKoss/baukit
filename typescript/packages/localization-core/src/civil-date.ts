@@ -8,6 +8,13 @@ export type CivilDateParseResult =
   | { readonly ok: true; readonly value: string }
   | { readonly ok: false; readonly code: CivilDateValidationCode };
 
+/** Unlike `Date.UTC`, keeps the years 0 to 99 as they are. */
+function utcDate(year: number, month: number, day: number): Date {
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  return date;
+}
+
 export function parseCivilDate(civilDate: string): CivilDateParseResult {
   const match = CIVIL_DATE_PATTERN.exec(civilDate);
   if (match === null) {
@@ -17,7 +24,7 @@ export function parseCivilDate(civilDate: string): CivilDateParseResult {
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
-  const candidate = new Date(Date.UTC(year, month - 1, day));
+  const candidate = utcDate(year, month, day);
   const roundTrips =
     candidate.getUTCFullYear() === year &&
     candidate.getUTCMonth() === month - 1 &&
@@ -65,7 +72,7 @@ export function addCivilDays(civilDate: string, days: number): string {
   }
 
   const [year, month, day] = civilDate.split('-').map(Number) as [number, number, number];
-  const shifted = new Date(Date.UTC(year, month - 1, day + days));
+  const shifted = utcDate(year, month, day + days);
   if (Number.isNaN(shifted.getTime())) {
     throw new RangeError(`Civil date out of range: ${civilDate} + ${String(days)} days`);
   }

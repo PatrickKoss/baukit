@@ -35,7 +35,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "node ../../scripts/build-dist.mjs tsconfig.json",
     "prepare": "pnpm run build",
     "test": "tsc -p tsconfig.test.json && vitest run --config ../../vitest.config.ts --exclude 'src/**/*.browser.test.ts' && node ../../scripts/test-packed-exports.mjs",
     "test:browser": "vitest run --config vitest.browser.config.ts",

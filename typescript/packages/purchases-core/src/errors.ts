@@ -9,7 +9,8 @@ export type PurchaseErrorCode =
   | 'subject_mismatch'
   | 'invalid_subject'
   | 'not_credit_pack'
-  | 'busy';
+  | 'busy'
+  | 'timeout';
 
 export class PurchaseError extends Error {
   constructor(

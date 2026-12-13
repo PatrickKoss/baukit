@@ -1,10 +1,12 @@
 import type { ReactElement } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-
+{% if context.pwa and not context.web %}import { useGlobalSearchParams } from 'expo-router';
+{% endif %}
 import { ActionButton } from '../../src/action-button';
 import { useAuth } from '../../src/auth';
-import { useTheme, type AppTheme } from '../../src/theme';
+{% if context.pwa and not context.web %}import { rememberSignInReturn } from '../../src/sign-in-return';
+{% endif %}import { useTheme, type AppTheme } from '../../src/theme';
 
 import { PRODUCT_NAME } from '../../src/product';
 
@@ -12,7 +14,8 @@ export default function SignInScreen(): ReactElement {
   const auth = useAuth();
   const insets = useSafeAreaInsets();
   const { mode, theme } = useTheme();
-  const styles = createStyles(theme);
+{% if context.pwa and not context.web %}  const { returnTo } = useGlobalSearchParams();
+{% endif %}  const styles = createStyles(theme);
   return (
     <View style={[styles.safeArea, { paddingTop: insets.top }]} testID="sign-in-screen">
       <ScrollView contentContainerStyle={styles.page}>
@@ -31,8 +34,12 @@ export default function SignInScreen(): ReactElement {
           <ActionButton
             disabled={!auth.ready}
             label={auth.ready ? `Sign in with ${auth.providerLabel}` : 'Preparing sign in...'}
-            onPress={() => void auth.signIn(mode)}
-          />
+{% if context.pwa and not context.web %}            onPress={() => {
+              rememberSignInReturn(returnTo);
+              void auth.signIn(mode);
+            }}
+{% else %}            onPress={() => void auth.signIn(mode)}
+{% endif %}          />
         </View>
       </ScrollView>
     </View>

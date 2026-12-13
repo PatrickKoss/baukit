@@ -38,7 +38,10 @@ export interface AccountHint {
   readonly signedInAt: number;
 }
 
-export type SignedOutCause = SessionExpiredReason | 'cleared';
+/** Why no account is signed in. */
+export type SignedOutReason = Exclude<SessionExpiredReason, 'account_changed'>;
+
+export type SignedOutCause = SignedOutReason | 'cleared';
 
 export type SessionMessage =
   | ({ readonly type: 'session' } & IssuedSession)

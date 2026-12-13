@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Minor Changes
+
+- `useSessionPersistence` takes the session end reason `account_changed` and closes the old profile's data,
+  as it does for `signed_out`.
+
 ## 0.44.0
 
 ### Minor Changes

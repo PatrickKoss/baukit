@@ -10,7 +10,7 @@ import {
   PRODUCT_CATEGORY,
   PRODUCT_TYPE,
 } from 'react-native-purchases/dist/offerings.js';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createRevenueCatPurchasesPort } from './index.js';
 
@@ -289,5 +289,79 @@ describe('createRevenueCatPurchasesPort', () => {
       'purchasePackage:$rc_monthly',
       'logOut',
     ]);
+  });
+});
+
+describe('PurchaseFlow over the RevenueCat SDK', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function slowLogIn() {
+    const sdk = mockPurchases();
+    const logIns: (() => void)[] = [];
+    let storeUser: string | null = null;
+    const module = {
+      ...sdk.module,
+      logIn: (subject: string) =>
+        new Promise<unknown>((resolve) => {
+          logIns.push(() => {
+            storeUser = subject;
+            resolve({});
+          });
+        }),
+      isAnonymous: () => Promise.resolve(storeUser === null),
+      logOut: () => {
+        storeUser = null;
+        return Promise.resolve({});
+      },
+    };
+    const flow = new PurchaseFlow({
+      port: createRevenueCatPurchasesPort(module, { apiKey: API_KEY }),
+      backend: { refreshEntitlement: () => Promise.resolve(null) },
+    });
+    const finishNewestFirst = async () => {
+      await settle();
+      for (let finish = logIns.pop(); finish !== undefined; finish = logIns.pop()) {
+        finish();
+        await settle();
+      }
+    };
+    return { flow, finishNewestFirst, storeUser: () => storeUser };
+  }
+
+  const settle = () => vi.advanceTimersByTimeAsync(0);
+
+  it('leaves no store user after a sign-out during logIn', async () => {
+    const { flow, finishNewestFirst, storeUser } = slowLogIn();
+    const alice = expect(flow.identify('alice')).rejects.toMatchObject({
+      code: 'identity_changed',
+    });
+    await settle();
+    const signingOut = flow.signOut();
+
+    await finishNewestFirst();
+    await Promise.all([alice, signingOut]);
+
+    expect(storeUser()).toBeNull();
+    expect(flow.getState().suiteSubject).toBeNull();
+  });
+
+  it('ends on the account that identified last', async () => {
+    const { flow, finishNewestFirst, storeUser } = slowLogIn();
+    const alice = expect(flow.identify('alice')).rejects.toMatchObject({
+      code: 'identity_changed',
+    });
+    await settle();
+    const bob = flow.identify('bob');
+
+    await finishNewestFirst();
+    await Promise.all([alice, bob]);
+
+    expect(storeUser()).toBe('bob');
+    expect(flow.getState().suiteSubject).toBe('bob');
   });
 });

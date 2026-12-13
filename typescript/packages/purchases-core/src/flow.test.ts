@@ -178,10 +178,11 @@ describe('PurchaseFlow identity', () => {
     port.identifyGate = gate.promise;
 
     const identifying = flow.identify(SUBJECT);
-    await flow.signOut();
+    const signingOut = flow.signOut();
     gate.resolve();
 
     await expect(identifying).rejects.toMatchObject({ code: 'identity_changed' });
+    await signingOut;
     expect(flow.getState().suiteSubject).toBeNull();
   });
 
