@@ -43,8 +43,9 @@ export interface DeniedResult {
 }
 
 /** On iOS the first launch shows the system prompt, which is the only way to grant the permission there. */
-export async function isPermissionGranted(): Promise<boolean> {
+export async function isPermissionGranted(onStatus: (status: string) => void): Promise<boolean> {
   const current = await Notifications.getPermissionsAsync();
+  onStatus(current.status);
   if (Platform.OS === 'ios' && current.status === Notifications.PermissionStatus.UNDETERMINED) {
     return (await Notifications.requestPermissionsAsync()).granted;
   }
