@@ -37,6 +37,7 @@ jest.mock('./theme', () => {
   return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
 });
 jest.mock('./sign-in-return', () => ({ useSignInReturn: jest.fn() }));
+jest.mock('@baukit/navigation/expo-router', () => ({ useWebHistorySnapshot: jest.fn() }));
 jest.mock('expo-router', () => ({
   Stack: Object.assign(({ children }: PropsWithChildren) => children, {
     Protected: ({ children }: PropsWithChildren) => children,

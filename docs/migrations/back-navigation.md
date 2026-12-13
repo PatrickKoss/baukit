@@ -22,6 +22,8 @@ leaves the app for the site that linked to it.
 2. Call `useWebHistorySnapshot()` in the root layout, below the providers. Delete a copy of this hook
    and a build step that replaces Expo Router's `createMemoryHistory`. Expo Router 57.0.31 handles
    browser Back itself.
+   A test that mocks `expo-router` and renders the root layout also mocks
+   `@baukit/navigation/expo-router`: `() => ({ useWebHistorySnapshot: jest.fn() })`.
 3. Replace `router.back()` and your own wrapper around `backOrReplace` with `useGoBack(parent)`.
 4. Pass the argument of `tabBar` to your navigation component and call `pressSection(tabs, name)` for
    another section. Copy `mobile/src/navigation-shell.tsx` for an example.

@@ -8338,9 +8338,9 @@ export async function initializeI18n(rawPreference: unknown = 'system'): Promise
   }
 }
 
-=== 3032 mobile/src/navigation-back.test.tsx
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import { BackHandler, Text } from 'react-native';
+=== 3233 mobile/src/navigation-back.test.tsx
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { BackHandler, Platform, Text } from 'react-native';
 import { ExpoRoot, Stack, router, usePathname, type Href } from 'expo-router';
 import type { ComponentType } from 'react';
 
@@ -8380,8 +8380,10 @@ const context = Object.assign((id: string) => modules[id], {
   id: 'app',
 });
 
-function expectScreen(path: string): void {
-  expect(screen.getByTestId('path')).toHaveTextContent(path);
+async function expectScreen(path: string): Promise<void> {
+  await waitFor(() => {
+    expect(screen.getByTestId('path')).toHaveTextContent(path);
+  });
 }
 
 async function take({ press, open, screen: path }: Step): Promise<void> {
@@ -8394,11 +8396,12 @@ async function take({ press, open, screen: path }: Step): Promise<void> {
       await fireEvent.press(screen.getByRole(/^(?:link|button|menuitem)$/, { name }));
     }
   }
-  expectScreen(path);
+  await expectScreen(path);
 }
 
 /** Stands in for the Back button of Android. The newest listener decides first. */
 function installBackButton(): () => Promise<boolean> {
+  const event = { type: 'hardwareBackPress', timeStamp: 0 };
   const listeners = new Set<BackListener>();
   jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_event, listener) => {
     listeners.add(listener);
@@ -8407,24 +8410,25 @@ function installBackButton(): () => Promise<boolean> {
   return async () => {
     let handled = false;
     await act(() => {
-      handled = [...listeners].reverse().some((listener) => listener() === true);
+      handled = [...listeners].reverse().some((listener) => listener(event) === true);
     });
     return handled;
   };
 }
 
 beforeEach(async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
   await initializeI18n('en');
 });
 
 it.each(rows)('goes back $name', async ({ start, steps, back }) => {
   const pressBack = installBackButton();
   await render(<ExpoRoot context={context} location={start} />);
-  expectScreen(start);
+  await expectScreen(start);
   for (const step of steps) await take(step);
   for (const path of back) {
     expect(await pressBack()).toBe(true);
-    expectScreen(path);
+    await expectScreen(path);
   }
   expect(await pressBack()).toBe(false);
 });
