@@ -7,7 +7,14 @@
 //! changes nothing. An unknown ring gets `404`. Every request needs
 //! `Authorization: Bearer <token>` matching the admin token; a missing or wrong
 //! token gets `401` in the standard error envelope. The route reads the token on
-//! every request, so a reload replaces it. Merge the router into the
+//! every request, so a reload replaces it.
+//!
+//! [`audited_rotate_keys_router`] also records a `config_changed` audit event with actor
+//! [`ADMIN_PRINCIPAL`] and key `rotate_keys:<ring>`, see [`AUDIT_KEY_PREFIX`], before it asks for
+//! the rotation. So the entry also names a ring that does not exist or already rotates. When
+//! recording fails, the route answers `503` and requests nothing.
+//!
+//! Merge the router into the
 //! [`OpsRouter`](crate::OpsRouter) output that binds the private operations
 //! port, never into the public router.
 //!
@@ -28,6 +35,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::post,
 };
+use baukit_audit::{AuditEvents, NoAuditEvents};
 use baukit_config::LiveSecret;
 use baukit_credential_vault::managed::{
     KeyRingStore, ManagedKeyError, PostgresKeyRingStore, RingName, RotationRequest,
@@ -35,10 +43,14 @@ use baukit_credential_vault::managed::{
 use baukit_http::ApiError;
 use serde::{Deserialize, Serialize};
 
-use crate::admin_auth::bearer_matches;
+use crate::{admin_auth::bearer_matches, operator_audit::record_operator_change};
+
+pub use crate::operator_audit::ADMIN_PRINCIPAL;
 
 /// Path of the rotation route.
 pub const ROTATE_KEYS_PATH: &str = "/admin/keys/rotate";
+/// What the audit key of a rotation request starts with. The name of the ring follows.
+pub const AUDIT_KEY_PREFIX: &str = "rotate_keys:";
 
 const STORE_RETRY_AFTER: Duration = Duration::from_secs(5);
 
@@ -60,16 +72,18 @@ impl KeyRotationRequests for PostgresKeyRingStore {
     }
 }
 
-struct RotateState<R> {
+struct RotateState<R, A> {
     rings: Arc<R>,
     admin_token: LiveSecret,
+    audit: A,
 }
 
-impl<R> Clone for RotateState<R> {
+impl<R, A: Clone> Clone for RotateState<R, A> {
     fn clone(&self) -> Self {
         Self {
             rings: Arc::clone(&self.rings),
             admin_token: self.admin_token.clone(),
+            audit: self.audit.clone(),
         }
     }
 }
@@ -85,21 +99,35 @@ struct RotateResponse {
     rotation: &'static str,
 }
 
-/// Builds the rotation route guarded by `admin_token`.
+/// Builds the rotation route guarded by `admin_token`, without an audit log.
 pub fn rotate_keys_router<R: KeyRotationRequests>(rings: R, admin_token: LiveSecret) -> Router {
+    audited_rotate_keys_router(rings, admin_token, NoAuditEvents)
+}
+
+/// Builds the rotation route guarded by `admin_token` that records every request in `audit`.
+pub fn audited_rotate_keys_router<R, A>(rings: R, admin_token: LiveSecret, audit: A) -> Router
+where
+    R: KeyRotationRequests,
+    A: AuditEvents + Clone + 'static,
+{
     Router::new()
-        .route(ROTATE_KEYS_PATH, post(rotate_keys::<R>))
+        .route(ROTATE_KEYS_PATH, post(rotate_keys::<R, A>))
         .with_state(RotateState {
             rings: Arc::new(rings),
             admin_token,
+            audit,
         })
 }
 
-async fn rotate_keys<R: KeyRotationRequests>(
-    State(state): State<RotateState<R>>,
+async fn rotate_keys<R, A>(
+    State(state): State<RotateState<R, A>>,
     headers: HeaderMap,
     request: Result<Json<RotateRequest>, JsonRejection>,
-) -> Response {
+) -> Response
+where
+    R: KeyRotationRequests,
+    A: AuditEvents,
+{
     if !bearer_matches(&headers, &state.admin_token) {
         return ApiError::unauthenticated().into_response();
     }
@@ -109,6 +137,10 @@ async fn rotate_keys<R: KeyRotationRequests>(
     let Ok(ring) = RingName::new(request.ring) else {
         return unknown_ring();
     };
+    let key = format!("{AUDIT_KEY_PREFIX}{ring}");
+    if let Err(unavailable) = record_operator_change(&state.audit, &key).await {
+        return unavailable.into_response();
+    }
     match state.rings.request_rotation(&ring).await {
         Ok(Some(RotationRequest::Accepted)) => answer(StatusCode::ACCEPTED, "accepted"),
         Ok(Some(RotationRequest::AlreadyRunning)) => answer(StatusCode::OK, "already_running"),
@@ -134,7 +166,8 @@ mod tests {
 
     use axum::body::{Body, to_bytes};
     use axum::http::Request;
-    use baukit_config::Secret;
+    use baukit_audit::{AuditAction, AuditError};
+    use baukit_config::{ConfigLoader, Environment, PollOutcome, Secret};
     use tower::ServiceExt as _;
 
     use super::*;
@@ -177,18 +210,74 @@ mod tests {
         }
     }
 
+    /// Keeps the actor and the key of every recorded change, or fails every record.
+    #[derive(Clone, Default)]
+    struct Entries {
+        entries: Arc<Mutex<Vec<(String, String)>>>,
+        broken: bool,
+    }
+
+    impl Entries {
+        fn take(&self) -> Vec<(String, String)> {
+            std::mem::take(&mut self.entries.lock().expect("entries"))
+        }
+    }
+
+    impl AuditEvents for Entries {
+        async fn record(
+            &self,
+            action: AuditAction<'_>,
+            _at: jiff::Timestamp,
+        ) -> Result<(), AuditError> {
+            if self.broken {
+                return Err(AuditError::Store("connection refused".into()));
+            }
+            let AuditAction::ConfigChanged {
+                actor: Some(actor),
+                key,
+            } = action
+            else {
+                panic!("not an operator's change: {}", action.event_type());
+            };
+            let entry = (actor.to_owned(), key.as_str().to_owned());
+            self.entries.lock().expect("entries").push(entry);
+            Ok(())
+        }
+    }
+
+    const LONGEST_RING: &str = "a23456789_123456789_123456789_123456789_12345678";
+
+    fn audited(rings: &OneRing, audit: &Entries) -> Router {
+        let token = LiveSecret::fixed(Secret::new(TOKEN.to_owned()));
+        audited_rotate_keys_router(rings.clone(), token, audit.clone())
+    }
+
     async fn rotate(
         rings: &OneRing,
         authorization: Option<&str>,
         body: &str,
     ) -> (StatusCode, serde_json::Value) {
         let token = LiveSecret::fixed(Secret::new(TOKEN.to_owned()));
+        send(
+            &rotate_keys_router(rings.clone(), token),
+            authorization,
+            body,
+        )
+        .await
+    }
+
+    async fn send(
+        router: &Router,
+        authorization: Option<&str>,
+        body: &str,
+    ) -> (StatusCode, serde_json::Value) {
         let mut request =
             Request::post(ROTATE_KEYS_PATH).header("content-type", "application/json");
         if let Some(authorization) = authorization {
             request = request.header("authorization", authorization);
         }
-        let response = rotate_keys_router(rings.clone(), token)
+        let response = router
+            .clone()
             .oneshot(request.body(Body::from(body.to_owned())).expect("request"))
             .await
             .expect("response");
@@ -212,6 +301,34 @@ mod tests {
             assert_eq!(body["error"]["code"], "unauthenticated");
         }
         assert_eq!(rings.requests(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_token_replaced_while_the_process_runs_stops_working_at_once() {
+        let secrets = tempfile::tempdir().expect("secrets directory");
+        let token_file = secrets.path().join("KEYS_APP__OPS__ADMIN_TOKEN");
+        std::fs::write(&token_file, TOKEN).expect("token");
+        let (config, reloader) = ConfigLoader::new("keys-app", Environment::Local)
+            .expect("loader")
+            .without_local_file()
+            .without_dotenv()
+            .secrets_dir(secrets.path())
+            .load_reloadable::<()>()
+            .expect("valid config");
+        let token = config.ops.admin_token.expect("admin token");
+
+        let rings = OneRing::default();
+        let router = rotate_keys_router(rings.clone(), token);
+
+        std::fs::write(&token_file, "rotated-token").expect("rotated token");
+        assert!(matches!(reloader.poll(), PollOutcome::Changed(_)));
+
+        let old = format!("Bearer {TOKEN}");
+        let (status, _) = send(&router, Some(&old), SESSIONS).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(rings.requests(), 0);
+        let (status, _) = send(&router, Some("Bearer rotated-token"), SESSIONS).await;
+        assert_eq!(status, StatusCode::ACCEPTED);
     }
 
     #[tokio::test]
@@ -253,5 +370,60 @@ mod tests {
         let (status, body) = rotate_as_operator(&rings, SESSIONS).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert!(!body.to_string().contains("refused"));
+    }
+    #[tokio::test]
+    async fn each_request_records_one_change_of_its_ring_by_the_operator() {
+        let (rings, audit) = (OneRing::default(), Entries::default());
+        let router = audited(&rings, &audit);
+        let token = format!("Bearer {TOKEN}");
+        for (body, expected, key) in [
+            (SESSIONS, StatusCode::ACCEPTED, "rotate_keys:sessions"),
+            (SESSIONS, StatusCode::OK, "rotate_keys:sessions"),
+            (
+                r#"{"ring":"other"}"#,
+                StatusCode::NOT_FOUND,
+                "rotate_keys:other",
+            ),
+            (
+                &format!(r#"{{"ring":"{LONGEST_RING}"}}"#),
+                StatusCode::NOT_FOUND,
+                &format!("rotate_keys:{LONGEST_RING}"),
+            ),
+        ] {
+            let (status, _) = send(&router, Some(&token), body).await;
+            assert_eq!(status, expected, "{body}");
+            let entry = (ADMIN_PRINCIPAL.to_owned(), key.to_owned());
+            assert_eq!(audit.take(), vec![entry], "{body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_record_is_503_and_requests_nothing() {
+        let rings = OneRing::default();
+        let audit = Entries {
+            broken: true,
+            ..Entries::default()
+        };
+        let token = format!("Bearer {TOKEN}");
+        let (status, body) = send(&audited(&rings, &audit), Some(&token), SESSIONS).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body["error"]["code"], "audit_unavailable");
+        assert_eq!(rings.requests(), 0);
+    }
+
+    #[tokio::test]
+    async fn refused_requests_record_nothing() {
+        let (rings, audit) = (OneRing::default(), Entries::default());
+        let router = audited(&rings, &audit);
+        let token = format!("Bearer {TOKEN}");
+        for (authorization, body) in [
+            ("Bearer wrong-token", SESSIONS),
+            (token.as_str(), "{}"),
+            (token.as_str(), r#"{"ring":"Not A Ring"}"#),
+        ] {
+            let (status, _) = send(&router, Some(authorization), body).await;
+            assert!(status.is_client_error(), "{body}");
+        }
+        assert_eq!(audit.take(), Vec::new());
     }
 }

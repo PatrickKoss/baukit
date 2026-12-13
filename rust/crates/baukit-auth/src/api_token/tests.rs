@@ -643,6 +643,12 @@ async fn names_and_expiries_are_validated_before_anything_is_stored() {
     ));
     assert!(matches!(
         service
+            .issue_at(owner_id, NewApiToken::new("a\0b"), instant())
+            .await,
+        Err(ApiTokenError::InvalidName)
+    ));
+    assert!(matches!(
+        service
             .issue_at(
                 owner_id,
                 NewApiToken::new("Past").expiring_at(instant()),

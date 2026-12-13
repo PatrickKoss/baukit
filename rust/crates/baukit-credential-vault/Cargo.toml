@@ -57,6 +57,7 @@ metrics-util.workspace = true
 proptest = "1.12.0"
 sqlx.workspace = true
 tempfile.workspace = true
+testcontainers.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [[test]]

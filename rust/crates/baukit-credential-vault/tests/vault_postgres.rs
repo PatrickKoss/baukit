@@ -217,6 +217,41 @@ async fn a_key_stays_while_its_rows_are_not_sealed_again() -> Result<(), TestErr
 
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_credential_copied_over_another_scope_never_opens() -> Result<(), TestError> {
+    let (_fixture, pool) = database().await?;
+    let one = Instance::new(&pool);
+    let rotation = one.rotation(one.vault.clone());
+    rotation.start(PassTime::At(at(0))).await?;
+    let (attacker, victim) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    one.vault
+        .store(attacker, attacker, &token("theirs")?)
+        .await?;
+    one.vault.store(victim, victim, &token("mine")?).await?;
+
+    sqlx::query(
+        "UPDATE baukit_credentials SET (record_id, key_version, field_names, ciphertexts, nonces) =
+             (SELECT record_id, key_version, field_names, ciphertexts, nonces
+              FROM baukit_credentials WHERE scope_id = $2)
+         WHERE scope_id = $1",
+    )
+    .bind(attacker)
+    .bind(victim)
+    .execute(&pool)
+    .await?;
+    let copied = one.vault.load(attacker).await;
+    assert!(matches!(
+        copied,
+        Err(CredentialVaultError::DecryptionFailed)
+    ));
+
+    rotate(&one, &rotation).await?;
+    assert!(one.vault.load(attacker).await.is_err());
+    assert!(one.vault.load(victim).await? == token("mine")?);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
 async fn only_the_owner_replaces_or_deletes_a_credential() -> Result<(), TestError> {
     let (_fixture, pool) = database().await?;
     sqlx::raw_sql(CREDENTIALS_MIGRATION_SQL)

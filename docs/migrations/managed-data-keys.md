@@ -5,8 +5,8 @@ application rotates them every 90 days without a deploy. One root key in the con
 [Managed keys](../../rust/crates/baukit-credential-vault/README.md#managed-keys) explains the rotation.
 
 It covers browser sessions (`baukit-auth`), link secrets and PKCE verifiers (`baukit-suite`), and
-credentials (`PostgresCredentialVault` in `baukit-credential-vault`). The erasure hash key,
-`AUTH__ERASURE_HASH_KEY`, does not change.
+credentials (`PostgresCredentialVault` in `baukit-credential-vault`). The keys that hash erased subjects
+and idempotency keys (`baukit-erasure`) move too, but they rotate only on request.
 
 ## No data carries over
 
@@ -16,6 +16,30 @@ development and testing databases.
 The migrations also run on a database with rows. They end every browser session, so users sign in again,
 and they delete suite links and open link requests, so users link again.
 
+## Erasure fences
+
+A fence is the hash of an erased subject. It rejects sessions from before the erasure. The new keys are
+random, and the old secret cannot become one of them, because it is an HMAC secret of any length and a
+managed key has 32 bytes. Nothing can compute the new hash either, because a fence does not hold its
+subject. An old fence would therefore stop blocking.
+
+Migration `0005_erasure_hash_keys.sql` does not let that happen. It fails with
+`erasure fences or operations were hashed with the configured secret` while `erasure_fences` or
+`erasure_operations` holds a row. Nothing changes in that case. Then:
+
+1. Let the open erasures finish. `SELECT count(*) FROM erasure_operations WHERE state <> 'completed'` must be
+   0, or the identity provider keeps accounts that a user asked to delete.
+2. Stop every instance of the old release. It takes other advisory locks than the new one and does not see
+   the new fences, so the two must not run on one database.
+3. Recreate the database. This removes the fences and the profiles together.
+4. End the sessions that the fences rejected. Recreate the development realm, or replace the signing keys of
+   the identity provider and sign every user out. A token from before would otherwise open a new, empty
+   profile for an erased subject.
+5. Apply the migrations and start the new release.
+
+Do not empty the two tables to get past the migration. The erased subjects could then use their old
+sessions again. A database with fences that you must keep cannot take this release.
+
 ## Settings
 
 | Before | After |
@@ -23,6 +47,7 @@ and they delete suite links and open link requests, so users link again.
 | `auth.browser_session.credential_keys`, `<PREFIX>__AUTH__BROWSER_SESSION__CREDENTIAL_KEYS` | `data_keys.root_key`, `<PREFIX>__DATA_KEYS__ROOT_KEY` |
 | the keyring your product passed to `SuiteSettings` | the same root key |
 | the keyring your product used for stored credentials, such as `<PREFIX>__CREDENTIAL_VAULT__KEYRING` | the same root key |
+| `auth.erasure_hash_key`, `<PREFIX>__AUTH__ERASURE_HASH_KEY` | the same root key |
 | none | `data_keys.previous_root_key`, `<PREFIX>__DATA_KEYS__PREVIOUS_ROOT_KEY` |
 | chart `browserSession.credentialKeysSecretRef` | chart `dataKeys.rootKeySecretRef` with `name`, `key` and `previousKey` |
 | Secret `<app>-browser-session`, key `keys` | Secret `<app>-data-keys`, keys `current` and `previous` |
@@ -36,7 +61,8 @@ the API and the worker, also without a web app. They do not start without it, ex
 development.
 
 The root key is as valuable as the old keyring. Without it, nobody can open the sealed rows. Keep a
-replaced root key until the last database backup from before the change has expired.
+replaced root key until the last database backup from before the change has expired. `baukit keys new` makes the
+change later on, and [the runbook](../runbooks/app/root-key.md) has the steps.
 
 `CredentialCipher::parse` and `CredentialVaultConfig` stay for services that use the library without
 managed keys.
@@ -50,10 +76,11 @@ Add these under your next numbers, in this order, as `rust/migrations.toml` list
 | `baukit-credential-vault` | `0001_baukit_data_keys.sql` | everything below |
 | `baukit-credential-vault` | `0002_baukit_credentials.sql` | `PostgresCredentialVault` |
 | `baukit-auth` | `0004` to `0006` | browser sessions |
+| `baukit-erasure` | `0005_erasure_hash_keys.sql` | erasure |
 | `baukit-suite` | `008` to `012` | suite links |
 
-The auth template ships the data keys and the session migrations as `0021` to `0024`. The index
-migrations run outside a transaction.
+The auth template ships the data keys and the session migrations as `0021` to `0024`, and the erasure
+migration as `0025`. The index migrations of sessions and suite links run outside a transaction.
 
 ## Code
 
@@ -68,6 +95,9 @@ migrations run outside a transaction.
    |---|---|---|
    | `BrowserSessionConfig::new` | last argument `cipher` | no cipher |
    | `BrowserSessionState::discover` | `(config, http, pool, limiter)` | `(config, http, pool, keys, limiter)` |
+   | `PostgresErasureStore::new` | `(pool, secret)?` | `(pool, erasure_hash_keys)` |
+   | `PostgresErasureStore::subject_hash` | one hash | `subject_hashes`, one per key |
+   | `PostgresErasureStore::with_retired_keys`, `rehash_subjects` | rotation by hand | gone, see [rotate early](#rotate-early) |
    | `SuiteSettings::new`, `SuiteSettings::with_catalog`, `SuiteConfig::validate_for` | `Option<CredentialCipher>` | `Option<ManagedKeys<_>>` |
 
 4. A product with suite links or credentials runs one `KeyRotation` per ring, with `SuiteSecretRows` or
@@ -83,4 +113,9 @@ Each state change of a key writes one audit entry in the same transaction, with 
 `POST /admin/keys/rotate` on the operations port starts a rotation before the 90 days are over. It needs
 `ops.admin_token` and the body `{"ring":"browser_sessions"}`. See
 [observability](../guide/observability.md). The new key seals rows 5 minutes later, and the old one is gone
-24 hours after that, when no row uses it.
+24 hours after that, when no row uses it. The route records a `config_changed` audit entry with the key
+`rotate_keys:<ring>` before it asks for the rotation.
+
+The body `{"ring":"erasure_hashes"}` rotates the erasure hash keys. New fences use the new key 5 minutes
+later. The old key stays for as long as a fence or an operation names it, which can be years. That is not
+a fault, and no alert reports it.

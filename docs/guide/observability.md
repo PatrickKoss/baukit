@@ -136,9 +136,17 @@ curl -X POST http://localhost:9090/admin/keys/rotate \
 ```
 
 It answers 202 with `{"rotation":"accepted"}`. While a rotation runs it changes nothing and answers 200
-with `{"rotation":"already_running"}`. An unknown ring is 404. Hand-written binaries mount it with
-`baukit_ops::keys_admin::rotate_keys_router(rings, token)` behind a rate limiter, with the `data-keys`
-feature of `baukit-ops` on.
+with `{"rotation":"already_running"}`. An unknown ring is 404. The ring `erasure_hashes`, whose keys hash
+erased subjects, rotates only through this route. Hand-written binaries mount it with
+`baukit_ops::keys_admin::audited_rotate_keys_router(rings, token, audit)` behind a rate limiter, with the
+`data-keys` feature of `baukit-ops` on.
+
+Each call with the right token records one `config_changed` event with key `rotate_keys:<ring>` and actor
+`ops-admin-token` before it reaches the ring. If that record fails, the route answers 503 with code
+`audit_unavailable` and requests nothing. The event records the attempt, so a ring that does not exist or
+already rotates has one too. The rotation itself writes `admin_action` events such as `data_key_activated`,
+with the system as actor. A rotation without a `config_changed` event before it came from the schedule.
+Operators share the admin token, so the event does not say which person called.
 
 `audited_log_level_router(control, token, audit)` takes any `baukit_audit::AuditEvents` and
 records one `config_changed` event with key `log_level` and actor `ops-admin-token` before it
@@ -294,7 +302,8 @@ target absence, missing `build_info`, database pool saturation and acquire
 timeouts, rate-limit store errors, MCP errors, failed privacy operations, worker
 failure, retry, queue age and failed jobs, egress error ratio, latency and
 open circuits, rejected secret reloads, credentials close to expiry, data keys that are
-too old, stuck or do not open, and failed runtime assertions (`always!` and `unreachable!` from
+too old, stuck or do not open, a root key older than a year, an identity provider that refuses the
+service or does not answer, background loops that stopped succeeding, and failed runtime assertions (`always!` and `unreachable!` from
 `baukit-trace`). The
 thresholds and the 99.9% SLO they assume are described in the pack README.
 Change them there, then run `promtool check rules`.

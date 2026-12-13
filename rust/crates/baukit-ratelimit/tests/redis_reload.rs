@@ -293,6 +293,37 @@ async fn a_changed_ca_file_replaces_the_connection() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_server_with_a_foreign_certificate_never_gets_the_new_password() -> TestResult {
+    let (ca, foreign) = (TestCa::new()?, TestCa::new()?);
+    let redis = FakeRedis::start_tls(ca.acceptor()?).await?;
+    redis.set_passwords(&["one", "two"]);
+    let ca_file = tempfile::NamedTempFile::new()?;
+    fs::write(ca_file.path(), &ca.pem)?;
+    let config = LiveConfig::load(&[
+        (
+            "REDIS_URL",
+            &format!("rediss://localhost:{}/", redis.port()),
+        ),
+        (
+            "REDIS_CA_FILE",
+            ca_file.path().to_str().ok_or("temporary path")?,
+        ),
+        ("REDIS_CREDENTIALS__METHOD", "password"),
+        ("REDIS_CREDENTIALS__USERNAME", USER),
+        ("REDIS_CREDENTIALS__PASSWORD", "one"),
+    ])?;
+    let store = config.connect().await?;
+
+    redis.set_tls(foreign.acceptor()?);
+    config.change_password("two")?;
+    decide_until(&store, async || Ok(redis.refused_handshakes() > 0)).await?;
+    assert_eq!(redis.logins().len(), 1);
+
+    redis.set_tls(ca.acceptor()?);
+    decide_until(&store, async || Ok(redis.accepted("two"))).await
+}
+
+#[tokio::test]
 async fn a_changed_client_certificate_replaces_the_connection() -> TestResult {
     let ca = TestCa::new()?;
     let redis = FakeRedis::start_tls(ca.acceptor()?).await?;

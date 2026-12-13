@@ -1555,13 +1555,17 @@ This file is the coordinated vulnerability disclosure policy. When you publish i
 more than a year ahead, and when `Contact` is missing. Run `baukit check security-txt --update` to
 set `Expires` 364 days ahead in every `security.txt`, then commit and deploy.
 
-=== 380 backend/.cargo/mutants.toml
+=== 736 backend/.cargo/mutants.toml
 # cargo-mutants settings for the backend workspace. scripts/mutants.py runs it: `make mutants-diff`
 # and the gate's mutants step on the branch diff, `make mutants` and the nightly workflow on all of it.
 # Every exclude_re or exclude_globs entry needs a `# reason` and counts against
 # `[mutants] max-excludes` in baukit-check.toml.
 test_tool = "nextest"
 timeout_multiplier = 3.0
+# A mutant faces every test of `make test`: the ignored ones too, and those of other crates, because
+# the PostgreSQL tests of the adapter crate belong to the binary crate. `test_workspace` would leave
+# the unmutated run, which sets the timeout, with the tests of the mutated crate alone.
+additional_cargo_test_args = ["--workspace", "--run-ignored=all"]
 
 === 178 backend/.config/nextest.toml
 [[profile.default.overrides]]
@@ -2582,7 +2586,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 
-=== 3542 backend/crates/snapshot-app-domain/src/lib.rs
+=== 3930 backend/crates/snapshot-app-domain/src/lib.rs
 use std::num::NonZeroUsize;
 
 use serde::{Deserialize, Serialize};
@@ -2709,6 +2713,19 @@ mod tests {
         assert_eq!(Item::new(id, "owner", "  first  ")?.name, "first");
         assert_eq!(Item::new(id, "owner", " "), Err(DomainError::EmptyName));
         Ok(())
+    }
+
+    #[test]
+    fn item_names_with_a_nul_character_are_invalid() {
+        for name in ["\0", "a\0b", " a\0 "] {
+            assert!(matches!(
+                Item::new(Uuid::nil(), "owner", name),
+                Err(DomainError::Limit(limits::LimitError::NulCharacter {
+                    field: "item.name",
+                    ..
+                }))
+            ));
+        }
     }
 }
 
@@ -3473,7 +3490,7 @@ WHERE operation.state = 'failed'
     AND job.status IN ('pending', 'running')
     AND lower(job.payload->>'operationId') = operation.id::text;
 
-=== 1154 backend/migrations/0021_baukit_data_keys.sql
+=== 1195 backend/migrations/0021_baukit_data_keys.sql
 -- Data keys of every ring, wrapped by the root key. See baukit-credential-vault/README.md.
 --
 -- Every table with a secret sealed by a ring references its key, so that a key in use cannot go away:
@@ -3483,8 +3500,9 @@ SET lock_timeout = '5s';
 SET statement_timeout = '1min';
 
 CREATE TABLE IF NOT EXISTS baukit_key_rings (
-    ring text PRIMARY KEY CHECK (ring ~ '^[a-z][a-z0-9_]{0,62}$'),
-    rotation_requested boolean NOT NULL DEFAULT false
+    ring text PRIMARY KEY CHECK (ring ~ '^[a-z][a-z0-9_]{0,47}$'),
+    rotation_requested boolean NOT NULL DEFAULT false,
+    root_key_since timestamptz NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS baukit_data_keys (
@@ -3590,7 +3608,81 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS baukit_auth_browser_sessions_data_key_id
     ON baukit_auth_browser_sessions (ring, key_version, id)
     WHERE ring IS NOT NULL;
 
-=== 828 backend/migrations/0025_platform.sql
+=== 3128 backend/migrations/0025_identity_erasure_hash_keys.sql
+-- Copy after 0004_erasure_operation_requeue.sql and after 0001_baukit_data_keys.sql of
+-- baukit-credential-vault.
+--
+-- Each fence and operation names the managed key that hashed it, and no key goes while a row names
+-- it. The ring cannot recompute a hash of the configured secret, so a fence from before would stop
+-- blocking without a sign. The migration fails instead while either table holds such a row.
+--
+-- The tables hold no row when the statements below that scan or index them first run. A second run
+-- finds everything in place.
+
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+ALTER TABLE erasure_operations ADD COLUMN IF NOT EXISTS ring text;
+-- The type of baukit_data_keys.version.
+-- squawk-ignore prefer-bigint-over-int
+ALTER TABLE erasure_operations ADD COLUMN IF NOT EXISTS key_version integer;
+ALTER TABLE erasure_fences ADD COLUMN IF NOT EXISTS ring text;
+-- The type of baukit_data_keys.version.
+-- squawk-ignore prefer-bigint-over-int
+ALTER TABLE erasure_fences ADD COLUMN IF NOT EXISTS key_version integer;
+
+DO $$
+BEGIN
+    IF EXISTS (SELECT FROM erasure_fences WHERE ring IS NULL)
+        OR EXISTS (SELECT FROM erasure_operations WHERE ring IS NULL) THEN
+        RAISE EXCEPTION 'erasure fences or operations were hashed with the configured secret'
+            USING HINT = 'Recreate the database with its accounts. See docs/migrations/managed-data-keys.md.';
+    END IF;
+END
+$$;
+
+-- squawk-ignore adding-not-nullable-field
+ALTER TABLE erasure_operations ALTER COLUMN ring SET NOT NULL;
+-- squawk-ignore adding-not-nullable-field
+ALTER TABLE erasure_operations ALTER COLUMN key_version SET NOT NULL;
+-- squawk-ignore adding-not-nullable-field
+ALTER TABLE erasure_fences ALTER COLUMN ring SET NOT NULL;
+-- squawk-ignore adding-not-nullable-field
+ALTER TABLE erasure_fences ALTER COLUMN key_version SET NOT NULL;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'erasure_operations_hash_key'
+          AND conrelid = 'erasure_operations'::regclass
+    ) THEN
+        ALTER TABLE erasure_operations
+            ADD CONSTRAINT erasure_operations_hash_ring CHECK (ring = 'erasure_hashes'),
+            ADD CONSTRAINT erasure_operations_hash_key FOREIGN KEY (ring, key_version)
+                REFERENCES baukit_data_keys (ring, version) ON DELETE RESTRICT;
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'erasure_fences_hash_key'
+          AND conrelid = 'erasure_fences'::regclass
+    ) THEN
+        ALTER TABLE erasure_fences
+            ADD CONSTRAINT erasure_fences_hash_ring CHECK (ring = 'erasure_hashes'),
+            ADD CONSTRAINT erasure_fences_hash_key FOREIGN KEY (ring, key_version)
+                REFERENCES baukit_data_keys (ring, version) ON DELETE RESTRICT;
+    END IF;
+END
+$$;
+
+-- squawk-ignore require-concurrent-index-creation
+CREATE INDEX IF NOT EXISTS erasure_operations_hash_key_idx
+    ON erasure_operations (ring, key_version);
+-- squawk-ignore require-concurrent-index-creation
+CREATE INDEX IF NOT EXISTS erasure_fences_hash_key_idx
+    ON erasure_fences (ring, key_version);
+
+=== 828 backend/migrations/0026_platform.sql
 -- Independent of peer-link tables. Copy into the product's forward migrations.
 CREATE TABLE platform_inbound_receipts (
     event_id text PRIMARY KEY,
@@ -3613,7 +3705,7 @@ CREATE TABLE platform_entitlement_cache (
     PRIMARY KEY (subject, product_id)
 );
 
-=== 2616 backend/tests/browser_session_erasure.rs
+=== 2639 backend/tests/browser_session_erasure.rs
 use std::{error::Error, path::PathBuf};
 
 use baukit_erasure::ProductErasure as _;
@@ -3662,7 +3754,7 @@ async fn profile_erasure_deletes_only_the_erased_subjects_browser_sessions()
 
 async fn insert_data_key(pool: &PgPool) -> Result<(), sqlx::Error> {
     sqlx::raw_sql(
-        "INSERT INTO baukit_key_rings (ring) VALUES ('browser_sessions');
+        "INSERT INTO baukit_key_rings (ring, root_key_since) VALUES ('browser_sessions', now());
          INSERT INTO baukit_data_keys (ring, version, state, wrapped_key, state_changed_at)
          VALUES ('browser_sessions', 1, 'active', decode(repeat('00', 60), 'hex'), now());",
     )
@@ -3952,17 +4044,53 @@ async fn status_from(local: &str, server: SocketAddr) -> Result<u16, Box<dyn Err
     Ok(status.parse()?)
 }
 
-=== 222 backend/tests/composed/main.rs
+=== 243 backend/tests/composed/main.rs
 mod auth_order;
 mod client_telemetry;
 mod layer_coverage;
 mod limiter_socket;
 #[path = "../support/openapi_responses.rs"]
 mod openapi_responses;
+mod operator_routes;
 #[path = "../support/ports.rs"]
 mod ports;
 mod router_proptest;
 mod support;
+
+=== 1103 backend/tests/composed/operator_routes.rs
+use std::{
+    error::Error,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+};
+
+use axum::{
+    Router,
+    http::{Method, StatusCode},
+};
+use baukit_ops::jobs_admin::REQUEUE_PATH;
+use baukit_ops::keys_admin::ROTATE_KEYS_PATH;
+use baukit_ops::log_level::LOG_LEVEL_PATH;
+
+use crate::support::{self, Quota};
+
+const PEER: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 40_000);
+
+async fn assert_absent(api: &Router, method: Method, path: &str) -> Result<(), Box<dyn Error>> {
+    let request = support::request(method, path, PEER, Some("Bearer any-token"), Vec::new())?;
+    let reply = support::send(api, request).await?;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND, "{path}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_public_api_serves_no_operator_route() -> Result<(), Box<dyn Error>> {
+    let composed = support::compose(&Quota::GENEROUS, None).await?;
+    let api = &composed.api.router;
+    assert_absent(api, Method::PUT, LOG_LEVEL_PATH).await?;
+    assert_absent(api, Method::POST, ROTATE_KEYS_PATH).await?;
+    assert_absent(api, Method::POST, REQUEUE_PATH).await?;
+    Ok(())
+}
 
 === 3350 backend/tests/composed/router_proptest.rs
 use std::{error::Error, net::SocketAddr};
@@ -4383,11 +4511,13 @@ Empty sections change the same as in local.
 
 Empty sections change the same as in local.
 
-=== 1839 backend/tests/support/erasure.rs
+=== 1999 backend/tests/support/erasure.rs
 use std::{error::Error, path::PathBuf, sync::Arc, time::Duration};
 
-use baukit_config::Secret;
-use baukit_erasure::{ErasureService, IdentityRetention, PostgresErasureStore};
+use baukit_erasure::{
+    ErasureHashKeys, ErasureService, IdentityRetention, PostgresErasureStore,
+    test_support::{started_hash_keys, test_root_key},
+};
 use baukit_test::{FakeIdentityAccountDeleter, PostgresTestContainer};
 use sqlx::PgPool;
 
@@ -4412,18 +4542,18 @@ pub async fn erasure_fixture() -> Result<ErasureFixture, Box<dyn Error>> {
         .owner_connection_url()
         .ok_or("missing owner URL")?;
     let pool = PgPool::connect(owner_url).await?;
+    started_hash_keys(&pool).await?;
     Ok(ErasureFixture {
         erasure: erasure_api(pool)?,
         _container: container,
     })
 }
 
-/// The erasure API over `pool`, with a fake identity deleter.
+/// The erasure API over `pool`, with a fake identity deleter. An erasure needs
+/// [`started_hash_keys`] on the same database first.
 pub fn erasure_api(pool: PgPool) -> Result<FixtureErasureApi, Box<dyn Error>> {
-    let store = PostgresErasureStore::new(
-        pool,
-        Secret::new("test-hash-key-with-at-least-32-bytes".into()),
-    )?;
+    let hash_keys = ErasureHashKeys::new(pool.clone(), test_root_key())?;
+    let store = PostgresErasureStore::new(pool, hash_keys);
     Ok(ErasureApi {
         service: ErasureService::new(
             store,
@@ -5142,7 +5272,7 @@ schema = "backend/openapi.json"
 consumers = ["generated/openapi.d.ts"]
 
 [platform]
-migration = "backend/migrations/0025_platform.sql"
+migration = "backend/migrations/0026_platform.sql"
 
 [gitops]
 domain = "lab.example.com"
@@ -5554,7 +5684,7 @@ spec:
       image:
         tag: "000000000000" # web image
 
-=== 777 deploy/gitops/production/runtime-secret.enc.yaml
+=== 719 deploy/gitops/production/runtime-secret.enc.yaml
 # Replace the values, then encrypt in place for the tenant's age recipient:
 #   sops --config deploy/gitops/.sops.yaml --encrypt --in-place deploy/gitops/production/runtime-secret.enc.yaml
 # scripts/gitops-pins.py check refuses to release while a .enc.yaml file is unencrypted.
@@ -5565,10 +5695,9 @@ metadata:
 type: Opaque
 stringData:
   SNAPSHOT_APP__DATABASE__URL: REPLACE_ME
-  SNAPSHOT_APP__AUTH__ERASURE_HASH_KEY: REPLACE_ME
 ---
 # Root key that wraps the data keys in PostgreSQL. Generate it with: openssl rand -base64 32
-# Both keys hold the same value, except while a root key change is under way.
+# Give both keys the same value. `baukit keys new` changes them later.
 apiVersion: v1
 kind: Secret
 metadata:
@@ -5752,7 +5881,7 @@ spec:
       image:
         tag: "000000000000" # web image
 
-=== 774 deploy/gitops/testing/runtime-secret.enc.yaml
+=== 716 deploy/gitops/testing/runtime-secret.enc.yaml
 # Replace the values, then encrypt in place for the tenant's age recipient:
 #   sops --config deploy/gitops/.sops.yaml --encrypt --in-place deploy/gitops/testing/runtime-secret.enc.yaml
 # scripts/gitops-pins.py check refuses to release while a .enc.yaml file is unencrypted.
@@ -5763,10 +5892,9 @@ metadata:
 type: Opaque
 stringData:
   SNAPSHOT_APP__DATABASE__URL: REPLACE_ME
-  SNAPSHOT_APP__AUTH__ERASURE_HASH_KEY: REPLACE_ME
 ---
 # Root key that wraps the data keys in PostgreSQL. Generate it with: openssl rand -base64 32
-# Both keys hold the same value, except while a root key change is under way.
+# Give both keys the same value. `baukit keys new` changes them later.
 apiVersion: v1
 kind: Secret
 metadata:
@@ -6325,7 +6453,7 @@ increase(db_pool_acquire_timeouts_total{product="snapshot-app", environment="<en
 
 Page the snapshot-app owner if the ratio stays above 5% for 15 minutes after a rollback.
 
-=== 2847 docs/runbooks/canary-aborted.md
+=== 3168 docs/runbooks/canary-aborted.md
 # Canary aborted
 
 No alert links this page. Use it when Flagger rolled a canary back: the Canary shows `Failed`, the
@@ -6372,6 +6500,11 @@ error-percent` or `Rolling back <release>-api failed checks threshold reached 5`
 that the release is bad. Check the ServiceMonitor before you blame the code, and whether anything
 sends requests to the canary. The chart's `canary.traffic.enabled` does, and the log of
 `<release>-loadtester` shows how the canary answered.
+
+`pre-rollout check traffic-before-rollout failed` means the canary answered at least one of the
+loadtester's requests with something other than 2xx, or refused it. Users got no request to this
+revision. The loadtester's log lists the status codes. `canary.traffic.path` must exist on the API and
+answer without a login.
 
 ## Fix
 
@@ -7212,100 +7345,6 @@ if [ "$checked" -eq 0 ] && [ "$failures" -eq 0 ]; then
 fi
 
 [ "$failures" -eq 0 ]
-
-=== 3402 scripts/mutants.test.py
-#!/usr/bin/env python3
-
-import importlib.util
-import shutil
-import sys
-import tempfile
-import unittest
-from pathlib import Path
-
-sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).parent))
-SPEC = importlib.util.spec_from_file_location("mutants", Path(__file__).with_name("mutants.py"))
-mutants = importlib.util.module_from_spec(SPEC)
-sys.modules[SPEC.name] = mutants
-SPEC.loader.exec_module(mutants)
-
-
-def outcome(summary: str, file: str, line: int = 3, seconds: float = 2.0) -> dict:
-    return {
-        "summary": summary,
-        "scenario": {
-            "Mutant": {"file": file, "name": f"mutant in {file}", "span": {"start": {"line": line}}}
-        },
-        "phase_results": [{"duration": seconds}],
-    }
-
-
-class BudgetTest(unittest.TestCase):
-    def test_no_timing_defers(self) -> None:
-        self.assertEqual(
-            mutants.deferral(4, mutants.estimate_seconds(4, {}), 60),
-            "no timing from a full run yet",
-        )
-
-    def test_estimate_over_budget_defers_and_under_runs(self) -> None:
-        timing = {"seconds_per_mutant": 20.0}
-        self.assertIn("over 60 s", mutants.deferral(4, mutants.estimate_seconds(4, timing), 60))
-        self.assertIsNone(mutants.deferral(3, mutants.estimate_seconds(3, timing), 60))
-
-    def test_seconds_per_mutant_skips_the_baseline(self) -> None:
-        outcomes = {
-            "outcomes": [
-                {"scenario": "Baseline", "phase_results": [{"duration": 100}]},
-                outcome("CaughtMutant", "a.rs", seconds=4),
-                outcome("MissedMutant", "a.rs", seconds=2),
-            ]
-        }
-        self.assertEqual(mutants.seconds_per_mutant(outcomes), (3.0, 2))
-
-
-class SurvivorPolicyTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.root = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.root)
-
-    def write(self, relative: str, text: str) -> None:
-        path = self.root / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
-
-    def test_survivor_in_a_kernel_fails(self) -> None:
-        self.write("backend/crates/app-domain/src/kernels/fees.rs", "pub fn fee() {}\n")
-        found = mutants.survivors(
-            {"outcomes": [outcome("MissedMutant", "crates/app-domain/src/kernels/fees.rs")]}
-        )
-        self.assertEqual(mutants.report(found, self.root), 1)
-
-    def test_survivor_in_a_file_with_a_kani_proof_fails(self) -> None:
-        self.write("backend/crates/app-domain/src/limits.rs", "#[kani::proof]\nfn check() {}\n")
-        found = mutants.survivors(
-            {"outcomes": [outcome("MissedMutant", "crates/app-domain/src/limits.rs")]}
-        )
-        self.assertEqual(mutants.report(found, self.root), 1)
-
-    def test_other_survivors_and_timeouts_pass(self) -> None:
-        self.write("backend/crates/app-api/src/routes.rs", "pub fn route() {}\n")
-        found = mutants.survivors(
-            {
-                "outcomes": [
-                    outcome("MissedMutant", "crates/app-api/src/routes.rs"),
-                    outcome("Timeout", "crates/app-domain/src/kernels/fees.rs"),
-                ]
-            }
-        )
-        self.assertEqual(
-            [survivor.path for survivor in found], ["backend/crates/app-api/src/routes.rs"]
-        )
-        self.assertEqual(mutants.report(found, self.root), 0)
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 === 1285 scripts/openapi-client.sh
 #!/bin/sh
@@ -8203,6 +8242,100 @@ if [ "$found_example" = "false" ]; then
 else
   echo "setup: local environment files are current"
 fi
+
+=== 3233 scripts/shared_postgres.py
+"""The PostgreSQL server the tests of a mutation run share."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import select
+import shutil
+import subprocess
+import time
+from pathlib import Path
+from threading import Lock
+
+from process_runner import run_process, start_process
+
+URL_VARIABLE = "BAUKIT_TEST_POSTGRES_SERVER_URL"
+TEST_LABEL = "label=dev.baukit.test=true"
+MANIFEST_LABEL = "dev.baukit.test.manifest-dir"
+STOP_SECONDS = 30
+
+
+class SharedPostgres:
+    """Starts the server when the first test run asks for its URL.
+
+    `holder` is a command that prints the URL and removes the server when its stdin closes, which
+    also happens when this process is killed.
+    """
+
+    def __init__(self, holder: list[str], cwd: Path) -> None:
+        self.command = holder
+        self.cwd = cwd
+        self.holder: subprocess.Popen | None = None
+        self.address: str | None = None
+        self.lock = Lock()
+
+    def __enter__(self) -> SharedPostgres:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        if self.holder is None:
+            return
+        with contextlib.suppress(OSError):
+            self.holder.stdin.close()
+        self.holder.terminate()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            self.holder.wait(STOP_SECONDS)
+        self.holder.stdout.close()
+
+    def url(self, deadline: float | None) -> str | None:
+        """The server's superuser URL, or None when it is not ready at the deadline."""
+        with self.lock:
+            if self.address is None:
+                self.address = self.start(deadline)
+            return self.address
+
+    def start(self, deadline: float | None) -> str | None:
+        # Its own session: a signal to this process group must not stop the removal.
+        self.holder = start_process(
+            self.command,
+            cwd=self.cwd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        timeout = None if deadline is None else max(0.0, deadline - time.monotonic())
+        if not select.select([self.holder.stdout], [], [], timeout)[0]:
+            return None
+        address = self.holder.stdout.readline().strip()
+        if not address:
+            raise SystemExit("mutants: the shared PostgreSQL server did not start")
+        return address
+
+
+def remove_leftover_containers(directory: Path) -> None:
+    """Remove the containers of tests that ran in `directory` and were killed before cleanup."""
+    if shutil.which("docker") is None:
+        return
+    listing = run_process(
+        ["docker", "ps", "--all", "--quiet", "--filter", TEST_LABEL],
+        capture_output=True,
+        text=True,
+    )
+    identities = listing.stdout.split()
+    if not identities:
+        return
+    found = run_process(["docker", "inspect", *identities], capture_output=True, text=True)
+    for container in json.loads(found.stdout or "[]"):
+        manifest = container["Config"]["Labels"].get(MANIFEST_LABEL)
+        if manifest and Path(manifest).is_relative_to(directory):
+            command = ["docker", "rm", "--force", "--volumes", container["Id"]]
+            run_process(command, capture_output=True)
 
 === 1858 scripts/test-keycloak-theme-patches.sh
 #!/bin/sh

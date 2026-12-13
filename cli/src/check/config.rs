@@ -24,6 +24,18 @@ pub struct CheckConfig {
     pub mutants: MutantsConfig,
     #[serde(default)]
     pub patterns: PatternsConfig,
+    #[serde(default)]
+    pub security: SecurityConfig,
+}
+
+/// Settings for `baukit check security`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct SecurityConfig {
+    /// Repository-relative manifests that pass secrets through the environment, each with the
+    /// reason. Each must still do so.
+    #[serde(default)]
+    pub env_secrets: BTreeMap<String, String>,
 }
 
 /// Settings for `baukit check patterns`.

@@ -186,8 +186,9 @@ The documentation of the `managed` module has the code.
 
 Seal and write with `ManagedKeys::store_row`, read and open with `ManagedKeys::open_row`. They read the key
 table when the cached keys do not fit, and repeat the write or the read once the keys changed in between.
-Code that looks a row up by a keyed hash cannot notice a missing key. It must read the ring in the
-transaction of the lookup.
+Code that looks a row up by a keyed hash cannot notice a missing key. It calls
+`ManagedKeys::lookup_keys_on` with the connection of its transaction, after it took the lock that the
+writers of the row take, and searches the hash under every version. `baukit-erasure` does.
 
 `PostgresCredentialVault` is the `CredentialVault` port on managed keys. Copy
 [`0002_baukit_credentials.sql`](migrations/0002_baukit_credentials.sql) after the first migration, and hand a
@@ -209,7 +210,15 @@ file. Both are `LiveSecret`s and the crate reads them on every use.
    of the Secret.
 2. Wait until `data_key_state_changes_total{change="rewrapped"}` rose by the number of data keys. The next
    pass after the reload does that, without a restart.
-3. Write the new root key into the previous setting too. The old one is now unused.
+3. Keep the old root key as the previous one until the last database backup from before the change has
+   expired. A restored backup opens only with it.
+
+`baukit_key_rings.root_key_since` holds the time at which the current root key first wrapped the ring. A new
+data key does not change it. `data_key_root_key_age_seconds` exports the age, and `BaukitRootKeyTooOld` fires
+after 365 days.
+
+`baukit keys new` does the first step for a SOPS file.
+[The runbook](../../../docs/runbooks/app/root-key.md) covers leaks, restores and a lost root key.
 
 A data key that neither root key opens is an error. The loop then stops before any change and makes no new
 key, and `data_key_unopenable_keys` is above zero.

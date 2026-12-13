@@ -208,7 +208,7 @@ mutants:
 	$(GATE_LEASE) sh scripts/ci-gate.sh --step mutants-full
 
 mutants-diff:
-	python3 scripts/mutants.py rust-diff --no-budget
+	$(GATE_LEASE) python3 scripts/mutants.py rust-diff --no-budget
 
 ts-mutants:
 	$(GATE_LEASE) sh scripts/ci-gate.sh --step ts-mutants-full

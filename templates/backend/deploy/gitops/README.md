@@ -116,11 +116,12 @@ Secret `{{ context.app_name }}-data-keys`, the second document of `runtime-secre
 `current` and `previous`. The API{% if context.worker %} and the worker{% endif %} wrap the data keys in PostgreSQL with it and do not start without it. The data keys
 rotate on their own.
 
-To change the root key, write a new value under `current` and leave the old one under `previous`, in one
-commit. The running processes read the file again and wrap the data keys with the new root key, without
-a restart. When `data_key_state_changes_total{change="rewrapped"}` rose by the number of data keys, write
-the new value under `previous` too. Keep the old value outside the cluster until the last database backup
-from before the change has expired, because a restored backup opens only with it.
+To change the root key, run `baukit keys new deploy/gitops/<environment>/runtime-secret.enc.yaml` with the
+private age key of the environment, then commit and merge. It writes a new value under `current` and moves the
+old one to `previous`. The running processes read the file again and wrap the data keys with the new root key,
+without a restart. `data_key_state_changes_total{change="rewrapped"}` then rises by the number of data keys.
+Leave the old value under `previous` until the last database backup from before the change has expired,
+because a restored backup opens only with it. `baukit keys status` shows the age of the keys.
 
 {% endif %}## Backing services
 
@@ -229,7 +230,8 @@ testing moves 25 then 50 percent before promotion, production 1, 5, 10, 25 and 5
 platform must run Flagger with its Gateway API provider and the Prometheus the checks query.
 A check without requests to the canary fails. When the service has little traffic, set
 `canary.traffic.enabled: true` next to `canary.enabled`: the chart then runs a loadtester that sends
-requests to the canary pods during the analysis.
+requests to the canary pods during the analysis. Users reach the new image only after it answered a first
+round of these requests with 2xx.
 {% endif %}
 ## Releases
 

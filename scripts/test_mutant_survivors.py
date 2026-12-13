@@ -84,7 +84,7 @@ class SurvivorPolicyTest(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertIn("survived rust/crates/demo/src/other.rs:3", output)
 
-    def test_timeouts_and_caught_mutants_count_as_caught(self) -> None:
+    def test_a_timeout_is_listed_as_a_timeout_and_passes(self) -> None:
         status, output = self.run_policy(
             "--cargo",
             self.cargo(
@@ -94,7 +94,8 @@ class SurvivorPolicyTest(unittest.TestCase):
             ),
         )
         self.assertEqual(status, 0)
-        self.assertIn("0 survived", output)
+        self.assertIn("timeout rust/crates/demo/src/lib.rs:3", output)
+        self.assertIn("0 survived, 0 in proof or kernel files, 1 timed out", output)
 
     def test_stryker_survivors_under_kernels_fail(self) -> None:
         report = {
@@ -108,6 +109,7 @@ class SurvivorPolicyTest(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("BLOCKS typescript/packages/demo/src/kernels/bucket.ts:4", output)
         self.assertIn("survived typescript/packages/demo/src/view.ts:4", output)
+        self.assertIn("timeout typescript/packages/demo/src/view.ts:4", output)
         self.assertIn("2 survived, 1 in proof or kernel files", output)
 
     def test_a_missing_report_has_no_survivors(self) -> None:

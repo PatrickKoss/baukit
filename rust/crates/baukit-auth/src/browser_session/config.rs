@@ -423,7 +423,9 @@ pub enum BrowserSessionConfigError {
     #[error("browser session needs at least one allowed CORS origin")]
     NoAllowedOrigins,
     /// `HttpOptions.allow_credentials` is off.
-    #[error("browser session needs CORS allow_credentials")]
+    #[error(
+        "browser session needs allow_credentials = true in the HttpOptions given to discover, the same value that goes to baukit_http::layers"
+    )]
     CredentialsDisabled,
     /// An allowed origin is not an http(s) origin.
     #[error("an allowed CORS origin is not an http(s) origin")]

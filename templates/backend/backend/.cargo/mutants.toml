@@ -4,3 +4,7 @@
 # `[mutants] max-excludes` in baukit-check.toml.
 test_tool = "nextest"
 timeout_multiplier = 3.0
+# A mutant faces every test of `make test`: the ignored ones too, and those of other crates, because
+# the PostgreSQL tests of the adapter crate belong to the binary crate. `test_workspace` would leave
+# the unmutated run, which sets the timeout, with the tests of the mutated crate alone.
+additional_cargo_test_args = ["--workspace", "--run-ignored=all"]

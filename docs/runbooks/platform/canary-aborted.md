@@ -43,6 +43,11 @@ that the release is bad. Check the ServiceMonitor before you blame the code, and
 sends requests to the canary. The chart's `canary.traffic.enabled` does, and the log of
 `<release>-loadtester` shows how the canary answered.
 
+`pre-rollout check traffic-before-rollout failed` means the canary answered at least one of the
+loadtester's requests with something other than 2xx, or refused it. Users got no request to this
+revision. The loadtester's log lists the status codes. `canary.traffic.path` must exist on the API and
+answer without a login.
+
 ## Fix
 
 - The release is bad: revert or fix it in Git. Flagger starts a new analysis when the Deployment's

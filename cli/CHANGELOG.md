@@ -2,14 +2,22 @@
 
 ## [Unreleased]
 
-- Breaking: new products seal browser sessions with data keys in PostgreSQL. `data_keys.root_key` replaces `auth.browser_session.credential_keys`, the API and the worker rotate the keys, and `POST /admin/keys/rotate` starts a rotation early. See `docs/migrations/managed-data-keys.md`.
-- The auth template adds migrations `0021` to `0024` for the data keys, so new platform products get `backend/migrations/0025_platform.sql`. Existing products keep the path recorded in `baukit.toml`.
+- `baukit keys new FILE` puts a new root key into a SOPS file and moves the current one to `previous`. Another run before the merge changes nothing. `baukit keys status FILE` shows the age of the root keys and whether the previous one may go. `docs/runbooks/app/root-key.md` covers a planned change, a leak, a restore and a lost root key.
+- Breaking: new products seal browser sessions with data keys in PostgreSQL. `data_keys.root_key` replaces `auth.browser_session.credential_keys`, the API and the worker rotate the keys, and `POST /admin/keys/rotate` starts a rotation early. The route records each request as `config_changed` in the audit log. See `docs/migrations/managed-data-keys.md`.
+- Breaking: new products hash erased subjects and idempotency keys with the data key ring `erasure_hashes`. `auth.erasure_hash_key` and `<PREFIX>__AUTH__ERASURE_HASH_KEY` are gone, and `POST /admin/keys/rotate` rotates the ring on request. Migration `0025` fails while erasures hashed with the old secret exist. See `docs/migrations/managed-data-keys.md`.
+- The auth template adds migrations `0021` to `0025` for the data keys, so new platform products get `backend/migrations/0026_platform.sql`. Existing products keep the path recorded in `baukit.toml`.
 - `[egress.*]` entries of `data-inventory.toml` take `callers`, a list of `api`, `worker` and `migration-job`. `baukit architecture` draws each external call from those processes, with only the data classes their entries send. An entry without `callers`, or with a process the product does not run, is a line under `## Gaps` without an edge. Any other value is an error.
 - `rust-sql-unscoped-by-id` is an error instead of a hint. It reports a read or delete by `WHERE id = $1` alone in a function that takes an id and no owner, transaction or connection. `[patterns.global-tables]` in `baukit-check.toml` lists the tables without an owner, each with a reason. An entry without a reason, or one that no query needs, fails the check.
 - The new rule `rust-email-claim-unverified` fails `baukit check patterns` when a function reads the `email` claim of a `Principal` and never reads `email_verified`.
 - The protocols table of `docs/architecture.md` lists `JobLease` only for the processes that run jobs, `MembershipCache` only with sign-in, and `SuiteLink` only with an `[egress.suite-peer]` entry, between the callers and the peer apps. Run `make architecture` and commit the file.
+- `baukit new` writes `[quality.mutants_budget_seconds]` to `baukit.toml` for a strict product with a backend, and adds `scripts/gate_main_branch.py` and its test to strict products.
 - `baukit new` copies PNG files of a template byte for byte, so the web template ships screenshot baselines.
 - Products with `--auth oidc` get `backend/tests/local_realm.rs`, which deletes a user of their own `keycloak/realm.json` through the backend's service account. Clerk and WorkOS products already had the file for their sign-in test.
+- Breaking: `baukit check security` fails a product with sign-in that does not call `assert_cross_tenant_denied` or `assert_auth_negative_suite` of `baukit-test`. It reads the OpenAPI document to decide which one the product needs. See `docs/migrations/security-check-rules.md`.
+- Breaking: `baukit check security` fails on a secret in the environment of a manifest, `subPath` on a Secret volume, a projected ServiceAccount token without an audience or above 3600 seconds, and a database URL without `sslmode=verify-full` outside local stacks. `[security.env-secrets]` in `baukit-check.toml` accepts a manifest whose program reads only its environment, with the reason.
+- `baukit check security` fails on a Dockerfile that runs `cargo --manifest-path` in a directory where Cargo does not read the `.cargo/config.toml` of that manifest.
+- The template rejects a NUL character in text with 400 `validation_failed`. An item name with one answered 503 before.
+- The OpenAPI document of new products states the length and the characters of an item name, the page size range of `GET /sync/items` and the accepted `Idempotency-Key` of `DELETE /me`. With `--platform` it also describes the event envelope of `POST /platform/inbound`.
 
 ## [0.44.0] - 2026-12-12
 

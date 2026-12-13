@@ -45,6 +45,9 @@ pub struct StoredKey {
 pub struct RingState {
     /// Someone asked for a rotation that no new key has answered yet.
     pub rotation_requested: bool,
+    /// Since when the current root key wraps the keys: the creation of the ring or the last
+    /// [`KeyRingStep::rewrap`].
+    pub root_key_since: Timestamp,
     /// The keys in the order of their versions.
     pub keys: Vec<StoredKey>,
     /// The time of this step.
@@ -125,11 +128,13 @@ pub trait KeyRingStep: Send {
         at: Timestamp,
     ) -> impl Future<Output = Result<(), ManagedKeyError>> + Send;
 
-    /// Replaces the wrapped form of a key. The key itself and its state stay.
+    /// Replaces the wrapped form of a key, which another root key now wraps, and sets the ring's
+    /// [`RingState::root_key_since`] to `at`. The key itself and its state stay.
     fn rewrap(
         &mut self,
         version: i32,
         wrapped: &[u8],
+        at: Timestamp,
     ) -> impl Future<Output = Result<(), ManagedKeyError>> + Send;
 
     /// Deletes a retiring key unless a row uses it.

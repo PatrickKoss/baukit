@@ -10,8 +10,10 @@ spec:
     rollout="canary". The echo counts the requests it answers, and the first new pod template gets
     requests only from the canary.traffic loadtester. It never answered a 5xx, and Flagger promotes
     it. A second promotion runs under load through the edge and fails no request. The echo-faulty
-    image answers 500, so the loadtester's own requests trip the error-budget-burn gate, checked
-    first, twice and Flagger rolls it back, leaving the primary on the healthy image.
+    image answers 500, so the pre-rollout webhook fails twice and Flagger rolls it back while its route
+    weight is still 0. The echo-fading image starts to answer 500 after that webhook passed, so the
+    loadtester's own requests trip the error-budget-burn gate, checked first, twice and Flagger rolls
+    it back too. Both leave the primary on the healthy image.
     The release attaches to its product Gateway (components/product-gateway) and Flagger's route keeps
     it after promotion. One client that floods the canary host over two connections gets 429s from the
     entrypoint rate limit and no more than one client's budget, while a route on the platform Gateway
@@ -311,6 +313,25 @@ spec:
               kubectl -n "$NAMESPACE" get canary echo-api -o yaml
               kubectl -n "$NAMESPACE" get events --field-selector involvedObject.kind=Canary
               kubectl -n "$NAMESPACE" logs deployment/echo-loadtester --tail=200
+    - name: failing-canary-gets-no-user-traffic
+      try:
+        - script:
+            timeout: 6m
+            content: bash no-user-traffic.sh "$NAMESPACE"
+        - assert:
+            resource:
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: echo-api
+              spec:
+                replicas: 0
+      catch:
+        - script:
+            content: |
+              kubectl -n "$NAMESPACE" get canary echo-api -o yaml
+              kubectl -n "$NAMESPACE" get httproute echo-api -o yaml
+              kubectl -n "$NAMESPACE" logs deployment/echo-loadtester --tail=200
     - name: failing-canary-rolls-back
       try:
         - script:
@@ -318,8 +339,16 @@ spec:
             content: |
               set -eu
               helm upgrade echo ../../../../chart/baukit-app --namespace "$NAMESPACE" \
-                --values values.yaml --set podAnnotations.revision=faulty \
-                --set api.image.repository=localhost/baukit-e2e/echo-faulty --wait --timeout 4m
+                --values values.yaml --set podAnnotations.revision=fading \
+                --set api.image.repository=localhost/baukit-e2e/echo-fading --wait --timeout 4m
+        - assert:
+            resource:
+              apiVersion: flagger.app/v1beta1
+              kind: Canary
+              metadata:
+                name: echo-api
+              status:
+                phase: Progressing
         - assert:
             resource:
               apiVersion: flagger.app/v1beta1
@@ -331,11 +360,10 @@ spec:
         - script:
             content: |
               set -eu
-              events=$(kubectl -n "$NAMESPACE" get events --field-selector involvedObject.kind=Canary \
-                -o jsonpath='{range .items[*]}{.message}{"\n"}{end}')
-              echo "$events" | grep -E 'advancement error-budget-burn [0-9.]+ > 14.4' || {
-                echo 'the error-budget-burn gate never halted the faulty canary' >&2
-                echo "$events" >&2
+              log=$(kubectl -n flagger-system logs deployment/flagger --since=10m | grep "echo-api.$NAMESPACE")
+              echo "$log" | grep -E 'advancement error-budget-burn [0-9.]+ > 14.4' || {
+                echo 'the error-budget-burn gate never halted the fading canary' >&2
+                echo "$log" >&2
                 exit 1
               }
         - assert:

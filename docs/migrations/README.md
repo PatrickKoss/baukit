@@ -43,8 +43,9 @@ crates and packages your product uses.
     `civilToday` from `@baukit/localization-core`.
 11. The `webApp` preset of `@baukit/eslint-config` reports internal links that reload the page, and the
     web template has new browser specs and screenshots. See [web-browser-checks.md](web-browser-checks.md).
-12. Move browser sessions, suite link secrets and stored credentials to managed data keys. Add the
-    migrations, create the Secret with the root key and recreate development databases. See
+12. Move browser sessions, suite link secrets, stored credentials and the hashes of erased subjects to
+    managed data keys. Let open erasures finish, add the migrations, create the Secret with the root
+    key and recreate development databases. See
     [managed-data-keys.md](managed-data-keys.md).
 13. A refused account deletion credential no longer makes ready API pods unready. Copy
     `identity_readiness.rs` from the auth template with its test, delete the old
@@ -72,6 +73,38 @@ crates and packages your product uses.
     `baukit-config` with the `test-support` feature and `insta` to the dev-dependencies of the `-bin`
     crate. Create the two snapshots once with `INSTA_UPDATE=always`, read them and commit them. From then on, a
     bump that changes a default fails the test until you accept the diff.
+18. Run `baukit check security`. It now requires the calls of `assert_cross_tenant_denied` and
+    `assert_auth_negative_suite` in a product with sign-in. It also rejects secrets in the environment,
+    `subPath` on a Secret, wide or long-lived ServiceAccount tokens, database URLs without
+    `sslmode=verify-full`, and image builds that miss a `.cargo/config.toml`. See
+    [security-check-rules.md](security-check-rules.md).
+19. Text with a NUL character is invalid input. Copy `limits.rs` from the domain crate of the backend
+    template, because its `check_text` and `check_json_document` return the new `LimitError::NulCharacter`,
+    and check each text field that a client can send with one of them. PostgreSQL cannot store the
+    character, so an unchecked field answers 503. Code that matches on
+    `baukit_data_subject::ValidationError` or `baukit_integrations::oauth_state::OAuthStateError` without a
+    wildcard adds `IdentifierNul` or `InvalidInput`. `baukit-events` and `@baukit/events` reject the
+    character in `eventId` and `userId`.
+20. The OpenAPI document of the template states the limits that the handlers enforce. Copy the schema
+    functions and the test that the product changelog names, then run `scripts/openapi.sh` and
+    `scripts/openapi-client.sh`. `quality.openapi_compatibility` can report the narrower request schemas
+    as breaks, although the API rejected such requests before. Accept them in
+    `docs/openapi-accepted-breaks.json`.
+21. The `mutants` step of the strict gate no longer passes without testing anything when no nightly
+    timing exists. The first run tests mutants for up to 300 seconds, fails on a survivor in a
+    `kernels/` directory or a file with a Kani proof, and can fail a branch that did not touch that
+    file. Run `make mutants` before the upgrade and add the missing tests.
+    Add `[quality.mutants_budget_seconds]` to `baukit.toml` to change the budgets. Its build directory
+    `.mutants/` takes a few gigabytes.
+    The step now runs every test of the workspace against a mutant, the ignored ones included. So
+    does `make mutants` in standard products, and both need Docker. Copy
+    `additional_cargo_test_args` in `backend/.cargo/mutants.toml` and `scripts/shared_postgres.py`
+    with `scripts/mutants.py`.
+22. A full run of the strict gate exits 2 when `HEAD` does not contain `main` of `origin`. Run
+    `git merge origin/main` before it. `--affected`, `--only` and `--step` only warn.
+23. With `canary.traffic.enabled`, request `canary.traffic.path` on the API without a login before you
+    upgrade the chart. It must answer 2xx. Flagger now rolls the release back when one of the
+    first requests gets another status, a 404 and a 429 included.
 
 ## Upgrading 0.34 to the next release
 

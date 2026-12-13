@@ -2,6 +2,12 @@
 
 `sh scripts/quality-gate.sh` runs the strict gate. `make ci` runs the same script and nothing else. `scripts/gate.py` is the runner. It reads the step table from `sh scripts/quality-gate.sh --list-steps`, starts one thread per lane, and calls `sh scripts/quality-gate.sh --step NAME` for each step. `--step` runs one step without the runner, so it neither reads nor stores the result cache. `sh scripts/quality-gate.sh --only NAME[,NAME...]` runs the named steps and the steps they list as `after` through the runner, with its locks, timings and cache, so a rerun of a failed step counts for the next full or affected run on the same inputs. `--only` combines with `--affected`, where it keeps the affected scope and fails when the selection leaves a named step out, and with `--plan` and `--no-cache`; it exits 2 with `--tier`.
 
+## Main must be merged
+
+A full run, with either tier, starts by fetching `main` from `origin` and exits 2 when `HEAD` does not contain it. Two branches that each pass can break `main` together, so run `git merge origin/main` and start the gate again. `--affected`, `--only` and `--step` by hand print a warning instead, and `--plan` does not fetch. The fetch updates only `refs/remotes/origin/main`, stops after 30 seconds and never asks for a password.
+
+The gate warns that main was not checked, and runs, when the fetch fails, when there is no repository, commit or remote `origin`, and in a shallow clone whose history does not reach main. GitHub Actions skips the check, because a pull request run already tests the merge result. A detached `HEAD` and a linked worktree are checked like a branch.
+
 ## Lanes
 
 | Lane | Steps in order |
@@ -38,7 +44,13 @@ While it runs, the gate samples the host every 15 s and appends one line per sam
 
 `models-inductive` runs `sh scripts/models-inductive.sh`. It does nothing until a model under `models/` declares `IndInv ==`. Then it installs the Apalache jar Baukit pins, verified by sha256, into `.tools/bin` and checks that `IndInv` holds initially, is kept by every step and implies `Safety`, and that it is satisfiable. It needs Java 17 or later.
 {% if context.backend %}
-`mutants` runs cargo-mutants on the Rust lines changed since the merge base with `origin/main`. It first estimates the run from the per-mutant time of the last nightly full run, kept in `.mutants/timing.json`. With no timing, or an estimate above 60 seconds, it runs nothing and prints `deferred to nightly`; `make mutants-diff` then runs the same check by hand without the budget. A surviving mutant fails the step when its file lies under a `kernels/` directory or holds a Kani proof, and is listed otherwise. The nightly workflow runs `make mutants` in shards and refreshes the timing. CI installs cargo-mutants 27.1.0; on a workstation run `cargo install --locked cargo-mutants@27.1.0`. `backend/.cargo/mutants.toml` holds the settings, and `baukit check mutants` requires a `# reason` comment on each exclude.
+`mutants` runs cargo-mutants on the Rust lines changed since the merge base with `origin/main`. It first estimates the run from the per-mutant time of the last nightly full run, kept in `.mutants/timing.json`. An estimate above `later` of `[quality.mutants_budget_seconds]` in `baukit.toml` runs nothing and prints `deferred to nightly`; `make mutants-diff` then runs the same check by hand without the budget.
+
+Without the timing of a full run, the step tests mutants until its budget is used up, build included: `first_run` (300 seconds) until it has tested a mutant, then `later` (60 seconds). It tests changed lines in `kernels/` and files with a Kani proof first, then the other changed lines, then the rest of the workspace. It stores the timing it measured, prints how many mutants are left, and keeps the tested ones in `.mutants/progress.json`, so the next run continues with the others. A run that ends before the first mutant prints `0 mutants tested` as its last line and passes, and the result cache does not store that pass. The second such run in a row fails; raise `first_run` then. A hosted runner starts without that file, so it uses `first_run` on every run until the first nightly run on main.
+
+The step runs every test of the workspace against each mutant, the ignored ones included, so it needs Docker. The first test run starts one PostgreSQL server through `sh scripts/quality-gate.sh --test-postgres`, the start counts against the budget, and the server goes when the step ends, is interrupted or is killed. A run that tests no mutant starts none.
+
+A surviving mutant fails the step when its file lies under a `kernels/` directory or holds a Kani proof, and is listed otherwise. A timeout is listed as a timeout and does not fail the step. The nightly workflow runs `make mutants` in shards and refreshes the timing. CI installs cargo-mutants 27.1.0; on a workstation run `cargo install --locked cargo-mutants@27.1.0`. `backend/.cargo/mutants.toml` holds the settings, and `baukit check mutants` requires a `# reason` comment on each exclude.
 
 `contract-breaking` runs `make contract-breaking`, which compares the OpenAPI document with the newest `v*` release tag through oasdiff. While the product is 0.x and `[release] live` is unset, it lists breaking changes and passes. After that each one fails unless `[openapi] breaking_waivers` in `baukit.toml` accepts it with a reason and a date.
 

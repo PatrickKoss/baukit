@@ -21,7 +21,8 @@ account it still has. Settles F-40 and F-42.
 | `Login`, `Tick` | a new IdP login (`auth_time`), DB time passing |
 
 Fixed design: `Accept404 = "missingBody"` (404 counts only with the provider's "user not found" body, K-23)
-and `Requests = "guarded"` (product writes run `guard_subject` in their own transaction). Not modelled:
+and `Requests = "guarded"` (product writes run `guard_subject` in their own transaction). Not modelled: the
+hash keys of fences and operations, whose rotation `tests/key_rotation.rs` covers, and
 `OperatorFence` (`fence_as_operator_in_transaction`), which adds a fence without product erasure.
 
 ## Properties

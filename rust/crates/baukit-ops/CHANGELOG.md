@@ -8,7 +8,9 @@ All notable changes to `baukit-ops` are documented here.
 
 - The `data-keys` feature adds `keys_admin::rotate_keys_router`, which serves
   `POST /admin/keys/rotate` on the operations listener. The body names a ring of managed data keys.
-  A second call while a rotation runs changes nothing and says so.
+  A second call while a rotation runs changes nothing and says so. `audited_rotate_keys_router` takes a
+  `baukit_audit::AuditEvents` and records a `config_changed` event with the key `rotate_keys:<ring>` first.
+  When the record fails, the route answers 503 and requests nothing.
 - `refresh_credentials` gives a running PostgreSQL pool new connect options after a credential
   rotation. Run it in a `TaskSupervisor`. It reports a heartbeat as loop `database_credentials`.
 - `connect_options`, `connect_with_backoff` and `connect_for_migrations` read the login from

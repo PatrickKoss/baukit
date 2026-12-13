@@ -1,5 +1,7 @@
-use baukit_config::Secret;
-use baukit_erasure::{POSTGRES_MIGRATION_SQL, PostgresErasureStore};
+use baukit_credential_vault::managed::DATA_KEYS_MIGRATION_SQL;
+use baukit_erasure::{
+    POSTGRES_MIGRATION_SQL, PostgresErasureStore, test_support::started_hash_keys,
+};
 use baukit_test::PostgresTestContainer;
 use sqlx::PgPool;
 use std::error::Error;
@@ -19,17 +21,16 @@ pub async fn database()
         baukit_jobs::POSTGRES_MIGRATION_0008_SQL,
         baukit_jobs::POSTGRES_MIGRATION_0009_SQL,
         baukit_jobs::POSTGRES_MIGRATION_0010_SQL,
+        DATA_KEYS_MIGRATION_SQL,
         POSTGRES_MIGRATION_SQL,
         baukit_erasure::POSTGRES_REONBOARDING_MIGRATION_SQL,
         baukit_erasure::POSTGRES_OPERATION_ID_GUARD_MIGRATION_SQL,
         baukit_erasure::POSTGRES_OPERATION_REQUEUE_MIGRATION_SQL,
+        baukit_erasure::POSTGRES_HASH_KEYS_MIGRATION_SQL,
         "CREATE TABLE profiles (subject TEXT PRIMARY KEY); INSERT INTO profiles VALUES ('alice'), ('bob');",
     ] {
         sqlx::raw_sql(migration).execute(&pool).await?;
     }
-    let store = PostgresErasureStore::new(
-        pool.clone(),
-        Secret::new("test-key-with-at-least-32-bytes-of-entropy".into()),
-    )?;
+    let store = PostgresErasureStore::new(pool.clone(), started_hash_keys(&pool).await?);
     Ok((container, pool, store))
 }

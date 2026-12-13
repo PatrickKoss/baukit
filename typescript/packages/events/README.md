@@ -23,7 +23,7 @@ be a version `00` value in lowercase hex with non-zero ids; an envelope without 
 | Code                       | When                                                                  |
 | -------------------------- | --------------------------------------------------------------------- |
 | `event_schema_unsupported` | `schemaVersion` is not 1.                                             |
-| `event_id_invalid`         | `eventId` is empty, padded or longer than 64 characters.              |
+| `event_id_invalid`         | `eventId` is empty, padded, longer than 64 characters or has a NUL.   |
 | `event_type_invalid`       | `type` is not three lower-snake-case segments, `<app>.<noun>.<verb>`. |
 | `event_user_mismatch`      | `userId` differs from `expectedUserId`.                               |
 | `event_too_old`            | `occurredAt` is more than seven days before `now`.                    |

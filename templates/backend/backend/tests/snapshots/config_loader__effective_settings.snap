@@ -65,7 +65,6 @@ product.auth.identity_admin_base_url = {% if context.auth_oidc %}"http://localho
 product.auth.identity_admin_realm = "{{ context.app_name }}"
 product.auth.identity_admin_client_secret = None
 product.auth.identity_admin_client_auth = None
-product.auth.erasure_hash_key = None
 product.auth.browser_session = BrowserSessionSettings
 product.auth.browser_session.enabled = {{ "true" if (context.web or context.pwa) and context.auth_oidc else "false" }}
 product.auth.browser_session.client_id = "{{ context.app_name }}-web"

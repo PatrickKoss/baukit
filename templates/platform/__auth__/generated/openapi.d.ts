@@ -1017,7 +1017,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Required 16 to 128 visible ASCII characters */
+                /** @description 16 to 128 visible ASCII characters. Send the same key again to repeat a request. */
                 "Idempotency-Key": string;
             };
             path?: never;
@@ -1841,7 +1841,19 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": unknown;
+                "application/json": {
+                    eventId: string;
+                    occurredAt: string;
+                    payload: {
+                        [key: string]: unknown;
+                    };
+                    /** @enum {integer} */
+                    schemaVersion: 1;
+                    sourceApp: string;
+                    traceparent?: string;
+                    type: string;
+                    userId: string;
+                };
             };
         };
         responses: {
@@ -1968,7 +1980,6 @@ export interface operations {
                 afterId?: string;
                 /** @description The `horizonRevision` the previous page returned, while a resync pass is running. */
                 horizonRevision?: number;
-                /** @description Page size, 1 to 500. Defaults to 100. */
                 limit?: number;
                 /** @description Random id the device keeps for its install; each device of an account sends its own, because the cursor belongs to one device. */
                 deviceId?: string;

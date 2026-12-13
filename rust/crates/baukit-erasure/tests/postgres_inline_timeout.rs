@@ -4,7 +4,6 @@ mod logs;
 #[path = "support/postgres_fixture.rs"]
 mod postgres_fixture;
 
-use baukit_config::Secret;
 use baukit_erasure::{
     ErasureService, ErasureState, IdentityDeletionError, IdentityRetention, PostgresErasureStore,
 };
@@ -100,8 +99,8 @@ async fn inline_provider_call_holds_no_connection_and_keeps_workers_off_the_job(
         .await?;
     let store = PostgresErasureStore::new(
         pool.clone(),
-        Secret::new("test-key-with-at-least-32-bytes-of-entropy".into()),
-    )?;
+        baukit_erasure::test_support::started_hash_keys(&pool).await?,
+    );
     let deleter = Arc::new(ProbingDeleter {
         pool: pool.clone(),
         observed: Mutex::new(None),

@@ -1432,6 +1432,7 @@ class RunnerTests(unittest.TestCase):
                     str(root / "logs"),
                     *extra,
                 ],
+                cwd=root,
                 capture_output=True,
                 text=True,
                 check=False,

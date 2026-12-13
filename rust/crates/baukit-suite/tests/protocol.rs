@@ -2663,6 +2663,8 @@ async fn use_single_connection_with_erasure_schema(db: &mut common::TestDatabase
     for migration in [
         baukit_erasure::POSTGRES_MIGRATION_SQL,
         baukit_erasure::POSTGRES_REONBOARDING_MIGRATION_SQL,
+        baukit_credential_vault::managed::DATA_KEYS_MIGRATION_SQL,
+        baukit_erasure::POSTGRES_HASH_KEYS_MIGRATION_SQL,
     ] {
         sqlx::raw_sql(migration).execute(&db.pool).await?;
     }
@@ -2716,8 +2718,8 @@ async fn check_suite_erasure(
         let service = baukit_erasure::ErasureService::new(
             baukit_erasure::PostgresErasureStore::new(
                 db.pool.clone(),
-                baukit_config::Secret::new("suite-erasure-key-material-32-bytes".into()),
-            )?,
+                baukit_erasure::test_support::started_hash_keys(&db.pool).await?,
+            ),
             identity_retention.clone(),
         )?;
         let receipt = erase_with_suite(

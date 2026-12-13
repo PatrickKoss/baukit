@@ -115,12 +115,17 @@ function unpadded(value: string): boolean {
   );
 }
 
+// PostgreSQL text columns cannot store U+0000, so no identifier may hold it.
+function validIdentifier(value: string, maxCharacters: number): boolean {
+  return unpadded(value) && !value.includes('\0') && Array.from(value).length <= maxCharacters;
+}
+
 function validUserId(value: string): boolean {
-  return unpadded(value) && Array.from(value).length <= MAX_USER_ID_CHARACTERS;
+  return validIdentifier(value, MAX_USER_ID_CHARACTERS);
 }
 
 function validEventId(value: string): boolean {
-  return unpadded(value) && Array.from(value).length <= MAX_EVENT_ID_CHARACTERS;
+  return validIdentifier(value, MAX_EVENT_ID_CHARACTERS);
 }
 
 // Date.parse rolls 2026-02-30 over to March, so the calendar date must round-trip.

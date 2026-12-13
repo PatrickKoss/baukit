@@ -62,7 +62,8 @@ pub use browser_session::{
 pub use consent::ConsentConfig;
 pub use data_keys::{
     BROWSER_SESSION_RING, BrowserSessionKeys, DataKeySettings, DataKeys,
-    ROTATE_KEYS_REQUESTS_PER_PERIOD, browser_session_keys, mount_rotate_keys_route,
+    ROTATE_KEYS_REQUESTS_PER_PERIOD, browser_session_keys, erasure_hash_keys,
+    mount_rotate_keys_route,
 };
 {% if context.mcp %}pub use identity::{auth_verifier, mcp_policy, mcp_verifier};
 {% else %}pub use identity::auth_verifier;
@@ -171,8 +172,6 @@ pub struct AuthConfig {
     /// OIDC only: how the backend client authenticates to Keycloak for account deletion.
     #[serde(skip_serializing)]
     pub identity_admin_client_auth: Option<baukit_auth::client_auth::ClientAuth>,
-    #[serde(skip_serializing)]
-    pub erasure_hash_key: Option<baukit_config::Secret<String>>,
     pub browser_session: BrowserSessionSettings,
 }
 
@@ -191,7 +190,6 @@ impl Default for AuthConfig {
             identity_admin_realm: PRODUCT.to_owned(),
             identity_admin_client_secret: None,
             identity_admin_client_auth: None,
-            erasure_hash_key: None,
             browser_session: BrowserSessionSettings::default(),
         }
     }
@@ -674,7 +672,8 @@ impl IdentityAccountDeleter for IdentityDeleter {
 pub const AUDIT_TENANT: &str = "{{ context.app_name }}";
 pub type ProductAuditEvents = baukit_audit::PostgresAuditEvents;
 
-/// Records erasures, sign-ins, data key changes and log-level changes in the hash-chained audit log.
+/// Records erasures, sign-ins, data key changes and the calls of operator routes in the
+/// hash-chained audit log.
 pub fn audit_events(pool: sqlx::PgPool) -> Result<ProductAuditEvents, baukit_audit::AuditError> {
     Ok(baukit_audit::PostgresAuditEvents::new(
         pool,
@@ -751,33 +750,15 @@ pub fn identity_erasure(
     pool: sqlx::PgPool,
     auth: &AuthConfig,
     environment: baukit_config::Environment,
+    hash_keys: baukit_erasure::ErasureHashKeys,
 ) -> Result<(IdentityErasureService, IdentityDeletionHandler), Box<dyn std::error::Error>> {
-    let local = environment == baukit_config::Environment::Local;
-    let secret = |value: &Option<baukit_config::Secret<String>>, default: &str| {
-        value
-            .clone()
-            .or_else(|| local.then(|| baukit_config::Secret::new(default.to_owned())))
-            .ok_or_else(|| {
-                std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "identity erasure secrets must be configured outside local development",
-                )
-            })
-    };
     let deleter = identity_deleter(auth, environment)?;
     let provider = deleter.provider_id();
     let deleter = Arc::new(deleter);
     let audit = audit_events(pool.clone())?;
-    let store = baukit_erasure::PostgresErasureStore::new(
-        pool,
-        secret(
-            &auth.erasure_hash_key,
-            "local-erasure-hash-key-not-for-production",
-        )?,
-    )?
-    .with_trace(baukit_erasure::ErasureTrace::from_env(&trace_process(
-        "api",
-    ))?);
+    let store = baukit_erasure::PostgresErasureStore::new(pool, hash_keys).with_trace(
+        baukit_erasure::ErasureTrace::from_env(&trace_process("api"))?,
+    );
     let handler = baukit_erasure::IdentityDeletionHandler::new(
         store.clone(),
         provider.into(),

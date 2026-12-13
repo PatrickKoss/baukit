@@ -93,13 +93,14 @@ async fn run(
         job_types,
         config.product.worker.admin_token.as_ref(),
     )?;
-    let operations = mount_log_level_route(
+{% if context.auth_enabled %}    let audit = audit_events(pool.clone())?;
+{% endif %}    let operations = mount_log_level_route(
         operations,
         telemetry.log_level().clone(),
         config.ops.admin_token.as_ref(),
-{% if context.auth_enabled %}        audit_events(pool.clone())?,
+{% if context.auth_enabled %}        audit.clone(),
 {% endif %}    )?;
-{% if context.auth_enabled %}    let operations = data_keys.mount_rotation(operations, &config.ops)?;
+{% if context.auth_enabled %}    let operations = data_keys.mount_rotation(operations, &config.ops, audit)?;
 {% endif %}    let listener =
         TcpListener::bind(SocketAddr::new(config.ops.bind_address, config.ops.port)).await?;
     tracing::info!(

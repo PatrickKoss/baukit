@@ -149,8 +149,12 @@ impl Backend {
         let data_keys =
             DataKeys::start(pool.clone(), &config.product.data_keys, config.environment).await?;
         data_keys.spawn(tasks, shutdown);
-        let (erasure_service, erasure_handler) =
-            identity_erasure(pool.clone(), &config.product.auth, config.environment)?;
+        let (erasure_service, erasure_handler) = identity_erasure(
+            pool.clone(),
+            &config.product.auth,
+            config.environment,
+            data_keys.erasure_hashes(),
+        )?;
         let erasure_runner = WorkerRunner::new(
             Arc::new(
                 PostgresJobStore::new(pool.clone())
@@ -293,9 +297,11 @@ async fn serve(
         operations,
         telemetry.log_level().clone(),
         config.ops.admin_token.as_ref(),
-{% if context.auth_enabled %}        audit,
+{% if context.auth_enabled %}        audit.clone(),
 {% endif %}    )?;
-{% if context.auth_enabled %}    let operations = backend.data_keys.mount_rotation(operations, &config.ops)?;
+{% if context.auth_enabled %}    let operations = backend
+        .data_keys
+        .mount_rotation(operations, &config.ops, audit)?;
     if config.environment == Environment::Local {
         drop((readiness, erasure));
     } else {

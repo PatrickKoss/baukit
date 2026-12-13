@@ -97,6 +97,7 @@ types from `security_probe.rs`:
   `SecurityTarget::base_url(url)` sends real HTTP, so the same suite can probe a deployed stack.
 - `OperationFixtures` holds the path values, request bodies and headers each operation needs.
   `.path_value("itemId", id)` fills every path that names `itemId`,
+  `.path_value_for("/runs/{id}", "id", run_id)` sets the value for one path only,
   `.body("put", "/items/{itemId}", json)` sets a JSON body by method and path template, and
   `.header(name, value)` goes on every request, for example an `idempotency-key`.
 - `RouteExclusion` is a route left out of a probe. Every report prints its reason.

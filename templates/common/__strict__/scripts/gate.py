@@ -56,6 +56,7 @@ from gate_locks import (
     resources_for,
     unknown_resource_members,
 )
+from gate_main_branch import MainState, check_main
 from gate_results import (
     CachedRun,
     CacheRequest,
@@ -126,6 +127,8 @@ TEARDOWNS = {"android-boot": ("android-e2e", "android-stop")}
 FAILURE_TAIL_LINES = 40
 HOST_LOG = "host.log"
 CACHE_STATS = "cache-stats.json"
+# A step that passed without checking anything leaves <step>.no-store in the log directory.
+NO_STORE_SUFFIX = ".no-store"
 NOT_RUN = "not run"
 INTERRUPTED = "interrupted"
 # Seconds a step's process tree gets after SIGTERM before SIGKILL, and lanes get to wind down.
@@ -1175,6 +1178,9 @@ class Runner:
         self.done[step.name].set()
 
     def remember_pass(self, step: Step, seconds: int, log: Path) -> None:
+        if (self.log_directory / f"{step.name}{NO_STORE_SUFFIX}").exists():
+            print(f"gate: {step.name} pass not stored, the step asked for that", flush=True)
+            return
         if self.result_cache is not None and self.result_cache.store(step.name, seconds, log):
             print(f"gate: {step.name} pass stored in the result cache", flush=True)
 
@@ -1829,8 +1835,9 @@ def first_locking_dependency(
 def prepare_log_directory(path: Path) -> Path:
     directory = path.resolve()
     directory.mkdir(parents=True, exist_ok=True)
-    for stale in directory.glob("*.log"):
-        stale.unlink()
+    for pattern in ("*.log", f"*{NO_STORE_SUFFIX}"):
+        for stale in directory.glob(pattern):
+            stale.unlink()
     return directory
 
 
@@ -2128,8 +2135,24 @@ class RunPlan:
     skipped: list[str]
 
 
+def behind_main_error(arguments: argparse.Namespace) -> str | None:
+    """Fetch main before the plan reads origin/main; return the message that stops a full run."""
+    if arguments.plan:
+        return None
+    check = check_main(Path.cwd(), os.environ)
+    if check.state is MainState.CONTAINED:
+        return None
+    full = arguments.affected is None and arguments.only is None
+    if full and check.state is MainState.BEHIND:
+        return f"gate: {check.message}"
+    print(f"gate: warning: {check.message}", file=sys.stderr, flush=True)
+    return None
+
+
 def plan_run(arguments: argparse.Namespace, settings: dict, steps: list[Step]) -> RunPlan | str:
     """Select and plan the run's steps, or return the message that refuses the run."""
+    if behind := behind_main_error(arguments):
+        return behind
     if arguments.affected:
         changed = changed_files(arguments.affected)
         affected = settings.get("quality", {}).get("affected", {})

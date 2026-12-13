@@ -17,8 +17,8 @@ use tokio::{
 
 use super::{
     DeleteOutcome, KeyChange, KeyChangeLog, KeyRingStep, KeyRingStore, KeyState, ManagedKeyError,
-    PassTime, ResealBatch, RingKeys, RingName, RingState, RotationRequest, RowWriteError,
-    SealedRows, StoredKey,
+    ManagedKeys, PassTime, ResealBatch, RingKeys, RingName, RingState, RotationRequest,
+    RowWriteError, SealedRows, StoredKey,
 };
 use crate::EncryptedCredentials;
 
@@ -74,6 +74,8 @@ pub enum MemoryEventKind {
 #[derive(Default)]
 struct Ring {
     requested: bool,
+    /// Empty until the step that created the ring commits.
+    root_key_since: Option<Timestamp>,
     keys: BTreeMap<i32, StoredKey>,
     rows: BTreeMap<String, MemoryRow>,
     deleting: BTreeSet<i32>,
@@ -177,6 +179,13 @@ impl MemoryKeyRingStore {
             .is_some_and(|ring| ring.requested)
     }
 
+    fn root_key_since(&self, ring: &RingName) -> Option<Timestamp> {
+        self.state()
+            .rings
+            .get(ring)
+            .and_then(|ring| ring.root_key_since)
+    }
+
     /// The rows of `ring`.
     #[must_use]
     pub fn rows(&self, ring: &RingName) -> MemorySealedRows {
@@ -197,6 +206,18 @@ impl MemoryKeyRingStore {
             .get(ring)
             .map(|ring| Arc::clone(&ring.lock))?;
         Some(lock.lock_owned().await)
+    }
+}
+
+impl ManagedKeys<MemoryKeyRingStore> {
+    /// Every key of the ring now, as [`ManagedKeys::lookup_keys_on`] reads them from PostgreSQL.
+    ///
+    /// # Errors
+    ///
+    /// [`ManagedKeyError::NoActiveKey`] for a ring without keys and
+    /// [`ManagedKeyError::UnopenableKey`] when no root key opens a key that rows may name.
+    pub fn lookup_keys_now(&self) -> Result<RingKeys, ManagedKeyError> {
+        self.open_for_lookup(&self.store().keys(self.ring()))
     }
 }
 
@@ -258,7 +279,7 @@ impl KeyRingStore for MemoryKeyRingStore {
 enum Staged {
     Insert(StoredKey),
     Activate(i32, Timestamp),
-    Rewrap(i32, Vec<u8>),
+    Rewrap(i32, Vec<u8>, Timestamp),
     Delete(i32),
     Reseal(String, MemoryRow),
     Change(KeyChange),
@@ -276,6 +297,9 @@ pub struct MemoryKeyRingStep {
 impl MemoryKeyRingStep {
     fn apply(&mut self) {
         let mut state = self.store.state();
+        if let Some(ring) = state.rings.get_mut(&self.ring) {
+            ring.root_key_since.get_or_insert(self.now);
+        }
         for staged in std::mem::take(&mut self.staged) {
             let Some(ring) = state.rings.get_mut(&self.ring) else {
                 return;
@@ -302,7 +326,8 @@ impl MemoryKeyRingStep {
                     }
                     Some(MemoryEventKind::CommitActivate(version))
                 }
-                Staged::Rewrap(version, wrapped) => {
+                Staged::Rewrap(version, wrapped, at) => {
+                    ring.root_key_since = Some(at);
                     if let Some(key) = ring.keys.get_mut(&version) {
                         key.wrapped = wrapped;
                     }
@@ -361,6 +386,7 @@ impl KeyRingStep for MemoryKeyRingStep {
         yield_now().await;
         Ok(RingState {
             rotation_requested: self.store.rotation_requested(&self.ring),
+            root_key_since: self.store.root_key_since(&self.ring).unwrap_or(self.now),
             keys: self.store.keys(&self.ring),
             now: self.now,
         })
@@ -397,9 +423,15 @@ impl KeyRingStep for MemoryKeyRingStep {
         Ok(())
     }
 
-    async fn rewrap(&mut self, version: i32, wrapped: &[u8]) -> Result<(), ManagedKeyError> {
+    async fn rewrap(
+        &mut self,
+        version: i32,
+        wrapped: &[u8],
+        at: Timestamp,
+    ) -> Result<(), ManagedKeyError> {
         yield_now().await;
-        self.staged.push(Staged::Rewrap(version, wrapped.to_vec()));
+        self.staged
+            .push(Staged::Rewrap(version, wrapped.to_vec(), at));
         Ok(())
     }
 

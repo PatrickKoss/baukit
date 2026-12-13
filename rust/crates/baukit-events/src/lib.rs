@@ -213,7 +213,7 @@ impl TryFrom<RawEventEnvelope> for EventEnvelope {
     type Error = EventShapeError;
 
     fn try_from(raw: RawEventEnvelope) -> Result<Self, Self::Error> {
-        if !unpadded(&raw.user_id) || raw.user_id.chars().count() > MAX_USER_ID_CHARACTERS {
+        if !valid_identifier(&raw.user_id, MAX_USER_ID_CHARACTERS) {
             return Err(EventShapeError::UserId);
         }
         if !valid_source_app(&raw.source_app) {
@@ -280,6 +280,11 @@ fn unpadded(value: &str) -> bool {
     !value.is_empty() && value.trim_matches(is_edge_space) == value
 }
 
+/// PostgreSQL text columns cannot store U+0000, so no identifier may hold it.
+fn valid_identifier(value: &str, max_characters: usize) -> bool {
+    unpadded(value) && !value.contains('\0') && value.chars().count() <= max_characters
+}
+
 fn valid_source_app(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.first().is_some_and(u8::is_ascii_lowercase)
@@ -340,7 +345,7 @@ fn parse_utc_instant(text: &str) -> Option<Timestamp> {
 }
 
 fn valid_event_id(value: &str) -> bool {
-    unpadded(value) && value.chars().count() <= MAX_EVENT_ID_CHARACTERS
+    valid_identifier(value, MAX_EVENT_ID_CHARACTERS)
 }
 
 fn valid_event_type(value: &str) -> bool {
