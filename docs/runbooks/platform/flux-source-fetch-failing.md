@@ -36,8 +36,10 @@ gotk_resource_info{ready="False", customresource_kind=~"GitRepository|OCIReposit
 
 - Authentication failed: the deploy key or token in `spec.secretRef` expired or was rotated. Rotate the
   Secret and run `flux reconcile source git <name> -n <namespace>`.
-- DNS or network: check the `flux-system` NetworkPolicy egress. The controller images have no shell, so
-  start a debug pod in `flux-system` with the source-controller labels and `wget` the URL from there.
+- DNS or network: the source-controller log names the address and port it could not reach. The NetworkPolicy
+  `allow-sources-egress` in `flux-system` opens 22 and 443 to public addresses only. A source on a private
+  address or another port needs its own egress policy for `app: source-controller`, in the cluster's
+  `flux-system/kustomization.yaml`. `kubectl -n flux-system get networkpolicy` lists what is applied.
 - Signature or digest verification failed: someone pushed an unsigned artifact or the trusted key
   changed. Do not disable verification; fix the signing.
 - The upstream is down (GitHub, a chart repo): wait, and confirm on its status page.

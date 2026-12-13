@@ -23,6 +23,16 @@ spec:
       matchLabels:
         baukit.dev/tenant: "true"
         baukit.dev/environment: production
+  matchConditions:
+    - name: not-an-unchanged-object-in-deletion
+      expression: >-
+        request.?operation.orValue("") != "UPDATE" ||
+        !request.oldObject.?metadata.?deletionTimestamp.hasValue() ||
+        [request.object, request.oldObject].exists(o, o.exists(field,
+          !(field in ["metadata", "status"]) &&
+          request.object[?field] != request.oldObject[?field])) ||
+        request.object.?metadata.?labels.orValue({}) != request.oldObject.?metadata.?labels.orValue({}) ||
+        request.object.?metadata.?annotations.orValue({}) != request.oldObject.?metadata.?annotations.orValue({})
   variables:
     - name: undigested
       expression: >-

@@ -16,3 +16,46 @@ groups:
             Prometheus has failed to scrape {{ $labels.instance }} of job {{ $labels.job }}
             in namespace {{ $labels.namespace }} for 10 minutes.
           runbook_url: RUNBOOK_BASE_URL/platform-target-down
+  - name: baukit-platform-memory
+    rules:
+      - alert: BaukitContainerOomKilled
+        expr: |
+          max by (namespace, pod, container) (
+            kube_pod_container_status_terminated_reason{reason="OOMKilled"} == 1
+            or
+            (
+              kube_pod_container_status_last_terminated_reason{reason="OOMKilled"} == 1
+              and on (namespace, pod, container)
+              increase(kube_pod_container_status_restarts_total[15m]) > 0
+            )
+          )
+          unless on (namespace, pod)
+          kube_pod_labels{label_baukit_dev_memory_alerts="off"}
+        labels:
+          severity: warning
+          component: platform
+        annotations:
+          summary: Container {{ $labels.container }} of {{ $labels.namespace }}/{{ $labels.pod }} was killed for memory
+          description: >-
+            The kernel killed container {{ $labels.container }} of pod {{ $labels.namespace }}/{{ $labels.pod }}
+            at its memory limit.
+          runbook_url: RUNBOOK_BASE_URL/container-oom-killed
+      - alert: BaukitContainerMemoryNearLimit
+        expr: |
+          max by (namespace, pod, container) (container_memory_working_set_bytes{container!=""})
+          / on (namespace, pod, container)
+          max by (namespace, pod, container) (kube_pod_container_resource_limits{resource="memory"})
+          > 0.9
+          unless on (namespace, pod)
+          kube_pod_labels{label_baukit_dev_memory_alerts="off"}
+        for: 15m
+        labels:
+          severity: warning
+          component: platform
+        annotations:
+          summary: Container {{ $labels.container }} of {{ $labels.namespace }}/{{ $labels.pod }} uses over 90% of its memory limit
+          description: >-
+            Container {{ $labels.container }} of pod {{ $labels.namespace }}/{{ $labels.pod }} has used more than
+            90% of its memory limit for 15 minutes, now {{ $value | humanizePercentage }}. The kernel kills it at
+            the limit.
+          runbook_url: RUNBOOK_BASE_URL/container-memory-near-limit

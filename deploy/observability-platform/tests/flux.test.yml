@@ -135,3 +135,44 @@ tests:
       - eval_time: 25m
         alertname: BaukitFluxSourceFetchFailing
         exp_alerts: []
+
+  - name: a controller with every worker busy fires BaukitFluxWorkersBusy
+    interval: 1m
+    input_series:
+      - series: 'controller_runtime_active_workers{namespace="flux-system",pod="kustomize-controller-0",controller="kustomization"}'
+        values: '20x30'
+      - series: 'controller_runtime_max_concurrent_reconciles{namespace="flux-system",pod="kustomize-controller-0",controller="kustomization"}'
+        values: '20x30'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: BaukitFluxWorkersBusy
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: BaukitFluxWorkersBusy
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: flux
+              pod: kustomize-controller-0
+              controller: kustomization
+            exp_annotations:
+              summary: Every kustomization worker of Flux is busy
+              description: >-
+                All 20 workers of controller kustomization in pod kustomize-controller-0 have been
+                busy for 10 minutes. Other objects of that kind wait in the queue and do not reconcile.
+              runbook_url: RUNBOOK_BASE_URL/flux-workers-busy
+  - name: a free worker and another operator's busy workers stay quiet for BaukitFluxWorkersBusy
+    interval: 1m
+    input_series:
+      - series: 'controller_runtime_active_workers{namespace="flux-system",pod="helm-controller-0",controller="helmrelease"}'
+        values: '9x30'
+      - series: 'controller_runtime_max_concurrent_reconciles{namespace="flux-system",pod="helm-controller-0",controller="helmrelease"}'
+        values: '10x30'
+      - series: 'controller_runtime_active_workers{namespace="cnpg-system",pod="cnpg-0",controller="cluster"}'
+        values: '1x30'
+      - series: 'controller_runtime_max_concurrent_reconciles{namespace="cnpg-system",pod="cnpg-0",controller="cluster"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: BaukitFluxWorkersBusy
+        exp_alerts: []

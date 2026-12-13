@@ -319,6 +319,31 @@
 - from: {namespace: flux-system, labels: {app: notification-controller}}
   to: {service: kube-prometheus-stack-alertmanager.observability, port: 9093}
   expect: allow
+# source-controller serves the artifacts of every Git repository and chart without authentication.
+- from: {namespace: netpol-tenant-open, labels: {}}
+  to: {service: source-controller.flux-system, port: 80}
+  expect: deny
+- from: {namespace: netpol-tenant-open, labels: {}}
+  to: {pod: {namespace: flux-system, labels: {app: source-controller}}, port: 9090}
+  expect: deny
+- from: {namespace: netpol-tenant-open, labels: {}}
+  to: {service: notification-controller.flux-system, port: 80}
+  expect: deny
+- from: {namespace: netpol-tenant-open, labels: {}}
+  to: {service: webhook-receiver.flux-system, port: 80}
+  expect: deny
+- from: {namespace: flux-system, labels: {app: kustomize-controller}}
+  to: {service: source-controller.flux-system, port: 80}
+  expect: allow
+- from: {namespace: flux-system, labels: {app: helm-controller}}
+  to: {host: 10.43.0.1, port: 443}
+  expect: allow
+- from: {namespace: observability, labels: {app.kubernetes.io/name: prometheus}}
+  to: {pod: {namespace: flux-system, labels: {app: source-controller}}, port: 8080}
+  expect: allow
+- from: {namespace: flux-system, labels: {app: kustomize-controller}}
+  to: {service: kube-prometheus-stack-alertmanager.observability, port: 9093}
+  expect: deny
 - from: {namespace: observability, labels: {app.kubernetes.io/name: loki, app.kubernetes.io/component: single-binary}}
   to: {service: kube-prometheus-stack-alertmanager.observability, port: 9093}
   expect: allow

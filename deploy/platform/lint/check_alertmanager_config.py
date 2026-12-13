@@ -2,10 +2,12 @@
 """Fail when Alertmanager routing can drop alerts silently.
 
 The kube-prometheus-stack chart render must read its config from the routing Secret and mount that
-Secret, so a cluster without it never starts Alertmanager. The base must not ship the Secret. Every
-routing config (the base example and each overlay Secret) must route Watchdog first to a receiver
-with an integration, send nothing else to a receiver without one (a route that matches exactly one
-alertname used only as an inhibit rule source, such as InfoInhibitor, excepted), carry
+Secret, so a cluster without it never starts Alertmanager, and must label the notification metrics
+with the receiver name. The base must not ship the Secret. Every routing config (the base example
+and each overlay Secret) must route Watchdog first to the receiver heartbeat, whose deliveries
+BaukitAlertmanagerNotDelivering counts, and give it an integration. It must send nothing else to a
+receiver without one (a route that matches exactly one alertname used only as an inhibit rule
+source, such as InfoInhibitor, excepted), carry
 the critical-over-warning and InfoInhibitor inhibit rules, and cap every webhook with max_alerts.
 A receiver URL on a cluster Service must name a Service that the same overlay renders, so a local
 route never points at a missing host.
@@ -41,6 +43,8 @@ FLUX_ALERT = ("flux-system", "flux-errors")
 FLUX_KINDS = ("Kustomization", "HelmRelease", "GitRepository", "OCIRepository", "HelmRepository")
 FLUX_ALERT_API = "notification.toolkit.fluxcd.io/"
 TENANT_ALERT_SEVERITIES = ("error", "info")
+HEARTBEAT_RECEIVER = "heartbeat"
+RECEIVER_NAME_FEATURE = "receiver-name-in-metrics"
 WATCHDOG = ("alertname", "=", "Watchdog")
 MATCHER = re.compile(r'^\s*([A-Za-z_][A-Za-z0-9_]*)\s*(=~|!~|!=|=)\s*"?(.*?)"?\s*$')
 RELEVANT_KINDS = re.compile(
@@ -146,6 +150,11 @@ def route_problems(config: dict, source: str) -> list[str]:
     elif watchdog_receiver not in delivering:
         problems.append(
             f"{source}: Watchdog goes to {watchdog_receiver!r}, which has no integration"
+        )
+    elif watchdog_receiver != HEARTBEAT_RECEIVER:
+        problems.append(
+            f"{source}: Watchdog goes to {watchdog_receiver!r}, but "
+            f"BaukitAlertmanagerNotDelivering counts the deliveries of {HEARTBEAT_RECEIVER!r}"
         )
     return problems
 
@@ -271,6 +280,12 @@ def chart_problems(objects: list[RenderedObject], source: str) -> list[str]:
             problems.append(
                 f"{source}: Alertmanager {alertmanager.name} does not mount Secret {ROUTING_NAME}, "
                 "so it starts with the operator's drop-all config when the Secret is missing"
+            )
+        if RECEIVER_NAME_FEATURE not in (spec.get("enableFeatures") or []):
+            problems.append(
+                f"{source}: Alertmanager {alertmanager.name} does not enable "
+                f"{RECEIVER_NAME_FEATURE}, so BaukitAlertmanagerNotDelivering "
+                "finds no deliveries and always fires"
             )
     for name in (ROUTING_NAME, CHART_ROUTING_NAME):
         if find(objects, "Secret", None, name):

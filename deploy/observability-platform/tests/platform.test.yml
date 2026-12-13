@@ -43,3 +43,124 @@ tests:
       - eval_time: 20m
         alertname: BaukitPlatformTargetDown
         exp_alerts: []
+
+  - name: a restarted container that was killed for memory fires once, then clears
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_last_terminated_reason{namespace="shop",pod="api-0",container="api",reason="OOMKilled"}'
+        values: '_x10 1x60'
+      - series: 'kube_pod_container_status_restarts_total{namespace="shop",pod="api-0",container="api"}'
+        values: '0x10 1x60'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: BaukitContainerOomKilled
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: BaukitContainerOomKilled
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: platform
+              namespace: shop
+              pod: api-0
+              container: api
+            exp_annotations:
+              summary: Container api of shop/api-0 was killed for memory
+              description: >-
+                The kernel killed container api of pod shop/api-0
+                at its memory limit.
+              runbook_url: RUNBOOK_BASE_URL/container-oom-killed
+      - eval_time: 40m
+        alertname: BaukitContainerOomKilled
+        exp_alerts: []
+  - name: a Job's container that was killed for memory and does not restart fires
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_terminated_reason{namespace="shop",pod="import-x",container="import",reason="OOMKilled"}'
+        values: '1x60'
+      - series: 'kube_pod_container_status_restarts_total{namespace="shop",pod="import-x",container="import"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: BaukitContainerOomKilled
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: platform
+              namespace: shop
+              pod: import-x
+              container: import
+            exp_annotations:
+              summary: Container import of shop/import-x was killed for memory
+              description: >-
+                The kernel killed container import of pod shop/import-x
+                at its memory limit.
+              runbook_url: RUNBOOK_BASE_URL/container-oom-killed
+  - name: a restart for another reason stays quiet for BaukitContainerOomKilled
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_last_terminated_reason{namespace="shop",pod="api-0",container="api",reason="Error"}'
+        values: '1x30'
+      - series: 'kube_pod_container_status_restarts_total{namespace="shop",pod="api-0",container="api"}'
+        values: '0x10 1x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: BaukitContainerOomKilled
+        exp_alerts: []
+  - name: the opt-out label silences both memory alerts for its pod only
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_labels{namespace="shop",pod="build-1",label_baukit_dev_memory_alerts="off"}'
+        values: '1x60'
+      - series: 'kube_pod_labels{namespace="shop",pod="api-0"}'
+        values: '1x60'
+      - series: 'kube_pod_container_status_terminated_reason{namespace="shop",pod="build-1",container="build",reason="OOMKilled"}'
+        values: '1x60'
+      - series: 'container_memory_working_set_bytes{namespace="shop",pod="build-1",container="build"}'
+        values: '95x60'
+      - series: 'kube_pod_container_resource_limits{namespace="shop",pod="build-1",container="build",resource="memory",unit="byte"}'
+        values: '100x60'
+      - series: 'container_memory_working_set_bytes{namespace="shop",pod="api-0",container="api"}'
+        values: '95x60'
+      - series: 'kube_pod_container_resource_limits{namespace="shop",pod="api-0",container="api",resource="memory",unit="byte"}'
+        values: '100x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BaukitContainerOomKilled
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: BaukitContainerMemoryNearLimit
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: platform
+              namespace: shop
+              pod: api-0
+              container: api
+            exp_annotations:
+              summary: Container api of shop/api-0 uses over 90% of its memory limit
+              description: >-
+                Container api of pod shop/api-0 has used more than
+                90% of its memory limit for 15 minutes, now 95%. The kernel kills it at
+                the limit.
+              runbook_url: RUNBOOK_BASE_URL/container-memory-near-limit
+  - name: a short peak, use below the limit and a container without a limit stay quiet
+    interval: 1m
+    input_series:
+      - series: 'container_memory_working_set_bytes{namespace="shop",pod="api-0",container="api"}'
+        values: '50x10 99x10 50x40'
+      - series: 'kube_pod_container_resource_limits{namespace="shop",pod="api-0",container="api",resource="memory",unit="byte"}'
+        values: '100x60'
+      - series: 'container_memory_working_set_bytes{namespace="shop",pod="api-1",container="api"}'
+        values: '89x60'
+      - series: 'kube_pod_container_resource_limits{namespace="shop",pod="api-1",container="api",resource="memory",unit="byte"}'
+        values: '100x60'
+      - series: 'container_memory_working_set_bytes{namespace="shop",pod="api-2",container="api"}'
+        values: '1000x60'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: BaukitContainerMemoryNearLimit
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: BaukitContainerMemoryNearLimit
+        exp_alerts: []
