@@ -22,6 +22,7 @@ import proof_headers
 import proof_kani
 from process_runner import run_process
 from proof_headers import Proof
+from step_count import note
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -44,6 +45,7 @@ def check(proofs: list[Proof], misplaced: list[str], root: Path, repo: Path) -> 
     ]
     for error in errors:
         print(f"ERROR: {error}", file=sys.stderr)
+    note(f"checked {len(proofs) + len(artifacts)} proof headers")
     print(
         f"list-proofs: {len(proofs)} proofs, {len(artifacts)} models and SMT checks,"
         f" {len(errors)} header errors"
@@ -116,6 +118,7 @@ def check_kani_log(harnesses: list[Proof], crate: str, log: str) -> int:
     errors = proof_kani.log_errors(names, Path(log).read_text(encoding="utf-8"))
     for error in errors:
         print(f"ERROR: {crate}: {error}", file=sys.stderr)
+    note(f"checked {len(names)} Kani harnesses")
     return 1 if errors else 0
 
 

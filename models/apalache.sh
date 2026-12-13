@@ -21,6 +21,7 @@ jar=${APALACHE_JAR:-$root/../.tools/bin/apalache}
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT INT TERM
 failures=0
+passed=0
 violation_exit=12
 
 apalache() {
@@ -48,8 +49,10 @@ check() {
     took=$(grep -o 'Total time: [0-9.]* sec' "$log" | tail -n 1)
     if [ "$expect" = pass ] && [ "$status" -eq 0 ]; then
         printf 'ok    %s %s: %s\n' "$spec" "$label" "$took"
+        passed=$((passed + 1))
     elif [ "$expect" = violation ] && [ "$status" -eq "$violation_exit" ]; then
         printf 'ok    %s %s (expected counterexample): %s\n' "$spec" "$label" "$took"
+        passed=$((passed + 1))
     else
         printf 'FAIL  %s %s expected %s, apalache exited %s\n' "$spec" "$label" "$expect" "$status"
         grep -vE 'holds|^WARNING' "$log" | tail -n 40
@@ -93,4 +96,5 @@ else
     done
 fi
 
+[ -z "${BAUKIT_GATE_COUNTS:-}" ] || echo "checked $passed Apalache proofs" >>"$BAUKIT_GATE_COUNTS"
 [ "$failures" -eq 0 ]

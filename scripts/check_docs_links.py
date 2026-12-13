@@ -5,6 +5,8 @@ import importlib.util
 import sys
 from pathlib import Path
 
+from step_count import note
+
 ROOT = Path(__file__).resolve().parents[1]
 CHECKER = ROOT / "templates/common/__strict__/scripts/check-markdown-links.py"
 DOCS_ROOTS = (
@@ -38,6 +40,7 @@ def check(root: Path, roots: list[str]) -> tuple[int, list[str]]:
 def main() -> int:
     roots = sys.argv[1:] or list(DOCS_ROOTS)
     checked, missing = check(ROOT, roots)
+    note(f"checked {checked} Markdown files")
     print(f"Checked {checked} Markdown files.")
     if checked == 0:
         print("No Markdown files matched the docs roots.", file=sys.stderr)

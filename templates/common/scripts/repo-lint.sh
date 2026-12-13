@@ -25,6 +25,15 @@ repository_files() {
   done
 }
 
+# Tells the gate what the step checked. Outside a gate step it does nothing.
+note() {
+  [ -z "${BAUKIT_GATE_COUNTS:-}" ] || printf '%s\n' "$*" >>"$BAUKIT_GATE_COUNTS"
+}
+
+count_files() {
+  repository_files "$@" | tr '\0' '\n' | grep -c . || true
+}
+
 has_files() {
   [ -n "$(repository_files "$@" | tr -d '\0')" ]
 }
@@ -60,13 +69,17 @@ cargo_workspaces() {
 workflow_lint() {
   actionlint .github/workflows/*.yml
   zizmor --offline --persona regular --config zizmor.yml .github/workflows
+  set -- .github/workflows/*.yml
+  note "checked $# workflows"
 }
 
 secret_scan() {
   if in_git_repository && git rev-parse --verify HEAD >/dev/null 2>&1; then
     gitleaks git --no-banner --redact .
+    note "checked $(git rev-list --count --all) commits"
   else
     gitleaks dir --no-banner --redact .
+    note "checked $(count_files '*') files"
   fi
 }
 
@@ -95,15 +108,18 @@ $(js_lockfiles)
 EOF
   if [ "$#" -eq 0 ]; then
     echo "repo lint: no lockfile to scan"
+    note "checked 0 lockfiles"
     return
   fi
   osv-scanner scan source --config osv-scanner.toml "$@"
+  note "checked $(($# / 2)) lockfiles"
 }
 
 deny() {
   workspaces=$(cargo_workspaces)
   if [ -z "$workspaces" ]; then
     echo "repo lint: no Rust workspace to check"
+    note "checked 0 Rust workspaces"
     return
   fi
   failed=""
@@ -121,15 +137,18 @@ EOF
     echo "repo lint: cargo deny failed for:$failed" >&2
     return 1
   fi
+  note "checked $(printf '%s\n' "$workspaces" | grep -c .) Rust workspaces"
 }
 
 python_lint() {
   if ! has_files '*.py'; then
     echo "repo lint: no Python files"
+    note "checked 0 Python files"
     return
   fi
   repository_files '*.py' | xargs -0 ruff check --force-exclude
   repository_files '*.py' | xargs -0 ruff format --check --force-exclude
+  note "checked $(count_files '*.py') Python files"
 }
 
 shell_lint_exclusions() {
@@ -155,9 +174,11 @@ $exclusions
 EOF
   if ! has_files "$@"; then
     echo "repo lint: no shell scripts"
+    note "checked 0 shell scripts"
     return
   fi
   repository_files "$@" | xargs -0 shellcheck
+  note "checked $(count_files "$@") shell scripts"
 }
 
 [ "$#" -eq 1 ] || usage

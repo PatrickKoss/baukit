@@ -107,6 +107,9 @@ class BudgetedStepTest(unittest.TestCase):
         self.root = Path(directory.name)
         self.tested: list[str] = []
         self.build_seconds = 0.0
+        self.packages = [{"name": "demo", "features": {}}]
+        self.caught_by_the_workspace: set[str] = set()
+        self.workspace_seconds = 0.0
         self.summaries = {"a": "CaughtMutant", "b": "CaughtMutant", "guarded": "CaughtMutant"}
         policy = mutants.survivor_policy()
         for target, name, value in (
@@ -114,6 +117,7 @@ class BudgetedStepTest(unittest.TestCase):
             (mutants, "rust_diff_file", lambda workspace, *_: Path(workspace)),
             (mutants, "listed_mutants", self.listed),
             (mutants, "run_cargo_mutants", self.run_cargo),
+            (mutants, "cargo_metadata", lambda _: {"packages": self.packages}),
             (mutants, "run_turbo_mutate", self.run_turbo),
             (mutants, "survivors", lambda found: policy.main(["--root", str(self.root), *found])),
             (mutants, "changed_lines", lambda _: self.changes),
@@ -147,7 +151,9 @@ class BudgetedStepTest(unittest.TestCase):
         }
 
     def run_cargo(self, _database: object, run: mutants.CargoRun, deadline: float) -> int | None:
-        if time.monotonic() + self.build_seconds > deadline:
+        whole_workspace = run.package is None
+        seconds = self.workspace_seconds if whole_workspace else self.build_seconds
+        if time.monotonic() + seconds > deadline:
             return None
         outcomes = [{"scenario": "Baseline", "summary": "Success"}]
         for flag, pattern in zip(run.filters[::2], run.filters[1::2], strict=True):
@@ -156,11 +162,12 @@ class BudgetedStepTest(unittest.TestCase):
             name = next(
                 name for name in self.summaries if re.search(pattern, self.mutant(name)["name"])
             )
-            self.tested.append(name)
+            self.tested.append(f"{name} in workspace" if whole_workspace else name)
+            caught = whole_workspace and name in self.caught_by_the_workspace
             outcomes.append(
                 {
                     "scenario": {"Mutant": self.mutant(name)},
-                    "summary": self.summaries[name],
+                    "summary": "CaughtMutant" if caught else self.summaries[name],
                     "phase_results": [{"duration": 2}],
                 }
             )
@@ -238,6 +245,41 @@ class BudgetedStepTest(unittest.TestCase):
         self.build_seconds = 0
         self.assertEqual(self.step()[0], 0)
         self.assertEqual(len(self.tested), 3)
+
+    def miss_in_their_package(self, *names: str) -> None:
+        self.packages = [{"name": name, "features": {}} for name in ("demo", "caller")]
+        self.summaries |= dict.fromkeys(names, "MissedMutant")
+
+    def test_a_mutant_the_workspace_catches_does_not_survive(self) -> None:
+        self.miss_in_their_package("a", "guarded")
+        self.caught_by_the_workspace = {"guarded"}
+        status, output = self.step()
+        self.assertEqual(status, 0, output)
+        self.assertEqual(self.tested[-2:], ["guarded in workspace", "a in workspace"])
+        self.assertIn("survived rust/a.rs:1", output)
+        self.assertNotIn("guarded.rs:1", output)
+        self.assertIn("tested 3 in", output)
+        self.assertIn("and 2 against the whole workspace", output)
+
+    def test_a_mutant_in_a_guarded_file_that_the_workspace_misses_fails(self) -> None:
+        self.miss_in_their_package("guarded")
+        status, output = self.step()
+        self.assertEqual(status, 1, output)
+        self.assertIn("BLOCKS rust/guarded.rs:1", output)
+
+    def test_a_missed_mutant_without_time_left_is_reported_and_waits_for_the_next_run(self) -> None:
+        self.miss_in_their_package("guarded")
+        self.workspace_seconds = 1000
+        waits = "not tested against the workspace, missed by its own package: guarded.rs:1:1"
+        for tested in (["guarded", "a", "b"], [], []):
+            status, output = self.step()
+            self.assertEqual((status, self.tested), (0, tested), output)
+            self.assertIn(waits, output)
+            self.assertNotIn("survived rust/guarded.rs", output)
+        self.workspace_seconds = 0
+        status, output = self.step()
+        self.assertEqual((status, self.tested), (1, ["guarded in workspace"]), output)
+        self.assertIn("BLOCKS rust/guarded.rs:1", output)
 
     def test_the_typescript_step_mutates_kernel_files_first(self) -> None:
         self.changes = {"demo": {"src/view.ts": [(1, 2)], "src/kernels/fee.ts": [(3, 3)]}}

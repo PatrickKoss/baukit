@@ -55,7 +55,21 @@ fn run(options: &Options, log: &mut impl Write) -> Result<(), TwinDiffError> {
     let root = repository_root();
     check::<Hlc>(&root, options, log)?;
     check::<PullWindow>(&root, options, log)?;
-    check::<ErasureReceipt>(&root, options, log)
+    check::<ErasureReceipt>(&root, options, log)?;
+    report_count(3 * options.cases).map_err(TwinDiffError::Io)
+}
+
+/// Tells the gate step how many cases ran. Outside a gate step it does nothing.
+fn report_count(cases: usize) -> Result<(), String> {
+    let Some(path) = std::env::var_os("BAUKIT_GATE_COUNTS") else {
+        return Ok(());
+    };
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .and_then(|mut file| writeln!(file, "checked {cases} random cases"))
+        .map_err(|error| format!("cannot write the count: {error}"))
 }
 
 fn main() -> ExitCode {

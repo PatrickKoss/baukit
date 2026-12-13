@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from process_runner import run_process
+from step_count import note
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "rust" / "migrations.toml"
@@ -196,6 +197,7 @@ def double_apply(plan: Plan) -> int:
             errors.append("the second run changed the schema")
     for error in errors:
         print(f"ERROR: {error}", file=sys.stderr)
+    note(f"checked {len(files)} migrations")
     print(f"check-migrations: applied {len(files)} migrations, reran {len(reruns)} new ones")
     return 1 if errors else 0
 

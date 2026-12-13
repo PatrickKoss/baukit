@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 import tempfile
@@ -705,6 +706,10 @@ def main(argv: list[str] | None = None, run: Runner = run_ci_policies.run_comman
             return 1
         tally, problems = apply_policies(inputs, args.ci_policies, run, Path(work))
     print(tally.table())
+    applied = sum(counter.total() for counter in tally.counts.values())
+    if counts := os.environ.get("BAUKIT_GATE_COUNTS"):
+        with Path(counts).open("a", encoding="utf-8") as output:
+            output.write(f"checked {applied} policy results\n")
     if args.report:
         write_report(args.report, tally)
     if args.policy_report:

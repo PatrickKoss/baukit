@@ -183,6 +183,14 @@ crates and packages your product uses.
     `platform-purge` binary is now `purge`, and a product without a worker enables `maintenance` in the chart.
     `baukit check` fails for an expiring table without a purge. See
     [maintenance-purges.md](maintenance-purges.md).
+38. Strict products: every gate step reports how much it checked, and one that checked nothing fails. Copy
+    the gate scripts, list the steps that are empty on purpose under `[quality.allow_empty]`, and report a
+    count from your own steps. See [gate-step-counts.md](gate-step-counts.md).
+39. Strict products: the new gate step `test-inventory` fails on a test file that no step runs. See
+    [test-inventory.md](test-inventory.md).
+40. Web products: browsers behind `scripts/with-loopback-network.sh` count as online. Copy the script and
+    its test, and remove overrides of `navigator.onLine` from the specs. A page that polls only while online
+    now sends those requests, so stub them. The script exits 69 on a kernel without the veth interface type.
 
 ## Upgrading 0.34 to the next release
 

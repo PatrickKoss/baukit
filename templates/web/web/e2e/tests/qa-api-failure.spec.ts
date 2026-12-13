@@ -134,7 +134,7 @@ async function expectRecovery(
  * using it has to bring the page back. The app may retry on its own first, so the call keeps
  * failing until the error is on screen.
  */
-test.describe('API failure @logic', () => {
+test.describe('API failure', () => {
   for (const route of qaConfig.routes) {
     for (const fault of FAULTS) {
       test(`${route.name} recovers from ${fault} of each call`, async ({ browser }) => {

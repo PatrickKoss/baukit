@@ -18,6 +18,10 @@ mkdir -p "$target/cli"
 FAKE_UV = '#!/bin/sh\nprintf \'%s\\n\' "$*" > "$UV_ARGS"\n'
 
 
+# The gate's counting functions without a report, for a step body that runs on its own.
+COUNT_STUBS = 'count() { :; }\ncounted() { "$@"; }\n'
+
+
 def gate_function(name):
     match = re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", GATE.read_text(), re.M | re.S)
     assert match, f"{name} is missing from the strict gate"
@@ -40,7 +44,11 @@ class DeployValuesPythonTests(unittest.TestCase):
             (bin_dir / "uv").chmod(0o755)
             args_file = root / "args"
             result = run_process(
-                ["sh", "-c", deploy_values_python() + "deploy_values_python check.py . chart"],
+                [
+                    "sh",
+                    "-c",
+                    COUNT_STUBS + deploy_values_python() + "deploy_values_python check.py . chart",
+                ],
                 capture_output=True,
                 text=True,
                 check=False,
@@ -135,6 +143,7 @@ class NativeLintTests(unittest.TestCase):
         run_process(["git", "init", "--quiet"], cwd=root, check=True)
         script = (
             "set -eu\nuse_baukit_root() { baukit_root=$PWD/baukit; }\n"
+            + COUNT_STUBS
             + gate_function("kotlin_files")
             + gate_function("step_native_lint")
             + "step_native_lint"

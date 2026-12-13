@@ -33,6 +33,7 @@ from types import ModuleType
 
 import yaml
 from process_runner import run_process
+from step_count import note
 
 VALUES_CHECK = Path(__file__).resolve().parent / "check-deploy-values.py"
 EXTERNAL_RELEASE_FLAG = "--external-release"
@@ -334,6 +335,12 @@ def check(root: Path, chart: Path, binaries: Path, external_release: bool) -> tu
     return total, errors
 
 
+def process_count(total: int) -> str:
+    if total == 0:
+        return "empty another repository holds the release"
+    return f"checked {total} processes"
+
+
 def main(argv: list[str]) -> int:
     external_release = EXTERNAL_RELEASE_FLAG in argv
     arguments = [argument for argument in argv[1:] if argument != EXTERNAL_RELEASE_FLAG]
@@ -348,6 +355,7 @@ def main(argv: list[str]) -> int:
     for error in errors:
         print(f"deploy config: {error}", file=sys.stderr)
     if not errors:
+        note(process_count(total))
         print(f"deploy config: {total} processes load the configuration of their overlay")
     return 1 if errors else 0
 

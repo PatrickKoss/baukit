@@ -8,6 +8,8 @@
 - `baukit check maintenance` fails when a migration creates a table whose rows expire and no code purges it. `[maintenance.unpurged-tables]` in `baukit-check.toml` keeps a table, with a reason. See `docs/migrations/maintenance-purges.md`.
 - Breaking: `baukit check security` requires a call of `assert_subject_erased` in a product with sign-in.
 - Breaking: new backends purge every expiring table in one daily run, in the worker or through the `purge` binary and the chart's `maintenance` CronJob. `purge` replaces `platform-purge`.
+- `[quality.allow_empty]` in `baukit.toml` names the gate steps that may check nothing, each with a reason. New strict products get the entries of their empty steps, and `baukit doctor` reports a name that is no gate step.
+- `baukit doctor` expects the gate scripts `gate_counts.py`, `step_count.py` and `test-inventory.py` with their tests.
 - Generated mobile products check the Mac in `make qa-ios-setup`, boot the Simulator with Xcode 27, and fail `make e2e-ios` when the app crashed or a flow failed.
 - Generated iOS apps start when Xcode 27 builds them. Before, iOS 27 ended them at launch, because Expo 57 leaves the UIKit scene life cycle off by default.
 - The `rust-raw-net-client` finding names `baukit_egress::GuardedGrpcChannel` for gRPC over TCP. The note alone changed.

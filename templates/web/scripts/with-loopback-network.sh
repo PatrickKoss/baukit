@@ -11,4 +11,20 @@ if ! unshare --user --map-root-user --net true 2>/dev/null; then
   exit 69
 fi
 
-exec unshare --user --map-root-user --net sh -c 'ip link set lo up && exec "$@"' with-loopback-network "$@"
+exec unshare --user --map-root-user --net sh -c '
+  set -e
+  ip link set lo up
+  if ! ip link add online0 type veth peer name online1; then
+    echo "with-loopback-network.sh: the kernel cannot create a veth interface; load the veth module" >&2
+    exit 69
+  fi
+  ip link set online0 addrgenmode none
+  ip link set online1 addrgenmode none
+  ip link set online1 up
+  ip link set online0 up
+  ip address add 192.0.2.1/32 dev online0
+  ip route add default dev online0
+  ip route add unreachable 0.0.0.0/1
+  ip route add unreachable 128.0.0.0/1
+  exec "$@"
+' with-loopback-network "$@"

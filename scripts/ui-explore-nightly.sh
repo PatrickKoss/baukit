@@ -4,6 +4,10 @@
 # Traces land in .ci-gate/ui-explore/<product>/.
 set -euo pipefail
 
+# The fixtures' own gate scripts must not write into this step's counts.
+counts_file=${BAUKIT_GATE_COUNTS:-}
+unset BAUKIT_GATE_COUNTS
+
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
 export CI=true PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$repo_root/typescript/.playwright-browsers}"
@@ -44,3 +48,4 @@ if ((${#failed[@]})); then
     echo "ui-explore-nightly: failed in ${failed[*]}; the traces are in $reports" >&2
     exit 1
 fi
+[[ -z "$counts_file" ]] || echo "checked 2 products" >>"$counts_file"

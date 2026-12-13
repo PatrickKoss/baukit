@@ -201,6 +201,18 @@ class DeployConfigTest(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("no binary migrate", stderr)
 
+    def test_the_gate_learns_how_many_processes_were_checked(self) -> None:
+        product = Product(self.directory)
+        counts = Path(self.directory) / "counts"
+        with unittest.mock.patch.dict("os.environ", {"BAUKIT_GATE_COUNTS": str(counts)}):
+            self.assertEqual(product.check(), (0, ""))
+            (product.root / "deploy/gitops/testing/kustomization.yaml").unlink()
+            self.assertEqual(product.check("--external-release"), (0, ""))
+        self.assertEqual(
+            counts.read_text().splitlines(),
+            ["checked 3 processes", "empty another repository holds the release"],
+        )
+
     def test_a_product_without_overlays_passes_only_with_an_external_release(self) -> None:
         product = Product(self.directory)
         (product.root / "deploy/gitops/testing/kustomization.yaml").unlink()

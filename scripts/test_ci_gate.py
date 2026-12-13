@@ -184,7 +184,7 @@ class CiGateTests(unittest.TestCase):
         order = [step.name for step in listed_steps() if step.lane == "ts"]
         self.assertLess(order.index("fixture-ts-packages"), order.index("ts-check"))
         self.assertIn(
-            "step_fixture_ts_packages() { scripts/build-fixture-ts-packages.sh; }",
+            "step_fixture_ts_packages() {\n  scripts/build-fixture-ts-packages.sh\n",
             GATE_SCRIPT.read_text(),
         )
 
@@ -223,8 +223,8 @@ class CiGateTests(unittest.TestCase):
         self.assertEqual(cli_lane[0], "fixture-cli")
         text = GATE_SCRIPT.read_text()
         self.assertIn(
-            "step_fixture_cli() { cargo build --manifest-path cli/Cargo.toml --bin baukit "
-            "--target-dir cli/target; }",
+            "step_fixture_cli() {\n  cargo build --manifest-path cli/Cargo.toml --bin baukit "
+            "--target-dir cli/target\n",
             text,
         )
         run_fixture = re.search(
@@ -251,7 +251,7 @@ class CiGateTests(unittest.TestCase):
         self.assertIn("step_platform_e2e() {\n", text)
         self.assertIn(
             "--only chainsaw,flux,helm,k3d,kubectl,kustomize,tla2tools\n"
-            "  ./deploy/platform/e2e/run.sh\n}",
+            "  ./deploy/platform/e2e/run.sh\n",
             text,
         )
 

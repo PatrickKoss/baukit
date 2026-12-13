@@ -19,6 +19,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from step_count import note
+
 COVERAGE_KINDS = ("sometimes", "reachable")
 TEST_MODULE = "#[cfg(test)]"
 ID_ARGUMENT = {"always": 1, "sometimes": 1, "reachable": 0, "unreachable": 0}
@@ -183,6 +185,7 @@ def main(argv: list[str]) -> int:
         print(f"assertion-coverage: {problem}", file=sys.stderr)
     if found:
         return 1
+    note(f"checked {len(declared)} assertion declarations")
     print(
         f"assertion-coverage: {len(declared)} sometimes!/reachable! declarations held, "
         f"{len(seen)} outcomes read"

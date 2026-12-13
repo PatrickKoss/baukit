@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from process_runner import run_process
+from step_count import note
 
 ROOT = Path(__file__).resolve().parents[1]
 WORK_DIR_NAME = ".release-diff"
@@ -581,6 +582,12 @@ def run(args: argparse.Namespace) -> int:
     report = format_report(tag, results, skipped, changes)
     Path(args.report).write_text(report, encoding="utf-8")
     print(report)
+    if results:
+        note(f"checked {len(results)} wire formats")
+    if skipped:
+        note(f"skipped {len(skipped)} formats whose vectors did not change")
+    if changes is not None:
+        note("checked 1 generated fixture trees")
     unannounced = [
         result.wire_format.name for result in results if result.broken and not result.announced
     ]

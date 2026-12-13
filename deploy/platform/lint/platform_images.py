@@ -8,6 +8,7 @@ import binascii
 import datetime
 import itertools
 import json
+import os
 import re
 import subprocess
 import sys
@@ -366,6 +367,9 @@ def main(argv: list[str] | None = None, run: Runner = run_command) -> int:
         if not images:
             raise ScanError(f"no container images found under {args.rendered}")
         print(f"==> {len(images)} images", flush=True)
+        if counts := os.environ.get("BAUKIT_GATE_COUNTS"):
+            with Path(counts).open("a", encoding="utf-8") as output:
+                output.write(f"checked {len(images)} images\n")
         cache = run_cache(args.cache, args.work)
         image_findings, image_known = scan_images(images, cache, run, args.trivy_config)
         stage = args.work / "dockerfiles"

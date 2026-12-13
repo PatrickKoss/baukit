@@ -172,6 +172,7 @@ jobs:
         with:
           persist-credentials: false
       - run: scripts/ci-gate.sh --step docs-links
+      - run: scripts/ci-gate.sh --step test-inventory
 
   supply-chain:
     name: Supply chain and script lint

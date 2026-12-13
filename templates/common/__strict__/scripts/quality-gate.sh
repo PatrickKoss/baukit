@@ -123,6 +123,11 @@ use_base_revision() {
 }
 
 gate_mode=${BAUKIT_GATE_MODE:-full}
+gate_log_dir=${BAUKIT_GATE_LOG_DIR:-.quality-gate}
+case $gate_log_dir in
+  /*) ;;
+  *) gate_log_dir=$repository_root/$gate_log_dir ;;
+esac
 {% if context.backend or context.mobile %}workers=${BAUKIT_GATE_WORKERS:-2}
 {% endif %}{% if context.web or context.pwa %}PLAYWRIGHT_BROWSERS_PATH=${PLAYWRIGHT_BROWSERS_PATH:-${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright}
 case $PLAYWRIGHT_BROWSERS_PATH in
@@ -131,6 +136,28 @@ case $PLAYWRIGHT_BROWSERS_PATH in
 esac
 export PLAYWRIGHT_BROWSERS_PATH
 {% endif %}{% if context.web or context.mobile %}pnpm_package=$(python3 -c 'import json; print(json.load(open("{{ "web" if context.web else "mobile" }}/package.json"))["packageManager"].split("+")[0])')
+{% endif %}
+# Every step reports what it checked through `count`, or runs a script under `counted` that reports
+# it. A step with no report, or one that checked nothing, fails in gate_counts.py finish. The file's
+# path stays out of the steps' environment, so a gate script that a test runs cannot write to it.
+count() { BAUKIT_GATE_COUNTS=$counts_file python3 scripts/gate_counts.py "$@"; }
+counted() { BAUKIT_GATE_COUNTS=$counts_file "$@"; }
+run_counted_step() {
+  counts_file=$gate_log_dir/counts/$1
+  mkdir -p "$gate_log_dir/counts"
+  rm -f "$counts_file" "$counts_file.json"
+  "step_$(printf %s "$1" | tr - _)"
+  count finish "$1" baukit.toml
+}
+{% if context.web or context.mobile or (context.backend and context.auth_enabled) %}
+# Runs a `node --test` command and counts its tests. $1 names the report.
+run_node_tests() {
+  node_report=$gate_log_dir/counts/$1.xml
+  shift
+  rm -f "$node_report"
+  NODE_OPTIONS="--test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=\"$node_report\"" "$@"
+  count junit "$node_report"
+}
 {% endif %}
 require_node_modules() {
   [ -d "$1/node_modules" ] && return 0
@@ -151,6 +178,7 @@ list_steps() {
 rust-fmt fast - always -
 migrations fast - always -
 {% endif %}scripts-tests fast - always -
+test-inventory fast - always -
 markdown-links fast - always -
 preflight fast - always -
 baukit-doctor fast - always -
@@ -213,34 +241,46 @@ android-e2e mobile android-boot selected -
 }
 
 step_scripts_tests() {
-  python3 scripts/reconcile-env.test.py
-  python3 scripts/lockfiles.test.py
-  python3 scripts/repo-lint.test.py
-  python3 scripts/rust-toolchain-pin.test.py
-  python3 scripts/osv-resolved-lock.test.py
-  python3 scripts/process_runner.test.py
-  python3 scripts/check-markdown-links.test.py
-  python3 scripts/gate.test.py
-  python3 scripts/gate_disk.test.py
-  python3 scripts/gate_admission.test.py
-  python3 scripts/gate_sched.test.py
-  python3 scripts/gate_host.test.py
-  python3 scripts/gate_main_branch.test.py
-  python3 scripts/gate_locks.test.py
-  python3 scripts/gate_results.test.py
-  python3 scripts/gate_timing.test.py
-{% if context.backend %}  python3 scripts/mutants.test.py
-  python3 scripts/contract-breaking.test.py
-{% endif %}{% if context.web %}  python3 scripts/with-loopback-network.test.py
-  python3 scripts/web-image-entrypoint.test.py
+  set -- scripts/reconcile-env.test.py \
+    scripts/lockfiles.test.py \
+    scripts/repo-lint.test.py \
+    scripts/rust-toolchain-pin.test.py \
+    scripts/osv-resolved-lock.test.py \
+    scripts/process_runner.test.py \
+    scripts/check-markdown-links.test.py \
+    scripts/gate.test.py \
+    scripts/gate_disk.test.py \
+    scripts/gate_admission.test.py \
+    scripts/gate_sched.test.py \
+    scripts/gate_host.test.py \
+    scripts/gate_main_branch.test.py \
+    scripts/gate_locks.test.py \
+    scripts/gate_results.test.py \
+    scripts/gate_timing.test.py \
+    scripts/gate_counts.test.py \
+    scripts/step_count.test.py \
+    scripts/test-inventory.test.py
+{% if context.backend %}  set -- "$@" scripts/mutants.test.py \
+    scripts/contract-breaking.test.py
+{% endif %}{% if context.backend and not context.gitops.external_release %}  set -- "$@" scripts/gitops-pins.test.py \
+    scripts/release-dry-run.test.py
+{% endif %}{% if context.web %}  set -- "$@" scripts/with-loopback-network.test.py \
+    scripts/web-image-entrypoint.test.py
+{% endif %}  count tests "$@"
+{% if context.backend and context.auth_enabled %}  count discover scripts/tests 'test_*.py'
+  run_node_tests keycloak-theme node --test scripts/tests/keycloak_accessibility.test.mjs \
+    scripts/tests/keycloak_theme_preferences.test.mjs
 {% endif %}}
 
+step_test_inventory() { counted python3 scripts/test-inventory.py; }
+
 step_markdown_links() {
-  python3 scripts/check-markdown-links.py README.md CLAUDE.md AGENTS.md docs
+  counted python3 scripts/check-markdown-links.py README.md CLAUDE.md AGENTS.md docs
 }
 
 step_preflight() {
   sh scripts/preflight.sh
+  count uncounted "checks that the tools and ports of this machine are ready"
 }
 
 run_baukit_cli() {
@@ -252,7 +292,8 @@ step_baukit_doctor() {
   use_baukit_root
   run_baukit_cli doctor
 {% if context.web %}  run_baukit_cli generate dockerfile --check
-{% endif %}}
+{% endif %}  count uncounted "baukit doctor prints its checks as text"
+}
 
 step_baukit_check() {
   use_baukit_root
@@ -260,8 +301,9 @@ step_baukit_check() {
   if [ -f deploy/values.yaml ] || [ -d deploy/gitops ]; then
     BAUKIT_TOOLS_DIR=$deploy_tools "$baukit_root/scripts/install-deploy-tools.sh" --only helm,kustomize,kyverno
   fi
-  PATH="$deploy_tools/bin:$PATH" BAUKIT_ROOT=$baukit_root run_baukit_cli \
-    check agent-docs file-size suppressions lints patterns operability observability template-files fuzz-lockfile security security-txt policy trace-build proofs data-inventory maintenance compliance runbooks --root .
+  set -- agent-docs file-size suppressions lints patterns operability observability template-files fuzz-lockfile security security-txt policy trace-build proofs data-inventory maintenance compliance runbooks
+  PATH="$deploy_tools/bin:$PATH" BAUKIT_ROOT=$baukit_root run_baukit_cli check "$@" --root .
+  count checked "$#" rules
 }
 
 step_models() {
@@ -270,26 +312,27 @@ step_models() {
   export BAUKIT_TOOLS_DIR
   run_baukit_cli models check
   run_baukit_cli models trace
+  count files "model configurations" 'models/*.cfg'
 }
 
 step_models_inductive() {
-  sh scripts/models-inductive.sh
+  counted sh scripts/models-inductive.sh
 }
 
 step_workflow_lint() {
-  sh scripts/repo-lint.sh workflow-lint
+  counted sh scripts/repo-lint.sh workflow-lint
 }
 
 step_secret_scan() {
-  sh scripts/repo-lint.sh secret-scan
+  counted sh scripts/repo-lint.sh secret-scan
 }
 
 step_osv() {
-  sh scripts/repo-lint.sh osv
+  counted sh scripts/repo-lint.sh osv
 }
 
 step_cargo_deny() {
-  sh scripts/repo-lint.sh deny
+  counted sh scripts/repo-lint.sh deny
 }
 
 step_deploy_values() {
@@ -315,27 +358,28 @@ install_render_tools() {
 
 deploy_values_python() {
   if [ -f pyproject.toml ] && [ -f uv.lock ]; then
-    uv run --locked --project . python3 "$@"
+    counted uv run --locked --project . python3 "$@"
   else
-    uv run --no-project --with PyYAML==6.0.3 python3 "$@"
+    counted uv run --no-project --with PyYAML==6.0.3 python3 "$@"
   fi
 }
 
 step_python_lint() {
-  sh scripts/repo-lint.sh python-lint
+  counted sh scripts/repo-lint.sh python-lint
 }
 
 step_shell_lint() {
-  sh scripts/repo-lint.sh shell-lint
+  counted sh scripts/repo-lint.sh shell-lint
 }
 
 step_metric_names() {
   if [ ! -f deploy/observability/product-metrics.txt ]; then
     echo "quality gate: no deploy/observability/product-metrics.txt"
+    count checked 0 product metrics
     return
   fi
   use_baukit_root
-  python3 "$baukit_root/deploy/observability/lint/check-metric-names.py" \
+  counted python3 "$baukit_root/deploy/observability/lint/check-metric-names.py" \
     --observability-root deploy/observability \
     --allowlist deploy/observability/product-metrics.txt \
     --runbooks docs/runbooks --require-used
@@ -346,15 +390,17 @@ step_full_stack_e2e() {
     echo "quality gate: full_stack_e2e requires scripts/full-stack-e2e.sh" >&2
     exit 2
   }
-  sh scripts/full-stack-e2e.sh
+  counted sh scripts/full-stack-e2e.sh
 }
 {% if context.backend %}
 step_rust_fmt() {
   cargo fmt --manifest-path backend/Cargo.toml --all --check
+  count cargo-targets backend/Cargo.toml
 }
 
 step_rust_clippy() {
   cargo clippy --manifest-path backend/Cargo.toml --all-targets -- -D warnings
+  count cargo-targets backend/Cargo.toml
 }
 
 step_rust_msrv() {
@@ -369,6 +415,7 @@ print(match.group(1))
 PY
 )
   cargo "+$rust_version" check --manifest-path backend/Cargo.toml --workspace --all-targets --locked
+  count cargo-targets backend/Cargo.toml
 }
 
 test_postgres_image="postgres:18.7-alpine@sha256:b6972e1115a4ff8eba5d7f7d19184926d1e16d7d1136ae1e1a7ebf286da0f015"
@@ -412,8 +459,16 @@ start_test_postgres() {
   export BAUKIT_TEST_POSTGRES_SERVER_URL
 }
 
+use_nextest_report() {
+  nextest_report=$gate_log_dir/counts/nextest.xml
+  nextest_config=$gate_log_dir/counts/nextest.toml
+  rm -f "$nextest_report"
+  printf '[profile.default.junit]\npath = "%s"\n' "$nextest_report" >"$nextest_config"
+}
+
 step_rust_tests() {
   start_test_postgres
+  use_nextest_report
   if [ "$gate_mode" = affected ]; then
     set --
     for package in ${BAUKIT_GATE_RUST_PACKAGES:-}; do
@@ -423,13 +478,17 @@ step_rust_tests() {
       set -- --workspace
     fi
     cargo nextest run --manifest-path backend/Cargo.toml "$@" --all-targets \
-      --run-ignored all --no-fail-fast --test-threads "$workers"
+      --run-ignored all --no-fail-fast --test-threads "$workers" \
+      --tool-config-file "baukit:$nextest_config"
+    count junit "$nextest_report"
     return
   fi
   coverage_lines=$(manifest_value quality.backend_coverage_lines)
   cargo llvm-cov nextest --manifest-path backend/Cargo.toml --workspace --all-targets \
     --fail-under-lines "$coverage_lines" --ignore-filename-regex 'src/bin/' \
-    --run-ignored all --no-fail-fast --test-threads "$workers"
+    --run-ignored all --no-fail-fast --test-threads "$workers" \
+    --tool-config-file "baukit:$nextest_config"
+  count junit "$nextest_report"
   cargo llvm-cov report --manifest-path backend/Cargo.toml \
     --ignore-filename-regex 'src/bin/' --html
   mkdir -p backend/target/llvm-cov
@@ -440,6 +499,7 @@ step_rust_tests() {
 
 step_rust_doctests() {
   cargo test --manifest-path backend/Cargo.toml --workspace --doc
+  count cargo-tests backend/Cargo.toml --workspace --doc
 }
 
 # Fails on a backend/fuzz/budgets.txt line whose target does not exist or whose seconds are not a positive integer.
@@ -557,6 +617,7 @@ step_fuzz() {
       exit 1
     fi
   )
+  find "$fuzz_state" -name '*.passed' | count lines fuzz targets
 }
 
 kani_version=0.68.0
@@ -590,7 +651,7 @@ verify_kani_crate() {
   ) >"$kani_log" 2>&1 || status=$?
   cat "$kani_log"
   [ "$status" -eq 0 ] || return "$status"
-  python3 "$baukit_root/scripts/list-proofs.py" --root backend --kani-log "$1" "$kani_log"
+  counted python3 "$baukit_root/scripts/list-proofs.py" --root backend --kani-log "$1" "$kani_log"
 }
 
 step_kani() {
@@ -606,6 +667,7 @@ step_kani() {
   done
   if [ "$#" -eq 0 ]; then
     echo "quality gate: no crate to verify with kani"
+    count empty "the change touches no crate with a proof"
     return 0
   fi
   use_baukit_root
@@ -619,36 +681,39 @@ step_kani() {
 step_proof_mutants() {
   if [ -z "$(kani_crates)" ]; then
     echo "quality gate: no proof to mutate"
+    count empty "no crate has a proof"
     return 0
   fi
   use_baukit_root
   use_kani
-  python3 "$baukit_root/scripts/proof-mutants.py" --root backend
+  counted python3 "$baukit_root/scripts/proof-mutants.py" --root backend
 }
 
 # mutants runs cargo-mutants on the branch diff when the estimate fits the budget and defers to the
 # nightly workflow otherwise. Without a nightly timing it tests what the budget allows. mutants-full is not in --list-steps: the nightly workflow runs it.
 step_mutants() {
   use_base_revision
-  python3 scripts/mutants.py diff --base "$base_revision"
+  counted python3 scripts/mutants.py diff --base "$base_revision"
 }
 
 step_mutants_full() {
-  python3 scripts/mutants.py full ${BAUKIT_MUTANTS_SHARD:+--shard "$BAUKIT_MUTANTS_SHARD"}
+  counted python3 scripts/mutants.py full ${BAUKIT_MUTANTS_SHARD:+--shard "$BAUKIT_MUTANTS_SHARD"}
 }
 
 step_contract_breaking() {
-  python3 scripts/contract-breaking.py
+  counted python3 scripts/contract-breaking.py
 }
 
 step_migrations() {
   sh scripts/check-migrations-immutable.test.sh
   if [ "$has_git_history" = false ]; then
     echo "quality gate: migration immutability has no history to compare"
+    count empty "the repository has no commit to compare with"
     return
   fi
   use_base_revision
   sh scripts/check-migrations-immutable.sh "$base_revision" HEAD
+  count files migrations 'backend/migrations/*.sql'
 }
 
 step_openapi() {
@@ -666,7 +731,7 @@ step_openapi() {
         if [ "$openapi_compatibility" = enforce ]; then
           set -- "$@" --enforce
         fi
-        python3 "$baukit_root/scripts/check-openapi-compatibility.py" "$@"
+        counted python3 "$baukit_root/scripts/check-openapi-compatibility.py" "$@"
       else
         echo "quality gate: OpenAPI compatibility has no history to compare"
       fi
@@ -700,11 +765,13 @@ step_openapi() {
       cmp "$consumer_snapshot/$consumer" "$consumer"
     fi
   done
+  manifest_value openapi.consumers | count lines generated API clients
 }
 
 step_images() {
   if [ ! -f backend/Dockerfile ]; then
     echo "quality gate: no backend/Dockerfile"
+    count checked 0 Dockerfiles
     return
   fi
   if [ "$(manifest_value dependencies.baukit.source)" = "path" ]; then
@@ -732,42 +799,56 @@ PY
   else
     sh scripts/docker.sh build -f backend/Dockerfile --build-arg BACKEND_CONTEXT=backend .
   fi
+  count checked 1 Dockerfiles
 }
 {% endif %}{% if context.web %}
 step_spec_purposes() {
   python3 scripts/gate.py check-specs web/e2e/tests
+  count files "Playwright specs" 'web/e2e/tests/*.spec.ts'
 }
 
 step_web_install() {
   corepack "$pnpm_package" --dir web install --frozen-lockfile
+  count uncounted "installs the dependencies"
 }
 
 step_web_build() {
   corepack "$pnpm_package" --dir web build
+  count uncounted "type checks and bundles the app"
 }
 
 step_web_lint() {
   corepack "$pnpm_package" --dir web lint
+  count files "TypeScript files" 'web/*.ts' 'web/*.tsx'
 }
 
 step_web_unit() {
+  run_node_tests web-scripts corepack "$pnpm_package" --dir web run test:scripts
+  vitest_report=$gate_log_dir/counts/vitest.xml
+  rm -f "$vitest_report"
   if [ "$gate_mode" = affected ]; then
-    corepack "$pnpm_package" --dir web exec vitest run --changed "$BAUKIT_GATE_BASE" --passWithNoTests
+    corepack "$pnpm_package" --dir web exec vitest run --changed "$BAUKIT_GATE_BASE" --passWithNoTests \
+      --reporter=default --reporter=junit --outputFile.junit="$vitest_report"
+    count --or-empty "no unit test depends on the change" junit "$vitest_report"
     return
   fi
-  corepack "$pnpm_package" --dir web run test:coverage
+  corepack "$pnpm_package" --dir web run test:coverage \
+    --reporter=default --reporter=junit --outputFile.junit="$vitest_report"
+  count junit "$vitest_report"
 }
 
 step_web_service_worker() {
   if [ "$(manifest_value capabilities.pwa)" != "true" ]; then
     echo "quality gate: capabilities.pwa is false"
+    count empty "capabilities.pwa is false"
     return
   fi
   corepack "$pnpm_package" --dir web run build:sw:check
+  count checked 1 service workers
 }
 
 {% if context.web and context.auth_enabled and not context.auth_oidc %}step_web_bundle() {
-  (cd web && node --test scripts/check-production-bundle.test.mjs)
+  run_node_tests web-bundle corepack "$pnpm_package" --dir web exec node --test scripts/check-production-bundle.test.mjs
   corepack "$pnpm_package" --dir web run check:bundle
 }
 
@@ -784,7 +865,7 @@ step_web_service_worker() {
 }
 
 # Chromium aborts module requests when the host adds or removes a network, so the hermetic
-# suites run in a loopback-only namespace. BAUKIT_E2E_NETWORK_ISOLATION=0 opts out on hosts
+# suites run in a namespace without a way out. BAUKIT_E2E_NETWORK_ISOLATION=0 opts out on hosts
 # without unprivileged user namespaces; without it the helper exits 69 there.
 run_on_loopback() {
   if [ "${BAUKIT_E2E_NETWORK_ISOLATION:-1}" = "0" ]; then
@@ -792,6 +873,14 @@ run_on_loopback() {
     return
   fi
   sh scripts/with-loopback-network.sh "$@"
+}
+
+use_playwright_report() {
+  playwright_report=$gate_log_dir/counts/$1.playwright.json
+  rm -f "$playwright_report"
+  PLAYWRIGHT_HTML_OPEN=never
+  PLAYWRIGHT_JSON_OUTPUT_FILE=$playwright_report
+  export PLAYWRIGHT_HTML_OPEN PLAYWRIGHT_JSON_OUTPUT_FILE
 }
 
 step_playwright() {
@@ -809,7 +898,13 @@ step_playwright() {
     E2E_WEBKIT_SKIP=$(critical_paths | paste -sd ',' -)
     export E2E_WEBKIT_SKIP
   fi
-  run_on_loopback corepack "$pnpm_package" --dir web exec playwright test "$@"
+  use_playwright_report playwright
+  run_on_loopback corepack "$pnpm_package" --dir web exec playwright test "$@" --reporter=line,html,json
+  if [ "$gate_mode" = affected ] && ! has_token web; then
+    count --or-empty "no spec depends on the change" playwright "$playwright_report"
+  else
+    count playwright "$playwright_report"
+  fi
   if [ -d web/e2e/screenshots ] && { [ "$gate_mode" != affected ] || has_token web || has_token web-e2e; }; then
     sh web/scripts/screenshots.sh
   fi
@@ -819,6 +914,7 @@ step_webkit_repeats() {
   critical=$(critical_paths)
   if [ -z "$critical" ]; then
     echo "quality gate: quality.critical_paths is empty"
+    count empty "quality.critical_paths is empty"
     return
   fi
   set --
@@ -826,31 +922,38 @@ step_webkit_repeats() {
     set -- "$@" "$critical_path"
   done
   set -- "$@" --project=webkit-desktop --project=mobile-safari \
-    --repeat-each "$(manifest_value quality.webkit_repeats)"
+    --repeat-each "$(manifest_value quality.webkit_repeats)" --reporter=line,html,json
+  use_playwright_report webkit-repeats
   webkit_config=$(manifest_value quality.webkit_config "")
   if [ -n "$webkit_config" ]; then
     E2E_ALL_PURPOSES=1 corepack "$pnpm_package" --dir web exec playwright test "$@" \
       --config "$webkit_config"
+    count playwright "$playwright_report"
     return
   fi
   run_on_loopback env E2E_ALL_PURPOSES=1 corepack "$pnpm_package" --dir web exec playwright test "$@" \
     --config e2e/playwright.config.ts
+  count playwright "$playwright_report"
 }
 {% endif %}{% if context.mobile %}
 step_mobile_install() {
   corepack "$pnpm_package" --dir mobile install --frozen-lockfile
+  count uncounted "installs the dependencies"
 }
 
 step_mobile_typecheck() {
   corepack "$pnpm_package" --dir mobile typecheck
+  count files "TypeScript files" 'mobile/*.ts' 'mobile/*.tsx'
 }
 
 step_mobile_lint() {
   corepack "$pnpm_package" --dir mobile lint
+  count files "TypeScript files" 'mobile/*.ts' 'mobile/*.tsx'
 }
 
 step_maestro_lint() {
   bash mobile/scripts/qa/maestro-lint.sh
+  count files "Maestro flows" 'mobile/.maestro*.yaml' 'mobile/.maestro*.yml' ':!*/config.y*ml'
 }
 
 # Prints the product's own Kotlin files. `expo prebuild` generates mobile/android.
@@ -862,6 +965,7 @@ step_native_lint() {
   kotlin_sources=$(kotlin_files)
   if [ -z "$kotlin_sources" ]; then
     echo "quality gate: no Kotlin sources outside mobile/android"
+    count checked 0 Kotlin files
     return
   fi
   use_baukit_root
@@ -872,55 +976,69 @@ step_native_lint() {
     | xargs -0 "$native_tools/bin/ktlint" --relative || native_status=1
   java -jar "$native_tools/bin/detekt" --build-upon-default-config \
     --input "$(printf '%s\n' "$kotlin_sources" | paste -s -d , -)" || native_status=1
+  printf '%s\n' "$kotlin_sources" | count lines Kotlin files
   return "$native_status"
 }
 
 step_expo_doctor() {
   # Expo API "expected" versions move with upstream releases and the release-age cooldown blocks following them.
   (cd mobile && EXPO_OFFLINE=1 corepack "$pnpm_package" dlx expo-doctor@1.20.5)
+  count uncounted "expo-doctor prints its checks as text"
 }
 
 step_mobile_unit() {
-  corepack "$pnpm_package" --dir mobile run test:scripts
+  count tests mobile/scripts/qa/test_android.py
+  run_node_tests mobile-scripts corepack "$pnpm_package" --dir mobile run test:scripts
+  jest_report=$gate_log_dir/counts/jest.json
+  rm -f "$jest_report"
   if [ "$gate_mode" = affected ]; then
     corepack "$pnpm_package" --dir mobile exec jest --changedSince="$BAUKIT_GATE_BASE" \
-      --maxWorkers="$workers" --passWithNoTests
+      --maxWorkers="$workers" --passWithNoTests --json --outputFile="$jest_report"
+    count --or-empty "no unit test depends on the change" jest "$jest_report"
     return
   fi
-  corepack "$pnpm_package" --dir mobile run test:coverage --maxWorkers="$workers"
+  corepack "$pnpm_package" --dir mobile run test:coverage --maxWorkers="$workers" \
+    --json --outputFile="$jest_report"
+  count jest "$jest_report"
 }
 {% if not context.web %}
 step_mobile_service_worker() {
   if [ "$(manifest_value capabilities.pwa)" != "true" ]; then
     echo "quality gate: capabilities.pwa is false"
+    count empty "capabilities.pwa is false"
     return
   fi
 {% if context.pwa %}  corepack "$pnpm_package" --dir mobile exec expo export --platform web --max-workers "$workers"
   corepack "$pnpm_package" --dir mobile run build:sw
 {% endif %}  corepack "$pnpm_package" --dir mobile run build:sw:check
+  count checked 1 service workers
 }
 {% endif %}
 {% if context.mobile and context.auth_enabled and not context.auth_oidc %}step_mobile_bundle() {
-  (cd mobile && node --test scripts/check-production-bundle.test.mjs)
+  run_node_tests mobile-bundle corepack "$pnpm_package" --dir mobile exec node --test scripts/check-production-bundle.test.mjs
   corepack "$pnpm_package" --dir mobile run check:bundle
 }
 
 {% endif %}step_ios_check() {
   CI=1 corepack "$pnpm_package" --dir mobile exec expo prebuild --clean --platform ios
   CI=1 corepack "$pnpm_package" --dir mobile exec expo export --platform ios --output-dir dist/ios-check --max-workers "$workers"
+  count uncounted "generates the iOS project and exports its bundle"
 }
 
 step_android_build() {
   bash mobile/scripts/qa/android-sdk.sh
   BAUKIT_QA_ASSEMBLE_DEBUG=1 BAUKIT_QA_GRADLE_WORKERS="$workers" bash mobile/scripts/qa/build-android.sh
+  count uncounted "builds the app"
 }
 
 step_android_boot() {
   BAUKIT_QA_HEADLESS=1 bash mobile/scripts/qa/android-env.sh boot
+  count uncounted "boots the emulator"
 }
 
 step_android_stop() {
   bash mobile/scripts/qa/android-env.sh stop
+  count uncounted "stops the emulator"
 }
 
 step_android_e2e() {
@@ -933,7 +1051,7 @@ step_android_e2e() {
     BAUKIT_QA_SKIP_BUILD=1 bash mobile/scripts/qa/android-env.sh prepare || status=$?
   fi
   if [ "$status" -eq 0 ]; then
-    bash mobile/scripts/qa/run-maestro.sh android || status=$?
+    counted bash mobile/scripts/qa/run-maestro.sh android || status=$?
   fi
   bash mobile/scripts/qa/android-env.sh stop || status=$?
   return "$status"
@@ -942,25 +1060,29 @@ step_android_e2e() {
 {% if context.web or context.mobile %}
 step_ts_format() {
   corepack "$pnpm_package" --dir {{ "web" if context.web else "mobile" }} exec baukit-format
+  count files "TypeScript files" '*.ts' '*.tsx'
 }
 
 step_ts_unused() {
 {% if context.web %}  corepack "$pnpm_package" --dir web exec knip --production --no-progress
 {% endif %}{% if context.mobile %}  corepack "$pnpm_package" --dir mobile exec knip --production --no-progress
-{% endif %}}
+{% endif %}  count files "TypeScript files" '*.ts' '*.tsx'
+}
 
 step_ts_duplicates() {
   if ! git rev-parse --verify HEAD >/dev/null 2>&1; then
     echo "quality gate: ts-duplicates has no history to compare"
+    count empty "the repository has no commit to compare with"
     return
   fi
   use_base_revision
   merge_base=$(git merge-base "$base_revision" HEAD)
-  python3 scripts/new-clones.py "$merge_base" {{ "web" if context.web else "mobile" }}/node_modules/.bin/jscpd{% if context.web and context.mobile %} --skip-isolated "web|mobile"{% endif %}
+  counted python3 scripts/new-clones.py "$merge_base" {{ "web" if context.web else "mobile" }}/node_modules/.bin/jscpd{% if context.web and context.mobile %} --skip-isolated "web|mobile"{% endif %}
 }
 
 step_lint_audit() {
   corepack "$pnpm_package" --dir {{ "web" if context.web else "mobile" }} exec baukit-lint-audit
+  count files "TypeScript files" '*.ts' '*.tsx'
 }
 
 {% endif %}if [ -f scripts/quality-gate.local.sh ]; then
@@ -987,7 +1109,7 @@ case "${1:-}" in
       exit 2
     }
     uncached_step_note "$2"
-    "$step_function"
+    run_counted_step "$2"
     ;;
   "" | --affected | --tier | --only | --plan | --no-cache)
     exec python3 scripts/gate.py run --script "sh scripts/quality-gate.sh" --settings baukit.toml \

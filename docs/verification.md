@@ -33,6 +33,16 @@ with `TLA2TOOLS_JAR`. [ADR 0027](adr/0027-verification-strategy.md) says which t
 
 A proof covers only what its harness or model states. Read the bounds column before relying on one.
 
+## Step counts and the test inventory
+
+Every step of `scripts/ci-gate.sh` reports what it checked through `count` or `counted` in
+`scripts/gate-count.sh`, and fails when it checked nothing. [Step counts](guide/quality-gates.md#step-counts)
+describes the rule. It is the same for this repository and for products.
+
+The step `test-inventory` maps each test file to its step through `scripts/test-inventory.toml`. A new test
+folder needs an entry there, and so does a template test that the fixture gate or a CLI test runs.
+`sh scripts/ci-gate.sh --step test-inventory` names the orphans.
+
 ## Twin differential tests
 
 `scripts/twin-diff` is a workspace crate that pairs Rust kernels with their TypeScript twins:
@@ -172,6 +182,14 @@ the features of another package would fail that build.
 mutant in code behind it is therefore never compiled, and cargo-mutants reports it as missed. When a
 mutant survives in a proof-guarded or `kernels/` file that has such code, the script tests that
 mutant again with the feature on, and the second result counts. It survives only when both runs miss it.
+
+Many crates are tested from the crates that use them. So the mutants that a package's own tests miss
+face the tests of every package in the workspace, in one more cargo-mutants call with the features
+of all packages on. cargo-mutants measures the test timeout of that call on those tests, so a slow
+workspace does not turn missed mutants into timeouts. Only a mutant that both calls miss survives.
+Within the budget of the `mutants` step these mutants go last. The step names each one it had no
+time for as `not tested against the workspace`, and the next run tests them. `cli/` is one
+package, so it has no second call.
 
 cargo-mutants runs in a copy of the repository under `<workspace>/target/mutants`, because tests
 read `fixtures/`, `models/` and `templates/` outside the Cargo workspace. The copy keeps symlinks

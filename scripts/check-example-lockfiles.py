@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 from process_runner import run_process
+from step_count import note
 
 
 def linked_examples(root: Path) -> list[Path]:
@@ -95,7 +96,8 @@ def main() -> None:
     )
     arguments = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
-    for directory in linked_examples(root):
+    examples = linked_examples(root)
+    for directory in examples:
         action = "Refreshing" if arguments.refresh else "Checking"
         print(f"{action} {directory.relative_to(root)}/pnpm-lock.yaml", flush=True)
         run_process(
@@ -113,6 +115,7 @@ def main() -> None:
     if arguments.refresh:
         return
     stale = stale_cargo_lockfiles(root)
+    note(f"checked {len(examples) + len(nested_cargo_manifests(root))} lockfiles")
     if stale:
         names = ", ".join(str(path) for path in stale)
         raise SystemExit(f"Stale Cargo.lock outside the rust workspace: {names}")

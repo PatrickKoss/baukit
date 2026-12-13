@@ -14,6 +14,7 @@ from fnmatch import fnmatch
 from pathlib import Path
 
 from process_runner import run_process
+from step_count import environment_without_counts, note
 
 DEFAULT_JOBS = 8
 TEST_REPORT_VARIABLE = "BAUKIT_GATE_TEST_REPORT_DIR"
@@ -41,7 +42,7 @@ def modules(start: Path, pattern: str, exclude: str | None) -> list[str]:
 
 
 def run_module(module: str, start: Path, tools_root: Path) -> ModuleResult:
-    environment = dict(os.environ)
+    environment = environment_without_counts()
     environment["PYTHONPATH"] = os.pathsep.join(
         filter(None, [str(start), environment.get("PYTHONPATH")])
     )
@@ -90,6 +91,7 @@ def report(results: list[ModuleResult], seconds: float) -> int:
         print(f"\n===== FAILED {result.module} (exit {result.returncode}) =====", file=sys.stderr)
         print(result.output, file=sys.stderr)
     tests = sum(result.tests for result in results)
+    note(f"checked {tests} tests")
     print(f"Ran {tests} tests in {len(results)} modules in {seconds:.1f}s", file=sys.stderr)
     if failed:
         names = ", ".join(result.module for result in failed)

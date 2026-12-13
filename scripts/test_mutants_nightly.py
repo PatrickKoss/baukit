@@ -174,5 +174,57 @@ class LeftOutFeatureTest(MutationRun):
             self.assertEqual((status, self.runs_with_the_feature()), (0, []))
 
 
+class WorkspaceTestsTest(MutationRun):
+    """A guarded mutant in `store` that the tests of `store` miss."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.write(f"rust/{KERNEL}", "fn f() {}\n")
+        self.missed = kernel_mutant(1)
+        self.list_mutants(rust=[self.missed, kernel_mutant(2), mutant("api")])
+        self.summaries("untraced", "MissedMutant")
+
+    def summaries(self, run: str, summary: str) -> None:
+        (self.state / f"{run}.json").write_text(json.dumps({self.missed["name"]: summary}))
+
+    def run_commands(self):
+        for command in (*COMMANDS, ("rust-diff", "--base", "HEAD", "--no-budget")):
+            with self.subTest(command=command):
+                shutil.rmtree(self.root / ".ci-gate", ignore_errors=True)
+                for name in ("runs", "tested"):
+                    (self.state / name).unlink(missing_ok=True)
+                yield self.step(*command)
+
+    def test_the_tests_of_another_package_catch_it(self) -> None:
+        self.summaries("workspace", "CaughtMutant")
+        for status, output in self.run_commands():
+            self.assertEqual(status, 0, output)
+            self.assertIn("0 survived", output)
+            tested = Counter((self.state / "tested").read_text().splitlines())
+            self.assertEqual(tested.pop(self.missed["name"]), 2)
+            self.assertEqual(set(tested.values()), {1})
+
+    def test_one_run_tests_with_the_features_of_every_package(self) -> None:
+        self.summaries("workspace", "CaughtMutant")
+        for _ in self.run_commands():
+            last = [run for run in self.runs() if run["package"] is None]
+            features = ["api/default", "api/postgres", "store/default", "store/postgres"]
+            self.assertEqual([sorted(run["features"]) for run in last], [features])
+
+    def test_a_mutant_that_every_package_misses_fails(self) -> None:
+        self.summaries("workspace", "MissedMutant")
+        for status, output in self.run_commands():
+            self.assertEqual(status, 1, output)
+            self.assertIn(f"BLOCKS rust/{KERNEL}:1", output)
+
+    def test_a_shard_without_time_for_it_names_it_and_is_not_covered(self) -> None:
+        (self.state / "hangs-workspace").touch()
+        status, output = self.step("rust-full", "--shard", "1", "--time-limit", "5")
+        self.assertEqual(status, 1, output)
+        self.assertIn(f"missed by its own package: {self.missed['name']}", output)
+        self.assertNotIn("BLOCKS", output)
+        self.assertIn("was cut off and does not count as covered", output)
+
+
 if __name__ == "__main__":
     unittest.main()

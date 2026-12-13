@@ -198,4 +198,7 @@ if [ -z "$traces" ]; then
     printf 'FAIL  no trace files found\n'
     exit 1
 fi
+if [ -n "${BAUKIT_GATE_COUNTS:-}" ]; then
+    echo "checked $(printf '%s\n' "$traces" | wc -l) traces" >>"$BAUKIT_GATE_COUNTS"
+fi
 printf '%s\n' "$traces" | xargs -P "$jobs" -I {} sh "$0" --one {}

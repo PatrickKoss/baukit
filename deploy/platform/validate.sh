@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# The tests below run these scripts themselves and must not write into this step's counts.
+counts_file=${BAUKIT_GATE_COUNTS:-}
+unset BAUKIT_GATE_COUNTS
+
 platform_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo_root=$(cd -- "$platform_dir/../.." && pwd)
 cache_dir="$platform_dir/.helm-cache"
@@ -715,4 +719,8 @@ fi
 
 printf 'Platform validation: %d bases, %d charts, %d overlays rendered; %d objects schema-checked.\n' \
   "$rendered_bases" "$rendered_charts" "$rendered_overlays" "$checked_objects"
+if [[ -n "$counts_file" ]]; then
+  printf 'checked %d renders\nchecked %d objects\n' \
+    "$((rendered_bases + rendered_charts + rendered_overlays))" "$checked_objects" >>"$counts_file"
+fi
 exit "$status"

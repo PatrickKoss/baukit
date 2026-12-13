@@ -97,7 +97,8 @@ fn mobile_unit_gate_step_runs_the_node_tests_in_both_modes() -> anyhow::Result<(
     fake_corepack(tools.path())?;
     for mode in ["full", "affected"] {
         let script = format!(
-            "set -eu\npnpm_package=pnpm workers=2 gate_mode={mode} BAUKIT_GATE_BASE=main\n{step}step_mobile_unit\n"
+            "set -eu\npnpm_package=pnpm workers=2 gate_mode={mode} BAUKIT_GATE_BASE=main gate_log_dir={}\ncount() {{ :; }}\nrun_node_tests() {{ shift; \"$@\"; }}\n{step}step_mobile_unit\n",
+            tools.path().display()
         );
         let output = Command::new("sh")
             .args(["-c", &script])

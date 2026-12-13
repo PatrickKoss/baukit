@@ -486,6 +486,7 @@ class ModelsStepTest(unittest.TestCase):
 FAKE_CARGO = """#!/bin/sh
 echo "$*" >> "$(dirname "$0")/calls"
 case "$*" in *"$FAILING_CARGO_ARGUMENT"*) exit 101 ;; esac
+[ "$1" != metadata ] || echo '{"packages": [{"targets": [{}]}]}'
 """
 
 

@@ -156,7 +156,9 @@ pub fn render_quality_extras(name: &str, capabilities: &Capabilities, strict: bo
         "\n[quality.gate_budget_minutes]\nfull = {}\naffected = {}\n\n{}\n[quality.affected]\n",
         budget.full,
         budget.affected,
-        mutants_budget::render_mutants_budget(capabilities) + &cache::render_cache(capabilities)
+        mutants_budget::render_mutants_budget(capabilities)
+            + &allow_empty::render_allow_empty(capabilities)
+            + &cache::render_cache(capabilities)
     ));
     for (glob, tokens) in default_affected(capabilities) {
         let list = tokens
@@ -295,10 +297,13 @@ fn known_tokens(capabilities: &Capabilities, quality: &QualityManifest) -> Vec<&
     let mut tokens = vec![
         "fast",
         "scripts-tests",
+        "test-inventory",
         "markdown-links",
         "preflight",
         "baukit-doctor",
         "baukit-check",
+        "models",
+        "models-inductive",
         "workflow-lint",
         "secret-scan",
         "osv",
@@ -505,6 +510,7 @@ pub fn validate(
         failures,
     );
     admission::validate_admission(&quality.admission, failures);
+    allow_empty::validate_allow_empty(quality, gate.map_or(&known, |gate| &gate.steps), failures);
     tiers::validate_tiers(quality, gate.map_or(&known, |gate| &gate.steps), failures);
     step_costs::validate_step_costs(quality, gate.map_or(&known, |gate| &gate.steps), failures);
     deploy_values::validate_deploy_glob(quality, capabilities, gate, failures);
@@ -535,6 +541,7 @@ pub fn validate(
 }
 
 mod admission;
+mod allow_empty;
 mod cache;
 mod ci;
 mod deploy_values;

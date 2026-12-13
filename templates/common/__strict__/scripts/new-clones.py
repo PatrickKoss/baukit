@@ -15,6 +15,7 @@ import tomllib
 from pathlib import Path
 
 from process_runner import run_process
+from step_count import note
 
 ADDED_SHARE = 0.5
 HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
@@ -134,7 +135,9 @@ def scan(base, jscpd, options):
         result = run_process(command, capture_output=True, text=True)
         if result.returncode != 0:
             sys.exit(f"new-clones: jscpd failed\n{result.stdout}{result.stderr}")
-        return json.loads((Path(output) / "jscpd-report.json").read_text())["duplicates"]
+        report = json.loads((Path(output) / "jscpd-report.json").read_text())
+        note(f"checked {report['statistics']['total']['sources']} source files")
+        return report["duplicates"]
 
 
 def text(clone):

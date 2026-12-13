@@ -1,0 +1,113 @@
+# The template owns this file. Put entries of your own into scripts/test-inventory.local.toml.
+gate = ["scripts/quality-gate.sh", "scripts/quality-gate.local.sh"]
+
+[[run]]
+step = "scripts-tests"
+files = ["scripts/**/*.test.{py,sh,mjs}"]
+evidence = ["{path}"]
+{% if context.backend %}
+[[run]]
+step = "migrations"
+files = ["scripts/check-migrations-immutable.test.sh"]
+evidence = ["{path}"]
+{% endif %}{% if context.auth_enabled and context.backend %}
+[[run]]
+step = "scripts-tests"
+files = ["scripts/tests/test_*.py"]
+evidence = ["count discover scripts/tests 'test_*.py'"]
+{% endif %}{% if context.backend %}
+[[rust]]
+step = "rust-tests"
+manifest = "backend/Cargo.toml"
+evidence = ["cargo llvm-cov nextest --manifest-path {manifest} --workspace --all-targets"]
+ignored = ["--run-ignored all"]
+{% endif %}{% if context.web %}
+[[run]]
+step = "web-unit"
+files = ["web/src/**/*.test.{ts,tsx}"]
+evidence = [
+  "--dir web run test:coverage",
+  { file = "web/package.json", text = '"test:coverage": "vitest run' },
+  { file = "web/vitest.config.ts", text = "'src/**/*.test.{ts,tsx}'" },
+]
+
+[[run]]
+step = "web-unit"
+files = ["web/csp/**/*.test.ts"]
+evidence = [
+  "--dir web run test:coverage",
+  { file = "web/package.json", text = '"test:coverage": "vitest run' },
+  { file = "web/vitest.config.ts", text = "'csp/**/*.test.ts'" },
+]
+
+[[run]]
+step = "web-unit"
+files = ["web/e2e/explore/*.test.ts"]
+evidence = [
+  "--dir web run test:coverage",
+  { file = "web/package.json", text = '"test:coverage": "vitest run' },
+  { file = "web/vitest.config.ts", text = "'e2e/explore/*.test.ts'" },
+]
+
+[[run]]
+step = "web-unit"
+files = ["web/e2e/stack/*.test.ts"]
+evidence = [
+  "--dir web run test:coverage",
+  { file = "web/package.json", text = '"test:coverage": "vitest run' },
+  { file = "web/vitest.config.ts", text = "'e2e/stack/*.test.ts'" },
+]
+
+[[run]]
+step = "web-unit"
+files = ["web/scripts/*.test.mjs"]
+evidence = ["--dir web run test:scripts", { file = "web/package.json", text = "scripts/{name}" }]
+
+[[run]]
+step = "playwright"
+files = ["web/e2e/tests/**/*.spec.ts"]
+evidence = [
+  "playwright test",
+  "--config e2e/playwright.config.ts",
+  { file = "web/e2e/playwright.config.ts", text = "testDir: './tests'" },
+]
+
+[[run]]
+step = "playwright"
+files = ["web/e2e/screenshots/*.spec.ts"]
+evidence = [
+  "sh web/scripts/screenshots.sh",
+  { file = "web/scripts/screenshots.sh", text = "--config e2e/playwright.screenshots.config.ts" },
+]
+{% endif %}{% if context.mobile %}
+[[run]]
+step = "mobile-unit"
+files = ["mobile/src/**/*.test.{ts,tsx}"]
+evidence = [
+  "--dir mobile run test:coverage",
+  { file = "mobile/package.json", text = '"test:coverage": "jest' },
+  { file = "mobile/jest.config.cjs", text = "<rootDir>/src/**/*.test.ts" },
+]
+
+[[run]]
+step = "mobile-unit"
+files = ["mobile/scripts/*.test.mjs"]
+evidence = ["--dir mobile run test:scripts", { file = "mobile/package.json", text = "scripts/{name}" }]
+
+[[run]]
+step = "mobile-unit"
+files = ["mobile/scripts/qa/test_android.py"]
+evidence = ["count tests {path}"]
+{% endif %}{% if context.backend and context.auth_enabled %}
+[[not_run]]
+files = ["scripts/keycloak-theme.browser.mjs", "scripts/test-keycloak-theme-patches.sh"]
+reason = "needs a running Keycloak per version; make keycloak-theme-browser-test runs it"
+{% endif %}{% if context.web and context.backend and context.auth_enabled %}
+[[not_run]]
+files = ["web/e2e/stack/*.spec.ts"]
+reason = "needs the running stack; quality.webkit_config or quality.full_stack_e2e can run it"
+
+[[not_run]]
+files = ["web/e2e/faults/*.spec.ts"]
+reason = "needs the faults that the trace project injects; web/README.md shows the command"
+{% endif %}

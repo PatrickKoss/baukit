@@ -109,6 +109,8 @@ const EXPECTED_COMMON_FILES: &[&str] = &[
     "scripts/osv-resolved-lock.test.py",
     "scripts/repo-lint.test.py",
     "scripts/rust-toolchain-pin.test.py",
+    "scripts/step_count.py",
+    "scripts/step_count.test.py",
     "docs/threat-model.md",
     "docs/README.md",
     "docs/adr/README.md",
@@ -120,6 +122,8 @@ const EXPECTED_STRICT_FILES: &[&str] = &[
     "scripts/gate.test.py",
     "scripts/gate_admission.py",
     "scripts/gate_admission.test.py",
+    "scripts/gate_counts.py",
+    "scripts/gate_counts.test.py",
     "scripts/gate_host.py",
     "scripts/gate_host.test.py",
     "scripts/gate_locks.py",
@@ -132,6 +136,9 @@ const EXPECTED_STRICT_FILES: &[&str] = &[
     "scripts/gate_sched.test.py",
     "scripts/gate_timing.py",
     "scripts/gate_timing.test.py",
+    "scripts/test-inventory.py",
+    "scripts/test-inventory.test.py",
+    "scripts/test-inventory.toml",
 ];
 
 const ENV_RECONCILIATION_FILES: &[&str] = &[

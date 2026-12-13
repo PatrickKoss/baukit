@@ -279,7 +279,9 @@ fn webkit_repeats_run_the_configured_suite_outside_the_loopback_namespace() -> R
     let path = fake_tools(
         &parent.path().join("bin"),
         &["corepack"],
-        "echo \"corepack $*\"\n",
+        "echo \"corepack $*\"\n\
+         echo '{\"stats\": {\"expected\": 6, \"unexpected\": 0, \"flaky\": 0, \"skipped\": 0}}' \
+         > \"$PLAYWRIGHT_JSON_OUTPUT_FILE\"\n",
     )?;
     fs::write(
         root.join("scripts/with-loopback-network.sh"),
@@ -296,11 +298,11 @@ fn webkit_repeats_run_the_configured_suite_outside_the_loopback_namespace() -> R
         )
     };
     let suite = "exec playwright test e2e/tests/qa-axe.spec.ts --project=webkit-desktop \
-                 --project=mobile-safari --repeat-each 3 --config";
+                 --project=mobile-safari --repeat-each 3 --reporter=line,html,json --config";
     let hermetic = repeats()?;
     assert!(hermetic.starts_with("loopback\n"), "{hermetic}");
     assert!(
-        hermetic.ends_with(&format!("{suite} e2e/playwright.config.ts\n")),
+        hermetic.contains(&format!("{suite} e2e/playwright.config.ts\n")),
         "{hermetic}"
     );
 
@@ -312,7 +314,7 @@ fn webkit_repeats_run_the_configured_suite_outside_the_loopback_namespace() -> R
     let stack = repeats()?;
     assert!(!stack.contains("loopback"), "{stack}");
     assert!(
-        stack.ends_with(&format!("{suite} {STACK_CONFIG}\n")),
+        stack.contains(&format!("{suite} {STACK_CONFIG}\n")),
         "{stack}"
     );
     Ok(())

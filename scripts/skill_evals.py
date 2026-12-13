@@ -24,6 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from process_runner import run_process
+from step_count import note
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ROOT / "agent-skills" / "skills"
@@ -217,6 +218,7 @@ def main() -> int:
             print("\n".join(f"    {line}" for line in output.splitlines()))
         else:
             print(f"ok   {label} ({case.alert}): {case.cause}")
+    note(f"checked {len(directories)} cases")
     print(f"{len(directories) - failed} of {len(directories)} cases name their planted cause")
     return 1 if failed else 0
 

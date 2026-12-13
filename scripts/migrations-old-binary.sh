@@ -17,12 +17,14 @@ print(" ".join(data.get("old_binary", {}).get("tests", [])))
 ')
 if [ -z "$tests" ]; then
   echo "migrations-old-binary: no old-binary tests listed in rust/migrations.toml; skipping"
+  [ -z "${BAUKIT_GATE_COUNTS:-}" ] || echo "skipped 1 old-binary check, rust/migrations.toml lists no tests" >>"$BAUKIT_GATE_COUNTS"
   exit 0
 fi
 
 previous=$(git describe --tags --abbrev=0 --match 'v*.*.*' HEAD^ 2>/dev/null || true)
 if [ -z "$previous" ]; then
   echo "migrations-old-binary: no earlier release tag; skipping"
+  [ -z "${BAUKIT_GATE_COUNTS:-}" ] || echo "skipped 1 old-binary check, no earlier release tag" >>"$BAUKIT_GATE_COUNTS"
   exit 0
 fi
 
@@ -52,4 +54,5 @@ for entry in $tests; do
   crate=${entry%%:*}
   target=${entry#*:}
   cargo test --manifest-path "$worktree/rust/Cargo.toml" -p "$crate" --test "$target" -- --include-ignored
+  [ -z "${BAUKIT_GATE_COUNTS:-}" ] || echo "checked 1 old-binary test targets" >>"$BAUKIT_GATE_COUNTS"
 done
