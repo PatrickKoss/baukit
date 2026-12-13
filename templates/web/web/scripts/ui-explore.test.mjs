@@ -134,13 +134,13 @@ async function assertNothingRuns() {
   await waitFor(() => !isRunning('vite') && !isRunning('chrome'));
 }
 
-test('a violation exits 2 and names the property, the trace and the replay command', async () => {
+test('a violation exits 2 and names the property, the trace and the inspect command', async () => {
   const run = await start({ FAKE_BOMBADIL: '2' });
 
   assert.equal(await run.exit, 2);
   assert.match(run.stderr, /violated noRawValues/);
   assert.match(run.stderr, /trace: .*web\/reports\/ui-explore\/trace/);
-  assert.match(run.stderr, /ui-explore\.mjs --replay reports\/ui-explore\/trace/);
+  assert.match(run.stderr, /bombadil browser inspect reports\/ui-explore\/trace/);
   await assertNothingRuns();
 });
 
@@ -202,16 +202,12 @@ test('stops Chrome on a host whose process list is longer than 1 MiB', async () 
   }
 });
 
-test('passes the time limit on, or replays a trace', async () => {
-  const explored = await start({ FAKE_BOMBADIL: '0' }, ['--time-limit', '5s']);
-  await explored.exit;
-  const args = () => readFileSync(join(product, 'web/bombadil.args'), 'utf8');
-  assert.match(args(), /--exit-on-violation --time-limit 5s/);
+test('passes the time limit on', async () => {
+  const run = await start({ FAKE_BOMBADIL: '0' }, ['--time-limit', '5s']);
+  await run.exit;
 
-  const replayed = await start({ FAKE_BOMBADIL: '0' }, ['--replay', '/tmp/found']);
-  await replayed.exit;
-  assert.match(args(), /--reproduce \/tmp\/found/);
-  assert.doesNotMatch(args(), /--time-limit/);
+  const args = readFileSync(join(product, 'web/bombadil.args'), 'utf8');
+  assert.match(args, /--exit-on-violation --time-limit 5s/);
 });
 
 test('a failed build or a server that does not start exits 1', async () => {

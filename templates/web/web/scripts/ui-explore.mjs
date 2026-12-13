@@ -15,7 +15,6 @@ const ISOLATED = 'BAUKIT_UI_EXPLORE_ISOLATED';
 const PORT = process.env.E2E_WEB_PORT ?? '4173';
 const ORIGIN = `http://localhost:${PORT}`;
 const TRACE = 'reports/ui-explore/trace';
-const REPLAY_TRACE = 'reports/ui-explore/replay';
 const SERVER_START_MS = 30_000;
 const POLL_MS = 100;
 const STOP_MS = Number(process.env.UI_EXPLORE_STOP_MS ?? 10_000);
@@ -28,7 +27,6 @@ const SIGNAL_EXIT_CODES = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
 const { values: options } = parseArgs({
   options: {
     'time-limit': { type: 'string', default: '60s' },
-    replay: { type: 'string' },
   },
 });
 
@@ -137,16 +135,13 @@ async function chromePath() {
   throw new Error('Chromium is missing; run `pnpm exec playwright install chromium` in web/');
 }
 
-function startBombadil(trace) {
-  mkdirSync(dirname(resolve(WEB, trace)), { recursive: true });
-  rmSync(resolve(WEB, trace), { force: true });
-  const mode =
-    options.replay === undefined
-      ? ['--exit-on-violation', '--time-limit', options['time-limit']]
-      : ['--reproduce', resolve(options.replay)];
+function startBombadil() {
+  mkdirSync(dirname(resolve(WEB, TRACE)), { recursive: true });
+  rmSync(resolve(WEB, TRACE), { force: true });
+  const mode = ['--exit-on-violation', '--time-limit', options['time-limit']];
   // The build pins every script with `integrity`, so instrumented scripts would not load.
   const browser = ['--headless', '--instrument-javascript='];
-  const target = ['--output-path', trace, ORIGIN, 'e2e/explore/spec.ts'];
+  const target = ['--output-path', TRACE, ORIGIN, 'e2e/explore/spec.ts'];
   return start(
     'node_modules/.bin/bombadil',
     ['browser', 'test', ...browser, ...mode, ...target],
@@ -154,14 +149,13 @@ function startBombadil(trace) {
   );
 }
 
-function reportViolation(properties, trace) {
+function reportViolation(properties) {
   console.error(`\nui-explore: violated ${[...properties].join(', ')}`);
-  console.error(`  trace:  ${resolve(WEB, trace)}`);
-  console.error(`  inspect: cd ${WEB} && pnpm exec bombadil browser inspect ${trace}`);
-  console.error(`  replay (can diverge): node scripts/ui-explore.mjs --replay ${trace}`);
+  console.error(`  trace:  ${resolve(WEB, TRACE)}`);
+  console.error(`  inspect: cd ${WEB} && pnpm exec bombadil browser inspect ${TRACE}`);
 }
 
-async function runBombadil(bombadil, trace) {
+async function runBombadil(bombadil) {
   const violated = new Set();
   let acted = false;
   let timedOut = false;
@@ -176,7 +170,7 @@ async function runBombadil(bombadil, trace) {
     timedOut ||= line.includes(FIRST_SCREENSHOT_TIMEOUT);
   });
   const code = await bombadil.closed;
-  if (code === VIOLATION) reportViolation(violated, trace);
+  if (code === VIOLATION) reportViolation(violated);
   return { code: code ?? 1, failedToStart: code === 1 && timedOut && !acted };
 }
 
@@ -191,10 +185,10 @@ async function explore() {
   let bombadil;
   let stopping = false;
   /** Bombadil waits 5 seconds for its first screenshot and does not retry. */
-  const runWithRestarts = async (trace) => {
+  const runWithRestarts = async () => {
     for (let restarts = 0; ; restarts += 1) {
-      bombadil = startBombadil(trace);
-      const { code, failedToStart } = await runBombadil(bombadil, trace);
+      bombadil = startBombadil();
+      const { code, failedToStart } = await runBombadil(bombadil);
       if (stopping || !failedToStart || restarts === MAX_RESTARTS) return code;
       stopProcessesUsing(temporary);
       console.error(
@@ -205,8 +199,7 @@ async function explore() {
   try {
     const started = await Promise.race([waitForServer(server), interrupted]);
     if (started !== undefined) return started;
-    const trace = options.replay === undefined ? TRACE : REPLAY_TRACE;
-    return await Promise.race([runWithRestarts(trace), interrupted]);
+    return await Promise.race([runWithRestarts(), interrupted]);
   } finally {
     stopping = true;
     if (bombadil !== undefined) await stopBombadil(bombadil);

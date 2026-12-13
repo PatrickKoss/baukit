@@ -69,7 +69,7 @@ Write the file extension in every relative import that `spec.ts` reaches. Bombad
 
 The first violation ends the run, and the target fails. The output lists every action up to the violation, names the property with the value that broke it, and gives the path of the trace. `bombadil browser inspect` opens the trace and shows each action with a screenshot. Read the finding, then write a Playwright spec that fails on it and commit that spec with the fix, because the next random run takes another path.
 
-The output also prints a replay command. A replay does the recorded actions again and stops with "reproduction and original test diverged" when the page offers other actions than before, for example because a dialog opened later. It can save you time, but do not count on it to show the violation again.
+Bombadil also prints a reproduce command of its own. That run can diverge from the first one, and its exit 0 does not mean that the violation is fixed.
 
 On Linux, the server and the browser run in a network namespace with only loopback. On macOS, or with `BAUKIT_E2E_NETWORK_ISOLATION=0`, Chrome also contacts Google hosts on its own.
 
@@ -78,6 +78,7 @@ Bombadil has these limits:
 - It has no build for Windows or for Macs with an Intel processor.
 - It stops its Chrome on Ctrl-C only ([issue 551](https://github.com/antithesishq/bombadil/issues/551)), so `ui-explore.mjs` stops Chrome after every other end.
 - Before the first action it waits 5 seconds for a screenshot of Chrome and [does not retry](https://github.com/antithesishq/bombadil/blob/v0.8.1/lib/bombadil-browser/src/browser.rs#L1557-L1568). `ui-explore.mjs` starts it again after that error, at most twice, and prints each restart. After the third failure the run exits 1 with Bombadil's message.
+- `bombadil browser inspect` listens on every network interface of your machine and asks for no login. Stop it when you are done.
 
 `.github/workflows/ui-explore.yml` runs 10 minutes every Sunday and keeps the trace of a failed run as an artifact. The schedule is weekly to save hosted runner minutes, and you can start the workflow by hand at any time. It is not part of the quality gate, because a random run can fail on code that a pull request did not touch. The gate only type-checks and lints the files.
 

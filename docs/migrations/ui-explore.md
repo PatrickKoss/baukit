@@ -34,6 +34,8 @@ fails.
    stubs the telemetry relay, `/me/consents/*`, the sign-out of the browser session and the discovery
    document of the identity provider.
 
+`ui-explore.mjs` has no replay option, because 0 of 11 replays with Bombadil 0.8.1 showed the violation again.
+
 ## Failed sign-in
 
 With sign-in, the template ignored a sign-in that could not start, for example because the identity
