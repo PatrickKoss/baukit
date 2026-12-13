@@ -17,7 +17,19 @@ images:
     digest: sha256:74d21c931e072ab5ec8880f4b83a1cc3d243e530b20633183deea125a1069098
 resources:
   - default-service-account.yaml
+  - network-policy.yaml
 patches:
+  # flux bootstrap adds policies that open all egress and the webhook port, and policies add up.
+  - target:
+      group: networking.k8s.io
+      kind: NetworkPolicy
+      name: allow-(egress|scraping|webhooks)
+    patch: |-
+      $patch: delete
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: upstream
   # Memory limit = request, no CPU limit (require-memory-limit-equals-request). At the upstream 1Gi
   # limit the platform's requests exceed a 16 GB node. GOMEMLIMIT follows limits.memory.
   - target:
@@ -77,6 +89,22 @@ patches:
       - op: add
         path: /spec/template/spec/containers/0/args/-
         value: --default-service-account=default
+  # A Kustomization or HelmRelease with wait or health checks holds its worker until it is healthy. The
+  # README has the sizing rule.
+  - target:
+      kind: Deployment
+      name: kustomize-controller
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --concurrent=20
+  - target:
+      kind: Deployment
+      name: helm-controller
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --concurrent=10
   # flux bootstrap applies the upstream controllers with field manager "flux", so server-side apply
   # keeps fields like the upstream limits.cpu that the resources patches above drop. Taking over
   # that manager's fields lets the flux-system Kustomization remove them.

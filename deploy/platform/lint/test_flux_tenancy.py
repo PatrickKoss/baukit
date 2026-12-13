@@ -170,7 +170,6 @@ class FluxLockdownComponentTest(unittest.TestCase):
                 "install",
                 f"--version={FLUX_VERSION}",
                 "--components=source-controller,kustomize-controller,helm-controller,notification-controller",
-                "--network-policy=false",
                 "--export",
             )
             self.assertEqual(export.returncode, 0, export.stderr)
@@ -208,12 +207,56 @@ class FluxLockdownComponentTest(unittest.TestCase):
         for name, flags in expected.items():
             with self.subTest(controller=name):
                 self.assertEqual(lockdown.intersection(args[name]), flags)
+        workers = {
+            name: [arg for arg in flags if arg.startswith("--concurrent=")]
+            for name, flags in args.items()
+        }
+        self.assertEqual(workers["helm-controller"], ["--concurrent=10"])
+        [kustomize_workers] = workers["kustomize-controller"]
+        self.assertGreater(int(kustomize_workers.split("=")[1]), largest_overlay())
         for doc in by_kind(docs, "Deployment"):
             with self.subTest(cpu_limit=doc["metadata"]["name"]):
                 limits = doc["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]
                 self.assertNotIn("cpu", limits)
         [sync] = by_kind(docs, "Kustomization")
         self.assertEqual(sync["spec"]["serviceAccountName"], "kustomize-controller")
+        self.assertEqual(
+            {doc["metadata"]["name"] for doc in by_kind(docs, "NetworkPolicy")},
+            {
+                doc["metadata"]["name"]
+                for doc in objects((LOCKDOWN / "network-policy.yaml").read_text())
+            },
+        )
+
+
+class FluxNetworkPolicyTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.policies = {
+            doc["metadata"]["name"]: doc["spec"]
+            for doc in objects((LOCKDOWN / "network-policy.yaml").read_text())
+        }
+
+    def test_every_flux_pod_is_denied_by_default(self) -> None:
+        self.assertEqual(
+            self.policies["default-deny"],
+            {"podSelector": {}, "policyTypes": ["Ingress", "Egress"]},
+        )
+
+    def test_only_flux_itself_reaches_more_than_the_metrics_port(self) -> None:
+        others = [
+            [port["port"] for port in rule.get("ports", [])]
+            for spec in self.policies.values()
+            for rule in spec.get("ingress", [])
+            if rule.get("from") != [{"podSelector": {}}]
+        ]
+        self.assertEqual(others, [["http-prom"]])
+
+
+def largest_overlay() -> int:
+    return max(
+        len([doc for doc in objects(path.read_text()) if doc["kind"] == "Kustomization"])
+        for path in PLATFORM.glob("overlays/*/reconciliation.yaml")
+    )
 
 
 def kustomization_roots() -> list[Path]:
@@ -497,7 +540,7 @@ class TenantAggregatedRolesTest(unittest.TestCase):
             [
                 {
                     "apiGroups": ["gateway.networking.k8s.io"],
-                    "resources": ["httproutes"],
+                    "resources": ["gateways", "httproutes"],
                     "verbs": VIEW_VERBS,
                 }
             ],
