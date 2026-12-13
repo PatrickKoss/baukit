@@ -10,8 +10,8 @@ pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 /// Why an operation on a ring of data keys failed.
 #[derive(Debug, Error)]
 pub enum ManagedKeyError {
-    /// The ring name is not lowercase snake case of at most 63 bytes.
-    #[error("a ring name must be lowercase snake case of at most 63 bytes")]
+    /// The ring name is not lowercase snake case of at most 48 bytes.
+    #[error("a ring name must be lowercase snake case of at most 48 bytes")]
     InvalidRingName,
     /// The current or previous root key is not 32 bytes of standard base64.
     #[error("the root key must be 32 bytes of standard base64")]

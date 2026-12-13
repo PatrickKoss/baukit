@@ -623,7 +623,8 @@ fn a_schedule_that_activates_before_a_refresh_is_rejected() {
 #[test]
 fn ring_names_are_bounded_identifiers() {
     assert!(RingName::new("erasure_hash2").is_ok());
-    let too_long = "a".repeat(64);
+    assert!(RingName::new("a".repeat(48)).is_ok());
+    let too_long = "a".repeat(49);
     for name in ["", "A", "2fa", "a-b", "a b", too_long.as_str()] {
         assert!(RingName::new(name).is_err(), "{name}");
     }

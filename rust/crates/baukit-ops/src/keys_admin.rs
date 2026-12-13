@@ -12,8 +12,7 @@
 //! [`audited_rotate_keys_router`] also records a `config_changed` audit event with actor
 //! [`ADMIN_PRINCIPAL`] and key `rotate_keys:<ring>`, see [`AUDIT_KEY_PREFIX`], before it asks for
 //! the rotation. So the entry also names a ring that does not exist or already rotates. When
-//! recording fails, the route answers `503` and requests nothing. An audit key holds 64 bytes, so
-//! this happens on every call for a ring name of more than 52 bytes.
+//! recording fails, the route answers `503` and requests nothing.
 //!
 //! Merge the router into the
 //! [`OpsRouter`](crate::OpsRouter) output that binds the private operations
@@ -246,6 +245,8 @@ mod tests {
         }
     }
 
+    const LONGEST_RING: &str = "a23456789_123456789_123456789_123456789_12345678";
+
     fn audited(rings: &OneRing, audit: &Entries) -> Router {
         let token = LiveSecret::fixed(Secret::new(TOKEN.to_owned()));
         audited_rotate_keys_router(rings.clone(), token, audit.clone())
@@ -382,6 +383,11 @@ mod tests {
                 r#"{"ring":"other"}"#,
                 StatusCode::NOT_FOUND,
                 "rotate_keys:other",
+            ),
+            (
+                &format!(r#"{{"ring":"{LONGEST_RING}"}}"#),
+                StatusCode::NOT_FOUND,
+                &format!("rotate_keys:{LONGEST_RING}"),
             ),
         ] {
             let (status, _) = send(&router, Some(&token), body).await;

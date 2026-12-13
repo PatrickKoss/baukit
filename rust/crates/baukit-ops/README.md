@@ -72,8 +72,7 @@ The `data-keys` feature has `keys_admin::rotate_keys_router(rings, token)`, whic
 `keys_admin::audited_rotate_keys_router(rings, token, audit)` records each call that has the right token in a
 `baukit_audit::AuditEvents` before it asks for the rotation. The event is `config_changed` with the key
 `rotate_keys:<ring>` and the actor `ops-admin-token`. It records the attempt, so a ring that does not exist or
-already rotates has an entry too. An audit key holds 64 bytes, so the route needs ring names of at most 52
-bytes and answers 503 for a longer one.
+already rotates has an entry too.
 
 Any `KeyRotationRequests` works as `rings`, and `PostgresKeyRingStore` is one. Merge the router behind a
 rate limiter, and only when a token is configured.
