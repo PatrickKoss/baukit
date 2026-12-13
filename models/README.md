@@ -17,6 +17,7 @@ interleaving of a small instance.
 | M-08 | [MembershipCache](MembershipCache/README.md) | `rust/crates/baukit-suite/src/platform/plan_organization.rs` | F-39 | P-15 |
 | M-09 | [KeyRotation](KeyRotation/README.md) | `rust/crates/baukit-credential-vault/src/managed` | none | credential vault tests |
 | M-10 | [SendOnce](SendOnce/README.md) | `rust/crates/baukit-push/src/delivery_claim.rs` | none | `send_once_trace.rs` |
+| M-11 | [ClientSync](ClientSync/README.md) | `typescript/packages/sync-client/src/conformance*.ts` | none | sync conformance cases |
 
 ## Config convention
 

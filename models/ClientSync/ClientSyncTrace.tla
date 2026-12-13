@@ -1,0 +1,100 @@
+---------------------------- MODULE ClientSyncTrace ----------------------------
+(* Trace spec for ClientSync, fixed design. One trace is one device and one row
+   of a conformance case. The kit does not say which device a pull belongs to,
+   so Fetch is silent. A device may leave a newer row out while its edit is
+   pending: that is safe when its server answers the repeated edit with the
+   row, and the conformance case for a lost answer checks the outcome. *)
+EXTENDS ClientSync, Sequences
+
+VARIABLES l
+
+AnySkip == BOOLEAN
+
+LocalState == {"local", "local_time", "pending"}
+
+TraceSchema ==
+    [Edit |-> [args |-> {"change", "time", "value"}, state |-> LocalState],
+     ServerWrite |-> [args |-> {"time", "value"}, state |-> {}],
+     Submit |-> [args |-> {"changes"}, state |-> {"server", "server_time"}],
+     Settle |-> [args |-> {"changes"}, state |-> LocalState],
+     ApplyPage |-> [args |-> {}, state |-> LocalState],
+     Rollback |-> [args |-> {}, state |-> LocalState],
+     Reset |-> [args |-> {}, state |-> LocalState],
+     PurgeTombstone |-> [args |-> {}, state |-> {}]]
+
+INSTANCE BaukitTrace WITH traceVars <- vars, Schema <- TraceSchema
+
+ASSUME TraceSchemaValid
+
+Elements(list) == {list[i] : i \in DOMAIN list}
+
+\* The row and the outbox read back from the device after the call.
+DeviceShows ==
+    /\ Logged(logline.state, "local", local'.value)
+    /\ Logged(logline.state, "local_time", local'.time)
+    /\ "pending" \in DOMAIN logline.state =>
+           Elements(logline.state.pending) = Ids(outbox')
+
+IsEdit ==
+    /\ IsEvent("Edit")
+    /\ \E coalesce \in BOOLEAN, shown \in BOOLEAN :
+           Edit(logline.args.change, logline.args.time, logline.args.value, coalesce, shown)
+    /\ DeviceShows
+
+IsServerWrite ==
+    /\ IsEvent("ServerWrite")
+    /\ ServerWrite(logline.args.time, logline.args.value)
+
+IsSubmit ==
+    /\ IsEvent("Submit")
+    /\ LET changes == Elements(logline.args.changes)
+           edits == {e \in outbox : e.id \in changes}
+       IN  /\ Ids(edits) = changes
+           /\ \E rowOnReplay \in BOOLEAN : Submit(edits, rowOnReplay)
+    /\ Logged(logline.state, "server", server'.value)
+    /\ Logged(logline.state, "server_time", server'.time)
+
+IsSettle ==
+    /\ IsEvent("Settle")
+    /\ \E answer \in answers, skip \in PendingSkips :
+           /\ answer.ids = Elements(logline.args.changes)
+           /\ Settle(answer, skip)
+    /\ DeviceShows
+
+SilentFetch == \E complete \in BOOLEAN : Silent(Fetch(complete))
+
+IsApplyPage ==
+    /\ IsEvent("ApplyPage")
+    /\ \/ \E skip \in PendingSkips : ApplyPage(skip)
+       \/ page = NoPage /\ cursor = 0 /\ UNCHANGED vars
+    /\ DeviceShows
+
+IsRollback ==
+    /\ IsEvent("Rollback")
+    /\ Rollback
+    /\ DeviceShows
+
+IsReset ==
+    /\ IsEvent("Reset")
+    /\ Reset
+    /\ DeviceShows
+
+IsPurgeTombstone ==
+    /\ IsEvent("PurgeTombstone")
+    /\ PurgeTombstone
+
+TraceNext ==
+    \/ IsEdit
+    \/ IsServerWrite
+    \/ IsSubmit
+    \/ IsSettle
+    \/ SilentFetch
+    \/ IsApplyPage
+    \/ IsRollback
+    \/ IsReset
+    \/ IsPurgeTombstone
+
+TraceInit == Init /\ TraceCursorInit
+
+TraceSpec == TraceInit /\ [][TraceNext]_<<vars, l>>
+==============================================================================

@@ -2,6 +2,12 @@ import { SyncConformanceKit } from './conformance-kit.js';
 import { coreSyncConformanceCases } from './conformance-cases.js';
 import { fullResyncConformanceCases } from './conformance-resync-cases.js';
 
+export {
+  traceSyncConformance,
+  type SyncConformanceTraceRecord,
+  type SyncConformanceTraceSink,
+} from './conformance-trace.js';
+
 export type SyncConformanceOperation = 'upsert' | 'delete';
 export type SyncConformancePushFailure = 'network' | 'server';
 export type SyncConformancePullFault = 'regress' | 'stall';

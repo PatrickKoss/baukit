@@ -359,8 +359,8 @@ the product's schema and payloads.
 
 The cases cover replay, transaction rollback, paged cursor progress, stalled and regressing
 cursors, complete push outcomes, late accepted and rejected responses, stale pulls over pending
-writes, pending state after failures, dependency-safe push order, and two-client convergence with
-a tombstone. When `fullResync` is present, six more cases cover monotonic purge horizons, cursor
+writes, pending state after failures, dependency-safe push order, two-client convergence with
+a tombstone, a page pulled before an accepted push, and a newer server row after a lost push answer. When `fullResync` is present, six more cases cover monotonic purge horizons, cursor
 zero, parent and child cleanup, pull-only rows, pending edits, rejection records, reset rollback,
 reset deferral, the repeated-stale stop condition, and a rebuild with more than one page of rows
 below the horizon. `wire.decodePush` must call
@@ -376,8 +376,35 @@ stamping is product policy. The harness does not require last-writer-wins or a p
 type, but a stamp from an older submission must not replace the payload of a newer local write.
 
 The pull callback must keep a pending local row when an older or equal remote revision arrives,
-while committing the page cursor in the same transaction. Its injected failure must roll back both
-the staged row and cursor.
+while committing the page cursor in the same transaction. Without a pending edit it must keep a newer
+local row as well: the page may be older than an edit the server accepted in the meantime. Its injected
+failure must roll back both the staged row and cursor.
+
+A strictly newer remote row under a pending edit needs care, because the cursor moves past it. Apply it, or
+let the server answer the repeated push with a rejection and that row. Otherwise a lost push answer leaves
+the client without the newer row for good.
+
+### Traces for the ClientSync model
+
+`traceSyncConformance(adapter, openSink)` returns an adapter that writes one trace per case. It calls
+`openSink` with the number of the case. With `@baukit/trace-validation`, the traces land under
+`BAUKIT_TRACE_DIR/ClientSync`, where `models/trace-check.sh` in baukit checks them:
+
+```ts
+import { createSyncConformanceTests, traceSyncConformance } from '@baukit/sync-client/conformance';
+import { TraceRun, traceSinkFromEnv } from '@baukit/trace-validation';
+
+const traced = traceSyncConformance(productAdapter, (scenario) =>
+  traceSinkFromEnv(new TraceRun('product_sync', scenario)),
+);
+
+for (const testCase of createSyncConformanceTests(traced)) {
+  it(testCase.name, testCase.run);
+}
+```
+
+The wrapper reads the outbox and the rows through the adapter after each step. `outbox.pendingId` must return
+the `changeId` of the enqueued change.
 
 ### Tombstone-horizon conformance
 

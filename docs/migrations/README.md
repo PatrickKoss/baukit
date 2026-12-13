@@ -17,6 +17,8 @@ crates and packages your product uses.
    See [withheld-suite-events.md](withheld-suite-events.md).
 5. The strict gate has the new step `model-traces`. A product with a trace spec under `models/` declares its
    paired tests in `models/verify.toml`. See [model-traces-step.md](model-traces-step.md).
+6. `@baukit/sync-client/conformance` has two new cases that a product's adapter can fail. See
+   [sync-conformance-cases.md](sync-conformance-cases.md).
 
 ## Upgrading 0.44 to the next release
 

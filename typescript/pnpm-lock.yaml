@@ -881,6 +881,9 @@ importers:
         specifier: ^0.44.0
         version: link:../async
     devDependencies:
+      '@baukit/trace-validation':
+        specifier: ^0.44.0
+        version: link:../trace-validation
       '@baukit/type-guards':
         specifier: ^0.44.0
         version: link:../type-guards
