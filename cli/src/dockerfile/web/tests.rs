@@ -39,7 +39,7 @@ fn renders_the_contract_image_without_extra_inputs() -> Result<()> {
     let dockerfile = rendered(&manifest, WEB_DOCKERFILE)?;
     assert!(dockerfile.contains("ARG NODE_IMAGE=node:26.14.0-alpine@sha256:"));
     assert!(dockerfile.contains("ARG NGINX_IMAGE=nginx/nginx-unprivileged:1.31.10-alpine@sha256:"));
-    assert!(dockerfile.contains("RUN npm install --global corepack@0.36.0\n"));
+    assert!(dockerfile.contains("RUN npm install --global corepack@0.37.0\n"));
     assert!(dockerfile.contains(
         "WORKDIR ${BAUKIT_WORKSPACE}/web\nRUN corepack pnpm install --frozen-lockfile \\\n    && corepack pnpm build\n"
     ));

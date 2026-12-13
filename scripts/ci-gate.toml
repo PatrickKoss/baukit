@@ -228,6 +228,7 @@ migrations = 30
 "deploy/media-grants/njs/package.json" = ["ts"]
 # Template manifests land in generated products, like the rest of templates/**.
 "templates/**/package.json" = ["cli", "fixtures", "native-android"]
+"templates/**/package-lock.json" = ["cli", "fixtures", "native-android"]
 "templates/**/pnpm-workspace.yaml" = ["cli", "fixtures", "native-android"]
 # Only scripts-tests (test_renovate_preset.py) reads the Renovate configs.
 "renovate*.json" = []

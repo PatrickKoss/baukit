@@ -25,6 +25,8 @@ const TEMPLATE_OWNED: &[&str] = &[
     "web/nginx/*.sh",
     // CI; product jobs go through the quality-gate.local.sh hook.
     ".github/workflows/**",
+    // The Corepack lockfile that the workflows install from.
+    ".github/corepack/**",
     // Docs that describe the owned tooling.
     "docs/quality-gate.md",
     "docs/observability-lint.md",

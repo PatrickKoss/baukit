@@ -21,6 +21,8 @@
 - `baukit check security` fails on a Dockerfile that runs `cargo --manifest-path` in a directory where Cargo does not read the `.cargo/config.toml` of that manifest.
 - The template rejects a NUL character in text with 400 `validation_failed`. An item name with one answered 503 before.
 - The OpenAPI document of new products states the length and the characters of an item name, the page size range of `GET /sync/items` and the accepted `Idempotency-Key` of `DELETE /me`. With `--platform` it also describes the event envelope of `POST /platform/inbound`.
+- `baukit doctor` and `baukit new` reject a relative `PLAYWRIGHT_BROWSERS_PATH` in `[quality.ci.env]`. The browser install runs in `web/` and the gate in the repository root, so a relative path named two directories.
+- New products install Corepack in their workflows from the lockfile in `.github/corepack` and keep every Playwright browser in `~/.cache/ms-playwright`. The template changelog names the files to copy.
 
 ## [0.44.0] - 2026-12-12
 

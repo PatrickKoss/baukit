@@ -1380,11 +1380,11 @@ paths = ['''^\.baukit/template-files\.toml$''']
 external-sources=true
 source-path=SCRIPTDIR
 
-=== 1991 Makefile
+=== 2053 Makefile
 .PHONY: setup preflight fmt lint test test-scripts check lockfiles sim sim-long mutants mutants-diff models-inductive contract-breaking run run-worker migrate openapi openapi-client db-up db-down
 
 BACKEND_MANIFEST := backend/Cargo.toml
-PLAYWRIGHT_BROWSERS_PATH ?= $(abspath web/.playwright-browsers)
+PLAYWRIGHT_BROWSERS_PATH := $(abspath $(or $(PLAYWRIGHT_BROWSERS_PATH),$(or $(XDG_CACHE_HOME),$(HOME)/.cache)/ms-playwright))
 export PLAYWRIGHT_BROWSERS_PATH
 
 setup:
@@ -6180,7 +6180,7 @@ class ResolvedLockTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 3661 scripts/preflight.sh
+=== 3801 scripts/preflight.sh
 #!/bin/sh
 set -eu
 
@@ -6234,7 +6234,11 @@ if [ -f "$repository_root/web/package.json" ] && grep -Eq '"(@playwright/test|pl
 fi
 
 if [ "$has_playwright" = "true" ]; then
-  PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$repository_root/web/.playwright-browsers}"
+  PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright}"
+  case "$PLAYWRIGHT_BROWSERS_PATH" in
+    /*) ;;
+    *) PLAYWRIGHT_BROWSERS_PATH="$repository_root/$PLAYWRIGHT_BROWSERS_PATH" ;;
+  esac
   export PLAYWRIGHT_BROWSERS_PATH
   if ! command -v corepack >/dev/null 2>&1; then
     echo 'preflight: Playwright requires current Node.js LTS with corepack.' >&2
@@ -6841,12 +6845,6 @@ def remove_leftover_containers(directory: Path) -> None:
             command = ["docker", "rm", "--force", "--volumes", container["Id"]]
             run_process(command, capture_output=True)
 
-=== 222 zizmor.yml
-rules:
-  # Every ad-hoc install pins an exact version (corepack@0.36.0). Global CLIs have no lockfile,
-  # so bump them together with the setup-node version.
-  adhoc-packages:
-    ignore:
-      - ci.yml
-      - native.yml
+=== 10 zizmor.yml
+rules: {}
 
