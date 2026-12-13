@@ -1,6 +1,7 @@
 import { AnalyticsClient, NoopTransport } from '@baukit/analytics-core';
 import type { AnalyticsStorage, EventAllowlist } from '@baukit/analytics-core';
 
+import { APP_VERSION } from './app-version';
 import { PRODUCT_NAME } from './product';
 
 export interface ProductEvent {
@@ -23,7 +24,7 @@ export function createAnalytics(
     context: {
       schema_version: 1,
       app: PRODUCT_NAME,
-      app_version: '0.1.0',
+      app_version: APP_VERSION,
       platform: 'mobile',
       environment,
       locale: Intl.DateTimeFormat().resolvedOptions().locale,

@@ -1,13 +1,17 @@
-import { checkContrast, validateTokens } from '@baukit/ui-tokens';
+import { checkAccentPresets, checkContrast, validateTokens } from '@baukit/ui-tokens';
 
+import { ACCENT_PRESETS } from './settings/accent-presets';
 import {
+  accentSurfaces,
   applyWebFocusColor,
   createNavigationTheme,
-  darkTheme,
-  lightTheme,
+  createTheme,
   resolveThemeScheme,
   themeTokenSource,
 } from './theme';
+
+const lightTheme = createTheme('light');
+const darkTheme = createTheme('dark');
 
 describe('theme resolution', () => {
   it('follows changes to the OS scheme in system mode', () => {
@@ -30,6 +34,27 @@ describe('theme resolution', () => {
     expect(Object.values(theme.color).every((color) => color.length > 0)).toBe(true);
   });
 
+  it('offers only colors that read on every surface', () => {
+    expect(
+      checkAccentPresets({
+        presets: ACCENT_PRESETS,
+        surfaces: { light: accentSurfaces('light'), dark: accentSurfaces('dark') },
+      }),
+    ).toEqual([]);
+  });
+
+  it('changes the accent colors and leaves the status and text colors alone', () => {
+    const chosen = createTheme('light', { primary: 'plum', secondary: 'orange' });
+
+    expect(chosen.color).toMatchObject({
+      accent: '#7b2d8b',
+      secondary: '#c2410c',
+      error: lightTheme.color.error,
+      text: lightTheme.color.text,
+      background: lightTheme.color.background,
+    });
+  });
+
   it('maps semantic colors into the navigation theme', () => {
     const navigationTheme = createNavigationTheme(darkTheme);
 
@@ -37,7 +62,7 @@ describe('theme resolution', () => {
     expect(navigationTheme.colors).toMatchObject({
       background: darkTheme.color.background,
       card: darkTheme.color.surface,
-      primary: darkTheme.color.accent,
+      primary: darkTheme.color.accentText,
       text: darkTheme.color.text,
     });
   });

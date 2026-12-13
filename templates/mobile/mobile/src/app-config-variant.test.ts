@@ -1,5 +1,6 @@
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 
+import packageJson from '../package.json';
 import { {% if context.auth_enabled %}MOBILE_OIDC_CLIENT_ID, {% endif %}PRODUCT_NAME } from './product';
 
 const variables = [
@@ -13,6 +14,10 @@ const variables = [
   'EXPO_PUBLIC_LAB_OIDC_ISSUER',
   'EXPO_PUBLIC_LAB_OIDC_CLIENT_ID',
   'EXPO_PUBLIC_LOCAL_OIDC_ISSUER',
+  'EXPO_PUBLIC_IMPRINT_URL',
+  'EXPO_PUBLIC_PRIVACY_POLICY_URL',
+  'EXPO_PUBLIC_TERMS_URL',
+  'EXPO_PUBLIC_ACCESSIBILITY_URL',
 ];
 const labDomain = 'lab.example.com';
 {% if context.auth_enabled %}const labRealm = `https://id.${labDomain}/realms/${PRODUCT_NAME}`;
@@ -45,6 +50,17 @@ function configFor(environment: Record<string, string>): ExpoConfig {
 }
 
 describe('app config variants', () => {
+  it('takes the version from package.json and the legal addresses from the environment', () => {
+    const config = configFor({ EXPO_PUBLIC_IMPRINT_URL: 'https://example.test/imprint' });
+    expect(config.version).toBe(packageJson.version);
+    expect(config.extra?.['legal']).toEqual({
+      imprint: 'https://example.test/imprint',
+      privacyPolicy: '',
+      terms: '',
+      accessibility: '',
+    });
+  });
+
   it('keeps a plain build without a version code or badge', () => {
     const config = configFor({});
     expect(config.name).toBe(PRODUCT_NAME);

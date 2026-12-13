@@ -98,7 +98,11 @@ In the mobile template, `src/localization/i18n.ts` calls `normalizeLocalePrefere
 
 `@baukit/preferences-core` defines typed preferences, how each one updates and in which order side effects run. Products provide the definitions, a storage adapter and the effects.
 
-The mobile template keeps theme, locale and analytics consent in `src/app-preferences.ts`, stored in a `RecordStore` from `@baukit/data-contracts`. The preferences-core README covers update modes, migration and the adapter test suite.
+`appearancePreferenceDefinitions` defines the color mode and two accent colors, and `createLastUsedAppearance` keeps the last used ones on the device for the first paint. `deriveAccentRoles` from `@baukit/ui-tokens` turns a picked color into a background, its text color, and readable colors for text and controls.
+
+`@baukit/preferences-core/settings` holds the groups of a settings page, their order and their names. The tests of both templates pass the rendered groups to `checkSettingsGroups`. [Settings and appearance](../migrations/settings-contract.md) lists the groups.
+
+The mobile template keeps appearance, locale and analytics consent in `src/app-preferences.ts`, stored in a `RecordStore` from `@baukit/data-contracts`. The preferences-core README covers update modes, migration and the adapter test suite.
 
 ## Analytics and consent
 

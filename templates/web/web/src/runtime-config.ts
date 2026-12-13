@@ -7,6 +7,10 @@ export interface RuntimeConfig {
   readonly posthogHost: string | undefined;
   readonly mediaOrigin: string | undefined;
   readonly suiteHubApiUrl: string | undefined;
+  readonly imprintUrl: string | undefined;
+  readonly privacyPolicyUrl: string | undefined;
+  readonly termsUrl: string | undefined;
+  readonly accessibilityUrl: string | undefined;
 {% if context.auth_oidc %}  readonly oidcIssuer: string;
   readonly oidcClientId: string | undefined;
   readonly oidcAudience: string | undefined;
@@ -95,6 +99,10 @@ export function parseRuntimeConfig(value: unknown): RuntimeConfig {
     posthogHost: optionalUrl(value, 'posthogHost'),
     mediaOrigin: optionalUrl(value, 'mediaOrigin'),
     suiteHubApiUrl: optionalUrl(value, 'suiteHubApiUrl'),
+    imprintUrl: optionalUrl(value, 'imprintUrl'),
+    privacyPolicyUrl: optionalUrl(value, 'privacyPolicyUrl'),
+    termsUrl: optionalUrl(value, 'termsUrl'),
+    accessibilityUrl: optionalUrl(value, 'accessibilityUrl'),
 {% if context.auth_oidc %}    oidcIssuer: requiredUrl(value, 'oidcIssuer'),
     oidcClientId: optionalText(value, 'oidcClientId'),
     oidcAudience: optionalText(value, 'oidcAudience'),

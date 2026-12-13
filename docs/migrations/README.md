@@ -20,6 +20,9 @@ crates and packages your product uses.
 6. A release checks its pinned images in the registry before it commits them, and the strict gate starts
    the backend image when one of its inputs changed. Generate the Dockerfiles again and release once
    before the first promotion. See [release-check-and-image-start.md](release-check-and-image-start.md).
+7. The templates have one settings page with a color mode and two accent colors. The web app follows the
+   dark mode of the system, the mobile preference `theme` is now `mode`, and sign out is the last entry of
+   the profile menu. See [settings-contract.md](settings-contract.md).
 
 ## Upgrading 0.44 to the next release
 

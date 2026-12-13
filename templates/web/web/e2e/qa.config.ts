@@ -33,6 +33,8 @@ export interface QaRoute {
   readonly authenticated?: boolean;
   readonly apiStubs?: readonly QaApiStub[];
   readonly checkScroll?: boolean;
+  /** Set to false for a page without the elements that `geometry` names. */
+  readonly checkGeometry?: boolean;
   readonly screenSelector?: string;
 }
 
@@ -218,7 +220,17 @@ export const qaConfig: QaConfig = {
       apiStubs: ITEM_API_STUBS,
       authenticated: true,
     },
-{% endif %}  ],
+{% endif %}    {
+      name: 'settings',
+      path: '/?page=settings',
+      heading: 'App settings',
+      focusRingControl: 'Deny',
+      focusRingRole: 'button',
+      screenSelector: '.shell',
+      checkGeometry: false,
+{% if context.auth_enabled %}      authenticated: true,
+{% endif %}    },
+  ],
   overlays: [
     {
       name: 'accessible-dialog',

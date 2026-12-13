@@ -19,12 +19,6 @@ export const germanCatalog = {
     erasure: germanErasureCopy,
     emptyItems: 'Noch keine Einträge.',
     itemsTitle: 'Einträge',
-    consentNotice: {
-      policy_changed: 'Die Datenschutzerklärung hat sich geändert. Bitte wähle erneut.',
-      global_privacy_control:
-        'Ein Browser mit deinem Konto hat dem Tracking widersprochen, deshalb ist die Analyse aus.',
-      not_saved: 'Wir konnten deine Auswahl nicht mit dem Server abgleichen.',
-    },
   },
   status: {
     unavailable: 'Der Dienst ist nicht erreichbar. Neuer Versuch um {time}.',

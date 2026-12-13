@@ -79,8 +79,8 @@ A variant cannot be combined with `BAUKIT_QA_BUILD=1`.
 
 ## Delete profile
 
-The Profile tab and the Identity section link to `/delete-profile`.
-`src/account-deletion-path.test.tsx` checks that it stays two taps from the start page. A
+The profile links to `/delete-profile`.
+`src/account-deletion-path.test.tsx` checks the way there from the start page through the menu. A
 signed-out visitor sees a sign-in button there. `docs/store-checklist.md` lists what the app
 stores ask about deletion. The screen requires a second explicit
 confirmation to delete the profile data and sign-in account. Its service uses

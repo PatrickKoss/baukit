@@ -7017,10 +7017,16 @@ class WithLoopbackNetworkTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 197 web/.env.example
+=== 391 web/.env.example
 # vite dev and vite preview serve /runtime-config.json from these values. The image reads the same
 # names at start. The older VITE_ names still work here.
 BAUKIT_WEB_API_URL=http://localhost:8080
+
+# Legal pages. The settings show a link only for an address that is set here.
+# BAUKIT_WEB_IMPRINT_URL=
+# BAUKIT_WEB_PRIVACY_POLICY_URL=
+# BAUKIT_WEB_TERMS_URL=
+# BAUKIT_WEB_ACCESSIBILITY_URL=
 
 === 148 web/.gitignore
 node_modules/
@@ -8027,7 +8033,7 @@ for (const control of [
   });
 }
 
-=== 1985 web/e2e/tests/qa-geometry.spec.ts
+=== 2040 web/e2e/tests/qa-geometry.spec.ts
 import { expect, test } from '@playwright/test';
 
 import { qaConfig } from '../qa.config';
@@ -8050,7 +8056,7 @@ test.describe('geometry', () => {
     await stubApi(page, qaConfig.apiStubs);
   });
 
-  for (const route of qaConfig.routes) {
+  for (const route of qaConfig.routes.filter(({ checkGeometry }) => checkGeometry !== false)) {
     test(`${route.name} clears fixed navigation at breakpoint boundaries`, async ({ page }) => {
       await stubApi(page, route.apiStubs ?? []);
       await openRoute(page, route.path, route.authenticated);
@@ -8404,10 +8410,13 @@ test.describe('submit guards', () => {
   "include": ["."]
 }
 
-=== 103 web/eslint.config.js
+=== 192 web/eslint.config.js
 import { webApp } from '@baukit/eslint-config';
 
-export default webApp({ root: import.meta.dirname });
+export default webApp({
+  root: import.meta.dirname,
+  tokenFiles: ['src/tokens.css', 'src/styles.css', 'src/settings/accent-presets.ts'],
+});
 
 === 349 web/index.html
 <!doctype html>
@@ -8453,7 +8462,7 @@ export default webApp({ root: import.meta.dirname });
 === 80 web/nginx/product.d/.gitkeep
 Product nginx server snippets (*.conf) and runtime values (*.values) live here.
 
-=== 654 web/nginx/runtime-values.conf
+=== 819 web/nginx/runtime-values.conf
 # Runtime values the web image reads from BAUKIT_WEB_<NAME> at start.
 # Columns: NAME KIND REQUIRED JSON_KEY
 # REQUIRED is required, optional or required-unless:<NAME>, where NAME is on an earlier line.
@@ -8464,6 +8473,10 @@ ENVIRONMENT pattern:local|testing|staging|production optional environment
 POSTHOG_HOST url optional posthogHost
 MEDIA_ORIGIN url optional mediaOrigin
 SUITE_HUB_API_URL url optional suiteHubApiUrl
+IMPRINT_URL url optional imprintUrl
+PRIVACY_POLICY_URL url optional privacyPolicyUrl
+TERMS_URL url optional termsUrl
+ACCESSIBILITY_URL url optional accessibilityUrl
 POPUP_SIGN_IN bool optional popupSignIn
 
 === 347 web/nginx/security-headers.conf
@@ -8474,7 +8487,7 @@ add_header Cross-Origin-Resource-Policy "same-origin" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "no-referrer" always;
 
-=== 2393 web/package.json
+=== 2435 web/package.json
 {
   "name": "snapshot-app-web",
   "version": "0.1.0",
@@ -8504,6 +8517,7 @@ add_header Referrer-Policy "no-referrer" always;
     "@baukit/data-contracts": "0.44.0",
     "@baukit/navigation": "0.44.0",
     "@baukit/ui-tokens": "0.44.0",
+    "@baukit/preferences-core": "0.44.0",
     "@baukit/telemetry-web": "0.44.0",
     "@baukit/type-guards": "0.44.0",
     "@baukit/flags-core": "0.44.0",
@@ -8907,7 +8921,7 @@ exec docker run --rm --init --ipc=host --network none --platform linux/amd64 \
   node node_modules/@playwright/test/cli.js test \
   --config e2e/playwright.screenshots.config.ts --update-snapshots="$mode"
 
-=== 1972 web/src/App.tsx
+=== 3002 web/src/App.tsx
 import type { ReactElement } from 'react';
 import { queryOptions, useQuery } from '@tanstack/react-query';
 import { useAriaHiddenInert } from '@baukit/a11y-core/web';
@@ -8918,6 +8932,10 @@ import { listItems } from './api';
 import { useItemsViewedEvent, useLocationSearch } from './app-hooks';
 import { ConsentPanel, ItemDetail, ItemList, ItemsFailure } from './app-panels';
 import { useConsent } from './consent';
+import { useLanguage } from './localization/language';
+import { settingsCopy } from './settings/copy';
+import { SETTINGS_HREF, SETTINGS_PAGE } from './settings/page';
+import { SettingsPage } from './settings/settings-page';
 
 import { PRODUCT_NAME } from './product';
 
@@ -8929,16 +8947,48 @@ export function App(): ReactElement {
   const { consent, choose } = useConsent();
   const [search, refreshSearch] = useLocationSearch();
   useItemsViewedEvent(items.data, consent);
+  const searchParams = new URLSearchParams(search);
+  const { menu } = settingsCopy[useLanguage()];
+  const navigation = (
+    <NavigationShell
+      onLocationChange={refreshSearch}
+      profile={{
+        label: menu.settings,
+        initials: 'A',
+        renderAvatar: ({ size }) => (
+          <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+            <path
+              d="M4 7h9m4 0h3M4 17h3m4 0h9M15 4v6M9 14v6"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+            />
+          </svg>
+        ),
+        href: SETTINGS_HREF,
+      }}
+    />
+  );
+  if (searchParams.get('page') === SETTINGS_PAGE) {
+    return (
+      <>
+        {navigation}
+        <main className="shell">
+          <SettingsPage analytics={{ consent, choose }} />
+        </main>
+      </>
+    );
+  }
 
   return (
     <>
-      <NavigationShell onLocationChange={refreshSearch} />
+      {navigation}
       <main className="shell">
         <p className="eyebrow">BAUKIT WEB</p>
         <h1>{PRODUCT_NAME}</h1>
         <p className="lede">A small Vite app reading the shared backend through TanStack Query.</p>
 
-        <ItemDetail detailId={new URLSearchParams(search).get('item')} items={items} />
+        <ItemDetail detailId={searchParams.get('item')} items={items} />
 
         <section className="panel" aria-labelledby="items-title">
           <h2 id="items-title">Items</h2>
@@ -9093,11 +9143,13 @@ describe('AccessibleDialogExample', () => {
   });
 });
 
-=== 1249 web/src/analytics.ts
+=== 1348 web/src/analytics.ts
 import { AnalyticsClient, NoopTransport } from '@baukit/analytics-core';
 import type { AnalyticsStorage, EventAllowlist } from '@baukit/analytics-core';
 
+import { currentLocale } from './localization/language';
 import { PRODUCT_NAME } from './product';
+import { APP_VERSION } from './version';
 
 export interface ProductEvent {
   readonly name: 'items_viewed';
@@ -9136,10 +9188,10 @@ export const analytics = new AnalyticsClient<ProductEvent>({
   context: {
     schema_version: 1,
     app: PRODUCT_NAME,
-    app_version: '0.1.0',
+    app_version: APP_VERSION,
     platform: 'web',
     environment: import.meta.env.MODE,
-    locale: navigator.language,
+    locale: currentLocale(),
   },
   allowlist,
   storage,
@@ -9304,7 +9356,7 @@ export function trackApiAvailability(
 
 export const apiAvailability = createApiAvailabilityStore();
 
-=== 1314 web/src/api-status.ts
+=== 1310 web/src/api-status.ts
 import type { FailureScreenProps } from '@baukit/telemetry-web';
 import { useSyncExternalStore } from 'react';
 
@@ -9315,15 +9367,12 @@ import {
 } from './api-availability';
 import { germanCatalog } from './localization/de';
 import { englishCatalog } from './localization/en';
+import { catalogLanguage, currentLocale } from './localization/language';
 
 type StatusCopy = typeof englishCatalog.status | typeof germanCatalog.status;
 
-function currentLocale(): string {
-  return navigator.language;
-}
-
 export function statusCopy(locale: string = currentLocale()): StatusCopy {
-  return locale.toLowerCase().split('-')[0] === 'de' ? germanCatalog.status : englishCatalog.status;
+  return catalogLanguage(locale) === 'de' ? germanCatalog.status : englishCatalog.status;
 }
 
 /** Text of the root error boundary. */
@@ -9731,11 +9780,12 @@ describe('query client', () => {
   });
 });
 
-=== 1021 web/src/app-status.tsx
+=== 1093 web/src/app-status.tsx
 import type { ReactElement } from 'react';
 import { FailureScreen } from '@baukit/telemetry-web';
 
 import { apiAvailability, type ApiAvailabilityStore } from './api-availability';
+import { useLanguage } from './localization/language';
 import { statusCopy, unavailableMessage, useApiAvailability } from './api-status';
 
 /** Announces the API cooldown politely; renders nothing while the API is reachable. */
@@ -9744,6 +9794,7 @@ export function ApiUnavailableBanner({
 }: {
   readonly store?: ApiAvailabilityStore;
 }): ReactElement {
+  useLanguage();
   const retryAt = useApiAvailability(store);
   return (
     <div role="status">
@@ -9816,6 +9867,33 @@ export function useConsent(): Consent {
     choose: (next) => {
       analytics.setConsent(next);
       setConsent(next);
+    },
+  };
+}
+
+=== 710 web/src/device-value.ts
+export interface DeviceValue<T> {
+  readonly get: () => T;
+  readonly set: (value: T) => void;
+  readonly subscribe: (listener: () => void) => () => void;
+}
+
+/** A value that this browser keeps. `save` runs on every change, before the listeners. */
+export function createDeviceValue<T>(initial: T, save: (value: T) => void): DeviceValue<T> {
+  const listeners = new Set<() => void>();
+  let current = initial;
+  return {
+    get: () => current,
+    set: (value) => {
+      current = value;
+      save(value);
+      for (const listener of listeners) listener();
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
   };
 }
@@ -9932,12 +10010,62 @@ export const englishCatalog = {
   },
 } as const;
 
-=== 823 web/src/main.tsx
+=== 1623 web/src/localization/language.ts
+import { useSyncExternalStore } from 'react';
+
+import { createDeviceValue } from '../device-value';
+import { PRODUCT_NAME } from '../product';
+
+export type Language = 'en' | 'de';
+export type LanguageChoice = 'system' | Language;
+
+export const LANGUAGE_NAMES: readonly { readonly value: Language; readonly label: string }[] = [
+  { value: 'en', label: 'English' },
+  { value: 'de', label: 'Deutsch' },
+];
+
+const STORAGE_KEY = `${PRODUCT_NAME}:language:v1`;
+
+function storedChoice(): LanguageChoice {
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY);
+    return LANGUAGE_NAMES.find(({ value }) => value === stored)?.value ?? 'system';
+  } catch {
+    return 'system';
+  }
+}
+
+export const languageChoice = createDeviceValue<LanguageChoice>(storedChoice(), (choice) => {
+  try {
+    localStorage.setItem(STORAGE_KEY, choice);
+  } catch {
+    // Blocked storage only costs the saved choice. The page still changes its language.
+  }
+});
+
+/** The chosen language, or the browser's locale while the choice is `system`. */
+export function currentLocale(): string {
+  const choice = languageChoice.get();
+  return choice === 'system' ? navigator.language : choice;
+}
+
+/** The catalog language for a locale. English stands in for every language without a catalog. */
+export function catalogLanguage(locale: string = currentLocale()): Language {
+  return locale.toLowerCase().split('-')[0] === 'de' ? 'de' : 'en';
+}
+
+/** Renders the caller again when the person picks another language. */
+export function useLanguage(): Language {
+  return catalogLanguage(useSyncExternalStore(languageChoice.subscribe, currentLocale));
+}
+
+=== 977 web/src/main.tsx
 import { createApiFetch } from '@baukit/api-runtime';
 import { createRoot, type Root } from 'react-dom/client';
 
 import { RuntimeConfigFailure } from './app-status';
 import { loadRuntimeConfig, setRuntimeConfig } from './runtime-config';
+import { followSettings } from './settings/follow-settings';
 import './styles.css';
 
 const element = document.querySelector<HTMLDivElement>('#root');
@@ -9960,6 +10088,7 @@ async function start(root: Root): Promise<void> {
   renderApp(root);
 }
 
+followSettings(document.documentElement, window.matchMedia('(prefers-color-scheme: dark)'));
 void start(createRoot(element));
 
 === 44 web/src/product.ts
@@ -10059,7 +10188,7 @@ export const STATIC_ROUTES = ['/'] as const;
 /** A link inside this app. Every page is `/` with a query or a hash. */
 export type AppRoute = RouteOf<(typeof STATIC_ROUTES)[number]>;
 
-=== 2606 web/src/runtime-config.test.ts
+=== 2799 web/src/runtime-config.test.ts
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { loadRuntimeConfig, parseRuntimeConfig, RuntimeConfigError } from './runtime-config';
@@ -10067,6 +10196,7 @@ import { loadRuntimeConfig, parseRuntimeConfig, RuntimeConfigError } from './run
 const VALID = {
   apiUrl: 'https://api.example.test',
   posthogHost: 'https://eu.posthog.example.test',
+  imprintUrl: 'https://example.test/imprint',
 };
 
 function jsonResponse(body: string, status = 200): Response {
@@ -10085,6 +10215,10 @@ describe('parseRuntimeConfig', () => {
       posthogHost: 'https://eu.posthog.example.test',
       mediaOrigin: undefined,
       suiteHubApiUrl: undefined,
+      imprintUrl: 'https://example.test/imprint',
+      privacyPolicyUrl: undefined,
+      termsUrl: undefined,
+      accessibilityUrl: undefined,
     });
   });
 
@@ -10137,7 +10271,7 @@ describe('runtimeConfig', () => {
   });
 });
 
-=== 3181 web/src/runtime-config.ts
+=== 3583 web/src/runtime-config.ts
 import { isNonEmptyString, isRecord } from '@baukit/type-guards';
 
 /** The environment-specific values the web image serves at `/runtime-config.json`. */
@@ -10146,6 +10280,10 @@ export interface RuntimeConfig {
   readonly posthogHost: string | undefined;
   readonly mediaOrigin: string | undefined;
   readonly suiteHubApiUrl: string | undefined;
+  readonly imprintUrl: string | undefined;
+  readonly privacyPolicyUrl: string | undefined;
+  readonly termsUrl: string | undefined;
+  readonly accessibilityUrl: string | undefined;
 }
 
 export const RUNTIME_CONFIG_PATH = '/runtime-config.json';
@@ -10205,6 +10343,10 @@ export function parseRuntimeConfig(value: unknown): RuntimeConfig {
     posthogHost: optionalUrl(value, 'posthogHost'),
     mediaOrigin: optionalUrl(value, 'mediaOrigin'),
     suiteHubApiUrl: optionalUrl(value, 'suiteHubApiUrl'),
+    imprintUrl: optionalUrl(value, 'imprintUrl'),
+    privacyPolicyUrl: optionalUrl(value, 'privacyPolicyUrl'),
+    termsUrl: optionalUrl(value, 'termsUrl'),
+    accessibilityUrl: optionalUrl(value, 'accessibilityUrl'),
   };
 }
 
@@ -10239,6 +10381,466 @@ export async function loadRuntimeConfig(fetch: ConfigFetch): Promise<RuntimeConf
   }
   return parseRuntimeConfig(body);
 }
+
+=== 1467 web/src/settings/accent-presets.ts
+import type { AccentPreset } from '@baukit/ui-tokens';
+
+export type AccentPresetId =
+  'product' | 'teal' | 'green' | 'plum' | 'pink' | 'red' | 'orange' | 'graphite';
+export type Scheme = 'light' | 'dark';
+
+/** The page background of each mode in `tokens.css`. */
+export const ACCENT_SURFACES: Readonly<Record<Scheme, readonly string[]>> = {
+  light: ['#ffffff'],
+  dark: ['#111111'],
+};
+
+export const PRODUCT_COLOR: AccentPreset['color'] = { light: '#005fcc', dark: '#66aaff' };
+
+/** The colors the settings offer. The first one is the accent in `tokens.css`. */
+export const ACCENT_PRESETS: readonly (AccentPreset & { readonly id: AccentPresetId })[] = [
+  { id: 'product', color: PRODUCT_COLOR },
+  { id: 'teal', color: '#0f766e' },
+  { id: 'green', color: '#2e7d32' },
+  { id: 'plum', color: '#7b2d8b' },
+  { id: 'pink', color: '#be185d' },
+  { id: 'red', color: '#b3261e' },
+  { id: 'orange', color: '#c2410c' },
+  { id: 'graphite', color: '#475569' },
+];
+
+/** The name of each color in the languages of the app. */
+export const COLOR_NAMES = {
+  en: {
+    product: 'Blue',
+    teal: 'Teal',
+    green: 'Green',
+    plum: 'Plum',
+    pink: 'Pink',
+    red: 'Red',
+    orange: 'Orange',
+    graphite: 'Graphite',
+  },
+  de: {
+    product: 'Blau',
+    teal: 'Petrol',
+    green: 'Grün',
+    plum: 'Pflaume',
+    pink: 'Pink',
+    red: 'Rot',
+    orange: 'Orange',
+    graphite: 'Graphit',
+  },
+} as const satisfies Record<string, Record<AccentPresetId, string>>;
+
+=== 3107 web/src/settings/appearance.test.ts
+// @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { checkAccentPresets } from '@baukit/ui-tokens';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import { languageChoice } from '../localization/language';
+import { ACCENT_PRESETS, ACCENT_SURFACES } from './accent-presets';
+import { appearance, DEFAULT_APPEARANCE, presetColor } from './appearance';
+import { followSettings } from './follow-settings';
+
+const root = document.documentElement;
+
+function systemMode(dark: boolean) {
+  const listeners: (() => void)[] = [];
+  const query = {
+    matches: dark,
+    addEventListener: (_type: string, listener: () => void) => {
+      listeners.push(listener);
+    },
+  };
+  return {
+    query,
+    change: (next: boolean) => {
+      query.matches = next;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+beforeEach(() => {
+  localStorage.clear();
+});
+
+afterEach(() => {
+  appearance.set(DEFAULT_APPEARANCE);
+  languageChoice.set('system');
+});
+
+it('offers only colors that read on the page background', () => {
+  expect(checkAccentPresets({ presets: ACCENT_PRESETS, surfaces: ACCENT_SURFACES })).toEqual([]);
+});
+
+it.each(['light', 'dark'] as const)(
+  'has the accent and background of tokens.css in %s',
+  (scheme) => {
+    const css = readFileSync(join(import.meta.dirname, '../tokens.css'), 'utf8');
+    const block = css.split('[data-theme="dark"]')[scheme === 'light' ? 0 : 1];
+    expect(block).toContain(`--bk-color-background-accent: ${presetColor('product', scheme)};`);
+    expect(block).toContain(
+      `--bk-color-background-primary: ${String(ACCENT_SURFACES[scheme][0])};`,
+    );
+  },
+);
+
+it('follows the system mode and keeps the product colors of the stylesheet', () => {
+  const system = systemMode(false);
+  followSettings(root, system.query);
+  expect(root.dataset['theme']).toBe('light');
+
+  system.change(true);
+  expect(root.dataset['theme']).toBe('dark');
+  expect(root.getAttribute('style') ?? '').toBe('');
+});
+
+it('applies a chosen mode and color at once and removes them for the product color', () => {
+  followSettings(root, systemMode(true).query);
+  appearance.set({ mode: 'light', primary: 'plum', secondary: 'green' });
+
+  expect(root.dataset['theme']).toBe('light');
+  expect(root.style.getPropertyValue('--bk-color-background-accent')).toBe('#7b2d8b');
+  expect(root.style.getPropertyValue('--app-color-secondary')).toBe('#2e7d32');
+
+  appearance.set(DEFAULT_APPEARANCE);
+  expect(root.style.getPropertyValue('--bk-color-background-accent')).toBe('');
+});
+
+it('starts the next visit with the last used appearance and language', async () => {
+  appearance.set({ mode: 'dark', primary: 'plum', secondary: 'green' });
+  languageChoice.set('de');
+  vi.resetModules();
+  const nextVisit = await import('./follow-settings');
+  root.removeAttribute('style');
+  nextVisit.followSettings(root, systemMode(false).query);
+
+  expect(root.dataset['theme']).toBe('dark');
+  expect(root.lang).toBe('de');
+  expect(root.style.getPropertyValue('--bk-color-background-accent')).toBe('#7b2d8b');
+});
+
+=== 2819 web/src/settings/appearance.ts
+import {
+  appearancePreferenceDefinitions,
+  createLastUsedAppearance,
+  type AppearanceValues,
+} from '@baukit/preferences-core';
+import { deriveAccentRoles, type AccentRoles } from '@baukit/ui-tokens';
+
+import { createDeviceValue } from '../device-value';
+import { PRODUCT_NAME } from '../product';
+import { ACCENT_PRESETS, ACCENT_SURFACES, PRODUCT_COLOR, type Scheme } from './accent-presets';
+
+export const DEFAULT_APPEARANCE: AppearanceValues = {
+  mode: 'system',
+  primary: 'product',
+  secondary: 'product',
+};
+
+const lastUsed = createLastUsedAppearance({
+  storage: {
+    getItem: (key) => localStorage.getItem(key),
+    setItem: (key, value) => {
+      localStorage.setItem(key, value);
+    },
+  },
+  key: `${PRODUCT_NAME}:appearance:v1`,
+  definitions: appearancePreferenceDefinitions({
+    presets: ACCENT_PRESETS.map(({ id }) => id),
+    defaults: DEFAULT_APPEARANCE,
+    scope: 'device',
+  }),
+  onFailure: () => undefined,
+});
+
+/** This browser's appearance. It holds no account data, so it also applies while signed out. */
+export const appearance = createDeviceValue(lastUsed.read(), (values) => {
+  lastUsed.write(values);
+});
+
+/** The color behind a preset id in one mode. */
+export function presetColor(id: string, scheme: Scheme): string {
+  const color = ACCENT_PRESETS.find((preset) => preset.id === id)?.color ?? PRODUCT_COLOR;
+  return typeof color === 'string' ? color : color[scheme];
+}
+
+function accentVariables(values: AppearanceValues, scheme: Scheme): Record<string, string> {
+  const roles = (id: string): AccentRoles =>
+    deriveAccentRoles({
+      color: presetColor(id, scheme),
+      mode: scheme,
+      surfaces: ACCENT_SURFACES[scheme],
+    });
+  const primary = roles(values.primary);
+  const secondary = roles(values.secondary);
+  return {
+    '--bk-color-background-accent': primary.fill,
+    '--bk-color-text-on-accent': primary.onFill,
+    '--app-color-accent-text': primary.text,
+    '--app-color-accent-control': primary.control,
+    '--app-color-secondary': secondary.fill,
+    '--app-color-on-secondary': secondary.onFill,
+    '--app-color-secondary-control': secondary.control,
+  };
+}
+
+/** Sets the mode and the accent colors on the page. The product's own colors stay in the CSS. */
+export function applyAppearance(root: HTMLElement, values: AppearanceValues, dark: boolean): void {
+  const systemScheme = dark ? 'dark' : 'light';
+  const scheme = values.mode === 'system' ? systemScheme : values.mode;
+  root.dataset['theme'] = scheme;
+  const keepsProductColors =
+    values.primary === DEFAULT_APPEARANCE.primary &&
+    values.secondary === DEFAULT_APPEARANCE.secondary;
+  for (const [name, value] of Object.entries(accentVariables(values, scheme))) {
+    if (keepsProductColors) root.style.removeProperty(name);
+    else root.style.setProperty(name, value);
+  }
+}
+
+=== 1205 web/src/settings/choice-group.tsx
+import { useId, type ReactElement } from 'react';
+
+export interface Choice<T extends string> {
+  readonly value: T;
+  readonly label: string;
+  /** Shown as a colored dot before the label. */
+  readonly color?: string;
+}
+
+/** A list of choices that applies on selection, without a save button. */
+export function ChoiceGroup<T extends string>({
+  label,
+  choices,
+  selected,
+  onSelect,
+}: {
+  readonly label: string;
+  readonly choices: readonly Choice<T>[];
+  readonly selected: string;
+  readonly onSelect: (value: T) => void;
+}): ReactElement {
+  const name = useId();
+  return (
+    <fieldset className="choice-group">
+      <legend>{label}</legend>
+      {choices.map((choice) => (
+        <label className="choice" key={choice.value}>
+          <input
+            checked={choice.value === selected}
+            name={name}
+            onChange={() => {
+              onSelect(choice.value);
+            }}
+            type="radio"
+          />
+          {choice.color === undefined ? null : (
+            <span aria-hidden="true" className="swatch" style={{ backgroundColor: choice.color }} />
+          )}
+          <span>{choice.label}</span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+=== 1626 web/src/settings/copy.ts
+import { SETTINGS_LABELS } from '@baukit/preferences-core/settings';
+
+import type { Language } from '../localization/language';
+import { COLOR_NAMES } from './accent-presets';
+
+const english = {
+  ...SETTINGS_LABELS.en,
+  colors: COLOR_NAMES.en,
+  analytics: {
+    title: 'Usage analytics',
+    state: {
+      unknown: 'You have not chosen yet. The app sends no usage data.',
+      granted: 'Usage analytics is on.',
+      denied: 'Usage analytics is off.',
+    },
+    allow: 'Allow',
+    deny: 'Deny',
+    checkAgain: 'Check again',
+    notice: {
+      policy_changed: 'The privacy policy changed. Please choose again.',
+      global_privacy_control: 'Your browser asks sites not to track you, so analytics is off.',
+      not_saved: 'We could not confirm your choice with the server.',
+    },
+  },
+} as const;
+
+const german = {
+  ...SETTINGS_LABELS.de,
+  colors: COLOR_NAMES.de,
+  analytics: {
+    title: 'Nutzungsanalyse',
+    state: {
+      unknown: 'Du hast noch nicht gewählt. Die App sendet keine Nutzungsdaten.',
+      granted: 'Die Nutzungsanalyse ist an.',
+      denied: 'Die Nutzungsanalyse ist aus.',
+    },
+    allow: 'Erlauben',
+    deny: 'Ablehnen',
+    checkAgain: 'Erneut prüfen',
+    notice: {
+      policy_changed: 'Die Datenschutzerklärung hat sich geändert. Bitte wähle erneut.',
+      global_privacy_control:
+        'Dein Browser hat dem Tracking widersprochen, deshalb ist die Analyse aus.',
+      not_saved: 'Wir konnten deine Auswahl nicht mit dem Server abgleichen.',
+    },
+  },
+} as const;
+
+export const settingsCopy = { en: english, de: german } as const satisfies Record<Language, object>;
+
+=== 803 web/src/settings/follow-settings.ts
+import { catalogLanguage, languageChoice } from '../localization/language';
+import { appearance, applyAppearance } from './appearance';
+
+interface SystemMode {
+  readonly matches: boolean;
+  addEventListener(type: 'change', listener: () => void): void;
+}
+
+/** Applies the saved appearance and language before the first paint, and every later change. */
+export function followSettings(root: HTMLElement, prefersDark: SystemMode): void {
+  const showAppearance = (): void => {
+    applyAppearance(root, appearance.get(), prefersDark.matches);
+  };
+  const showLanguage = (): void => {
+    root.lang = catalogLanguage();
+  };
+  showAppearance();
+  showLanguage();
+  appearance.subscribe(showAppearance);
+  languageChoice.subscribe(showLanguage);
+  prefersDark.addEventListener('change', showAppearance);
+}
+
+=== 726 web/src/settings/legal-links.ts
+import type { RuntimeConfig } from '../runtime-config';
+
+export type LegalPage = 'imprint' | 'privacyPolicy' | 'terms' | 'accessibility';
+
+export interface LegalLink {
+  readonly page: LegalPage;
+  readonly url: string;
+}
+
+/** The legal pages that the runtime config has an address for. A page without one is not shown. */
+export function legalLinks(config: RuntimeConfig): readonly LegalLink[] {
+  const pages: readonly (readonly [LegalPage, string | undefined])[] = [
+    ['imprint', config.imprintUrl],
+    ['privacyPolicy', config.privacyPolicyUrl],
+    ['terms', config.termsUrl],
+    ['accessibility', config.accessibilityUrl],
+  ];
+  return pages.flatMap(([page, url]) => (url === undefined ? [] : [{ page, url }]));
+}
+
+=== 106 web/src/settings/page.ts
+export const SETTINGS_PAGE = 'settings';
+export const SETTINGS_HREF = `/?page=${SETTINGS_PAGE}` as const;
+
+=== 3498 web/src/settings/settings-page.test.tsx
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { checkSettingsGroups, type SettingsApp } from '@baukit/preferences-core/settings';
+import axe from 'axe-core';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import packageJson from '../../package.json';
+import { languageChoice } from '../localization/language';
+import * as runtime from '../runtime-config';
+import { TEST_RUNTIME_CONFIG } from '../test-runtime-config';
+import { appearance, DEFAULT_APPEARANCE } from './appearance';
+import { SettingsPage } from './settings-page';
+
+/** What this app does. The test requires a group for each line that is true. */
+const APP: SettingsApp = { notifies: false, connects: false, syncs: false };
+
+const choose = vi.fn();
+
+beforeEach(() => {
+  appearance.set(DEFAULT_APPEARANCE);
+  languageChoice.set('en');
+});
+
+afterEach(() => {
+  cleanup();
+  choose.mockReset();
+  languageChoice.set('system');
+  runtime.setRuntimeConfig(TEST_RUNTIME_CONFIG);
+});
+
+function renderSettings() {
+  return render(<SettingsPage analytics={{ consent: 'unknown', choose }} />);
+}
+
+it.each(['en', 'de'] as const)('shows the groups of the settings contract in %s', (locale) => {
+  languageChoice.set(locale);
+  const { container } = renderSettings();
+  const groups = [...container.querySelectorAll<HTMLElement>('[data-settings-group]')].map(
+    (group) => ({
+      id: group.dataset['settingsGroup'] ?? '',
+      label: within(group).getByRole('heading', { level: 2 }).textContent,
+    }),
+  );
+  expect(checkSettingsGroups({ app: APP, locale, groups })).toEqual([]);
+});
+
+it('applies the mode, both colors and the language on selection', () => {
+  renderSettings();
+  fireEvent.click(screen.getByRole('radio', { name: 'Dark' }));
+  const color = (group: string) =>
+    within(screen.getByRole('group', { name: group })).getByRole('radio', { name: 'Plum' });
+  fireEvent.click(color('Primary color'));
+  expect(appearance.get()).toEqual({ mode: 'dark', primary: 'plum', secondary: 'product' });
+  fireEvent.click(color('Secondary color'));
+  expect(appearance.get()).toEqual({ mode: 'dark', primary: 'plum', secondary: 'plum' });
+
+  fireEvent.click(screen.getByRole('radio', { name: 'Deutsch' }));
+  expect(screen.getByRole('heading', { level: 1, name: 'App-Einstellungen' })).toBeTruthy();
+});
+
+it('asks for usage analytics in the privacy group', () => {
+  renderSettings();
+  fireEvent.click(screen.getByRole('button', { name: 'Deny' }));
+  expect(choose).toHaveBeenCalledWith('denied');
+});
+
+it('shows the version of the build, only configured legal pages and no sign out', () => {
+  runtime.setRuntimeConfig({
+    ...TEST_RUNTIME_CONFIG,
+    imprintUrl: 'https://example.test/imprint',
+    accessibilityUrl: 'https://example.test/accessibility',
+  });
+  renderSettings();
+  expect(screen.getByText(`Version ${packageJson.version}`)).toBeTruthy();
+  expect(screen.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
+    'https://example.test/imprint',
+    'https://example.test/accessibility',
+  ]);
+  expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
+});
+
+it('has no serious or critical axe violations', async () => {
+  const { container } = renderSettings();
+  const { violations } = await axe.run(container, {
+    rules: { 'color-contrast': { enabled: false } },
+  });
+  expect(violations.filter(({ impact }) => impact === 'serious' || impact === 'critical')).toEqual(
+    [],
+  );
+});
 
 === 528 web/src/styles.test.ts
 import { readFileSync } from 'node:fs';
@@ -10340,13 +10942,14 @@ describe('client telemetry', () => {
   });
 });
 
-=== 635 web/src/telemetry.ts
+=== 648 web/src/telemetry.ts
 import { createTelemetryClient } from '@baukit/telemetry-web';
 import type { TelemetryClient, TelemetryFetch } from '@baukit/telemetry-web';
 
+import { APP_VERSION } from './version';
+
 /** The relay route `baukit-http` serves on the API. */
 export const TELEMETRY_PATH = '/telemetry/v1/logs';
-const APP_VERSION = '0.1.0';
 
 /** Reports unhandled errors to the API relay. Pass `fetch` only in tests. */
 export function createAppTelemetry(baseUrl: string, fetch?: TelemetryFetch): TelemetryClient {
@@ -10357,7 +10960,7 @@ export function createAppTelemetry(baseUrl: string, fetch?: TelemetryFetch): Tel
   });
 }
 
-=== 304 web/src/test-runtime-config.ts
+=== 414 web/src/test-runtime-config.ts
 import type { RuntimeConfig } from './runtime-config';
 
 /** The config every unit test starts with: the local development values. */
@@ -10366,6 +10969,10 @@ export const TEST_RUNTIME_CONFIG: RuntimeConfig = {
   posthogHost: undefined,
   mediaOrigin: undefined,
   suiteHubApiUrl: undefined,
+  imprintUrl: undefined,
+  privacyPolicyUrl: undefined,
+  termsUrl: undefined,
+  accessibilityUrl: undefined,
 };
 
 === 637 web/src/test-setup.ts
@@ -10514,6 +11121,12 @@ export function validationAccessibilityProps({
     'aria-invalid': error === undefined ? undefined : true,
   };
 }
+
+=== 183 web/src/version.ts
+import { version } from '../package.json';
+
+/** The version in `package.json`. The settings, telemetry and analytics all show this one. */
+export const APP_VERSION: string = version;
 
 === 580 web/stryker.config.json
 {
