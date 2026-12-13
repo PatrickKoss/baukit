@@ -24,6 +24,9 @@ const APPS: Record<string, string> = {
   scroll: 'scroll-app.ts',
 };
 
+/** Vitest runs a test file in a frame whose address names the frame. */
+const VITEST_PAGE = /__vitest|[?&]iframeId=/;
+
 const appPage = (url: string) =>
   `<!doctype html><script>${EXPO_GLOBALS}</script><body><script type="module" src="/src/test-support/${APPS[url.split('/')[1] ?? ''] ?? 'expo-app.tsx'}"></script>`;
 
@@ -37,7 +40,7 @@ const appPages: Plugin = {
     const { middlewares } = server;
     middlewares.use((request, response, next) => {
       const url = request.url ?? '';
-      if (request.headers['sec-fetch-dest'] !== 'iframe' || url.includes('__vitest')) {
+      if (request.headers['sec-fetch-dest'] !== 'iframe' || VITEST_PAGE.test(url)) {
         next();
         return;
       }

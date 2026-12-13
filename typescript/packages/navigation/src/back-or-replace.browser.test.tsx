@@ -2,6 +2,7 @@ import { afterEach, expect, it } from 'vitest';
 
 import {
   expectScreen,
+  expectStarted,
   loadOtherSite,
   openFrame,
   press,
@@ -12,7 +13,7 @@ let app: AppFrame;
 
 const open = async (path: string) => {
   app = openFrame(`/react-router${path}`);
-  await expectScreen(app, path, `/react-router${path}`);
+  await expectStarted(app, path, `/react-router${path}`);
 };
 
 const act = async (control: string, path: string) => {

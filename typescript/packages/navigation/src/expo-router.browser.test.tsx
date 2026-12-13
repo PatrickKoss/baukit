@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
   expectScreen,
+  expectStarted,
   loadOtherSite,
   note,
   openFrame,
@@ -24,7 +25,7 @@ type Path = keyof typeof screens;
 
 async function start(path: Path): Promise<void> {
   app = openFrame(path);
-  await expectScreen(app, screens[path], path);
+  await expectStarted(app, screens[path], path);
 }
 
 async function act(control: string, path: Path): Promise<void> {

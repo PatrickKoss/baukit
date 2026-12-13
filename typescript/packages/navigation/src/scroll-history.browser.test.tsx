@@ -48,6 +48,13 @@ it('opens a new page at the top and returns to the position on Back and Forward'
   await expect.poll(scrollY).toBe(700);
 });
 
+it('keeps a scroll of the app right after it opened a page', async () => {
+  await push('/scroll/detail');
+  app.window.scrollTo(0, 300);
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  expect(scrollY()).toBe(300);
+});
+
 it('returns to the position when the page was reloaded before Back', async () => {
   await scrollTo(POSITION);
   await push('/scroll/detail');

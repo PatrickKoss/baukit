@@ -6,8 +6,11 @@ type TabHistory = Parameters<
   ReturnType<RouterOverride>['getStateForAction'] & object
 >[0]['history'];
 
+/** Expo Router builds a new object for the parameters of each action, so they compare by content. */
+const contentOf = (params: TabHistory[number]['params']) => JSON.stringify(params ?? {});
+
 function sameScreen(left: TabHistory[number] | undefined, right: TabHistory[number]): boolean {
-  return left?.key === right.key && left.params === right.params;
+  return left?.key === right.key && contentOf(left.params) === contentOf(right.params);
 }
 
 /** `history` with its last screen replaced by `next`, and without showing one screen twice in a row. */

@@ -42,6 +42,18 @@ export async function expectScreen(frame: AppFrame, name: string, path: string):
     .toEqual([name, path]);
 }
 
+/**
+ * Waits for the first screen and for the router to write its state to the entry. A press before that
+ * reaches the router before its effects ran, and it then replaces the entry instead of adding one.
+ */
+export async function expectStarted(frame: AppFrame, name: string, path: string): Promise<void> {
+  await expectScreen(frame, name, path);
+  await expect
+    .poll(() => [frame.window.document.readyState, frame.window.history.state !== null])
+    .toEqual(['complete', true]);
+  await new Promise((resolve) => frame.window.requestAnimationFrame(resolve));
+}
+
 export function press(frame: AppFrame, name: string): void {
   const control = visible(frame, NAMED).find((element) => element.textContent === name);
   if (control === undefined) throw new Error(`No visible control named ${name}.`);

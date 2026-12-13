@@ -83,7 +83,7 @@ export function startScrollHistory(browser: Window = window): () => void {
     savePosition();
     openKey = entry?.key;
     if (navigationType === 'traverse') moveTo(positions.get(openKey ?? '') ?? 0);
-    else if (pageOf(entry) !== pageOf(from)) moveTo(0);
+    else if (pageOf(entry) !== pageOf(from)) browser.scrollTo({ top: 0, behavior: 'instant' });
   };
   const onPageHide = () => {
     savePosition();
