@@ -95,6 +95,42 @@ The state travels in the authorization URL, so the provider and its access logs
 see it. Put appearance hints there, never user data. The Keycloak theme from the
 `baukit` CLI's OIDC template decodes the `ap1` format.
 
+## One session per account
+
+`accessToken()` returns the token of whoever is signed in. Work that started for one account and finishes after another signed in would use the wrong token. `@baukit/auth-native/account` binds the work to its account. The subpath has no Expo import.
+
+```ts
+import {
+  AccountAnalytics,
+  createAccountSession,
+  PushRegistration,
+  storedInstallSecret,
+} from '@baukit/auth-native/account';
+
+const push = new PushRegistration({
+  source,
+  tokens,
+  installSecret: storedInstallSecret(secureStorage, 'push-secret', randomUUID),
+});
+const analytics = new AccountAnalytics(loadAnalyticsClient);
+
+// after sign-in
+const account = createAccountSession(auth, session.subject);
+await push.register(account, devicesApi(account));
+await analytics.identify(account, profileId);
+
+// on sign-out
+await push.unregister(account, devicesApi(account));
+await analytics.reset(account);
+await account.signOut();
+```
+
+- `account.accessToken()` rejects with the code `account_changed` when the account is not signed in, also when that happens during a refresh. Check it with `isAccountChanged(error)`. Use it as the token source of the account's API runtime, so a profile deletion can't reach the next account.
+- `account.signOut()` and `account.clearSession()` do nothing when another account is signed in. The same account can sign back in and use its old `AccountSession` again.
+- Create one `PushRegistration` and one `AccountAnalytics` per app and pass the same `account` object to all calls of one sign-in. They run one call at a time. A registration that another account or a sign-out replaced is skipped, and a late `unregister` or `reset` of the old account does nothing.
+- Call `unregister` before `signOut`, because the request needs the account's token. When a session ends without it, the push server keeps the device on the old account until the next registration.
+- The store's part is `PurchaseSession` in `@baukit/purchases-core`.
+
 ## Boundaries
 
 The package owns the native OIDC flow, session storage, and refresh. It ships no screens, no

@@ -27,6 +27,11 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./account": {
+      "types": "./dist/account.d.ts",
+      "import": "./dist/account.js",
+      "default": "./dist/account.js"
+    },
     "./expo": {
       "types": "./dist/expo.d.ts",
       "import": "./dist/expo.js",
@@ -63,6 +68,10 @@
     "mutate": "../../tools/mutation/node_modules/.bin/stryker run ../../stryker.config.json"
   },
   "devDependencies": {
+    "@baukit/api-runtime": "^0.44.0",
+    "@baukit/purchases-core": "^0.44.0",
+    "@baukit/trace-validation": "^0.44.0",
+    "fast-check": "catalog:",
     "expo-auth-session": "57.0.13",
     "expo-secure-store": "57.0.4",
     "expo-web-browser": "57.0.3",

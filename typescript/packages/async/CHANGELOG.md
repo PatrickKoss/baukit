@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `createCallQueue` runs calls one at a time, in the order they were requested. A failed call does not stop the next.
+
 ## 0.44.0
 
 ### Minor Changes

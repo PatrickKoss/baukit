@@ -10,6 +10,7 @@ Promise helpers for web, React Native and Node. The main entry has no dependenci
 | `runInBackground(promise, fail)` | `void promise.then(...)`, which leaves a rejection unhandled               |
 | `ignoreFailure(promise, reason)` | `promise.catch(() => undefined)`                                           |
 | `retryableOnce(load)`            | `this.loading ??= load()`, which returns a failed load to every later call |
+| `createCallQueue()`              | a `previous.then(next)` chain, which stops at the first failed call        |
 
 ```ts
 import { ignoreFailure, retryableOnce, runInBackground } from '@baukit/async';
@@ -26,6 +27,9 @@ await ignoreFailure(database.close(), 'the app is closing');
 
 `runInBackground` also reports an error thrown inside the `.then` callback. `loadSdk.reset()`
 forgets the current load, for example after a sign-out.
+
+`createCallQueue()` returns a function that runs each call after all earlier ones have settled, and
+resolves or rejects with that call's own result.
 
 `ignoreFailure` resolves to the value, or to `undefined` after a failure. It drops the failure
 unless you pass your telemetry client once at startup:
