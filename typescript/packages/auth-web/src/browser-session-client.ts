@@ -11,6 +11,7 @@ import {
   type SessionChannel,
   type SessionMessage,
   type SignedOutCause,
+  type SignedOutReason,
   localExpiry,
 } from './browser-session-support.js';
 import { OidcClient, type OidcClientConfig } from './oidc-client.js';
@@ -68,6 +69,8 @@ export class BrowserSessionClient {
   private readonly channel: SessionChannel | undefined;
   private readonly listeners = new Set<SessionExpiredListener>();
   private token: MemoryToken | undefined;
+  /** The account this tab shows. The account hint can already name the one from another tab. */
+  private subject: string | undefined;
   private callbackPromise: Promise<boolean> | undefined;
   private refreshPromise: Promise<string | undefined> | undefined;
   private revision = 0;
@@ -84,6 +87,7 @@ export class BrowserSessionClient {
     this.accountStorageKey = `${prefix}:account`;
     this.lockName = `${prefix}:refresh`;
     this.generationStorageKey = `${prefix}:session-generation`;
+    this.subject = this.account()?.subject;
     this.channel = environment.openChannel?.(`${prefix}:session`);
     this.channel?.subscribe((message) => {
       this.receive(readSessionMessage(message));
@@ -121,6 +125,7 @@ export class BrowserSessionClient {
    * forced. A retryable failure (network, timeout, 429, 5xx) keeps returning
    * the current token while it has not expired; once it has, the call rejects
    * with a retryable `OidcError` and keeps the account hint. Only a 401 signs out.
+   * Resolves `undefined` when another account signed in during the call.
    */
   public getAccessToken(
     options: { readonly forceRefresh?: boolean } = {},
@@ -135,7 +140,10 @@ export class BrowserSessionClient {
     this.refreshPromise ??= this.coordinatedRefresh(this.revision).finally(() => {
       this.refreshPromise = undefined;
     });
-    return this.refreshPromise;
+    const { subject } = this;
+    return this.refreshPromise.then((accessToken) =>
+      subject === undefined || subject === this.subject ? accessToken : undefined,
+    );
   }
 
   public accessToken(
@@ -144,7 +152,10 @@ export class BrowserSessionClient {
     return this.getAccessToken(options);
   }
 
-  /** Observes sign-out by expiry, erasure or another tab, not this tab's own `clearSession()`. */
+  /**
+   * Observes sign-out by expiry, erasure or another tab, not this tab's own `clearSession()`.
+   * The reason `account_changed` means that another account signed in in this browser.
+   */
   public onSessionExpired(listener: SessionExpiredListener): () => void {
     this.listeners.add(listener);
     return () => {
@@ -308,7 +319,7 @@ export class BrowserSessionClient {
       expiresAt: localExpiry(issued, this.environment.now()),
       subject: issued.subject,
     };
-    this.remember(session);
+    const accountChanged = this.remember(session);
     this.environment.localStorage.setItem(
       this.generationStorageKey,
       String(this.sessionGeneration() + 1),
@@ -324,16 +335,23 @@ export class BrowserSessionClient {
       expiresAt: session.expiresAt,
       subject: session.subject,
     });
+    if (accountChanged && !options.newSignIn) {
+      this.notify('account_changed');
+    }
   }
 
-  private remember(session: IssuedSession): void {
+  /** Returns whether the session belongs to another account than the one before. */
+  private remember(session: IssuedSession): boolean {
+    const accountChanged = this.subject !== undefined && this.subject !== session.subject;
     this.revision += 1;
+    this.subject = session.subject;
     this.token = {
       accessToken: session.accessToken,
       expiresAt: session.expiresAt,
       subject: session.subject,
       receivedAt: this.environment.now(),
     };
+    return accountChanged;
   }
 
   private receive(message: SessionMessage | undefined): void {
@@ -341,12 +359,16 @@ export class BrowserSessionClient {
       return;
     }
     if (message.type === 'session') {
-      this.remember(message);
+      const accountChanged = this.remember(message);
       this.releaseSessionWaiters();
+      if (accountChanged) {
+        this.notify('account_changed');
+      }
       return;
     }
     this.revision += 1;
     this.token = undefined;
+    this.subject = undefined;
     this.releaseSessionWaiters();
     this.notify(expiredReason(message.cause));
   }
@@ -376,7 +398,7 @@ export class BrowserSessionClient {
     }
   }
 
-  private expire(reason: SessionExpiredReason): void {
+  private expire(reason: SignedOutReason): void {
     this.clearLocal();
     if (reason === 'profile_erased') {
       this.oidc.requireFreshLogin();
@@ -388,6 +410,7 @@ export class BrowserSessionClient {
   private clearLocal(): void {
     this.revision += 1;
     this.token = undefined;
+    this.subject = undefined;
     this.environment.localStorage.removeItem(this.accountStorageKey);
     this.oidc.clearTransaction();
   }
@@ -438,7 +461,7 @@ function isRetryableStatus(status: number): boolean {
   return status === HTTP_TOO_MANY_REQUESTS || status >= HTTP_SERVER_ERROR;
 }
 
-function expiredReason(cause: SignedOutCause): SessionExpiredReason {
+function expiredReason(cause: SignedOutCause): SignedOutReason {
   return cause === 'cleared' ? 'signed_out' : cause;
 }
 

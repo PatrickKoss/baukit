@@ -27,6 +27,7 @@ export const CONFIG: BrowserSessionClientConfig = {
 export interface Backend {
   fetch: typeof globalThis.fetch;
   readonly calls: { readonly url: string; readonly init: RequestInit | undefined }[];
+  exchange: () => Response;
   refresh: () => Response | Promise<Response>;
   logout: () => Response;
 }
@@ -34,6 +35,12 @@ export interface Backend {
 export function backend(browserNow: () => number, lifetimeMs = LIFETIME_MS): Backend {
   const state: Backend = {
     calls: [],
+    exchange: () =>
+      jsonResponse({
+        accessToken: ACCESS_TOKEN,
+        expiresAt: browserNow() + lifetimeMs,
+        subject: 'user-1',
+      }),
     refresh: () =>
       jsonResponse({
         accessToken: ROTATED_TOKEN,
@@ -48,13 +55,7 @@ export function backend(browserNow: () => number, lifetimeMs = LIFETIME_MS): Bac
         return Promise.resolve(discoveryResponse());
       }
       if (url === `${API}/auth/session/exchange`) {
-        return Promise.resolve(
-          jsonResponse({
-            accessToken: ACCESS_TOKEN,
-            expiresAt: browserNow() + lifetimeMs,
-            subject: 'user-1',
-          }),
-        );
+        return Promise.resolve(state.exchange());
       }
       if (url === `${API}/auth/session/refresh`) {
         return Promise.resolve(state.refresh());

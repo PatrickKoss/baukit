@@ -35,9 +35,3 @@ export type {
   SessionExpiredListener,
   SessionExpiredReason,
 } from './session-events.js';
-export * from './silent-token-broker.js';
-export {
-  CALLBACK_MESSAGE,
-  completeSilentTokenCallback,
-  type SilentCallbackWindow,
-} from './silent-token-browser.js';

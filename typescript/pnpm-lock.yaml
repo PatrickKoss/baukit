@@ -411,9 +411,6 @@ importers:
       '@baukit/type-guards':
         specifier: ^0.44.0
         version: link:../type-guards
-      jose:
-        specifier: 6.2.12
-        version: 6.2.12
     devDependencies:
       '@baukit/api-runtime':
         specifier: workspace:*
@@ -659,6 +656,9 @@ importers:
       '@types/node':
         specifier: 26.6.4
         version: 26.6.4
+      fast-check:
+        specifier: 'catalog:'
+        version: 4.11.0
       typescript:
         specifier: 6.0.3
         version: 6.0.3
@@ -4755,9 +4755,6 @@ packages:
 
   jju@1.4.0:
     resolution: {integrity: sha512-8wb9Yw966OSxApiCt0K3yNJL8pnNeIv+OEq2YMidz4FKP6nonSRoOXc80iXY4JaN2FC11B9qsNmDsm+ZOfMROA==}
-
-  jose@6.2.12:
-    resolution: {integrity: sha512-9NiFmJEex0sy2Dk58j2UGBSHgUs2ypF9eZSu4L6vjOX3Dp96Sw1F3uL+H+D1sx02jZZdzUT0HgvCy59CuvXcWw==}
 
   js-cookie@3.0.8:
     resolution: {integrity: sha512-yeJd4aNAdYZQjaon2bpD/Gb0B/omw7HQOsynXXcOiWVCacbBcPlgn8S/d1X6blFSaHao7ozqtW7NZW19xpCtIw==}

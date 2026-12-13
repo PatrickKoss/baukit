@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Minor Changes
+
+- Breaking: `SilentTokenBroker`, `SilentTokenError`, `completeSilentTokenCallback`, `CALLBACK_MESSAGE` and
+  their types are gone. `BrowserSessionClient` signs a user in and renews the token through the product
+  backend. Delete the callback page that called `completeSilentTokenCallback`.
+- `BrowserSessionClient` emits `onSessionExpired` with the new reason `account_changed` when another tab
+  signs in as another account. Before, the tab took the new token and kept showing the old account.
+  `getAccessToken()` resolves `undefined` for a call that began under the old account.
+
 ## 0.44.0
 
 ### Minor Changes
