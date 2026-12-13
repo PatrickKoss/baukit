@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
 use super::{
@@ -57,7 +57,54 @@ struct Contents {
     namespaces: BTreeMap<String, Vec<Value>>,
     cluster: Vec<Value>,
     app_namespaces: BTreeSet<String>,
+    chart_versions: BTreeSet<Option<String>>,
     encrypted: Vec<String>,
+}
+
+/// The objects of one overlay as Flux applies them, with every baukit-app release rendered.
+#[derive(Debug)]
+pub struct RenderedOverlay {
+    /// The directory, such as `deploy/gitops/testing`.
+    pub label: String,
+    pub objects: Vec<Value>,
+    /// The chart versions of its baukit-app releases, without the `v` of a Git tag, and `None` for a
+    /// release that names no version.
+    pub chart_versions: BTreeSet<Option<String>>,
+    pub notes: Vec<String>,
+}
+
+/// Renders every overlay, or only the one named `only`.
+///
+/// # Errors
+///
+/// Fails when an overlay does not render or no overlay has the name `only`.
+pub fn rendered<T: Tools>(
+    context: &OverlayContext<'_, T>,
+    only: Option<&str>,
+) -> Result<Vec<RenderedOverlay>> {
+    let mut found = overlays(context.root, &mut Vec::new())?;
+    if let Some(only) = only {
+        found.retain(|overlay| overlay.name == only);
+        ensure!(!found.is_empty(), "there is no overlay {OVERLAYS}/{only}");
+    }
+    found
+        .iter()
+        .map(|overlay| {
+            let mut notes = Vec::new();
+            let contents = contents(context, overlay, &mut notes)?;
+            Ok(RenderedOverlay {
+                label: overlay.label(),
+                objects: contents
+                    .namespaces
+                    .into_values()
+                    .flatten()
+                    .chain(contents.cluster)
+                    .collect(),
+                chart_versions: contents.chart_versions,
+                notes,
+            })
+        })
+        .collect()
 }
 
 /// True when the product has at least one overlay to check.
@@ -96,6 +143,11 @@ fn contents<T: Tools>(
                 &mut contents,
                 notes,
             )?;
+            if installs_app(chart_of(object, &built)) {
+                contents
+                    .chart_versions
+                    .insert(chart_version(object, &built));
+            }
         }
         if is_flux_kustomization(object) {
             notes.push(format!(
@@ -146,7 +198,7 @@ fn add_release<T: Tools>(
     notes: &mut Vec<String>,
 ) -> Result<()> {
     let name = name_of(release);
-    if chart.and_then(|chart| chart.rsplit('/').next()) != Some(CHART_NAME) {
+    if !installs_app(chart) {
         notes.push(format!(
             "{label}: HelmRelease {name} installs {}, not {CHART_NAME}, so the objects of that chart are not checked",
             chart.unwrap_or("a chart this overlay does not name")
@@ -192,6 +244,29 @@ fn add_release<T: Tools>(
         .or_default()
         .extend(rendered);
     Ok(())
+}
+
+fn installs_app(chart: Option<&str>) -> bool {
+    chart.and_then(|chart| chart.rsplit('/').next()) == Some(CHART_NAME)
+}
+
+/// The version of the chart a HelmRelease installs: the tag of the source it refers to, else the
+/// version it asks a Helm repository for.
+fn chart_version(release: &Value, built: &[Value]) -> Option<String> {
+    let reference = release
+        .pointer("/spec/chartRef")
+        .or_else(|| release.pointer("/spec/chart/spec/sourceRef"));
+    let source = reference.and_then(|reference| {
+        built.iter().find(|object| {
+            object.get("kind") == reference.get("kind")
+                && object.pointer("/metadata/name") == reference.get("name")
+        })
+    });
+    source
+        .and_then(|source| source.pointer("/spec/ref/tag"))
+        .or_else(|| release.pointer("/spec/chart/spec/version"))
+        .and_then(Value::as_str)
+        .map(|version| version.strip_prefix('v').unwrap_or(version).to_owned())
 }
 
 /// The chart a HelmRelease installs: its own path or name, or the URL of the source it refers to.

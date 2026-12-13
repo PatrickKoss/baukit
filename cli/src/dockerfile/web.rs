@@ -87,7 +87,11 @@ pub fn render_web_image(manifest: &Manifest) -> Result<Vec<(PathBuf, String)>> {
     let inputs = extra_inputs(manifest)?;
     let mut environment = Environment::new();
     environment.set_keep_trailing_newline(true);
-    let context = context! { context => context! { extra_inputs => inputs } };
+    let context = context! { context => context! {
+        extra_inputs => inputs,
+        version_label => super::VERSION_LABEL,
+        template_version => &manifest.template_version,
+    } };
     let dockerfile = environment
         .render_str(
             include_str!("../../../templates/web/web/Dockerfile.jinja"),

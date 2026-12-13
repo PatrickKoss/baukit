@@ -9,6 +9,9 @@ crates and packages your product uses.
    PostgreSQL or Redis it needs or with a local one. `ServiceInfo::log_startup` takes the whole
    `BaukitConfig`. See [startup-configuration-checks.md](startup-configuration-checks.md), which also adds
    the gate step `deploy-config`.
+2. A release checks its pinned images in the registry before it commits them, and the strict gate starts
+   the backend image when one of its inputs changed. Generate the Dockerfiles again and release once
+   before the first promotion. See [release-check-and-image-start.md](release-check-and-image-start.md).
 
 ## Upgrading 0.44 to the next release
 

@@ -62,5 +62,6 @@ COPY --from={{ stage.builder }} /workspace/crates/{{ context.bin_crate }}/Cargo.
 {% endif %}{% endfor %}{% for file in context.image.runtime_binaries %}{% if file.stage == stage.binary %}COPY --from={{ stage.builder }} /out/{{ file.binary }} /app/{{ file.binary }}
 {% endif %}{% endfor %}{% for directory in context.image.writable_directories %}{% if directory.stage == stage.binary %}COPY --from={{ stage.builder }} --chown=65532:65532 /out/directories/{{ loop.index0 }} {{ directory.path }}
 {% endif %}{% endfor %}{% for download in context.image.downloads %}{% if download.stage == stage.binary %}COPY --from=baukit-download-{{ loop.index0 }} --chown=0:0 --chmod=0555 /out/{{ download.binary }} {{ download.destination }}
-{% endif %}{% endfor %}ENTRYPOINT ["/app/{{ stage.binary }}"]
+{% endif %}{% endfor %}LABEL {{ context.version_label }}="{{ context.template_version }}"
+ENTRYPOINT ["/app/{{ stage.binary }}"]
 {% endfor -%}

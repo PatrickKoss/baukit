@@ -36,6 +36,7 @@ cargo run --manifest-path cli/Cargo.toml --bin baukit -- doctor
 | `baukit generate release-age-excludes` | Prints the pnpm `minimumReleaseAgeExclude` blocks for a fresh `@baukit/*` pin. |
 | `baukit check [RULE...]` | Runs the shared code rules. |
 | `baukit policy check` | Runs the Kyverno policies offline over the product's chart renders and GitOps overlays. |
+| `baukit release check` | Asks the registry for the digests the GitOps overlays pin and compares the Baukit version of the product images with the chart. See [`baukit release check`](#baukit-release-check). |
 | `baukit compliance oscal` | Renders `compliance/oscal/component-definition.json` from `compliance/controls.toml`. |
 | `baukit compliance render` | Writes the TOM document, control matrix, ASVS checklist, OSCAL JSON and the documents from `data-inventory.toml`. See [Compliance](compliance.md). |
 | `baukit compliance inventory init` | Writes an unclassified `data-inventory.toml` with every migrated table and column. Refuses to overwrite one. See [Compliance](compliance.md). |
@@ -48,7 +49,7 @@ cargo run --manifest-path cli/Cargo.toml --bin baukit -- doctor
 | `baukit observe alerts\|query\|runbook\|trace\|triage` | Read-only, redacted queries against Alertmanager, Prometheus, Loki and Tempo, driven by the runbooks' `triage` blocks. See [`baukit observe`](#baukit-observe). |
 | `baukit architecture` | Renders `docs/architecture.md` from the product's files. See [`baukit architecture`](#baukit-architecture). |
 
-`new`, `doctor`, `generate`, `compliance`, `evidence` and `keys` exit 0 on success and 1 on any error. `check` and
+`new`, `doctor`, `generate`, `release`, `compliance`, `evidence` and `keys` exit 0 on success and 1 on any error. `check` and
 `policy check` have their own exit codes, listed below. `models check` exits 1 on a wrong verdict and
 `models trace` on a rejected trace; both exit 2 when they cannot run; the
 [models README](../../models/README.md#collecting-traces-from-several-processes) has the merge and split rules.
@@ -390,6 +391,33 @@ forms. The [quality gates guide](quality-gates.md) shows where the gate runs the
   in `scripts/quality-gate.sh`. The check renders the owned files at a second, made-up version and
   treats only the lines that change as pins, so a literal that happens to equal the release
   version, like a `Cargo.lock` fixture entry, is never a pin.
+
+## `baukit release check`
+
+```sh
+baukit release check [--root DIR] [--baukit-root DIR] [--overlay NAME] [--between-releases]
+```
+
+It renders the overlays under `deploy/gitops/`, or only the one `--overlay` names, and looks up every
+image in the registry with `docker buildx imagetools`. `--baukit-root` and the tools work as in
+`baukit policy check`. It fails when:
+
+- the registry has no image with a pinned digest,
+- a product image, named `<app>-<process>`, has no digest, the placeholder digest of the template, or
+  no label `dev.baukit.version`,
+- that label differs from the version of the `baukit-app` chart the overlay installs, or
+- the registry cannot be reached.
+
+`baukit generate dockerfile` writes the label into every image that runs. An image without it comes
+from an older Dockerfile. Generate the file again and release.
+
+`--between-releases` is for hosted CI on a commit that is no release. There a registry that the runner
+cannot reach skips the check and prints that it did. A missing pin and an image that is older than the
+chart are printed too, because a Baukit upgrade changes the chart version before the next release
+builds the images. A digest that the registry does not have still fails.
+
+Products call it through `scripts/check-release.sh`, which fetches the pinned Baukit version and its
+tools. See [Release and promote](deploying.md#release-and-promote).
 
 ## `baukit policy check`
 

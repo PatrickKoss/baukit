@@ -19,7 +19,11 @@ use anyhow::{Context, Result, bail};
 use crate::check::CheckConfig;
 pub use report::{Finding, Outcome};
 pub use tools::{ProcessTools, ToolOutput, Tools};
-pub(crate) use {overlay::OVERLAYS, values::VALUES};
+pub(crate) use {
+    overlay::{OVERLAYS, RenderedOverlay},
+    render::RELEASE_DIGEST,
+    values::VALUES,
+};
 
 const CHART: &str = "deploy/chart/baukit-app";
 
@@ -117,6 +121,30 @@ pub fn run_policy_check(
             .push(format!("policy check: {} {unit} pass", profiles.len()));
     }
     Ok(report)
+}
+
+/// Renders the overlays under `deploy/gitops`, or only the one named `only`.
+///
+/// # Errors
+///
+/// Fails when the baukit sources cannot be found or an overlay does not render.
+pub(crate) fn rendered_overlays(
+    root: &Path,
+    baukit_root: Option<&Path>,
+    only: Option<&str>,
+    tools: &impl Tools,
+) -> Result<Vec<RenderedOverlay>> {
+    let work = tempfile::tempdir().context("creating the render work directory")?;
+    let config = CheckConfig::load(root)?.policy;
+    let context = overlay::OverlayContext {
+        tools,
+        root,
+        chart: &chart_dir(baukit_root)?,
+        work: work.path(),
+        siblings: &config.sibling_values,
+        non_tenants: &config.non_tenant_namespaces,
+    };
+    overlay::rendered(&context, only)
 }
 
 /// Whether the product deploys something the check can read.

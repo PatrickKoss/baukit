@@ -35,7 +35,32 @@ jobs:
             "step_$(printf %s "$step" | tr - _)"
           done
 {% endif %}
-{% if not context.quality_strict %}  repository-lint:
+{% if context.backend and not context.gitops.external_release %}  release-digests:
+    name: Pinned image digests
+    runs-on: {% raw %}${{ fromJSON(vars.BAUKIT_RUNS_ON || '"ubuntu-latest"') }}{% endraw %}
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.0"
+      - name: Check the pinned image digests against the registry
+        env:
+          REGISTRY_TOKEN: {% raw %}${{ github.token }}{% endraw %}
+          REGISTRY_USER: {% raw %}${{ github.actor }}{% endraw %}
+        run: |
+          registry={{ context.gitops.registry }}
+          if [[ $registry == ghcr.io/* ]]; then
+            printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$REGISTRY_USER" --password-stdin ||
+              echo "::notice::cannot log in to ghcr.io; the check reads only what is public"
+          fi
+          bash scripts/check-release.sh --between-releases
+
+{% endif %}{% if not context.quality_strict %}  repository-lint:
     name: Supply chain and script lint
     runs-on: {% raw %}${{ fromJSON(vars.BAUKIT_RUNS_ON || '"ubuntu-latest"') }}{% endraw %}
     steps:

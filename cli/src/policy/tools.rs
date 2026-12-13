@@ -2,6 +2,9 @@ use std::process::Command;
 
 use anyhow::{Context, Result};
 
+/// What `scripts/install-deploy-tools.sh` installs for the CLI.
+const DEPLOY_TOOLS: [&str; 3] = ["helm", "kustomize", "kyverno"];
+
 #[derive(Debug)]
 pub struct ToolOutput {
     pub success: bool,
@@ -9,7 +12,7 @@ pub struct ToolOutput {
     pub stderr: String,
 }
 
-/// Runs the pinned `helm`, `kustomize` and `kyverno` binaries.
+/// Runs the pinned `helm`, `kustomize` and `kyverno` binaries, and `docker` of the host.
 pub trait Tools {
     /// # Errors
     ///
@@ -24,7 +27,14 @@ pub struct ProcessTools;
 impl Tools for ProcessTools {
     fn run(&self, program: &str, args: &[String]) -> Result<ToolOutput> {
         let output = Command::new(program).args(args).output().with_context(|| {
-            format!("running {program}; install it with scripts/install-deploy-tools.sh --only helm,kustomize,kyverno")
+            if DEPLOY_TOOLS.contains(&program) {
+                format!(
+                    "running {program}; install it with scripts/install-deploy-tools.sh --only {}",
+                    DEPLOY_TOOLS.join(",")
+                )
+            } else {
+                format!("running {program}")
+            }
         })?;
         Ok(ToolOutput {
             success: output.status.success(),
