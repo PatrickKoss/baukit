@@ -31,7 +31,7 @@ groups:
             CONFIG SET has failed on {{ $labels.namespace }}/{{ $labels.pod }} for 10 minutes. The
             acl-reload container runs it to load a changed server certificate. Redis keeps serving the
             previous one, and clients refuse it once it expires. The pod will not start again with the
-            files in its Secret. The acl-reload container logs the reason.
+            files in its Secret. The redis container logs the reason.
           runbook_url: RUNBOOK_BASE_URL/redis-certificate-load-failing
       - alert: BaukitRedisMasterDown
         expr: |

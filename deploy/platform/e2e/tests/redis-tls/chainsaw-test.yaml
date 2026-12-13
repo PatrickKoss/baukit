@@ -85,8 +85,13 @@ spec:
               expect 'no certificate, no password' 'NOPERM.*default' "$(tls GET e2e-redis-cert:hello)"
               expect 'password login' '^OK$' \
                 "$(tls --user password-tenant --pass e2e-password-tenant-password SET password-tenant:hello world)"
+              rejected() {
+                kubectl -n "$ns" logs "${master%%.*}" -c redis | grep -c 'certificate verify failed' || true
+              }
+              before=$(rejected)
               foreign=$(with_cert foreign SET e2e-redis-cert:hello forged)
-              expect 'certificate of another CA' 'alert unknown ca' "$foreign"
+              expect 'certificate of another CA' 'alert unknown ca|Server closed the connection' "$foreign"
+              expect 'Redis rejected that certificate' "^$((before + 1))\$" "$(rejected)"
               expect 'value after the foreign certificate' '^world$' "$(with_cert own GET e2e-redis-cert:hello)"
               plain=$(kubectl -n "$ns" exec redis-0 -c redis -- redis-cli -t 5 -h "$master" ping 2>&1 || true)
               case "$plain" in

@@ -25,11 +25,13 @@ sum by (namespace, pod) (increase(redis_commands_failed_calls_total{namespace="p
 
 ```bash
 kubectl -n platform-redis logs <pod> -c acl-reload --since=24h | grep 'server certificate'
+kubectl -n platform-redis logs <pod> -c redis --since=15m | grep -i 'failed'
 kubectl -n platform-redis get certificate,certificaterequest
 kubectl -n platform-redis get pods
 ```
 
-`acl-reload` logs a reason once and again only when it changes, so look back to the last renewal.
+The `redis` container logs the OpenSSL reason on every try, such as `key values mismatch`. `acl-reload`
+logs a failure once and again only when the answer changes, so look back to the last renewal.
 
 Compare the public keys of the certificate and the key. The two sums must be equal:
 
@@ -42,7 +44,7 @@ kubectl -n platform-redis get secret redis-server-tls -o jsonpath='{.data.tls\.k
 
 - The sums differ, or a file is empty: something other than cert-manager wrote the Secret. Remove that
   writer, then issue the certificate again with `cmctl renew -n platform-redis redis-server`.
-- The sums are equal: read the OpenSSL reason in the log. Compare the key algorithm and size of the
+- The sums are equal: read the OpenSSL reason in the `redis` log. Compare the key algorithm and size of the
   Certificate with `components/redis-ha-tls`.
 - `acl-reload` loads the fixed files within a few seconds of the kubelet updating the volume, about a
   minute after the Secret changes. It logs `loaded the server certificate`. Do not restart the pods
