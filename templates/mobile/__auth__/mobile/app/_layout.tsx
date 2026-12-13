@@ -2,6 +2,7 @@ import type { ReactElement } from 'react';
 import { Text } from 'react-native';
 import { Stack } from 'expo-router';
 import type { SessionExpiredReason } from '@baukit/auth-native';
+import { useWebHistorySnapshot } from '@baukit/navigation/expo-router';
 import { installNativeErrorHandlers } from '@baukit/telemetry-native';
 
 import { telemetry } from '../src/api';
@@ -59,6 +60,7 @@ function AppNavigator({
 }) {
   const { theme } = useTheme();
   useSignInReturn(signedIn);
+  useWebHistorySnapshot();
   const screenOptions = {
     contentStyle: { backgroundColor: theme.color.background },
     headerStyle: { backgroundColor: theme.color.surface },

@@ -130,6 +130,7 @@ When updating QA files generated before this template version, replace `field` a
 | `qa-submit-guards`   | A double activation produces one result; a failed submit keeps every input and focuses the configured invalid field                  |
 | `qa-api-failure`     | Each API call of a route fails with a 500 and with a dropped connection: an alert offers a button or link, and using it recovers     |
 | `qa-navigation`      | An internal link keeps the document, and a route change closes an open overlay                                                       |
+| `qa-back`            | Back and Forward show the screens of each visit in `e2e/navigation-back.json`, with their headings and scroll position               |
 | `qa-route-state`     | A deep link that cannot resolve renders a contextual state with a recovery control, never a blank page                               |
 | `qa-auth-expiry`     | An expired session removes private data and says so, and recovers when the session is valid again                                    |
 | `qa-auth-isolation`  | An account switch never leaks one account's records into another's view                                                              |

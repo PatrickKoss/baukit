@@ -3325,6 +3325,48 @@ const apiStubs: Plugin = {
 
 export default mergeConfig(base, defineConfig({ plugins: [apiStubs] }));
 
+=== 1069 web/e2e/navigation-back.json
+[
+  {
+    "name": "between two sections",
+    "start": "/",
+    "steps": [
+      { "press": "Workspace", "screen": "/#items-title" },
+      { "press": "Home", "screen": "/" }
+    ],
+    "back": ["/#items-title", "/"]
+  },
+  {
+    "name": "between two screens of a section after a reload",
+    "start": "/",
+    "steps": [
+      { "press": "Workspace", "screen": "/#items-title" },
+      { "press": "Workspace", "screen": "/#privacy-title" }
+    ],
+    "reload": true,
+    "back": ["/#items-title", "/"]
+  },
+  {
+    "name": "from a detail that a link opened",
+    "start": "/#items-title",
+    "steps": [
+      {
+        "open": "/?item=3f2a1b0c-4d5e-4f60-8a91-2b3c4d5e6f70",
+        "screen": "/?item=3f2a1b0c-4d5e-4f60-8a91-2b3c4d5e6f70"
+      }
+    ],
+    "back": ["/#items-title"],
+    "button": { "press": "Back to items", "screen": "/#items-title" }
+  },
+  {
+    "name": "from a detail as the first page",
+    "start": "/?item=3f2a1b0c-4d5e-4f60-8a91-2b3c4d5e6f70",
+    "steps": [],
+    "back": [],
+    "button": { "press": "Back to items", "screen": "/" }
+  }
+]
+
 === 2416 web/e2e/playwright.config.ts
 import { defineConfig, devices } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
@@ -5586,10 +5628,11 @@ export function RuntimeConfigFailure(): ReactElement {
   );
 }
 
-=== 1026 web/src/bootstrap.tsx
+=== 1107 web/src/bootstrap.tsx
 import { StrictMode } from 'react';
 import type { Root } from 'react-dom/client';
 import { QueryClientProvider } from '@tanstack/react-query';
+import { startScrollHistory } from '@baukit/navigation';
 import { AppErrorBoundary, installWebErrorHandlers } from '@baukit/telemetry-web';
 
 import { App } from './App';
@@ -5602,6 +5645,7 @@ import { createAppQueryClient } from './query-client';
 /** Renders the app. `main.tsx` imports this only after the runtime config loaded. */
 export function renderApp(root: Root): void {
   installWebErrorHandlers(telemetry);
+  startScrollHistory();
   const queryClient = createAppQueryClient();
   root.render(
     <StrictMode>

@@ -3,6 +3,7 @@ import { Tabs } from 'expo-router';
 import { useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getNavigationLayout } from '@baukit/navigation';
+import { fullTabHistory } from '@baukit/navigation/expo-router';
 
 import { NavigationBar } from '../../src/navigation-shell';
 import { useTheme } from '../../src/theme';
@@ -13,8 +14,13 @@ export default function TabLayout(): ReactElement {
   const insets = useSafeAreaInsets();
   return (
     <Tabs
-      tabBar={() => (
-        <NavigationBar profile={{ label: 'Profile', initials: 'A', href: '/profile' }} />
+      backBehavior="fullHistory"
+      UNSTABLE_router={fullTabHistory}
+      tabBar={(tabs) => (
+        <NavigationBar
+          tabs={tabs}
+          profile={{ label: 'Profile', initials: 'A', href: '/profile' }}
+        />
       )}
       screenOptions={{
         headerShown: false,

@@ -60,6 +60,8 @@ The generated `.maestro/smoke.yaml` signs in with the local test account{% if no
 
 `.maestro/screens.yaml` signs in and opens every static screen through its deep link. `pnpm run screens` writes it from the route types, and `pnpm run typecheck` fails when it is out of date. Each step waits for the route that `<ScreenMarker />` reports, so a screen that throws or redirects fails the run. A blank screen passes. Screens in `app/(auth)` open before sign-in. `.maestro/shared/` holds the sign-in steps, the deep-link scheme and the text of the error screen. Change them there when the product changes them.
 
+`.maestro/navigation-back.json` lists visits: where one starts, what the user presses, and the screens Back then shows. `pnpm run back-flow` writes `.maestro/navigation-back.yaml` from it, and `pnpm run typecheck` fails when the two differ. On Android the flow presses the system's Back button through each visit and expects the app to close at the end. `src/navigation-back.test.tsx` walks the same visits in Jest. Add a row for each new way through the app.
+
 The Baukit packages come from {{ context.baukit_typescript_dependency_description }} and the generated lockfile makes the first install reproducible. Native compilation is outside the portable CI gates; run `corepack pnpm typecheck`, `corepack pnpm lint`, and `corepack pnpm test`.
 
 ## Build variants
