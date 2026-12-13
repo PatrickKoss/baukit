@@ -144,13 +144,13 @@ async fn requests_during_a_rotation_lose_no_credential() -> Result<(), TestError
                 round += 1;
                 let value = format!("{writer}/{round}");
                 vault.store(owner, scope, &token(&value)?).await?;
-                let loaded = vault.load(scope).await?;
+                let loaded = vault.load(owner, scope).await?;
                 assert!(
                     loaded == token(&value)?,
                     "writer {writer} lost round {round}"
                 );
             }
-            Ok::<_, CredentialVaultError>((scope, format!("{writer}/{round}")))
+            Ok::<_, CredentialVaultError>((owner, scope, format!("{writer}/{round}")))
         });
     }
     rotate(&one, &rotation).await?;
@@ -169,8 +169,8 @@ async fn requests_during_a_rotation_lose_no_credential() -> Result<(), TestError
     assert_eq!(versions(&pool).await?, [2]);
     let other = Instance::new(&pool);
     for written in last {
-        let (scope, value) = written?;
-        assert!(other.vault.load(scope).await? == token(&value)?);
+        let (owner, scope, value) = written?;
+        assert!(other.vault.load(owner, scope).await? == token(&value)?);
     }
     Ok(())
 }
@@ -190,8 +190,8 @@ async fn an_instance_that_never_refreshes_reads_and_writes_after_a_rotation()
     assert_eq!(states(&pool).await?, [(2, KeyState::Active)]);
 
     stale.vault.store(owner, late, &token("after")?).await?;
-    assert!(stale.vault.load(scope).await? == token("before")?);
-    assert!(one.vault.load(late).await? == token("after")?);
+    assert!(stale.vault.load(owner, scope).await? == token("before")?);
+    assert!(one.vault.load(owner, late).await? == token("after")?);
     assert_eq!(versions(&pool).await?, [2]);
     Ok(())
 }
@@ -203,15 +203,15 @@ async fn a_key_stays_while_its_rows_are_not_sealed_again() -> Result<(), TestErr
     let one = Instance::new(&pool);
     let rotation = one.rotation(WithoutReseal(one.vault.clone()));
     rotation.start(PassTime::At(at(0))).await?;
-    let scope = Uuid::from_u128(2);
+    let (owner, scope) = (Uuid::from_u128(1), Uuid::from_u128(2));
     let secrets = token("kept")?;
-    one.vault.store(Uuid::from_u128(1), scope, &secrets).await?;
+    one.vault.store(owner, scope, &secrets).await?;
     rotate(&one, &rotation).await?;
     assert_eq!(
         states(&pool).await?,
         [(1, KeyState::Retiring), (2, KeyState::Active)]
     );
-    assert!(one.vault.load(scope).await? == secrets);
+    assert!(one.vault.load(owner, scope).await? == secrets);
     Ok(())
 }
 
@@ -238,15 +238,15 @@ async fn a_credential_copied_over_another_scope_never_opens() -> Result<(), Test
     .bind(victim)
     .execute(&pool)
     .await?;
-    let copied = one.vault.load(attacker).await;
+    let copied = one.vault.load(attacker, attacker).await;
     assert!(matches!(
         copied,
         Err(CredentialVaultError::DecryptionFailed)
     ));
 
     rotate(&one, &rotation).await?;
-    assert!(one.vault.load(attacker).await.is_err());
-    assert!(one.vault.load(victim).await? == token("mine")?);
+    assert!(one.vault.load(attacker, attacker).await.is_err());
+    assert!(one.vault.load(victim, victim).await? == token("mine")?);
     Ok(())
 }
 
@@ -268,10 +268,44 @@ async fn only_the_owner_replaces_or_deletes_a_credential() -> Result<(), TestErr
     assert!(matches!(replaced, Err(CredentialVaultError::NotFound)));
     let deleted = one.vault.delete(stranger, scope).await;
     assert!(matches!(deleted, Err(CredentialVaultError::NotFound)));
-    assert!(one.vault.load(scope).await? == token("mine")?);
+    assert!(one.vault.load(owner, scope).await? == token("mine")?);
 
     one.vault.delete(owner, scope).await?;
-    let gone = one.vault.load(scope).await;
+    let gone = one.vault.load(owner, scope).await;
     assert!(matches!(gone, Err(CredentialVaultError::NotFound)));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn another_owner_gets_the_answer_of_a_missing_credential() -> Result<(), TestError> {
+    let (_fixture, pool) = database().await?;
+    let one = Instance::new(&pool);
+    one.rotation(one.vault.clone())
+        .start(PassTime::StoreClock)
+        .await?;
+    let (owner, stranger) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    let (scope, missing) = (Uuid::from_u128(3), Uuid::from_u128(4));
+    one.vault.store(owner, scope, &token("mine")?).await?;
+
+    for who in [owner, stranger] {
+        let absent = one.vault.load(who, missing).await;
+        assert!(matches!(absent, Err(CredentialVaultError::NotFound)));
+    }
+    let denied = one.vault.load(stranger, scope).await;
+    assert!(matches!(denied, Err(CredentialVaultError::NotFound)));
+    assert!(one.vault.load(owner, scope).await? == token("mine")?);
+
+    sqlx::query("UPDATE baukit_credentials SET record_id = $1")
+        .bind(missing)
+        .execute(&pool)
+        .await?;
+    let broken = one.vault.load(owner, scope).await;
+    assert!(matches!(
+        broken,
+        Err(CredentialVaultError::DecryptionFailed)
+    ));
+    let denied = one.vault.load(stranger, scope).await;
+    assert!(matches!(denied, Err(CredentialVaultError::NotFound)));
     Ok(())
 }

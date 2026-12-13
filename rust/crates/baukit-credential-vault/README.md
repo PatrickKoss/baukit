@@ -125,10 +125,10 @@ eagerly, and no window exists where stored ciphertext is unreadable.
    decrypting.
 
 2. **Re-encrypt the stored rows.** Load each credential set through the vault
-   and store it again. The cipher writes version 2 on the way back out, and the
-   row's `key_version` column moves with it. Products with few rows can do this
-   lazily by re-storing on the next successful provider refresh; products that
-   want a hard cutover run a one-off job.
+   with the owner of its row and store it again. The cipher writes version 2 on
+   the way back out, and the row's `key_version` column moves with it. Products
+   with few rows can do this lazily by re-storing on the next successful provider
+   refresh; products that want a hard cutover run a one-off job.
 
 3. **Retire the old key.** Once no row reports `key_version = 1`, drop it from
    the ring:
@@ -193,7 +193,7 @@ writers of the row take, and searches the hash under every version. `baukit-eras
 `PostgresCredentialVault` is the `CredentialVault` port on managed keys. Copy
 [`0002_baukit_credentials.sql`](migrations/0002_baukit_credentials.sql) after the first migration, and hand a
 clone of the vault to `KeyRotation` as its rows. The first store of a scope makes its caller the owner, and
-every later store and delete needs the same owner.
+every later store, load and delete needs the same owner.
 
 `ManagedKeys::request_rotation` rotates on demand. It answers `AlreadyRunning` and changes nothing while a
 request waits or a new key waits for its activation.
@@ -258,8 +258,12 @@ impl CredentialVault for PostgresCredentialVault {
         Ok(())
     }
 
-    async fn load(&self, scope_id: Uuid) -> Result<CredentialSecrets, CredentialVaultError> {
-        let _ = scope_id;
+    async fn load(
+        &self,
+        owner_id: Uuid,
+        scope_id: Uuid,
+    ) -> Result<CredentialSecrets, CredentialVaultError> {
+        let _ = (owner_id, scope_id);
         Err(CredentialVaultError::NotFound)
     }
 
@@ -270,9 +274,13 @@ impl CredentialVault for PostgresCredentialVault {
 }
 ```
 
-Store the ciphertext, the nonce, and the `key_version` per field. `store` and
-`delete` take `owner_id` so the adapter can enforce ownership inside the same
-statement rather than trusting a prior read.
+Store the ciphertext, the nonce, and the `key_version` per field. Every method
+takes `owner_id`. Put it into the WHERE clause, so that the statement itself
+enforces ownership, and never compare it in Rust after the read. `load` returns
+`NotFound` for a scope of another owner, the same as for a missing one.
+
+A job that loads credentials needs the owner too. Put `owner_id` into the job
+payload next to the scope id.
 
 Never log a `CredentialSecrets` value, a decrypted field, or the keyring. See
 [integration reliability](../../../docs/platform/integration-reliability.md)

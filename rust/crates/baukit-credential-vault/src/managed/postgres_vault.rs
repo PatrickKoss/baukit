@@ -13,7 +13,7 @@ use crate::{
 
 const FOREIGN_KEY: &str = "baukit_credentials_data_key";
 const STORE_SQL: &str = "INSERT INTO baukit_credentials AS stored (scope_id, owner_id, record_id, ring, key_version, field_names, ciphertexts, nonces) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (scope_id) DO UPDATE SET record_id = EXCLUDED.record_id, ring = EXCLUDED.ring, key_version = EXCLUDED.key_version, field_names = EXCLUDED.field_names, ciphertexts = EXCLUDED.ciphertexts, nonces = EXCLUDED.nonces WHERE stored.owner_id = EXCLUDED.owner_id";
-const LOAD_SQL: &str = "SELECT scope_id, record_id, key_version, field_names, ciphertexts, nonces FROM baukit_credentials WHERE scope_id = $1 AND ring = $2";
+const LOAD_SQL: &str = "SELECT scope_id, record_id, key_version, field_names, ciphertexts, nonces FROM baukit_credentials WHERE owner_id = $1 AND scope_id = $2 AND ring = $3";
 const DELETE_SQL: &str =
     "DELETE FROM baukit_credentials WHERE owner_id = $1 AND scope_id = $2 AND ring = $3";
 const COUNT_SQL: &str =
@@ -105,8 +105,13 @@ impl<K: KeyRingStore + 'static> PostgresCredentialVault<K> {
             .map_err(|error| RowWriteError::from_database(error, FOREIGN_KEY))
     }
 
-    async fn read(&self, scope_id: Uuid) -> Result<Option<SealedCredentials>, super::BoxError> {
+    async fn read(
+        &self,
+        owner_id: Uuid,
+        scope_id: Uuid,
+    ) -> Result<Option<SealedCredentials>, super::BoxError> {
         let found: Option<Columns> = sqlx::query_as(LOAD_SQL)
+            .bind(owner_id)
             .bind(scope_id)
             .bind(self.keys.ring().as_str())
             .fetch_optional(&self.pool)
@@ -135,10 +140,17 @@ impl<K: KeyRingStore + 'static> CredentialVault for PostgresCredentialVault<K> {
         owned(stored)
     }
 
-    async fn load(&self, scope_id: Uuid) -> Result<CredentialSecrets, CredentialVaultError> {
+    async fn load(
+        &self,
+        owner_id: Uuid,
+        scope_id: Uuid,
+    ) -> Result<CredentialSecrets, CredentialVaultError> {
         let (sealed, keys) = self
             .keys
-            .open_row(|| self.read(scope_id), |sealed| sealed.key_version)
+            .open_row(
+                || self.read(owner_id, scope_id),
+                |sealed| sealed.key_version,
+            )
             .await
             .map_err(storage)?
             .ok_or(CredentialVaultError::NotFound)?;

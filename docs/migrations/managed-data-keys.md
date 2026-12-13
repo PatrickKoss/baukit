@@ -108,6 +108,24 @@ migration as `0025`. The index migrations of sessions and suite links run outsid
 Each state change of a key writes one audit entry in the same transaction, with an action such as
 `data_key_activated` and a target such as `browser_sessions:2`.
 
+### Pass the owner to `CredentialVault::load`
+
+This applies to every product that calls or implements `CredentialVault`, also without managed keys.
+
+| Before | After |
+|---|---|
+| `load(scope_id)` | `load(owner_id, scope_id)` |
+
+1. Pass the owner at every call. In a request it is the signed-in principal, never an id from the request. A
+   job takes it from its payload, so add `owner_id` where the payload holds only the scope.
+2. In your own adapter, add the owner to the WHERE clause, for example
+   `WHERE owner_id = $1 AND scope_id = $2`. Do not load by scope and compare the owner in Rust.
+3. Return `CredentialVaultError::NotFound` for a scope of another owner, the same as for a missing one.
+4. Add a test in which the owner loads the scope and a second owner gets `NotFound`.
+
+Both arguments are `Uuid`, so the compiler does not notice when they are swapped. The load by the owner in
+that test fails then.
+
 ## Rotate early
 
 `POST /admin/keys/rotate` on the operations port starts a rotation before the 90 days are over. It needs

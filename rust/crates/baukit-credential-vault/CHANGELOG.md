@@ -4,6 +4,12 @@ All notable changes to `baukit-credential-vault` are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- Breaking: `CredentialVault::load` takes `owner_id` before `scope_id`, like `store` and `delete`, and returns
+  `NotFound` for a scope of another owner. `docs/migrations/managed-data-keys.md` has the steps for callers and
+  adapters.
+
 ### Added
 
 - The `managed-keys` feature keeps the data keys of a ring in PostgreSQL, wrapped by a root key, and

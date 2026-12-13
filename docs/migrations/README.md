@@ -105,6 +105,10 @@ crates and packages your product uses.
 23. With `canary.traffic.enabled`, request `canary.traffic.path` on the API without a login before you
     upgrade the chart. It must answer 2xx. Flagger now rolls the release back when one of the
     first requests gets another status, a 404 and a 429 included.
+24. `CredentialVault::load` takes the owner before the scope, like `store` and `delete`. Pass the owner at
+    every call, add it to the WHERE clause of your own adapter, and return `NotFound` for a scope of
+    another owner. Jobs that load credentials need the owner in their payload. See
+    [pass the owner](managed-data-keys.md#pass-the-owner-to-credentialvaultload).
 
 ## Upgrading 0.34 to the next release
 
