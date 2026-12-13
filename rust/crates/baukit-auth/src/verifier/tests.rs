@@ -353,9 +353,11 @@ mod discovery_retry {
 
     #[tokio::test]
     async fn discovery_fails_clearly_after_the_startup_budget() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
-        let issuer = format!("http://{}", listener.local_addr().expect("address"));
-        drop(listener);
+        let reserved_port = tokio::net::TcpSocket::new_v4().expect("socket");
+        reserved_port
+            .bind(([127, 0, 0, 1], 0).into())
+            .expect("a port that refuses connections");
+        let issuer = format!("http://{}", reserved_port.local_addr().expect("address"));
         let budget = Duration::from_secs(1);
         let config = OidcConfig::new(&issuer, "api")
             .and_then(|config| config.with_startup_budget(budget))
