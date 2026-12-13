@@ -2,11 +2,6 @@
 //! every column of the database for its subject and ids. A product that adds such a table adds a
 //! row to `seed`.
 
-#[path = "support/browser_sessions.rs"]
-mod browser_sessions;
-#[path = "support/erasure.rs"]
-mod erasure;
-
 use std::{error::Error, path::PathBuf, sync::Arc};
 
 use baukit_data_subject::consent::{
@@ -17,6 +12,8 @@ use baukit_erasure::PostgresErasureStore;
 {% endif %}use baukit_test::{SeededSubject, assert_subject_erased};
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
+
+use crate::support::{browser_sessions, erasure};
 
 use {{ context.app_crate }}_bin::{audit_events, consent_store};
 use {{ context.app_crate }}_domain::Item;

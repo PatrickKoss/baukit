@@ -23,6 +23,7 @@ jobs:
 {% if context.backend %}      - run: python3 scripts/mutants.test.py
       - run: python3 scripts/contract-breaking.test.py
       - run: python3 scripts/backend-image-inputs.test.py
+      - run: python3 scripts/rust-builder.test.py
       - run: python3 scripts/backend-image-smoke.test.py
 {% endif %}{% if context.backend and not context.gitops.external_release %}      - run: python3 scripts/gitops-pins.test.py
       - run: python3 scripts/release-dry-run.test.py
@@ -116,7 +117,7 @@ jobs:
           BAUKIT_TOOLS_DIR="$RUNNER_TEMP/deploy-tools" "$RUNNER_TEMP/baukit/scripts/install-deploy-tools.sh" --only helm,kustomize,kyverno
           echo "$RUNNER_TEMP/deploy-tools/bin" >> "$GITHUB_PATH"
 {% endif %}      - name: Check agent docs, file sizes, suppressions, lints, patterns, observability, template files, the fuzz lockfile, the chart policies, the data inventory, the product controls, the runbooks and the architecture description with baukit check
-        run: cargo run --quiet --locked --manifest-path "$RUNNER_TEMP/baukit/cli/Cargo.toml" --bin baukit -- check agent-docs file-size suppressions lints patterns operability observability template-files fuzz-lockfile security security-txt policy trace-build proofs data-inventory maintenance compliance runbooks architecture --root .
+        run: cargo run --quiet --locked --manifest-path "$RUNNER_TEMP/baukit/cli/Cargo.toml" --bin baukit -- check agent-docs file-size suppressions lints patterns operability observability template-files fuzz-lockfile security security-txt policy trace-build proofs data-inventory maintenance compliance runbooks architecture test-programs --root .
       - name: Check the TLA+ models and their golden traces
         run: |
           cargo run --quiet --locked --manifest-path "$RUNNER_TEMP/baukit/cli/Cargo.toml" --bin baukit -- models check
@@ -241,7 +242,7 @@ jobs:
       - run: cargo test --manifest-path backend/Cargo.toml -- --include-ignored
 {% if context.worker %}      # Includes the generated worker's Docker PostgreSQL outbox test.
 {% endif %}
-      - run: cargo test --manifest-path backend/Cargo.toml -p {{ context.app_name }}-bin --test openapi_drift
+      - run: cargo test --manifest-path backend/Cargo.toml -p {{ context.app_name }}-bin --test integration openapi_drift
 {% if context.mcp %}      - run: cargo test --manifest-path backend/Cargo.toml -p {{ context.app_name }}-mcp --test tool_drift
 {% endif %}
   backend-msrv:

@@ -1,6 +1,3 @@
-#[path = "support/owner_scoping.rs"]
-mod owner_scoping;
-
 use baukit_core::{clock::Clock, rng::OsSecretRng};
 use std::{
     error::Error,
@@ -11,6 +8,8 @@ use std::{
 
 use baukit_sync::purge::purge_tombstones;
 use baukit_test::{SkewedClock, check_clock_skew};
+
+use crate::support::owner_scoping;
 
 use {{ context.app_crate }}_domain::Item;
 use {{ context.app_crate }}_domain::ItemPull;

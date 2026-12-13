@@ -2,9 +2,6 @@
 //! runs on `MemoryErasureStore` in the unit tier and on PostgreSQL in the Docker tier. A
 //! product adds its tables to `seed` and `rows` and to both erasure implementations.
 
-#[path = "support/erasure.rs"]
-mod support;
-
 use std::{error::Error, sync::Arc, time::Duration};
 
 use baukit_audit::NoAuditEvents;
@@ -25,6 +22,8 @@ use baukit_jobs::{
 use baukit_test::FakeIdentityAccountDeleter;
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
+
+use crate::support::erasure;
 
 use {{ context.app_crate }}_bin::InMemoryItemRepository;
 use {{ context.app_crate }}_domain::Item;
@@ -318,7 +317,7 @@ async fn profile_erasure_on_the_memory_store() -> Result<(), Box<dyn Error>> {
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
 async fn profile_erasure_on_postgres() -> Result<(), Box<dyn Error>> {
-    let fixture = support::erasure_fixture().await?;
+    let fixture = erasure::erasure_fixture().await?;
     let store = fixture.erasure.service.store().clone();
     let pool = store.pool().clone();
     check_profile_erasure(World {

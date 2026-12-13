@@ -1,11 +1,8 @@
-{% if not context.auth_enabled %}#[path = "support/service_process.rs"]
-mod service_process;
-
-use std::{error::Error, path::PathBuf, time::Duration};
+{% if not context.auth_enabled %}use std::{error::Error, path::PathBuf, time::Duration};
 
 use baukit_config::ShutdownConfig;
 
-use service_process::{ServiceProcess, config_env, free_loopback_address};
+use crate::support::service_process::{ServiceProcess, config_env, free_loopback_address};
 
 const EXIT_MARGIN: Duration = Duration::from_secs(10);
 

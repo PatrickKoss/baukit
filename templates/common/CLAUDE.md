@@ -12,7 +12,7 @@ sh scripts/preflight.sh
 {% if context.backend %}cargo fmt --manifest-path backend/Cargo.toml --all --check
 cargo clippy --manifest-path backend/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path backend/Cargo.toml -- --include-ignored
-cargo test --manifest-path backend/Cargo.toml -p {{ context.app_name }}-bin --test openapi_drift
+cargo test --manifest-path backend/Cargo.toml -p {{ context.app_name }}-bin --test integration openapi_drift
 {% endif %}{% if context.web %}(cd web && corepack pnpm install --frozen-lockfile)
 (cd web && corepack pnpm build)
 (cd web && corepack pnpm lint)

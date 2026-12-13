@@ -11,7 +11,7 @@ use std::{
 use axum::http::{Method, StatusCode};
 use baukit_auth::{IdentityVerifier, OidcConfig, OidcVerifier, Principal, VerificationError};
 
-use crate::support::{self, AUDIENCE, Quota};
+use super::support::{self, AUDIENCE, Quota};
 
 const ALLOWANCE: u64 = 3;
 const ATTEMPTS: usize = 20;

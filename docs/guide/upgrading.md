@@ -280,7 +280,7 @@ baukit doctor
 baukit check
 make check
 baukit generate openapi-client
-cargo test --manifest-path backend/Cargo.toml --test openapi_drift
+cargo test --manifest-path backend/Cargo.toml --test integration openapi_drift
 ```
 
 Run the web and mobile installs, builds, lint and tests for the apps you have. In a strict

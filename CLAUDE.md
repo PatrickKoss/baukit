@@ -212,7 +212,7 @@ cli/target/debug/baukit new "$fixture_name" --backend --mobile --web --mcp --aut
 cargo fmt --manifest-path ".generated-fixture/$fixture_name/backend/Cargo.toml" --all --check
 cargo clippy --manifest-path ".generated-fixture/$fixture_name/backend/Cargo.toml" --all-targets -- -D warnings
 cargo test --manifest-path ".generated-fixture/$fixture_name/backend/Cargo.toml" -- --include-ignored
-cargo test --manifest-path ".generated-fixture/$fixture_name/backend/Cargo.toml" -p "$fixture_name-bin" --test openapi_drift
+cargo test --manifest-path ".generated-fixture/$fixture_name/backend/Cargo.toml" -p "$fixture_name-bin" --test integration openapi_drift
 # web:    cd ".generated-fixture/$fixture_name/web" && corepack pnpm install && corepack pnpm build && corepack pnpm lint && corepack pnpm test && corepack pnpm run test:coverage
 # mobile: cd ".generated-fixture/$fixture_name/mobile" && corepack pnpm install && corepack pnpm run typecheck && corepack pnpm lint && corepack pnpm run test:coverage
 # MCP:    `make mcp-fixture-gate` generates this fixture with `--worker`, checks

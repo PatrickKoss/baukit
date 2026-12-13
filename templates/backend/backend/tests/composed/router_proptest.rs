@@ -6,7 +6,7 @@ use proptest::{
     test_runner::{Config, TestRunner},
 };
 
-use crate::support::{self, Quota};
+use super::support::{self, Quota};
 
 const CASES: u32 = 256;
 const METHODS: [Method; 7] = [

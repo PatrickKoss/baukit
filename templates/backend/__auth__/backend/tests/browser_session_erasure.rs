@@ -1,6 +1,3 @@
-#[path = "support/browser_sessions.rs"]
-mod support;
-
 use std::{error::Error, path::PathBuf};
 
 use baukit_erasure::ProductErasure as _;
@@ -9,7 +6,7 @@ use sqlx::PgPool;
 
 use {{ context.app_crate }}_postgres::PostgresProfileErasure;
 
-use support::{insert_data_key, insert_session};
+use crate::support::browser_sessions::{insert_data_key, insert_session};
 
 const ERASED: &str = "erased-subject";
 const KEPT: &str = "kept-subject";

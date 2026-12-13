@@ -6,7 +6,7 @@ use std::{
 use axum::http::{Method, StatusCode};
 use serde_json::json;
 
-use crate::support::{self, Quota};
+use super::support::{self, Quota};
 
 const ROUTE: &str = "/telemetry/v1/logs";
 

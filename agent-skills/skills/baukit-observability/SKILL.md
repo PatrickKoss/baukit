@@ -26,7 +26,7 @@ Read `<baukit-repo>/docs/platform/telemetry-spec.md` before changing instrumenta
 Keep or extend the generated backend conformance test so it scrapes metrics and calls `baukit_test::assert_metrics_conformance(..., true)`. Run it from the product root:
 
 ```sh
-(cd backend && cargo test --test conformance)
+(cd backend && cargo test --test integration conformance)
 ```
 
 ## Lint and validate the pack

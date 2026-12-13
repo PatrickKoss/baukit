@@ -5,7 +5,7 @@ use std::{
 
 use axum::http::StatusCode;
 
-use crate::support::{self, BODY_LIMIT, Quota};
+use super::support::{self, BODY_LIMIT, Quota};
 
 const PEER_PORT: u16 = 40_000;
 

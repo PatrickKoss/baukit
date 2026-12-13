@@ -204,7 +204,7 @@ adapter deletes the identity after the product transaction commits. A provider
 404 completes deletion; 5xx and 429 responses use the durable retry worker.
 
 Run the Docker endpoint conformance test with
-`cargo test --manifest-path backend/Cargo.toml --test identity_erasure_conformance -- --include-ignored`.
+`cargo test --manifest-path backend/Cargo.toml --test integration identity_erasure_conformance -- --include-ignored`.
 `backend/tests/profile_erasure.rs` checks which rows an erasure deletes, on the memory
 erasure store without Docker and on PostgreSQL with `--include-ignored`. Add each table that
 `PostgresProfileErasure` deletes to its `seed` and `rows`.

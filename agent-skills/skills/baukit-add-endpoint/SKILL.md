@@ -128,7 +128,7 @@ From the product root, format, export the schema, run the drift test, and regene
 ```sh
 cargo fmt --manifest-path backend/Cargo.toml --all
 (cd backend && cargo run --bin openapi -- openapi.json)
-(cd backend && cargo test --test openapi_drift)
+(cd backend && cargo test --test integration openapi_drift)
 baukit generate openapi-client
 cargo test --manifest-path backend/Cargo.toml
 ```

@@ -28,7 +28,7 @@ The simulation trusts the fake, so the fake must agree with the real adapter fir
 
 - Implement `baukit_sim::Simulation`: `actors`, `setup`, `step(actor)`, `crash(actor)` (drop what the actor holds in memory, as a restart would) and `check`.
 - Run it from a `#[test]` with `run_env_seeds(&SimConfig::new("<name>"), 200, |_| MySim::new())`.
-- Register the file as a `[[test]]` of the `-bin` crate and add it to `make sim` when it is not `simulation.rs`.
+- Add a `mod` line for the file to `backend/tests/main.rs`, and add its name to `make sim` when it is not `simulation.rs`.
 - Prove it bites: plant a bug in the fake (a delete that does not bump the revision, a filter with `<=` instead of `<`), run `make sim`, see it fail with a seed, then revert.
 
 ## 4. Reproduce a seed

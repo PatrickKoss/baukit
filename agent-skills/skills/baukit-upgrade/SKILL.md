@@ -60,7 +60,7 @@ Resolve every failure before continuing. Then run the checks for each enabled ca
 ```sh
 make check
 baukit generate openapi-client
-(cd backend && cargo test --test openapi_drift)
+(cd backend && cargo test --test integration openapi_drift)
 
 pnpm --dir mobile install --frozen-lockfile
 pnpm --dir mobile typecheck

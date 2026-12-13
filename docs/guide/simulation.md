@@ -63,7 +63,7 @@ A failure prints the step, the violation and the last choices, and ends in a lin
 `reproduce with BAUKIT_SIM_SEED=3`. Run the same test with that variable set:
 
 ```sh
-BAUKIT_SIM_SEED=3 cargo test -p my-service --test simulation
+BAUKIT_SIM_SEED=3 cargo test -p my-service --test integration simulation
 ```
 
 Only that seed runs, with the same choices and times. Add a `println!` or a breakpoint and run it
