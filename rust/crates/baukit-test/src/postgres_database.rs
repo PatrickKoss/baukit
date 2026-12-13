@@ -29,6 +29,7 @@ const DROP_TIMEOUT: Duration = Duration::from_secs(30);
 pub struct PostgresAppRole {
     name: String,
     password: String,
+    default_grants: bool,
 }
 
 impl PostgresAppRole {
@@ -49,7 +50,22 @@ impl PostgresAppRole {
         let name = name.into();
         let password = password.into();
         validate_credentials(&name, &password)?;
-        Ok(Self { name, password })
+        Ok(Self {
+            name,
+            password,
+            default_grants: true,
+        })
+    }
+
+    /// Gives the role only the rights that your migrations grant.
+    ///
+    /// Without this the fixture grants SELECT, INSERT, UPDATE and DELETE on every table, and a
+    /// test passes although a migration forgot a grant. Use it when the product's runtime role
+    /// is not the owner of the tables. The migrations must grant to [`Self::name`].
+    #[must_use]
+    pub const fn with_migration_grants_only(mut self) -> Self {
+        self.default_grants = false;
+        self
     }
 
     /// Returns the role name.
@@ -65,6 +81,7 @@ impl fmt::Debug for PostgresAppRole {
             .debug_struct("PostgresAppRole")
             .field("name", &self.name)
             .field("password", &"<redacted>")
+            .field("default_grants", &self.default_grants)
             .finish()
     }
 }
@@ -224,7 +241,7 @@ impl PostgresTestDatabases {
         database_url: &str,
         owner_url: Option<&str>,
     ) -> Result<(), PostgresTestError> {
-        if let Some(role) = &self.app_role {
+        if let Some(role) = self.app_role.as_ref().filter(|role| role.default_grants) {
             let mut admin = PgConnection::connect(database_url)
                 .await
                 .map_err(PostgresTestError::Connect)?;

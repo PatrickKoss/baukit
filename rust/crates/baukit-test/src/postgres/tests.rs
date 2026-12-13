@@ -244,6 +244,41 @@ async fn app_role_is_subject_to_row_level_security() -> Result<(), Box<dyn std::
 }
 
 #[cfg(feature = "sqlx-postgres")]
+#[tokio::test]
+#[ignore = "requires a reachable Docker daemon and may pull the PostgreSQL image"]
+async fn an_app_role_without_default_grants_has_only_the_rights_of_the_migrations()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = migrations(&[(
+        "0001_receipts.sql",
+        "CREATE TABLE receipts (id INT); \
+         GRANT SELECT, INSERT, DELETE ON receipts TO app_user;",
+    )])?;
+    let role = PostgresAppRole::new("app_user", "app-secret")?;
+    for (role, may_update) in [
+        (role.clone(), true),
+        (role.with_migration_grants_only(), false),
+    ] {
+        let fixture = PostgresTestOptions::new()
+            .with_own_container()
+            .with_app_role(role)
+            .with_migrations(directory.path())
+            .start()
+            .await?;
+        let app_url = fixture.app_connection_url().ok_or("missing app URL")?;
+        let mut app = sqlx::PgConnection::connect(app_url).await?;
+        sqlx::query("INSERT INTO receipts VALUES (1)")
+            .execute(&mut app)
+            .await?;
+        let locked = sqlx::query("SELECT id FROM receipts FOR UPDATE")
+            .fetch_one(&mut app)
+            .await;
+        assert_eq!(locked.is_ok(), may_update);
+        app.close().await?;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "sqlx-postgres")]
 fn migrations(files: &[(&str, &str)]) -> Result<tempfile::TempDir, std::io::Error> {
     let directory = tempfile::tempdir()?;
     for (name, sql) in files {

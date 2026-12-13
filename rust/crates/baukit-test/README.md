@@ -475,6 +475,10 @@ URL-unreserved characters because it ends up in the connection URL. When the rol
 Baukit leaves its password alone and fails with `PostgresTestError::InvalidAppRole` if the role is a
 superuser or bypasses row-level security.
 
+With these grants a test passes although a migration forgot one. When the runtime role of the product does not own
+its tables, create it with `PostgresAppRole::new(..)?.with_migration_grants_only()`. It then has only the rights
+that your migrations grant.
+
 `create_database` gives one test its own database on a shared container, named
 `baukit_test_<uuid>`, with the same grants and migrations. `drop_database` drops it with
 `WITH (FORCE)` and reports errors; dropping the value without calling it runs the same statement on

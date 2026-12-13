@@ -50,7 +50,8 @@ GRANT UPDATE (received_at) ON platform_inbound_receipts TO app_runtime;
 ```
 
 Without it the purge of that table fails on every run. The log has `permission denied for table`, and
-`maintenance_purges_total{outcome="failed"}` goes up.
+`maintenance_purges_total{outcome="failed"}` goes up. The test database of `baukit-test` grants its app role
+every right by default and hides this. Create the role with `with_migration_grants_only()`.
 
 ## With a worker
 

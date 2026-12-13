@@ -413,7 +413,8 @@ forms. The [quality gates guide](quality-gates.md) shows where the gate runs the
   When the product's `template_version` equals the CLI's, it never records a hash that differs
   from the render: a tracked file that differs, or a rendered file that is missing, keeps its old
   row and fails with the file's name. Restore the file from the template and move product changes
-  into a hook such as `scripts/quality-gate.local.sh`. A product on an older template version keeps
+  into a hook such as `scripts/quality-gate.local.sh`, or for a skill into a skill of your own with
+  another name. A product on an older template version keeps
   the old behaviour: the check compares only the recorded hashes, `--update` records the files as
   they are, and both print a note that version pins and rendered files were not checked.
   A version pin is a line the template renders from its version, such as the baukit checkout tag

@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `baukit check template-files` tells you to move a change of a skill into a skill of your own. It named `scripts/quality-gate.local.sh` for every file.
 - `baukit check` has the new rule `test-programs`. It prints a note, and does not fail, for a crate with more than ten integration test programs.
 - `baukit check model-traces` finds a trace test that is a module of `tests/main.rs`.
 - New backends link their integration tests into one program, set how much debug info each profile keeps, and run cargo through `scripts/rust-builder.sh` with the pinned Rust version. See `docs/migrations/rust-builds.md`.

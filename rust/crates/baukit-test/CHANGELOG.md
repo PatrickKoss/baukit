@@ -4,6 +4,7 @@ All notable changes to `baukit-test` are documented here.
 
 ## [Unreleased]
 
+- `PostgresAppRole::with_migration_grants_only` leaves out the fixture's grants on every table, so a test fails when a migration forgets a grant of the runtime role.
 - `check_same_key_race` and `assert_same_key_race` send one keyed request twice and let the second one commit
   between the replay lookup and the write of the first. They fail when the write does not check the key
   again. `SameKeyGate` holds the first request after its lookup.
