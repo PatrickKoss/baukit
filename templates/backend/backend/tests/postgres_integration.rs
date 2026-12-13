@@ -1,7 +1,7 @@
 #[path = "support/owner_scoping.rs"]
 mod owner_scoping;
 
-use baukit_core::{clock::SystemClock, rng::OsSecretRng};
+use baukit_core::{clock::Clock, rng::OsSecretRng};
 use std::{
     error::Error,
     num::{NonZeroU32, NonZeroUsize},
@@ -10,6 +10,7 @@ use std::{
 };
 
 use baukit_sync::purge::{TombstoneTable, purge_tombstones};
+use baukit_test::{SkewedClock, check_clock_skew};
 
 use {{ context.app_crate }}_domain::Item;
 use {{ context.app_crate }}_domain::ItemPull;
@@ -64,9 +65,16 @@ async fn start_pool() -> Result<(baukit_test::PostgresTestContainer, sqlx::PgPoo
 #[ignore = "requires a reachable Docker daemon; run explicitly for PostgreSQL adapter verification"]
 async fn postgres_pull_pages_tombstones_and_guards_the_purge_horizon() -> Result<(), Box<dyn Error>>
 {
+    check_clock_skew(pull_pages_tombstones_and_guards_the_purge_horizon).await?;
+    Ok(())
+}
+
+async fn pull_pages_tombstones_and_guards_the_purge_horizon(
+    clock: SkewedClock,
+) -> Result<(), Box<dyn Error>> {
     let (fixture, pool) = start_pool().await?;
     let repository = PostgresItemRepository::new(pool.clone());
-    let service = ItemService::new(Arc::new(repository.clone()), SystemClock, OsSecretRng);
+    let service = ItemService::new(Arc::new(repository.clone()), clock, OsSecretRng);
     let kept = service.create(SYNC_OWNER, "kept".to_owned()).await?;
     let second = service.create(SYNC_OWNER, "second".to_owned()).await?;
     let purged = service.create(SYNC_OWNER, "purged".to_owned()).await?;
@@ -83,7 +91,7 @@ async fn postgres_pull_pages_tombstones_and_guards_the_purge_horizon() -> Result
     assert!(first_page.more);
     assert_eq!(first_page.horizon_revision, None);
 
-    let cutoff = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(1);
+    let cutoff = clock.now() + jiff::SignedDuration::from_hours(1);
     purge_tombstones(&pool, &[ITEMS], cutoff, PURGE_LIMIT).await?;
     let stale = repository
         .pull(SYNC_OWNER, pull(first_page.next, None))
@@ -121,18 +129,16 @@ async fn postgres_pull_pages_tombstones_and_guards_the_purge_horizon() -> Result
 #[tokio::test]
 #[ignore = "requires a reachable Docker daemon; run explicitly for PostgreSQL adapter verification"]
 async fn postgres_adapter_crud() -> Result<(), Box<dyn Error>> {
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
-    let fixture = baukit_test::start_postgres_with_owner_migrations(
-        &migrations,
-        baukit_test::PostgresMigrationOwner::default(){% if context.postgres_owner_create_role %}.with_create_role(){% endif %},
-    )
-    .await?;
-    let owner_url = fixture.owner_connection_url().ok_or("missing owner URL")?;
-    let pool = sqlx::PgPool::connect(owner_url).await?;
+    check_clock_skew(adapter_crud).await?;
+    Ok(())
+}
+
+async fn adapter_crud(clock: SkewedClock) -> Result<(), Box<dyn Error>> {
+    let (fixture, pool) = start_pool().await?;
     let repository = Arc::new(PostgresItemRepository::new(pool.clone()));
     let service = ItemService::new(
         Arc::<PostgresItemRepository>::clone(&repository),
-        SystemClock,
+        clock,
         OsSecretRng,
     );
 {% if context.auth_enabled %}    let users = UserService::new(Arc::new(PostgresUserRepository::new(

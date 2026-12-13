@@ -317,6 +317,27 @@ assert_eq!(clock.now().duration_since(before).as_secs(), 90);
 # });
 ```
 
+### App and database clocks that differ
+
+A repository that writes a time with SQL `now()` and compares it with the app's clock works on one host and
+fails when the two clocks differ: a job requeued by the database is not due yet for a worker whose clock is
+behind. `check_clock_skew` runs a test twice, with the app clock `CLOCK_SKEW` behind the database clock and
+then ahead of it. Give the `SkewedClock` to everything in the test that reads the time.
+
+```rust,no_run
+# use baukit_core::clock::Clock;
+# async fn example(pool: sqlx::PgPool) -> Result<(), Box<dyn std::error::Error>> {
+baukit_test::check_clock_skew(async |clock| {
+    let due = clock.now();
+    // Build the repository with `clock`, write a row and read it back at `due`.
+    # let _ = (due, &pool);
+    Ok::<(), sqlx::Error>(())
+})
+.await?;
+# Ok(())
+# }
+```
+
 `SeededSecretRng` is a repeatable `SecretRng` behind the `test-support` feature. Enable that
 feature only in `[dev-dependencies]`, so production code can only reach `OsSecretRng`.
 

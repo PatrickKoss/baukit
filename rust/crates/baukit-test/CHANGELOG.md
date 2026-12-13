@@ -6,6 +6,8 @@ All notable changes to `baukit-test` are documented here.
 
 ### Added
 
+- `check_clock_skew` runs a repository test with the app clock one minute behind the database clock and one
+  minute ahead of it. `SkewedClock` is the clock it hands to the test.
 - `OperationFixtures::path_value_for` sets a path value for one route, for documents where `{id}` names a
   different resource on each path.
 - `assert_permission_table` and `check_permission_table` call every documented operation as every
