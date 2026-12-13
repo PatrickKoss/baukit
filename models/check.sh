@@ -19,6 +19,7 @@ workers=${TLC_WORKERS:-4}
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT INT TERM
 failures=0
+passed=0
 
 run_tlc() {
     dir=$1
@@ -46,8 +47,10 @@ check() {
     log=$(run_tlc "$dir" "$spec" "$cfg")
     if [ "$expect" = pass ] && grep -q 'No error has been found' "$log"; then
         printf 'ok    %s/%s: %s\n' "$spec" "$cfg" "$(summary "$log")"
+        passed=$((passed + 1))
     elif [ "$expect" = violation ] && grep -qE 'is violated|was violated|were violated' "$log"; then
         printf 'ok    %s/%s (expected violation): %s\n' "$spec" "$cfg" "$(summary "$log")"
+        passed=$((passed + 1))
     else
         printf 'FAIL  %s/%s expected %s\n' "$spec" "$cfg" "$expect"
         tail -n 40 "$log"
@@ -88,4 +91,5 @@ else
     done
 fi
 
+[ -z "${BAUKIT_GATE_COUNTS:-}" ] || echo "checked $passed TLC runs" >>"$BAUKIT_GATE_COUNTS"
 [ "$failures" -eq 0 ]

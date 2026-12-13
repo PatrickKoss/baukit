@@ -65,6 +65,28 @@ under `[quality.cache] never`. The run prints how many steps came from the cache
 `cache-stats.json` next to the lane logs. The cache is off in CI and with
 `BAUKIT_GATE_CACHE=off`. `baukit doctor` requires `scripts/gate_results.py` and its test.
 
+## Step counts
+
+Every step ends with `gate: <step> checked N, skipped M` and what it counted. A step that checked
+nothing, or that reports no count, fails. The number comes from the tool's own report where it has one,
+such as a JUnit file, and from the files it gets otherwise. A step that cannot count, such as an
+install, says so, and the gate lists those steps at the end. A cached step shows the counts of the run
+that passed. `timings.json` holds them for every step.
+
+`[quality.allow_empty]` in `baukit.toml` names the steps that may check nothing, each with the reason.
+A run that has nothing to do, such as `--affected` on a change no spec depends on, passes with its
+reason and needs no entry. Your own steps report through `count`. See
+[the migration guide](../migrations/gate-step-counts.md#report-a-count-from-your-own-steps).
+
+## Test inventory
+
+The step `test-inventory` maps every test file to the step that runs it and fails on an orphan. That covers
+Rust tests behind a feature or `#[ignore]`, Vitest, Jest and Playwright files, `node --test` scripts, Python
+and shell tests, and test files of promtool, Kyverno and ast-grep. `scripts/test-inventory.toml` holds the
+template's entries and `scripts/test-inventory.local.toml` yours. `python3 scripts/test-inventory.py --list`
+prints each file with its step. See
+[the migration guide](../migrations/test-inventory.md#describe-your-own-test-files).
+
 ## Lanes
 
 Lanes run in parallel and split `BAUKIT_GATE_CORES` between them. A sample from a strict product

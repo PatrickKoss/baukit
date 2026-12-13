@@ -192,6 +192,16 @@ a mutant, `later` after that. `later` is also the limit for the estimate from a 
 A lane that runs longer than the budget for the run's mode gets a warning next to the gate budget
 line. With `enforce = true` the gate also fails and lists `lane budget` among the failed lanes.
 
+### `[quality.allow_empty]`
+
+Maps a gate step to the reason why it may check nothing. Any other step that counts zero fails. The gate
+and `baukit doctor` reject a name that is no step and an empty reason.
+
+```toml
+[quality.allow_empty]
+models = "no model under models/ yet"
+```
+
 ### `[quality.step_costs]`
 
 One table per step, read by `scripts/gate.py` only, for work that runs outside the step's own

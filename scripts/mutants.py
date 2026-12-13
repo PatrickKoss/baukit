@@ -63,6 +63,7 @@ from types import ModuleType
 sys.path.append(str(Path(__file__).resolve().parents[1] / "templates/backend/scripts"))
 from process_runner import run_process, start_process
 from shared_postgres import URL_VARIABLE, SharedPostgres, remove_leftover_containers
+from step_count import environment_without_counts, note
 
 ROOT = Path(__file__).resolve().parents[1]
 SETTINGS = Path("scripts", "ci-gate.toml")
@@ -199,6 +200,8 @@ def defer(language: str, found: Estimate, budget: float, command: str) -> None:
         f"estimate {found.seconds:.0f} s for {found.mutants:.0f} mutants is over {budget:.0f} s"
     )
     print(f"{language} mutants: {reason}; deferred to nightly. Run it by hand: {command}")
+    note(f"skipped {found.mutants:.0f} mutants that the nightly run tests")
+    note("empty the mutants take longer than the budget of this step")
 
 
 def survivors(arguments: list[str]) -> int:
@@ -300,6 +303,7 @@ class BudgetedRun:
         self.pending = [item for item in self.pending if item.key not in self.done]
         if not self.pending:
             print(f"{self.language} mutants: earlier runs tested every changed line")
+            note("empty earlier runs tested every changed line")
             return 0
         missed = set(stored.get("missed_by_package", []))
         self.pending = [
@@ -386,6 +390,11 @@ class BudgetedRun:
             f"{len(self.pending)} {self.unit} left in changed lines. "
             f"Test them all by hand: {self.command}"
         )
+        if tested := max(self.tested, self.tested_against_workspace):
+            note(f"checked {tested} mutants")
+        else:
+            note("empty the budget ended before the next batch finished")
+        note(f"skipped {len(self.pending)} {self.unit} left for the next run")
         return status
 
     def report_empty_run(self, seconds: float) -> int:
@@ -403,6 +412,8 @@ class BudgetedRun:
             f"{self.language} mutants: 0 mutants tested, {unfinished} not finished after "
             f"{seconds:.0f} s"
         )
+        note("empty the budget ended before the first mutant")
+        note(f"skipped {len(self.pending)} {self.unit} left for the next run")
         return int(failed)
 
 
@@ -531,7 +542,7 @@ def run_cargo_mutants(
     sync_copy(copy)
     shutil.rmtree(run.output, ignore_errors=True)
     run.output.parent.mkdir(parents=True, exist_ok=True)
-    environment = {**os.environ, "CARGO_TARGET_DIR": str(copy.with_name("build"))}
+    environment = {**environment_without_counts(), "CARGO_TARGET_DIR": str(copy.with_name("build"))}
     if workspace == DATABASE_WORKSPACE:
         address = database.url(deadline)
         if address is None:
@@ -702,6 +713,10 @@ def mutants_in(output: Path) -> set[str]:
     }
 
 
+def note_tested(runs: list[CargoRun]) -> None:
+    note(f"checked {sum(len(mutants_in(run.output)) for run in runs)} mutants")
+
+
 def seconds_per_mutant(outcome_files: list[Path]) -> tuple[float, int] | None:
     seconds, mutants = 0.0, 0
     for path in outcome_files:
@@ -824,6 +839,7 @@ def rust_diff(arguments: argparse.Namespace) -> int:
     found = estimate_packages(packages, full_timing(load_timing(state).get("rust", {})))
     print(f"rust mutants in the diff since {base[:12]}: {counts}")
     if found.mutants == 0:
+        note("empty the branch changes no line that has mutants")
         return 0
     if not arguments.no_budget:
         if found.seconds is None:
@@ -852,6 +868,7 @@ def rust_diff(arguments: argparse.Namespace) -> int:
         statuses = [run_with_every_feature(database, run) for run in runs]
         statuses += [test_missed_against_workspace(database, part) for part in by_workspace(runs)]
     print(f"rust mutants: ran in {time.monotonic() - started:.0f} s")
+    note_tested(runs)
     return rust_verdict(runs, statuses)
 
 
@@ -1013,6 +1030,7 @@ def rust_full(arguments: argparse.Namespace) -> int:
         [status for shard_run in shard_runs for status in shard_run.statuses],
     )
     print(f"rust mutants: ran in {time.monotonic() - started:.0f} s")
+    note_tested([run for shard_run in shard_runs for run in shard_run.runs])
     return verdict
 
 
@@ -1148,6 +1166,7 @@ def ts_diff(arguments: argparse.Namespace) -> int:
     found = estimate(lines * timing.get("mutants_per_line", 0), timing)
     print(f"ts mutants: {lines} changed source lines in {sorted(changes)} since {base[:12]}")
     if lines == 0:
+        note("empty the branch changes no line that has mutants")
         return 0
     if not arguments.no_budget:
         if found.seconds is None:
@@ -1162,6 +1181,7 @@ def ts_diff(arguments: argparse.Namespace) -> int:
     for package, files in changes.items():
         failed |= run_turbo_mutate([package], ["--mutate", mutate_argument(files)]) != 0
     print(f"ts mutants: ran in {time.monotonic() - started:.0f} s")
+    note(f"checked {lines} changed source lines")
     return 1 if failed else survivors(stryker_policy(sorted(changes)))
 
 
@@ -1194,6 +1214,7 @@ def ts_full(arguments: argparse.Namespace) -> int:
             "mutants": mutants,
         }
         store_timing(ROOT / STATE, "ts", entry | ({"scope": PARTIAL} if arguments.package else {}))
+    note(f"checked {mutants} mutants")
     return 1 if status != 0 else survivors(stryker_policy(packages))
 
 

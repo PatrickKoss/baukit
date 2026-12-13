@@ -39,12 +39,13 @@ import tempfile
 import time
 from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from gate_counts import COUNTS_VARIABLE, StepCounts
 from process_runner import run_process
 
-FORMAT_VERSION = "2"
+FORMAT_VERSION = "3"
 SECONDS_PER_MINUTE = 60
 SECONDS_PER_HOUR = 3600
 SECONDS_PER_DAY = 86400
@@ -92,6 +93,7 @@ ABSENT = "absent"
 CONTEXT_EXCLUDED = frozenset(
     {
         CACHE_SWITCH,
+        COUNTS_VARIABLE,
         "BAUKIT_GATE_LOG_DIR",
         "BAUKIT_GATE_REQUESTED_AT",
         "BAUKIT_GATE_STEPS",
@@ -125,9 +127,11 @@ class Entry:
     finished: float
     seconds: int
     log: str
+    counts: StepCounts | None = None
 
     def describe(self, now: float) -> str:
-        return f"passed at {self.commit[:SHORT_SHA]}, {age_text(now - self.finished)}"
+        counts = f"; {self.counts.describe()}" if self.counts else ""
+        return f"passed at {self.commit[:SHORT_SHA]}, {age_text(now - self.finished)}{counts}"
 
 
 @dataclass(frozen=True)
@@ -171,13 +175,13 @@ class ResultCache:
             return None
         return entry
 
-    def store(self, name: str, seconds: int, log: Path) -> bool:
+    def store(self, name: str, seconds: int, log: Path, counts: StepCounts | None = None) -> bool:
         if name not in self.keys:
             return False
         if tree_changed(self.git, self.head):
             self.notes.append(f"cache: {name} not stored, the tree changed during the run")
             return False
-        entry = Entry(name, self.keys[name], self.head, self.clock(), seconds, str(log))
+        entry = Entry(name, self.keys[name], self.head, self.clock(), seconds, str(log), counts)
         write_entry(self.entry_path(name), entry)
         self.stored.append(name)
         return True
@@ -209,6 +213,7 @@ def read_entry(path: Path) -> Entry | None:
             float(data["finished"]),
             int(data["seconds"]),
             str(data["log"]),
+            StepCounts(**data["counts"]) if data["counts"] else None,
         )
     except (OSError, ValueError, KeyError, TypeError):
         return None
@@ -219,7 +224,7 @@ def write_entry(path: Path, entry: Entry) -> None:
     with tempfile.NamedTemporaryFile(
         "w", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False
     ) as scratch:
-        json.dump(entry.__dict__, scratch)
+        json.dump(asdict(entry), scratch)
     os.replace(scratch.name, path)
 
 

@@ -8,7 +8,7 @@ const SIGN_IN_BUTTONS = [
   { path: '/?page=delete-profile', name: 'Sign in to delete your account' },
 ] as const;
 
-test.describe('sign-in provider outage @logic', () => {
+test.describe('sign-in provider outage', () => {
   for (const { path, name } of SIGN_IN_BUTTONS) {
     test(`${path} says that sign-in did not open`, async ({ page }) => {
       const uncaught: string[] = [];

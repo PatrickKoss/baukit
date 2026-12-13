@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import os
 import re
 import sys
 from collections.abc import Sequence
@@ -559,6 +560,9 @@ def main(argv: Sequence[str] = ()) -> int:
             print(f"- {problem}", file=sys.stderr)
         return 1
 
+    if counts := os.environ.get("BAUKIT_GATE_COUNTS"):
+        with Path(counts).open("a", encoding="utf-8") as output:
+            output.write(f"checked {len(dashboard_paths) + len(paths)} dashboards and rule files\n")
     print(
         f"Observability metric-name lint passed: "
         f"{len(dashboard_paths)} dashboard(s), {len(paths)} rule file(s), "

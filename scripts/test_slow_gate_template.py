@@ -12,6 +12,8 @@ SCRIPTS = (
     TEMPLATES / "__strict__/scripts/gate.test.py",
     TEMPLATES / "__strict__/scripts/gate_admission.py",
     TEMPLATES / "__strict__/scripts/gate_admission.test.py",
+    TEMPLATES / "__strict__/scripts/gate_counts.py",
+    TEMPLATES / "__strict__/scripts/gate_counts.test.py",
     TEMPLATES / "__strict__/scripts/gate_disk.py",
     TEMPLATES / "__strict__/scripts/gate_disk.test.py",
     TEMPLATES / "__strict__/scripts/gate_host.py",
@@ -27,6 +29,7 @@ SCRIPTS = (
     TEMPLATES / "__strict__/scripts/gate_timing.py",
     TEMPLATES / "__strict__/scripts/gate_timing.test.py",
     TEMPLATES / "scripts/process_runner.py",
+    TEMPLATES / "scripts/step_count.py",
 )
 
 

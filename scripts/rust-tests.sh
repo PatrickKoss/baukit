@@ -8,6 +8,10 @@
 # own container (PostgresTestOptions::with_own_container).
 set -eu
 
+# The tests run gate scripts of their own, which must not write into this step's counts.
+counts_file=${BAUKIT_GATE_COUNTS:-}
+unset BAUKIT_GATE_COUNTS
+
 repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$repository_root"
 
@@ -18,6 +22,8 @@ test_threads=${BAUKIT_RUST_TEST_THREADS:-8}
 . scripts/nextest-postgres.sh
 # shellcheck source=scripts/insta-snapshots.sh
 . scripts/insta-snapshots.sh
+# shellcheck source=scripts/gate-count.sh
+. scripts/gate-count.sh
 require_pinned_nextest rust-tests
 
 metadata=$(cargo metadata --manifest-path rust/Cargo.toml --format-version 1 --no-deps)
@@ -34,11 +40,13 @@ cargo nextest run --manifest-path rust/Cargo.toml --profile gate "$@" \
   --features "$features" \
   --run-ignored all --test-threads "$test_threads" || status=$?
 
+target_directory=$(printf '%s' "$metadata" |
+  python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
+junit="$target_directory/nextest/gate/junit.xml"
 if [ -n "${BAUKIT_GATE_TEST_REPORT_DIR:-}" ]; then
-  target_directory=$(printf '%s' "$metadata" |
-    python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
-  cp "$target_directory/nextest/gate/junit.xml" "$BAUKIT_GATE_TEST_REPORT_DIR/rust-tests.xml" || status=1
+  cp "$junit" "$BAUKIT_GATE_TEST_REPORT_DIR/rust-tests.xml" || status=1
 fi
+gate_count "$counts_file" junit "$junit" || status=1
 
 cargo test --manifest-path rust/Cargo.toml "$@" --features "$features" --doc -- --include-ignored || status=1
 # Only a whole-workspace run reads every snapshot.

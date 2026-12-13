@@ -594,6 +594,44 @@ class GateRunTests(unittest.TestCase):
         self.assertEqual(order, ["install"])
         self.assertRegex(fourth.stdout, r"\[web\] build cached")
 
+    def test_a_cached_step_keeps_its_counts(self):
+        counter = f'{sys.executable} {SCRIPTS / "gate_counts.py"} "$@"'
+        counted = textwrap.dedent(f"""\
+            BAUKIT_GATE_COUNTS=$BAUKIT_GATE_LOG_DIR/counts/$2
+            export BAUKIT_GATE_COUNTS
+            mkdir -p "$BAUKIT_GATE_LOG_DIR/counts"
+            count() (
+              {counter}
+            )
+            case $2 in
+              install) count uncounted "installs packages" ;;
+              *) count checked 7 files; count skipped 2 "too large" ;;
+            esac
+            count finish "$2" settings.toml
+        """)
+        self.repository.write("steps.sh", self.script() + counted)
+        self.repository.commit()
+        first, _ = self.run_gate()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        self.assertRegex(first.stdout, r"unit passed in \d+ s; checked 7, skipped 2 \(7 files; ")
+        uncounted = "gate: steps that cannot count what they checked: install (installs packages)"
+        self.assertIn(uncounted, first.stdout)
+
+        second, order = self.run_gate()
+        self.assertEqual(order, [])
+        self.assertRegex(second.stdout, r"unit cached \(passed at .* ago; checked 7, skipped 2 ")
+        self.assertIn(uncounted, second.stdout)
+        timings = json.loads((self.repository.root / "logs/timings.json").read_text())
+        unit = next(step for step in timings["steps"] if step["name"] == "unit")
+        self.assertEqual((unit["counts"]["checked"], unit["counts"]["skipped"]), (7, 2))
+
+    def test_settings_cannot_allow_an_unknown_step_to_be_empty(self):
+        self.write_settings(backend='[quality.allow_empty]\nunti = "typo"\n')
+        self.repository.commit()
+        result, order = self.run_gate()
+        self.assertEqual((result.returncode, order), (2, []))
+        self.assertIn("quality.allow_empty names unknown steps: unti", result.stderr)
+
     def test_an_affected_pass_counts_for_the_next_full_run(self):
         self.write_settings(backend="")
         self.repository.commit()

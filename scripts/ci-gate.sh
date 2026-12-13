@@ -14,15 +14,17 @@ workers=${BAUKIT_GATE_WORKERS:-2}
 msrv=1.95
 gate_log_dir=${BAUKIT_GATE_LOG_DIR:-.ci-gate}
 case $gate_log_dir in
-  /*) assertion_output=$gate_log_dir/assertions ;;
-  *) assertion_output=$repository_root/$gate_log_dir/assertions ;;
+  /*) ;;
+  *) gate_log_dir=$repository_root/$gate_log_dir ;;
 esac
+assertion_output=$gate_log_dir/assertions
 generated_flavors="backend web mobile mobile-pwa mobile-pwa-auth combined mcp auth clerk workos"
 
 list_steps() {
   cat <<'STEPS'
 version-coherence fast - always -
 docs-links fast - always -
+test-inventory fast - always -
 example-lockfiles fast - always -
 rust-fmt fast - always -
 cli-fmt fast - always -
@@ -103,20 +105,52 @@ cli_built() {
   esac
 }
 
-step_version_coherence() { scripts/check-version-coherence.py; }
-step_docs_links() { python3 scripts/check_docs_links.py; }
-step_example_lockfiles() { python3 scripts/check-example-lockfiles.py; }
-step_rust_fmt() { cargo fmt --manifest-path rust/Cargo.toml --all --check; }
-step_cli_fmt() { cargo fmt --manifest-path cli/Cargo.toml --all --check; }
+# Every step reports what it checked through `count`, or runs a script under `counted` that reports
+# it. A step with no report, or one that checked nothing, fails in gate_counts.py finish. The file's
+# path stays out of the steps' environment, so a gate script that a test runs cannot write to it.
+count() {
+  PYTHONPATH="$repository_root/templates/common/scripts${count_path:+:$count_path}" BAUKIT_GATE_COUNTS=$counts_file \
+    python3 "$repository_root/templates/common/__strict__/scripts/gate_counts.py" "$@"
+}
+counted() { BAUKIT_GATE_COUNTS=$counts_file "$@"; }
+run_counted_step() {
+  counts_file=$gate_log_dir/counts/$1
+  count_path=
+  mkdir -p "$gate_log_dir/counts"
+  rm -f "$counts_file" "$counts_file.json"
+  "step_$(printf %s "$1" | tr - _)"
+  count finish "$1" scripts/ci-gate.toml
+}
+
+step_version_coherence() { counted scripts/check-version-coherence.py; }
+step_docs_links() { counted python3 scripts/check_docs_links.py; }
+step_test_inventory() {
+  counted env PYTHONPATH=templates/common/scripts python3 templates/common/__strict__/scripts/test-inventory.py \
+    --config scripts/test-inventory.toml
+}
+step_example_lockfiles() { counted python3 scripts/check-example-lockfiles.py; }
+step_rust_fmt() {
+  cargo fmt --manifest-path rust/Cargo.toml --all --check
+  count cargo-targets rust/Cargo.toml
+}
+step_cli_fmt() {
+  cargo fmt --manifest-path cli/Cargo.toml --all --check
+  count cargo-targets cli/Cargo.toml
+}
 step_cargo_deny() {
   cargo deny --manifest-path rust/Cargo.toml --config rust/deny.toml check
   cargo deny --manifest-path cli/Cargo.toml --config cli/deny.toml check
+  count checked 2 workspaces
 }
 step_workflow_lint() {
   actionlint
   zizmor --offline --persona regular --config zizmor.yml .github/workflows
+  count files workflows '.github/workflows/*.yml'
 }
-step_secret_scan() { gitleaks git --no-banner --redact --config .gitleaks.toml --log-opts=HEAD .; }
+step_secret_scan() {
+  gitleaks git --no-banner --redact --config .gitleaks.toml --log-opts=HEAD .
+  count checked "$(git rev-list --count HEAD)" commits
+}
 step_osv() {
   resolved=$(mktemp -d)
   trap 'rm -rf "$resolved"' EXIT
@@ -131,6 +165,7 @@ step_osv() {
     set -- "$@" -L "$lockfile"
   done
   osv-scanner scan source --config osv-scanner.toml "$@"
+  count checked $(($# / 2)) lockfiles
 }
 # templates/ hold Jinja sources that generated products lint after rendering. Their Python
 # carries no Jinja, so python-lint also checks it with the products' ruff config.
@@ -142,11 +177,16 @@ step_python_lint() {
   tracked_sources '*.py' | xargs -0 ruff format --check --force-exclude
   git ls-files -z -- 'templates/*.py' | xargs -0 ruff check --config templates/common/ruff.toml
   git ls-files -z -- 'templates/*.py' | xargs -0 ruff format --check --config templates/common/ruff.toml
+  tracked_sources '*.py' | tr '\0' '\n' | count lines Python files
+  count files "Python template files" 'templates/*.py'
 }
-step_shell_lint() { tracked_sources '*.sh' | xargs -0 shellcheck; }
+step_shell_lint() {
+  tracked_sources '*.sh' | xargs -0 shellcheck
+  tracked_sources '*.sh' | tr '\0' '\n' | count lines shell scripts
+}
 step_metric_names() {
-  python3 deploy/observability/lint/check-metric-names.py --runbooks docs/runbooks/app
-  python3 deploy/observability/lint/check-metric-names.py --observability-root deploy/observability-platform \
+  counted python3 deploy/observability/lint/check-metric-names.py --runbooks docs/runbooks/app
+  counted python3 deploy/observability/lint/check-metric-names.py --observability-root deploy/observability-platform \
     --allowlist deploy/observability-platform/metrics.txt --no-catalog \
     --runbooks docs/runbooks/platform --require-used
   python3 deploy/observability/lint/check-dashboards.py deploy/observability/dashboards \
@@ -154,19 +194,19 @@ step_metric_names() {
 }
 step_observability_tests() {
   scripts/install-deploy-tools.sh --only promtool,pint,helm
-  python3 -m unittest discover -s deploy/observability/lint -p 'test_*.py'
+  count discover deploy/observability/lint 'test_*.py'
 }
 step_observability_rules() {
   scripts/install-deploy-tools.sh --only promtool,pint
-  deploy/observability/lint/check-rules.sh deploy/observability deploy/observability-platform
+  counted deploy/observability/lint/check-rules.sh deploy/observability deploy/observability-platform
 }
 step_platform_validate() {
   scripts/install-deploy-tools.sh --only kustomize,kubeconform,helm,flux,kyverno,chainsaw,k3d,kubectl,tla2tools
-  ./deploy/platform/validate.sh
+  counted ./deploy/platform/validate.sh
 }
 step_kyverno_policies() {
   scripts/install-deploy-tools.sh --only flux,helm,kubeconform,kustomize,kyverno
-  sh scripts/kyverno-policies.sh all
+  counted sh scripts/kyverno-policies.sh all
 }
 step_policy_smt() {
   scripts/install-deploy-tools.sh --only helm,z3
@@ -175,36 +215,45 @@ step_policy_smt() {
     . deploy/lib/tools.sh
     baukit_use_tools "$repository_root" helm
     z3_lib="${BAUKIT_TOOLS_DIR:-$repository_root/.tools}/lib/z3"
-    env PYTHONPATH="$z3_lib" python3 -m unittest discover -s deploy/platform/lint/policy-smt -p 'test_*.py'
+    count_path=$z3_lib
+    count discover deploy/platform/lint/policy-smt 'test_*.py'
     env PYTHONPATH="$z3_lib" python3 deploy/platform/lint/policy-smt/check.py
     env PYTHONPATH="$z3_lib" python3 deploy/platform/lint/policy-smt/egress.py
+    count checked 2 solver scripts
   )
 }
-step_runbook_queries() { scripts/runbook-queries.sh; }
-step_release_diff() { scripts/release-diff.sh; }
+step_runbook_queries() { counted scripts/runbook-queries.sh; }
+step_release_diff() { counted scripts/release-diff.sh; }
 step_platform_e2e() {
   scripts/install-deploy-tools.sh --only chainsaw,flux,helm,k3d,kubectl,kustomize,tla2tools
   ./deploy/platform/e2e/run.sh
+  count junit "${BAUKIT_E2E_ARTIFACTS:-.ci-gate/platform-e2e}/chainsaw-report.xml"
 }
 step_platform_images() {
   scripts/install-deploy-tools.sh --only kustomize,kubeconform,helm,flux,kyverno,trivy
-  scripts/platform-images.sh
+  counted scripts/platform-images.sh
 }
 step_openapi_breaking() {
   scripts/install-deploy-tools.sh --only oasdiff
-  sh scripts/openapi-breaking.sh
+  counted sh scripts/openapi-breaking.sh
 }
-step_media_grants() { make media-grants-test media-grants-njs-test; }
+step_media_grants() {
+  node_report=$gate_log_dir/counts/media-grants.xml
+  NODE_OPTIONS="--test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=\"$node_report\"" make media-grants-test
+  make media-grants-njs-test
+  count junit "$node_report"
+}
 step_scripts_tests() {
-  python3 scripts/unittest_runner.py --start scripts --exclude 'test_slow_*.py'
+  counted python3 scripts/unittest_runner.py --start scripts --exclude 'test_slow_*.py'
 }
 step_scripts_slow_tests() {
-  python3 scripts/unittest_runner.py --start scripts --pattern 'test_slow_*.py'
+  counted python3 scripts/unittest_runner.py --start scripts --pattern 'test_slow_*.py'
 }
 
 step_rust_clippy() {
   cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
   cargo clippy --manifest-path rust/Cargo.toml --all-targets --all-features -- -D warnings
+  count cargo-targets rust/Cargo.toml
 }
 
 step_rust_tests() {
@@ -217,7 +266,7 @@ step_rust_tests() {
   [ "$#" -gt 0 ] || set -- --workspace
   rm -rf "$assertion_output"
   mkdir -p "$assertion_output"
-  BAUKIT_ASSERT_OUTPUT=$assertion_output BAUKIT_GATE_WORKERS=$workers scripts/rust-tests.sh "$@"
+  counted env BAUKIT_ASSERT_OUTPUT="$assertion_output" BAUKIT_GATE_WORKERS="$workers" scripts/rust-tests.sh "$@"
 }
 
 # Reads the JSONL files rust-tests left in $assertion_output; it runs no tests.
@@ -228,21 +277,23 @@ step_assertion_coverage() {
       set -- "$@" --package "$package"
     done
   fi
-  python3 scripts/assertion-coverage.py "$assertion_output" "$@"
+  counted python3 scripts/assertion-coverage.py "$assertion_output" "$@"
 }
 
 step_rust_check() {
   RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path rust/Cargo.toml --workspace --all-features --no-deps
   cargo package --manifest-path rust/Cargo.toml --workspace --locked --no-verify --allow-dirty
+  count cargo-targets rust/Cargo.toml
 }
-step_suite_features() { ./scripts/check-suite-features.sh; }
+step_suite_features() { counted ./scripts/check-suite-features.sh; }
 step_rust_msrv() {
   cargo "+$msrv" check --manifest-path rust/Cargo.toml --workspace --all-targets
+  count cargo-targets rust/Cargo.toml
 }
 step_fuzz() {
   cargo fmt --manifest-path rust/fuzz/Cargo.toml --all --check
   cargo clippy --manifest-path rust/fuzz/Cargo.toml --all-targets -- -D warnings
-  sh scripts/fuzz.sh all ${BAUKIT_FUZZ_SECONDS:+"$BAUKIT_FUZZ_SECONDS"}
+  counted sh scripts/fuzz.sh all ${BAUKIT_FUZZ_SECONDS:+"$BAUKIT_FUZZ_SECONDS"}
 }
 
 # kani-full, proof-mutants-full, mutants-full, ts-mutants-full, fuzz-nightly, contract-fuzz, cli-image-matrix, skill-evals, ui-explore and sim-long are not in --list-steps: the nightly workflow calls them with
@@ -268,7 +319,7 @@ run_kani_harnesses() {
   status=0
   (cd "$directory" && timeout "${BAUKIT_KANI_TIMEOUT_SECONDS:-1800}" cargo kani "$@") >"$kani_log" 2>&1 || status=$?
   cat "$kani_log"
-  [ "$status" -ne 0 ] || python3 scripts/list-proofs.py --kani-log "$crate" "$kani_log" || status=$?
+  [ "$status" -ne 0 ] || counted python3 scripts/list-proofs.py --kani-log "$crate" "$kani_log" || status=$?
   rm -f "$kani_log"
   return "$status"
 }
@@ -283,6 +334,7 @@ kani_setup() {
 run_kani() {
   if [ "$#" -eq 0 ]; then
     echo "kani: no crate has cfg(kani) harnesses"
+    count checked 0 Kani harnesses
     return 0
   fi
   # Idempotent; also installs the nightly toolchain Kani pins, which runner caches miss.
@@ -317,13 +369,15 @@ step_kani_full() {
 step_verus() {
   if [ ! -d rust/verus ]; then
     echo "verus: rust/verus does not exist yet"
+    count checked 0 Verus proofs
     return 0
   fi
-  python3 scripts/list-proofs.py --check
+  counted python3 scripts/list-proofs.py --check
   cargo verus verify --manifest-path rust/verus/Cargo.toml
   cargo clippy --locked --manifest-path rust/verus/Cargo.toml --all-targets -- -D warnings
   cargo clippy --locked --manifest-path rust/verus/equivalence/Cargo.toml --all-targets -- -D warnings
   cargo test --locked --manifest-path rust/verus/equivalence/Cargo.toml
+  count cargo-tests rust/verus/equivalence/Cargo.toml --locked
   kani_setup
   run_kani_harnesses verus rust/verus/equivalence
 }
@@ -342,19 +396,19 @@ step_proof_mutants_full() { run_proof_mutants; }
 run_proof_mutants() {
   kani_setup
   jar=$(tla2tools_jar)
-  TLA2TOOLS_JAR="$jar" python3 scripts/proof-mutants.py "$@"
+  counted env TLA2TOOLS_JAR="$jar" python3 scripts/proof-mutants.py "$@"
 }
 # Mutate the lines changed since BAUKIT_GATE_BASE, or else the merge base with origin/main, when the
 # estimate from the last full run fits 60 seconds; otherwise defer to the nightly full run.
-step_mutants() { python3 scripts/mutants.py rust-diff ${BAUKIT_GATE_BASE:+--base "$BAUKIT_GATE_BASE"}; }
-step_ts_mutants() { python3 scripts/mutants.py ts-diff ${BAUKIT_GATE_BASE:+--base "$BAUKIT_GATE_BASE"}; }
+step_mutants() { counted python3 scripts/mutants.py rust-diff ${BAUKIT_GATE_BASE:+--base "$BAUKIT_GATE_BASE"}; }
+step_ts_mutants() { counted python3 scripts/mutants.py ts-diff ${BAUKIT_GATE_BASE:+--base "$BAUKIT_GATE_BASE"}; }
 # BAUKIT_MUTANTS_NIGHTLY_JOB runs the shard that today's date gives this job of the nightly matrix, and
 # BAUKIT_MUTANTS_SHARD one shard by number. With neither, every mutant runs.
 step_mutants_full() {
-  python3 scripts/mutants.py rust-full ${BAUKIT_MUTANTS_NIGHTLY_JOB:+--nightly-job "$BAUKIT_MUTANTS_NIGHTLY_JOB"} \
+  counted python3 scripts/mutants.py rust-full ${BAUKIT_MUTANTS_NIGHTLY_JOB:+--nightly-job "$BAUKIT_MUTANTS_NIGHTLY_JOB"} \
     ${BAUKIT_MUTANTS_SHARD:+--shard "$BAUKIT_MUTANTS_SHARD"}
 }
-step_ts_mutants_full() { python3 scripts/mutants.py ts-full; }
+step_ts_mutants_full() { counted python3 scripts/mutants.py ts-full; }
 # Prints TLA2TOOLS_JAR, or installs the deploy/tools.toml pin and prints its path.
 tla2tools_jar() {
   if [ -n "${TLA2TOOLS_JAR:-}" ]; then
@@ -366,17 +420,17 @@ tla2tools_jar() {
 }
 step_models() {
   jar=$(tla2tools_jar)
-  JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:--Xmx4g}" TLC_WORKERS="${TLC_WORKERS:-4}" \
+  counted env JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:--Xmx4g}" TLC_WORKERS="${TLC_WORKERS:-4}" \
     TLA2TOOLS_JAR="$jar" sh models/check.sh
 }
 step_models_inductive() {
   scripts/install-deploy-tools.sh --only apalache >&2
-  APALACHE_JAR="${BAUKIT_TOOLS_DIR:-$repository_root/.tools}/bin/apalache" sh models/apalache.sh
+  counted env APALACHE_JAR="${BAUKIT_TOOLS_DIR:-$repository_root/.tools}/bin/apalache" sh models/apalache.sh
 }
 # Paired tests (crate:test, crate:test/filter, or crate:lib/filter for unit
 # tests, plus the TypeScript C-02 test) write traces under BAUKIT_TRACE_DIR/<Model>/; models/trace-check.sh checks them against models/<Model>, then checks the golden traces,
 # one TLC per core of the step's grant (BAUKIT_GATE_WORKERS), or per online core under --step.
-trace_tests="baukit-jobs:postgres_state_machine baukit-jobs:postgres_trace_two_workers baukit-sync:pull_trace baukit-suite:membership_trace baukit-suite:membership_hub_trace baukit-auth:lib/trace_tests baukit-suite:protocol/link_trace baukit-suite:link_trace baukit-suite:inbox_trace baukit-erasure:saga_trace baukit-erasure:saga_production_trace baukit-erasure:saga_model baukit-sync:sync_model baukit-sim:job_lease/job_lease_holds_on_every_seed baukit-sim:erasure_saga/erasure_saga_holds_on_every_seed baukit-sim:key_rotation/key_rotation_holds_on_every_seed baukit-suite:inbox_model baukit-auth:lib/session_family_model"
+trace_tests="baukit-jobs:postgres_state_machine baukit-jobs:postgres_trace_atomic baukit-jobs:postgres_trace_two_workers baukit-sync:pull_trace baukit-sync:pull_trace_order baukit-suite:membership_trace baukit-suite:membership_hub_trace baukit-auth:lib/trace_tests baukit-suite:protocol/link_trace baukit-suite:link_trace baukit-suite:inbox_trace baukit-erasure:saga_trace baukit-erasure:saga_production_trace baukit-erasure:saga_model baukit-sync:sync_model baukit-sim:job_lease/job_lease_holds_on_every_seed baukit-sim:erasure_saga/erasure_saga_holds_on_every_seed baukit-sim:key_rotation/key_rotation_holds_on_every_seed baukit-suite:inbox_model baukit-auth:lib/session_family_model"
 # One nextest call builds the paired test targets once into their own target dir and runs the
 # paired tests in parallel; `crate:test/filter` and `crate:lib/filter` pairs narrow it with a
 # filterset. The tests mostly wait on their PostgreSQL containers, so the thread count does not
@@ -419,101 +473,133 @@ step_model_traces() {
   done
   BAUKIT_TRACE_DIR=$traces cargo nextest run --manifest-path rust/Cargo.toml \
     --target-dir rust/target/model-traces --features "$features" "$@" \
-    --run-ignored all --no-fail-fast --test-threads "$trace_test_threads" -E "$filter"
+    --run-ignored all --no-fail-fast --test-threads "$trace_test_threads" -E "$filter" --profile gate
+  count junit rust/target/model-traces/nextest/gate/junit.xml
   # C-02 in data-contracts writes ClientAccountSwitch traces through @baukit/trace-validation.
   corepack pnpm --dir typescript install --frozen-lockfile
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/data-contracts exec \
     vitest run --config ../../vitest.config.ts src/scoped-lifecycle.property.test.ts
   trace_check_jobs=${BAUKIT_GATE_WORKERS:-$(getconf _NPROCESSORS_ONLN)}
-  TLA2TOOLS_JAR="$jar" TRACE_CHECK_JOBS=$trace_check_jobs sh models/trace-check.sh "$traces"/*
-  TLA2TOOLS_JAR="$jar" TRACE_CHECK_JOBS=$trace_check_jobs sh models/trace-check.sh
+  counted env TLA2TOOLS_JAR="$jar" TRACE_CHECK_JOBS="$trace_check_jobs" sh models/trace-check.sh "$traces"/*
+  counted env TLA2TOOLS_JAR="$jar" TRACE_CHECK_JOBS="$trace_check_jobs" sh models/trace-check.sh
 }
 step_migrations() {
-  python3 scripts/check-migrations.py lint
-  python3 scripts/check-migrations.py double-apply
-  sh scripts/migrations-old-binary.sh
+  counted python3 scripts/check-migrations.py lint
+  counted python3 scripts/check-migrations.py double-apply
+  counted sh scripts/migrations-old-binary.sh
 }
 step_workflows() {
   actionlint
   zizmor --offline --persona auditor --min-severity low --config zizmor.yml .github/workflows
-  python3 scripts/check-release-shape.py .github/workflows
+  counted python3 scripts/check-release-shape.py .github/workflows
 }
-step_vectors() { python3 scripts/regenerate-vectors.py --check; }
-step_vectors_regenerate() { python3 scripts/regenerate-vectors.py; }
+step_vectors() { counted python3 scripts/regenerate-vectors.py --check; }
+step_vectors_regenerate() { counted python3 scripts/regenerate-vectors.py; }
 step_twin_diff() {
   typescript_built ts-check
   if [ "${BAUKIT_TYPESCRIPT_BUILT:-0}" != 1 ]; then
     corepack pnpm --dir typescript install --frozen-lockfile
     corepack pnpm --dir typescript exec turbo run build --filter @baukit/sync-client --filter @baukit/api-runtime
   fi
-  cargo run --locked --manifest-path rust/Cargo.toml --target-dir rust/target/vectors -p baukit-twin-diff
+  counted cargo run --locked --manifest-path rust/Cargo.toml --target-dir rust/target/vectors -p baukit-twin-diff
 }
 step_sim_long() {
   BAUKIT_SIM_SEEDS="${BAUKIT_SIM_SEEDS:-100000}" cargo test --locked --release --manifest-path rust/Cargo.toml \
     --target-dir rust/target/sim-long -p baukit-sim --test job_lease --test erasure_saga --test sync_pull --test key_rotation
+  count cargo-tests rust/Cargo.toml --locked --release --target-dir rust/target/sim-long -p baukit-sim \
+    --test job_lease --test erasure_saga --test sync_pull --test key_rotation
 }
 step_fuzz_nightly() {
   cargo fmt --manifest-path rust/fuzz/Cargo.toml --all --check
-  sh scripts/fuzz.sh "${BAUKIT_FUZZ_TARGET:-all}" "${BAUKIT_FUZZ_SECONDS:-1800}"
+  counted sh scripts/fuzz.sh "${BAUKIT_FUZZ_TARGET:-all}" "${BAUKIT_FUZZ_SECONDS:-1800}"
 }
 
-step_contract_fuzz() { sh scripts/schemathesis-nightly.sh; }
-step_ui_explore() { bash scripts/ui-explore-nightly.sh; }
+step_contract_fuzz() {
+  sh scripts/schemathesis-nightly.sh
+  count uncounted "Schemathesis picks its examples per operation and writes them to its own report"
+}
+step_ui_explore() { counted bash scripts/ui-explore-nightly.sh; }
 step_skill_evals() {
   cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target
-  python3 scripts/skill_evals.py --baukit cli/target/debug/baukit
+  counted python3 scripts/skill_evals.py --baukit cli/target/debug/baukit
 }
 
 step_examples_test() {
   cargo test --locked --manifest-path examples/minimal-api/Cargo.toml -- --test-threads "$workers"
+  count cargo-tests examples/minimal-api/Cargo.toml --locked
 }
 
 step_cli_clippy() {
   cargo clippy --manifest-path cli/Cargo.toml --all-targets -- -D warnings
+  count cargo-targets cli/Cargo.toml
 }
 # The fixture lanes run this CLI. It builds once here, before they start, instead of in each lane.
-step_fixture_cli() { cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target; }
+step_fixture_cli() {
+  cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target
+  count uncounted "builds the CLI for the fixture lanes"
+}
 step_cli_tests() {
-  BAUKIT_INSTA_UNREFERENCED=reject sh scripts/cli-tests.sh -E 'not (test(policy_check_) | binary(keys_sops))' --test-threads "$workers"
+  counted env BAUKIT_INSTA_UNREFERENCED=reject sh scripts/cli-tests.sh -E 'not (test(policy_check_) | binary(keys_sops))' --test-threads "$workers"
 }
 step_cli_image_matrix() {
   BAUKIT_FULL_IMAGE_MATRIX=1 cargo test --manifest-path cli/Cargo.toml --test dockerfile -- --include-ignored buildkit_checks_and_builds_every_binary
+  count checked 1 image matrix tests
 }
 step_cli_policy_tests() {
   scripts/install-deploy-tools.sh --only helm,kustomize,kyverno,sops
   cargo test --manifest-path cli/Cargo.toml --test policy_check --test keys_sops -- --include-ignored --test-threads "$workers"
+  count cargo-tests cli/Cargo.toml --test policy_check --test keys_sops
 }
 step_cli_check() {
   RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path cli/Cargo.toml --no-deps
+  count cargo-targets cli/Cargo.toml
 }
 step_baukit_check() {
   ast-grep test -c lint/ast-grep/sgconfig.yml
   cargo run --manifest-path cli/Cargo.toml --bin baukit -- check --root .
+  count files "ast-grep rule tests" 'lint/ast-grep/rule-tests/*-test.yml'
 }
 
-step_ts_install() { corepack pnpm --dir typescript install --frozen-lockfile; }
-step_fixture_ts_packages() { scripts/build-fixture-ts-packages.sh; }
+step_ts_install() {
+  corepack pnpm --dir typescript install --frozen-lockfile
+  count uncounted "installs the TypeScript dependencies"
+}
+step_fixture_ts_packages() {
+  scripts/build-fixture-ts-packages.sh
+  count uncounted "builds the TypeScript packages for the fixture lanes"
+}
 step_ts_check() {
   corepack pnpm --dir typescript run test:source-maps
-  corepack pnpm --dir typescript exec turbo run build lint test format:check --concurrency="$workers"
+  corepack pnpm --dir typescript exec turbo run build lint test format:check --concurrency="$workers" --summarize
+  count turbo typescript
   corepack pnpm --dir typescript run lint:root
   scripts/check-expo-examples.sh
   node typescript/packages/eslint-config/baukit-format.js typescript deploy examples
   node typescript/packages/eslint-config/lint-audit.js typescript deploy examples
 }
-step_ts_unused() { corepack pnpm --dir typescript exec knip --production --no-progress; }
+step_ts_unused() {
+  corepack pnpm --dir typescript exec knip --production --no-progress
+  count files "TypeScript files" 'typescript/*.ts' 'typescript/*.tsx'
+}
 step_ts_duplicates() {
   merge_base=$(git merge-base "${BAUKIT_GATE_BASE:-origin/main}" HEAD)
-  (cd typescript && PYTHONPATH=../scripts python3 ../templates/common/__strict__/scripts/new-clones.py "$merge_base" node_modules/.bin/jscpd)
+  (cd typescript && counted env PYTHONPATH=../scripts python3 ../templates/common/__strict__/scripts/new-clones.py "$merge_base" node_modules/.bin/jscpd)
 }
-step_package_dependencies() { python3 scripts/check-package-dependencies.py; }
+step_package_dependencies() { counted python3 scripts/check-package-dependencies.py; }
+run_browser_suite() {
+  browser_report=$gate_log_dir/counts/ts-browser-$1.xml
+  rm -f "$browser_report"
+  scripts/with-loopback-network.sh corepack pnpm --dir typescript --filter "@baukit/$1" run test:browser \
+    --reporter=default --reporter=junit --outputFile.junit="$browser_report"
+  count junit "$browser_report"
+}
 step_ts_browser() {
   PLAYWRIGHT_BROWSERS_PATH=${PLAYWRIGHT_BROWSERS_PATH:-$repository_root/typescript/.playwright-browsers}
   export PLAYWRIGHT_BROWSERS_PATH
   corepack pnpm --dir typescript --filter @baukit/data-contracts-dexie exec playwright install chromium webkit
-  scripts/with-loopback-network.sh corepack pnpm --dir typescript --filter @baukit/data-contracts-dexie run test:browser
-  scripts/with-loopback-network.sh corepack pnpm --dir typescript --filter @baukit/navigation run test:browser
-  scripts/with-loopback-network.sh corepack pnpm --dir typescript --filter @baukit/csp run test:browser
+  run_browser_suite data-contracts-dexie
+  run_browser_suite navigation
+  run_browser_suite csp
 }
 
 # The fixture lanes take flavors from one queue per gate run, longest first, so the lanes
@@ -524,7 +610,7 @@ run_fixture_flavors() {
   typescript_built fixture-ts-packages
   cli_built fixture-cli
   # shellcheck disable=SC2086 # the flavor list is space-separated words, one argument each
-  BAUKIT_FIXTURE_BUILD_NAME=${2:-flavors} ./scripts/generated-fixture-gate.sh $1
+  counted env BAUKIT_FIXTURE_BUILD_NAME="${2:-flavors}" ./scripts/generated-fixture-gate.sh $1
 }
 step_generated_fixture() { run_fixture_flavors "${BAUKIT_FIXTURE_FLAVORS:-$generated_flavors}"; }
 step_platform_fixture() { run_fixture_flavors "platform-standalone platform"; }
@@ -540,18 +626,21 @@ run_fixture_queue() {
 step_fixture_1() { run_fixture_queue fixture-1; }
 step_fixture_2() { run_fixture_queue fixture-2; }
 step_fixture_3() { run_fixture_queue fixture-3; }
-step_affected_fixture() { ./scripts/affected-fixture-gate.sh; }
+step_affected_fixture() { counted ./scripts/affected-fixture-gate.sh; }
 step_native_android() {
   typescript_built fixture-ts-packages
   make native-android-gate
+  count uncounted "compiles and boots the generated app"
 }
 step_expo_sqlite() {
   typescript_built ts-check
   make expo-sqlite-conformance
+  count checked 1 conformance markers
 }
 step_expo_notifications() {
   typescript_built ts-check
   make expo-notifications-conformance
+  count checked 3 conformance markers
 }
 
 # ~/.cargo/config.toml may name another rustc wrapper (kache). Two wrappers on one target dir
@@ -608,7 +697,7 @@ case "${1:-}" in
     uncached_step_note "$2"
     pin_rustc_wrapper
     require_writable_targets "$2"
-    "step_$(printf %s "$2" | tr - _)"
+    run_counted_step "$2"
     ;;
   "" | --affected | --tier | --only | --plan | --no-cache)
     PYTHONPATH="templates/common/scripts${PYTHONPATH:+:$PYTHONPATH}" exec python3 templates/common/__strict__/scripts/gate.py run --name "Baukit gate" \

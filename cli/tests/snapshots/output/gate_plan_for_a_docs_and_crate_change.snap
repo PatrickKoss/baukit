@@ -12,6 +12,7 @@ gate: rust/crates/baukit-core/src/lib.rs matches rust/crates/*/src/**/*.rs: cli
 gate: steps
 gate:   fast/version-coherence (fast check)
 gate:   fast/docs-links (fast check)
+gate:   fast/test-inventory (fast check)
 gate:   fast/example-lockfiles (fast check)
 gate:   fast/rust-fmt (fast check)
 gate:   fast/cli-fmt (fast check)

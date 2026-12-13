@@ -71,7 +71,7 @@ The first violation ends the run, and the target fails. The output lists every a
 
 Bombadil also prints a reproduce command of its own. That run can diverge from the first one, and its exit 0 does not mean that the violation is fixed.
 
-On Linux, the server and the browser run in a network namespace with only loopback. On macOS, or with `BAUKIT_E2E_NETWORK_ISOLATION=0`, Chrome also contacts Google hosts on its own.
+On Linux, the server and the browser run in a network namespace without a way out. The browser counts as online there, and requests to outside addresses fail at once. On macOS, or with `BAUKIT_E2E_NETWORK_ISOLATION=0`, Chrome also contacts Google hosts on its own.
 
 Bombadil has these limits:
 

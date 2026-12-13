@@ -152,3 +152,7 @@ if [ -n "$failed" ]; then
   exit 1
 fi
 echo "fuzz.sh: no crashes"
+if [ -n "${BAUKIT_GATE_COUNTS:-}" ]; then
+  target_count=$(printf '%s\n' "$targets" | wc -w)
+  echo "checked $target_count fuzz targets" >>"$BAUKIT_GATE_COUNTS"
+fi

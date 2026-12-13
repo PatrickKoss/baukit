@@ -80,13 +80,25 @@ fn local_steps_run_on_demand_and_unknown_steps_exit_with_usage_status() -> anyho
     let root = generate_new(&strict_options(parent.path(), &[Component::Mobile], None))?;
     std::fs::write(
         root.join("scripts/quality-gate.local.sh"),
-        "step_extra_check() {\n  echo extra-check-ran\n}\n",
+        "step_extra_check() {\n  echo extra-check-ran\n  count checked 3 files\n}\n\
+         step_silent() {\n  echo silent-ran\n}\n\
+         step_nothing() {\n  count checked 0 files\n}\n",
     )?;
     let listing = String::from_utf8(gate(&root, &["--list-steps"])?.stdout)?;
     assert!(!listing.lines().any(|line| line.starts_with("extra-check ")));
     let local = gate(&root, &["--step", "extra-check"])?;
     assert_eq!(local.status.code(), Some(0), "{local:?}");
-    assert!(String::from_utf8(local.stdout)?.contains("extra-check-ran"));
+    let output = String::from_utf8(local.stdout)?;
+    assert!(output.contains("extra-check-ran"));
+    assert!(output.contains("gate: extra-check checked 3, skipped 0 (3 files)"));
+    for (step, problem) in [
+        ("silent", "gate: silent reported no count"),
+        ("nothing", "gate: nothing checked 0 files"),
+    ] {
+        let failed = gate(&root, &["--step", step])?;
+        assert_eq!(failed.status.code(), Some(1), "{failed:?}");
+        assert!(String::from_utf8(failed.stderr)?.contains(problem));
+    }
     let unknown = gate(&root, &["--step", "no-such-step"])?;
     assert_eq!(unknown.status.code(), Some(2));
     assert!(String::from_utf8(unknown.stderr)?.contains("gate: unknown step no-such-step"));
@@ -103,6 +115,10 @@ esac
 const FAKE_MUTANTS_CARGO: &str = r#"#!/bin/sh
 [ "$*" != "mutants --version" ] || exit 0
 echo "tests with $BAUKIT_TEST_POSTGRES_SERVER_URL" >> "$DOCKER_CALLS"
+while [ "$1" != --output ]; do shift; done
+mkdir -p "$2/mutants.out"
+echo '{"outcomes": [{"scenario": {"Mutant": {"name": "a"}}, "summary": "CaughtMutant"}]}' \
+  > "$2/mutants.out/outcomes.json"
 "#;
 
 #[test]

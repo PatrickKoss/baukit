@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from process_runner import run_process
-from test_strict_gate_helpers import gate_function
+from test_strict_gate_helpers import COUNT_STUBS, gate_function
 
 ROOT = Path(__file__).resolve().parents[1]
 GATE = ROOT / "templates/common/__strict__/scripts/quality-gate.sh"
@@ -52,7 +52,7 @@ class StrictKaniStepTests(unittest.TestCase):
         script = (
             f"set -eu\nrepository_root={self.root}\nkani_version={pinned_version()}\n"
             f"gate_mode=${{BAUKIT_GATE_MODE:-full}}\n"
-            f"use_baukit_root() {{ baukit_root={ROOT}; }}\n{functions}{step}"
+            f"use_baukit_root() {{ baukit_root={ROOT}; }}\n{COUNT_STUBS}{functions}{step}"
         )
         result = run_process(
             ["sh", "-c", script],

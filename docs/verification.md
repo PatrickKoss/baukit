@@ -33,6 +33,16 @@ with `TLA2TOOLS_JAR`. [ADR 0027](adr/0027-verification-strategy.md) says which t
 
 A proof covers only what its harness or model states. Read the bounds column before relying on one.
 
+## Step counts and the test inventory
+
+Every step of `scripts/ci-gate.sh` reports what it checked through `count` or `counted` in
+`scripts/gate-count.sh`, and fails when it checked nothing. [Step counts](guide/quality-gates.md#step-counts)
+describes the rule. It is the same for this repository and for products.
+
+The step `test-inventory` maps each test file to its step through `scripts/test-inventory.toml`. A new test
+folder needs an entry there, and so does a template test that the fixture gate or a CLI test runs.
+`sh scripts/ci-gate.sh --step test-inventory` names the orphans.
+
 ## Twin differential tests
 
 `scripts/twin-diff` is a workspace crate that pairs Rust kernels with their TypeScript twins:

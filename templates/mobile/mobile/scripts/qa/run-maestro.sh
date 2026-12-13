@@ -350,6 +350,9 @@ maestro_target() {
 
 count() { echo "$#"; }
 
+# Tells the gate how many flows ran. Outside a gate step it does nothing.
+note_flows() { [[ -z "${BAUKIT_GATE_COUNTS:-}" ]] || echo "checked $1 Maestro flows" >>"$BAUKIT_GATE_COUNTS"; }
+
 run_declared_shard() {
   local index="$1" debug_dir="$2/shard-$1" maestro_log window
   qa_maestro_env "$index"
@@ -382,6 +385,7 @@ run_declared_shards() {
   for pid in "${pids[@]}"; do
     wait "$pid" || status=$?
   done
+  note_flows "$shard_count"
   return "$status"
 }
 
@@ -421,6 +425,7 @@ run_device_flows() {
       "${qa_maestro_args[@]}" \
       "$flow" || fail_device "${devices[index]}" "$?"
   done
+  [[ -z "${device_flows[*]:-}" ]] || note_flows "$(count "${device_flows[@]}")"
 }
 
 run_hooked_flows() {
@@ -488,6 +493,7 @@ if ((shards < 2)); then
     ((flow_status != stalled_status)) || exit "$flow_status"
     ((run_status != 0)) || run_status=$flow_status
   done
+  note_flows "$(count "${flows[@]}")"
   exit "$run_status"
 fi
 
@@ -495,6 +501,7 @@ devices=("${devices[@]:0:shards}")
 device_list="$(IFS=,; printf '%s' "${devices[*]}")"
 window="$(stall_window "the sharded run" "${flows[@]}")" || exit
 echo "qa: sharding $flow_count flows across $device_list"
+note_flows "$flow_count"
 run_maestro "the sharded run" "during the sharded run" "$window" "$device_list" --device "$device_list" test \
   --platform "$platform" \
   --env "APP_ID=$app_id" \

@@ -58,6 +58,7 @@ prepare() {
 }
 failures=0
 checked=0
+passed=0
 
 check() {
   spec=$1
@@ -72,8 +73,10 @@ check() {
   ) >"$log" 2>&1 || status=$?
   if [ "$expect" = pass ] && [ "$status" -eq 0 ]; then
     printf 'ok    %s %s\n' "$spec" "$label"
+    passed=$((passed + 1))
   elif [ "$expect" = violation ] && [ "$status" -eq "$violation_exit" ]; then
     printf 'ok    %s %s (expected counterexample)\n' "$spec" "$label"
+    passed=$((passed + 1))
   else
     printf 'FAIL  %s %s expected %s, apalache exited %s\n' "$spec" "$label" "$expect" "$status"
     tail -n 40 "$log"
@@ -111,6 +114,9 @@ else
 fi
 if [ "$checked" -eq 0 ] && [ "$failures" -eq 0 ]; then
   echo "models-inductive: no model under models/ declares IndInv"
+fi
+if [ -n "${BAUKIT_GATE_COUNTS:-}" ]; then
+  echo "checked $passed inductive proofs" >>"$BAUKIT_GATE_COUNTS"
 fi
 
 [ "$failures" -eq 0 ]

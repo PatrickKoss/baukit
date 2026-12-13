@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from gate_admission import Admission, admission_error, admission_limits
+from gate_counts import allow_empty_error, read_counts, uncounted_steps
 from gate_disk import disk_error
 from gate_host import HostSampler
 from gate_locks import (
@@ -1174,6 +1175,7 @@ class Runner:
         with self.lock:
             self.status[step.name] = "passed"
             self.records[step.name].cached = True
+            self.records[step.name].counts = self.cached[step.name].counts
             self.records[step.name].status = "passed"
         self.done[step.name].set()
 
@@ -1181,7 +1183,9 @@ class Runner:
         if (self.log_directory / f"{step.name}{NO_STORE_SUFFIX}").exists():
             print(f"gate: {step.name} pass not stored, the step asked for that", flush=True)
             return
-        if self.result_cache is not None and self.result_cache.store(step.name, seconds, log):
+        if self.result_cache is not None and self.result_cache.store(
+            step.name, seconds, log, self.records[step.name].counts
+        ):
             print(f"gate: {step.name} pass stored in the result cache", flush=True)
 
     def run_steps(self, lane: str, steps: list[Step], log: Path) -> bool:
@@ -1383,7 +1387,10 @@ class Runner:
         passed = returncode == 0
         self.record(step.name, seconds, "passed" if passed else f"failed with exit {returncode}")
         if passed:
-            print(f"gate: [{lane}] {step.name} passed in {seconds} s", flush=True)
+            counts = read_counts(self.log_directory, step.name)
+            self.records[step.name].counts = counts
+            counted = f"; {counts.describe()}" if counts else ""
+            print(f"gate: [{lane}] {step.name} passed in {seconds} s{counted}", flush=True)
             self.remember_pass(step, seconds, log)
             return True
         print(
@@ -1978,6 +1985,12 @@ def report_cache_hits(planned: list[PlannedStep], cached: CachedRun, log_directo
     )
 
 
+def report_uncounted(runner: Runner) -> None:
+    uncounted = uncounted_steps({name: record.counts for name, record in runner.records.items()})
+    if uncounted:
+        print(f"gate: steps that cannot count what they checked: {'; '.join(uncounted)}")
+
+
 def plan_or_disk_exit(
     plan_only: bool, settings: dict, planned: list[PlannedStep], environment: dict[str, str]
 ) -> int | None:
@@ -2194,6 +2207,7 @@ def run_command(arguments: argparse.Namespace) -> int:
         or cache_settings_error(settings, [step.name for step in steps])
         or lane_budget_error(settings)
         or tiers_error(settings, steps)
+        or allow_empty_error(settings, [step.name for step in steps])
         or capacity_error(dict(os.environ))
     )
     if name_error:
@@ -2258,6 +2272,7 @@ def run_command(arguments: argparse.Namespace) -> int:
         f"host samples in {log_directory / HOST_LOG}"
     )
     report_cache_hits(planned, cached, log_directory)
+    report_uncounted(runner)
     failures.extend(budget_failures)
     if failures:
         print("gate: failed lanes: " + ", ".join(failures))

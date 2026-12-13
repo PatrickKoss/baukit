@@ -30,6 +30,7 @@ check_pack() {
 
     if [ "${#rules[@]}" -eq 0 ]; then
         echo "$pack: no rule files"
+        [ -z "${BAUKIT_GATE_COUNTS:-}" ] || echo "checked 0 rule files in $pack" >>"$BAUKIT_GATE_COUNTS"
         return 0
     fi
     for rule in "${rules[@]}"; do
@@ -44,6 +45,9 @@ check_pack() {
     promtool test rules "${tests[@]}"
     pint --no-color --config "$lint_dir/pint.hcl" --offline --log-level warn \
         lint --fail-on warning "${rules[@]}"
+    if [ -n "${BAUKIT_GATE_COUNTS:-}" ]; then
+        printf 'checked %d rule files\nchecked %d rule tests\n' "${#rules[@]}" "${#tests[@]}" >>"$BAUKIT_GATE_COUNTS"
+    fi
 }
 
 for pack in "$@"; do

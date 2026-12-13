@@ -9518,124 +9518,6 @@ class LockfilesTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 3929 scripts/models-inductive.sh
-#!/bin/sh
-# Proves with Apalache that the IndInv of each model under models/ is inductive, so its safety
-# invariants hold for traces of any length at the constants of its CInit. It does nothing until a
-# model declares IndInv; then it installs the pinned Apalache jar into .tools/bin on first use.
-# A model that declares IndInv must also define
-#   CInit            the constants, as in <Name>.cfg
-#   IndInit          every typed state that satisfies IndInv
-#   Safety           the invariants of <Name>.cfg
-#   IndInitIsEmpty   a predicate some IndInit state violates, so the proof is not about no states
-# and the script checks Init => IndInv, IndInv /\ Next => IndInv', IndInv => Safety, and that
-# Apalache finds an IndInit state that violates IndInitIsEmpty.
-# Usage: sh scripts/models-inductive.sh [Name ...]
-set -eu
-
-repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-models=${MODELS_DIR:-$repository_root/models}
-tools=${MODELS_TOOLS_DIR:-$repository_root/.tools}
-apalache_version=0.63.0
-apalache_sha256=a756e96af249bf33cd7629667a49472cb26ac8227c48583da139b414834d59df
-apalache_url=https://github.com/apalache-mc/apalache/releases/download/v$apalache_version/apalache-$apalache_version.tgz
-jar=${APALACHE_JAR:-$tools/bin/apalache-$apalache_version.jar}
-violation_exit=12
-
-defines() {
-  grep -q "^$2 ==" "$1"
-}
-
-sha256_of() {
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$1" | cut -d ' ' -f 1
-  else
-    shasum -a 256 "$1" | cut -d ' ' -f 1
-  fi
-}
-
-install_apalache() {
-  [ -f "$jar" ] && return 0
-  download=$(mktemp -d)
-  curl --fail --silent --show-error --location --output "$download/apalache.tgz" "$apalache_url"
-  actual=$(sha256_of "$download/apalache.tgz")
-  if [ "$actual" != "$apalache_sha256" ]; then
-    rm -rf "$download"
-    echo "models-inductive: apalache $apalache_version has sha256 $actual, expected $apalache_sha256" >&2
-    exit 1
-  fi
-  tar -xzf "$download/apalache.tgz" -C "$download" "apalache-$apalache_version/lib/apalache.jar"
-  mkdir -p "$(dirname -- "$jar")"
-  mv "$download/apalache-$apalache_version/lib/apalache.jar" "$jar"
-  rm -rf "$download"
-}
-
-scratch=
-prepare() {
-  [ -z "$scratch" ] || return 0
-  install_apalache
-  scratch=$(mktemp -d)
-  trap 'rm -rf "$scratch"' EXIT INT TERM
-}
-failures=0
-checked=0
-
-check() {
-  spec=$1
-  label=$2
-  expect=$3
-  shift 3
-  log="$scratch/$spec-$label.log"
-  status=0
-  (
-    cd "$models/$spec"
-    java -Xmx"${APALACHE_HEAP:-4g}" -jar "$jar" check --out-dir="$scratch/out" --cinit=CInit "$@" "$spec.tla"
-  ) >"$log" 2>&1 || status=$?
-  if [ "$expect" = pass ] && [ "$status" -eq 0 ]; then
-    printf 'ok    %s %s\n' "$spec" "$label"
-  elif [ "$expect" = violation ] && [ "$status" -eq "$violation_exit" ]; then
-    printf 'ok    %s %s (expected counterexample)\n' "$spec" "$label"
-  else
-    printf 'FAIL  %s %s expected %s, apalache exited %s\n' "$spec" "$label" "$expect" "$status"
-    tail -n 40 "$log"
-    failures=$((failures + 1))
-  fi
-}
-
-check_model() {
-  spec=$1
-  file="$models/$spec/$spec.tla"
-  if [ ! -f "$file" ] || ! defines "$file" IndInv; then
-    printf 'FAIL  %s: %s defines no IndInv\n' "$spec" "$file"
-    failures=$((failures + 1))
-    return
-  fi
-  prepare
-  checked=$((checked + 1))
-  check "$spec" initiation pass --init=Init --inv=IndInv --length=0
-  check "$spec" consecution pass --init=IndInit --next=Next --inv=IndInv --length=1
-  check "$spec" safety pass --init=IndInit --inv=Safety --length=0
-  check "$spec" non-empty violation --init=IndInit --inv=IndInitIsEmpty --length=0
-}
-
-if [ "$#" -gt 0 ]; then
-  for spec in "$@"; do
-    check_model "$spec"
-  done
-else
-  for dir in "$models"/*/; do
-    name=$(basename "$dir")
-    if [ -f "$dir/$name.tla" ] && defines "$dir/$name.tla" IndInv; then
-      check_model "$name"
-    fi
-  done
-fi
-if [ "$checked" -eq 0 ] && [ "$failures" -eq 0 ]; then
-  echo "models-inductive: no model under models/ declares IndInv"
-fi
-
-[ "$failures" -eq 0 ]
-
 === 1285 scripts/openapi-client.sh
 #!/bin/sh
 set -eu
@@ -10537,7 +10419,62 @@ def remove_leftover_containers(directory: Path) -> None:
             command = ["docker", "rm", "--force", "--volumes", container["Id"]]
             run_process(command, capture_output=True)
 
-=== 406 scripts/with-loopback-network.sh
+=== 678 scripts/step_count.py
+"""Tells the gate what a step checked. Outside a gate step it does nothing."""
+
+import os
+from pathlib import Path
+
+COUNTS_VARIABLE = "BAUKIT_GATE_COUNTS"
+
+
+def note(record: str) -> None:
+    """Writes one record such as `checked 12 files`; gate_counts.py lists the kinds."""
+    path = os.environ.get(COUNTS_VARIABLE)
+    if path:
+        with Path(path).open("a", encoding="utf-8") as output:
+            output.write(f"{record}\n")
+
+
+def environment_without_counts() -> dict[str, str]:
+    """The environment for tests that may run gate scripts, which must not count for this step."""
+    return {name: value for name, value in os.environ.items() if name != COUNTS_VARIABLE}
+
+=== 1058 scripts/step_count.test.py
+#!/usr/bin/env python3
+
+import importlib
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+step_count = importlib.import_module("step_count")
+
+
+class NoteTest(unittest.TestCase):
+    def test_records_join_the_file_of_the_step(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            counts = Path(work) / "counts"
+            with mock.patch.dict(os.environ, {step_count.COUNTS_VARIABLE: str(counts)}):
+                step_count.note("checked 2 files")
+                step_count.note("skipped 1 too large")
+            self.assertEqual(counts.read_text(), "checked 2 files\nskipped 1 too large\n")
+
+    def test_outside_a_gate_step_nothing_is_written(self) -> None:
+        environment = step_count.environment_without_counts()
+        with mock.patch.dict(os.environ, environment, clear=True):
+            step_count.note("checked 2 files")
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+=== 882 scripts/with-loopback-network.sh
 #!/bin/sh
 set -eu
 
@@ -10551,11 +10488,28 @@ if ! unshare --user --map-root-user --net true 2>/dev/null; then
   exit 69
 fi
 
-exec unshare --user --map-root-user --net sh -c 'ip link set lo up && exec "$@"' with-loopback-network "$@"
+exec unshare --user --map-root-user --net sh -c '
+  set -e
+  ip link set lo up
+  if ! ip link add online0 type veth peer name online1; then
+    echo "with-loopback-network.sh: the kernel cannot create a veth interface; load the veth module" >&2
+    exit 69
+  fi
+  ip link set online0 addrgenmode none
+  ip link set online1 addrgenmode none
+  ip link set online1 up
+  ip link set online0 up
+  ip address add 192.0.2.1/32 dev online0
+  ip route add default dev online0
+  ip route add unreachable 0.0.0.0/1
+  ip route add unreachable 128.0.0.0/1
+  exec "$@"
+' with-loopback-network "$@"
 
-=== 1910 scripts/with-loopback-network.test.py
+=== 3672 scripts/with-loopback-network.test.py
 import os
 import stat
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -10563,6 +10517,30 @@ from pathlib import Path
 from process_runner import run_process
 
 SCRIPT = Path(__file__).resolve().parent / "with-loopback-network.sh"
+OUTSIDE_PROBE = """
+import socket, sys, time
+
+started = time.monotonic()
+try:
+    socket.create_connection((sys.argv[1], 443), timeout=10)
+except OSError as error:
+    print(f"{time.monotonic() - started:.3f}")
+    sys.exit(0)
+sys.exit("connected")
+"""
+LOCALHOST_PROBE = """
+import socket
+
+with socket.create_server(("::1", 0), family=socket.AF_INET6) as server:
+    socket.create_connection(("::1", server.getsockname()[1]), timeout=10).close()
+"""
+FAILS_AT_ONCE_SECONDS = 2
+IP_WITHOUT_VETH = """#!/bin/sh
+case "$*" in
+  *veth*) echo 'RTNETLINK answers: Operation not supported' >&2; exit 2 ;;
+esac
+PATH=${PATH#*:} exec ip "$@"
+"""
 UNSHARE_UNAVAILABLE = "#!/bin/sh\nexit 1\n"
 
 
@@ -10577,12 +10555,33 @@ def run(*command, env=None):
 
 
 class WithLoopbackNetworkTest(unittest.TestCase):
-    def test_command_sees_only_an_active_loopback_interface(self):
-        result = run("ip", "-o", "link", "show")
+    def test_the_default_route_makes_a_browser_count_as_online(self):
+        result = run("ip", "route", "show", "default")
         self.assertEqual(result.returncode, 0, result.stderr)
-        links = [line.split(":")[1].strip() for line in result.stdout.splitlines()]
-        self.assertEqual(links, ["lo"])
-        self.assertIn("UP", result.stdout)
+        self.assertIn("default dev", result.stdout)
+
+    def test_outside_addresses_and_names_fail_at_once(self):
+        for outside in ("203.0.113.9", "192.0.2.77", "2001:db8::1", "example.com"):
+            with self.subTest(outside=outside):
+                result = run(sys.executable, "-c", OUTSIDE_PROBE, outside)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertLess(float(result.stdout), FAILS_AT_ONCE_SECONDS)
+
+    def test_localhost_works_over_ipv6(self):
+        result = run(sys.executable, "-c", LOCALHOST_PROBE)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_kernel_without_veth_exits_69_without_running_the_command(self):
+        with tempfile.TemporaryDirectory() as directory:
+            shim = Path(directory) / "ip"
+            shim.write_text(IP_WITHOUT_VETH, encoding="utf-8")
+            shim.chmod(0o755)
+            marker = Path(directory) / "ran"
+            env = {**os.environ, "PATH": f"{directory}:{os.environ['PATH']}"}
+            result = run("touch", str(marker), env=env)
+            self.assertEqual(result.returncode, 69, result.stderr)
+            self.assertIn("cannot create a veth interface", result.stderr)
+            self.assertFalse(marker.exists())
 
     def test_exit_status_and_arguments_pass_through(self):
         result = run("sh", "-c", 'printf "%s|" "$@"; exit 7', "probe", "a b", "c")

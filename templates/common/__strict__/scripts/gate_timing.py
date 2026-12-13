@@ -17,6 +17,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import BinaryIO
 
+from gate_counts import StepCounts
+
 TIMINGS_JSON = "timings.json"
 TIMINGS_VERSION = 1
 REQUESTED_AT_VARIABLE = "BAUKIT_GATE_REQUESTED_AT"
@@ -40,6 +42,7 @@ class StepRecord:
     ended_at: float | None = None
     seconds: int | None = None
     exit_code: int | None = None
+    counts: StepCounts | None = None
 
 
 @dataclass(frozen=True)

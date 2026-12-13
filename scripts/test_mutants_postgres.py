@@ -23,6 +23,7 @@ COPIED = (
     "process_runner.py",
     "shared-postgres.sh",
     "nextest-postgres.sh",
+    "step_count.py",
     "rust-test-features.py",
 )
 PORT = 54321
@@ -69,6 +70,9 @@ if package is None and "--workspace" not in for_tests:
     sys.exit("only the tests of the mutated packages set the timeout")
 if package is None and "--features" in own:
     sys.exit("the selected package does not contain these features")
+if counts := os.environ.get("BAUKIT_GATE_COUNTS"):
+    with open(counts, "a") as output:
+        output.write("checked 100 tests of a gate script\\n")
 run = {
     "package": package,
     "features": arguments[arguments.index("--features") + 1].split(","),
@@ -204,6 +208,14 @@ class MutationRun(unittest.TestCase):
 
 
 class SharedServerTest(MutationRun):
+    def test_a_gate_script_that_the_tests_run_does_not_count_for_the_step(self) -> None:
+        counts = self.state / "counts"
+        self.environment["BAUKIT_GATE_COUNTS"] = str(counts)
+        status, output = self.step()
+        self.assertEqual(status, 0, output)
+        self.assertIn("checked 2 mutants\n", counts.read_text())
+        self.assertNotIn("gate script", counts.read_text())
+
     def assert_one_server_for_every_package(self) -> None:
         url = f"postgres://postgres:postgres@127.0.0.1:{PORT}/postgres"
         self.assertEqual(

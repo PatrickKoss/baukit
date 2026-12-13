@@ -349,6 +349,7 @@ migrations = 30
 # Only the iOS jobs of ci.yml run it, on a hosted Mac.
 "scripts/expo-ios-conformance.sh" = []
 "scripts/check_docs_links.py" = ["docs-links"]
+"scripts/test-inventory.toml" = ["test-inventory"]
 # Runbook triage blocks and the alerts they answer; matching globs add up with docs/** and deploy/**.
 "docs/runbooks/**" = ["runbook-queries"]
 "deploy/observability/alerts/**" = ["runbook-queries"]

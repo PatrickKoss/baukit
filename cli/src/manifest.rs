@@ -411,6 +411,9 @@ pub struct QualityManifest {
     pub jobserver: bool,
     #[serde(default, skip_serializing_if = "is_default_tiers")]
     pub tiers: gate_settings::tiers::TierSettings,
+    /// Steps that may check nothing, each with the reason.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub allow_empty: BTreeMap<String, String>,
 }
 
 fn is_default_tiers(tiers: &gate_settings::tiers::TierSettings) -> bool {
@@ -453,6 +456,7 @@ impl Default for QualityManifest {
             step_costs: BTreeMap::new(),
             jobserver: false,
             tiers: gate_settings::tiers::TierSettings::default(),
+            allow_empty: BTreeMap::new(),
         }
     }
 }

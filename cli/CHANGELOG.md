@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `[quality.allow_empty]` in `baukit.toml` names the gate steps that may check nothing, each with a reason. New strict products get the entries of their empty steps, and `baukit doctor` reports a name that is no gate step.
+- `baukit doctor` expects the gate scripts `gate_counts.py`, `step_count.py` and `test-inventory.py` with their tests.
 - Generated mobile products check the Mac in `make qa-ios-setup`, boot the Simulator with Xcode 27, and fail `make e2e-ios` when the app crashed or a flow failed.
 - Generated iOS apps start when Xcode 27 builds them. Before, iOS 27 ended them at launch, because Expo 57 leaves the UIKit scene life cycle off by default.
 - The `rust-raw-net-client` finding names `baukit_egress::GuardedGrpcChannel` for gRPC over TCP. The note alone changed.

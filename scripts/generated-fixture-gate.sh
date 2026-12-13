@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# The fixtures' own gate scripts must not write into this step's counts.
+counts_file=${BAUKIT_GATE_COUNTS:-}
+unset BAUKIT_GATE_COUNTS
+flavors_run=0
+
 # Match the generated-fixture matrix in .github/workflows/ci.yml.
 export CI=true CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-6} VITEST_MAX_WORKERS=${VITEST_MAX_WORKERS:-4}
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
@@ -129,11 +134,11 @@ mobile_checks() {
     corepack pnpm --dir "$fixture/mobile" lint
     if [[ -z "$tests_in" ]]; then
         corepack pnpm --dir "$fixture/mobile" run test:coverage --maxWorkers="$client_workers"
+        corepack pnpm --dir "$fixture/mobile" run test:scripts
     else
         corepack pnpm --dir "$fixture/mobile" exec jest src/privacy-manifest.test.ts
     fi
     if [[ "$flavor" == clerk || "$flavor" == workos ]]; then
-        (cd "$fixture/mobile" && node --test scripts/check-production-bundle.test.mjs)
         corepack pnpm --dir "$fixture/mobile" run check:bundle
     fi
     # The export writes only mobile/dist and mobile/.expo, which mobile/.gitignore keeps out of
@@ -187,6 +192,7 @@ for flavor in "${flavors[@]}"; do
     claim_fixture_flavor "$flavor" || continue
     report_flavor
     previous=$flavor
+    flavors_run=$((flavors_run + 1))
     flavor_started=$SECONDS
     backend=false mobile=false web=false mcp=false
     name=fixture
@@ -255,3 +261,10 @@ for flavor in "${flavors[@]}"; do
     fi
 done
 report_flavor
+if [[ -n "$counts_file" ]]; then
+    if ((flavors_run == 0)) && [[ -n "${BAUKIT_FIXTURE_QUEUE:-}" ]]; then
+        echo "empty the other fixture lanes took every flavor" >>"$counts_file"
+    else
+        echo "checked $flavors_run fixture flavors" >>"$counts_file"
+    fi
+fi

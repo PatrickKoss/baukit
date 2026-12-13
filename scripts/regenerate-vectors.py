@@ -14,6 +14,7 @@ import tomllib
 from pathlib import Path
 
 from process_runner import run_process
+from step_count import note
 
 ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = ROOT / "scripts" / "vector-generators.toml"
@@ -78,6 +79,7 @@ def main(argv: list[str] | None = None) -> int:
             errors.append("generated vectors differ from the committed fixtures")
     for error in errors:
         print(f"ERROR: {error}", file=sys.stderr)
+    note(f"checked {len(generators)} generators")
     print(f"regenerate-vectors: {len(generators)} generators")
     return 1 if errors else 0
 

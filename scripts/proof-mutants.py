@@ -31,6 +31,7 @@ import proof_headers
 import proof_kani
 from process_runner import run_process, start_process
 from proof_headers import Mutant, Proof
+from step_count import environment_without_counts, note
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_TIMEOUT_SECONDS = 1800
@@ -135,7 +136,7 @@ class Runner:
         self.traces = work / "traces"
         self.timeout = timeout
         self.environment = {
-            **os.environ,
+            **environment_without_counts(),
             "BAUKIT_TRACE_DIR": str(self.traces),
             "CARGO_TARGET_DIR": str(work / "build"),
             "CARGO_TERM_COLOR": "never",
@@ -338,6 +339,10 @@ def main(argv: list[str] | None = None) -> int:
         proofs = select(arguments, copied, copy)
         failures = run_proofs(Runner(copy, work, arguments.timeout), proofs)
         copy.restore()
+    if proofs or not arguments.changed_since:
+        note(f"checked {len(proofs)} proofs")
+    else:
+        note("empty the branch touches no proof and no guarded file")
     print(f"proof-mutants: {len(proofs)} proofs, {failures} failures")
     return 1 if failures else 0
 

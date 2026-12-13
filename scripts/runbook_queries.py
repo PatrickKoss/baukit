@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from http import HTTPStatus
 from pathlib import Path
 
+from step_count import note
+
 STAND_INS = {
     "service": "runbook-check",
     "environment": "testing",
@@ -120,6 +122,7 @@ def main(argv: list[str]) -> int:
             for problem in problems(block, servers):
                 failed += 1
                 print(f"{block.path}:{block.line}: {block.language}: {problem}")
+    note(f"checked {checked} triage blocks")
     print(f"runbook-queries: {checked} triage blocks, {failed} broken")
     return 1 if failed else 0
 
