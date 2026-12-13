@@ -2,13 +2,14 @@ import { buildVariantFrom, withBuildVariant } from '@baukit/api-runtime/build-va
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 
 import privacyManifest from './privacy-manifest.json';
-import { MOBILE_OIDC_CLIENT_ID, PRODUCT_NAME } from './src/product.ts';
+import { LAB_REALM, MOBILE_OIDC_CLIENT_ID, PRODUCT_NAME } from './src/product.ts';
 
 const configuredApiUrl: unknown = process.env['EXPO_PUBLIC_API_URL'];
 const isQaBuild = process.env['BAUKIT_QA_BUILD'] === '1';
 const buildVariant = buildVariantFrom(process.env, {
   productName: PRODUCT_NAME,
   oidcClientId: MOBILE_OIDC_CLIENT_ID,
+  labRealm: LAB_REALM,
 });
 
 function environmentText(name: string): string {

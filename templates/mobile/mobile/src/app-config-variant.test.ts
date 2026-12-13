@@ -1,6 +1,6 @@
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 
-import { {% if context.auth_enabled %}MOBILE_OIDC_CLIENT_ID, {% endif %}PRODUCT_NAME } from './product';
+import { {% if context.auth_enabled %}LAB_REALM, MOBILE_OIDC_CLIENT_ID, {% endif %}PRODUCT_NAME } from './product';
 
 const variables = [
   'NODE_ENV',
@@ -15,7 +15,7 @@ const variables = [
   'EXPO_PUBLIC_LOCAL_OIDC_ISSUER',
 ];
 const labDomain = 'lab.example.com';
-{% if context.auth_enabled %}const labRealm = `https://id.${labDomain}/realms/${PRODUCT_NAME}`;
+{% if context.auth_enabled %}const labRealm = `https://id.${labDomain}/realms/${LAB_REALM}`;
 {% endif %}const androidPackage = `dev.baukit.${PRODUCT_NAME.replaceAll('-', '_')}`;
 
 type AppConfig = (context: ConfigContext) => ExpoConfig;
