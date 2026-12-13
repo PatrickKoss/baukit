@@ -83,8 +83,7 @@ expo_ios_prepare() {
 
 # Without a runtime argument, simctl picks the newest one that supports the device type.
 expo_ios_boot() {
-  simulator_udid="$(xcrun simctl create "baukit-conformance-$$" "${BAUKIT_IOS_DEVICE_TYPE:-iPhone 17}" \
-    ${BAUKIT_IOS_RUNTIME:+"$BAUKIT_IOS_RUNTIME"})"
+  simulator_udid="$(xcrun simctl create "baukit-conformance-$$" "${BAUKIT_IOS_DEVICE_TYPE:-iPhone 17}")"
   xcrun simctl bootstatus "$simulator_udid" -b
 }
 

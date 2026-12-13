@@ -1590,23 +1590,11 @@ jobs:
     name: Expo notifications conformance on iOS
     needs: native-changes
     if: needs.native-changes.outputs.notifications == 'true'
-    runs-on: ${{ matrix.image }}
-    strategy:
-      fail-fast: false
-      matrix:
-        probe: [wait, dasd, springboard, ios-27-0]
-        image: [xcode-27]
-        xcode: ["27.2"]
-        script: [probe-prompt.sh]
-        include:
-          - { probe: ios-26-a, image: macos-26, xcode: "26.6", script: run-ios.sh }
-          - { probe: ios-26-b, image: macos-26, xcode: "26.6", script: run-ios.sh }
-          - { probe: ios-26-c, image: macos-26, xcode: "26.6", script: run-ios.sh }
+    runs-on: xcode-27
     timeout-minutes: 90
     env:
-      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       COCOAPODS_CDN_MAX_CONCURRENCY: 16
-      PROBE_ACTION: ${{ matrix.probe }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1623,12 +1611,12 @@ jobs:
           /bin/bash templates/mobile/mobile/scripts/qa/install-maestro.sh
           echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
       - name: Run the conformance app in the iOS Simulator
-        run: ./examples/expo-notifications-conformance/scripts/${{ matrix.script }}
+        run: ./examples/expo-notifications-conformance/scripts/run-ios.sh
       - name: Upload conformance failure diagnostics
         if: ${{ failure() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: expo-notifications-ios-failure-${{ matrix.probe }}
+          name: expo-notifications-ios-failure
           if-no-files-found: warn
           include-hidden-files: true
           retention-days: 7
