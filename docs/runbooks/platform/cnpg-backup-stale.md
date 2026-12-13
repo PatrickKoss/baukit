@@ -2,8 +2,9 @@
 
 ## Meaning
 
-The newest base backup in the object store is older than 26 hours. The daily ScheduledBackup missed
-at least one run.
+The newest base backup of a CNPG cluster in the object store is older than 26 hours. The daily
+ScheduledBackup missed at least one run. A cluster that never had a backup raises
+`BaukitCnpgBackupMissing` instead, and one with `baukit.dev/backup: none` raises neither.
 
 ## Impact
 
@@ -15,7 +16,7 @@ means WAL retention must cover a longer window.
 The alert's own signal first:
 
 ```promql triage id=hours-since-backup expect="> 26"
-(time() - max by (namespace) (barman_cloud_cloudnative_pg_io_last_available_backup_timestamp)) / 3600
+(time() - max by (namespace, pod) (barman_cloud_cloudnative_pg_io_last_available_backup_timestamp > 0)) / 3600
 ```
 
 ```bash
