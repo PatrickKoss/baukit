@@ -128,6 +128,27 @@ This applies to every product that calls or implements `CredentialVault`, also w
 Both arguments are `Uuid`, so the compiler does not notice when they are swapped. The load by the owner in
 that test fails then.
 
+### Seal credentials for their owner
+
+`PostgresCredentialVault` seals each credential for its owner. A row whose `owner_id` was changed in the
+table fails as `DecryptionFailed`, and the rotation does not repair it. If you move a credential to another
+owner with an UPDATE, replace that by a load for the old owner, a delete and a store for the new one. Rows
+that an unreleased build of this version wrote do not open, so recreate that database.
+
+A product with its own table binds the owner itself. `seal_record` and `open_record` did not change, and your
+rows keep opening with them.
+
+1. Seal with `seal_record_for(owner_id, scope_id, secrets)` and open with `open_record_for(owner_id, record)`.
+   The stored columns stay the same.
+2. With managed keys, select the owner in the query of your `SealedRows::reseal` that reads and locks the
+   record, and call `RingKeys::seal_again_for` with it. Put the owner and the old `record_id` into the WHERE
+   clause of the UPDATE, so that it writes nothing when the row changed.
+3. Recreate the database, or convert the old rows once. In one transaction, read a row with its owner
+   `FOR UPDATE`, open it with `open_record` and store the result of `seal_record_for`. The conversion trusts
+   the owner that the row has at that moment. Until it is done, code that also tries `open_record` still
+   accepts an old row with a changed owner, so remove that attempt afterwards.
+4. Add a test that changes the owner in the table and expects `DecryptionFailed` for the new owner.
+
 ## Rotate early
 
 `POST /admin/keys/rotate` on the operations port starts a rotation before the 90 days are over. It needs

@@ -25,6 +25,10 @@
 //! a random record id and the full field list as well, so a record opens with
 //! all its fields or not at all. Both formats stay readable.
 //!
+//! [`CredentialCipher::seal_record_for`] and
+//! [`CredentialCipher::open_record_for`] bind the owner too. A change of the
+//! owner in the table then makes the record unreadable.
+//!
 //! Plaintext lives in [`CredentialSecrets`], which zeroizes every value on drop
 //! and implements neither `Debug` nor `Display`.
 //!

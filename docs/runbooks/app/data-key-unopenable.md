@@ -47,7 +47,7 @@ keys in memory and can still serve their data.
 - The database was restored from a backup: the backup needs the root key of its time. Put that key into
   the setting of the previous root key.
 - Data keys open and rows do not: the rows were changed outside the service or written under another
-  scope. Restore them from a backup, or delete them and let the user connect again.
+  scope or owner. Restore them from a backup, or delete them and let the user connect again.
 
 Keep the old root key until `data_key_unopenable_keys` is zero on every pod and
 `data_key_state_changes_total{change="rewrapped"}` rose by the number of data keys. Without that root key

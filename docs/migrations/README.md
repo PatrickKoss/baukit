@@ -109,6 +109,8 @@ crates and packages your product uses.
     every call, add it to the WHERE clause of your own adapter, and return `NotFound` for a scope of
     another owner. Jobs that load credentials need the owner in their payload. See
     [pass the owner](managed-data-keys.md#pass-the-owner-to-credentialvaultload).
+    `PostgresCredentialVault` also seals each credential for its owner, so an UPDATE of `owner_id` makes the
+    row unreadable. See [seal credentials for their owner](managed-data-keys.md#seal-credentials-for-their-owner).
 
 ## Upgrading 0.34 to the next release
 

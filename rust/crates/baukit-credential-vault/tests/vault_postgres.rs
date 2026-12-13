@@ -8,6 +8,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
 
 use baukit_credential_vault::{
@@ -31,6 +32,7 @@ type TestError = Box<dyn std::error::Error + Send + Sync>;
 const FIVE_MINUTES: i64 = 5 * 60;
 const WRITERS: u128 = 4;
 const MAX_PASSES: usize = 50;
+const LOCK_POLL: Duration = Duration::from_millis(20);
 
 struct NoLog;
 
@@ -308,4 +310,117 @@ async fn another_owner_gets_the_answer_of_a_missing_credential() -> Result<(), T
     let denied = one.vault.load(stranger, scope).await;
     assert!(matches!(denied, Err(CredentialVaultError::NotFound)));
     Ok(())
+}
+
+async fn change_owner(pool: &PgPool, scope: Uuid, owner: Uuid) -> Result<(), TestError> {
+    sqlx::query("UPDATE baukit_credentials SET owner_id = $1 WHERE scope_id = $2")
+        .bind(owner)
+        .bind(scope)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_credential_whose_owner_changed_in_the_table_never_opens() -> Result<(), TestError> {
+    let (_fixture, pool) = database().await?;
+    let one = Instance::new(&pool);
+    one.rotation(one.vault.clone())
+        .start(PassTime::StoreClock)
+        .await?;
+    let (owner, attacker, scope) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+    one.vault.store(owner, scope, &token("mine")?).await?;
+
+    change_owner(&pool, scope, attacker).await?;
+    let stolen = one.vault.load(attacker, scope).await;
+    assert!(matches!(
+        stolen,
+        Err(CredentialVaultError::DecryptionFailed)
+    ));
+
+    change_owner(&pool, scope, owner).await?;
+    assert!(one.vault.load(owner, scope).await? == token("mine")?);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_rotation_seals_honest_rows_and_never_repairs_a_changed_owner() -> Result<(), TestError> {
+    let (_fixture, pool) = database().await?;
+    let one = Instance::new(&pool);
+    let rotation = one.rotation(one.vault.clone());
+    rotation.start(PassTime::At(at(0))).await?;
+    let (owner, attacker) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    let (honest, changed) = (Uuid::from_u128(3), Uuid::from_u128(4));
+    one.vault.store(owner, honest, &token("kept")?).await?;
+    one.vault.store(owner, changed, &token("mine")?).await?;
+    change_owner(&pool, changed, attacker).await?;
+
+    one.keys.request_rotation().await?;
+    rotation.pass(PassTime::At(at(0))).await?;
+    let report = rotation.pass(PassTime::At(at(FIVE_MINUTES))).await?;
+    assert_eq!((report.resealed, report.unopenable_rows), (1, 1));
+    let sql = "SELECT key_version FROM baukit_credentials ORDER BY scope_id";
+    let sealed_with: Vec<i32> = sqlx::query_scalar(sql).fetch_all(&pool).await?;
+    assert_eq!(sealed_with, [2, 1]);
+
+    assert!(one.vault.load(owner, honest).await? == token("kept")?);
+    let stolen = one.vault.load(attacker, changed).await;
+    assert!(matches!(
+        stolen,
+        Err(CredentialVaultError::DecryptionFailed)
+    ));
+    rotation.pass(PassTime::At(at(FIVE_MINUTES + DAY))).await?;
+    assert_eq!(
+        states(&pool).await?,
+        [(1, KeyState::Retiring), (2, KeyState::Active)]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_rotation_never_overwrites_a_credential_that_changes_while_it_runs()
+-> Result<(), TestError> {
+    let (_fixture, pool) = database().await?;
+    let one = Instance::new(&pool);
+    let rotation = one.rotation(one.vault.clone());
+    rotation.start(PassTime::At(at(0))).await?;
+    let (owner, scope) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    one.vault.store(owner, scope, &token("newer")?).await?;
+    sqlx::query("CREATE TABLE newer AS SELECT * FROM baukit_credentials")
+        .execute(&pool)
+        .await?;
+    one.vault.store(owner, scope, &token("older")?).await?;
+    one.keys.request_rotation().await?;
+    rotation.pass(PassTime::At(at(0))).await?;
+
+    let mut writer = pool.begin().await?;
+    sqlx::query(
+        "UPDATE baukit_credentials AS stored
+         SET record_id = newer.record_id, ciphertexts = newer.ciphertexts, nonces = newer.nonces
+         FROM newer WHERE stored.scope_id = newer.scope_id",
+    )
+    .execute(&mut *writer)
+    .await?;
+    let late = one.rotation(one.vault.clone());
+    let pass = tokio::spawn(async move { late.pass(PassTime::At(at(FIVE_MINUTES))).await });
+    while !pass.is_finished() && !someone_waits_for_a_lock(&pool).await? {
+        tokio::time::sleep(LOCK_POLL).await;
+    }
+    writer.commit().await?;
+    assert_eq!(pass.await??.resealed, 0);
+    assert!(one.vault.load(owner, scope).await? == token("newer")?);
+
+    let next = rotation.pass(PassTime::At(at(FIVE_MINUTES))).await?;
+    assert_eq!(next.resealed, 1);
+    assert_eq!(versions(&pool).await?, [2]);
+    assert!(one.vault.load(owner, scope).await? == token("newer")?);
+    Ok(())
+}
+
+async fn someone_waits_for_a_lock(pool: &PgPool) -> Result<bool, TestError> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')";
+    Ok(sqlx::query_scalar(sql).fetch_one(pool).await?)
 }
