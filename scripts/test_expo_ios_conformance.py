@@ -63,17 +63,22 @@ mkdir -p "$2/Build/Products/Debug-iphonesimulator/Conformance.app"
 
 CURL = r"""
 [[ -n "${PORT_IN_USE:-}" ]] || kill -0 "$(cat "$STATE/metro" 2>/dev/null)" 2>/dev/null || exit 7
+if [[ "$*" == *.bundle* ]]; then
+  url="${!#}"
+  echo "bundle for ${url##*app=}" >> "$EVENTS"
+  [[ -z "${BUNDLE_BROKEN:-}" ]] || exit 22
+fi
 echo packager-status:running
 """
 
 MAESTRO = r"""
 if [[ "$*" == --version ]]; then echo "${MAESTRO_VERSION}"; exit 0; fi
 printf 'maestro %s\n' "$*" >> "$EVENTS"
-[[ -z "${PROMPT_MISSING:-}" ]] || exit 1
 case "$*" in
   *"ANSWER=Allow "*) start-app "$ALLOW_RESULT" ;;
   *"ANSWER=Don.t Allow "*) start-app "$DENY_RESULT" ;;
 esac
+[[ -z "${PROMPT_MISSING:-}" ]] || exit 1
 """
 
 
@@ -210,6 +215,22 @@ class SqliteRunTest(ExpoIosTestCase):
         self.assertEqual(result.returncode, XCODEBUILD_STATUS)
         self.assertNotIn("simctl", self.events.read_text(encoding="utf-8"))
 
+    def test_the_bundle_is_ready_before_the_simulator_boots(self) -> None:
+        result = self.run_app(APP_RESULT=SQLITE_PASS)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(
+            self.events.read_text(encoding="utf-8"),
+            r"(?s)bundle for dev\.baukit\.sqliteconformance\n.*simctl bootstatus",
+        )
+
+    def test_a_bundle_that_does_not_build_fails_without_a_simulator(self) -> None:
+        result = self.run_app(APP_RESULT=SQLITE_PASS, BUNDLE_BROKEN="1")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Metro did not build the app's JavaScript", result.stderr)
+        self.assertNotIn("simctl", self.events.read_text(encoding="utf-8"))
+
     def test_a_foreign_server_on_the_metro_port_fails(self) -> None:
         result = self.run_app(APP_RESULT=SQLITE_PASS, PORT_IN_USE="1")
 
@@ -292,10 +313,13 @@ class NotificationsRunTest(ExpoIosTestCase):
         self.assertIn("BAUKIT_NOTIFICATIONS_DENIED_PASS", result.stderr)
         self.assert_stopped()
 
-    def test_a_prompt_that_never_appears_fails(self) -> None:
-        result = self.run_app(PROMPT_MISSING="1")
+    def test_a_prompt_that_never_appears_fails_with_the_text_of_the_app(self) -> None:
+        mismatch = "BAUKIT_NOTIFICATIONS_CONFORMANCE_FAIL 1 vector(s) disagree"
+
+        result = self.run_app(PROMPT_MISSING="1", ALLOW_RESULT=mismatch)
 
         self.assertEqual(result.returncode, 1)
+        self.assertIn(mismatch, result.stderr)
         self.assert_stopped()
 
     def test_another_maestro_version_fails_before_the_build(self) -> None:

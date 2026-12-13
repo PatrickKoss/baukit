@@ -12,9 +12,9 @@ expo_ios_init "$example_dir" dev.baukit.notificationsconformance
 expo_ios_require_maestro
 expo_ios_prepare @baukit/localization-core @baukit/notifications-core @baukit/notifications-expo
 expo_ios_build
+expo_ios_start_metro
 expo_ios_boot
 expo_ios_install
-expo_ios_start_metro
 
 expo_ios_launch_with_flow "$flow" --env ANSWER=Allow
 expo_ios_await_markers "$fail_marker" BAUKIT_HERMES_VECTORS_PASS BAUKIT_NOTIFICATIONS_GRANTED_PASS

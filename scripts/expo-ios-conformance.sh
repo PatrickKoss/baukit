@@ -8,6 +8,7 @@ RESULT_SECONDS="${BAUKIT_IOS_RESULT_SECONDS:-480}"
 RESULT_FILE=Documents/conformance-result.txt
 # The port a debug build asks for its JavaScript.
 METRO_PORT=8081
+BUNDLE_SECONDS=600
 EXPO_IOS_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 EXPO_IOS_QA_SCRIPTS="$EXPO_IOS_SCRIPTS/../templates/mobile/mobile/scripts/qa"
 # shellcheck source=scripts/expo-conformance.sh
@@ -126,6 +127,19 @@ expo_ios_start_metro() {
   metro_pid=$!
   set +m
   expo_await_metro
+  expo_ios_build_bundle
+}
+
+# The first boot of a Simulator leaves a small Mac too busy to bundle before the app gives up.
+# Building the bundle the app asks for puts it in Metro's memory.
+expo_ios_build_bundle() {
+  local query="platform=ios&dev=true&lazy=true&minify=false&inlineSourceMap=false&modulesOnly=false"
+  query+="&runModule=true&excludeSource=true&sourcePaths=url-server&app=$app_id"
+  if ! curl --fail --silent --show-error --max-time "$BUNDLE_SECONDS" --output /dev/null \
+    "http://127.0.0.1:$METRO_PORT/.expo/.virtual-metro-entry.bundle?$query"; then
+    cat "$artifacts/metro.log" >&2
+    expo_ios_require "Metro did not build the app's JavaScript"
+  fi
 }
 
 expo_ios_result_path() {
@@ -149,13 +163,18 @@ expo_ios_launch() {
   xcrun simctl launch "$simulator_udid" "$app_id"
 }
 
-# Arguments: the flow file, then the arguments for `maestro test`.
+# Arguments: the flow file, then the arguments for `maestro test`. An app that fails before the flow
+# finds its button has already written the reason.
 expo_ios_launch_with_flow() {
   local flow="$1"
   shift
   expo_ios_expect_result
-  MAESTRO_CLI_NO_ANALYTICS=1 maestro --device "$simulator_udid" test \
-    --debug-output "$artifacts/maestro" "$@" "$flow"
+  if ! MAESTRO_CLI_NO_ANALYTICS=1 maestro --device "$simulator_udid" test \
+    --debug-output "$artifacts/maestro" "$@" "$flow"; then
+    expo_ios_read_result "$artifacts/result.txt"
+    cat "$artifacts/result.txt" >&2
+    return 1
+  fi
 }
 
 # The file does not exist until the app finishes.
