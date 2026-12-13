@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `baukit check model-traces` accepts TypeScript emission points outside `*.test.ts` files, for test kits. A test of the same package still has to create the `TraceRun`.
 - New `baukit models verify` runs the paired tests that `models/verify.toml` declares and fails when an event of a trace spec has no emission point, a test writes no trace line, or TLC rejects a trace. `--mutants` plants the bug each test declares and fails when its traces still pass. See `docs/migrations/model-traces-step.md`.
 - The new rule `rust-egress-error-catch-all` fails `baukit check patterns` when a `_` arm on `EgressError` hides an open circuit breaker. See `docs/migrations/egress-error-arms.md`.
 - The PostgreSQL tests of new backends run with the app clock behind and ahead of the database clock, through `baukit_test::check_clock_skew`.

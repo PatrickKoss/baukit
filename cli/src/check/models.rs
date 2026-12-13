@@ -30,7 +30,7 @@ const TS_EXTENSIONS: [&str; 2] = ["ts", "tsx"];
 /// reads its model and event arguments from the tokens: a string literal, or a string constant
 /// of the same file. An emitter of a model is a `.rs` file with an emission for it (or an emission
 /// whose model is an expression, in a file that holds the literal `"<Name>"`), or a TypeScript
-/// test file that imports `@baukit/trace-validation`, calls `.emit(` and holds `'<Name>'` or
+/// file that names `@baukit/trace-validation`, calls `.emit(` and holds `'<Name>'` or
 /// `"<Name>"`; its test is a `*.test.ts` file of the same package that creates a `new TraceRun(`.
 ///
 /// Both directions are checked. Every `IsEvent("X")` of the trace spec needs an emission whose
@@ -106,10 +106,7 @@ impl Source {
         match self.language {
             Language::Rust => self.emissions_of(model).next().is_some(),
             Language::TypeScript => {
-                self.in_tests
-                    && self.text.contains(TS_PACKAGE)
-                    && self.text.contains(TS_EMIT)
-                    && self.names(model)
+                self.text.contains(TS_PACKAGE) && self.text.contains(TS_EMIT) && self.names(model)
             }
         }
     }
@@ -202,7 +199,7 @@ fn rust_sources(root: &Path, layout: &CargoLayout) -> Result<Vec<Source>> {
     Ok(sources)
 }
 
-/// TypeScript test files outside `node_modules` that use the trace emitter package.
+/// TypeScript files outside `node_modules` that use the trace emitter package.
 fn typescript_sources(root: &Path) -> Result<Vec<Source>> {
     let files = walk::files(root, |path| {
         path.extension()
@@ -486,7 +483,7 @@ fn check_model(
             NAME,
             shown,
             format!(
-                "no Rust file calls {EMIT_MACRO}, {EMIT_PROTOCOL} or {EMIT_RECORD} and no TypeScript test emits through {TS_PACKAGE} for model {literal}; add the emission points the trace spec maps"
+                "no Rust file calls {EMIT_MACRO}, {EMIT_PROTOCOL} or {EMIT_RECORD} and no TypeScript file emits through {TS_PACKAGE} for model {literal}; add the emission points the trace spec maps"
             ),
         )];
     }

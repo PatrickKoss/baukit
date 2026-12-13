@@ -131,6 +131,7 @@ Settle(answer, skip) ==
 \* The server refuses a cursor behind the purge, see SyncPull. One pull runs at
 \* a time, so a new page takes the place of one that got lost. complete: the
 \* page reaches the row's revision.
+\* trace: not observed (the kit applies a page in the call that fetches it)
 Fetch(complete) ==
     /\ cursor = 0 \/ cursor >= horizon
     /\ page' = IF complete
