@@ -9,7 +9,7 @@ description = "Verus twins of the HLC, token-bucket and pull-cursor kernels with
 [workspace]
 
 [dependencies]
-vstd = "=0.0.0-2026-11-22-0344"
+vstd = "=0.0.0-2026-12-06-0432"
 
 [package.metadata.verus]
 verify = true

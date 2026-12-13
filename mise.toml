@@ -1,7 +1,7 @@
 [tools]
 java = "temurin-25.0.4+101.0.LTS"
 node = { version = "26.10.0", postinstall = "npm install --global --prefix \"$MISE_TOOL_INSTALL_PATH\" corepack@0.37.0" }
-rust = { version = "1.100.0", components = "clippy,rustfmt" }
+rust = { version = "1.100.1", components = "clippy,rustfmt" }
 swift = "6.4.0"
 "github:xtool-org/xtool" = { version = "1.20.1", asset_pattern = "xtool-x86_64.AppImage", postinstall = "cd \"$MISE_TOOL_INSTALL_PATH\" && ./xtool.AppImage --appimage-extract >/dev/null && printf '#!/bin/sh\nexec \"$(dirname \"$(readlink -f \"$0\")\")/squashfs-root/AppRun\" \"$@\"\n' > xtool && chmod +x xtool" }
 "aqua:rhysd/actionlint" = "1.7.12"
@@ -19,7 +19,7 @@ swift = "6.4.0"
 "cargo:cargo-mutants" = "27.1.0"
 "cargo:kani-verifier" = { version = "0.68.0", postinstall = "cargo kani setup" }
 # Verus release zip with its own z3; it verifies rust/verus with the pinned rust toolchain above.
-"http:verus" = { version = "0.2026.11.22.1ce6a59", bin_path = "verus-x86-linux", platforms = { linux-x64 = { url = "https://github.com/verus-lang/verus/releases/download/release%2F0.2026.11.22.1ce6a59/verus-0.2026.11.22.1ce6a59-x86-linux.zip", checksum = "sha256:c955d5958877f4f907cce80aa996d4239a481984829d82e325938c7bf242b0db" } } }
+"http:verus" = { version = "0.2026.12.06.d8ac11a", bin_path = "verus-x86-linux", platforms = { linux-x64 = { url = "https://github.com/verus-lang/verus/releases/download/release%2F0.2026.12.06.d8ac11a/verus-0.2026.12.06.d8ac11a-x86-linux.zip", checksum = "sha256:48b15010f46aa5a8f9bf3452dd8729643db2b99bd536dc74367310e15a156d0e" } } }
 # tla2tools.jar is pinned in deploy/tools.toml (TLA2TOOLS_JAR).
 
 # The kyverno and helm pins live in deploy/tools.toml; install them with scripts/install-deploy-tools.sh.

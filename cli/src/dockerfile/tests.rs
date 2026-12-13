@@ -53,7 +53,7 @@ fn defaults_and_worker_follow_capabilities() -> Result<()> {
     assert!(output.contains("/workspace/crates/test-product-bin/Cargo.toml"));
     assert!(!output.contains("AS worker"));
     for (key, image) in [
-        ("RUST_IMAGE", "rust:1.100.0-trixie"),
+        ("RUST_IMAGE", "rust:1.100.1-trixie"),
         ("RUNTIME_IMAGE", "gcr.io/distroless/cc-debian13:nonroot"),
     ] {
         assert_image_pin(&output, key, image);
