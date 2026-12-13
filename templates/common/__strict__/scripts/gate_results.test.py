@@ -348,6 +348,18 @@ class SwitchTests(unittest.TestCase):
         off = {**environment, "BAUKIT_GATE_CACHE": "off"}
         self.assertIsNone(results.shared_history_file(off, git))
 
+    def test_ssh_and_https_addresses_name_the_same_repository(self):
+        for url in (
+            "https://code.example.invalid/owner/repo.git",
+            "https://user@code.example.invalid/owner/repo",
+            "ssh://git@Code.example.invalid:22/owner/repo.git",
+            "git@code.example.invalid:owner/repo.git",
+        ):
+            with self.subTest(url=url):
+                name = results.repository_name(url)
+                self.assertEqual(name, "code.example.invalid/owner/repo")
+        self.assertEqual(results.repository_name("/srv/repo.git"), "/srv/repo.git")
+
     def test_a_path_dependency_outside_the_repository(self):
         settings = {"dependencies": {"baukit": {"source": "path", "path": "../baukit/rust"}}}
         self.assert_off(
@@ -398,6 +410,17 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(cache.directory, self.cache.directory)
         self.assertIsNotNone(cache.lookup("lint"))
 
+    def test_a_pass_on_other_hosts_counts_with_their_tool_versions(self):
+        other = {name: "0:other 2.0" for name in results.probe_commands({})}
+        for host in ("builder", "twin"):
+            self.cache.add_host(host, ["rust-tests"], other, "")
+        self.cache.add_host("old", ["rust-tests"], {**other, "rustc": "0:old 1.0"}, "")
+        self.assertTrue(self.cache.store("rust-tests", 1, Path("log"), hosts=("builder", "twin")))
+        self.assertIn(" on builder, twin, ", self.cache.lookup("rust-tests").describe(self.now))
+        here = self.cache.entry_path("rust-tests", self.cache.keys["rust-tests"])
+        self.assertFalse(here.exists())
+        self.assertFalse(self.cache.store("rust-tests", 1, Path("log"), hosts=("builder", "old")))
+
     def test_a_tree_that_changed_during_the_run_is_not_stored(self):
         self.repository.write("backend/lib.rs", "edited")
         self.assertFalse(self.cache.store("rust-tests", 1, Path("log")))
@@ -411,7 +434,7 @@ class StoreTests(unittest.TestCase):
         self.assertFalse(self.cache.store("lint", 1, Path("log")))
 
     def test_a_corrupt_entry_is_a_miss(self):
-        path = self.cache.entry_path("lint")
+        path = self.cache.entry_path("lint", self.cache.keys["lint"])
         path.parent.mkdir(parents=True)
         path.write_text("{not json")
         self.assertIsNone(self.cache.lookup("lint"))
@@ -420,7 +443,7 @@ class StoreTests(unittest.TestCase):
         def write(seconds):
             for _ in range(20):
                 results.write_entry(
-                    self.cache.entry_path("lint"),
+                    self.cache.entry_path("lint", self.cache.keys["lint"]),
                     results.Entry("lint", self.cache.keys["lint"], "abc", 1.0, seconds, "log"),
                 )
 
@@ -429,7 +452,7 @@ class StoreTests(unittest.TestCase):
             thread.start()
         for thread in threads:
             thread.join()
-        data = json.loads(self.cache.entry_path("lint").read_text())
+        data = json.loads(self.cache.entry_path("lint", self.cache.keys["lint"]).read_text())
         self.assertIn(data["seconds"], range(8))
         self.assertEqual(list(self.cache.directory.glob(".*.tmp")), [])
 

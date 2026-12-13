@@ -260,6 +260,7 @@ step_scripts_tests() {
     scripts/gate_main_branch.test.py \
     scripts/gate_locks.test.py \
     scripts/gate_results.test.py \
+    scripts/gate_remote.test.py \
     scripts/gate_timing.test.py \
     scripts/gate_counts.test.py \
     scripts/step_count.test.py \
@@ -908,6 +909,17 @@ use_playwright_report() {
   export PLAYWRIGHT_HTML_OPEN PLAYWRIGHT_JSON_OUTPUT_FILE
 }
 
+# With BAUKIT_GATE_SHARD=1/2 the step runs one of two shards. gate_remote.py sets it and adds up the
+# tests of all shards.
+run_playwright_shard() {
+  shard_list=$gate_log_dir/counts/playwright-list.json
+  PLAYWRIGHT_JSON_OUTPUT_FILE=$shard_list \
+    corepack "$pnpm_package" --dir web exec playwright test "$@" --list --reporter=json
+  run_on_loopback corepack "$pnpm_package" --dir web exec playwright test "$@" \
+    --shard="$BAUKIT_GATE_SHARD" --pass-with-no-tests --reporter=line,html,json
+  count playwright-shard "$shard_list" "$playwright_report"
+}
+
 step_playwright() {
   set -- --config e2e/playwright.config.ts \
     --project=desktop-chromium --project=mobile-chrome \
@@ -924,14 +936,20 @@ step_playwright() {
     export E2E_WEBKIT_SKIP
   fi
   use_playwright_report playwright
-  run_on_loopback corepack "$pnpm_package" --dir web exec playwright test "$@" --reporter=line,html,json
+  if [ -n "${BAUKIT_GATE_SHARD:-}" ]; then
+    run_playwright_shard "$@"
+  else
+    run_on_loopback corepack "$pnpm_package" --dir web exec playwright test "$@" --reporter=line,html,json
+  fi
   if [ "$gate_mode" = affected ] && ! has_token web; then
     count --or-empty "no spec depends on the change" playwright "$playwright_report"
   else
     count playwright "$playwright_report"
   fi
   if [ -d web/e2e/screenshots ] && { [ "$gate_mode" != affected ] || has_token web || has_token web-e2e; }; then
-    sh web/scripts/screenshots.sh
+    case ${BAUKIT_GATE_SHARD:-1/1} in
+      1/*) sh web/scripts/screenshots.sh ;;
+    esac
   fi
 }
 

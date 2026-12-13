@@ -26,6 +26,11 @@ class Passing(unittest.TestCase):
 """
 
 
+def playwright_report(expected=0, skipped=0):
+    stats = {"expected": expected, "skipped": skipped, "unexpected": 0, "flaky": 0}
+    return json.dumps({"stats": stats})
+
+
 class StepTest(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()
@@ -79,6 +84,15 @@ class VerdictTests(StepTest):
                 self.assertEqual((status, output), (1, ""))
                 self.assertIn(problem, errors)
                 self.assertFalse((self.work / "lint.json").exists())
+
+    def test_a_shard_without_a_test_passes_and_names_the_whole_step(self):
+        listing = self.write("list.json", playwright_report(skipped=7))
+        report = self.write("report.json", playwright_report())
+        self.run_command("playwright-shard", listing, report)
+        self.run_command("playwright", report)
+        status, output, errors = self.finish()
+        self.assertEqual(status, 0, errors)
+        self.assertIn("shard with 0 of 7 tests", output)
 
     def test_the_settings_allow_an_empty_step_with_a_reason(self):
         self.settings.write_text('[quality.allow_empty]\nlint = "no file yet"\n')

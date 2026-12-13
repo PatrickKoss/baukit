@@ -1,0 +1,751 @@
+import contextlib
+import importlib.util
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import textwrap
+import time
+import unittest
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parent
+sys.path.insert(0, str(SCRIPTS))
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name, SCRIPTS / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+remote = load("gate_remote")
+host_side = sys.modules["gate_remote_host"]
+
+WAIT_SECONDS = 30
+BUSY = "99.00 99.00 99.00 99/100 1\n"
+QUIET = "0.00 0.00 0.00 0/100 1\n"
+CHECKER = f"PYTHONPATH={os.pathsep.join(sys.path)} {sys.executable} {SCRIPTS / 'gate_counts.py'}"
+
+# An ssh whose hosts are folders. The command runs outside the tree of this process, as on another
+# machine: it goes on when the client dies and sees only its closed pipes. With a file `half-open`
+# in the host's home, the pipes stay open after the client ends, like a connection that broke
+# without a word; a file `cut` then ends the client.
+SSH = r"""
+import os, subprocess, sys, threading, time
+from pathlib import Path
+
+root = Path(__file__).resolve().parent.parent
+arguments = sys.argv[1:]
+options = []
+while arguments[0] == "-o":
+    options.append(arguments[1])
+    arguments = arguments[2:]
+destination, *command = arguments
+if command[0] == "--":
+    command = command[1:]
+with (root / "ssh.log").open("a") as log:
+    log.write(repr([options, destination, sorted(os.environ)]) + "\n")
+home = root / "hosts" / destination
+if not home.is_dir():
+    sys.exit(f"ssh: connect to host {destination}: No route to host")
+environment = {"HOME": str(home), "USER": "gate", "PATH": f"{home}/bin:{os.defpath}"}
+pipes = {name: os.pipe() for name in ("stdin", "stdout", "stderr", "status")}
+ours = [pipes["stdin"][1], pipes["stdout"][0], pipes["stderr"][0], pipes["status"][0]]
+theirs = [pipes["stdin"][0], pipes["stdout"][1], pipes["stderr"][1], pipes["status"][1]]
+if os.fork() == 0:
+    os.setsid()
+    if os.fork():
+        os._exit(0)
+    if not (home / "half-open").exists():
+        for end in ours:
+            os.close(end)
+    null = os.open(os.devnull, os.O_RDWR)
+    for standard in range(3):
+        os.dup2(null, standard)
+    streams = dict(stdin=theirs[0], stdout=theirs[1], stderr=theirs[2])
+    result = subprocess.run(
+        ["sh", "-c", " ".join(command)], cwd=home, env=environment, check=False, **streams
+    )
+    os.write(theirs[3], str(result.returncode).encode())
+    os._exit(0)
+os.wait()
+for end in theirs:
+    os.close(end)
+
+
+def copy(source, target):
+    while data := os.read(source, 65536):
+        try:
+            os.write(target, data)
+        except OSError:
+            return
+
+
+def send():
+    copy(0, ours[0])
+    os.close(ours[0])
+
+
+def watch():
+    while not (home / "cut").exists():
+        time.sleep(0.05)
+    os._exit(255)
+
+
+threading.Thread(target=send, daemon=True).start()
+threading.Thread(target=watch, daemon=True).start()
+readers = [
+    threading.Thread(target=copy, args=pair, daemon=True) for pair in ((ours[1], 1), (ours[2], 2))
+]
+for reader in readers:
+    reader.start()
+status = os.read(ours[3], 16)
+for reader in readers:
+    reader.join(2)
+os._exit(int(status or 255))
+"""
+
+# `systemd-run --scope` becomes the command, so the scope is the process group of this process.
+SYSTEMD_RUN = r"""
+import os, sys
+from pathlib import Path
+
+units = Path.home() / "units"
+units.mkdir(exist_ok=True)
+end = sys.argv.index("--")
+unit = next(word.partition("=")[2] for word in sys.argv[:end] if word.startswith("--unit="))
+with (units / "log").open("a") as log:
+    log.write(" ".join(sys.argv[1:end]) + "\n")
+os.setsid()
+(units / f"{unit}.scope").write_text(str(os.getpid()))
+os.execvp(sys.argv[end + 1], sys.argv[end + 1 :])
+"""
+
+SYSTEMCTL = r"""
+import fnmatch, os, signal, sys, time
+from pathlib import Path
+
+units = Path.home() / "units"
+verb, name = sys.argv[2], sys.argv[-1]
+result = units / "result"
+if verb == "show":
+    print("Result=" + (result.read_text() if result.exists() else "success"))
+    print("ActiveState=inactive")
+elif verb == "list-units":
+    for unit in units.glob("*.scope"):
+        if fnmatch.fnmatch(unit.name, name):
+            print(unit.name, "loaded active running")
+elif verb == "stop":
+    group = int((units / name).read_text())
+    for signum in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(group, signum)
+        except ProcessLookupError:
+            break
+        time.sleep(0.2)
+    (units / name).unlink()
+"""
+
+DOCKER = r"""
+import json, sys
+from pathlib import Path
+
+state = Path(__file__).with_name("containers.json")
+containers = json.loads(state.read_text())
+match sys.argv[1:]:
+    case ["ps", *_]:
+        print("\n".join(containers))
+    case ["inspect", name]:
+        print(json.dumps([{"Id": name, **containers[name]}]))
+    case ["rm", *_, name]:
+        del containers[name]
+        state.write_text(json.dumps(containers))
+"""
+
+STEPS = r"""
+if [ "$1" = --list-steps ]; then
+  cat <<'LIST'
+install web - always -
+rust-tests web install selected -
+android-boot android install selected -
+LIST
+  exit 0
+fi
+echo "$2" >> "$HOME/ran"
+counts=$BAUKIT_GATE_LOG_DIR/counts/$2
+mkdir -p "$BAUKIT_GATE_LOG_DIR/counts"
+rm -f "$counts" "$counts.json"
+count() { BAUKIT_GATE_COUNTS=$counts CHECKER "$@"; }
+case $2 in
+  rust-tests) . ./rust-tests.sh ;;
+  *) count uncounted "prepares" ;;
+esac
+count finish "$2" settings.toml
+"""
+
+TESTS = r"""
+echo "tests in $PWD, shard ${BAUKIT_GATE_SHARD:-none}"
+env | sort > "$HOME/environment"
+if [ -f "$HOME/hang" ]; then
+  sh -c 'echo $$ >> "$HOME/pids"; exec sleep 600' &
+  echo $$ >> "$HOME/pids"
+  wait
+fi
+[ ! -f "$HOME/fail" ] || exit 3
+case ${BAUKIT_GATE_SHARD:-} in
+  "") count checked 9 tests ;;
+  1/2) count checked 5 tests; count shard 5 of 9 tests ;;
+  2/2) . "$HOME/second.sh" ;;
+esac
+"""
+SECOND = "count checked 4 tests; count shard 4 of 9 tests\n"
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    state = Path(f"/proc/{pid}/stat")
+    return not state.exists() or state.read_text().rpartition(")")[2].split()[0] != "Z"
+
+
+def until(condition, what):
+    deadline = time.monotonic() + WAIT_SECONDS
+    while time.monotonic() < deadline:
+        if found := condition():
+            return found
+        time.sleep(0.05)
+    raise AssertionError(f"timed out: {what}")
+
+
+def write_program(path, body):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"#!{sys.executable}\n{body}")
+    path.chmod(0o755)
+
+
+class RemoteGateCase(unittest.TestCase):
+    """Real gate runs against hosts behind the fake ssh."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.addCleanup(self.stop_leftovers)
+        self.repository = self.root / "repository"
+        self.home = self.root / "home"
+        self.home.mkdir()
+        write_program(self.root / "bin/ssh", SSH)
+        self.host("builder")
+        self.hosts_file("builder")
+        self.load(BUSY)
+        (self.root / "proc/meminfo").write_text("MemTotal: 1000 kB\nMemAvailable: 900 kB\n")
+        self.write(".gitignore", "logs/\n")
+        self.write("steps.sh", STEPS.replace("CHECKER", CHECKER))
+        self.write("rust-tests.sh", TESTS)
+        self.settings()
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "gate@example.invalid")
+        self.git("config", "user.name", "gate")
+        self.commit()
+
+    def stop_leftovers(self):
+        for file in self.root.glob("**/pids"):
+            for pid in filter(alive, map(int, file.read_text().split())):
+                os.kill(pid, signal.SIGKILL)
+
+    def git(self, *arguments):
+        subprocess.run(["git", *arguments], cwd=self.repository, check=True, capture_output=True)
+
+    def write(self, path, text):
+        self.repository.mkdir(exist_ok=True)
+        (self.repository / path).write_text(text)
+
+    def commit(self):
+        self.git("add", "-A")
+        self.git("commit", "-qm", "change")
+
+    def load(self, loadavg):
+        (self.root / "proc").mkdir(exist_ok=True)
+        (self.root / "proc/loadavg").write_text(loadavg)
+
+    def host(self, name, version="1.0"):
+        home = self.root / "hosts" / name
+        write_program(home / "bin/systemd-run", SYSTEMD_RUN)
+        write_program(home / "bin/systemctl", SYSTEMCTL)
+        (home / "bin/python3").write_text(f'#!/bin/sh\nexec {sys.executable} "$@"\n')
+        (home / "bin/python3").chmod(0o755)
+        write_program(home / "bin/compiler", f"print({version!r})\n")
+        write_program(home / "bin/docker", DOCKER)
+        (home / "bin/containers.json").write_text("{}")
+        (home / "second.sh").write_text(SECOND)
+        return home
+
+    def hosts_file(self, *names, **keys):
+        extra = "".join(f"{key} = {json.dumps(value)}\n" for key, value in keys.items())
+        text = "".join(f'[[host]]\nssh = "{name}"\n{extra}' for name in names)
+        (self.root / "gate-hosts.toml").write_text(text)
+
+    def settings(self, step="", table="[gate.remote.rust-tests]\nmemory-gib = 1\n"):
+        self.write(
+            "settings.toml",
+            "[quality.admission]\nmax_wait_seconds = 0\nsettle_seconds = 0\njitter_seconds = 0\n"
+            f'[quality.cache.probes]\ncompiler = "compiler"\n{table}{step}',
+        )
+
+    def start(self, *extra, **environment):
+        write_program(self.root / "bin/compiler", "print('local 1.0')\n")
+        command = [sys.executable, str(SCRIPTS / "gate.py"), "run", "--script", "sh steps.sh"]
+        command += ["--settings", "settings.toml", "--log-dir", "logs", *extra]
+        gate = subprocess.Popen(
+            command,
+            cwd=self.repository,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            start_new_session=True,
+            env={
+                "PATH": f"{self.root / 'bin'}{os.pathsep}{os.environ['PATH']}",
+                "HOME": str(self.home),
+                "XDG_CACHE_HOME": str(self.root / "cache"),
+                "PYTHONPATH": os.pathsep.join(sys.path),
+                "PYTHONDONTWRITEBYTECODE": "1",
+                "BAUKIT_GATE_CORES": "4",
+                "BAUKIT_GATE_DISK_FLOOR_GB": "0",
+                "BAUKIT_GATE_HOST_PROC": str(self.root / "proc"),
+                "BAUKIT_GATE_HOSTS": str(self.root / "gate-hosts.toml"),
+                "BAUKIT_GATE_INTERRUPT_GRACE_SECONDS": "5",
+                **environment,
+            },
+        )
+        self.addCleanup(self.end, gate)
+        return gate
+
+    def end(self, gate):
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(gate.pid, signal.SIGKILL)
+        gate.wait()
+        gate.stdout.close()
+
+    def run_gate(self, *extra, **environment):
+        process = self.start(*extra, **environment)
+        output, _ = process.communicate(timeout=120)
+        return process.returncode, output
+
+    def passing_run(self, *extra, **environment):
+        code, output = self.run_gate(*extra, **environment)
+        self.assertEqual(code, 0, output)
+        return output
+
+    def failing_run(self, *extra, **environment):
+        code, output = self.run_gate(*extra, **environment)
+        self.assertEqual(code, 1, output)
+        return output
+
+    def ran(self, home=None):
+        file = (home or self.home) / "ran"
+        return file.read_text().split() if file.exists() else []
+
+    def connections(self):
+        log = self.root / "ssh.log"
+        return log.read_text().splitlines() if log.exists() else []
+
+
+class RunTests(RemoteGateCase):
+    def test_a_busy_host_sends_the_step_and_streams_its_log(self):
+        builder = self.root / "hosts/builder"
+        output = self.passing_run()
+        self.assertIn("remote: rust-tests may run on builder while this host is busy", output)
+        self.assertRegex(output, r"rust-tests leaves this host: load .* per core")
+        self.assertRegex(output, r"rust-tests passed on builder in \d+ s; checked 9, skipped 0")
+        self.assertEqual(self.ran(builder), ["install", "rust-tests"])
+        self.assertNotIn("rust-tests", self.ran())
+        log = (self.repository / "logs/web.log").read_text()
+        self.assertIn(f"tests in {builder}/.cache/baukit/gate-remote/", log)
+        steps = json.loads((self.repository / "logs/timings.json").read_text())["steps"]
+        self.assertEqual(
+            {step["name"]: step["hosts"] for step in steps if step["hosts"]},
+            {"rust-tests": ["builder"]},
+        )
+        self.assertNotIn("rust-tests", (self.repository / "logs/step-seconds.txt").read_text())
+
+    def test_a_quiet_host_keeps_the_step(self):
+        self.load(QUIET)
+        self.passing_run()
+        self.assertIn("rust-tests", self.ran())
+        self.assertEqual(self.ran(self.root / "hosts/builder"), [])
+
+    def test_it_is_off_without_the_table_or_the_host_file_or_with_the_switch(self):
+        (self.root / "gate-hosts.toml").unlink()
+        self.assertIn("remote: off (no host file at", self.passing_run("--no-cache"))
+        self.hosts_file("builder")
+        switched = self.passing_run("--no-cache", BAUKIT_GATE_REMOTE="off")
+        self.assertIn("remote: off (BAUKIT_GATE_REMOTE=off)", switched)
+        self.settings(table="")
+        self.commit()
+        self.assertNotIn("remote:", self.passing_run("--no-cache"))
+        self.assertEqual(self.connections(), [])
+
+    def test_an_uncommitted_change_stays_here(self):
+        self.write("notes.txt", "new")
+        output = self.passing_run()
+        self.assertIn("remote: off (the tree has uncommitted or untracked files)", output)
+        self.assertEqual(self.connections(), [])
+
+    def test_the_plan_contacts_no_host(self):
+        output = self.passing_run("--plan")
+        self.assertIn("remote: rust-tests may run on builder; --plan contacts no host", output)
+        self.assertEqual(self.connections(), [])
+
+    def test_ssh_is_strict_and_carries_no_environment(self):
+        self.settings(step='environment = ["SUITE_SIZE"]\n')
+        self.commit()
+        self.passing_run(SUITE_SIZE="small", UNLISTED="hidden", DOCKER_CONFIG="/secret")
+        for line in self.connections():
+            for option in ("BatchMode=yes", "StrictHostKeyChecking=yes", "ForwardAgent=no"):
+                self.assertIn(option, line)
+            self.assertNotIn("UNLISTED", line)
+            self.assertNotIn("DOCKER_CONFIG", line)
+        seen = (self.root / "hosts/builder/environment").read_text()
+        self.assertIn("SUITE_SIZE=small\n", seen)
+        self.assertIn("BAUKIT_GATE_STEPS=install rust-tests\n", seen)
+        self.assertNotIn("hidden", seen)
+        self.assertNotIn("DOCKER_CONFIG", seen)
+
+    def test_a_setting_the_host_would_not_get_keeps_the_step_here(self):
+        output = self.passing_run(BAUKIT_EXTRA_CHECKS="1")
+        self.assertIn("environment does not name BAUKIT_EXTRA_CHECKS", output)
+        self.assertIn("rust-tests", self.ran())
+
+    def test_the_step_runs_in_a_limited_scope(self):
+        self.settings(step="prepare = []\n")
+        self.commit()
+        self.passing_run()
+        builder = self.root / "hosts/builder"
+        self.assertEqual(self.ran(builder), ["rust-tests"])
+        (scope,) = (builder / "units/log").read_text().splitlines()
+        for argument in ("--user", "--scope", "--slice=agents.slice", "--property=MemoryMax=1G"):
+            self.assertIn(argument, scope.split())
+        self.assertEqual(list((builder / "units").glob("*.scope")), [])
+
+    def test_a_failure_there_fails_the_step(self):
+        (self.root / "hosts/builder/fail").touch()
+        output = self.failing_run()
+        self.assertIn("rust-tests failed on builder with exit 3", output)
+        self.assertNotIn("rust-tests", self.ran())
+
+    def test_a_scope_killed_for_memory_fails_the_step_whatever_its_exit_code(self):
+        (self.root / "hosts/builder/units").mkdir()
+        (self.root / "hosts/builder/units/result").write_text("oom-kill")
+        self.assertIn("went over its memory limit on builder", self.failing_run())
+
+    def test_the_step_runs_here_when_no_host_is_free(self):
+        self.hosts_file("builder", lock=str(self.root / "shared.lock"))
+        holder = subprocess.Popen(
+            ["flock", str(self.root / "shared.lock"), "sh", "-c", "echo held; read -r _"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        self.assertEqual(holder.stdout.readline(), "held\n")
+        output = self.passing_run()
+        holder.communicate("\n")
+        self.assertIn("rust-tests runs here, no other host takes it", output)
+        self.assertIn("rust-tests", self.ran())
+
+    def test_an_unreachable_host_is_named_and_left_out(self):
+        self.hosts_file("gone", "builder")
+        output = self.passing_run()
+        self.assertIn("remote: gone left out: ssh: connect to host gone", output)
+        self.assertIn("rust-tests passed on builder", output)
+
+    def test_android_steps_do_not_wait_for_a_step_that_runs_elsewhere(self):
+        (self.root / "hosts/builder/hang").touch()
+        gate = self.start()
+        pids = self.root / "hosts/builder/pids"
+        until(lambda: pids.exists() and "android-boot" in self.ran(), "android-boot started")
+        gate.send_signal(signal.SIGINT)
+        gate.communicate(timeout=WAIT_SECONDS)
+
+
+class StopTests(RemoteGateCase):
+    def running_gate(self, **environment):
+        builder = self.root / "hosts/builder"
+        (builder / "hang").touch()
+        gate = self.start(**environment)
+
+        def step_pids():
+            file = builder / "pids"
+            pids = list(map(int, file.read_text().split())) if file.exists() else []
+            return pids if len(pids) == len(["step", "its child"]) else None
+
+        return gate, until(step_pids, "the step started there")
+
+    def assert_gone(self, pids):
+        until(lambda: not any(map(alive, pids)), f"{pids} ended")
+        builder = self.root / "hosts/builder"
+        until(lambda: not list((builder / "units").glob("*.scope")), "the scope ended")
+
+        def host_program_ended():
+            listing = subprocess.run(
+                ["ps", "-eo", "args"], stdout=subprocess.PIPE, text=True, check=True
+            )
+            return str(self.root) not in listing.stdout
+
+        until(host_program_ended, "every program of the run ended")
+
+    def test_an_interrupt_stops_the_step_there(self):
+        gate, pids = self.running_gate()
+        os.killpg(gate.pid, signal.SIGINT)
+        output, _ = gate.communicate(timeout=WAIT_SECONDS)
+        self.assertEqual(gate.returncode, 130, output)
+        self.assert_gone(pids)
+
+    def test_a_killed_gate_stops_the_step_there(self):
+        gate, pids = self.running_gate()
+        gate.kill()
+        gate.wait()
+        self.assert_gone(pids)
+
+    def test_a_broken_connection_stops_the_step_there_and_fails_it_here(self):
+        builder = self.root / "hosts/builder"
+        (builder / "half-open").touch()
+        gate, pids = self.running_gate(BAUKIT_GATE_REMOTE_SILENCE_SECONDS="2")
+        (builder / "cut").touch()
+        output, _ = gate.communicate(timeout=WAIT_SECONDS)
+        self.assertEqual(gate.returncode, 1, output)
+        self.assertIn("lost builder: ssh ended with exit 255", output)
+        self.assertNotIn("rust-tests", self.ran())
+        self.assert_gone(pids)
+
+
+class CacheTests(RemoteGateCase):
+    def test_a_pass_counts_while_the_host_keeps_its_tools(self):
+        self.passing_run()
+        again = self.passing_run()
+        self.assertRegex(again, r"rust-tests cached \(passed at \w{7} on builder, ")
+        self.host("builder", version="2.0")
+        changed = self.passing_run()
+        self.assertIn("rust-tests passed on builder", changed)
+
+    def test_hosts_with_different_tools_leave_no_common_pass(self):
+        self.host("second", version="2.0")
+        self.hosts_file("builder", "second")
+        self.settings(step="shards = 2\n")
+        self.commit()
+        output = self.passing_run()
+        self.assertIn("rust-tests passed on builder, second", output)
+        self.assertIn("rust-tests not stored, its hosts have different tool versions", output)
+        self.assertIn("rust-tests passed on builder, second", self.passing_run())
+
+
+class ShardTests(RemoteGateCase):
+    def setUp(self):
+        super().setUp()
+        self.second = self.host("second")
+        self.hosts_file("builder", "second")
+        self.settings(step="shards = 2\n")
+        self.commit()
+
+    def test_the_shards_add_up_to_the_whole_step(self):
+        output = self.passing_run()
+        self.assertRegex(output, r"passed on builder, second in \d+ s; checked 9, skipped 0")
+        log = (self.repository / "logs/web.log").read_text()
+        self.assertRegex(log, r"\[builder 1/2\] tests in .*, shard 1/2")
+        self.assertRegex(log, r"\[second 2/2\] tests in .*, shard 2/2")
+
+    def test_one_free_host_runs_the_whole_step(self):
+        shutil.rmtree(self.second)
+        output = self.passing_run()
+        self.assertRegex(output, r"rust-tests passed on builder in \d+ s; checked 9")
+
+    def test_shards_that_miss_a_test_fail_the_step(self):
+        (self.second / "second.sh").write_text("count checked 3 tests; count shard 3 of 9 tests\n")
+        self.assertIn("the shards of rust-tests ran 8 of 9 tests", self.failing_run())
+
+    def test_a_step_that_ignores_its_shard_fails(self):
+        (self.second / "second.sh").write_text("count checked 9 tests\n")
+        self.assertIn("rust-tests does not say how many tests its shard ran", self.failing_run())
+
+    def test_a_lost_host_fails_the_step(self):
+        (self.second / "half-open").touch()
+        (self.second / "hang").touch()
+        gate = self.start(BAUKIT_GATE_REMOTE_SILENCE_SECONDS="2")
+        until((self.second / "pids").exists, "the second shard started")
+        (self.second / "cut").touch()
+        output, _ = gate.communicate(timeout=WAIT_SECONDS)
+        self.assertEqual(gate.returncode, 1, output)
+        self.assertIn("lost second", output)
+        self.assertNotIn("rust-tests", self.ran())
+
+
+class SettingsTests(unittest.TestCase):
+    STEPS = ("install", "unit", "images", "lint")
+
+    def error(self, table):
+        settings = {"gate": {"remote": table}}
+        return remote.remote_error(settings, self.STEPS, ["lint"])
+
+    def test_a_complete_table_is_accepted(self):
+        unit = {"memory-gib": 8, "shards": 2, "prepare": ["install"], "environment": ["PORT"]}
+        self.assertIsNone(self.error({"unit": unit}))
+        self.assertIsNone(remote.remote_error({}, self.STEPS, ["lint"]))
+
+    def test_a_wrong_table_is_refused(self):
+        unit = {"memory-gib": 8}
+        for table, message in (
+            ([], "must be a table"),
+            ({"unti": unit}, "unknown steps: unti"),
+            ({"images": unit}, "this host needs itself: images"),
+            ({"lint": unit}, "light steps, which never leave: lint"),
+            ({"unit": {}}, "memory-gib must be a positive integer"),
+            ({"unit": {**unit, "shards": 0}}, "shards must be a positive integer"),
+            ({"unit": {**unit, "host": "a"}}, "unknown keys: host"),
+            ({"unit": {**unit, "prepare": ["none"]}}, "prepare names unknown steps: none"),
+            ({"unit": {**unit, "environment": ["a b"]}}, "list of variable names"),
+            ({"unit": {**unit, "environment": ["NPM_TOKEN"]}}, "can't run on another host"),
+            ({"unit": {**unit, "environment": ["DOCKER_HOST"]}}, "can't run on another host"),
+        ):
+            with self.subTest(table=table):
+                self.assertIn(message, self.error(table) or "accepted")
+
+
+class HostFileTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.repository = self.root / "repository"
+        self.repository.mkdir()
+
+    def read(self, text, path="hosts.toml"):
+        (self.root / path).write_text(text)
+        return remote.read_hosts(self.root / path, self.repository)
+
+    def test_a_host_gets_its_defaults(self):
+        (host,) = self.read('[[host]]\nssh = "gate@builder"\n')
+        self.assertEqual((host.name, host.directory), ("gate@builder", remote.DEFAULT_DIRECTORY))
+
+    def test_a_file_in_the_repository_is_refused(self):
+        with self.assertRaisesRegex(remote.RemoteError, "lies in the repository"):
+            self.read('[[host]]\nssh = "builder"\n', "repository/hosts.toml")
+
+    def test_a_wrong_host_is_refused(self):
+        for text, message in (
+            ("", "lists no"),
+            ('[[host]]\nssh = "-oProxyCommand=x"\n', "needs an ssh destination"),
+            ('[[host]]\nssh = "a b"\n', "needs an ssh destination"),
+            ('[[host]]\nssh = "a"\ndirectory = "../x"\n', "plain path below its home"),
+            ('[[host]]\nssh = "a"\ndirectory = "x; y"\n', "plain path below its home"),
+            ('[[host]]\nssh = "a"\nuser = "b"\n', "unknown keys: user"),
+            ('[[host]]\nssh = "a"\n[[host]]\nssh = "a"\n', "the same name"),
+        ):
+            with self.subTest(text=text), self.assertRaisesRegex(remote.RemoteError, message):
+                self.read(text)
+
+
+class ContainerTests(unittest.TestCase):
+    def container(self, labels=None, source=None):
+        mounts = [{"Type": "bind", "Source": source}] if source else []
+        return {"Config": {"Labels": labels}, "Mounts": mounts}
+
+    def test_only_containers_of_the_step_are_removed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            ended = subprocess.Popen(["true"])
+            ended.wait()
+            fixture = {
+                "dev.baukit.test": "true",
+                "dev.baukit.test.host": os.uname().nodename,
+                "dev.baukit.test.pid-ns": os.readlink("/proc/self/ns/pid"),
+                "dev.baukit.test.started-at": str(int(time.time()) + 5),
+                "dev.baukit.test.pid": str(ended.pid),
+            }
+            compose = "com.docker.compose.project.working_dir"
+            write_program(root / "docker", DOCKER)
+            containers = {
+                "abandoned-fixture": self.container(fixture),
+                "compose-service": self.container({compose: f"{root}/checkout/deploy"}),
+                "browser": self.container(None, f"{root}/checkout"),
+                "live-fixture": self.container(
+                    {**fixture, "dev.baukit.test.pid": str(os.getpid())}
+                ),
+                "older-fixture": self.container({**fixture, "dev.baukit.test.started-at": "1"}),
+                "other-service": self.container({compose: "/srv/app"}, "/srv/data"),
+                "database": self.container(),
+            }
+            (root / "containers.json").write_text(json.dumps(containers))
+            host_side.Containers(root / "checkout", {"PATH": f"{root}:{os.defpath}"}).remove()
+            left = json.loads((root / "containers.json").read_text())
+        self.assertEqual(set(left), {"live-fixture", "older-fixture", "other-service", "database"})
+
+
+def user_manager_runs():
+    if shutil.which("systemd-run") is None:
+        return False
+    probe = ["systemd-run", "--user", "--scope", "--quiet", "--property=MemoryMax=64M", "true"]
+    return subprocess.run(probe, capture_output=True, check=False).returncode == 0
+
+
+@unittest.skipUnless(user_manager_runs(), "no systemd user manager here")
+class ScopeTests(unittest.TestCase):
+    def run_script(self, body, stop=False):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            checkout = root / "repository/checkout"
+            checkout.mkdir(parents=True)
+            (checkout / "step.sh").write_text(body)
+            host = {"path": [], "environment": {}}
+            request = {
+                "repository": "repository",
+                "host": host,
+                "script": ["sh", "step.sh"],
+                "memory_gib": 0.0625,
+                "worker_memory_mb": 1024,
+                "workers": {},
+                "environment": {"PIDS": str(root / "pids")},
+            }
+
+            class Link:
+                def lost(self):
+                    return stop and (root / "pids").exists()
+
+            unit = f"baukit-gate-test-{os.getpid()}"
+            self.addCleanup(host_side.stop_units, f"{unit}-*")
+            result = host_side.StepRun(request, root, Link(), unit).run_step("unit")
+            file = root / "pids"
+            pids = list(map(int, file.read_text().split())) if file.exists() else []
+            return result, pids
+
+    def test_systemd_stops_a_step_over_its_memory_limit(self):
+        hog = f"{sys.executable} -c 'bytearray(300 << 20)' || true\n"
+        (_, result), _ = self.run_script(hog)
+        self.assertEqual(result, "oom-kill")
+
+    def test_nothing_of_a_step_outlives_it(self):
+        background = "setsid sleep 600 & echo $! > $PIDS\n"
+        outcome, pids = self.run_script(background)
+        self.assertEqual(outcome, (0, "success"))
+        self.assertFalse(any(map(alive, pids)))
+
+    def test_a_lost_gate_stops_a_step_that_ignores_the_signal(self):
+        stubborn = textwrap.dedent("""\
+            trap '' HUP INT
+            setsid sleep 600 &
+            echo $! $$ > $PIDS
+            wait
+        """)
+        outcome, pids = self.run_script(stubborn, stop=True)
+        self.assertEqual(outcome, (None, "lost"))
+        self.assertFalse(any(map(alive, pids)))
+
+
+if __name__ == "__main__":
+    unittest.main()

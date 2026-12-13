@@ -25,7 +25,8 @@ and `[quality.cache.step_probes]` narrows a step to the probes it runs. A probe 
 in `[quality.cache] opt_in_probes` enters only the keys of the steps whose step_probes
 name it, so a step that reads something outside the tree, such as the previous release
 tag, keys on it without changing any other step's key. `[quality.cache] never` lists
-steps whose outside data changes with no local signal, such as advisory feeds. The cache is off with
+steps whose outside data changes with no local signal, such as advisory feeds. A step that ran on
+other hosts has a key with their tool versions, and its entry names them. The cache is off with
 `--no-cache`, when `CI` is set, or with `BAUKIT_GATE_CACHE=off`.
 """
 
@@ -112,7 +113,13 @@ CONTEXT_EXCLUDED = frozenset(
         "BAUKIT_QA_NATIVE_JOBS",
         "BAUKIT_QA_DEVICE_OWNER_PID",
         "BAUKIT_GATE_RUN_ID",
+        "BAUKIT_GATE_HOSTS",
+        "BAUKIT_GATE_REMOTE",
+        "BAUKIT_GATE_REMOTE_SILENCE_SECONDS",
     }
+)
+REPOSITORY_URL = re.compile(
+    r"(?:[a-z+]+://(?:[^@/]*@)?(?P<host>[^/:]+)(?::\d+)?/|(?:[^@/:]*@)?(?P<scp>[^/:]+):)(?P<path>.+)"
 )
 UNSAFE_NAME = re.compile(r"[^A-Za-z0-9_.-]")
 
@@ -129,10 +136,13 @@ class Entry:
     seconds: int
     log: str
     counts: StepCounts | None = None
+    host: str = ""
 
     def describe(self, now: float) -> str:
         counts = f"; {self.counts.describe()}" if self.counts else ""
-        return f"passed at {self.commit[:SHORT_SHA]}, {age_text(now - self.finished)}{counts}"
+        host = f" on {self.host}" if self.host else ""
+        age = age_text(now - self.finished)
+        return f"passed at {self.commit[:SHORT_SHA]}{host}, {age}{counts}"
 
 
 @dataclass(frozen=True)
@@ -155,6 +165,9 @@ class Machinery:
     files: tuple[Path, ...]
 
 
+KeyFor = Callable[[str, Mapping[str, str], str], str]
+
+
 @dataclass
 class ResultCache:
     directory: Path
@@ -164,26 +177,55 @@ class ResultCache:
     clock: Clock = time.time
     notes: list[str] = field(default_factory=list)
     stored: list[str] = field(default_factory=list)
+    key_for: KeyFor | None = None
+    host_keys: dict[str, dict[str, str]] = field(default_factory=dict)
 
-    def entry_path(self, name: str) -> Path:
-        return self.directory / f"{UNSAFE_NAME.sub('_', name)}-{self.keys[name]}.json"
+    def add_host(
+        self, host: str, steps: Iterable[str], versions: Mapping[str, str], wrapper: str
+    ) -> None:
+        """Adds the keys of steps that may run on another host with these tool versions."""
+        if self.key_for is not None:
+            keyed = [name for name in steps if name in self.keys]
+            self.host_keys[host] = {name: self.key_for(name, versions, wrapper) for name in keyed}
+
+    def entry_path(self, name: str, key: str) -> Path:
+        return self.directory / f"{UNSAFE_NAME.sub('_', name)}-{key}.json"
 
     def lookup(self, name: str) -> Entry | None:
         if name not in self.keys:
             return None
-        entry = read_entry(self.entry_path(name))
-        if entry is None or entry.key != self.keys[name] or entry.step != name:
-            return None
-        return entry
+        on_hosts = [keys[name] for keys in self.host_keys.values() if name in keys]
+        for key in dict.fromkeys([self.keys[name], *on_hosts]):
+            entry = read_entry(self.entry_path(name, key))
+            if entry is not None and entry.key == key and entry.step == name:
+                return entry
+        return None
 
-    def store(self, name: str, seconds: int, log: Path, counts: StepCounts | None = None) -> bool:
+    def run_key(self, name: str, hosts: Iterable[str]) -> str | None:
+        """The key of a pass on these hosts, or here without one. None when they differ."""
+        keys = {self.host_keys.get(host, {}).get(name) for host in hosts} or {self.keys[name]}
+        return keys.pop() if len(keys) == 1 else None
+
+    def store(
+        self,
+        name: str,
+        seconds: int,
+        log: Path,
+        counts: StepCounts | None = None,
+        hosts: tuple[str, ...] = (),
+    ) -> bool:
         if name not in self.keys:
+            return False
+        key = self.run_key(name, hosts)
+        if key is None:
+            self.notes.append(f"cache: {name} not stored, its hosts have different tool versions")
             return False
         if tree_changed(self.git, self.head):
             self.notes.append(f"cache: {name} not stored, the tree changed during the run")
             return False
-        entry = Entry(name, self.keys[name], self.head, self.clock(), seconds, str(log), counts)
-        write_entry(self.entry_path(name), entry)
+        where = ", ".join(hosts)
+        entry = Entry(name, key, self.head, self.clock(), seconds, str(log), counts, where)
+        write_entry(self.entry_path(name, key), entry)
         self.stored.append(name)
         return True
 
@@ -215,6 +257,7 @@ def read_entry(path: Path) -> Entry | None:
             int(data["seconds"]),
             str(data["log"]),
             StepCounts(**data["counts"]) if data["counts"] else None,
+            str(data.get("host", "")),
         )
     except (OSError, ValueError, KeyError, TypeError):
         return None
@@ -355,14 +398,18 @@ def machinery_digest(machinery: Machinery) -> str:
     return digest.hexdigest()
 
 
-def run_context(environment: Mapping[str, str]) -> list[str]:
+def context_variables(environment: Mapping[str, str]) -> list[str]:
     return [
-        f"{name}={environment[name]}"
+        name
         for name in sorted(environment)
         if name.startswith(CONTEXT_PREFIX)
         and name not in CONTEXT_EXCLUDED
         and name not in SCOPE_VARIABLES
     ]
+
+
+def run_context(environment: Mapping[str, str]) -> list[str]:
+    return [f"{name}={environment[name]}" for name in context_variables(environment)]
 
 
 def resolved_base(value: str, git: Git) -> str:
@@ -458,9 +505,19 @@ def step_key(step: StepSpec, shared_parts: list[str], inputs: list[str], blobs: 
     return sha256([FORMAT_VERSION, step.name, *shared_parts, *pairs])
 
 
+def repository_name(url: str) -> str:
+    """`host/owner/repo`, whether the URL uses SSH or HTTPS."""
+    found = REPOSITORY_URL.fullmatch(url)
+    if found is None:
+        return url
+    host = (found["host"] or found["scp"]).lower()
+    return f"{host}/{found['path'].strip('/').removesuffix('.git')}"
+
+
 def repo_id(git: Git) -> str:
     origin = git("config", "--get", "remote.origin.url")
-    source = origin or git("rev-parse", "--path-format=absolute", "--git-common-dir") or ""
+    common = git("rev-parse", "--path-format=absolute", "--git-common-dir")
+    source = repository_name(origin) if origin else common or ""
     return hashlib.sha256(source.encode()).hexdigest()[:REPO_ID_LENGTH]
 
 
@@ -525,21 +582,20 @@ def open_cache(
     wrapper = wrapper_identity(request.environment)
     scoped = scoped_steps(request.settings)
     scope = run_scope(request.environment, git) if any(s.name in scoped for s in keyed) else []
-    keys = {
-        step.name: step_key(
-            step,
-            [
-                *shared_parts,
-                *(scope if step.name in scoped else []),
-                *step_tools(step, versions, request.settings, wrapper),
-            ],
-            step_inputs(step, classes),
-            blobs,
-        )
-        for step in keyed
-    }
+    specs = {step.name: step for step in keyed}
+
+    def key_for(name: str, tools: Mapping[str, str], rustc_wrapper: str) -> str:
+        step = specs[name]
+        parts = [
+            *shared_parts,
+            *(scope if name in scoped else []),
+            *step_tools(step, tools, request.settings, rustc_wrapper),
+        ]
+        return step_key(step, parts, step_inputs(step, classes), blobs)
+
+    keys = {name: key_for(name, versions, wrapper) for name in specs}
     directory = cache_root(request.environment) / repo_id(git)
-    cache = ResultCache(directory, keys, head, git, clock)
+    cache = ResultCache(directory, keys, head, git, clock, key_for=key_for)
     never_text = f"; never cached: {', '.join(sorted(never))}" if never else ""
     return cache, f"cache: on in {directory}{never_text}"
 

@@ -22,6 +22,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -64,11 +65,25 @@ from gate_locks import (
     unknown_resource_members,
 )
 from gate_main_branch import MainState, check_main
+from gate_remote import (
+    NO_HOST_EXIT,
+    REMOTE_DIRECTORY,
+    GateFacts,
+    OpenRequest,
+    Remote,
+    claimed_hosts,
+    open_remote,
+    remote_error,
+    request_file,
+    write_request,
+)
+from gate_remote_host import SHARD_VARIABLE
 from gate_results import (
     CachedRun,
     CacheRequest,
     InputMap,
     Machinery,
+    ResultCache,
     StepSpec,
     cache_stats,
     cached_steps,
@@ -126,6 +141,7 @@ EMULATOR_WAITS = ("rust-clippy", "rust-tests", "fuzz", "kani")
 DEFAULT_WAITS_FOR = {"android-boot": EMULATOR_WAITS, "android-e2e": EMULATOR_WAITS}
 INTERRUPTED_EXIT = 130
 PREFIXER = Path(__file__).with_name("gate_timing.py")
+REMOTE_RUNNER = Path(__file__).with_name("gate_remote.py")
 # Seconds the log prefixer gets to drain after its step ended; a background child that keeps
 # the pipe open leaves it running instead.
 PREFIX_DRAIN_SECONDS = 5
@@ -190,6 +206,7 @@ class RunContext:
     costs: dict[str, StepCost] = field(default_factory=dict)
     jobserver_jobs: int = 0
     shared_history: Path | None = None
+    remote: Remote = field(default_factory=Remote)
 
 
 @dataclass(frozen=True)
@@ -1057,7 +1074,7 @@ class Runner:
 
         return sorted(self.lanes().items(), key=lambda item: -longest(item))
 
-    def record(self, name: str, seconds: int, status: str) -> None:
+    def record(self, name: str, seconds: int, status: str, *, history: bool = True) -> None:
         with self.lock:
             self.timings[name] = seconds
             self.status[name] = status
@@ -1065,7 +1082,7 @@ class Runner:
             self.records[name].status = status
             with self.timings_file.open("a") as output:
                 output.write(f"{name} {seconds}\n")
-            if status == "passed":
+            if status == "passed" and history:
                 self.save_history(name, seconds)
             self.emulators_waiting.discard(name)
             self.minimums_waiting.discard(name)
@@ -1081,8 +1098,14 @@ class Runner:
                 for dependency in step.after
                 if dependency in self.names
             )
-            and all(waited in self.status for waited in self.waits.get(name, ()))
+            and all(
+                waited in self.status or self.is_away(waited) for waited in self.waits.get(name, ())
+            )
         )
+
+    def is_away(self, name: str) -> bool:
+        """Whether other hosts run the step, which then takes nothing from this one."""
+        return bool(claimed_hosts(self.log_directory, name))
 
     def update_reserve(self) -> None:
         """Reserve emulator cores once an emulator step's dependencies passed, before
@@ -1112,6 +1135,17 @@ class Runner:
             shared_file.parent.mkdir(parents=True, exist_ok=True)
             write_history(shared_file, shared)
 
+    def wait_until_quiet(self, name: str) -> bool:
+        """Wait for a step to end or to run elsewhere; False once the gate is cancelled first."""
+        while not self.is_away(name):
+            if self.done[name].wait(CANCEL_POLL_SECONDS):
+                return True
+            if self.cancelled.is_set():
+                return False
+        with self.lock:
+            self.update_reserve()
+        return True
+
     def wait_done(self, name: str) -> bool:
         """Wait for a step to end; False once the gate is cancelled first."""
         while not self.done[name].wait(CANCEL_POLL_SECONDS):
@@ -1136,7 +1170,7 @@ class Runner:
         print(f"gate: [{lane}] {step.name} waits for {', '.join(busy)} to finish", flush=True)
         started = time.monotonic()
         for name in busy:
-            if not self.wait_done(name):
+            if not self.wait_until_quiet(name):
                 return
         print(
             f"gate: [{lane}] {step.name} stopped waiting after "
@@ -1190,8 +1224,9 @@ class Runner:
         if (self.log_directory / f"{step.name}{NO_STORE_SUFFIX}").exists():
             print(f"gate: {step.name} pass not stored, the step asked for that", flush=True)
             return
+        record = self.records[step.name]
         if self.result_cache is not None and self.result_cache.store(
-            step.name, seconds, log, self.records[step.name].counts
+            step.name, seconds, log, record.counts, tuple(record.hosts)
         ):
             print(f"gate: {step.name} pass stored in the result cache", flush=True)
 
@@ -1315,6 +1350,12 @@ class Runner:
             return []
         return counted_for({step.name, step.lane}, self.counted)
 
+    def reserved_memory(self, step: Step) -> int:
+        with self.lock:
+            return self.context.costs.get(step.name, StepCost()).memory_kib + ramping_memory(
+                self.memory_running.values(), time.monotonic()
+            )
+
     def admit(self, lane: str, step: Step) -> float:
         if self.admission is None or is_light(step, self.light):
             return 0
@@ -1324,11 +1365,7 @@ class Runner:
                 f"gate: [{lane}] {step.name} waits for the host: {', '.join(reasons)}", flush=True
             )
 
-        with self.lock:
-            reserve = self.context.costs.get(step.name, StepCost()).memory_kib + ramping_memory(
-                self.memory_running.values(), time.monotonic()
-            )
-        admitted = self.admission.admit(announce, reserve)
+        admitted = self.admission.admit(announce, self.reserved_memory(step))
         if admitted.forced:
             print(
                 f"gate: [{lane}] {step.name} starts after {admitted.waited:.0f} s, past the "
@@ -1341,12 +1378,47 @@ class Runner:
 
     def run_step(self, lane: str, step: Step, log: Path) -> bool:
         self.asked[step.name] = time.monotonic()
+        passed = self.run_elsewhere(lane, step, log)
+        if passed is not None:
+            return passed
         self.records[step.name].admission_wait_s = round(self.admit(lane, step))
         counted = self.step_counted(step)
         if self.leases is None or not counted:
             return self.run_locked_step(lane, step, log, [])
         with self.leases.hold(counted) as leases:
             return self.run_locked_step(lane, step, log, leases)
+
+    def run_elsewhere(self, lane: str, step: Step, log: Path) -> bool | None:
+        """Run the step on other hosts while this one is busy. None when it has to run here."""
+        remote = self.context.remote
+        if remote.gate is None or self.admission is None or step.name not in remote.steps:
+            return None
+        busy, _ = self.admission.pressure(self.reserved_memory(step))
+        if not busy:
+            return None
+        print(f"gate: [{lane}] {step.name} leaves this host: {', '.join(busy)}", flush=True)
+        request = request_file(self.log_directory, step.name)
+        write_request(remote, remote.gate, step.name, self.environment, request)
+        with self.lock:
+            held = step.name in self.minimums_waiting
+            self.minimums_waiting.discard(step.name)
+            self.update_reserve()
+        started = time.monotonic()
+        started_at = time.time()
+        command = [sys.executable, str(REMOTE_RUNNER), "run", str(request)]
+        returncode = self.run_step_process(step, self.environment, log, "another host", command)
+        seconds = round(time.monotonic() - started)
+        if returncode == NO_HOST_EXIT:
+            with self.lock:
+                if held:
+                    self.minimums_waiting.add(step.name)
+                self.update_reserve()
+            print(f"gate: [{lane}] {step.name} runs here, no other host takes it", flush=True)
+            return None
+        record = self.records[step.name]
+        record.hosts = claimed_hosts(self.log_directory, step.name)
+        record.started_at, record.ended_at = round(started_at, 3), round(time.time(), 3)
+        return self.finish_step(lane, step, log, returncode, seconds)
 
     def run_locked_step(self, lane: str, step: Step, log: Path, leases: list) -> bool:
         resources = self.step_resources(step)
@@ -1384,30 +1456,41 @@ class Runner:
             if memory and drawn:
                 self.memory_running[step.name] = (memory, time.monotonic())
         try:
-            returncode = self.run_step_process(step, environment, log, cores)
+            returncode = self.run_step_process(
+                step, environment, log, f"{cores} cores", [*self.command, step.name]
+            )
         finally:
             with self.lock:
                 self.memory_running.pop(step.name, None)
             if drawn:
                 self.release_cores(step, cores)
             self.records[step.name].ended_at = round(time.time(), 3)
-        self.records[step.name].exit_code = returncode
         seconds = round(time.monotonic() - started)
+        return self.finish_step(lane, step, log, returncode, seconds)
+
+    def finish_step(
+        self, lane: str, step: Step, log: Path, returncode: int | None, seconds: int
+    ) -> bool:
+        """Record how the step's process ended and report it."""
+        record = self.records[step.name]
+        record.exit_code = returncode
         if returncode is None:
             self.record(step.name, seconds, INTERRUPTED)
             return False
         passed = returncode == 0
-        self.record(step.name, seconds, "passed" if passed else f"failed with exit {returncode}")
+        status = "passed" if passed else f"failed with exit {returncode}"
+        self.record(step.name, seconds, status, history=not record.hosts)
+        where = f" on {', '.join(record.hosts)}" if record.hosts else ""
         if passed:
-            counts = read_counts(self.log_directory, step.name)
-            self.records[step.name].counts = counts
-            counted = f"; {counts.describe()}" if counts else ""
-            print(f"gate: [{lane}] {step.name} passed in {seconds} s{counted}", flush=True)
+            record.counts = read_counts(self.log_directory, step.name)
+            counted = f"; {record.counts.describe()}" if record.counts else ""
+            print(f"gate: [{lane}] {step.name} passed{where} in {seconds} s{counted}", flush=True)
             self.remember_pass(step, seconds, log)
             return True
+        detail = "" if record.hosts else self.host_detail(step, record.started_at or 0)
         print(
-            f"gate: [{lane}] {step.name} failed with exit {returncode} "
-            f"in {seconds} s; log {log}{self.host_detail(step, started_at)}",
+            f"gate: [{lane}] {step.name} failed{where} with exit {returncode} "
+            f"in {seconds} s; log {log}{detail}",
             flush=True,
         )
         tail = log.read_text(errors="replace").splitlines()[-FAILURE_TAIL_LINES:]
@@ -1428,11 +1511,11 @@ class Runner:
         environment[TEST_REPORT_VARIABLE] = str(reports.resolve())
 
     def run_step_process(
-        self, step: Step, environment: dict[str, str], log: Path, cores: int
+        self, step: Step, environment: dict[str, str], log: Path, where: str, command: list[str]
     ) -> int | None:
         """Run the step in its own process group; None when the gate was cancelled."""
         with log.open("a") as output:
-            output.write(f"\n==> {step.name} ({cores} cores)\n")
+            output.write(f"\n==> {step.name} ({where})\n")
             output.flush()
             read_end, write_end = os.pipe()
             try:
@@ -1444,7 +1527,7 @@ class Runner:
             finally:
                 os.close(read_end)
             try:
-                process = self.start_step_process(step, environment, write_end)
+                process = self.start_step_process(step, environment, write_end, command)
             finally:
                 os.close(write_end)
             returncode = process.wait() if process is not None else None
@@ -1460,7 +1543,7 @@ class Runner:
         return returncode
 
     def start_step_process(
-        self, step: Step, environment: dict[str, str], output: int
+        self, step: Step, environment: dict[str, str], output: int, command: list[str]
     ) -> subprocess.Popen | None:
         with self.lock:
             if self.cancelled.is_set():
@@ -1470,7 +1553,7 @@ class Runner:
             )
             self.records[step.name].queue_s = self.queued[step.name]
             process = start_process(
-                [*self.command, step.name],
+                command,
                 stdout=output,
                 stderr=subprocess.STDOUT,
                 env=environment,
@@ -1857,6 +1940,7 @@ def prepare_log_directory(path: Path) -> Path:
     for pattern in ("*.log", f"*{NO_STORE_SUFFIX}"):
         for stale in directory.glob(pattern):
             stale.unlink()
+    shutil.rmtree(directory / REMOTE_DIRECTORY, ignore_errors=True)
     return directory
 
 
@@ -1946,14 +2030,40 @@ def gate_machinery(arguments: argparse.Namespace) -> Machinery:
     return Machinery(Path(arguments.settings), tuple(files))
 
 
+def remote_workers(settings: dict) -> dict[str, int | None]:
+    """Each worker variable with its limit; the other host's cores and memory set the rest."""
+    limits = DEFAULT_WORKER_CAPS | worker_caps(settings)
+    threads = step_nextest_threads(settings)
+    limits[NEXTEST_THREADS_VARIABLE] = min(threads, limits.get(NEXTEST_THREADS_VARIABLE, threads))
+    return {name: limits.get(name) for name in WORKER_VARIABLES}
+
+
+def remote_request(
+    arguments: argparse.Namespace, steps: list[Step], settings: dict, environment: dict[str, str]
+) -> OpenRequest:
+    limits = admission_limits(settings)
+    return OpenRequest(
+        settings,
+        environment,
+        Path.cwd(),
+        GateFacts(
+            tuple(shlex.split(arguments.script)),
+            arguments.settings,
+            {step.name: step.after for step in steps},
+            remote_workers(settings),
+            worker_memory_mb(),
+        ),
+        Admission.from_environment(environment, limits, Path(arguments.log_dir)) is not None,
+        arguments.plan,
+    )
+
+
 def result_cache(
     arguments: argparse.Namespace,
     planned: list[PlannedStep],
     settings: dict,
     environment: dict[str, str],
-    extras: list[str],
-) -> tuple[CachedRun, list[PlannedStep]]:
-    """Look up cached passes and return them with the steps that really run."""
+) -> tuple[ResultCache | None, str]:
     request = CacheRequest(
         [StepSpec(item.step.name, item.step.mode, item.step.tokens) for item in planned],
         settings,
@@ -1962,8 +2072,13 @@ def result_cache(
         environment,
         arguments.no_cache,
     )
-    cache, line = open_cache(request, run_git)
-    extras.append(line)
+    return open_cache(request, run_git)
+
+
+def cached_passes(
+    planned: list[PlannedStep], cache: ResultCache | None, line: str, environment: dict[str, str]
+) -> tuple[CachedRun, list[PlannedStep]]:
+    """Look up cached passes and return them with the steps that really run."""
     passes = cached_steps(cache, {item.step.name: item.step.after for item in planned})
     running = [item for item in planned if item.step.name not in passes]
     environment["BAUKIT_GATE_STEPS"] = " ".join(item.step.name for item in running)
@@ -2017,6 +2132,7 @@ def plan_or_disk_exit(
 
 def run_environment(mode: str, base: str | None, selection: Selection) -> dict[str, str]:
     environment = dict(os.environ)
+    environment.pop(SHARD_VARIABLE, None)
     environment.setdefault(DEVICE_OWNER_VARIABLE, str(os.getpid()))
     environment[RUN_ID_VARIABLE] = uuid.uuid4().hex
     environment["BAUKIT_GATE_MODE"] = mode
@@ -2211,6 +2327,11 @@ def run_command(arguments: argparse.Namespace) -> int:
         or fast_lane_wait_error(steps, resource_map(settings))
         or waits_for_error(steps, settings)
         or worker_caps_error(settings)
+        or remote_error(
+            settings,
+            [step.name for step in steps],
+            [step.name for step in steps if is_light(step, light)],
+        )
         or compiler_settings_error(settings)
         or min_cores_error(settings, steps)
         or max_cores_error(settings, steps)
@@ -2236,7 +2357,15 @@ def run_command(arguments: argparse.Namespace) -> int:
     packages = rust_packages(arguments.cargo_workspace, mode, selection, changed, environment)
     extras = [f"skipped {line}" for line in skipped] + ([packages] if packages else [])
     wrapper_line = choose_wrapper(environment, settings, arguments.no_compiler_cache)
-    cached, running = result_cache(arguments, planned, settings, environment, extras)
+    cache, cache_line = result_cache(arguments, planned, settings, environment)
+    remote, remote_lines = open_remote(
+        remote_request(arguments, steps, settings, environment),
+        [item.step.name for item in planned if not (cache and cache.lookup(item.step.name))],
+        run_git,
+        cache,
+    )
+    cached, running = cached_passes(planned, cache, cache_line, environment)
+    extras.extend([cache_line, *remote_lines])
     budget = worker_budget(running, light, settings, environment, extras)
     extras.extend(cache_environment(environment, wrapper_line))
     sharing = host_sharing(running, settings, environment, extras, Path(arguments.log_dir))
@@ -2258,6 +2387,7 @@ def run_command(arguments: argparse.Namespace) -> int:
                 step_costs(settings),
                 jobs,
                 shared_history_file(environment, run_git),
+                remote,
             ),
             budget=budget,
             light=light,
