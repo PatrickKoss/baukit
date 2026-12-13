@@ -86,6 +86,8 @@ downgrades, and list refuted ones in the Log with the reason. You decide ties; r
 Write the doc at `--out` from the plan skeleton in
 [../baukit-plan/plan-template.md](../baukit-plan/plan-template.md):
 
+- `Issue:` and `End:` lines in a product, because `baukit check docs` reads the doc as an open plan. File the
+  issue when the user agrees; for a report-only review, point `--out` outside the checkout instead.
 - Status line with the scope and base sha. One workstream per lane that has findings.
 - The short version: one line per critical or high finding.
 - One task per finding, `RV-<n>`, in the order critical, high, medium, low:

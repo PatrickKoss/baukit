@@ -1,6 +1,6 @@
 ---
 name: baukit-ship
-description: Finish a plan or review run. Checks every task is done, runs the full gate, deletes the finished plan, opens the PR and waits for CI, merges only with --merge, releases only through the repo's documented release path, and cleans up worktrees and orchestration state. Use when baukit-orchestrate or baukit-fix-review reports everything done, or as the last step of baukit-factory.
+description: Finish a plan or review run. Checks every task is done, runs the full gate, deletes the finished plan, opens the PR, merges on the local gate or on CI only with --merge, releases only through the repo's documented release path, and cleans up worktrees and orchestration state. Use when baukit-orchestrate or baukit-fix-review reports everything done, or as the last step of baukit-factory.
 ---
 
 # Ship a finished plan
@@ -16,7 +16,7 @@ request).
 | Argument | Default | Meaning |
 |---|---|---|
 | `<plan>` | the only file in `docs/plans/` | Plan or review doc to ship. Name it when there are several. |
-| `--merge` | off | Merge the PR once CI is green. Without it, stop after CI with the PR open. |
+| `--merge` | off | Merge once the proof of step 5 is there. Without it, stop with the PR open. |
 | `--release patch\|minor` | off | Bump versions before the PR and tag after the merge, in the order of the repo's documented release path. Needs `--merge`. |
 | `--branch NAME` | from the plan's Progress | Integration branch to ship. |
 
@@ -50,26 +50,44 @@ skill. Log the result.
 `git rm docs/plans/<slug>.md` and commit (`docs: remove the finished <slug> plan`). Copy it into the state dir
 first, so the record survives outside the repo. Decisions worth keeping belong in an ADR, not in the plan.
 
-### 5. Open the PR and wait for CI
+### 5. Open the PR and get the proof
 
-1. Push the branch and open a PR with `gh pr create`. The body summarizes the workstreams, the gate result,
-   what was dropped and, with `--release`, the version.
-2. Wait for CI on the pushed commit. Use the full sha (`git rev-parse HEAD`); `gh run list --commit` returns
+Push the branch and open a PR with `gh pr create`. The body summarizes the workstreams, the gate result, what
+was dropped and, with `--release`, the version. Then find out which proof this repo merges on. `CLAUDE.md`
+may name it. Otherwise look whether CI runs at all:
+
+```sh
+gh run list --limit 5 --json workflowName,status,conclusion,createdAt
+```
+
+**The local gate is the proof** when CI is switched off, or when its runs end within seconds without running a
+step, as they do without a CI budget. Then:
+
+1. `git fetch origin main`, and `git merge origin/main` when the branch does not contain it. A merge changes
+   the tree, so run the full gate of step 3 again. The steps whose inputs did not change come from the cache.
+2. The working tree is clean, and the gate passed on exactly `git rev-parse HEAD`. Write that sha, the command
+   and its exit code into the PR.
+3. Check that `origin/main` did not move while the gate ran. If it did, start again at 1.
+
+**CI is the proof** when its runs do the work. Then:
+
+1. Wait for CI on the pushed commit. Use the full sha (`git rev-parse HEAD`); `gh run list --commit` returns
    nothing for a short sha. Poll `gh run list --commit <full sha> --json status,conclusion` with a sleep
    between polls and an iteration cap (for example 60 polls of one minute). On the cap, stop and report.
-3. A red run: read the failing log (`gh run view <id> --log-failed`), fix it on the branch, rerun the gate
+2. A red run: read the failing log (`gh run view <id> --log-failed`), fix it on the branch, rerun the gate
    steps it maps to, push, and wait again.
 
 ### 6. Merge, tag and check the publish
 
-- Without `--merge`, stop here and report the PR URL and the green run.
+- Without `--merge`, stop here and report the PR URL and the proof.
 - With `--merge`: ask the user and wait unless the caller already holds their approval (the second checkpoint
   of `baukit-factory`). Then merge with the repo's merge style (`gh pr merge --merge` when CLAUDE.md does not
   name one).
 - With `--release`, finish the steps the release doc puts after the merge. In baukit: on the merged main run
   `scripts/check-version-coherence.py --tag vX.Y.Z`, create an annotated tag, and push it.
 - After the tag, wait for the release workflow the same way as for CI (full sha, iteration cap) and check
-  that it and every publish it runs succeeded. A failed publish stops the skill; report it.
+  that it and every publish it runs succeeded. A failed publish stops the skill; report it. Where no
+  workflow runs, follow the release doc's local path, or report that the repo has none.
 
 ### 7. Clean up
 

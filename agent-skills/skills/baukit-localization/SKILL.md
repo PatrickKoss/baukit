@@ -5,7 +5,7 @@ description: Add, extend, or review localization in a Baukit web or native produ
 
 # Localize a Baukit product
 
-Read `<baukit-repo>/docs/platform/localization-contract.md` before changing product code. Keep the product's localization library, languages, copy, namespace layout, settings schema, and UI product-owned.
+Read `<baukit>/docs/platform/localization-contract.md` before changing product code. Keep the product's localization library, languages, copy, namespace layout, settings schema, and UI product-owned.
 
 ## Inventory the contract surface
 
