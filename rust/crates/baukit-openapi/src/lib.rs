@@ -42,6 +42,7 @@ use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::openapi::{Components, OpenApi, Server};
 
 mod error_responses;
+mod idempotency;
 mod naming;
 mod precondition;
 mod response_descriptions;
@@ -51,6 +52,7 @@ pub use error_responses::{
     ResponseSelector, WWW_AUTHENTICATE_HEADER, request_id_header, retry_after_header,
     www_authenticate_header,
 };
+pub use idempotency::{IDEMPOTENCY_KEY_HEADER, idempotency_key_parameter};
 pub use naming::{NameKind, NamingViolation, find_naming_violations, is_camel_case};
 pub use precondition::{
     ETAG_HEADER, IF_MATCH_HEADER, INVALID_IF_MATCH_CODE, IfMatchRequirement,

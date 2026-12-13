@@ -18,7 +18,7 @@ use baukit_credential_vault::{
     managed::{
         KeyRotation, KeyState, ManagedKeyError, ManagedKeys, MemoryEvent, MemoryEventKind,
         MemoryKeyChangeLog, MemoryKeyRingStore, MemorySealedRows, PassTime, RingName, RootKey,
-        RotationSchedule, RowWriteError,
+        RotationRequest, RotationSchedule, RowWriteError,
     },
 };
 use baukit_sim::{
@@ -155,7 +155,7 @@ impl Instance {
             let mut task = Context::from_waker(Waker::noop());
             if let Poll::Ready(result) = running.as_mut().poll(&mut task) {
                 *slot = None;
-                return result.map_err(|error| violation(&error));
+                return result.map(drop).map_err(|error| violation(&error));
             }
         }
         Ok(())
@@ -277,13 +277,13 @@ impl Simulation for KeyRotationSim {
 
 /// A request waits while a loop holds the ring. The operator gives up then and asks again later.
 fn poll_request(
-    mut request: Pin<Box<impl Future<Output = Result<(), ManagedKeyError>>>>,
+    mut request: Pin<Box<impl Future<Output = Result<RotationRequest, ManagedKeyError>>>>,
 ) -> Result<(), Violation> {
     const POLLS: usize = 3;
     for _ in 0..POLLS {
         let mut task = Context::from_waker(Waker::noop());
         if let Poll::Ready(result) = request.as_mut().poll(&mut task) {
-            return result.map_err(|error| violation(&error));
+            return result.map(drop).map_err(|error| violation(&error));
         }
     }
     Ok(())

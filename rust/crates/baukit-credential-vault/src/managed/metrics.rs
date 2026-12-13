@@ -8,6 +8,8 @@ use super::{KeyChangeKind, RingName};
 
 /// Gauge of the time since the ring's active key became active.
 pub const DATA_KEY_AGE_SECONDS: &str = "data_key_age_seconds";
+/// Gauge of the time since the current root key wraps the ring's data keys.
+pub const DATA_KEY_ROOT_KEY_AGE_SECONDS: &str = "data_key_root_key_age_seconds";
 /// Gauge of how long the most delayed step of the ring's rotation is past its due time.
 pub const DATA_KEY_ROTATION_OVERDUE_SECONDS: &str = "data_key_rotation_overdue_seconds";
 /// Gauge of the rows that each key version seals.
@@ -28,6 +30,11 @@ pub(crate) fn describe(ring: &RingName) {
         DATA_KEY_AGE_SECONDS,
         metrics::Unit::Seconds,
         "Time since the active data key of the ring became active"
+    );
+    metrics::describe_gauge!(
+        DATA_KEY_ROOT_KEY_AGE_SECONDS,
+        metrics::Unit::Seconds,
+        "Time since the current root key wraps the data keys of the ring"
     );
     metrics::describe_gauge!(
         DATA_KEY_ROTATION_OVERDUE_SECONDS,
@@ -54,6 +61,11 @@ pub(crate) fn describe(ring: &RingName) {
 pub(crate) fn age(ring: &RingName, active: Duration) {
     metrics::gauge!(DATA_KEY_AGE_SECONDS, "ring" => label(ring).as_label())
         .set(active.as_secs_f64());
+}
+
+pub(crate) fn root_key_age(ring: &RingName, age: Duration) {
+    metrics::gauge!(DATA_KEY_ROOT_KEY_AGE_SECONDS, "ring" => label(ring).as_label())
+        .set(age.as_secs_f64());
 }
 
 pub(crate) fn overdue(ring: &RingName, overdue: Duration) {

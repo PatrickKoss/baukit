@@ -10,6 +10,8 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
+import yaml
+
 E2E = Path(__file__).resolve().parent
 PLATFORM = E2E.parent
 REPO = PLATFORM.parent.parent
@@ -608,6 +610,7 @@ globalThis.ngx = {
   shared: {
     requests: {
       incr: (key, delta, init) => counts.set(key, (counts.get(key) ?? init) + delta).get(key),
+      get: key => counts.get(key),
       items: () => [...counts],
     },
   },
@@ -656,6 +659,16 @@ class EchoImageTests(unittest.TestCase):
         self.assertEqual(
             self.request_series("fail", "fail"), {'http_requests_total{status="500"}': 2}
         )
+
+    def test_fading_echo_passes_the_first_traffic_window_and_fails_within_the_second(self):
+        self.assertEqual(self.handlers("fading.conf"), {"/": "fade", "/metrics": "metrics"})
+        canary = yaml.safe_load((E2E / "tests/canary/values.yaml").read_text())["canary"]
+        self.assertNotIn("requestsPerSecond", canary["traffic"])
+        requests_per_window = int(canary["metrics"]["interval"].removesuffix("s"))
+        answers = self.answers(*["fade"] * requests_per_window * 2)
+        statuses = [answer["status"] for answer in answers]
+        self.assertEqual(set(statuses[:requests_per_window]), {200})
+        self.assertEqual(statuses[-1], 500)
 
 
 class SubnetTests(unittest.TestCase):

@@ -7,6 +7,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use baukit_audit::AuditError;
+use baukit_credential_vault::managed::ManagedKeyError;
 use baukit_http::ApiError;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -81,6 +82,10 @@ pub enum ErasureError {
     /// Durable job enqueue failed.
     #[error("erasure job store operation failed")]
     Jobs(#[from] baukit_jobs::StoreError),
+    /// The keys that hash subjects and idempotency keys did not load. No lookup ran, so this never
+    /// means that a subject is not fenced.
+    #[error("erasure hash keys are unavailable")]
+    HashKeys(#[from] ManagedKeyError),
     /// Invalid stored response.
     #[error("invalid erasure receipt")]
     Receipt(#[from] serde_json::Error),
@@ -101,6 +106,7 @@ impl ErasureError {
             Self::InvalidSubject => "invalid_subject",
             Self::Database(_) => "database",
             Self::Jobs(_) => "job_store",
+            Self::HashKeys(_) => "hash_keys",
             Self::Receipt(_) => "receipt",
             Self::Audit(_) => "audit",
             Self::OperationFailed => "operation_failed",

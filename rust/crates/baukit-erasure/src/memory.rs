@@ -4,15 +4,21 @@ use std::{
 };
 
 use baukit_audit::{AuditAction, AuditError, NoAuditEvents};
-use baukit_config::Secret;
 use baukit_core::clock::{Clock, SystemClock};
+use baukit_credential_vault::managed::{
+    KeyRotation, ManagedKeyError, MemoryKeyChangeLog, MemoryKeyRingStep, MemoryKeyRingStore,
+    ResealBatch, RingKeys, RootKey, SealedRows,
+};
 use baukit_jobs::{Job, JobLease, JobStatus, JobStore, MemoryJobStore, NewJob, StoreError};
 use jiff::Timestamp;
 use serde_json::Value;
 use tokio::sync::OwnedMutexGuard;
 use uuid::Uuid;
 
-use crate::hash::{KEY_DOMAIN, KeyRing, SUBJECT_DOMAIN};
+use crate::hash::{
+    ErasureHashKeys, KEY_DOMAIN, KeyedHash, SUBJECT_DOMAIN, active_hash, every_hash, lock_id,
+    on_request,
+};
 use crate::kernel::{FenceRow, fence_rejects};
 use crate::port::{ErasureAudit, ErasureStore, KeyReceipt, SagaStep};
 use crate::worker::recoverable_operation_id;
@@ -25,10 +31,10 @@ pub type MemoryErasureService<D, C = SystemClock> =
 /// Stored erasure rows without ids or times, which differ between runs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ErasureSnapshot {
-    /// `(subject hash, state)` per operation, sorted.
-    pub operations: Vec<(Vec<u8>, ErasureState)>,
-    /// Fenced subject hashes, sorted.
-    pub fences: Vec<Vec<u8>>,
+    /// `(subject hash, key version, state)` per operation, sorted.
+    pub operations: Vec<(Vec<u8>, i32, ErasureState)>,
+    /// `(subject hash, key version)` per fence, sorted.
+    pub fences: Vec<(Vec<u8>, i32)>,
 }
 
 /// One `erasure_operations` row.
@@ -37,6 +43,7 @@ struct Operation {
     id: Uuid,
     subject_hash: Vec<u8>,
     key_hash: Vec<u8>,
+    key_version: i32,
     state: ErasureState,
     response: Value,
     completed_at: Option<Timestamp>,
@@ -45,13 +52,24 @@ struct Operation {
 #[derive(Clone, Debug, Default)]
 struct Rows {
     operations: Vec<Operation>,
-    fences: BTreeMap<Vec<u8>, Timestamp>,
+    fences: BTreeMap<Vec<u8>, Fence>,
+}
+
+/// One `erasure_fences` row.
+#[derive(Clone, Copy, Debug)]
+struct Fence {
+    key_version: i32,
+    erased_at: Timestamp,
 }
 
 #[derive(Clone, Debug)]
 enum Write {
     Insert(Operation),
-    Fence(Vec<u8>, Timestamp),
+    Fence {
+        subject_hash: Vec<u8>,
+        replaces: Vec<Vec<u8>>,
+        fence: Fence,
+    },
     Complete {
         id: Uuid,
         at: Timestamp,
@@ -63,8 +81,13 @@ impl Rows {
     fn apply(&mut self, write: &Write) {
         match write {
             Write::Insert(operation) => self.operations.push(operation.clone()),
-            Write::Fence(subject_hash, at) => {
-                self.fences.insert(subject_hash.clone(), *at);
+            Write::Fence {
+                subject_hash,
+                replaces,
+                fence,
+            } => {
+                self.fences.retain(|hash, _| !replaces.contains(hash));
+                self.fences.insert(subject_hash.clone(), *fence);
             }
             Write::Complete { id, at, response } => {
                 if let Some(operation) = self.operations.iter_mut().find(|operation| {
@@ -111,24 +134,41 @@ impl Rows {
         true
     }
 
-    fn receipt(&self, key_hash: &[u8], subject_hash: &[u8]) -> Option<KeyReceipt> {
+    fn receipt(&self, key_hashes: &[Vec<u8>], subject_hashes: &[Vec<u8>]) -> Option<KeyReceipt> {
         self.operations
             .iter()
-            .find(|operation| operation.key_hash == key_hash)
+            .find(|operation| key_hashes.contains(&operation.key_hash))
             .map(|operation| KeyReceipt {
-                same_subject: operation.subject_hash == subject_hash,
+                same_subject: subject_hashes.contains(&operation.subject_hash),
                 response: operation.response.clone(),
             })
     }
 
-    fn fenced(&self, subject_hash: &[u8], authenticated_at: Option<Timestamp>) -> bool {
-        let fence = self.fences.get(subject_hash).map(|erased_at| FenceRow {
-            erased_at: micros(*erased_at),
-            unfinished_operation: self.operations.iter().any(|operation| {
-                operation.subject_hash == subject_hash && operation.state != ErasureState::Completed
-            }),
+    fn fenced(&self, subject_hashes: &[Vec<u8>], authenticated_at: Option<Timestamp>) -> bool {
+        let unfinished_operation = self.operations.iter().any(|operation| {
+            subject_hashes.contains(&operation.subject_hash)
+                && operation.state != ErasureState::Completed
         });
-        fence_rejects(fence, authenticated_at.map(micros))
+        subject_hashes
+            .iter()
+            .filter_map(|hash| self.fences.get(hash))
+            .any(|fence| {
+                let row = FenceRow {
+                    erased_at: micros(fence.erased_at),
+                    unfinished_operation,
+                };
+                fence_rejects(Some(row), authenticated_at.map(micros))
+            })
+    }
+
+    fn by_key_version(&self) -> BTreeMap<i32, u64> {
+        let operations = self.operations.iter().map(|row| row.key_version);
+        let fences = self.fences.values().map(|row| row.key_version);
+        let mut counts = BTreeMap::new();
+        for version in operations.chain(fences) {
+            *counts.entry(version).or_default() += 1;
+        }
+        counts
     }
 }
 
@@ -150,7 +190,7 @@ enum JobWrite {
 }
 
 type Commit = Box<dyn FnOnce() + Send>;
-type LockTable = HashMap<Vec<u8>, Arc<tokio::sync::Mutex<()>>>;
+type LockTable = HashMap<i64, Arc<tokio::sync::Mutex<()>>>;
 
 /// A memory unit of work: staged writes, the locks it holds, and product writes to run at
 /// commit.
@@ -158,7 +198,7 @@ pub struct MemoryUnitOfWork {
     writes: Vec<Write>,
     jobs: Vec<JobWrite>,
     on_commit: Vec<Commit>,
-    held: BTreeSet<Vec<u8>>,
+    held: BTreeSet<i64>,
     guards: Vec<OwnedMutexGuard<()>>,
 }
 
@@ -195,7 +235,9 @@ impl ErasureAudit<MemoryUnitOfWork> for NoAuditEvents {
 ///   pending operations whose identity job failed, for example when a claim swept an expired
 ///   final lease. [`Self::requeue_failed_at`] requeues a job and reopens its operation in one
 ///   step; a requeue on the [`MemoryJobStore`] itself leaves the operation failed.
-/// - One hash key, no rotation. Trace steps log their protocol span event only.
+/// - The hash keys live in a [`MemoryKeyRingStore`], whose foreign key does not know the erasure
+///   rows. [`Self::hash_key_rotation`] counts them, so it keeps a key that they name.
+/// - Trace steps log their protocol span event only.
 /// - Timestamps compare at microseconds, as PostgreSQL stores them.
 ///
 /// Clones share one set of rows, locks and jobs.
@@ -204,23 +246,58 @@ pub struct MemoryErasureStore<C = SystemClock> {
     rows: Arc<Mutex<Rows>>,
     locks: Arc<Mutex<LockTable>>,
     jobs: MemoryJobStore,
-    keys: KeyRing,
+    keys: ErasureHashKeys<MemoryKeyRingStore>,
     clock: C,
 }
 
 impl MemoryErasureStore {
-    /// An empty store whose identity jobs go to `jobs`.
-    ///
-    /// # Errors
-    ///
-    /// [`ErasureError::Configuration`] when `hash_key` is shorter than 32 bytes.
-    pub fn new(jobs: MemoryJobStore, hash_key: Secret<String>) -> Result<Self, ErasureError> {
-        Ok(Self {
+    /// An empty store whose identity jobs go to `jobs` and whose ring `keys` holds.
+    #[must_use]
+    pub fn new(jobs: MemoryJobStore, keys: ErasureHashKeys<MemoryKeyRingStore>) -> Self {
+        Self {
             rows: Arc::default(),
             locks: Arc::default(),
             jobs,
-            keys: KeyRing::new(hash_key, Vec::new())?,
+            keys,
             clock: SystemClock,
+        }
+    }
+}
+
+impl ErasureHashKeys<MemoryKeyRingStore> {
+    /// Keeps the ring in `store`.
+    ///
+    /// # Errors
+    ///
+    /// None in practice: the ring has a valid name.
+    pub fn in_memory(store: MemoryKeyRingStore, root: RootKey) -> Result<Self, ManagedKeyError> {
+        Self::on(store, root)
+    }
+}
+
+impl<C: Clock> SealedRows<MemoryKeyRingStep> for MemoryErasureStore<C> {
+    type Cursor = ();
+
+    const RESEALS: bool = false;
+
+    async fn count_by_version(
+        &self,
+        _step: &mut MemoryKeyRingStep,
+    ) -> Result<BTreeMap<i32, u64>, ManagedKeyError> {
+        Ok(self.committed().by_key_version())
+    }
+
+    async fn reseal(
+        &self,
+        _step: &mut MemoryKeyRingStep,
+        _keys: &RingKeys,
+        _after: Option<&()>,
+        _limit: u32,
+    ) -> Result<ResealBatch<()>, ManagedKeyError> {
+        Ok(ResealBatch {
+            resealed: 0,
+            unopenable: 0,
+            next: None,
         })
     }
 }
@@ -241,6 +318,41 @@ impl<C: Clock> MemoryErasureStore<C> {
     /// The job store the identity jobs go to.
     pub const fn jobs(&self) -> &MemoryJobStore {
         &self.jobs
+    }
+
+    /// The loop of [`ErasureHashKeys::rotation`] on the rows of this store. Call
+    /// [`KeyRotation::start`] before the first erasure.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`KeyRotation::new`].
+    pub fn hash_key_rotation(
+        &self,
+    ) -> Result<KeyRotation<MemoryKeyRingStore, Self, MemoryKeyChangeLog>, ManagedKeyError>
+    where
+        C: Clone,
+    {
+        KeyRotation::new(
+            self.keys.managed().clone(),
+            self.clone(),
+            MemoryKeyChangeLog,
+            on_request(),
+        )
+    }
+
+    /// The managed keys of the ring, for example to request a rotation.
+    #[must_use]
+    pub const fn hash_keys(&self) -> &ErasureHashKeys<MemoryKeyRingStore> {
+        &self.keys
+    }
+
+    /// The hash of `subject` under every key of the ring.
+    ///
+    /// # Errors
+    ///
+    /// [`ErasureError::HashKeys`] when the hash keys do not load.
+    pub fn subject_hashes(&self, subject: &str) -> Result<Vec<Vec<u8>>, ErasureError> {
+        Ok(every_hash(&self.opened_keys()?, SUBJECT_DOMAIN, subject))
     }
 
     /// Requeues failed jobs like [`MemoryJobStore::requeue_failed_at`] and returns the failed
@@ -269,20 +381,23 @@ impl<C: Clock> MemoryErasureStore<C> {
         Ok(requeued)
     }
 
-    /// The stored rows: every operation as `(subject hash, state)` and every fenced subject
-    /// hash, both sorted, in the shape `tests/adapter_vs_fake.rs` reads from PostgreSQL.
+    /// The stored rows: every operation and every fence, both sorted, in the shape `tests/adapter_vs_fake.rs` reads from PostgreSQL.
     #[must_use]
     pub fn snapshot(&self) -> ErasureSnapshot {
         let rows = self.committed();
-        let mut operations: Vec<(Vec<u8>, ErasureState)> = rows
+        let mut operations: Vec<(Vec<u8>, i32, ErasureState)> = rows
             .operations
             .iter()
-            .map(|operation| (operation.subject_hash.clone(), operation.state))
+            .map(|row| (row.subject_hash.clone(), row.key_version, row.state))
             .collect();
         operations.sort();
         ErasureSnapshot {
             operations,
-            fences: rows.fences.keys().cloned().collect(),
+            fences: rows
+                .fences
+                .iter()
+                .map(|(hash, fence)| (hash.clone(), fence.key_version))
+                .collect(),
         }
     }
 
@@ -306,27 +421,47 @@ impl<C: Clock> MemoryErasureStore<C> {
         rows
     }
 
-    async fn lock(&self, work: &mut MemoryUnitOfWork, hash: Vec<u8>) {
-        if work.held.contains(&hash) {
+    async fn lock(&self, work: &mut MemoryUnitOfWork, domain: &[u8], value: &str) {
+        let id = lock_id(domain, value);
+        if work.held.contains(&id) {
             return;
         }
         let lock = {
             let mut locks = self.locks.lock().unwrap_or_else(PoisonError::into_inner);
-            Arc::clone(locks.entry(hash.clone()).or_default())
+            Arc::clone(locks.entry(id).or_default())
         };
         work.guards.push(lock.lock_owned().await);
-        work.held.insert(hash);
+        work.held.insert(id);
     }
 
-    fn subject_hash(&self, subject: &str) -> Vec<u8> {
-        self.keys.hash(SUBJECT_DOMAIN, subject)
+    fn opened_keys(&self) -> Result<RingKeys, ErasureError> {
+        Ok(self.keys.managed().lookup_keys_now()?)
     }
 
-    fn receipt(&self, rows: &Rows, subject: &str, key: &str) -> Option<KeyReceipt> {
-        rows.receipt(
-            &self.keys.hash(KEY_DOMAIN, key),
-            &self.subject_hash(subject),
-        )
+    fn receipt(
+        &self,
+        rows: &Rows,
+        subject: &str,
+        key: &str,
+    ) -> Result<Option<KeyReceipt>, ErasureError> {
+        let keys = self.opened_keys()?;
+        Ok(rows.receipt(
+            &every_hash(&keys, KEY_DOMAIN, key),
+            &every_hash(&keys, SUBJECT_DOMAIN, subject),
+        ))
+    }
+
+    fn fenced(
+        &self,
+        rows: &Rows,
+        subject: &str,
+        authenticated_at: Option<Timestamp>,
+    ) -> Result<bool, ErasureError> {
+        let keys = self.opened_keys()?;
+        Ok(rows.fenced(
+            &every_hash(&keys, SUBJECT_DOMAIN, subject),
+            authenticated_at,
+        ))
     }
 }
 
@@ -376,7 +511,7 @@ impl<C: Clock> ErasureStore for MemoryErasureStore<C> {
     }
 
     async fn lock_key(&self, work: &mut MemoryUnitOfWork, key: &str) -> Result<(), ErasureError> {
-        self.lock(work, self.keys.hash(KEY_DOMAIN, key)).await;
+        self.lock(work, KEY_DOMAIN, key).await;
         Ok(())
     }
 
@@ -386,7 +521,7 @@ impl<C: Clock> ErasureStore for MemoryErasureStore<C> {
         subject: &str,
         key: &str,
     ) -> Result<Option<KeyReceipt>, ErasureError> {
-        Ok(self.receipt(&self.view(work), subject, key))
+        self.receipt(&self.view(work), subject, key)
     }
 
     async fn peek_receipt_for_key(
@@ -394,7 +529,7 @@ impl<C: Clock> ErasureStore for MemoryErasureStore<C> {
         subject: &str,
         key: &str,
     ) -> Result<Option<KeyReceipt>, ErasureError> {
-        Ok(self.receipt(&self.committed(), subject, key))
+        self.receipt(&self.committed(), subject, key)
     }
 
     async fn guard(
@@ -403,9 +538,8 @@ impl<C: Clock> ErasureStore for MemoryErasureStore<C> {
         subject: &str,
         authenticated_at: Option<Timestamp>,
     ) -> Result<(), ErasureError> {
-        let subject_hash = self.subject_hash(subject);
-        self.lock(work, subject_hash.clone()).await;
-        if self.view(work).fenced(&subject_hash, authenticated_at) {
+        self.lock(work, SUBJECT_DOMAIN, subject).await;
+        if self.fenced(&self.view(work), subject, authenticated_at)? {
             Err(ErasureError::ProfileErased)
         } else {
             Ok(())
@@ -417,9 +551,7 @@ impl<C: Clock> ErasureStore for MemoryErasureStore<C> {
         subject: &str,
         authenticated_at: Option<Timestamp>,
     ) -> Result<bool, ErasureError> {
-        Ok(self
-            .committed()
-            .fenced(&self.subject_hash(subject), authenticated_at))
+        self.fenced(&self.committed(), subject, authenticated_at)
     }
 
     async fn record_operation(
@@ -429,18 +561,25 @@ impl<C: Clock> ErasureStore for MemoryErasureStore<C> {
         key: &str,
         outcome: &ErasureOutcome,
     ) -> Result<(), ErasureError> {
-        let subject_hash = self.subject_hash(subject);
-        let insert = Write::Insert(Operation {
+        let keys = self.opened_keys()?;
+        let KeyedHash { version, bytes } = active_hash(&keys, SUBJECT_DOMAIN, subject)?;
+        work.writes.push(Write::Insert(Operation {
             id: outcome.operation_id,
-            subject_hash: subject_hash.clone(),
-            key_hash: self.keys.hash(KEY_DOMAIN, key),
+            subject_hash: bytes.clone(),
+            key_hash: active_hash(&keys, KEY_DOMAIN, key)?.bytes,
+            key_version: version,
             state: ErasureState::Pending,
             response: serde_json::to_value(outcome)?,
             completed_at: None,
+        }));
+        work.writes.push(Write::Fence {
+            subject_hash: bytes,
+            replaces: every_hash(&keys, SUBJECT_DOMAIN, subject),
+            fence: Fence {
+                key_version: version,
+                erased_at: self.clock.now(),
+            },
         });
-        work.writes.push(insert);
-        work.writes
-            .push(Write::Fence(subject_hash, self.clock.now()));
         Ok(())
     }
 
@@ -486,13 +625,13 @@ impl<C: Clock> ErasureStore for MemoryErasureStore<C> {
         subject: &str,
         operation_id: Uuid,
     ) -> Result<Option<ErasureOutcome>, ErasureError> {
-        let subject_hash = self.subject_hash(subject);
+        let subject_hashes = self.subject_hashes(subject)?;
         let response = self
             .committed()
             .operations
             .iter()
             .find(|operation| {
-                operation.id == operation_id && operation.subject_hash == subject_hash
+                operation.id == operation_id && subject_hashes.contains(&operation.subject_hash)
             })
             .map(|operation| operation.response.clone());
         Ok(response.map(serde_json::from_value).transpose()?)

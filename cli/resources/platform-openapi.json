@@ -43,7 +43,65 @@
     "requestBody": {
       "content": {
         "application/json": {
-          "schema": {}
+          "schema": {
+            "additionalProperties": false,
+            "description": "An event envelope of at most 16384 bytes.",
+            "properties": {
+              "eventId": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[^\\s\\u0000](?:[^\\u0000]*[^\\s\\u0000])?$",
+                "type": "string"
+              },
+              "occurredAt": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?Z$",
+                "type": "string"
+              },
+              "payload": {
+                "additionalProperties": true,
+                "maxProperties": 32,
+                "propertyNames": {
+                  "pattern": "^[a-z][a-zA-Z0-9]{0,63}$",
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "schemaVersion": {
+                "enum": [
+                  1
+                ],
+                "type": "integer"
+              },
+              "sourceApp": {
+                "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+                "type": "string"
+              },
+              "traceparent": {
+                "pattern": "^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$",
+                "type": "string"
+              },
+              "type": {
+                "pattern": "^[a-z][a-z0-9_]{0,31}(?:\\.[a-z][a-z0-9_]{0,31}){2}$",
+                "type": "string"
+              },
+              "userId": {
+                "maxLength": 255,
+                "minLength": 1,
+                "pattern": "^[^\\s\\u0000](?:[^\\u0000]*[^\\s\\u0000])?$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "eventId",
+              "type",
+              "userId",
+              "occurredAt",
+              "sourceApp",
+              "schemaVersion",
+              "payload"
+            ],
+            "type": "object"
+          }
         }
       },
       "required": true

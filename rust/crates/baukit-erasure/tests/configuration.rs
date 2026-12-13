@@ -1,7 +1,7 @@
 #![cfg(test)]
-use baukit_config::Secret;
 use baukit_erasure::{
-    ErasureError, ErasureService, IdentityRetention, NoAccountDeleter, PostgresErasureStore,
+    ErasureError, ErasureHashKeys, ErasureService, IdentityRetention, NoAccountDeleter,
+    PostgresErasureStore, test_support::test_root_key,
 };
 use baukit_test::FakeIdentityAccountDeleter;
 use std::{error::Error, sync::Arc, time::Duration};
@@ -9,10 +9,8 @@ use std::{error::Error, sync::Arc, time::Duration};
 #[tokio::test]
 async fn only_delete_mode_requires_provider_configuration() -> Result<(), Box<dyn Error>> {
     let pool = sqlx::postgres::PgPoolOptions::new().connect_lazy("postgres://localhost/unused")?;
-    let store = PostgresErasureStore::new(
-        pool,
-        Secret::new("test-key-with-at-least-32-bytes-of-entropy".into()),
-    )?;
+    let keys = ErasureHashKeys::new(pool.clone(), test_root_key())?;
+    let store = PostgresErasureStore::new(pool, keys);
     assert!(
         ErasureService::new(store.clone(), IdentityRetention::<NoAccountDeleter>::Retain).is_ok()
     );
@@ -54,10 +52,8 @@ async fn only_delete_mode_requires_provider_configuration() -> Result<(), Box<dy
 async fn preflight_validates_key_before_subject_without_database_access()
 -> Result<(), Box<dyn Error>> {
     let pool = sqlx::postgres::PgPoolOptions::new().connect_lazy("postgres://localhost/unused")?;
-    let store = PostgresErasureStore::new(
-        pool,
-        Secret::new("test-key-with-at-least-32-bytes-of-entropy".into()),
-    )?;
+    let keys = ErasureHashKeys::new(pool.clone(), test_root_key())?;
+    let store = PostgresErasureStore::new(pool, keys);
     let service = ErasureService::new(store, IdentityRetention::<NoAccountDeleter>::Retain)?;
     for subject in ["alice", ""] {
         for key in [

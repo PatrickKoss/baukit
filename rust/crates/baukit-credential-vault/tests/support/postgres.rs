@@ -7,7 +7,7 @@ use baukit_credential_vault::{
         RowWriteError, SealedRows,
     },
 };
-use baukit_test::PostgresTestContainer;
+use baukit_test::{PostgresTestContainer, PostgresTestOptions};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -34,8 +34,14 @@ const COUNT_SQL: &str =
 
 /// A migrated database with one table that a ring seals.
 pub async fn postgres() -> Result<(PostgresTestContainer, PgPool), TestError> {
+    postgres_with(PostgresTestOptions::new()).await
+}
+
+pub async fn postgres_with(
+    options: PostgresTestOptions,
+) -> Result<(PostgresTestContainer, PgPool), TestError> {
     let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
-    let fixture = baukit_test::start_postgres_with_migrations(migrations).await?;
+    let fixture = options.with_migrations(migrations).start().await?;
     let pool = PgPool::connect(fixture.connection_url()).await?;
     sqlx::query(TABLE_SQL).execute(&pool).await?;
     Ok((fixture, pool))
@@ -106,14 +112,7 @@ impl SealedRows<PostgresKeyRingStep> for PostgresRows {
         &self,
         step: &mut PostgresKeyRingStep,
     ) -> Result<BTreeMap<i32, u64>, ManagedKeyError> {
-        let counts: Vec<(i32, i64)> = sqlx::query_as(COUNT_SQL)
-            .bind(self.ring.as_str())
-            .fetch_all(step.connection())
-            .await?;
-        Ok(counts
-            .into_iter()
-            .map(|(version, rows)| (version, rows.unsigned_abs()))
-            .collect())
+        step.count_rows(COUNT_SQL).await
     }
 
     async fn reseal(

@@ -29,7 +29,7 @@ trace-validation = [
 
 # `MemoryErasureStore`, an in-memory `ErasureStore` held equal to PostgreSQL by
 # `tests/adapter_vs_fake.rs`.
-test-support = ["baukit-jobs/test-support"]
+test-support = ["baukit-credential-vault/test-support", "baukit-jobs/test-support"]
 
 [dependencies]
 metrics.workspace = true
@@ -38,6 +38,7 @@ baukit-audit = { workspace = true, features = ["postgres"] }
 baukit-auth = { workspace = true, features = ["client-auth"], optional = true }
 baukit-config.workspace = true
 baukit-core.workspace = true
+baukit-credential-vault = { workspace = true, features = ["managed-keys"] }
 baukit-egress = { workspace = true, optional = true }
 baukit-http.workspace = true
 baukit-jobs.workspace = true

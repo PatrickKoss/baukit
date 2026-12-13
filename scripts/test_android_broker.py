@@ -261,6 +261,7 @@ class GateOwnedLeaseTests(BrokerTestCase):
                 "--log-dir",
                 str(self.root / "gate-logs"),
             ],
+            cwd=self.root,
             env={
                 **self.environment,
                 "PYTHONPATH": str(PROCESS_RUNNER),

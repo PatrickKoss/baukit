@@ -7,6 +7,14 @@ use crate::rust_paths::{Imports, limiting_helpers, limiting_wrapper};
 
 use super::{CheckContext, Finding, Rule, relative, walk};
 
+mod access_probes;
+mod credentials;
+mod dockerfile;
+mod image_cargo;
+mod yaml_tree;
+
+use credentials::Credentials;
+
 const NAME: &str = "security";
 const SERVE_CALL: &str = "axum::serve(";
 const CONNECT_INFO: &str = "into_make_service_with_connect_info";
@@ -32,6 +40,8 @@ const TEST_MODULE: &str = "#[cfg(test)]";
 
 /// Production wiring the composed API depends on: client IPs reach the limiter, every merged
 /// router is rate limited, the ops port stays inside the cluster and CORS origins are strict.
+/// Manifests mount secrets as files, image builds keep Cargo's settings, and a product with
+/// sign-in runs the access probes.
 pub struct Security;
 
 impl Rule for Security {
@@ -41,13 +51,20 @@ impl Rule for Security {
 
     fn run(&self, context: &CheckContext<'_>) -> Result<Vec<Finding>> {
         let mut findings = Vec::new();
+        let mut credentials = Credentials::default();
         for path in walk::files(context.root, is_candidate)? {
             let Some(text) = walk::read_text(&path)? else {
                 continue;
             };
             let shown = relative(context.root, &path);
             findings.extend(check_file(&path, &shown, &text));
+            if image_cargo::is_dockerfile(&path) {
+                findings.extend(image_cargo::findings(context.root, &shown, &text));
+            }
+            credentials.read(&path, &shown, &text);
         }
+        findings.extend(credentials.into_findings(&context.config.security));
+        findings.extend(access_probes::findings(context.root)?);
         Ok(findings)
     }
 }
@@ -56,7 +73,7 @@ fn is_candidate(path: &Path) -> bool {
     matches!(
         path.extension().and_then(|ext| ext.to_str()),
         Some("rs" | "yaml" | "yml" | "toml")
-    )
+    ) || image_cargo::is_dockerfile(path)
 }
 
 fn check_file(path: &Path, shown: &str, text: &str) -> Vec<Finding> {

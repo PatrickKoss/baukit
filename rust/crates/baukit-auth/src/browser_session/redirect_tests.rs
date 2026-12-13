@@ -1,7 +1,5 @@
 use std::time::Duration;
 
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-use baukit_credential_vault::CredentialCipher;
 use baukit_http::HttpOptions;
 
 use super::{
@@ -13,13 +11,6 @@ type TestResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;
 
 const ORIGIN: &str = "http://localhost:5573";
 
-fn cipher() -> Result<CredentialCipher, Box<dyn std::error::Error + Send + Sync>> {
-    Ok(CredentialCipher::parse(&format!(
-        "1:{}",
-        STANDARD.encode([9_u8; 32])
-    ))?)
-}
-
 fn config(
     redirect_uri: &str,
 ) -> Result<BrowserSessionConfig, Box<dyn std::error::Error + Send + Sync>> {
@@ -28,7 +19,6 @@ fn config(
         "web",
         "acme-session",
         "http://localhost:8080",
-        cipher()?,
     )?
     .with_insecure_local_cookie(true)
     .with_redirect_uris([redirect_uri]))
@@ -39,7 +29,6 @@ fn settings(
 ) -> Result<SessionSettings, Box<dyn std::error::Error + Send + Sync>> {
     let config = config(redirect_uri)?;
     Ok(SessionSettings {
-        cipher: config.cipher,
         redirect_uris: config.redirect_uris,
         idle_timeout: Duration::from_secs(60),
         absolute_timeout: Duration::from_secs(120),

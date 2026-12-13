@@ -98,6 +98,7 @@ record_id = { category = "identifier", personal = false }
 secret_hash = { category = "credential", personal = true }
 family_id = { category = "identifier", personal = false }
 subject = { category = "user-id", personal = true }
+ring = { category = "operational", personal = false }
 key_version = { category = "operational", personal = false }
 refresh_token = { category = "credential", personal = true }
 id_token = { category = "credential", personal = true }
@@ -122,6 +123,8 @@ export = { exempt = "holds no data about a living account" }
 id = { category = "identifier", personal = false }
 subject_hash = { category = "pseudonymous", personal = true }
 key_hash = { category = "pseudonymous", personal = true }
+ring = { category = "operational", personal = false }
+key_version = { category = "operational", personal = false }
 state = { category = "operational", personal = false }
 response = { category = "operational", personal = false }
 completed_at = { category = "operational", personal = false }
@@ -136,7 +139,29 @@ export = { exempt = "holds no data about a living account" }
 
 [tables.erasure_fences.columns]
 subject_hash = { category = "pseudonymous", personal = true }
+ring = { category = "operational", personal = false }
+key_version = { category = "operational", personal = false }
 erased_at = { category = "operational", personal = false }
+
+[tables.baukit_key_rings]
+purpose = "operations"
+retention = "for the life of the deployment; one row per ring of data keys"
+
+[tables.baukit_key_rings.columns]
+ring = { category = "operational", personal = false }
+rotation_requested = { category = "operational", personal = false }
+root_key_since = { category = "operational", personal = false }
+
+[tables.baukit_data_keys]
+purpose = "operations"
+retention = "until no row names the key, at least 24 hours after it was replaced; erasure hashes keep their key for as long as they exist"
+
+[tables.baukit_data_keys.columns]
+ring = { category = "operational", personal = false }
+version = { category = "operational", personal = false }
+state = { category = "operational", personal = false }
+wrapped_key = { category = "operational", personal = false }
+state_changed_at = { category = "operational", personal = false }
 
 [tables.baukit_audit_heads]
 purpose = "audit"

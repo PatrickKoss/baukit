@@ -51,10 +51,10 @@ pub mod metric_names;
 #[cfg(feature = "platform")]
 pub mod platform;
 pub mod ports;
-#[cfg(all(test, feature = "runtime"))]
-mod record_tests;
+#[cfg(all(test, feature = "http", feature = "delivery", feature = "jobs"))]
+mod rotation_tests;
 #[cfg(feature = "runtime")]
-mod secret_cipher;
+mod secrets;
 pub mod services;
 
 pub use domain::SUITE_JOB_TYPES;
@@ -85,6 +85,28 @@ pub const SUITE_DELIVERY_PROBES_MIGRATION_SQL: &str =
 #[cfg(feature = "postgres")]
 pub const SUITE_VALIDATE_LINK_CHECKS_MIGRATION_SQL: &str =
     include_str!("../migrations/007_suite_validate_link_checks.sql");
+/// Copy after `SUITE_VALIDATE_LINK_CHECKS_MIGRATION_SQL` and after `DATA_KEYS_MIGRATION_SQL` of
+/// baukit-credential-vault. It ties each sealed secret to the managed data key that sealed it.
+#[cfg(feature = "postgres")]
+pub const SUITE_DATA_KEYS_MIGRATION_SQL: &str =
+    include_str!("../migrations/008_suite_data_keys.sql");
+/// Copy after `SUITE_DATA_KEYS_MIGRATION_SQL`. It validates the constraints that migration adds
+/// `NOT VALID`.
+#[cfg(feature = "postgres")]
+pub const SUITE_DATA_KEYS_VALIDATE_MIGRATION_SQL: &str =
+    include_str!("../migrations/009_suite_data_keys_validate.sql");
+/// Copy after `SUITE_DATA_KEYS_VALIDATE_MIGRATION_SQL`, outside a transaction.
+#[cfg(feature = "postgres")]
+pub const SUITE_LINK_DATA_KEY_INDEX_MIGRATION_SQL: &str =
+    include_str!("../migrations/010_suite_link_data_key_index.sql");
+/// Copy after `SUITE_LINK_DATA_KEY_INDEX_MIGRATION_SQL`, outside a transaction.
+#[cfg(feature = "postgres")]
+pub const SUITE_REQUEST_VERIFIER_DATA_KEY_INDEX_MIGRATION_SQL: &str =
+    include_str!("../migrations/011_suite_request_verifier_data_key_index.sql");
+/// Copy after `SUITE_REQUEST_VERIFIER_DATA_KEY_INDEX_MIGRATION_SQL`, outside a transaction.
+#[cfg(feature = "postgres")]
+pub const SUITE_REQUEST_SECRET_DATA_KEY_INDEX_MIGRATION_SQL: &str =
+    include_str!("../migrations/012_suite_request_secret_data_key_index.sql");
 
 // Compiles the README's examples so they cannot drift from the API.
 #[doc = include_str!("../README.md")]

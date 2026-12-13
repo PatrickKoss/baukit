@@ -550,14 +550,18 @@ fn generate_gitops_deploys_the_web_image_only_for_web_products() -> anyhow::Resu
                 "testing/kustomization.yaml",
                 "  - backing/redis-dedicated\n".to_owned(),
             ),
-            (
-                "production/runtime-secret.enc.yaml",
-                format!("name: {app}-browser-session\n"),
-            ),
         ];
         for (path, needle) in expectations {
             let contents = fs::read_to_string(gitops.join(path))?;
             assert_eq!(contents.contains(&needle), web, "{app} {path}: {needle}");
+        }
+        for environment in ["testing", "production"] {
+            let secrets =
+                fs::read_to_string(gitops.join(environment).join("runtime-secret.enc.yaml"))?;
+            assert!(
+                secrets.contains(&format!("name: {app}-data-keys\n")),
+                "{app} {environment}: {secrets}"
+            );
         }
         let release = fs::read_to_string(root.join("scripts/release.sh"))?;
         assert_eq!(

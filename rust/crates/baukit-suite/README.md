@@ -63,7 +63,7 @@ Use `default-features = false` in domain and ports crates.
 
 Ports that name `PgConnection` require `postgres`. Other ports and serde types
 keep their existing paths without features. `SuiteConfig::validate_for` requires
-`runtime` because it accepts a credential cipher. `SuiteConfig::registry` and
+`runtime` because it accepts managed data keys. `SuiteConfig::registry` and
 ordinary configuration validation work without features.
 
 Enable `http`, `jobs` and `delivery` for the supplied production adapters.
@@ -85,7 +85,8 @@ port implementations and catalog constants:
 ```rust
 # use std::sync::Arc;
 # use axum::Router;
-# use baukit_credential_vault::CredentialVaultConfig;
+# use baukit_config::LiveSecret;
+# use baukit_credential_vault::managed::{ManagedKeys, PostgresKeyRingStore, RingName, RootKey};
 # use baukit_erasure::ProductErasure;
 # use baukit_jobs::PostgresJobStore;
 # use baukit_ratelimit::SharedRateLimitStore;
@@ -104,7 +105,7 @@ port implementations and catalog constants:
 # const APP_ID: &str = "alpha";
 # const PEERS_JSON: &str = include_str!("../../../fixtures/suite-events/v1/peers.json");
 # const CATALOG_JSON: &str = include_str!("../../../fixtures/suite-events/v1/catalog.json");
-# struct Config { credential_vault: CredentialVaultConfig, suite: SuiteConfig }
+# struct Config { root_key: LiveSecret, previous_root_key: LiveSecret, suite: SuiteConfig }
 # struct ProductSuiteIdentitySource;
 # impl ProductSuiteIdentitySource { fn new(_pool: PgPool) -> Self { Self } }
 # impl SuiteIdentitySource for ProductSuiteIdentitySource {
@@ -177,8 +178,9 @@ port implementations and catalog constants:
 #     limiter: SharedRateLimitStore,
 #     job_store: PostgresJobStore,
 # ) -> Result<(), Box<dyn std::error::Error>> {
-let cipher = config.credential_vault.cipher()?;
-let settings = SuiteSettings::new(APP_ID, PEERS_JSON, CATALOG_JSON, &config.suite, cipher)?;
+let root = RootKey::with_previous(config.root_key, config.previous_root_key)?;
+let keys = ManagedKeys::new(PostgresKeyRingStore::new(pool.clone()), RingName::new("suite")?, root);
+let settings = SuiteSettings::new(APP_ID, PEERS_JSON, CATALOG_JSON, &config.suite, Some(keys))?;
 let suite = PostgresSuite::builder(pool.clone(), settings, limiter)
     .identity(Arc::new(ProductSuiteIdentitySource::new(pool.clone())))
     .replay(Arc::new(ProductSuiteReplaySource))
@@ -204,7 +206,7 @@ running. A product that builds its own config for `suite.worker_with` should
 start from `default_worker_config()` or set `max_per_key` the same way. The key
 needs `baukit-jobs` migration 0006.
 
-`build` validates `SuiteConfig` and fails without a cipher when peers are configured.
+`build` validates `SuiteConfig` and fails without data keys when peers are configured.
 `share_xp(false)` overrides the configuration for
 products that never emit XP. An applier that needs the outbox goes to
 `suite.module_with(applier)` after the repository exists. Wrap `suite.module()` or
@@ -223,6 +225,18 @@ limit)` is the only other way to mount the suite routes.
 
 See [hosted authorize pages](../../../docs/platform/suite-events.md#hosted-authorize-pages)
 for per-peer URL settings, validation, builders and deployment requirements.
+
+## Data keys
+
+Managed data keys of `baukit-credential-vault` seal the link secrets and the PKCE verifiers. Each
+row names the ring and the version of its key, and a foreign key stops PostgreSQL from deleting a
+key that a row still uses. Compose a `KeyRotation` with `SuiteSecretRows`, call `start` before the
+product serves requests, and supervise `run` and `run_refresh` with clones of the `ManagedKeys` that
+the suite gets. The rotation seals every row of an older key again in batches and skips locked rows
+until the next pass.
+
+A write whose key is gone seals its secret again with the current key. A read whose key is gone
+reads the row again. So an instance with an old cache loses nothing.
 
 ## Product contracts
 
@@ -264,14 +278,18 @@ Implement identity lookup and history reads on the
 provided connection so neither acquires another connection during that transaction.
 
 Use `SuiteConfig` as the product's `suite` configuration section. Call
-`validate_for` with the embedded peers and credential cipher at startup. Provide
+`validate_for` with the embedded peers and the managed data keys at startup. Provide
 a `baukit_ratelimit::SharedRateLimitStore` or any other `RateLimitStore`; use Redis
 for multiple processes.
 
 Copy `SUITE_MIGRATION_SQL`, `SUITE_RUNTIME_MIGRATION_SQL`,
 `SUITE_LOCK_ORDER_MIGRATION_SQL`, `SUITE_RECORD_IDS_MIGRATION_SQL`,
 `SUITE_DELIVERY_PROBES_MIGRATION_SQL` and `SUITE_VALIDATE_LINK_CHECKS_MIGRATION_SQL`
-after the jobs migrations for products adding suite tables. Products that already
+after the jobs migrations for products adding suite tables. Then copy `DATA_KEYS_MIGRATION_SQL`
+of `baukit-credential-vault`, unless the product has it already, `SUITE_DATA_KEYS_MIGRATION_SQL`,
+`SUITE_DATA_KEYS_VALIDATE_MIGRATION_SQL`, `SUITE_LINK_DATA_KEY_INDEX_MIGRATION_SQL`,
+`SUITE_REQUEST_VERIFIER_DATA_KEY_INDEX_MIGRATION_SQL` and
+`SUITE_REQUEST_SECRET_DATA_KEY_INDEX_MIGRATION_SQL`. Products that already
 applied `003` add `006_suite_delivery_probes.sql` and `007_suite_validate_link_checks.sql`
 as new migrations. It drops the failed-job trigger and `suite_failed_delivery_jobs`,
 and schedules a probe one hour out for links that are already disabled. Keep applied

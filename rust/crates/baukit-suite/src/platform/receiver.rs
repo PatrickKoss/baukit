@@ -110,7 +110,7 @@ pub struct PlatformOpenApi;
     operation_id = "platform_inbound",
     summary = "Receive a signed hub event",
     description = "Authenticates raw JSON using the X-Suite signature headers. Duplicate and unknown events are acknowledged. Unavailable handlers or storage return 503 for retry.",
-    request_body(content = serde_json::Value, content_type = "application/json"),
+    request_body(content = inline(inbound_schema::InboundEvent), content_type = "application/json"),
     params(
         ("x-suite-source" = String, Header, description = "Configured hub source"),
         ("x-suite-timestamp" = String, Header, description = "Canonical Unix seconds within 300 seconds"),

@@ -4,6 +4,8 @@ All notable changes to `baukit-events` are documented here.
 
 ## [Unreleased]
 
+- An `eventId` with a NUL character is `event_id_invalid`, and a `userId` with one is `EventShapeError::UserId`. PostgreSQL cannot store either, so a receiver answered 503 and the sender retried an event that could never pass.
+
 ## [0.44.0] - 2026-12-12
 
 ## [0.43.2] - 2026-12-12

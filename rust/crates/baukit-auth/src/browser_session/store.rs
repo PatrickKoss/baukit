@@ -1,30 +1,34 @@
 use std::fmt;
 
+use baukit_credential_vault::managed::{
+    KeyRingStore, ManagedKeys, PostgresKeyRingStore, RingName, RowWriteError,
+};
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
-use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
+use sqlx::{Acquire as _, PgExecutor, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
-/// One row of `baukit_auth_browser_sessions`. Token columns hold sealed bytes.
-/// Debug output redacts the secret hash and every token column.
+use super::crypto::SealedTokens;
+
+/// The foreign key of the sealed tokens to their data key.
+const FOREIGN_KEY: &str = "baukit_auth_browser_sessions_data_key";
+
+/// One row of `baukit_auth_browser_sessions`.
+/// Debug output redacts the secret hash and the sealed tokens.
 #[derive(Clone)]
 pub struct SessionRow {
     pub(crate) id: Uuid,
     pub(crate) secret_hash: Vec<u8>,
     pub(crate) family_id: Uuid,
     pub(crate) subject: String,
-    pub(crate) key_version: i32,
-    /// Vault v2 record id; `None` for rows sealed field by field before it existed.
-    pub(crate) record_id: Option<Uuid>,
-    pub(crate) refresh_token: Vec<u8>,
-    pub(crate) id_token: Option<Vec<u8>>,
+    /// `None` once the row was rotated or revoked, so that it keeps no data key alive.
+    pub(crate) tokens: Option<SealedTokens>,
     pub(crate) created_at: Timestamp,
     pub(crate) last_used_at: Timestamp,
     pub(crate) idle_expires_at: Timestamp,
     pub(crate) absolute_expires_at: Timestamp,
     pub(crate) revoked_at: Option<Timestamp>,
     pub(crate) rotated_to: Option<Uuid>,
-    pub(crate) grace_access_token: Option<Vec<u8>>,
     pub(crate) grace_expires_at: Option<Timestamp>,
     pub(crate) grace_until: Option<Timestamp>,
 }
@@ -37,20 +41,13 @@ impl fmt::Debug for SessionRow {
             .field("secret_hash", &"[REDACTED]")
             .field("family_id", &self.family_id)
             .field("subject", &self.subject)
-            .field("key_version", &self.key_version)
-            .field("record_id", &self.record_id)
-            .field("refresh_token", &"[REDACTED]")
-            .field("id_token", &self.id_token.as_ref().map(|_| "[REDACTED]"))
+            .field("tokens", &self.tokens.as_ref().map(|_| "[REDACTED]"))
             .field("created_at", &self.created_at)
             .field("last_used_at", &self.last_used_at)
             .field("idle_expires_at", &self.idle_expires_at)
             .field("absolute_expires_at", &self.absolute_expires_at)
             .field("revoked_at", &self.revoked_at)
             .field("rotated_to", &self.rotated_to)
-            .field(
-                "grace_access_token",
-                &self.grace_access_token.as_ref().map(|_| "[REDACTED]"),
-            )
             .field("grace_expires_at", &self.grace_expires_at)
             .field("grace_until", &self.grace_until)
             .finish()
@@ -59,15 +56,25 @@ impl fmt::Debug for SessionRow {
 
 /// Session persistence port. Every operation runs inside one transaction.
 pub trait SessionStore: Send + Sync + 'static {
+    /// The store of the ring that seals the rows.
+    type Keys: KeyRingStore + 'static;
     /// The open transaction `begin` returns.
     type Transaction: SessionTransaction;
+
+    /// The keys of the ring that seals the rows.
+    fn keys(&self) -> &ManagedKeys<Self::Keys>;
 
     /// Opens a transaction.
     fn begin(&self) -> impl Future<Output = Result<Self::Transaction, sqlx::Error>> + Send;
 }
 
 impl<S: SessionStore + ?Sized> SessionStore for std::sync::Arc<S> {
+    type Keys = S::Keys;
     type Transaction = S::Transaction;
+
+    fn keys(&self) -> &ManagedKeys<Self::Keys> {
+        S::keys(self)
+    }
 
     fn begin(&self) -> impl Future<Output = Result<Self::Transaction, sqlx::Error>> + Send {
         S::begin(self)
@@ -81,16 +88,19 @@ pub trait SessionTransaction: Send {
         &mut self,
         id: Uuid,
     ) -> impl Future<Output = Result<Option<SessionRow>, sqlx::Error>> + Send;
-    /// Inserts a new row.
-    fn insert(&mut self, row: &SessionRow) -> impl Future<Output = Result<(), sqlx::Error>> + Send;
-    /// Points a row at its successor.
+    /// Inserts a new row. A refused data key leaves the transaction usable.
+    fn insert(
+        &mut self,
+        row: &SessionRow,
+    ) -> impl Future<Output = Result<(), RowWriteError>> + Send;
+    /// Points a row at its successor and drops its tokens.
     fn mark_rotated(
         &mut self,
         id: Uuid,
         successor: Uuid,
         now: Timestamp,
     ) -> impl Future<Output = Result<(), sqlx::Error>> + Send;
-    /// Revokes every live row of a family.
+    /// Revokes every live row of a family and drops their tokens.
     fn revoke_family(
         &mut self,
         family_id: Uuid,
@@ -111,29 +121,39 @@ pub trait SessionTransaction: Send {
 }
 
 /// PostgreSQL adapter over `baukit_auth_browser_sessions`.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct PostgresSessionStore {
     pool: PgPool,
+    keys: ManagedKeys<PostgresKeyRingStore>,
 }
 
 impl PostgresSessionStore {
-    pub(crate) const fn new(pool: PgPool) -> Self {
-        Self { pool }
+    pub(crate) const fn new(pool: PgPool, keys: ManagedKeys<PostgresKeyRingStore>) -> Self {
+        Self { pool, keys }
     }
 }
 
 impl SessionStore for PostgresSessionStore {
+    type Keys = PostgresKeyRingStore;
     type Transaction = PostgresSessionTransaction;
+
+    fn keys(&self) -> &ManagedKeys<PostgresKeyRingStore> {
+        &self.keys
+    }
 
     async fn begin(&self) -> Result<PostgresSessionTransaction, sqlx::Error> {
         let transaction = self.pool.begin().await?;
-        Ok(PostgresSessionTransaction { transaction })
+        Ok(PostgresSessionTransaction {
+            transaction,
+            ring: self.keys.ring().clone(),
+        })
     }
 }
 
 /// An open transaction of [`PostgresSessionStore`].
 pub struct PostgresSessionTransaction {
     transaction: Transaction<'static, Postgres>,
+    ring: RingName,
 }
 
 macro_rules! columns {
@@ -150,9 +170,9 @@ struct StoredRow {
     secret_hash: Vec<u8>,
     family_id: Uuid,
     subject: String,
-    key_version: i32,
+    key_version: Option<i32>,
     record_id: Option<Uuid>,
-    refresh_token: Vec<u8>,
+    refresh_token: Option<Vec<u8>>,
     id_token: Option<Vec<u8>>,
     created_at: SqlTimestamp,
     last_used_at: SqlTimestamp,
@@ -167,26 +187,45 @@ struct StoredRow {
 
 impl From<StoredRow> for SessionRow {
     fn from(row: StoredRow) -> Self {
+        let tokens = sealed_tokens(
+            row.key_version,
+            row.record_id,
+            row.refresh_token,
+            row.id_token,
+            row.grace_access_token,
+        );
         Self {
             id: row.id,
             secret_hash: row.secret_hash,
             family_id: row.family_id,
             subject: row.subject,
-            key_version: row.key_version,
-            record_id: row.record_id,
-            refresh_token: row.refresh_token,
-            id_token: row.id_token,
+            tokens,
             created_at: row.created_at.to_jiff(),
             last_used_at: row.last_used_at.to_jiff(),
             idle_expires_at: row.idle_expires_at.to_jiff(),
             absolute_expires_at: row.absolute_expires_at.to_jiff(),
             revoked_at: row.revoked_at.map(SqlTimestamp::to_jiff),
             rotated_to: row.rotated_to,
-            grace_access_token: row.grace_access_token,
             grace_expires_at: row.grace_expires_at.map(SqlTimestamp::to_jiff),
             grace_until: row.grace_until.map(SqlTimestamp::to_jiff),
         }
     }
+}
+
+fn sealed_tokens(
+    key_version: Option<i32>,
+    record_id: Option<Uuid>,
+    refresh_token: Option<Vec<u8>>,
+    id_token: Option<Vec<u8>>,
+    grace_access_token: Option<Vec<u8>>,
+) -> Option<SealedTokens> {
+    Some(SealedTokens {
+        key_version: key_version?,
+        record_id: record_id?,
+        refresh_token: refresh_token?,
+        id_token,
+        grace_access_token,
+    })
 }
 
 impl SessionTransaction for PostgresSessionTransaction {
@@ -202,32 +241,38 @@ impl SessionTransaction for PostgresSessionTransaction {
         Ok(row.map(SessionRow::from))
     }
 
-    async fn insert(&mut self, row: &SessionRow) -> Result<(), sqlx::Error> {
+    async fn insert(&mut self, row: &SessionRow) -> Result<(), RowWriteError> {
+        let refused = |error| RowWriteError::from_database(error, FOREIGN_KEY);
+        let tokens = row.tokens.as_ref();
+        let mut savepoint = self.transaction.begin().await.map_err(refused)?;
         sqlx::query(concat!(
             "INSERT INTO baukit_auth_browser_sessions (",
             columns!(),
-            ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)"
+            ", ring) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
+             $16, $17, $18)"
         ))
         .bind(row.id)
         .bind(&row.secret_hash)
         .bind(row.family_id)
         .bind(&row.subject)
-        .bind(row.key_version)
-        .bind(row.record_id)
-        .bind(&row.refresh_token)
-        .bind(row.id_token.as_ref())
+        .bind(tokens.map(|tokens| tokens.key_version))
+        .bind(tokens.map(|tokens| tokens.record_id))
+        .bind(tokens.map(|tokens| tokens.refresh_token.as_slice()))
+        .bind(tokens.and_then(|tokens| tokens.id_token.as_deref()))
         .bind(row.created_at.to_sqlx())
         .bind(row.last_used_at.to_sqlx())
         .bind(row.idle_expires_at.to_sqlx())
         .bind(row.absolute_expires_at.to_sqlx())
         .bind(row.revoked_at.map(ToSqlx::to_sqlx))
         .bind(row.rotated_to)
-        .bind(row.grace_access_token.as_ref())
+        .bind(tokens.and_then(|tokens| tokens.grace_access_token.as_deref()))
         .bind(row.grace_expires_at.map(ToSqlx::to_sqlx))
         .bind(row.grace_until.map(ToSqlx::to_sqlx))
-        .execute(&mut *self.transaction)
-        .await?;
-        Ok(())
+        .bind(tokens.map(|_| self.ring.as_str()))
+        .execute(&mut *savepoint)
+        .await
+        .map_err(refused)?;
+        savepoint.commit().await.map_err(refused)
     }
 
     async fn mark_rotated(
@@ -239,6 +284,8 @@ impl SessionTransaction for PostgresSessionTransaction {
         sqlx::query(
             "UPDATE baukit_auth_browser_sessions
                  SET rotated_to = $2, last_used_at = $3,
+                     ring = NULL, key_version = NULL, record_id = NULL,
+                     refresh_token = NULL, id_token = NULL,
                      grace_access_token = NULL, grace_expires_at = NULL, grace_until = NULL
                  WHERE id = $1",
         )
@@ -254,6 +301,8 @@ impl SessionTransaction for PostgresSessionTransaction {
         sqlx::query(
             "UPDATE baukit_auth_browser_sessions
                  SET revoked_at = $2,
+                     ring = NULL, key_version = NULL, record_id = NULL,
+                     refresh_token = NULL, id_token = NULL,
                      grace_access_token = NULL, grace_expires_at = NULL, grace_until = NULL
                  WHERE family_id = $1 AND revoked_at IS NULL",
         )
@@ -355,7 +404,7 @@ mod tests {
     use jiff::Timestamp;
     use uuid::Uuid;
 
-    use super::SessionRow;
+    use super::{SealedTokens, SessionRow};
 
     #[test]
     fn debug_redacts_hash_and_token_columns() {
@@ -365,17 +414,19 @@ mod tests {
             secret_hash: b"hash-bytes-xyz".to_vec(),
             family_id: Uuid::nil(),
             subject: "user-1".to_owned(),
-            key_version: 1,
-            record_id: None,
-            refresh_token: b"refresh-bytes-xyz".to_vec(),
-            id_token: Some(b"id-bytes-xyz".to_vec()),
+            tokens: Some(SealedTokens {
+                key_version: 1,
+                record_id: Uuid::nil(),
+                refresh_token: b"refresh-bytes-xyz".to_vec(),
+                id_token: Some(b"id-bytes-xyz".to_vec()),
+                grace_access_token: Some(b"grace-bytes-xyz".to_vec()),
+            }),
             created_at: now,
             last_used_at: now,
             idle_expires_at: now,
             absolute_expires_at: now,
             revoked_at: None,
             rotated_to: None,
-            grace_access_token: Some(b"grace-bytes-xyz".to_vec()),
             grace_expires_at: None,
             grace_until: None,
         };
@@ -384,7 +435,7 @@ mod tests {
 
         for secret in [
             row.secret_hash.as_slice(),
-            row.refresh_token.as_slice(),
+            b"refresh-bytes-xyz".as_slice(),
             b"id-bytes-xyz".as_slice(),
             b"grace-bytes-xyz".as_slice(),
         ] {

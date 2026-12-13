@@ -125,6 +125,19 @@ mod tests {
         assert_eq!(Item::new(id, "owner", " "), Err(DomainError::EmptyName));
         Ok(())
     }
+
+    #[test]
+    fn item_names_with_a_nul_character_are_invalid() {
+        for name in ["\0", "a\0b", " a\0 "] {
+            assert!(matches!(
+                Item::new(Uuid::nil(), "owner", name),
+                Err(DomainError::Limit(limits::LimitError::NulCharacter {
+                    field: "item.name",
+                    ..
+                }))
+            ));
+        }
+    }
 }
 {% if context.quality_strict %}
 #[cfg(kani)]

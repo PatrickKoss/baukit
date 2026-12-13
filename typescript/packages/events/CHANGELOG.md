@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `eventId` and `userId` with a NUL character are invalid, as in `baukit-events`.
+
 ## 0.44.0
 
 ### Minor Changes

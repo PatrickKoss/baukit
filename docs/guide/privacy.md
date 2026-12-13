@@ -19,8 +19,9 @@ A product generated with `--auth` already uses `baukit-erasure`. The template wi
   with `IdentityRetention::Delete`. It picks `KeycloakAccountDeleter`,
   `ClerkAccountDeleter` or `WorkOsAccountDeleter` from the auth provider. The auth guide says
   [how to rotate their credentials](auth.md#authenticate-to-the-provider-and-rotate-the-credential).
-- `register_identity_provider_readiness`, which reports
-  `ErasureService::probe_identity_provider` as the `identity_provider` readiness check.
+- `register_identity_provider_readiness`, which runs `ErasureService::probe_identity_provider` every 15
+  seconds. The `identity_provider` readiness check passes after the first success, and the
+  `identity_provider_probe` diagnostic shows the last result.
 - the request guard in `templates/backend/backend/crates/__app__-api/src/lib.rs`, which
   calls `reject_fenced_subject` and wraps the request in `with_write_fence`.
 - migrations `0004_identity_erasure_jobs.sql`, `0005_identity_erasure.sql` and
@@ -53,7 +54,7 @@ anything. Build composite subjects with a space, `|` or `#`, never a newline.
 
 The service enqueues an `identity.account.delete` job (`IDENTITY_DELETE_JOB_TYPE`) in the
 erasure transaction and tries the provider once after commit. The template uses 3 seconds
-and 12 attempts. Keep the timeout short, because the call holds a job row lock and a pool
+and 100 attempts. Keep the timeout short, because the call holds a job row lock and a pool
 connection. Register `IdentityDeletionHandler` with a `WorkerRunner`, and alert on failed
 operations. When the provider is unavailable, including an open `keycloak-admin` circuit, the
 deleter returns `IdentityDeletionError::Unavailable` and the worker defers the job instead of
@@ -99,9 +100,11 @@ tables to its `seed` and `rows` and to both `ProductErasure` implementations. To
 existing product to the port, see
 [the migration guide](../migrations/erasure-store-port.md).
 
-Keep the subject hash key in `baukit_config::Secret<String>`, with at least 32 random
-bytes, stable across deployments. To rotate it, build the store with
-`PostgresErasureStore::with_retired_keys` and call `rehash_subjects`.
+The store hashes subjects and idempotency keys with the managed keys of the ring
+`erasure_hashes`. Build `ErasureHashKeys` with the root key and start its rotation before
+the first request. It rotates only on request, with `POST /admin/keys/rotate`. An old key
+stays until no fence and no operation names it. See
+[the crate README](../../rust/crates/baukit-erasure/README.md#hash-keys).
 
 ## Erase on the client
 
@@ -126,7 +129,7 @@ The steps:
 1. Implement `DataSubjectProduct` against your tables. `resolve` maps normalized
    identifiers to internal subject IDs. `erase` deletes the owned records on the supplied
    connection and does not commit.
-2. Build an `ErasureService` with the same erasure hash key the self-service erasure uses.
+2. Build an `ErasureService` with the same `ErasureHashKeys` the self-service erasure uses.
 3. Build a `DataSubjectConfig` with `DataSubjectConfig::new(service, allowed_client_ids,
    identifier_types, signer, hash_key, erasure)`. Load the `ReceiptSigner` with
    `from_pkcs8_pem` or `from_pkcs8_der` from secret configuration.
@@ -183,13 +186,16 @@ in `after`. For privacy, the order is:
 
 1. `baukit-jobs`, `0001` to `0004`. `0001_erasure.sql` adds a trigger on `job_outbox`.
 2. `baukit-erasure`, `0001_erasure.sql` (`POSTGRES_MIGRATION_SQL`) and
-   `0002_erasure_reonboarding.sql` (`POSTGRES_REONBOARDING_MIGRATION_SQL`).
+   `0002_erasure_reonboarding.sql` (`POSTGRES_REONBOARDING_MIGRATION_SQL`) to
+   `0005_erasure_hash_keys.sql` (`POSTGRES_HASH_KEYS_MIGRATION_SQL`). `0005` references the
+   tables of `baukit-credential-vault`'s `0001_baukit_data_keys.sql`, so that comes first.
 3. `baukit-data-subject`, `0001_data_subject.sql` (`POSTGRES_MIGRATION_SQL`) and
    `0002_data_subject_exports.sql` (`POSTGRES_EXPORTS_MIGRATION_SQL`). `0001` adds a
    trigger to `job_outbox` and references `erasure_operations`. Apply both files even for an
    erasure-only product.
 
-`baukit-erasure` and `baukit-data-subject` both list `after = ["baukit-jobs"]`. Apply
+`baukit-erasure` lists `baukit-jobs` and `baukit-credential-vault` under `after`, and
+`baukit-data-subject` lists `baukit-jobs`. Apply
 `baukit-erasure` before `baukit-data-subject`, because the data subject SQL references
 the erasure tables. Grant the application role access to `data_subject_operations` and
 `data_subject_export_parts`. A role with column privileges also needs

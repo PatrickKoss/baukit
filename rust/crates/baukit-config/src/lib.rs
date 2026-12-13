@@ -443,6 +443,7 @@ pub struct ConfigLoader {
     local_file: Option<PathBuf>,
     dotenv_file: Option<PathBuf>,
     environment_collections: BTreeSet<String>,
+    allowed_outside_local: BTreeMap<String, String>,
     secrets_dir: Option<PathBuf>,
 }
 
@@ -464,6 +465,7 @@ impl ConfigLoader {
             local_file: Some(PathBuf::from(DEFAULT_LOCAL_FILE)),
             dotenv_file: Some(PathBuf::from(DEFAULT_DOTENV_FILE)),
             environment_collections: BTreeSet::from(["http.cors_allowed_origins".to_owned()]),
+            allowed_outside_local: BTreeMap::new(),
             secrets_dir: None,
         })
     }
@@ -524,6 +526,23 @@ impl ConfigLoader {
         self
     }
 
+    /// Accepts an `allow_` setting that is true in staging and production.
+    ///
+    /// A setting whose name starts with `allow_` turns a check off. Outside the local
+    /// environment, loading fails when one is true. `path` is the configuration path, such as
+    /// `auth.allow_missing_azp`, and `reason` says why a deployment may run with it. A blank
+    /// reason is refused.
+    #[must_use]
+    pub fn allow_outside_local(
+        mut self,
+        path: impl Into<String>,
+        reason: impl Into<String>,
+    ) -> Self {
+        self.allowed_outside_local
+            .insert(path.into().to_lowercase(), reason.into());
+        self
+    }
+
     /// Loads, deserializes, and validates a standard configuration plus product fields.
     ///
     /// The serialized `T::default()` is the lowest source, below the local file
@@ -552,7 +571,8 @@ impl ConfigLoader {
     /// parsed, [`LoadError::ProductDefaults`] when `T::default()` does not
     /// serialize or writes the same key twice, [`LoadError::Configuration`] when a secret file cannot be read, the sources cannot be merged or
     /// do not deserialize into the standard or product fields, and
-    /// [`LoadError::Validation`] when the loaded configuration fails validation.
+    /// [`LoadError::Validation`] when the loaded configuration fails validation, or when an
+    /// `allow_` setting is true outside local without [`ConfigLoader::allow_outside_local`].
     pub fn load<T>(&self) -> Result<BaukitConfig<T>, LoadError>
     where
         T: Default + Validate + serde::Serialize + serde::de::DeserializeOwned,
@@ -746,7 +766,11 @@ mod http;
 mod layers;
 mod live_secret;
 mod product_defaults;
+mod relaxation;
 mod reload;
+/// Checks of a product's configuration for its test suite.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 
 use layers::Layers;
 use secret_files::SecretsDirectory;

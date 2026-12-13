@@ -1407,13 +1407,17 @@ This file is the coordinated vulnerability disclosure policy. When you publish i
 more than a year ahead, and when `Contact` is missing. Run `baukit check security-txt --update` to
 set `Expires` 364 days ahead in every `security.txt`, then commit and deploy.
 
-=== 380 backend/.cargo/mutants.toml
+=== 736 backend/.cargo/mutants.toml
 # cargo-mutants settings for the backend workspace. scripts/mutants.py runs it: `make mutants-diff`
 # and the gate's mutants step on the branch diff, `make mutants` and the nightly workflow on all of it.
 # Every exclude_re or exclude_globs entry needs a `# reason` and counts against
 # `[mutants] max-excludes` in baukit-check.toml.
 test_tool = "nextest"
 timeout_multiplier = 3.0
+# A mutant faces every test of `make test`: the ignored ones too, and those of other crates, because
+# the PostgreSQL tests of the adapter crate belong to the binary crate. `test_workspace` would leave
+# the unmutated run, which sets the timeout, with the tests of the mutated crate alone.
+additional_cargo_test_args = ["--workspace", "--run-ignored=all"]
 
 === 101 backend/.config/nextest.toml
 [[profile.default.overrides]]
@@ -1610,7 +1614,7 @@ serde_json.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
 
-=== 2395 backend/crates/snapshot-app-bin/Cargo.toml
+=== 2478 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -1647,8 +1651,10 @@ uuid.workspace = true
 
 [dev-dependencies]
 jiff.workspace = true
+baukit-config = { workspace = true, features = ["test-support"] }
 baukit-sim.workspace = true
 baukit-test = { workspace = true, features = ["observability", "sqlx-postgres", "test-support"] }
+insta = "1.49.0"
 proptest = "1.12.0"
 serde_json.workspace = true
 tempfile = "3.27.0"
@@ -2115,144 +2121,6 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
-
-=== 4085 backend/crates/snapshot-app-domain/src/lib.rs
-use std::num::NonZeroUsize;
-
-use serde::{Deserialize, Serialize};
-use thiserror::Error;
-use uuid::Uuid;
-
-pub mod limits;
-
-/// Rows a sync pull returns when the client names no page size.
-pub const DEFAULT_PULL_LIMIT: NonZeroUsize = NonZeroUsize::MIN.saturating_add(99);
-/// The largest page a client may ask for.
-pub const MAX_PULL_LIMIT: NonZeroUsize = NonZeroUsize::MIN.saturating_add(499);
-
-/// The page size of a sync pull, or `None` when the client asks for no rows or too many.
-#[must_use]
-pub fn pull_limit(requested: Option<usize>) -> Option<NonZeroUsize> {
-    let Some(requested) = requested else {
-        return Some(DEFAULT_PULL_LIMIT);
-    };
-    NonZeroUsize::new(requested).filter(|limit| *limit <= MAX_PULL_LIMIT)
-}
-
-/// The `(revision, id)` position a sync pull resumes after.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct SyncCursor {
-    pub revision: i64,
-    pub id: Uuid,
-}
-
-impl SyncCursor {
-    /// A cursor that skips every row of `revision`, as a client that stored only a revision sends.
-    #[must_use]
-    pub const fn after_revision(revision: i64) -> Self {
-        Self {
-            revision,
-            id: Uuid::max(),
-        }
-    }
-}
-
-/// One sync pull: resume after `after`, carry the resync pass horizon, return at most `limit` rows.
-/// `device` names the pulling device; the cursor belongs to it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ItemPull {
-    pub after: SyncCursor,
-    pub horizon_revision: Option<i64>,
-    pub limit: NonZeroUsize,
-    pub device: Option<Uuid>,
-}
-
-/// An item's state at `revision`. `name` is `None` for a deleted item.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ItemChange {
-    pub id: Uuid,
-    pub revision: i64,
-    pub name: Option<String>,
-}
-
-/// One page of changes, in `(revision, id)` order.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ItemPullPage {
-    pub changes: Vec<ItemChange>,
-    pub next: SyncCursor,
-    pub more: bool,
-    pub horizon_revision: Option<i64>,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct Item {
-    pub id: Uuid,
-    pub owner_id: String,
-    pub name: String,
-}
-
-impl Item {
-    pub fn new(
-        id: Uuid,
-        owner_id: impl Into<String>,
-        name: impl Into<String>,
-    ) -> Result<Self, DomainError> {
-        let name = name.into();
-        let name = name.trim();
-        if name.is_empty() {
-            return Err(DomainError::EmptyName);
-        }
-        limits::check_text("item.name", name)?;
-        Ok(Self {
-            id,
-            owner_id: owner_id.into(),
-            name: name.to_owned(),
-        })
-    }
-}
-
-#[derive(Clone, Debug, Error, Eq, PartialEq)]
-pub enum DomainError {
-    #[error("item name must not be empty")]
-    EmptyName,
-    #[error(transparent)]
-    Limit(#[from] limits::LimitError),
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn item_normalizes_its_name() -> Result<(), DomainError> {
-        let id = Uuid::nil();
-        assert_eq!(Item::new(id, "owner", "  first  ")?.name, "first");
-        assert_eq!(Item::new(id, "owner", " "), Err(DomainError::EmptyName));
-        Ok(())
-    }
-}
-
-#[cfg(kani)]
-mod proofs {
-    use super::*;
-
-    /// K-01: a pull returns 1 to `MAX_PULL_LIMIT` rows, and exactly what the client asked for.
-    /// Bounds: none, loop-free code over every `Option<usize>`.
-    /// Guards: snapshot_app_domain::pull_limit
-    /// Mutant: crates/snapshot-app-domain/src/lib.rs: `*limit <= MAX_PULL_LIMIT` -> `*limit < MAX_PULL_LIMIT`
-    #[kani::proof]
-    fn pull_limit_stays_in_range() {
-        let requested: Option<usize> = kani::any();
-        let limit = pull_limit(requested);
-        kani::cover!(requested.is_some() && limit.is_some());
-        kani::cover!(limit.is_none());
-        match (requested, limit) {
-            (None, limit) => assert!(limit == Some(DEFAULT_PULL_LIMIT)),
-            (Some(rows), Some(limit)) => assert!(rows == limit.get() && limit <= MAX_PULL_LIMIT),
-            (Some(rows), None) => assert!(rows == 0 || rows > MAX_PULL_LIMIT.get()),
-        }
-    }
-}
 
 === 300 backend/crates/snapshot-app-ports/Cargo.toml
 [package]
@@ -2876,16 +2744,48 @@ async fn status_from(local: &str, server: SocketAddr) -> Result<u16, Box<dyn Err
     Ok(status.parse()?)
 }
 
-=== 206 backend/tests/composed/main.rs
+=== 227 backend/tests/composed/main.rs
 mod client_telemetry;
 mod layer_coverage;
 mod limiter_socket;
 #[path = "../support/openapi_responses.rs"]
 mod openapi_responses;
+mod operator_routes;
 #[path = "../support/ports.rs"]
 mod ports;
 mod router_proptest;
 mod support;
+
+=== 881 backend/tests/composed/operator_routes.rs
+use std::{
+    error::Error,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+};
+
+use axum::{
+    Router,
+    http::{Method, StatusCode},
+};
+use baukit_ops::log_level::LOG_LEVEL_PATH;
+
+use crate::support::{self, Quota};
+
+const PEER: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 40_000);
+
+async fn assert_absent(api: &Router, method: Method, path: &str) -> Result<(), Box<dyn Error>> {
+    let request = support::request(method, path, PEER, Some("Bearer any-token"), Vec::new())?;
+    let reply = support::send(api, request).await?;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND, "{path}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_public_api_serves_no_operator_route() -> Result<(), Box<dyn Error>> {
+    let composed = support::compose(&Quota::GENEROUS)?;
+    let api = &composed.api.router;
+    assert_absent(api, Method::PUT, LOG_LEVEL_PATH).await?;
+    Ok(())
+}
 
 === 2892 backend/tests/composed/router_proptest.rs
 use std::{error::Error, net::SocketAddr};
@@ -2978,129 +2878,6 @@ fn random_requests_fail_closed_without_server_errors() -> Result<(), Box<dyn Err
         })
         .map_err(|error| error.to_string())?;
     Ok(())
-}
-
-=== 3705 backend/tests/config_loader.rs
-use std::{
-    error::Error,
-    ffi::OsStr,
-    fs::File,
-    io::{Read, Seek, SeekFrom},
-    process::{Command, ExitStatus, Stdio},
-    sync::mpsc,
-    thread,
-    time::Duration,
-};
-
-use baukit_config::Environment;
-
-use snapshot_app_bin::{ProductConfig, config_loader};
-
-const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
-const CHILD_MODE: &str = "BAUKIT_CONFIG_LOADER_TEST_MODE";
-const ENV_PREFIX: &str = "SNAPSHOT_APP";
-const ORIGINS: &str = r#"["https://app.example.com", "http://127.0.0.1:5173"]"#;
-
-#[test]
-fn parses_json_array_environment_values() -> Result<(), Box<dyn Error>> {
-    if let Ok(mode) = std::env::var(CHILD_MODE) {
-        let config = config_loader(Environment::Staging)?
-            .without_local_file()
-            .without_dotenv()
-            .load::<ProductConfig>()?;
-        let origins = if mode == "empty" {
-            Vec::new()
-        } else {
-            vec!["https://app.example.com", "http://127.0.0.1:5173"]
-        };
-        assert_eq!(config.http.cors_allowed_origins, origins);
-        return Ok(());
-    }
-
-    for mode in ["empty", "populated"] {
-        let output = configured_command(std::env::current_exe()?, mode)
-            .args([
-                "--exact",
-                "parses_json_array_environment_values",
-                "--nocapture",
-            ])
-            .run_bounded()?;
-        assert!(
-            output.status.success(),
-            "configuration subprocess failed: {}",
-            String::from_utf8_lossy(&output.stderr),
-        );
-    }
-    Ok(())
-}
-
-struct CommandOutput {
-    status: ExitStatus,
-    stderr: Vec<u8>,
-}
-
-trait RunBounded {
-    fn run_bounded(&mut self) -> Result<CommandOutput, Box<dyn Error>>;
-}
-
-impl RunBounded for Command {
-    fn run_bounded(&mut self) -> Result<CommandOutput, Box<dyn Error>> {
-        let mut stderr = tempfile::tempfile()?;
-        let mut child = self
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(stderr.try_clone()?)
-            .spawn()?;
-        let pid = child.id();
-        let (sender, receiver) = mpsc::channel();
-        thread::spawn(move || sender.send(child.wait()));
-        let status = match receiver.recv_timeout(COMMAND_TIMEOUT) {
-            Ok(status) => status?,
-            Err(_) => {
-                let state = process_state(pid);
-                Command::new("kill")
-                    .args(["-KILL", &pid.to_string()])
-                    .status()?;
-                receiver.recv()??;
-                return Err(format!(
-                    "{self:?} ran longer than {COMMAND_TIMEOUT:?}; child state: {state}"
-                )
-                .into());
-            }
-        };
-        Ok(CommandOutput {
-            status,
-            stderr: read_all(&mut stderr)?,
-        })
-    }
-}
-
-fn process_state(pid: u32) -> String {
-    let read = |name: &str| std::fs::read_to_string(format!("/proc/{pid}/{name}")).ok();
-    let status = read("status").unwrap_or_default();
-    let state = status.lines().find(|line| line.starts_with("State:"));
-    format!(
-        "{} wchan={}",
-        state.unwrap_or("unknown"),
-        read("wchan").unwrap_or_default()
-    )
-}
-
-fn read_all(file: &mut File) -> Result<Vec<u8>, Box<dyn Error>> {
-    file.seek(SeekFrom::Start(0))?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
-    Ok(bytes)
-}
-
-fn configured_command(executable: impl AsRef<OsStr>, mode: &str) -> Command {
-    let mut command = Command::new(executable);
-    let origins = if mode == "empty" { "[]" } else { ORIGINS };
-    command
-        .env_clear()
-        .env(CHILD_MODE, mode)
-        .env(format!("{ENV_PREFIX}__HTTP__CORS_ALLOWED_ORIGINS"), origins);
-    command
 }
 
 === 4093 backend/tests/database_credentials.rs
@@ -3234,6 +3011,123 @@ fn openapi_names_are_camel_case() {
     let document = openapi_document();
     baukit_test::assert_openapi_camel_case(&document, STANDARD_DEFINED_NAMES);
 }
+
+=== 1331 backend/tests/snapshots/config_loader__effective_changes.snap
+---
+source: tests/config_loader.rs
+expression: config.changes
+---
+# local
+
+## empty sections that change nothing
+
+[http]
+[ops]
+[rate_limit]
+[rate_limit.identity]
+[rate_limit.ip]
+[telemetry]
+[telemetry.resource]
+[shutdown]
+[startup]
+[flags]
+
+## empty [database]
+
+- database = None
++ database = DatabaseConfig
++ database.url = [redacted]
++ database.credentials = Url
++ database.listen_url = None
++ database.max_connections = 10
++ database.min_connections = 1
++ database.acquire_timeout = 5s
++ database.statement_timeout = 29s
++ database.lock_timeout = 5s
++ database.idle_in_transaction_session_timeout = 60s
++ database.max_lifetime = 1800s
++ database.idle_timeout = 600s
+
+## empty [database.credentials]
+
+fails to load: failed to load configuration: missing configuration field "database.credentials.method"
+
+## empty [rate_limit.redis_credentials]
+
+fails to load: failed to load configuration: missing configuration field "rate_limit.redis_credentials.method"
+
+# staging, compared with local
+
+- environment = Local
+- http.hsts_max_age = None
++ environment = Staging
++ http.hsts_max_age = 31536000s
+
+Empty sections change the same as in local.
+
+# production, compared with local
+
+- environment = Local
+- http.hsts_max_age = None
++ environment = Production
++ http.hsts_max_age = 31536000s
+
+Empty sections change the same as in local.
+
+=== 1537 backend/tests/snapshots/config_loader__effective_settings.snap
+---
+source: tests/config_loader.rs
+expression: config.settings
+---
+environment = Local
+http = HttpConfig
+http.bind_address = 0.0.0.0
+http.port = 8080
+http.request_timeout = 30s
+http.body_size_limit = 2097152
+http.concurrency_limit = 1024
+http.cors_allowed_origins = []
+http.hsts_max_age = None
+ops = OpsConfig
+ops.bind_address = 0.0.0.0
+ops.port = 9090
+ops.admin_token = None
+database = None
+rate_limit = RateLimitConfig
+rate_limit.redis_url = [redacted]
+rate_limit.redis_credentials = Url
+rate_limit.redis_ca_file = None
+rate_limit.identity = RateLimitScopeConfig
+rate_limit.identity.enabled = true
+rate_limit.identity.requests_per_period = 60
+rate_limit.identity.period = 60s
+rate_limit.identity.burst = 10
+rate_limit.ip = RateLimitScopeConfig
+rate_limit.ip.enabled = true
+rate_limit.ip.requests_per_period = 6000
+rate_limit.ip.period = 60s
+rate_limit.ip.burst = 500
+rate_limit.fail_mode = Open
+rate_limit.trusted_proxy_hops = 0
+rate_limit.ipv6_prefix_len = 64
+rate_limit.key_prefix = "rl:"
+rate_limit.redis_key_namespace = ""
+telemetry = TelemetryConfig
+telemetry.otlp_endpoint = None
+telemetry.trace_sampling_ratio = 1.0
+telemetry.log_format = Auto
+telemetry.resource = TelemetryResourceConfig
+telemetry.resource.service_name = None
+telemetry.resource.service_version = None
+telemetry.resource.service_commit = None
+telemetry.resource.product = None
+shutdown = ShutdownConfig
+shutdown.drain_timeout = 35s
+startup = StartupConfig
+startup.budget = 60s
+product = ProductConfig
+product.flags = FlagsConfig
+product.flags.ofrep_url = None
 
 === 1671 backend/tests/support/failing.rs
 use uuid::Uuid;
@@ -3613,7 +3507,7 @@ metric-prefix = "snapshot_app_"
 # `baukit check runbooks`: every alert has a runbook here, and each runbook has a tagged triage block.
 runbooks = "docs/runbooks"
 
-=== 1430 baukit.toml
+=== 1491 baukit.toml
 schema_version = 1
 template_version = "0.44.0"
 
@@ -3634,6 +3528,10 @@ shared = []
 [quality.gate_budget_minutes]
 full = 10
 affected = 5
+
+[quality.mutants_budget_seconds]
+first_run = 300
+later = 60
 
 [quality.cache]
 never = ["secret-scan", "osv", "cargo-deny", "migrations", "ts-duplicates"]
@@ -4845,7 +4743,7 @@ increase(db_pool_acquire_timeouts_total{product="snapshot-app", environment="<en
 
 Page the snapshot-app owner if the ratio stays above 5% for 15 minutes after a rollback.
 
-=== 2847 docs/runbooks/canary-aborted.md
+=== 3168 docs/runbooks/canary-aborted.md
 # Canary aborted
 
 No alert links this page. Use it when Flagger rolled a canary back: the Canary shows `Failed`, the
@@ -4892,6 +4790,11 @@ error-percent` or `Rolling back <release>-api failed checks threshold reached 5`
 that the release is bad. Check the ServiceMonitor before you blame the code, and whether anything
 sends requests to the canary. The chart's `canary.traffic.enabled` does, and the log of
 `<release>-loadtester` shows how the canary answered.
+
+`pre-rollout check traffic-before-rollout failed` means the canary answered at least one of the
+loadtester's requests with something other than 2xx, or refused it. Users got no request to this
+revision. The loadtester's log lists the status codes. `canary.traffic.path` must exist on the API and
+answer without a login.
 
 ## Fix
 
@@ -9522,100 +9425,6 @@ fi
 
 [ "$failures" -eq 0 ]
 
-=== 3402 scripts/mutants.test.py
-#!/usr/bin/env python3
-
-import importlib.util
-import shutil
-import sys
-import tempfile
-import unittest
-from pathlib import Path
-
-sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).parent))
-SPEC = importlib.util.spec_from_file_location("mutants", Path(__file__).with_name("mutants.py"))
-mutants = importlib.util.module_from_spec(SPEC)
-sys.modules[SPEC.name] = mutants
-SPEC.loader.exec_module(mutants)
-
-
-def outcome(summary: str, file: str, line: int = 3, seconds: float = 2.0) -> dict:
-    return {
-        "summary": summary,
-        "scenario": {
-            "Mutant": {"file": file, "name": f"mutant in {file}", "span": {"start": {"line": line}}}
-        },
-        "phase_results": [{"duration": seconds}],
-    }
-
-
-class BudgetTest(unittest.TestCase):
-    def test_no_timing_defers(self) -> None:
-        self.assertEqual(
-            mutants.deferral(4, mutants.estimate_seconds(4, {}), 60),
-            "no timing from a full run yet",
-        )
-
-    def test_estimate_over_budget_defers_and_under_runs(self) -> None:
-        timing = {"seconds_per_mutant": 20.0}
-        self.assertIn("over 60 s", mutants.deferral(4, mutants.estimate_seconds(4, timing), 60))
-        self.assertIsNone(mutants.deferral(3, mutants.estimate_seconds(3, timing), 60))
-
-    def test_seconds_per_mutant_skips_the_baseline(self) -> None:
-        outcomes = {
-            "outcomes": [
-                {"scenario": "Baseline", "phase_results": [{"duration": 100}]},
-                outcome("CaughtMutant", "a.rs", seconds=4),
-                outcome("MissedMutant", "a.rs", seconds=2),
-            ]
-        }
-        self.assertEqual(mutants.seconds_per_mutant(outcomes), (3.0, 2))
-
-
-class SurvivorPolicyTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.root = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.root)
-
-    def write(self, relative: str, text: str) -> None:
-        path = self.root / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
-
-    def test_survivor_in_a_kernel_fails(self) -> None:
-        self.write("backend/crates/app-domain/src/kernels/fees.rs", "pub fn fee() {}\n")
-        found = mutants.survivors(
-            {"outcomes": [outcome("MissedMutant", "crates/app-domain/src/kernels/fees.rs")]}
-        )
-        self.assertEqual(mutants.report(found, self.root), 1)
-
-    def test_survivor_in_a_file_with_a_kani_proof_fails(self) -> None:
-        self.write("backend/crates/app-domain/src/limits.rs", "#[kani::proof]\nfn check() {}\n")
-        found = mutants.survivors(
-            {"outcomes": [outcome("MissedMutant", "crates/app-domain/src/limits.rs")]}
-        )
-        self.assertEqual(mutants.report(found, self.root), 1)
-
-    def test_other_survivors_and_timeouts_pass(self) -> None:
-        self.write("backend/crates/app-api/src/routes.rs", "pub fn route() {}\n")
-        found = mutants.survivors(
-            {
-                "outcomes": [
-                    outcome("MissedMutant", "crates/app-api/src/routes.rs"),
-                    outcome("Timeout", "crates/app-domain/src/kernels/fees.rs"),
-                ]
-            }
-        )
-        self.assertEqual(
-            [survivor.path for survivor in found], ["backend/crates/app-api/src/routes.rs"]
-        )
-        self.assertEqual(mutants.report(found, self.root), 0)
-
-
-if __name__ == "__main__":
-    unittest.main()
-
 === 1285 scripts/openapi-client.sh
 #!/bin/sh
 set -eu
@@ -10418,6 +10227,100 @@ if [ "$found_example" = "false" ]; then
 else
   echo "setup: local environment files are current"
 fi
+
+=== 3233 scripts/shared_postgres.py
+"""The PostgreSQL server the tests of a mutation run share."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import select
+import shutil
+import subprocess
+import time
+from pathlib import Path
+from threading import Lock
+
+from process_runner import run_process, start_process
+
+URL_VARIABLE = "BAUKIT_TEST_POSTGRES_SERVER_URL"
+TEST_LABEL = "label=dev.baukit.test=true"
+MANIFEST_LABEL = "dev.baukit.test.manifest-dir"
+STOP_SECONDS = 30
+
+
+class SharedPostgres:
+    """Starts the server when the first test run asks for its URL.
+
+    `holder` is a command that prints the URL and removes the server when its stdin closes, which
+    also happens when this process is killed.
+    """
+
+    def __init__(self, holder: list[str], cwd: Path) -> None:
+        self.command = holder
+        self.cwd = cwd
+        self.holder: subprocess.Popen | None = None
+        self.address: str | None = None
+        self.lock = Lock()
+
+    def __enter__(self) -> SharedPostgres:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        if self.holder is None:
+            return
+        with contextlib.suppress(OSError):
+            self.holder.stdin.close()
+        self.holder.terminate()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            self.holder.wait(STOP_SECONDS)
+        self.holder.stdout.close()
+
+    def url(self, deadline: float | None) -> str | None:
+        """The server's superuser URL, or None when it is not ready at the deadline."""
+        with self.lock:
+            if self.address is None:
+                self.address = self.start(deadline)
+            return self.address
+
+    def start(self, deadline: float | None) -> str | None:
+        # Its own session: a signal to this process group must not stop the removal.
+        self.holder = start_process(
+            self.command,
+            cwd=self.cwd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        timeout = None if deadline is None else max(0.0, deadline - time.monotonic())
+        if not select.select([self.holder.stdout], [], [], timeout)[0]:
+            return None
+        address = self.holder.stdout.readline().strip()
+        if not address:
+            raise SystemExit("mutants: the shared PostgreSQL server did not start")
+        return address
+
+
+def remove_leftover_containers(directory: Path) -> None:
+    """Remove the containers of tests that ran in `directory` and were killed before cleanup."""
+    if shutil.which("docker") is None:
+        return
+    listing = run_process(
+        ["docker", "ps", "--all", "--quiet", "--filter", TEST_LABEL],
+        capture_output=True,
+        text=True,
+    )
+    identities = listing.stdout.split()
+    if not identities:
+        return
+    found = run_process(["docker", "inspect", *identities], capture_output=True, text=True)
+    for container in json.loads(found.stdout or "[]"):
+        manifest = container["Config"]["Labels"].get(MANIFEST_LABEL)
+        if manifest and Path(manifest).is_relative_to(directory):
+            command = ["docker", "rm", "--force", "--volumes", container["Id"]]
+            run_process(command, capture_output=True)
 
 === 406 scripts/with-loopback-network.sh
 #!/bin/sh

@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use baukit_audit::{AuditEvents, NoAuditEvents};
 use baukit_core::clock::{Clock, SystemClock};
+use baukit_core::limits::check_no_nul;
 
 use crate::constant_time_eq;
 
@@ -369,8 +370,8 @@ pub trait ApiTokenStore: Send + Sync + 'static {
 /// Failure raised while issuing, listing, revoking, or verifying a token.
 #[derive(Debug, Error)]
 pub enum ApiTokenError {
-    /// The requested name was empty or longer than 100 characters.
-    #[error("API token name must contain between 1 and 100 characters")]
+    /// The requested name was empty, longer than 100 characters or held a NUL character.
+    #[error("API token name must contain between 1 and 100 characters and no NUL character")]
     InvalidName,
     /// The requested expiry was not in the future.
     #[error("API token expiry must be in the future")]
@@ -422,7 +423,7 @@ fn validate_token_fields(
     expires_at: Option<Timestamp>,
     now: Timestamp,
 ) -> Result<(), ApiTokenError> {
-    if name.is_empty() || name.chars().count() > MAX_NAME_LENGTH {
+    if name.is_empty() || name.chars().count() > MAX_NAME_LENGTH || check_no_nul(name).is_err() {
         return Err(ApiTokenError::InvalidName);
     }
     if expires_at.is_some_and(|expiry| expiry <= now) {
@@ -632,9 +633,10 @@ impl<S: ApiTokenStore, A: AuditEvents, K: ApiTokenAuditAccount, C: Clock>
     ///
     /// # Errors
     ///
-    /// Returns [`ApiTokenError::InvalidName`] when the trimmed name is empty or
-    /// longer than 100 characters, [`ApiTokenError::InvalidExpiry`] when `expires_at`
-    /// is not after `now`, [`ApiTokenError::InvalidGrants`] for an invalid grant set,
+    /// Returns [`ApiTokenError::InvalidName`] when the trimmed name is empty,
+    /// longer than 100 characters or holds a NUL character,
+    /// [`ApiTokenError::InvalidExpiry`] when `expires_at` is not after `now`,
+    /// [`ApiTokenError::InvalidGrants`] for an invalid grant set,
     /// and [`ApiTokenError::Storage`] when the system CSPRNG fails.
     pub fn prepare_at(
         &self,

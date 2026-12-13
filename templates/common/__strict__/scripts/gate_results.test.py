@@ -629,6 +629,25 @@ class GateRunTests(unittest.TestCase):
         self.assertEqual(order, ["install"])
         self.assertNotIn("gate: install pass stored", second.stdout)
 
+    def test_a_pass_whose_step_asks_for_it_is_not_stored(self):
+        self.repository.write(
+            "steps.sh",
+            self.script() + '[ ! -f idle ] || [ "$2" != unit ] || '
+            'touch "$BAUKIT_GATE_LOG_DIR/unit.no-store"\n',
+        )
+        self.repository.write(".gitignore", "logs/\nran\nidle\n")
+        self.repository.commit()
+        idle = self.repository.root / "idle"
+        idle.touch()
+        first, _ = self.run_gate()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        self.assertIn("gate: unit pass not stored", first.stdout)
+        idle.unlink()
+        second, order = self.run_gate()
+        self.assertIn("unit", order)
+        self.assertIn("gate: unit pass stored in the result cache", second.stdout)
+        self.assertEqual(self.run_gate()[1], [])
+
     def test_failures_are_not_stored(self):
         self.repository.write("fail-unit", "")
         self.repository.write(".gitignore", "logs/\nran\nfail-unit\n")

@@ -10,7 +10,7 @@ with `TLA2TOOLS_JAR`. [ADR 0027](adr/0027-verification-strategy.md) says which t
 | `make kani-full` | `kani-full` | The same for every crate at once. Runs nightly. |
 | `make verus` | `verus` | The Verus proofs in `rust/verus` (V-01 to V-03, below), the proptests that compare each twin with production, and the Kani harnesses that prove the HLC and bucket twins equal to production. |
 | `make proof-mutants` | `proof-mutants-full` | Every [declared mutant](#declared-mutants) makes its proof fail. Runs nightly. |
-| `make mutants` | `mutants-full` | cargo-mutants in `rust/` and `cli/`, in two shards: no [survivor](#survivor-policy) in a proof-guarded or `kernels/` file. Runs nightly and refreshes the timing file. |
+| `make mutants` | `mutants-full` | cargo-mutants in `rust/` and `cli/`: no [survivor](#survivor-policy) in a proof-guarded or `kernels/` file. Each night runs [part of the mutants](#nightly-rotation) and refreshes the timing file. |
 | `make mutants-diff` | none | cargo-mutants on the lines this branch changed since its merge base with `origin/main`, with no time budget. |
 | `make ts-mutants` | `ts-mutants-full` | Stryker in every TypeScript package with a `mutate` script, with the same survivor policy. Runs nightly. |
 | `make ts-mutants-diff` | none | Stryker on the changed TypeScript lines, with no time budget. |
@@ -141,27 +141,69 @@ The gate steps `mutants` and `ts-mutants` run on every change in their workspace
    else the merge base with `origin/main`. cargo-mutants lists them with `--in-diff`. Stryker has no
    listing, so the TypeScript estimate multiplies the changed source lines by the mutants per line of
    the last full run.
-2. They multiply the count by the seconds per mutant that the last full run stored in
-   `.ci-gate/mutants/timing.json`.
-3. An estimate of 60 seconds or less runs those mutants. A larger estimate, or no timing file, runs
-   nothing, prints `deferred to nightly` with the make target that runs the diff by hand, and passes.
+2. They multiply the count by the seconds per mutant in `.ci-gate/mutants/timing.json`. For Rust,
+   any covered nightly shard is enough, and each package has its own number. A package that the shard
+   has no mutant of gets the mean of the others.
+3. An estimate within `later` of `[quality.mutants_budget_seconds]` in `scripts/ci-gate.toml` runs
+   those mutants. A larger estimate runs nothing, prints `deferred to nightly` with the make target
+   that runs the diff by hand, and passes.
+
+Without the timing of a full run, the steps test changed lines until the budget is used up, build
+included: `first_run` until a run has tested a mutant, then `later`. Proof-guarded and `kernels/`
+files go first. The run stores the timing it measured, prints how many are left, and keeps what it
+tested in `.ci-gate/mutants/progress.json`, so the next run continues with the rest. `ts-mutants`
+counts in files, because Stryker has no listing. A run that ends before the first mutant prints
+`0 mutants tested` as its last line and passes. The second such run in a row fails.
 
 The nightly jobs on main save their timing file to the Actions cache, and the pull request job
 restores the newest one, so hosted runs use the last nightly's timing. Before the first nightly
-there is no cache entry and the steps defer. Locally the file comes from `make mutants` or
+there is no cache entry and the steps work within the budget. Locally the file comes from `make mutants` or
 `make ts-mutants`; the gate deletes only the top-level logs in `.ci-gate/`, so it survives runs.
 
-cargo-mutants runs in a copy of the repository under `<workspace>/target/mutants`, because tests read
-`fixtures/`, `models/` and `templates/` outside the Cargo workspace. Each shard has its own copy and
-build directory. `make mutants` and `make ts-mutants` lease a `docker-heavy` slot when
-`BAUKIT_HEAVY_SLOT_DIR` is set. Results land in `.ci-gate/mutants/`, Stryker reports in each
-package's `reports/mutation/`.
+In `rust/` the mutants face the same tests as in `scripts/rust-tests.sh`: the ignored ones run, and
+the crate features of `scripts/rust-test-features.py` are on. So the steps need Docker. One
+PostgreSQL server starts with the first test run, counts against the budget, and goes when the
+script ends, is interrupted or is killed. A run that tests no Rust mutant starts none. Each package
+gets its own cargo-mutants call, because cargo tests a mutant with only its package selected, and
+the features of another package would fail that build.
+
+`trace-validation` is not in that feature list, because the `model-traces` step runs its tests. A
+mutant in code behind it is therefore never compiled, and cargo-mutants reports it as missed. When a
+mutant survives in a proof-guarded or `kernels/` file that has such code, the script tests that
+mutant again with the feature on, and the second result counts. It survives only when both runs miss it.
+
+cargo-mutants runs in a copy of the repository under `<workspace>/target/mutants`, because tests
+read `fixtures/`, `models/` and `templates/` outside the Cargo workspace. The copy keeps symlinks
+and file modes, and the CLI's policy tests use the pinned tools of the checkout, which the step
+installs. Each shard has its own copy and build directory, which a full run deletes when it ends.
+`make mutants-diff` and the `mutants` step keep theirs for the next run. `make mutants`, `make
+mutants-diff` and `make ts-mutants` lease a `docker-heavy` slot when `BAUKIT_HEAVY_SLOT_DIR` is set.
+Results land in `.ci-gate/mutants/`, Stryker reports in each package's `reports/mutation/`.
+
+### Nightly rotation
+
+A night has no time for every Rust mutant. `scripts/mutants.py` splits the mutants of each package
+into `NIGHT_SHARDS` shards. Each of the two nightly jobs runs one of them. The UTC date alone picks
+the shard, so a cycle of consecutive nights on the same code tests every mutant once. A commit that
+adds or removes mutants moves the borders between the shards, so a mutant can wait for the next
+cycle. The job log names the shard and the nights in a cycle.
+
+A sample of mutants from every crate, timed on a workstation, sized the shards. They leave a hosted
+runner room to be half as slow again and still end well before GitHub's limit. Raise `NIGHT_SHARDS`
+when the job log shows shards near it.
+
+A job stops by itself before GitHub's time limit. Such a shard, and one in which cargo-mutants fails
+in a package, prints that it does not count as covered, fails the job and stores no timing. The
+date does not make up for it: run the shard by hand with the printed command, or wait a cycle. A
+shard with survivors is covered, and fails the job when the [policy](#survivor-policy) says so.
+
+`BAUKIT_MUTANTS_SHARD=N make mutants` runs one shard. `make mutants` without it runs every mutant.
 
 ### Survivor policy
 
 `scripts/mutant-survivors.py` reads the cargo-mutants `outcomes.json` and Stryker `mutation.json`
 files of a run. A survivor is a mutant no test caught: missed by cargo-mutants, `Survived` or
-`NoCoverage` in Stryker. Timeouts count as caught. The run fails on a survivor in a file that holds a
+`NoCoverage` in Stryker. A timeout is listed as a timeout and fails nothing. The run fails on a survivor in a file that holds a
 function some [proof header](#proof-headers) guards, or in a file under a `kernels/` directory. Every
 other survivor is listed and passes. There is no score threshold, because `exclude_re` entries would
 game it.

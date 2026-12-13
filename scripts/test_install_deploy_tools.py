@@ -31,6 +31,7 @@ REQUIRED_TOOLS = {
     "trivy",
     "k3d",
     "flux",
+    "sops",
     "yamllint",
     "kubectl",
     "tla2tools",

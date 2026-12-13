@@ -7,7 +7,7 @@ PYTHONDONTWRITEBYTECODE=1
 export PYTHONDONTWRITEBYTECODE
 
 usage() {
-  echo "usage: sh scripts/quality-gate.sh [--affected BASE | --tier full|release] [--only STEP[,STEP...]] [--plan] [--no-cache] | --list-steps | --step NAME" >&2
+  echo "usage: sh scripts/quality-gate.sh [--affected BASE | --tier full|release] [--only STEP[,STEP...]] [--plan] [--no-cache] | --list-steps | --step NAME{% if context.backend %} | --test-postgres{% endif %}" >&2
   exit 2
 }
 
@@ -220,6 +220,7 @@ step_scripts_tests() {
   python3 scripts/gate_admission.test.py
   python3 scripts/gate_sched.test.py
   python3 scripts/gate_host.test.py
+  python3 scripts/gate_main_branch.test.py
   python3 scripts/gate_locks.test.py
   python3 scripts/gate_results.test.py
   python3 scripts/gate_timing.test.py
@@ -404,13 +405,13 @@ step_rust_tests() {
       set -- --workspace
     fi
     cargo nextest run --manifest-path backend/Cargo.toml "$@" --all-targets \
-      --run-ignored all --test-threads "$workers"
+      --run-ignored all --no-fail-fast --test-threads "$workers"
     return
   fi
   coverage_lines=$(manifest_value quality.backend_coverage_lines)
   cargo llvm-cov nextest --manifest-path backend/Cargo.toml --workspace --all-targets \
     --fail-under-lines "$coverage_lines" --ignore-filename-regex 'src/bin/' \
-    --run-ignored all --test-threads "$workers"
+    --run-ignored all --no-fail-fast --test-threads "$workers"
   cargo llvm-cov report --manifest-path backend/Cargo.toml \
     --ignore-filename-regex 'src/bin/' --html
   mkdir -p backend/target/llvm-cov
@@ -607,8 +608,8 @@ step_proof_mutants() {
   python3 "$baukit_root/scripts/proof-mutants.py" --root backend
 }
 
-# mutants runs cargo-mutants on the branch diff when the estimate fits 60 seconds and defers to
-# the nightly workflow otherwise. mutants-full is not in --list-steps: the nightly workflow runs it.
+# mutants runs cargo-mutants on the branch diff when the estimate fits the budget and defers to the
+# nightly workflow otherwise. Without a nightly timing it tests what the budget allows. mutants-full is not in --list-steps: the nightly workflow runs it.
 step_mutants() {
   use_base_revision
   python3 scripts/mutants.py diff --base "$base_revision"
@@ -952,6 +953,7 @@ fi
 uncached_step_note() {
   if [ -z "${BAUKIT_GATE_RUN_ID:-}" ] && [ -z "${CI:-}" ]; then
     echo "gate: --step $1 neither reads nor stores the result cache; sh scripts/quality-gate.sh --only $1 does" >&2
+    python3 scripts/gate_main_branch.py
   fi
 }
 
@@ -973,7 +975,15 @@ case "${1:-}" in
     exec python3 scripts/gate.py run --script "sh scripts/quality-gate.sh" --settings baukit.toml \
       --log-dir "${BAUKIT_GATE_LOG_DIR:-.quality-gate}"{% if context.backend %} --cargo-workspace backend/Cargo.toml{% endif %} "$@"
     ;;
-  *)
+{% if context.backend %}  # Holds the server of start_test_postgres for mutants.py: prints its URL and removes it when
+  # stdin closes, which also happens when the caller is killed.
+  --test-postgres)
+    trap 'exit 141' PIPE
+    start_test_postgres
+    printf '%s\n' "$BAUKIT_TEST_POSTGRES_SERVER_URL"
+    cat >/dev/null
+    ;;
+{% endif %}  *)
     usage
     ;;
 esac

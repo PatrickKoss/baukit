@@ -10,7 +10,6 @@ use std::{
 };
 
 use baukit_audit::NoAuditEvents;
-use baukit_config::Secret;
 use baukit_erasure::{
     ErasureAudit, ErasureService, ErasureState, ErasureStore, IDENTITY_DELETE_JOB_TYPE,
     IdentityAccountDeleter, IdentityDeletionError, IdentityDeletionHandler, IdentityRetention,
@@ -30,7 +29,6 @@ type TestError = Box<dyn Error>;
 const SUBJECT: &str = "alice";
 const PROVIDER: &str = "test";
 const KEY: &str = "operator-requeue-key-01";
-const HASH_KEY: &str = "requeue-test-key-with-at-least-32-bytes";
 const MAX_ATTEMPTS: u32 = 2;
 const WORKER: &str = "requeue-worker";
 const LEASE: Duration = Duration::from_secs(60);
@@ -39,6 +37,7 @@ const DELETED: (u16, bool) = (204, false);
 const MISSING: (u16, bool) = (404, true);
 const UNAVAILABLE: (u16, bool) = (503, false);
 const REJECTED: (u16, bool) = (403, false);
+const CREDENTIAL_REFUSED: (u16, bool) = (401, false);
 
 /// A provider that gives every deletion the same HTTP status and missing-user body.
 struct Provider(Mutex<(u16, bool)>);
@@ -257,16 +256,13 @@ where
     failed.assert_state(ErasureState::Completed, true).await
 }
 
-fn memory() -> Result<MemoryErasureStore, TestError> {
-    Ok(MemoryErasureStore::new(
-        MemoryJobStore::new(),
-        Secret::new(HASH_KEY.into()),
-    )?)
+async fn memory() -> Result<MemoryErasureStore, TestError> {
+    Ok(baukit_erasure::test_support::started_memory_store(MemoryJobStore::new()).await?)
 }
 
 #[tokio::test]
 async fn memory_requeue_after_exhausted_attempts_completes_the_erasure() -> Result<(), TestError> {
-    assert_requeue_completes(memory()?, DELETED).await
+    assert_requeue_completes(memory().await?, DELETED).await
 }
 
 #[tokio::test]
@@ -279,7 +275,7 @@ async fn postgres_requeue_after_exhausted_attempts_completes_the_erasure() -> Re
 
 #[tokio::test]
 async fn memory_requeue_completes_when_the_account_is_already_gone() -> Result<(), TestError> {
-    assert_requeue_completes(memory()?, MISSING).await
+    assert_requeue_completes(memory().await?, MISSING).await
 }
 
 #[tokio::test]
@@ -291,7 +287,7 @@ async fn postgres_requeue_completes_when_the_account_is_already_gone() -> Result
 
 #[tokio::test]
 async fn memory_requeued_job_that_fails_again_fails_the_operation_again() -> Result<(), TestError> {
-    assert_requeue_can_fail_again(memory()?).await
+    assert_requeue_can_fail_again(memory().await?).await
 }
 
 #[tokio::test]
@@ -328,7 +324,7 @@ where
 
 #[tokio::test]
 async fn memory_sweep_of_an_exhausted_job_fails_the_operation() -> Result<(), TestError> {
-    assert_swept_job_fails_its_operation(memory()?).await
+    assert_swept_job_fails_its_operation(memory().await?).await
 }
 
 #[tokio::test]
@@ -365,7 +361,7 @@ where
 
 #[tokio::test]
 async fn memory_rejected_deletion_or_payload_fails_the_operation() -> Result<(), TestError> {
-    assert_final_failures_fail_the_operation(memory()?, memory()?).await
+    assert_final_failures_fail_the_operation(memory().await?, memory().await?).await
 }
 
 #[tokio::test]
@@ -374,6 +370,36 @@ async fn postgres_rejected_deletion_or_payload_fails_the_operation() -> Result<(
     let (_first, _pool, rejected) = database().await?;
     let (_second, _pool, invalid) = database().await?;
     assert_final_failures_fail_the_operation(rejected, invalid).await
+}
+
+/// The provider refuses the deletion credential during a rotation, then accepts it again.
+async fn assert_refused_credential_completes_later<S>(store: S) -> Result<(), TestError>
+where
+    S: ErasureStore + Operator + Clone,
+    NoAuditEvents: ErasureAudit<S::UnitOfWork>,
+    NoProduct: ProductErasure<S::UnitOfWork>,
+{
+    let mut erasure = Erasure::pending(store).await?;
+    erasure.provider.answers(CREDENTIAL_REFUSED);
+    assert_eq!(erasure.attempt().await?, (1, false));
+    erasure.assert_state(ErasureState::Pending, false).await?;
+    erasure.provider.answers(DELETED);
+    assert_eq!(erasure.attempt().await?, (2, true));
+    erasure.assert_state(ErasureState::Completed, true).await
+}
+
+#[tokio::test]
+async fn memory_refused_credential_leaves_the_erasure_to_a_later_attempt() -> Result<(), TestError>
+{
+    assert_refused_credential_completes_later(memory().await?).await
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn postgres_refused_credential_leaves_the_erasure_to_a_later_attempt() -> Result<(), TestError>
+{
+    let (_container, _pool, store) = database().await?;
+    assert_refused_credential_completes_later(store).await
 }
 
 /// The worker dies between the provider's rejection and the job failure, so the job still has
@@ -397,7 +423,7 @@ where
 #[tokio::test]
 async fn memory_crash_before_the_job_fails_leaves_the_erasure_to_the_next_attempt()
 -> Result<(), TestError> {
-    assert_crash_before_the_job_fails_is_retried(memory()?).await
+    assert_crash_before_the_job_fails_is_retried(memory().await?).await
 }
 
 #[tokio::test]
@@ -415,8 +441,8 @@ async fn insert_operation(
 ) -> Result<Uuid, TestError> {
     let id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO erasure_operations (id, subject_hash, key_hash, state, response, completed_at) \
-         VALUES ($1, $2, $2, $3, jsonb_build_object('status', $3::text, 'operationId', $1::uuid), \
+        "INSERT INTO erasure_operations (id, subject_hash, key_hash, ring, key_version, state, response, completed_at) \
+         VALUES ($1, $2, $2, 'erasure_hashes', 1, $3, jsonb_build_object('status', $3::text, 'operationId', $1::uuid), \
                  CASE WHEN $3::text = 'completed' THEN now() END)",
     )
     .bind(id)

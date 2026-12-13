@@ -6,7 +6,8 @@ use std::{
 use tokio::sync::Mutex;
 
 use super::{
-    BoxError, KeyRingStore, ManagedKeyError, RingKeys, RingName, RootKey, RowWriteError, metrics,
+    BoxError, KeyRingStore, KeyState, ManagedKeyError, RingKeys, RingName, RootKey,
+    RotationRequest, RowWriteError, StoredKey, metrics,
 };
 
 const STORE_ATTEMPTS: usize = 3;
@@ -18,8 +19,8 @@ const OPEN_ATTEMPTS: usize = 2;
 /// fresh. A stale cache costs one more query and never a row, because an unknown version makes
 /// [`ManagedKeys::keys_for`] read the table.
 ///
-/// Code that looks rows up by a keyed hash has no unknown version that would tell it. It must read
-/// the ring in the transaction of the lookup and not use this cache.
+/// Code that looks rows up by a keyed hash has no unknown version that would tell it. It reads the
+/// ring in the transaction of the lookup instead, with [`ManagedKeys::lookup_keys_on`].
 pub struct ManagedKeys<S> {
     shared: Arc<Shared<S>>,
 }
@@ -78,6 +79,23 @@ impl<S> ManagedKeys<S> {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
+
+    /// Opens the ring as the transaction of a lookup read it.
+    ///
+    /// A key that does not open is an error, because the lookup would miss its rows without a
+    /// sign. Only a prepared key may stay closed, since no row names it yet.
+    pub(crate) fn open_for_lookup(
+        &self,
+        stored: &[StoredKey],
+    ) -> Result<RingKeys, ManagedKeyError> {
+        let known = self.cached();
+        let keys = RingKeys::open(self.ring(), stored, self.root(), known.as_deref())?
+            .ok_or_else(|| ManagedKeyError::NoActiveKey(self.ring().to_string()))?;
+        for key in stored.iter().filter(|key| key.state != KeyState::Prepared) {
+            keys.require(key.version)?;
+        }
+        Ok(keys)
+    }
 }
 
 impl<S: KeyRingStore> ManagedKeys<S> {
@@ -104,6 +122,9 @@ impl<S: KeyRingStore> ManagedKeys<S> {
     }
 
     /// Keys whose active key can seal, from the cache or else from the table.
+    ///
+    /// Call it once before a transaction that seals or opens rows. A transaction that meets an empty
+    /// cache needs a second connection of the pool, which a full pool does not have.
     ///
     /// # Errors
     ///
@@ -205,16 +226,18 @@ impl<S: KeyRingStore> ManagedKeys<S> {
 
     /// Asks for a new key, which the next passes make and activate.
     ///
-    /// Requests that arrive before the next new key count as one.
+    /// [`RotationRequest::AlreadyRunning`] means that a key is on its way to activation and that
+    /// this request changed nothing.
     ///
     /// # Errors
     ///
     /// [`ManagedKeyError::NoActiveKey`] when the ring does not exist and
     /// [`ManagedKeyError::Storage`].
-    pub async fn request_rotation(&self) -> Result<(), ManagedKeyError> {
-        if self.shared.store.request_rotation(self.ring()).await? {
-            return Ok(());
-        }
-        Err(ManagedKeyError::NoActiveKey(self.ring().to_string()))
+    pub async fn request_rotation(&self) -> Result<RotationRequest, ManagedKeyError> {
+        self.shared
+            .store
+            .request_rotation(self.ring())
+            .await?
+            .ok_or_else(|| ManagedKeyError::NoActiveKey(self.ring().to_string()))
     }
 }

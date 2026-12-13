@@ -21,7 +21,8 @@ ASSUME Accept404 \in {"any", "missingBody"} /\ Requests \in {"lockFree", "guarde
 
 None == "none"
 \* IdP answers to a DELETE: deleted now; 404 with the provider's "user not
-\* found" body; 404 from a wrong base URL or a non-provider subject; 5xx.
+\* found" body; 404 from a wrong base URL or a non-provider subject; 5xx, 429,
+\* or a 401 that refuses baukit's own credential.
 Answers == {"ok", "404missing", "404other", "retryable"}
 
 VARIABLES

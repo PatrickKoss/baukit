@@ -16,9 +16,12 @@ use sqlx::PgPool;
 
 #[path = "support/postgres.rs"]
 mod postgres;
+#[path = "support/rows.rs"]
+mod rows;
 mod support;
 use postgres::{PostgresRows, TestError, postgres};
-use support::{DAY, at, read, replaced_root, ring, root, seal};
+use rows::{read, replaced_root, seal};
+use support::{DAY, at, ring, root};
 
 const ROWS: [&str; 3] = ["row-0", "row-1", "row-2"];
 const WAITS: [i64; 5] = [60, 5 * 60, 60 * 60, DAY, 90 * DAY];
@@ -110,6 +113,7 @@ impl<S: KeyRingStep> KeyChangeLog<S> for NoLog {
 struct Observed {
     result: String,
     requested: bool,
+    root_key_since: Timestamp,
     keys: Vec<(i32, KeyState, usize, Timestamp)>,
     rows: Vec<Option<i32>>,
 }
@@ -251,6 +255,7 @@ where
         Ok(Observed {
             result,
             requested: state.rotation_requested,
+            root_key_since: state.root_key_since,
             keys: keys
                 .map(|key| {
                     (
@@ -307,7 +312,7 @@ async fn memory() -> Result<Driver<MemoryKeyRingStore, MemorySealedRows>, String
 }
 
 async fn emptied(pool: &PgPool) -> Result<Driver<PostgresKeyRingStore, PostgresRows>, String> {
-    sqlx::query("TRUNCATE baukit_key_rings, baukit_data_keys, sealed_rows")
+    sqlx::query("TRUNCATE baukit_key_rings, baukit_data_keys, sealed_rows CASCADE")
         .execute(pool)
         .await
         .map_err(|error| error.to_string())?;

@@ -64,6 +64,8 @@ Set `config.secretDelivery: env` while one of these is true:
 - An image the environment pins was built with a `baukit-config` that does not read `<PREFIX>_SECRETS_DIR`. It would start without its secrets. Set `env` in the overlay of that environment until it runs the new image.
 - A program in the image reads a key of `config.existingSecretRefs` with `getenv`, or a key lacks the `<PREFIX>__` prefix. The loader ignores files without the prefix. Rename the key and read it through the configuration.
 
+`baukit check security` fails on `secretDelivery: env` until `[security.env-secrets]` in `baukit-check.toml` names the values file and the reason.
+
 Before you drop `env`, also move `secretKeyRef` entries from `api.env`, `worker.env`, `migration.env` and `seed.env` into a Secret that `config.existingSecretRefs` lists.
 
 `serviceAccount.projectedToken` gives the API and the worker a token of the release's ServiceAccount for one service outside the API server, such as an identity provider that accepts it as a client assertion. The token is in `/var/run/secrets/baukit/serviceaccount/token`. `audience` names the service that accepts it and has no default. The kubelet replaces the file before `expirationSeconds` pass, so read it on each use. It needs no `automountToken`, which stays `false`, and the platform policy `disallow-sa-token-automount` admits it. Anyone who copies a token can use it until it expires.
@@ -174,6 +176,9 @@ Most CNIs can apply the pod-selected CoreDNS rule. K3s installations may enforce
 | `config.overrides` | `{}` | Non-secret config suffix/value map rendered with the `<APP>__` prefix. |
 | `config.secretDelivery` | `files` | `files` mounts secrets and sets `<PREFIX>_SECRETS_DIR`. `env` passes them as environment variables, which a process cannot reload. |
 | `config.existingSecretRefs` | `[]` | Existing Secrets whose keys are full variable names, with required `name` and optional `optional`. |
+| `dataKeys.rootKeySecretRef.name` | `""` | Existing Secret with the root key that wraps the data keys in PostgreSQL. Only the API and the worker receive it. Empty disables injection. |
+| `dataKeys.rootKeySecretRef.key` | `current` | Secret key injected as `<APP>__DATA_KEYS__ROOT_KEY`. |
+| `dataKeys.rootKeySecretRef.previousKey` | `""` | Optional second key injected as `<APP>__DATA_KEYS__PREVIOUS_ROOT_KEY`, so a root key change needs no restart. Outside a change it holds the same value as `key`. |
 | `platform.receiverSecretRef.name` | `""` | Existing receiver HMAC Secret. Empty disables injection. With `secretDelivery: env` only the API receives it; with `files` every backend process does. |
 | `platform.receiverSecretRef.key` | `receiver-secret` | Secret key injected as `<APP>__PLATFORM__RECEIVER_SECRET`. |
 | `platform.receiverSecretRef.previousKey` | `""` | Optional second key injected as `<APP>__PLATFORM__PREVIOUS_RECEIVER_SECRET`. Outside a rotation it holds the same value as `key`. |
@@ -317,7 +322,7 @@ Redis uses a fixed image-specific UID/GID security context (`999:1000`), drops a
 | `canary.analysis.interval` / `threshold` / `stepWeight` / `maxWeight` | `1m` / `5` / `10` / `50` | Flagger analysis schedule; `threshold` failed checks roll back. |
 | `canary.metrics.interval` / `maxBurnRate` / `maxErrorPercent` / `maxP95Seconds` | `1m` / `14.4` / `1` / `0.5` | `rate()` window and the gates on the canary's error budget burn, 5xx percentage and p95 latency. The burn rate divides the 5xx share by the budget of `slo.availability.objective`. |
 | `canary.traffic.enabled` | `false` | Run a Flagger loadtester that sends requests to the canary pods. See "Traffic for the analysis". |
-| `canary.traffic.path` | `/.well-known/security.txt` | GET path on the API port. It must answer without a login. |
+| `canary.traffic.path` | `/.well-known/security.txt` | GET path on the API port. It must answer 2xx without a login. |
 | `canary.traffic.requestsPerSecond` | `1` | Requests per second during each check, 1 to 10. |
 | `canary.traffic.image` | `ghcr.io/fluxcd/flagger-loadtester` `0.39.0` by digest | Loadtester image. |
 | `canary.traffic.resources` | 10m CPU, 64Mi memory | Loadtester resources. |
@@ -402,14 +407,19 @@ check. Both send `GET canary.traffic.path` to `<fullname>-api-canary` for one `c
 and answer when that time is over, so the metric checks that follow read a full window. One check
 therefore takes `canary.metrics.interval` or `canary.analysis.interval`, whichever is longer.
 
-The webhooks never decide about the release. They succeed also when the canary answers 5xx or refuses
-the connection, and the error gates then fail on the 5xx or on the missing data. The synthetic requests
+`pre-rollout` passes only when the canary answers every request with a 2xx. Any other status and a
+refused or timed-out connection fail the check, and users get no request to the canary before it
+passes. Flagger repeats it and rolls back after `canary.analysis.threshold` failed checks.
+
+`rollout` never decides about the release. It succeeds also when the canary answers 5xx or refuses the
+connection, and the error gates then fail on the 5xx or on the missing data. The synthetic requests
 count in the error share next to those of users, so a high `requestsPerSecond` hides the 5xx that only
 user requests hit. At the default of one request a second, one 5xx in a window of one minute is above
 `canary.metrics.maxErrorPercent`. Turn the option off once the service has steady traffic.
 
-The path has to exist on the API without a login. Any status outside 5xx counts as a success, also 404.
-The default is the security.txt that a generated backend serves.
+The path has to answer 2xx on the API without a login, and the API's rate limit has to admit
+`requestsPerSecond` from one address: a 404 or a 429 fails `pre-rollout`. The default is the
+security.txt that a generated backend serves.
 
 The loadtester runs commands it receives over HTTP. Its NetworkPolicy admits only the Flagger pods of
 `networkPolicy.flagger` and lets it reach only DNS and the canary API pods, also with

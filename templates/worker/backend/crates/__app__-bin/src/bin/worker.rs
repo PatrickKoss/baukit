@@ -1,6 +1,6 @@
 use std::{env, error::Error, io, net::SocketAddr, sync::Arc, time::Duration};
 
-use baukit_config::{BaukitConfig, Environment, SecretReloader};
+use baukit_config::{BaukitConfig, DatabaseConfig, Environment, SecretReloader};
 use baukit_jobs::{JobHandler, JobTrace, PostgresJobStore, WorkerRunner};
 use baukit_ops::{TrafficGate, spawn_pool_metrics_sampler};
 use baukit_runtime::{
@@ -11,7 +11,8 @@ use baukit_telemetry::{Telemetry, TelemetryBuilder, tracing};
 use sqlx::PgPool;
 use tokio::net::TcpListener;
 
-use {{ context.app_crate }}_bin::ProductConfig;
+{% if context.auth_enabled %}use {{ context.app_crate }}_bin::DataKeys;
+{% endif %}use {{ context.app_crate }}_bin::ProductConfig;
 {% if context.auth_enabled %}use {{ context.app_crate }}_bin::audit_events;
 {% endif %}use {{ context.app_crate }}_bin::config_loader;
 use {{ context.app_crate }}_bin::connect_database;
@@ -66,18 +67,12 @@ async fn run(
     )?);
     let mut tasks = TaskSupervisor::new(shutdown.clone());
     spawn_secret_reload(&mut tasks, secrets, &shutdown);
-    let job_timeout = Duration::from_secs(config.product.worker.job_timeout_seconds);
-    let mut worker_database = database.clone();
-    worker_database.statement_timeout = job_timeout;
-    let pool = connect_database(
-        &mut tasks,
-        &worker_database,
-        config.startup.budget,
-        &shutdown,
-    )
-    .await?;
+    let pool = open_pool(&config, database, &mut tasks, &shutdown).await?;
     let pool_metrics = spawn_pool_metrics_sampler(pool.clone(), POOL_METRICS_INTERVAL)?;
-    let trace = job_trace("worker")?;
+{% if context.auth_enabled %}    let data_keys =
+        DataKeys::start(pool.clone(), &config.product.data_keys, config.environment).await?;
+    data_keys.spawn(&mut tasks, &shutdown);
+{% endif %}    let trace = job_trace("worker")?;
     let (runner, job_types) = build_runner(&config, &pool, &trace){% if context.platform or context.auth_enabled %}.await{% endif %}?;
 
     let traffic_gate = TrafficGate::new();
@@ -98,13 +93,15 @@ async fn run(
         job_types,
         config.product.worker.admin_token.as_ref(),
     )?;
-    let operations = mount_log_level_route(
+{% if context.auth_enabled %}    let audit = audit_events(pool.clone())?;
+{% endif %}    let operations = mount_log_level_route(
         operations,
         telemetry.log_level().clone(),
         config.ops.admin_token.as_ref(),
-{% if context.auth_enabled %}        audit_events(pool.clone())?,
+{% if context.auth_enabled %}        audit.clone(),
 {% endif %}    )?;
-    let listener =
+{% if context.auth_enabled %}    let operations = data_keys.mount_rotation(operations, &config.ops, audit)?;
+{% endif %}    let listener =
         TcpListener::bind(SocketAddr::new(config.ops.bind_address, config.ops.port)).await?;
     tracing::info!(
         listener = ListenerKind::Operations.as_str(),
@@ -125,6 +122,18 @@ async fn run(
         .await???;
     server_result?;
     Ok(())
+}
+
+async fn open_pool(
+    config: &BaukitConfig<ProductConfig>,
+    database: &DatabaseConfig,
+    tasks: &mut TaskSupervisor,
+    shutdown: &ShutdownToken,
+) -> Result<PgPool, Box<dyn Error>> {
+    let job_timeout = Duration::from_secs(config.product.worker.job_timeout_seconds);
+    let mut database = database.clone();
+    database.statement_timeout = job_timeout;
+    Ok(connect_database(tasks, &database, config.startup.budget, shutdown).await?)
 }
 
 fn init_telemetry(
