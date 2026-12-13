@@ -15863,6 +15863,26 @@ test.describe('sign-in provider outage @logic', () => {
   }
 });
 
+=== 650 web/e2e/tests/qa-signed-out.spec.ts
+import { expect, test } from '@playwright/test';
+
+import { qaConfig } from '../qa.config';
+import { openRoute, stubApi } from './qa';
+
+test.describe('signed-out deep link @logic', () => {
+  for (const { name, path } of qaConfig.routeStates.filter(
+    (state) => state.authenticated === true,
+  )) {
+    test(`${name} offers sign-in instead of loading forever`, async ({ page }) => {
+      await stubApi(page, qaConfig.apiStubs);
+      await openRoute(page, path);
+
+      await expect(page.getByRole('button', { name: /^Sign in with / })).toBeVisible();
+      await expect(page.getByText('Loading', { exact: false })).toHaveCount(0);
+    });
+  }
+});
+
 === 795 web/e2e/tests/qa-smoke.spec.ts
 import { expect, test } from '@playwright/test';
 

@@ -51,7 +51,7 @@ For QA files generated before this template version, `field` and `value` still w
 
 {% else %}Vitest covers both sign-in adapters against the port: the local adapter with a mocked discovery and token endpoint, and the production adapter with the provider SDK mocked. The browser gate stubs the API and runs the local adapter, since `pnpm test:e2e` builds with `--mode e2e`.
 
-{% endif %}`qa-api-failure` fails each API call a route sends, with a 500 and with a dropped connection. The page must show a `role="alert"` with a button or a link, and using it must recover. `qa-navigation` checks that internal links keep the document and that a route change closes an open overlay. `qa-sign-in` checks that a sign-in that cannot start shows a message. List exceptions with a reason in `silentCalls` and `reloadingLinks` of `e2e/qa.config.ts`.
+{% endif %}`qa-api-failure` fails each API call a route sends, with a 500 and with a dropped connection. The page must show a `role="alert"` with a button or a link, and using it must recover. `qa-navigation` checks that internal links keep the document and that a route change closes an open overlay. `qa-sign-in` checks that a sign-in that cannot start shows a message. `qa-signed-out` checks that a detail link offers sign-in to a signed-out visitor. List exceptions with a reason in `silentCalls` and `reloadingLinks` of `e2e/qa.config.ts`.
 
 ## Random exploration
 

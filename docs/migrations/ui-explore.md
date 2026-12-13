@@ -40,3 +40,11 @@ With sign-in, the template ignored a sign-in that could not start, for example b
 provider was down. The button did nothing, and the browser reported an unhandled rejection. Copy `signIn`
 from `useAuthSession` in `web/src/auth-session.ts`, call it in `identity-panel.tsx` and `App.tsx`, and copy
 `web/e2e/tests/qa-sign-in.spec.ts`. The page then says "Could not open sign-in. Try again."
+
+## Detail link of a signed-out visitor
+
+A signed-out visitor who opened a detail link such as `/?item=ID` saw "Loading detail" forever, because the
+page loads items only after sign-in. Render `ItemDetail` in `web/src/App.tsx` only when `partition` is
+defined, and copy `web/e2e/tests/qa-signed-out.spec.ts`. It opens every route state of `e2e/qa.config.ts`
+that has `authenticated: true` while signed out and expects the sign-in button. Do the same for your own
+detail pages.

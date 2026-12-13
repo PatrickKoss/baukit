@@ -136,7 +136,9 @@ export function App(): ReactElement {
         />
       ) : null}
 
-      <ItemDetail detailId={searchParams.get('item')} items={items} />
+      {partition === undefined ? null : (
+        <ItemDetail detailId={searchParams.get('item')} items={items} />
+      )}
       <IdentityPanel session={session} />
       <ItemsPanel session={session} items={items} />
       <AccessibleDialogExample />
