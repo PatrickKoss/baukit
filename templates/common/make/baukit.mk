@@ -2,7 +2,10 @@
 # belong in the Makefile that includes it. Point BAUKIT at another binary to override it, for
 # example `make architecture BAUKIT="cargo run --manifest-path ../baukit/cli/Cargo.toml --bin baukit --"`.
 BAUKIT ?= baukit
-
+{% if context.backend %}
+# Runs cargo with the Rust version that mise.toml pins, also in a shell without mise.
+CARGO := sh scripts/rust-builder.sh
+{% endif %}
 .PHONY: architecture{% if context.web %} ui-explore{% endif %}
 
 architecture: ; $(BAUKIT) architecture

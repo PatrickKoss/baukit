@@ -1624,7 +1624,7 @@ fn release_emission_uses_registry_versions_and_reproducibility_files() -> anyhow
     assert!(!mobile_workspace.contains("@baukit/"));
     let makefile = fs::read_to_string(root.join("Makefile"))?;
     assert!(
-        makefile.contains("cargo test --manifest-path $(BACKEND_MANIFEST) -- --include-ignored")
+        makefile.contains("$(CARGO) test --manifest-path $(BACKEND_MANIFEST) -- --include-ignored")
     );
     assert!(
         makefile.contains("check: preflight fmt lint test test-scripts check-web check-mobile")

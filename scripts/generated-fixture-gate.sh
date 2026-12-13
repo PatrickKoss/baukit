@@ -85,6 +85,7 @@ backend_checks() {
     python3 "$fixture/scripts/release-dry-run.test.py"
     python3 "$fixture/scripts/backend-image-inputs.test.py"
     python3 "$fixture/scripts/backend-image-smoke.test.py"
+    python3 "$fixture/scripts/rust-builder.test.py"
     if [[ "$flavor" == platform* ]]; then
         cp "$fixture/generated/openapi.d.ts" "$fixture_parent/$flavor/openapi-before.d.ts"
         (cd "$fixture" && sh scripts/openapi-client.sh)
