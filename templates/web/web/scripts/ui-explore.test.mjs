@@ -33,14 +33,21 @@ createServer((_request, response) => response.end('ok')).listen(port, 'localhost
 // Like Bombadil, it starts Chrome in a process group of its own and leaves it running on SIGTERM.
 const BOMBADIL = `
 import { spawn } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 const profile = process.env.TMPDIR + '/chrome_user_data';
 const forever = 'setInterval(() => {}, 1000)';
 const chrome = spawn(process.execPath, ['-e', forever, profile], { detached: true, stdio: 'ignore' });
 writeFileSync('chrome.pid', String(chrome.pid));
 writeFileSync('bombadil.args', process.argv.slice(2).join(' '));
-console.log('noRawValues was violated:');
+appendFileSync('bombadil.starts', 'x');
+const starts = readFileSync('bombadil.starts', 'utf8').length;
 const code = process.env.FAKE_BOMBADIL;
+if (starts <= Number(process.env.FAKE_TIMEOUTS ?? 0)) {
+  if (process.env.FAKE_ACTION) console.log('00:00.000 Waiting');
+  console.error('Error: driver error: ' + process.env.FAKE_ERROR);
+  process.exit(1);
+}
+console.log('noRawValues was violated:');
 if (code === 'hangs') {
   process.on('SIGINT', () => {});
   setInterval(() => {}, 1000);
@@ -162,6 +169,25 @@ for (const [signal, code] of [
       await assertNothingRuns();
     });
   }
+}
+
+const NO_SCREENSHOT = 'timed out waiting for response for Page.captureScreenshot';
+
+for (const [title, env, starts, exit] of [
+  ['restarts Bombadil when the first screenshot times out', { FAKE_TIMEOUTS: '2' }, 3, 0],
+  ['gives up after two restarts', { FAKE_TIMEOUTS: '9' }, 3, 1],
+  ['does not restart after an action ran', { FAKE_TIMEOUTS: '9', FAKE_ACTION: '1' }, 1, 1],
+  ['does not restart on another error', { FAKE_TIMEOUTS: '9', FAKE_ERROR: 'no spec' }, 1, 1],
+]) {
+  test(title, async () => {
+    const run = await start({ FAKE_BOMBADIL: '0', FAKE_ERROR: NO_SCREENSHOT, ...env });
+
+    assert.equal(await run.exit, exit, run.stderr);
+    assert.equal(readFileSync(join(product, 'web/bombadil.starts'), 'utf8').length, starts);
+    assert.equal(run.stderr.match(/restart \d of 2/g)?.length ?? 0, starts - 1);
+    assert.equal(run.stderr.match(/Error: driver error/g)?.length ?? 0, exit === 0 ? 2 : starts);
+    await assertNothingRuns();
+  });
 }
 
 test('stops Chrome on a host whose process list is longer than 1 MiB', async () => {

@@ -20,6 +20,9 @@ const SERVER_START_MS = 30_000;
 const POLL_MS = 100;
 const STOP_MS = Number(process.env.UI_EXPLORE_STOP_MS ?? 10_000);
 const VIOLATION = 2;
+const MAX_RESTARTS = 2;
+const ACTION = /^\d+:\d{2}\.\d+ /;
+const FIRST_SCREENSHOT_TIMEOUT = 'timed out waiting for response for Page.captureScreenshot';
 const SIGNAL_EXIT_CODES = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
 
 const { values: options } = parseArgs({
@@ -35,6 +38,7 @@ function start(command, args, stdio) {
   return {
     pid: child.pid,
     stdout: child.stdout,
+    stderr: child.stderr,
     closed: once(child, 'close').then(([code]) => code),
   };
 }
@@ -146,26 +150,34 @@ function startBombadil(trace) {
   return start(
     'node_modules/.bin/bombadil',
     ['browser', 'test', ...browser, ...mode, ...target],
-    ['ignore', 'pipe', 'inherit'],
+    ['ignore', 'pipe', 'pipe'],
   );
 }
 
 function reportViolation(properties, trace) {
   console.error(`\nui-explore: violated ${[...properties].join(', ')}`);
   console.error(`  trace:  ${resolve(WEB, trace)}`);
-  console.error(`  replay: cd ${WEB} && node scripts/ui-explore.mjs --replay ${trace}`);
+  console.error(`  inspect: cd ${WEB} && pnpm exec bombadil browser inspect ${trace}`);
+  console.error(`  replay (can diverge): node scripts/ui-explore.mjs --replay ${trace}`);
 }
 
 async function runBombadil(bombadil, trace) {
   const violated = new Set();
+  let acted = false;
+  let timedOut = false;
   createInterface({ input: bombadil.stdout }).on('line', (line) => {
     console.log(line);
+    acted ||= ACTION.test(line);
     const property = /^(\w+) was violated/.exec(line)?.[1];
     if (property !== undefined) violated.add(property);
   });
+  createInterface({ input: bombadil.stderr }).on('line', (line) => {
+    console.error(line);
+    timedOut ||= line.includes(FIRST_SCREENSHOT_TIMEOUT);
+  });
   const code = await bombadil.closed;
   if (code === VIOLATION) reportViolation(violated, trace);
-  return code ?? 1;
+  return { code: code ?? 1, failedToStart: code === 1 && timedOut && !acted };
 }
 
 async function explore() {
@@ -177,13 +189,26 @@ async function explore() {
     for (const signal of Object.keys(SIGNAL_EXIT_CODES)) process.on(signal, () => settle(signal));
   }).then((signal) => SIGNAL_EXIT_CODES[signal]);
   let bombadil;
+  let stopping = false;
+  /** Bombadil waits 5 seconds for its first screenshot and does not retry. */
+  const runWithRestarts = async (trace) => {
+    for (let restarts = 0; ; restarts += 1) {
+      bombadil = startBombadil(trace);
+      const { code, failedToStart } = await runBombadil(bombadil, trace);
+      if (stopping || !failedToStart || restarts === MAX_RESTARTS) return code;
+      stopProcessesUsing(temporary);
+      console.error(
+        `ui-explore: Chrome sent no first screenshot, restart ${restarts + 1} of ${MAX_RESTARTS}`,
+      );
+    }
+  };
   try {
     const started = await Promise.race([waitForServer(server), interrupted]);
     if (started !== undefined) return started;
     const trace = options.replay === undefined ? TRACE : REPLAY_TRACE;
-    bombadil = startBombadil(trace);
-    return await Promise.race([runBombadil(bombadil, trace), interrupted]);
+    return await Promise.race([runWithRestarts(trace), interrupted]);
   } finally {
+    stopping = true;
     if (bombadil !== undefined) await stopBombadil(bombadil);
     signalAll([-server.pid], 'SIGKILL');
     stopProcessesUsing(temporary);

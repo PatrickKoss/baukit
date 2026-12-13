@@ -57,7 +57,7 @@ For QA files generated before this template version, `field` and `value` still w
 
 `make{% if not context.backend %} -f make/baukit.mk{% endif %} ui-explore` in the product root builds the same e2e app and clicks and types at random in it for 60 seconds. `UI_EXPLORE_TIME=10m` changes the time. It answers the API from the stubs in `e2e/qa.config.ts` and checks every property that `e2e/explore/spec.ts` exports, for example that no page stays blank and no text shows `undefined`. Add your own properties to that file. Baukit owns the other files in `e2e/explore`.
 
-A violation prints the property, the trace and the command that replays it. Fix it together with a Playwright spec that fails first. `.github/workflows/ui-explore.yml` runs it every week, and the quality gate does not. [The guide](https://github.com/PatrickKoss/baukit/blob/v{{ context.template_version }}/docs/guide/frontend.md#explore-the-ui-at-random) lists the properties.
+A violation prints the actions before it, the property and the command that opens the trace with a screenshot per action. A replay command follows, but a replay can diverge from the first run. Fix the finding together with a Playwright spec that fails first. `.github/workflows/ui-explore.yml` runs it every week, and the quality gate does not. [The guide](https://github.com/PatrickKoss/baukit/blob/v{{ context.template_version }}/docs/guide/frontend.md#explore-the-ui-at-random) lists the properties.
 
 ## Screenshots
 
