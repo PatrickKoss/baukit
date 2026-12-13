@@ -344,7 +344,7 @@ fn omitted_variants_preserve_previous_default_bytes() -> Result<()> {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>(),
-        "171e3e6342a70378df06da1cfcfa9d54d15a637bd55a32ab128dfb29bbe9bb85"
+        "61541cc473dadf586ca1627ab46bfc96462a9d0eeec0837e7d8577502bb4b9cf"
     );
     assert_eq!(output, render_dockerfile(&manifest("variants = []")?)?);
     Ok(())
