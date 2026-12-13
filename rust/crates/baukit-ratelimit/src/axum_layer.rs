@@ -257,12 +257,11 @@ fn store_unavailable_response() -> Response {
 
 fn limited_response(quota: Quota, decision: RateLimitDecision) -> Response {
     let retry_after = duration_seconds_ceil(decision.retry_after);
-    let mut response = baukit_http::ApiError::rate_limited()
+    let mut response = baukit_http::ApiError::rate_limited(decision.retry_after)
         .with_details(BTreeMap::from([(
             "retryAfter".to_owned(),
             retry_after.into(),
         )]))
-        .with_retry_after(retry_after)
         .into_response();
     insert_rate_limit_headers(
         response.headers_mut(),

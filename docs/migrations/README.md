@@ -9,6 +9,8 @@ crates and packages your product uses.
    PostgreSQL or Redis it needs or with a local one. `ServiceInfo::log_startup` takes the whole
    `BaukitConfig`. See [startup-configuration-checks.md](startup-configuration-checks.md), which also adds
    the gate step `deploy-config`.
+2. `ApiError::rate_limited` takes the wait it sends as `Retry-After`. See
+   [rate-limited-retry-after.md](rate-limited-retry-after.md).
 
 ## Upgrading 0.44 to the next release
 
