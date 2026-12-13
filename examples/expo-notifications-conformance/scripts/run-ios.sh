@@ -16,11 +16,11 @@ expo_ios_start_metro
 expo_ios_boot
 expo_ios_install
 
-expo_ios_launch_with_flow "$flow" --env ANSWER=Allow
+expo_ios_launch_and_answer "$flow" Allow
 expo_ios_await_markers "$fail_marker" BAUKIT_HERMES_VECTORS_PASS BAUKIT_NOTIFICATIONS_GRANTED_PASS
 cp "$artifacts/result.txt" "$artifacts/result-granted.txt"
 
 expo_ios_reset
 # Maestro reads the text as a pattern, and the button has a typographic apostrophe.
-expo_ios_launch_with_flow "$flow" --env "ANSWER=Don.t Allow"
+expo_ios_launch_and_answer "$flow" "Don.t Allow"
 expo_ios_await_markers "$fail_marker" BAUKIT_HERMES_VECTORS_PASS BAUKIT_NOTIFICATIONS_DENIED_PASS

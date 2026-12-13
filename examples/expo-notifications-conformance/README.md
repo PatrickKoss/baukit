@@ -43,7 +43,9 @@ On a Mac with Xcode 26.6 or newer, CocoaPods, bash 5 and the Maestro version tha
 
 `simctl` cannot set the notification permission, so the app asks for it and
 `maestro/answer-prompt.yaml` taps `Allow` in the system prompt. iOS shows that prompt once, so the
-script erases the Simulator before the second launch, where the flow taps `Don't Allow`. Both
+script erases the Simulator before the second launch, where the flow taps `Don't Allow`. iOS can
+cancel a tap, so the flow taps again while the prompt is still open, at most three times. The output
+names the taps on each button. Both
 launches must report the markers above, read from `Documents/conformance-result.txt` in the app's
 data container. On iOS `expo-notifications` turns a date into a countdown, so the app checks that
 the countdown ends at the planned instant. The run fails when the app crashes, and it stops Metro
