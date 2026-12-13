@@ -6,9 +6,85 @@ snapshots:
       style: primary
       start: 19
       end: 54
+    - source: std::rc::Rc
+      style: secondary
+      start: 19
+      end: 30
+    - source: std::cell::RefCell
+      style: secondary
+      start: 31
+      end: 49
+    - source: std::cell::RefCell<u8>
+      style: secondary
+      start: 31
+      end: 53
+    - source: std::cell::RefCell<u8>
+      style: secondary
+      start: 31
+      end: 53
   "struct State { shared: Rc<RefCell<Vec<u8>>> }\n":
     labels:
     - source: Rc<RefCell<Vec<u8>>>
       style: primary
       start: 23
       end: 43
+    - source: Rc
+      style: secondary
+      start: 23
+      end: 25
+    - source: RefCell
+      style: secondary
+      start: 26
+      end: 33
+    - source: RefCell<Vec<u8>>
+      style: secondary
+      start: 26
+      end: 42
+    - source: RefCell<Vec<u8>>
+      style: secondary
+      start: 26
+      end: 42
+  "use std::{cell, rc};\nstruct S { state: rc::Rc<cell::RefCell<u8>> }\n":
+    labels:
+    - source: rc::Rc<cell::RefCell<u8>>
+      style: primary
+      start: 39
+      end: 64
+    - source: rc::Rc
+      style: secondary
+      start: 39
+      end: 45
+    - source: cell::RefCell
+      style: secondary
+      start: 46
+      end: 59
+    - source: cell::RefCell<u8>
+      style: secondary
+      start: 46
+      end: 63
+    - source: cell::RefCell<u8>
+      style: secondary
+      start: 46
+      end: 63
+  "use std::{cell::{RefCell as Cell}, rc::{Rc as Shared}};\nstruct S { state: Shared<Cell<u8>> }\n":
+    labels:
+    - source: Shared<Cell<u8>>
+      style: primary
+      start: 74
+      end: 90
+    - source: Shared
+      style: secondary
+      start: 74
+      end: 80
+    - source: Cell
+      style: secondary
+      start: 81
+      end: 85
+    - source: Cell<u8>
+      style: secondary
+      start: 81
+      end: 89
+    - source: Cell<u8>
+      style: secondary
+      start: 81
+      end: 89

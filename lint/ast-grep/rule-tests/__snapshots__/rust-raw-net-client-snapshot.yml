@@ -6,6 +6,16 @@ snapshots:
       style: primary
       start: 33
       end: 72
+  "async fn f() {\n    use tokio::{net::{TcpStream as Stream}};\n    let stream = Stream::connect(address).await?;\n}\n":
+    labels:
+    - source: Stream::connect
+      style: primary
+      start: 77
+      end: 92
+    - source: Stream
+      style: secondary
+      start: 77
+      end: 83
   "async fn f() { let (sender, connection) = hyper::client::conn::http1::handshake(io).await?; }\n":
     labels:
     - source: hyper::client::conn::http1::handshake
@@ -48,21 +58,311 @@ snapshots:
       style: primary
       start: 22
       end: 58
+  "use hyper::{Request, client::{conn::http1}};\n":
+    labels:
+    - source: use hyper::{Request, client::{conn::http1}};
+      style: primary
+      start: 0
+      end: 44
+    - source: hyper
+      style: secondary
+      start: 4
+      end: 9
+    - source: hyper
+      style: secondary
+      start: 4
+      end: 9
+    - source: "{Request, client::{conn::http1}}"
+      style: secondary
+      start: 11
+      end: 43
+    - source: client
+      style: secondary
+      start: 21
+      end: 27
+  "use hyper_util as util;\nfn f() { let client = util::client::legacy::Client::builder(executor).build_http(); }\n":
+    labels:
+    - source: util::client
+      style: primary
+      start: 46
+      end: 58
+    - source: util
+      style: secondary
+      start: 46
+      end: 50
   "use hyper_util::client::legacy::Client;\n":
     labels:
     - source: use hyper_util::client::legacy::Client;
       style: primary
       start: 0
       end: 39
+    - source: hyper_util::client::legacy::Client
+      style: secondary
+      start: 4
+      end: 38
+  "use hyper_util::{client as web, rt::TokioExecutor};\n":
+    labels:
+    - source: use hyper_util::{client as web, rt::TokioExecutor};
+      style: primary
+      start: 0
+      end: 51
+    - source: hyper_util
+      style: secondary
+      start: 4
+      end: 14
+    - source: hyper_util
+      style: secondary
+      start: 4
+      end: 14
+    - source: "{client as web, rt::TokioExecutor}"
+      style: secondary
+      start: 16
+      end: 50
+    - source: client
+      style: secondary
+      start: 17
+      end: 23
+  "use hyper_util::{client::legacy::{Client, connect::HttpConnector}, rt::TokioExecutor};\n":
+    labels:
+    - source: >-
+        use hyper_util::{client::legacy::{Client, connect::HttpConnector},
+        rt::TokioExecutor};
+      style: primary
+      start: 0
+      end: 86
+    - source: hyper_util
+      style: secondary
+      start: 4
+      end: 14
+    - source: hyper_util
+      style: secondary
+      start: 4
+      end: 14
+    - source: "{client::legacy::{Client, connect::HttpConnector}, rt::TokioExecutor}"
+      style: secondary
+      start: 16
+      end: 85
+    - source: client::legacy
+      style: secondary
+      start: 17
+      end: 31
+  "use std::{io, net::{SocketAddr, TcpStream as Stream}};\nfn f() { let stream = Stream::connect_timeout(&address, timeout); }\n":
+    labels:
+    - source: Stream::connect_timeout
+      style: primary
+      start: 77
+      end: 100
+    - source: Stream
+      style: secondary
+      start: 77
+      end: 83
+  "use tokio::net::TcpStream as Stream;\nasync fn f() { let stream = Stream::connect(address).await?; }\n":
+    labels:
+    - source: Stream::connect
+      style: primary
+      start: 65
+      end: 80
+    - source: Stream
+      style: secondary
+      start: 65
+      end: 71
+  "use tonic as grpc;\nfn f() { let channel = grpc::transport::Channel::from_static(\"http://x\"); }\n":
+    labels:
+    - source: grpc::transport::Channel
+      style: primary
+      start: 42
+      end: 66
+    - source: grpc
+      style: secondary
+      start: 42
+      end: 46
+    - source: grpc
+      style: secondary
+      start: 42
+      end: 46
+  "use tonic::transport as grpc;\nfn f() { let channel = grpc::Endpoint::from_static(\"http://x\"); }\n":
+    labels:
+    - source: grpc::Endpoint
+      style: primary
+      start: 53
+      end: 67
+    - source: grpc
+      style: secondary
+      start: 53
+      end: 57
   "use tonic::transport::Channel;\n":
     labels:
     - source: use tonic::transport::Channel;
       style: primary
       start: 0
       end: 30
+    - source: tonic::transport::Channel
+      style: secondary
+      start: 4
+      end: 29
   "use tonic::transport::{Channel, Endpoint};\n":
     labels:
     - source: use tonic::transport::{Channel, Endpoint};
       style: primary
       start: 0
       end: 42
+    - source: tonic::transport
+      style: secondary
+      start: 4
+      end: 20
+    - source: tonic::transport
+      style: secondary
+      start: 4
+      end: 20
+    - source: "{Channel, Endpoint}"
+      style: secondary
+      start: 22
+      end: 41
+    - source: Channel
+      style: secondary
+      start: 23
+      end: 30
+  "use tonic::transport;\nfn f() { let channel = transport::Channel::from_static(\"http://x\"); }\n":
+    labels:
+    - source: transport::Channel
+      style: primary
+      start: 45
+      end: 63
+    - source: transport
+      style: secondary
+      start: 45
+      end: 54
+  "use tonic::{Request, transport::{ClientTlsConfig, Endpoint as Target}};\n":
+    labels:
+    - source: use tonic::{Request, transport::{ClientTlsConfig, Endpoint as Target}};
+      style: primary
+      start: 0
+      end: 71
+    - source: tonic
+      style: secondary
+      start: 4
+      end: 9
+    - source: tonic
+      style: secondary
+      start: 4
+      end: 9
+    - source: "{Request, transport::{ClientTlsConfig, Endpoint as Target}}"
+      style: secondary
+      start: 11
+      end: 70
+    - source: transport
+      style: secondary
+      start: 21
+      end: 30
+    - source: transport
+      style: secondary
+      start: 21
+      end: 30
+    - source: "{ClientTlsConfig, Endpoint as Target}"
+      style: secondary
+      start: 32
+      end: 69
+    - source: Endpoint
+      style: secondary
+      start: 50
+      end: 58
+  "use tonic::{self as grpc, Status};\nfn f() { let channel = grpc::transport::Channel::from_static(\"http://x\"); }\n":
+    labels:
+    - source: grpc::transport::Channel
+      style: primary
+      start: 58
+      end: 82
+    - source: grpc
+      style: secondary
+      start: 58
+      end: 62
+    - source: grpc
+      style: secondary
+      start: 58
+      end: 62
+  "use tonic::{transport::Channel as Grpc, Status};\n":
+    labels:
+    - source: use tonic::{transport::Channel as Grpc, Status};
+      style: primary
+      start: 0
+      end: 48
+    - source: tonic
+      style: secondary
+      start: 4
+      end: 9
+    - source: tonic
+      style: secondary
+      start: 4
+      end: 9
+    - source: "{transport::Channel as Grpc, Status}"
+      style: secondary
+      start: 11
+      end: 47
+    - source: transport::Channel
+      style: secondary
+      start: 12
+      end: 30
+  "use tonic::{transport::{Channel, Endpoint}};\n":
+    labels:
+    - source: use tonic::{transport::{Channel, Endpoint}};
+      style: primary
+      start: 0
+      end: 44
+    - source: tonic
+      style: secondary
+      start: 4
+      end: 9
+    - source: tonic
+      style: secondary
+      start: 4
+      end: 9
+    - source: "{transport::{Channel, Endpoint}}"
+      style: secondary
+      start: 11
+      end: 43
+    - source: transport
+      style: secondary
+      start: 12
+      end: 21
+    - source: transport
+      style: secondary
+      start: 12
+      end: 21
+    - source: "{Channel, Endpoint}"
+      style: secondary
+      start: 23
+      end: 42
+    - source: Channel
+      style: secondary
+      start: 24
+      end: 31
+  "use tonic::{transport::{self as grpc}};\nfn f() { let channel = grpc::Endpoint::from_static(\"http://x\"); }\n":
+    labels:
+    - source: grpc::Endpoint
+      style: primary
+      start: 63
+      end: 77
+    - source: grpc
+      style: secondary
+      start: 63
+      end: 67
+  "use {hyper::client::conn::http1, std::sync::Arc};\n":
+    labels:
+    - source: use {hyper::client::conn::http1, std::sync::Arc};
+      style: primary
+      start: 0
+      end: 49
+    - source: hyper::client::conn::http1
+      style: secondary
+      start: 5
+      end: 31
+  "use {std::sync::Arc, tonic::transport::Channel};\n":
+    labels:
+    - source: use {std::sync::Arc, tonic::transport::Channel};
+      style: primary
+      start: 0
+      end: 48
+    - source: tonic::transport::Channel
+      style: secondary
+      start: 21
+      end: 46

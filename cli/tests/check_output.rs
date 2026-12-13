@@ -188,6 +188,23 @@ fn check_raw_db_sqlite_module() -> Result<()> {
 }
 
 #[test]
+fn check_raw_db_pool_outside_product_code() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let pool = "pub async fn open() {\n    sqlx::PgPool::connect(URL).await;\n}\n";
+    for file in [
+        "backend/crates/app-bin/src/bin/seed.rs",
+        "backend/crates/app-bin/src/import_tests/retention.rs",
+        "scripts/registration.rs",
+    ] {
+        write(root.path(), file, pool)?;
+    }
+    let root_text = root.path().display().to_string();
+    let output = baukit(root.path(), &["check", "patterns", "--root", &root_text])?;
+    snapshot_settings(root.path()).bind(|| insta::assert_snapshot!(output));
+    Ok(())
+}
+
+#[test]
 fn check_errors() -> Result<()> {
     let root = tempfile::tempdir()?;
     let root_text = root.path().display().to_string();

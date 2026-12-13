@@ -29,11 +29,11 @@ The rules run in this order:
    two: session responses and bearer-authorized responses never reach the Cache API. The
    configurable list is empty by default. A sync endpoint belongs there: replaying a stale delta
    corrupts the local database.
-2. Any non-GET method is `network-only`.
+2. Any non-GET method is `network-only`. `createFetchListener` leaves such a request to the browser.
 3. A path under any `apiPathPrefixes` entry (default `['/api']`) gets `apiStrategy`, default
    `network-first`.
 4. A navigation (`mode === 'navigate'`) gets `defaultStrategy`, default `network-first`. When
-   `navigationFallback` is set, `createFetchHandler` looks up that app-shell path if the selected
+   `navigationFallback` is set, `createFetchListener` looks up that app-shell path if the selected
    strategy fails and the original request is not cached.
 5. A same-origin request whose destination, file extension, or path prefix marks it static gets
    `staticStrategy`, default `cache-first`.
@@ -71,18 +71,18 @@ error. The product must precache the fallback path.
 
 ## Running the strategy
 
-`createFetchHandler` executes the chosen strategy through ports the product provides. It never
-constructs a `Cache` or calls the global `fetch` itself, so the same handler runs under Vitest
-with plain objects.
+`createFetchListener` returns the listener for the worker's `fetch` event. It executes the chosen
+strategy through ports the product provides and calls `event.respondWith` itself. It never constructs
+a `Cache` or calls the global `fetch`, so the same listener runs under Vitest with plain objects.
 
 ```js
 // public/sw.js
-import { createFetchHandler } from '/pwa-web.js';
+import { createFetchListener } from '/pwa-web.js';
 
 const STATIC_CACHE = 'app-static-v1';
 const SHELL_CACHE = 'app-shell-v1';
 
-const handleFetch = createFetchHandler({
+const fetchListener = createFetchListener({
   appOrigin: self.location.origin,
   neverCachedPathPrefixes: ['/api/v1/sync'],
   navigationFallback: '/index.html',
@@ -103,14 +103,27 @@ const handleFetch = createFetchHandler({
   },
 });
 
+self.addEventListener('fetch', fetchListener);
+```
+
+The listener answers GET requests. It does not call `respondWith` for any other method, so the browser
+sends that request itself, as if the page had no worker. A worker that fetches such a request again
+changes it: a browser posts a CSP violation report in `no-cors` mode, and a new `Request` in that mode
+[drops the content type](https://fetch.spec.whatwg.org/#dom-request) `application/csp-report`, which
+the server then answers with 415.
+
+A worker with rules of its own for some requests calls the listener for the rest:
+
+```js
 self.addEventListener('fetch', (event) => {
-  event.respondWith(handleFetch(event.request));
+  if (new URL(event.request.url).pathname === '/live') return;
+  fetchListener(event);
 });
 ```
 
 Behavior per strategy:
 
-- `network-only` fetches with `cache: 'no-store'` and never writes to the cache.
+- `network-only` fetches a GET request with `cache: 'no-store'` and never writes to the cache.
 - `cache-first` returns a hit, otherwise fetches and stores a cacheable response.
 - `network-first` fetches and stores a cacheable response, and falls back to the cache when the
   fetch throws. A fetch still pending after `networkTimeoutMs` (default 4,000 ms, `false`
@@ -143,9 +156,11 @@ Load the copy before product worker code:
 // public/sw.js
 importScripts('/baukit-pwa-worker.js');
 
-const handleFetch = globalThis.BaukitPwa.createFetchHandler({
+const fetchListener = globalThis.BaukitPwa.createFetchListener({
   // Product cache policy and ports go here.
 });
+
+self.addEventListener('fetch', fetchListener);
 ```
 
 Register `sw.js` as a normal classic service worker:

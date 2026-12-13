@@ -6,53 +6,269 @@ snapshots:
       style: primary
       start: 15
       end: 40
+    - source: reqwest
+      style: secondary
+      start: 15
+      end: 22
+    - source: reqwest::get
+      style: secondary
+      start: 15
+      end: 27
+  "fn f() {\n    use reqwest::{blocking::{Client}};\n    let c = Client::new();\n}\n":
+    labels:
+    - source: Client::new()
+      style: primary
+      start: 60
+      end: 73
+    - source: Client
+      style: secondary
+      start: 60
+      end: 66
+    - source: Client::new
+      style: secondary
+      start: 60
+      end: 71
   "fn f() { let c = reqwest::Client::builder().build(); }\n":
     labels:
     - source: reqwest::Client::builder()
       style: primary
       start: 17
       end: 43
+    - source: reqwest
+      style: secondary
+      start: 17
+      end: 24
+    - source: reqwest::Client
+      style: secondary
+      start: 17
+      end: 32
+    - source: reqwest::Client::builder
+      style: secondary
+      start: 17
+      end: 41
   "fn f() { let c = reqwest::Client::new(); }\n":
     labels:
     - source: reqwest::Client::new()
       style: primary
       start: 17
       end: 39
+    - source: reqwest
+      style: secondary
+      start: 17
+      end: 24
+    - source: reqwest::Client
+      style: secondary
+      start: 17
+      end: 32
+    - source: reqwest::Client::new
+      style: secondary
+      start: 17
+      end: 37
   "fn f() { let c = reqwest::ClientBuilder::new(); }\n":
     labels:
     - source: reqwest::ClientBuilder::new()
       style: primary
       start: 17
       end: 46
+    - source: reqwest
+      style: secondary
+      start: 17
+      end: 24
+    - source: reqwest::ClientBuilder
+      style: secondary
+      start: 17
+      end: 39
+    - source: reqwest::ClientBuilder::new
+      style: secondary
+      start: 17
+      end: 44
+  "fn f() { let c = reqwest::blocking::Client::new(); }\n":
+    labels:
+    - source: reqwest::blocking::Client::new()
+      style: primary
+      start: 17
+      end: 49
+    - source: reqwest::blocking
+      style: secondary
+      start: 17
+      end: 34
+    - source: reqwest::blocking::Client
+      style: secondary
+      start: 17
+      end: 42
+    - source: reqwest::blocking::Client::new
+      style: secondary
+      start: 17
+      end: 47
+  "fn f() { let c = reqwest::blocking::get(\"https://x\"); }\n":
+    labels:
+    - source: reqwest::blocking::get("https://x")
+      style: primary
+      start: 17
+      end: 52
+    - source: reqwest::blocking
+      style: secondary
+      start: 17
+      end: 34
+    - source: reqwest::blocking::get
+      style: secondary
+      start: 17
+      end: 39
+  "use reqwest as http;\nfn f() { let c = http::Client::new(); let d = http::blocking::Client::new(); }\n":
+    labels:
+    - source: http::Client::new()
+      style: primary
+      start: 38
+      end: 57
+    - source: http
+      style: secondary
+      start: 38
+      end: 42
+    - source: http::Client
+      style: secondary
+      start: 38
+      end: 50
+    - source: http::Client::new
+      style: secondary
+      start: 38
+      end: 55
+  "use reqwest::Client as Http;\nfn f() { let c = Http::new(); }\n":
+    labels:
+    - source: Http::new()
+      style: primary
+      start: 46
+      end: 57
+    - source: Http
+      style: secondary
+      start: 46
+      end: 50
+    - source: Http::new
+      style: secondary
+      start: 46
+      end: 55
   "use reqwest::Client;\nfn f() { let c = Client::new(); }\n":
     labels:
     - source: Client::new()
       style: primary
       start: 38
       end: 51
-    - source: use reqwest::Client;
+    - source: Client
       style: secondary
-      start: 0
-      end: 20
-    - source: |
-        use reqwest::Client;
-        fn f() { let c = Client::new(); }
+      start: 38
+      end: 44
+    - source: Client::new
       style: secondary
-      start: 0
-      end: 55
+      start: 38
+      end: 49
+  "use reqwest::blocking;\nfn f() { let c = blocking::Client::builder(); }\n":
+    labels:
+    - source: blocking::Client::builder()
+      style: primary
+      start: 40
+      end: 67
+    - source: blocking
+      style: secondary
+      start: 40
+      end: 48
+    - source: blocking::Client
+      style: secondary
+      start: 40
+      end: 56
+    - source: blocking::Client::builder
+      style: secondary
+      start: 40
+      end: 65
   "use reqwest::{Client, Url};\nfn f() { let c = Client::builder(); }\n":
     labels:
     - source: Client::builder()
       style: primary
       start: 45
       end: 62
-    - source: use reqwest::{Client, Url};
+    - source: Client
       style: secondary
-      start: 0
-      end: 27
-    - source: |
-        use reqwest::{Client, Url};
-        fn f() { let c = Client::builder(); }
+      start: 45
+      end: 51
+    - source: Client::builder
       style: secondary
-      start: 0
-      end: 66
+      start: 45
+      end: 60
+  "use reqwest::{Url, blocking::{ClientBuilder as Builder}};\nfn f() { let c = Builder::new(); }\n":
+    labels:
+    - source: Builder::new()
+      style: primary
+      start: 75
+      end: 89
+    - source: Builder
+      style: secondary
+      start: 75
+      end: 82
+    - source: Builder::new
+      style: secondary
+      start: 75
+      end: 87
+  "use reqwest::{blocking as http};\nfn f() { let body = http::get(\"https://x\"); }\n":
+    labels:
+    - source: http::get("https://x")
+      style: primary
+      start: 53
+      end: 75
+    - source: http
+      style: secondary
+      start: 53
+      end: 57
+    - source: http::get
+      style: secondary
+      start: 53
+      end: 62
+  "use reqwest::{blocking::{Client, Response}, Url};\nfn f() { let c = Client::new(); }\n":
+    labels:
+    - source: Client::new()
+      style: primary
+      start: 67
+      end: 80
+    - source: Client
+      style: secondary
+      start: 67
+      end: 73
+    - source: Client::new
+      style: secondary
+      start: 67
+      end: 78
+  "use reqwest::{get as fetch};\nasync fn f() { fetch(\"https://x\").await; }\n":
+    labels:
+    - source: fetch("https://x")
+      style: primary
+      start: 44
+      end: 62
+    - source: fetch
+      style: secondary
+      start: 44
+      end: 49
+  "use reqwest::{self as http, Url};\nasync fn f() { http::get(\"https://x\").await; }\n":
+    labels:
+    - source: http::get("https://x")
+      style: primary
+      start: 49
+      end: 71
+    - source: http
+      style: secondary
+      start: 49
+      end: 53
+    - source: http::get
+      style: secondary
+      start: 49
+      end: 58
+  "use {reqwest::Client, std::sync::Arc};\nfn f() { let c = Client::new(); }\n":
+    labels:
+    - source: Client::new()
+      style: primary
+      start: 56
+      end: 69
+    - source: Client
+      style: secondary
+      start: 56
+      end: 62
+    - source: Client::new
+      style: secondary
+      start: 56
+      end: 67

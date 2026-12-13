@@ -125,6 +125,10 @@ use_base_revision() {
 gate_mode=${BAUKIT_GATE_MODE:-full}
 {% if context.backend or context.mobile %}workers=${BAUKIT_GATE_WORKERS:-2}
 {% endif %}{% if context.web or context.pwa %}PLAYWRIGHT_BROWSERS_PATH=${PLAYWRIGHT_BROWSERS_PATH:-${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright}
+case $PLAYWRIGHT_BROWSERS_PATH in
+  /*) ;;
+  *) PLAYWRIGHT_BROWSERS_PATH=$repository_root/$PLAYWRIGHT_BROWSERS_PATH ;;
+esac
 export PLAYWRIGHT_BROWSERS_PATH
 {% endif %}{% if context.web or context.mobile %}pnpm_package=$(python3 -c 'import json; print(json.load(open("{{ "web" if context.web else "mobile" }}/package.json"))["packageManager"].split("+")[0])')
 {% endif %}

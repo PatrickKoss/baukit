@@ -20,14 +20,18 @@ snapshots:
       style: primary
       start: 14
       end: 28
+    - source: Arc
+      style: secondary
+      start: 14
+      end: 17
     - source: dyn Store
       style: secondary
       start: 18
       end: 27
-    - source: <dyn Store>
+    - source: dyn Store
       style: secondary
-      start: 17
-      end: 28
+      start: 18
+      end: 27
     - source: fn build() -> Arc<dyn Store> { todo!() }
       style: secondary
       start: 0
@@ -38,14 +42,18 @@ snapshots:
       style: primary
       start: 14
       end: 28
+    - source: Box
+      style: secondary
+      start: 14
+      end: 17
     - source: dyn Store
       style: secondary
       start: 18
       end: 27
-    - source: <dyn Store>
+    - source: dyn Store
       style: secondary
-      start: 17
-      end: 28
+      start: 18
+      end: 27
     - source: "store: Box<dyn Store>"
       style: secondary
       start: 7
@@ -56,14 +64,18 @@ snapshots:
       style: primary
       start: 38
       end: 52
+    - source: Arc
+      style: secondary
+      start: 38
+      end: 41
     - source: dyn Store
       style: secondary
       start: 42
       end: 51
-    - source: <dyn Store>
+    - source: dyn Store
       style: secondary
-      start: 41
-      end: 52
+      start: 42
+      end: 51
     - source: type Target = Arc<dyn Store>;
       style: secondary
       start: 24
@@ -74,14 +86,18 @@ snapshots:
       style: primary
       start: 29
       end: 43
+    - source: Arc
+      style: secondary
+      start: 29
+      end: 32
     - source: dyn Store
       style: secondary
       start: 33
       end: 42
-    - source: <dyn Store>
+    - source: dyn Store
       style: secondary
-      start: 32
-      end: 43
+      start: 33
+      end: 42
     - source: "store: Arc<dyn Store>"
       style: secondary
       start: 22
@@ -92,14 +108,18 @@ snapshots:
       style: primary
       start: 23
       end: 37
+    - source: Arc
+      style: secondary
+      start: 23
+      end: 26
     - source: dyn Store
       style: secondary
       start: 27
       end: 36
-    - source: <dyn Store>
+    - source: dyn Store
       style: secondary
-      start: 26
-      end: 37
+      start: 27
+      end: 36
     - source: pub type SharedStore = Arc<dyn Store>;
       style: secondary
       start: 0
@@ -110,14 +130,18 @@ snapshots:
       style: primary
       start: 24
       end: 38
+    - source: Arc
+      style: secondary
+      start: 24
+      end: 27
     - source: dyn Store
       style: secondary
       start: 28
       end: 37
-    - source: <dyn Store>
+    - source: dyn Store
       style: secondary
-      start: 27
-      end: 38
+      start: 28
+      end: 37
     - source: "store: Arc<dyn Store>"
       style: secondary
       start: 17
@@ -128,6 +152,10 @@ snapshots:
       style: primary
       start: 31
       end: 80
+    - source: std::sync::Arc
+      style: secondary
+      start: 31
+      end: 45
     - source: dyn Store
       style: secondary
       start: 46
@@ -136,10 +164,10 @@ snapshots:
       style: secondary
       start: 46
       end: 79
-    - source: <dyn Store + Send + Sync + 'static>
+    - source: dyn Store + Send + Sync + 'static
       style: secondary
-      start: 45
-      end: 80
+      start: 46
+      end: 79
     - source: "store: Option<std::sync::Arc<dyn Store + Send + Sync + 'static>>"
       style: secondary
       start: 17
@@ -150,15 +178,41 @@ snapshots:
       style: primary
       start: 34
       end: 48
+    - source: Box
+      style: secondary
+      start: 34
+      end: 37
     - source: dyn Store
       style: secondary
       start: 38
       end: 47
-    - source: <dyn Store>
+    - source: dyn Store
       style: secondary
-      start: 37
-      end: 48
+      start: 38
+      end: 47
     - source: fn make(&self) -> Box<dyn Store>;
       style: secondary
       start: 16
       end: 49
+  "use std::{sync::{Arc as Shared}};\nstruct S { store: Shared<dyn NoteStore> }\n":
+    labels:
+    - source: Shared<dyn NoteStore>
+      style: primary
+      start: 52
+      end: 73
+    - source: Shared
+      style: secondary
+      start: 52
+      end: 58
+    - source: dyn NoteStore
+      style: secondary
+      start: 59
+      end: 72
+    - source: dyn NoteStore
+      style: secondary
+      start: 59
+      end: 72
+    - source: "store: Shared<dyn NoteStore>"
+      style: secondary
+      start: 45
+      end: 73

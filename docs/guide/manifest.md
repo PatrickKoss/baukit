@@ -244,6 +244,10 @@ an existing manifest when it re-renders.
 | `timeout_minutes` | integer 1 to 360 | `90` |
 | `env` | table of `UPPER_SNAKE` name to string | `{}` |
 
+A `PLAYWRIGHT_BROWSERS_PATH` in `env` must be an absolute path or start with a GitHub expression,
+such as `${{ github.workspace }}/web/.playwright-browsers`. Without it, the job installs the browsers
+in `~/.cache/ms-playwright`, where the gate looks for them.
+
 ### `[quality.cache]`
 
 Settings for `scripts/gate_results.py`, the strict gate's result cache. `docs/quality-gate.md` in a

@@ -1,0 +1,7 @@
+{
+  "name": "corepack-bootstrap",
+  "private": true,
+  "dependencies": {
+    "corepack": "0.37.0"
+  }
+}

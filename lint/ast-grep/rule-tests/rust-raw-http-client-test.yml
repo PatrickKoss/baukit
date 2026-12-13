@@ -8,6 +8,23 @@ valid:
   - |
     #[cfg(test)]
     mod tests { fn f() { let c = reqwest::Client::new(); } }
+  - |
+    use reqwest::{Url, header::{HeaderMap, Client}};
+    fn f() { let c = Client::new(); }
+  - |
+    use reqwest::{Client as Http};
+    use crate::Client;
+    fn f() { let c = Client::new(); }
+  - |
+    use axum::{routing::{get}};
+    use reqwest::{Method, StatusCode};
+    fn f() { let route = get(handler); }
+  - |
+    use crate::Guarded as Http;
+    fn f() { let c = Http::new(); }
+  - |
+    use reqwest as http;
+    fn f() { let url = http::Url::parse("https://x"); }
 invalid:
   - |
     fn f() { let c = reqwest::Client::new(); }
@@ -23,3 +40,39 @@ invalid:
   - |
     use reqwest::{Client, Url};
     fn f() { let c = Client::builder(); }
+  - |
+    fn f() { let c = reqwest::blocking::Client::new(); }
+  - |
+    fn f() { let c = reqwest::blocking::get("https://x"); }
+  - |
+    use reqwest::{blocking::{Client, Response}, Url};
+    fn f() { let c = Client::new(); }
+  - |
+    use {reqwest::Client, std::sync::Arc};
+    fn f() { let c = Client::new(); }
+  - |
+    use reqwest::Client as Http;
+    fn f() { let c = Http::new(); }
+  - |
+    use reqwest::{Url, blocking::{ClientBuilder as Builder}};
+    fn f() { let c = Builder::new(); }
+  - |
+    use reqwest::blocking;
+    fn f() { let c = blocking::Client::builder(); }
+  - |
+    use reqwest::{blocking as http};
+    fn f() { let body = http::get("https://x"); }
+  - |
+    use reqwest as http;
+    fn f() { let c = http::Client::new(); let d = http::blocking::Client::new(); }
+  - |
+    use reqwest::{self as http, Url};
+    async fn f() { http::get("https://x").await; }
+  - |
+    use reqwest::{get as fetch};
+    async fn f() { fetch("https://x").await; }
+  - |
+    fn f() {
+        use reqwest::{blocking::{Client}};
+        let c = Client::new();
+    }

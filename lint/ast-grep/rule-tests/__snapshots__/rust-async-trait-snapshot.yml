@@ -1,5 +1,11 @@
 id: rust-async-trait
 snapshots:
+  "#[::async_trait::async_trait]\ntrait Port { async fn run(&self); }\n":
+    labels:
+    - source: "#[::async_trait::async_trait]"
+      style: primary
+      start: 0
+      end: 29
   "#[async_trait(?Send)]\ntrait Local { async fn run(&self); }\n":
     labels:
     - source: "#[async_trait(?Send)]"
@@ -18,3 +24,17 @@ snapshots:
       style: primary
       start: 0
       end: 14
+  "use {async_trait::async_trait as boxed};\n#[boxed]\ntrait Port { async fn run(&self); }\n":
+    labels:
+    - source: "#[boxed]"
+      style: primary
+      start: 41
+      end: 49
+    - source: boxed
+      style: secondary
+      start: 43
+      end: 48
+    - source: boxed
+      style: secondary
+      start: 43
+      end: 48

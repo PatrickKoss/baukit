@@ -13,7 +13,15 @@ ignores:
   - "**/tests.rs"
 rule:
   kind: attribute_item
-  regex: '^#\[\s*(async_trait::)?async_trait\b'
+  any:
+    - regex: '^#\[\s*(::)?(async_trait::)?async_trait\b'
+    - has:
+        kind: attribute
+        has:
+          matches:
+            rust-imported-name:
+              PATH:
+                regex: '(^|::)async_trait$'
   not:
     any:
     - inside:

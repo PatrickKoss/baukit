@@ -7,6 +7,18 @@ valid:
   - |
     #[cfg(test)]
     mod tests { async fn f() { sqlx::query("SELECT 1").execute(&pool).await; } }
+  - |
+    use sqlx::{Row, postgres::{PgRow, query}};
+    fn f() { query("SELECT 1"); }
+  - |
+    fn query(text: &str) {}
+    fn f() { query("SELECT 1"); }
+  - |
+    use crate::Broker as Pool;
+    async fn f() { let pool = Pool::connect(url).await?; }
+  - |
+    use sqlx::PgPool as Pool;
+    fn f(pool: Pool) -> Backend { Backend::new(pool) }
 invalid:
   - |
     async fn f() { sqlx::query("SELECT 1").execute(&pool).await; }
@@ -20,3 +32,29 @@ invalid:
     async fn f() { let pool = PgPool::connect(url).await?; }
   - |
     async fn f() { let pool = PgPoolOptions::new().connect(url).await?; }
+  - |
+    use sqlx::query;
+    async fn f() { query("SELECT 1").execute(&pool).await; }
+  - |
+    use sqlx::{Row, query_as};
+    async fn f() { let row = query_as::<_, Row>("SELECT a FROM t").fetch_one(&pool).await?; }
+  - |
+    use {sqlx::query_scalar as scalar};
+    async fn f() { let n: i64 = scalar("SELECT 1").fetch_one(&pool).await?; }
+  - |
+    use sqlx as db;
+    async fn f() { db::query("SELECT 1").execute(&pool).await; db::query!("SELECT 1"); }
+  - |
+    use sqlx::{query as statement};
+    async fn f() { statement!("SELECT 1").execute(&pool).await; }
+  - |
+    async fn f() { let pool = sqlx::PgPool::connect_lazy(url)?; }
+  - |
+    use sqlx::{PgPool as Pool};
+    async fn f() { let pool = Pool::connect(url).await?; }
+  - |
+    use sqlx::postgres;
+    async fn f() { let pool = postgres::PgPoolOptions::new().connect(url).await?; }
+  - |
+    use sqlx::{postgres::{PgPoolOptions as Options}};
+    async fn f() { let pool = Options::new().connect(url).await?; }

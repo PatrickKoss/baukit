@@ -11,6 +11,7 @@ ignores:
   - "**/*-test-support/**"
   - "**/*_test.rs"
   - "**/*_tests.rs"
+  - "**/*_tests/**"
   - "**/tests.rs"
   - "**/tests_*.rs"
 utils:

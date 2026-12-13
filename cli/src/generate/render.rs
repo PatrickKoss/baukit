@@ -104,7 +104,6 @@ pub(crate) struct TemplateContext {
     pub(crate) quality_strict: bool,
     pub(crate) ci_timeout_minutes: u16,
     pub(crate) ci_env: Vec<CiEnvEntry>,
-    pub(crate) ci_env_names: Vec<String>,
     pub(crate) login_theme: String,
     pub(crate) mobile_client_id: String,
     pub(crate) mobile_redirect_path: String,
@@ -193,6 +192,13 @@ impl<'a> Renderer<'a> {
     }
 }
 
+/// What the workflows install Corepack with. A backend-only product without the strict gate runs no Node.js.
+const COREPACK_BOOTSTRAP: [&str; 3] = [
+    ".github/corepack/package.json",
+    ".github/corepack/package-lock.json",
+    "scripts/install-corepack.sh",
+];
+
 pub(crate) fn render_product(
     context: &TemplateContext,
     options: &NewOptions,
@@ -222,6 +228,11 @@ pub(crate) fn render_product(
     }
     if !components.web() && !components.mobile() {
         renderer.rendered.remove(Path::new("scripts/new-clones.py"));
+        if !context.quality_strict {
+            for path in COREPACK_BOOTSTRAP {
+                renderer.rendered.remove(Path::new(path));
+            }
+        }
     }
     if context.components.mcp() {
         renderer.directory(&MCP_REMOTE_TEMPLATE)?;
@@ -687,7 +698,6 @@ mod generator_tests {
             quality_strict: false,
             ci_timeout_minutes: 90,
             ci_env: Vec::new(),
-            ci_env_names: Vec::new(),
             login_theme: "baukit-accessible".to_owned(),
             mobile_client_id: "product-mobile".to_owned(),
             mobile_redirect_path: "oauth".to_owned(),

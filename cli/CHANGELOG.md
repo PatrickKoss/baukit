@@ -11,6 +11,9 @@
 - The auth template adds migrations `0021` to `0025` for the data keys, so new platform products get `backend/migrations/0026_platform.sql`. Existing products keep the path recorded in `baukit.toml`.
 - `[egress.*]` entries of `data-inventory.toml` take `callers`, a list of `api`, `worker` and `migration-job`. `baukit architecture` draws each external call from those processes, with only the data classes their entries send. An entry without `callers`, or with a process the product does not run, is a line under `## Gaps` without an edge. Any other value is an error.
 - `rust-sql-unscoped-by-id` is an error instead of a hint. It reports a read or delete by `WHERE id = $1` alone in a function that takes an id and no owner, transaction or connection. `[patterns.global-tables]` in `baukit-check.toml` lists the tables without an owner, each with a reason. An entry without a reason, or one that no query needs, fails the check.
+- `baukit check patterns` follows imports through nested groups and renames. `use tonic::{transport::{Channel, Endpoint}}`, `use reqwest::Client as Http` and `use axum as web` passed before. This covers `rust-raw-net-client`, `rust-raw-http-client`, `rust-raw-server`, `rust-raw-db`, `rust-raw-redis` and `rust-ambient-time-rng`, and the renamed names of `rust-async-trait`, `rust-box-leak`, `rust-boxed-future`, `rust-clone-call`, `rust-dyn-port`, `rust-rc-refcell`, `rust-secret-debug` and `rust-sql-assert-safe`. A product can get new findings.
+- `rust-raw-db` reports `sqlx::PgPool::connect(..)` written with its crate, and `query(..)` after `use sqlx::query`. A command in `src/bin/` opens its pool with `baukit_ops::connect_for_migrations`. The rule skips `scripts/`, and the rules that skip `*_tests.rs` files also skip `*_tests/` directories.
+- The pattern rules no longer report a `Client::new()`, `serve(..)`, `Instant::now()` or `rng()` whose name the file imports from elsewhere, or a boxed `std::error::Error` under another name.
 - The new rule `rust-email-claim-unverified` fails `baukit check patterns` when a function reads the `email` claim of a `Principal` and never reads `email_verified`.
 - The protocols table of `docs/architecture.md` lists `JobLease` only for the processes that run jobs, `MembershipCache` only with sign-in, and `SuiteLink` only with an `[egress.suite-peer]` entry, between the callers and the peer apps. Run `make architecture` and commit the file.
 - `baukit new` writes `[quality.mutants_budget_seconds]` to `baukit.toml` for a strict product with a backend, and adds `scripts/gate_main_branch.py` and its test to strict products.
@@ -21,6 +24,8 @@
 - `baukit check security` fails on a Dockerfile that runs `cargo --manifest-path` in a directory where Cargo does not read the `.cargo/config.toml` of that manifest.
 - The template rejects a NUL character in text with 400 `validation_failed`. An item name with one answered 503 before.
 - The OpenAPI document of new products states the length and the characters of an item name, the page size range of `GET /sync/items` and the accepted `Idempotency-Key` of `DELETE /me`. With `--platform` it also describes the event envelope of `POST /platform/inbound`.
+- `baukit doctor` and `baukit new` reject a relative `PLAYWRIGHT_BROWSERS_PATH` in `[quality.ci.env]`. The browser install runs in `web/` and the gate in the repository root, so a relative path named two directories.
+- New products install Corepack in their workflows from the lockfile in `.github/corepack` and keep every Playwright browser in `~/.cache/ms-playwright`. The template changelog names the files to copy.
 
 ## [0.44.0] - 2026-12-12
 

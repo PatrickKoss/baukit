@@ -12,3 +12,17 @@ snapshots:
       style: primary
       start: 34
       end: 63
+  "use std::{boxed::{Box as Boxed}};\nfn f() { let s: &'static str = Boxed::leak(value); }\n":
+    labels:
+    - source: Boxed::leak(value)
+      style: primary
+      start: 65
+      end: 83
+    - source: Boxed
+      style: secondary
+      start: 65
+      end: 70
+    - source: Boxed::leak
+      style: secondary
+      start: 65
+      end: 76

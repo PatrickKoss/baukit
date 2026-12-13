@@ -5,8 +5,17 @@ valid:
   - |
     #[cfg(test)]
     mod tests { fn f() { let seen: Rc<RefCell<Vec<u8>>> = Rc::default(); } }
+  - |
+    use std::rc::Rc as Shared;
+    struct S { state: Shared<Vec<u8>> }
 invalid:
   - |
     struct State { shared: Rc<RefCell<Vec<u8>>> }
   - |
     fn f() { let seen: std::rc::Rc<std::cell::RefCell<u8>> = todo!(); }
+  - |
+    use std::{cell::{RefCell as Cell}, rc::{Rc as Shared}};
+    struct S { state: Shared<Cell<u8>> }
+  - |
+    use std::{cell, rc};
+    struct S { state: rc::Rc<cell::RefCell<u8>> }

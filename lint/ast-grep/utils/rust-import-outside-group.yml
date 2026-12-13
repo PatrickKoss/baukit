@@ -1,0 +1,9 @@
+id: rust-import-outside-group
+language: rust
+rule:
+  not:
+    inside:
+      stopBy: end
+      kind: use_list
+      inside:
+        kind: scoped_use_list

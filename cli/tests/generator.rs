@@ -83,9 +83,12 @@ fn verify_corepack_bootstrap(path: &Path) -> anyhow::Result<()> {
                 continue;
             };
             for command in run.lines().map(str::trim) {
-                if command.starts_with("npm install --global corepack@") {
-                    installed = true;
-                }
+                anyhow::ensure!(
+                    !command.contains("npm install --global"),
+                    "{} installs a package without a lockfile: {command}",
+                    path.display()
+                );
+                installed |= command.ends_with("scripts/install-corepack.sh");
                 if command.contains("corepack ") {
                     anyhow::ensure!(
                         installed,
@@ -115,10 +118,23 @@ fn workflow_jobs_install_corepack_before_invoking_it() -> anyhow::Result<()> {
     for path in [
         repository.join(".github/workflows/ci.yml"),
         repository.join(".github/workflows/release.yml"),
+        repository.join(".github/workflows/nightly.yml"),
         root.join(".github/workflows/ci.yml"),
         root.join(".github/workflows/native.yml"),
     ] {
         verify_corepack_bootstrap(&path)?;
+    }
+    let bootstrap: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.join(".github/corepack/package.json"))?)?;
+    let version = bootstrap["dependencies"]["corepack"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("the bootstrap manifest pins no Corepack"))?;
+    for path in [root.join("web/Dockerfile"), repository.join("mise.toml")] {
+        assert!(
+            fs::read_to_string(&path)?.contains(&format!("corepack@{version}")),
+            "{} installs another Corepack than the workflows",
+            path.display()
+        );
     }
     Ok(())
 }
@@ -1788,117 +1804,6 @@ fn generated_preflight_fails_without_an_agent_and_supports_prebuilt_images() -> 
         assert!(String::from_utf8_lossy(&result.stderr).contains(expected));
     }
     assert_eq!(fs::read_to_string(calls)?, "1\n2\n");
-    Ok(())
-}
-
-#[cfg(unix)]
-#[test]
-fn generated_preflight_uses_one_playwright_cache_for_check_install_and_run() -> anyhow::Result<()> {
-    let parent = tempfile::tempdir()?;
-    let root = generate_new(&frontend_options(
-        parent.path(),
-        "playwright-app",
-        false,
-        true,
-    ))?;
-    fs::write(
-        root.join("web/package.json"),
-        "{\"devDependencies\":{\"@playwright/test\":\"1.0.0\"}}\n",
-    )?;
-    let fake_bin = parent.path().join("fake-bin");
-    fs::create_dir(&fake_bin)?;
-    write_executable(
-        &fake_bin.join("corepack"),
-        r#"#!/bin/sh
-case "$*" in
-  *"install --frozen-lockfile"*)
-    mkdir -p "$BAUKIT_TEST_PLAYWRIGHT_MODULE"
-    ;;
-  *"exec node -e"*)
-    [ -f "$BAUKIT_TEST_PLAYWRIGHT_MARKER" ]
-    ;;
-  *"exec playwright install chromium webkit"*)
-    printf '%s\n' "$PLAYWRIGHT_BROWSERS_PATH" >>"$BAUKIT_TEST_INSTALL_LOG"
-    mkdir -p "$PLAYWRIGHT_BROWSERS_PATH"
-    : >"$BAUKIT_TEST_PLAYWRIGHT_MARKER"
-    ;;
-  *) exit 2 ;;
-esac
-"#,
-    )?;
-    write_executable(
-        &fake_bin.join("record-playwright-cache"),
-        "#!/bin/sh\nprintf '%s\\n' \"$PLAYWRIGHT_BROWSERS_PATH\" >\"$BAUKIT_TEST_RUN_LOG\"\n",
-    )?;
-    let marker = root.join("web/.playwright-browsers/browser-installed");
-    let install_log = parent.path().join("install-cache");
-    let run_log = parent.path().join("run-cache");
-    let path = format!(
-        "{}:{}",
-        fake_bin.display(),
-        env::var("PATH").unwrap_or_default()
-    );
-    for run in 0..2 {
-        if run == 1 {
-            fs::remove_dir_all(root.join("web/node_modules"))?;
-            assert!(
-                marker.is_file(),
-                "dependency reinstalls must preserve the browser cache"
-            );
-        }
-        run_playwright_preflight(&root, &path, None, &marker, &install_log, &run_log)?;
-    }
-    let expected_cache = format!("{}\n", root.join("web/.playwright-browsers").display());
-    assert_eq!(fs::read_to_string(&install_log)?, expected_cache);
-    assert_eq!(fs::read_to_string(&run_log)?, expected_cache);
-    let shared = parent.path().join("shared-browsers");
-    let shared_marker = shared.join("browser-installed");
-    run_playwright_preflight(
-        &root,
-        &path,
-        Some(&shared),
-        &shared_marker,
-        &install_log,
-        &run_log,
-    )?;
-    let shared_cache = format!("{}\n", shared.display());
-    assert_eq!(fs::read_to_string(&run_log)?, shared_cache);
-    assert!(fs::read_to_string(&install_log)?.ends_with(&shared_cache));
-    Ok(())
-}
-
-#[cfg(unix)]
-fn run_playwright_preflight(
-    root: &Path,
-    path: &str,
-    browsers: Option<&Path>,
-    marker: &Path,
-    install_log: &Path,
-    run_log: &Path,
-) -> anyhow::Result<()> {
-    let mut command = Command::new("sh");
-    command
-        .args(["scripts/preflight.sh", "--", "record-playwright-cache"])
-        .current_dir(root)
-        .env("PATH", path)
-        .env("BAUKIT_PREBUILT_IMAGES", "true")
-        .env(
-            "BAUKIT_TEST_PLAYWRIGHT_MODULE",
-            root.join("web/node_modules/@playwright/test"),
-        )
-        .env("BAUKIT_TEST_PLAYWRIGHT_MARKER", marker)
-        .env("BAUKIT_TEST_INSTALL_LOG", install_log)
-        .env("BAUKIT_TEST_RUN_LOG", run_log);
-    match browsers {
-        Some(browsers) => command.env("PLAYWRIGHT_BROWSERS_PATH", browsers),
-        None => command.env_remove("PLAYWRIGHT_BROWSERS_PATH"),
-    };
-    let result = command.output()?;
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
     Ok(())
 }
 
