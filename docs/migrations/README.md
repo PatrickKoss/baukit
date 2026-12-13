@@ -135,7 +135,8 @@ crates and packages your product uses.
     fetching from it. "Flux network policies" in `deploy/platform/README.md` has the details.
 28. Platform operators: name the receiver of the `Watchdog` alert `heartbeat` in your
     `alertmanager-routing` Secret and send it at least every minute. `BaukitAlertmanagerNotDelivering`
-    reads that receiver's metrics.
+    reads that receiver's metrics. A receiver from an `AlertmanagerConfig` does not match, because the
+    operator names it `<namespace>/<config>/<receiver>`.
 29. Products: a tenant `Certificate` may name only hosts of your product Gateway and Services of your
     namespace. List yours with `kubectl get certificates -n <namespace>` and compare `dnsNames` with the
     listeners of Gateway `traefik/<namespace>`. Ask the platform operator for a listener when a host is
