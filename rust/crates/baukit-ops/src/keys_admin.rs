@@ -134,7 +134,7 @@ mod tests {
 
     use axum::body::{Body, to_bytes};
     use axum::http::Request;
-    use baukit_config::Secret;
+    use baukit_config::{ConfigLoader, Environment, PollOutcome, Secret};
     use tower::ServiceExt as _;
 
     use super::*;
@@ -183,12 +183,26 @@ mod tests {
         body: &str,
     ) -> (StatusCode, serde_json::Value) {
         let token = LiveSecret::fixed(Secret::new(TOKEN.to_owned()));
+        send(
+            &rotate_keys_router(rings.clone(), token),
+            authorization,
+            body,
+        )
+        .await
+    }
+
+    async fn send(
+        router: &Router,
+        authorization: Option<&str>,
+        body: &str,
+    ) -> (StatusCode, serde_json::Value) {
         let mut request =
             Request::post(ROTATE_KEYS_PATH).header("content-type", "application/json");
         if let Some(authorization) = authorization {
             request = request.header("authorization", authorization);
         }
-        let response = rotate_keys_router(rings.clone(), token)
+        let response = router
+            .clone()
             .oneshot(request.body(Body::from(body.to_owned())).expect("request"))
             .await
             .expect("response");
@@ -212,6 +226,34 @@ mod tests {
             assert_eq!(body["error"]["code"], "unauthenticated");
         }
         assert_eq!(rings.requests(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_token_replaced_while_the_process_runs_stops_working_at_once() {
+        let secrets = tempfile::tempdir().expect("secrets directory");
+        let token_file = secrets.path().join("KEYS_APP__OPS__ADMIN_TOKEN");
+        std::fs::write(&token_file, TOKEN).expect("token");
+        let (config, reloader) = ConfigLoader::new("keys-app", Environment::Local)
+            .expect("loader")
+            .without_local_file()
+            .without_dotenv()
+            .secrets_dir(secrets.path())
+            .load_reloadable::<()>()
+            .expect("valid config");
+        let token = config.ops.admin_token.expect("admin token");
+
+        let rings = OneRing::default();
+        let router = rotate_keys_router(rings.clone(), token);
+
+        std::fs::write(&token_file, "rotated-token").expect("rotated token");
+        assert!(matches!(reloader.poll(), PollOutcome::Changed(_)));
+
+        let old = format!("Bearer {TOKEN}");
+        let (status, _) = send(&router, Some(&old), SESSIONS).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(rings.requests(), 0);
+        let (status, _) = send(&router, Some("Bearer rotated-token"), SESSIONS).await;
+        assert_eq!(status, StatusCode::ACCEPTED);
     }
 
     #[tokio::test]

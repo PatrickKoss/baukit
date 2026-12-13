@@ -3,7 +3,7 @@
 use std::{
     collections::HashSet,
     fs,
-    io::Write as _,
+    io::{self, Write as _},
     net::Ipv4Addr,
     path::Path,
     sync::{Arc, Mutex, PoisonError},
@@ -37,7 +37,7 @@ use tokio::{
     task::JoinHandle,
     time::{sleep, timeout},
 };
-use tokio_rustls::TlsAcceptor;
+use tokio_rustls::{TlsAcceptor, server::TlsStream};
 
 const URL: &str = "DB_APP__DATABASE__URL";
 const METHOD: &str = "DB_APP__DATABASE__CREDENTIALS__METHOD";
@@ -229,12 +229,16 @@ impl TlsLoginServer {
         }
     }
 
-    async fn accept(&self) -> CertificateDer<'static> {
-        let (mut tcp, _): (TcpStream, _) = self.listener.accept().await.expect("accept");
+    async fn handshake(&self) -> io::Result<TlsStream<TcpStream>> {
+        let (mut tcp, _) = self.listener.accept().await?;
         let mut ssl_request = [0; 8];
-        tcp.read_exact(&mut ssl_request).await.expect("SSLRequest");
-        tcp.write_all(b"S").await.expect("accept TLS");
-        let mut tls = self.acceptor.accept(tcp).await.expect("TLS handshake");
+        tcp.read_exact(&mut ssl_request).await?;
+        tcp.write_all(b"S").await?;
+        self.acceptor.accept(tcp).await
+    }
+
+    async fn accept(&self) -> CertificateDer<'static> {
+        let mut tls = self.handshake().await.expect("TLS handshake");
         let length = tls.read_u32().await.expect("startup length");
         let mut startup = vec![0; usize::try_from(length).expect("length") - 4];
         tls.read_exact(&mut startup).await.expect("startup");
@@ -294,6 +298,27 @@ async fn new_connections_follow_the_certificate_and_a_foreign_key_keeps_the_old_
         .await
         .expect("the refresh ends with the pool")
         .expect("no panic");
+}
+
+#[tokio::test]
+async fn after_a_rotation_a_server_with_a_foreign_certificate_gets_no_login() {
+    let ca = TestCa::new();
+    let server = TlsLoginServer::start(&ca).await;
+    let [first, second] = [(); 2].map(|()| ca.issue(ROLE, &[]));
+    let process = Process::load(&certificate_files(&server.url, &first.cert, &first.key));
+    let pool = connect_pool_lazy(&process.database).expect("pool");
+    assert_eq!(server.login(&pool).await, der(&first));
+
+    fs::write(ca.file.path(), TestCa::new().pem).expect("CA of another server");
+    process.rotate(&[(CERT, &second.cert), (KEY, &second.key)]);
+    let options = connect_options(&process.database).expect("options");
+    let login = tokio::spawn(async move { options.connect().await });
+    assert!(server.handshake().await.is_err(), "the client trusted it");
+    let error = login.await.expect("no panic").expect_err("no login");
+    assert!(
+        error.to_string().contains("invalid peer certificate"),
+        "{error}"
+    );
 }
 
 #[tokio::test(start_paused = true)]

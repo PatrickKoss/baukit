@@ -28,6 +28,7 @@ struct State {
     passwords: Vec<String>,
     tls: Option<TlsAcceptor>,
     sentinel_for: Option<u16>,
+    refused_handshakes: usize,
     stall_logins: bool,
     close_on_next_eval: bool,
     logins: Vec<Login>,
@@ -130,6 +131,10 @@ impl FakeRedis {
         state.connections.len()
     }
 
+    pub(crate) fn refused_handshakes(&self) -> usize {
+        self.state().refused_handshakes
+    }
+
     pub(crate) fn logins(&self) -> Vec<Login> {
         self.state().logins.clone()
     }
@@ -149,7 +154,10 @@ impl FakeRedis {
         let Some(tls) = tls else {
             return self.converse(stream, None).await;
         };
-        let stream = tls.accept(stream).await?;
+        let stream = tls
+            .accept(stream)
+            .await
+            .inspect_err(|_| self.state().refused_handshakes += 1)?;
         let certificate = stream
             .get_ref()
             .1
