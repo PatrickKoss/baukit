@@ -130,6 +130,8 @@ names one ServiceAccount
   unless the API server gets another `--service-account-issuer`.
 - `jwt.credential.issuer` is the alias of the identity provider, and `jwt.credential.sub` the only
   ServiceAccount the client accepts.
+- Name a ServiceAccount in one client only. Keycloak finds the client by the token's issuer and subject, and
+  [refuses the login when two enabled clients match](https://github.com/keycloak/keycloak/blob/26.8.2/services/src/main/java/org/keycloak/cache/DefaultAlternativeLookupProvider.java).
 - The app chart mounts the token with `serviceAccount.projectedToken.enabled: true`. Its `audience`
   is the issuer URL of the realm, such as `https://id.lab.example.com/realms/app`. Keycloak refuses a
   token with any other audience.

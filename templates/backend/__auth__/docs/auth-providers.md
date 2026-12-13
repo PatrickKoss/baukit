@@ -106,6 +106,10 @@ the runtime Secret. Only the browser session accepts `none`. The API does not st
 when the issuer's discovery document does not list the browser session's method, and
 it stays unready when the document does not list the deletion client's method.
 
+A pod has one ServiceAccount, and Keycloak refuses a token whose ServiceAccount two of its clients name. With
+`client_assertion_file` for more than one section, use the same Keycloak client in all of them, or give the
+other clients a client secret.
+
 The API probes account deletion every 15 seconds outside `local`. A pod becomes ready after
 the first success. When the provider refuses the credential later, the pod stays ready, the
 `identity_provider_probe` diagnostic in `/readyz` fails, and
