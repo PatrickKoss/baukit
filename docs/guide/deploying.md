@@ -113,6 +113,14 @@ Production refuses this twice. The chart passes `deploymentEnvironment` to the w
 
 The identity provider must allow the web host as a redirect target. The product's `deploy/gitops/README.md` lists the redirect URI, web origin and audience mapper for its flavor.
 
+## Certificates of your own
+
+The platform creates the certificates of the product Gateway. A `Certificate` in a product namespace may name
+only listener hostnames of the Gateway `traefik/<namespace>` and Services of its namespace, without a
+wildcard, an IP address, or a CA signed by a cluster-wide issuer. Kyverno denies any other. The same rule
+applies to a `Certificate` that cert-manager creates for an annotated Ingress. Ask the platform operator for a
+listener when a host is missing.
+
 ## Where the chart comes from
 
 The generated `base/chart-source.yaml` is a Flux `GitRepository` named `baukit`. It points at `https://github.com/PatrickKoss/baukit.git` at the tag `v<template version>` and keeps only `deploy/chart/baukit-app/`. The HelmRelease in `base/helmrelease.yaml` loads the chart from that source with `chart: ./deploy/chart/baukit-app`.
@@ -128,6 +136,13 @@ The chart renders `migration-job.yaml` as a Helm `pre-install,pre-upgrade` hook.
 The Job connects as the database owner. That is the tenant role on shared Postgres, or `app` on a dedicated cluster. Neither is a superuser. A migration that creates roles needs `owner_create_role = true` under `[postgres]` in `baukit.toml`, and that needs dedicated Postgres in every environment. `baukit doctor` fails otherwise. The product's `deploy/gitops/README.md` lists the role rules that follow from PostgreSQL 16.
 
 Locking and expand, migrate, contract ordering stay the application's job. See [ADR 0026](../adr/0026-reference-sql-migrations.md).
+
+## Daily maintenance
+
+A worker runs the daily purge of expired rows. For a product without a worker, `maintenance.enabled: true` in
+the chart values adds a CronJob that runs `/app/purge` of the API image. Its pod needs the database egress
+rules of the migration Job in `maintenance.networkPolicy.additionalEgress`, unless `backing.postgres` sets
+them. [One run for every purge](jobs.md#one-run-for-every-purge) describes the list.
 
 ## Secrets with SOPS
 

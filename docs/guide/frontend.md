@@ -31,7 +31,9 @@ Screens in the mobile template pass `useRouteHeadingFocus(headingRef, ready)` fr
 
 The web template's Playwright suite runs axe on every route, overlay and route state in `e2e/qa.config.ts` and fails on any WCAG 2.2 level A or AA violation. `qa-smoke` also opens every page in `STATIC_ROUTES` from `src/routes.ts` and fails on an uncaught exception or a console error. Chromium logs every 4xx or 5xx response as a console error, so the smoke has no allowlist for them: stub each API call a page makes in `qaConfig.apiStubs`. An empty state the API answers with 404 fails the smoke, so either stub it with the empty success body or have the API answer it with 200 and an empty body. The mobile template's `eslint.config.js` turns on every `eslint-plugin-react-native-a11y` rule, and `pnpm lint` allows no warnings. A product with a web or mobile client also gets `docs/accessibility-statement.md`, a German (BFSG) and English accessibility statement with `TODO(owner)` fields to fill before launch.
 
-The same suite fails each API call of a route, once with a 500 and once with a dropped connection. The page must show a `role="alert"` with a button or a link, and using it must bring the page back. `LoadFailure` in `src/app-panels.tsx` is the template's version. A separate run compares a few screens and components with committed screenshots in a pinned browser image, in light and dark. After a design change, run `pnpm test:screenshots:update` and review the changed images.
+The same suite fails each API call of a route, once with a 500 and once with a dropped connection. The page must show a `role="alert"` with a button or a link, and using it must bring the page back. `LoadFailure` in `src/app-panels.tsx` is the template's version. A page that loads nothing from the API, such as the settings page, sets `loadsNothing` with the reason in `e2e/qa.config.ts`. `qa-route-state` then holds every API call open and expects the settled page instead of a loading text.
+
+A separate run compares a few screens and components with committed screenshots in a pinned browser image, in light and dark. After a design change, run `pnpm test:screenshots:update` and review the changed images.
 
 The [accessibility contract](../platform/accessibility-contract.md) states what a product must meet and names the export for each rule that has shared code.
 
@@ -92,13 +94,15 @@ Bombadil has these limits:
 
 `@baukit/localization-core` resolves a locale from a preference and a supported list, compares catalog keys across languages, and builds `Intl` formatters with an explicit locale. It also handles civil dates and zoned local times. Products bring the catalogs and the copy.
 
-In the mobile template, `src/localization/i18n.ts` calls `normalizeLocalePreference` and `resolveLocale`, and `src/localization/catalogs.test.ts` fails when a catalog misses a key. The [localization contract](../platform/localization-contract.md) holds the rules for fallback, stable codes and date handling.
+In the mobile template, `src/localization/i18n.ts` calls `normalizeLocalePreference` and `resolveLocale`, and `src/localization/catalogs.test.ts` fails when a catalog misses a key. Order two RFC 3339 timestamps with `compareInstants(left, right)`. Comparing the texts is wrong when the offset or the number of fraction digits differs. It throws `RangeError` for a text that is not a timestamp.
+
+The [localization contract](../platform/localization-contract.md) holds the rules for fallback, stable codes and date handling.
 
 ## Preferences
 
 `@baukit/preferences-core` defines typed preferences, how each one updates and in which order side effects run. Products provide the definitions, a storage adapter and the effects.
 
-`appearancePreferenceDefinitions` defines the color mode and two accent colors, and `createLastUsedAppearance` keeps the last used ones on the device for the first paint. `deriveAccentRoles` from `@baukit/ui-tokens` turns a picked color into a background, its text color, and readable colors for text and controls.
+`appearancePreferenceDefinitions` defines the color mode and two accent colors, and `createLastUsedAppearance` keeps the last used ones on the device for the first paint. `deriveAccentRoles` from `@baukit/ui-tokens` turns a picked color into a background, its text color, and readable colors for text and controls. Test your presets with `checkAccentPresets`, and one derived set of colors with `checkAccentRoles`. Both return every pair below its contrast limit.
 
 `@baukit/preferences-core/settings` holds the groups of a settings page, their order and their names. The tests of both templates pass the rendered groups to `checkSettingsGroups`. [Settings and appearance](../migrations/settings-contract.md) lists the groups.
 
@@ -195,6 +199,7 @@ Throw `CodedError` for a failure that callers tell apart, test for it with `hasE
 - `runInBackground(promise, onError)` runs work you do not await and passes a rejection to `onError`.
 - `ignoreFailure(promise, reason)` is for a failure that does not matter. Call `reportIgnoredFailures(telemetry)` once at startup to see these failures during a debug session.
 - `retryableOnce(load)` shares one load between callers and tries again after a failed one.
+- `createCallQueue()` runs calls one at a time, in the order they were requested. A failed call does not stop the next.
 - `useAsyncData` and `useAsyncAction` from `@baukit/async/react` replace hand-written busy flags. Apps with React Query keep `useQuery` and `useMutation`.
 
 ## Lint with `@baukit/eslint-config`
@@ -208,9 +213,11 @@ export default mobileApp({ root: import.meta.dirname });
 ```
 
 - `webApp` is for a React app on Vite. It includes `eslint-plugin-jsx-a11y`, `no-raw-color` and `baukit/no-reloading-link`.
-- `mobileApp` is for an Expo app. It includes `eslint-plugin-react-native-a11y` and `no-raw-color`.
+- `mobileApp` is for an Expo app. It includes `eslint-plugin-react-native-a11y` and `no-raw-color`. `baukit/no-missing-hermes-api` fails on a call to an API that Hermes lacks, and `baukit/secure-store-key` on a key that SecureStore rejects. Both throw on a device and pass in Jest. Three more rules check [Back](navigation.md#back-in-an-expo-router-app).
 - `extension` is for a browser extension and includes `eslint-plugin-jsx-a11y`.
 - `library` is for packages and tools without an app.
+
+All of them include `baukit/no-text-instant-order`, which fails on `<`, `>` and `localeCompare` between two timestamp texts. Use `compareInstants` there. The [eslint-config README](../../typescript/packages/eslint-config/README.md) lists what each rule accepts.
 
 Each one covers sources, tests, e2e specs, scripts and config files, so the lint script is `eslint . --max-warnings=0`. The tsconfig extends `@baukit/eslint-config/tsconfig/strict.json`. Add your own rules after the factory's. Do not turn a shared rule off: `baukit check` fails on it, and `baukit-lint-audit` compares the effective config of every tracked file with the factory's. The strict gate runs that audit as its `lint-audit` step.
 

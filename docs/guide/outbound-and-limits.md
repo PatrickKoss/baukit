@@ -153,6 +153,9 @@ request, answer `503` and let the client retry.
 
 ## Handle failures and retries
 
+Give `EgressError::CircuitOpen` and `EgressError::Saturated` their own `match` arm. The rule
+`rust-egress-error-catch-all` of `baukit check patterns` fails on a `_` arm that hides them.
+
 `EgressError::retry_class()` tells the caller what to do next, and
 `EgressError::code()` gives a stable string for logs. A `429` or a `5xx` with
 `Retry-After` becomes `RetryClass::RetryAfter`, clamped to

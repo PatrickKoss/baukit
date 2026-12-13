@@ -94,8 +94,8 @@ with a backend and web app:
 
 | Lane | Steps |
 | --- | --- |
-| fast | openapi, rust-fmt, migrations, scripts-tests, markdown-links, preflight, baukit-doctor, baukit-check, workflow-lint, secret-scan, osv, cargo-deny, deploy-values, python-lint, shell-lint, metric-names, spec-purposes |
-| backend | rust-clippy, rust-msrv, rust-tests, rust-doctests, deploy-config |
+| fast | openapi, rust-fmt, migrations, scripts-tests, test-inventory, markdown-links, preflight, baukit-doctor, baukit-check, models, models-inductive, workflow-lint, secret-scan, osv, cargo-deny, deploy-values, python-lint, shell-lint, metric-names, spec-purposes |
+| backend | rust-clippy, rust-msrv, rust-tests, rust-doctests, deploy-config, model-traces |
 | fuzz | the fuzz targets |
 | images | builds the backend images and starts the API image until `/readyz` answers 200, when the Dockerfile, the lockfile or a file that `include_str!` names changed |
 | web | web-install, web-build, web-lint, web-unit, web-service-worker, playwright, webkit-repeats |
@@ -107,6 +107,11 @@ list. `baukit doctor` fails when it lacks a template step for a declared capabil
 
 `baukit-check` runs every `baukit check` rule. The [CLI reference](cli.md#baukit-check) lists
 them.
+
+`deploy-config` renders each overlay and runs every product binary in it with `--check-config` and
+placeholder secrets. `deploy/config-check.toml` replaces a placeholder that has the wrong format.
+`model-traces` runs [`baukit models verify`](cli.md#baukit-models-verify). `images` starts the API image with
+the settings in `backend/image-smoke.env`, when that file exists.
 
 ## Tune the gate
 

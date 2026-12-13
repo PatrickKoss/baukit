@@ -136,7 +136,9 @@ pub fn api_router(
 Config comes from `config/*.toml` and environment variables with the product prefix, two
 underscores between levels: `NOTES__DATABASE__URL`. `NOTES_ENVIRONMENT` picks the environment
 and defaults to `local`. Without a database URL the API falls back to an in-memory repository.
-Migrations run only through `make migrate`, never at startup.
+Migrations run only through `make migrate`, never at startup. A variable or secret file under the prefix
+that no field reads is in `BaukitConfig::unknown_keys`, and the startup log names it. Declare a key that your
+own code reads with `ConfigLoader::read_elsewhere(path, reason)`.
 
 At startup the API retries PostgreSQL, Redis and the identity provider for `startup.budget`
 seconds, 60 by default, with jittered backoff, then fails. Keep it inside your startup probe
@@ -311,6 +313,13 @@ every object schema that does not set `additionalProperties`, so a field the doc
 declare fails the test. The composed suites in `backend/tests/composed/` and
 `backend/tests/conformance.rs` send their requests through it. Wrap the routers of your own API
 tests the same way; routes outside the document pass through.
+
+## The clock of the app and the clock of PostgreSQL
+
+The two clocks differ in a cluster. `baukit_test::check_clock_skew` runs a repository test with the app clock
+one minute behind the database clock and one minute ahead of it. The test takes the `SkewedClock` and builds
+its service with it. `backend/tests/postgres_integration.rs` shows it. Use it for every repository that
+compares a time from the app with `now()` in SQL.
 
 ## In-memory store against PostgreSQL
 

@@ -224,7 +224,12 @@ new BrowserSessionClient({
 Call `handleCallback()` after the IdP redirect, `restore()` on load, and `getAccessToken()` before
 each API call. Only a 401 from refresh signs the browser out. Network errors, 429 and 5xx reject
 with a retryable error and keep the account hint, so an offline reload still opens the right local
-data. Session calls are the only requests sent with `credentials: 'include'`. The
+data. Session calls are the only requests sent with `credentials: 'include'`.
+
+When another tab signs in as another account, the client ends the old account's session in this tab and
+emits `onSessionExpired` with the reason `account_changed`. `getAccessToken()` resolves `undefined` for a
+call that began under the old account. `useSessionEvents` in the generated `web/src/auth-session.ts` closes
+the old account's data and loads the new account. The
 [auth-web README](../../typescript/packages/auth-web/README.md) documents tabs, storage keys and
 failure handling.
 
@@ -355,6 +360,16 @@ through `expo-auth-session`, keeps the session in `expo-secure-store`, rotates r
 takes the subject from UserInfo, never from an unverified ID token. Clerk and WorkOS have their own
 adapters in the same package. See the
 [auth-native README](../../typescript/packages/auth-native/README.md).
+
+Work that can outlive a sign-in needs `@baukit/auth-native/account`. `createAccountSession(client, subject)`
+returns a token only while its account is signed in, and signs out only that account. The generated app uses
+it to delete a profile. `PushRegistration` and `AccountAnalytics` do the same for push and analytics, and
+`PurchaseSession` from `@baukit/purchases-core` for the store. A call for an account that is gone rejects, and
+`isAccountChanged(error)` tells it from a failure.
+
+Lab builds of the mobile app sign in against a realm on the lab's identity provider. `LAB_REALM` in
+`mobile/src/product.ts` names it, and `buildVariantFrom` from `@baukit/api-runtime` takes it as `labRealm`. The
+realm is the one the lab API trusts, also when several products share it.
 
 Command-line tools and local agents use the device flow in `@baukit/auth-node`.
 `DeviceFlowClient` from `@baukit/auth-node/device-flow` shows a verification URL and user code,

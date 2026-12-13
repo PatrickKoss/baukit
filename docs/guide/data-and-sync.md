@@ -101,6 +101,8 @@ A client that loses the response to a push sends it again. Give push routes an `
 and store the first result in the same transaction as the effect. `baukit_http::IdempotencyKeyRule`
 parses the header, `baukit_test::check_replay_safe_mutation_conformance` tests the storage path,
 and the [replay-safe mutations contract](../platform/replay-safe-mutations.md) has the protocol.
+`baukit_test::assert_same_key_race` sends one keyed request twice and lets the second commit between the
+lookup and the write of the first.
 The replay table itself is product code.
 
 ### Cap live rows
@@ -302,10 +304,12 @@ helper, and `tests/adapter_vs_fake.rs` holds it equal to the reference schema.
 On the client side, `createSyncConformanceTests` from `@baukit/sync-client/conformance` returns
 plain async cases for any test runner. Your adapter supplies two isolated clients, a fake server, and the wire and
 local-storage callbacks. The cases cover replay, rollback, cursor paging, stale pulls over pending
-writes, dependency order and two-client convergence with a tombstone. Set the optional
+writes, a page pulled before an accepted push, a push whose answer was lost, dependency order and
+two-client convergence with a tombstone. Set the optional
 `fullResync` field once you purge tombstones, and extra cases cover the horizon and the reset.
 The [conformance section](../../typescript/packages/sync-client/README.md#conformance-harness)
-lists every callback.
+lists every callback. `traceSyncConformance` wraps the adapter, so that every case writes a trace for the
+TLA+ model [ClientSync](../../models/ClientSync/README.md).
 
 ## Reference
 
