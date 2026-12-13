@@ -20,6 +20,10 @@
   `new Date().toISOString()`, direct or through a variable. `mobileApp` turns it on.
 - `webApp` reports `baukit/no-reloading-link`: an `<a>` to a page of the app without a click handler,
   which loads the whole document again.
+- `mobileApp` turns on three rules for Back. `baukit/no-bare-router-back` fails on a `router.back()` in a
+  function that never asks `canGoBack`. `baukit/tabs-back-behavior` fails on `Tabs` of Expo Router
+  without `backBehavior`. `baukit/no-hidden-parameter-tab` fails on a `Tabs.Screen` with a parameter in
+  its name and `href: null`.
 
 ## 0.44.0
 

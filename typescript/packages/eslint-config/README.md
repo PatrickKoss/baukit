@@ -98,6 +98,14 @@ does not inline. Write `process.env.EXPO_PUBLIC_X`.
   `encodeURIComponent` in a key, which writes `%`. It checks calls to `expo-secure-store`, to
   `SecureStoragePort` and to methods declared in a file that imports `expo-secure-store`. It does not
   see a key that a function builds, or storage behind another port.
+- `baukit/no-bare-router-back` reports `router.back()` of Expo Router, and `router.back` handed to a
+  prop. After a deep link there is nothing to go back to, and the button does nothing. Use
+  `useGoBack(parent)` from `@baukit/navigation/expo-router`. A function that asks `canGoBack` passes.
+- `baukit/tabs-back-behavior` reports `Tabs` of Expo Router without `backBehavior`, because Back then
+  opens the first tab from everywhere. A spread of props passes.
+- `baukit/no-hidden-parameter-tab` reports `<Tabs.Screen name="library/[id]" options={{ href: null }} />`.
+  All items share that tab, so Back does not return to the one before. Put the route into a `Stack`. The
+  rule reads names written as a string in the layout, not names from a list.
 
 `webApp` also turns on `baukit/no-reloading-link`. It reports an `<a>` with an `href` to a page of the same
 app and no `onClick`, because the browser then loads the whole document again and the app loses its state.
