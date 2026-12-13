@@ -188,6 +188,10 @@ the shard, so a cycle of consecutive nights on the same code tests every mutant 
 adds or removes mutants moves the borders between the shards, so a mutant can wait for the next
 cycle. The job log names the shard and the nights in a cycle.
 
+A sample of mutants from every crate, timed on a workstation, sized the shards. They leave a hosted
+runner room to be half as slow again and still end well before GitHub's limit. Raise `NIGHT_SHARDS`
+when the job log shows shards near it.
+
 A job stops by itself before GitHub's time limit. Such a shard, and one in which cargo-mutants fails
 in a package, prints that it does not count as covered, fails the job and stores no timing. The
 date does not make up for it: run the shard by hand with the printed command, or wait a cycle. A
