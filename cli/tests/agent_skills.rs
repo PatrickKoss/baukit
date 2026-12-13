@@ -6,8 +6,8 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use baukit_cli::{
-    Component, Components, NewOptions, QualityProfile, SKILL_ROOTS, UNRENDERED_SKILL_DIRS,
-    check::rule_names, cli::command, generate_new, rendered_skills,
+    AuthProvider, Component, Components, NewOptions, QualityProfile, SKILL_ROOTS,
+    UNRENDERED_SKILL_DIRS, check::rule_names, cli::command, generate_new, rendered_skills,
 };
 
 const SKILL_FILE: &str = "SKILL.md";
@@ -402,4 +402,28 @@ fn check_invocation(arguments: &[&str], rules: &[&str]) -> Result<()> {
 
 fn is_word(token: &str) -> bool {
     !token.is_empty() && token.chars().all(|c| c.is_ascii_lowercase() || c == '-')
+}
+
+#[test]
+fn a_strict_product_with_every_capability_passes_the_docs_checks() -> Result<()> {
+    let parent = tempfile::tempdir()?;
+    let components = Components::from([
+        Component::Backend,
+        Component::Worker,
+        Component::Mobile,
+        Component::Web,
+        Component::Mcp,
+        Component::Platform,
+    ]);
+    let product = generate_new(&NewOptions {
+        auth: Some(AuthProvider::Oidc),
+        quality: QualityProfile::Strict,
+        ..product_options(parent.path(), components)
+    })?;
+    let check = std::process::Command::new(env!("CARGO_BIN_EXE_baukit"))
+        .args(["check", "agent-docs", "docs", "--root"])
+        .arg(&product)
+        .output()?;
+    assert!(check.status.success(), "{check:?}");
+    Ok(())
 }

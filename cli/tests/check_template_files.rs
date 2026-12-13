@@ -40,6 +40,7 @@ fn fresh_product_passes_and_an_edited_script_fails_even_after_update() -> Result
         "scripts/reconcile-env.py",
         ".github/workflows/ci.yml",
         "docs/quality-gate.md",
+        "docs/gate-remote-hosts.md",
         "web/scripts/build-sw.mjs",
     ] {
         ensure!(

@@ -25,6 +25,7 @@ needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, wit
 
 - [Architecture decision records](adr/README.md) say why the product is built the way it is.
 {% if context.quality_strict %}- [Quality gate](quality-gate.md) runs every CI check locally. The template owns it.
+- [Gate steps on another host](gate-remote-hosts.md) lets heavy gate steps run over SSH. The template owns it.
 {% endif %}- [Observability lint](observability-lint.md) checks metric names, dashboards and alerts. The template owns it.
 {% if context.backend %}- [OpenAPI drift](openapi-drift.md) keeps the committed contract in step with the code. The template owns it.
 {% endif %}{% if context.auth_enabled and context.backend %}- [Authentication providers](auth-providers.md) covers the identity provider this product uses.

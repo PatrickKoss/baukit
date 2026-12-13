@@ -5010,7 +5010,7 @@ maintenance:
 serviceMonitor:
   enabled: false
 
-=== 2959 docs/README.md
+=== 3070 docs/README.md
 # snapshot-app docs
 
 Every file under `docs/` is linked from this page or from an index it links to. `baukit check docs`
@@ -5038,6 +5038,7 @@ needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, wit
 
 - [Architecture decision records](adr/README.md) say why the product is built the way it is.
 - [Quality gate](quality-gate.md) runs every CI check locally. The template owns it.
+- [Gate steps on another host](gate-remote-hosts.md) lets heavy gate steps run over SSH. The template owns it.
 - [Observability lint](observability-lint.md) checks metric names, dashboards and alerts. The template owns it.
 - [OpenAPI drift](openapi-drift.md) keeps the committed contract in step with the code. The template owns it.
 
@@ -5272,6 +5273,39 @@ patch of the Canary; suspend that HelmRelease for the promotion and resume it af
 
 Stop and page the product owner when the promoted release raises the error ratio. Escalate to the
 platform owner when Flagger ignores `skipAnalysis` or the Canary stays in `Progressing`.
+
+=== 3263 docs/gate-remote-hosts.md
+# Gate steps on another host
+
+A heavy step can run on another host over SSH while this one is busy. It is off until `baukit.toml` names the step and a file on your machine lists the hosts:
+
+```toml
+[gate.remote.playwright]
+memory-gib = 10
+shards = 2
+prepare = ["web-install", "web-build"]
+environment = ["E2E_WEB_PORT"]
+```
+
+`memory-gib` is the memory limit of the step on the other host. `shards` splits the step over up to that many hosts, and the step fails unless the tests of all shards add up to the full list. Of the template's steps only `playwright` can be split. `prepare` lists the steps that run there first; without it all steps run that this one starts after. `environment` names the variables that go along. The gate refuses names that look like secrets or point at Docker, so a step that needs a secret always runs here. When another `BAUKIT_*` variable is set that the host would not get, the step stays here and the gate names the variable. Android builds and emulators, the `images` step and the steps whose files later steps read can't leave.
+
+The hosts are in `~/.config/baukit/gate-hosts.toml`, or in the file `BAUKIT_GATE_HOSTS` names. The gate refuses a file inside the repository.
+
+```toml
+[[host]]
+name = "builder"
+ssh = "builder"
+path = ["~/.local/share/mise/shims", "~/.cargo/bin"]
+environment = { DOCKER_HOST = "unix:///run/user/1000/docker.sock" }
+```
+
+`ssh` is the destination, with user, port and key in your SSH config. `path` goes in front of the host's `PATH`, because a shell without a terminal often lacks the tool directories. `lock` names a lock file that other programs on that host take too, and `directory` moves the kept checkouts out of `~/.cache/baukit/gate-remote`. The host needs systemd with a user session, Python 3.11.4, git and the tools of the step, for Playwright also the browsers and their system packages. Connect once by hand first: the gate accepts only host keys it knows and never asks for a password.
+
+At the start the gate pushes the commit to each host, into a ref below `refs/baukit-gate/`, and asks for its tool versions. It names a host that does not answer and goes on without it. A step then leaves only when the admission sample says this host is over its limits. It draws no cores, locks or memory here, and the Android steps do not wait for it. When no host is free, the step runs here like any other.
+
+On the host the step runs in a systemd scope in `agents.slice` with the memory limit, and its output appears in the lane log. Containers the step starts run outside that scope and its limit. When you stop the gate, when it crashes or when the connection breaks, the host stops the scope and removes the containers the step left. A broken connection and a step killed for its memory fail the step. They never skip it. Reports and screenshots of a failed step stay on the host in `<directory>/<repository>/checkout` until the next run there.
+
+A pass on another host counts in the result cache with the tool versions of that host, and a hit reads `cached (passed at <sha> on builder, <age>)`. Hosts with different versions that share a step leave no pass. The gate runs everything here when the tree has uncommitted files, when baukit is a path dependency, and with `BAUKIT_GATE_REMOTE=off`.
 
 === 530 docs/incidents/README.md
 # Incidents

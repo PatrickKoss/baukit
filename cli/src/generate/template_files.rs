@@ -31,6 +31,7 @@ const TEMPLATE_OWNED: &[&str] = &[
     ".github/corepack/**",
     // Docs that describe the owned tooling.
     "docs/quality-gate.md",
+    "docs/gate-remote-hosts.md",
     "docs/observability-lint.md",
     "docs/openapi-drift.md",
     // Baukit's make targets; the product Makefile includes them.

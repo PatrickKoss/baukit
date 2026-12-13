@@ -5,8 +5,9 @@ set it up, so nothing changes with the upgrade alone.
 
 ## Copy the gate
 
-Copy `scripts/gate*.py` with their tests, `scripts/quality-gate.sh` and `docs/quality-gate.md`. The new
-files are `scripts/gate_remote.py`, `scripts/gate_remote_host.py` and `scripts/gate_remote.test.py`.
+Copy `scripts/gate*.py` with their tests, `scripts/quality-gate.sh`, `docs/quality-gate.md` and
+`docs/gate-remote-hosts.md`, and link the last one from `docs/README.md`. The new scripts are
+`scripts/gate_remote.py`, `scripts/gate_remote_host.py` and `scripts/gate_remote.test.py`.
 
 The result cache names its folder after the host and path of the origin URL, so SSH and HTTPS clones of a
 product share it. The first gate after the upgrade finds an empty folder and runs every step. You can
