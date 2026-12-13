@@ -504,6 +504,7 @@ cb122f9cb60b9a75a2131a89f81e29599ad4e4c122b932e1299332b46d1643c0  web/e2e/tests/
 0f46257e2f47a127727f9b15b079cde7fdb7dc1b5d47bf043291de1a04172d39  web/e2e/tests/qa-overlay-dismiss.spec.ts
 dca6c90351f207b8a9b2696b71a94f7fae88ceec3c9c785d7d3549a585d9cd4e  web/e2e/tests/qa-route-state.spec.ts
 1bd6358d38270ebe5e17c4b847fb1214a824cbe86e2dd6b5ac666f35a6804af5  web/e2e/tests/qa-scroll.spec.ts
+a6b5f72f6f038fdcd30f0ae589343ce9800401683a047b9a0f4acfc6b00e1bb9  web/e2e/tests/qa-sign-in.spec.ts
 d03368b3ba609326fed5a1530e8d547438e623c830e05dddfc2c6c5e154159b8  web/e2e/tests/qa-smoke.spec.ts
 c4822bf2613ffb0b8e3943c12c7aa279932f8adb1d2298e1cde49775affa76c4  web/e2e/tests/qa-submit-guards.spec.ts
 d6c10b1e51f9e45a14c7fa0cbcb78b70c0834019d7dea815daa57c4ccfbea49a  web/e2e/tests/qa.ts
@@ -526,7 +527,7 @@ ace7e466d81b52c24e1bf930b37ffa593cc68d0b32004cb0ac76b08cbafaf866  web/scripts/bu
 b922891c34dfb2956e7efa055986d34fdbc59df3fcb2b423fbac1d7034059caf  web/scripts/image-smoke.sh
 f5ae134bd97465e79a527d0525cfa2717ab6ba4c26121a60b2c3a4b2cb230609  web/scripts/screenshots.sh
 1db238e70b4d314fef986be01157aa0dfcc5a4d579419c4e169fc9f509d4c201  web/src/App.test.tsx
-e0224ef90d4cf72884d6d8b14bd1e6355f5066f8082e6552873c80ead5573e7d  web/src/App.tsx
+369d5b5dfe918535d5de2d18bfbab89ae255ccec94784de12f9442b0163f6e6a  web/src/App.tsx
 11ea693760e721ee292069c504fa8496cdddd2388aa3ea36fa3be0aefebee8b9  web/src/accessibility.test.tsx
 1f18ec88528fc4bdd677525df6954829102be27719835d7ba214e2021f5daedf  web/src/accessible-dialog.test.tsx
 acc0b1429499505930ece10273ab5f0bbf88d833d5f8828eeab89f221e8c77bb  web/src/accessible-dialog.tsx
@@ -548,7 +549,7 @@ bac5b9b2bfd5102d7c8b0f595358ac10d70d2aaa88eb67238f589e6e800787c3  web/src/api.ts
 4de51881bae30220f069d3c97ae408d9c4f296b0e1861edac65070f90da08824  web/src/app-panels.tsx
 183a27e0aff2270ef7e2e9b0dae652c3d9ffbed001e97bb533a847108a933998  web/src/app-status.test.tsx
 8dc616c3c52e7449748f68ce724f9a5202c063cfb9161342bffe2797aed73918  web/src/app-status.tsx
-4bbf601aee53670881068f1ae0d932e43ea487c69343daf870578a31499bda9c  web/src/auth-session.ts
+0acbbf3ad8da46f3dccf00e65d865d6d99ac319b9df46bbab3870b2f690d6889  web/src/auth-session.ts
 5275cdf17f73fcd79ca9440262cb983b0e24cfbcd5ce5894c72ab10f0d87de64  web/src/auth.test.ts
 c4b5c3bf8af1d9d7d2d3af6cf3db6ed55972276dc4534ce4f6c45e7c28239176  web/src/auth.ts
 8cead93aa8f51ce78e2f787b7db256c18cfcd6ed0819ac0f4c5546dd6cbc38d6  web/src/authenticated-api.test.ts
@@ -569,7 +570,7 @@ d9e1aac4b9018ef22ab7571e09b6e8c326c8ce3b14e2b1ffaae517822703380e  web/src/erasur
 57a32d16b14b69b59f3ebf55592b507ca8c8a7ef26607b652f89724e0b1a38b4  web/src/erasure-marker.ts
 592d5db9928387951c83347ae16cf0d92e043d7d515c9c9b406160bd263eb8ac  web/src/flags.test.tsx
 c796aa9b5e1106b139f4ef7058215989c37383c63f688c5e6156f138602857b5  web/src/flags.tsx
-a4a0305f4ecf612191e98911a6bb4e084bfb8de595cc22b9412f750585da3e50  web/src/identity-panel.tsx
+50ba4854f5b927fe622762539f343307e4ec9af9c1ee2075fe474397c1d8ff9c  web/src/identity-panel.tsx
 12397af152d3bbac725f8691505878cfad8c81160890a7f2d8f10b4ba92c88c9  web/src/local-data.test.tsx
 ce4f93b11b2f09b333f83a2b76e5cddacce3e86a34def28a076a2981b955a151  web/src/local-data.ts
 91a3e1b8c95bd04034f042e49dc08cdff14f83dfda258adfa338ff12ad7d1f3c  web/src/localization/de.ts

@@ -17,7 +17,6 @@ import {
   rememberSignInReturn,
   takeSignInReturn,
 } from './account-deletion-link';
-import { authClient } from './auth';
 import { DeleteProfileRoute } from './delete-profile-route';
 import { deleteProfileCopy } from './delete-profile-copy';
 
@@ -87,11 +86,6 @@ function AccountNavigation({
 
 const browserSessionStorage = (): Storage => window.sessionStorage;
 
-function signInToDelete(): void {
-  rememberSignInReturn(browserSessionStorage, DELETE_PROFILE_HREF);
-  void authClient.signIn();
-}
-
 function useSignInReturn(authenticated: boolean, refreshSearch: () => void): void {
   useEffect(() => {
     if (!authenticated) return;
@@ -130,7 +124,10 @@ export function App(): ReactElement {
       {searchParams.get('page') === DELETE_PROFILE_PAGE ? (
         <DeleteProfileRoute
           signedIn={session.authenticated}
-          onSignIn={signInToDelete}
+          onSignIn={() => {
+            rememberSignInReturn(browserSessionStorage, DELETE_PROFILE_HREF);
+            void session.signIn();
+          }}
           subject={user?.subject}
           profileId={user?.id}
           ready={partition !== undefined}
