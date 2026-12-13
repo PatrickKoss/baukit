@@ -1,7 +1,7 @@
 use std::{error::Error, sync::Arc, time::Duration};
 
 use axum::Router;
-use baukit_audit::{Actor, AuditEvent, Code, TenantId, append_in_transaction};
+use baukit_audit::{Actor, AuditEvent, AuditEvents, Code, TenantId, append_in_transaction};
 use baukit_auth::browser_session::BrowserSessionRows;
 use baukit_config::{Environment, LiveSecret, OpsConfig, Secret};
 use baukit_credential_vault::managed::{
@@ -9,7 +9,7 @@ use baukit_credential_vault::managed::{
     PostgresKeyRingStep, PostgresKeyRingStore, RingName, RootKey, RotationSchedule, SealedRows,
 };
 use baukit_erasure::{ErasureHashKeys, ErasureHashRows};
-use baukit_ops::keys_admin::{KeyRotationRequests, rotate_keys_router};
+use baukit_ops::keys_admin::{KeyRotationRequests, audited_rotate_keys_router};
 use baukit_ratelimit::QuotaError;
 use baukit_runtime::{RestartPolicy, ShutdownToken, TaskSupervisor};
 use baukit_telemetry::tracing;
@@ -169,8 +169,10 @@ impl DataKeys {
         &self,
         operations: Router,
         ops: &OpsConfig,
+        audit: impl AuditEvents + Clone + 'static,
     ) -> Result<Router, QuotaError> {
-        mount_rotate_keys_route(operations, self.rings.clone(), ops.admin_token.as_ref())
+        let token = ops.admin_token.as_ref();
+        mount_rotate_keys_route(operations, self.rings.clone(), token, audit)
     }
 
     /// Runs the rotation and the cache refresh of each ring until shutdown. Any number of processes may run
@@ -252,7 +254,8 @@ pub fn erasure_hash_keys(
 
 /// Merges `POST /admin/keys/rotate` into `operations` only when `ops.admin_token` is configured.
 ///
-/// The route sits behind its own in-memory IP limiter.
+/// The route sits behind its own in-memory IP limiter. It records each request as a
+/// `config_changed` event in `audit` first; when that fails it answers 503 and requests nothing.
 ///
 /// # Errors
 ///
@@ -261,12 +264,13 @@ pub fn mount_rotate_keys_route(
     operations: Router,
     rings: impl KeyRotationRequests,
     admin_token: Option<&LiveSecret>,
+    audit: impl AuditEvents + Clone + 'static,
 ) -> Result<Router, QuotaError> {
     let Some(token) = admin_token else {
         return Ok(operations);
     };
     let limits = crate::operator_ip_limits(ROTATE_KEYS_REQUESTS_PER_PERIOD, ROTATE_KEYS_PERIOD)?;
-    let route = rotate_keys_router(rings, token.clone());
+    let route = audited_rotate_keys_router(rings, token.clone(), audit);
     Ok(operations.merge(crate::rate_limited(route, Some(&limits))))
 }
 

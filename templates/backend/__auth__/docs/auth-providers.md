@@ -124,7 +124,9 @@ A data key in PostgreSQL encrypts the refresh tokens of browser sessions. The AP
 replace{% if not context.worker %}s{% endif %} it every 90 days, seal{% if not context.worker %}s{% endif %} the stored rows again with the new key and delete{% if not context.worker %}s{% endif %} the old one a day
 after its last row is gone. Each change writes an audit entry, such as `data_key_activated` for
 `browser_sessions:2`. `POST /admin/keys/rotate` on the operations listener, with `ops.admin_token`
-and the body `{"ring":"browser_sessions"}`, starts a rotation early.
+and the body `{"ring":"browser_sessions"}`, starts a rotation early. The route writes its own audit
+entry first, `config_changed` with the key `rotate_keys:browser_sessions`, so you can tell an early
+rotation from a scheduled one. Operators share the token, so the entry names no person.
 
 Outside local development set `{{ context.app_env }}__DATA_KEYS__ROOT_KEY` to the output of
 `openssl rand -base64 32`, and `{{ context.app_env }}__DATA_KEYS__PREVIOUS_ROOT_KEY` to the same value. The root

@@ -2,6 +2,7 @@ use std::{
     error::Error,
     net::{Ipv4Addr, SocketAddr},
     path::PathBuf,
+    sync::{Arc, Mutex, PoisonError},
 };
 
 use axum::{
@@ -10,17 +11,19 @@ use axum::{
     extract::ConnectInfo,
     http::{Request, StatusCode, header},
 };
+use baukit_audit::{AuditAction, AuditError, AuditEvents, NoAuditEvents};
 use baukit_config::{Environment, LiveSecret, Secret};
 use baukit_credential_vault::managed::{
     ManagedKeyError, PostgresKeyRingStore, RingName, RotationRequest,
 };
 use baukit_erasure::ERASURE_HASH_RING;
-use baukit_ops::keys_admin::{KeyRotationRequests, ROTATE_KEYS_PATH};
+use baukit_ops::keys_admin::{ADMIN_PRINCIPAL, KeyRotationRequests, ROTATE_KEYS_PATH};
+use baukit_ratelimit::QuotaError;
 use sqlx::PgPool;
 use tower::ServiceExt as _;
 
 use {{ context.app_crate }}_bin::{
-    BROWSER_SESSION_RING, DataKeySettings, DataKeys, ROTATE_KEYS_REQUESTS_PER_PERIOD,
+    BROWSER_SESSION_RING, DataKeySettings, DataKeys, ROTATE_KEYS_REQUESTS_PER_PERIOD, audit_events,
     mount_rotate_keys_route,
 };
 
@@ -28,19 +31,60 @@ const TOKEN: &str = "expected-admin-token";
 const CLIENT_PORT: u16 = 40_000;
 const BODY_LIMIT: usize = 4096;
 
-struct AnyRing;
+/// What the fakes of one test saw, in the order of the calls.
+#[derive(Clone, Default)]
+struct Calls(Arc<Mutex<Vec<String>>>);
+
+impl Calls {
+    fn push(&self, call: String) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(call);
+    }
+
+    fn take(&self) -> Vec<String> {
+        std::mem::take(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+#[derive(Default)]
+struct AnyRing(Calls);
 
 impl KeyRotationRequests for AnyRing {
     async fn request_rotation(
         &self,
-        _ring: &RingName,
+        ring: &RingName,
     ) -> Result<Option<RotationRequest>, ManagedKeyError> {
+        self.0.push(format!("rotation of {ring}"));
         Ok(Some(RotationRequest::Accepted))
+    }
+}
+
+#[derive(Clone)]
+struct AuditSink(Calls);
+
+impl AuditEvents for AuditSink {
+    async fn record(
+        &self,
+        action: AuditAction<'_>,
+        _at: jiff::Timestamp,
+    ) -> Result<(), AuditError> {
+        if let AuditAction::ConfigChanged { actor, key } = action {
+            let actor = actor.unwrap_or("system");
+            self.0.push(format!("{} by {actor}", key.as_str()));
+        }
+        Ok(())
     }
 }
 
 fn admin_token() -> LiveSecret {
     LiveSecret::fixed(Secret::new(TOKEN.to_owned()))
+}
+
+fn unaudited_operations(admin_token: Option<&LiveSecret>) -> Result<Router, QuotaError> {
+    let rings = AnyRing::default();
+    mount_rotate_keys_route(Router::new(), rings, admin_token, NoAuditEvents)
 }
 
 async fn rotate(router: &Router, token: &str) -> Result<(StatusCode, String), Box<dyn Error>> {
@@ -70,14 +114,14 @@ async fn rotate_ring(
 
 #[tokio::test]
 async fn the_rotation_route_is_absent_without_an_admin_token() -> Result<(), Box<dyn Error>> {
-    let operations = mount_rotate_keys_route(Router::new(), AnyRing, None)?;
+    let operations = unaudited_operations(None)?;
     assert_eq!(rotate(&operations, TOKEN).await?.0, StatusCode::NOT_FOUND);
     Ok(())
 }
 
 #[tokio::test]
 async fn the_rotation_route_rejects_a_wrong_token() -> Result<(), Box<dyn Error>> {
-    let operations = mount_rotate_keys_route(Router::new(), AnyRing, Some(&admin_token()))?;
+    let operations = unaudited_operations(Some(&admin_token()))?;
     assert_eq!(
         rotate(&operations, "wrong-admin-token").await?.0,
         StatusCode::UNAUTHORIZED
@@ -88,13 +132,34 @@ async fn the_rotation_route_rejects_a_wrong_token() -> Result<(), Box<dyn Error>
 #[tokio::test]
 async fn the_rotation_route_answers_429_once_the_ip_quota_is_used_up() -> Result<(), Box<dyn Error>>
 {
-    let operations = mount_rotate_keys_route(Router::new(), AnyRing, Some(&admin_token()))?;
+    let operations = unaudited_operations(Some(&admin_token()))?;
     for _ in 0..ROTATE_KEYS_REQUESTS_PER_PERIOD {
         assert_eq!(rotate(&operations, TOKEN).await?.0, StatusCode::ACCEPTED);
     }
     assert_eq!(
         rotate(&operations, TOKEN).await?.0,
         StatusCode::TOO_MANY_REQUESTS
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_operators_request_is_recorded_before_it_reaches_the_ring() -> Result<(), Box<dyn Error>>
+{
+    let calls = Calls::default();
+    let operations = mount_rotate_keys_route(
+        Router::new(),
+        AnyRing(calls.clone()),
+        Some(&admin_token()),
+        AuditSink(calls.clone()),
+    )?;
+    assert_eq!(rotate(&operations, TOKEN).await?.0, StatusCode::ACCEPTED);
+    assert_eq!(
+        calls.take(),
+        [
+            format!("rotate_keys:{BROWSER_SESSION_RING} by {ADMIN_PRINCIPAL}"),
+            format!("rotation of {BROWSER_SESSION_RING}"),
+        ]
     );
     Ok(())
 }
@@ -129,8 +194,9 @@ async fn the_first_start_creates_audited_keys_and_a_rotation_can_be_requested_on
             .map(|ring| ("data_key_created".to_owned(), format!("{ring}:1")))
     );
 
-    let rings = PostgresKeyRingStore::new(pool);
-    let operations = mount_rotate_keys_route(Router::new(), rings, Some(&admin_token()))?;
+    let rings = PostgresKeyRingStore::new(pool.clone());
+    let audit = audit_events(pool)?;
+    let operations = mount_rotate_keys_route(Router::new(), rings, Some(&admin_token()), audit)?;
     for ring in [BROWSER_SESSION_RING, ERASURE_HASH_RING] {
         let (status, body) = rotate_ring(&operations, TOKEN, ring).await?;
         assert_eq!(

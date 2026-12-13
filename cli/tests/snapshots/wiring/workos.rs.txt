@@ -231,9 +231,11 @@ async fn serve(
         operations,
         telemetry.log_level().clone(),
         config.ops.admin_token.as_ref(),
-        audit,
+        audit.clone(),
     )?;
-    let operations = backend.data_keys.mount_rotation(operations, &config.ops)?;
+    let operations = backend
+        .data_keys
+        .mount_rotation(operations, &config.ops, audit)?;
     if config.environment == Environment::Local {
         drop((readiness, erasure));
     } else {
@@ -1439,7 +1441,8 @@ impl IdentityAccountDeleter for IdentityDeleter {
 pub const AUDIT_TENANT: &str = "snapshot-app";
 pub type ProductAuditEvents = baukit_audit::PostgresAuditEvents;
 
-/// Records erasures, sign-ins, data key changes and log-level changes in the hash-chained audit log.
+/// Records erasures, sign-ins, data key changes and the calls of operator routes in the
+/// hash-chained audit log.
 pub fn audit_events(pool: sqlx::PgPool) -> Result<ProductAuditEvents, baukit_audit::AuditError> {
     Ok(baukit_audit::PostgresAuditEvents::new(
         pool,

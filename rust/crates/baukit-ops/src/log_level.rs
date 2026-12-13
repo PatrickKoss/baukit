@@ -21,7 +21,6 @@
 //! # }
 //! ```
 
-use baukit_core::clock::{Clock as _, SystemClock};
 use std::time::Duration;
 
 use axum::{
@@ -31,20 +30,20 @@ use axum::{
     response::{IntoResponse, Response},
     routing::put,
 };
-use baukit_audit::{AuditAction, AuditEvents, Code, NoAuditEvents};
+use baukit_audit::{AuditEvents, NoAuditEvents};
 use baukit_config::LiveSecret;
 use baukit_http::ApiError;
 use baukit_telemetry::{DEFAULT_LOG_LEVEL_TTL, LogLevelControl, LogLevelError};
 use serde::{Deserialize, Serialize};
 
-use crate::admin_auth::bearer_matches;
+use crate::{admin_auth::bearer_matches, operator_audit::record_operator_change};
+
+pub use crate::operator_audit::ADMIN_PRINCIPAL;
 
 /// Path of the log-level route.
 pub const LOG_LEVEL_PATH: &str = "/ops/log-level";
 /// Largest request body the route reads, in bytes.
 pub const MAX_BODY_BYTES: usize = 1024;
-/// The principal the log line names: the holder of the operations admin token.
-pub const ADMIN_PRINCIPAL: &str = "ops-admin-token";
 /// The configuration key a log-level change is audited under.
 pub const AUDIT_KEY: &str = "log_level";
 
@@ -126,14 +125,8 @@ where
     if let Err(error) = state.control.validate(&request.filter, ttl) {
         return ApiError::bad_request(error.to_string()).into_response();
     }
-    if let Err(error) = record_change(&state.audit).await {
-        tracing::error!(error = %error, "log level change not audited; filter unchanged");
-        return ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "audit_unavailable",
-            "The change could not be recorded. Retry later.",
-        )
-        .into_response();
+    if let Err(unavailable) = record_operator_change(&state.audit, AUDIT_KEY).await {
+        return unavailable.into_response();
     }
     match state.control.raise(&request.filter, ttl) {
         Ok(()) => {
@@ -156,13 +149,4 @@ where
         }
         Err(error) => ApiError::bad_request(error.to_string()).into_response(),
     }
-}
-
-async fn record_change(audit: &impl AuditEvents) -> Result<(), baukit_audit::AuditError> {
-    let key = Code::new(AUDIT_KEY)?;
-    let action = AuditAction::ConfigChanged {
-        actor: Some(ADMIN_PRINCIPAL),
-        key: &key,
-    };
-    audit.record(action, SystemClock.now()).await
 }

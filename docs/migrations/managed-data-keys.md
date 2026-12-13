@@ -113,7 +113,8 @@ Each state change of a key writes one audit entry in the same transaction, with 
 `POST /admin/keys/rotate` on the operations port starts a rotation before the 90 days are over. It needs
 `ops.admin_token` and the body `{"ring":"browser_sessions"}`. See
 [observability](../guide/observability.md). The new key seals rows 5 minutes later, and the old one is gone
-24 hours after that, when no row uses it.
+24 hours after that, when no row uses it. The route records a `config_changed` audit entry with the key
+`rotate_keys:<ring>` before it asks for the rotation.
 
 The body `{"ring":"erasure_hashes"}` rotates the erasure hash keys. New fences use the new key 5 minutes
 later. The old key stays for as long as a fence or an operation names it, which can be years. That is not

@@ -117,6 +117,8 @@ pub mod jobs_admin;
 pub mod keys_admin;
 #[cfg(feature = "log-level")]
 pub mod log_level;
+#[cfg(any(feature = "data-keys", feature = "log-level"))]
+mod operator_audit;
 mod readiness_metrics;
 #[cfg(feature = "sqlx-postgres")]
 pub use baukit_resilience::startup::{RetryAttempt, StartupError};
