@@ -23,9 +23,17 @@ All notable changes to `baukit-ops` are documented here.
 
 ### Changed
 
+- `connect_for_migrations` acts as the owner of the database when that is another role and the login is
+  a member of it. Objects that a migration creates then belong to the owner role and not to the login.
+  A superuser and a login that owns the database itself see no change.
 - Breaking: `log_level_router`, `audited_log_level_router` and `requeue_failed_jobs_router` take the
   admin token as a `LiveSecret` and read it on every request. A reload replaces the token without a
   restart. Wrap a token that never changes in `LiveSecret::fixed`.
+
+### Fixed
+
+- `connect_for_migrations` sends `statement_timeout=0` and `idle_in_transaction_session_timeout=0`. It
+  sent neither, so a timeout set on the role or the database still cancelled a long migration step.
 
 ## [0.44.0] - 2026-12-12
 
