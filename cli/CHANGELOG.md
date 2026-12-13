@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- The gate of new products no longer keys its cached passes on the installed Playwright browsers, so a browser installation does not make every step run again. `playwright-browsers` is no default probe name anymore.
 - `baukit generate release-age-excludes` prints the version of the CLI. Before, it printed the version the product still pinned, so a run before the bump gave entries for the old release.
 - The auth template adds `0026_identity_erasure_job_trigger.sql`, so new platform products get `backend/migrations/0027_platform.sql`. Existing products keep the path recorded in `baukit.toml`.
 - The new rule `rust-egress-error-catch-all` fails `baukit check patterns` when a `_` arm on `EgressError` hides an open circuit breaker. See `docs/migrations/egress-error-arms.md`.
