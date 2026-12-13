@@ -424,9 +424,6 @@ importers:
       fast-check:
         specifier: 'catalog:'
         version: 4.11.0
-      jsdom:
-        specifier: 30.1.1
-        version: 30.1.1(@noble/hashes@1.8.0)
       typescript:
         specifier: 6.0.3
         version: 6.0.3
@@ -11148,8 +11145,6 @@ snapshots:
   jiti@2.7.0: {}
 
   jju@1.4.0: {}
-
-  jose@6.2.12: {}
 
   js-cookie@3.0.8: {}
 
