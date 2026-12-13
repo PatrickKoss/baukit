@@ -13,8 +13,8 @@ use axum::{
 };
 use baukit_config::{Environment, Secret};
 use baukit_core::{
-    capture::CAPTURE_HEADER,
-    clock::{Clock, Timestamp},
+    capture::{CAPTURE_HEADER, CapturedClock},
+    clock::{Clock, SystemClock, Timestamp},
 };
 use baukit_egress::{
     AddressPolicy, AllowedEndpoint, EgressOptions, EgressRequest, EgressTransport, GuardedClient,
@@ -22,6 +22,7 @@ use baukit_egress::{
 use baukit_http::capture::{CaptureConfig, CaptureLayer};
 use baukit_jobs::{JobStore, MemoryJobStore, NewJob};
 use baukit_test::replay::{self, ReplaySetup};
+use jiff::SignedDuration;
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -58,8 +59,11 @@ async fn quote(
         .enqueue(job)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let year = 1970 + (state.clock)().as_second() / 31_557_600;
-    Ok(Json(json!({ "rate": upstream["rate"], "year": year })))
+    let quoted_at = (state.clock)();
+    let expires_at = (state.clock)() + SignedDuration::from_mins(5);
+    Ok(Json(
+        json!({ "rate": upstream["rate"], "quoted_at": quoted_at, "expires_at": expires_at }),
+    ))
 }
 
 fn app(state: AppState) -> Router {
@@ -121,7 +125,7 @@ async fn a_replayed_request_answers_with_the_recorded_hash() -> Result<(), Box<d
         client: Arc::new(client(port, EgressTransport::Live)?),
         jobs: MemoryJobStore::new(),
         upstream: upstream.clone(),
-        clock: Arc::new(|| baukit_core::clock::SystemClock.now()),
+        clock: Arc::new(|| CapturedClock(SystemClock).now()),
     };
     let response = app(live.clone())
         .layer(layer)
@@ -142,6 +146,7 @@ async fn a_replayed_request_answers_with_the_recorded_hash() -> Result<(), Box<d
     let replay_jobs = MemoryJobStore::new();
     let outcome = replay::run(&cassette, &redactor, |setup: ReplaySetup| {
         let clock = setup.clock;
+        assert!(clock.now() >= cassette.header.recorded_at, "startup reads");
         let state = AppState {
             client: Arc::new(client(port, setup.transport).expect("client")),
             jobs: replay_jobs.clone(),

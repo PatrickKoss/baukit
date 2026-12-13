@@ -11,6 +11,7 @@ fn sample() -> Cassette {
             request_id: "req-1".to_owned(),
             subject_hash: Some("hmac-sha256:ab".to_owned()),
             recorded_at: jiff::Timestamp::UNIX_EPOCH,
+            clock: Vec::new(),
         },
         entries: vec![
             CassetteEntry::Inbound(Exchange {
