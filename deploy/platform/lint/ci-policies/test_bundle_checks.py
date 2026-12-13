@@ -90,7 +90,9 @@ def apply(
         context = bundle_checks.write_context(
             [*objects, *(extra_context or [])], Path(work) / "context.json"
         )
-        code, output = run_command(bundle_checks.apply_command(resources, context))
+        code, output = run_command(
+            bundle_checks.apply_command(resources, context, bundle_checks.CNPG_CRDS)
+        )
     report = parse_report(output)
     if report is None:
         raise AssertionError(f"kyverno apply exited {code} without a report:\n{output}")

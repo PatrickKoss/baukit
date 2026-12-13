@@ -9,6 +9,8 @@ crates and packages your product uses.
    PostgreSQL or Redis it needs or with a local one. `ServiceInfo::log_startup` takes the whole
    `BaukitConfig`. See [startup-configuration-checks.md](startup-configuration-checks.md), which also adds
    the gate step `deploy-config`.
+2. `baukit policy check` fails for a database, volume or bucket without a backup. Add the backup, or say
+   in an annotation why the data needs none. See [backup-check.md](backup-check.md).
 
 ## Upgrading 0.44 to the next release
 

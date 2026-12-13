@@ -34,6 +34,7 @@
 - The OpenAPI document of new products states the length and the characters of an item name, the page size range of `GET /sync/items` and the accepted `Idempotency-Key` of `DELETE /me`. With `--platform` it also describes the event envelope of `POST /platform/inbound`.
 - `baukit doctor` and `baukit new` reject a relative `PLAYWRIGHT_BROWSERS_PATH` in `[quality.ci.env]`. The browser install runs in `web/` and the gate in the repository root, so a relative path named two directories.
 - New products install Corepack in their workflows from the lockfile in `.github/corepack` and keep every Playwright browser in `~/.cache/ms-playwright`. The template changelog names the files to copy.
+- Breaking: `baukit policy check` and the `policy` rule fail for a CNPG Cluster without a running ScheduledBackup and for a PersistentVolumeClaim, a StatefulSet with claim templates or a bucket that names no backup CronJob. The annotations `baukit.dev/backup: none` and `baukit.dev/backup-reason` opt an object or a whole overlay out. See `docs/migrations/backup-check.md`.
 
 ## [0.44.0] - 2026-12-12
 

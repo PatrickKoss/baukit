@@ -2,7 +2,8 @@
 
 Runs kyverno apply with every policy the cluster gets plus the Flux convention policies against
 each baukit-app profile, and with `--scope all` also against each rendered base, overlay and
-chart. Each baukit-app profile also runs the bundle checks (bundle_checks.py) over its own render.
+chart. Each baukit-app profile also runs the bundle checks (bundle_checks.py) over its own render,
+and each base and overlay runs the backup check alone.
 scripts/kyverno-policies.sh runs the kyverno test suites before this. A fail fails the
 gate whatever the policy's mode: the platform's own manifests must pass its Audit policies too,
 or the cluster's PolicyReports fail and the policy alerts fire. The table and the report mark
@@ -57,6 +58,7 @@ TENANT_COMPONENT = PLATFORM / "components/tenant/kustomization.yaml"
 # Flux installs the Gateway API CRDs from their own repository, so no render carries them. These
 # have no schema, and a rendered CRD of the same name replaces them.
 GATEWAY_CRDS = HERE / "gateway-api-crds.yaml"
+CNPG_CRDS = bundle_checks.CNPG_CRDS
 ROUTE_KINDS = frozenset({"HTTPRoute", "Ingress", "IngressRoute", "IngressRouteTCP"})
 # Offline, resource.List errors on a kind with no object in the context file, and a list over all
 # namespaces ("") returns only objects without a namespace (KY-0). route_context adds a route
@@ -372,7 +374,7 @@ def collect_inputs(
     for profile, values in app_profiles.items():
         texts[f"app-{profile}"] = render_app(profile, values, run)
     crds, cluster_kinds = crd_documents(
-        [*texts.values(), *(path.read_text() for path in [*extra_crds, GATEWAY_CRDS])]
+        [*texts.values(), *(path.read_text() for path in [*extra_crds, GATEWAY_CRDS, CNPG_CRDS])]
     )
     cluster_kinds |= CLUSTER_SCOPED
     release_ns = release_namespaces(rendered)
@@ -621,6 +623,15 @@ def policy_modes(inputs: Inputs, ci_policies: Path) -> dict[str, str]:
     return modes
 
 
+def bundle_policies(universe: Universe) -> Path | None:
+    if universe.name.startswith("app-"):
+        return bundle_checks.BUNDLE_POLICIES
+    stores_data = any(obj.get("kind") in bundle_checks.STORING_KINDS for obj in universe.objects)
+    if universe.name.startswith("chart-") or not stores_data:
+        return None
+    return bundle_checks.BACKUP_POLICY
+
+
 def apply_policies(
     inputs: Inputs, ci_policies: Path, run: Runner, work: Path
 ) -> tuple[Tally, list[str]]:
@@ -635,11 +646,12 @@ def apply_policies(
             username = applier(universe.name)
             userinfo = write_userinfo(username, work) if username else None
             commands[universe.name] = apply_command(paths, ci_policies, resources, userinfo)
-            if universe.name.startswith("app-"):
+            policies = bundle_policies(universe)
+            if policies is not None:
                 bundle_context = work / f"{universe.name}-bundle-context.json"
                 bundle_checks.write_context(universe.objects, bundle_context)
                 commands[f"bundle-{universe.name}"] = bundle_checks.apply_command(
-                    resources, bundle_context, paths["crds"]
+                    resources, bundle_context, paths["crds"], policies
                 )
     with ThreadPoolExecutor(max_workers=APPLY_WORKERS) as pool:
         outputs = dict(zip(commands, pool.map(run, commands.values()), strict=True))

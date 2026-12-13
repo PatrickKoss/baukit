@@ -1,13 +1,13 @@
 """Cross-resource bundle checks (KL-3) over one rendered baukit-app release.
 
 The policies in bundle/ pair objects of one render: a PDB for every replicated workload, an allow
-NetworkPolicy for every workload, and Service and HPA selectors that hit a workload. They list the
-siblings with CEL resource.List, which kyverno apply resolves only against a --context-file (KY-0).
-The context therefore carries every object of a listed kind from the render, plus an empty
-stand-in for each listed kind the render lacks, because resource.List errors on a kind with no
-object. Stand-ins sit in namespace "", so a list in the release namespace never returns them.
-Other kinds stay out of the context: the in-memory client fails on a custom kind whose CRD it
-lacks, such as a Flagger Canary.
+NetworkPolicy for every workload, Service and HPA selectors that hit a workload, and a backup for
+stored data. They list the siblings with CEL resource.List, which kyverno apply resolves only
+against a --context-file (KY-0). The context therefore carries every object of a listed kind from
+the render, plus an empty stand-in for each listed kind the render lacks, because resource.List
+errors on a kind with no object. Stand-ins sit in namespace "", so a list in the release namespace
+never returns them. Other kinds stay out of the context: the in-memory client fails on a custom
+kind whose CRD it lacks, such as a Flagger Canary.
 """
 
 from __future__ import annotations
@@ -17,14 +17,29 @@ from collections.abc import Iterable
 from pathlib import Path
 
 BUNDLE_POLICIES = Path(__file__).resolve().parent / "bundle"
+BACKUP_POLICY = BUNDLE_POLICIES / "bundle-backup.yaml"
+# The kinds bundle-backup.yaml matches. A render without one skips its kyverno run.
+STORING_KINDS = {
+    "Bucket",
+    "BucketClaim",
+    "Cluster",
+    "ObjectBucketClaim",
+    "PersistentVolumeClaim",
+    "StatefulSet",
+}
+# The in-memory client needs the CRD of a listed custom kind. These have no schema, and a rendered
+# CRD of the same name replaces them.
+CNPG_CRDS = Path(__file__).resolve().parent / "cnpg-crds.yaml"
 # plural: (apiVersion, kind), for every kind a bundle policy lists.
 LISTED_KINDS = {
+    "cronjobs": ("batch/v1", "CronJob"),
     "deployments": ("apps/v1", "Deployment"),
     "statefulsets": ("apps/v1", "StatefulSet"),
     "daemonsets": ("apps/v1", "DaemonSet"),
     "horizontalpodautoscalers": ("autoscaling/v2", "HorizontalPodAutoscaler"),
     "networkpolicies": ("networking.k8s.io/v1", "NetworkPolicy"),
     "poddisruptionbudgets": ("policy/v1", "PodDisruptionBudget"),
+    "scheduledbackups": ("postgresql.cnpg.io/v1", "ScheduledBackup"),
 }
 STAND_IN_NAME = "baukit-empty-list"
 
@@ -59,21 +74,22 @@ def write_context(objects: list[dict], path: Path) -> Path:
     return path
 
 
-def apply_command(resources: Path, context_file: Path, crds: Path | None = None) -> list[str]:
-    command = [
+def apply_command(
+    resources: Path, context_file: Path, crds: Path, policies: Path = BUNDLE_POLICIES
+) -> list[str]:
+    return [
         "kyverno",
         "apply",
-        str(BUNDLE_POLICIES),
+        str(policies),
         "--resource",
         str(resources),
         f"--context-file={context_file}",
         "--policy-report",
         "--output-format",
         "json",
+        "--crd-paths",
+        str(crds),
     ]
-    if crds is not None:
-        command += ["--crd-paths", str(crds)]
-    return command
 
 
 def policy_names() -> list[str]:
