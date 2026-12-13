@@ -185,7 +185,11 @@ export async function runDenied(): Promise<DeniedResult> {
       ],
     }),
   );
-  assertEqual('identifiers after denied replacement', await identifiers(), listsRequests ? [FOREIGN_IDENTIFIER] : []);
+  assertEqual(
+    'identifiers after denied replacement',
+    await identifiers(),
+    listsRequests ? [FOREIGN_IDENTIFIER] : [],
+  );
 
   await Notifications.cancelAllScheduledNotificationsAsync();
   return { status: current.status, canAskAgain: current.canAskAgain, mapped };
