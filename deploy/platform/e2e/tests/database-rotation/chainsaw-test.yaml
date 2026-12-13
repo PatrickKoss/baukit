@@ -73,8 +73,11 @@ spec:
 
               ./render.sh cnpg | kubectl --as="$flux" apply -f -
               kubectl -n postgres wait databaserole/e2e-rotation-owner-a databaserole/e2e-rotation-owner-b --for=jsonpath='{.status.applied}'=true --timeout=3m
-              b="$(printf e2e_rotation_owner_b | base64)"
-              kubectl -n "$ns" wait secret/platform-db-e2e-rotation-owner --for=jsonpath='{.data.username}'="$b" --timeout=60s
+              deadline=$(($(date +%s) + 60))
+              until [ "$(kubectl -n "$ns" get secret platform-db-e2e-rotation-owner -o jsonpath='{.data.username}' | base64 -d)" = e2e_rotation_owner_b ]; do
+                [ "$(date +%s)" -lt "$deadline" ] || { echo 'the copy never held the login that expires last' >&2; exit 1; }
+                sleep 1
+              done
               kubectl -n "$ns" wait pods -l baukit.dev/process=api --for=condition=Ready --timeout=4m
               started=$(pods '{.metadata.uid}')
               [ "$waiting" = "$started" ] || { echo "another pod became ready: $waiting -> $started" >&2; exit 1; }
