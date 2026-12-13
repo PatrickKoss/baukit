@@ -1,6 +1,9 @@
+import contextlib
 import importlib.util
+import itertools
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -20,6 +23,7 @@ admission = load("gate_admission")
 
 CORES = 4
 GIB_KIB = 1024 * 1024
+THREAD_SECONDS = 30
 
 
 class FakeTime:
@@ -40,6 +44,39 @@ class FakeTime:
         while self.schedule and self.schedule[0][0] <= self.now:
             _, load1 = self.schedule.pop(0)
             self.proc.load(load1)
+
+
+class Turns:
+    """Threads that share one FakeTime: the one whose sleep ends first runs, the others wait."""
+
+    def __init__(self, time, threads):
+        self.time = time
+        self.due = {index: time.now for index in range(threads)}
+        self.changed = threading.Condition()
+
+    def wait_turn(self, index):
+        self.changed.wait_for(lambda: min(self.due, key=lambda i: (self.due[i], i)) == index)
+        self.time.now = max(self.time.now, self.due[index])
+
+    @contextlib.contextmanager
+    def of(self, index):
+        with self.changed:
+            self.wait_turn(index)
+        try:
+            yield
+        finally:
+            with self.changed:
+                del self.due[index]
+                self.changed.notify_all()
+
+    def pacing(self, index):
+        def sleep(seconds):
+            with self.changed:
+                self.due[index] = self.time.now + seconds
+                self.changed.notify_all()
+                self.wait_turn(index)
+
+        return admission.Pacing(self.time, sleep, lambda limit: index * limit / len(self.due))
 
 
 class FakeProc:
@@ -76,13 +113,13 @@ class AdmissionTests(unittest.TestCase):
     def tearDown(self):
         self.directory.cleanup()
 
-    def gate(self, limits=None):
+    def gate(self, limits=None, pacing=None):
         probe = host.HostProbe(self.proc.root, cores=CORES, clock=self.time, ticks_per_second=100)
         return admission.Admission(
             probe,
             limits or self.limits,
             admission.SettleStamp(self.stamp, wall=self.time),
-            admission.Pacing(self.time, self.time.sleep, lambda limit: limit / 2),
+            pacing or admission.Pacing(self.time, self.time.sleep, lambda limit: limit / 2),
         )
 
     def test_an_idle_host_admits_at_once(self):
@@ -151,6 +188,29 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual(result.forced, "load 10.00 per core")
         self.assertLessEqual(sum(self.time.sleeps), 120.0)
         self.assertEqual(self.stamp.read_text().strip(), "1120.0")
+
+    def test_steps_that_reach_the_maximum_wait_together_start_one_per_settle_window(self):
+        self.proc.load(40.0)
+        waiting = 4
+        turns = Turns(self.time, waiting)
+        admitted = []
+
+        def wait_for_room(index):
+            with turns.of(index):
+                forced = self.gate(pacing=turns.pacing(index)).admit().forced
+                admitted.append((self.time.now, forced))
+
+        threads = [threading.Thread(target=wait_for_room, args=(i,)) for i in range(waiting)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(THREAD_SECONDS)
+        starts = [at for at, _ in admitted]
+        self.assertEqual(len(starts), waiting)
+        self.assertEqual(starts[0], 1_000.0 + self.limits.max_wait_seconds)
+        gaps = [later - earlier for earlier, later in itertools.pairwise(starts)]
+        self.assertTrue(all(gap >= self.limits.settle_seconds for gap in gaps), gaps)
+        self.assertEqual({forced for _, forced in admitted}, {"load 10.00 per core"})
 
     def test_an_unreadable_proc_admits(self):
         (self.proc.root / "loadavg").unlink()
