@@ -76,6 +76,7 @@ if (state / "hangs").exists():
     parent = os.getppid()
     while os.getppid() == parent:
         time.sleep(0.1)
+    sys.exit(1)
 if (state / f"fails-{package}").exists():
     sys.exit(4)
 part, parts = 0, 1
