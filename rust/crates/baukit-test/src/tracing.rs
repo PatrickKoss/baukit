@@ -14,8 +14,13 @@ static SECOND_DISPATCHER: OnceLock<Dispatch> = OnceLock::new();
 /// With one registered dispatcher, tracing-core caches a callsite's interest from the first thread
 /// that hits it; a permanent second dispatcher makes it combine interest across dispatchers.
 pub fn capture_default(subscriber: impl Into<Dispatch>) -> DefaultGuard {
+    tracing::dispatcher::set_default(&capture_dispatch(subscriber))
+}
+
+/// Returns a dispatcher for `subscriber` that is as safe under parallel tests as [`capture_default`].
+pub(crate) fn capture_dispatch(subscriber: impl Into<Dispatch>) -> Dispatch {
     SECOND_DISPATCHER.get_or_init(|| Dispatch::new(NoSubscriber::default()));
-    tracing::dispatcher::set_default(&subscriber.into())
+    subscriber.into()
 }
 
 /// Runs `f` with `subscriber` as this thread's default, like [`capture_default`].
