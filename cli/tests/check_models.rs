@@ -127,6 +127,23 @@ fn a_dependent_crate_test_that_calls_a_trace_helper_passes() -> Result<()> {
 }
 
 #[test]
+fn a_trace_test_that_is_a_module_of_tests_main_passes() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    lease_repo(root.path())?;
+    fs::remove_file(root.path().join("crates/lease/tests/trace.rs"))?;
+    write(root.path(), "tests/main.rs", "mod lease_trace;\n")?;
+    write(root.path(), "tests/lease_trace.rs", TRACE_TEST)?;
+    write(
+        root.path(),
+        "crates/lease/Cargo.toml",
+        "[package]\nname = \"lease\"\n\n[[test]]\nname = \"integration\"\npath = \"../../tests/main.rs\"\n",
+    )?;
+    let (code, stdout) = check(root.path())?;
+    assert_eq!(code, CLEAN_EXIT, "{stdout}");
+    Ok(())
+}
+
+#[test]
 fn a_trace_helper_test_in_a_crate_without_the_dependency_fails() -> Result<()> {
     let root = tempfile::tempdir()?;
     helper_repo(root.path(), "[dependencies]\nserde = \"1\"\n")?;

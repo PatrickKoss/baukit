@@ -4,6 +4,7 @@ use std::path::{Component, Path, PathBuf};
 use anyhow::Result;
 
 use super::{CheckContext, Finding, Rule, relative, walk};
+use crate::doctor_layout::module_directory;
 
 mod actions;
 mod emissions;
@@ -43,7 +44,7 @@ const TS_EXTENSIONS: [&str; 2] = ["ts", "tsx"];
 ///
 /// The trace test is a test file of an emitter's crate, or of a crate that depends on it, that
 /// creates a `TraceRun` or calls a function that does (`ModelTrace::to_dir(`). A test file sits
-/// under the crate's `tests/`, is a `[[test]]` target the crate declares (or a module beside it),
+/// under the crate's `tests/`, is a `[[test]]` target the crate declares (or a module of it),
 /// or holds a test fn. A renamed event in code then fails here before TLC runs.
 pub struct ModelTraces;
 
@@ -294,9 +295,9 @@ impl CargoLayout {
             }
             for path in test_target_paths(&table) {
                 let target = normalize(&crate_dir.join(path));
-                layout
-                    .test_targets
-                    .insert(target.with_extension(""), crate_dir.clone());
+                if let Some(modules) = module_directory(&target) {
+                    layout.test_targets.insert(modules, crate_dir.clone());
+                }
                 layout.test_targets.insert(target, crate_dir.clone());
             }
             dependency_names.push((crate_dir, dependencies(&table)));

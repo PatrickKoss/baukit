@@ -365,6 +365,11 @@ fn rust_crate(root: &Path, path: PathBuf) -> Result<RustCrate> {
                 if let Some(relative) = target.get("path").and_then(toml::Value::as_str) {
                     let path = cargo_path(root, directory, relative)?;
                     if path.is_file() {
+                        if key == "test"
+                            && let Some(modules) = module_directory(&path)
+                        {
+                            output.extend(files(&modules, "rs")?);
+                        }
                         output.push(path);
                     }
                 }
@@ -382,6 +387,15 @@ fn rust_crate(root: &Path, path: PathBuf) -> Result<RustCrate> {
         sources,
         tests,
     })
+}
+
+/// The directory that holds the modules of a Cargo target: the one `main.rs` lies in, or the one
+/// named after any other target file.
+pub(super) fn module_directory(target: &Path) -> Option<PathBuf> {
+    if target.file_name()? == "main.rs" {
+        return target.parent().map(Path::to_path_buf);
+    }
+    Some(target.with_extension(""))
 }
 
 pub(super) fn symbols(source: &str, rust: bool) -> String {
