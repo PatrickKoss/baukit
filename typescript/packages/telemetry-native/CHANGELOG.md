@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Fix: `failOnUnexpectedConsole` accepts React's `act` warning about `VirtualizedList`. React Native updates that list from its own timer, so a random suite failed under load. The function also takes `allowed`, a list of patterns, like the one in `@baukit/telemetry-web/testing`.
+
 ## 0.45.0
 
 ### Minor Changes
