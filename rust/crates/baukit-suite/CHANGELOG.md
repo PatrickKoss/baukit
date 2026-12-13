@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `PostgresPlatformInbox` and `PostgresEntitlementCache` log the database error as `platform storage failed` at `warn`. They returned `platform_unavailable` before and dropped the cause.
+- The README names the rights that `purge_received_before` needs: SELECT, DELETE, and UPDATE on one column.
 - `HubCredits::release` succeeds for a hold that expired before. The hub answers with the status `expired`, which was read as an invalid answer, so a caller that retried never finished.
 - Tests: `HubCredits` writes CreditSpend traces against a hub stand-in that loses answers. `models/CreditSpend` describes the order of reserve, enqueue, settle and run that charges a job once.
 - Tests: the platform entitlement cache and its event handler write EntitlementReconcile traces, which `models/EntitlementReconcile` checks.

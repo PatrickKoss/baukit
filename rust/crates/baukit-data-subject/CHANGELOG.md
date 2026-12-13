@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- A failed query logs the database error as `data subject storage failed` at `warn`, and a failed job query as `data subject job storage failed`. The cause was dropped before.
 - `purges` lists the purges of finished operations and expired export parts for the maintenance run. A pending operation stays.
 - `consent_permits` and `consent_permitted_subjects` check the consent for a purpose on the caller's connection or transaction, so a product needs no SQL on `consent_records`.
 
