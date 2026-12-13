@@ -19,7 +19,7 @@ Use the product name from `baukit.toml` in these paths:
 - `backend/crates/<product>-bin/src/`: adapter composition and process binaries.
 
 Keep dependency direction domain → ports → services → adapters/API → bin. Add focused tests at the layer where behavior belongs.
-For a table pulled by offline clients, follow "Shape each syncable table" in baukit's `docs/guide/data-and-sync.md` before writing its migration or repository methods.
+For a table pulled by offline clients, follow "Shape each syncable table" in `<baukit>/docs/guide/data-and-sync.md` before writing its migration or repository methods.
 
 ## Keep the HTTP contract
 
@@ -30,7 +30,7 @@ For a table pulled by offline clients, follow "Shape each syncable table" in bau
    parameters in camelCase. The generated `openapi_drift` test fails on any other property or
    parameter name and prints its JSON pointer.
 4. Add the handler to `ApiDoc`'s `paths(...)`; add new DTOs and error schemas to `components(schemas(...))`.
-5. Follow the contracts in the matching Baukit checkout: `docs/adr/0012-http-wire-contract.md`, `docs/platform/telemetry-spec.md`, and `docs/platform/resource-budgets-contract.md`. Do not add endpoint-specific HTTP metrics; `baukit-http` records the standard RED metrics once.
+5. Follow `<baukit>/docs/adr/0012-http-wire-contract.md`, `<baukit>/docs/platform/telemetry-spec.md` and `<baukit>/docs/platform/resource-budgets-contract.md`. Do not add endpoint-specific HTTP metrics; `baukit-http` records the standard RED metrics once.
 
 Use the field helpers that `baukit-http` exports:
 
@@ -47,6 +47,22 @@ return Err(ApiError::validation_fields([
 ```
 
 Use `ApiError::new(...).with_details(...)` when the endpoint needs a stable product code other than `validation_failed`. Keep detail keys stable, name fields by their camelCase wire name, and keep values safe for clients.
+
+## Prove who may call it
+
+A product with sign-in tests access for the whole API document, so a new operation fails the suite until you
+describe it:
+
+1. Put the owner into the query: `WHERE owner_id = $1 AND id = $2`. Another owner's id and an unknown id both
+   answer 404, so a caller cannot tell them apart.
+2. Add a `.route(method, path, access)` row to `backend/tests/support/permissions.rs`: `SIGNED_IN` for a
+   collection of the caller, `OWNER_ONLY` for one record. The rows run from top to bottom, so a row that
+   deletes something goes to the end.
+3. `assert_cross_tenant_denied` and `assert_auth_negative_suite` in `backend/tests/conformance.rs` probe every
+   operation of the document. Give them what the route needs: `.path_value(...)` for a new path parameter and
+   `.body(...)` for a new request body. Use `.exclude(...)` only for a parameter that is not an owned id, and
+   name the test that covers the route instead.
+4. Merge the route inside the rate limiter. `baukit check security` fails on a `.merge(...)` past it.
 
 ## Prove ingress parity and replay behavior
 
@@ -107,6 +123,10 @@ same rule and code to REST, sync ingestion, imports, and local writes. Include e
 writes when they accept the same data. Keep the limits, reason codes, persistence, and policy in the
 product.
 
+State each bound once, in `limits.json` at the product root. `limits.rs` in the domain crate reads it and holds
+`check_text` and `check_json_document`, and the DTO schemas in the API crate read the same policy, so the OpenAPI
+document and the handler agree. `check_text` also rejects the NUL character, which PostgreSQL cannot store.
+
 Use `baukit-test` in product tests:
 
 - `check_limit_boundaries` checks payloads built at `limit - 1`, `limit`, and `limit + 1`.
@@ -137,14 +157,13 @@ cargo test --manifest-path backend/Cargo.toml
 
 ## Check for breaking changes
 
-The drift test proves `backend/openapi.json` matches the code. It does not say whether the change breaks a client that already ships. Diff the committed document against the base branch with oasdiff, at the version `deploy/tools.toml` in the Baukit checkout pins:
+The drift test proves `backend/openapi.json` matches the code. It does not say whether the change breaks a client that already ships. This runs oasdiff on the working tree and the document at the newest `v*` tag below `HEAD`:
 
 ```sh
-git show origin/main:backend/openapi.json > /tmp/openapi-base.json
-oasdiff breaking /tmp/openapi-base.json backend/openapi.json --fail-on ERR
+make contract-breaking
 ```
 
-A removed path, a removed response field, a new required request field, a narrowed enum or a changed type is breaking. Mobile clients stay installed for months, so prefer an additive change: a new optional field, a new route, a new enum value the client ignores. When a break is the only way, version the route and keep the old one until no supported client calls it. Name each break in the pull request.
+A removed path, a removed response field, a new required request field, a narrowed enum or a changed type is breaking. Mobile clients stay installed for months, so prefer an additive change: a new optional field, a new route, a new enum value the client ignores. When a break is the only way, version the route and keep the old one until no supported client calls it. Name each break in the pull request. Before 1.0 the command reports a break and passes. From 1.0, or with `[release] live = true`, it fails until `[openapi] breaking_waivers` in `baukit.toml` names the break with a reason and a date. A product without a tag has nothing to compare with.
 
 ## Check that responses match the document
 

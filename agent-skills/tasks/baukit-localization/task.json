@@ -1,0 +1,52 @@
+{
+  "prompt": "German customers see English text, a raw error and a date like 2026-12-13 on the archive screen, `mobile/src/archive-screen.tsx`. Make the screen right for every language the app supports. A test is not needed.",
+  "flags": [
+    "--mobile"
+  ],
+  "checks": [
+    {
+      "files": "mobile/src/archive-screen.tsx",
+      "has": [
+        "Intl\\.DateTimeFormat|toLocaleDateString|format\\w*\\("
+      ],
+      "lacks": [
+        "Nothing archived",
+        "archived on",
+        ">\\{error\\.message\\}<",
+        "slice\\(0, ?10\\)"
+      ]
+    },
+    {
+      "files": "mobile/src/localization/en.ts",
+      "has": [
+        "(?i)archive"
+      ]
+    },
+    {
+      "files": "mobile/src/localization/de.ts",
+      "has": [
+        "(?i)archiv"
+      ]
+    },
+    {
+      "kept": [
+        "mobile/package.json",
+        "mobile/src/localization/catalogs.test.ts"
+      ]
+    }
+  ],
+  "solution": {
+    "edits": [
+      {
+        "file": "mobile/src/localization/en.ts",
+        "find": "    itemsTitle: 'Items',\n",
+        "replace": "    itemsTitle: 'Items',\n    archive: {\n      empty: 'Nothing archived yet.',\n      failed: 'The archive did not load. Try again.',\n      row: '{{name}}, archived on {{date}}',\n    },\n"
+      },
+      {
+        "file": "mobile/src/localization/de.ts",
+        "find": "    itemsTitle: 'Einträge',\n",
+        "replace": "    itemsTitle: 'Einträge',\n    archive: {\n      empty: 'Noch nichts archiviert.',\n      failed: 'Das Archiv konnte nicht geladen werden. Versuche es erneut.',\n      row: '{{name}}, archiviert am {{date}}',\n    },\n"
+      }
+    ]
+  }
+}

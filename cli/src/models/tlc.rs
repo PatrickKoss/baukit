@@ -150,7 +150,7 @@ pub fn install(pin: &ToolPin, platform: &str, tools: &Path, fetch: &impl Fetch) 
 }
 
 /// Products without a root `.gitignore` entry must not commit the jar.
-fn ignore_in_git(tools: &Path) -> Result<()> {
+pub(super) fn ignore_in_git(tools: &Path) -> Result<()> {
     let path = tools.join(".gitignore");
     if path.exists() {
         return Ok(());

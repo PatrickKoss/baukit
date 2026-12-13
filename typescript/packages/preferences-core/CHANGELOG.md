@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Minor Changes
+
+- Add `appearancePreferenceDefinitions` for the color mode and two accent colors, and `createLastUsedAppearance` for the
+  first paint.
+- Add `@baukit/preferences-core/settings` with the groups, order and names of a settings screen and
+  `checkSettingsGroups`.
+
 ## 0.44.0
 
 ### Minor Changes

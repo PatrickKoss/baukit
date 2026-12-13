@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Minor Changes
+
+- The conformance kit has two new cases: a page pulled before an accepted push must not bring the old row
+  back, and a newer server row must arrive when the answer to a push was lost. See
+  `docs/migrations/sync-conformance-cases.md`.
+- `traceSyncConformance` wraps a conformance adapter so that every case writes a trace for the TLA+ model
+  `ClientSync`.
+
 ## 0.44.0
 
 ### Minor Changes

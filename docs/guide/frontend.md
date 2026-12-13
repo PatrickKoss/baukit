@@ -98,7 +98,11 @@ In the mobile template, `src/localization/i18n.ts` calls `normalizeLocalePrefere
 
 `@baukit/preferences-core` defines typed preferences, how each one updates and in which order side effects run. Products provide the definitions, a storage adapter and the effects.
 
-The mobile template keeps theme, locale and analytics consent in `src/app-preferences.ts`, stored in a `RecordStore` from `@baukit/data-contracts`. The preferences-core README covers update modes, migration and the adapter test suite.
+`appearancePreferenceDefinitions` defines the color mode and two accent colors, and `createLastUsedAppearance` keeps the last used ones on the device for the first paint. `deriveAccentRoles` from `@baukit/ui-tokens` turns a picked color into a background, its text color, and readable colors for text and controls.
+
+`@baukit/preferences-core/settings` holds the groups of a settings page, their order and their names. The tests of both templates pass the rendered groups to `checkSettingsGroups`. [Settings and appearance](../migrations/settings-contract.md) lists the groups.
+
+The mobile template keeps appearance, locale and analytics consent in `src/app-preferences.ts`, stored in a `RecordStore` from `@baukit/data-contracts`. The preferences-core README covers update modes, migration and the adapter test suite.
 
 ## Analytics and consent
 
@@ -167,7 +171,7 @@ When your app talks to a new origin, add a line to `web/nginx/product.d/<name>.v
 
 The image runs with a read-only root filesystem and no capabilities. Only `/tmp` and `/var/cache/nginx` need to be writable. `/healthz` answers 200, `/runtime-config.json` is `no-store`, `/assets/*` is immutable for a year, and every other path serves `index.html` with `no-cache`, so deep links work. Product routes and headers go in `web/nginx/product.d/*.conf`; the template owns the rest of `web/nginx/`.
 
-`sh web/scripts/image-smoke.sh` builds the image, runs it read-only as uid 101 and checks those routes and headers with curl. It also checks that a missing `BAUKIT_WEB_API_URL` and the value `https://x;y` both stop the start. The chart's web component sets the `BAUKIT_WEB_*` variables from `web.runtime`; the [deploying guide](deploying.md) covers the rest of the chart.
+`sh web/scripts/image-smoke.sh` builds the image, runs it read-only as uid 101 and checks those routes and headers with curl. It also checks that a missing `BAUKIT_WEB_API_URL` and the value `https://x;y` both stop the start. For an Expo web export behind the same nginx files, pass the app directory, its Dockerfile and the nginx directory: `sh web/scripts/image-smoke.sh mobile mobile/Dockerfile.web web/nginx`. Serve `/_expo/static/` in `product.d/*.conf` with the cache header of `/assets/` and a 404 for a missing file. The chart's web component sets the `BAUKIT_WEB_*` variables from `web.runtime`; the [deploying guide](deploying.md) covers the rest of the chart.
 
 ## Parse untrusted data with `@baukit/type-guards`
 

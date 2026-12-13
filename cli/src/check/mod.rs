@@ -19,6 +19,7 @@ mod lints;
 mod maintenance;
 mod markup_comments;
 mod models;
+pub(crate) use models::trace_spec_events;
 mod mutants;
 mod observability;
 mod operability;

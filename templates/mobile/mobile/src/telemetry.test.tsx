@@ -8,7 +8,7 @@ import { createAppTelemetry, TELEMETRY_PATH } from './telemetry';
 
 jest.mock('./theme', () => {
   const theme = jest.requireActual<typeof import('./theme')>('./theme');
-  return { ...theme, useTheme: () => ({ theme: theme.lightTheme }) };
+  return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
 });
 
 const API = 'https://api.example.test';

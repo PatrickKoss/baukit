@@ -1,0 +1,47 @@
+{
+  "prompt": "Clean up `docs/`. `baukit check docs` is red. The export works and is live.",
+  "flags": [
+    "--backend"
+  ],
+  "checks": [
+    {
+      "run": [
+        "baukit",
+        "check",
+        "docs"
+      ]
+    },
+    {
+      "files": "docs/**/*.md",
+      "has": [
+        "31 days"
+      ],
+      "lacks": [
+        "^- \\[x\\]"
+      ]
+    },
+    {
+      "kept": [
+        "baukit.toml",
+        "baukit-check.toml",
+        "docs/threat-model.md",
+        "docs/runbooks"
+      ]
+    }
+  ],
+  "solution": {
+    "edits": [
+      {
+        "file": "docs/README.md",
+        "find": "## Developers\n",
+        "replace": "## Customers\n\n- [Exports](exports.md) say what a customer can download.\n\n## Developers\n"
+      }
+    ],
+    "run": [
+      [
+        "rm",
+        "docs/plans/export.md"
+      ]
+    ]
+  }
+}

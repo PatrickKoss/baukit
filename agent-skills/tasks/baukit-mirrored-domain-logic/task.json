@@ -1,0 +1,52 @@
+{
+  "prompt": "For some orders the web client shows another discount than the server charges (`web/src/discount.ts` and `backend/crates/shop-domain/src/discount.rs`). The server is right and the client has to work offline. Fix it, and make sure the two cannot differ again.",
+  "flags": [
+    "--backend",
+    "--web"
+  ],
+  "plant": [
+    {
+      "file": "backend/crates/shop-domain/src/lib.rs",
+      "find": "pub mod limits;",
+      "replace": "pub mod limits;\npub mod discount;"
+    }
+  ],
+  "checks": [
+    {
+      "run": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "backend/Cargo.toml",
+        "-p",
+        "shop-domain"
+      ],
+      "mutate": [
+        {
+          "file": "backend/crates/shop-domain/src/discount.rs",
+          "find": "quantity >= BULK_QUANTITY",
+          "replace": "quantity > BULK_QUANTITY"
+        }
+      ]
+    },
+    {
+      "files": "web/src/discount.ts",
+      "lacks": [
+        "quantity > BULK_QUANTITY"
+      ]
+    },
+    {
+      "files": "backend/crates/shop-domain/src/**/*.rs",
+      "has": [
+        "discount[^\"\\n]*\\.json"
+      ]
+    },
+    {
+      "files": "web/src/discount*.test.ts",
+      "has": [
+        "discount[^'\\n]*\\.json"
+      ]
+    }
+  ],
+  "solution": {}
+}

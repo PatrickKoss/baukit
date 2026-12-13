@@ -201,13 +201,15 @@ rust-msrv backend rust-clippy selected -
 rust-tests backend rust-msrv selected -
 rust-doctests backend rust-tests selected -
 deploy-config backend rust-doctests selected -
+model-traces backend deploy-config{% if context.web %},web-install{% endif %}{% if context.mobile %},mobile-install{% endif %} selected models
 fuzz fuzz - selected -
 images images - always -
 {% endif %}{% if context.web %}web-install web - always -
 web-build web web-install{% if context.backend %},openapi{% endif %} selected web-e2e,playwright
 web-lint web web-build always -
 web-unit web web-lint selected -
-web-service-worker web web-build selected -
+{% if not context.backend %}model-traces web web-unit{% if context.mobile %},mobile-install{% endif %} selected models
+{% endif %}web-service-worker web web-build selected -
 {% if context.auth_enabled and not context.auth_oidc %}web-bundle web web-build selected -
 {% endif %}playwright web web-build selected web-e2e,playwright
 webkit-repeats web playwright selected -
@@ -218,7 +220,8 @@ maestro-lint mobile mobile-lint selected -
 native-lint mobile mobile-lint selected -
 expo-doctor mobile mobile-lint selected -
 mobile-unit mobile expo-doctor selected -
-{% if not context.web %}mobile-service-worker mobile mobile-unit selected -
+{% if not context.backend and not context.web %}model-traces mobile mobile-unit selected models
+{% endif %}{% if not context.web %}mobile-service-worker mobile mobile-unit selected -
 {% endif %}{% if context.auth_enabled and not context.auth_oidc %}mobile-bundle mobile mobile-unit selected -
 {% endif %}ios-check mobile mobile-unit selected -
 android-build mobile ios-check selected -
@@ -273,7 +276,8 @@ step_scripts_tests() {
 {% endif %}  count tests "$@"
 {% if context.backend and context.auth_enabled %}  count discover scripts/tests 'test_*.py'
   run_node_tests keycloak-theme node --test scripts/tests/keycloak_accessibility.test.mjs \
-    scripts/tests/keycloak_theme_preferences.test.mjs
+    scripts/tests/keycloak_theme_preferences.test.mjs \
+    scripts/tests/keycloak_theme_product.test.mjs
 {% endif %}}
 
 step_test_inventory() { counted python3 scripts/test-inventory.py; }
@@ -306,6 +310,10 @@ step_baukit_check() {
     BAUKIT_TOOLS_DIR=$deploy_tools "$baukit_root/scripts/install-deploy-tools.sh" --only helm,kustomize,kyverno
   fi
   set -- agent-docs file-size suppressions lints patterns operability observability template-files fuzz-lockfile security security-txt policy trace-build proofs data-inventory maintenance compliance runbooks test-programs
+  docs_policy=$(manifest_value quality.docs_policy off)
+  if [ "$docs_policy" = enforce ]; then
+    set -- "$@" docs
+  fi
   PATH="$deploy_tools/bin:$PATH" BAUKIT_ROOT=$baukit_root run_baukit_cli check "$@" --root .
   count checked "$#" rules
 }
@@ -315,9 +323,30 @@ step_models() {
   BAUKIT_TOOLS_DIR=${BAUKIT_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/tools}
   export BAUKIT_TOOLS_DIR
   run_baukit_cli models check
-  run_baukit_cli models trace
   count files "model configurations" 'models/*.cfg'
 }
+
+has_traced_model() {
+  [ -f models/verify.toml ] || [ -n "$(find models -mindepth 2 -maxdepth 2 -name '*Trace.tla' 2>/dev/null)" ]
+}
+
+verify_models() {
+  if ! has_traced_model; then
+    echo "quality gate: no model under models/ has a trace spec"
+    count empty "no model under models/ has a trace spec"
+    return
+  fi
+  use_baukit_root
+  BAUKIT_TOOLS_DIR=${BAUKIT_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/tools}
+  export BAUKIT_TOOLS_DIR
+{% if context.backend %}  start_test_postgres
+{% endif %}  counted run_baukit_cli models verify "$@"
+}
+
+step_model_traces() { verify_models; }
+
+# model-mutants is not in --list-steps: the nightly workflow runs it.
+step_model_mutants() { verify_models --mutants; }
 
 step_models_inductive() {
   counted sh scripts/models-inductive.sh

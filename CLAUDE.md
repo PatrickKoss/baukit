@@ -83,7 +83,7 @@ prints `cached (passed at <sha>, <age>)`. A cached step passed for the same trac
 files `--affected` would send to it, the same gate scripts and settings, the same
 `BAUKIT_*` run settings and the same host tool versions (`[quality.cache.probes]` in
 `scripts/ci-gate.toml`: rustc and cargo for the stable, MSRV and nightly toolchains,
-node, corepack, Docker, Playwright browsers, the Android SDK). A pass in an affected run
+node, corepack, Docker, the Android SDK). A pass in an affected run
 counts for a full run on the same inputs. Steps that narrow their work in an affected run
 (`rust-tests`, `kani`, `proof-mutants`) also key on the mode, base and packages. Passes do
 not expire. `cargo-deny`, `osv`, `secret-scan`, `platform-images`, `migrations`,
@@ -108,6 +108,7 @@ change:
 | Release tier | `sh scripts/ci-gate.sh --tier release` (before a tag; adds the release-only steps a full run skipped) |
 | Platform e2e | `make platform-e2e` (after touching deploy/platform, deploy/chart or deploy/observability*; CI runs it when a changed path matches a `scripts/ci-gate.toml` shared path; needs Docker, with `BAUKIT_HEAVY_SLOT_DIR` set, leases a `docker-heavy` slot there, then takes a flock lock under `$XDG_CACHE_HOME/baukit`) |
 | Dexie real-browser conformance | `make ts-browser-test` |
+| Keycloak theme and device sign-in in a browser | `mise exec -- sh scripts/ci-gate.sh --step keycloak-browser` (after touching the Keycloak theme, its scripts or `auth-node`; needs Docker) |
 | Generated mobile Android compile | `make native-android-gate` (after touching mobile templates, CLI generation, or their native dependencies) |
 | Real Expo SQLite on Android | `make expo-sqlite-conformance` (after touching data contracts, the Expo SQLite adapter, or `scripts/expo-android-conformance.sh`) |
 | Hermes vectors and expo-notifications on Android | `make expo-notifications-conformance` (after touching localization-core, the notifications packages, their fixtures, or `scripts/expo-android-conformance.sh`) |
@@ -234,6 +235,15 @@ Edit it there, not here.
 - Run the repo gate before you call a task done. Rust tests run with `-- --include-ignored`, so the
   Docker-gated tests run too. A red gate is never "unrelated" until you have read the failure.
 - `baukit check` must pass. Every rule it enforces is listed below.
+
+### The baukit checkout
+
+- Skills write `<baukit>` for the checkout of the product's baukit version. It is
+  `${XDG_CACHE_HOME:-$HOME/.cache}/baukit/checkouts/v<template_version>`, with `template_version` from
+  `baukit.toml`. The strict gate clones it. If it is missing, run
+  `git clone --branch v<template_version> --depth 1 https://github.com/PatrickKoss/baukit.git <baukit>`.
+- With `source = "path"` under `[dependencies.baukit]`, `<baukit>` is the parent of `path`. In the baukit
+  repository it is the repository root. Read it, never edit it.
 
 ### Code
 

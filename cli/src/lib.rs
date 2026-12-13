@@ -55,13 +55,13 @@ pub use dockerfile::{
 pub use doctor::doctor;
 pub use doctor_layout::{DoctorPaths, DoctorWaiver};
 pub use generate::{
-    NewOptions, RENDERED_SKILLS, SKILL_ROOTS, UNRENDERED_SKILL_DIRS, generate_flags,
-    generate_gitops, generate_new, generate_scaffolds, plan_new,
+    NewOptions, SKILL_ROOTS, UNRENDERED_SKILL_DIRS, generate_flags, generate_gitops, generate_new,
+    generate_scaffolds, plan_new, rendered_skills,
 };
 pub use manifest::{
     AnalyticsAdapter, AppManifest, AuthProvider, BaukitDependency, Capabilities, Dependencies,
-    MANIFEST_SCHEMA_VERSION, Manifest, OpenApiCompatibility, OpenApiPaths, PlatformManifest,
-    QualityManifest, QualityProfile, read_manifest,
+    DocsPolicy, MANIFEST_SCHEMA_VERSION, Manifest, OpenApiCompatibility, OpenApiPaths,
+    PlatformManifest, QualityManifest, QualityProfile, read_manifest,
 };
 pub use openapi_client::generate_openapi_client;
 pub use release_age::release_age_excludes;
@@ -82,8 +82,8 @@ pub const TEMPLATE_VERSION: &str = include_str!("../../templates/VERSION").trim_
 
 const OPENAPI_TYPESCRIPT_PACKAGE: &str = "openapi-typescript@7.13.0";
 const MAX_APPLICATION_NAME_LEN: usize = 41;
-const PLATFORM_MIGRATION_PATH: &str = "backend/migrations/0026_platform.sql";
-const LAST_TEMPLATE_MIGRATION_VERSION: u64 = 25;
+const PLATFORM_MIGRATION_PATH: &str = "backend/migrations/0027_platform.sql";
+const LAST_TEMPLATE_MIGRATION_VERSION: u64 = 26;
 
 const EXPECTED_BACKEND_FILES: &[&str] = &[
     "README.md",

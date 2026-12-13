@@ -2,6 +2,8 @@
 
 One device with several tabs sharing a session token, the lifecycle of the tab under test, a partition with
 an outbox per subject, server-side erasure, and this device's own erasure flow. Settles F-38, F-53 and F-54.
+A second specification covers the services that keep a user of their own: the store, the push server and
+analytics.
 
 ## What maps to what
 
@@ -15,11 +17,23 @@ an outbox per subject, server-side erasure, and this device's own erasure flow. 
 | `EraseStart`, `EraseServerCall`, `EraseLocalDelete` | `data-contracts/src/erasure.ts`: stop sync, server erase, local delete; today the erased flag lives in memory |
 | `Reload` | a tab reload or crash: memory is lost, storage stays |
 | `EraseServerElsewhere` | erasure from another device or the data-subject API |
+| `Start`, `End` | `PurchaseSession.start` and `end` (`purchases-core/src/session.ts`), `PushRegistration.register` and `unregister`, `AccountAnalytics.identify` and `reset` (`auth-native/src`) |
+| `Prepare`, `Refuse` | the entitlement, the device token or the analytics client arrives, or the account session refuses the token |
+| `Send`, `Finish`, `Drop` | `createCallQueue` (`async/src/call-queue.ts`): a call leaves, the service has done it, or its account no longer owns the service |
+| `LateSignOut` | `AuthClient.signOut` or `clearSession` that the previous account asked for |
 
 Fixed design: `handleProfileErased(subject)` erases only that subject's partition; api-runtime stamps each
 request with the session generation and drops signals from an older one; adopt is bound to the generation
 at recheck, so a switch in between aborts the push; a durable erased marker is written before the server
-call, cleared after the local delete, and blocks reopening the partition.
+call, cleared after the local delete, and blocks reopening the partition. `createAccountSession` refuses a
+token, a deletion and a sign-out for an account that is no longer signed in.
+
+Fixed design of the services: calls of one service run one at a time, the last account that started the
+service owns it, and a call whose account no longer owns it is dropped. Current design: each call leaves
+when it is ready, with the token of whoever is signed in, and calls finish in any order.
+
+The services share only the session with each other and with the partitions. `ServiceSpec` therefore runs
+without the partition actions, one service per config.
 
 The recheck in the model compares the token with the partition's subject on the client. The real recheck
 also asks the server, whose fence would reject an erased subject's token, so the F-54 trace below shows
@@ -31,17 +45,28 @@ accepting it.
 - `PushCarriesOwnToken`: every push from partition p carries subject(p)'s token (F-53).
 - `EraseTouchesOnlyErased`: a `profile_erased` signal only deletes partitions of erased subjects (F-38).
 - `NoPushAfterErase`: no push for s after this device erased s on the server (F-54).
+- `DeletionHitsOwnProfile`: the server erases the profile of the account that asked for it.
+- `SignOutEndsOwnSession`: a sign-out, also the one after a deletion, ends only its own account's session.
+- `CallCarriesOwnToken`: every entitlement read and push request carries its own account's token.
+- `ServiceFollowsAccount`: once a service has nothing left to do, it acts for the account that started it
+  last, or for nobody after that account ended it. Excluded is a push server that an unregister could not
+  reach, because the session had already ended. It keeps the device until the next registration.
 
 ## Configs
 
 | Config | Expect |
 |---|---|
-| `ClientAccountSwitch.cfg` | pass, all three invariants |
+| `ClientAccountSwitch.cfg` | pass, the three invariants above and the deletion and sign-out ones |
 | `ClientAccountSwitch_current.cfg` | violation of `EraseTouchesOnlyErased` (F-38) |
 | `ClientAccountSwitch_adopt_current.cfg` | violation of `PushCarriesOwnToken` (F-53) |
 | `ClientAccountSwitch_erasure_current.cfg` | violation of `NoPushAfterErase` (F-54) |
+| `ClientAccountSwitch_deletion_current.cfg` | violation of `DeletionHitsOwnProfile` |
+| `ClientAccountSwitch_{store,push,analytics}_fixed.cfg` | pass, the three service invariants |
+| `ClientAccountSwitch_{store,push,analytics}_current.cfg` | violation of `ServiceFollowsAccount` |
+| `ClientAccountSwitch_token_current.cfg` | violation of `CallCarriesOwnToken` |
+| `ClientAccountSwitch_signout_current.cfg` | violation of `SignOutEndsOwnSession` |
 
-Subjects A and B, at most 3 session generations.
+Subjects A and B, at most 3 session generations, and at most 3 open starts and calls of a service.
 
 ## Counterexamples on today's code
 
@@ -57,9 +82,16 @@ F-54: A starts erasing its own profile and the server erase succeeds. The tab re
 delete. The in-memory erased flag is gone, the session still names A, the partition reopens, and the outbox
 is pushed again.
 
-## Paired test
+Store: A signs in and the store's `identify` for A starts. A signs out, and `reset` finishes first. Then
+`identify` finishes and leaves the store on A. Push and analytics fail the same way.
 
-C-02 (fast-check `fc.commands` with `fc.scheduler` over `ScopedPersistenceLifecycle` and `InMemoryStorePool`).
+Deletion: A asks to delete the profile. B signs in before the request reads its token. The server erases B.
+
+## Paired tests
+
+- C-02 (fast-check `fc.commands` with `fc.scheduler` over `ScopedPersistenceLifecycle` and `InMemoryStorePool`).
+- `auth-native/src/account-switch.property.test.ts` drives the real `createAccountSession`,
+  `PurchaseSession`, `PushRegistration` and `AccountAnalytics` over services that answer in random order.
 
 ## Trace validation
 
@@ -87,3 +119,22 @@ lines before it are a prefix of the run, and a prefix of a behavior is a behavio
 What the check catches: a lifecycle that reopens a subject after `handleProfileErased(subject)` (the
 erased-profile block, `traces/erased_subject_reopens_rejected_at_3.ndjson`) and an erasure that deletes a
 partition other than the one it started on (`traces/erase_deletes_other_partition_rejected_at_2.ndjson`).
+
+The account switch test writes `account_switch-<run>.ndjson` into the same directory.
+`traces/account_switch_settled.ndjson` is one of its runs, with every event below:
+
+| Event | Emission point (in the test) | Action | Checked |
+|---|---|---|---|
+| `SignedIn`, `SignedOut` | the sign-in client has a new session, or lost it | `SignIn`, `SignOut` | `SignedOut` names the account that asked, and its session is the one that ended |
+| `ServiceStart`, `ServiceEnd` | the app starts or ends a service for an account | `Start`, `End` | the account is signed in, or had started the service |
+| `ServiceCall` | a call arrives at the fake service | `Send` | its turn, its account and, for push, the account of its token |
+| `ServiceDone` | the fake service has done the call | `Finish` | `user` is the account the service now acts for |
+| `ProfileDeleted` | the fake server erased a profile | `EraseServerCall` | `token` is the account of the token and `subject` the account that asked |
+| `Settled` | every wait is over | none | nothing is open, and each service acts for the named account |
+
+`Prepare`, `Refuse` and `Drop` reach no service, so the trace spec fires them silently before a line about
+the session or their own service. The traces `store_identifies_previous_account`,
+`push_registers_with_other_token`, `push_unregister_overtakes_registration`,
+`analytics_identifies_previous_account`, `deletion_hits_next_account` and
+`late_sign_out_ends_next_session` show the behavior without the account session. The check rejects each at
+the line in its name.

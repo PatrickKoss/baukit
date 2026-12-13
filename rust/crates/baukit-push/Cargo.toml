@@ -17,6 +17,8 @@ workspace = true
 [features]
 sqlx-postgres = ["dep:baukit-core", "dep:sqlx", "dep:jiff-sqlx"]
 test-support = ["dep:tokio"]
+# tests/send_once_trace.rs writes SendOnce trace lines (models/SendOnce).
+trace-validation = ["dep:baukit-trace", "baukit-trace/trace-validation"]
 
 [dependencies]
 aws-lc-rs.workspace = true
@@ -25,6 +27,7 @@ baukit-config.workspace = true
 baukit-core = { workspace = true, optional = true }
 baukit-egress.workspace = true
 baukit-http.workspace = true
+baukit-trace = { workspace = true, optional = true }
 jiff.workspace = true
 jiff-sqlx = { workspace = true, optional = true }
 metrics.workspace = true

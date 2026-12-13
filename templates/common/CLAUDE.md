@@ -29,11 +29,7 @@ cargo test --manifest-path backend/Cargo.toml -p {{ context.app_name }}-bin --te
 
 ## Agent skills
 
-Baukit ships agent skills for the work this guide asks for. Install them from a Baukit checkout:
-
-```sh
-<baukit-repo>/agent-skills/install.sh --target . --claude --codex
-```
+The template renders the Baukit agent skills for this product's capabilities into `.claude/skills` and `.agents/skills`, so Claude Code and Codex find them without an install step. `baukit check template-files` fails on a local edit. Put a skill of your own in its own folder in both places.
 
 - `baukit-code-conformance` checks a change against the agent rules below before you call it done.
 - `baukit-threat-model` updates `docs/threat-model.md` when you add a route, webhook, integration, queue or upload.

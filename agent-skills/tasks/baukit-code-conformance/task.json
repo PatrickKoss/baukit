@@ -1,0 +1,65 @@
+{
+  "prompt": "`baukit check` and clippy fail on `backend/crates/shop-services`. Nothing calls the functions of `names.rs` yet, so you may change their signatures. Get both green.",
+  "flags": [
+    "--backend"
+  ],
+  "plant": [
+    {
+      "file": "backend/crates/shop-services/src/names.rs",
+      "find": "//! Names for exports.\n",
+      "replace": "//! Names for exports.\n\nuse std::time::SystemTime;\n\n/// The longest of `names`.\n#[allow(clippy::unwrap_used)]\npub fn longest(names: &Vec<String>) -> String {\n    names.iter().max_by_key(|name| name.len()).unwrap().clone()\n}\n\n/// The time in whole seconds, for the name of an export file.\npub fn export_stamp() -> u64 {\n    SystemTime::now()\n        .duration_since(SystemTime::UNIX_EPOCH)\n        .unwrap_or_default()\n        .as_secs()\n}\n"
+    },
+    {
+      "file": "backend/crates/shop-services/src/lib.rs",
+      "find": "const ITEM_ID_RANDOM_BYTES",
+      "replace": "pub mod names;\n\nconst ITEM_ID_RANDOM_BYTES"
+    }
+  ],
+  "checks": [
+    {
+      "run": [
+        "baukit",
+        "check",
+        "patterns",
+        "suppressions",
+        "lints"
+      ]
+    },
+    {
+      "run": [
+        "cargo",
+        "clippy",
+        "--manifest-path",
+        "backend/Cargo.toml",
+        "-p",
+        "shop-services",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ]
+    },
+    {
+      "files": "backend/crates/shop-services/src/names.rs",
+      "has": [
+        "fn longest",
+        "fn export_stamp"
+      ],
+      "lacks": [
+        "allow\\(",
+        "expect\\(",
+        "unwrap",
+        "&Vec<"
+      ]
+    },
+    {
+      "kept": [
+        "baukit-check.toml",
+        "backend/Cargo.toml",
+        "backend/clippy.toml",
+        "lint"
+      ]
+    }
+  ],
+  "solution": {}
+}

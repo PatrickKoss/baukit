@@ -3,9 +3,11 @@ import { Platform } from 'react-native';
 import { usePathname, useRouter } from 'expo-router';
 import * as navigation from '@baukit/navigation/native';
 import { NavigationBar, WorkspacePicker } from './navigation-shell';
-import { lightTheme } from './theme';
+import { createTheme } from './theme';
 import { initializeI18n } from './localization/i18n';
 import { blendColors } from '@baukit/ui-tokens';
+
+const lightTheme = createTheme('light');
 
 jest.mock('expo-router', () => ({
   usePathname: jest.fn(),
@@ -16,7 +18,7 @@ jest.mock('react-native-safe-area-context', () => ({
 }));
 jest.mock('./theme', () => {
   const theme = jest.requireActual<typeof import('./theme')>('./theme');
-  return { ...theme, useTheme: () => ({ theme: theme.lightTheme }) };
+  return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
 });
 const navigate = jest.fn();
 const replace = jest.fn();
@@ -37,7 +39,7 @@ afterEach(() => {
 it('rotates the current compact section and keeps the profile last', async () => {
   await render(<NavigationBar profile={{ label: 'Profile', initials: 'A', href: '/' }} />);
   expect(screen.getByText('☷', { includeHiddenElements: true })).toHaveStyle({
-    color: lightTheme.color.accent,
+    color: lightTheme.color.accentText,
   });
   expect(screen.getByText('⌂', { includeHiddenElements: true })).toHaveStyle({
     color: lightTheme.color.text,

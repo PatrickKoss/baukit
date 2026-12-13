@@ -42,10 +42,15 @@ function createStyles(theme: AppTheme) {
       paddingHorizontal: theme.space.medium,
       paddingVertical: theme.space.small,
       backgroundColor: theme.color.accent,
+      borderColor: theme.color.accentControl,
+      borderWidth: 1,
       borderRadius: theme.radius.button,
     },
     buttonDisabled: { opacity: 0.5 },
-    buttonSecondary: { backgroundColor: theme.color.surface },
+    buttonSecondary: {
+      backgroundColor: theme.color.surface,
+      borderColor: theme.color.secondaryControl,
+    },
     buttonText: { color: theme.color.onAccent, fontWeight: '700' },
     buttonTextSecondary: { color: theme.color.text },
   });

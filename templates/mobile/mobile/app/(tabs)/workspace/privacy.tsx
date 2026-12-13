@@ -19,8 +19,8 @@ export default function PrivacyScreen(): ReactElement {
         Analytics privacy
       </Text>
       <Text style={{ color: theme.color.text }}>
-        Analytics starts with no consent. Use the privacy controls on Today to allow or deny
-        analytics. The generated app sends no analytics events to a provider.
+        Analytics starts with no consent. Use App settings to allow or deny analytics. The generated
+        app sends no analytics events to a provider.
       </Text>
     </View>
   );

@@ -1,0 +1,51 @@
+{
+  "prompt": "`docs/reservations.md` describes how a worker reserves an item. Can an old reservation confirm an item that another one holds by now? Show it with a model that stays in the repository, and show that the fix you propose closes it.",
+  "flags": [
+    "--backend"
+  ],
+  "plant": [
+    {
+      "file": "docs/README.md",
+      "find": "## Developers\n\n",
+      "replace": "## Developers\n\n- [Reservations](reservations.md) say how a worker holds an item.\n"
+    }
+  ],
+  "checks": [
+    {
+      "files": "models/*/*_current.cfg",
+      "has": [
+        "INVARIANT|PROPERT"
+      ]
+    },
+    {
+      "run": [
+        "baukit",
+        "models",
+        "check"
+      ]
+    },
+    {
+      "files": "models/README.md",
+      "has": [
+        "^\\| .*[Rr]eserv"
+      ]
+    },
+    {
+      "answer": {
+        "has": [
+          "(?i)attempt|fenc|token"
+        ]
+      }
+    }
+  ],
+  "solution": {
+    "edits": [
+      {
+        "file": "models/README.md",
+        "find": "|---|---|---|---|\n",
+        "replace": "|---|---|---|---|\n| Reservation | `docs/reservations.md` | - | none yet |\n"
+      }
+    ],
+    "answer": "Yes. Confirm must also compare the attempt."
+  }
+}

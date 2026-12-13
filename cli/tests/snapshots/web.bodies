@@ -1,3 +1,76 @@
+=== 1650 .agents/skills/baukit-code-conformance/references/typescript.md
+# TypeScript fixes
+
+## `@typescript-eslint/strict-boolean-expressions`
+
+```ts
+// before
+if (user.name) render(user.name);
+if (items.length) flush(items);
+// after
+if (user.name !== undefined && user.name !== '') render(user.name);
+if (items.length > 0) flush(items);
+```
+
+## `max-params` (4)
+
+```ts
+// before
+export function schedule(id: string, at: Date, tz: string, repeat: boolean, label: string): Job {
+// after
+export interface ScheduleRequest {
+  id: string;
+  at: Date;
+  timeZone: string;
+  repeat: boolean;
+  label: string;
+}
+export function schedule(request: ScheduleRequest): Job {
+```
+
+## `max-depth` (4) and `complexity` (15)
+
+Return early and extract the inner loop body.
+
+```ts
+// before
+for (const row of rows) {
+  if (row.active) {
+    if (row.owner === owner) {
+      if (row.items.length > 0) {
+        for (const item of row.items) { /* ... */ }
+      }
+    }
+  }
+}
+// after
+for (const row of rows.filter((candidate) => isOwnedActive(candidate, owner))) {
+  applyItems(row.items);
+}
+```
+
+## `consistent-type-assertions` and `ts-double-cast`
+
+```ts
+// before
+const body = (await response.json()) as unknown as Session;
+// after
+const body: unknown = await response.json();
+if (!isSession(body)) throw new ApiContractError('session');
+```
+
+`isSession` is built from `@baukit/type-guards` combinators. Object literal assertions such as
+`{} as Settings` become `const settings: Settings = { ... }` or `{ ... } satisfies Settings`.
+
+## `explicit-module-boundary-types`
+
+```ts
+// before
+export function formatAmount(cents: number, currency: string) {
+// after
+export function formatAmount(cents: number, currency: string): string {
+```
+
 === 1551 .agents/skills/baukit-correct/sources.md
 # Where corrections live
 
@@ -43,7 +116,7 @@ real mistake that step 4 of the skill replays.
 
 Agent transcripts, chat exports and memory files. They hold private data and do not name a fix.
 
-=== 3364 .agents/skills/baukit-docs/examples.md
+=== 3475 .agents/skills/baukit-docs/examples.md
 # What good looks like
 
 One short example per doc type. Copy the shape, not the words.
@@ -114,6 +187,9 @@ None.
 ```markdown
 # Offline attachments
 
+Issue: https://github.com/example/notes/issues/41
+End: 2026-02-28
+
 Goal: attachments open offline on mobile.
 
 - [x] Store attachment blobs in Expo SQLite, keyed by owner.
@@ -121,7 +197,7 @@ Goal: attachments open offline on mobile.
 - [-] Web support. Dropped: the web app stays online-only (ADR 0006).
 ```
 
-Delete it when the last `[ ]` turns into `[x]` or `[-]`.
+The end date is at most 60 days away. Delete the plan when the last `[ ]` turns into `[x]` or `[-]`.
 
 ## Runbook in `docs/runbooks/<alert-slug>.md`
 
@@ -299,6 +375,133 @@ another review round.
 - Never mark a finding fixed because the agent says so. The evidence command decides.
 - A finding the agent disputes goes to the refuter brief of `baukit-review` again, not straight to `[-]`.
 
+=== 3850 .agents/skills/baukit-flags/SKILL.md
+---
+name: baukit-flags
+description: Add a feature flag to a Baukit product, flip a kill switch or release flag through flagd, and delete a flag at its expiry, keeping `flags.toml`, the generated code and `baukit check flags` in step. Use when someone wants to ship code dark, turn a feature off in an incident, run an experiment behind a flag, or when `baukit check flags` reports an expired, unused or undeclared flag.
+---
+
+# Work with feature flags
+
+Read `docs/guide/feature-flags.md` in the Baukit checkout the product pins first. Flags live in `flags.toml` at the product root; everything else is generated from it.
+
+## Arguments
+
+Read them from `$ARGUMENTS` (Claude Code passes the text after `/baukit-flags`; in Codex, take them from the request).
+
+| Argument | Default | Meaning |
+|---|---|---|
+| action | none | `add <key>`, `flip <key> <value>` or `delete <key>`. |
+| `--kind KIND` | `release` | For `add`: `release`, `ops-killswitch`, `experiment` or `permission`. |
+
+## Add a flag
+
+1. Pick the kind. `release` hides unfinished code and goes away after launch. `ops-killswitch` turns a working feature off in an incident and stays. `experiment` compares variants and ends. `permission` gates a feature by plan or role and stays.
+2. Add a `[[flag]]` entry: `key`, `type`, `default`, `owner`, `kind`, `description`, and for `release` and `experiment` an `expires` date at most three months out. The `default` is what users get when flagd is down, so make it the safe value: off for a new feature, on for a kill switch.
+3. Run `baukit generate flags` and commit the generated files with `flags.toml`.
+4. Read the flag through the generated constant: `flags.flag(flags::NEW_CHECKOUT, &context).await.value` in Rust, `useFlag('new-checkout', FLAG_DEFAULTS['new-checkout'])` in React. Evaluate once per request or screen and pass the value down; do not read the same flag in many layers.
+5. Test both values. In Rust, build `Flags::Static(StaticFlags::new().with_value("new-checkout", true))` and the default; in TypeScript, `createFlagStore` with each value. A flag with only the on path tested hides a broken off path, which is the one an incident needs.
+6. Run `baukit check flags`.
+
+Never put a flag value, or a user attribute used for targeting, in browser storage. The evaluation context goes to flagd only, in the cluster.
+
+## Flip a flag
+
+Follow `docs/guide/feature-flag-flip.md` in the Baukit checkout:
+
+1. Change `value`, never `default`, in `flags.toml`.
+2. Run `baukit generate flags` and commit.
+3. Roll the regenerated flagd file out as the environment's `flags.config`. Through Git by default; in an incident a person may edit the `<release>-flagd` ConfigMap first and land the same change in Git right after.
+4. Check `baukit_feature_flag_evaluations_total` for the new variant. A `reason` of `ERROR` means the services do not reach flagd and serve the default.
+
+An agent proposes the ConfigMap edit; a person runs it.
+
+## Delete a flag at expiry
+
+`baukit check flags` fails once a `release` flag passes its `expires` date, and notes it for other kinds.
+
+1. Decide the outcome with the owner: keep the new path (usual), or keep the old one.
+2. Remove the losing branch and the flag read from the code, in Rust and TypeScript. Remove the tests of the losing path, keep those of the winner.
+3. Remove the `[[flag]]` entry and run `baukit generate flags`.
+4. Run `baukit check flags`; it fails on any read of the key that is left.
+5. Roll out the new `flags.config` after the code that no longer reads the flag is live, never before: an old pod still reading the key would get its default.
+
+Moving `expires` instead is a decision for the owner, with a reason in the commit message.
+
+## Verify
+
+- `baukit generate flags --check` and `baukit check flags` pass.
+- Both values of every new flag have a test.
+- The product's gate passes.
+
+=== 2764 .agents/skills/baukit-localization/SKILL.md
+---
+name: baukit-localization
+description: Add, extend, or review localization in a Baukit web or native product while preserving safe preference resolution, local-first persistence, Metro resource loading, catalog parity, backend-code coverage, accessible document language, and localized formatting. Use when adding locales, translating catalogs or stable API/reason codes, changing language settings, or diagnosing locale fallback and persistence behavior.
+---
+
+# Localize a Baukit product
+
+Read `<baukit>/docs/platform/localization-contract.md` before changing product code. Keep the product's localization library, languages, copy, namespace layout, settings schema, and UI product-owned.
+
+## Inventory the contract surface
+
+1. Find the locale preference type, device/browser resolution, bootstrap resources, persistence setting, sync DTO, web root, Metro resource registry, formatter helpers, catalog IDs, and backend-emitted code sets.
+2. Define the supported locale allowlist and English fallback. Normalize only `system` or allowlisted tags; test hostile non-string and path-like input.
+3. Resolve regional tags to an exact supported tag or supported base language without constructing dynamic resource paths.
+
+## Implement one locale end to end
+
+1. Add literal static imports for every Metro namespace.
+2. Match English's complete recursive key set for ordinary namespaces. For domain catalogs, match the immutable ID set instead of translating English names.
+3. Cover every stable API error, warning, and recommendation reason code with non-empty localized text.
+4. Route dates, numbers, currencies, relative time, and units through locale-aware formatters.
+5. Set `document.documentElement.lang` on web whenever the resolved locale changes.
+6. Persist the preference to the active local identity partition before enqueueing its backward-compatible optional sync field. Roll visible state/resources back if persistence fails.
+
+For `@baukit/api-runtime` errors, use `ApiError.code` and structured `ApiError.details` as the localization input. Use `ApiError.message` only as safe fallback text; never parse it or treat it as a stable key.
+
+## Verify
+
+Add focused tests for preference normalization, exact/base regional resolution, English per-key fallback, bootstrap copy, key-set and immutable-ID parity, emitted-code coverage, web `lang`, static Metro resources, formatting, persistence rollback, and no sync enqueue on failed persistence. Run at least one non-English E2E path through cold start, selection, restart, a coded backend error, and localized formatting.
+
+Run the product's required format, typecheck, lint, unit, and E2E commands. Do not add a shared localization runtime or copy another product's languages, copy, IDs, or settings schema.
+
+=== 2940 .agents/skills/baukit-mirrored-domain-logic/SKILL.md
+---
+name: baukit-mirrored-domain-logic
+description: Add, change, or review deterministic product domain logic implemented in both Rust and TypeScript using one versioned JSON fixture corpus as the executable contract. Use when offline clients and servers must make identical decisions, when parity drifts between languages, or when stable reason, warning, or validation codes cross generated API clients.
+---
+
+# Mirror domain logic across Rust and TypeScript
+
+Read `<baukit>/docs/platform/mirrored-domain-logic.md`. Mirror only deterministic rules that must run offline and server-side; keep algorithms, thresholds, schemas, codes, and fixtures in the product.
+
+## Establish the fixture contract
+
+1. Put one committed, versioned JSON corpus at a neutral path consumed directly by both test suites.
+2. Give every case a diagnostic name, canonical input, and exact expected output. Include invalid input, boundaries on both sides, every branch/code, ordering and tie cases.
+3. Specify timestamps/time zones, decimal and rounding behavior, integer range, `null` versus absence, enum strings, duplicate handling, list order, and tie-breakers.
+4. Emit stable machine codes plus structured parameters. Keep English explanation text out of the equality contract.
+
+## Implement and gate both sides
+
+Call the production Rust and TypeScript functions from their fixture tests. Assert the supported schema/algorithm version, contract constants, and complete serialized output. Do not maintain separate expected-output copies or weaken one harness with language-specific normalization.
+
+Add the fixture to both required CI jobs. Before fixing a parity bug, add a shared regression case that fails both implementations as applicable. If constants/types are generated, regenerate deterministically and add a drift check.
+
+Generated clients may transport typed inputs, outputs, stable codes, and parameters. They must not reimplement or own the rules; the server stays authoritative for persisted outcomes.
+
+## Cover sequences with a model
+
+A fixture corpus pins single decisions. When the rule keeps state across calls (a quota, a sync cursor, a session family), the two implementations can agree on every fixture and still diverge after a sequence. Write a reference model once with the `baukit-model-based-testing` skill and run it in both languages: `proptest-state-machine` in Rust, `fc.commands` with `fc.asyncModelRun` in TypeScript. Turn each shrunk failing sequence into a shared fixture case.
+
+## Verify
+
+Run both languages' format, lint, type/check, and test commands. Deliberately perturb one Rust result and one TypeScript result during test development to prove each required suite fails against the same case, then restore them. Confirm localized clients map codes outside the domain implementation.
+
+Do not extract a Baukit rules engine, copy product fixtures into Baukit, or mirror logic that has no offline/client execution requirement.
+
 === 2949 .agents/skills/baukit-orchestrate/brief-common.md
 # Common brief template
 
@@ -440,10 +643,13 @@ the file, the line and what done looks like.
 - [ ] Docs and changelog describe what changed, in the repo's style.
 - [ ] Nothing private (internal repo names, hosts, local paths) in a public repo.
 
-=== 2223 .agents/skills/baukit-plan/plan-template.md
+=== 2312 .agents/skills/baukit-plan/plan-template.md
 # <Title>: <what the plan ends in>
 
 Status: draft, <YYYY-MM-DD>. Base: `<branch>` at `<short sha>`. Integration branch: `task/<slug>`.
+
+Issue: <https://github.com/owner/repo/issues/N>
+End: <YYYY-MM-DD, at most 60 days away>
 
 Status markers: `[ ]` open, `[~]` in progress (agent name), `[x]` done and verified by the orchestrator,
 `[-]` dropped (reason in the Log).
@@ -601,6 +807,129 @@ One of:
 Add a better evidence or acceptance command if the given one is weak.
 ```
 
+=== 3610 .agents/skills/qa/references/native-mobile.md
+# Native mobile QA
+
+Use the application's native release build when the audit covers Android or iOS. A responsive browser viewport does not exercise native navigation, storage, permissions, keyboards, safe areas, deep links, or accessibility services.
+
+## Prefer repository targets
+
+Inspect the repository's Makefile and mobile documentation first. In a Baukit-generated product, use the platform-specific targets from the repository root:
+
+```sh
+make qa-android
+make e2e-android-live
+make qa-android-down
+
+make qa-ios
+make e2e-ios-live
+make qa-ios-down
+```
+
+`qa-android` and `qa-ios` leave the device and disposable services running for exploratory work. `e2e-android-live` and `e2e-ios-live` run the repository's Maestro flows against that device. Use `e2e-android` or `e2e-ios` when one automated run with cleanup is enough. Mobile-only products expose the targets through `make -C mobile`.
+
+Do not replace project targets with ad hoc Expo commands unless the targets are broken or absent. They encode the expected build type, service ports, package identifiers, native configuration, test accounts, and cleanup behavior.
+
+## Platform requirements
+
+Android emulator testing works on Linux and macOS when hardware virtualization, Java, and the Android SDK are available. Baukit's setup target installs its pinned SDK components and creates a dedicated QA AVD.
+
+The default is a stock `pixel_6` AVD with no `config.ini` edits. Set `BAUKIT_QA_AVD_CONFIG` to whitespace-separated `key=value` overrides, such as `hw.ramSize=4096 hw.cpu.ncore=4`, if the host needs custom settings.
+
+iOS Simulator testing requires macOS, Xcode, an installed iOS Simulator runtime, CocoaPods, and Node.js with Corepack. It does not require EAS. A local Simulator build is free apart from the Mac and developer time. Do not report iOS as passed when the audit ran only on Linux, Android, Expo web, or a browser's mobile viewport.
+
+Maestro must be installed for automated flows. The interactive targets still support manual testing without it.
+
+## Test sequence
+
+1. Record the host OS, Xcode or Android API version, simulator or emulator model, app build type, and commit.
+2. Start the platform environment and run the existing Maestro smoke flow before exploratory work. Treat a failed baseline as a finding or blocker, not as skipped coverage.
+3. Exercise platform Back behavior, app termination and relaunch, direct deep links, offline transitions, permission denial, keyboard avoidance, safe areas, rotation where supported, and persistence.
+4. Repeat critical workflows after a cold launch. Check both the UI result and stored or server state.
+5. Capture screenshots and platform logs for findings. Keep generated artifacts out of version control unless the user asks to commit them.
+6. Stop the platform environment when the audit ends. Confirm that the target did not stop an unrelated emulator or remove normal development data.
+
+The generated release build embeds its JavaScript, so Metro is not part of the result. Do not leave Metro running and assume the installed app is using it.
+
+## Accessibility limits
+
+Use TalkBack on Android and VoiceOver on iOS for important workflows when the environment supports them. Verify spoken names, traversal order, focus after navigation and overlays, announcements, adjustable controls, and keyboard or switch access where applicable.
+
+Simulator and emulator checks are useful, but they do not replace the project's physical-device release protocol. Record screen-reader checks on a simulator separately from physical-device evidence, and state the remaining gap in the audit report.
+
+=== 1650 .claude/skills/baukit-code-conformance/references/typescript.md
+# TypeScript fixes
+
+## `@typescript-eslint/strict-boolean-expressions`
+
+```ts
+// before
+if (user.name) render(user.name);
+if (items.length) flush(items);
+// after
+if (user.name !== undefined && user.name !== '') render(user.name);
+if (items.length > 0) flush(items);
+```
+
+## `max-params` (4)
+
+```ts
+// before
+export function schedule(id: string, at: Date, tz: string, repeat: boolean, label: string): Job {
+// after
+export interface ScheduleRequest {
+  id: string;
+  at: Date;
+  timeZone: string;
+  repeat: boolean;
+  label: string;
+}
+export function schedule(request: ScheduleRequest): Job {
+```
+
+## `max-depth` (4) and `complexity` (15)
+
+Return early and extract the inner loop body.
+
+```ts
+// before
+for (const row of rows) {
+  if (row.active) {
+    if (row.owner === owner) {
+      if (row.items.length > 0) {
+        for (const item of row.items) { /* ... */ }
+      }
+    }
+  }
+}
+// after
+for (const row of rows.filter((candidate) => isOwnedActive(candidate, owner))) {
+  applyItems(row.items);
+}
+```
+
+## `consistent-type-assertions` and `ts-double-cast`
+
+```ts
+// before
+const body = (await response.json()) as unknown as Session;
+// after
+const body: unknown = await response.json();
+if (!isSession(body)) throw new ApiContractError('session');
+```
+
+`isSession` is built from `@baukit/type-guards` combinators. Object literal assertions such as
+`{} as Settings` become `const settings: Settings = { ... }` or `{ ... } satisfies Settings`.
+
+## `explicit-module-boundary-types`
+
+```ts
+// before
+export function formatAmount(cents: number, currency: string) {
+// after
+export function formatAmount(cents: number, currency: string): string {
+```
+
 === 1551 .claude/skills/baukit-correct/sources.md
 # Where corrections live
 
@@ -646,7 +975,7 @@ real mistake that step 4 of the skill replays.
 
 Agent transcripts, chat exports and memory files. They hold private data and do not name a fix.
 
-=== 3364 .claude/skills/baukit-docs/examples.md
+=== 3475 .claude/skills/baukit-docs/examples.md
 # What good looks like
 
 One short example per doc type. Copy the shape, not the words.
@@ -717,6 +1046,9 @@ None.
 ```markdown
 # Offline attachments
 
+Issue: https://github.com/example/notes/issues/41
+End: 2026-02-28
+
 Goal: attachments open offline on mobile.
 
 - [x] Store attachment blobs in Expo SQLite, keyed by owner.
@@ -724,7 +1056,7 @@ Goal: attachments open offline on mobile.
 - [-] Web support. Dropped: the web app stays online-only (ADR 0006).
 ```
 
-Delete it when the last `[ ]` turns into `[x]` or `[-]`.
+The end date is at most 60 days away. Delete the plan when the last `[ ]` turns into `[x]` or `[-]`.
 
 ## Runbook in `docs/runbooks/<alert-slug>.md`
 
@@ -902,6 +1234,133 @@ another review round.
 - Never mark a finding fixed because the agent says so. The evidence command decides.
 - A finding the agent disputes goes to the refuter brief of `baukit-review` again, not straight to `[-]`.
 
+=== 3850 .claude/skills/baukit-flags/SKILL.md
+---
+name: baukit-flags
+description: Add a feature flag to a Baukit product, flip a kill switch or release flag through flagd, and delete a flag at its expiry, keeping `flags.toml`, the generated code and `baukit check flags` in step. Use when someone wants to ship code dark, turn a feature off in an incident, run an experiment behind a flag, or when `baukit check flags` reports an expired, unused or undeclared flag.
+---
+
+# Work with feature flags
+
+Read `docs/guide/feature-flags.md` in the Baukit checkout the product pins first. Flags live in `flags.toml` at the product root; everything else is generated from it.
+
+## Arguments
+
+Read them from `$ARGUMENTS` (Claude Code passes the text after `/baukit-flags`; in Codex, take them from the request).
+
+| Argument | Default | Meaning |
+|---|---|---|
+| action | none | `add <key>`, `flip <key> <value>` or `delete <key>`. |
+| `--kind KIND` | `release` | For `add`: `release`, `ops-killswitch`, `experiment` or `permission`. |
+
+## Add a flag
+
+1. Pick the kind. `release` hides unfinished code and goes away after launch. `ops-killswitch` turns a working feature off in an incident and stays. `experiment` compares variants and ends. `permission` gates a feature by plan or role and stays.
+2. Add a `[[flag]]` entry: `key`, `type`, `default`, `owner`, `kind`, `description`, and for `release` and `experiment` an `expires` date at most three months out. The `default` is what users get when flagd is down, so make it the safe value: off for a new feature, on for a kill switch.
+3. Run `baukit generate flags` and commit the generated files with `flags.toml`.
+4. Read the flag through the generated constant: `flags.flag(flags::NEW_CHECKOUT, &context).await.value` in Rust, `useFlag('new-checkout', FLAG_DEFAULTS['new-checkout'])` in React. Evaluate once per request or screen and pass the value down; do not read the same flag in many layers.
+5. Test both values. In Rust, build `Flags::Static(StaticFlags::new().with_value("new-checkout", true))` and the default; in TypeScript, `createFlagStore` with each value. A flag with only the on path tested hides a broken off path, which is the one an incident needs.
+6. Run `baukit check flags`.
+
+Never put a flag value, or a user attribute used for targeting, in browser storage. The evaluation context goes to flagd only, in the cluster.
+
+## Flip a flag
+
+Follow `docs/guide/feature-flag-flip.md` in the Baukit checkout:
+
+1. Change `value`, never `default`, in `flags.toml`.
+2. Run `baukit generate flags` and commit.
+3. Roll the regenerated flagd file out as the environment's `flags.config`. Through Git by default; in an incident a person may edit the `<release>-flagd` ConfigMap first and land the same change in Git right after.
+4. Check `baukit_feature_flag_evaluations_total` for the new variant. A `reason` of `ERROR` means the services do not reach flagd and serve the default.
+
+An agent proposes the ConfigMap edit; a person runs it.
+
+## Delete a flag at expiry
+
+`baukit check flags` fails once a `release` flag passes its `expires` date, and notes it for other kinds.
+
+1. Decide the outcome with the owner: keep the new path (usual), or keep the old one.
+2. Remove the losing branch and the flag read from the code, in Rust and TypeScript. Remove the tests of the losing path, keep those of the winner.
+3. Remove the `[[flag]]` entry and run `baukit generate flags`.
+4. Run `baukit check flags`; it fails on any read of the key that is left.
+5. Roll out the new `flags.config` after the code that no longer reads the flag is live, never before: an old pod still reading the key would get its default.
+
+Moving `expires` instead is a decision for the owner, with a reason in the commit message.
+
+## Verify
+
+- `baukit generate flags --check` and `baukit check flags` pass.
+- Both values of every new flag have a test.
+- The product's gate passes.
+
+=== 2764 .claude/skills/baukit-localization/SKILL.md
+---
+name: baukit-localization
+description: Add, extend, or review localization in a Baukit web or native product while preserving safe preference resolution, local-first persistence, Metro resource loading, catalog parity, backend-code coverage, accessible document language, and localized formatting. Use when adding locales, translating catalogs or stable API/reason codes, changing language settings, or diagnosing locale fallback and persistence behavior.
+---
+
+# Localize a Baukit product
+
+Read `<baukit>/docs/platform/localization-contract.md` before changing product code. Keep the product's localization library, languages, copy, namespace layout, settings schema, and UI product-owned.
+
+## Inventory the contract surface
+
+1. Find the locale preference type, device/browser resolution, bootstrap resources, persistence setting, sync DTO, web root, Metro resource registry, formatter helpers, catalog IDs, and backend-emitted code sets.
+2. Define the supported locale allowlist and English fallback. Normalize only `system` or allowlisted tags; test hostile non-string and path-like input.
+3. Resolve regional tags to an exact supported tag or supported base language without constructing dynamic resource paths.
+
+## Implement one locale end to end
+
+1. Add literal static imports for every Metro namespace.
+2. Match English's complete recursive key set for ordinary namespaces. For domain catalogs, match the immutable ID set instead of translating English names.
+3. Cover every stable API error, warning, and recommendation reason code with non-empty localized text.
+4. Route dates, numbers, currencies, relative time, and units through locale-aware formatters.
+5. Set `document.documentElement.lang` on web whenever the resolved locale changes.
+6. Persist the preference to the active local identity partition before enqueueing its backward-compatible optional sync field. Roll visible state/resources back if persistence fails.
+
+For `@baukit/api-runtime` errors, use `ApiError.code` and structured `ApiError.details` as the localization input. Use `ApiError.message` only as safe fallback text; never parse it or treat it as a stable key.
+
+## Verify
+
+Add focused tests for preference normalization, exact/base regional resolution, English per-key fallback, bootstrap copy, key-set and immutable-ID parity, emitted-code coverage, web `lang`, static Metro resources, formatting, persistence rollback, and no sync enqueue on failed persistence. Run at least one non-English E2E path through cold start, selection, restart, a coded backend error, and localized formatting.
+
+Run the product's required format, typecheck, lint, unit, and E2E commands. Do not add a shared localization runtime or copy another product's languages, copy, IDs, or settings schema.
+
+=== 2940 .claude/skills/baukit-mirrored-domain-logic/SKILL.md
+---
+name: baukit-mirrored-domain-logic
+description: Add, change, or review deterministic product domain logic implemented in both Rust and TypeScript using one versioned JSON fixture corpus as the executable contract. Use when offline clients and servers must make identical decisions, when parity drifts between languages, or when stable reason, warning, or validation codes cross generated API clients.
+---
+
+# Mirror domain logic across Rust and TypeScript
+
+Read `<baukit>/docs/platform/mirrored-domain-logic.md`. Mirror only deterministic rules that must run offline and server-side; keep algorithms, thresholds, schemas, codes, and fixtures in the product.
+
+## Establish the fixture contract
+
+1. Put one committed, versioned JSON corpus at a neutral path consumed directly by both test suites.
+2. Give every case a diagnostic name, canonical input, and exact expected output. Include invalid input, boundaries on both sides, every branch/code, ordering and tie cases.
+3. Specify timestamps/time zones, decimal and rounding behavior, integer range, `null` versus absence, enum strings, duplicate handling, list order, and tie-breakers.
+4. Emit stable machine codes plus structured parameters. Keep English explanation text out of the equality contract.
+
+## Implement and gate both sides
+
+Call the production Rust and TypeScript functions from their fixture tests. Assert the supported schema/algorithm version, contract constants, and complete serialized output. Do not maintain separate expected-output copies or weaken one harness with language-specific normalization.
+
+Add the fixture to both required CI jobs. Before fixing a parity bug, add a shared regression case that fails both implementations as applicable. If constants/types are generated, regenerate deterministically and add a drift check.
+
+Generated clients may transport typed inputs, outputs, stable codes, and parameters. They must not reimplement or own the rules; the server stays authoritative for persisted outcomes.
+
+## Cover sequences with a model
+
+A fixture corpus pins single decisions. When the rule keeps state across calls (a quota, a sync cursor, a session family), the two implementations can agree on every fixture and still diverge after a sequence. Write a reference model once with the `baukit-model-based-testing` skill and run it in both languages: `proptest-state-machine` in Rust, `fc.commands` with `fc.asyncModelRun` in TypeScript. Turn each shrunk failing sequence into a shared fixture case.
+
+## Verify
+
+Run both languages' format, lint, type/check, and test commands. Deliberately perturb one Rust result and one TypeScript result during test development to prove each required suite fails against the same case, then restore them. Confirm localized clients map codes outside the domain implementation.
+
+Do not extract a Baukit rules engine, copy product fixtures into Baukit, or mirror logic that has no offline/client execution requirement.
+
 === 2949 .claude/skills/baukit-orchestrate/brief-common.md
 # Common brief template
 
@@ -1043,10 +1502,13 @@ the file, the line and what done looks like.
 - [ ] Docs and changelog describe what changed, in the repo's style.
 - [ ] Nothing private (internal repo names, hosts, local paths) in a public repo.
 
-=== 2223 .claude/skills/baukit-plan/plan-template.md
+=== 2312 .claude/skills/baukit-plan/plan-template.md
 # <Title>: <what the plan ends in>
 
 Status: draft, <YYYY-MM-DD>. Base: `<branch>` at `<short sha>`. Integration branch: `task/<slug>`.
+
+Issue: <https://github.com/owner/repo/issues/N>
+End: <YYYY-MM-DD, at most 60 days away>
 
 Status markers: `[ ]` open, `[~]` in progress (agent name), `[x]` done and verified by the orchestrator,
 `[-]` dropped (reason in the Log).
@@ -1203,6 +1665,56 @@ One of:
 
 Add a better evidence or acceptance command if the given one is weak.
 ```
+
+=== 3610 .claude/skills/qa/references/native-mobile.md
+# Native mobile QA
+
+Use the application's native release build when the audit covers Android or iOS. A responsive browser viewport does not exercise native navigation, storage, permissions, keyboards, safe areas, deep links, or accessibility services.
+
+## Prefer repository targets
+
+Inspect the repository's Makefile and mobile documentation first. In a Baukit-generated product, use the platform-specific targets from the repository root:
+
+```sh
+make qa-android
+make e2e-android-live
+make qa-android-down
+
+make qa-ios
+make e2e-ios-live
+make qa-ios-down
+```
+
+`qa-android` and `qa-ios` leave the device and disposable services running for exploratory work. `e2e-android-live` and `e2e-ios-live` run the repository's Maestro flows against that device. Use `e2e-android` or `e2e-ios` when one automated run with cleanup is enough. Mobile-only products expose the targets through `make -C mobile`.
+
+Do not replace project targets with ad hoc Expo commands unless the targets are broken or absent. They encode the expected build type, service ports, package identifiers, native configuration, test accounts, and cleanup behavior.
+
+## Platform requirements
+
+Android emulator testing works on Linux and macOS when hardware virtualization, Java, and the Android SDK are available. Baukit's setup target installs its pinned SDK components and creates a dedicated QA AVD.
+
+The default is a stock `pixel_6` AVD with no `config.ini` edits. Set `BAUKIT_QA_AVD_CONFIG` to whitespace-separated `key=value` overrides, such as `hw.ramSize=4096 hw.cpu.ncore=4`, if the host needs custom settings.
+
+iOS Simulator testing requires macOS, Xcode, an installed iOS Simulator runtime, CocoaPods, and Node.js with Corepack. It does not require EAS. A local Simulator build is free apart from the Mac and developer time. Do not report iOS as passed when the audit ran only on Linux, Android, Expo web, or a browser's mobile viewport.
+
+Maestro must be installed for automated flows. The interactive targets still support manual testing without it.
+
+## Test sequence
+
+1. Record the host OS, Xcode or Android API version, simulator or emulator model, app build type, and commit.
+2. Start the platform environment and run the existing Maestro smoke flow before exploratory work. Treat a failed baseline as a finding or blocker, not as skipped coverage.
+3. Exercise platform Back behavior, app termination and relaunch, direct deep links, offline transitions, permission denial, keyboard avoidance, safe areas, rotation where supported, and persistence.
+4. Repeat critical workflows after a cold launch. Check both the UI result and stored or server state.
+5. Capture screenshots and platform logs for findings. Keep generated artifacts out of version control unless the user asks to commit them.
+6. Stop the platform environment when the audit ends. Confirm that the target did not stop an unrelated emulator or remove normal development data.
+
+The generated release build embeds its JavaScript, so Metro is not part of the result. Do not leave Metro running and assume the installed app is using it.
+
+## Accessibility limits
+
+Use TalkBack on Android and VoiceOver on iOS for important workflows when the environment supports them. Verify spoken names, traversal order, focus after navigation and overlays, announcements, adjustable controls, and keyboard or switch access where applicable.
+
+Simulator and emulator checks are useful, but they do not replace the project's physical-device release protocol. Record screen-reader checks on a simulator separately from physical-device evidence, and state the remaining gap in the audit report.
 
 === 774 .github/corepack/package-lock.json
 {
@@ -1389,7 +1901,7 @@ nosec = 0
 shellcheck-disable = 0
 nolint = 0
 
-=== 479 baukit.toml
+=== 503 baukit.toml
 schema_version = 1
 template_version = "0.44.0"
 
@@ -1403,6 +1915,7 @@ critical_paths = []
 webkit_repeats = 3
 full_stack_e2e = false
 openapi_compatibility = "off"
+docs_policy = "enforce"
 
 [capabilities]
 analytics = "posthog"
@@ -1448,13 +1961,13 @@ data_subjects = "people using snapshot-app"
 description = "Store and return the items a user saves."
 store = "app-functionality"
 
-=== 1790 docs/README.md
+=== 1844 docs/README.md
 # snapshot-app docs
 
 Every file under `docs/` is linked from this page or from an index it links to. `baukit check docs`
 fails on a doc that is not. Add a link here when you add a doc, and delete the doc when nobody
-needs it any more. Plans live in `docs/plans/<slug>.md` while they are open and go when they are
-done.
+needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, with an `Issue:` link and an
+`End: YYYY-MM-DD` line, and go when they are done.
 
 ## Operators
 
@@ -1847,7 +2360,7 @@ rust = { version = "1.100.1", components = "clippy,rustfmt" }
 "aqua:koalaman/shellcheck" = "0.11.0"
 "aqua:ast-grep/ast-grep" = "0.51.1"
 
-=== 3018 models/README.md
+=== 3801 models/README.md
 # TLA+ protocol models
 
 A model describes a protocol of this product that spans transactions, processes or devices and
@@ -1876,6 +2389,7 @@ Add one row per model directory.
 | `<Name>/<Name>_<case>_fixed.cfg` | more settings of the fixed design | no error |
 | `<Name>/<Name>_current.cfg`, `<Name>/<Name>_<finding>_current.cfg` | today's code with a known bug | a violated invariant or property |
 | `<Name>/<Name>Trace.tla`, `<Name>/<Name>Trace.cfg` | the trace spec that maps logged events to model actions | |
+| `verify.toml` | the paired test of each model with a trace spec, run by `baukit models verify` | every trace it writes accepted |
 | `<Name>/<Name>Trace.project` | optional: the `args` key that splits a trace per entity, such as `job` | |
 | `<Name>/traces/*.ndjson` | golden traces | accepted |
 | `<Name>/traces/*_rejected_at_<N>.ndjson` | golden traces the spec must refuse | rejected, line N first unmatched |
@@ -1891,7 +2405,21 @@ baukit models check                # every model; does nothing while this README
 baukit models check Payment        # one model
 baukit models trace                # golden traces
 baukit models trace --collect .traces
+baukit models verify               # event names, paired tests, their traces and the golden traces
+baukit models verify --mutants     # the bug each paired test declares must be rejected
 ```
+
+Every model with a trace spec needs an entry in `verify.toml`. Its test drives the production code and
+writes the trace into `$BAUKIT_TRACE_DIR/<Name>/`:
+
+```toml
+[[paired]]
+model = "Payment"
+command = ["cargo", "test", "--manifest-path", "backend/Cargo.toml", "--test", "payment_trace", "--", "--include-ignored"]
+mutant = { file = "backend/crates/app/src/payment.rs", old = "AND attempt = $2", new = "" }
+```
+
+`docs/guide/cli.md` in baukit describes every key.
 
 The CLI installs the TLC jar Baukit pins, checked by sha256, into `.tools/bin` (or
 `$BAUKIT_TOOLS_DIR/bin`) and needs Java 11 or later. `TLA2TOOLS_JAR` points it at another jar.
@@ -2838,10 +3366,16 @@ class WithLoopbackNetworkTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 197 web/.env.example
+=== 391 web/.env.example
 # vite dev and vite preview serve /runtime-config.json from these values. The image reads the same
 # names at start. The older VITE_ names still work here.
 BAUKIT_WEB_API_URL=http://localhost:8080
+
+# Legal pages. The settings show a link only for an address that is set here.
+# BAUKIT_WEB_IMPRINT_URL=
+# BAUKIT_WEB_PRIVACY_POLICY_URL=
+# BAUKIT_WEB_TERMS_URL=
+# BAUKIT_WEB_ACCESSIBILITY_URL=
 
 === 148 web/.gitignore
 node_modules/
@@ -3848,7 +4382,7 @@ for (const control of [
   });
 }
 
-=== 1985 web/e2e/tests/qa-geometry.spec.ts
+=== 2040 web/e2e/tests/qa-geometry.spec.ts
 import { expect, test } from '@playwright/test';
 
 import { qaConfig } from '../qa.config';
@@ -3871,7 +4405,7 @@ test.describe('geometry', () => {
     await stubApi(page, qaConfig.apiStubs);
   });
 
-  for (const route of qaConfig.routes) {
+  for (const route of qaConfig.routes.filter(({ checkGeometry }) => checkGeometry !== false)) {
     test(`${route.name} clears fixed navigation at breakpoint boundaries`, async ({ page }) => {
       await stubApi(page, route.apiStubs ?? []);
       await openRoute(page, route.path, route.authenticated);
@@ -4225,10 +4759,13 @@ test.describe('submit guards', () => {
   "include": ["."]
 }
 
-=== 103 web/eslint.config.js
+=== 192 web/eslint.config.js
 import { webApp } from '@baukit/eslint-config';
 
-export default webApp({ root: import.meta.dirname });
+export default webApp({
+  root: import.meta.dirname,
+  tokenFiles: ['src/tokens.css', 'src/styles.css', 'src/settings/accent-presets.ts'],
+});
 
 === 349 web/index.html
 <!doctype html>
@@ -4274,7 +4811,7 @@ export default webApp({ root: import.meta.dirname });
 === 80 web/nginx/product.d/.gitkeep
 Product nginx server snippets (*.conf) and runtime values (*.values) live here.
 
-=== 654 web/nginx/runtime-values.conf
+=== 819 web/nginx/runtime-values.conf
 # Runtime values the web image reads from BAUKIT_WEB_<NAME> at start.
 # Columns: NAME KIND REQUIRED JSON_KEY
 # REQUIRED is required, optional or required-unless:<NAME>, where NAME is on an earlier line.
@@ -4285,6 +4822,10 @@ ENVIRONMENT pattern:local|testing|staging|production optional environment
 POSTHOG_HOST url optional posthogHost
 MEDIA_ORIGIN url optional mediaOrigin
 SUITE_HUB_API_URL url optional suiteHubApiUrl
+IMPRINT_URL url optional imprintUrl
+PRIVACY_POLICY_URL url optional privacyPolicyUrl
+TERMS_URL url optional termsUrl
+ACCESSIBILITY_URL url optional accessibilityUrl
 POPUP_SIGN_IN bool optional popupSignIn
 
 === 347 web/nginx/security-headers.conf
@@ -4295,7 +4836,7 @@ add_header Cross-Origin-Resource-Policy "same-origin" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "no-referrer" always;
 
-=== 2393 web/package.json
+=== 2435 web/package.json
 {
   "name": "snapshot-app-web",
   "version": "0.1.0",
@@ -4325,6 +4866,7 @@ add_header Referrer-Policy "no-referrer" always;
     "@baukit/data-contracts": "0.44.0",
     "@baukit/navigation": "0.44.0",
     "@baukit/ui-tokens": "0.44.0",
+    "@baukit/preferences-core": "0.44.0",
     "@baukit/telemetry-web": "0.44.0",
     "@baukit/type-guards": "0.44.0",
     "@baukit/flags-core": "0.44.0",
@@ -4728,7 +5270,7 @@ exec docker run --rm --init --ipc=host --network none --platform linux/amd64 \
   node node_modules/@playwright/test/cli.js test \
   --config e2e/playwright.screenshots.config.ts --update-snapshots="$mode"
 
-=== 1972 web/src/App.tsx
+=== 3002 web/src/App.tsx
 import type { ReactElement } from 'react';
 import { queryOptions, useQuery } from '@tanstack/react-query';
 import { useAriaHiddenInert } from '@baukit/a11y-core/web';
@@ -4739,6 +5281,10 @@ import { listItems } from './api';
 import { useItemsViewedEvent, useLocationSearch } from './app-hooks';
 import { ConsentPanel, ItemDetail, ItemList, ItemsFailure } from './app-panels';
 import { useConsent } from './consent';
+import { useLanguage } from './localization/language';
+import { settingsCopy } from './settings/copy';
+import { SETTINGS_HREF, SETTINGS_PAGE } from './settings/page';
+import { SettingsPage } from './settings/settings-page';
 
 import { PRODUCT_NAME } from './product';
 
@@ -4750,16 +5296,48 @@ export function App(): ReactElement {
   const { consent, choose } = useConsent();
   const [search, refreshSearch] = useLocationSearch();
   useItemsViewedEvent(items.data, consent);
+  const searchParams = new URLSearchParams(search);
+  const { menu } = settingsCopy[useLanguage()];
+  const navigation = (
+    <NavigationShell
+      onLocationChange={refreshSearch}
+      profile={{
+        label: menu.settings,
+        initials: 'A',
+        renderAvatar: ({ size }) => (
+          <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+            <path
+              d="M4 7h9m4 0h3M4 17h3m4 0h9M15 4v6M9 14v6"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+            />
+          </svg>
+        ),
+        href: SETTINGS_HREF,
+      }}
+    />
+  );
+  if (searchParams.get('page') === SETTINGS_PAGE) {
+    return (
+      <>
+        {navigation}
+        <main className="shell">
+          <SettingsPage analytics={{ consent, choose }} />
+        </main>
+      </>
+    );
+  }
 
   return (
     <>
-      <NavigationShell onLocationChange={refreshSearch} />
+      {navigation}
       <main className="shell">
         <p className="eyebrow">BAUKIT WEB</p>
         <h1>{PRODUCT_NAME}</h1>
         <p className="lede">A small Vite app reading the shared backend through TanStack Query.</p>
 
-        <ItemDetail detailId={new URLSearchParams(search).get('item')} items={items} />
+        <ItemDetail detailId={searchParams.get('item')} items={items} />
 
         <section className="panel" aria-labelledby="items-title">
           <h2 id="items-title">Items</h2>
@@ -4914,11 +5492,13 @@ describe('AccessibleDialogExample', () => {
   });
 });
 
-=== 1249 web/src/analytics.ts
+=== 1348 web/src/analytics.ts
 import { AnalyticsClient, NoopTransport } from '@baukit/analytics-core';
 import type { AnalyticsStorage, EventAllowlist } from '@baukit/analytics-core';
 
+import { currentLocale } from './localization/language';
 import { PRODUCT_NAME } from './product';
+import { APP_VERSION } from './version';
 
 export interface ProductEvent {
   readonly name: 'items_viewed';
@@ -4957,10 +5537,10 @@ export const analytics = new AnalyticsClient<ProductEvent>({
   context: {
     schema_version: 1,
     app: PRODUCT_NAME,
-    app_version: '0.1.0',
+    app_version: APP_VERSION,
     platform: 'web',
     environment: import.meta.env.MODE,
-    locale: navigator.language,
+    locale: currentLocale(),
   },
   allowlist,
   storage,
@@ -5125,7 +5705,7 @@ export function trackApiAvailability(
 
 export const apiAvailability = createApiAvailabilityStore();
 
-=== 1314 web/src/api-status.ts
+=== 1310 web/src/api-status.ts
 import type { FailureScreenProps } from '@baukit/telemetry-web';
 import { useSyncExternalStore } from 'react';
 
@@ -5136,15 +5716,12 @@ import {
 } from './api-availability';
 import { germanCatalog } from './localization/de';
 import { englishCatalog } from './localization/en';
+import { catalogLanguage, currentLocale } from './localization/language';
 
 type StatusCopy = typeof englishCatalog.status | typeof germanCatalog.status;
 
-function currentLocale(): string {
-  return navigator.language;
-}
-
 export function statusCopy(locale: string = currentLocale()): StatusCopy {
-  return locale.toLowerCase().split('-')[0] === 'de' ? germanCatalog.status : englishCatalog.status;
+  return catalogLanguage(locale) === 'de' ? germanCatalog.status : englishCatalog.status;
 }
 
 /** Text of the root error boundary. */
@@ -5552,11 +6129,12 @@ describe('query client', () => {
   });
 });
 
-=== 1021 web/src/app-status.tsx
+=== 1093 web/src/app-status.tsx
 import type { ReactElement } from 'react';
 import { FailureScreen } from '@baukit/telemetry-web';
 
 import { apiAvailability, type ApiAvailabilityStore } from './api-availability';
+import { useLanguage } from './localization/language';
 import { statusCopy, unavailableMessage, useApiAvailability } from './api-status';
 
 /** Announces the API cooldown politely; renders nothing while the API is reachable. */
@@ -5565,6 +6143,7 @@ export function ApiUnavailableBanner({
 }: {
   readonly store?: ApiAvailabilityStore;
 }): ReactElement {
+  useLanguage();
   const retryAt = useApiAvailability(store);
   return (
     <div role="status">
@@ -5637,6 +6216,33 @@ export function useConsent(): Consent {
     choose: (next) => {
       analytics.setConsent(next);
       setConsent(next);
+    },
+  };
+}
+
+=== 710 web/src/device-value.ts
+export interface DeviceValue<T> {
+  readonly get: () => T;
+  readonly set: (value: T) => void;
+  readonly subscribe: (listener: () => void) => () => void;
+}
+
+/** A value that this browser keeps. `save` runs on every change, before the listeners. */
+export function createDeviceValue<T>(initial: T, save: (value: T) => void): DeviceValue<T> {
+  const listeners = new Set<() => void>();
+  let current = initial;
+  return {
+    get: () => current,
+    set: (value) => {
+      current = value;
+      save(value);
+      for (const listener of listeners) listener();
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
   };
 }
@@ -5753,12 +6359,62 @@ export const englishCatalog = {
   },
 } as const;
 
-=== 823 web/src/main.tsx
+=== 1623 web/src/localization/language.ts
+import { useSyncExternalStore } from 'react';
+
+import { createDeviceValue } from '../device-value';
+import { PRODUCT_NAME } from '../product';
+
+export type Language = 'en' | 'de';
+export type LanguageChoice = 'system' | Language;
+
+export const LANGUAGE_NAMES: readonly { readonly value: Language; readonly label: string }[] = [
+  { value: 'en', label: 'English' },
+  { value: 'de', label: 'Deutsch' },
+];
+
+const STORAGE_KEY = `${PRODUCT_NAME}:language:v1`;
+
+function storedChoice(): LanguageChoice {
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY);
+    return LANGUAGE_NAMES.find(({ value }) => value === stored)?.value ?? 'system';
+  } catch {
+    return 'system';
+  }
+}
+
+export const languageChoice = createDeviceValue<LanguageChoice>(storedChoice(), (choice) => {
+  try {
+    localStorage.setItem(STORAGE_KEY, choice);
+  } catch {
+    // Blocked storage only costs the saved choice. The page still changes its language.
+  }
+});
+
+/** The chosen language, or the browser's locale while the choice is `system`. */
+export function currentLocale(): string {
+  const choice = languageChoice.get();
+  return choice === 'system' ? navigator.language : choice;
+}
+
+/** The catalog language for a locale. English stands in for every language without a catalog. */
+export function catalogLanguage(locale: string = currentLocale()): Language {
+  return locale.toLowerCase().split('-')[0] === 'de' ? 'de' : 'en';
+}
+
+/** Renders the caller again when the person picks another language. */
+export function useLanguage(): Language {
+  return catalogLanguage(useSyncExternalStore(languageChoice.subscribe, currentLocale));
+}
+
+=== 977 web/src/main.tsx
 import { createApiFetch } from '@baukit/api-runtime';
 import { createRoot, type Root } from 'react-dom/client';
 
 import { RuntimeConfigFailure } from './app-status';
 import { loadRuntimeConfig, setRuntimeConfig } from './runtime-config';
+import { followSettings } from './settings/follow-settings';
 import './styles.css';
 
 const element = document.querySelector<HTMLDivElement>('#root');
@@ -5781,6 +6437,7 @@ async function start(root: Root): Promise<void> {
   renderApp(root);
 }
 
+followSettings(document.documentElement, window.matchMedia('(prefers-color-scheme: dark)'));
 void start(createRoot(element));
 
 === 44 web/src/product.ts
@@ -5880,7 +6537,7 @@ export const STATIC_ROUTES = ['/'] as const;
 /** A link inside this app. Every page is `/` with a query or a hash. */
 export type AppRoute = RouteOf<(typeof STATIC_ROUTES)[number]>;
 
-=== 2606 web/src/runtime-config.test.ts
+=== 2799 web/src/runtime-config.test.ts
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { loadRuntimeConfig, parseRuntimeConfig, RuntimeConfigError } from './runtime-config';
@@ -5888,6 +6545,7 @@ import { loadRuntimeConfig, parseRuntimeConfig, RuntimeConfigError } from './run
 const VALID = {
   apiUrl: 'https://api.example.test',
   posthogHost: 'https://eu.posthog.example.test',
+  imprintUrl: 'https://example.test/imprint',
 };
 
 function jsonResponse(body: string, status = 200): Response {
@@ -5906,6 +6564,10 @@ describe('parseRuntimeConfig', () => {
       posthogHost: 'https://eu.posthog.example.test',
       mediaOrigin: undefined,
       suiteHubApiUrl: undefined,
+      imprintUrl: 'https://example.test/imprint',
+      privacyPolicyUrl: undefined,
+      termsUrl: undefined,
+      accessibilityUrl: undefined,
     });
   });
 
@@ -5958,7 +6620,7 @@ describe('runtimeConfig', () => {
   });
 });
 
-=== 3181 web/src/runtime-config.ts
+=== 3583 web/src/runtime-config.ts
 import { isNonEmptyString, isRecord } from '@baukit/type-guards';
 
 /** The environment-specific values the web image serves at `/runtime-config.json`. */
@@ -5967,6 +6629,10 @@ export interface RuntimeConfig {
   readonly posthogHost: string | undefined;
   readonly mediaOrigin: string | undefined;
   readonly suiteHubApiUrl: string | undefined;
+  readonly imprintUrl: string | undefined;
+  readonly privacyPolicyUrl: string | undefined;
+  readonly termsUrl: string | undefined;
+  readonly accessibilityUrl: string | undefined;
 }
 
 export const RUNTIME_CONFIG_PATH = '/runtime-config.json';
@@ -6026,6 +6692,10 @@ export function parseRuntimeConfig(value: unknown): RuntimeConfig {
     posthogHost: optionalUrl(value, 'posthogHost'),
     mediaOrigin: optionalUrl(value, 'mediaOrigin'),
     suiteHubApiUrl: optionalUrl(value, 'suiteHubApiUrl'),
+    imprintUrl: optionalUrl(value, 'imprintUrl'),
+    privacyPolicyUrl: optionalUrl(value, 'privacyPolicyUrl'),
+    termsUrl: optionalUrl(value, 'termsUrl'),
+    accessibilityUrl: optionalUrl(value, 'accessibilityUrl'),
   };
 }
 
@@ -6060,6 +6730,466 @@ export async function loadRuntimeConfig(fetch: ConfigFetch): Promise<RuntimeConf
   }
   return parseRuntimeConfig(body);
 }
+
+=== 1467 web/src/settings/accent-presets.ts
+import type { AccentPreset } from '@baukit/ui-tokens';
+
+export type AccentPresetId =
+  'product' | 'teal' | 'green' | 'plum' | 'pink' | 'red' | 'orange' | 'graphite';
+export type Scheme = 'light' | 'dark';
+
+/** The page background of each mode in `tokens.css`. */
+export const ACCENT_SURFACES: Readonly<Record<Scheme, readonly string[]>> = {
+  light: ['#ffffff'],
+  dark: ['#111111'],
+};
+
+export const PRODUCT_COLOR: AccentPreset['color'] = { light: '#005fcc', dark: '#66aaff' };
+
+/** The colors the settings offer. The first one is the accent in `tokens.css`. */
+export const ACCENT_PRESETS: readonly (AccentPreset & { readonly id: AccentPresetId })[] = [
+  { id: 'product', color: PRODUCT_COLOR },
+  { id: 'teal', color: '#0f766e' },
+  { id: 'green', color: '#2e7d32' },
+  { id: 'plum', color: '#7b2d8b' },
+  { id: 'pink', color: '#be185d' },
+  { id: 'red', color: '#b3261e' },
+  { id: 'orange', color: '#c2410c' },
+  { id: 'graphite', color: '#475569' },
+];
+
+/** The name of each color in the languages of the app. */
+export const COLOR_NAMES = {
+  en: {
+    product: 'Blue',
+    teal: 'Teal',
+    green: 'Green',
+    plum: 'Plum',
+    pink: 'Pink',
+    red: 'Red',
+    orange: 'Orange',
+    graphite: 'Graphite',
+  },
+  de: {
+    product: 'Blau',
+    teal: 'Petrol',
+    green: 'Grün',
+    plum: 'Pflaume',
+    pink: 'Pink',
+    red: 'Rot',
+    orange: 'Orange',
+    graphite: 'Graphit',
+  },
+} as const satisfies Record<string, Record<AccentPresetId, string>>;
+
+=== 3107 web/src/settings/appearance.test.ts
+// @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { checkAccentPresets } from '@baukit/ui-tokens';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import { languageChoice } from '../localization/language';
+import { ACCENT_PRESETS, ACCENT_SURFACES } from './accent-presets';
+import { appearance, DEFAULT_APPEARANCE, presetColor } from './appearance';
+import { followSettings } from './follow-settings';
+
+const root = document.documentElement;
+
+function systemMode(dark: boolean) {
+  const listeners: (() => void)[] = [];
+  const query = {
+    matches: dark,
+    addEventListener: (_type: string, listener: () => void) => {
+      listeners.push(listener);
+    },
+  };
+  return {
+    query,
+    change: (next: boolean) => {
+      query.matches = next;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+beforeEach(() => {
+  localStorage.clear();
+});
+
+afterEach(() => {
+  appearance.set(DEFAULT_APPEARANCE);
+  languageChoice.set('system');
+});
+
+it('offers only colors that read on the page background', () => {
+  expect(checkAccentPresets({ presets: ACCENT_PRESETS, surfaces: ACCENT_SURFACES })).toEqual([]);
+});
+
+it.each(['light', 'dark'] as const)(
+  'has the accent and background of tokens.css in %s',
+  (scheme) => {
+    const css = readFileSync(join(import.meta.dirname, '../tokens.css'), 'utf8');
+    const block = css.split('[data-theme="dark"]')[scheme === 'light' ? 0 : 1];
+    expect(block).toContain(`--bk-color-background-accent: ${presetColor('product', scheme)};`);
+    expect(block).toContain(
+      `--bk-color-background-primary: ${String(ACCENT_SURFACES[scheme][0])};`,
+    );
+  },
+);
+
+it('follows the system mode and keeps the product colors of the stylesheet', () => {
+  const system = systemMode(false);
+  followSettings(root, system.query);
+  expect(root.dataset['theme']).toBe('light');
+
+  system.change(true);
+  expect(root.dataset['theme']).toBe('dark');
+  expect(root.getAttribute('style') ?? '').toBe('');
+});
+
+it('applies a chosen mode and color at once and removes them for the product color', () => {
+  followSettings(root, systemMode(true).query);
+  appearance.set({ mode: 'light', primary: 'plum', secondary: 'green' });
+
+  expect(root.dataset['theme']).toBe('light');
+  expect(root.style.getPropertyValue('--bk-color-background-accent')).toBe('#7b2d8b');
+  expect(root.style.getPropertyValue('--app-color-secondary')).toBe('#2e7d32');
+
+  appearance.set(DEFAULT_APPEARANCE);
+  expect(root.style.getPropertyValue('--bk-color-background-accent')).toBe('');
+});
+
+it('starts the next visit with the last used appearance and language', async () => {
+  appearance.set({ mode: 'dark', primary: 'plum', secondary: 'green' });
+  languageChoice.set('de');
+  vi.resetModules();
+  const nextVisit = await import('./follow-settings');
+  root.removeAttribute('style');
+  nextVisit.followSettings(root, systemMode(false).query);
+
+  expect(root.dataset['theme']).toBe('dark');
+  expect(root.lang).toBe('de');
+  expect(root.style.getPropertyValue('--bk-color-background-accent')).toBe('#7b2d8b');
+});
+
+=== 2819 web/src/settings/appearance.ts
+import {
+  appearancePreferenceDefinitions,
+  createLastUsedAppearance,
+  type AppearanceValues,
+} from '@baukit/preferences-core';
+import { deriveAccentRoles, type AccentRoles } from '@baukit/ui-tokens';
+
+import { createDeviceValue } from '../device-value';
+import { PRODUCT_NAME } from '../product';
+import { ACCENT_PRESETS, ACCENT_SURFACES, PRODUCT_COLOR, type Scheme } from './accent-presets';
+
+export const DEFAULT_APPEARANCE: AppearanceValues = {
+  mode: 'system',
+  primary: 'product',
+  secondary: 'product',
+};
+
+const lastUsed = createLastUsedAppearance({
+  storage: {
+    getItem: (key) => localStorage.getItem(key),
+    setItem: (key, value) => {
+      localStorage.setItem(key, value);
+    },
+  },
+  key: `${PRODUCT_NAME}:appearance:v1`,
+  definitions: appearancePreferenceDefinitions({
+    presets: ACCENT_PRESETS.map(({ id }) => id),
+    defaults: DEFAULT_APPEARANCE,
+    scope: 'device',
+  }),
+  onFailure: () => undefined,
+});
+
+/** This browser's appearance. It holds no account data, so it also applies while signed out. */
+export const appearance = createDeviceValue(lastUsed.read(), (values) => {
+  lastUsed.write(values);
+});
+
+/** The color behind a preset id in one mode. */
+export function presetColor(id: string, scheme: Scheme): string {
+  const color = ACCENT_PRESETS.find((preset) => preset.id === id)?.color ?? PRODUCT_COLOR;
+  return typeof color === 'string' ? color : color[scheme];
+}
+
+function accentVariables(values: AppearanceValues, scheme: Scheme): Record<string, string> {
+  const roles = (id: string): AccentRoles =>
+    deriveAccentRoles({
+      color: presetColor(id, scheme),
+      mode: scheme,
+      surfaces: ACCENT_SURFACES[scheme],
+    });
+  const primary = roles(values.primary);
+  const secondary = roles(values.secondary);
+  return {
+    '--bk-color-background-accent': primary.fill,
+    '--bk-color-text-on-accent': primary.onFill,
+    '--app-color-accent-text': primary.text,
+    '--app-color-accent-control': primary.control,
+    '--app-color-secondary': secondary.fill,
+    '--app-color-on-secondary': secondary.onFill,
+    '--app-color-secondary-control': secondary.control,
+  };
+}
+
+/** Sets the mode and the accent colors on the page. The product's own colors stay in the CSS. */
+export function applyAppearance(root: HTMLElement, values: AppearanceValues, dark: boolean): void {
+  const systemScheme = dark ? 'dark' : 'light';
+  const scheme = values.mode === 'system' ? systemScheme : values.mode;
+  root.dataset['theme'] = scheme;
+  const keepsProductColors =
+    values.primary === DEFAULT_APPEARANCE.primary &&
+    values.secondary === DEFAULT_APPEARANCE.secondary;
+  for (const [name, value] of Object.entries(accentVariables(values, scheme))) {
+    if (keepsProductColors) root.style.removeProperty(name);
+    else root.style.setProperty(name, value);
+  }
+}
+
+=== 1205 web/src/settings/choice-group.tsx
+import { useId, type ReactElement } from 'react';
+
+export interface Choice<T extends string> {
+  readonly value: T;
+  readonly label: string;
+  /** Shown as a colored dot before the label. */
+  readonly color?: string;
+}
+
+/** A list of choices that applies on selection, without a save button. */
+export function ChoiceGroup<T extends string>({
+  label,
+  choices,
+  selected,
+  onSelect,
+}: {
+  readonly label: string;
+  readonly choices: readonly Choice<T>[];
+  readonly selected: string;
+  readonly onSelect: (value: T) => void;
+}): ReactElement {
+  const name = useId();
+  return (
+    <fieldset className="choice-group">
+      <legend>{label}</legend>
+      {choices.map((choice) => (
+        <label className="choice" key={choice.value}>
+          <input
+            checked={choice.value === selected}
+            name={name}
+            onChange={() => {
+              onSelect(choice.value);
+            }}
+            type="radio"
+          />
+          {choice.color === undefined ? null : (
+            <span aria-hidden="true" className="swatch" style={{ backgroundColor: choice.color }} />
+          )}
+          <span>{choice.label}</span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+=== 1626 web/src/settings/copy.ts
+import { SETTINGS_LABELS } from '@baukit/preferences-core/settings';
+
+import type { Language } from '../localization/language';
+import { COLOR_NAMES } from './accent-presets';
+
+const english = {
+  ...SETTINGS_LABELS.en,
+  colors: COLOR_NAMES.en,
+  analytics: {
+    title: 'Usage analytics',
+    state: {
+      unknown: 'You have not chosen yet. The app sends no usage data.',
+      granted: 'Usage analytics is on.',
+      denied: 'Usage analytics is off.',
+    },
+    allow: 'Allow',
+    deny: 'Deny',
+    checkAgain: 'Check again',
+    notice: {
+      policy_changed: 'The privacy policy changed. Please choose again.',
+      global_privacy_control: 'Your browser asks sites not to track you, so analytics is off.',
+      not_saved: 'We could not confirm your choice with the server.',
+    },
+  },
+} as const;
+
+const german = {
+  ...SETTINGS_LABELS.de,
+  colors: COLOR_NAMES.de,
+  analytics: {
+    title: 'Nutzungsanalyse',
+    state: {
+      unknown: 'Du hast noch nicht gewählt. Die App sendet keine Nutzungsdaten.',
+      granted: 'Die Nutzungsanalyse ist an.',
+      denied: 'Die Nutzungsanalyse ist aus.',
+    },
+    allow: 'Erlauben',
+    deny: 'Ablehnen',
+    checkAgain: 'Erneut prüfen',
+    notice: {
+      policy_changed: 'Die Datenschutzerklärung hat sich geändert. Bitte wähle erneut.',
+      global_privacy_control:
+        'Dein Browser hat dem Tracking widersprochen, deshalb ist die Analyse aus.',
+      not_saved: 'Wir konnten deine Auswahl nicht mit dem Server abgleichen.',
+    },
+  },
+} as const;
+
+export const settingsCopy = { en: english, de: german } as const satisfies Record<Language, object>;
+
+=== 803 web/src/settings/follow-settings.ts
+import { catalogLanguage, languageChoice } from '../localization/language';
+import { appearance, applyAppearance } from './appearance';
+
+interface SystemMode {
+  readonly matches: boolean;
+  addEventListener(type: 'change', listener: () => void): void;
+}
+
+/** Applies the saved appearance and language before the first paint, and every later change. */
+export function followSettings(root: HTMLElement, prefersDark: SystemMode): void {
+  const showAppearance = (): void => {
+    applyAppearance(root, appearance.get(), prefersDark.matches);
+  };
+  const showLanguage = (): void => {
+    root.lang = catalogLanguage();
+  };
+  showAppearance();
+  showLanguage();
+  appearance.subscribe(showAppearance);
+  languageChoice.subscribe(showLanguage);
+  prefersDark.addEventListener('change', showAppearance);
+}
+
+=== 726 web/src/settings/legal-links.ts
+import type { RuntimeConfig } from '../runtime-config';
+
+export type LegalPage = 'imprint' | 'privacyPolicy' | 'terms' | 'accessibility';
+
+export interface LegalLink {
+  readonly page: LegalPage;
+  readonly url: string;
+}
+
+/** The legal pages that the runtime config has an address for. A page without one is not shown. */
+export function legalLinks(config: RuntimeConfig): readonly LegalLink[] {
+  const pages: readonly (readonly [LegalPage, string | undefined])[] = [
+    ['imprint', config.imprintUrl],
+    ['privacyPolicy', config.privacyPolicyUrl],
+    ['terms', config.termsUrl],
+    ['accessibility', config.accessibilityUrl],
+  ];
+  return pages.flatMap(([page, url]) => (url === undefined ? [] : [{ page, url }]));
+}
+
+=== 106 web/src/settings/page.ts
+export const SETTINGS_PAGE = 'settings';
+export const SETTINGS_HREF = `/?page=${SETTINGS_PAGE}` as const;
+
+=== 3498 web/src/settings/settings-page.test.tsx
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { checkSettingsGroups, type SettingsApp } from '@baukit/preferences-core/settings';
+import axe from 'axe-core';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import packageJson from '../../package.json';
+import { languageChoice } from '../localization/language';
+import * as runtime from '../runtime-config';
+import { TEST_RUNTIME_CONFIG } from '../test-runtime-config';
+import { appearance, DEFAULT_APPEARANCE } from './appearance';
+import { SettingsPage } from './settings-page';
+
+/** What this app does. The test requires a group for each line that is true. */
+const APP: SettingsApp = { notifies: false, connects: false, syncs: false };
+
+const choose = vi.fn();
+
+beforeEach(() => {
+  appearance.set(DEFAULT_APPEARANCE);
+  languageChoice.set('en');
+});
+
+afterEach(() => {
+  cleanup();
+  choose.mockReset();
+  languageChoice.set('system');
+  runtime.setRuntimeConfig(TEST_RUNTIME_CONFIG);
+});
+
+function renderSettings() {
+  return render(<SettingsPage analytics={{ consent: 'unknown', choose }} />);
+}
+
+it.each(['en', 'de'] as const)('shows the groups of the settings contract in %s', (locale) => {
+  languageChoice.set(locale);
+  const { container } = renderSettings();
+  const groups = [...container.querySelectorAll<HTMLElement>('[data-settings-group]')].map(
+    (group) => ({
+      id: group.dataset['settingsGroup'] ?? '',
+      label: within(group).getByRole('heading', { level: 2 }).textContent,
+    }),
+  );
+  expect(checkSettingsGroups({ app: APP, locale, groups })).toEqual([]);
+});
+
+it('applies the mode, both colors and the language on selection', () => {
+  renderSettings();
+  fireEvent.click(screen.getByRole('radio', { name: 'Dark' }));
+  const color = (group: string) =>
+    within(screen.getByRole('group', { name: group })).getByRole('radio', { name: 'Plum' });
+  fireEvent.click(color('Primary color'));
+  expect(appearance.get()).toEqual({ mode: 'dark', primary: 'plum', secondary: 'product' });
+  fireEvent.click(color('Secondary color'));
+  expect(appearance.get()).toEqual({ mode: 'dark', primary: 'plum', secondary: 'plum' });
+
+  fireEvent.click(screen.getByRole('radio', { name: 'Deutsch' }));
+  expect(screen.getByRole('heading', { level: 1, name: 'App-Einstellungen' })).toBeTruthy();
+});
+
+it('asks for usage analytics in the privacy group', () => {
+  renderSettings();
+  fireEvent.click(screen.getByRole('button', { name: 'Deny' }));
+  expect(choose).toHaveBeenCalledWith('denied');
+});
+
+it('shows the version of the build, only configured legal pages and no sign out', () => {
+  runtime.setRuntimeConfig({
+    ...TEST_RUNTIME_CONFIG,
+    imprintUrl: 'https://example.test/imprint',
+    accessibilityUrl: 'https://example.test/accessibility',
+  });
+  renderSettings();
+  expect(screen.getByText(`Version ${packageJson.version}`)).toBeTruthy();
+  expect(screen.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
+    'https://example.test/imprint',
+    'https://example.test/accessibility',
+  ]);
+  expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
+});
+
+it('has no serious or critical axe violations', async () => {
+  const { container } = renderSettings();
+  const { violations } = await axe.run(container, {
+    rules: { 'color-contrast': { enabled: false } },
+  });
+  expect(violations.filter(({ impact }) => impact === 'serious' || impact === 'critical')).toEqual(
+    [],
+  );
+});
 
 === 528 web/src/styles.test.ts
 import { readFileSync } from 'node:fs';
@@ -6161,13 +7291,14 @@ describe('client telemetry', () => {
   });
 });
 
-=== 635 web/src/telemetry.ts
+=== 648 web/src/telemetry.ts
 import { createTelemetryClient } from '@baukit/telemetry-web';
 import type { TelemetryClient, TelemetryFetch } from '@baukit/telemetry-web';
 
+import { APP_VERSION } from './version';
+
 /** The relay route `baukit-http` serves on the API. */
 export const TELEMETRY_PATH = '/telemetry/v1/logs';
-const APP_VERSION = '0.1.0';
 
 /** Reports unhandled errors to the API relay. Pass `fetch` only in tests. */
 export function createAppTelemetry(baseUrl: string, fetch?: TelemetryFetch): TelemetryClient {
@@ -6178,7 +7309,7 @@ export function createAppTelemetry(baseUrl: string, fetch?: TelemetryFetch): Tel
   });
 }
 
-=== 304 web/src/test-runtime-config.ts
+=== 414 web/src/test-runtime-config.ts
 import type { RuntimeConfig } from './runtime-config';
 
 /** The config every unit test starts with: the local development values. */
@@ -6187,6 +7318,10 @@ export const TEST_RUNTIME_CONFIG: RuntimeConfig = {
   posthogHost: undefined,
   mediaOrigin: undefined,
   suiteHubApiUrl: undefined,
+  imprintUrl: undefined,
+  privacyPolicyUrl: undefined,
+  termsUrl: undefined,
+  accessibilityUrl: undefined,
 };
 
 === 637 web/src/test-setup.ts
@@ -6335,6 +7470,12 @@ export function validationAccessibilityProps({
     'aria-invalid': error === undefined ? undefined : true,
   };
 }
+
+=== 183 web/src/version.ts
+import { version } from '../package.json';
+
+/** The version in `package.json`. The settings, telemetry and analytics all show this one. */
+export const APP_VERSION: string = version;
 
 === 580 web/stryker.config.json
 {

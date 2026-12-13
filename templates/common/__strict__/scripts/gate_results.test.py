@@ -116,6 +116,26 @@ class KeyTests(unittest.TestCase):
         after = self.repository.keys()
         return {name for name in before if before[name] != after[name]}
 
+    def test_installing_a_browser_keeps_every_key(self):
+        with tempfile.TemporaryDirectory() as home:
+
+            def list_directories(command):
+                if "ls " not in command:
+                    return "0:1.0"
+                environment = {"HOME": home, "PATH": os.environ["PATH"]}
+                listing = subprocess.run(
+                    ["sh", "-c", command],
+                    capture_output=True,
+                    text=True,
+                    env=environment,
+                    check=False,
+                )
+                return f"{listing.returncode}:{listing.stdout}"
+
+            before = self.repository.keys(prober=list_directories)
+            (Path(home) / ".cache/ms-playwright/chromium-1").mkdir(parents=True)
+            self.assertEqual(before, self.repository.keys(prober=list_directories))
+
     def test_keys_are_stable(self):
         self.assertEqual(self.repository.keys(), self.repository.keys())
 

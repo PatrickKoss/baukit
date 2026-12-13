@@ -26,7 +26,8 @@ function browserAdapter(): SignInAdapter {
 }
 {% endif %}
 /** Clerk's Expo SDK with hosted sign-in. */
-export const signInAdapter: SignInAdapter = {% if context.pwa and not context.web %}Platform.OS === 'web' ? browserAdapter() : {% endif %}nativeAdapter();
+export const signInAdapter: SignInAdapter ={% if context.pwa and not context.web %}
+  Platform.OS === 'web' ? browserAdapter() :{% endif %} nativeAdapter();
 {% else %}import * as AuthSession from 'expo-auth-session';
 import * as Crypto from 'expo-crypto';
 import { completeExpoAuthSession, createExpoOidcEnvironment } from '@baukit/auth-native/expo';

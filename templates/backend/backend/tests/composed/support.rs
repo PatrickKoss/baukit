@@ -327,6 +327,14 @@ pub async fn send(router: &Router, request: Request<Body>) -> Result<Reply, Box<
     Ok(Reply { status, headers })
 }
 
+/// The layer that answers with a request ID also records the HTTP metrics and the access log.
+pub fn assert_finalized(label: &str, headers: &HeaderMap) {
+    assert!(
+        headers.contains_key(baukit_http::X_REQUEST_ID),
+        "{label}: no X-Request-Id, so the request is not in http_requests_total; merge the route before `finalize_with_options` in compose.rs"
+    );
+}
+
 pub fn assert_security_headers(label: &str, headers: &HeaderMap) {
     assert_eq!(
         headers

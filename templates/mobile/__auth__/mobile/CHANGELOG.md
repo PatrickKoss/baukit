@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `src/delete-profile.ts` and `src/auth.ts` bind the deletion, its sign-out and the sign-out button to the account they started with, through `createAccountSession` from `@baukit/auth-native/account`. A deletion no longer reaches an account that signed in meanwhile, and a late sign-out keeps it. `SignInClient` has the new method `session()`.
+
 ## [0.44.0] - 2026-12-12
 
 ## [0.43.2] - 2026-12-12

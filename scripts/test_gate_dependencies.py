@@ -33,6 +33,7 @@ INDIRECT_BUILDERS = {
         "fixture-3",
         "affected-fixture",
         "native-android",
+        "keycloak-browser",
     },
     # `cd rust/verus/equivalence && cargo kani` in step_verus, and scripts/proof-mutants.py.
     "rust/verus/equivalence/Cargo.toml": {"proof-mutants", "verus"},

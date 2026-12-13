@@ -9,6 +9,7 @@ import {
   type ProfileErasureClient,
 } from '@baukit/api-runtime/erasure';
 import type { IdempotencyKeyStorage, StoredIdempotencyKey } from '@baukit/api-runtime/idempotency';
+import { createAccountSession } from '@baukit/auth-native/account';
 import { eraseProductProfile } from '@baukit/data-contracts';
 
 import { apiCooldown } from './api';
@@ -65,8 +66,9 @@ function trackCooldown(fetch: FetchImplementation, origin: string): FetchImpleme
   };
 }
 
+/** Rejects when `subject` is no longer signed in, so the request never carries another account's token. */
 export async function createDeleteProfileClient(subject: string): Promise<ProfileErasureClient> {
-  const token = await authClient.accessToken();
+  const token = await createAccountSession(authClient, subject).accessToken();
   const defaultBaseUrl = __DEV__ ? 'http://localhost:{{ context.api_host_port }}' : '';
   const configuredBaseUrl: unknown = Constants.expoConfig?.extra?.['apiBaseUrl'];
   const runtime = createApiRuntime({
@@ -133,6 +135,7 @@ export function deleteProfile(options: {
       if (keyCleanupError !== undefined) failures.push(keyCleanupError);
       if (failures.length > 0) throw new AggregateError(failures, 'Local profile erasure failed.');
     },
-    signOut: () => authClient.clearSession({ reason: 'profile_erased' }),
+    signOut: () =>
+      createAccountSession(authClient, options.subject).clearSession({ reason: 'profile_erased' }),
   });
 }

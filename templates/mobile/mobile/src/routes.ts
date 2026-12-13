@@ -9,6 +9,7 @@ const LINKABLE_ROUTES = [
   '/workspace/items',
   '/workspace/privacy',
   '/profile',
+  '/settings',
   '/delete-profile',
 ] as const satisfies readonly AppRoute[];
 

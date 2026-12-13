@@ -4,6 +4,8 @@
 
 ### Minor Changes
 
+- The configs, `baukit-format` and the audit skip `playwright-report/`, `blob-report/` and `test-results/` at any
+  depth. Before, `eslint .` linted the trace viewer inside a Playwright report.
 - The new rule `baukit/no-text-instant-order` fails on `<`, `<=`, `>`, `>=` and `localeCompare` between two
   strings when one is named like `created_at` or `readAt`. Text order is wrong when the offset or the
   number of fraction digits differs. Use `compareInstants` from `@baukit/localization-core`. Two fields of

@@ -1,0 +1,7 @@
+{"v":1,"model":"ClientAccountSwitch","seq":1,"clock":1,"node":"tab1","event":"SignedIn","args":{"subject":"account-a"},"state":{}}
+{"v":1,"model":"ClientAccountSwitch","seq":2,"clock":2,"node":"tab1","event":"ServiceStart","args":{"service":"analytics","subject":"account-a"},"state":{}}
+{"v":1,"model":"ClientAccountSwitch","seq":3,"clock":3,"node":"tab1","event":"SignedIn","args":{"subject":"account-b"},"state":{}}
+{"v":1,"model":"ClientAccountSwitch","seq":4,"clock":4,"node":"tab1","event":"ServiceStart","args":{"service":"analytics","subject":"account-b"},"state":{}}
+{"v":1,"model":"ClientAccountSwitch","seq":5,"clock":5,"node":"tab1","event":"ServiceCall","args":{"service":"analytics","op":"set","user":"account-b","token":"none"},"state":{}}
+{"v":1,"model":"ClientAccountSwitch","seq":6,"clock":6,"node":"tab1","event":"ServiceDone","args":{"service":"analytics"},"state":{"user":"account-b"}}
+{"v":1,"model":"ClientAccountSwitch","seq":7,"clock":7,"node":"tab1","event":"ServiceCall","args":{"service":"analytics","op":"set","user":"account-a","token":"none"},"state":{}}

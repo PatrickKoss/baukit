@@ -5,8 +5,14 @@ import {
 } from '@baukit/api-runtime/build-variant';
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 
+import packageJson from './package.json';
 import privacyManifest from './privacy-manifest.json';
-import { MOBILE_OIDC_CLIENT_ID, {% if context.auth_workos %}OIDC_REDIRECT_PATH, {% endif %}PRODUCT_NAME } from './src/product.ts';
+{% if context.auth_workos %}import {
+  LAB_REALM,
+  MOBILE_OIDC_CLIENT_ID,
+  OIDC_REDIRECT_PATH,
+  PRODUCT_NAME,
+} from './src/product.ts';{% else %}import { LAB_REALM, MOBILE_OIDC_CLIENT_ID, PRODUCT_NAME } from './src/product.ts';{% endif %}
 
 const configuredApiUrl: unknown = process.env['EXPO_PUBLIC_API_URL'];
 const configuredKey: unknown = process.env['EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY'];
@@ -21,6 +27,7 @@ const isQaBuild = process.env['BAUKIT_QA_BUILD'] === '1';
 const buildVariant = buildVariantFrom(process.env, {
   productName: PRODUCT_NAME,
   oidcClientId: MOBILE_OIDC_CLIENT_ID,
+  labRealm: LAB_REALM,
 });
 {% if not context.auth_oidc %}const localSignInBuild =
   buildVariant === undefined && (process.env.NODE_ENV !== 'production' || isQaBuild);
@@ -36,12 +43,19 @@ const revenueCat = {
   offeringId: environmentText('EXPO_PUBLIC_REVENUECAT_OFFERING_ID'),
 };
 
+const legal = {
+  imprint: environmentText('EXPO_PUBLIC_IMPRINT_URL'),
+  privacyPolicy: environmentText('EXPO_PUBLIC_PRIVACY_POLICY_URL'),
+  terms: environmentText('EXPO_PUBLIC_TERMS_URL'),
+  accessibility: environmentText('EXPO_PUBLIC_ACCESSIBILITY_URL'),
+};
+
 const baseConfig = ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: PRODUCT_NAME,
   slug: PRODUCT_NAME,
   scheme: PRODUCT_NAME,
-  version: '0.1.0',
+  version: packageJson.version,
   orientation: 'portrait',
   userInterfaceStyle: 'automatic',
   experiments: { typedRoutes: true },
@@ -57,6 +71,7 @@ const baseConfig = ({ config }: ConfigContext): ExpoConfig => ({
   extra: {
     ...(typeof configuredApiUrl === 'string' ? { apiBaseUrl: configuredApiUrl } : {}),
     revenueCat,
+    legal,
     clerkPublishableKey: typeof configuredKey === 'string' ? configuredKey : '',
 {% if not context.auth_oidc %}    ...(localSignInBuild &&
     typeof configuredLocalIssuer === 'string' &&

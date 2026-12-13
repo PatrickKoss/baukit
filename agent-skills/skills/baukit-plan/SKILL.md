@@ -51,6 +51,9 @@ Copy [plan-template.md](plan-template.md) to `docs/plans/<slug>.md` and fill eve
 the skeleton; keep its section order so `baukit-orchestrate`, `baukit-review` and `baukit-ship` find what they
 need.
 
+- Issue and end date: `baukit check docs` fails on an open plan without an `Issue:` link, or whose `End:` date is
+  missing, past or more than 60 days away. File the issue with `gh issue create` if none exists, after the user
+  agrees. Split a plan that needs longer.
 - Workstreams: one row each, ending in an enforceable artifact (a test, a rule, a gate step, a generated file),
   never "improve X".
 - Decisions: an ID, the decision, a default and the reason. Mark a decision **ask** only when no default is
@@ -83,4 +86,5 @@ Report the plan path, the base sha, the waves and any decision the user changed.
 
 - Do not edit code in this skill. Research agents are read-only.
 - A plan without an acceptance command per task is not finished.
-- `baukit check docs` fails on a finished plan left in `docs/plans/` in a product; `baukit-ship` deletes it.
+- `baukit check docs` fails on a finished plan left in `docs/plans/` in a product; `baukit-ship` deletes it. Code
+  and scripts never read a file in `docs/plans/`, because the file goes.

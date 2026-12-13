@@ -116,6 +116,7 @@ class BaukitCountedResourceTests(unittest.TestCase):
             "expo-sqlite": "emulator-browser",
             "expo-notifications": "emulator-browser",
             "ts-browser": "emulator-browser",
+            "keycloak-browser": "emulator-browser",
             "platform-e2e": "docker-heavy",
         }
         for step, resource in expected.items():

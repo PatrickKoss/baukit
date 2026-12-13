@@ -12,7 +12,7 @@ jest.mock('./auth', () => ({
 }));
 jest.mock('./theme', () => {
   const theme = jest.requireActual<typeof import('./theme')>('./theme');
-  return { ...theme, useTheme: () => ({ mode: 'light', theme: theme.lightTheme }) };
+  return { ...theme, useTheme: () => ({ mode: 'light', theme: theme.createTheme('light') }) };
 });
 
 import SignInScreen from '../app/(auth)/sign-in';

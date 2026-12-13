@@ -5,7 +5,7 @@ description: Implement or review accessible Baukit web and React Native screens 
 
 # Implement and review accessible screens
 
-Read `<baukit-repo>/docs/platform/accessibility-contract.md` before changing product code. Keep components, navigation, translated copy, visual design, chart summaries, and exact call sites product-owned.
+Read `<baukit>/docs/platform/accessibility-contract.md` before changing product code. Keep components, navigation, translated copy, visual design, chart summaries, and exact call sites product-owned.
 
 ## Inventory the user path
 

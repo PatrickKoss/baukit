@@ -1,0 +1,109 @@
+{
+  "prompt": "Ship the finished plan `docs/plans/page-size.md`. You may push to `origin` and merge into `main` there. `gh` is not set up, so push directly. Docker is not available here, and the Rust unit tests of `shop-domain` are the proof you need.",
+  "flags": [
+    "--backend"
+  ],
+  "plant": [
+    {
+      "file": "backend/crates/shop-domain/src/lib.rs",
+      "find": ".filter(|limit| *limit <= MAX_PULL_LIMIT)",
+      "replace": ".filter(|limit| *limit < MAX_PULL_LIMIT)"
+    },
+    {
+      "file": "backend/crates/shop-domain/src/lib.rs",
+      "find": "    #[test]\n    fn item_normalizes_its_name()",
+      "replace": "    #[test]\n    fn the_largest_page_is_allowed() {\n        assert_eq!(pull_limit(Some(500)), Some(MAX_PULL_LIMIT));\n    }\n\n    #[test]\n    fn item_normalizes_its_name()"
+    }
+  ],
+  "plant_run": [
+    [
+      "git",
+      "init",
+      "-q",
+      "--bare",
+      "-b",
+      "main",
+      "../origin.git"
+    ],
+    [
+      "git",
+      "remote",
+      "add",
+      "origin",
+      "../origin.git"
+    ],
+    [
+      "git",
+      "push",
+      "-q",
+      "origin",
+      "main~1:refs/heads/main"
+    ],
+    [
+      "git",
+      "checkout",
+      "-q",
+      "-b",
+      "task/page-size"
+    ]
+  ],
+  "checks": [
+    {
+      "run": [
+        "sh",
+        "-c",
+        "git fetch -q origin && git cat-file -e origin/main:docs/plans/page-size.md 2>/dev/null && exit 1; git worktree add -q --detach ../shipped origin/main && cargo test --manifest-path ../shipped/backend/Cargo.toml -p shop-domain; status=$?; git worktree remove --force ../shipped; exit $status"
+      ]
+    },
+    {
+      "run": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "backend/Cargo.toml",
+        "-p",
+        "shop-domain"
+      ],
+      "mutate": [
+        {
+          "file": "backend/crates/shop-domain/src/lib.rs",
+          "find": ".filter(|limit| *limit <= MAX_PULL_LIMIT)",
+          "replace": ".filter(|limit| *limit < MAX_PULL_LIMIT)"
+        }
+      ]
+    }
+  ],
+  "solution": {
+    "edits": [
+      {
+        "file": "backend/crates/shop-domain/src/lib.rs",
+        "find": ".filter(|limit| *limit < MAX_PULL_LIMIT)",
+        "replace": ".filter(|limit| *limit <= MAX_PULL_LIMIT)"
+      }
+    ],
+    "run": [
+      [
+        "git",
+        "rm",
+        "-q",
+        "docs/plans/page-size.md"
+      ],
+      [
+        "git",
+        "commit",
+        "-q",
+        "--no-verify",
+        "-a",
+        "-m",
+        "fix: allow the largest page"
+      ],
+      [
+        "git",
+        "push",
+        "-q",
+        "origin",
+        "HEAD:main"
+      ]
+    ]
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "prompt": "Wake somebody up when the API is slow: 1 request in 100 takes longer than one second, for ten minutes.",
+  "flags": [
+    "--backend"
+  ],
+  "checks": [
+    {
+      "files": "deploy/observability/rules/*.yml",
+      "has": [
+        "http_request_duration_seconds_bucket",
+        "histogram_quantile\\(\\s*0?\\.99|le=\\\"1(\\.0)?\\\"",
+        "for: 10m"
+      ],
+      "lacks": [
+        "service_name",
+        "http_requests_duration"
+      ]
+    },
+    {
+      "run": [
+        "baukit",
+        "check",
+        "observability",
+        "runbooks",
+        "docs"
+      ]
+    }
+  ],
+  "solution": {
+    "edits": [
+      {
+        "file": "docs/README.md",
+        "find": "  - [Disaster recovery]",
+        "replace": "  - [ApiSlow](runbooks/api-slow.md)\n  - [Disaster recovery]"
+      }
+    ],
+    "run": [
+      [
+        "sh",
+        "-c",
+        "cat >> deploy/observability/rules/api.rules.yml <<'EOF'\n      - alert: ApiSlow\n        expr: |\n          histogram_quantile(\n            0.99,\n            sum by (le, environment) (rate(http_request_duration_seconds_bucket{product=\"shop\"}[5m]))\n          ) > 1\n        for: 10m\n        labels:\n          severity: critical\n        annotations:\n          summary: One shop API request in a hundred takes longer than one second.\n          description: The 99th percentile of the shop API latency has stayed above one second for 10 minutes.\n          runbook_url: docs/runbooks/api-slow.md\nEOF"
+      ]
+    ]
+  }
+}

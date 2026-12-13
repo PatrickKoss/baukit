@@ -235,6 +235,10 @@ check rejects them. So does the plural `http_requests_duration_seconds`,
 `service_name` in a Loki selector, and `job` instead of `job_kind` on worker
 metrics.
 
+The checks read these files. Nothing loads them into a cluster's Prometheus
+yet. The baukit platform accepts `PrometheusRule` objects only in its own namespaces, so the platform operator
+adds the product's rules and dashboards to the platform repository.
+
 Every alert gets a `runbook_url` and a runbook file. The runbook says what the
 alert means and what to check first.
 Set `runbooks = "docs/runbooks"` under `[observability]` (and on a pack) and

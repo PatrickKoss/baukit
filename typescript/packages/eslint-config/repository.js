@@ -5,7 +5,16 @@ import { dirname, join, relative, resolve } from 'node:path';
 export const CODE_FILE = /\.[cm]?[jt]sx?$/;
 
 /** Build output and generated code. Lint ignores them and `baukit-format` skips them. */
-export const GENERATED_DIRECTORIES = ['dist', 'coverage', 'generated', '.expo', '.turbo'];
+export const GENERATED_DIRECTORIES = [
+  'dist',
+  'coverage',
+  'generated',
+  '.expo',
+  '.turbo',
+  'playwright-report',
+  'blob-report',
+  'test-results',
+];
 
 /** `file`, relative to the repository root, sits in one of the generated directories. */
 export function isGeneratedOutput(file) {

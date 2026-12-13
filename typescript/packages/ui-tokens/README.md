@@ -42,6 +42,48 @@ const foreground = chooseReadableForeground('#005fcc', ['#ffffff', '#111111'], 4
 the first candidate that meets the threshold. If none passes, it returns the
 candidate with the highest ratio and sets `meetsThreshold` to `false`.
 
+## Derive readable roles from a chosen color
+
+A color that a person picks is not readable everywhere. `deriveAccentRoles` takes that color, the mode and every
+surface that accent elements sit on, and returns four colors:
+
+| Role      | Use                            | Limit                                  |
+| --------- | ------------------------------ | -------------------------------------- |
+| `fill`    | Background of a button         | The chosen color, unchanged            |
+| `onFill`  | Text on `fill`, black or white | 4.5:1 on `fill`                        |
+| `text`    | Text and links                 | 4.5:1 on every surface and on its tint |
+| `control` | Icons, borders, the focus ring | 3:1 on every surface and on its tint   |
+
+```ts
+import { accentTint, deriveAccentRoles } from '@baukit/ui-tokens';
+
+const surfaces = ['#ffffff', '#f4f6f8'];
+deriveAccentRoles({ color: '#ffcc00', mode: 'light', surfaces });
+// { fill: '#ffcc00', onFill: '#000000', text: '#856a00', control: '#a68500' }
+
+accentTint('#ffcc00', '#ffffff'); // the background of a selected row
+```
+
+`text` and `control` keep the hue. They are the chosen color mixed with as little black, or white in dark mode, as the
+limit needs. Store the chosen color or its preset id, never a derived role. A `fill` can be close to the surface, for
+example white on white, so give a button a border in `control`.
+
+`accentTint` mixes a share of 0.14 of the color into the surface. Pass `tintRatio` to both functions when the product
+uses another share.
+
+Run `checkAccentPresets` in a test over the colors the product offers. It returns each pair below its limit, with the
+preset and the mode. A preset can also name one color per mode, as `color: { light: '#005fcc', dark: '#66aaff' }`.
+`checkAccentRoles` does the same for roles you chose by hand.
+
+```ts
+expect(
+  checkAccentPresets({
+    presets: [{ id: 'blue', color: '#005fcc' }],
+    surfaces: { light: ['#ffffff', '#f4f6f8'], dark: ['#111111', '#1c1f23'] },
+  }),
+).toEqual([]);
+```
+
 ## Check a semantic contrast matrix
 
 `DEFAULT_SEMANTIC_CONTRAST_REQUIREMENTS` defines these role paths:

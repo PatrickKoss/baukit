@@ -263,7 +263,7 @@ Lines marked `note:` never fail the run.
 | `suppressions` | Counts each suppression form against its `[suppressions.max]` key (see below). Flags a suppression without its reason, `@ts-ignore`, and every bulk suppression mechanism, including a nested ruff config that selects fewer rules than the root and a gitleaks allowlist with an unscoped pattern regex. Needs `ruff` for `# noqa` in `.py` files. |
 | `patterns` | Runs the ast-grep rules above with ast-grep 0.51.1, embedded in the CLI. `error` rules fail; `hint` rules print with `--verbose`. |
 | `operability` | Runs the `ob-` ast-grep rules (see "Operability rules" above) the same way, the domain crate `tracing` check (OB-L10), plus the product metric allowlist check from `[observability]`. |
-| `agent-docs` | `CLAUDE.md` holds exactly one managed block equal to `lint/agent-rules.md`, and `AGENTS.md` is a symlink to `CLAUDE.md`. |
+| `agent-docs` | `CLAUDE.md` holds exactly one managed block equal to `lint/agent-rules.md`, and `AGENTS.md` is a symlink to `CLAUDE.md`. Every skill that `CLAUDE.md` names exists in `.claude/skills` and `.agents/skills`, and no link in it and no symlink in the agent folders leaves the repository. |
 | `observability` | Dashboards, alerts and recording rules from `[observability]` in `baukit-check.toml`. See below. Without that table it prints a note and passes. |
 | `template-files` | Every file in `.baukit/template-files.toml` still has the SHA-256 that `baukit new` recorded. `--update` rewrites the hashes after a deliberate upgrade, drops rows whose file is gone, and adds a row for each file the current template owns for this product (rendered from `baukit.toml`) that the product holds with identical content. A template-owned file with different content is not added and is printed as `template-owned but diverged, not tracked`. Without the manifest it prints a note and passes. |
 | `proofs` | A proof breaks the [header grammar](../docs/verification.md#proof-headers), a `Guards:` or `Mutant:` line no longer matches the code, a Kani harness does not call a function it guards (directly or through a helper in the same file), a Verus twin has no equivalence proof, or Kani harnesses exist and no script or workflow runs `cargo kani`. A product also fails above 8 Kani harnesses, 2 Verus twins, 6 fuzz targets or 2 TLA+ models. |
@@ -306,6 +306,10 @@ sibling-values = ["suite"]
 # Namespaces of the deploy/gitops overlays that are no tenants. `baukit policy check` runs no tenant
 # policy there and prints a note for each.
 non-tenant-namespaces = ["devices"]
+
+# The longest product doc `baukit check docs` accepts, in lines.
+[docs]
+max-lines = 600
 
 # Accepted `baukit check docs` findings. Each one needs a reason.
 [[docs.waivers]]

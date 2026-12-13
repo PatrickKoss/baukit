@@ -126,13 +126,8 @@ schedules changes nothing. The migration also returns failed operations to pendi
 is already pending or running.
 
 0003 and 0004 replace the trigger's function, not the trigger. Without the trigger an operation
-stays pending after its job failed. A product that dropped it recreates it in the migration
-that adds 0004:
-
-```sql
-CREATE OR REPLACE TRIGGER erasure_job_failed AFTER UPDATE OF status ON job_outbox
-    FOR EACH ROW EXECUTE FUNCTION erasure_job_failed();
-```
+stays pending after its job failed. Copy `POSTGRES_JOB_TRIGGER_MIGRATION_SQL` (0006) after 0005. It
+creates the trigger when a product dropped it, and changes nothing otherwise.
 
 Re-erasure upserts the fence and sets `erased_at` again. An application role
 with column privileges needs `GRANT UPDATE (erased_at) ON erasure_fences` in

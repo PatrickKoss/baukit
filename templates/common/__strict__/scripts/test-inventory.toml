@@ -101,7 +101,7 @@ evidence = ["count tests {path}"]
 {% endif %}{% if context.backend and context.auth_enabled %}
 [[not_run]]
 files = ["scripts/keycloak-theme.browser.mjs", "scripts/test-keycloak-theme-patches.sh"]
-reason = "needs a running Keycloak per version; make keycloak-theme-browser-test runs it"
+reason = "needs a running Keycloak per version; make keycloak-theme-browser-test runs it here, and baukit's gate step keycloak-browser runs it on a generated product"
 {% endif %}{% if context.web and context.backend and context.auth_enabled %}
 [[not_run]]
 files = ["web/e2e/stack/*.spec.ts"]

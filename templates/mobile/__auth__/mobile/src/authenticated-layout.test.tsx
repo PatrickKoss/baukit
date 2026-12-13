@@ -34,7 +34,7 @@ jest.mock('./app-shell', () => ({
 }));
 jest.mock('./theme', () => {
   const theme = jest.requireActual<typeof import('./theme')>('./theme');
-  return { ...theme, useTheme: () => ({ theme: theme.lightTheme }) };
+  return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
 });
 jest.mock('./sign-in-return', () => ({ useSignInReturn: jest.fn() }));
 jest.mock('expo-router', () => ({
