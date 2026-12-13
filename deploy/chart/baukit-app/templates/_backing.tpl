@@ -20,6 +20,30 @@
 {{- end -}}
 {{- end }}
 
+{{/* Secret with the client certificate of the direct processes; empty means they log in like the API. */}}
+{{- define "baukit-app.postgresCertificateSecret" -}}
+{{- with .Values.backing.postgres.shared.clientCertificateSecretRef.name -}}
+{{- if not (and (eq (include "baukit-app.postgresMode" $) "shared") $.Values.backing.postgres.shared.directUrlSecretRef.name) -}}
+{{- fail "backing.postgres.shared.clientCertificateSecretRef needs mode shared and directUrlSecretRef: PgBouncer cannot pass a client certificate on" -}}
+{{- end -}}
+{{- if not (include "baukit-app.secretFiles" $) -}}
+{{- fail "backing.postgres.shared.clientCertificateSecretRef needs config.secretDelivery files: a process never sees a renewed env variable" -}}
+{{- end -}}
+{{- . -}}
+{{- end -}}
+{{- end }}
+
+{{/* Database login of a process as method and secret; empty means the URL carries it: (dict "root" $ "process" <name>). */}}
+{{- define "baukit-app.postgresLogin" -}}
+{{- $certificate := include "baukit-app.postgresCertificateSecret" .root -}}
+{{- $password := include "baukit-app.postgresPasswordSecret" .root -}}
+{{- if and $certificate (include "baukit-app.postgresDirect" .) -}}
+{{- dict "method" "client_certificate" "secret" $certificate | toYaml -}}
+{{- else if $password -}}
+{{- dict "method" "password" "secret" $password | toYaml -}}
+{{- end -}}
+{{- end }}
+
 {{/* Validated backing.redis.mode; empty means the values wire Redis. */}}
 {{- define "baukit-app.redisMode" -}}
 {{- $mode := toString .Values.backing.redis.mode -}}
@@ -70,9 +94,9 @@
 - name: {{ printf "%s__RATE_LIMIT__REDIS_URL" $prefix }}
   value: {{ include "baukit-app.redisUrl" $root | quote }}
 {{- end }}
-{{- if include "baukit-app.postgresPasswordSecret" $root }}
+{{- with include "baukit-app.postgresLogin" . | fromYaml }}
 - name: {{ printf "%s__DATABASE__CREDENTIALS__METHOD" $prefix }}
-  value: password
+  value: {{ .method }}
 {{- end }}
 {{- if include "baukit-app.flagsClient" . }}
 - name: {{ printf "%s__FLAGS__OFREP_URL" $prefix }}

@@ -111,6 +111,12 @@ backing:
       directUrlSecretRef:
         name: ""
         key: uri
+      # Secret with a client certificate in its keys username, tls.crt and tls.key. The processes
+      # that use directUrlSecretRef then log in with it instead of a password. The API keeps its
+      # password, and so does a listener inside the API, because PgBouncer cannot pass a
+      # certificate on. Needs directUrlSecretRef and secretDelivery: files.
+      clientCertificateSecretRef:
+        name: ""
     dedicated:
       # Defaults to <release>-postgres.
       clusterName: ""

@@ -587,6 +587,16 @@
                       "minLength": 1
                     }
                   }
+                },
+                "clientCertificateSecretRef": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"
+                    }
+                  }
                 }
               }
             },

@@ -23,9 +23,14 @@
 {{- else if include "baukit-app.postgresDirect" . -}}
 {{- $entries = append $entries (dict "name" "DATABASE__URL" "secret" $direct.name "key" $direct.key) -}}
 {{- end -}}
-{{- with include "baukit-app.postgresPasswordSecret" .root -}}
-{{- $entries = append $entries (dict "name" "DATABASE__CREDENTIALS__USERNAME" "secret" . "key" "username") -}}
-{{- $entries = append $entries (dict "name" "DATABASE__CREDENTIALS__PASSWORD" "secret" . "key" "password") -}}
+{{- with include "baukit-app.postgresLogin" . | fromYaml -}}
+{{- $entries = append $entries (dict "name" "DATABASE__CREDENTIALS__USERNAME" "secret" .secret "key" "username") -}}
+{{- if eq .method "client_certificate" -}}
+{{- $entries = append $entries (dict "name" "DATABASE__CREDENTIALS__CERT" "secret" .secret "key" "tls.crt") -}}
+{{- $entries = append $entries (dict "name" "DATABASE__CREDENTIALS__KEY" "secret" .secret "key" "tls.key") -}}
+{{- else -}}
+{{- $entries = append $entries (dict "name" "DATABASE__CREDENTIALS__PASSWORD" "secret" .secret "key" "password") -}}
+{{- end -}}
 {{- end -}}
 {{- $root := $values.dataKeys.rootKeySecretRef -}}
 {{- if and $root.name (has .process (list "api" "worker")) -}}
@@ -105,8 +110,8 @@ Name of the secrets volume. A key that a Secret lacks keeps the pod in Container
 kubelet's event names the volume and the key but not the Secret, so the volume carries its name.
 */}}
 {{- define "baukit-app.secretVolumeName" -}}
-{{- $password := include "baukit-app.postgresPasswordSecret" .root -}}
-{{- printf "baukit-secrets-%s" $password | replace "." "-" | trunc 63 | trimSuffix "-" -}}
+{{- $login := include "baukit-app.postgresLogin" . | fromYaml -}}
+{{- printf "baukit-secrets-%s" (default "" $login.secret) | replace "." "-" | trunc 63 | trimSuffix "-" -}}
 {{- end }}
 
 {{- define "baukit-app.secretVolumeMount" -}}
