@@ -39,12 +39,15 @@ change. [What covers iOS](#what-covers-ios) lists the iOS side.
 
 ## What covers iOS
 
-Baukit's own CI runs these jobs on a hosted Mac when a relevant path changes:
+Baukit's own CI runs these jobs on a hosted Mac. Three run when a relevant path
+changes, and the Maestro flows run only in the nightly run on `main`:
 
 - `generated-mobile-ios-build` compiles a generated mobile product for each auth
   provider.
 - `generated-mobile-ios-e2e` runs the generated Maestro flows of a product
-  without sign-in in the Simulator.
+  without sign-in in the Simulator. It reports and blocks no pull request: one of
+  ten runs of the same commit failed. XCTest did not notice that the app had
+  already ended, waited 60 seconds for it and stopped Maestro's driver.
 - `expo-sqlite-ios-build` runs the SQLite conformance app in the Simulator,
   with the pass marker of the Android run.
 - `expo-notifications-ios-build` runs the shared vectors in Hermes and the

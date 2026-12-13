@@ -11,6 +11,7 @@ IOS_JOBS = (
     ("expo-sqlite-ios", "sqlite"),
     ("expo-notifications-ios", "notifications"),
 )
+IOS_FLOWS = "generated-mobile-ios-e2e"
 NOT_GREEN = ("failure", "cancelled", "skipped")
 
 
@@ -65,6 +66,11 @@ class IosGateTests(unittest.TestCase):
                     body,
                 )
                 self.assertIn(f"BUILD_RESULT: ${{{{ needs.{job}-build.result }}}}", body)
+
+    def test_the_flows_run_nightly_and_the_gate_does_not_wait_for_them(self):
+        self.assertRegex(job_body(IOS_FLOWS), r"(?m)^    if: github\.event_name == 'schedule'$")
+        self.assertNotIn("continue-on-error", job_body(IOS_FLOWS))
+        self.assertNotIn(IOS_FLOWS, job_body("generated-mobile-ios-gate"))
 
 
 if __name__ == "__main__":

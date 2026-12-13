@@ -1246,8 +1246,7 @@ jobs:
 
   generated-mobile-ios-e2e:
     name: Run generated mobile iOS flows
-    needs: native-changes
-    if: needs.native-changes.outputs.mobile == 'true'
+    if: github.event_name == 'schedule'
     runs-on: xcode-27
     timeout-minutes: 90
     env:
