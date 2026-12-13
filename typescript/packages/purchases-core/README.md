@@ -21,6 +21,7 @@ const flow = new PurchaseFlow({
 });
 
 await flow.identify(suiteSubject);
+await flow.refreshEntitlement();
 const { current } = await flow.offerings();
 const outcome = await flow.purchase(current!.packages[0]!);
 ```
@@ -54,7 +55,7 @@ Generated mobile apps read three variables in `app.config.ts` and pass them as `
 ## Sign-in and sign-out order
 
 1. Sign the user in and resolve their suite subject, `<identity_domain>|<hub sub>`. This is the ticket `sub`. The hub resolves RevenueCat's `app_user_id`, `original_app_user_id` and aliases against the suite subject, so any other string leaves the purchase unattributed.
-2. Call `flow.identify(suiteSubject)`. It runs RevenueCat `logIn`, then reads the entitlement. Do not let the user reach the paywall before it resolves.
+2. Call `flow.identify(suiteSubject)`. It runs RevenueCat `logIn` and leaves the entitlement status at `loading`. Do not let the user reach the paywall before it resolves. Then call `flow.refreshEntitlement()`, or `flow.adoptEntitlement(body)` if the app already read it, because `identify` reads no entitlement. After a `timeout`, the flow reads it itself.
 3. On sign-out, profile erasure or account switch, call `flow.signOut()` before the next user identifies. The generated `AppShell` calls it when the stored subject becomes null.
 
 The flow calls the store's `identify`, `reset`, `purchase` and `restore` one at a time, in call order. The store therefore ends on the account of the last `identify` or `signOut` that succeeded.
