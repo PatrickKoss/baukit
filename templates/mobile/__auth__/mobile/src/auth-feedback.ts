@@ -1,7 +1,9 @@
-import { isTerminalRefreshError, type SignInResult } from '@baukit/auth-native';
+import { isTerminalRefreshError } from '@baukit/auth-native';
+
+import type { SignInOutcome } from './sign-in/port';
 
 /** Converts observable cancellation into non-error copy suitable for a live region. */
-export function signInFeedback(result: SignInResult): string | undefined {
+export function signInFeedback(result: SignInOutcome): string | undefined {
   return result.status === 'cancelled' ? 'Sign in cancelled. You can try again.' : undefined;
 }
 

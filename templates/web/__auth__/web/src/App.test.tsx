@@ -53,6 +53,7 @@ vi.mock('./navigation-shell', () => ({ NavigationShell: () => null }));
 vi.mock('./accessible-dialog', () => ({ AccessibleDialogExample: () => null }));
 
 import { App } from './App';
+import { apiSessionSubject } from './api-session';
 
 let expired: ((event: SessionExpiredEvent) => void) | undefined;
 beforeEach(() => {
@@ -116,6 +117,25 @@ it('passes the expiry reason through and erases the active profile', async () =>
     expect(localStorage.getItem(registry ?? '')).not.toContain('erased-profile');
   });
   expect(queryClient.getQueryData(['private'])).toBeUndefined();
+});
+
+it('closes the old account and loads the new one when another tab signs in as someone else', async () => {
+  const { queryClient } = await renderProfile('alice-profile');
+  queryClient.setQueryData(['private'], 'content of alice');
+  mocks.currentUser.mockResolvedValue({ id: 'bob-profile', subject: 'bob' });
+
+  act(() => {
+    expired?.({ type: 'session-expired', reason: 'account_changed' });
+    expect(apiSessionSubject()).toBeUndefined();
+  });
+
+  await screen.findByText(/Signed in as bob/u);
+  await waitFor(() => {
+    expect(mocks.identify).toHaveBeenLastCalledWith('bob-profile');
+  });
+  expect(queryClient.getQueryData(['private'])).toBeUndefined();
+  expect(apiSessionSubject()).toBe('bob-profile');
+  expect(mocks.clearSession).not.toHaveBeenCalled();
 });
 
 it('keeps the account and offers a retry when the session is temporarily unreachable', async () => {

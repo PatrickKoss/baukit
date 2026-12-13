@@ -9971,11 +9971,13 @@ function createStyles(theme: AppTheme) {
   });
 }
 
-=== 598 mobile/src/auth-feedback.ts
-import { isTerminalRefreshError, type SignInResult } from '@baukit/auth-native';
+=== 634 mobile/src/auth-feedback.ts
+import { isTerminalRefreshError } from '@baukit/auth-native';
+
+import type { SignInOutcome } from './sign-in/port';
 
 /** Converts observable cancellation into non-error copy suitable for a live region. */
-export function signInFeedback(result: SignInResult): string | undefined {
+export function signInFeedback(result: SignInOutcome): string | undefined {
   return result.status === 'cancelled' ? 'Sign in cancelled. You can try again.' : undefined;
 }
 
@@ -11647,7 +11649,7 @@ export const signInAdapter: SignInAdapter = {
   client: nativeClient(),
 };
 
-=== 1213 mobile/src/sign-in/port.ts
+=== 1399 mobile/src/sign-in/port.ts
 import type {
   ClearSessionOptions,
   OidcSession,
@@ -11660,6 +11662,9 @@ import type { PropsWithChildren, ReactNode } from 'react';
 
 export type { SignInSession } from '@baukit/api-runtime';
 
+/** `redirecting` means the page is leaving for the provider. The sign-in ends on the next page load. */
+export type SignInOutcome = SignInResult | { readonly status: 'redirecting' };
+
 /** The calls the app makes on a sign-in adapter, whichever provider sits behind it. */
 export interface SignInClient {
   readonly initialize: () => Promise<OidcSession | undefined>;
@@ -11668,7 +11673,7 @@ export interface SignInClient {
   readonly accessToken: (options?: {
     readonly forceRefresh?: boolean;
   }) => Promise<string | undefined>;
-  readonly signIn: (options?: SignInOptions) => Promise<SignInResult>;
+  readonly signIn: (options?: SignInOptions) => Promise<SignInOutcome>;
   readonly signOut: () => Promise<SignOutResult>;
   readonly clearSession: (options?: ClearSessionOptions) => Promise<void>;
 }

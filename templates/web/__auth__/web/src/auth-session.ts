@@ -9,7 +9,7 @@ import {
 import { analytics } from './analytics';
 import { currentUser, telemetry, type CurrentUser } from './api';
 import { authClient } from './auth';
-import { apiSessionSubject } from './api-session';
+import { apiSessionSubject, setApiSessionSubject } from './api-session';
 import { sessionFailure } from './session-failure';
 import {
   useAuthenticatedLocalData,
@@ -45,21 +45,20 @@ function reportedMessage(cause: unknown, message: string): string {
 }
 
 function useSessionEvents(
-  markSignedOut: () => void,
-  setReason: (reason: SessionExpiredReason | undefined) => void,
+  endSession: (reason: SessionExpiredReason) => void,
+  clearReason: () => void,
   setAuthenticated: (authenticated: boolean) => void,
   setAuthError: (message: string) => void,
 ): void {
   useEffect(() => {
     const unsubscribe = authClient.subscribeSessionExpired((event) => {
-      setReason(event.reason);
-      markSignedOut();
+      endSession(event.reason);
     });
     void authClient
       .handleCallback()
       .then((handled) => {
         if (handled) {
-          setReason(undefined);
+          clearReason();
           setAuthenticated(true);
         }
       })
@@ -67,7 +66,7 @@ function useSessionEvents(
         setAuthError(safeAuthErrorMessage(cause));
       });
     return unsubscribe;
-  }, [markSignedOut, setAuthError, setAuthenticated, setReason]);
+  }, [clearReason, endSession, setAuthError, setAuthenticated]);
 }
 
 interface SignedInIdentity {
@@ -177,17 +176,33 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
     setAuthenticated(false);
     setUser(undefined);
   }, []);
-  useSessionEvents(markSignedOut, setSessionExpiredReason, setAuthenticated, setAuthError);
   const [attempt, setAttempt] = useState(0);
+  const retrySession = useCallback((): void => {
+    setAttempt((current) => current + 1);
+  }, []);
+  const endSession = useCallback(
+    (reason: SessionExpiredReason): void => {
+      setApiSessionSubject(undefined);
+      if (reason === 'account_changed') {
+        setUser(undefined);
+        retrySession();
+        return;
+      }
+      setSessionExpiredReason(reason);
+      markSignedOut();
+    },
+    [markSignedOut, retrySession],
+  );
+  const clearReason = useCallback((): void => {
+    setSessionExpiredReason(undefined);
+  }, []);
+  useSessionEvents(endSession, clearReason, setAuthenticated, setAuthError);
   const { signInSession, sessionUnavailable } = useSignInSession(
     authenticated,
     attempt,
     setAuthError,
   );
   const userUnavailable = useCurrentUser(authenticated, attempt, setUser);
-  const retrySession = useCallback((): void => {
-    setAttempt((current) => current + 1);
-  }, []);
   const partition =
     localData.state.status === 'ready' &&
     localData.state.partition.subject === user?.id &&

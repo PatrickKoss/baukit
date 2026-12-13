@@ -128,6 +128,36 @@ crates and packages your product uses.
 
     The platform ships none of these kinds. Read each policy and delete what you did not create yourself.
     Then reconcile the objects that platform Flux applies in that namespace.
+27. `baukit/no-text-instant-order` fails on `<`, `>` and `localeCompare` between two timestamp texts,
+    unless both are fields of one record or the file that declares the field fills it with
+    `toISOString()`. Use
+    `compareInstants` from `@baukit/localization-core`. It throws `RangeError` for a text that is not a
+    timestamp, so check untrusted text before the call.
+28. In mobile apps `baukit/no-missing-hermes-api` fails on a call to an API that Hermes lacks, and
+    `baukit/secure-store-key` fails on a key that SecureStore rejects. Each finding throws on a device and
+    passes in Jest. Replace `signal.throwIfAborted()` with a check of `signal.aborted`, and
+    `rows.toSorted()` with `[...rows].sort()`. For `Intl.PluralRules` and `Intl.RelativeTimeFormat`, load a
+    polyfill or fall back where the class is missing. The
+    [eslint-config README](../../typescript/packages/eslint-config/README.md) lists what the rules accept.
+29. `SilentTokenBroker`, `SilentTokenError` and `completeSilentTokenCallback` are gone from
+    `@baukit/auth-web`. Use `BrowserSessionClient`, and delete the callback page of the broker.
+30. `PurchaseFlow.signOut()` in `@baukit/purchases-core` resolves after the store calls before it, also
+    after an open purchase sheet. Do not make the user wait for it. The state of the flow still changes at
+    once. `identify()` and `signOut()` reject with the new code `timeout` when the store does not answer
+    within 30 seconds. Add the code to each `switch` over `PurchaseErrorCode`. Do not call `identify()`
+    again after it, because the flow goes on by itself when the store answers.
+31. In a mobile app with sign-in whose web build has no separate web app, a login returned to the start
+    page instead of the page in `returnTo`. Take `sign-in-return.ts`, `sign-in/port.ts`,
+    `sign-in/browser-client.ts`, `auth.ts`, `auth-feedback.ts` and `web-sign-in-return.test.tsx` from
+    `mobile/src` of the auth template, and the `rememberSignInReturn` call from
+    `mobile/app/(auth)/sign-in.tsx`. `signIn()` now resolves with `{ status: 'redirecting' }` when the page
+    leaves for the provider. It was `cancelled`. The route waits in `sessionStorage`, so add its key
+    `<product>.return-route` to your own list of browser storage keys if you keep one.
+32. `BrowserSessionClient` ends the old account's session in a tab with the new reason `account_changed`
+    when another tab signs in as another account. Without a change, the app treats it as a sign-out and a
+    reload shows the new account. To switch at once, take `useSessionEvents`, `endSession`
+    and `clearReason` from `web/src/auth-session.ts` of the auth template. Add
+    the reason to each `switch` over `SessionExpiredReason`, and pass it to `useSessionPersistence`.
 
 ## Upgrading 0.34 to the next release
 
