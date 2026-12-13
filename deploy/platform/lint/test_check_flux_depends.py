@@ -50,9 +50,7 @@ class CheckFluxDependsTest(unittest.TestCase):
     def test_an_entry_names_its_own_namespace_unless_it_sets_one(self) -> None:
         base = flux("base", namespace="platform")
         self.assertEqual(self.check([flux("apps", "name: base"), base])[0], 1)
-        self.assertEqual(
-            self.check([flux("apps", "name: base, namespace: platform"), base])[0], 0
-        )
+        self.assertEqual(self.check([flux("apps", "name: base, namespace: platform"), base])[0], 0)
 
     def test_a_release_does_not_satisfy_a_kustomization(self) -> None:
         status, errors = self.check([flux("apps", "name: db"), flux("db", kind="HelmRelease")])
