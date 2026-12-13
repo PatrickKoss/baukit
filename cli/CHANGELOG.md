@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- The `rust-raw-net-client` finding names `baukit_egress::GuardedGrpcChannel` for gRPC over TCP. The note alone changed.
 - `baukit keys new FILE` puts a new root key into a SOPS file and moves the current one to `previous`. Another run before the merge changes nothing. `baukit keys status FILE` shows the age of the root keys and whether the previous one may go. `docs/runbooks/app/root-key.md` covers a planned change, a leak, a restore and a lost root key.
 - Breaking: new products seal browser sessions with data keys in PostgreSQL. `data_keys.root_key` replaces `auth.browser_session.credential_keys`, the API and the worker rotate the keys, and `POST /admin/keys/rotate` starts a rotation early. The route records each request as `config_changed` in the audit log. See `docs/migrations/managed-data-keys.md`.
 - Breaking: new products hash erased subjects and idempotency keys with the data key ring `erasure_hashes`. `auth.erasure_hash_key` and `<PREFIX>__AUTH__ERASURE_HASH_KEY` are gone, and `POST /admin/keys/rotate` rotates the ring on request. Migration `0025` fails while erasures hashed with the old secret exist. See `docs/migrations/managed-data-keys.md`.
