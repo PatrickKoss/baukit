@@ -128,6 +128,20 @@ crates and packages your product uses.
 
     The platform ships none of these kinds. Read each policy and delete what you did not create yourself.
     Then reconcile the objects that platform Flux applies in that namespace.
+27. Platform operators: copy `network-policy.yaml`, the patch that deletes the NetworkPolicies of
+    `flux bootstrap` and the two `--concurrent` patches of `deploy/platform/components/flux-lockdown` into `flux-system/` of your GitOps repository. Before
+    you apply the policies, add one of your own for each Git server, registry or bucket on a private
+    address or a port other than 22 and 443, and for a Flux Receiver you expose. Otherwise Flux stops
+    fetching from it. "Flux network policies" in `deploy/platform/README.md` has the details.
+28. Platform operators: name the receiver of the `Watchdog` alert `heartbeat` in your
+    `alertmanager-routing` Secret and send it at least every minute. `BaukitAlertmanagerNotDelivering`
+    reads that receiver's metrics.
+29. Products: a tenant `Certificate` may name only hosts of your product Gateway and Services of your
+    namespace. List yours with `kubectl get certificates -n <namespace>` and compare `dnsNames` with the
+    listeners of Gateway `traefik/<namespace>`. Ask the platform operator for a listener when a host is
+    missing. cert-manager also creates a `Certificate` for an annotated Ingress, and the same rule applies.
+30. Products: label the pod template of a build or browser workload that fills its memory limit on
+    purpose with `baukit.dev/memory-alerts: "off"`.
 
 ## Upgrading 0.34 to the next release
 
