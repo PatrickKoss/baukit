@@ -4,7 +4,7 @@
 \* Guards: typescript/packages/auth-native
 \* Guards: typescript/packages/purchases-core
 \* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `IF Design = "fixed" THEN s ELSE lastSel` -> `IF Design = "fixed" THEN lastSel ELSE lastSel`
-\* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `IF Design = "fixed" /\ owner[v] # a` -> `IF Design = "fixed" /\ FALSE`
+\* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `Design = "fixed" => i = 1 /\ Allowed` -> `Design = "fixed" => Allowed`
 \* Synced: 0b4fc4e2845445dd7c3bb10fd8ef0e25a8080240
 (* One device, several tabs sharing a session token, a lifecycle in the tab
    under test, per-subject partitions with an outbox, and server-side erasure.
