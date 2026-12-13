@@ -34,6 +34,12 @@ class KyvernoInstallTest(unittest.TestCase):
         self.assertFalse(self.spec.get("uninstall", {}).get("disableHooks", False))
         self.assertTrue(self.spec["values"].get("webhooksCleanup", {}).get("enabled", True))
 
+    def test_background_scans_run_on_at_most_two_cores(self) -> None:
+        controller = self.spec["values"]["reportsController"]
+        env = {entry["name"]: entry.get("value") for entry in controller.get("extraEnvVars", [])}
+        self.assertEqual(env.get("GOMAXPROCS"), "2")
+        self.assertNotIn("cpu", controller["resources"]["limits"])
+
     def test_legacy_check_deadline_covers_a_slow_pull_and_fits_the_timeout(self) -> None:
         deadline = self.spec["values"]["upgrade"]["legacyPolicyCheck"]["activeDeadlineSeconds"]
         timeout = DURATION.match(self.spec["timeout"])

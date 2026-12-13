@@ -18,6 +18,14 @@ kube-apiserver-arg:
   - audit-log-maxsize=100
   - audit-webhook-config-file=/etc/baukit/k3s/audit-webhook.yaml
   - audit-webhook-batch-max-wait=5s
+# A node's /24 pod range has 254 addresses, and a stopped pod holds its address for a while.
+# Setting eviction-hard replaces every kubelet and k3s default, so it names each signal. Image garbage
+# collection starts before imagefs reaches its eviction threshold.
+kubelet-arg:
+  - max-pods=200
+  - eviction-hard=memory.available<500Mi,nodefs.available<10%,nodefs.inodesFree<5%,imagefs.available<15%,imagefs.inodesFree<5%
+  - image-gc-high-threshold=80
+  - image-gc-low-threshold=70
 etcd-snapshot-schedule-cron: "0 */6 * * *"
 etcd-snapshot-retention: 28
 etcd-snapshot-compress: true

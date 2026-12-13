@@ -173,6 +173,11 @@ spec:
         minAvailable: null
         maxUnavailable: 1
         unhealthyPodEvictionPolicy: AlwaysAllow
+      # A scan otherwise runs on every core of the node. The platform sets no CPU limits
+      # (require-memory-limit-equals-request), so the Go scheduler gets the cap.
+      extraEnvVars:
+        - name: GOMAXPROCS
+          value: "2"
       resources:
         requests:
           cpu: 25m
