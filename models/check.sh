@@ -6,6 +6,7 @@
 # Other .cfg files (for example residual/*.cfg and <Name>Trace.cfg) are not run.
 # lib/ (shared trace modules) and smoke/ (the trace-check smoke spec) hold no
 # models; models/trace-check.sh runs the trace specs.
+# A run that stops at a violation is short, so it skips the optimizing compiler.
 # Usage: models/check.sh [Name ...]
 set -eu
 
@@ -16,6 +17,8 @@ if [ ! -f "$jar" ]; then
     exit 1
 fi
 workers=${TLC_WORKERS:-4}
+full_jit=4
+quick_jit=1
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT INT TERM
 failures=0
@@ -25,10 +28,11 @@ run_tlc() {
     dir=$1
     spec=$2
     cfg=$3
+    jit=$4
     log="$scratch/$spec-$(basename "$cfg" .cfg).log"
     (
         cd "$dir"
-        java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers "$workers" -deadlock \
+        java -XX:TieredStopAtLevel="$jit" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers "$workers" -deadlock \
             -cleanup -metadir "$scratch/states-$(basename "$cfg" .cfg)" \
             -config "$cfg" "$spec.tla"
     ) >"$log" 2>&1 || true
@@ -44,7 +48,9 @@ check() {
     spec=$2
     cfg=$3
     expect=$4
-    log=$(run_tlc "$dir" "$spec" "$cfg")
+    jit=$full_jit
+    [ "$expect" = pass ] || jit=$quick_jit
+    log=$(run_tlc "$dir" "$spec" "$cfg" "$jit")
     if [ "$expect" = pass ] && grep -q 'No error has been found' "$log"; then
         printf 'ok    %s/%s: %s\n' "$spec" "$cfg" "$(summary "$log")"
         passed=$((passed + 1))
