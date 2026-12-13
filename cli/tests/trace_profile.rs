@@ -225,7 +225,7 @@ fn the_stack_config_checks_traces_in_global_teardown() -> Result<()> {
     ensure!(config.contains("testMatch: '*.spec.ts'"));
     ensure!(root.join("web/e2e/stack/trace-check.ts").is_file());
     let vitest = fs::read_to_string(root.join("web/vitest.config.ts"))?;
-    ensure!(vitest.contains("'e2e/{explore,stack}/*.test.ts'"));
+    ensure!(vitest.contains("'e2e/stack/*.test.ts'"));
 
     let client_only = tempfile::tempdir()?;
     let root = generate_new(&options(

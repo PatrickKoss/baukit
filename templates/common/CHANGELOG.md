@@ -17,6 +17,7 @@
 - The theme check reads the required registration fields from the user profile of the realm and checks that each one has the mark and an accessible name. It expected exactly six fields before.
 - The theme check names the missing directory and where to copy it from when `keycloak/themes/baukit-accessible-test` is gone.
 - The wrong-password check waits for the answer of Keycloak. It looked at the old page before and failed now and then.
+- `scripts/test-keycloak-theme-patches.sh` removes the fixed `KC_HOSTNAME` of `compose.yaml` for its run on a free port. The login form posted to the port of the dev stack before.
 - Text on a brand color in the sign-in theme is black or white, whichever has more contrast, and never below 4.5:1. Copy `theme-preferences.js` of `baukit-accessible`.
 {% endif %}{% if context.worker %}- `backend/tests/replay.rs` records with `CapturedClock` and checks that a server timestamp replays to the same value.
 {% endif %}{% if context.mobile %}- Breaking: `LAB_REALM` in `mobile/src/product.ts` names the realm the lab API trusts, and `mobile/app.config.ts` passes it as `labRealm`. Change it when the product shares a realm with others.

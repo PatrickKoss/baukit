@@ -174,9 +174,6 @@ spec:
         tag: "v1.20.0@sha256:f54e3cc106fadb1a615d0ec11c42f741f51d3580a5f70dfbe7bd7ec58864ef03"
       extraArgs:
         autoMemLimitRatio: "0.8"
-      extraEnvVars:
-        - name: GODEBUG
-          value: memprofilerate=0
       replicas: 1
       podDisruptionBudget:
         enabled: true
@@ -186,6 +183,8 @@ spec:
       # A scan otherwise runs on every core of the node. The platform sets no CPU limits
       # (require-memory-limit-equals-request), so the Go scheduler gets the cap.
       extraEnvVars:
+        - name: GODEBUG
+          value: memprofilerate=0
         - name: GOMAXPROCS
           value: "2"
       resources:

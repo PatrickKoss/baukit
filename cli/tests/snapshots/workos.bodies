@@ -15122,7 +15122,7 @@ class NoteTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 1807 scripts/test-keycloak-theme-patches.sh
+=== 1906 scripts/test-keycloak-theme-patches.sh
 #!/bin/sh
 set -eu
 
@@ -15136,6 +15136,9 @@ theme_compose=$(mktemp)
 cat > "$theme_compose" <<'YAML'
 services:
   keycloak:
+    environment:
+      KC_HOSTNAME: !reset null
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: !reset null
     ports: !override
       - "127.0.0.1::8080"
 YAML

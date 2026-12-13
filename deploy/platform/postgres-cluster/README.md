@@ -106,6 +106,10 @@ chart's surge of one pod:
 | Sum, limit 30 | 30 | 30 | 30 |
 | Of these with the certificate login, limit 13 | 0 | 7 | 13 |
 
+A product without a worker runs `maintenance.enabled` instead. Its daily Job opens one direct
+connection, so that release needs at most 19, and 25 while it replaces a release with a worker.
+A release with both needs 31 and fails the check.
+
 `lint/connection_budget.py` computes the sums from a rendered release and the
 built database component. The platform's lint runs it on the defaults. Run it on
 your own release when you set the pool, the surge, the replicas or the canary, and
