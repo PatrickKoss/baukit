@@ -11,6 +11,8 @@ crates and packages your product uses.
    the gate step `deploy-config`.
 2. `ApiError::rate_limited` takes the wait it sends as `Retry-After`. See
    [rate-limited-retry-after.md](rate-limited-retry-after.md).
+3. `baukit check patterns` fails on a `_` arm that hides an open circuit breaker. See
+   [egress-error-arms.md](egress-error-arms.md).
 
 ## Upgrading 0.44 to the next release
 
