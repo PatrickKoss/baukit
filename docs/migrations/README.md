@@ -9,6 +9,8 @@ crates and packages your product uses.
    PostgreSQL or Redis it needs or with a local one. `ServiceInfo::log_startup` takes the whole
    `BaukitConfig`. See [startup-configuration-checks.md](startup-configuration-checks.md), which also adds
    the gate step `deploy-config`.
+2. Optional, for mobile apps with sign-in: bind profile deletion, sign-out, store, push and analytics to
+   the account they belong to. See [account-session.md](account-session.md).
 
 ## Upgrading 0.44 to the next release
 

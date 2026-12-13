@@ -166,7 +166,7 @@ Suite subjects have the form `{identity_domain}|{claim}`. Build them from the au
 
 ## Sell plans on mobile
 
-`@baukit/purchases-core` runs a store purchase flow in a mobile app. `PurchaseFlow` takes a `PurchasesPort` and a backend from `createAccountPlanBackend`. It never trusts the store receipt for access. After a purchase, the flow waits for the hub's refreshed ticket to show the entitlement. `@baukit/purchases-revenuecat` implements the port on `react-native-purchases`. Use `createNoopPurchasesPort()` for builds without a store key.
+`@baukit/purchases-core` runs a store purchase flow in a mobile app. `PurchaseFlow` takes a `PurchasesPort` and a backend from `createAccountPlanBackend`. It never trusts the store receipt for access. After a purchase, the flow waits for the hub's refreshed ticket to show the entitlement. `@baukit/purchases-revenuecat` implements the port on `react-native-purchases`. Use `createNoopPurchasesPort()` for builds without a store key. In an app with sign-in, use `PurchaseSession`. It identifies the store with the account that started last, also when accounts change during a request.
 
 The backend side of the account plan is the "Serve the account plan" section of the [platform receiver contract](../platform/platform-receiver.md#serve-the-account-plan).
 
