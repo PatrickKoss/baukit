@@ -82,6 +82,7 @@ pub use router::{
     BROWSER_SESSION_HEADER, BROWSER_SESSION_PATH_PREFIX, BrowserSessionError, BrowserSessionState,
     router,
 };
+pub(crate) use store::purges;
 pub use store::{erase_subject_browser_sessions, purge_browser_sessions};
 pub use trace::{SessionTrace, SessionTraceError};
 

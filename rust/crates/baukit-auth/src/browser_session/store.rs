@@ -1,9 +1,10 @@
 use std::fmt;
 
+use baukit_core::maintenance::{PURGE_BATCH, PurgeBatch, Purges, cutoff};
 use baukit_credential_vault::managed::{
     KeyRingStore, ManagedKeys, PostgresKeyRingStore, RingName, RowWriteError,
 };
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use sqlx::{Acquire as _, PgExecutor, PgPool, Postgres, Transaction};
 use uuid::Uuid;
@@ -12,6 +13,9 @@ use super::crypto::SealedTokens;
 
 /// The foreign key of the sealed tokens to their data key.
 const FOREIGN_KEY: &str = "baukit_auth_browser_sessions_data_key";
+
+/// How long an ended session family still detects the reuse of its cookies.
+const ENDED_SESSION_RETENTION: SignedDuration = SignedDuration::from_hours(24);
 
 /// One row of `baukit_auth_browser_sessions`.
 /// Debug output redacts the secret hash and the sealed tokens.
@@ -374,6 +378,19 @@ where
     .await?
     .rows_affected();
     Ok(deleted)
+}
+
+pub(crate) fn purges(pool: &PgPool) -> Purges {
+    let pool = pool.clone();
+    Purges::new().with("baukit_auth_browser_sessions", move |now| {
+        let pool = pool.clone();
+        async move {
+            let before = cutoff(now, ENDED_SESSION_RETENTION);
+            purge_browser_sessions(&pool, before, PURGE_BATCH)
+                .await
+                .map(|deleted| PurgeBatch::of(deleted, PURGE_BATCH))
+        }
+    })
 }
 
 /// Deletes every browser session of one subject.

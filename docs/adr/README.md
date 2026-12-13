@@ -91,3 +91,4 @@ noticing. It is a candidate for a new check or for the `Proposed` status.
 | 0040 | [Every OAuth client authenticates through one configurable type named after the standard methods](0040-oauth-client-authentication.md) | Accepted |
 | 0041 | [PostgreSQL and Redis logins are separate from the URL and open connections survive a rotation](0041-database-and-redis-credentials.md) | Accepted |
 | 0042 | [Data keys live in PostgreSQL, rotate in the application and are wrapped by one root key](0042-managed-data-keys.md) | Accepted |
+| 0043 | [Each crate exports its purges, and one run per product executes them](0043-maintenance-purges.md) | Accepted |

@@ -1,5 +1,6 @@
 use super::inbox_trace::pre_read_outcome;
 use super::*;
+use baukit_core::maintenance::{PURGE_BATCH, PurgeBatch, Purges, cutoff};
 use baukit_trace::{always, reachable};
 use jiff_sqlx::ToSqlx;
 use sqlx::{PgConnection, PgPool};
@@ -10,6 +11,26 @@ pub const PLATFORM_MIGRATION_SQL: &str = include_str!("../../migrations/004_plat
 const RECEIPT_HASH_SQL: &str = "SELECT body_hash FROM platform_inbound_receipts WHERE event_id=$1";
 const PURGE_SQL: &str = "DELETE FROM platform_inbound_receipts WHERE event_id IN (SELECT event_id FROM platform_inbound_receipts WHERE received_at < $1 ORDER BY received_at,event_id LIMIT $2 FOR UPDATE SKIP LOCKED)";
 const PURGE_RETURNING_SQL: &str = "DELETE FROM platform_inbound_receipts WHERE event_id IN (SELECT event_id FROM platform_inbound_receipts WHERE received_at < $1 ORDER BY received_at,event_id LIMIT $2 FOR UPDATE SKIP LOCKED) RETURNING event_id";
+
+/// The sender may redeliver an event for up to 30 days.
+const RECEIPT_RETENTION: jiff::SignedDuration = jiff::SignedDuration::from_hours(30 * 24);
+
+/// The purge of `platform_inbound_receipts` for the maintenance run.
+///
+/// It deletes receipts 30 days after they arrived.
+#[must_use]
+pub fn purges(pool: &PgPool) -> Purges {
+    let inbox = PostgresPlatformInbox::new(pool.clone());
+    Purges::new().with("platform_inbound_receipts", move |now| {
+        let inbox = inbox.clone();
+        async move {
+            inbox
+                .purge_received_before(cutoff(now, RECEIPT_RETENTION), PURGE_BATCH.get())
+                .await
+                .map(|deleted| PurgeBatch::of(deleted, PURGE_BATCH))
+        }
+    })
+}
 
 #[derive(Clone)]
 pub struct PostgresPlatformInbox {

@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `purges` lists the purges of finished operations and expired export parts for the maintenance run. A pending operation stays.
 - Breaking: `ValidationError::IdentifierNul` is new. An identifier with a NUL character answers 422 `request_invalid`. Before, it reached the product's database lookup, which failed.
 
 ## [0.44.0] - 2026-12-12

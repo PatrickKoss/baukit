@@ -113,6 +113,7 @@ pub use key_set_cache::{KeyLookupError, KeySet, KeySetCache, KeySource};
 #[cfg(feature = "sqlx-postgres")]
 pub use postgres::{
     PostgresApiTokenStore, erase_owner_api_tokens, insert_api_token, purge_inactive_api_tokens,
+    purges,
 };
 pub use provider_verifier::ProviderVerifier;
 pub use providers::{

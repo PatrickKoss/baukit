@@ -4,6 +4,7 @@ All notable changes to `baukit-integrations` are documented here.
 
 ## [Unreleased]
 
+- `oauth_state::postgres::purges` lists the purges of `oauth_states` and `oauth_states_used` for the maintenance run.
 - Breaking: `OAuthStateError::InvalidInput` is new. `start` and `start_at` return it for a `user`, `provider` or `redirect` with a NUL character instead of a store error.
 
 ## [0.44.0] - 2026-12-12

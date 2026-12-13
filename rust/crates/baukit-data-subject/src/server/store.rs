@@ -1,6 +1,9 @@
 pub(super) mod worker;
 
-use baukit_core::clock::{Clock, SystemClock};
+use baukit_core::{
+    clock::{Clock, SystemClock},
+    maintenance::{PURGE_BATCH, PurgeBatch, Purges},
+};
 use jiff_sqlx::ToSqlx;
 use std::sync::Arc;
 
@@ -294,29 +297,74 @@ impl<D, X, A, C: Clock> PostgresDataSubjectStore<D, X, A, C> {
             return Err(DataSubjectError::Configuration);
         }
         let mut transaction = self.pool.begin().await?;
-        // Execution takes the job lock before the operation lock too.
-        let ids: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM data_subject_operations WHERE purge_after < $1 AND status <> 'pending' ORDER BY purge_after, id LIMIT $2")
-            .bind(now.to_sqlx()).bind(i64::from(batch_size)).fetch_all(&mut *transaction).await?;
-        let locked_jobs: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM job_outbox WHERE job_type = ANY($1) AND idempotency_key = ANY($2) ORDER BY id FOR UPDATE")
-            .bind(vec![ERASURE_JOB_TYPE, EXPORT_JOB_TYPE, FINALIZATION_JOB_TYPE]).bind(ids.iter().map(ToString::to_string).collect::<Vec<_>>())
-            .fetch_all(&mut *transaction).await?;
-        sqlx::query("DELETE FROM job_outbox WHERE id = ANY($1)")
-            .bind(locked_jobs)
-            .execute(&mut *transaction)
-            .await?;
-        let count = sqlx::query(
-            "DELETE FROM data_subject_operations WHERE id = ANY($1) AND purge_after < $2 AND status <> 'pending'",
-        )
-        .bind(ids)
-        .bind(now.to_sqlx())
-        .execute(&mut *transaction)
-        .await?
-        .rows_affected();
-        sqlx::query("DELETE FROM data_subject_export_parts WHERE (operation_id, part_number) IN (SELECT operation_id, part_number FROM data_subject_export_parts WHERE expires_at <= $1 ORDER BY expires_at, operation_id, part_number LIMIT $2 FOR UPDATE SKIP LOCKED)")
-            .bind(now.to_sqlx()).bind(i64::from(batch_size)).execute(&mut *transaction).await?;
+        let count = purge_operations(&mut transaction, now, batch_size).await?;
+        purge_export_parts(&mut transaction, now, batch_size).await?;
         transaction.commit().await?;
         Ok(count)
     }
+}
+
+/// The purges of `data_subject_export_parts` and `data_subject_operations` for the maintenance
+/// run. A pending operation is never purged, so an unfinished erasure keeps its row and its job.
+#[must_use]
+pub fn purges(pool: &PgPool) -> Purges {
+    let parts = pool.clone();
+    let operations = pool.clone();
+    Purges::new()
+        .with("data_subject_export_parts", move |now| {
+            let pool = parts.clone();
+            async move {
+                let mut transaction = pool.begin().await?;
+                let deleted = purge_export_parts(&mut transaction, now, PURGE_BATCH.get()).await?;
+                transaction.commit().await?;
+                Ok::<_, sqlx::Error>(PurgeBatch::of(deleted, PURGE_BATCH))
+            }
+        })
+        .with("data_subject_operations", move |now| {
+            let pool = operations.clone();
+            async move {
+                let mut transaction = pool.begin().await?;
+                let deleted = purge_operations(&mut transaction, now, PURGE_BATCH.get()).await?;
+                transaction.commit().await?;
+                Ok::<_, sqlx::Error>(PurgeBatch::of(deleted, PURGE_BATCH))
+            }
+        })
+}
+
+/// Takes the job locks before the operation locks, like execution does.
+async fn purge_operations(
+    connection: &mut PgConnection,
+    now: Timestamp,
+    batch_size: u32,
+) -> Result<u64, sqlx::Error> {
+    let ids: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM data_subject_operations WHERE purge_after < $1 AND status <> 'pending' ORDER BY purge_after, id LIMIT $2")
+        .bind(now.to_sqlx()).bind(i64::from(batch_size)).fetch_all(&mut *connection).await?;
+    let locked_jobs: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM job_outbox WHERE job_type = ANY($1) AND idempotency_key = ANY($2) ORDER BY id FOR UPDATE")
+        .bind(vec![ERASURE_JOB_TYPE, EXPORT_JOB_TYPE, FINALIZATION_JOB_TYPE]).bind(ids.iter().map(ToString::to_string).collect::<Vec<_>>())
+        .fetch_all(&mut *connection).await?;
+    sqlx::query("DELETE FROM job_outbox WHERE id = ANY($1)")
+        .bind(locked_jobs)
+        .execute(&mut *connection)
+        .await?;
+    let deleted = sqlx::query(
+        "DELETE FROM data_subject_operations WHERE id = ANY($1) AND purge_after < $2 AND status <> 'pending'",
+    )
+    .bind(ids)
+    .bind(now.to_sqlx())
+    .execute(connection)
+    .await?
+    .rows_affected();
+    Ok(deleted)
+}
+
+async fn purge_export_parts(
+    connection: &mut PgConnection,
+    now: Timestamp,
+    batch_size: u32,
+) -> Result<u64, sqlx::Error> {
+    let deleted = sqlx::query("DELETE FROM data_subject_export_parts WHERE (operation_id, part_number) IN (SELECT operation_id, part_number FROM data_subject_export_parts WHERE expires_at <= $1 ORDER BY expires_at, operation_id, part_number LIMIT $2 FOR UPDATE SKIP LOCKED)")
+        .bind(now.to_sqlx()).bind(i64::from(batch_size)).execute(connection).await?.rows_affected();
+    Ok(deleted)
 }
 
 pub(super) async fn load_for_execution(

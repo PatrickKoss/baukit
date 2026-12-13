@@ -26,7 +26,8 @@ use std::{
     num::NonZeroU32,
 };
 
-use jiff::Timestamp;
+use baukit_core::maintenance::{PURGE_BATCH, PurgeBatch as MaintenanceBatch, Purges, cutoff};
+use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::ToSqlx;
 use sqlx::{PgPool, Postgres, Row as _, Transaction};
 use thiserror::Error;
@@ -240,6 +241,33 @@ pub(crate) async fn purge_tombstones_with(
     Ok(report)
 }
 
+/// The purges of `tables` for the maintenance run.
+///
+/// Each table keeps its tombstones for `retention`, and every batch raises the purge horizons of
+/// the owners it touched. The slice order is the delete order: put children before parents.
+#[must_use]
+pub fn tombstone_purges(
+    pool: &PgPool,
+    tables: &'static [TombstoneTable],
+    retention: SignedDuration,
+) -> Purges {
+    tables.iter().fold(Purges::new(), |purges, table| {
+        let pool = pool.clone();
+        purges.with(table.name, move |now| {
+            let pool = pool.clone();
+            async move {
+                let before = cutoff(now, retention);
+                let trace = crate::trace::Tracer::none();
+                let batch = purge_committed(&pool, table, before, PURGE_BATCH, &trace).await?;
+                Ok::<_, PurgeError>(MaintenanceBatch {
+                    deleted: batch.deleted,
+                    more: batch.may_have_more(PURGE_BATCH),
+                })
+            }
+        })
+    })
+}
+
 /// Reads the owner's purge horizon. `None` means nothing was purged.
 ///
 /// # Errors
@@ -297,16 +325,27 @@ async fn drain_table(
 ) -> Result<u64, PurgeError> {
     let mut deleted = 0_u64;
     loop {
-        let mut transaction = pool.begin().await?;
-        let (batch, purged) = purge_batch_rows(&mut transaction, table, cutoff, limit).await?;
-        let horizons = trace.horizons(&mut transaction, &purged).await?;
-        transaction.commit().await?;
-        trace.committed(&purged, horizons).await;
+        let batch = purge_committed(pool, table, cutoff, limit, trace).await?;
         deleted = deleted.saturating_add(batch.deleted);
         if !batch.may_have_more(limit) {
             return Ok(deleted);
         }
     }
+}
+
+async fn purge_committed(
+    pool: &PgPool,
+    table: &TombstoneTable,
+    cutoff: Timestamp,
+    limit: NonZeroU32,
+    trace: &crate::trace::Tracer,
+) -> Result<PurgeBatch, PurgeError> {
+    let mut transaction = pool.begin().await?;
+    let (batch, purged) = purge_batch_rows(&mut transaction, table, cutoff, limit).await?;
+    let horizons = trace.horizons(&mut transaction, &purged).await?;
+    transaction.commit().await?;
+    trace.committed(&purged, horizons).await;
+    Ok(batch)
 }
 
 async fn select_candidates(

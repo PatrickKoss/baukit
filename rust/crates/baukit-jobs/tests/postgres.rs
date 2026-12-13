@@ -476,6 +476,44 @@ async fn postgres_terminal_cleanup_uses_independent_cutoffs_and_preserves_active
 
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
+async fn the_maintenance_purge_keeps_failed_running_and_recent_jobs() -> Result<(), Box<dyn Error>>
+{
+    let (fixture, pool, store) = fixture().await?;
+    let now = Timestamp::now();
+    let old = now - SignedDuration::from_hours(24 * 31);
+    let recent = now - SignedDuration::from_hours(24 * 29);
+    let succeeded = terminal_job(&store, &pool, "purge.succeeded", "succeeded", old).await?;
+    let cancelled = terminal_job(&store, &pool, "purge.cancelled", "cancelled", old).await?;
+    let failed = terminal_job(&store, &pool, "purge.failed", "failed", old).await?;
+    let finished_recently =
+        terminal_job(&store, &pool, "purge.recent", "succeeded", recent).await?;
+    let mut abandoned = NewJob::new("purge.running", json!({}), 3);
+    abandoned.created_at = old;
+    abandoned.run_after = old;
+    let running = store.enqueue(abandoned).await?.job.id;
+    store
+        .claim("worker", &["purge.running"], old, Duration::from_secs(1))
+        .await?
+        .ok_or("the running job was not claimed")?;
+
+    let purges = store.purges();
+    let purge = purges.iter().next().ok_or("job_outbox has no purge")?;
+    let batch = purge.batch(now).await.map_err(|error| error.to_string())?;
+
+    assert_eq!((batch.deleted, batch.more), (2, false));
+    for deleted in [succeeded, cancelled] {
+        assert!(!job_exists(&pool, deleted).await?);
+    }
+    for kept in [failed, finished_recently, running] {
+        assert!(job_exists(&pool, kept).await?);
+    }
+    pool.close().await;
+    drop(fixture);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
 async fn postgres_terminal_cleanup_retains_kinds_in_every_terminal_status()
 -> Result<(), Box<dyn Error>> {
     let (fixture, pool, store) = fixture().await?;

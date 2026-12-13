@@ -3004,6 +3004,62 @@
           ],
           "title": "Audit chain verifications (24h)",
           "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "description": "Rows that the daily maintenance run deleted, and purges that did not succeed. A product without a worker purges in a CronJob, which nothing scrapes.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "unit": "short",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 157
+          },
+          "id": 72,
+          "options": {
+            "legend": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "targets": [
+            {
+              "editorMode": "code",
+              "expr": "sum by (table) (increase(maintenance_deleted_rows_total{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"}[24h]))",
+              "legendFormat": "{{table}} rows",
+              "range": true,
+              "refId": "A"
+            },
+            {
+              "editorMode": "code",
+              "expr": "sum by (table, outcome) (increase(maintenance_purges_total{product=~\"$product\", service=~\"$service\", environment=~\"$environment\", outcome!=\"success\"}[24h]))",
+              "legendFormat": "{{table}} {{outcome}}",
+              "range": true,
+              "refId": "B"
+            }
+          ],
+          "title": "Maintenance purges (24h)",
+          "type": "timeseries"
         }
       ],
       "title": "Privacy and audit",

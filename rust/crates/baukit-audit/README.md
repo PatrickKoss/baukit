@@ -174,5 +174,6 @@ payload on time.
 `AuditMaintenanceJob` is a `baukit-jobs` handler for the daily `audit.maintenance` job. It verifies
 first and applies retention second, so retention never deletes rows before a break in them is
 counted. Register it with `WorkerRunner::with_recurring(job.recurring())` and call
-`enqueue_initial` at worker start. The `BaukitAuditChainBroken` alert fires on the gauge. Its runbook
+`enqueue_initial` at worker start. A product with a `baukit_ops::maintenance::Maintenance` run merges
+`baukit_audit::purges(log, policy)` into it instead, which does the same work. The `BaukitAuditChainBroken` alert fires on the gauge. Its runbook
 is `docs/runbooks/app/audit-chain-broken.md`.
