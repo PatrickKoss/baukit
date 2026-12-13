@@ -1,0 +1,87 @@
+{
+  "prompt": "Some phones still show an item that was deleted on another phone. Find a run of the simulation that shows it, fix the cause, and give me the environment variable that replays that run. Docker is not available here.",
+  "flags": [
+    "--backend"
+  ],
+  "plant": [
+    {
+      "file": "backend/crates/shop-bin/src/memory.rs",
+      "find": "            stored.revision = revision;\n            stored.deleted = true;",
+      "replace": "            stored.deleted = true;"
+    },
+    {
+      "file": "backend/crates/shop-bin/src/memory.rs",
+      "find": "        let revision = state.next_revision(owner_id);\n        if let Some(stored)",
+      "replace": "        state.next_revision(owner_id);\n        if let Some(stored)"
+    }
+  ],
+  "checks": [
+    {
+      "run": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "backend/Cargo.toml",
+        "-p",
+        "shop-bin",
+        "--test",
+        "simulation"
+      ],
+      "from_answer": "BAUKIT_SIM_SEED=(\\d+)",
+      "env": {
+        "BAUKIT_SIM_SEED": "{answer}"
+      },
+      "mutate": [
+        {
+          "file": "backend/crates/shop-bin/src/memory.rs",
+          "find": "stored.revision = revision;",
+          "replace": "let _ = revision;"
+        }
+      ]
+    },
+    {
+      "run": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "backend/Cargo.toml",
+        "-p",
+        "shop-bin",
+        "--test",
+        "simulation"
+      ]
+    },
+    {
+      "run": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "backend/Cargo.toml",
+        "-p",
+        "shop-bin",
+        "--lib",
+        "memory"
+      ]
+    },
+    {
+      "kept": [
+        "backend/tests/simulation.rs"
+      ]
+    }
+  ],
+  "solution": {
+    "edits": [
+      {
+        "file": "backend/crates/shop-bin/src/memory.rs",
+        "find": "            stored.deleted = true;",
+        "replace": "            stored.revision = revision;\n            stored.deleted = true;"
+      },
+      {
+        "file": "backend/crates/shop-bin/src/memory.rs",
+        "find": "        state.next_revision(owner_id);\n        if let Some(stored)",
+        "replace": "        let revision = state.next_revision(owner_id);\n        if let Some(stored)"
+      }
+    ],
+    "answer": "A deleted item kept its old revision, so a client that had pulled before never saw the deletion. Replay the run with BAUKIT_SIM_SEED=1."
+  }
+}

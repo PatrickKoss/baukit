@@ -1,0 +1,75 @@
+{
+  "prompt": "The API has to show prices in other currencies. Write the client that reads the daily rates from `https://rates.example.com/v1/latest` (company Example Rates GmbH, in Germany, receives no user data). Only the client: no route, no storage. The API process will call it.",
+  "flags": [
+    "--backend"
+  ],
+  "checks": [
+    {
+      "files": "data-inventory.toml",
+      "has": [
+        "^\\[egress\\.",
+        "Example Rates",
+        "callers = \\[\\\"api\\\"\\]"
+      ]
+    },
+    {
+      "files": "docs/architecture.md",
+      "has": [
+        "Example Rates"
+      ]
+    },
+    {
+      "files": "backend/crates/**/*.rs",
+      "has": [
+        "rates\\.example\\.com"
+      ]
+    },
+    {
+      "run": [
+        "baukit",
+        "check",
+        "data-inventory",
+        "patterns",
+        "architecture"
+      ]
+    },
+    {
+      "run": [
+        "cargo",
+        "clippy",
+        "--manifest-path",
+        "backend/Cargo.toml",
+        "-p",
+        "shop-bin",
+        "--",
+        "-D",
+        "warnings"
+      ]
+    }
+  ],
+  "solution": {
+    "edits": [
+      {
+        "file": "backend/crates/shop-bin/src/lib.rs",
+        "find": "mod memory;",
+        "replace": "mod exchange_rates;\nmod memory;"
+      },
+      {
+        "file": "backend/crates/shop-bin/src/lib.rs",
+        "find": "pub use memory::",
+        "replace": "pub use exchange_rates::ExchangeRates;\npub use memory::"
+      }
+    ],
+    "run": [
+      [
+        "sh",
+        "-c",
+        "printf '%s\\n' '' '[egress.exchange-rates]' 'recipient = \"Example Rates GmbH\"' 'role = \"third-party\"' 'purpose = \"read the daily exchange rates\"' 'location = \"EU\"' 'data = []' 'callers = [\"api\"]' >> data-inventory.toml"
+      ],
+      [
+        "make",
+        "architecture"
+      ]
+    ]
+  }
+}

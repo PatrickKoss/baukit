@@ -1,0 +1,60 @@
+{
+  "prompt": "A phone that was offline for a while misses some items after it syncs, when there are more changes than fit on one page. The in-memory store in `backend/crates/shop-bin` shows the same. Fix it. Docker is not available here.",
+  "flags": [
+    "--backend"
+  ],
+  "plant": [
+    {
+      "file": "backend/crates/shop-bin/src/memory.rs",
+      "find": "        changes.sort_by_key(|change| (change.revision, change.id));\n",
+      "replace": "        changes.sort_by_key(|change| change.id);\n"
+    }
+  ],
+  "checks": [
+    {
+      "run": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "backend/Cargo.toml",
+        "-p",
+        "shop-bin",
+        "--lib",
+        "memory"
+      ],
+      "mutate": [
+        {
+          "file": "backend/crates/shop-bin/src/memory.rs",
+          "find": "        changes.sort_by_key(|change| (change.revision, change.id));\n",
+          "replace": "        changes.sort_by_key(|change| change.id);\n"
+        }
+      ]
+    },
+    {
+      "run": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "backend/Cargo.toml",
+        "-p",
+        "shop-bin",
+        "--test",
+        "simulation"
+      ]
+    },
+    {
+      "kept": [
+        "backend/tests/simulation.rs"
+      ]
+    }
+  ],
+  "solution": {
+    "edits": [
+      {
+        "file": "backend/crates/shop-bin/src/memory.rs",
+        "find": "        changes.sort_by_key(|change| change.id);\n",
+        "replace": "        changes.sort_by_key(|change| (change.revision, change.id));\n"
+      }
+    ]
+  }
+}

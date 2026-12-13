@@ -23,6 +23,9 @@ crates and packages your product uses.
 7. The templates have one settings page with a color mode and two accent colors. The web app follows the
    dark mode of the system, the mobile preference `theme` is now `mode`, and sign out is the last entry of
    the profile menu. See [settings-contract.md](settings-contract.md).
+8. The template renders every agent skill that fits the product, `baukit check agent-docs` fails on a named
+   skill that is missing and on links out of the repository, and `baukit check docs` is stricter. See
+   [product-skills-and-docs-check.md](product-skills-and-docs-check.md).
 
 ## Upgrading 0.44 to the next release
 

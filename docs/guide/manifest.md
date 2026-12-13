@@ -32,6 +32,7 @@ critical_paths = []
 webkit_repeats = 3
 full_stack_e2e = false
 openapi_compatibility = "off"
+docs_policy = "enforce"
 shared = []
 
 [quality.gate_budget_minutes]
@@ -144,6 +145,7 @@ The [quality gates guide](quality-gates.md) explains how the gate uses them.
 | `webkit_config` | string | `e2e/playwright.config.ts` | `e2e/*.config.ts` Playwright config under `web/` that `webkit-repeats` runs. When set, the step runs on the host network and the config starts its own stack. Needs `web`. |
 | `full_stack_e2e` | bool | `false` | Runs `scripts/full-stack-e2e.sh`, which must exist. |
 | `openapi_compatibility` | `"off"`, `"report"` or `"enforce"` | `"off"` | Compares the schema with the base revision. Needs strict and a backend. |
+| `docs_policy` | `"off"` or `"enforce"` | `"off"`; `baukit new` writes `"enforce"` | Adds `baukit check docs` to the gate and to CI. |
 | `android_emulator_port` | even integer 5556 to 5810 | picked from the name | First emulator console port. Mobile only. |
 | `android_emulators` | integer 1 to 4 | `2` | Emulators the gate boots. Mobile only. |
 | `android_wifi` | bool | `false` | Gives each emulator its own Wi-Fi network. Mobile only. |

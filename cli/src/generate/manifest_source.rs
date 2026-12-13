@@ -99,6 +99,7 @@ critical_paths = []\n\
 webkit_repeats = {}\n\
 full_stack_e2e = false\n\
 openapi_compatibility = \"off\"\n\
+docs_policy = \"enforce\"\n\
 {quality_extras}",
         default_backend_coverage_lines(),
         default_webkit_repeats(),

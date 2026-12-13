@@ -105,6 +105,33 @@ fn local_steps_run_on_demand_and_unknown_steps_exit_with_usage_status() -> anyho
     Ok(())
 }
 
+#[test]
+fn the_docs_rule_runs_only_when_the_manifest_enforces_it() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let mut options = strict_options(parent.path(), &[Component::Mobile], None);
+    options.baukit_path = Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("../rust"));
+    let root = generate_new(&options)?;
+    std::fs::write(
+        root.join("scripts/quality-gate.local.sh"),
+        "run_baukit_cli() {\n  echo \"baukit $*\"\n}\n",
+    )?;
+    let manifest = std::fs::read_to_string(root.join("baukit.toml"))?;
+    let switch = "docs_policy = \"enforce\"\n";
+    anyhow::ensure!(manifest.contains(switch), "{manifest}");
+    for (source, runs) in [
+        (manifest.clone(), true),
+        (manifest.replace(switch, "docs_policy = \"off\"\n"), false),
+        (manifest.replace(switch, ""), false),
+    ] {
+        std::fs::write(root.join("baukit.toml"), source)?;
+        let check = gate(&root, &["--step", "baukit-check"])?;
+        assert!(check.status.success(), "{check:?}");
+        let output = String::from_utf8(check.stdout)?;
+        assert_eq!(output.contains(" docs --root ."), runs, "{output}");
+    }
+    Ok(())
+}
+
 const FAKE_MUTANTS_DOCKER: &str = r#"#!/bin/sh
 case $1 in
   run) echo run >> "$DOCKER_CALLS" ;;

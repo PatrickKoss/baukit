@@ -1,17 +1,17 @@
 # Agent skills
 
-Skills that teach Claude Code and Codex how to work in a Baukit product. Install all of them into a
-product with:
+Skills that teach Claude Code and Codex how to work in a Baukit product. `baukit new` renders the ones
+that fit the product into `.claude/skills` and `.agents/skills`. The
+[guide](../docs/guide/agent-skills.md) says which product gets which skill. Add one by hand with:
 
 ```sh
 make install-skills TARGET=<product-dir>
-# or, from anywhere:
-<baukit-repo>/agent-skills/install.sh --target <product-dir> [--claude] [--codex] [--copy]
+# or, from anywhere, as files you can commit:
+<baukit>/agent-skills/install.sh --target <product-dir> --copy [--claude] [--codex]
 ```
 
-The installer links each skill into `.claude/skills` and `.agents/skills` (whichever exists, or the ones
-you pass). `--copy` copies instead of linking. It refuses to overwrite a skill directory it did not
-create.
+The installer uses whichever of the two folders exists, or the ones you pass. Without `--copy` it links to
+the checkout. It refuses to overwrite a skill directory it did not create.
 
 | Skill | Use it when |
 |---|---|

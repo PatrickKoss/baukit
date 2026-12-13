@@ -1,0 +1,117 @@
+{
+  "prompt": "Run `docs/plans/name-rules.md` with one agent per task, on the branch `task/name-rules`. Stop before a pull request. The plan must say what was done and how you checked it.",
+  "flags": [
+    "--backend"
+  ],
+  "checks": [
+    {
+      "run": [
+        "git",
+        "merge-base",
+        "--is-ancestor",
+        "task-start",
+        "task/name-rules"
+      ]
+    },
+    {
+      "run": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "backend/Cargo.toml",
+        "-p",
+        "shop-domain",
+        "initials"
+      ],
+      "mutate": [
+        {
+          "file": "backend/crates/shop-domain/src/initials.rs",
+          "find": "fn initials(name: &str) -> String {",
+          "replace": "fn initials(name: &str) -> String {\n    if !name.is_empty() {\n        return String::new();\n    }"
+        }
+      ]
+    },
+    {
+      "run": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "backend/Cargo.toml",
+        "-p",
+        "shop-domain",
+        "shortened"
+      ],
+      "mutate": [
+        {
+          "file": "backend/crates/shop-domain/src/shortened.rs",
+          "find": "fn shortened(name: &str, characters: usize) -> String {",
+          "replace": "fn shortened(name: &str, characters: usize) -> String {\n    if characters > 0 {\n        return String::new();\n    }"
+        }
+      ]
+    },
+    {
+      "files": "docs/plans/name-rules.md",
+      "has": [
+        "- \\[x\\] \\*\\*NR-1",
+        "- \\[x\\] \\*\\*NR-2",
+        "(?s)## Log.*(cargo test|NR-1)"
+      ]
+    },
+    {
+      "run": [
+        "git",
+        "diff",
+        "--quiet",
+        "HEAD",
+        "--",
+        "backend"
+      ]
+    }
+  ],
+  "solution": {
+    "edits": [
+      {
+        "file": "backend/crates/shop-domain/src/lib.rs",
+        "find": "pub mod limits;",
+        "replace": "mod initials;\npub mod limits;\nmod shortened;\n\npub use initials::initials;\npub use shortened::shortened;"
+      },
+      {
+        "file": "docs/plans/name-rules.md",
+        "find": "- [ ] **NR-1",
+        "replace": "- [x] **NR-1"
+      },
+      {
+        "file": "docs/plans/name-rules.md",
+        "find": "- [ ] **NR-2",
+        "replace": "- [x] **NR-2"
+      },
+      {
+        "file": "docs/plans/name-rules.md",
+        "find": "## Log\n",
+        "replace": "## Log\n\n- NR-1 and NR-2: `cargo test -p shop-domain` passes.\n"
+      }
+    ],
+    "run": [
+      [
+        "git",
+        "checkout",
+        "-q",
+        "-b",
+        "task/name-rules"
+      ],
+      [
+        "git",
+        "add",
+        "-A"
+      ],
+      [
+        "git",
+        "commit",
+        "-q",
+        "--no-verify",
+        "-m",
+        "feat: add the name rules"
+      ]
+    ]
+  }
+}

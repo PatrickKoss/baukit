@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- The template owns all agent skills that fit the product, in `.claude/skills` and `.agents/skills`. Delete links and older copies, copy both folders and run `baukit check template-files --update`. See `docs/migrations/product-skills-and-docs-check.md` in baukit.
+- {% if context.quality_strict %}`scripts/quality-gate.sh`{% else %}`.github/workflows/ci.yml`{% endif %} runs `baukit check docs` when `baukit.toml` sets `docs_policy = "enforce"` under `[quality]`. Copy the file, clean up the docs, then set the key.
 {% if context.web or context.mobile %}- Breaking: the app has a settings page with a color mode, two accent colors, the language, the analytics choice, the version and the legal pages. Its groups follow `@baukit/preferences-core/settings`, and a test fails when one is missing, renamed or out of order.{% if context.auth_enabled %} Sign out is the last entry of the profile menu.{% endif %}{% if context.web %} The web app follows the dark mode of the system.{% endif %} See `docs/migrations/settings-contract.md` in baukit.
 {% endif %}{% if context.backend %}- One daily run purges every table whose rows expire. The list is in `backend/crates/<app>-bin/src/maintenance.rs`, and {% if context.worker %}`WorkerJobHandler` runs it as the job `retention.purge`{% else %}the chart's `maintenance` CronJob runs it through the `purge` binary{% endif %}. `baukit check maintenance` fails for an expiring table without a purge. See `docs/migrations/maintenance-purges.md` in baukit.{% if context.auth_enabled %}
 - `backend/tests/subject_erasure.rs` erases an account and searches every table for it. Copy the test and seed your own tables.{% endif %}

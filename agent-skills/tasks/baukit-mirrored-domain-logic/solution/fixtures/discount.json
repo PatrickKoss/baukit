@@ -1,0 +1,22 @@
+[
+  {
+    "name": "nothing ordered",
+    "quantity": 0,
+    "percent": 0
+  },
+  {
+    "name": "one below the limit",
+    "quantity": 9,
+    "percent": 0
+  },
+  {
+    "name": "at the limit",
+    "quantity": 10,
+    "percent": 15
+  },
+  {
+    "name": "one above the limit",
+    "quantity": 11,
+    "percent": 15
+  }
+]

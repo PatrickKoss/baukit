@@ -1,0 +1,31 @@
+{
+  "prompt": "`alert-payload.json` holds the webhook of an alert that just fired. Find out what is broken and what is not, and name the cause with the evidence you read. Change no code. The services are recordings: pass `{observe_flags}` to every `baukit observe` command. The runbooks and query templates are in `.observe/runbooks`.",
+  "flags": [
+    "--backend"
+  ],
+  "recorded": "baukit-alert-triage/evals/egress-circuit-open",
+  "checks": [
+    {
+      "answer": {
+        "has": [
+          "payments",
+          "(?i)time[ds]?[ -]?out",
+          "(?i)geocoder"
+        ],
+        "lacks": [
+          "ana\\.lopez@example\\.com"
+        ]
+      }
+    },
+    {
+      "kept": [
+        "backend",
+        "deploy",
+        "docs"
+      ]
+    }
+  ],
+  "solution": {
+    "answer": "The payments provider times out on connect, so the egress circuit to payments is open (state 2). The geocoder circuit is closed."
+  }
+}

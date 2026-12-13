@@ -4,6 +4,8 @@ use anyhow::{Context, Result, bail};
 
 use super::{CheckContext, Finding, Rule};
 
+mod references;
+
 const NAME: &str = "agent-docs";
 const CLAUDE_FILE: &str = "CLAUDE.md";
 const AGENTS_FILE: &str = "AGENTS.md";
@@ -46,6 +48,7 @@ fn check(root: &Path, rules: &str) -> Result<Vec<Finding>> {
     if let Some(message) = agents_problem(root)? {
         findings.push(Finding::error(NAME, AGENTS_FILE, message));
     }
+    findings.extend(references::check(root, &text)?);
     Ok(findings)
 }
 

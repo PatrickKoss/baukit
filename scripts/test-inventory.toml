@@ -295,6 +295,10 @@ reason = "LO-10, gets its step there"
 files = ["typescript/packages/auth-node/scripts/keycloak-conformance.mjs"]
 reason = "needs a running Keycloak; the package script test:conformance:keycloak runs it"
 
+[[not_run]]
+files = ["agent-skills/tasks/*/solution/**"]
+reason = "part of a reference solution; `scripts/skill_tasks.py verify` runs it in a rendered product when a task changes and before a release"
+
 [[run]]
 step = "suite-features"
 files = ["scripts/fixtures/suite-domain.rs"]
