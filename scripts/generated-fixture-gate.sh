@@ -58,10 +58,10 @@ fixture_backend_tests() {
     fixture_cargo test --manifest-path "$fixture/backend/Cargo.toml" --workspace --doc
 }
 
-# The three branches below run at the same time. None writes a file another one reads: the
+# The branches below run at the same time. None writes a file another one reads: the
 # backend branch writes backend/target, generated/openapi.d.ts and baukit-rust/, the web and
-# mobile branches their own node_modules and build output, and the browser checks run in their
-# own loopback network namespaces.
+# mobile branches their own node_modules and build output, the image branch only Docker objects, and
+# the browser checks run in their own loopback network namespaces.
 backend_checks() {
     export CARGO_BUILD_JOBS=$backend_workers
     fixture_cargo fmt --manifest-path "$fixture/backend/Cargo.toml" --all --check
@@ -78,6 +78,8 @@ backend_checks() {
     python3 scripts/check-deploy-config.py "$fixture" deploy/chart/baukit-app "$fixture/backend/target/debug"
     python3 "$fixture/scripts/gitops-pins.test.py"
     python3 "$fixture/scripts/release-dry-run.test.py"
+    python3 "$fixture/scripts/backend-image-inputs.test.py"
+    python3 "$fixture/scripts/backend-image-smoke.test.py"
     if [[ "$flavor" == platform* ]]; then
         cp "$fixture/generated/openapi.d.ts" "$fixture_parent/$flavor/openapi-before.d.ts"
         (cd "$fixture" && sh scripts/openapi-client.sh)
@@ -94,6 +96,10 @@ backend_checks() {
     if "$mcp"; then
         fixture_cargo test --manifest-path "$fixture/backend/Cargo.toml" -p "$name-mcp" --test tool_drift
     fi
+}
+
+image_checks() {
+    sh "$fixture/scripts/backend-image-smoke.sh" "$shared_postgres_container"
 }
 
 web_checks() {
@@ -236,6 +242,9 @@ for flavor in "${flavors[@]}"; do
     if "$backend"; then start_fixture_branch backend backend_checks "$fixture_parent/$flavor"; fi
     if "$web"; then start_fixture_branch web web_checks "$fixture_parent/$flavor"; fi
     if "$mobile"; then start_fixture_branch mobile mobile_checks "$fixture_parent/$flavor"; fi
+    if [[ "$flavor" == auth ]]; then
+        start_fixture_branch image image_checks "$fixture_parent/$flavor"
+    fi
     wait_fixture_branches
     if "$web" || "$mobile"; then
         client=mobile
