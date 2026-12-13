@@ -109,8 +109,8 @@ Product-only steps go in `scripts/quality-gate.local.sh`, which defines `local_s
 template step replaces it, and `[quality.waits_for]` adds steps it starts after.
 
 The workflows have no local file. They call two composite actions when the product has them:
-`.github/actions/product-setup` after checkout in every job of `ci.yml`, `nightly.yml` and
-`native.yml` that builds product code, and `.github/actions/product-artifacts` at the end of the
+`.github/actions/product-setup` after checkout in every job of `ci.yml`, `nightly.yml`, `native.yml`
+and `ui-explore.yml` that builds product code, and `.github/actions/product-artifacts` at the end of the
 strict job in `ci.yml`. The first gets one secret,
 `PRODUCT_SETUP_KEY`, as its input `key`, and must pass when it is empty, as on a pull request from
 a fork. `docs/quality-gate.md` in a strict product describes every extension point.

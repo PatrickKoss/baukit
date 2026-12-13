@@ -105,6 +105,9 @@ crates and packages your product uses.
 23. With `canary.traffic.enabled`, request `canary.traffic.path` on the API without a login before you
     upgrade the chart. It must answer 2xx. Flagger now rolls the release back when one of the
     first requests gets another status, a 404 and a 429 included.
+24. In a web product, set up `make ui-explore` with the upgrade, because the new files in `web/e2e/explore/`
+    need a dev dependency and a `spec.ts`. With sign-in, also copy the fix that shows a message when
+    sign-in cannot start. See [ui-explore.md](ui-explore.md).
 
 ## Upgrading 0.34 to the next release
 

@@ -121,6 +121,7 @@ fn workflow_jobs_install_corepack_before_invoking_it() -> anyhow::Result<()> {
         repository.join(".github/workflows/nightly.yml"),
         root.join(".github/workflows/ci.yml"),
         root.join(".github/workflows/native.yml"),
+        root.join(".github/workflows/ui-explore.yml"),
     ] {
         verify_corepack_bootstrap(&path)?;
     }

@@ -143,6 +143,12 @@ The product-root `limits.json` is the resource policy that backend and client ch
 
 Install the browsers once with `pnpm exec playwright install --with-deps chromium webkit`. Narrow a run with `pnpm exec playwright test --config e2e/playwright.config.ts --project=desktop-chromium`.
 
+## Random exploration
+
+`make{% if not context.backend %} -f make/baukit.mk{% endif %} ui-explore` in the product root builds the same e2e app and clicks and types at random in it for 60 seconds. `UI_EXPLORE_TIME=10m` changes the time. It answers the API from the stubs in `e2e/qa.config.ts` and checks every property that `e2e/explore/spec.ts` exports, for example that no page stays blank and no text shows `undefined`. Add your own properties to that file. Baukit owns the other files in `e2e/explore`.
+
+A violation prints the property, the trace and the command that replays it. Fix it together with a Playwright spec that fails first. `.github/workflows/ui-explore.yml` runs it every week, and the quality gate does not. [The guide](https://github.com/PatrickKoss/baukit/blob/v{{ context.template_version }}/docs/guide/frontend.md#explore-the-ui-at-random) lists the properties.
+
 ## Screenshots
 
 `pnpm test:screenshots` builds the app, opens each entry of `screenshots` in `e2e/qa.config.ts` in light and dark, and compares it with the PNG in `e2e/screenshots/baselines`. `scripts/screenshots.sh` runs Playwright in one image pinned by version and digest, so fonts and rendering are the same on your machine and in CI. It needs Docker and no browser on the host. The container has no network. The clock, locale and time zone are fixed, and animations are off.

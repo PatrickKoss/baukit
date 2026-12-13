@@ -35,6 +35,44 @@ The same suite fails each API call of a route, once with a 500 and once with a d
 
 The [accessibility contract](../platform/accessibility-contract.md) states what a product must meet and names the export for each rule that has shared code.
 
+## Explore the UI at random
+
+`make ui-explore` builds the web app in e2e mode, serves it and lets [Bombadil](https://github.com/antithesishq/bombadil) click, type, scroll and navigate at random. After each action it checks the properties that `web/e2e/explore/spec.ts` exports. A run takes 60 seconds. `make ui-explore UI_EXPLORE_TIME=10m` runs longer. A product without a backend has no root `Makefile` and uses `make -f make/baukit.mk ui-explore`.
+
+The server answers the API from the stubs in `web/e2e/qa.config.ts`, the same ones the Playwright specs use, and the page has the same Content Security Policy as in the preview. When the product has sign-in, the run switches between signed out and signed in with the `authentication` entry of that file. No real credential is involved.
+
+These properties come with the template:
+
+| Property | Fails when |
+| --- | --- |
+| `noUncaughtExceptions`, `noUnhandledPromiseRejections`, `noConsoleErrors` | the page throws, drops a rejected promise or calls `console.error` |
+| `noHttpErrorCodes` | a page load answers with a 4xx or 5xx status |
+| `pageIsNotBlank` | the page shows no text for 10 seconds |
+| `loadingEnds` | a text with "Loading" stays for 10 seconds |
+| `noRawValues` | a text contains `undefined`, `NaN` or `[object Object]` |
+| `noTranslationKeys` | a text is a key of the translation catalog, such as `status.retry` |
+| `noHorizontalOverflow` | the page is wider than the window |
+| `escapeClosesTheDialog` | a dialog is still open 5 seconds after Escape |
+| `everyApiCallHasAStub` | the app calls an API path that `qa.config.ts` does not stub. The output names the method and the path |
+
+`spec.ts` belongs to the product. The other files of the directory belong to the template, and `baukit check template-files` fails when they change. Export your own properties and actions there. To drop a template property, export the ones you want by name instead of `*`:
+
+```ts
+import { always } from '@antithesishq/bombadil';
+import { extract } from '@antithesishq/bombadil/browser';
+
+const total = extract(({ document }) => document.querySelector('#total')?.textContent ?? '0');
+export const totalIsNeverNegative = always(() => !total.current.startsWith('-'));
+```
+
+Write the file extension in every relative import that `spec.ts` reaches. Bombadil does not resolve an import without it.
+
+The first violation ends the run, and the target fails. The output names the property and gives the path of the trace and the command that replays it. Read the finding, then write a Playwright spec that fails on it and commit that spec with the fix, because the next random run takes another path.
+
+On Linux, the server and the browser run in a network namespace with only loopback. On macOS, or with `BAUKIT_E2E_NETWORK_ISOLATION=0`, Chrome also contacts Google hosts on its own. Bombadil has no build for Windows or for Macs with an Intel processor.
+
+`.github/workflows/ui-explore.yml` runs 10 minutes every Sunday and keeps the trace of a failed run as an artifact. The schedule is weekly to save hosted runner minutes, and you can start the workflow by hand at any time. It is not part of the quality gate, because a random run can fail on code that a pull request did not touch. The gate only type-checks and lints the files.
+
 ## Navigation
 
 `@baukit/navigation` draws a collapsible navigation shell for React DOM, from `@baukit/navigation/web`, and for React Native. Products pass routes, copy, icon renderers and tokens. The package imports no router, icon library or Tailwind. Both templates wrap it in `src/navigation-shell.tsx`. ADR [0005](../adr/0005-shared-application-navigation.md) records why the shell is shared and the routing is not.

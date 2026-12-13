@@ -4,7 +4,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     setupFiles: ['src/test-setup.ts'],
-    include: ['src/**/*.test.{ts,tsx}', 'csp/**/*.test.ts'{% if context.auth_enabled and (context.auth_oidc or context.backend) %}, 'e2e/stack/*.test.ts'{% endif %}],
+    include: ['src/**/*.test.{ts,tsx}', 'csp/**/*.test.ts', 'e2e/explore/*.test.ts'{% if context.auth_enabled and (context.auth_oidc or context.backend) %}, 'e2e/stack/*.test.ts'{% endif %}],
 {% if context.auth_enabled and not context.auth_oidc %}    // Inlined so adapter tests can mock the provider SDK the package imports.
     server: { deps: { inline: ['@baukit/auth-web'] } },
 {% endif %}

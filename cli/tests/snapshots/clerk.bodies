@@ -1381,6 +1381,58 @@ jobs:
           REGISTRY_TOKEN: ${{ github.token }}
         run: bash scripts/release.sh
 
+=== 1857 .github/workflows/ui-explore.yml
+name: UI exploration
+
+on:
+  schedule:
+    - cron: "43 2 * * 0"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ui-explore-${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  ui-explore:
+    name: Random clicks through the web app
+    runs-on: ${{ fromJSON(vars.BAUKIT_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 30
+    permissions:
+      contents: read # checkout
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Product setup
+        if: ${{ hashFiles('.github/actions/product-setup/action.yml') != '' }}
+        uses: ./.github/actions/product-setup # zizmor: ignore[self-repository] -- `$/` is fetched before the step `if`, so a missing action fails the job
+        with:
+          key: ${{ secrets.PRODUCT_SETUP_KEY }}
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 26.10.0
+      - name: Install Corepack
+        run: sh scripts/install-corepack.sh
+      - run: corepack pnpm --dir web install --frozen-lockfile
+      - name: Install Chromium and system dependencies
+        run: corepack pnpm --dir web exec playwright install --with-deps chromium
+      - name: Allow unprivileged user namespaces for the loopback-only run
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - run: make -f make/baukit.mk ui-explore UI_EXPLORE_TIME=10m
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ failure() }}
+        with:
+          name: ui-explore-trace
+          path: web/reports/ui-explore
+          if-no-files-found: warn
+          retention-days: 14
+
 === 82 .gitignore
 /backend/target/
 /.env
@@ -6557,15 +6609,19 @@ styles=css/fixture.css
   }
 }
 
-=== 374 make/baukit.mk
+=== 585 make/baukit.mk
 # Baukit's make targets. Baukit owns this file and replaces it on upgrade, so product targets
 # belong in the Makefile that includes it. Point BAUKIT at another binary to override it, for
 # example `make architecture BAUKIT="cargo run --manifest-path ../baukit/cli/Cargo.toml --bin baukit --"`.
 BAUKIT ?= baukit
 
-.PHONY: architecture
+.PHONY: architecture ui-explore
 
 architecture: ; $(BAUKIT) architecture
+
+# Clicks and types at random in the web app and checks the properties in web/e2e/explore/spec.ts.
+UI_EXPLORE_TIME ?= 60s
+ui-explore: ; node web/scripts/ui-explore.mjs --time-limit $(UI_EXPLORE_TIME)
 
 === 569 mise.toml
 # Repository lint tools. CI installs the same versions with jdx/mise-action; run `mise install` locally.
@@ -14542,6 +14598,179 @@ A device that never receives `profile_erased` keeps the old partition on disk. I
 
 `src/consent.ts` keeps an analytics refusal that the server does not have yet on the device, under the profile ID, until it is sent or the profile is erased. A refusal made before the profile is confirmed has no profile ID. It survives sign-out, and the next confirmed profile on this device gets it.
 
+=== 454 web/e2e/explore/spec.ts
+import { englishCatalog } from '../../src/localization/en.ts';
+import { noKeysOf } from './texts.ts';
+
+/**
+ * What `make ui-explore` checks while it clicks and types at random. This file belongs to the
+ * product, the other files of this directory to the template. Export your own properties and
+ * actions below, or list the names you want instead of `*`.
+ */
+export * from './properties.ts';
+
+export const noTranslationKeys = noKeysOf(englishCatalog);
+
+=== 1766 web/e2e/explore/stubs.test.ts
+import { describe, expect, it } from 'vitest';
+
+import { qaConfig } from '../qa.config.ts';
+import { EXPLORE_STUBS, findStub, stubsInMatchOrder } from './stubs.ts';
+
+const ORIGIN = 'http://localhost:4173';
+
+describe('findStub', () => {
+  it.each([
+    ['**/items', '/items', true],
+    ['**/items', '/v1/items', true],
+    ['**/items', '/items/7', false],
+    ['**/items', '/items?limit=2', false],
+    ['**/items*', '/items?limit=2', true],
+    ['**/items/*', '/items/7', true],
+    ['**/items/*', '/items/7/notes', false],
+    ['**/{me,items}', '/me', true],
+    ['**/{me,items}', '/you', false],
+    ['**/a.json', '/axjson', false],
+  ])('matches %s against %s like page.route does: %s', (url, path, matches) => {
+    const stub = { url, status: 200, body: {} };
+
+    expect(findStub(ORIGIN + path, [stub])).toBe(matches ? stub : undefined);
+  });
+});
+
+describe('stubsInMatchOrder', () => {
+  const answer = (url: string, body: string) => ({ url, status: 200, body });
+  const stubs = stubsInMatchOrder({
+    apiStubs: [answer('**/items', 'first'), answer('**/items', 'last')],
+    routes: [{ apiStubs: [answer('**/items', 'route')] }, {}],
+    routeStates: [{ apiStubs: [answer('**/items/missing', 'route state')] }],
+    overlays: [],
+    submits: [],
+  });
+
+  it.each([
+    ['/items', 'last'],
+    ['/items/missing', 'route state'],
+  ])('answers %s with the %s stub', (path, body) => {
+    expect(findStub(ORIGIN + path, stubs)?.body).toBe(body);
+  });
+});
+
+describe('EXPLORE_STUBS', () => {
+  it('answers every stubbed path of the browser specs', () => {
+    const paths = qaConfig.apiStubs.map(({ url }) => url.replace('**', ORIGIN).replace('*', 'x'));
+
+    expect(paths.filter((path) => findStub(path, EXPLORE_STUBS) === undefined)).toEqual([]);
+  });
+});
+
+=== 1678 web/e2e/explore/stubs.ts
+import { qaConfig, type QaApiStub, type QaConfig, type QaRoute } from '../qa.config.ts';
+
+/** Answers a call that `qa.config.ts` has no stub for. `everyApiCallHasAStub` looks for it. */
+export const MISSING_STUB_STATUS = 501;
+
+const REGEXP_SYNTAX = /[\\^$.*+?()[\]{}|]/g;
+
+function globSource(glob: string): string {
+  return glob.replace(/\{([^{}]*)\}|\*\*|[\\^$.*+?()[\]{}|]/g, (token, group?: string) => {
+    if (group !== undefined) return `(?:${group.split(',').map(globSource).join('|')})`;
+    if (token === '**') return '.*';
+    return token === '*' ? '[^/]*' : token.replace(REGEXP_SYNTAX, '\\$&');
+  });
+}
+
+/** The first stub whose glob matches the URL the way `page.route` matches it. */
+export function findStub(url: string, stubs: readonly QaApiStub[]): QaApiStub | undefined {
+  return stubs.find((stub) => new RegExp(`^${globSource(stub.url)}$`).test(url));
+}
+
+type StubSources = Pick<QaConfig, 'apiStubs' | 'authentication'> &
+  Record<'routes' | 'routeStates' | 'overlays' | 'submits', readonly Pick<QaRoute, 'apiStubs'>[]>;
+
+/**
+ * Every stub of the browser specs in the order `findStub` tries them. Like with `page.route`, the
+ * last stub of a list wins. A stub of one route answers only a path that no shared stub answers.
+ */
+export function stubsInMatchOrder(config: StubSources): QaApiStub[] {
+  const { routes, routeStates, overlays, submits } = config;
+  return [
+    ...[...routeStates, ...routes, ...overlays, ...submits].flatMap(
+      ({ apiStubs }) => apiStubs ?? [],
+    ),
+    ...config.apiStubs,
+    ...(config.authentication?.apiStubs ?? []),
+  ].reverse();
+}
+
+export const EXPLORE_STUBS: readonly QaApiStub[] = stubsInMatchOrder(qaConfig);
+
+=== 1281 web/e2e/explore/texts.ts
+import { always, type Formula } from '@antithesishq/bombadil';
+import { extract, type State } from '@antithesishq/bombadil/browser';
+
+/** The texts a user can see, one per text node. Typed input is not part of it. */
+export function visibleTexts({ document }: State): string[] {
+  const texts: string[] = [];
+  const walker = document.createTreeWalker(document, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode() !== null) {
+    const text = walker.currentNode.textContent?.trim() ?? '';
+    if (text !== '' && walker.currentNode.parentElement?.checkVisibility() === true) {
+      texts.push(text);
+    }
+  }
+  return texts;
+}
+
+function dottedKeys(catalog: object, prefix = ''): string[] {
+  return Object.entries(catalog).flatMap(([key, value]: [string, unknown]) =>
+    typeof value === 'object' && value !== null
+      ? dottedKeys(value, `${prefix}${key}.`)
+      : [`${prefix}${key}`],
+  );
+}
+
+/** No text is the key of a translation. One-word keys are left out, since they are also words. */
+export function noKeysOf(catalog: object): Formula {
+  const keys = new Set(dottedKeys(catalog).filter((key) => key.includes('.')));
+  const shownKeys = extract((state) => visibleTexts(state).filter((text) => keys.has(text)));
+  return always(() => shownKeys.current.length === 0);
+}
+
+=== 1392 web/e2e/explore/vite.config.ts
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { defineConfig, mergeConfig, type Plugin } from 'vite';
+
+import base from '../../vite.config.ts';
+import { EXPLORE_STUBS, findStub, MISSING_STUB_STATUS } from './stubs.ts';
+
+const DIST = fileURLToPath(new URL('../../dist', import.meta.url));
+
+/** Serves the API from the stubs of the browser specs, on the origin of the app. */
+const apiStubs: Plugin = {
+  name: 'explore-api-stubs',
+  enforce: 'post',
+  configurePreviewServer({ middlewares }) {
+    middlewares.use((request, response, next) => {
+      const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`);
+      const stub = findStub(url.href, EXPLORE_STUBS);
+      const isApiCall = request.headers['sec-fetch-dest'] === 'empty';
+      if (stub === undefined && (!isApiCall || existsSync(`${DIST}${url.pathname}`))) {
+        next();
+        return;
+      }
+      const title = `No stub in e2e/qa.config.ts for ${request.method ?? ''} ${url.pathname}`;
+      if (stub === undefined) process.stderr.write(`${title}\n`);
+      response.statusCode = stub?.status ?? MISSING_STUB_STATUS;
+      response.setHeader('Content-Type', 'application/json');
+      response.end(JSON.stringify(stub === undefined ? { title } : stub.body));
+    });
+  },
+};
+
+export default mergeConfig(base, defineConfig({ plugins: [apiStubs] }));
+
 === 1409 web/e2e/faults/refresh-cancel.spec.ts
 import { expect, test } from '@playwright/test';
 
@@ -15887,7 +16116,7 @@ add_header Cross-Origin-Resource-Policy "same-origin" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "no-referrer" always;
 
-=== 2564 web/package.json
+=== 2631 web/package.json
 {
   "name": "snapshot-app-web",
   "version": "0.1.0",
@@ -15903,7 +16132,7 @@ add_header Referrer-Policy "no-referrer" always;
     "scripts:inventory": "pnpm run tokens && vite build && node csp/check-build.ts dist --write",
     "lint": "eslint . --max-warnings=0",
     "test": "vitest run && pnpm run test:scripts",
-    "test:scripts": "node --test scripts/build-sw.test.mjs scripts/generate-tokens.test.mjs scripts/check-production-bundle.test.mjs",
+    "test:scripts": "node --test scripts/build-sw.test.mjs scripts/generate-tokens.test.mjs scripts/ui-explore.test.mjs scripts/check-production-bundle.test.mjs",
     "check:bundle": "node scripts/check-production-bundle.mjs",
     "test:coverage": "vitest run --coverage",
     "build:e2e": "pnpm run tokens && tsc --noEmit -p e2e/tsconfig.json && vite build --mode e2e && node csp/check-build.ts dist",
@@ -15932,6 +16161,7 @@ add_header Referrer-Policy "no-referrer" always;
     "@baukit/csp": "0.44.0",
     "@baukit/eslint-config": "0.44.0",
     "@baukit/auth-node": "0.44.0",
+    "@antithesishq/bombadil": "0.8.1",
     "@axe-core/playwright": "4.13.0",
     "@playwright/test": "1.63.0",
     "@testing-library/dom": "10.4.2",
@@ -19199,14 +19429,14 @@ export default defineConfig({
   },
 });
 
-=== 1165 web/vitest.config.ts
+=== 1190 web/vitest.config.ts
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
     environment: 'node',
     setupFiles: ['src/test-setup.ts'],
-    include: ['src/**/*.test.{ts,tsx}', 'csp/**/*.test.ts', 'e2e/stack/*.test.ts'],
+    include: ['src/**/*.test.{ts,tsx}', 'csp/**/*.test.ts', 'e2e/explore/*.test.ts', 'e2e/stack/*.test.ts'],
     // Inlined so adapter tests can mock the provider SDK the package imports.
     server: { deps: { inline: ['@baukit/auth-web'] } },
 
