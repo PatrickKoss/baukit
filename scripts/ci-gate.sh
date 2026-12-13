@@ -245,7 +245,7 @@ step_fuzz() {
   sh scripts/fuzz.sh all ${BAUKIT_FUZZ_SECONDS:+"$BAUKIT_FUZZ_SECONDS"}
 }
 
-# kani-full, proof-mutants-full, mutants-full, ts-mutants-full, fuzz-nightly, contract-fuzz, cli-image-matrix, skill-evals and sim-long are not in --list-steps: the nightly workflow calls them with
+# kani-full, proof-mutants-full, mutants-full, ts-mutants-full, fuzz-nightly, contract-fuzz, cli-image-matrix, skill-evals, ui-explore and sim-long are not in --list-steps: the nightly workflow calls them with
 # --step, and the full gate would otherwise spend hours on them.
 kani_crates() {
   grep -rl --include='*.rs' 'cfg(kani)' rust/crates 2>/dev/null | cut -d/ -f3 | sort -u
@@ -458,6 +458,7 @@ step_fuzz_nightly() {
 }
 
 step_contract_fuzz() { sh scripts/schemathesis-nightly.sh; }
+step_ui_explore() { bash scripts/ui-explore-nightly.sh; }
 step_skill_evals() {
   cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target
   python3 scripts/skill_evals.py --baukit cli/target/debug/baukit
