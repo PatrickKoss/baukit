@@ -55,6 +55,8 @@ crates and packages your product uses.
     [record and replay](../guide/replay.md).
 17. `web/scripts/image-smoke.sh` takes the app directory, the Dockerfile and the nginx directory, so it
     also checks the image of an Expo web build: `image-smoke.sh mobile mobile/web.Dockerfile mobile/nginx`.
+18. Optional, for mobile apps with sign-in: bind profile deletion, sign-out, store, push and analytics to
+    the account they belong to. See [account-session.md](account-session.md).
 
 ## Upgrading 0.44 to the next release
 

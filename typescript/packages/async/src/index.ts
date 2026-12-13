@@ -4,4 +4,5 @@ export {
   runInBackground,
   type IgnoredFailureClient,
 } from './background.js';
+export { createCallQueue, type CallQueue } from './call-queue.js';
 export { retryableOnce, type RetryableOnce } from './retryable-once.js';

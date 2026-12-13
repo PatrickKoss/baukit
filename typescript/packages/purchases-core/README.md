@@ -65,6 +65,25 @@ The flow calls the store's `identify`, `reset`, `purchase` and `restore` one at 
 - `identify` and `signOut` reject with `timeout` after `identityTimeoutMs`, 30 seconds by default, counted from the call. The store may still be working, so the flow starts no other store call and refuses purchases. When the store answers, the flow goes on with the latest `identify` or `signOut` and then reads the entitlement, so don't call `identify` again after a `timeout`. Show the waiting state until `getState()` has the new subject.
 - A failed call doesn't block the calls after it. If `reset` fails, `signOut()` rejects and the store keeps the old account. The flow refuses purchases until the next `identify` succeeds.
 
+## One session per account
+
+`PurchaseSession` does these steps and keeps them right when accounts change quickly. Pass each account's own backend, whose requests only carry that account's token. With `createAccountSession` from `@baukit/auth-native/account`:
+
+```ts
+const purchases = new PurchaseSession(port);
+const account = createAccountSession(auth, session.subject);
+const backend = createAccountPlanBackend({ baseUrl, fetch, headers: headersOf(account) });
+
+await purchases.start(backend); // after sign-in
+await purchases.refresh(); // when the app returns to the foreground
+await purchases.end(backend); // on sign-out
+```
+
+- `start` reads the entitlement and identifies the store with the suite subject in it. If another account starts or `end` runs meanwhile, the store never sees the old account.
+- The backend object identifies the account, so create it once per sign-in. `end` does nothing when another backend has started since.
+- A backend without a suite identity leaves the store signed out. `refresh` tries again.
+- `purchases.flow` is the `PurchaseFlow` for `PurchasesProvider`. Don't call `identify` or `signOut` on it yourself.
+
 ## Gating features
 
 `flow.offerings()` returns `{ current, all }`. `selectOffering(offerings, purchasesConfig.offeringId)` honors the configured offering. Each package carries `priceLabel` from the store, so the app shows store prices and never hard-codes them.

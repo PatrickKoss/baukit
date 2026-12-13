@@ -10999,11 +10999,12 @@ export function policyOrigins(env: BuildEnv): PolicyOrigins {
   };
 }
 
-=== 1999 mobile/src/delete-profile-cooldown.test.ts
+=== 2052 mobile/src/delete-profile-cooldown.test.ts
 import { isApiUnavailableError, MockFetch } from '@baukit/api-runtime';
 
 jest.mock('./auth', () => ({
   authClient: {
+    session: () => ({ subject: 'private-subject' }),
     accessToken: () => Promise.resolve('token-before-deletion'),
     clearSession: () => Promise.resolve(),
   },
@@ -12853,7 +12854,7 @@ export const signInAdapter: SignInAdapter = {
   client: nativeClient(),
 };
 
-=== 1399 mobile/src/sign-in/port.ts
+=== 1450 mobile/src/sign-in/port.ts
 import type {
   ClearSessionOptions,
   OidcSession,
@@ -12871,6 +12872,7 @@ export type SignInOutcome = SignInResult | { readonly status: 'redirecting' };
 
 /** The calls the app makes on a sign-in adapter, whichever provider sits behind it. */
 export interface SignInClient {
+  readonly session: () => OidcSession | undefined;
   readonly initialize: () => Promise<OidcSession | undefined>;
   readonly subscribe: (listener: (session: OidcSession | undefined) => void) => () => void;
   readonly subscribeSessionExpired: (listener: (event: SessionExpiredEvent) => void) => () => void;

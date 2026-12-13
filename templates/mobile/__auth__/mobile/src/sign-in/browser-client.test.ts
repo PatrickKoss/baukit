@@ -51,6 +51,7 @@ describe('browserSignInClient', () => {
     expect(provider.handleCallback).toHaveBeenCalledTimes(1);
     expect(provider.accessToken).toHaveBeenLastCalledWith({ forceRefresh: true });
     expect(sessions).toEqual(['user_1']);
+    expect(client.session()?.subject).toBe('user_1');
   });
 
   it('reports a started login as redirecting and a held session as success', async () => {

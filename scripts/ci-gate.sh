@@ -477,13 +477,19 @@ step_model_traces() {
     --target-dir rust/target/model-traces --features "$features" "$@" \
     --run-ignored all --no-fail-fast --test-threads "$trace_test_threads" -E "$filter" --profile gate
   count junit rust/target/model-traces/nextest/gate/junit.xml
-  # C-02 in data-contracts writes ClientAccountSwitch traces through @baukit/trace-validation.
+  # C-02 in data-contracts and the account switch test in auth-native write ClientAccountSwitch traces, and
+  # the conformance kit in sync-client writes ClientSync traces, all through @baukit/trace-validation. They
+  # run against the built packages.
   corepack pnpm --dir typescript install --frozen-lockfile
+  (cd typescript && corepack pnpm exec turbo run build --concurrency=2 \
+    --filter '@baukit/data-contracts^...' --filter '@baukit/auth-native^...' \
+    --filter '@baukit/sync-client^...')
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/data-contracts exec \
     vitest run --config ../../vitest.config.ts src/scoped-lifecycle.property.test.ts
-  # The conformance kit in sync-client writes ClientSync traces the same way.
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/sync-client exec \
     vitest run --config ../../vitest.config.ts src/conformance.test.ts
+  BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/auth-native exec \
+    vitest run --config ../../vitest.config.ts src/account-switch.property.test.ts
   trace_check_jobs=${BAUKIT_GATE_WORKERS:-$(getconf _NPROCESSORS_ONLN)}
   counted env TLA2TOOLS_JAR="$jar" TRACE_CHECK_JOBS="$trace_check_jobs" sh models/trace-check.sh "$traces"/*
   counted env TLA2TOOLS_JAR="$jar" TRACE_CHECK_JOBS="$trace_check_jobs" sh models/trace-check.sh

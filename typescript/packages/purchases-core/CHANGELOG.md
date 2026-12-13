@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Minor Changes
+
+- `PurchaseSession` keeps one `PurchaseFlow` on the account that started last. `start(backend)` reads the entitlement and identifies the store user with its suite subject, and `end(backend)` signs the store out. A start that another account replaced never reaches the store, and a late `end` keeps the new account.
+
 ### Patch Changes
 
 - `PurchaseFlow` runs the store's `identify`, `reset`, `purchase` and `restore` one at a time, in call order. A sign-out or account switch during a running `identify` left the store on the old account while the flow showed the new one or none. A replaced `identify`, `purchase` or `restore` that still waits no longer reaches the store and rejects with `identity_changed`. `signOut()` now resolves after earlier store calls have finished. The state still changes at once.

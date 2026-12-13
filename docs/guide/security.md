@@ -414,7 +414,7 @@ mean none exists.
 | JobLease | a stalled attempt whose lease expired still writes the job result |
 | BffSessionFamily | a refresh rolled back after the IdP rotated the token logs out an honest browser |
 | ErasureSaga | an erasure completes while product rows survive (F-40), and a lock-free admission lets a fenced session write (F-42) |
-| ClientAccountSwitch | an erase signal deletes another account's partition (F-38), a push carries another subject's token (F-53), and a push leaves after erasure (F-54) |
+| ClientAccountSwitch | an erase signal deletes another account's partition (F-38), a push carries another subject's token (F-53), a push leaves after erasure (F-54), a late call leaves the store, push or analytics on the previous account, and a deletion or a sign-out reaches the next account |
 | MembershipCache | a Billing member passes a Member check, and a removed member stays cached after the removal event |
 | KeyRotation | designs that were rejected before the code was written: without the foreign key a row loses its data key, and without a database read on a cache miss an instance cannot open a new row |
 | SuiteLink, SuiteInbox | no `_current` config, only the fixed design |

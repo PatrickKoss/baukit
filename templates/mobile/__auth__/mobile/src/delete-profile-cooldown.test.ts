@@ -2,6 +2,7 @@ import { isApiUnavailableError, MockFetch } from '@baukit/api-runtime';
 
 jest.mock('./auth', () => ({
   authClient: {
+    session: () => ({ subject: 'private-subject' }),
     accessToken: () => Promise.resolve('token-before-deletion'),
     clearSession: () => Promise.resolve(),
   },

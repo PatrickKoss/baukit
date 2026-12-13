@@ -15,6 +15,7 @@ export type SignInOutcome = SignInResult | { readonly status: 'redirecting' };
 
 /** The calls the app makes on a sign-in adapter, whichever provider sits behind it. */
 export interface SignInClient {
+  readonly session: () => OidcSession | undefined;
   readonly initialize: () => Promise<OidcSession | undefined>;
   readonly subscribe: (listener: (session: OidcSession | undefined) => void) => () => void;
   readonly subscribeSessionExpired: (listener: (event: SessionExpiredEvent) => void) => () => void;
