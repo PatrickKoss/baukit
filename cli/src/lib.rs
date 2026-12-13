@@ -54,13 +54,13 @@ pub use dockerfile::{
 pub use doctor::doctor;
 pub use doctor_layout::{DoctorPaths, DoctorWaiver};
 pub use generate::{
-    NewOptions, RENDERED_SKILLS, SKILL_ROOTS, UNRENDERED_SKILL_DIRS, generate_flags,
-    generate_gitops, generate_new, generate_scaffolds, plan_new,
+    NewOptions, SKILL_ROOTS, UNRENDERED_SKILL_DIRS, generate_flags, generate_gitops, generate_new,
+    generate_scaffolds, plan_new, rendered_skills,
 };
 pub use manifest::{
     AnalyticsAdapter, AppManifest, AuthProvider, BaukitDependency, Capabilities, Dependencies,
-    MANIFEST_SCHEMA_VERSION, Manifest, OpenApiCompatibility, OpenApiPaths, PlatformManifest,
-    QualityManifest, QualityProfile, read_manifest,
+    DocsPolicy, MANIFEST_SCHEMA_VERSION, Manifest, OpenApiCompatibility, OpenApiPaths,
+    PlatformManifest, QualityManifest, QualityProfile, read_manifest,
 };
 pub use openapi_client::generate_openapi_client;
 pub use release_age::release_age_excludes;

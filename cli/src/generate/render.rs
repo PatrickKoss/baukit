@@ -207,7 +207,7 @@ pub(crate) fn render_product(
     let mut renderer = Renderer::new(context);
     renderer.directory(&COMMON_TEMPLATE)?;
     add_common_files(&mut renderer.rendered)?;
-    add_agent_skills(&mut renderer.rendered)?;
+    add_agent_skills(&mut renderer.rendered, components)?;
     if components.backend() {
         renderer.component(&BACKEND_TEMPLATE)?;
         renderer.rendered.insert(

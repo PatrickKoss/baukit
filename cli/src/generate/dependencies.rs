@@ -229,7 +229,7 @@ fn path_dependency_context(
         mobile_dev_typescript: render_leading_entries(&render_typescript(&packages.mobile_dev)),
         pnpm_overrides,
         manifest: format!("source = \"path\"\npath = \"{display}\""),
-        description: format!("local path `{}`", path.display()),
+        description: "the local path that `baukit.toml` names".to_owned(),
         typescript_description: format!("local path `{}`", typescript_root.display()),
     })
 }
