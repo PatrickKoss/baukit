@@ -32,6 +32,12 @@ authentication and the rate limiter around `routes(state)` from the API crate, t
 `finalize_api` adds the baukit HTTP layers last, so CORS, request IDs and
 `Cache-Control: private, no-store` cover 401 and 429 answers too.
 
+Merge every route inside `compose_api`, before `finalize`. axum applies a layer only to the routes
+that exist when it is added, so a route merged later has no HTTP metrics, no access log and no
+request ID, and a canary that watches `http_requests_total` does not see it. The generated test
+`every_route_is_limited_capped_and_hardened` fails for such a route when the OpenAPI document or
+`late_routes` lists it.
+
 `ConfigLoader::load::<ProductConfig>()` stacks three sources: the serialized
 `ProductConfig::default()`, then `config/local.toml`, then `<PREFIX>__*` environment variables. A
 key you leave unset keeps the product's own default at every level, so

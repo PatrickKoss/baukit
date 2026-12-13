@@ -8,7 +8,7 @@ import {
 } from './build-variant.js';
 
 const name = 'demo';
-const product = { productName: name, oidcClientId: 'demo-mobile' };
+const product = { productName: name, oidcClientId: 'demo-mobile', labRealm: name };
 const domain = 'lab.example.com';
 const labRealm = `https://id.${domain}/realms/${name}`;
 const dev = { APP_VARIANT: 'dev', BAUKIT_LAB_DOMAIN: domain };
@@ -82,6 +82,28 @@ describe('build variant', () => {
       oidcIssuer: labRealm,
       oidcClientId: 'demo-mobile',
     });
+  });
+
+  it('signs in against the realm the product names, not one named after the product', () => {
+    for (const environment of [dev, lab]) {
+      expect(buildVariantFrom(environment, { ...product, labRealm: 'shared' })).toMatchObject({
+        oidcIssuer: `https://id.${domain}/realms/shared`,
+      });
+    }
+  });
+
+  it.each([undefined, '', ' ', 'shared/other'])('refuses the lab realm %j', (labRealm) => {
+    const config = Object.assign({}, product, { labRealm });
+    expect(() => buildVariantFrom(dev, config)).toThrow(
+      "APP_VARIANT builds need labRealm in app.config.ts, the realm the product's lab API trusts, or EXPO_PUBLIC_LAB_OIDC_ISSUER",
+    );
+    expect(buildVariantFrom({}, config)).toBeUndefined();
+    expect(
+      buildVariantFrom(
+        { ...dev, EXPO_PUBLIC_LAB_OIDC_ISSUER: 'https://id.example.test/realms/other' },
+        config,
+      ),
+    ).toMatchObject({ oidcIssuer: 'https://id.example.test/realms/other' });
   });
 
   it('needs an https API URL for lab', () => {

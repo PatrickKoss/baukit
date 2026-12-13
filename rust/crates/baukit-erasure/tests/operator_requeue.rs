@@ -523,3 +523,30 @@ async fn trigger_reopens_only_failed_operations_of_requeued_jobs() -> Result<(),
     assert_eq!(state(&pool, retried).await?, both("failed"));
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn job_trigger_migration_brings_back_a_dropped_trigger() -> Result<(), TestError> {
+    let (_container, pool, _store) = database().await?;
+    sqlx::raw_sql(
+        "DROP TRIGGER erasure_job_failed ON job_outbox; DROP FUNCTION erasure_job_failed()",
+    )
+    .execute(&pool)
+    .await?;
+    for migration in [
+        baukit_erasure::POSTGRES_OPERATION_REQUEUE_MIGRATION_SQL,
+        baukit_erasure::POSTGRES_JOB_TRIGGER_MIGRATION_SQL,
+        baukit_erasure::POSTGRES_JOB_TRIGGER_MIGRATION_SQL,
+    ] {
+        sqlx::raw_sql(migration).execute(&pool).await?;
+    }
+    let operation = insert_operation(&pool, "pending", "running").await?;
+    sqlx::query(
+        "UPDATE job_outbox SET status = 'failed', failure_reason = 'permanent', \
+            locked_by = NULL, locked_until = NULL",
+    )
+    .execute(&pool)
+    .await?;
+    assert_eq!(state(&pool, operation).await?, both("failed"));
+    Ok(())
+}

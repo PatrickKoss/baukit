@@ -27,7 +27,7 @@ test-scripts:
 	python3 scripts/backend-image-inputs.test.py
 	python3 scripts/backend-image-smoke.test.py
 {% if context.auth_enabled %}	python3 -m unittest discover -s scripts/tests
-	node --test scripts/tests/keycloak_accessibility.test.mjs scripts/tests/keycloak_theme_preferences.test.mjs
+	node --test scripts/tests/keycloak_accessibility.test.mjs scripts/tests/keycloak_theme_preferences.test.mjs scripts/tests/keycloak_theme_product.test.mjs
 {% endif %}
 {% if context.quality_strict %}	python3 scripts/check-markdown-links.test.py
 
@@ -133,12 +133,12 @@ keycloak-test:
 	python3 -m unittest discover -s scripts/tests
 
 keycloak-theme-test:
-	node --test scripts/tests/keycloak_accessibility.test.mjs scripts/tests/keycloak_theme_preferences.test.mjs
+	node --test scripts/tests/keycloak_accessibility.test.mjs scripts/tests/keycloak_theme_preferences.test.mjs scripts/tests/keycloak_theme_product.test.mjs
 
-{% if context.web %}keycloak-theme-browser-test: keycloak-theme-test
-	cd web && corepack pnpm install --frozen-lockfile
+{% if context.web or context.pwa %}keycloak-theme-browser-test: keycloak-theme-test
+{% if context.web %}	cd web && corepack pnpm install --frozen-lockfile
 	cd web && corepack pnpm exec playwright install chromium
-	sh scripts/test-keycloak-theme-patches.sh
+{% endif %}	sh scripts/test-keycloak-theme-patches.sh
 
 {% endif %}
 

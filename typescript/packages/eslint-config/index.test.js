@@ -89,6 +89,23 @@ describe('@baukit/eslint-config', () => {
     assert.equal('react' in entry, false);
     assert.equal(typeof entry.webApp, 'function');
   });
+});
+
+describe('ignored paths', () => {
+  it('ignores Playwright output at any depth', async () => {
+    const eslint = new ESLint({
+      cwd: import.meta.dirname,
+      overrideConfigFile: true,
+      overrideConfig: entry.webApp({ root: import.meta.dirname }),
+    });
+    for (const directory of ['playwright-report', 'blob-report', 'test-results']) {
+      for (const parent of ['', 'e2e/']) {
+        const bundle = `${parent}${directory}/suite/trace/assets/viewer.js`;
+        assert.equal(await eslint.isPathIgnored(bundle), true, bundle);
+      }
+    }
+    assert.equal(await eslint.isPathIgnored('e2e/tests/playwright-report.ts'), false);
+  });
 
   it('lets a product ignore a vendored bundle without ignoring service workers', async () => {
     const eslint = new ESLint({

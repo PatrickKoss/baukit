@@ -66,7 +66,7 @@ android-sdk = 'sdk="${ANDROID_HOME:-$HOME/Android/Sdk}"; ls "$sdk/build-tools" "
 # Counted machine-wide resources from gate_locks.py, leased per step under
 # BAUKIT_HEAVY_SLOT_DIR. The template defaults already put rust-tests on docker-heavy.
 [quality.resources]
-emulator-browser = ["native-android", "expo-sqlite", "expo-notifications", "ts-browser"]
+emulator-browser = ["native-android", "expo-sqlite", "expo-notifications", "ts-browser", "keycloak-browser"]
 docker-heavy = ["platform-e2e"]
 
 # The 0.32.0 gate started fuzz after the other lanes had drained the pool, so it got 1 core
@@ -115,6 +115,11 @@ memory_gb = 10
 
 [quality.step_costs.expo-notifications]
 memory_gb = 10
+
+# keycloak-browser: one Keycloak container at a time beside Chromium.
+[quality.step_costs.keycloak-browser]
+cores = 2
+memory_gb = 3
 
 [quality.step_costs.models]
 cores = 4
@@ -265,6 +270,7 @@ migrations = 30
 "scripts/proof_headers.py" = ["kani", "verus", "proof-mutants"]
 "scripts/proof_kani.py" = ["kani", "verus", "proof-mutants"]
 "scripts/proof-mutants.py" = ["proof-mutants"]
+"scripts/cargo_target.py" = ["proof-mutants", "suite-features"]
 "scripts/mutants.py" = ["mutants", "ts-mutants"]
 "scripts/mutant-survivors.py" = ["mutants", "ts-mutants"]
 "rust/.cargo/mutants.toml" = ["mutants"]
@@ -307,6 +313,7 @@ migrations = 30
 "scripts/cli-tests.sh" = ["cli"]
 "cli/**" = ["cli", "fixtures", "native-android", "mutants"]
 "templates/**" = ["cli", "fixtures", "native-android"]
+"scripts/keycloak-browser.sh" = ["keycloak-browser"]
 # rust/crates/baukit-openapi/tests/naming.rs include_str!s the template OpenAPI documents.
 "templates/backend/**/openapi.json" = ["rust", "model-traces", "proof-mutants", "openapi-breaking"]
 "scripts/openapi-breaking.sh" = ["openapi-breaking"]

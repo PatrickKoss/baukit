@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- `theme-preferences.js` of `baukit-accessible` writes black or white on a brand color, whichever has more
+  contrast. It wrote `#0F172A` before, which fell to 3.9:1 on some colors.
+
 ## [0.44.0] - 2026-12-12
 
 ## [0.43.2] - 2026-12-12

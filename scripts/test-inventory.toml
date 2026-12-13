@@ -284,16 +284,29 @@ evidence = [
 files = ["templates/web/__auth__/web/e2e/faults/*.spec.ts"]
 reason = "only the trace-e2e.sh scenario refresh-cancel runs it, and no step calls that scenario"
 
-[[not_run]]
-files = [
-  "templates/backend/__auth__/scripts/keycloak-theme.browser.mjs",
-  "templates/backend/__auth__/scripts/test-keycloak-theme-patches.sh",
+[[run]]
+step = "keycloak-browser"
+files = ["templates/backend/__auth__/scripts/test-keycloak-theme-patches.sh"]
+evidence = [
+  "scripts/keycloak-browser.sh",
+  { file = "scripts/keycloak-browser.sh", text = "sh scripts/{name}" },
 ]
-reason = "LO-10, gets its step there"
 
-[[not_run]]
+[[run]]
+step = "keycloak-browser"
+files = ["templates/backend/__auth__/scripts/keycloak-theme.browser.mjs"]
+evidence = [
+  "scripts/keycloak-browser.sh",
+  { file = "templates/backend/__auth__/scripts/test-keycloak-theme-patches.sh", text = "node scripts/{name}" },
+]
+
+[[run]]
+step = "keycloak-browser"
 files = ["typescript/packages/auth-node/scripts/keycloak-conformance.mjs"]
-reason = "needs a running Keycloak; the package script test:conformance:keycloak runs it"
+evidence = [
+  "scripts/keycloak-browser.sh",
+  { file = "scripts/keycloak-browser.sh", text = 'node "$auth_node/scripts/{name}"' },
+]
 
 [[not_run]]
 files = ["agent-skills/tasks/*/solution/**"]

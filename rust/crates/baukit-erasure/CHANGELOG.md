@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Migration `0006_erasure_job_trigger.sql` (`POSTGRES_JOB_TRIGGER_MIGRATION_SQL`) creates the `erasure_job_failed` trigger again. `0003` and `0004` replace only its function, so a product that dropped the trigger kept failed deletions as `pending`.
 - Breaking: `KeycloakDeletionConfig::client_auth` replaces `client_secret` and takes any `baukit_auth::client_auth::ClientAuth` but `none`. The old field sent the secret in the form, which is `client_secret_post`. The probe returns `IdentityDeletionError::Permanent` when the realm's discovery document does not list the method. The `keycloak` feature enables `baukit-auth/client-auth`. See `docs/migrations/oauth-client-auth.md`.
 - Breaking: subjects and idempotency keys are hashed with the managed keys of the ring `erasure_hashes`. `PostgresErasureStore::new(pool, keys)` and `MemoryErasureStore::new(jobs, keys)` take `ErasureHashKeys` and return the store without a `Result`. `ErasureHashKeys::rotation` makes the first key and rotates on request. `PostgresErasureStore::with_retired_keys` and `rehash_subjects` are gone, and `subject_hashes` replaces `subject_hash`. See `docs/migrations/managed-data-keys.md`.
 - Breaking: migration `0005_erasure_hash_keys.sql` (`POSTGRES_HASH_KEYS_MIGRATION_SQL`), required. Fences and operations name their key, and a foreign key keeps it. The migration fails while a row hashed with the configured secret exists.

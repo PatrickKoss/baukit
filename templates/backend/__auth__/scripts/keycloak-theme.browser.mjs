@@ -1,13 +1,21 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
-const requireFromWeb = createRequire(new URL('../web/package.json', import.meta.url));
-const { chromium } = requireFromWeb('@playwright/test');
+import {
+  playwrightEntry,
+  redirectAddress,
+  requiredFieldProblems,
+  requiredRegistrationFields,
+  requireOverlayTheme,
+} from './keycloak-theme-product.mjs';
+
+const productRoot = new URL('../', import.meta.url);
+const { chromium } = createRequire(import.meta.url)(playwrightEntry(productRoot));
+requireOverlayTheme(productRoot);
 
 const baseUrl = requiredEnvironment('KEYCLOAK_BASE_URL').replace(/\/$/u, '');
 const realmName = requiredEnvironment('KEYCLOAK_REALM');
 const clientId = requiredEnvironment('KEYCLOAK_CLIENT_ID');
-const redirectUri = requiredEnvironment('KEYCLOAK_REDIRECT_URI');
 const loginTheme = process.env.KEYCLOAK_LOGIN_THEME ?? 'baukit-accessible';
 const adminUsername = requiredEnvironment('KEYCLOAK_ADMIN_USERNAME');
 const adminPassword = requiredEnvironment('KEYCLOAK_ADMIN_PASSWORD');
@@ -55,6 +63,14 @@ async function realm() {
   return adminRequest(`/admin/realms/${encodeURIComponent(realmName)}`);
 }
 
+async function webClient() {
+  const [client] = await adminRequest(
+    `/admin/realms/${encodeURIComponent(realmName)}/clients?clientId=${encodeURIComponent(clientId)}`,
+  );
+  if (!client) throw new Error(`Realm ${realmName} has no client ${clientId}`);
+  return client;
+}
+
 async function updateRealm(changes) {
   const current = await realm();
   await adminRequest(`/admin/realms/${encodeURIComponent(realmName)}`, {
@@ -86,6 +102,17 @@ async function openLogin(page) {
     await page.locator('#kc-form-login').getAttribute('data-baukit-accessibility-initialized'),
     'true',
   );
+}
+
+async function submitCredentials(page) {
+  const answer = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      response.url().includes('/login-actions/authenticate'),
+  );
+  const nextPage = page.waitForEvent('load');
+  await page.locator('#kc-login').click();
+  await Promise.all([answer, nextPage]);
 }
 
 async function describedElementsExist(page, selector) {
@@ -168,8 +195,7 @@ async function testServerCredentialError(page) {
   await openLogin(page);
   await page.locator('#username').fill(testUsername);
   await page.locator('#password').fill(`${testPassword}-wrong`);
-  await page.locator('#kc-login').click();
-  await page.locator('#kc-form-login').waitFor();
+  await submitCredentials(page);
 
   const fieldError = page.locator('[id^="input-error-"][role="alert"]');
   if ((await fieldError.count()) > 0) {
@@ -200,19 +226,47 @@ async function testServerCredentialError(page) {
   console.log('PASS server credential error');
 }
 
+async function registrationControls(registration) {
+  return registration
+    .locator('input:not([type="hidden"]):not([type="submit"]), select, textarea')
+    .evaluateAll((elements) =>
+      elements.map((element) => ({
+        name: element.name,
+        marked: Boolean(
+          element
+            .closest('.pf-v5-c-form__group, .pf-v6-c-form__group')
+            ?.querySelector('.pf-v5-c-form__label-required, .pf-v6-c-form__label-required'),
+        ),
+        required: element.required,
+        ariaRequired: element.getAttribute('aria-required') === 'true',
+        accessibleName:
+          element.getAttribute('aria-label')?.trim() ||
+          Array.from(element.labels ?? [], (label) => label.textContent)
+            .join(' ')
+            .replaceAll('*', '')
+            .trim(),
+      })),
+    );
+}
+
 async function testEmptyRegistration(page) {
   await updateRealm({ registrationAllowed: true });
   await page.context().clearCookies();
   await page.goto(authorizationUrl(true));
   const registration = page.locator('#kc-register-form');
   await registration.waitFor();
-  const requiredControls = registration.locator('[required][aria-required="true"]');
-  const count = await requiredControls.count();
-  assert.equal(count, 6);
+  const expected = requiredRegistrationFields({
+    realm: await realm(),
+    profile: await adminRequest(`/admin/realms/${encodeURIComponent(realmName)}/users/profile`),
+    scopes: ['openid', ...(client.defaultClientScopes ?? [])],
+  });
+  const controls = await registrationControls(registration);
+  assert.deepEqual(requiredFieldProblems(expected, controls), []);
+  const required = controls.filter((control) => control.required);
   await registration.locator('[type="submit"]').click();
-  assert.equal(await page.locator('[data-baukit-client-error]').count(), count);
+  assert.equal(await page.locator('[data-baukit-client-error]').count(), required.length);
   assert.equal(await describedElementsExist(page, '#kc-register-form [required]'), true);
-  assert.equal(await page.evaluate(() => document.activeElement?.id), 'username');
+  assert.equal(await page.evaluate(() => document.activeElement?.name), required[0].name);
   for (const id of ['password', 'password-confirm']) {
     assert.equal(await page.locator(`#${id}`).getAttribute('aria-invalid'), 'true');
   }
@@ -293,8 +347,7 @@ async function testUsernameHidden(page, originalBrowserFlow) {
     assert.equal(await page.locator('#username').count(), 1);
     assert.equal(await page.locator('#password').count(), 0);
     await page.locator('#username').fill(testUsername);
-    await page.locator('#kc-login').click();
-    await page.locator('#password').waitFor();
+    await submitCredentials(page);
     assert.equal(await page.locator('#username').count(), 0);
     assert.equal(await page.locator('#password').getAttribute('autocomplete'), 'current-password');
     await page.locator('#kc-login').click();
@@ -360,13 +413,15 @@ async function testAppearanceState(page) {
   await assertPinnedDarkAppearance(page);
   await page.locator('#username').fill(testUsername);
   await page.locator('#password').fill('wrong-password');
-  await page.locator('#kc-login').click();
-  await page.waitForURL(/client_data=/u);
+  await submitCredentials(page);
+  assert.match(page.url(), /client_data=/u);
   await assertPinnedDarkAppearance(page);
   console.log('PASS appearance state');
 }
 
 await authenticateAdministrator();
+const client = await webClient();
+const redirectUri = redirectAddress(client);
 const originalRealm = await realm();
 assert.equal(originalRealm.loginTheme, loginTheme);
 const browser = await chromium.launch();

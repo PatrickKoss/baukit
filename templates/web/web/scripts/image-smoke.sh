@@ -2,12 +2,15 @@
 # Builds the web image, runs it read-only as uid 101 without capabilities and checks its routes,
 # headers and runtime config. Then checks that a missing or unsafe BAUKIT_WEB_API_URL stops the
 # start. Required values other than URLs and Clerk keys come from BAUKIT_WEB_<NAME> in the caller's
-# environment. Usage: sh web/scripts/image-smoke.sh
+# environment. Works for a Vite build and for an Expo web export behind the same nginx files.
+# Usage: sh web/scripts/image-smoke.sh [APP_DIR [DOCKERFILE [NGINX_DIR]]]
+# The paths are relative to the product root and default to web, APP_DIR/Dockerfile and APP_DIR/nginx.
 set -eu
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
-web="$root/web"
-spec="$web/nginx/runtime-values.conf"
+web="$root/${1:-web}"
+dockerfile="$root/${2:-${1:-web}/Dockerfile}"
+spec="$root/${3:-${1:-web}/nginx}/runtime-values.conf"
 tag="baukit-web-smoke:$$"
 api_url=https://api.smoke.example.test/v1
 api_origin=https://api.smoke.example.test
@@ -29,9 +32,17 @@ fail() {
     exit 1
 }
 
+for file in "$web/package.json" "$dockerfile" "$spec"; do
+    [ -f "$file" ] || fail "missing ${file#"$root"/}; pass APP_DIR, DOCKERFILE and NGINX_DIR"
+done
+
+declared() {
+    grep -q "^$1[[:space:]]" "$spec"
+}
+
 build() {
     packages=$(sed -n 's|.*"file:\(/[^"]*\)/[^/"]*".*|\1|p' "$web/package.json" | sort -u)
-    set -- -f "$web/Dockerfile" -t "$tag"
+    set -- -f "$dockerfile" -t "$tag"
     if [ -n "$packages" ]; then
         [ "$(printf '%s\n' "$packages" | wc -l)" -eq 1 ] || fail "file: dependencies point at more than one directory"
         mkdir "$work/packages"
@@ -48,10 +59,10 @@ clerk_key() {
     printf 'pk_test_%s' "$(printf 'clerk.smoke.example.test$' | base64 | tr -d '=\n')"
 }
 
-# Writes one --env argument per line for the required values, plus POSTHOG_HOST.
+# Writes one --env argument per line for the required values, plus POSTHOG_HOST when declared.
 start_env() {
     without=$1
-    printf 'BAUKIT_WEB_POSTHOG_HOST=%s\n' "$posthog_host"
+    ! declared POSTHOG_HOST || printf 'BAUKIT_WEB_POSTHOG_HOST=%s\n' "$posthog_host"
     while read -r name kind required _; do
         case $name in '' | '#'*) continue ;; esac
         case $required in required | required-unless:*) ;; *) continue ;; esac
@@ -170,13 +181,15 @@ check_headers / "$work/index.headers"
 
 [ "$(fetch /runtime-config.json)" = 200 ] || fail "/runtime-config.json is not 200"
 [ "$(header "$work/headers" cache-control)" = no-store ] || fail "/runtime-config.json is not no-store"
-python3 - "$work/body" "$api_url" "$posthog_host" <<'PY' || fail "/runtime-config.json does not hold the passed values"
+smoke_posthog=''
+! declared POSTHOG_HOST || smoke_posthog=$posthog_host
+python3 - "$work/body" "$api_url" "$smoke_posthog" <<'PY' || fail "/runtime-config.json does not hold the passed values"
 import json
 import sys
 
 config = json.load(open(sys.argv[1], encoding="utf-8"))
 assert config["apiUrl"] == sys.argv[2], config
-assert config["posthogHost"] == sys.argv[3], config
+assert config.get("posthogHost", "") == sys.argv[3], config
 assert "mediaOrigin" not in config, config
 PY
 check_headers /runtime-config.json "$work/headers"
@@ -191,13 +204,13 @@ for path in "/suite/authorize?x=1" "/smoke-$$/deep/link"; do
     [ "$(header "$work/headers" cache-control)" = no-cache ] || fail "$path is not no-cache"
 done
 
-asset=$(grep -o '/assets/[^"]*\.js' "$work/index.html" | head -n 1)
-[ -n "$asset" ] || fail "index.html references no /assets/*.js"
+asset=$(grep -oE '/(assets|_expo/static)/[^"]*\.js' "$work/index.html" | head -n 1)
+[ -n "$asset" ] || fail "index.html references no /assets/*.js or /_expo/static/*.js"
 [ "$(fetch "$asset")" = 200 ] || fail "$asset is not 200"
 [ "$(header "$work/headers" cache-control)" = "public, max-age=31536000, immutable" ] ||
     fail "$asset is not immutable"
 check_headers "$asset" "$work/headers"
-[ "$(fetch /assets/missing-$$.js)" = 404 ] || fail "a missing asset does not answer 404"
+[ "$(fetch "${asset%/*}/missing-$$.js")" = 404 ] || fail "a missing asset does not answer 404"
 printf 'image smoke: %s inline script hash(es) checked; served %s\n' \
     "$(printf '%s' "$inline_hashes" | grep -c sha256 || true)" \
     "$(header "$work/headers" content-security-policy)"
@@ -253,16 +266,18 @@ assert first["source_file"] == "https://shop.smoke.example.test/app.js", first
 assert first["line_number"] == "7", first
 PY
 
-container=$(start '' --env BAUKIT_WEB_POPUP_SIGN_IN=true)
-wait_ready
-for path in / "/callback?state=y" "/search?mystate=y&barcode=x" "$asset"; do
-    [ "$(fetch "$path")" = 200 ] || fail "$path is not 200 with popup sign-in"
-    check_headers "$path" "$work/headers" same-origin-allow-popups
-done
-for path in "$callback" "/?state=y&iss=z&error=access_denied"; do
-    [ "$(fetch "$path")" = 200 ] || fail "$path is not 200 with popup sign-in"
-    check_headers "$path" "$work/headers" ''
-done
+if declared POPUP_SIGN_IN; then
+    container=$(start '' --env BAUKIT_WEB_POPUP_SIGN_IN=true)
+    wait_ready
+    for path in / "/callback?state=y" "/search?mystate=y&barcode=x" "$asset"; do
+        [ "$(fetch "$path")" = 200 ] || fail "$path is not 200 with popup sign-in"
+        check_headers "$path" "$work/headers" same-origin-allow-popups
+    done
+    for path in "$callback" "/?state=y&iss=z&error=access_denied"; do
+        [ "$(fetch "$path")" = 200 ] || fail "$path is not 200 with popup sign-in"
+        check_headers "$path" "$work/headers" ''
+    done
+fi
 
 refused "BAUKIT_WEB_API_URL unset" API_URL
 refused "BAUKIT_WEB_API_URL='https://x;y'" API_URL --env 'BAUKIT_WEB_API_URL=https://x;y'

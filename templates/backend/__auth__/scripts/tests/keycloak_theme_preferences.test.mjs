@@ -105,11 +105,46 @@ test('colors become custom properties with readable text', async () => {
 
   assert.equal(page.properties.get('--baukit-auth-primary'), '#0A7CFF');
   assert.equal(page.properties.get('--baukit-auth-secondary'), '#FFE066');
-  assert.equal(page.properties.get('--baukit-auth-on-primary'), '#0F172A');
+  assert.equal(page.properties.get('--baukit-auth-on-primary'), '#000000');
 
   const dark = await runTheme(`state=ap1.d.1E1B4B.312E81.${NONCE}`);
   assert.equal(dark.properties.get('--baukit-auth-on-primary'), '#FFFFFF');
 });
+
+function relativeLuminance(color) {
+  const [red, green, blue] = [1, 3, 5].map((start) => {
+    const value = Number.parseInt(color.slice(start, start + 2), 16) / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return red * 0.2126 + green * 0.7152 + blue * 0.0722;
+}
+
+function contrast(first, second) {
+  const [darker, lighter] = [relativeLuminance(first), relativeLuminance(second)].sort(
+    (left, right) => left - right,
+  );
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+function sampledColors() {
+  const channels = Array.from({ length: 16 }, (_, index) =>
+    (index * 17).toString(16).padStart(2, '0').toUpperCase(),
+  );
+  return channels.flatMap((red) =>
+    channels.flatMap((green) => channels.map((blue) => `${red}${green}${blue}`)),
+  );
+}
+
+for (const mode of ['l', 'd']) {
+  test(`text on every sampled primary color reaches 4.5:1 in mode ${mode}`, async () => {
+    for (const primary of sampledColors()) {
+      const page = await runTheme(`state=ap1.${mode}.${primary}.FFE066.${NONCE}`);
+      const text = page.properties.get('--baukit-auth-on-primary');
+      const ratio = contrast(`#${primary}`, text);
+      assert.ok(ratio >= 4.5, `${text} on #${primary} has ${ratio.toFixed(2)}:1`);
+    }
+  });
+}
 
 test('the state survives a form post inside client_data', async () => {
   const page = await runTheme(`client_data=${clientData(`ap1.d.${NONCE}`)}&tab_id=x`);

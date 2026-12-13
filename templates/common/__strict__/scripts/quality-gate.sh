@@ -274,7 +274,8 @@ step_scripts_tests() {
 {% endif %}  count tests "$@"
 {% if context.backend and context.auth_enabled %}  count discover scripts/tests 'test_*.py'
   run_node_tests keycloak-theme node --test scripts/tests/keycloak_accessibility.test.mjs \
-    scripts/tests/keycloak_theme_preferences.test.mjs
+    scripts/tests/keycloak_theme_preferences.test.mjs \
+    scripts/tests/keycloak_theme_product.test.mjs
 {% endif %}}
 
 step_test_inventory() { counted python3 scripts/test-inventory.py; }

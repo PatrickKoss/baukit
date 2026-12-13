@@ -18,7 +18,7 @@ fn peer(index: usize, salt: u8) -> Result<SocketAddr, Box<dyn Error>> {
     ))
 }
 
-/// G-03: every served route is limited, body-capped and carries the security headers.
+/// G-03: every served route is limited, body-capped, measured and carries the security headers.
 #[tokio::test]
 async fn every_route_is_limited_capped_and_hardened() -> Result<(), Box<dyn Error>> {
     let composed = support::compose(&Quota::ONE{% if context.auth_enabled %}, None).await{% else %}){% endif %}?;
@@ -34,6 +34,7 @@ async fn every_route_is_limited_capped_and_hardened() -> Result<(), Box<dyn Erro
             support::request(method.clone(), path, client, None, Vec::new())?,
         )
         .await?;
+        support::assert_finalized(&label, &first.headers);
         support::assert_security_headers(&label, &first.headers);
         let second = support::send(
             router,

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Breaking: `buildVariantFrom` needs `labRealm`, the realm the product's lab API trusts. Before, a lab build of a product that shares a realm signed in against a realm named after the product, and the API refused every token. A build without `labRealm` and without `EXPO_PUBLIC_LAB_OIDC_ISSUER` fails and names both.
+
 ## 0.44.0
 
 ### Minor Changes
