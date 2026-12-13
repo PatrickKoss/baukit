@@ -229,3 +229,10 @@ fresh PostgreSQL database, and run `check_replay_safe_mutation_conformance`. The
 response, an equivalent body, changed input under one key, two simultaneous requests, owner and
 operation isolation, a rollback before commit, a crash after commit, expiry, bounded cleanup under
 the product's roles, and erasure.
+
+`check_same_key_race` covers one more schedule: both requests look the key up and find nothing, and the
+second one commits before the first one writes. Wrap the replay port in the test, call
+`SameKeyGate::lookup_done` after a lookup that found nothing, and pass the request and a count of its
+effects. The check fails when the write trusts the lookup, or when a business rule answers the first
+request with a conflict that the second one caused. The fix is to look the key up again inside the
+transaction, under its lock, before any other check.
