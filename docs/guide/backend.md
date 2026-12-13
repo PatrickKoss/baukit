@@ -43,10 +43,10 @@ field names snake_case.
 Two tests in `backend/tests/config_loader.rs` cover the configuration:
 
 - `effective_configuration` compares the settings with two snapshots in `backend/tests/snapshots/`.
-  `config_loader__effective_settings.snap` lists every setting in local.
-  `config_loader__effective_changes.snap` lists what staging and production change, and what each
-  section changes when it is present but empty. A changed default fails the test, whether you or a baukit release changed it. Run
-  it with `INSTA_UPDATE=always` and read the diff before you commit it. Secrets print as `[redacted]`.
+  `integration__config_loader__effective_settings.snap` lists every setting in local.
+  `integration__config_loader__effective_changes.snap` lists what staging and production change, and
+  what each section changes when it is present but empty. A changed default fails the test, whether
+  you or a baukit release changed it. Run it with `INSTA_UPDATE=always` and read the diff before you commit it. Secrets print as `[redacted]`.
 - `every_setting_loads_from_its_environment_variable` sets each key through its variable. A new list
   fails until `config_loader` registers it with `environment_collection`.
 
@@ -221,6 +221,43 @@ Follow the items resource. Each step names the template file to copy from.
 
 Every route that takes an id needs a test where a second principal is denied. The
 `baukit-add-endpoint` agent skill has the full checklist.
+
+## Build and test
+
+`make lint`, `make test` and `make run` call cargo through `scripts/rust-builder.sh`. The script
+prints the Rust version that `mise.toml` pins and runs cargo with it. In a shell without that
+version it goes through mise, then through rustup, and fails when neither is installed. Your own
+targets get the same with `$(CARGO)` from `make/baukit.mk`.
+
+The integration tests of `notes-bin` are modules of one program, `backend/tests/main.rs`. Cargo
+links each `[[test]]` target with every dependency of the crate, so a second program costs link time
+and disk space on every change. For a new test file, add a `mod` line to `main.rs`. Helpers that
+several files use go into `backend/tests/support/`, and a test imports them from `crate::support`.
+Run the tests of one file by its module name:
+
+```sh
+cargo test --manifest-path backend/Cargo.toml --test integration openapi_drift
+```
+
+All modules share one process under `cargo test`. Telemetry installs process-global recorders, so take
+the Prometheus handle from `support::telemetry` instead of a second `TelemetryBuilder`. The
+`test-programs` rule of `baukit check` prints a note when a crate links more than ten test programs.
+
+`backend/Cargo.toml` sets how much debug info each profile keeps:
+
+| Profile | Your crates | Dependencies |
+| --- | --- | --- |
+| `dev` | line tables, so a backtrace names file and line | none |
+| `test` | none | none |
+| `debugger` | all | all |
+
+A failing test still names the file and line of the panic, because the panic message holds them. For
+line numbers in the rest of a backtrace, or to step through a test in a debugger, use the third
+profile. It builds everything again into `backend/target/debugger`:
+
+```sh
+RUST_BACKTRACE=1 cargo test --manifest-path backend/Cargo.toml --profile debugger --test integration openapi_drift
+```
 
 ## Errors and the wire contract
 

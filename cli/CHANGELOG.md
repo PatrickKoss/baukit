@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- `baukit check` has the new rule `test-programs`. It prints a note, and does not fail, for a crate with more than ten integration test programs.
+- `baukit check model-traces` finds a trace test that is a module of `tests/main.rs`.
+- New backends link their integration tests into one program, set how much debug info each profile keeps, and run cargo through `scripts/rust-builder.sh` with the pinned Rust version. See `docs/migrations/rust-builds.md`.
+- `baukit doctor` reports a `[gate] compiler-cache` that is no boolean and a `[gate] nextest-threads` below 1.
+- New products use Rust 1.100.1.
 - The new rule `rust-egress-error-catch-all` fails `baukit check patterns` when a `_` arm on `EgressError` hides an open circuit breaker. See `docs/migrations/egress-error-arms.md`.
 - The PostgreSQL tests of new backends run with the app clock behind and ahead of the database clock, through `baukit_test::check_clock_skew`.
 - `baukit release check` asks the registry for every digest the GitOps overlays pin. It fails when one is missing, when a product image was built with another Baukit version than the `baukit-app` chart of its overlay, and when the registry cannot be reached. `--between-releases` prints the last two instead.

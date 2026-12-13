@@ -20,6 +20,9 @@ crates and packages your product uses.
 6. A release checks its pinned images in the registry before it commits them, and the strict gate starts
    the backend image when one of its inputs changed. Generate the Dockerfiles again and release once
    before the first promotion. See [release-check-and-image-start.md](release-check-and-image-start.md).
+7. Rust is 1.100.1. Optional with the same upgrade: cargo with the pinned version in every shell, smaller
+   test builds, one integration test program per crate, and a compiler cache in the strict gate. See
+   [rust-builds.md](rust-builds.md).
 
 ## Upgrading 0.44 to the next release
 
