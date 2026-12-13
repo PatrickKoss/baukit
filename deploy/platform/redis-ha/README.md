@@ -351,7 +351,9 @@ and new ones get the new certificate.
 
 Sentinel has no command that reloads a certificate. The script in the Sentinel
 container restarts the Sentinel process on the config it last wrote, while the
-container keeps running. Each pod waits 15 seconds times its ordinal first, so the
+container keeps running. It does so only for files that the Redis in its pod has
+loaded: `acl-reload` writes their checksum to the pod's `tmp` volume, and the script
+compares it with the mounted files before it stops the old process. Each pod waits 15 seconds times its ordinal first, so the
 three Sentinels rarely restart together. The kubelets do not update the Secret at
 the same moment, so an overlap can happen. A failover that starts then waits until two
 Sentinels are back.
@@ -368,8 +370,10 @@ A failed load is logged by `acl-reload` and tried again. It counts in
 `redis_commands_failed_calls_total{cmd="config|set"}`, and
 `BaukitRedisCertificateLoadFailing` fires after 10 minutes of failures. Its
 [runbook](../../../docs/runbooks/platform/redis-certificate-load-failing.md) has the checks.
-Sentinel cannot keep the previous certificate, because it starts again with the new files. A broken
-Secret therefore takes the Sentinels down, and `BaukitRedisSentinelQuorumLost` fires.
+
+With a broken Secret the running Redis and Sentinel processes keep the previous
+certificate, and failover works. A Redis or Sentinel container that starts anew reads
+the broken files and fails until the Secret is fixed, so do not restart the pods.
 
 Redis checks a client certificate only when the connection opens. A connection
 stays open after its certificate expires, until either side closes it.

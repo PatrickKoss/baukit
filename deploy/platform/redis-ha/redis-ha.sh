@@ -23,6 +23,8 @@ exporter_uri="${REDIS_EXPORTER_URI:-redis://monitor@127.0.0.1:6379}"
 acl_retry_seconds="${ACL_RETRY_SECONDS:-60}"
 # Set by components/redis-ha-tls to the mounted server certificate Secret; empty keeps Redis on plain TCP.
 tls_dir="${REDIS_TLS_DIR:-}"
+# The acl-reload sidecar writes the checksum of the files that the local Redis accepted to the pod's tmp volume.
+tls_accepted_file="${REDIS_TLS_ACCEPTED_FILE:-/tmp/redis-tls-accepted.sha256}"
 # With TLS the containers of the pod talk over these sockets, so an expired certificate cannot block its own reload.
 redis_socket="${REDIS_SOCKET:-/tmp/redis.sock}"
 sentinel_socket="${SENTINEL_SOCKET:-/tmp/sentinel.sock}"
@@ -304,9 +306,16 @@ stop_sentinel() {
   wait "$sentinel_pid" || return "$?"
 }
 
-# Sentinel has no CONFIG command, so only a new process reads a new certificate. It starts from the config
-# file that Sentinel keeps rewriting, with the current master and the known peers. Never returns: exits with
-# Sentinel's status once Sentinel ends for another reason.
+# Usage: accepted_other_files CHECKSUM. True when the mounted files differ from CHECKSUM and Redis accepted them.
+accepted_other_files() {
+  mounted="$(tls_checksum)"
+  [ "$mounted" != "$1" ] && [ "$mounted" = "$(cat "$tls_accepted_file" 2>/dev/null)" ]
+}
+
+# Sentinel has no CONFIG command, so only a new process reads a new certificate, and broken files would keep
+# it from starting. The old process therefore runs until Redis has accepted the new files. The new one starts
+# from the config file that Sentinel keeps rewriting, with the current master and the known peers. Never
+# returns: exits with Sentinel's status once Sentinel ends for another reason.
 supervise_sentinel() {
   sentinel_pid=""
   trap 'status=0; stop_sentinel || status=$?; exit "$status"' TERM INT
@@ -314,7 +323,9 @@ supervise_sentinel() {
     started_with="$(tls_checksum)"
     redis-sentinel "$sentinel_conf" &
     sentinel_pid="$!"
-    while [ "$(tls_checksum)" = "$started_with" ]; do
+    until accepted_other_files "$started_with" &&
+      pause "$((ordinal * sentinel_restart_step_seconds))" &&
+      accepted_other_files "$started_with"; do
       pause "$tls_poll_seconds"
       if ! kill -0 "$sentinel_pid" 2>/dev/null; then
         status=0
@@ -322,7 +333,6 @@ supervise_sentinel() {
         exit "$status"
       fi
     done
-    pause "$((ordinal * sentinel_restart_step_seconds))"
     log "the server certificate changed; restarting Sentinel"
     stop_sentinel || true
   done
@@ -392,6 +402,10 @@ poll_tls() {
   tls_answer="$(as_reload_user CONFIG SET tls-cert-file "$tls_dir/tls.crt" tls-key-file "$tls_dir/tls.key" \
     tls-ca-cert-file "$tls_dir/ca.crt" | tr '\n' ' ')"
   if [ "$tls_answer" = "OK " ]; then
+    # The kubelet may have swapped the files after the checksum. The next poll loads them again.
+    [ "$(tls_checksum)" = "$tls_sum" ] || return 0
+    printf '%s\n' "$tls_sum" >"$tls_accepted_file.staged"
+    mv "$tls_accepted_file.staged" "$tls_accepted_file"
     tls_loaded="$tls_sum"
     tls_failure=""
     log "loaded the server certificate, sha256 of the mounted files $(printf '%.12s' "$tls_sum")"

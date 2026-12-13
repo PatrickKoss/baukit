@@ -177,8 +177,9 @@ These cases back the reliability claims in the hardening plan (R1, R2) and the r
 - `tests/redis-tls` runs a second `redis-ha` with the ACL and TLS components in its own namespace. Server
   and client certificates renew every two minutes while a client with a certificate runs rate-limit
   decisions over new and held connections. No decision may fail, and no container may restart. It also
-  checks that Redis refuses a certificate of another CA, that a password still works, and that a
-  removed ACL user is cut off.
+  checks that Redis refuses a certificate of another CA, that a password still works, that a
+  removed ACL user is cut off, and that the Sentinels keep their quorum while the mounted key does not
+  fit the certificate.
 - `tests/secret-reload` installs the API image of the trace fixture without a database and with its
   ops admin token in a mounted Secret. It patches the Secret and waits until `PUT /ops/log-level`
   accepts the new token. The old token must then get 401, from the same pod with no restart.

@@ -11,9 +11,11 @@ A person who runs `CONFIG SET` with a wrong value in a loop raises the same sign
 ## Impact
 
 Clients keep working until the previous certificate expires. After that every new TLS connection fails.
-A Redis container that restarts reads the broken files and does not start. Sentinel reads a certificate
-only at its start, and the script in its container restarts the process after the change. With broken
-files the Sentinels are down already, and `BaukitRedisSentinelQuorumLost` fires too.
+The running Sentinels keep the previous certificate too, because the script in their container restarts
+Sentinel only for files that Redis has loaded. Failover still works.
+
+A Redis or Sentinel container that starts anew reads the broken files and does not start. Once that
+happens to two Sentinels, `BaukitRedisSentinelQuorumLost` fires too.
 
 ## First checks
 
@@ -48,7 +50,7 @@ kubectl -n platform-redis get secret redis-server-tls -o jsonpath='{.data.tls\.k
   Certificate with `components/redis-ha-tls`.
 - `acl-reload` loads the fixed files within a few seconds of the kubelet updating the volume, about a
   minute after the Secret changes. It logs `loaded the server certificate`. Do not restart the pods
-  before that, as Redis does not start with the broken files.
+  before that, as neither Redis nor Sentinel starts with the broken files.
 
 ## Escalation
 

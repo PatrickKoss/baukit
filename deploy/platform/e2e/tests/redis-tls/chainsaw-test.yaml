@@ -11,7 +11,8 @@ spec:
     While cert-manager renews the server and the client certificate every two minutes, every Redis and
     Sentinel serves a later certificate twice without a container restart or failover, no rate-limit decision
     fails, and a connection opened before the first renewal stays open. A tenant gets the certificate for its
-    own namespace name through the Kyverno policy.
+    own namespace name through the Kyverno policy. A key that does not fit the certificate leaves the
+    Sentinels running with their quorum.
   timeouts:
     exec: 5m
   steps:
@@ -224,3 +225,33 @@ spec:
                 sleep 3
               done
               echo 'PASS: without its ACL user a valid certificate is only the default user'
+    - name: broken-files-leave-the-sentinels-running
+      try:
+        - script:
+            timeout: 6m
+            content: |
+              set -eu
+              ns=e2e-redis-tls
+              pods="redis-0 redis-1 redis-2"
+              # Without the Certificate, cert-manager does not repair the Secret.
+              kubectl -n "$ns" delete certificate redis-server --timeout=1m
+              key=$(openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 | base64 | tr -d '\n')
+              since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+              kubectl -n "$ns" patch secret redis-server-tls --type merge -p "{\"data\":{\"tls.key\":\"$key\"}}" >/dev/null
+              deadline=$(($(date +%s) + 180))
+              for pod in $pods; do
+                until kubectl -n "$ns" logs "$pod" -c acl-reload --since-time="$since" | grep -q 'server certificate not loaded'; do
+                  [ "$(date +%s)" -lt "$deadline" ] || { echo "FAIL: $pod did not refuse the broken files" >&2; exit 1; }
+                  sleep 3
+                done
+              done
+              # The last pod waits 30 seconds before it restarts its Sentinel.
+              sleep 45
+              for pod in $pods; do
+                quorum=$(kubectl -n "$ns" exec "$pod" -c sentinel -- redis-cli -s /tmp/sentinel.sock --raw SENTINEL CKQUORUM mymaster)
+                case "$quorum" in
+                  'OK 3 usable Sentinels.'*) ;;
+                  *) echo "FAIL: $pod: $quorum" >&2; exit 1 ;;
+                esac
+              done
+              echo 'PASS: three Sentinels keep their quorum while the mounted files are broken'
