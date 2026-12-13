@@ -61,7 +61,12 @@ class CheckFluxDependsTest(unittest.TestCase):
 
     def test_a_cycle_fails_and_names_its_members_once(self) -> None:
         status, errors = self.check(
-            [flux("start", "name: a"), flux("a", "name: b"), flux("b", "name: c"), flux("c", "name: a")]
+            [
+                flux("start", "name: a"),
+                flux("a", "name: b"),
+                flux("b", "name: c"),
+                flux("c", "name: a"),
+            ]
         )
         self.assertEqual(status, 1)
         self.assertEqual(errors.count("cycle"), 1)
