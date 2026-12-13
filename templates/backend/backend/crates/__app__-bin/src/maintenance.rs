@@ -3,6 +3,8 @@ use baukit_ops::maintenance::Maintenance;
 use jiff::SignedDuration;
 use sqlx::PgPool;
 
+use {{ context.app_crate }}_postgres::SYNCED_TABLES;
+
 /// A device that pulls less often than this gets a full resync.
 const TOMBSTONE_RETENTION: SignedDuration = SignedDuration::from_hours(90 * 24);
 
@@ -26,7 +28,7 @@ pub fn purges(pool: &PgPool) -> Purges {
 {% endif %}{% if context.platform %}        .with_all(baukit_suite::platform::purges(pool))
 {% endif %}        .with_all(baukit_sync::purge::tombstone_purges(
             pool,
-            {{ context.app_crate }}_postgres::SYNCED_TABLES,
+            SYNCED_TABLES,
             TOMBSTONE_RETENTION,
         ))
 {% if context.auth_enabled or context.worker %}        .with_all(baukit_jobs::PostgresJobStore::new(pool.clone()).purges())
@@ -34,9 +36,5 @@ pub fn purges(pool: &PgPool) -> Purges {
             baukit_audit::PostgresAuditLog::new(pool.clone()),
             baukit_audit::RetentionPolicy::default(),
         ))
-{% endif %}{% else %}    baukit_sync::purge::tombstone_purges(
-        pool,
-        {{ context.app_crate }}_postgres::SYNCED_TABLES,
-        TOMBSTONE_RETENTION,
-    )
+{% endif %}{% else %}    baukit_sync::purge::tombstone_purges(pool, SYNCED_TABLES, TOMBSTONE_RETENTION)
 {% endif %}}

@@ -2352,11 +2352,13 @@ async fn run_probe(
     Ok(())
 }
 
-=== 1322 backend/crates/snapshot-app-bin/src/maintenance.rs
+=== 1342 backend/crates/snapshot-app-bin/src/maintenance.rs
 use baukit_core::maintenance::Purges;
 use baukit_ops::maintenance::Maintenance;
 use jiff::SignedDuration;
 use sqlx::PgPool;
+
+use snapshot_app_postgres::SYNCED_TABLES;
 
 /// A device that pulls less often than this gets a full resync.
 const TOMBSTONE_RETENTION: SignedDuration = SignedDuration::from_hours(90 * 24);
@@ -2380,7 +2382,7 @@ pub fn purges(pool: &PgPool) -> Purges {
         .with_all(baukit_data_subject::purges(pool))
         .with_all(baukit_sync::purge::tombstone_purges(
             pool,
-            snapshot_app_postgres::SYNCED_TABLES,
+            SYNCED_TABLES,
             TOMBSTONE_RETENTION,
         ))
         .with_all(baukit_jobs::PostgresJobStore::new(pool.clone()).purges())

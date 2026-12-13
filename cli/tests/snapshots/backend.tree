@@ -79,7 +79,7 @@ a04fccd8085f497e45e6226bff3a5270a4e52f30a9b7ca5ee2e981a57edb028b  backend/crates
 e1fb24f67cb3c99c747b4302ef72ddbdeddc67ea295ac9754696cfbd80f4be42  backend/crates/snapshot-app-bin/src/config.rs
 22c84756b590ab49d7e7b3ecb23f1cf10bef140f14f16b7a3ef3ba61b3344cb0  backend/crates/snapshot-app-bin/src/flags.rs
 4b6aeb5573b6254153bc21001a31f2dd030b1b1a4f69b37a848b17eac5928890  backend/crates/snapshot-app-bin/src/lib.rs
-de03517056420338061d275f738bc21a2e01a7c322bb8b710336fca8034efa4b  backend/crates/snapshot-app-bin/src/maintenance.rs
+f72a456ccde73ab9fce26fcc0064f0cf67fcf29e884b8a0a4f3f8deb329b0ec3  backend/crates/snapshot-app-bin/src/maintenance.rs
 6ca1e6d09b9045daa2d1d65fe039e8e69e2be65b96a18d1514a33b600ad2629f  backend/crates/snapshot-app-bin/src/memory.rs
 01b9afa37abc7e049efa46d4a094bb40dccfb48aa08456442d1806d9e59c15a1  backend/crates/snapshot-app-bin/src/probe.rs
 ffed605839a40bbc850de20623f6b1d8d7f511641909b1a415ef93d4a6e54f8e  backend/crates/snapshot-app-bin/src/rate_limits.rs

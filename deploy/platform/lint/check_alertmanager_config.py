@@ -5,10 +5,10 @@ The kube-prometheus-stack chart render must read its config from the routing Sec
 Secret, so a cluster without it never starts Alertmanager, and must label the notification metrics
 with the receiver name. The base must not ship the Secret. Every routing config (the base example
 and each overlay Secret) must route Watchdog first to a receiver whose name ends in heartbeat,
-because BaukitAlertmanagerNotDelivering counts its deliveries, and give it an integration. It must send nothing else to a
-receiver without one (a route that matches exactly one alertname used only as an inhibit rule
-source, such as InfoInhibitor, excepted), carry
-the critical-over-warning and InfoInhibitor inhibit rules, and cap every webhook with max_alerts.
+because BaukitAlertmanagerNotDelivering counts its deliveries, and give it an integration. It must
+send nothing else to a receiver without one (a route that matches exactly one alertname used only
+as an inhibit rule source, such as InfoInhibitor, excepted), carry the critical-over-warning and
+InfoInhibitor inhibit rules, and cap every webhook with max_alerts.
 A receiver URL on a cluster Service must name a Service that the same overlay renders, so a local
 route never points at a missing host.
 Every namespace that holds a Kustomization, HelmRelease, GitRepository, OCIRepository or
@@ -154,7 +154,8 @@ def route_problems(config: dict, source: str) -> list[str]:
     elif not watchdog_receiver.endswith(HEARTBEAT_SUFFIX):
         problems.append(
             f"{source}: Watchdog goes to {watchdog_receiver!r}, but "
-            f"BaukitAlertmanagerNotDelivering counts receivers whose name ends in {HEARTBEAT_SUFFIX!r}"
+            "BaukitAlertmanagerNotDelivering counts receivers "
+            f"whose name ends in {HEARTBEAT_SUFFIX!r}"
         )
     return problems
 
