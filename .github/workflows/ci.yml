@@ -968,6 +968,48 @@ jobs:
           MISE_GITHUB_TOKEN: ${{ github.token }}
         run: scripts/ci-gate.sh --step generated-fixture
 
+  keycloak-browser:
+    name: Keycloak sign-in in a browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.0"
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: typescript/.nvmrc
+      - name: Install Corepack
+        run: sh templates/common/scripts/install-corepack.sh
+      - name: Enable pinned pnpm
+        working-directory: typescript
+        run: |
+          corepack install
+          pnpm --version
+      - name: Find pnpm store
+        id: pnpm-store
+        working-directory: typescript
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: ${{ runner.os }}-pnpm-keycloak-${{ hashFiles('typescript/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-keycloak-
+            ${{ runner.os }}-pnpm-
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: cli -> target
+          key: keycloak-browser-cli
+      - name: Install the browser's system packages
+        run: |
+          corepack pnpm --dir typescript install --frozen-lockfile
+          corepack pnpm --dir typescript --filter @baukit/auth-node exec playwright install-deps chromium
+      - run: scripts/ci-gate.sh --step keycloak-browser
+
   affected-fixture:
     name: Affected gate selection fixture
     runs-on: ubuntu-latest

@@ -66,6 +66,7 @@ ts-duplicates ts ts-install selected -
 ts-check ts ts-install selected -
 package-dependencies ts ts-check selected -
 ts-browser ts package-dependencies selected -
+keycloak-browser keycloak-browser ts-check,fixture-cli selected fixtures
 fixture-1 fixtures-1 fixture-ts-packages,fixture-cli selected fixtures
 fixture-2 fixtures-2 fixture-ts-packages,fixture-cli selected fixtures
 fixture-3 fixtures-3 fixture-ts-packages,fixture-cli selected fixtures
@@ -600,6 +601,12 @@ step_ts_browser() {
   run_browser_suite data-contracts-dexie
   run_browser_suite navigation
   run_browser_suite csp
+}
+
+step_keycloak_browser() {
+  typescript_built ts-check
+  cli_built fixture-cli
+  counted scripts/keycloak-browser.sh
 }
 
 # The fixture lanes take flavors from one queue per gate run, longest first, so the lanes

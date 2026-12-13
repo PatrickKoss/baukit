@@ -3,6 +3,7 @@ set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
+python3 -B scripts/cargo_target.py "$repo_root/rust/target"
 
 tree=$(cargo tree --manifest-path rust/Cargo.toml -p baukit-suite --no-default-features -e normal --prefix none)
 if grep -E '^(sqlx(-[^ ]+)?|tokio(-[^ ]+)?|reqwest|axum(-[^ ]+)?|utoipa(-[^ ]+)?|baukit-(jobs|http|egress|ratelimit|runtime|erasure|credential-vault)) v' <<< "$tree"; then

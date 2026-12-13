@@ -108,6 +108,7 @@ change:
 | Release tier | `sh scripts/ci-gate.sh --tier release` (before a tag; adds the release-only steps a full run skipped) |
 | Platform e2e | `make platform-e2e` (after touching deploy/platform, deploy/chart or deploy/observability*; CI runs it when a changed path matches a `scripts/ci-gate.toml` shared path; needs Docker, with `BAUKIT_HEAVY_SLOT_DIR` set, leases a `docker-heavy` slot there, then takes a flock lock under `$XDG_CACHE_HOME/baukit`) |
 | Dexie real-browser conformance | `make ts-browser-test` |
+| Keycloak theme and device sign-in in a browser | `mise exec -- sh scripts/ci-gate.sh --step keycloak-browser` (after touching the Keycloak theme, its scripts or `auth-node`; needs Docker) |
 | Generated mobile Android compile | `make native-android-gate` (after touching mobile templates, CLI generation, or their native dependencies) |
 | Real Expo SQLite on Android | `make expo-sqlite-conformance` (after touching data contracts, the Expo SQLite adapter, or `scripts/expo-android-conformance.sh`) |
 | Hermes vectors and expo-notifications on Android | `make expo-notifications-conformance` (after touching localization-core, the notifications packages, their fixtures, or `scripts/expo-android-conformance.sh`) |
