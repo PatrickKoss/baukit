@@ -33,6 +33,10 @@ All notable changes to `baukit-test` are documented here.
 - `MockOidcServer` refuses a refresh token that another client presents, with `invalid_grant`.
 - `REDIS_IMAGE_TAG` is Redis 8.12.2.
 
+### Fixed
+
+- `check_credential_probe_conformance` counts an `egress.request` span that another test in the same process opened first. Under plain `cargo test` it could report that the adapter opened none.
+
 ## [0.44.0] - 2026-12-12
 
 - `PostgresTestOptions::with_stable_host_port` and `start_redis_with_stable_port` take a host port from 20000 to 29999. They took one from the ephemeral range, which Docker also assigns from, so a container started at the same time could bind it first and the fixture failed with `port is already allocated`.

@@ -49,7 +49,8 @@ never = ["cargo-deny", "osv", "secret-scan", "platform-images", "migrations", "t
 opt_in_probes = ["previous-release"]
 
 # A pass has no expiry; these probes put the host tools in every step's key instead.
-# mise.toml and deploy/tools.toml pin the rest and are tracked inputs already.
+# mise.toml, deploy/tools.toml and the pnpm lockfile, for the Playwright browsers, pin the rest and
+# are tracked inputs already.
 [quality.cache.probes]
 python = "python3 --version"
 rustc = "rustc -vV"
@@ -59,7 +60,6 @@ rustc-nightly = "rustc +nightly -vV"
 node = "node --version"
 corepack = "corepack --version"
 docker = "docker version"
-playwright-browsers = 'ls "${PLAYWRIGHT_BROWSERS_PATH:-typescript/.playwright-browsers}"'
 previous-release = "python3 -B scripts/release_diff.py --print-previous"
 android-sdk = 'sdk="${ANDROID_HOME:-$HOME/Android/Sdk}"; ls "$sdk/build-tools" "$sdk"/system-images/*/*'
 

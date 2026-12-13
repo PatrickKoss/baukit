@@ -83,7 +83,7 @@ prints `cached (passed at <sha>, <age>)`. A cached step passed for the same trac
 files `--affected` would send to it, the same gate scripts and settings, the same
 `BAUKIT_*` run settings and the same host tool versions (`[quality.cache.probes]` in
 `scripts/ci-gate.toml`: rustc and cargo for the stable, MSRV and nightly toolchains,
-node, corepack, Docker, Playwright browsers, the Android SDK). A pass in an affected run
+node, corepack, Docker, the Android SDK). A pass in an affected run
 counts for a full run on the same inputs. Steps that narrow their work in an affected run
 (`rust-tests`, `kani`, `proof-mutants`) also key on the mode, base and packages. Passes do
 not expire. `cargo-deny`, `osv`, `secret-scan`, `platform-images`, `migrations`,

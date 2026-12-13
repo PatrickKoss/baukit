@@ -269,7 +269,7 @@ generated product describes when it skips a step.
 | --- | --- | --- |
 | `never` | list of step names | `[]` |
 | `scoped` | list of step names | `[]` |
-| `probes` | table of probe name to shell command | Python, rustc, cargo, nightly rustc, node, corepack, Docker, Playwright browsers, Android SDK |
+| `probes` | table of probe name to shell command | Python, rustc, cargo, nightly rustc, node, corepack, Docker, Android SDK |
 | `step_probes` | table of step name to list of probe names | `{}` |
 | `opt_in_probes` | list of probe names | `[]` |
 

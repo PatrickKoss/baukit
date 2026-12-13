@@ -33,7 +33,9 @@ jest.mock('{{ "@baukit/auth-web/clerk" if context.auth_clerk else "@baukit/auth-
 }));
 jest.mock('expo-constants', () => ({
   __esModule: true,
-  default: { expoConfig: { extra: { clerkPublishableKey: 'pk_test_web', workosClientId: 'client_web' } } },
+  default: {
+    expoConfig: { extra: { clerkPublishableKey: 'pk_test_web', workosClientId: 'client_web' } },
+  },
 }));
 
 {% endif %}const ORIGIN = 'http://localhost:4100';
@@ -228,7 +230,9 @@ describe('web build sign-in', () => {
   it('hands production web builds to the {{ "Clerk" if context.auth_clerk else "WorkOS" }} browser SDK instead of a token cache', async () => {
     const browser = installBrowser();
     const adapter = webModule(
-      () => jest.requireActual<typeof import('./sign-in/production')>('./sign-in/production').signInAdapter,
+      () =>
+        jest.requireActual<typeof import('./sign-in/production')>('./sign-in/production')
+          .signInAdapter,
     );
 
     expect(adapter.Provider).toBeUndefined();

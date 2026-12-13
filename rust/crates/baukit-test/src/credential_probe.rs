@@ -22,7 +22,7 @@ use baukit_integrations::{
 };
 use tokio::{net::TcpListener, task::JoinHandle};
 use tracing::{
-    Dispatch, Subscriber,
+    Subscriber,
     instrument::WithSubscriber as _,
     span::{Attributes, Id},
 };
@@ -531,7 +531,7 @@ async fn check_failure<Probe: CredentialProbe>(
 /// Runs the probe once and reports whether it opened an `egress.request` span.
 async fn invoke(probe: &impl CredentialProbe) -> (Option<CredentialProbeResult>, bool) {
     let spans = EgressSpans::default();
-    let dispatch = Dispatch::new(Registry::default().with(spans.clone()));
+    let dispatch = crate::tracing::capture_dispatch(Registry::default().with(spans.clone()));
     let result = tokio::time::timeout(
         CONFORMANCE_CALL_DEADLINE,
         probe.probe(b"credential-probe-conformance-secret"),
@@ -711,6 +711,35 @@ mod tests {
             .filter(|violation| violation.contains("opened no `egress.request` span"))
             .count();
         assert_eq!(untraced, 9, "{:?}", error.violations());
+    }
+
+    /// Opens the egress span on a thread without a subscriber before its own request, as a test
+    /// that runs in parallel does.
+    struct RacedProbe;
+
+    impl CredentialProbe for RacedProbe {
+        async fn probe<'a>(&'a self, credential: &'a [u8]) -> CredentialProbeResult {
+            const REFUSED_ORIGIN: &str = "http://127.0.0.1:1";
+            std::thread::spawn(|| {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("runtime builds")
+                    .block_on(HttpProbe::new(REFUSED_ORIGIN, None).execute(b"other"))
+            })
+            .join()
+            .expect("other test ends")
+            .expect_err("nothing listens on the refused origin");
+            HttpProbe::new(REFUSED_ORIGIN, None)
+                .execute(credential)
+                .await
+        }
+    }
+
+    #[tokio::test]
+    async fn a_span_first_opened_by_another_test_is_still_counted() {
+        let (_, traced) = invoke(&RacedProbe).await;
+        assert!(traced);
     }
 
     #[tokio::test]

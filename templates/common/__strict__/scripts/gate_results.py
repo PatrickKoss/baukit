@@ -81,9 +81,6 @@ DEFAULT_PROBES = {
     "node": "node --version",
     "corepack": "corepack --version",
     "docker": "docker version",
-    "playwright-browsers": (
-        'ls "${PLAYWRIGHT_BROWSERS_PATH:-${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright}"'
-    ),
     "android-sdk": (
         'sdk="${ANDROID_HOME:-$HOME/Android/Sdk}"; ls "$sdk/build-tools" "$sdk"/system-images/*/*'
     ),
