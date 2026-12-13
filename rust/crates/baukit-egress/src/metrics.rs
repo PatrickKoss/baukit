@@ -17,6 +17,7 @@ pub const EGRESS_CIRCUIT_STATE: &str = "egress_circuit_state";
 pub const EGRESS_CIRCUIT_TRANSITIONS_TOTAL: &str = "egress_circuit_transitions_total";
 
 const NO_STATUS: &str = "none";
+pub(crate) const SUCCESS: &str = "success";
 
 /// The name of one client's destination, fixed when the client is built.
 pub(crate) type Destination = MetricLabel;
@@ -41,13 +42,20 @@ pub(crate) fn record_request(
     destination: &Destination,
     result: Result<Option<StatusCode>, &EgressError>,
 ) {
-    let (status, outcome) = match result {
-        Ok(status) => (status_label(status), MetricLabel::fixed("success")),
-        Err(error) => (
-            status_label(error_status(error)),
-            MetricLabel::fixed(outcome_label(error)),
-        ),
-    };
+    match result {
+        Ok(status) => record_outcome(destination, status, SUCCESS),
+        Err(error) => record_outcome(destination, error_status(error), outcome_label(error)),
+    }
+}
+
+/// Counts one call under an `outcome` from a fixed set.
+pub(crate) fn record_outcome(
+    destination: &Destination,
+    status: Option<StatusCode>,
+    outcome: &'static str,
+) {
+    let status = status_label(status);
+    let outcome = MetricLabel::fixed(outcome);
     metrics::counter!(
         EGRESS_REQUESTS_TOTAL,
         "destination" => destination.as_label(),
@@ -90,7 +98,7 @@ const fn error_status(error: &EgressError) -> Option<StatusCode> {
     }
 }
 
-const fn outcome_label(error: &EgressError) -> &'static str {
+pub(crate) const fn outcome_label(error: &EgressError) -> &'static str {
     match error {
         EgressError::CircuitOpen { .. } => "circuit_open",
         EgressError::Saturated => "saturated",
@@ -98,12 +106,16 @@ const fn outcome_label(error: &EgressError) -> &'static str {
             status: StatusCode::TOO_MANY_REQUESTS,
             ..
         } => "rate_limited",
-        _ => match error.retry_class() {
-            RetryClass::RateLimited => "rate_limited",
-            RetryClass::RetryAfter(_) | RetryClass::Unavailable => "unavailable",
-            RetryClass::Timeout => "timeout",
-            RetryClass::Revoked => "revoked",
-            RetryClass::Permanent => "permanent",
-        },
+        _ => class_label(error.retry_class()),
+    }
+}
+
+pub(crate) const fn class_label(class: RetryClass) -> &'static str {
+    match class {
+        RetryClass::RateLimited => "rate_limited",
+        RetryClass::RetryAfter(_) | RetryClass::Unavailable => "unavailable",
+        RetryClass::Timeout => "timeout",
+        RetryClass::Revoked => "revoked",
+        RetryClass::Permanent => "permanent",
     }
 }
