@@ -239,6 +239,17 @@ tests:
       - eval_time: 25m
         alertname: BaukitAlertmanagerNotDelivering
         exp_alerts: []
+  - name: a receiver whose name ends in heartbeat counts for BaukitAlertmanagerNotDelivering
+    interval: 1m
+    input_series:
+      - series: 'alertmanager_notifications_total{integration="webhook",receiver_name="observability/routing/deadman-heartbeat"}'
+        values: '0+1x30'
+      - series: 'alertmanager_notifications_failed_total{integration="webhook",reason="serverError",receiver_name="observability/routing/deadman-heartbeat"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: BaukitAlertmanagerNotDelivering
+        exp_alerts: []
   - name: a few failed deliveries stay quiet for BaukitAlertmanagerNotDelivering
     interval: 1m
     input_series:
@@ -269,7 +280,7 @@ tests:
             exp_annotations:
               summary: Alertmanager delivered no Watchdog notification in 10 minutes
               description: >-
-                The receiver heartbeat had no successful delivery in 10 minutes, although Watchdog repeats every
+                The heartbeat receiver had no successful delivery in 10 minutes, although Watchdog repeats every
                 minute. Either Watchdog stopped firing, Alertmanager is down or its deliveries fail.
               runbook_url: RUNBOOK_BASE_URL/alertmanager-not-delivering
   - name: deliveries that all fail fire BaukitAlertmanagerNotDelivering
@@ -289,7 +300,7 @@ tests:
             exp_annotations:
               summary: Alertmanager delivered no Watchdog notification in 10 minutes
               description: >-
-                The receiver heartbeat had no successful delivery in 10 minutes, although Watchdog repeats every
+                The heartbeat receiver had no successful delivery in 10 minutes, although Watchdog repeats every
                 minute. Either Watchdog stopped firing, Alertmanager is down or its deliveries fail.
               runbook_url: RUNBOOK_BASE_URL/alertmanager-not-delivering
   - name: no Alertmanager series at all fire BaukitAlertmanagerNotDelivering
@@ -305,6 +316,6 @@ tests:
             exp_annotations:
               summary: Alertmanager delivered no Watchdog notification in 10 minutes
               description: >-
-                The receiver heartbeat had no successful delivery in 10 minutes, although Watchdog repeats every
+                The heartbeat receiver had no successful delivery in 10 minutes, although Watchdog repeats every
                 minute. Either Watchdog stopped firing, Alertmanager is down or its deliveries fail.
               runbook_url: RUNBOOK_BASE_URL/alertmanager-not-delivering

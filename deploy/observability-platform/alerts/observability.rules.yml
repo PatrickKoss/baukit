@@ -95,8 +95,8 @@ groups:
       - alert: BaukitAlertmanagerNotDelivering
         expr: |
           (
-            sum(increase(alertmanager_notifications_total{receiver_name="heartbeat"}[10m]))
-            - (sum(increase(alertmanager_notifications_failed_total{receiver_name="heartbeat"}[10m])) or vector(0))
+            sum(increase(alertmanager_notifications_total{receiver_name=~".*heartbeat"}[10m]))
+            - (sum(increase(alertmanager_notifications_failed_total{receiver_name=~".*heartbeat"}[10m])) or vector(0))
             or vector(0)
           ) < 1
         for: 5m
@@ -106,6 +106,6 @@ groups:
         annotations:
           summary: Alertmanager delivered no Watchdog notification in 10 minutes
           description: >-
-            The receiver heartbeat had no successful delivery in 10 minutes, although Watchdog repeats every
+            The heartbeat receiver had no successful delivery in 10 minutes, although Watchdog repeats every
             minute. Either Watchdog stopped firing, Alertmanager is down or its deliveries fail.
           runbook_url: RUNBOOK_BASE_URL/alertmanager-not-delivering

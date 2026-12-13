@@ -9,9 +9,8 @@ sidecar puts each dashboard in the folder `<dashboards.folderRoot>/<component>`.
 
 Every alert links its runbook in `docs/runbooks/platform` and has a rule test in `tests/`. A pod labelled
 `baukit.dev/memory-alerts: "off"` raises no memory alert. `BaukitAlertmanagerNotDelivering` watches the
-receiver named `heartbeat`, so your `alertmanager-routing` Secret must send the `Watchdog` alert to a
-receiver with that name, and Alertmanager needs the feature `receiver-name-in-metrics`, which
-`observability-stack` turns on.
+receivers whose name ends in `heartbeat`, so send the `Watchdog` alert to one, and only that alert.
+Alertmanager needs the feature `receiver-name-in-metrics`, which `observability-stack` turns on.
 
 ## Dashboards
 

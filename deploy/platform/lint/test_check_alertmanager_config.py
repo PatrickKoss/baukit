@@ -279,6 +279,12 @@ class AlertmanagerConfigTest(unittest.TestCase):
         case.example.write_text(CONFIG.replace("receiver: heartbeat", "receiver: pager"))
         self.assert_one_problem(case, "Watchdog goes to 'pager'")
 
+    def test_a_watchdog_receiver_whose_name_ends_in_heartbeat_passes(self) -> None:
+        case = Case(self)
+        named = CONFIG.replace("receiver: heartbeat", "receiver: deadman-heartbeat")
+        case.example.write_text(named.replace("name: heartbeat", "name: deadman-heartbeat"))
+        self.assertEqual(case.problems(), [])
+
     def test_alertmanager_with_other_config_secret_fails(self) -> None:
         case = Case(self)
         case.chart("other", f"[{cac.ROUTING_NAME}]")

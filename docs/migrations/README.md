@@ -140,10 +140,9 @@ crates and packages your product uses.
     you apply the policies, add one of your own for each Git server, registry or bucket on a private
     address or a port other than 22 and 443, and for a Flux Receiver you expose. Otherwise Flux stops
     fetching from it. "Flux network policies" in `deploy/platform/README.md` has the details.
-28. Platform operators: name the receiver of the `Watchdog` alert `heartbeat` in your
-    `alertmanager-routing` Secret and send it at least every minute. `BaukitAlertmanagerNotDelivering`
-    reads that receiver's metrics. A receiver from an `AlertmanagerConfig` does not match, because the
-    operator names it `<namespace>/<config>/<receiver>`.
+28. Platform operators: give the receiver of the `Watchdog` alert a name that ends in `heartbeat`, and send it
+    at least every minute. `BaukitAlertmanagerNotDelivering` reads the metrics of those receivers, also of
+    one from an `AlertmanagerConfig`, which the operator names `<namespace>/<config>/<receiver>`.
 29. Products: a tenant `Certificate` may name only hosts of your product Gateway and Services of your
     namespace. List yours with `kubectl get certificates -n <namespace>` and compare `dnsNames` with the
     listeners of Gateway `traefik/<namespace>`. Ask the platform operator for a listener when a host is
