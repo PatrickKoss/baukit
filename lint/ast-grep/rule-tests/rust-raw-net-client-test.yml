@@ -14,6 +14,34 @@ valid:
   - |
     #[cfg(test)]
     mod tests { async fn f() { TcpStream::connect(address).await; } }
+  - |
+    use tonic::{transport::{Server, ServerTlsConfig}, Request};
+  - |
+    use tonic::{transport::Server, client::Channel};
+  - |
+    use tonic::transport::{Server as Channel};
+  - |
+    use tonic::transport;
+    fn f() { let server = transport::Server::builder(); }
+  - |
+    use tonic::{transport::{self as grpc, Server}};
+    fn f() { let server = grpc::Server::builder(); }
+  - |
+    use hyper::{server::conn::http1, body::{client, Body}};
+  - |
+    use hyper::{server as client};
+  - |
+    use std::sync::mpsc as transport;
+    fn f() { let c = transport::Channel::new(); }
+  - |
+    use tokio::net::{TcpStream as Stream, UnixStream};
+    async fn f() { let stream = UnixStream::connect(path).await?; }
+  - |
+    use crate::Pool as Stream;
+    async fn f() { let stream = Stream::connect(path).await?; }
+  - |
+    mod a { use tokio::net::TcpStream as Stream; }
+    mod b { use crate::Pool as Stream; async fn f() { Stream::connect(path).await; } }
 invalid:
   - |
     async fn f() { let stream = TcpStream::connect(address).await?; }
@@ -40,4 +68,49 @@ invalid:
         let channel = tonic::transport::Endpoint::from_static("http://localhost")
             .connect_with_connector(service_fn(|_| async { UnixStream::connect(path).await.map(TokioIo::new) }))
             .await?;
+    }
+  - |
+    use tonic::{transport::{Channel, Endpoint}};
+  - |
+    use tonic::{Request, transport::{ClientTlsConfig, Endpoint as Target}};
+  - |
+    use tonic::{transport::Channel as Grpc, Status};
+  - |
+    use {std::sync::Arc, tonic::transport::Channel};
+  - |
+    use tonic::transport;
+    fn f() { let channel = transport::Channel::from_static("http://x"); }
+  - |
+    use tonic::transport as grpc;
+    fn f() { let channel = grpc::Endpoint::from_static("http://x"); }
+  - |
+    use tonic::{transport::{self as grpc}};
+    fn f() { let channel = grpc::Endpoint::from_static("http://x"); }
+  - |
+    use tonic as grpc;
+    fn f() { let channel = grpc::transport::Channel::from_static("http://x"); }
+  - |
+    use tonic::{self as grpc, Status};
+    fn f() { let channel = grpc::transport::Channel::from_static("http://x"); }
+  - |
+    use hyper::{Request, client::{conn::http1}};
+  - |
+    use hyper_util::{client::legacy::{Client, connect::HttpConnector}, rt::TokioExecutor};
+  - |
+    use hyper_util::{client as web, rt::TokioExecutor};
+  - |
+    use {hyper::client::conn::http1, std::sync::Arc};
+  - |
+    use hyper_util as util;
+    fn f() { let client = util::client::legacy::Client::builder(executor).build_http(); }
+  - |
+    use tokio::net::TcpStream as Stream;
+    async fn f() { let stream = Stream::connect(address).await?; }
+  - |
+    use std::{io, net::{SocketAddr, TcpStream as Stream}};
+    fn f() { let stream = Stream::connect_timeout(&address, timeout); }
+  - |
+    async fn f() {
+        use tokio::{net::{TcpStream as Stream}};
+        let stream = Stream::connect(address).await?;
     }

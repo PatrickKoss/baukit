@@ -8,6 +8,10 @@ valid:
   - |
     #[cfg(test)]
     mod tests { #[async_trait] impl Store for Fake {} }
+  - |
+    use crate::plain as boxed;
+    #[boxed]
+    trait Port {}
 invalid:
   - |
     #[async_trait]
@@ -18,3 +22,10 @@ invalid:
   - |
     #[async_trait(?Send)]
     trait Local { async fn run(&self); }
+  - |
+    use {async_trait::async_trait as boxed};
+    #[boxed]
+    trait Port { async fn run(&self); }
+  - |
+    #[::async_trait::async_trait]
+    trait Port { async fn run(&self); }

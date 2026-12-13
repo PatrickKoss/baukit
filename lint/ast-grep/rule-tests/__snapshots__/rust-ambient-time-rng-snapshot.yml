@@ -52,18 +52,48 @@ snapshots:
       style: primary
       start: 51
       end: 59
+  "use chrono::{DateTime, Utc as Zulu};\nfn f() -> DateTime<Zulu> { Zulu::now() }\n":
+    labels:
+    - source: Zulu::now
+      style: primary
+      start: 64
+      end: 73
+    - source: Zulu
+      style: secondary
+      start: 64
+      end: 68
   "use jiff::Timestamp;\nfn f() -> Timestamp { Timestamp::now() }\n":
     labels:
     - source: Timestamp::now
       style: primary
       start: 43
       end: 57
+  "use rand as random;\nfn f() -> u64 { random::rng().next_u64() }\n":
+    labels:
+    - source: random::rng
+      style: primary
+      start: 36
+      end: 47
+    - source: random
+      style: secondary
+      start: 36
+      end: 42
   "use rand::thread_rng;\nfn f() -> u64 { thread_rng().next_u64() }\n":
     labels:
     - source: rand::thread_rng
       style: primary
       start: 4
       end: 20
+  "use rand::{Rng, rng as generator};\nfn f() -> u64 { generator().random() }\n":
+    labels:
+    - source: generator
+      style: primary
+      start: 51
+      end: 60
+    - source: generator()
+      style: secondary
+      start: 51
+      end: 62
   "use rand::{Rng, rng};\nfn f() -> u64 { rng().random() }\n":
     labels:
     - source: rng
@@ -74,36 +104,24 @@ snapshots:
       style: secondary
       start: 38
       end: 43
-    - source: use rand::{Rng, rng};
-      style: secondary
-      start: 0
-      end: 21
-    - source: |
-        use rand::{Rng, rng};
-        fn f() -> u64 { rng().random() }
-      style: secondary
-      start: 0
-      end: 55
   "use std::time::Instant;\nfn f() { tracing::info!(at = ?Instant::now()); }\n":
     labels:
     - source: tracing::info!(at = ?Instant::now())
       style: primary
       start: 33
       end: 69
-    - source: (at = ?Instant::now())
+    - source: now
       style: secondary
-      start: 47
-      end: 69
-    - source: use std::time::Instant;
+      start: 63
+      end: 66
+    - source: "::"
       style: secondary
-      start: 0
-      end: 23
-    - source: |
-        use std::time::Instant;
-        fn f() { tracing::info!(at = ?Instant::now()); }
+      start: 61
+      end: 63
+    - source: Instant
       style: secondary
-      start: 0
-      end: 73
+      start: 54
+      end: 61
   "use std::time::SystemTime;\nfn f() -> SystemTime { SystemTime::now() }\n":
     labels:
     - source: SystemTime::now
@@ -116,29 +134,99 @@ snapshots:
       style: primary
       start: 56
       end: 68
-    - source: use std::time::{Duration, Instant};
+    - source: Instant
       style: secondary
-      start: 0
-      end: 35
-    - source: |
-        use std::time::{Duration, Instant};
-        fn f() -> Instant { Instant::now() }
+      start: 56
+      end: 63
+  "use std::time::{Instant as Moment};\nfn f() { tracing::info!(at = ?Moment::now()); }\n":
+    labels:
+    - source: tracing::info!(at = ?Moment::now())
+      style: primary
+      start: 45
+      end: 80
+    - source: now
       style: secondary
-      start: 0
-      end: 73
+      start: 74
+      end: 77
+    - source: "::"
+      style: secondary
+      start: 72
+      end: 74
+    - source: Moment
+      style: secondary
+      start: 66
+      end: 72
+  "use std::time;\nfn f() -> time::Instant { time::Instant::now() }\n":
+    labels:
+    - source: time::Instant::now
+      style: primary
+      start: 41
+      end: 59
+    - source: time
+      style: secondary
+      start: 41
+      end: 45
+    - source: time
+      style: secondary
+      start: 41
+      end: 45
+  "use std::{sync::Arc, time as clock};\nfn f() -> clock::Instant { clock::Instant::now() }\n":
+    labels:
+    - source: clock::Instant::now
+      style: primary
+      start: 64
+      end: 83
+    - source: clock
+      style: secondary
+      start: 64
+      end: 69
+    - source: clock
+      style: secondary
+      start: 64
+      end: 69
   "use std::{sync::Arc, time::{Duration, Instant}};\nfn f() -> Instant { Instant::now() }\n":
     labels:
     - source: Instant::now
       style: primary
       start: 69
       end: 81
-    - source: use std::{sync::Arc, time::{Duration, Instant}};
+    - source: Instant
       style: secondary
-      start: 0
-      end: 48
-    - source: |
-        use std::{sync::Arc, time::{Duration, Instant}};
-        fn f() -> Instant { Instant::now() }
+      start: 69
+      end: 76
+  "use std::{time::{Duration, Instant as Moment}};\nfn f() -> Moment { Moment::now() }\n":
+    labels:
+    - source: Moment::now
+      style: primary
+      start: 67
+      end: 78
+    - source: Moment
       style: secondary
-      start: 0
-      end: 86
+      start: 67
+      end: 73
+  "use std::{time::{SystemTime as Wall}};\nfn f() -> Wall { Wall::now() }\n":
+    labels:
+    - source: Wall::now
+      style: primary
+      start: 56
+      end: 65
+    - source: Wall
+      style: secondary
+      start: 56
+      end: 60
+  "use {rand::thread_rng as generator};\nfn f() -> u64 { generator().next_u64() }\n":
+    labels:
+    - source: rand::thread_rng
+      style: primary
+      start: 5
+      end: 21
+  "use {std::time::Instant};\nfn f() -> Instant { Instant::now() }\n":
+    labels:
+    - source: Instant::now
+      style: primary
+      start: 46
+      end: 58
+    - source: Instant
+      style: secondary
+      start: 46
+      end: 53

@@ -24,56 +24,137 @@ ignores:
   - "**/examples/**"
   - "**/*_test.rs"
   - "**/*_tests.rs"
+  - "**/*_tests/**"
   - "**/tests.rs"
   - "**/tests_*.rs"
 utils:
-  std-instant-imported:
-    inside:
-      kind: source_file
-      stopBy: end
-      has:
-        kind: use_declaration
-        regex: '\bstd::(time::|\{[^;]*\btime::)(\{[^}]*)?\bInstant\b'
-  rand-rng-imported:
-    inside:
-      kind: source_file
-      stopBy: end
-      has:
-        kind: use_declaration
-        regex: 'rand::(\{[^}]*\b)?rng\b'
+  std:
+    any:
+      - regex: '^(::)?std$'
+        matches: rust-import-outside-group
+  std-time:
+    any:
+      - regex: '^(::)?std::time$'
+        matches: rust-import-outside-group
+      - regex: '^time$'
+        inside:
+          stopBy: { kind: use_list }
+          kind: use_list
+          inside: { has: { field: path, matches: std } }
+      - regex: '^self$'
+        inside:
+          stopBy: { kind: use_list }
+          kind: use_list
+          inside: { has: { field: path, matches: std-time } }
+  std-instant:
+    any:
+      - regex: '^(::)?std::time::Instant$'
+        matches: rust-import-outside-group
+      - regex: '^time::Instant$'
+        inside:
+          stopBy: { kind: use_list }
+          kind: use_list
+          inside: { has: { field: path, matches: std } }
+      - regex: '^Instant$'
+        inside:
+          stopBy: { kind: use_list }
+          kind: use_list
+          inside: { has: { field: path, matches: std-time } }
+  rand:
+    any:
+      - regex: '^(::)?rand$'
+        matches: rust-import-outside-group
+      - regex: '^self$'
+        inside:
+          stopBy: { kind: use_list }
+          kind: use_list
+          inside: { has: { field: path, matches: rand } }
+  rand-rng:
+    any:
+      - regex: '^(::)?rand::(thread_)?rng$'
+        matches: rust-import-outside-group
+      - regex: '^(thread_)?rng$'
+        inside:
+          stopBy: { kind: use_list }
+          kind: use_list
+          inside: { has: { field: path, matches: rand } }
+  clock-name:
+    any:
+      - matches:
+          rust-imported-name:
+            PATH:
+              matches: std-instant
+      - matches:
+          rust-imported-name:
+            PATH:
+              regex: '(^|::)(SystemTime|Timestamp|Utc)$'
 rule:
   any:
     - kind: scoped_identifier
       regex: '^(::)?((std::time|jiff|chrono|chrono::Utc|rand)::)?(SystemTime::now|Timestamp::now|Utc::now|thread_rng|rng)$'
     - kind: scoped_identifier
       regex: '^(::)?std::time::Instant::now$'
-    - all:
-        - kind: scoped_identifier
-          regex: '^Instant::now$'
-        - matches: std-instant-imported
+    - kind: scoped_identifier
+      regex: '^\w+::now$'
+      not:
+        regex: '^(SystemTime|Timestamp|Utc)::'
+      has:
+        field: path
+        matches: clock-name
+    - kind: scoped_identifier
+      regex: '^\w+::Instant::now$'
+      has:
+        field: path
+        has:
+          field: path
+          matches:
+            rust-imported-name:
+              PATH:
+                matches: std-time
+    - kind: scoped_identifier
+      regex: '^\w+::(thread_)?rng$'
+      not:
+        regex: '^rand::'
+      has:
+        field: path
+        matches:
+          rust-imported-name:
+            PATH:
+              matches: rand
     - all:
         - kind: identifier
           regex: '^thread_rng$'
           inside:
             kind: call_expression
             field: function
-    - all:
-        - kind: identifier
-          regex: '^rng$'
-          inside:
-            kind: call_expression
-            field: function
-        - matches: rand-rng-imported
+    - kind: identifier
+      not:
+        regex: '^thread_rng$'
+      inside:
+        kind: call_expression
+        field: function
+      matches:
+        rust-imported-name:
+          PATH:
+            matches: rand-rng
     - kind: macro_invocation
       has:
         kind: token_tree
         regex: '\b((SystemTime|Timestamp|Utc)::now|std::time::Instant::now|rand::(thread_)?rng)\b|\bthread_rng\s*\('
-    - all:
-        - kind: macro_invocation
-          has:
-            kind: token_tree
-            regex: '(^|[^:\w])Instant::now\b'
-        - matches: std-instant-imported
+    - kind: macro_invocation
+      has:
+        stopBy: end
+        kind: identifier
+        matches: clock-name
+        not:
+          any:
+            - regex: '^(SystemTime|Timestamp|Utc)$'
+            - follows:
+                regex: '^::$'
+        precedes:
+          regex: '^::$'
+          precedes:
+            regex: '^now$'
   not:
     inside:
       stopBy: end

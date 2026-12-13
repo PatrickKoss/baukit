@@ -16,6 +16,18 @@ rule:
     - pattern: Clone::clone($X)
     - pattern: std::clone::Clone::clone($X)
     - pattern: core::clone::Clone::clone($X)
+    - kind: call_expression
+      has:
+        field: function
+        regex: '::clone$'
+        not:
+          regex: '^Clone::'
+        has:
+          field: path
+          matches:
+            rust-imported-name:
+              PATH:
+                regex: '(^|::)Clone$'
   not:
     any:
     - inside:

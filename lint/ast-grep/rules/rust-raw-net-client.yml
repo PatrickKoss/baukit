@@ -19,12 +19,79 @@ ignores:
   - "**/examples/**"
   - "**/*_test.rs"
   - "**/*_tests.rs"
+  - "**/*_tests/**"
   - "**/tests.rs"
   - "**/tests_*.rs"
+utils:
+  hyper:
+    any:
+      - regex: '^(::)?hyper(_util)?$'
+        matches: rust-import-outside-group
+      - regex: '^self$'
+        inside:
+          stopBy: { kind: use_list }
+          kind: use_list
+          inside: { has: { field: path, matches: hyper } }
+  hyper-client:
+    any:
+      - regex: '^(::)?hyper(_util)?::client(::\w+)*$'
+        matches: rust-import-outside-group
+      - regex: '^client(::\w+)*$'
+        inside:
+          stopBy: { kind: use_list }
+          kind: use_list
+          inside: { has: { field: path, matches: hyper } }
+  tonic:
+    any:
+      - regex: '^(::)?tonic$'
+        matches: rust-import-outside-group
+      - regex: '^self$'
+        inside:
+          stopBy: { kind: use_list }
+          kind: use_list
+          inside: { has: { field: path, matches: tonic } }
+  tonic-transport:
+    any:
+      - regex: '^(::)?tonic::transport$'
+        matches: rust-import-outside-group
+      - regex: '^transport$'
+        inside:
+          stopBy: { kind: use_list }
+          kind: use_list
+          inside: { has: { field: path, matches: tonic } }
+      - regex: '^self$'
+        inside:
+          stopBy: { kind: use_list }
+          kind: use_list
+          inside: { has: { field: path, matches: tonic-transport } }
+  tonic-client:
+    any:
+      - regex: '^(::)?tonic::transport::(Channel|Endpoint)$'
+        matches: rust-import-outside-group
+      - regex: '^transport::(Channel|Endpoint)$'
+        inside:
+          stopBy: { kind: use_list }
+          kind: use_list
+          inside: { has: { field: path, matches: tonic } }
+      - regex: '^(Channel|Endpoint)$'
+        inside:
+          stopBy: { kind: use_list }
+          kind: use_list
+          inside: { has: { field: path, matches: tonic-transport } }
 rule:
   any:
     - kind: scoped_identifier
       regex: '(^|::)TcpStream::connect(_timeout)?$'
+    - kind: scoped_identifier
+      regex: '^\w+::connect(_timeout)?$'
+      not:
+        regex: '^TcpStream::'
+      has:
+        field: path
+        matches:
+          rust-imported-name:
+            PATH:
+              regex: '(^|::)TcpStream$'
     - kind: scoped_identifier
       regex: '^(::)?hyper(_util)?::client\b'
       not:
@@ -35,7 +102,23 @@ rule:
               kind: use_declaration
               stopBy: end
     - kind: use_declaration
-      regex: '\bhyper(_util)?::client\b'
+      has:
+        stopBy: end
+        matches: hyper-client
+        not:
+          inside:
+            kind: use_as_clause
+            field: alias
+    - kind: scoped_identifier
+      regex: '^\w+::client$'
+      not:
+        regex: '^hyper(_util)?::'
+      has:
+        field: path
+        matches:
+          rust-imported-name:
+            PATH:
+              matches: hyper
     - kind: scoped_identifier
       regex: '^(::)?tonic::transport::(Channel|Endpoint)\b'
       not:
@@ -46,7 +129,33 @@ rule:
               kind: use_declaration
               stopBy: end
     - kind: use_declaration
-      regex: '\btonic::transport::(\{[^}]*\b)?(Channel|Endpoint)\b'
+      has:
+        stopBy: end
+        matches: tonic-client
+        not:
+          inside:
+            kind: use_as_clause
+            field: alias
+    - kind: scoped_identifier
+      regex: '^\w+::(Channel|Endpoint)$'
+      has:
+        field: path
+        matches:
+          rust-imported-name:
+            PATH:
+              matches: tonic-transport
+    - kind: scoped_identifier
+      regex: '^\w+::transport::(Channel|Endpoint)$'
+      not:
+        regex: '^tonic::'
+      has:
+        field: path
+        has:
+          field: path
+          matches:
+            rust-imported-name:
+              PATH:
+                matches: tonic
   not:
     inside:
       stopBy: end

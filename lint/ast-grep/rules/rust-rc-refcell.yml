@@ -13,7 +13,27 @@ ignores:
   - "**/tests.rs"
 rule:
   kind: generic_type
-  regex: '^((std|alloc)::rc::)?Rc\s*<\s*((std|core)::cell::)?RefCell\s*<'
+  all:
+    - has:
+        field: type
+        any:
+          - regex: '^(\w+::)*Rc$'
+          - matches:
+              rust-imported-name:
+                PATH:
+                  regex: '(^|::)Rc$'
+    - has:
+        field: type_arguments
+        has:
+          kind: generic_type
+          has:
+            field: type
+            any:
+              - regex: '^(\w+::)*RefCell$'
+              - matches:
+                  rust-imported-name:
+                    PATH:
+                      regex: '(^|::)RefCell$'
   not:
     any:
     - inside:

@@ -10,7 +10,7 @@ injection. baukit ships the same rules to every product.
 | `rust-secret-debug` | error | `#[derive(Debug)]` on a type with a secret-named `String`, `Vec<u8>` or `&str` field |
 | `rust-raw-http-client` | error | `reqwest::Client::new/builder`, `ClientBuilder::new`, `reqwest::get` outside `adapters/egress` |
 | `rust-raw-server` | error | `axum::serve`, `into_make_service` or `into_make_service_with_connect_info` outside baukit-http and baukit-runtime |
-| `rust-raw-db` | error | `sqlx::query*` macros and functions, `PgPool::connect*` or `PgPoolOptions::new` in product code outside `adapters/`, `*-postgres` crates, SQLite modules and `migrations/` |
+| `rust-raw-db` | error | `sqlx::query*` macros and functions, `PgPool::connect*` or `PgPoolOptions::new` in product code outside `adapters/`, `*-postgres` crates, SQLite modules, `migrations/` and `scripts/` |
 | `rust-raw-redis` | error | a `redis::` path or `use redis` outside the baukit-ratelimit Redis store (`redis_store`) and `adapters/` |
 | `rust-raw-net-client` | error | `TcpStream::connect`, `hyper`/`hyper_util` client paths or `tonic` channels and endpoints outside baukit-egress. Unix-domain sockets pass through `UnixStream` or `baukit_egress::UnixSocketChannel` |
 | `rust-sql-format` | error | `format!` that builds SQL (statements and fragments such as predicates, `ORDER BY`, text with `$1`) and interpolates anything but a SCREAMING_CASE constant |
@@ -32,6 +32,11 @@ injection. baukit ships the same rules to every product.
 | `ts-dangerous-html` | error | `dangerouslySetInnerHTML`, `innerHTML =`/`outerHTML =` with non-constant values |
 
 Each rule's `message` says what to do instead and its `note` says why.
+
+The Rust rules follow a name through its import. They find `use tonic::{transport::{Channel}}`,
+`use reqwest::Client as Http` with `Http::new()`, and `use axum as web` with `web::serve(..)`. The
+shared rules in `lint/ast-grep/utils/` do that. They read one file at a time, so a `pub use` or a
+`type` alias that renames a client in another file hides it.
 
 `rust-raw-server`, `rust-raw-db`, `rust-raw-redis` and `rust-raw-net-client` keep inbound requests,
 database calls, cache calls and outbound calls on code paths that open spans. `rust-raw-db` also accepts
