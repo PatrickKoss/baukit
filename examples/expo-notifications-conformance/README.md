@@ -34,7 +34,7 @@ SQLite conformance app shares. Set `METRO_PORT` to move Metro off 8081. Diagnost
 The app imports the fixtures from the repository through `metro.config.cjs`, which adds
 `../../fixtures` to Metro's watch folders.
 
-On a Mac with Xcode 27.2, CocoaPods, bash 5 and the Maestro version that
+On a Mac with Xcode 26.6 or newer, CocoaPods, bash 5 and the Maestro version that
 `templates/mobile/mobile/scripts/qa/install-maestro.sh` installs:
 
 ```sh
@@ -48,6 +48,15 @@ launches must report the markers above, read from `Documents/conformance-result.
 data container. On iOS `expo-notifications` turns a date into a countdown, so the app checks that
 the countdown ends at the planned instant. The run fails when the app crashes, and it stops Metro
 and deletes its Simulator on exit.
+
+With the permission denied, iOS accepts a scheduled request and then lists none, where Android lists
+it. So on iOS the denied launch checks that the list stays empty, and `replaceOwned` has no leftover
+to cancel.
+
+CI uses iOS 26.5. On a hosted Mac the iOS 27.0 and 27.2 Simulators did not answer the first
+notification call of the app for at least three minutes after their first boot. Stack samples show
+the Simulator's scheduler `dasd` waiting for itself, and `SpringBoard` behind it. The prompt then
+comes too late for the flow. A second boot does not help.
 
 Baukit's CI runs it on a hosted Mac when a relevant path changes. On Linux the script fails, so a
 Linux result never counts as an iOS pass.

@@ -9,6 +9,8 @@ RESULT_FILE=Documents/conformance-result.txt
 # The port a debug build asks for its JavaScript.
 METRO_PORT=8081
 BUNDLE_SECONDS=600
+# Right after the first boot a hosted Mac needs more than the 2 minutes Maestro allows its driver.
+DRIVER_START_MILLISECONDS=600000
 EXPO_IOS_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 EXPO_IOS_QA_SCRIPTS="$EXPO_IOS_SCRIPTS/../templates/mobile/mobile/scripts/qa"
 # shellcheck source=scripts/expo-conformance.sh
@@ -169,8 +171,8 @@ expo_ios_launch_with_flow() {
   local flow="$1"
   shift
   expo_ios_expect_result
-  if ! MAESTRO_CLI_NO_ANALYTICS=1 maestro --device "$simulator_udid" test \
-    --debug-output "$artifacts/maestro" "$@" "$flow"; then
+  if ! MAESTRO_CLI_NO_ANALYTICS=1 MAESTRO_DRIVER_STARTUP_TIMEOUT="$DRIVER_START_MILLISECONDS" \
+    maestro --device "$simulator_udid" test --debug-output "$artifacts/maestro" "$@" "$flow"; then
     expo_ios_read_result "$artifacts/result.txt"
     cat "$artifacts/result.txt" >&2
     return 1

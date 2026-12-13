@@ -74,6 +74,10 @@ echo packager-status:running
 MAESTRO = r"""
 if [[ "$*" == --version ]]; then echo "${MAESTRO_VERSION}"; exit 0; fi
 printf 'maestro %s\n' "$*" >> "$EVENTS"
+if ((${MAESTRO_DRIVER_STARTUP_TIMEOUT:-120000} < ${DRIVER_START_MILLISECONDS:-0})); then
+  echo "iOS driver not ready in time" >&2
+  exit 1
+fi
 case "$*" in
   *"ANSWER=Allow "*) start-app "$ALLOW_RESULT" ;;
   *"ANSWER=Don.t Allow "*) start-app "$DENY_RESULT" ;;
@@ -321,6 +325,12 @@ class NotificationsRunTest(ExpoIosTestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn(mismatch, result.stderr)
         self.assert_stopped()
+
+    def test_a_maestro_driver_that_starts_after_five_minutes_is_awaited(self) -> None:
+        result = self.run_app(DRIVER_START_MILLISECONDS="300000")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(DENIED_PASS, result.stdout)
 
     def test_another_maestro_version_fails_before_the_build(self) -> None:
         result = self.run_app(MAESTRO_VERSION="1.0.0")
