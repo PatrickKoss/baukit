@@ -64,7 +64,7 @@ spec:
                 cluster: {name: postgres-cluster}
                 name: ${tenant}_owner
                 login: true
-                connectionLimit: 25
+                connectionLimit: 30
                 inRoles: [baukit_tenants, $tenant]
                 databaseRoleReclaimPolicy: delete
                 passwordSecret: {name: ${k8s}-db}

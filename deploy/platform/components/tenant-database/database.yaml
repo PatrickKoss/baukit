@@ -33,7 +33,7 @@ spec:
   superuser: false
   createdb: false
   createrole: false
-  connectionLimit: 25
+  connectionLimit: 30
   inRoles:
     - baukit_tenants
     - product
@@ -58,7 +58,7 @@ spec:
   superuser: false
   createdb: false
   createrole: false
-  connectionLimit: 25
+  connectionLimit: 30
   inRoles:
     - baukit_tenants
     - product
@@ -78,7 +78,6 @@ spec:
     name: postgres-cluster
   name: product
   owner: product
-  # Both logins together: 12 connections through the pooler (max_db_connections) and 13 direct ones
-  # for the worker, migrations and LISTEN.
-  connectionLimit: 25
+  # Both logins together. lint/connection_budget.py adds up what the app chart can open.
+  connectionLimit: 30
   databaseReclaimPolicy: retain

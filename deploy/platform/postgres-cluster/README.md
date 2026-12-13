@@ -73,32 +73,66 @@ on different nodes with a PDB of `maxUnavailable: 1`.
 
 | Setting | Value | Where |
 |---|---:|---|
-| App pool per pod (`database.max_connections`) | 10 | `baukit-config` default |
+| API pool per pod, to PgBouncer (`database.max_connections`) | 10 | `baukit-config` default |
+| Worker pool per pod, direct (`database.max_connections`) | 5 | app chart, `shared` mode with `directUrlSecretRef` |
+| Listener per worker pod, and per API pod with `database.listen_url` | 1 | `baukit-config` |
 | PgBouncer `default_pool_size` per database and user | 10 | `pooler.yaml` |
 | PgBouncer `reserve_pool_size` | 2 | `pooler.yaml` |
 | PgBouncer `max_db_connections` per database | 12 | `pooler.yaml` |
 | PgBouncer `max_client_conn` | 500 | `pooler.yaml` |
-| Tenant `connectionLimit`, for the database and for each of its two logins | 25 | `components/tenant-database` |
+| Tenant `connectionLimit`, for the database and for each of its two logins | 30 | `components/tenant-database` |
+| Certificate login `connectionLimit` | 13 | `components/tenant-database-certificate` |
 | Keycloak pool (`KC_DB_POOL_MAX_SIZE`) | 10 | `keycloak/statefulset.yaml` |
 | Keycloak owner `connectionLimit` | 12 | `keycloak/database.yaml` |
-| PostgreSQL `max_connections` | 150 | `cluster.yaml` |
+| PostgreSQL `max_connections` | 175 | `cluster.yaml` |
 
 Only API pods go through the pooler. An API pod opens up to 10 client
 connections to PgBouncer, and every API pod of a product shares the same 10
 server connections, plus 2 reserve ones when a client waits longer than
 `reserve_pool_timeout`, capped at `max_db_connections` 12. The worker, the
 migration Job and the seed Job connect to `postgres-cluster-rw` directly, so
-their startup timeouts apply and no `query_timeout` cuts a long job. Each tenant
-database takes 25 connections: 12 through the pooler and 13 direct, enough for
-one worker pod at the default pool of 10 plus the migration Job and an operator
-session. While pods move from one login to the other, both share these 25, and a
-pool opens no more connections than before. PgBouncer keeps a pool per login, but
-`max_db_connections` counts both and closes an idle connection of one login when
-the other needs a place. A certificate login has a limit of 13, the direct share,
-and counts against the same 25. More worker replicas need a smaller worker pool. Five tenants at their
-limit (125), Keycloak (12), CNPG's own connections and the 3 superuser slots fit
-under 150. Raise `max_connections` before the sixth tenant, and size memory
-with it.
+their startup timeouts apply and no `query_timeout` cuts a long job.
+
+A rollout needs the most connections, because old and new pods run side by side.
+The sum for one product, with one worker, an API of at most four replicas and the
+chart's surge of one pod:
+
+| Connections | Password only | Password to certificate | Certificate only |
+|---|---:|---:|---:|
+| API and other pooled sessions | 12 | 12 | 12 |
+| Two worker pods, each a pool of 5 and a listener | 12 | 6 + 6 | 12 |
+| Migration Job | 1 | 1 | 1 |
+| Listeners of five API pods, only with `database.listen_url` | 5 | 5 | 5 |
+| Sum, limit 30 | 30 | 30 | 30 |
+| Of these with the certificate login, limit 13 | 0 | 7 | 13 |
+
+`lint/connection_budget.py` computes the sums from a rendered release and the
+built database component. The platform's lint runs it on the defaults. Run it on
+your own release when you set the pool, the surge, the replicas or the canary, and
+pass the release that is live as `--from-app`:
+
+```sh
+helm template shop <chart> -f values.yaml > shop.yaml
+kustomize build <the product's database kustomization> > database.yaml
+python3 deploy/platform/lint/connection_budget.py --app shop.yaml \
+  --database database.yaml --pooler deploy/platform/postgres-cluster/pooler.yaml
+```
+
+Add `--api-listens` if the API sets `database.listen_url`. If the sum does not
+fit, make the worker pool smaller or patch `connectionLimit`. An operator's `psql`
+also takes a connection, but only a rollout at full load uses all 30. A canary with an HPA runs
+twice the API pods, so its listeners need more than the default.
+
+While pods move from one login to the other, both share the limit of the database.
+PgBouncer keeps a pool per login, but `max_db_connections` counts both and closes an
+idle connection of one login when the other needs a place.
+
+Five tenants at their limit (150), Keycloak (12), and 13 for CNPG's own connections
+and the 3 superuser slots are 175. Raise `max_connections` before the sixth tenant,
+and size memory with it. PostgreSQL restarts for a change of `max_connections`.
+
+The sum leaves out a rolling restart of the pooler. The old and the new PgBouncer
+then each open up to 12 server connections for one database.
 
 ### Timeouts through the pooler
 
@@ -219,7 +253,9 @@ database name equals a role it belongs to, and is rejected everywhere else.
 That is why the component creates a `NOLOGIN` role named like the database and
 lists both it and `baukit_tenants` in the `inRoles` of each login. A login without
 `baukit_tenants` falls through to CNPG's default line and reaches every
-database that still admits `PUBLIC`, so consumers should check the pair in CI.
+database that still admits `PUBLIC`, so consumers should check the pair in CI. The same
+happens to a certificate login that loses `baukit_tenants_cert`. It can then use a
+password, and any role may set its own. Set `login: false` before you take a group away.
 
 The first two lines apply only to members of `baukit_tenants_cert`, the logins of
 [`components/tenant-database-certificate`](../components/tenant-database-certificate/README.md).

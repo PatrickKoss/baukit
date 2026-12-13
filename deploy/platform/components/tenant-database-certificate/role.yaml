@@ -1,6 +1,6 @@
 # Logs in with a client certificate only. It joins the role that owns the database, and
 # baukit_tenants_cert instead of baukit_tenants, so pg_hba asks it for a certificate and refuses a
-# password. The limit is what the pooler leaves of the database's 25 connections.
+# password. The limit fits two worker pods in a rollout and the migration Job.
 apiVersion: postgresql.cnpg.io/v1
 kind: DatabaseRole
 metadata:

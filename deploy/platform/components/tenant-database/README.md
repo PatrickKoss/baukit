@@ -32,7 +32,7 @@ data:
 |---|---|---|
 | `DatabaseRole` `shop-database` | `postgres` | role `shop` without login. It owns the database, and `pg_hba` needs it |
 | `DatabaseRole` `shop-owner-a`, `shop-owner-b` | `postgres` | logins `shop_owner_a` and `shop_owner_b`, members of `shop`, generated passwords |
-| `Database` `shop` | `postgres` | the database, at most 25 connections of both logins together |
+| `Database` `shop` | `postgres` | the database, at most 30 connections of both logins together |
 | Role and RoleBinding `shop-owner-password` | `postgres` | Kyverno may `get` the two generated Secrets |
 | Secret `platform-db-shop-owner` | tenant | the copy, with the keys `username` and `password` of one login |
 | Role and RoleBinding `platform-db-shop-owner` | tenant | Kyverno may `get` and `update` the one copy |
@@ -61,8 +61,8 @@ database, so the migrations need no change. Another tool runs `SET ROLE shop` at
 Migrations need a direct connection, see `backing.postgres.shared.directUrlSecretRef` of the app chart. Through
 the pooler, each login owns what it creates.
 
-The database refuses a connection beyond 25, whichever login asks. Each login has the same limit, so a product
-that raises the limit of its own database, which its owner may do, gets at most 50.
+The database refuses a connection beyond 30, whichever login asks. Each login has the same limit, so a product
+that raises the limit of its own database, which its owner may do, gets at most 60.
 
 ## Database timeouts
 
@@ -173,12 +173,13 @@ CNPG objects. With the `DatabaseRole`, CNPG deletes the generated Secret.
 
 `databaseRoleReclaimPolicy: retain` and `databaseReclaimPolicy: retain` keep the roles and the data in PostgreSQL.
 Each login keeps its last password and works until the `VALID UNTIL` date that CNPG set, at most 31 days later.
-Close both at once from a superuser session, and drop the database and the three roles when the data may go.
+Close both at once from a superuser session, end their open sessions, and drop the database and the three roles when the data may go.
 PgBouncer keeps idle connections for ten minutes, and `DROP DATABASE` refuses until then.
 
 ```sql
 ALTER ROLE shop_owner_a NOLOGIN PASSWORD NULL;
 ALTER ROLE shop_owner_b NOLOGIN PASSWORD NULL;
+SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename IN ('shop_owner_a', 'shop_owner_b');
 ```
 
 If you delete only a `DatabaseRole`, the copy stays with the last password, since Kyverno never deletes it.

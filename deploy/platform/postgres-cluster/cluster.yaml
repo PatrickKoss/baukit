@@ -20,7 +20,7 @@ spec:
   postgresql:
     # Sized in README.md "Connection budget".
     parameters:
-      max_connections: "150"
+      max_connections: "175"
     # A member of either group may connect only to the database named like a role it belongs to,
     # baukit_tenants with a password and baukit_tenants_cert with a client certificate over TLS.
     pg_hba:
@@ -37,7 +37,7 @@ spec:
       # Tenant role settings, as in components/tenant-database/README.md. PgBouncer drops the
       # client's startup options, so the role carries baukit-config's default timeouts.
       postInitApplicationSQL:
-        - ALTER ROLE product_owner CONNECTION LIMIT 25
+        - ALTER ROLE product_owner CONNECTION LIMIT 30
         - ALTER ROLE product_owner SET statement_timeout = '29s'
         - ALTER ROLE product_owner SET lock_timeout = '5s'
         - ALTER ROLE product_owner SET idle_in_transaction_session_timeout = '60s'

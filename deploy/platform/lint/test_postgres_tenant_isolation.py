@@ -18,12 +18,12 @@ ROLE_TIMEOUTS = {
 KEYCLOAK_POOL_MAX = 10
 TENANT_GROUP = "baukit_tenants"
 CERTIFICATE_GROUP = "baukit_tenants_cert"
-TENANT_CONNECTION_LIMIT = 25
-MAX_CONNECTIONS = 150
+TENANT_CONNECTION_LIMIT = 30
+MAX_CONNECTIONS = 175
 TENANTS_IN_BUDGET = 5
 KEYCLOAK_CONNECTION_LIMIT = 12
-# One direct worker pod at the default pool, the migration Job and an operator psql.
-MIGRATION_AND_OPERATOR_CONNECTIONS = 3
+# superuser_reserved_connections plus the sessions of CNPG itself.
+OPERATOR_CONNECTIONS = 13
 EXPECTED_PG_HBA = [
     f"hostssl samerole +{CERTIFICATE_GROUP} all cert",
     f"host all +{CERTIFICATE_GROUP} all reject",
@@ -82,17 +82,6 @@ class PostgresTenantIsolationTest(unittest.TestCase):
         self.assertNotIn("password", login)
         self.assertNotIn("passwordSecret", login)
 
-    def test_the_certificate_login_gets_what_the_pooler_leaves(self) -> None:
-        docs = rendered(PLATFORM / "lint/tenant-database-certificate-universe")
-        (login,) = [
-            doc["spec"]
-            for doc in by_kind(docs, "DatabaseRole")
-            if doc["spec"]["name"].endswith("_direct")
-        ]
-        (pooler,) = documents(POSTGRES / "pooler.yaml")
-        pooled = int(pooler["spec"]["pgbouncer"]["parameters"]["max_db_connections"])
-        self.assertEqual(login["connectionLimit"], TENANT_CONNECTION_LIMIT - pooled)
-
     def test_two_logins_share_the_connections_of_one_tenant(self) -> None:
         (database,) = by_kind(rendered(PLATFORM / "lint/tenant-database-universe"), "Database")
         self.assertEqual(database["spec"]["connectionLimit"], TENANT_CONNECTION_LIMIT)
@@ -101,7 +90,12 @@ class PostgresTenantIsolationTest(unittest.TestCase):
         (cluster,) = documents(POSTGRES / "cluster.yaml")
         max_connections = int(cluster["spec"]["postgresql"]["parameters"]["max_connections"])
         self.assertEqual(max_connections, MAX_CONNECTIONS)
-        self.assertLess(TENANTS_IN_BUDGET * TENANT_CONNECTION_LIMIT, max_connections)
+        self.assertLessEqual(
+            TENANTS_IN_BUDGET * TENANT_CONNECTION_LIMIT
+            + KEYCLOAK_CONNECTION_LIMIT
+            + OPERATOR_CONNECTIONS,
+            max_connections,
+        )
         (pooler,) = documents(POSTGRES / "pooler.yaml")
         parameters = pooler["spec"]["pgbouncer"]["parameters"]
         self.assertEqual(pooler["spec"]["pgbouncer"]["poolMode"], "transaction")
@@ -109,14 +103,6 @@ class PostgresTenantIsolationTest(unittest.TestCase):
         self.assertLessEqual(
             int(parameters["default_pool_size"]) + int(parameters["reserve_pool_size"]),
             int(parameters["max_db_connections"]),
-        )
-
-    def test_owner_limit_leaves_room_for_a_direct_worker(self) -> None:
-        (pooler,) = documents(POSTGRES / "pooler.yaml")
-        pooled = int(pooler["spec"]["pgbouncer"]["parameters"]["max_db_connections"])
-        direct = TENANT_CONNECTION_LIMIT - pooled
-        self.assertGreaterEqual(
-            direct, config_max_connections() + MIGRATION_AND_OPERATOR_CONNECTIONS
         )
 
     def test_bootstrap_owner_gets_the_tenant_limit_and_config_timeouts(self) -> None:
@@ -152,9 +138,6 @@ class PostgresTenantIsolationTest(unittest.TestCase):
         limit = documents_by_kind["DatabaseRole"]["spec"]["connectionLimit"]
         self.assertEqual(limit, KEYCLOAK_CONNECTION_LIMIT)
         self.assertGreater(limit, KEYCLOAK_POOL_MAX)
-        self.assertLess(
-            TENANTS_IN_BUDGET * TENANT_CONNECTION_LIMIT + KEYCLOAK_CONNECTION_LIMIT, MAX_CONNECTIONS
-        )
 
 
 def config_timeouts() -> dict[str, int]:
@@ -166,13 +149,6 @@ def config_timeouts() -> dict[str, int]:
             raise AssertionError(f"{constant} not found in {DATABASE_CONFIG}")
         found[setting] = int(match.group(1))
     return found
-
-
-def config_max_connections() -> int:
-    match = re.search(r"const DEFAULT_MAX_CONNECTIONS: u32 = (\d+);", DATABASE_CONFIG.read_text())
-    if match is None:
-        raise AssertionError(f"DEFAULT_MAX_CONNECTIONS not found in {DATABASE_CONFIG}")
-    return int(match.group(1))
 
 
 if __name__ == "__main__":

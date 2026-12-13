@@ -93,10 +93,10 @@ psql "host=postgres-cluster-rw.postgres dbname=product user=product_owner sslmod
   -c "ALTER ROLE product_owner SET idle_in_transaction_session_timeout = '60s'"
 ```
 
-Set `connectionLimit: 25` on the owner's `DatabaseRole`, or on the `Database` when two logins share it, as
+Set `connectionLimit: 30` on the owner's `DatabaseRole`, or on the `Database` when two logins share it, as
 `deploy/platform/components/tenant-database` does. The pooler takes at most 12 of
-them (`max_db_connections`), which leaves 13 direct connections for one worker pod, migrations and an
-operator.
+them (`max_db_connections`). The others are for the worker, the migrations and API listeners, as "Connection
+budget" in `deploy/platform/postgres-cluster/README.md` adds up.
 
 Only the API should go through the pooler. In the `baukit-app` chart, set
 `backing.postgres.shared.directUrlSecretRef` to a Secret with a URL to `<clusterName>-rw`. The worker,

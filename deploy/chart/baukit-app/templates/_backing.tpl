@@ -69,6 +69,9 @@
 {{- if and (eq (include "baukit-app.postgresMode" $root) "shared") $root.Values.backing.postgres.shared.directUrlSecretRef.name (ne .process "api") }}true{{ end -}}
 {{- end }}
 
+{{/* Pool of a worker with a direct connection. deploy/platform/postgres-cluster/README.md "Connection budget" has the sum. */}}
+{{- define "baukit-app.directWorkerPool" -}}5{{- end }}
+
 {{- define "baukit-app.postgresClusterName" -}}
 {{- default (printf "%s-postgres" .Release.Name) .Values.backing.postgres.dedicated.clusterName | trunc 50 | trimSuffix "-" -}}
 {{- end }}

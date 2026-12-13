@@ -17,6 +17,7 @@ PASSWORD_SECRET = "backing.postgres.passwordSecretRef.name=platform-db-shop-owne
 CERTIFICATE = "backing.postgres.shared.clientCertificateSecretRef.name=platform-db-shop-direct"
 PROCESSES = [("Deployment", "api"), ("Deployment", "worker"), ("Job", "migrate")]
 URL = "SHOP__DATABASE__URL"
+POOL = "SHOP__DATABASE__MAX_CONNECTIONS"
 POOLER = {"cnpg.io/poolerName": "postgres-cluster-pooler-rw"}
 
 
@@ -47,6 +48,20 @@ def login(docs: list[dict], kind: str, process: str) -> tuple[str | None, dict[s
     return env.get(f"{prefix}METHOD"), files
 
 
+def pools(docs: list[dict]) -> dict[str, list[str]]:
+    """Every value of the pool size that a process gets through its environment."""
+    return {
+        process: [
+            entry["value"]
+            for entry in find(docs, kind, f"{RELEASE}-baukit-app-{process}")[0]["spec"]["template"][
+                "spec"
+            ]["containers"][0]["env"]
+            if entry["name"] == POOL
+        ]
+        for kind, process in PROCESSES
+    }
+
+
 def pod_selectors(docs: list[dict], process: str) -> list[dict]:
     [policy] = find(docs, "NetworkPolicy", f"{RELEASE}-baukit-app-{process}-backing-egress")
     return [
@@ -74,6 +89,22 @@ class SharedPostgresSplitTest(unittest.TestCase):
                 self.assertIn({"cnpg.io/cluster": "postgres-cluster"}, pod_selectors(docs, process))
         self.assertEqual(database_secret(docs, "Deployment", "api"), [])
         self.assertIn(POOLER, pod_selectors(docs, "api"))
+
+    def test_only_a_worker_with_a_direct_connection_gets_a_smaller_pool(self) -> None:
+        self.assertEqual(pools(render(*DIRECT)), {"api": [], "worker": ["5"], "migrate": []})
+        for settings in (
+            SHARED,
+            (*SHARED, "backing.postgres.mode="),
+            (*DIRECT, "backing.postgres.mode=dedicated"),
+        ):
+            with self.subTest(settings=settings):
+                self.assertEqual(pools(render(*settings))["worker"], [])
+
+    def test_a_pool_that_the_product_sets_wins_over_the_default(self) -> None:
+        everywhere = pools(render(*DIRECT, "config.overrides.DATABASE__MAX_CONNECTIONS=8"))
+        self.assertEqual(everywhere, {"api": ["8"], "worker": ["8"], "migrate": ["8"]})
+        own = (f"worker.env[0].name={POOL}", "worker.env[0].value=3")
+        self.assertEqual(pools(render(*DIRECT, *own))["worker"], [3])
 
     def test_password_secret_reaches_every_process_as_files(self) -> None:
         docs = render(*SHARED, PASSWORD_SECRET)

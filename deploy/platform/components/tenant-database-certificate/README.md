@@ -18,7 +18,7 @@ components:
 
 | Object | Namespace | What it is |
 |---|---|---|
-| `DatabaseRole` `shop-direct` | `postgres` | login `shop_direct`, member of `shop` and `baukit_tenants_cert`, at most 13 connections |
+| `DatabaseRole` `shop-direct` | `postgres` | login `shop_direct`, member of `shop` and `baukit_tenants_cert`, at most 13 connections of the database's 30 |
 | Role and RoleBinding `shop-direct-certificate` | `postgres` | Kyverno may `get` the one Secret `shop-direct-client-cert` that CNPG writes |
 | Secret `platform-db-shop-direct` | tenant | the copy, with the keys `username`, `tls.crt` and `tls.key` |
 | Role and RoleBinding `platform-db-shop-direct` | tenant | Kyverno may `get` and `update` the one copy |
@@ -39,9 +39,14 @@ backing:
         name: platform-db-shop-direct
 ```
 
-The login has 13 of the database's 25 connections, which is what the pooler leaves. An API that listens for
-notifications with `database.listen_url` has one login for both connections. It uses the pooler, so its listener
-keeps the password too.
+The login has at most 13 connections. Two worker pods with a pool of 5 and a listener each take 12 during a rollout,
+and the migration Job takes one. The app chart sets that pool size, see "Connection budget" in
+[`postgres-cluster`](../../postgres-cluster/README.md#connection-budget). Run `lint/connection_budget.py` on your
+rendered release after you change the pool, the replicas or the surge. Beyond the limit PostgreSQL refuses the login,
+and the pool tries again until `acquire_timeout`, so a request waits and then fails.
+
+An API that listens for notifications with `database.listen_url` has one login for both connections. It uses the
+pooler, so its listener keeps the password too.
 
 ## What PostgreSQL accepts
 
@@ -58,6 +63,7 @@ take the password away from the product, because the API needs it.
 CNPG issues the certificate for 168 hours and renews it 72 hours before the end. The Kyverno policy
 `copy-database-certificate` copies the new one, the kubelet refreshes the mounted files and the process reads them
 for its next connection. The old certificate works until it expires, so nothing has to happen at the same moment.
+PostgreSQL checks a certificate only at login, so a session that is open when its certificate expires goes on.
 The hourly resync and the triggers are those of the password copy, see
 ["How the copy works"](../tenant-database/README.md#how-the-copy-works).
 
@@ -78,25 +84,29 @@ kubectl -n postgres get databaserole shop-direct -o jsonpath='{.status.clientCer
 ## Turn it on in an existing cluster
 
 1. Update `postgres-cluster` first. It brings the group role `baukit_tenants_cert` and two `pg_hba` lines. CNPG reloads
-   `pg_hba` without a restart. The lines may arrive before the group role. PostgreSQL matches no login
-   to a group that does not exist.
+   `pg_hba` without a restart. The lines may arrive before the group role, because PostgreSQL matches no login
+   to a group that does not exist. The same update raises `max_connections`, which restarts PostgreSQL once.
 2. Update `kyverno-policies`, which brings `copy-database-certificate`.
 3. Add the component. Wait until the copy has its three keys:
    `kubectl -n shop-prod get secret platform-db-shop-direct -o jsonpath='{.data.username}'`.
 4. Set `clientCertificateSecretRef` in the app chart. A pod that starts before the copy is filled waits in
    `ContainerCreating`, and its event names the Secret.
 
-The component does not work before step 1. CNPG cannot add the login to a group that does not exist, and without the
-lines PostgreSQL asks the login for a password that it does not have.
+The component does not work before step 1. While the group is missing, CNPG does not create the login, and
+`status.message` of the `DatabaseRole` names the missing role. CNPG tries again every 30 seconds, so the login follows
+the group without another change. Without the `pg_hba` lines PostgreSQL asks the login for a password that it does
+not have.
 
 ## A leaked key
 
 CNPG manages no revocation list. Whoever has `tls.key` and a network path to `postgres-cluster-rw` reads and changes the
-product's whole database until the certificate expires, at most 168 hours. Other databases refuse the login.
+product's whole database. New logins work until the certificate expires, at most 168 hours after its issue. A session
+opened before that stays open until someone ends it, also after the expiry and after either step below. Other databases
+refuse the login.
 
 ### Cut the login off
 
-This hits one product and takes effect at the next login. Change the `DatabaseRole` in the platform repository, or
+This hits one product. In a test PostgreSQL refused the next login 0.2 seconds after the change. Change the `DatabaseRole` in the platform repository, or
 suspend its Flux Kustomization first, because Flux reverts a change by hand:
 
 ```sh
@@ -105,8 +115,8 @@ kubectl -n postgres patch databaserole <name>-direct --type json -p '[
   {"op": "remove", "path": "/spec/clientCertificate"}]'
 ```
 
-Both fields change together, because CNPG refuses a client certificate on a role without login. Open sessions stay,
-so end them:
+Both fields change together, because CNPG refuses a client certificate on a role without login. CNPG deletes the
+certificate's Secret. Open sessions stay, so end them:
 
 ```sql
 SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = '<database>_direct';
@@ -115,7 +125,7 @@ SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = '<databas
 The worker and the migrations cannot connect from then on. Take `clientCertificateSecretRef` out of the chart values
 to move them to the password login. The API does not notice.
 
-Do not set `login: true` again before the leaked certificate has expired. It works again at once.
+Do not set `login: true` again before the leaked certificate has expired. The old certificate then works at once.
 
 ### Replace the client CA
 
@@ -127,14 +137,30 @@ kubectl -n postgres delete secret postgres-cluster-ca
 ```
 
 CNPG creates a new CA with a new key. The same Secret is the CA of the server certificate, so CNPG replaces that one
-too. Then it issues every client certificate again.
+too. Then it issues every client certificate again. PostgreSQL reloads the files and does not restart. Open sessions
+stay, so end them as above.
+
+One test with one product gives these times, counted from the deletion:
+
+| What | Time |
+|---|---|
+| CNPG has the new CA and the new certificates | 0.1 seconds |
+| The copy in the tenant namespace is new | 2 seconds |
+| PostgreSQL refuses the old certificate | about 2 seconds |
+| The worker pod reads its new certificate | 44 seconds |
+| The last failed certificate login | 64 seconds |
+
+Every new certificate login of every product fails in between, also the one of a migration. The kubelet's refresh of
+the mounted files takes most of that time, so plan for two minutes. Password logins, direct and through the pooler,
+did not fail, and neither did the pooler's own login.
 
 ## Offboarding
 
 Take `clientCertificateSecretRef` out of the chart values first, then remove the component. Flux deletes the
 `DatabaseRole`, the copy and Kyverno's rights. `databaseRoleReclaimPolicy: retain` keeps the role in PostgreSQL, and
-its last certificate works until it expires. Close it at once from a superuser session:
+its last certificate works until it expires. Close it at once from a superuser session, and end what is open:
 
 ```sql
 ALTER ROLE shop_direct NOLOGIN;
+SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'shop_direct';
 ```

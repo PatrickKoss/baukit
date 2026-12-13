@@ -111,6 +111,11 @@ crates and packages your product uses.
     [pass the owner](managed-data-keys.md#pass-the-owner-to-credentialvaultload).
     `PostgresCredentialVault` also seals each credential for its owner, so an UPDATE of `owner_id` makes the
     row unreadable. See [seal credentials for their owner](managed-data-keys.md#seal-credentials-for-their-owner).
+25. On a shared cluster, the chart gives a worker with `backing.postgres.shared.directUrlSecretRef` a pool of 5
+    connections. A product that sets its own pool keeps it. Set `WORKER__CONCURRENCY` to at most 4, or the
+    runner can lose its leases. `postgres-cluster` restarts once for `max_connections: 175`, so update it
+    before the app. Then run `deploy/platform/lint/connection_budget.py` on the rendered release, with the
+    live one as `--from-app`. See "Connection budget" in `deploy/platform/postgres-cluster/README.md`.
 
 ## Upgrading 0.34 to the next release
 
