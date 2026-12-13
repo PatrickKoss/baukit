@@ -9,10 +9,12 @@ use serde::{Deserialize, Serialize};
 
 use super::*;
 
+mod backing_address;
 mod live_secrets;
 mod product_defaults;
 mod relaxation;
 mod secret_files;
+mod unknown_keys;
 
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
@@ -182,7 +184,7 @@ fn database_timeouts_load_from_environment() {
     run_env_helper(
         "database_environment_helper",
         &[
-            ("DB_APP__DATABASE__URL", "postgres://env@localhost/env"),
+            ("DB_APP__DATABASE__URL", "postgres://env@db.internal/env"),
             ("DB_APP__DATABASE__STATEMENT_TIMEOUT", "7"),
             ("DB_APP__DATABASE__LOCK_TIMEOUT", "2"),
             ("DB_APP__DATABASE__IDLE_IN_TRANSACTION_SESSION_TIMEOUT", "8"),

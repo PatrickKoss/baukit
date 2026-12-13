@@ -54,5 +54,6 @@ deploy_plan=$(plan)
 echo "$deploy_plan"
 expect "$deploy_plan" "gate: mode affected against HEAD^"
 expect "$deploy_plan" "fast/deploy-values (selected by deploy-values)"
+expect "$deploy_plan" "backend/deploy-config (selected by deploy-config)"
 refuse "$deploy_plan" "rust-tests"
 refuse "$deploy_plan" "(full gate)"

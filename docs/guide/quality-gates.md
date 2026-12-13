@@ -73,7 +73,7 @@ with a backend and web app:
 | Lane | Steps |
 | --- | --- |
 | fast | openapi, rust-fmt, migrations, scripts-tests, markdown-links, preflight, baukit-doctor, baukit-check, workflow-lint, secret-scan, osv, cargo-deny, deploy-values, python-lint, shell-lint, metric-names, spec-purposes |
-| backend | rust-clippy, rust-msrv, rust-tests, rust-doctests |
+| backend | rust-clippy, rust-msrv, rust-tests, rust-doctests, deploy-config |
 | fuzz | the fuzz targets |
 | images | the production image builds |
 | web | web-install, web-build, web-lint, web-unit, web-service-worker, playwright, webkit-repeats |

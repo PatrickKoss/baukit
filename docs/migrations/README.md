@@ -3,6 +3,13 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
+## Upgrading 0.45 to the next release
+
+1. The process warns about keys that nothing reads, and stops outside local without the address of a
+   PostgreSQL or Redis it needs or with a local one. `ServiceInfo::log_startup` takes the whole
+   `BaukitConfig`. See [startup-configuration-checks.md](startup-configuration-checks.md), which also adds
+   the gate step `deploy-config`.
+
 ## Upgrading 0.44 to the next release
 
 1. Code that matches on `StartupError::BudgetExhausted { first, .. }` gets `Option<Box<E>>` instead of

@@ -1,6 +1,6 @@
 use std::{env, error::Error, io, net::SocketAddr, sync::Arc, time::Duration};
 
-use baukit_config::{BaukitConfig, DatabaseConfig, Environment, SecretReloader};
+use baukit_config::{BaukitConfig, CHECK_CONFIG_FLAG, DatabaseConfig, Environment, SecretReloader};
 use baukit_jobs::{JobHandler, JobTrace, PostgresJobStore, WorkerRunner};
 use baukit_ops::{TrafficGate, spawn_pool_metrics_sampler};
 use baukit_runtime::{
@@ -38,7 +38,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .map(|value| value.parse())
         .transpose()?
         .unwrap_or(Environment::Local);
-    let (config, secrets) = config_loader(environment)?.load_reloadable()?;
+    let (config, secrets) = config_loader(environment)?
+        .requires_database()
+        .load_reloadable()?;
+    if env::args().any(|argument| argument == CHECK_CONFIG_FLAG) {
+        return Ok(config.unknown_keys.reject()?);
+    }
     run(config, secrets).await
 }
 

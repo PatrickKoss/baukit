@@ -19,6 +19,7 @@ pub const fn default_android_emulators() -> u8 {
     DEFAULT_ANDROID_EMULATORS
 }
 const DEPLOY_VALUES_STEP: &str = "deploy-values";
+const DEPLOY_CONFIG_STEP: &str = "deploy-config";
 const STRICT_GATE_TEMPLATE: &str = "templates/common/__strict__/scripts/quality-gate.sh";
 const DEPLOY_VALUES_PROBE: &str = "deploy/gitops/base/helmrelease.yaml";
 const FNV_OFFSET: u32 = 0x811c_9dc5;
@@ -119,7 +120,7 @@ pub fn default_affected(capabilities: &Capabilities) -> BTreeMap<String, Vec<Str
         add("backend/crates/**", &["backend", "fuzz", "images"]);
         add("backend/Cargo.toml", &["backend", "fuzz", "images"]);
         add("backend/Dockerfile", &["images"]);
-        add("deploy/**", &[DEPLOY_VALUES_STEP]);
+        add("deploy/**", &[DEPLOY_VALUES_STEP, DEPLOY_CONFIG_STEP]);
     }
     if capabilities.components.web() {
         add("web/src/**", &["web"]);
@@ -317,6 +318,7 @@ fn known_tokens(capabilities: &Capabilities, quality: &QualityManifest) -> Vec<&
             "rust-doctests",
             "cargo-deny",
             DEPLOY_VALUES_STEP,
+            DEPLOY_CONFIG_STEP,
             "fuzz",
             "images",
             "kani",
@@ -656,7 +658,10 @@ mod tests {
             backend_only["backend/crates/**"],
             ["backend", "fuzz", "images"]
         );
-        assert_eq!(backend_only["deploy/**"], ["deploy-values"]);
+        assert_eq!(
+            backend_only["deploy/**"],
+            ["deploy-values", "deploy-config"]
+        );
         assert!(!backend_only.contains_key("web/src/**"));
         assert!(!default_affected(&capabilities(false, true, false)).contains_key("deploy/**"));
         let all = default_affected(&capabilities(true, true, true));

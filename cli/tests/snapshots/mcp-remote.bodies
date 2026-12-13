@@ -1976,7 +1976,7 @@ path = "../../tests/provider_config.rs"
 name = "local_realm"
 path = "../../tests/local_realm.rs"
 
-=== 1223 backend/crates/snapshot-app-bin/src/bin/migrate.rs
+=== 1606 backend/crates/snapshot-app-bin/src/bin/migrate.rs
 use std::{
     env,
     error::Error,
@@ -1984,7 +1984,7 @@ use std::{
     path::PathBuf,
 };
 
-use baukit_config::{BaukitConfig, Environment};
+use baukit_config::{BaukitConfig, CHECK_CONFIG_FLAG, Environment};
 
 use snapshot_app_bin::{ProductConfig, config_loader};
 
@@ -1997,7 +1997,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .map(|value| value.parse())
         .transpose()?
         .unwrap_or(Environment::Local);
-    let config: BaukitConfig<ProductConfig> = config_loader(environment)?.load()?;
+    let config: BaukitConfig<ProductConfig> =
+        config_loader(environment)?.requires_database().load()?;
+    if env::args().any(|argument| argument == CHECK_CONFIG_FLAG) {
+        return Ok(config.unknown_keys.reject()?);
+    }
+    if !config.unknown_keys.is_empty() {
+        writeln!(
+            io::stderr().lock(),
+            "warning: the configuration does not read these keys: {}",
+            config.unknown_keys
+        )?;
+    }
     let database = config.database.ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -4383,7 +4394,7 @@ fn openapi_names_are_camel_case() {
     baukit_test::assert_openapi_camel_case(&document, STANDARD_DEFINED_NAMES);
 }
 
-=== 1864 backend/tests/snapshots/config_loader__effective_changes.snap
+=== 2948 backend/tests/snapshots/config_loader__effective_changes.snap
 ---
 source: tests/config_loader.rs
 expression: config.changes
@@ -4451,7 +4462,24 @@ fails to load: failed to load configuration: missing configuration field "mcp.in
 + environment = Staging
 + http.hsts_max_age = 31536000s
 
-Empty sections change the same as in local.
+Empty sections change the same as in local, except:
+
+## empty [database]
+
+- database = None
++ database = DatabaseConfig
++ database.url = [redacted]
++ database.credentials = Url
++ database.listen_url = None
++ database.max_connections = 10
++ database.min_connections = 1
++ database.acquire_timeout = 5s
++ database.statement_timeout = 29s
++ database.lock_timeout = 5s
++ database.idle_in_transaction_session_timeout = 60s
++ database.max_lifetime = 1800s
++ database.idle_timeout = 600s
++ refuses to start: database.url: must be set outside local, unless `allow_outside_local` gives a reason
 
 # production, compared with local
 
@@ -4460,7 +4488,24 @@ Empty sections change the same as in local.
 + environment = Production
 + http.hsts_max_age = 31536000s
 
-Empty sections change the same as in local.
+Empty sections change the same as in local, except:
+
+## empty [database]
+
+- database = None
++ database = DatabaseConfig
++ database.url = [redacted]
++ database.credentials = Url
++ database.listen_url = None
++ database.max_connections = 10
++ database.min_connections = 1
++ database.acquire_timeout = 5s
++ database.statement_timeout = 29s
++ database.lock_timeout = 5s
++ database.idle_in_transaction_session_timeout = 60s
++ database.max_lifetime = 1800s
++ database.idle_timeout = 600s
++ refuses to start: database.url: must be set outside local, unless `allow_outside_local` gives a reason
 
 === 4082 backend/tests/snapshots/config_loader__effective_settings.snap
 ---
@@ -5484,7 +5529,7 @@ type: kubernetes.io/dockerconfigjson
 stringData:
   .dockerconfigjson: '{"auths":{"ghcr.io":{"auth":"REPLACE_ME"}}}'
 
-=== 845 deploy/gitops/production/kustomization.yaml
+=== 958 deploy/gitops/production/kustomization.yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: snapshot-app-production
@@ -5492,9 +5537,11 @@ resources:
   - ../base
   - ghcr-pull-secret.enc.yaml
   - runtime-secret.enc.yaml
-# Backing services (README.md): Postgres is shared and Redis is off. To switch, add
-# backing/postgres-dedicated, backing/redis-shared or backing/redis-dedicated.
-components: []
+# Backing services (README.md): Postgres is shared and Redis is dedicated, because the API
+# does not start without its shared rate-limit store. To switch, add backing/postgres-dedicated or
+# replace backing/redis-dedicated with backing/redis-shared.
+components:
+  - backing/redis-dedicated
 patches:
   - path: environment.yaml
   - path: release.yaml
@@ -5651,7 +5698,7 @@ type: kubernetes.io/dockerconfigjson
 stringData:
   .dockerconfigjson: '{"auths":{"ghcr.io":{"auth":"REPLACE_ME"}}}'
 
-=== 847 deploy/gitops/testing/kustomization.yaml
+=== 960 deploy/gitops/testing/kustomization.yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: snapshot-app-testing
@@ -5659,9 +5706,11 @@ resources:
   - ../base
   - ghcr-pull-secret.enc.yaml
   - runtime-secret.enc.yaml
-# Backing services (README.md): Postgres is shared and Redis is off. To switch, add
-# backing/postgres-dedicated, backing/redis-shared or backing/redis-dedicated.
-components: []
+# Backing services (README.md): Postgres is shared and Redis is dedicated, because the API
+# does not start without its shared rate-limit store. To switch, add backing/postgres-dedicated or
+# replace backing/redis-dedicated with backing/redis-shared.
+components:
+  - backing/redis-dedicated
 patches:
   - path: environment.yaml
   - path: release.yaml

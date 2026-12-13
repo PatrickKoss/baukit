@@ -1,6 +1,10 @@
-use std::{env, error::Error, io::Write as _};
+use std::{
+    env,
+    error::Error,
+    io::{self, Write as _},
+};
 
-use baukit_config::Environment;
+use baukit_config::{CHECK_CONFIG_FLAG, Environment};
 
 use {{ context.app_crate }}_bin::{ProductConfig, config_loader, platform::purge_receipts};
 
@@ -11,7 +15,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .map(|value| value.parse())
         .transpose()?
         .unwrap_or(Environment::Local);
-    let config = config_loader(environment)?.load::<ProductConfig>()?;
+    let config = config_loader(environment)?
+        .requires_database()
+        .load::<ProductConfig>()?;
+    if env::args().any(|argument| argument == CHECK_CONFIG_FLAG) {
+        return Ok(config.unknown_keys.reject()?);
+    }
+    if !config.unknown_keys.is_empty() {
+        writeln!(
+            io::stderr().lock(),
+            "warning: the configuration does not read these keys: {}",
+            config.unknown_keys
+        )?;
+    }
     let database = config
         .database
         .as_ref()
@@ -23,7 +39,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let removed = purge_receipts(pool.clone()).await?;
     pool.close().await;
     writeln!(
-        std::io::stdout().lock(),
+        io::stdout().lock(),
         "purged {removed} platform receipts"
     )?;
     Ok(())

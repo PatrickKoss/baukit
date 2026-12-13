@@ -102,6 +102,7 @@ use std::{
     time::Duration,
 };
 
+use baukit_config::BaukitConfig;
 pub use baukit_core::{BuildInfo, DeploymentEnvironment, ProcessKind, ServiceIdentity};
 use thiserror::Error;
 use tokio::{
@@ -192,8 +193,9 @@ impl ServiceInfo {
     ///
     /// Call it once after telemetry is initialized. `effective_config` is logged through its
     /// `Debug` output, so every secret in it must be a type whose `Debug` redacts it, such as
-    /// `baukit_config::Secret`.
-    pub fn log_startup(&self, effective_config: &impl fmt::Debug) {
+    /// `baukit_config::Secret`. One warning names the environment variables and secret files that
+    /// the configuration does not read.
+    pub fn log_startup<T: Default + fmt::Debug>(&self, effective_config: &BaukitConfig<T>) {
         tracing::info!(
             service = self.name.as_str(),
             version = self.build.version(),
@@ -201,6 +203,10 @@ impl ServiceInfo {
             config = ?effective_config,
             "service starting",
         );
+        let unknown = &effective_config.unknown_keys;
+        if !unknown.is_empty() {
+            tracing::warn!(keys = %unknown, "the configuration does not read these keys");
+        }
     }
 
     /// Returns the identity accepted directly by `baukit-telemetry`.
