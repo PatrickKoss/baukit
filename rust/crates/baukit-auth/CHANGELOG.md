@@ -4,6 +4,8 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-13
+
 - Breaking: managed data keys seal the browser sessions. `BrowserSessionConfig::new` loses its `cipher`, `BrowserSessionState::discover` takes the `ManagedKeys` of the session ring, and `BrowserSessionRows` seals the rows again during a rotation. Three new reference migrations add the ring, the foreign key to the data key and its index. Sessions from before end. See `docs/migrations/managed-data-keys.md`.
 - A rotated or revoked session drops its tokens. Before, the row kept them until the purge.
 - Breaking: `BrowserSessionConfig::with_client_auth(ClientAuth)` replaces `with_client_secret`. `with_client_secret` sent HTTP Basic, which is `client_secret_basic`. Discovery fails with the new `IdpDiscoveryError::ClientAuth` when the IdP does not list the method. `browser-session` enables `client-auth`. See `docs/migrations/oauth-client-auth.md`.

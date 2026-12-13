@@ -3,7 +3,7 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
-## Upgrading 0.44 to the next release
+## Upgrading 0.44 to 0.45
 
 1. Code that matches on `StartupError::BudgetExhausted { first, .. }` gets `Option<Box<E>>` instead of
    `Option<E>`. See [startup-budget-and-postgres-timeouts.md](startup-budget-and-postgres-timeouts.md).

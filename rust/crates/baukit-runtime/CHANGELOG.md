@@ -4,6 +4,8 @@ All notable changes to `baukit-runtime` are documented here.
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-13
+
 ### Added
 
 - `reload_secrets` polls the secret files of a configuration every 10 seconds, logs each change and

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-13
+
 - Breaking: in `shared` mode with `backing.postgres.shared.directUrlSecretRef`, the worker gets `<PREFIX>__DATABASE__MAX_CONNECTIONS=5`, where it had the 10 of `baukit-config`. A product that sets its own pool in `config.overrides` or `worker.env` keeps it. Set `WORKER__CONCURRENCY` to at most 4 with the new pool. `deploy/platform/lint/connection_budget.py` tells you when a release needs more connections than its database admits.
 - `worker.singleInstance: true` is for a worker that must not run beside itself. It rolls the worker out with `Recreate` and annotates the Deployment `baukit.dev/single-instance: "true"`, which the platform policies of the same release admit. More than one replica fails the render. Off by default. The README says what `Recreate` does not guarantee.
 - Breaking: the `pre-rollout` webhook of `canary.traffic` fails unless the canary answers every request with a 2xx. It passed whatever the canary answered, because `hey` exits 0, so a ready API that answered only 503 still got the first traffic step. `canary.traffic.path` must answer 2xx without a login; a 404 now stops the rollout.

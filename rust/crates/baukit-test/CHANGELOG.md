@@ -4,6 +4,8 @@ All notable changes to `baukit-test` are documented here.
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-13
+
 ### Added
 
 - `OperationFixtures::path_value_for` sets a path value for one route, for documents where `{id}` names a

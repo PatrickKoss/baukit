@@ -6,7 +6,7 @@ seed alone. Add it as a dev-dependency:
 
 ```toml
 [dev-dependencies]
-baukit-sim = { version = "0.44" }
+baukit-sim = { version = "0.45" }
 ```
 
 ## The driver

@@ -4,6 +4,8 @@ All notable changes to `baukit-ops` are documented here.
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-13
+
 ### Added
 
 - The `data-keys` feature adds `keys_admin::rotate_keys_router`, which serves

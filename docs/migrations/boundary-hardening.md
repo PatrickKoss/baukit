@@ -49,7 +49,7 @@ With v2, an edit to the database fails to open instead of decrypting:
 - a record id copied from another row, or set to NULL to force the v1 path,
 - a suite secret's ciphertext emptied or copied from another link.
 
-The next release after 0.44 removes the v1 read path and the re-seal below. See
+Baukit 0.45 removes the v1 read path and the re-seal below. See
 [managed-data-keys.md](managed-data-keys.md).
 
 ### Re-sealing suite secrets

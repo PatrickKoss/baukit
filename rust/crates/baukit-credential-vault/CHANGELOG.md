@@ -4,6 +4,8 @@ All notable changes to `baukit-credential-vault` are documented here.
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-13
+
 ### Changed
 
 - Breaking: `CredentialVault::load` takes `owner_id` before `scope_id`, like `store` and `delete`, and returns

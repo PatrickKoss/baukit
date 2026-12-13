@@ -1661,21 +1661,21 @@ publish = false
 axum = "0.8.9"
 jiff = { version = "1.0.0", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
-baukit-core = "0.44.0"
-baukit-config = "0.44.0"
-baukit-egress = "0.44.0"
-baukit-flags = "0.44.0"
-baukit-http = "0.44.0"
-baukit-openapi = "0.44.0"
-baukit-ops = "0.44.0"
-baukit-ratelimit = "0.44.0"
-baukit-runtime = "0.44.0"
-baukit-sim = "0.44.0"
-baukit-sync = "0.44.0"
-baukit-telemetry = "0.44.0"
-baukit-test = "0.44.0"
-baukit-trace = "0.44.0"
-baukit-suite = "0.44.0"
+baukit-core = "0.45.0"
+baukit-config = "0.45.0"
+baukit-egress = "0.45.0"
+baukit-flags = "0.45.0"
+baukit-http = "0.45.0"
+baukit-openapi = "0.45.0"
+baukit-ops = "0.45.0"
+baukit-ratelimit = "0.45.0"
+baukit-runtime = "0.45.0"
+baukit-sim = "0.45.0"
+baukit-sync = "0.45.0"
+baukit-telemetry = "0.45.0"
+baukit-test = "0.45.0"
+baukit-trace = "0.45.0"
+baukit-suite = "0.45.0"
 url = "2.5.8"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -4042,7 +4042,7 @@ runbooks = "docs/runbooks"
 
 === 831 baukit.toml
 schema_version = 1
-template_version = "0.44.0"
+template_version = "0.45.0"
 
 [app]
 name = "snapshot-app"
@@ -4066,7 +4066,7 @@ platform = true
 
 [dependencies.baukit]
 source = "registry"
-version = "0.44.0"
+version = "0.45.0"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -4123,7 +4123,7 @@ spec:
   timeout: 2m
   url: https://github.com/PatrickKoss/baukit.git
   ref:
-    tag: v0.44.0
+    tag: v0.45.0
   ignore: |
     /*
     !/deploy/chart/baukit-app/
@@ -4724,12 +4724,12 @@ done.
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
-- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
-- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
-- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
+- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
+- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
+- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1079 docs/adr/0001-backend-boundaries.md
 # ADR 0001: Enforce hexagonal backend boundaries with Cargo crates
@@ -5085,7 +5085,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.44.0 --depth 1 \
+git clone --branch v0.45.0 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -8342,22 +8342,22 @@ add_header Referrer-Policy "no-referrer" always;
     "test:screenshots:update": "pnpm run build:e2e && sh scripts/screenshots.sh --update"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.44.0",
-    "@baukit/analytics-core": "0.44.0",
-    "@baukit/api-runtime": "0.44.0",
-    "@baukit/data-contracts": "0.44.0",
-    "@baukit/navigation": "0.44.0",
-    "@baukit/ui-tokens": "0.44.0",
-    "@baukit/telemetry-web": "0.44.0",
-    "@baukit/type-guards": "0.44.0",
-    "@baukit/flags-core": "0.44.0",
+    "@baukit/a11y-core": "0.45.0",
+    "@baukit/analytics-core": "0.45.0",
+    "@baukit/api-runtime": "0.45.0",
+    "@baukit/data-contracts": "0.45.0",
+    "@baukit/navigation": "0.45.0",
+    "@baukit/ui-tokens": "0.45.0",
+    "@baukit/telemetry-web": "0.45.0",
+    "@baukit/type-guards": "0.45.0",
+    "@baukit/flags-core": "0.45.0",
     "@tanstack/react-query": "5.104.1",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
   "devDependencies": {
-    "@baukit/csp": "0.44.0",
-    "@baukit/eslint-config": "0.44.0",
+    "@baukit/csp": "0.45.0",
+    "@baukit/eslint-config": "0.45.0",
     "@antithesishq/bombadil": "0.8.1",
     "@axe-core/playwright": "4.13.0",
     "@playwright/test": "1.63.0",
