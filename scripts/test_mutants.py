@@ -31,6 +31,32 @@ class LineRangesTest(unittest.TestCase):
         self.assertEqual(mutants.line_ranges(diff), [(3, 3), (20, 23)])
 
 
+class ChangedLinesTest(unittest.TestCase):
+    def test_takes_only_shipped_typescript_sources(self) -> None:
+        source = "typescript/packages/csp/src"
+        names = [
+            f"{source}/headers.ts",
+            f"{source}/test-support-policy.ts",
+            f"{source}/headers.test.ts",
+            f"{source}/sign-in.browser.test.tsx",
+            f"{source}/types.d.ts",
+            f"{source}/test-support.ts",
+            f"{source}/test-support/accounts.ts",
+        ]
+
+        def fake_git(*arguments: str) -> str:
+            return "\n".join(names) if "--name-only" in arguments else "@@ -1 +1 @@\n"
+
+        with (
+            mock.patch.object(mutants, "git", fake_git),
+            mock.patch.object(mutants, "mutated_packages", lambda: ["csp"]),
+        ):
+            changes = mutants.changed_lines("base")
+        self.assertEqual(
+            changes, {"csp": {"src/headers.ts": [(1, 1)], "src/test-support-policy.ts": [(1, 1)]}}
+        )
+
+
 class RustDiffBudgetTest(unittest.TestCase):
     """The rust-diff step runs only when the estimate from the last full run fits the budget."""
 

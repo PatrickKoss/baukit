@@ -95,7 +95,7 @@ NIGHT_LIMIT_SECONDS = 330 * 60
 # cargo-mutants: 0 all caught, 2 missed mutants, 3 timeouts. Survivors are the policy's call.
 CARGO_FINISHED = {0, 2, 3}
 TS_SOURCE = re.compile(r"^typescript/packages/(?P<package>[^/]+)/(?P<file>src/.+\.tsx?)$")
-TS_SKIPPED = re.compile(r"\.(?:test|browser\.test)\.tsx?$|\.d\.ts$")
+TS_SKIPPED = re.compile(r"\.test\.tsx?$|\.d\.ts$|/test-support(?:/|\.tsx?$)")
 # Package directory, then source file, to its changed line ranges.
 Ranges = dict[str, dict[str, list[tuple[int, int]]]]
 HUNK = re.compile(r"^@@ -\S+ \+(?P<start>\d+)(?:,(?P<count>\d+))? @@", re.MULTILINE)
