@@ -58,6 +58,7 @@ export function browserSignInClient(create: () => BrowserProviderClient): SignIn
   };
 
   return {
+    session: () => current,
     initialize: async () => {
       await provider().handleCallback();
       await accessToken();
