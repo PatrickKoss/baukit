@@ -1,0 +1,33 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: redis-server
+  namespace: platform-redis
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+    baukit.dev/component: redis
+spec:
+  secretName: redis-server-tls
+  duration: 2160h
+  renewBefore: 720h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  # No common name: the replicas and Sentinels also present this certificate as clients, and Redis would
+  # take a common name for an ACL user.
+  usages:
+    - digital signature
+    - server auth
+    - client auth
+  dnsNames:
+    - localhost
+    - redis.platform-redis.svc
+    - redis.platform-redis.svc.cluster.local
+    - redis-sentinel.platform-redis.svc
+    - redis-sentinel.platform-redis.svc.cluster.local
+    - "*.redis-headless.platform-redis.svc.cluster.local"
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: redis-ca

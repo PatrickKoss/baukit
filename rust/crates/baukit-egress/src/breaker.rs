@@ -68,6 +68,15 @@ impl Guard {
         }
     }
 
+    /// Shares the breakers but counts calls in flight on its own.
+    #[cfg(feature = "grpc")]
+    pub(crate) fn with_own_bulkheads(&self) -> Self {
+        Self {
+            bulkheads: Arc::new(Mutex::new(HashMap::new())),
+            ..self.clone()
+        }
+    }
+
     pub(crate) const fn destination(&self) -> &Destination {
         &self.destination
     }

@@ -120,7 +120,8 @@ step_secret_scan() { gitleaks git --no-banner --redact --config .gitleaks.toml -
 step_osv() {
   resolved=$(mktemp -d)
   trap 'rm -rf "$resolved"' EXIT
-  set -- -L typescript/pnpm-lock.yaml -L typescript/tools/mutation/pnpm-lock.yaml -L pnpm-lock.yaml
+  set -- -L typescript/pnpm-lock.yaml -L typescript/tools/mutation/pnpm-lock.yaml -L pnpm-lock.yaml \
+    -L templates/common/.github/corepack/package-lock.json
   for manifest in rust/Cargo.toml cli/Cargo.toml examples/*/Cargo.toml; do
     directory="$resolved/$(dirname "$manifest")"
     python3 scripts/osv-resolved-lock.py "$manifest" "$directory"

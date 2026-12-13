@@ -5,11 +5,15 @@ metadata:
   name: {{ include "baukit-app.fullname" . }}-worker
   labels:
     {{- include "baukit-app.processLabels" (dict "root" . "process" "worker") | nindent 4 }}
+  {{- if .Values.worker.singleInstance }}
+  annotations:
+    baukit.dev/single-instance: "true"
+  {{- end }}
 spec:
   replicas: {{ .Values.worker.replicas }}
   revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
   strategy:
-    {{- include "baukit-app.rollingUpdate" (dict "root" . "process" "worker" "strategy" .Values.worker.strategy) | nindent 4 }}
+    {{- include "baukit-app.workerStrategy" . | nindent 4 }}
   selector:
     matchLabels:
       {{- include "baukit-app.workloadSelectorLabels" (dict "root" . "process" "worker") | nindent 6 }}

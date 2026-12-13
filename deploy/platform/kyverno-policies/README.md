@@ -33,8 +33,9 @@ All policies use the Kyverno 1.20 CEL types (`ValidatingPolicy`, `ImageValidatin
 | `flux-tenant-alert-sources` | tenant Flux Alerts (notification-controller runs without `--no-cross-namespace-refs`) | Deny |
 | `flux-tenant-service-account` | tenant Flux Kustomizations and HelmReleases | Deny |
 | `restrict-tenant-http-routes` | tenant HTTPRoutes: parent is the product Gateway `traefik/<namespace>` with a `sectionName`, own hostnames without wildcard, backends and mirrors only to Services in the same namespace, no `backendRequest` timeout, `request` timeout above 0s and at most 60s, extensions only to a Middleware | Deny |
+| `restrict-tenant-client-certificates` | tenant Certificates and CertificateRequests: client certificates come only from ClusterIssuer `redis-ca`, with the namespace as common name, client usages and no other name; only cert-manager sends requests to it | Deny |
 | `restrict-tenant-metric-templates` | tenant MetricTemplates: only the prometheus provider at `tenant-metrics-proxy` in the same namespace | Deny |
-| `restrict-tenant-canaries` | tenant Canaries: provider `gatewayapi:v1` on the product Gateway `traefik/<namespace>`, no inline metric query, no MetricTemplate from another namespace, no webhook URL outside the Canary's namespace | Deny |
+| `restrict-tenant-canaries` | tenant Canaries: provider `gatewayapi:v1` on the product Gateway `traefik/<namespace>`, no inline metric query, no MetricTemplate from another namespace, no webhook URL outside the Canary's namespace, no single-instance Deployment as target | Deny |
 | `protect-tenant-metrics-proxy` | tenant objects named `tenant-metrics-proxy*` or labelled `app.kubernetes.io/name=tenant-metrics-proxy`, exec, attach and ephemeral containers on its pods; only platform Flux, `system:masters`, nodes and kube-system controllers | Deny |
 | `verify-baukit-images` | tenant Pods with `ghcr.io/patrickkoss/*` images: digest pin and a cosign signature from the product key | Deny |
 | `generate-tenant-defaults` | tenant Namespaces | generates, synchronized |
@@ -48,12 +49,12 @@ All policies use the Kyverno 1.20 CEL types (`ValidatingPolicy`, `ImageValidatin
 | `require-pdb-for-replicated` | replicated tenant Deployments and StatefulSets: a PDB selects their pods | Audit, background off |
 | `require-topology-spread` | replicated tenant Deployments and StatefulSets: a `kubernetes.io/hostname` spread that selects their pods | Deny |
 | `validate-pdb` | all PDBs: `maxUnavailable` above zero, `minAvailable` below the replicas, `unhealthyPodEvictionPolicy: AlwaysAllow`, which a PDB from the CNPG operator may leave unset | Deny |
-| `validate-hpa` | tenant HPAs and the workloads they target: `spec.replicas` neither server-side applied nor changed outside the scale subresource except by Flagger, `minReplicas` at least 1 | Deny |
+| `validate-hpa` | tenant HPAs and the workloads they target: `spec.replicas` neither server-side applied nor changed outside the scale subresource except by Flagger, `minReplicas` at least 1, no HPA on a single-instance Deployment | Deny |
 | `require-startup-probe` | tenant Pods: a liveness probe needs a startup probe and differs from the readiness probe | Deny |
 | `require-graceful-shutdown` | tenant Deployments, StatefulSets, DaemonSets: grace period covers the `preStop` sleep plus 20 s; containers with ports behind a Service sleep in `preStop` | Deny |
 | `require-priorityclass` | all Pods: a platform class, `tenant-standard`, or a system class in `kube-system` | Audit |
 | `require-priorityclass-production` | Pods in production tenants: `tenant-standard` (`platform-standard` only for `tenant-metrics-proxy`) | Deny |
-| `validate-rollout` | tenant Deployments, StatefulSets, DaemonSets: `revisionHistoryLimit` at most 5, selector matches the template, RollingUpdate that never takes every pod down | Deny |
+| `validate-rollout` | tenant Deployments, StatefulSets, DaemonSets: `revisionHistoryLimit` at most 5, selector matches the template, RollingUpdate that never takes every pod down, or `Recreate` with at most one replica for a Deployment annotated `baukit.dev/single-instance` | Deny |
 | `validate-jobs` | tenant Jobs and CronJobs: `ttlSecondsAfterFinished`, `backoffLimit`, `startingDeadlineSeconds`, `concurrencyPolicy` Forbid or Replace | Deny |
 | `prevent-bare-pods` | tenant Pods without a controller owner (autogen off) | Deny |
 | `require-pod-antiaffinity` | replicated StatefulSets: a hostname anti-affinity term that selects their pods | Audit, background off |
@@ -120,6 +121,40 @@ violation, and so is an update of the main resource that changes `spec.replicas`
 subresource may. Flagger is exempt from the second check: it patches `spec.replicas` of a canary's
 target to zero and back on the main resource (`pkg/canary/deployment_controller.go`). A rendered
 manifest has no field owners, so offline the field must be absent.
+
+### Single-instance Deployments
+
+A Deployment whose process must not run beside itself declares it:
+
+```yaml
+metadata:
+  annotations:
+    baukit.dev/single-instance: "true"
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+```
+
+`validate-rollout` then requires `Recreate` and at most one replica instead of RollingUpdate. It
+reads the annotation of the Deployment, not of its pod template, and denies any value but `"true"`.
+`validate-hpa` denies an HPA and `restrict-tenant-canaries` a Canary that targets such a Deployment.
+Both check the HPA or Canary, not the Deployment, so one release can add the annotation and drop the
+HPA. An HPA that stays shows up in the background scan. In the other direction, Flux dry-runs the
+new HPA against the old Deployment, so remove the annotation one release earlier.
+
+The tenant pays with its own downtime on every release, so no platform approval is needed. No
+budget or spread rule applies to one replica. `BaukitServiceScrapeDown` fires after two minutes
+without a successful scrape, so a process that takes longer to stop or start can trigger it.
+
+On a rollout, `Recreate` waits until the old pods are gone. RollingUpdate with `maxSurge: 0` does
+not: the new pod starts once the old ReplicaSet is scaled down, while the old pod still
+terminates. `Recreate` is
+[no guarantee outside a rollout](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#recreate-deployment).
+A deleted or evicted pod is replaced while it still terminates, a pod on an unreachable node may
+keep running, and `kubectl scale` uses the `scale` subresource, which no admission policy here
+matches. A process whose correctness depends on running alone also needs a lease or a fenced write,
+such as the job leases of `baukit-jobs` (`docs/guide/jobs.md`, "Leases and side effects").
 
 `require-priorityclass-production` lets only the platform's `tenant-metrics-proxy` run at
 `platform-standard` in a tenant. A tenant cannot create objects with that name or label

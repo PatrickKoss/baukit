@@ -31,8 +31,12 @@ impl CredentialVault for PostgresCredentialVault {
         Ok(())
     }
 
-    async fn load(&self, scope_id: Uuid) -> Result<CredentialSecrets, CredentialVaultError> {
-        let _ = scope_id;
+    async fn load(
+        &self,
+        owner_id: Uuid,
+        scope_id: Uuid,
+    ) -> Result<CredentialSecrets, CredentialVaultError> {
+        let _ = (owner_id, scope_id);
         Err(CredentialVaultError::NotFound)
     }
 

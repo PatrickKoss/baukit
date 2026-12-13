@@ -125,6 +125,10 @@ use_base_revision() {
 gate_mode=${BAUKIT_GATE_MODE:-full}
 {% if context.backend or context.mobile %}workers=${BAUKIT_GATE_WORKERS:-2}
 {% endif %}{% if context.web or context.pwa %}PLAYWRIGHT_BROWSERS_PATH=${PLAYWRIGHT_BROWSERS_PATH:-${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright}
+case $PLAYWRIGHT_BROWSERS_PATH in
+  /*) ;;
+  *) PLAYWRIGHT_BROWSERS_PATH=$repository_root/$PLAYWRIGHT_BROWSERS_PATH ;;
+esac
 export PLAYWRIGHT_BROWSERS_PATH
 {% endif %}{% if context.web or context.mobile %}pnpm_package=$(python3 -c 'import json; print(json.load(open("{{ "web" if context.web else "mobile" }}/package.json"))["packageManager"].split("+")[0])')
 {% endif %}
@@ -252,7 +256,7 @@ step_baukit_doctor() {
 step_baukit_check() {
   use_baukit_root
   deploy_tools=${BAUKIT_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/tools}
-  if [ -f deploy/values.yaml ]; then
+  if [ -f deploy/values.yaml ] || [ -d deploy/gitops ]; then
     BAUKIT_TOOLS_DIR=$deploy_tools "$baukit_root/scripts/install-deploy-tools.sh" --only helm,kustomize,kyverno
   fi
   PATH="$deploy_tools/bin:$PATH" BAUKIT_ROOT=$baukit_root run_baukit_cli \

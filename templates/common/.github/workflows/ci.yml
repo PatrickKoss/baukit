@@ -143,11 +143,9 @@ jobs:
         with:
           node-version: 26.10.0
       - name: Install Corepack
-        run: npm install --global corepack@0.36.0
+        run: sh scripts/install-corepack.sh
 {% endif %}{% if context.web %}      - name: Install Playwright browsers
-{% if "PLAYWRIGHT_BROWSERS_PATH" not in context.ci_env_names %}        env:
-          PLAYWRIGHT_BROWSERS_PATH: web/node_modules/.cache/playwright-browsers
-{% endif %}        working-directory: web
+        working-directory: web
         run: |
           corepack pnpm install --frozen-lockfile
           corepack pnpm exec playwright install --with-deps chromium webkit
@@ -278,7 +276,7 @@ jobs:
         with:
           node-version: 26.10.0
       - name: Install Corepack
-        run: npm install --global corepack@0.36.0
+        run: sh scripts/install-corepack.sh
 {% endif %}      # Regenerate in place and diff, so a failure prints the specification
       # delta rather than only an exit code.
       - name: Verify the committed specification matches the code
@@ -343,7 +341,7 @@ jobs:
         with:
           node-version: 26.10.0
       - name: Install Corepack
-        run: npm install --global corepack@0.36.0
+        run: sh ../scripts/install-corepack.sh
       - run: corepack pnpm install --frozen-lockfile
       - run: corepack pnpm build
       - run: corepack pnpm exec baukit-format
@@ -370,7 +368,7 @@ jobs:
         with:
           node-version: 26.10.0
       - name: Install Corepack
-        run: npm install --global corepack@0.36.0
+        run: sh ../scripts/install-corepack.sh
       - run: corepack pnpm install --frozen-lockfile
       # Thresholds live in web/vitest.config.ts, so a local run fails the same way.
       - run: corepack pnpm run test:coverage
@@ -413,7 +411,7 @@ jobs:
         with:
           node-version: 26.10.0
       - name: Install Corepack
-        run: npm install --global corepack@0.36.0
+        run: sh ../scripts/install-corepack.sh
       - run: corepack pnpm install --frozen-lockfile
       - name: Install Playwright browsers and system dependencies
         run: corepack pnpm exec playwright install --with-deps {% raw %}${{ matrix.browser }}{% endraw %}
@@ -459,7 +457,7 @@ jobs:
         with:
           node-version: 26.10.0
       - name: Install Corepack
-        run: npm install --global corepack@0.36.0
+        run: sh ../scripts/install-corepack.sh
       - run: corepack pnpm install --frozen-lockfile
       - run: corepack pnpm run typecheck
 {% if not context.web %}      - run: corepack pnpm exec baukit-format
@@ -495,7 +493,7 @@ jobs:
         with:
           node-version: 26.10.0
       - name: Install Corepack
-        run: npm install --global corepack@0.36.0
+        run: sh ../scripts/install-corepack.sh
       - run: corepack pnpm install --frozen-lockfile
       # Expo API "expected" versions move with upstream releases and the release-age cooldown blocks following them.
       - run: EXPO_OFFLINE=1 corepack pnpm exec expo install --check

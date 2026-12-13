@@ -49,6 +49,26 @@ export const rejected = validateEventEnvelope(envelope, 'user-2', '2026-01-02T12
 // accepted is null, rejected is 'event_user_mismatch'
 ```
 
+## Content Security Policy
+
+Zod 4 calls `new Function('')` when it builds its first object schema, to find out whether it may
+compile parsers. Under a CSP without `'unsafe-eval'` the browser blocks that call and reports a
+violation, even though Zod catches the error. This package builds its schemas with Zod's `jitless`
+setting on, so importing it and parsing with it never calls `Function`.
+
+The setting is global. Zod keeps it on `globalThis`, so it reaches every Zod 4 copy on the page. The
+package therefore puts your value back as soon as its schemas exist. If your product builds Zod object
+schemas of its own, including one made with `EventEnvelopeSchema.extend(...)`, set it yourself in a
+module that your entry point imports first:
+
+```ts
+import { z } from 'zod';
+
+z.config({ jitless: true });
+```
+
+Object schemas then parse without compiled code, which is slower. Leave the setting off on a server.
+
 ## Boundaries
 
 The package does not choose event names or payload fields. Products document and validate those

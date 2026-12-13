@@ -24,19 +24,61 @@ snapshots:
       style: primary
       start: 23
       end: 78
+  "use axum as web;\nasync fn f() { web::serve(listener, app).await; }\n":
+    labels:
+    - source: web::serve(listener, app)
+      style: primary
+      start: 32
+      end: 57
+    - source: web
+      style: secondary
+      start: 32
+      end: 35
+    - source: web::serve
+      style: secondary
+      start: 32
+      end: 42
   "use axum::serve;\nasync fn f() { serve(listener, app).await; }\n":
     labels:
     - source: serve(listener, app)
       style: primary
       start: 32
       end: 52
-    - source: use axum::serve;
+    - source: serve
       style: secondary
-      start: 0
-      end: 16
-    - source: |
-        use axum::serve;
-        async fn f() { serve(listener, app).await; }
+      start: 32
+      end: 37
+  "use axum::{Router, serve as run};\nasync fn f() { run(listener, app).await; }\n":
+    labels:
+    - source: run(listener, app)
+      style: primary
+      start: 49
+      end: 67
+    - source: run
       style: secondary
-      start: 0
-      end: 62
+      start: 49
+      end: 52
+  "use axum::{self as web, Router};\nasync fn f() { web::serve(listener, app).await; }\n":
+    labels:
+    - source: web::serve(listener, app)
+      style: primary
+      start: 48
+      end: 73
+    - source: web
+      style: secondary
+      start: 48
+      end: 51
+    - source: web::serve
+      style: secondary
+      start: 48
+      end: 58
+  "use {axum::serve, std::sync::Arc};\nasync fn f() { serve(listener, app).await; }\n":
+    labels:
+    - source: serve(listener, app)
+      style: primary
+      start: 50
+      end: 70
+    - source: serve
+      style: secondary
+      start: 50
+      end: 55

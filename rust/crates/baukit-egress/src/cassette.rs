@@ -9,14 +9,15 @@ use baukit_core::capture::{CapturedBody, Cassette, Exchange};
 use url::Url;
 
 /// Where a [`GuardedClient`](crate::GuardedClient) sends its requests and a
-/// [`GuardedConnector`](crate::GuardedConnector) opens its tunnels.
+/// [`GuardedConnector`](crate::GuardedConnector) opens its tunnels. Also where a
+/// `GuardedGrpcChannel` sends its calls.
 #[derive(Clone, Debug, Default)]
 pub enum EgressTransport {
     /// The network, through the address policy and DNS pinning.
     #[default]
     Live,
     /// Recorded answers from a cassette; nothing reaches the network and
-    /// every tunnel fails.
+    /// every tunnel and gRPC call fails.
     Cassette(CassetteTransport),
 }
 
@@ -51,6 +52,8 @@ pub enum UnrecordedReason {
     OpaqueBody,
     /// The call opens a tunnel, and a cassette holds no raw bytes.
     Tunnel,
+    /// The call is a gRPC call, and a cassette holds no gRPC messages.
+    Grpc,
 }
 
 impl fmt::Display for UnrecordedReason {
@@ -60,6 +63,7 @@ impl fmt::Display for UnrecordedReason {
             Self::Mismatch => "the next recording is for another method or URL",
             Self::OpaqueBody => "the recorded response body is not JSON",
             Self::Tunnel => "a tunnel's bytes cannot be recorded",
+            Self::Grpc => "gRPC messages cannot be recorded",
         })
     }
 }

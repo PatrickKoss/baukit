@@ -67,7 +67,7 @@ Consent, identity and what may never leave the device are rules, not code choice
 
 `@baukit/pwa-web` decides the cache strategy for a service worker request. The decision is a pure function of method, URL, mode and destination, so tests run in Node.
 
-The generated web app ships without a service worker. To add one, follow the steps in `templates/web/web/README.md`: add `@baukit/pwa-web`, set `capabilities.pwa = true` in `baukit.toml`, and run `pnpm build:sw`. The script `scripts/build-sw.mjs` copies `@baukit/pwa-web/worker` to `public/baukit-pwa-worker.js`. Your own `sw.js` loads it with `importScripts`. Requests with an `Authorization` header and every `/auth/session/*` call stay network only. `baukit doctor` checks the worker build when the capability is on.
+The generated web app ships without a service worker. To add one, follow the steps in `templates/web/web/README.md`: add `@baukit/pwa-web`, set `capabilities.pwa = true` in `baukit.toml`, and run `pnpm build:sw`. The script `scripts/build-sw.mjs` copies `@baukit/pwa-web/worker` to `public/baukit-pwa-worker.js`. Your own `sw.js` loads it with `importScripts` and registers `createFetchListener({...})` as its `fetch` listener. The listener leaves every request that is not a GET to the browser. Requests with an `Authorization` header and every `/auth/session/*` call stay network only. `baukit doctor` checks the worker build when the capability is on.
 
 ## Content Security Policy with `@baukit/csp`
 

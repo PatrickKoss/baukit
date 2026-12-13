@@ -108,6 +108,47 @@ migration as `0025`. The index migrations of sessions and suite links run outsid
 Each state change of a key writes one audit entry in the same transaction, with an action such as
 `data_key_activated` and a target such as `browser_sessions:2`.
 
+### Pass the owner to `CredentialVault::load`
+
+This applies to every product that calls or implements `CredentialVault`, also without managed keys.
+
+| Before | After |
+|---|---|
+| `load(scope_id)` | `load(owner_id, scope_id)` |
+
+1. Pass the owner at every call. In a request it is the signed-in principal, never an id from the request. A
+   job takes it from its payload, so add `owner_id` where the payload holds only the scope.
+2. In your own adapter, add the owner to the WHERE clause, for example
+   `WHERE owner_id = $1 AND scope_id = $2`. Do not load by scope and compare the owner in Rust.
+3. Return `CredentialVaultError::NotFound` for a scope of another owner, the same as for a missing one.
+4. If your tests use their own fake of the port, check the owner there too and return the same `NotFound`.
+   A fake that ignores the owner hides a caller that passes the wrong one.
+5. Add a test in which the owner loads the scope and a second owner gets `NotFound`.
+
+Both arguments are `Uuid`, so the compiler does not notice when they are swapped. The load by the owner in
+that test fails then.
+
+### Seal credentials for their owner
+
+`PostgresCredentialVault` seals each credential for its owner. A row whose `owner_id` was changed in the
+table fails as `DecryptionFailed`, and the rotation does not repair it. If you move a credential to another
+owner with an UPDATE, replace that by a load for the old owner, a delete and a store for the new one. Rows
+that an unreleased build of this version wrote do not open, so recreate that database.
+
+A product with its own table binds the owner itself. `seal_record` and `open_record` did not change, and your
+rows keep opening with them.
+
+1. Seal with `seal_record_for(owner_id, scope_id, secrets)` and open with `open_record_for(owner_id, record)`.
+   The stored columns stay the same.
+2. With managed keys, select the owner in the query of your `SealedRows::reseal` that reads and locks the
+   record, and call `RingKeys::seal_again_for` with it. Put the owner and the old `record_id` into the WHERE
+   clause of the UPDATE, so that it writes nothing when the row changed.
+3. Recreate the database, or convert the old rows once. In one transaction, read a row with its owner
+   `FOR UPDATE`, open it with `open_record` and store the result of `seal_record_for`. The conversion trusts
+   the owner that the row has at that moment. Until it is done, code that also tries `open_record` still
+   accepts an old row with a changed owner, so remove that attempt afterwards.
+4. Add a test that changes the owner in the table and expects `DecryptionFailed` for the new owner.
+
 ## Rotate early
 
 `POST /admin/keys/rotate` on the operations port starts a rotation before the 90 days are over. It needs

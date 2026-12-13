@@ -19,7 +19,7 @@ ARG BAUKIT_WORKSPACE
 # Where the product's file: dependencies expect the local Baukit packages.
 ARG BAUKIT_TYPESCRIPT_PACKAGES=/opt/baukit-typescript/packages
 ENV CI=true
-RUN npm install --global corepack@0.36.0
+RUN npm install --global corepack@0.37.0
 WORKDIR ${BAUKIT_WORKSPACE}
 COPY --from=baukit-typescript / ${BAUKIT_TYPESCRIPT_PACKAGES}/
 COPY limits.json limits.json

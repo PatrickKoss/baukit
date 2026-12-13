@@ -1,0 +1,37 @@
+id: rust-imported-name
+language: rust
+arguments: [PATH]
+rule:
+  all:
+    - pattern: $NAME
+    - inside:
+        stopBy: end
+        any:
+          - kind: source_file
+          - kind: block
+          - kind: declaration_list
+        has:
+          kind: use_declaration
+          has:
+            stopBy: end
+            any:
+              - kind: use_as_clause
+                all:
+                  - has:
+                      field: path
+                      matches: PATH
+                  - has:
+                      field: alias
+                      pattern: $NAME
+              - all:
+                  - inside:
+                      any:
+                        - kind: use_declaration
+                        - kind: use_list
+                  - matches: PATH
+                  - any:
+                      - pattern: $NAME
+                      - kind: scoped_identifier
+                        has:
+                          field: name
+                          pattern: $NAME

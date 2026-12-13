@@ -15,7 +15,8 @@ metadata:
       update of the main resource that changes it; only the scale subresource may, and Flagger, which
       scales a canary's target and primary through the main resource. A rendered manifest has no field owners, so offline the field must be
       absent. An HPA keeps minReplicas at one or more and maxReplicas at least minReplicas; one
-      replica is allowed.
+      replica is allowed. An HPA never targets a Deployment annotated
+      baukit.dev/single-instance: "true".
 spec:
   validationActions:
     - Deny
@@ -60,6 +61,13 @@ spec:
         request.operation == "UPDATE" && oldObject != null &&
         request.?userInfo.?username.orValue("") != "system:serviceaccount:flagger-system:flagger" &&
         object.spec.?replicas.orValue(1) != oldObject.spec.?replicas.orValue(1)
+    - name: singleInstances
+      expression: >-
+        !variables.isHpa ? [] :
+        dyn(resource.List("apps/v1", "deployments",
+            object.metadata.?namespace.orValue("")).items)
+          .filter(d, d.metadata.?annotations[?"baukit.dev/single-instance"].orValue("") == "true")
+          .map(d, d.metadata.name)
   validations:
     - expression: "!variables.targeted || !(variables.ownsReplicas || variables.resetsReplicas)"
       messageExpression: >-
@@ -70,3 +78,9 @@ spec:
         (object.spec.?minReplicas.orValue(1) >= 1 &&
           object.spec.maxReplicas >= object.spec.?minReplicas.orValue(1))
       message: An HPA needs minReplicas of at least 1 and maxReplicas of at least minReplicas.
+    - expression: >-
+        !variables.isHpa || object.spec.scaleTargetRef.kind != "Deployment" ||
+        !(object.spec.scaleTargetRef.name in variables.singleInstances)
+      messageExpression: >-
+        "Deployment " + object.spec.scaleTargetRef.name + " is annotated " +
+        "baukit.dev/single-instance and runs at most one replica. Remove the HPA."

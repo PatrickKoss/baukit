@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `worker.singleInstance: true` is for a worker that must not run beside itself. It rolls the worker out with `Recreate` and annotates the Deployment `baukit.dev/single-instance: "true"`, which the platform policies of the same release admit. More than one replica fails the render. Off by default. The README says what `Recreate` does not guarantee.
 - Breaking: the `pre-rollout` webhook of `canary.traffic` fails unless the canary answers every request with a 2xx. It passed whatever the canary answered, because `hey` exits 0, so a ready API that answered only 503 still got the first traffic step. `canary.traffic.path` must answer 2xx without a login; a 404 now stops the rollout.
 - Breaking: `dataKeys.rootKeySecretRef` replaces `browserSession.credentialKeysSecretRef`, and the schema refuses the old key. The API and the worker get `<APP>__DATA_KEYS__ROOT_KEY`, and with `previousKey` also `<APP>__DATA_KEYS__PREVIOUS_ROOT_KEY`. See `docs/migrations/managed-data-keys.md`.
 - `backing.postgres.passwordSecretRef.name` reads the database login from a Secret with the keys `username` and `password` instead of the URL, as files that a process follows through a rotation. While a key is missing, the pod stays in `ContainerCreating` and its event names the Secret. Unset by default.
@@ -9,6 +10,8 @@
 - Breaking: `config.secretDelivery` defaults to `files`. A release that relies on the old default `env` sets it, or moves to files first. The README says who still needs `env`, and `docs/migrations/secrets-reload.md` has the steps.
 - `serviceAccount.projectedToken` mounts a ServiceAccount token with its own audience and a lifetime of 600 to 3600 s into the API and the worker. It works while `automountToken` is `false`. Off by default.
 - `web.runtime.POPUP_SIGN_IN: "true"` makes the web image keep the opener of a sign-in popup on another origin. Unset, every response keeps `Cross-Origin-Opener-Policy: same-origin`. The chart passes it like every other runtime value.
+- The chart default for `redis.image` is Redis 8.12.2. It fixes a Sentinel flaw that let a hello message write lines into `sentinel.conf`, and ACL commands that ran as `default` after their user was deleted.
+- `config.existingSecretRefs[].items` maps keys of a Secret to file names, so `tls.crt`, `tls.key` and `ca.crt` of a cert-manager Secret become settings without `postRenderers`. It needs `config.secretDelivery: files`.
 
 ## [0.44.0] - 2026-12-12
 

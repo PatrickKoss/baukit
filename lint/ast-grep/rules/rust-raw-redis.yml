@@ -15,6 +15,7 @@ ignores:
   - "**/examples/**"
   - "**/*_test.rs"
   - "**/*_tests.rs"
+  - "**/*_tests/**"
   - "**/tests.rs"
   - "**/tests_*.rs"
 rule:
@@ -29,7 +30,14 @@ rule:
               kind: use_declaration
               stopBy: end
     - kind: use_declaration
-      regex: '^(pub(\([^)]*\))?\s+)?use\s+(::)?redis(::|\s*;)'
+      has:
+        stopBy: end
+        regex: '^(::)?redis(::\w+)*$'
+        matches: rust-import-outside-group
+        not:
+          inside:
+            kind: use_as_clause
+            field: alias
   not:
     inside:
       stopBy: end

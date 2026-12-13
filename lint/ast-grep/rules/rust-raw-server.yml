@@ -14,8 +14,28 @@ ignores:
   - "**/examples/**"
   - "**/*_test.rs"
   - "**/*_tests.rs"
+  - "**/*_tests/**"
   - "**/tests.rs"
   - "**/tests_*.rs"
+utils:
+  axum:
+    any:
+      - regex: '^(::)?axum$'
+        matches: rust-import-outside-group
+      - regex: '^self$'
+        inside:
+          stopBy: { kind: use_list }
+          kind: use_list
+          inside: { has: { field: path, matches: axum } }
+  axum-serve:
+    any:
+      - regex: '^(::)?axum::serve$'
+        matches: rust-import-outside-group
+      - regex: '^serve$'
+        inside:
+          stopBy: { kind: use_list }
+          kind: use_list
+          inside: { has: { field: path, matches: axum } }
 rule:
   any:
     - pattern: axum::serve($$$)
@@ -28,14 +48,23 @@ rule:
             - pattern: serve($$$)
     - pattern: $APP.into_make_service_with_connect_info::<$T>()
       not: *in-serve
-    - all:
-        - pattern: serve($$$)
-        - inside:
-            kind: source_file
-            stopBy: end
+    - kind: call_expression
+      has:
+        field: function
+        any:
+          - matches:
+              rust-imported-name:
+                PATH:
+                  matches: axum-serve
+          - regex: '^\w+::serve$'
+            not:
+              regex: '^axum::'
             has:
-              kind: use_declaration
-              regex: 'axum::(\{[^}]*\b)?serve\b'
+              field: path
+              matches:
+                rust-imported-name:
+                  PATH:
+                    matches: axum
   not:
     inside:
       stopBy: end

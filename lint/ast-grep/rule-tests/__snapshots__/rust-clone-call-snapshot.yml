@@ -12,3 +12,17 @@ snapshots:
       style: primary
       start: 29
       end: 44
+  "use std::{clone::{Clone as Duplicate}};\nfn f() { let y = Duplicate::clone(&x); }\n":
+    labels:
+    - source: Duplicate::clone(&x)
+      style: primary
+      start: 57
+      end: 77
+    - source: Duplicate
+      style: secondary
+      start: 57
+      end: 66
+    - source: Duplicate::clone
+      style: secondary
+      start: 57
+      end: 73

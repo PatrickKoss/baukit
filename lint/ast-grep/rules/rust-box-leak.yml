@@ -16,6 +16,18 @@ rule:
     - pattern: Box::leak($$$)
     - pattern: std::boxed::Box::leak($$$)
     - pattern: alloc::boxed::Box::leak($$$)
+    - kind: call_expression
+      has:
+        field: function
+        regex: '::leak$'
+        not:
+          regex: '^Box::'
+        has:
+          field: path
+          matches:
+            rust-imported-name:
+              PATH:
+                regex: '(^|::)Box$'
   not:
     any:
     - inside:

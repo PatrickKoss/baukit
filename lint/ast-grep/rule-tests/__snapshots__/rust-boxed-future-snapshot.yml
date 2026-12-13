@@ -6,27 +6,161 @@ snapshots:
       style: primary
       start: 18
       end: 35
+    - source: BoxFuture
+      style: secondary
+      start: 18
+      end: 27
   "impl Store for Pg { fn load(&self) -> std::pin::Pin<Box<dyn Future<Output = u8> + Send + '_>> { todo!() } }\n":
     labels:
     - source: std::pin::Pin<Box<dyn Future<Output = u8> + Send + '_>>
       style: primary
       start: 38
       end: 93
+    - source: std::pin::Pin
+      style: secondary
+      start: 38
+      end: 51
+    - source: Box
+      style: secondary
+      start: 52
+      end: 55
+    - source: <dyn Future<Output = u8> + Send + '_>
+      style: secondary
+      start: 55
+      end: 92
+    - source: Box<dyn Future<Output = u8> + Send + '_>
+      style: secondary
+      start: 52
+      end: 92
+    - source: Box<dyn Future<Output = u8> + Send + '_>
+      style: secondary
+      start: 52
+      end: 92
   "impl<S> Service<Request> for Timeout<S> { type Other = Pin<Box<dyn Future<Output = Response> + Send>>; }\n":
     labels:
     - source: Pin<Box<dyn Future<Output = Response> + Send>>
       style: primary
       start: 55
       end: 101
+    - source: Pin
+      style: secondary
+      start: 55
+      end: 58
+    - source: Box
+      style: secondary
+      start: 59
+      end: 62
+    - source: <dyn Future<Output = Response> + Send>
+      style: secondary
+      start: 62
+      end: 100
+    - source: Box<dyn Future<Output = Response> + Send>
+      style: secondary
+      start: 59
+      end: 100
+    - source: Box<dyn Future<Output = Response> + Send>
+      style: secondary
+      start: 59
+      end: 100
   "pub type StoreFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;\n":
     labels:
     - source: Pin<Box<dyn Future<Output = T> + Send + 'a>>
       style: primary
       start: 30
       end: 74
+    - source: Pin
+      style: secondary
+      start: 30
+      end: 33
+    - source: Box
+      style: secondary
+      start: 34
+      end: 37
+    - source: <dyn Future<Output = T> + Send + 'a>
+      style: secondary
+      start: 37
+      end: 73
+    - source: Box<dyn Future<Output = T> + Send + 'a>
+      style: secondary
+      start: 34
+      end: 73
+    - source: Box<dyn Future<Output = T> + Send + 'a>
+      style: secondary
+      start: 34
+      end: 73
   "trait Store { fn load(&self) -> Pin<Box<dyn std::future::Future<Output = u8> + Send + '_>>; }\n":
     labels:
     - source: Pin<Box<dyn std::future::Future<Output = u8> + Send + '_>>
       style: primary
       start: 32
       end: 90
+    - source: Pin
+      style: secondary
+      start: 32
+      end: 35
+    - source: Box
+      style: secondary
+      start: 36
+      end: 39
+    - source: <dyn std::future::Future<Output = u8> + Send + '_>
+      style: secondary
+      start: 39
+      end: 89
+    - source: Box<dyn std::future::Future<Output = u8> + Send + '_>
+      style: secondary
+      start: 36
+      end: 89
+    - source: Box<dyn std::future::Future<Output = u8> + Send + '_>
+      style: secondary
+      start: 36
+      end: 89
+  "use futures::future;\nfn f<'a>() -> future::BoxFuture<'a, u8> { todo!() }\n":
+    labels:
+    - source: future::BoxFuture<'a, u8>
+      style: primary
+      start: 35
+      end: 60
+    - source: future::BoxFuture
+      style: secondary
+      start: 35
+      end: 52
+  "use futures::{future::{BoxFuture as Boxed}};\nfn f<'a>() -> Boxed<'a, u8> { todo!() }\n":
+    labels:
+    - source: Boxed<'a, u8>
+      style: primary
+      start: 59
+      end: 72
+    - source: Boxed
+      style: secondary
+      start: 59
+      end: 64
+  "use std::{boxed::{Box as Boxed}, future::{Future as Work}, pin::{Pin as Pinned}};\nfn f() -> Pinned<Boxed<dyn Work<Output = u8> + Send>> { todo!() }\n":
+    labels:
+    - source: Pinned<Boxed<dyn Work<Output = u8> + Send>>
+      style: primary
+      start: 92
+      end: 135
+    - source: Pinned
+      style: secondary
+      start: 92
+      end: 98
+    - source: Boxed
+      style: secondary
+      start: 99
+      end: 104
+    - source: Work
+      style: secondary
+      start: 109
+      end: 113
+    - source: <dyn Work<Output = u8> + Send>
+      style: secondary
+      start: 104
+      end: 134
+    - source: Boxed<dyn Work<Output = u8> + Send>
+      style: secondary
+      start: 99
+      end: 134
+    - source: Boxed<dyn Work<Output = u8> + Send>
+      style: secondary
+      start: 99
+      end: 134

@@ -77,7 +77,8 @@ config:
   # files mounts secrets and sets <PREFIX>_SECRETS_DIR, which older images ignore. env passes them as
   # environment variables, which a process cannot reload. The README says who still needs env.
   secretDelivery: files
-  # Existing Secrets whose keys are full variable names. Secret values never belong here.
+  # Existing Secrets whose keys are full variable names. For a Secret with other keys, such as a
+  # cert-manager certificate, items maps each key to a file name. Secret values never belong here.
   existingSecretRefs: []
 
 # Backing services per environment. An empty mode leaves the wiring to the
@@ -193,6 +194,10 @@ api:
 worker:
   enabled: false
   replicas: 1
+  # For a worker that must not run beside itself. A rollout ends the old pod before it starts the
+  # new one, so every release has a gap. More than one replica fails the render, and strategy below
+  # does not apply. A deleted pod or a lost node can still overlap with its replacement.
+  singleInstance: false
   image:
     repository: ghcr.io/example/minimal-worker
     # Set a release tag or a sha256 digest. latest is rejected.
@@ -272,8 +277,8 @@ redis:
   replicas: 1
   image:
     repository: redis
-    tag: 8.10.3-alpine
-    digest: "sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3"
+    tag: 8.12.2-alpine
+    digest: "sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2"
     pullPolicy: IfNotPresent
   resources:
     requests:

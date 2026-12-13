@@ -35,7 +35,7 @@ cargo run --manifest-path cli/Cargo.toml --bin baukit -- doctor
 | `baukit generate scaffolds` | Adds `models/README.md` and `compliance/controls.toml` when they are missing. |
 | `baukit generate release-age-excludes` | Prints the pnpm `minimumReleaseAgeExclude` blocks for a fresh `@baukit/*` pin. |
 | `baukit check [RULE...]` | Runs the shared code rules. |
-| `baukit policy check` | Runs the Kyverno policies offline over the product's chart renders. |
+| `baukit policy check` | Runs the Kyverno policies offline over the product's chart renders and GitOps overlays. |
 | `baukit compliance oscal` | Renders `compliance/oscal/component-definition.json` from `compliance/controls.toml`. |
 | `baukit compliance render` | Writes the TOM document, control matrix, ASVS checklist, OSCAL JSON and the documents from `data-inventory.toml`. See [Compliance](compliance.md). |
 | `baukit compliance inventory init` | Writes an unclassified `data-inventory.toml` with every migrated table and column. Refuses to overwrite one. See [Compliance](compliance.md). |
@@ -310,7 +310,7 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `fuzz-lockfile` | A strict product with `backend/fuzz/Cargo.toml` tracks `backend/fuzz/Cargo.lock` in git. |
 | `security` | Production wiring skips a control. See below. |
 | `security-txt` | A `security.txt` lacks `Contact` or `Expires`, `Expires` has passed, is within 30 days or is more than a year ahead, a product with a backend, web app or PWA has none, or the API copy misses a `Canonical` for an API host. `--update` renews `Expires`. See [secure a product](security.md#vulnerability-disclosure). |
-| `policy` | `baukit policy check` reports a `FAIL` or `ERROR` line, each one a finding. Without `deploy/values.yaml` it prints a note and passes, and so does each render it leaves out (see `baukit policy check` below). It uses the Baukit checkout in `$BAUKIT_ROOT`, or else the one the CLI was built from, and exits 2 when `helm`, `kustomize` or `kyverno` is not on `PATH`. |
+| `policy` | `baukit policy check` reports a `FAIL` or `ERROR` line, each one a finding. Without `deploy/values.yaml` and without an overlay under `deploy/gitops/` it prints a note and passes. Whatever the check leaves out is a note too (see `baukit policy check` below). It uses the Baukit checkout in `$BAUKIT_ROOT`, or else the one the CLI was built from, and exits 2 when `helm`, `kustomize` or `kyverno` is not on `PATH`. |
 | `compliance` | `compliance/controls.toml` is malformed, maps a control to an undeclared framework, or has an `enforced_by` entry that does not resolve: a `step` that neither `scripts/ci-gate.sh` nor `scripts/quality-gate.sh` defines as `step_<name>()`, a `file` that does not exist, or a `test` file that defines no `fn`, `def` or quoted test with that `name`. It also fails when the committed OSCAL file is missing or stale. Without a catalog it passes. See [the control catalog](#the-control-catalog). |
 | `data-inventory` | `data-inventory.toml` misses a migrated column, names one no migration creates, leaves a personal table without erasure or export, gives a column an unknown `class`, leaves a `confidential-prototype` column without `read_audit`, names a delete text or route the product lacks, or misses an egress destination; a migration uses a statement the reader does not follow; or `mobile/privacy-manifest.json` is stale. See [Compliance](compliance.md). |
 | `replay-redaction` | A `config/*.toml` file sets up `[replay]` capture, and its `redact_fields` list misses a column that `data-inventory.toml` classifies as personal or as a credential. Names compare without case, `_` or `-`, so `display_name` also covers `displayName`. |
@@ -399,9 +399,12 @@ baukit policy check --resources FILE
 ```
 
 It renders the `baukit-app` chart from `--baukit-root` (default `$BAUKIT_ROOT`) once with the
-product's `deploy/values.yaml` and once per overlay under `deploy/gitops/`, using the values of the
-overlay's `baukit-app` HelmRelease after `kustomize build`. `base` and kustomize Components are not
-overlays. Each render then goes through one `kyverno apply` with two policy sets the CLI embeds:
+product's `deploy/values.yaml`. Then it runs `kustomize build` on every overlay under
+`deploy/gitops/` and checks each namespace of the overlay as one bundle: the plain objects the
+overlay applies, together with the chart render of every `baukit-app` HelmRelease that installs into
+that namespace. A product that deploys only plain manifests needs no `deploy/values.yaml`. `base`
+and kustomize Components are not overlays. Each bundle goes through one `kyverno apply` with two
+policy sets the CLI embeds:
 
 - the cluster policies from `deploy/platform/kyverno-policies/policies/`, except the ones that read
   cluster state no render has (the registry allowlist ConfigMap and image signatures). Admission
@@ -411,16 +414,53 @@ overlays. Each render then goes through one `kyverno apply` with two policy sets
   a NetworkPolicy with an ingress or egress rule for every workload, and Service and HPA selectors
   that hit a workload in the render.
 
-The render lands in a namespace labelled like a production tenant (`components/tenant` plus
-`baukit.dev/environment: production`), image tags get a placeholder digest as a release would pin
-one, and custom kinds such as a Flagger `Canary` get a schemaless CRD so kyverno parses them.
+The bundle lands in a namespace labelled like a production tenant (`components/tenant` plus
+`baukit.dev/environment: production`). Image tags in a chart render get a placeholder digest as a
+release would pin one. Images in plain manifests stay as they are, so a tag without a digest fails
+as it would at admission. Custom kinds get a schemaless CRD so kyverno parses them, whether the
+platform knows the kind or not.
 `helm`, `kustomize` and `kyverno` come from `PATH`; install the pinned versions with
 `scripts/install-deploy-tools.sh --only helm,kustomize,kyverno`. Products run it as the `policy`
 rule of `baukit check`: generated CI installs the tools before its `baukit check` step, and the
-strict gate's `baukit-check` step installs them when `deploy/values.yaml` exists.
+strict gate's `baukit-check` step installs them when `deploy/values.yaml` or `deploy/gitops/`
+exists.
 
 It prints `FAIL`, `AUDIT` or `ERROR` lines as `profile: policy: Kind/namespace/name: message`,
-then one summary line per render. A product without `deploy/values.yaml` is skipped.
+then one summary line per bundle. The profile is the overlay's name, or `<overlay>-<namespace>` when
+the overlay has more than one namespace. A product without `deploy/values.yaml` and without an
+overlay is skipped.
+
+### Which namespaces are tenants
+
+Most cluster policies select tenant namespaces by the label `baukit.dev/tenant: "true"`, so the check
+has to know which namespaces carry it:
+
+- When the overlay renders the Namespace object, its labels decide. Without the tenant label, the
+  tenant policies and the bundle checks skip the namespace, and a note says so.
+- Otherwise the namespace counts as a tenant, the stricter reading. A note says so when no
+  `baukit-app` release installs into it.
+- `baukit-check.toml` can name a namespace that is no tenant:
+
+  ```toml
+  [policy]
+  non-tenant-namespaces = ["devices"]
+  ```
+
+  The policies without a tenant selector still run on it, and a note names it on every run.
+
+### What gets a note
+
+The check prints a note for everything it does not see:
+
+- a HelmRelease of another chart. The HelmRelease object itself is checked, the objects of its chart
+  are not.
+- `valuesFrom` or `postRenderers` on a `baukit-app` HelmRelease, because the render leaves them out.
+- a Flux Kustomization, which applies another path.
+- a Secret that SOPS encrypted. The check needs no key: it reads the name, type and keys, and never
+  prints or stores the values of any Secret.
+- objects without a namespace. They go into the overlay's only namespace, or into `product` when
+  there are several.
+- a kustomization below a directory of `deploy/gitops/` that is no overlay itself.
 
 ### Which values render baukit-app
 
@@ -440,9 +480,9 @@ then one summary line per render. A product without `deploy/values.yaml` is skip
 
   Every other key goes to helm, and the chart schema rejects an unknown one, so a typo such as
   `apii:` still fails with exit code 2. A note names the keys the check left out.
-- An overlay under `deploy/gitops/` that renders no `baukit-app` HelmRelease, such as one that
-  applies plain manifests from `deploy/k8s`, gets a note and passes. An overlay that renders one
-  is checked, and fails like any other render.
+- The values of a HelmRelease in an overlay lose the same sibling keys. The release counts as
+  `baukit-app` when the last segment of its chart path, or of the URL its `chartRef` points to, is
+  `baukit-app`.
 
 ### Live objects
 

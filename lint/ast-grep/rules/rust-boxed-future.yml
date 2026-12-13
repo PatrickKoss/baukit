@@ -23,9 +23,49 @@ ignores:
 rule:
   any:
     - kind: generic_type
-      regex: '^((std|core)::pin::)?Pin\s*<\s*((std|alloc)::boxed::)?Box\s*<\s*dyn\s+(\w+::)*Future\b'
+      all:
+        - has:
+            field: type
+            any:
+              - regex: '^(\w+::)*Pin$'
+              - matches:
+                  rust-imported-name:
+                    PATH:
+                      regex: '(^|::)Pin$'
+        - has:
+            field: type_arguments
+            has:
+              kind: generic_type
+              all:
+                - has:
+                    field: type
+                    any:
+                      - regex: '^(\w+::)*Box$'
+                      - matches:
+                          rust-imported-name:
+                            PATH:
+                              regex: '(^|::)Box$'
+                - has:
+                    field: type_arguments
+                    any:
+                      - regex: '^<\s*dyn\s+(\w+::)*Future\b'
+                      - regex: '^<\s*dyn\b'
+                        has:
+                          stopBy: end
+                          kind: type_identifier
+                          matches:
+                            rust-imported-name:
+                              PATH:
+                                regex: '(^|::)Future$'
     - kind: generic_type
-      regex: '^(futures(_util)?::(future::)?)?(BoxFuture|LocalBoxFuture)\s*<'
+      has:
+        field: type
+        any:
+          - regex: '^(\w+::)*(Local)?BoxFuture$'
+          - matches:
+              rust-imported-name:
+                PATH:
+                  regex: '(^|::)(Local)?BoxFuture$'
   not:
     any:
       - inside:

@@ -105,13 +105,16 @@ impl DocsFindingKind {
     }
 }
 
-/// How `baukit policy check` reads `deploy/values.yaml`.
+/// How `baukit policy check` reads `deploy/values.yaml` and the `deploy/gitops` overlays.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct PolicyConfig {
     /// Top-level `deploy/values.yaml` keys that hold values for another chart, not baukit-app.
     #[serde(default)]
     pub sibling_values: Vec<String>,
+    /// Namespaces of the overlays that are no tenants. The tenant policies skip them, with a note.
+    #[serde(default)]
+    pub non_tenant_namespaces: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -269,14 +272,15 @@ mod tests {
     }
 
     #[test]
-    fn policy_sibling_values_parse() -> Result<()> {
+    fn policy_keys_parse() -> Result<()> {
         let root = tempfile::tempdir()?;
         fs::write(
             root.path().join(CONFIG_FILE),
-            "[policy]\nsibling-values = [\"suite\"]\n",
+            "[policy]\nsibling-values = [\"suite\"]\nnon-tenant-namespaces = [\"devices\"]\n",
         )?;
         let config = CheckConfig::load(root.path())?;
         assert_eq!(config.policy.sibling_values, ["suite"]);
+        assert_eq!(config.policy.non_tenant_namespaces, ["devices"]);
         Ok(())
     }
 

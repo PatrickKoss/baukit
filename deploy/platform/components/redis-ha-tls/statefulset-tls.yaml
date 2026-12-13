@@ -1,0 +1,96 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: redis
+  namespace: platform-redis
+spec:
+  template:
+    spec:
+      containers:
+        - name: redis
+          env:
+            - name: REDIS_TLS_DIR
+              value: /tls
+          startupProbe:
+            exec:
+              command:
+                - redis-cli
+                - -s
+                - /tmp/redis.sock
+                - ping
+          livenessProbe:
+            exec:
+              command:
+                - redis-cli
+                - -s
+                - /tmp/redis.sock
+                - ping
+          readinessProbe:
+            exec:
+              command:
+                - redis-cli
+                - -s
+                - /tmp/redis.sock
+                - ping
+          # The TLS buffers of the connections lie outside --maxmemory 48mb.
+          resources:
+            requests:
+              memory: 80Mi
+            limits:
+              memory: 80Mi
+          volumeMounts:
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+        - name: sentinel
+          env:
+            - name: REDIS_TLS_DIR
+              value: /tls
+          startupProbe:
+            exec:
+              command:
+                - redis-cli
+                - -s
+                - /tmp/sentinel.sock
+                - ping
+          livenessProbe:
+            exec:
+              command:
+                - redis-cli
+                - -s
+                - /tmp/sentinel.sock
+                - ping
+          readinessProbe:
+            exec:
+              command:
+                - redis-cli
+                - -s
+                - /tmp/sentinel.sock
+                - ping
+          volumeMounts:
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+        - name: acl-reload
+          env:
+            - name: REDIS_TLS_DIR
+              value: /tls
+          volumeMounts:
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+        - name: redis-exporter
+          args:
+            - --redis.addr=rediss://127.0.0.1:6379
+            # The connection stays inside the pod.
+            - --skip-tls-verification
+      initContainers:
+        - name: exporter-password
+          env:
+            - name: REDIS_EXPORTER_URI
+              value: rediss://monitor@127.0.0.1:6379
+      volumes:
+        - name: tls
+          secret:
+            secretName: redis-server-tls
+            defaultMode: 0440

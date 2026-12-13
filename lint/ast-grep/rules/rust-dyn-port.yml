@@ -38,7 +38,21 @@ utils:
           not:
             matches: dyn-allowed
   dyn-allowed:
-    regex: '^dyn\s+(for\s*<[^>]*>\s*)?(\w+::)*(\w*Error|Any|Fn|FnMut|FnOnce|Future)\b'
+    any:
+      - has:
+          field: trait
+          any:
+            - matches:
+                rust-imported-name:
+                  PATH:
+                    regex: '(^|::)(\w*Error|Any|Fn|FnMut|FnOnce|Future)$'
+            - has:
+                field: type
+                matches:
+                  rust-imported-name:
+                    PATH:
+                      regex: '(^|::)(\w*Error|Any|Fn|FnMut|FnOnce|Future)$'
+      - regex: '^dyn\s+(for\s*<[^>]*>\s*)?(\w+::)*(\w*Error|Any|Fn|FnMut|FnOnce|Future)\b'
   collection-element:
     any:
       - inside:
@@ -51,11 +65,19 @@ utils:
 rule:
   any:
     - kind: generic_type
-      regex: '^((std|alloc)::(sync|boxed|rc)::)?(Arc|Box|Rc)\s*<\s*dyn\b'
-      has:
-        kind: type_arguments
-        has:
-          matches: port-object
+      all:
+        - has:
+            field: type
+            any:
+              - regex: '^(\w+::)*(Arc|Box|Rc)$'
+              - matches:
+                  rust-imported-name:
+                    PATH:
+                      regex: '(^|::)(Arc|Box|Rc)$'
+        - has:
+            field: type_arguments
+            has:
+              matches: port-object
     - kind: reference_type
       has:
         matches: port-object

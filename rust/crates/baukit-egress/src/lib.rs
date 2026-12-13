@@ -52,6 +52,8 @@
 //! [`GuardedConnector::connect_tunnel`] applies the same checks and returns a raw
 //! TCP stream, for a proxy that forwards bytes it cannot read. The `unix-socket`
 //! feature adds `UnixSocketChannel`, a gRPC channel to a local daemon's socket.
+//! The `grpc` feature adds `GuardedGrpcChannel`, a gRPC channel over TCP with the
+//! checks of [`GuardedClient`].
 //!
 //! # Example
 //!
@@ -105,6 +107,8 @@ mod client;
 mod connector;
 mod endpoint;
 mod error;
+#[cfg(feature = "grpc")]
+mod grpc;
 mod host_allowlist;
 mod metrics;
 mod options;
@@ -122,6 +126,8 @@ pub use client::{
 pub use connector::GuardedConnector;
 pub use endpoint::{AllowedEndpoint, AllowedEndpointError, EndpointOrigin};
 pub use error::{DestinationRejection, EgressError, ErrorBody};
+#[cfg(feature = "grpc")]
+pub use grpc::GuardedGrpcChannel;
 pub use host_allowlist::{ALLOWED_HOSTS_ENV, HostAllowlist, HostAllowlistError};
 pub use metrics::{
     EGRESS_CIRCUIT_STATE, EGRESS_CIRCUIT_TRANSITIONS_TOTAL, EGRESS_REQUEST_DURATION_SECONDS,

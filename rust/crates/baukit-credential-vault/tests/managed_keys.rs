@@ -691,3 +691,39 @@ async fn a_record_of_an_old_key_is_sealed_again_with_the_active_key() {
     incomplete.fields.remove("refresh_token");
     assert_eq!(keys.seal_again(&incomplete).expect("no failure"), None);
 }
+
+#[tokio::test]
+async fn a_record_is_sealed_again_only_for_its_owner() {
+    let (_, one) = started(1).await;
+    let (owner, stranger) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    let secrets = CredentialSecrets::new()
+        .with("access_token", b"access".to_vec())
+        .expect("secrets");
+    let first = one.keys.active_keys().await.expect("keys");
+    let old = first
+        .cipher()
+        .seal_record_for(owner, Uuid::from_u128(3), &secrets)
+        .expect("seal");
+    one.keys.request_rotation().await.expect("request");
+    one.pass(0).await;
+    one.pass(FIVE_MINUTES).await;
+
+    let keys = one.keys.refresh().await.expect("keys");
+    let sealed = keys
+        .seal_again_for(owner, &old)
+        .expect("seal")
+        .expect("it opens");
+    assert_eq!(sealed.key_version, 2);
+    let opened = keys.cipher().open_record_for(owner, &sealed).expect("open");
+    assert!(opened == secrets);
+    assert!(
+        keys.cipher().open_record_for(stranger, &sealed).is_err(),
+        "the new record belongs to its owner too"
+    );
+
+    assert_eq!(
+        keys.seal_again_for(stranger, &old).expect("no failure"),
+        None
+    );
+    assert_eq!(keys.seal_again(&old).expect("no failure"), None);
+}

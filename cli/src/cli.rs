@@ -186,7 +186,7 @@ pub enum ModelsCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum PolicyCommand {
-    /// Render baukit-app with deploy/values.yaml and each deploy/gitops overlay, then run the
+    /// Render baukit-app with deploy/values.yaml, build each deploy/gitops overlay, then run the
     /// cluster policies and the bundle checks; exits 1 on findings, 2 on setup errors.
     Check(PolicyCheckCommand),
 }
