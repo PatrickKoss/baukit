@@ -1,6 +1,7 @@
 import {
   CACHE_STRATEGIES,
   decideCacheStrategyDecision,
+  isGetRequest,
   type CacheStrategy,
   type CacheStrategyOptions,
   type CacheStrategyRequest,
@@ -10,7 +11,13 @@ export interface FetchLikeRequest extends CacheStrategyRequest {
   readonly url: string;
 }
 
-export interface FetchHandlerPorts<TRequest extends FetchLikeRequest, TResponse> {
+/** The part of a service worker's `FetchEvent` that the listener uses. */
+export interface FetchLikeEvent<TRequest extends FetchLikeRequest, TResponse> {
+  readonly request: TRequest;
+  respondWith(response: Promise<TResponse>): void;
+}
+
+export interface FetchListenerPorts<TRequest extends FetchLikeRequest, TResponse> {
   readonly fetch: (request: TRequest, init?: { readonly cache?: 'no-store' }) => Promise<TResponse>;
   readonly matchCache: (request: TRequest | string) => Promise<TResponse | undefined>;
   readonly putCache: (
@@ -22,11 +29,11 @@ export interface FetchHandlerPorts<TRequest extends FetchLikeRequest, TResponse>
   readonly cloneResponse: (response: TResponse) => TResponse;
 }
 
-export interface FetchHandlerOptions<
+export interface FetchListenerOptions<
   TRequest extends FetchLikeRequest,
   TResponse,
 > extends CacheStrategyOptions {
-  readonly ports: FetchHandlerPorts<TRequest, TResponse>;
+  readonly ports: FetchListenerPorts<TRequest, TResponse>;
   readonly onRevalidateError?: (error: unknown) => void;
   /**
    * How long network-first waits before serving a cached copy, in milliseconds. The late response
@@ -71,7 +78,7 @@ async function raceTimeout<T>(
 
 async function cacheFirst<TRequest extends FetchLikeRequest, TResponse>(
   request: TRequest,
-  ports: FetchHandlerPorts<TRequest, TResponse>,
+  ports: FetchListenerPorts<TRequest, TResponse>,
 ): Promise<TResponse> {
   const cached = await ports.matchCache(request);
   if (cached !== undefined) {
@@ -87,7 +94,7 @@ async function cacheFirst<TRequest extends FetchLikeRequest, TResponse>(
 
 async function fetchAndStore<TRequest extends FetchLikeRequest, TResponse>(
   request: TRequest,
-  ports: FetchHandlerPorts<TRequest, TResponse>,
+  ports: FetchListenerPorts<TRequest, TResponse>,
 ): Promise<TResponse> {
   const response = await ports.fetch(request);
   if (ports.isCacheable(response)) {
@@ -103,7 +110,7 @@ interface NetworkFirstOptions {
 
 async function networkFirst<TRequest extends FetchLikeRequest, TResponse>(
   request: TRequest,
-  ports: FetchHandlerPorts<TRequest, TResponse>,
+  ports: FetchListenerPorts<TRequest, TResponse>,
   options: NetworkFirstOptions,
 ): Promise<TResponse> {
   const network = fetchAndStore(request, ports);
@@ -132,7 +139,7 @@ async function networkFirst<TRequest extends FetchLikeRequest, TResponse>(
 
 async function staleWhileRevalidate<TRequest extends FetchLikeRequest, TResponse>(
   request: TRequest,
-  ports: FetchHandlerPorts<TRequest, TResponse>,
+  ports: FetchListenerPorts<TRequest, TResponse>,
   onRevalidateError: ((error: unknown) => void) | undefined,
 ): Promise<TResponse> {
   const cached = await ports.matchCache(request);
@@ -158,8 +165,8 @@ async function staleWhileRevalidate<TRequest extends FetchLikeRequest, TResponse
   return cached;
 }
 
-export function createFetchHandler<TRequest extends FetchLikeRequest, TResponse>(
-  options: FetchHandlerOptions<TRequest, TResponse>,
+function createResponder<TRequest extends FetchLikeRequest, TResponse>(
+  options: FetchListenerOptions<TRequest, TResponse>,
 ): (request: TRequest) => Promise<TResponse> {
   const { ports, onRevalidateError, networkTimeoutMs, ...strategyOptions } = options;
   const networkFirstOptions: NetworkFirstOptions = {
@@ -189,5 +196,19 @@ export function createFetchHandler<TRequest extends FetchLikeRequest, TResponse>
       }
       throw error;
     }
+  };
+}
+
+/**
+ * Returns the `fetch` event listener of a service worker. It answers GET requests and leaves every
+ * other method to the browser, because a body fetched again can lose its content type.
+ */
+export function createFetchListener<TRequest extends FetchLikeRequest, TResponse>(
+  options: FetchListenerOptions<TRequest, TResponse>,
+): (event: FetchLikeEvent<TRequest, TResponse>) => void {
+  const respond = createResponder(options);
+  return (event) => {
+    if (!isGetRequest(event.request)) return;
+    event.respondWith(respond(event.request));
   };
 }

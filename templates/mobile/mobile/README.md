@@ -130,7 +130,7 @@ the host to serve `index.html` for app routes. Expo SQLite on web needs the host
 Add a product-owned manifest, icons, `sw.js` and registration code under `public/` before
 exporting. The worker loads the Baukit helpers with `importScripts('/baukit-pwa-worker.js')`.
 Products own the cache policy and offline behavior. `baukit doctor` checks the worker wiring,
-and the strict runner exports the site before building and checking the worker. Pass the fetch event's `Request` to the handler unchanged. The decider reads its headers, so requests carrying `Authorization` and every `/auth/session/*` call stay network-only and never land in a cache.
+and the strict runner exports the site before building and checking the worker. Register `globalThis.BaukitPwa.createFetchListener({...})` as the worker's `fetch` listener. It answers GET requests and leaves every other method to the browser, so a CSP report keeps its content type. It reads the request headers, so requests carrying `Authorization` and every `/auth/session/*` call stay network-only and never land in a cache. If a listener of your own calls it, pass the event on unchanged.
 
 After `expo export --platform web`, `pnpm csp` writes `dist/csp.txt` with `@baukit/csp` with a hash for every inline script and fails on one it cannot match. `style-src` keeps `'unsafe-inline'` because react-native-web injects `<style>` elements at runtime; scripts never get it. Whatever serves the export sends that policy as its `Content-Security-Policy` header. The Helm chart's `web` component serves only the baukit web image built from `web/Dockerfile` and takes no outside policy, so serving an Expo web export in the cluster is not supported until a mobile PWA image exists.
 {% else %}The generated manifest keeps `capabilities.pwa = false`. A product without a web app can serve a PWA
@@ -138,8 +138,9 @@ from the Expo web export. Set `capabilities.pwa = true` in the product-root `bau
 `@baukit/pwa-web` and the `build:sw` and `build:sw:check` scripts to this package, and write
 `scripts/build-sw.mjs` so it copies `@baukit/pwa-web/worker` to `public/baukit-pwa-worker.js`.
 Expo copies `public/` into the web export, so a product-owned `public/sw.js` loads it with
-`importScripts('/baukit-pwa-worker.js')`. `baukit doctor` checks the scripts, the dependency, and
-the copy source, and the strict runner calls `build:sw:check`. A product that also has a web app
+`importScripts('/baukit-pwa-worker.js')` and registers
+`globalThis.BaukitPwa.createFetchListener({...})` as its `fetch` listener. `baukit doctor` checks the
+scripts, the dependency, and the copy source, and the strict runner calls `build:sw:check`. A product that also has a web app
 keeps the worker in `web/` instead.
 {% endif %}
 ## Store submission

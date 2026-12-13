@@ -114,6 +114,10 @@ function isStaticAsset(
   );
 }
 
+export function isGetRequest(request: CacheStrategyRequest): boolean {
+  return (request.method ?? 'GET').toUpperCase() === 'GET';
+}
+
 function isNeverCached(
   request: CacheStrategyRequest,
   pathname: string,
@@ -148,8 +152,7 @@ export function decideCacheStrategyDecision(
     return { strategy: CACHE_STRATEGIES.networkOnly };
   }
 
-  const method = (request.method ?? 'GET').toUpperCase();
-  if (method !== 'GET') {
+  if (!isGetRequest(request)) {
     return { strategy: CACHE_STRATEGIES.networkOnly };
   }
 
