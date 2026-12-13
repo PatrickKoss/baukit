@@ -7,7 +7,8 @@ at least one delivery every 100 seconds. `suite_deliveries_total` counts one sam
 attempt. Failed means outcome `retry` (network error or 5xx from the peer), `rejected` (the peer refused
 the payload), `unauthorized` (the peer rejected the signature) or `disabled` (the link hit the failure
 limit and only gets probes). `deferred` attempts waited for an open egress breaker and `revoked` links
-were ended by the peer, so neither counts.
+were ended by the peer, so neither counts as failed. The alert leaves `withheld` out on both sides,
+because the product held those events back and no peer was called.
 
 ## Impact
 
@@ -21,7 +22,7 @@ The alert's own signal first:
 ```promql triage id=delivery-failure-ratio expect="> 0.1"
 sum(rate(suite_deliveries_total{service="<service>", environment="<environment>", outcome=~"retry|rejected|unauthorized|disabled"}[15m]))
 /
-sum(rate(suite_deliveries_total{service="<service>", environment="<environment>"}[15m]))
+sum(rate(suite_deliveries_total{service="<service>", environment="<environment>", outcome!="withheld"}[15m]))
 ```
 
 Outcomes over time:

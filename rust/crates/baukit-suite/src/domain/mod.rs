@@ -873,7 +873,13 @@ pub enum DeliveryAction {
     Unauthorized,
     Revoked,
     Rejected,
+    /// The product held the event back, for example because consent is missing.
+    /// Nothing reached the peer, and the link is as healthy as before.
+    Withheld,
 }
+
+/// `last_error` of a finished `suite.events.deliver` row in `job_outbox` whose event was withheld.
+pub const SUITE_DELIVERY_WITHHELD: &str = "suite_delivery_withheld";
 
 impl DeliveryAction {
     pub const fn outcome(self) -> Option<&'static str> {
@@ -886,6 +892,7 @@ impl DeliveryAction {
             Self::Unauthorized => Some("unauthorized"),
             Self::Revoked => Some("revoked"),
             Self::Rejected => Some("rejected"),
+            Self::Withheld => Some("withheld"),
         }
     }
     pub const fn permanent_code(self) -> Option<&'static str> {
@@ -904,7 +911,8 @@ impl DeliveryAction {
             | Self::LinkRevoked
             | Self::Delivered
             | Self::Retry { .. }
-            | Self::Deferred { .. } => None,
+            | Self::Deferred { .. }
+            | Self::Withheld => None,
         }
     }
 }

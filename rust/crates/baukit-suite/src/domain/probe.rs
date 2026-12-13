@@ -62,7 +62,8 @@ pub fn after_delivery(
         DeliveryAction::LinkMissing
         | DeliveryAction::LinkRevoked
         | DeliveryAction::Disabled
-        | DeliveryAction::Deferred { .. } => state,
+        | DeliveryAction::Deferred { .. }
+        | DeliveryAction::Withheld => state,
     }
 }
 

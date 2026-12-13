@@ -13,6 +13,8 @@ crates and packages your product uses.
    [rate-limited-retry-after.md](rate-limited-retry-after.md).
 3. `baukit check patterns` fails on a `_` arm that hides an open circuit breaker. See
    [egress-error-arms.md](egress-error-arms.md).
+4. `DeliveryAction::Withheld` is new, and `SuiteDeliveryRunner` has the new required method `withhold`.
+   See [withheld-suite-events.md](withheld-suite-events.md).
 
 ## Upgrading 0.44 to the next release
 
