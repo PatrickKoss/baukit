@@ -72,7 +72,8 @@ INTERRUPTED_EXIT = 130
 REGEX_SPECIAL = re.compile(r"[\\.+*?()|\[\]{}^$]")
 UNTESTED = {"Unviable", "CompileError", "Ignored", "Pending"}
 DATABASE_WORKSPACE = "rust"
-RUST_WORKSPACES = (DATABASE_WORKSPACE, "cli")
+POLICY_WORKSPACE = "cli"
+RUST_WORKSPACES = (DATABASE_WORKSPACE, POLICY_WORKSPACE)
 TYPESCRIPT = "typescript"
 PACKAGES = Path(TYPESCRIPT, "packages")
 # Its own lockfile: Stryker's Babel 8 would otherwise resolve the Babel 7 peers of React Native.
@@ -364,20 +365,36 @@ class BudgetedRun:
 
 
 def sync_copy(copy: Path) -> None:
-    """Make `copy` hold the worktree's tracked and untracked files, writing only what changed."""
+    """Make `copy` hold the worktree's tracked and untracked files, writing only what changed.
+
+    Tests of the repository itself read links and modes too, so the copy keeps both.
+    """
     names = git("ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0")
-    wanted = {name for name in names if name and (ROOT / name).is_file()}
+    wanted = {name for name in names if name and is_file_or_link(ROOT / name)}
     if copy.is_dir():
         for path in copy.rglob("*"):
-            if path.is_file() and path.relative_to(copy).as_posix() not in wanted:
+            if is_file_or_link(path) and path.relative_to(copy).as_posix() not in wanted:
                 path.unlink()
     for name in wanted:
-        content = (ROOT / name).read_bytes()
-        target = copy / name
-        if target.is_file() and target.read_bytes() == content:
+        source, target = ROOT / name, copy / name
+        if same_file(source, target):
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(content)
+        target.unlink(missing_ok=True)
+        shutil.copy(source, target, follow_symlinks=False)
+
+
+def is_file_or_link(path: Path) -> bool:
+    return path.is_symlink() or path.is_file()
+
+
+def same_file(source: Path, target: Path) -> bool:
+    if source.is_symlink() or target.is_symlink():
+        both = source.is_symlink() and target.is_symlink()
+        return both and source.readlink() == target.readlink()
+    if not target.is_file() or source.stat().st_mode != target.stat().st_mode:
+        return False
+    return source.read_bytes() == target.read_bytes()
 
 
 def rust_diff_file(workspace: str, base: str, work: Path) -> Path:
@@ -432,6 +449,13 @@ def shared_postgres() -> SharedPostgres:
     return SharedPostgres(command, ROOT)
 
 
+def policy_tools() -> dict[str, str]:
+    """Install what the policy_check tests run. The copy has no .tools, so they get this one."""
+    install = ["scripts/install-deploy-tools.sh", "--only", "helm,kustomize,kyverno"]
+    run_process(["bash", *install], cwd=ROOT, check=True)
+    return {"BAUKIT_TOOLS_DIR": os.environ.get("BAUKIT_TOOLS_DIR", str(ROOT / ".tools"))}
+
+
 def run_cargo_mutants(
     database: SharedPostgres, run: CargoRun, deadline: float | None = None
 ) -> int | None:
@@ -446,6 +470,8 @@ def run_cargo_mutants(
             print("mutants: the shared PostgreSQL server was not ready in time", file=sys.stderr)
             return None
         environment[URL_VARIABLE] = address
+    if workspace == POLICY_WORKSPACE:
+        environment.update(policy_tools())
     features = test_features(workspace, run.package, run.left_out)
     selection = ["--package", run.package, *features, *run.filters]
     command = ["cargo", "mutants", "--in-place", "--output", str(run.output), *selection]

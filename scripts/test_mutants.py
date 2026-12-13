@@ -273,6 +273,7 @@ case "$*" in
   metadata*) echo '{"packages": []}'; exit ;;
   *--list*) echo '[{"package": "demo"}]'; exit ;;
 esac
+[ -d "$BAUKIT_TOOLS_DIR/bin" ] || exit 4
 while [ "$1" != --output ]; do shift; done
 mkdir "$2" || exit 1
 mkdir "$2/mutants.out"
@@ -287,17 +288,47 @@ echo '{"outcomes": [{"scenario": {"Mutant": {"name": "a", "file": "src/lib.rs"}}
             (binaries / "cargo").chmod(0o755)
             (root / "cli").mkdir(parents=True)
             (root / "cli" / "Cargo.toml").write_text("[workspace]\n")
+            (root / "scripts").mkdir()
+            (root / "scripts" / "install-deploy-tools.sh").write_text(
+                'mkdir -p "$BAUKIT_TOOLS_DIR/bin"\n'
+            )
             mutants.run_process(["git", "init", "-q", str(root)], check=True)
             path = f"{binaries}{os.pathsep}{os.environ['PATH']}"
             with (
                 mock.patch.object(mutants, "ROOT", root),
                 mock.patch.object(mutants, "survivors", return_value=0),
-                mock.patch.dict(os.environ, {"PATH": path}),
+                mock.patch.dict(
+                    os.environ, {"PATH": path, "BAUKIT_TOOLS_DIR": str(root / "tools")}
+                ),
             ):
                 status = mutants.main(["rust-full", "--workspace", "cli"])
             self.assertEqual(status, 0)
             timing = mutants.load_timing(root / mutants.STATE)
         self.assertEqual(timing["rust"]["seconds_per_mutant"], 2)
+
+
+class CopyTest(unittest.TestCase):
+    def test_the_copy_keeps_links_and_modes_and_rewrites_only_what_changed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root, copy = Path(directory, "checkout"), Path(directory, "copy")
+            root.mkdir()
+            mutants.run_process(["git", "init", "-q", str(root)], check=True)
+            (root / "guide.md").write_text("text")
+            (root / "script.sh").write_text("#!/bin/sh\n")
+            (root / "script.sh").chmod(0o755)
+            (root / "link.md").symlink_to("guide.md")
+            (root / "gone.md").write_text("text")
+            with mock.patch.object(mutants, "ROOT", root):
+                mutants.sync_copy(copy)
+                self.assertEqual((copy / "link.md").readlink(), Path("guide.md"))
+                self.assertTrue(os.access(copy / "script.sh", os.X_OK))
+                kept = (copy / "guide.md").stat().st_mtime_ns
+                (root / "gone.md").unlink()
+                (root / "script.sh").write_text("#!/bin/sh\ntrue\n")
+                mutants.sync_copy(copy)
+            self.assertEqual((copy / "guide.md").stat().st_mtime_ns, kept)
+            self.assertEqual((copy / "script.sh").read_text(), "#!/bin/sh\ntrue\n")
+            self.assertFalse((copy / "gone.md").exists())
 
 
 def running(pid: str) -> bool:
