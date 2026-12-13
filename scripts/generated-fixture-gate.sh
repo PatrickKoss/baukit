@@ -74,6 +74,8 @@ backend_checks() {
     python3 scripts/check-gitops-fixture.py "$fixture"
     (cd "$fixture" && "$repo_root/cli/target/debug/baukit" check architecture)
     python3 scripts/check-deploy-values.py "$fixture" deploy/chart/baukit-app
+    fixture_cargo build --manifest-path "$fixture/backend/Cargo.toml" -p "$name-bin" --bins
+    python3 scripts/check-deploy-config.py "$fixture" deploy/chart/baukit-app "$fixture/backend/target/debug"
     python3 "$fixture/scripts/gitops-pins.test.py"
     python3 "$fixture/scripts/release-dry-run.test.py"
     if [[ "$flavor" == platform* ]]; then
@@ -88,9 +90,6 @@ backend_checks() {
         # The trace build of this backend runs a sync and job workload; a rejected trace fails the flavor.
         BAUKIT_BIN="$repo_root/cli/target/debug/baukit" TLA2TOOLS_JAR="$tla2tools_jar" \
             scripts/trace-e2e.sh run "$fixture" "$fixture_parent/$flavor/traces" fixture-gate
-    fi
-    if [[ "$flavor" == auth || "$flavor" == clerk || "$flavor" == workos ]]; then
-        fixture_cargo build --manifest-path "$fixture/backend/Cargo.toml" -p "$name-bin" --bins
     fi
     if "$mcp"; then
         fixture_cargo test --manifest-path "$fixture/backend/Cargo.toml" -p "$name-mcp" --test tool_drift

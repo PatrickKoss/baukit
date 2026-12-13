@@ -54,6 +54,22 @@ A setting whose name starts with `allow_` turns a check off, so a process with o
 to start in staging and production. If you need it there, register it in `config_loader` with
 `allow_outside_local(path, reason)`.
 
+Outside local the process also stops when the URL of PostgreSQL or Redis is missing or points at
+localhost. Each binary says which one it needs with `requires_database()` and `requires_redis()`. A
+database proxy in the same pod needs `allow_outside_local("database.url", reason)`.
+
+A variable or secret file under the prefix that nothing reads, such as `NOTES__HTTP__PROT`, does not stop
+the process. The startup log has one warning with the names of these keys, never the values. If other code
+reads the variable, declare it with `read_elsewhere(path, reason)`. Every binary also takes
+`--check-config`, which loads the configuration, fails on such a key and exits without a connection. The
+gate's `deploy-config` step runs it for each process of each overlay, with placeholder secrets. A secret
+with a special format gets its placeholder in `deploy/config-check.toml`:
+
+```toml
+[placeholders]
+NOTES__PUSH__SENDER = "mailto:placeholder@example.com"
+```
+
 `serve_listener_pair` from `baukit-runtime` runs two listeners. The API listens on 8080. The ops
 listener on 9090 serves `/healthz`, `/readyz`, `/metrics` and `/buildinfo` and has none of the
 public layers. [ADR 0011](../adr/0011-separate-api-and-ops-listeners.md) explains why.

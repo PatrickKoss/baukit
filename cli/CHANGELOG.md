@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- New products stop outside local without the address of PostgreSQL, and with sign-in of Redis, or when it points at localhost. Every binary takes `--check-config`, and the new gate step `deploy-config` runs it for each process of each overlay. `baukit new` adds the step to `"deploy/**"` in `[quality.affected]`. See `docs/migrations/startup-configuration-checks.md`.
+- New products with sign-in list `backing/redis-dedicated` in both overlays. Before, a product without a web app, and production with Clerk or WorkOS, rendered an API without a Redis URL.
+- The overlays of new Clerk and WorkOS products set `AUTH__ISSUER`, `AUTH__JWKS_URI` and `AUTH__CLIENT_ID` in `config.overrides` instead of `api.env`. Before, the migration Job and the worker got no issuer and stopped at startup.
 - Generated mobile products check the Mac in `make qa-ios-setup`, boot the Simulator with Xcode 27, and fail `make e2e-ios` when the app crashed or a flow failed.
 - Generated iOS apps start when Xcode 27 builds them. Before, iOS 27 ended them at launch, because Expo 57 leaves the UIKit scene life cycle off by default.
 - The `rust-raw-net-client` finding names `baukit_egress::GuardedGrpcChannel` for gRPC over TCP. The note alone changed.

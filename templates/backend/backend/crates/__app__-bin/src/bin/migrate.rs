@@ -5,7 +5,7 @@ use std::{
     path::PathBuf,
 };
 
-use baukit_config::{BaukitConfig, Environment};
+use baukit_config::{BaukitConfig, CHECK_CONFIG_FLAG, Environment};
 
 use {{ context.app_crate }}_bin::{ProductConfig, config_loader};
 
@@ -18,7 +18,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .map(|value| value.parse())
         .transpose()?
         .unwrap_or(Environment::Local);
-    let config: BaukitConfig<ProductConfig> = config_loader(environment)?.load()?;
+    let config: BaukitConfig<ProductConfig> =
+        config_loader(environment)?.requires_database().load()?;
+    if env::args().any(|argument| argument == CHECK_CONFIG_FLAG) {
+        return Ok(config.unknown_keys.reject()?);
+    }
+    if !config.unknown_keys.is_empty() {
+        writeln!(
+            io::stderr().lock(),
+            "warning: the configuration does not read these keys: {}",
+            config.unknown_keys
+        )?;
+    }
     let database = config.database.ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,

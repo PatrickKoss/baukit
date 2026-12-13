@@ -1951,7 +1951,7 @@ path = "src/bin/platform-purge.rs"
 name = "platform_integration"
 path = "../../tests/platform_integration.rs"
 
-=== 1223 backend/crates/snapshot-app-bin/src/bin/migrate.rs
+=== 1606 backend/crates/snapshot-app-bin/src/bin/migrate.rs
 use std::{
     env,
     error::Error,
@@ -1959,7 +1959,7 @@ use std::{
     path::PathBuf,
 };
 
-use baukit_config::{BaukitConfig, Environment};
+use baukit_config::{BaukitConfig, CHECK_CONFIG_FLAG, Environment};
 
 use snapshot_app_bin::{ProductConfig, config_loader};
 
@@ -1972,7 +1972,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .map(|value| value.parse())
         .transpose()?
         .unwrap_or(Environment::Local);
-    let config: BaukitConfig<ProductConfig> = config_loader(environment)?.load()?;
+    let config: BaukitConfig<ProductConfig> =
+        config_loader(environment)?.requires_database().load()?;
+    if env::args().any(|argument| argument == CHECK_CONFIG_FLAG) {
+        return Ok(config.unknown_keys.reject()?);
+    }
+    if !config.unknown_keys.is_empty() {
+        writeln!(
+            io::stderr().lock(),
+            "warning: the configuration does not read these keys: {}",
+            config.unknown_keys
+        )?;
+    }
     let database = config.database.ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -2007,10 +2018,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-=== 1010 backend/crates/snapshot-app-bin/src/bin/platform-purge.rs
-use std::{env, error::Error, io::Write as _};
+=== 1423 backend/crates/snapshot-app-bin/src/bin/platform-purge.rs
+use std::{
+    env,
+    error::Error,
+    io::{self, Write as _},
+};
 
-use baukit_config::Environment;
+use baukit_config::{CHECK_CONFIG_FLAG, Environment};
 
 use snapshot_app_bin::{ProductConfig, config_loader, platform::purge_receipts};
 
@@ -2021,7 +2036,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .map(|value| value.parse())
         .transpose()?
         .unwrap_or(Environment::Local);
-    let config = config_loader(environment)?.load::<ProductConfig>()?;
+    let config = config_loader(environment)?
+        .requires_database()
+        .load::<ProductConfig>()?;
+    if env::args().any(|argument| argument == CHECK_CONFIG_FLAG) {
+        return Ok(config.unknown_keys.reject()?);
+    }
+    if !config.unknown_keys.is_empty() {
+        writeln!(
+            io::stderr().lock(),
+            "warning: the configuration does not read these keys: {}",
+            config.unknown_keys
+        )?;
+    }
     let database = config
         .database
         .as_ref()
@@ -2033,7 +2060,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let removed = purge_receipts(pool.clone()).await?;
     pool.close().await;
     writeln!(
-        std::io::stdout().lock(),
+        io::stdout().lock(),
         "purged {removed} platform receipts"
     )?;
     Ok(())
@@ -3526,7 +3553,7 @@ fn openapi_names_are_camel_case() {
     baukit_test::assert_openapi_camel_case(&document, STANDARD_DEFINED_NAMES);
 }
 
-=== 1387 backend/tests/snapshots/config_loader__effective_changes.snap
+=== 2471 backend/tests/snapshots/config_loader__effective_changes.snap
 ---
 source: tests/config_loader.rs
 expression: config.changes
@@ -3580,7 +3607,24 @@ fails to load: failed to load configuration: missing configuration field "rate_l
 + environment = Staging
 + http.hsts_max_age = 31536000s
 
-Empty sections change the same as in local.
+Empty sections change the same as in local, except:
+
+## empty [database]
+
+- database = None
++ database = DatabaseConfig
++ database.url = [redacted]
++ database.credentials = Url
++ database.listen_url = None
++ database.max_connections = 10
++ database.min_connections = 1
++ database.acquire_timeout = 5s
++ database.statement_timeout = 29s
++ database.lock_timeout = 5s
++ database.idle_in_transaction_session_timeout = 60s
++ database.max_lifetime = 1800s
++ database.idle_timeout = 600s
++ refuses to start: database.url: must be set outside local, unless `allow_outside_local` gives a reason
 
 # production, compared with local
 
@@ -3589,7 +3633,24 @@ Empty sections change the same as in local.
 + environment = Production
 + http.hsts_max_age = 31536000s
 
-Empty sections change the same as in local.
+Empty sections change the same as in local, except:
+
+## empty [database]
+
+- database = None
++ database = DatabaseConfig
++ database.url = [redacted]
++ database.credentials = Url
++ database.listen_url = None
++ database.max_connections = 10
++ database.min_connections = 1
++ database.acquire_timeout = 5s
++ database.statement_timeout = 29s
++ database.lock_timeout = 5s
++ database.idle_in_transaction_session_timeout = 60s
++ database.max_lifetime = 1800s
++ database.idle_timeout = 600s
++ refuses to start: database.url: must be set outside local, unless `allow_outside_local` gives a reason
 
 === 2201 backend/tests/snapshots/config_loader__effective_settings.snap
 ---

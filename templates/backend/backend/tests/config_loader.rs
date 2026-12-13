@@ -10,7 +10,7 @@ use std::{
 };
 
 use baukit_config::{
-    Environment,
+    CHECK_CONFIG_FLAG, Environment,
     test_support::{EnvironmentKeys, effective_config},
 };
 
@@ -20,7 +20,13 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
 const CHILD_MODE: &str = "BAUKIT_CONFIG_LOADER_TEST_MODE";
 const ENV_PREFIX: &str = "{{ context.app_env }}";
 const ORIGINS: &str = r#"["https://app.example.com", "http://127.0.0.1:5173"]"#;
-{% if context.auth_enabled %}const REDIRECT_URIS: &str = r#"["https://app.example.com/", "https://app.example.com/callback"]"#;
+{% if context.worker or context.platform %}const COMMANDS: &[&str] = &[
+    env!("CARGO_BIN_EXE_api"),
+    env!("CARGO_BIN_EXE_migrate"),
+    env!("CARGO_BIN_EXE_{% if context.worker %}worker{% else %}platform-purge{% endif %}"),
+];
+{% else %}const COMMANDS: &[&str] = &[env!("CARGO_BIN_EXE_api"), env!("CARGO_BIN_EXE_migrate")];
+{% endif %}{% if context.auth_enabled %}const REDIRECT_URIS: &str = r#"["https://app.example.com/", "https://app.example.com/callback"]"#;
 {% endif %}{% if context.mcp %}const HOSTS: &str = r#"["mcp.example.com", "localhost:8080"]"#;
 {% endif %}
 #[test]
@@ -98,16 +104,49 @@ fn every_setting_loads_from_its_environment_variable() -> Result<(), Box<dyn Err
     Ok(())
 }
 
+/// The gate runs the same flag with the environment of each overlay.
+#[test]
+fn every_command_checks_the_configuration_of_a_deployment() -> Result<(), Box<dyn Error>> {
+    const DATABASE: (&str, &str) = ("DATABASE__URL", "postgres://postgres.example/app");
+    const REDIS: (&str, &str) = ("RATE_LIMIT__REDIS_URL", "redis://redis.example");
+    const MISSPELLED: (&str, &str) = ("DATABASE__MAX_CONECTIONS", "value-to-hide");
+
+    let directory = tempfile::tempdir()?;
+    let check = |executable: &str, variables: &[(&str, &str)]| {
+        let mut command = configured_command(executable, "populated");
+        command
+            .current_dir(directory.path())
+            .arg(CHECK_CONFIG_FLAG)
+            .env(format!("{ENV_PREFIX}_ENVIRONMENT"), "production");
+        for (name, value) in variables {
+            command.env(format!("{ENV_PREFIX}__{name}"), value);
+        }
+        command.run_bounded()
+    };
+    for executable in COMMANDS {
+        let output = check(executable, &[DATABASE, REDIS])?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{executable}: {stderr}");
+
+        let output = check(executable, &[DATABASE, REDIS, MISSPELLED])?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{executable}");
+        assert!(stderr.contains("DATABASE__MAX_CONECTIONS"), "{stderr}");
+        assert!(!stderr.contains("value-to-hide"), "{stderr}");
+
+        let output = check(executable, &[REDIS])?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{executable}");
+        assert!(stderr.contains("database.url: must be set"), "{stderr}");
+    }
+    Ok(())
+}
+
 {% if context.mcp %}#[test]
 fn shared_mcp_environment_reaches_database_setup_in_every_command() -> Result<(), Box<dyn Error>> {
     let directory = tempfile::tempdir()?;
-{% if context.worker %}    for executable in [
-        env!("CARGO_BIN_EXE_api"),
-        env!("CARGO_BIN_EXE_migrate"),
-        env!("CARGO_BIN_EXE_worker"),
-    ] {
-{% else %}    for executable in [env!("CARGO_BIN_EXE_api"), env!("CARGO_BIN_EXE_migrate")] {
-{% endif %}        let output = configured_command(executable, "populated")
+    for executable in COMMANDS {
+        let output = configured_command(executable, "populated")
             .current_dir(directory.path())
             .env(format!("{ENV_PREFIX}_ENVIRONMENT"), "local")
             .env(

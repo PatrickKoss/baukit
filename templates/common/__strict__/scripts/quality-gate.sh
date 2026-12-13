@@ -172,6 +172,7 @@ metric-names fast - always -
 rust-msrv backend rust-clippy selected -
 rust-tests backend rust-msrv selected -
 rust-doctests backend rust-tests selected -
+deploy-config backend rust-doctests selected -
 fuzz fuzz - selected -
 images images - selected -
 {% endif %}{% if context.web %}web-install web - always -
@@ -293,10 +294,23 @@ step_cargo_deny() {
 
 step_deploy_values() {
   use_baukit_root
-  deploy_tools=${BAUKIT_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/tools}
-  BAUKIT_TOOLS_DIR=$deploy_tools "$baukit_root/scripts/install-deploy-tools.sh" --only helm,kustomize
+  install_render_tools
   PATH="$deploy_tools/bin:$PATH" deploy_values_python "$baukit_root/scripts/check-deploy-values.py" \
     {% if context.gitops.external_release %}--external-release {% endif %}. "$baukit_root/deploy/chart/baukit-app"
+}
+
+step_deploy_config() {
+  use_baukit_root
+  install_render_tools
+  binaries=${CARGO_TARGET_DIR:-backend/target}/debug
+  cargo build --manifest-path backend/Cargo.toml --workspace --bins
+  PATH="$deploy_tools/bin:$PATH" deploy_values_python "$baukit_root/scripts/check-deploy-config.py" \
+    {% if context.gitops.external_release %}--external-release {% endif %}. "$baukit_root/deploy/chart/baukit-app" "$binaries"
+}
+
+install_render_tools() {
+  deploy_tools=${BAUKIT_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/tools}
+  BAUKIT_TOOLS_DIR=$deploy_tools "$baukit_root/scripts/install-deploy-tools.sh" --only helm,kustomize
 }
 
 deploy_values_python() {

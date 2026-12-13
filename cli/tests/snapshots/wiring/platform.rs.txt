@@ -9,7 +9,7 @@ use std::{
 
 use axum::Router;
 use baukit_auth::AuthState;
-use baukit_config::{BaukitConfig, Environment, SecretReloader};
+use baukit_config::{BaukitConfig, CHECK_CONFIG_FLAG, Environment, SecretReloader};
 use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 use baukit_data_subject::consent::ConsentService;
 use baukit_jobs::{PostgresJobStore, WorkerConfig, WorkerRunner};
@@ -63,7 +63,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .map(|value| value.parse())
         .transpose()?
         .unwrap_or(Environment::Local);
-    let (config, secrets) = config_loader(environment)?.load_reloadable()?;
+    let (config, secrets) = config_loader(environment)?
+        .requires_database()
+        .requires_redis()
+        .load_reloadable()?;
+    if env::args().any(|argument| argument == CHECK_CONFIG_FLAG) {
+        return Ok(config.unknown_keys.reject()?);
+    }
     if env::args().any(|argument| argument == PROBE_READINESS_FLAG) {
         let ops = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), config.ops.port);
         return if probe_readiness(ops).await? {

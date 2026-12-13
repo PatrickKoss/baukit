@@ -97,7 +97,13 @@ def check_backends(routes: list[dict], services: set[str], environment: str) -> 
 
 def api_setting(values: dict, suffix: str) -> str | None:
     env = values.get("api", {}).get("env", [])
-    return next((item["value"] for item in env if item["name"].endswith(f"__{suffix}")), None)
+    own = next((item["value"] for item in env if item["name"].endswith(f"__{suffix}")), None)
+    return overrides(values).get(suffix) if own is None else own
+
+
+def overrides(values: dict) -> dict[str, str]:
+    """The settings that every process of the release gets."""
+    return values.get("config", {}).get("overrides", {})
 
 
 ExpectedValue = str | re.Pattern[str] | None
@@ -143,11 +149,16 @@ def env_matches(actual: dict[str, str], expected: dict[str, ExpectedValue]) -> b
 
 
 def placeholders(values: dict, environment: str) -> list[str]:
-    """The web runtime values and API env entries the product has not filled in yet."""
+    """The web runtime values and settings the product has not filled in yet."""
     runtime = values.get("web", {}).get("runtime", {})
     env = values.get("api", {}).get("env", [])
     left = [f"web.runtime.{name}" for name, value in runtime.items() if value == PLACEHOLDER]
     left += [f"api env {item['name']}" for item in env if item.get("value") == PLACEHOLDER]
+    left += [
+        f"config.overrides.{name}"
+        for name, value in overrides(values).items()
+        if value == PLACEHOLDER
+    ]
     return [f"{environment}: {name} is still {PLACEHOLDER}" for name in sorted(left)]
 
 

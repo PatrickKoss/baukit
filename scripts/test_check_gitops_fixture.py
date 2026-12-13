@@ -219,6 +219,7 @@ class PlaceholderTest(unittest.TestCase):
                     {"name": "DEMO__AUTH__CLIENT_ID", "value": "client_01HXYZ"},
                 ]
             },
+            "config": {"overrides": {"AUTH__JWKS_URI": "REPLACE_ME", "HTTP__PORT": "8080"}},
             "web": {
                 "runtime": {
                     "API_URL": "https://demo.lab.example.com",
@@ -233,6 +234,7 @@ class PlaceholderTest(unittest.TestCase):
                     check.placeholders(values, environment),
                     [
                         f"{environment}: api env DEMO__AUTH__ISSUER is still REPLACE_ME",
+                        f"{environment}: config.overrides.AUTH__JWKS_URI is still REPLACE_ME",
                         f"{environment}: web.runtime.CLERK_PUBLISHABLE_KEY is still REPLACE_ME",
                         f"{environment}: web.runtime.WORKOS_CLIENT_ID is still REPLACE_ME",
                     ],
@@ -250,10 +252,10 @@ class PlaceholderTest(unittest.TestCase):
 
 
 def vendor_values(issuer: str, client_id: str | None = None, web_client: str | None = None) -> dict:
-    env = [{"name": "DEMO__AUTH__ISSUER", "value": issuer}]
+    overrides = {"AUTH__ISSUER": issuer}
     if client_id is not None:
-        env.append({"name": "DEMO__AUTH__CLIENT_ID", "value": client_id})
-    values: dict = {"api": {"env": env}}
+        overrides["AUTH__CLIENT_ID"] = client_id
+    values: dict = {"config": {"overrides": overrides}}
     if web_client is not None:
         values["web"] = {"runtime": {"WORKOS_CLIENT_ID": web_client}}
     return values

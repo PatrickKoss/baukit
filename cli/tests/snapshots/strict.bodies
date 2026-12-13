@@ -1814,7 +1814,7 @@ path = "../../tests/log_level_mount.rs"
 name = "api_process"
 path = "../../tests/api_process.rs"
 
-=== 1223 backend/crates/snapshot-app-bin/src/bin/migrate.rs
+=== 1606 backend/crates/snapshot-app-bin/src/bin/migrate.rs
 use std::{
     env,
     error::Error,
@@ -1822,7 +1822,7 @@ use std::{
     path::PathBuf,
 };
 
-use baukit_config::{BaukitConfig, Environment};
+use baukit_config::{BaukitConfig, CHECK_CONFIG_FLAG, Environment};
 
 use snapshot_app_bin::{ProductConfig, config_loader};
 
@@ -1835,7 +1835,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .map(|value| value.parse())
         .transpose()?
         .unwrap_or(Environment::Local);
-    let config: BaukitConfig<ProductConfig> = config_loader(environment)?.load()?;
+    let config: BaukitConfig<ProductConfig> =
+        config_loader(environment)?.requires_database().load()?;
+    if env::args().any(|argument| argument == CHECK_CONFIG_FLAG) {
+        return Ok(config.unknown_keys.reject()?);
+    }
+    if !config.unknown_keys.is_empty() {
+        writeln!(
+            io::stderr().lock(),
+            "warning: the configuration does not read these keys: {}",
+            config.unknown_keys
+        )?;
+    }
     let database = config.database.ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -3104,7 +3115,7 @@ fn openapi_names_are_camel_case() {
     baukit_test::assert_openapi_camel_case(&document, STANDARD_DEFINED_NAMES);
 }
 
-=== 1331 backend/tests/snapshots/config_loader__effective_changes.snap
+=== 2415 backend/tests/snapshots/config_loader__effective_changes.snap
 ---
 source: tests/config_loader.rs
 expression: config.changes
@@ -3155,7 +3166,24 @@ fails to load: failed to load configuration: missing configuration field "rate_l
 + environment = Staging
 + http.hsts_max_age = 31536000s
 
-Empty sections change the same as in local.
+Empty sections change the same as in local, except:
+
+## empty [database]
+
+- database = None
++ database = DatabaseConfig
++ database.url = [redacted]
++ database.credentials = Url
++ database.listen_url = None
++ database.max_connections = 10
++ database.min_connections = 1
++ database.acquire_timeout = 5s
++ database.statement_timeout = 29s
++ database.lock_timeout = 5s
++ database.idle_in_transaction_session_timeout = 60s
++ database.max_lifetime = 1800s
++ database.idle_timeout = 600s
++ refuses to start: database.url: must be set outside local, unless `allow_outside_local` gives a reason
 
 # production, compared with local
 
@@ -3164,7 +3192,24 @@ Empty sections change the same as in local.
 + environment = Production
 + http.hsts_max_age = 31536000s
 
-Empty sections change the same as in local.
+Empty sections change the same as in local, except:
+
+## empty [database]
+
+- database = None
++ database = DatabaseConfig
++ database.url = [redacted]
++ database.credentials = Url
++ database.listen_url = None
++ database.max_connections = 10
++ database.min_connections = 1
++ database.acquire_timeout = 5s
++ database.statement_timeout = 29s
++ database.lock_timeout = 5s
++ database.idle_in_transaction_session_timeout = 60s
++ database.max_lifetime = 1800s
++ database.idle_timeout = 600s
++ refuses to start: database.url: must be set outside local, unless `allow_outside_local` gives a reason
 
 === 1537 backend/tests/snapshots/config_loader__effective_settings.snap
 ---
@@ -3599,7 +3644,7 @@ metric-prefix = "snapshot_app_"
 # `baukit check runbooks`: every alert has a runbook here, and each runbook has a tagged triage block.
 runbooks = "docs/runbooks"
 
-=== 1491 baukit.toml
+=== 1508 baukit.toml
 schema_version = 1
 template_version = "0.44.0"
 
@@ -3636,7 +3681,7 @@ never = ["secret-scan", "osv", "cargo-deny", "migrations", "ts-duplicates"]
 "backend/Cargo.toml" = ["backend", "fuzz", "images"]
 "backend/Dockerfile" = ["images"]
 "backend/crates/**" = ["backend", "fuzz", "images"]
-"deploy/**" = ["deploy-values"]
+"deploy/**" = ["deploy-values", "deploy-config"]
 "docs/**" = []
 "mobile/**" = ["mobile"]
 "mobile/.maestro/**" = ["mobile", "android-build", "android-e2e"]
