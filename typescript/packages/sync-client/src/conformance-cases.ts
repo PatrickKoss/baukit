@@ -1,28 +1,10 @@
 import type { SyncConformanceTestCase } from './conformance.js';
 import { convergenceCases } from './conformance-convergence-cases.js';
-import type { SyncConformanceKit } from './conformance-kit.js';
+import type { SyncConformanceKit, SyncConformanceTypes } from './conformance-kit.js';
 import { assert, change, expectFailure, sameRows } from './conformance-support.js';
 
-export function coreSyncConformanceCases<
-  TClient,
-  TServer,
-  TPending,
-  TPushRequest,
-  TPushResponse,
-  TPullResponse,
-  TRemoteChange,
-  TCursor,
->(
-  kit: SyncConformanceKit<
-    TClient,
-    TServer,
-    TPending,
-    TPushRequest,
-    TPushResponse,
-    TPullResponse,
-    TRemoteChange,
-    TCursor
-  >,
+export function coreSyncConformanceCases<T extends SyncConformanceTypes>(
+  kit: SyncConformanceKit<T>,
 ): SyncConformanceTestCase[] {
   return [
     ...replayCases(kit),
@@ -35,26 +17,8 @@ export function coreSyncConformanceCases<
   ];
 }
 
-function replayCases<
-  TClient,
-  TServer,
-  TPending,
-  TPushRequest,
-  TPushResponse,
-  TPullResponse,
-  TRemoteChange,
-  TCursor,
->(
-  kit: SyncConformanceKit<
-    TClient,
-    TServer,
-    TPending,
-    TPushRequest,
-    TPushResponse,
-    TPullResponse,
-    TRemoteChange,
-    TCursor
-  >,
+function replayCases<T extends SyncConformanceTypes>(
+  kit: SyncConformanceKit<T>,
 ): SyncConformanceTestCase[] {
   const { adapter, inScenario, pending } = kit;
   return [
@@ -78,26 +42,8 @@ function replayCases<
   ];
 }
 
-function cursorCases<
-  TClient,
-  TServer,
-  TPending,
-  TPushRequest,
-  TPushResponse,
-  TPullResponse,
-  TRemoteChange,
-  TCursor,
->(
-  kit: SyncConformanceKit<
-    TClient,
-    TServer,
-    TPending,
-    TPushRequest,
-    TPushResponse,
-    TPullResponse,
-    TRemoteChange,
-    TCursor
-  >,
+function cursorCases<T extends SyncConformanceTypes>(
+  kit: SyncConformanceKit<T>,
 ): SyncConformanceTestCase[] {
   const { adapter, inScenario, assertPendingState, pullPage, pullAll } = kit;
   return [
@@ -144,26 +90,8 @@ function cursorCases<
   ];
 }
 
-function pullValidationCases<
-  TClient,
-  TServer,
-  TPending,
-  TPushRequest,
-  TPushResponse,
-  TPullResponse,
-  TRemoteChange,
-  TCursor,
->(
-  kit: SyncConformanceKit<
-    TClient,
-    TServer,
-    TPending,
-    TPushRequest,
-    TPushResponse,
-    TPullResponse,
-    TRemoteChange,
-    TCursor
-  >,
+function pullValidationCases<T extends SyncConformanceTypes>(
+  kit: SyncConformanceKit<T>,
 ): SyncConformanceTestCase[] {
   const { adapter, inScenario, assertPendingState, push, pullPage, pullAll } = kit;
   return [
@@ -220,26 +148,8 @@ function pullValidationCases<
   ];
 }
 
-function submissionOrderingCases<
-  TClient,
-  TServer,
-  TPending,
-  TPushRequest,
-  TPushResponse,
-  TPullResponse,
-  TRemoteChange,
-  TCursor,
->(
-  kit: SyncConformanceKit<
-    TClient,
-    TServer,
-    TPending,
-    TPushRequest,
-    TPushResponse,
-    TPullResponse,
-    TRemoteChange,
-    TCursor
-  >,
+function submissionOrderingCases<T extends SyncConformanceTypes>(
+  kit: SyncConformanceKit<T>,
 ): SyncConformanceTestCase[] {
   const { adapter, inScenario, pending, assertPendingState, submit, applySubmittedBatchOutcome } =
     kit;
@@ -304,26 +214,8 @@ function submissionOrderingCases<
   ];
 }
 
-function failureCases<
-  TClient,
-  TServer,
-  TPending,
-  TPushRequest,
-  TPushResponse,
-  TPullResponse,
-  TRemoteChange,
-  TCursor,
->(
-  kit: SyncConformanceKit<
-    TClient,
-    TServer,
-    TPending,
-    TPushRequest,
-    TPushResponse,
-    TPullResponse,
-    TRemoteChange,
-    TCursor
-  >,
+function failureCases<T extends SyncConformanceTypes>(
+  kit: SyncConformanceKit<T>,
 ): SyncConformanceTestCase[] {
   const { adapter, inScenario, assertPendingState, push, pullPage } = kit;
   return [
@@ -366,26 +258,8 @@ function failureCases<
   ];
 }
 
-function rejectionCases<
-  TClient,
-  TServer,
-  TPending,
-  TPushRequest,
-  TPushResponse,
-  TPullResponse,
-  TRemoteChange,
-  TCursor,
->(
-  kit: SyncConformanceKit<
-    TClient,
-    TServer,
-    TPending,
-    TPushRequest,
-    TPushResponse,
-    TPullResponse,
-    TRemoteChange,
-    TCursor
-  >,
+function rejectionCases<T extends SyncConformanceTypes>(
+  kit: SyncConformanceKit<T>,
 ): SyncConformanceTestCase[] {
   const { adapter, inScenario, assertPendingState, push } = kit;
   return [

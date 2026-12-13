@@ -40,16 +40,25 @@ export function SignInError({
   );
 }
 
+export function SessionUnavailable({
+  session,
+}: {
+  readonly session: AuthSession;
+}): ReactElement | null {
+  if (!session.sessionUnavailable) return null;
+  return (
+    <LoadFailure onRetry={session.retrySession}>
+      Could not reach sign-in. You are still signed in.
+    </LoadFailure>
+  );
+}
+
 export function IdentityPanel({ session }: { readonly session: AuthSession }): ReactElement {
   return (
     <section className="panel" aria-labelledby="identity-title">
       <h2 id="identity-title">{settingsCopy[useLanguage()].menu.profile}</h2>
       <SignInError message={session.authError} />
-      {session.sessionUnavailable ? (
-        <LoadFailure onRetry={session.retrySession}>
-          Could not reach sign-in. You are still signed in.
-        </LoadFailure>
-      ) : null}
+      <SessionUnavailable session={session} />
       {session.localData.state.status === 'blocked' ? (
         <p className="error" role="alert">
           Local account data is blocked. Sign in again or contact support before continuing.

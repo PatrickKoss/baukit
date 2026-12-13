@@ -10491,6 +10491,48 @@ test('a refresh the API times out after the IdP rotated keeps the account signed
   await expect(signedIn(page, user)).toBeVisible();
 });
 
+=== 1097 web/e2e/navigation-back.json
+[
+  {
+    "name": "between two sections",
+    "start": "/",
+    "steps": [
+      { "press": ["Profile", "App settings"], "screen": "/?page=settings" },
+      { "press": "Home", "screen": "/" }
+    ],
+    "back": ["/?page=settings", "/"]
+  },
+  {
+    "name": "between two screens of a section after a reload",
+    "start": "/",
+    "steps": [
+      { "open": "/#items-title", "screen": "/#items-title" },
+      { "open": "/#privacy-title", "screen": "/#privacy-title" }
+    ],
+    "reload": true,
+    "back": ["/#items-title", "/"]
+  },
+  {
+    "name": "from a detail that a link opened",
+    "start": "/#items-title",
+    "steps": [
+      {
+        "open": "/?item=3f2a1b0c-4d5e-4f60-8a91-2b3c4d5e6f70",
+        "screen": "/?item=3f2a1b0c-4d5e-4f60-8a91-2b3c4d5e6f70"
+      }
+    ],
+    "back": ["/#items-title"],
+    "button": { "press": "Back to items", "screen": "/#items-title" }
+  },
+  {
+    "name": "from a detail as the first page",
+    "start": "/?item=3f2a1b0c-4d5e-4f60-8a91-2b3c4d5e6f70",
+    "steps": [],
+    "back": [],
+    "button": { "press": "Back to items", "screen": "/" }
+  }
+]
+
 === 2416 web/e2e/playwright.config.ts
 import { defineConfig, devices } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
@@ -11444,11 +11486,13 @@ test.describe('overlay dismissal', () => {
   }
 });
 
-=== 2216 web/e2e/tests/qa-route-state.spec.ts
+=== 3079 web/e2e/tests/qa-route-state.spec.ts
 import { expect, test } from '@playwright/test';
 
 import { qaConfig } from '../qa.config';
 import { openRoute, stubApi } from './qa';
+
+const RUNTIME_CONFIG_PATH = '/runtime-config.json';
 
 /**
  * A deep link that cannot resolve must land in a contextual state with a way
@@ -11477,7 +11521,21 @@ test.describe('route state', () => {
     });
   }
 
-  for (const route of qaConfig.routes) {
+  for (const route of qaConfig.routes.filter(({ loadsNothing }) => loadsNothing !== undefined)) {
+    test(`${route.name} shows its settled state without waiting for the API`, async ({ page }) => {
+      await page.route('**/*', async (call) => {
+        const request = call.request();
+        const startsTheApp = new URL(request.url()).pathname === RUNTIME_CONFIG_PATH;
+        if (!startsTheApp && ['fetch', 'xhr'].includes(request.resourceType())) return;
+        await call.fallback();
+      });
+      await openRoute(page, route.path, route.authenticated);
+      await expect(page.getByRole('heading', { name: route.heading, level: 1 })).toBeVisible();
+      await expect(page.getByText('Loading', { exact: false })).toHaveCount(0);
+    });
+  }
+
+  for (const route of qaConfig.routes.filter(({ loadsNothing }) => loadsNothing === undefined)) {
     test(`${route.name} withholds its settled state until the first load resolves`, async ({
       page,
     }) => {
@@ -13520,10 +13578,11 @@ export function createAuthenticatedApiRuntime(options: AuthenticatedApiOptions):
   });
 }
 
-=== 1026 web/src/bootstrap.tsx
+=== 1107 web/src/bootstrap.tsx
 import { StrictMode } from 'react';
 import type { Root } from 'react-dom/client';
 import { QueryClientProvider } from '@tanstack/react-query';
+import { startScrollHistory } from '@baukit/navigation';
 import { AppErrorBoundary, installWebErrorHandlers } from '@baukit/telemetry-web';
 
 import { App } from './App';
@@ -13536,6 +13595,7 @@ import { createAppQueryClient } from './query-client';
 /** Renders the app. `main.tsx` imports this only after the runtime config loaded. */
 export function renderApp(root: Root): void {
   installWebErrorHandlers(telemetry);
+  startScrollHistory();
   const queryClient = createAppQueryClient();
   root.render(
     <StrictMode>
@@ -13551,7 +13611,7 @@ export function renderApp(root: Root): void {
   );
 }
 
-=== 731 web/src/consent-notice.tsx
+=== 770 web/src/consent-notice.tsx
 import type { ReactElement } from 'react';
 import type { ConsentNotice } from '@baukit/api-runtime/consent';
 
@@ -13564,11 +13624,11 @@ export function ConsentNoticeText({
   onRetry,
 }: {
   readonly notice: ConsentNotice | undefined;
-  readonly onRetry: () => void;
+  readonly onRetry: (() => void) | undefined;
 }): ReactElement | null {
   if (notice === undefined) return null;
   const text = consentNoticeText[notice];
-  return notice === 'not_saved' ? (
+  return notice === 'not_saved' && onRetry !== undefined ? (
     <LoadFailure onRetry={onRetry} retryLabel="Check again">
       {text}
     </LoadFailure>
@@ -13657,7 +13717,7 @@ it('keeps a refusal when the session loads after the first render', async () => 
   expect(setConsent).not.toHaveBeenCalledWith('granted');
 });
 
-=== 2032 web/src/consent.ts
+=== 2406 web/src/consent.ts
 import { useEffect, useSyncExternalStore } from 'react';
 import type { ConsentState } from '@baukit/analytics-core';
 import {
@@ -13691,12 +13751,22 @@ export const consentNoticeText: Readonly<Record<ConsentNotice, string>> = {
 
 export interface Consent extends AccountConsentSnapshot {
   readonly choose: (next: ConsentState) => void;
-  /** Reads the account's choice from the server again. */
-  readonly refresh: () => void;
+  /** Reads the account's choice from the server again. Missing while there is no confirmed account. */
+  readonly refresh: (() => void) | undefined;
 }
 
+const UNCONFIRMED: AccountConsentSnapshot = {
+  consent: 'unknown',
+  notice: 'not_saved',
+  loading: false,
+};
+
 /** The analytics choice of the signed-in account, or of this browser while signed out. */
-export function useConsent(signedIn: boolean, accountId: string | undefined): Consent {
+export function useConsent(
+  signedIn: boolean,
+  accountId: string | undefined,
+  sessionUnavailable = false,
+): Consent {
   useEffect(() => {
     void accountConsent.follow(consentSubject(signedIn, accountId));
   }, [accountId, signedIn]);
@@ -13710,14 +13780,17 @@ export function useConsent(signedIn: boolean, accountId: string | undefined): Co
     };
   }, []);
   const snapshot = useSyncExternalStore(accountConsent.subscribe, accountConsent.getSnapshot);
+  const unreachable = sessionUnavailable && accountId === undefined;
   return {
-    ...snapshot,
+    ...(unreachable && snapshot.loading ? UNCONFIRMED : snapshot),
     choose: (next) => {
       void accountConsent.choose(next);
     },
-    refresh: () => {
-      void accountConsent.refresh();
-    },
+    refresh: unreachable
+      ? undefined
+      : () => {
+          void accountConsent.refresh();
+        },
   };
 }
 
@@ -13963,7 +14036,7 @@ export function AppFlags({ values = NO_FLAG_VALUES, children }: AppFlagsProps): 
   return <FlagStoreProvider store={store}>{children}</FlagStoreProvider>;
 }
 
-=== 2318 web/src/identity-panel.tsx
+=== 2478 web/src/identity-panel.tsx
 import type { ReactElement } from 'react';
 
 import { DELETE_PROFILE_HREF } from './account-deletion-link';
@@ -14006,16 +14079,25 @@ export function SignInError({
   );
 }
 
+export function SessionUnavailable({
+  session,
+}: {
+  readonly session: AuthSession;
+}): ReactElement | null {
+  if (!session.sessionUnavailable) return null;
+  return (
+    <LoadFailure onRetry={session.retrySession}>
+      Could not reach sign-in. You are still signed in.
+    </LoadFailure>
+  );
+}
+
 export function IdentityPanel({ session }: { readonly session: AuthSession }): ReactElement {
   return (
     <section className="panel" aria-labelledby="identity-title">
       <h2 id="identity-title">{settingsCopy[useLanguage()].menu.profile}</h2>
       <SignInError message={session.authError} />
-      {session.sessionUnavailable ? (
-        <LoadFailure onRetry={session.retrySession}>
-          Could not reach sign-in. You are still signed in.
-        </LoadFailure>
-      ) : null}
+      <SessionUnavailable session={session} />
       {session.localData.state.status === 'blocked' ? (
         <p className="error" role="alert">
           Local account data is blocked. Sign in again or contact support before continuing.
@@ -14883,7 +14965,7 @@ export function ChoiceGroup<T extends string>({
   );
 }
 
-=== 1626 web/src/settings/copy.ts
+=== 1711 web/src/settings/copy.ts
 import { SETTINGS_LABELS } from '@baukit/preferences-core/settings';
 
 import type { Language } from '../localization/language';
@@ -14894,6 +14976,7 @@ const english = {
   colors: COLOR_NAMES.en,
   analytics: {
     title: 'Usage analytics',
+    loading: 'Loading your choice…',
     state: {
       unknown: 'You have not chosen yet. The app sends no usage data.',
       granted: 'Usage analytics is on.',
@@ -14915,6 +14998,7 @@ const german = {
   colors: COLOR_NAMES.de,
   analytics: {
     title: 'Nutzungsanalyse',
+    loading: 'Deine Auswahl wird geladen…',
     state: {
       unknown: 'Du hast noch nicht gewählt. Die App sendet keine Nutzungsdaten.',
       granted: 'Die Nutzungsanalyse ist an.',

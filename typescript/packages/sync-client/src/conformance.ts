@@ -100,6 +100,16 @@ export interface SyncConformanceScenario<TClient, TServer> {
   server: TServer;
 }
 
+export interface SyncConformancePushWire<TPending, TPushRequest, TPushResponse, TRemoteChange> {
+  encodePush(pending: readonly TPending[]): Promise<TPushRequest> | TPushRequest;
+  decodePush(
+    response: TPushResponse,
+    submitted: readonly TPending[],
+  ):
+    | Promise<SyncConformancePushResult<TPending, TRemoteChange>>
+    | SyncConformancePushResult<TPending, TRemoteChange>;
+}
+
 export interface SyncConformanceAdapter<
   TClient,
   TServer,
@@ -139,14 +149,7 @@ export interface SyncConformanceAdapter<
       outcome: SyncConformanceSubmittedBatchOutcome<TPending, TPushResponse, TRemoteChange>,
     ): Promise<void> | void;
   };
-  wire: {
-    encodePush(pending: readonly TPending[]): Promise<TPushRequest> | TPushRequest;
-    decodePush(
-      response: TPushResponse,
-      submitted: readonly TPending[],
-    ):
-      | Promise<SyncConformancePushResult<TPending, TRemoteChange>>
-      | SyncConformancePushResult<TPending, TRemoteChange>;
+  wire: SyncConformancePushWire<TPending, TPushRequest, TPushResponse, TRemoteChange> & {
     decodePull(
       response: TPullResponse,
     ):
@@ -194,7 +197,16 @@ export function createSyncConformanceTests<
     TCursor
   >,
 ): readonly SyncConformanceTestCase[] {
-  const kit = new SyncConformanceKit(adapter);
+  const kit = new SyncConformanceKit<{
+    client: TClient;
+    server: TServer;
+    pending: TPending;
+    pushRequest: TPushRequest;
+    pushResponse: TPushResponse;
+    pullResponse: TPullResponse;
+    remoteChange: TRemoteChange;
+    cursor: TCursor;
+  }>(adapter);
   const tests = coreSyncConformanceCases(kit);
   const fullResync = adapter.fullResync;
   if (fullResync === undefined) return tests;

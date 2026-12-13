@@ -10,11 +10,11 @@ export function ConsentNoticeText({
   onRetry,
 }: {
   readonly notice: ConsentNotice | undefined;
-  readonly onRetry: () => void;
+  readonly onRetry: (() => void) | undefined;
 }): ReactElement | null {
   if (notice === undefined) return null;
   const text = consentNoticeText[notice];
-  return notice === 'not_saved' ? (
+  return notice === 'not_saved' && onRetry !== undefined ? (
     <LoadFailure onRetry={onRetry} retryLabel="Check again">
       {text}
     </LoadFailure>

@@ -16,34 +16,38 @@ export interface SyncConformanceSubmission<TPending, TPushResponse, TRemoteChang
   readonly outcome: SyncConformancePushResult<TPending, TRemoteChange>;
 }
 
+/** The types a product brings to the suite, under one name so that each case group takes one parameter. */
+export interface SyncConformanceTypes {
+  client: unknown;
+  server: unknown;
+  pending: unknown;
+  pushRequest: unknown;
+  pushResponse: unknown;
+  pullResponse: unknown;
+  remoteChange: unknown;
+  cursor: unknown;
+}
+
 /** Scenario helpers shared by every conformance case. */
-export class SyncConformanceKit<
-  TClient,
-  TServer,
-  TPending,
-  TPushRequest,
-  TPushResponse,
-  TPullResponse,
-  TRemoteChange,
-  TCursor,
-> {
+export class SyncConformanceKit<T extends SyncConformanceTypes> {
   public constructor(
     public readonly adapter: SyncConformanceAdapter<
-      TClient,
-      TServer,
-      TPending,
-      TPushRequest,
-      TPushResponse,
-      TPullResponse,
-      TRemoteChange,
-      TCursor
+      T['client'],
+      T['server'],
+      T['pending'],
+      T['pushRequest'],
+      T['pushResponse'],
+      T['pullResponse'],
+      T['remoteChange'],
+      T['cursor']
     >,
   ) {}
 
   public readonly inScenario = async (
-    run: (context: TestContext<TClient, TServer>) => Promise<void>,
+    run: (context: TestContext<T['client'], T['server']>) => Promise<void>,
   ): Promise<void> => {
-    const scenario: SyncConformanceScenario<TClient, TServer> = await this.adapter.createScenario();
+    const scenario: SyncConformanceScenario<T['client'], T['server']> =
+      await this.adapter.createScenario();
     const [clientA, clientB] = scenario.clients;
     try {
       await run({ clientA, clientB, server: scenario.server });
@@ -52,11 +56,11 @@ export class SyncConformanceKit<
     }
   };
 
-  public readonly pending = async (client: TClient): Promise<readonly TPending[]> =>
+  public readonly pending = async (client: T['client']): Promise<readonly T['pending'][]> =>
     this.adapter.outbox.listPending(client);
 
   public readonly assertPendingState = async (
-    client: TClient,
+    client: T['client'],
     expectedCount: number,
   ): Promise<void> => {
     const actual = await this.pending(client);
@@ -73,9 +77,9 @@ export class SyncConformanceKit<
   };
 
   public readonly submit = async (
-    client: TClient,
-    server: TServer,
-  ): Promise<SyncConformanceSubmission<TPending, TPushResponse, TRemoteChange>> => {
+    client: T['client'],
+    server: T['server'],
+  ): Promise<SyncConformanceSubmission<T['pending'], T['pushResponse'], T['remoteChange']>> => {
     const submitted = await this.pending(client);
     assert(submitted.length > 0, 'cannot submit an empty pending batch');
     const request = await this.adapter.wire.encodePush(submitted);
@@ -85,8 +89,8 @@ export class SyncConformanceKit<
   };
 
   public readonly applySubmittedBatchOutcome = async (
-    client: TClient,
-    submission: SyncConformanceSubmission<TPending, TPushResponse, TRemoteChange>,
+    client: T['client'],
+    submission: SyncConformanceSubmission<T['pending'], T['pushResponse'], T['remoteChange']>,
   ): Promise<void> => {
     await this.adapter.local.applySubmittedBatchOutcome(client, {
       submitted: submission.submitted,
@@ -95,17 +99,17 @@ export class SyncConformanceKit<
     });
   };
 
-  public readonly push = async (client: TClient, server: TServer): Promise<void> => {
+  public readonly push = async (client: T['client'], server: T['server']): Promise<void> => {
     const submitted = await this.pending(client);
     if (submitted.length === 0) return;
     await this.applySubmittedBatchOutcome(client, await this.submit(client, server));
   };
 
   public readonly fetchPage = async (
-    client: TClient,
-    server: TServer,
-  ): Promise<SyncConformancePullPage<TRemoteChange, TCursor>> => {
-    const cursor = (await this.adapter.local.readCursor(client)) as TCursor;
+    client: T['client'],
+    server: T['server'],
+  ): Promise<SyncConformancePullPage<T['remoteChange'], T['cursor']>> => {
+    const cursor = (await this.adapter.local.readCursor(client)) as T['cursor'];
     const response = await this.adapter.server.servePull(server, cursor, PAGE_SIZE);
     const page = await this.adapter.wire.decodePull(response);
     validatePullPage(cursor, page, (left, right) => this.adapter.wire.compareCursors(left, right));
@@ -113,8 +117,8 @@ export class SyncConformanceKit<
   };
 
   public readonly pullPage = async (
-    client: TClient,
-    server: TServer,
+    client: T['client'],
+    server: T['server'],
     options?: SyncConformanceLocalApplyOptions,
   ): Promise<boolean> => {
     const page = await this.fetchPage(client, server);
@@ -122,16 +126,16 @@ export class SyncConformanceKit<
     return page.hasMore;
   };
 
-  public readonly pullAll = async (client: TClient, server: TServer): Promise<void> => {
+  public readonly pullAll = async (client: T['client'], server: T['server']): Promise<void> => {
     let hasMore = true;
     while (hasMore) hasMore = await this.pullPage(client, server);
   };
 
   public readonly expectStalePull = async (
-    client: TClient,
-    server: TServer,
-    fullResync: SyncConformanceFullResyncCallbacks<TClient, TServer, TCursor>,
-  ): Promise<SyncConformanceStaleCursor<TCursor>> => {
+    client: T['client'],
+    server: T['server'],
+    fullResync: SyncConformanceFullResyncCallbacks<T['client'], T['server'], T['cursor']>,
+  ): Promise<SyncConformanceStaleCursor<T['cursor']>> => {
     const cursor = await this.adapter.local.readCursor(client);
     try {
       await this.adapter.server.servePull(server, cursor, PAGE_SIZE);
@@ -148,9 +152,9 @@ export class SyncConformanceKit<
   };
 
   public readonly recoverFromStaleCursor = async (
-    client: TClient,
-    server: TServer,
-    fullResync: SyncConformanceFullResyncCallbacks<TClient, TServer, TCursor>,
+    client: T['client'],
+    server: T['server'],
+    fullResync: SyncConformanceFullResyncCallbacks<T['client'], T['server'], T['cursor']>,
   ): Promise<'completed' | 'deferred'> => {
     const stale = await this.expectStalePull(client, server, fullResync);
     if (!(await fullResync.isResetSafe(client, stale))) return 'deferred';

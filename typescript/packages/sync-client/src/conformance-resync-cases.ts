@@ -3,7 +3,7 @@ import type {
   SyncConformanceRow,
   SyncConformanceTestCase,
 } from './conformance.js';
-import type { SyncConformanceKit } from './conformance-kit.js';
+import type { SyncConformanceKit, SyncConformanceTypes } from './conformance-kit.js';
 import {
   PAGE_SIZE,
   assert,
@@ -17,27 +17,9 @@ import { validatePullPage } from './transport.js';
 
 const MULTI_PAGE_ROWS = PAGE_SIZE * 2 + 1;
 
-export function fullResyncConformanceCases<
-  TClient,
-  TServer,
-  TPending,
-  TPushRequest,
-  TPushResponse,
-  TPullResponse,
-  TRemoteChange,
-  TCursor,
->(
-  kit: SyncConformanceKit<
-    TClient,
-    TServer,
-    TPending,
-    TPushRequest,
-    TPushResponse,
-    TPullResponse,
-    TRemoteChange,
-    TCursor
-  >,
-  fullResync: SyncConformanceFullResyncCallbacks<TClient, TServer, TCursor>,
+export function fullResyncConformanceCases<T extends SyncConformanceTypes>(
+  kit: SyncConformanceKit<T>,
+  fullResync: SyncConformanceFullResyncCallbacks<T['client'], T['server'], T['cursor']>,
 ): SyncConformanceTestCase[] {
   return [
     ...purgeHorizonCases(kit, fullResync),
@@ -49,27 +31,9 @@ export function fullResyncConformanceCases<
   ];
 }
 
-function purgeHorizonCases<
-  TClient,
-  TServer,
-  TPending,
-  TPushRequest,
-  TPushResponse,
-  TPullResponse,
-  TRemoteChange,
-  TCursor,
->(
-  kit: SyncConformanceKit<
-    TClient,
-    TServer,
-    TPending,
-    TPushRequest,
-    TPushResponse,
-    TPullResponse,
-    TRemoteChange,
-    TCursor
-  >,
-  fullResync: SyncConformanceFullResyncCallbacks<TClient, TServer, TCursor>,
+function purgeHorizonCases<T extends SyncConformanceTypes>(
+  kit: SyncConformanceKit<T>,
+  fullResync: SyncConformanceFullResyncCallbacks<T['client'], T['server'], T['cursor']>,
 ): SyncConformanceTestCase[] {
   const { adapter, inScenario, pullAll, expectStalePull } = kit;
   return [
@@ -111,27 +75,9 @@ function purgeHorizonCases<
   ];
 }
 
-function fullResyncResetCases<
-  TClient,
-  TServer,
-  TPending,
-  TPushRequest,
-  TPushResponse,
-  TPullResponse,
-  TRemoteChange,
-  TCursor,
->(
-  kit: SyncConformanceKit<
-    TClient,
-    TServer,
-    TPending,
-    TPushRequest,
-    TPushResponse,
-    TPullResponse,
-    TRemoteChange,
-    TCursor
-  >,
-  fullResync: SyncConformanceFullResyncCallbacks<TClient, TServer, TCursor>,
+function fullResyncResetCases<T extends SyncConformanceTypes>(
+  kit: SyncConformanceKit<T>,
+  fullResync: SyncConformanceFullResyncCallbacks<T['client'], T['server'], T['cursor']>,
 ): SyncConformanceTestCase[] {
   const { adapter, inScenario, assertPendingState, push, pullAll, expectStalePull } = kit;
   return [
@@ -189,27 +135,9 @@ function fullResyncResetCases<
   ];
 }
 
-function interruptedResetCases<
-  TClient,
-  TServer,
-  TPending,
-  TPushRequest,
-  TPushResponse,
-  TPullResponse,
-  TRemoteChange,
-  TCursor,
->(
-  kit: SyncConformanceKit<
-    TClient,
-    TServer,
-    TPending,
-    TPushRequest,
-    TPushResponse,
-    TPullResponse,
-    TRemoteChange,
-    TCursor
-  >,
-  fullResync: SyncConformanceFullResyncCallbacks<TClient, TServer, TCursor>,
+function interruptedResetCases<T extends SyncConformanceTypes>(
+  kit: SyncConformanceKit<T>,
+  fullResync: SyncConformanceFullResyncCallbacks<T['client'], T['server'], T['cursor']>,
 ): SyncConformanceTestCase[] {
   const { adapter, inScenario, assertPendingState, pullAll, expectStalePull } = kit;
   return [
@@ -248,27 +176,9 @@ function interruptedResetCases<
   ];
 }
 
-function deferredResetCases<
-  TClient,
-  TServer,
-  TPending,
-  TPushRequest,
-  TPushResponse,
-  TPullResponse,
-  TRemoteChange,
-  TCursor,
->(
-  kit: SyncConformanceKit<
-    TClient,
-    TServer,
-    TPending,
-    TPushRequest,
-    TPushResponse,
-    TPullResponse,
-    TRemoteChange,
-    TCursor
-  >,
-  fullResync: SyncConformanceFullResyncCallbacks<TClient, TServer, TCursor>,
+function deferredResetCases<T extends SyncConformanceTypes>(
+  kit: SyncConformanceKit<T>,
+  fullResync: SyncConformanceFullResyncCallbacks<T['client'], T['server'], T['cursor']>,
 ): SyncConformanceTestCase[] {
   const { adapter, inScenario, pullAll, recoverFromStaleCursor } = kit;
   return [
@@ -302,27 +212,9 @@ function deferredResetCases<
   ];
 }
 
-function repeatedStaleCursorCases<
-  TClient,
-  TServer,
-  TPending,
-  TPushRequest,
-  TPushResponse,
-  TPullResponse,
-  TRemoteChange,
-  TCursor,
->(
-  kit: SyncConformanceKit<
-    TClient,
-    TServer,
-    TPending,
-    TPushRequest,
-    TPushResponse,
-    TPullResponse,
-    TRemoteChange,
-    TCursor
-  >,
-  fullResync: SyncConformanceFullResyncCallbacks<TClient, TServer, TCursor>,
+function repeatedStaleCursorCases<T extends SyncConformanceTypes>(
+  kit: SyncConformanceKit<T>,
+  fullResync: SyncConformanceFullResyncCallbacks<T['client'], T['server'], T['cursor']>,
 ): SyncConformanceTestCase[] {
   const { adapter, inScenario, pullAll, recoverFromStaleCursor } = kit;
   return [
@@ -357,27 +249,9 @@ function repeatedStaleCursorCases<
   ];
 }
 
-function multiPageResyncCases<
-  TClient,
-  TServer,
-  TPending,
-  TPushRequest,
-  TPushResponse,
-  TPullResponse,
-  TRemoteChange,
-  TCursor,
->(
-  kit: SyncConformanceKit<
-    TClient,
-    TServer,
-    TPending,
-    TPushRequest,
-    TPushResponse,
-    TPullResponse,
-    TRemoteChange,
-    TCursor
-  >,
-  fullResync: SyncConformanceFullResyncCallbacks<TClient, TServer, TCursor>,
+function multiPageResyncCases<T extends SyncConformanceTypes>(
+  kit: SyncConformanceKit<T>,
+  fullResync: SyncConformanceFullResyncCallbacks<T['client'], T['server'], T['cursor']>,
 ): SyncConformanceTestCase[] {
   const { adapter, inScenario, pullAll, recoverFromStaleCursor } = kit;
   return [

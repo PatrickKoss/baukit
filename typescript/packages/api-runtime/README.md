@@ -306,7 +306,7 @@ const consent = new AccountConsent({ analytics, fetch: runtime.fetch, storage, s
 await consent.follow(consentSubject(signedIn, profileId)); // on every sign-in change
 await consent.refresh(); // when the app returns to the foreground
 await consent.choose('granted');
-const { consent: state, notice } = consent.getSnapshot();
+const { consent: state, notice, loading } = consent.getSnapshot();
 ```
 
 `storage` is synchronous, like `localStorage`. `subscribe` and `getSnapshot` fit React's
@@ -318,6 +318,7 @@ const { consent: state, notice } = consent.getSnapshot();
 - After a policy change the app asks again and never resends the old answer.
 
 `notice` tells the UI why to say something: `policy_changed`, `global_privacy_control` or `not_saved`.
+`loading` is true until the first read of a signed-in account's choice ends. Show a loading text instead of `state` until then, and a retry that calls `refresh()` for `not_saved`.
 
 ## Base origin and path
 

@@ -134,6 +134,10 @@ for entry in plan["mutants"]:
     ends = time.monotonic() + entry.get("seconds", 0)
     while time.monotonic() < ends and os.getppid() == parent:
         time.sleep(0.05)
+    if os.getppid() != parent:
+        with open(os.environ["FAKE_CALLS"], "a") as calls:
+            calls.write("orphaned\\n")
+        sys.exit(70)
     with open(os.environ["FAKE_CALLS"], "a") as calls:
         calls.write(entry["name"] + "\\n")
     outcomes.append(
@@ -245,9 +249,11 @@ class DiffStepTest(unittest.TestCase):
             output, _ = process.communicate(timeout=120)
         return process.returncode, output
 
+    def calls(self) -> list[str]:
+        return (self.base / "calls").read_text().splitlines()
+
     def mutated(self) -> list[str]:
-        calls = (self.base / "calls").read_text().splitlines()
-        return [line.split()[2] for line in calls if line != "start"]
+        return [line.split()[2] for line in self.calls() if line != "start"]
 
     def server(self) -> list[str]:
         path = self.base / "server"
@@ -411,6 +417,8 @@ class DiffStepTest(unittest.TestCase):
                     process.send_signal(stop)
                     process.wait(60)
                 self.wait_for(lambda: self.server()[-1] == "removed")
+                if stop is signal.SIGKILL:
+                    self.wait_for(lambda: "orphaned" in self.calls())
 
     def test_a_product_without_the_strict_gate_gets_no_shared_server(self) -> None:
         (self.root / "scripts/quality-gate.sh").unlink()

@@ -1,8 +1,8 @@
 # @baukit/navigation
 
 Collapsible navigation for React DOM and React Native. Products supply routes,
-copy, icon renderers and tokens. The package imports no router, icon library or
-Tailwind code.
+copy, icon renderers and tokens. The package imports no icon library or Tailwind
+code, and only the `expo-router` entry imports a router.
 
 ## Entries
 
@@ -13,6 +13,9 @@ Tailwind code.
   It never imports React Native, including through `a11y-core`.
 - `@baukit/navigation/native` contains those components for React Native and
   React Native Web. Use `AppNavigation` as an Expo Router custom `tabBar`.
+- `@baukit/navigation/expo-router` contains `useGoBack`, `pressSection`,
+  `fullTabHistory` and `useWebHistorySnapshot` for Expo Router apps. It needs the
+  optional peer `expo-router`.
 - `@baukit/navigation/web.css` styles the DOM entry with `--bk-*` variables.
 
 ```tsx
@@ -53,6 +56,45 @@ The default route match compares paths and ignores query strings and hashes. It 
 matching href wins among children. Pass a custom matcher for route aliases,
 search parameters or hashes. A missing match selects nothing. `nextSectionHref`
 returns the first child for a missing match and wraps at the last child.
+
+## Back and scroll position
+
+`backOrReplace(navigation, fallback)` goes back when the app has history and opens
+`fallback` otherwise. Pass `browserNavigation()` on the web. It goes back only to a
+page of the same origin:
+
+```ts
+import { backOrReplace, browserNavigation, startScrollHistory } from '@baukit/navigation';
+
+backOrReplace(browserNavigation(), '/items');
+startScrollHistory();
+```
+
+`startScrollHistory()` is for an app that calls `history.pushState` itself. It opens a
+new page at the top and restores the window's position on Back and Forward. Both use the
+Navigation API. Without it, Back opens the fallback and the browser handles the scroll position.
+
+An Expo Router app uses the hook and sets up its tabs like this:
+
+```tsx
+import {
+  fullTabHistory,
+  pressSection,
+  useGoBack,
+  useWebHistorySnapshot,
+} from '@baukit/navigation/expo-router';
+
+const goBack = useGoBack('/library'); // in a detail screen
+
+<Tabs
+  backBehavior="fullHistory"
+  UNSTABLE_router={fullTabHistory}
+  tabBar={(tabs) => <TabBar onPress={(name) => pressSection(tabs, name)} />}
+/>;
+```
+
+Call `useWebHistorySnapshot()` once in the root layout. The navigation guide explains each
+setting.
 
 ## Untrusted routes
 
@@ -219,10 +261,10 @@ Products can override these selectors in plain CSS or Tailwind.
 ## Verification
 
 `pnpm test` runs model and DOM tests, native tests with React Native Testing
-Library and the React Native Jest preset, and checks the packed exports. Expo
-is not needed for these tests. `pnpm test:browser` runs Playwright through
+Library and the React Native Jest preset, and checks the packed exports. `pnpm test:browser` runs Playwright through
 Vitest in Chromium and WebKit at 320, 1023 and 1024 pixels, with short and normal
-heights. It checks geometry, 44-pixel targets, browser warnings and axe.
+heights. It checks geometry, 44-pixel targets, browser warnings and axe. It also
+opens a real Expo Router app and a React Router app in frames and walks their history.
 
 A profile can supply `subtitle` for a name or sync status. The expanded rail and
 profile menu display it below the label. The profile button includes both lines

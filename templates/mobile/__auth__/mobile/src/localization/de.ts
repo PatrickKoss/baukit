@@ -26,5 +26,8 @@ export const germanCatalog = {
     crashedDetail:
       'Die App hatte einen unerwarteten Fehler. Versuche es erneut, um diese Ansicht neu zu laden.',
     retry: 'Erneut versuchen',
+    profileFailed: 'Dein Konto wurde nicht geladen. Du bist weiterhin angemeldet.',
+    accountMismatch:
+      'Der Server hat für ein anderes Konto geantwortet. Melde dich ab und wieder an.',
   },
 } as const;

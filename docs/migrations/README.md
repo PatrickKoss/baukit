@@ -118,6 +118,9 @@ crates and packages your product uses.
     now sends those requests, so stub them. The script exits 69 on a kernel without the veth interface type.
 34. `baukit check security` requires a call of `assert_subject_erased` in a product with sign-in. Copy
     `backend/tests/subject_erasure.rs` and its `mod` line in `backend/tests/main.rs`, and seed your own tables.
+35. Back in the browser stays in the app, tabs keep their history, and three lint rules check it.
+    `browserNavigation()` takes a window with `navigation` instead of `history.length`. See
+    [back-navigation.md](back-navigation.md).
 
 ## Upgrading 0.44 to 0.45
 

@@ -18,15 +18,22 @@ export function backOrReplace<Route extends string>(
 
 /** The parts of `window` that `browserNavigation` uses. */
 export interface BrowserHistoryWindow {
-  readonly history: Pick<History, 'back' | 'length'>;
+  /** Missing in browsers without the Navigation API. */
+  readonly navigation?: Pick<Navigation, 'canGoBack'> | undefined;
+  readonly history: Pick<History, 'back'>;
   readonly location: Pick<Location, 'replace'>;
 }
 
+/**
+ * The browser history as `backOrReplace` takes it. `canGoBack` is true when the entry behind the
+ * current one is a page of this origin, so going back never leaves the app. It is false in a browser
+ * without the Navigation API, because `history.length` also counts other sites and forward entries.
+ */
 export function browserNavigation(
   browser: BrowserHistoryWindow = window,
 ): BackOrReplaceNavigation<string> {
   return {
-    canGoBack: () => browser.history.length > 1,
+    canGoBack: () => browser.navigation?.canGoBack === true,
     back: () => {
       browser.history.back();
     },

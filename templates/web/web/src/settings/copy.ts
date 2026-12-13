@@ -8,6 +8,7 @@ const english = {
   colors: COLOR_NAMES.en,
   analytics: {
     title: 'Usage analytics',
+    loading: 'Loading your choice…',
     state: {
       unknown: 'You have not chosen yet. The app sends no usage data.',
       granted: 'Usage analytics is on.',
@@ -29,6 +30,7 @@ const german = {
   colors: COLOR_NAMES.de,
   analytics: {
     title: 'Nutzungsanalyse',
+    loading: 'Deine Auswahl wird geladen…',
     state: {
       unknown: 'Du hast noch nicht gewählt. Die App sendet keine Nutzungsdaten.',
       granted: 'Die Nutzungsanalyse ist an.',

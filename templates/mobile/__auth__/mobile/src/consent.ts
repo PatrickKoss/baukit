@@ -25,12 +25,15 @@ export const loadAccountConsent = retryableOnce(async () => {
   return new AccountConsent({ analytics, fetch: apiFetch, storage, storageKey });
 });
 
-const LOADING: AccountConsentSnapshot = { consent: 'unknown', notice: undefined };
+const LOADING: AccountConsentSnapshot = { consent: 'unknown', notice: undefined, loading: true };
+const UNREAD: AccountConsentSnapshot = { consent: 'unknown', notice: 'not_saved', loading: false };
 const loadingSnapshot = (): AccountConsentSnapshot => LOADING;
 const subscribeToNothing = () => (): void => undefined;
 
 export interface AccountAnalyticsConsent extends AccountConsentSnapshot {
   readonly setConsent: (consent: ConsentState) => Promise<void>;
+  /** Reads the account's choice again. Missing while the profile has to load first. */
+  readonly refresh: (() => void) | undefined;
 }
 
 async function setConsent(consent: ConsentState): Promise<void> {
@@ -41,8 +44,9 @@ async function setConsent(consent: ConsentState): Promise<void> {
 export function useAccountConsent(
   signedIn: boolean,
   profileId: string | undefined,
+  profileFailed = false,
 ): AccountAnalyticsConsent {
-  const { latest: accountConsent } = useAsyncData(loadAccountConsent);
+  const { latest: accountConsent, state, reload } = useAsyncData(loadAccountConsent);
   useEffect(() => {
     void accountConsent?.follow(consentSubject(signedIn, profileId));
   }, [accountConsent, profileId, signedIn]);
@@ -58,5 +62,10 @@ export function useAccountConsent(
     accountConsent?.subscribe ?? subscribeToNothing,
     accountConsent?.getSnapshot ?? loadingSnapshot,
   );
-  return useMemo(() => ({ ...snapshot, setConsent }), [snapshot]);
+  const storageFailed = state.status === 'failed';
+  return useMemo(() => {
+    if (storageFailed) return { ...UNREAD, setConsent, refresh: reload };
+    if (profileFailed && snapshot.loading) return { ...UNREAD, setConsent, refresh: undefined };
+    return { ...snapshot, setConsent, refresh: () => void accountConsent?.refresh() };
+  }, [accountConsent, profileFailed, reload, snapshot, storageFailed]);
 }

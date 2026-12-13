@@ -175,7 +175,7 @@ export default function TodayScreen(): ReactElement {
       ? localData.state.partition
       : undefined;
   const data = useAuthenticatedItems(partition, localData.blockIdentityMismatch);
-  const { analytics, consent } = useAnalyticsConsent();
+  const { analytics, consent, loading } = useAnalyticsConsent();
   const viewedCount = data.user === undefined ? undefined : data.items.length;
 
   useEffect(() => {
@@ -198,7 +198,7 @@ export default function TodayScreen(): ReactElement {
           accent={theme.color.accentControl}
         />
 
-        {consent === 'unknown' ? (
+        {consent === 'unknown' && loading !== true ? (
           <View style={styles.settings}>
             <AnalyticsChoice />
           </View>

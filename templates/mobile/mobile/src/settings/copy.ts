@@ -11,6 +11,7 @@ export const englishSettings = {
   signOutFailed: 'Could not sign out. Try again.',
   analytics: {
     title: 'Usage analytics',
+    loading: 'Loading your choice…',
     state: {
       unknown: 'You have not chosen yet. The app sends no usage data.',
       granted: 'Usage analytics is on.',
@@ -18,6 +19,7 @@ export const englishSettings = {
     },
     allow: 'Allow',
     deny: 'Deny',
+    checkAgain: 'Check again',
     notice: {
       policy_changed: 'The privacy policy changed. Please choose again.',
       global_privacy_control:
@@ -36,6 +38,7 @@ export const germanSettings = {
   signOutFailed: 'Abmelden hat nicht geklappt. Versuche es erneut.',
   analytics: {
     title: 'Nutzungsanalyse',
+    loading: 'Deine Auswahl wird geladen…',
     state: {
       unknown: 'Du hast noch nicht gewählt. Die App sendet keine Nutzungsdaten.',
       granted: 'Die Nutzungsanalyse ist an.',
@@ -43,6 +46,7 @@ export const germanSettings = {
     },
     allow: 'Erlauben',
     deny: 'Ablehnen',
+    checkAgain: 'Erneut prüfen',
     notice: {
       policy_changed: 'Die Datenschutzerklärung hat sich geändert. Bitte wähle erneut.',
       global_privacy_control:

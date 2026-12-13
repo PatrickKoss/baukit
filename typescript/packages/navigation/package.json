@@ -36,6 +36,11 @@
       "import": "./dist/native.js",
       "default": "./dist/native.js"
     },
+    "./expo-router": {
+      "types": "./dist/expo-router.d.ts",
+      "import": "./dist/expo-router.js",
+      "default": "./dist/expo-router.js"
+    },
     "./web.css": {
       "types": "./dist/web.css.d.ts",
       "default": "./dist/web.css"
@@ -78,20 +83,31 @@
     "@types/react-dom": "19.3.0",
     "@react-native/jest-preset": "0.86.3",
     "@baukit/a11y-core": "workspace:*",
-    "@baukit/ui-tokens": "workspace:*"
+    "@baukit/ui-tokens": "workspace:*",
+    "expo": "57.0.33",
+    "expo-constants": "57.0.24",
+    "expo-linking": "57.0.14",
+    "expo-router": "57.0.31",
+    "react-native-safe-area-context": "5.7.0",
+    "react-native-screens": "4.26.2",
+    "react-router": "8.5.4"
   },
   "peerDependencies": {
     "react": "^19.2.0",
     "react-native": "^0.86.3",
     "react-dom": "^19.2.0",
     "@baukit/a11y-core": "^0.45.0",
-    "@baukit/ui-tokens": "^0.45.0"
+    "@baukit/ui-tokens": "^0.45.0",
+    "expo-router": "~57.0.31"
   },
   "peerDependenciesMeta": {
     "react-native": {
       "optional": true
     },
     "react-dom": {
+      "optional": true
+    },
+    "expo-router": {
       "optional": true
     }
   }

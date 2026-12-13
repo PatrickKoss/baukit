@@ -3,7 +3,7 @@ import type {
   SyncConformanceChange,
   SyncConformanceEntityRef,
   SyncConformanceFullResyncCallbacks,
-  SyncConformancePushResult,
+  SyncConformancePushWire,
   SyncConformanceRow,
   SyncConformanceScenario,
 } from './conformance.js';
@@ -226,21 +226,11 @@ class ScenarioTraces<TClient, TServer> {
   }
 }
 
-interface PushWire<TPending, TPushRequest, TPushResponse, TRemoteChange> {
-  encodePush(pending: readonly TPending[]): Promise<TPushRequest> | TPushRequest;
-  decodePush(
-    response: TPushResponse,
-    submitted: readonly TPending[],
-  ):
-    | Promise<SyncConformancePushResult<TPending, TRemoteChange>>
-    | SyncConformancePushResult<TPending, TRemoteChange>;
-}
-
 /** The request carries the change IDs, so the server side knows which edits it answers. */
 function traceWire<TPending, TPushRequest, TPushResponse, TRemoteChange>(
-  wire: PushWire<TPending, TPushRequest, TPushResponse, TRemoteChange>,
+  wire: SyncConformancePushWire<TPending, TPushRequest, TPushResponse, TRemoteChange>,
   ids: (pending: readonly TPending[]) => readonly string[],
-): PushWire<TPending, TracedPush<TPushRequest>, TPushResponse, TRemoteChange> {
+): SyncConformancePushWire<TPending, TracedPush<TPushRequest>, TPushResponse, TRemoteChange> {
   return {
     encodePush: async (pending) => ({
       wire: await wire.encodePush(pending),

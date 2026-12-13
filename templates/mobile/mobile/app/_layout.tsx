@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react';
 import { Stack } from 'expo-router';
+import { useWebHistorySnapshot } from '@baukit/navigation/expo-router';
 import { installNativeErrorHandlers } from '@baukit/telemetry-native';
 
 import { telemetry } from '../src/api';
@@ -20,6 +21,7 @@ export default function RootLayout(): ReactElement {
 
 function RootNavigator() {
   const { theme } = useTheme();
+  useWebHistorySnapshot();
   const screenOptions = {
     contentStyle: { backgroundColor: theme.color.background },
     headerStyle: { backgroundColor: theme.color.surface },

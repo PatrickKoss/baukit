@@ -53,12 +53,14 @@ ESLint runs the rules that need types or data flow. `@baukit/eslint-config` ship
 
 | Rule | Flags |
 |---|---|
+| `baukit/no-bare-router-back` | `router.back()` of Expo Router in a function that never asks `canGoBack`, in mobile apps only |
 | `baukit/no-cast-env` | `(process.env as Env).EXPO_PUBLIC_X`, in mobile apps only |
 | `baukit/no-catch-only-expect` | a test whose `expect` only runs when the code throws |
 | `baukit/no-deferred-set-state` | a state update that an effect puts in a microtask |
 | `baukit/no-discarded-error` | a `catch` that sets state or does nothing, without the error |
 | `baukit/no-empty-expect` | `expect(x)` without a matcher |
 | `baukit/no-error-message-text` | `error.message` as a text for users, in apps only |
+| `baukit/no-hidden-parameter-tab` | a `Tabs.Screen` with a parameter in its name and `href: null`, in mobile apps only |
 | `baukit/no-hook-result-prop` | a prop typed `ReturnType<typeof useX>` |
 | `baukit/no-local-type-guard` | a local copy of `isRecord` |
 | `baukit/no-missing-hermes-api` | a call to an API that Hermes lacks, such as `signal.throwIfAborted()`, `toSorted()` or `new Intl.PluralRules()`, without a test for it, in mobile apps only |
@@ -76,6 +78,7 @@ ESLint runs the rules that need types or data flow. `@baukit/eslint-config` ship
 | `baukit/secure-store-accessible` | a `setItem` or `setItemAsync` of `expo-secure-store` whose options do not name `keychainAccessible`, or the whole module handed to other code |
 | `baukit/secure-store-key` | a SecureStore key with a character other than letters, digits, `.`, `-` and `_`, in mobile apps only |
 | `baukit/stable-async-load` | a load function that is new on every render |
+| `baukit/tabs-back-behavior` | `Tabs` of Expo Router without `backBehavior`, in mobile apps only |
 | `baukit/typed-error-code` | `new Error('some_code')` and comparing `error.message` |
 
 The [package README](../typescript/packages/eslint-config/README.md) names the helper each rule points

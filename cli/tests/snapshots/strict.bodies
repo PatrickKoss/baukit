@@ -5737,6 +5737,54 @@ appId: ${APP_ID}
 - tapOn: Allow
 - assertVisible: Usage analytics is on.
 
+=== 1298 mobile/.maestro/navigation-back.json
+[
+  {
+    "name": "between two sections",
+    "start": "/",
+    "steps": [
+      { "press": "Workspace", "screen": "/workspace/items" },
+      { "press": "Today", "screen": "/" }
+    ],
+    "back": ["/workspace/items", "/"]
+  },
+  {
+    "name": "between two screens of a section",
+    "start": "/",
+    "steps": [
+      { "press": "Workspace", "screen": "/workspace/items" },
+      { "press": "Workspace", "screen": "/workspace/privacy" }
+    ],
+    "back": ["/workspace/items", "/"]
+  },
+  {
+    "name": "into a section on the screen that was open there",
+    "start": "/",
+    "steps": [
+      { "press": "Workspace", "screen": "/workspace/items" },
+      { "press": "Workspace", "screen": "/workspace/privacy" },
+      { "press": "Today", "screen": "/" },
+      { "press": "Workspace", "screen": "/workspace/privacy" }
+    ],
+    "back": ["/workspace/items", "/", "/workspace/items", "/"]
+  },
+  {
+    "name": "from a deep link to the first screen of its section",
+    "start": "/workspace/privacy",
+    "steps": [],
+    "back": ["/workspace/items"]
+  },
+  {
+    "name": "from the settings",
+    "start": "/",
+    "steps": [
+      { "press": "Workspace", "screen": "/workspace/items" },
+      { "press": "App settings", "screen": "/settings" }
+    ],
+    "back": ["/workspace/items", "/"]
+  }
+]
+
 === 189 mobile/.maestro/screens-skip.txt
 # Paths `pnpm run screens` leaves out of screens.yaml, one per line. List routes that only
 # redirect or finish a callback, such as an OAuth redirect, so no screen ever shows their marker.
@@ -5856,12 +5904,13 @@ qa-down:
 	@bash scripts/qa/android-env.sh stop
 	@bash scripts/qa/ios-env.sh stop
 
-=== 1454 mobile/app/(tabs)/_layout.tsx
+=== 1617 mobile/app/(tabs)/_layout.tsx
 import type { ReactElement } from 'react';
 import { Tabs } from 'expo-router';
 import { Text, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getNavigationLayout } from '@baukit/navigation';
+import { fullTabHistory } from '@baukit/navigation/expo-router';
 import { useTranslation } from 'react-i18next';
 
 import { NavigationBar } from '../../src/navigation-shell';
@@ -5874,8 +5923,11 @@ export default function TabLayout(): ReactElement {
   const insets = useSafeAreaInsets();
   return (
     <Tabs
-      tabBar={() => (
+      backBehavior="fullHistory"
+      UNSTABLE_router={fullTabHistory}
+      tabBar={(tabs) => (
         <NavigationBar
+          tabs={tabs}
           profile={{
             label: t('menu.settings'),
             initials: 'A',
@@ -5902,9 +5954,12 @@ export default function TabLayout(): ReactElement {
 === 80 mobile/app/(tabs)/settings.tsx
 export { SettingsScreen as default } from '../../src/settings/settings-screen';
 
-=== 199 mobile/app/(tabs)/workspace/_layout.tsx
+=== 265 mobile/app/(tabs)/workspace/_layout.tsx
 import type { ReactElement } from 'react';
 import { Stack } from 'expo-router';
+
+export const unstable_settings = { initialRouteName: 'items' };
+
 export default function WorkspaceLayout(): ReactElement {
   return <Stack screenOptions={{ headerShown: false }} />;
 }
@@ -5954,9 +6009,10 @@ export default function PrivacyScreen(): ReactElement {
 }
 const styles = StyleSheet.create({ screen: { flex: 1, gap: 16 } });
 
-=== 894 mobile/app/_layout.tsx
+=== 993 mobile/app/_layout.tsx
 import type { ReactElement } from 'react';
 import { Stack } from 'expo-router';
+import { useWebHistorySnapshot } from '@baukit/navigation/expo-router';
 import { installNativeErrorHandlers } from '@baukit/telemetry-native';
 
 import { telemetry } from '../src/api';
@@ -5977,6 +6033,7 @@ export default function RootLayout(): ReactElement {
 
 function RootNavigator() {
   const { theme } = useTheme();
+  useWebHistorySnapshot();
   const screenOptions = {
     contentStyle: { backgroundColor: theme.color.background },
     headerStyle: { backgroundColor: theme.color.surface },
@@ -6196,7 +6253,7 @@ config.resolver.blockList = [
 
 export default config;
 
-=== 3183 mobile/package.json
+=== 3295 mobile/package.json
 {
   "name": "snapshot-app-mobile",
   "version": "0.1.0",
@@ -6213,10 +6270,11 @@ export default config;
     "build:sw:check": "node scripts/build-sw.mjs --check",
     "routes": "expo customize tsconfig.json",
     "screens": "pnpm run routes && node scripts/screens-flow.mjs",
-    "typecheck": "pnpm run routes && node scripts/screens-flow.mjs --check && tsc --noEmit",
+    "back-flow": "node scripts/back-flow.mjs",
+    "typecheck": "pnpm run routes && node scripts/screens-flow.mjs --check && node scripts/back-flow.mjs --check && tsc --noEmit",
     "lint": "eslint . --max-warnings=0",
     "test": "jest --ci && pnpm run test:scripts",
-    "test:scripts": "node --test scripts/build-sw.test.mjs scripts/qa-build-flag.test.mjs scripts/variant-badge.test.mjs scripts/csp.test.mjs scripts/data-protection.test.mjs scripts/eslint-sensitive-data.test.mjs scripts/screens-flow.test.mjs",
+    "test:scripts": "node --test scripts/build-sw.test.mjs scripts/qa-build-flag.test.mjs scripts/variant-badge.test.mjs scripts/csp.test.mjs scripts/data-protection.test.mjs scripts/eslint-sensitive-data.test.mjs scripts/screens-flow.test.mjs scripts/back-flow.test.mjs",
     "test:coverage": "jest --ci --coverage"
   },
   "dependencies": {
@@ -6456,6 +6514,158 @@ set -euo pipefail
 [[ $# -gt 0 ]] || { echo "usage: android-java.sh <command> [args...]" >&2; exit 2; }
 export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }--enable-native-access=ALL-UNNAMED"
 exec "$@"
+
+=== 2641 mobile/scripts/back-flow.mjs
+import { readFile, writeFile } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
+
+const TABLE = new URL('../.maestro/navigation-back.json', import.meta.url);
+const FLOW = new URL('../.maestro/navigation-back.yaml', import.meta.url);
+const SETTLE_MS = 30_000;
+
+const pattern = (text) => JSON.stringify(text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'));
+
+const openScreen = (path) => `- runFlow:
+    file: shared/open-screen.yaml
+    env:
+      SCREEN: ${path}
+`;
+
+const expectScreen = (path) => `- extendedWaitUntil:
+    visible:
+      id: screen<${path}>
+    timeout: ${SETTLE_MS}
+`;
+
+const APP_IS_CLOSED = `- extendedWaitUntil:
+    notVisible:
+      id: screen<.*>
+    timeout: ${SETTLE_MS}
+`;
+
+const press = (names, path) =>
+  [names]
+    .flat()
+    .map((name) => `- tapOn: ${pattern(name)}\n`)
+    .join('') + expectScreen(path);
+
+function step({ press: names, open, screen }) {
+  if (names !== undefined) return press(names, screen);
+  if (open !== undefined)
+    return `${openScreen(open)}${open === screen ? '' : expectScreen(screen)}`;
+  throw new Error(`The step to ${screen} needs "press" or "open".`);
+}
+
+function visit({ start, steps }) {
+  return `- stopApp\n${openScreen(start)}${steps.map(step).join('')}`;
+}
+
+function rowSteps(row) {
+  const system = `# ${row.name}: Back of the system
+${visit(row)}${row.back.map((path) => `- back\n${expectScreen(path)}`).join('')}- back
+${APP_IS_CLOSED}`;
+  if (row.button === undefined) return system;
+  return `${system}# ${row.name}: Back of the app
+${visit(row)}${press(row.button.press, row.button.screen)}`;
+}
+
+/** Writes the Maestro flow that walks every row of `navigation-back.json`. */
+export function backFlow(rows) {
+  if (rows.length === 0) throw new Error('navigation-back.json has no rows.');
+  const indent = (text) => text.replace(/^(?=.)/gm, '      ');
+  return `# @generated by \`pnpm run back-flow\` from navigation-back.json.
+appId: \${APP_ID}
+---
+- launchApp:
+    clearState: true
+- runFlow: shared/sign-in.yaml
+- runFlow:
+    when:
+      platform: Android
+    commands:
+${indent(rows.map(rowSteps).join(''))}`;
+}
+
+async function main(check) {
+  const flow = backFlow(JSON.parse(await readFile(TABLE, 'utf8')));
+  if (!check) {
+    await writeFile(FLOW, flow, 'utf8');
+    return;
+  }
+  const committed = await readFile(FLOW, 'utf8').catch(() => '');
+  if (committed === flow) return;
+  console.error(
+    '.maestro/navigation-back.yaml does not match navigation-back.json. Run `pnpm run back-flow`.',
+  );
+  process.exitCode = 1;
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  await main(process.argv.includes('--check'));
+}
+
+=== 2001 mobile/scripts/back-flow.test.mjs
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { backFlow } from './back-flow.mjs';
+
+const ROW = {
+  name: 'from a detail',
+  start: '/',
+  steps: [{ press: 'Items (2)', screen: '/items' }],
+  back: ['/'],
+};
+
+const linesOf = (flow) => flow.split('\n').map((line) => line.trim());
+
+test('each row starts the app again, walks its steps and goes back until the app closes', () => {
+  const lines = linesOf(backFlow([ROW]));
+  const walk = lines
+    .slice(lines.indexOf('- stopApp'))
+    .filter((line) => /^- |^id: |Visible/.test(line));
+  assert.deepEqual(walk, [
+    '- stopApp',
+    '- runFlow:',
+    '- tapOn: "Items \\\\(2\\\\)"',
+    '- extendedWaitUntil:',
+    'id: screen</items>',
+    '- back',
+    '- extendedWaitUntil:',
+    'id: screen</>',
+    '- back',
+    '- extendedWaitUntil:',
+    'notVisible:',
+    'id: screen<.*>',
+  ]);
+});
+
+test('a row with a button of the app walks its steps a second time and presses it', () => {
+  const flow = backFlow([{ ...ROW, button: { press: 'All items', screen: '/' } }]);
+  assert.equal(flow.split('- stopApp').length, 3);
+  assert.match(
+    flow,
+    /- tapOn: "All items"\n\s+- extendedWaitUntil:\n\s+visible:\n\s+id: screen<\/>/,
+  );
+});
+
+test('a step presses each control on the way to its screen', () => {
+  const steps = [{ press: ['Profile', 'App settings'], screen: '/settings' }];
+  assert.match(
+    backFlow([{ ...ROW, steps }]),
+    /- tapOn: "Profile"\n\s+- tapOn: "App settings"\n\s+- extendedWaitUntil:\n\s+visible:\n\s+id: screen<\/settings>/,
+  );
+});
+
+test('a step opens a link in the running app', () => {
+  const flow = backFlow([{ ...ROW, steps: [{ open: '/items/7', screen: '/items/7' }] }]);
+  assert.match(flow, /SCREEN: \/\n[\s\S]*SCREEN: \/items\/7\n/);
+});
+
+test('a table without rows and a step without an action are errors', () => {
+  assert.throws(() => backFlow([]), /no rows/);
+  assert.throws(() => backFlow([{ ...ROW, steps: [{ screen: '/items' }] }]), /"press" or "open"/);
+});
 
 === 3115 mobile/scripts/build-sw.mjs
 #!/usr/bin/env node
@@ -8678,129 +8888,100 @@ export async function initializeI18n(rawPreference: unknown = 'system'): Promise
   }
 }
 
-=== 3602 mobile/src/navigation-shell.tsx
-import type { ReactElement } from 'react';
-import { Text, useWindowDimensions } from 'react-native';
-import { usePathname, useRouter } from 'expo-router';
-import {
-  AppNavigation,
-  SectionPicker,
-  type NavigationIcon,
-  type NavigationIconState,
-  type NavigationTheme,
-} from '@baukit/navigation/native';
-import type { NavigationItem, NavigationProfile } from '@baukit/navigation';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { AppRoute } from './routes';
-import { useTheme } from './theme';
-import { useTranslation } from 'react-i18next';
-import { accentTint } from '@baukit/ui-tokens';
+=== 3233 mobile/src/navigation-back.test.tsx
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { BackHandler, Platform, Text } from 'react-native';
+import { ExpoRoot, Stack, router, usePathname, type Href } from 'expo-router';
+import type { ComponentType } from 'react';
 
-function NavigationGlyph({
-  active,
-  size,
-  glyph,
-}: NavigationIconState & { readonly glyph: string }) {
-  const { theme } = useTheme();
-  return (
-    <Text
-      style={{
-        fontSize: size,
-        color: active ? theme.color.accentText : theme.color.text,
-      }}
-    >
-      {glyph}
-    </Text>
-  );
-}
-const homeIcon: NavigationIcon = (state) => <NavigationGlyph {...state} glyph="⌂" />;
-const itemsIcon: NavigationIcon = (state) => <NavigationGlyph {...state} glyph="☷" />;
-function useNavigationItems() {
-  const { t } = useTranslation('navigation');
-  const workspace: NavigationItem<AppRoute, NavigationIcon> = {
-    id: 'workspace',
-    label: t('workspace'),
-    href: '/workspace/items',
-    icon: itemsIcon,
-    children: [
-      { id: 'items', label: t('items'), href: '/workspace/items' },
-      { id: 'privacy', label: t('privacy'), href: '/workspace/privacy' },
-    ],
-  };
-  const items: readonly NavigationItem<AppRoute, NavigationIcon>[] = [
-    { id: 'home', label: t('today'), href: '/', icon: homeIcon },
-    workspace,
-  ];
-  const labels = {
-    label: t('primary'),
-    collapseLabel: t('collapse'),
-    expandLabel: t('expand'),
-    closeLabel: t('close'),
-  };
-  return { items, workspace, labels };
+import rows from '../.maestro/navigation-back.json';
+import TabLayout from '../app/(tabs)/_layout';
+import * as workspace from '../app/(tabs)/workspace/_layout';
+import { initializeI18n } from './localization/i18n';
+
+jest.mock('./theme', () => {
+  const theme = jest.requireActual<typeof import('./theme')>('./theme');
+  return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
+});
+
+interface Step {
+  /** The control to press, or each one in order when the first opens a menu. */
+  readonly press?: string | readonly string[];
+  readonly open?: string;
+  readonly screen: string;
 }
 
-function useNavigationTheme(): NavigationTheme {
-  const { theme } = useTheme();
-  return {
-    background: theme.color.surface,
-    text: theme.color.text,
-    muted: theme.color.muted,
-    danger: theme.color.error,
-    activeBackground: accentTint(theme.color.accent, theme.color.surface),
-    activeText: theme.color.accentText,
-    ancestorText: theme.color.accentText,
-    border: theme.color.border,
-    focus: theme.color.focus,
-    spacing: theme.space.small,
-    radius: theme.radius.button,
+type BackListener = Parameters<typeof BackHandler.addEventListener>[1];
+
+const Path = () => <Text testID="path">{usePathname()}</Text>;
+
+const modules: Record<string, object & { readonly default: ComponentType }> = {
+  './_layout.tsx': { default: () => <Stack /> },
+  './(tabs)/_layout.tsx': { default: TabLayout },
+  './(tabs)/index.tsx': { default: Path },
+  './(tabs)/workspace/_layout.tsx': workspace,
+  './(tabs)/workspace/items.tsx': { default: Path },
+  './(tabs)/workspace/privacy.tsx': { default: Path },
+  './(tabs)/settings.tsx': { default: Path },
+};
+const context = Object.assign((id: string) => modules[id], {
+  keys: () => Object.keys(modules),
+  resolve: (id: string) => id,
+  id: 'app',
+});
+
+async function expectScreen(path: string): Promise<void> {
+  await waitFor(() => {
+    expect(screen.getByTestId('path')).toHaveTextContent(path);
+  });
+}
+
+async function take({ press, open, screen: path }: Step): Promise<void> {
+  if (press === undefined) {
+    await act(() => {
+      router.navigate((open ?? path) as Href);
+    });
+  } else {
+    for (const name of [press].flat()) {
+      await fireEvent.press(screen.getByRole(/^(?:link|button|menuitem)$/, { name }));
+    }
+  }
+  await expectScreen(path);
+}
+
+/** Stands in for the Back button of Android. The newest listener decides first. */
+function installBackButton(): () => Promise<boolean> {
+  const event = { type: 'hardwareBackPress', timeStamp: 0 };
+  const listeners = new Set<BackListener>();
+  jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_event, listener) => {
+    listeners.add(listener);
+    return { remove: () => listeners.delete(listener) };
+  });
+  return async () => {
+    let handled = false;
+    await act(() => {
+      handled = [...listeners].reverse().some((listener) => listener(event) === true);
+    });
+    return handled;
   };
 }
-export function NavigationBar({
-  profile,
-}: {
-  readonly profile?: NavigationProfile<AppRoute>;
-}): ReactElement {
-  const { items, labels } = useNavigationItems();
-  const router = useRouter();
-  const pathname = usePathname();
-  const theme = useNavigationTheme();
-  const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
-  return (
-    <AppNavigation
-      {...labels}
-      items={items}
-      pathname={pathname}
-      onNavigate={(href, options) => {
-        if (options?.replace === true) router.replace(href);
-        else router.navigate(href);
-      }}
-      theme={theme}
-      insets={insets}
-      width={width}
-      {...(profile === undefined ? {} : { profile })}
-    />
-  );
-}
-export function WorkspacePicker(): ReactElement {
-  const { workspace, labels } = useNavigationItems();
-  const router = useRouter();
-  const pathname = usePathname();
-  const theme = useNavigationTheme();
-  return (
-    <SectionPicker
-      item={workspace}
-      closeLabel={labels.closeLabel}
-      pathname={pathname}
-      onNavigate={(href, options) => {
-        if (options?.replace === true) router.replace(href);
-        else router.navigate(href);
-      }}
-      theme={theme}
-    />
-  );
-}
+
+beforeEach(async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
+  await initializeI18n('en');
+});
+
+it.each(rows)('goes back $name', async ({ start, steps, back }) => {
+  const pressBack = installBackButton();
+  await render(<ExpoRoot context={context} location={start} />);
+  await expectScreen(start);
+  for (const step of steps) await take(step);
+  for (const path of back) {
+    expect(await pressBack()).toBe(true);
+    await expectScreen(path);
+  }
+  expect(await pressBack()).toBe(false);
+});
 
 === 2114 mobile/src/privacy-manifest.test.ts
 import { globSync, readFileSync } from 'node:fs';
@@ -9084,7 +9265,7 @@ export const COLOR_NAMES = {
   },
 } as const satisfies Record<string, Record<AccentPresetId, string>>;
 
-=== 1860 mobile/src/settings/analytics-choice.tsx
+=== 2182 mobile/src/settings/analytics-choice.tsx
 import type { ReactElement } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useAsyncAction } from '@baukit/async/react';
@@ -9096,20 +9277,26 @@ import { useTheme } from '../theme';
 
 /** Allows or denies usage analytics. The settings show it always, Today until the first choice. */
 export function AnalyticsChoice(): ReactElement {
-  const { consent, notice, setConsent } = useAnalyticsConsent();
+  const { consent, loading = false, notice, refresh, setConsent } = useAnalyticsConsent();
   const { t } = useTranslation('settings');
   const { theme } = useTheme();
   const saving = useAsyncAction(setConsent);
+  const unread = consent === 'unknown' && notice === 'not_saved';
   const text = { color: theme.color.muted, lineHeight: 21 };
   return (
     <View style={styles.content}>
       <Text style={[styles.title, { color: theme.color.text }]}>{t('analytics.title')}</Text>
-      <Text style={text}>{t(`analytics.state.${consent}`)}</Text>
+      {unread ? null : (
+        <Text style={text}>{t(loading ? 'analytics.loading' : `analytics.state.${consent}`)}</Text>
+      )}
       {notice === undefined ? null : (
         <Text accessibilityLiveRegion="polite" style={text}>
           {t(`analytics.notice.${notice}`)}
         </Text>
       )}
+      {notice === 'not_saved' && refresh !== undefined ? (
+        <ActionButton label={t('analytics.checkAgain')} onPress={refresh} secondary />
+      ) : null}
       {saving.state.status === 'failed' ? (
         <Text accessibilityLiveRegion="assertive" style={[text, { color: theme.color.error }]}>
           {t('saveFailed')}
@@ -9272,7 +9459,7 @@ function createStyles(theme: AppTheme) {
   });
 }
 
-=== 1919 mobile/src/settings/copy.ts
+=== 2069 mobile/src/settings/copy.ts
 import { SETTINGS_LABELS } from '@baukit/preferences-core/settings';
 
 import { COLOR_NAMES } from './accent-presets';
@@ -9286,6 +9473,7 @@ export const englishSettings = {
   signOutFailed: 'Could not sign out. Try again.',
   analytics: {
     title: 'Usage analytics',
+    loading: 'Loading your choice…',
     state: {
       unknown: 'You have not chosen yet. The app sends no usage data.',
       granted: 'Usage analytics is on.',
@@ -9293,6 +9481,7 @@ export const englishSettings = {
     },
     allow: 'Allow',
     deny: 'Deny',
+    checkAgain: 'Check again',
     notice: {
       policy_changed: 'The privacy policy changed. Please choose again.',
       global_privacy_control:
@@ -9311,6 +9500,7 @@ export const germanSettings = {
   signOutFailed: 'Abmelden hat nicht geklappt. Versuche es erneut.',
   analytics: {
     title: 'Nutzungsanalyse',
+    loading: 'Deine Auswahl wird geladen…',
     state: {
       unknown: 'Du hast noch nicht gewählt. Die App sendet keine Nutzungsdaten.',
       granted: 'Die Nutzungsanalyse ist an.',
@@ -9318,6 +9508,7 @@ export const germanSettings = {
     },
     allow: 'Erlauben',
     deny: 'Ablehnen',
+    checkAgain: 'Erneut prüfen',
     notice: {
       policy_changed: 'Die Datenschutzerklärung hat sich geändert. Bitte wähle erneut.',
       global_privacy_control:
@@ -12342,6 +12533,48 @@ const apiStubs: Plugin = {
 
 export default mergeConfig(base, defineConfig({ plugins: [apiStubs] }));
 
+=== 1084 web/e2e/navigation-back.json
+[
+  {
+    "name": "between two sections",
+    "start": "/",
+    "steps": [
+      { "press": "App settings", "screen": "/?page=settings" },
+      { "press": "Home", "screen": "/" }
+    ],
+    "back": ["/?page=settings", "/"]
+  },
+  {
+    "name": "between two screens of a section after a reload",
+    "start": "/",
+    "steps": [
+      { "open": "/#items-title", "screen": "/#items-title" },
+      { "open": "/#privacy-title", "screen": "/#privacy-title" }
+    ],
+    "reload": true,
+    "back": ["/#items-title", "/"]
+  },
+  {
+    "name": "from a detail that a link opened",
+    "start": "/#items-title",
+    "steps": [
+      {
+        "open": "/?item=3f2a1b0c-4d5e-4f60-8a91-2b3c4d5e6f70",
+        "screen": "/?item=3f2a1b0c-4d5e-4f60-8a91-2b3c4d5e6f70"
+      }
+    ],
+    "back": ["/#items-title"],
+    "button": { "press": "Back to items", "screen": "/#items-title" }
+  },
+  {
+    "name": "from a detail as the first page",
+    "start": "/?item=3f2a1b0c-4d5e-4f60-8a91-2b3c4d5e6f70",
+    "steps": [],
+    "back": [],
+    "button": { "press": "Back to items", "screen": "/" }
+  }
+]
+
 === 2416 web/e2e/playwright.config.ts
 import { defineConfig, devices } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
@@ -12987,11 +13220,13 @@ test.describe('overlay dismissal', () => {
   }
 });
 
-=== 2216 web/e2e/tests/qa-route-state.spec.ts
+=== 3079 web/e2e/tests/qa-route-state.spec.ts
 import { expect, test } from '@playwright/test';
 
 import { qaConfig } from '../qa.config';
 import { openRoute, stubApi } from './qa';
+
+const RUNTIME_CONFIG_PATH = '/runtime-config.json';
 
 /**
  * A deep link that cannot resolve must land in a contextual state with a way
@@ -13020,7 +13255,21 @@ test.describe('route state', () => {
     });
   }
 
-  for (const route of qaConfig.routes) {
+  for (const route of qaConfig.routes.filter(({ loadsNothing }) => loadsNothing !== undefined)) {
+    test(`${route.name} shows its settled state without waiting for the API`, async ({ page }) => {
+      await page.route('**/*', async (call) => {
+        const request = call.request();
+        const startsTheApp = new URL(request.url()).pathname === RUNTIME_CONFIG_PATH;
+        if (!startsTheApp && ['fetch', 'xhr'].includes(request.resourceType())) return;
+        await call.fallback();
+      });
+      await openRoute(page, route.path, route.authenticated);
+      await expect(page.getByRole('heading', { name: route.heading, level: 1 })).toBeVisible();
+      await expect(page.getByText('Loading', { exact: false })).toHaveCount(0);
+    });
+  }
+
+  for (const route of qaConfig.routes.filter(({ loadsNothing }) => loadsNothing === undefined)) {
     test(`${route.name} withholds its settled state until the first load resolves`, async ({
       page,
     }) => {
@@ -13753,7 +14002,7 @@ exec docker run --rm --init --ipc=host --network none --platform linux/amd64 \
   node node_modules/@playwright/test/cli.js test \
   --config e2e/playwright.screenshots.config.ts --update-snapshots="$mode"
 
-=== 3002 web/src/App.tsx
+=== 3070 web/src/App.tsx
 import type { ReactElement } from 'react';
 import { queryOptions, useQuery } from '@tanstack/react-query';
 import { useAriaHiddenInert } from '@baukit/a11y-core/web';
@@ -13775,11 +14024,12 @@ const itemsQuery = queryOptions({ queryKey: ['items'], queryFn: () => listItems(
 
 export function App(): ReactElement {
   useAriaHiddenInert();
-  const items = useQuery(itemsQuery);
   const { consent, choose } = useConsent();
   const [search, refreshSearch] = useLocationSearch();
-  useItemsViewedEvent(items.data, consent);
   const searchParams = new URLSearchParams(search);
+  const settingsOpen = searchParams.get('page') === SETTINGS_PAGE;
+  const items = useQuery({ ...itemsQuery, enabled: !settingsOpen });
+  useItemsViewedEvent(items.data, consent);
   const { menu } = settingsCopy[useLanguage()];
   const navigation = (
     <NavigationShell
@@ -13801,7 +14051,7 @@ export function App(): ReactElement {
       }}
     />
   );
-  if (searchParams.get('page') === SETTINGS_PAGE) {
+  if (settingsOpen) {
     return (
       <>
         {navigation}
@@ -14649,10 +14899,11 @@ export function RuntimeConfigFailure(): ReactElement {
   );
 }
 
-=== 1026 web/src/bootstrap.tsx
+=== 1107 web/src/bootstrap.tsx
 import { StrictMode } from 'react';
 import type { Root } from 'react-dom/client';
 import { QueryClientProvider } from '@tanstack/react-query';
+import { startScrollHistory } from '@baukit/navigation';
 import { AppErrorBoundary, installWebErrorHandlers } from '@baukit/telemetry-web';
 
 import { App } from './App';
@@ -14665,6 +14916,7 @@ import { createAppQueryClient } from './query-client';
 /** Renders the app. `main.tsx` imports this only after the runtime config loaded. */
 export function renderApp(root: Root): void {
   installWebErrorHandlers(telemetry);
+  startScrollHistory();
   const queryClient = createAppQueryClient();
   root.render(
     <StrictMode>
@@ -15482,7 +15734,7 @@ export function ChoiceGroup<T extends string>({
   );
 }
 
-=== 1626 web/src/settings/copy.ts
+=== 1711 web/src/settings/copy.ts
 import { SETTINGS_LABELS } from '@baukit/preferences-core/settings';
 
 import type { Language } from '../localization/language';
@@ -15493,6 +15745,7 @@ const english = {
   colors: COLOR_NAMES.en,
   analytics: {
     title: 'Usage analytics',
+    loading: 'Loading your choice…',
     state: {
       unknown: 'You have not chosen yet. The app sends no usage data.',
       granted: 'Usage analytics is on.',
@@ -15514,6 +15767,7 @@ const german = {
   colors: COLOR_NAMES.de,
   analytics: {
     title: 'Nutzungsanalyse',
+    loading: 'Deine Auswahl wird geladen…',
     state: {
       unknown: 'Du hast noch nicht gewählt. Die App sendet keine Nutzungsdaten.',
       granted: 'Die Nutzungsanalyse ist an.',

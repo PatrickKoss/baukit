@@ -32,3 +32,10 @@ export function hasTanstackRouteRules(rules) {
     isDeepStrictEqual(rules[rule]?.slice(1), [options]),
   );
 }
+
+/** The rules that keep Back working in an Expo Router app. */
+export const expoRouterRules = {
+  'baukit/no-bare-router-back': 'error',
+  'baukit/no-hidden-parameter-tab': 'error',
+  'baukit/tabs-back-behavior': 'error',
+};

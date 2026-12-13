@@ -256,6 +256,49 @@ it('shows the analytics choice of the account in the settings, without sign out'
   expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
 });
 
+it('shows no analytics choice in the settings until the server answered', async () => {
+  window.history.replaceState(null, '', '/?page=settings');
+  let answer: (response: Response) => void = () => undefined;
+  mocks.apiFetch.mockReturnValue(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
+  await renderProfile('profile-loading-choice');
+  expect(screen.getByText('Usage analytics: Loading your choice…')).toBeTruthy();
+  expect(screen.queryByText(/You have not chosen yet/u)).toBeNull();
+
+  act(() => {
+    answer(
+      Response.json({ policyVersion: '1', purposes: ['analytics'], exempt: [], consents: [] }),
+    );
+  });
+  expect(await screen.findByText(/You have not chosen yet/u)).toBeTruthy();
+  expect(mocks.listItems).not.toHaveBeenCalled();
+});
+
+it('offers a retry in the settings when the account cannot be loaded', async () => {
+  window.history.replaceState(null, '', '/?page=settings');
+  mocks.currentUser.mockRejectedValueOnce(new Error('upstream detail'));
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <App />
+    </QueryClientProvider>,
+  );
+  const retry = await screen.findByRole('button', { name: 'Retry' });
+  expect(screen.getByText('We could not confirm your choice with the server.')).toBeTruthy();
+  expect(screen.queryByText(/Loading|You have not chosen yet/u)).toBeNull();
+
+  mocks.currentUser.mockResolvedValue({ id: 'late-settings', subject: 'late-subject' });
+  mocks.apiFetch.mockResolvedValue(
+    Response.json({ policyVersion: '1', purposes: ['analytics'], exempt: [], consents: [] }),
+  );
+  fireEvent.click(retry);
+
+  expect(await screen.findByText(/You have not chosen yet/u)).toBeTruthy();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
 it('shows a failed sign out on the settings page', async () => {
   window.history.replaceState(null, '', '/?page=settings');
   mocks.signOut.mockRejectedValueOnce(new Error('offline'));

@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- Breaking: `browserNavigation()` goes back only to a page of the app. It reads the Navigation API of
+  the window it gets, not `history.length`. Without that API it opens the fallback.
+- The new entry `@baukit/navigation/expo-router` has `useGoBack(fallback)`, `pressSection`,
+  `fullTabHistory`, which corrects `router.replace` between tabs with `backBehavior="fullHistory"`, and
+  `useWebHistorySnapshot`, which keeps the first page of a visit when browser Back returns to it.
+- `startScrollHistory()` opens a new page at the top and restores the position on Back and Forward in an
+  app that writes `history.pushState` itself.
+
 ## 0.45.0
 
 ### Minor Changes

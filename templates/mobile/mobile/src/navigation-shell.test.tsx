@@ -1,6 +1,7 @@
 {% raw %}import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { Platform } from 'react-native';
 import { usePathname, useRouter } from 'expo-router';
+import type { SectionTabs } from '@baukit/navigation/expo-router';
 import * as navigation from '@baukit/navigation/native';
 import { NavigationBar, WorkspacePicker } from './navigation-shell';
 import { createTheme } from './theme';
@@ -22,6 +23,20 @@ jest.mock('./theme', () => {
 });
 const navigate = jest.fn();
 const replace = jest.fn();
+const openTab = jest.fn();
+const tabs: SectionTabs = {
+  navigation: {
+    emit: jest.fn(() => ({ defaultPrevented: false })),
+    navigate: openTab,
+  },
+  state: {
+    index: 1,
+    routes: [
+      { key: 'index-1', name: 'index' },
+      { key: 'workspace-2', name: 'workspace' },
+    ],
+  },
+};
 beforeEach(async () => {
   await initializeI18n('en');
   jest.mocked(useRouter).mockReturnValue({
@@ -37,7 +52,9 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 it('rotates the current compact section and keeps the profile last', async () => {
-  await render(<NavigationBar profile={{ label: 'Profile', initials: 'A', href: '/' }} />);
+  await render(
+    <NavigationBar tabs={tabs} profile={{ label: 'Profile', initials: 'A', href: '/' }} />,
+  );
   expect(screen.getByText('☷', { includeHiddenElements: true })).toHaveStyle({
     color: lightTheme.color.accentText,
   });
@@ -54,6 +71,15 @@ it('rotates the current compact section and keeps the profile last', async () =>
   expect(navigate).toHaveBeenCalledWith('/workspace/privacy');
   const links = screen.getAllByRole('link');
   expect(links.at(-1)).toBe(screen.getByRole('link', { name: 'Profile' }));
+});
+it('opens another compact section as the user left it', async () => {
+  await render(<NavigationBar tabs={tabs} />);
+  await fireEvent.press(screen.getByRole('link', { name: 'Today' }), {
+    nativeEvent: {},
+    preventDefault: jest.fn(),
+  });
+  expect(openTab).toHaveBeenCalledWith({ name: 'index', params: undefined, merge: true });
+  expect(navigate).not.toHaveBeenCalled();
 });
 it.each([false, true])(
   'applies section picker replacement=%s after closing on Android',
@@ -99,7 +125,7 @@ it('renders German navigation and menu controls from the catalog', async () => {
   await initializeI18n('de');
   await render(
     <>
-      <NavigationBar />
+      <NavigationBar tabs={tabs} />
       <WorkspacePicker />
     </>,
   );
@@ -115,6 +141,7 @@ it('renders German navigation and menu controls from the catalog', async () => {
 it('uses the semantic danger token for destructive profile actions', async () => {
   await render(
     <NavigationBar
+      tabs={tabs}
       profile={{
         label: 'Account',
         initials: 'A',

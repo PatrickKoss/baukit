@@ -1,5 +1,5 @@
 import type { SyncConformanceTestCase } from './conformance.js';
-import type { SyncConformanceKit } from './conformance-kit.js';
+import type { SyncConformanceKit, SyncConformanceTypes } from './conformance-kit.js';
 import {
   assert,
   change,
@@ -9,26 +9,8 @@ import {
   tombstone,
 } from './conformance-support.js';
 
-export function convergenceCases<
-  TClient,
-  TServer,
-  TPending,
-  TPushRequest,
-  TPushResponse,
-  TPullResponse,
-  TRemoteChange,
-  TCursor,
->(
-  kit: SyncConformanceKit<
-    TClient,
-    TServer,
-    TPending,
-    TPushRequest,
-    TPushResponse,
-    TPullResponse,
-    TRemoteChange,
-    TCursor
-  >,
+export function convergenceCases<T extends SyncConformanceTypes>(
+  kit: SyncConformanceKit<T>,
 ): SyncConformanceTestCase[] {
   const { adapter, inScenario, assertPendingState, push, pullAll } = kit;
   return [
@@ -83,26 +65,8 @@ export function convergenceCases<
   ];
 }
 
-function lateAnswerCases<
-  TClient,
-  TServer,
-  TPending,
-  TPushRequest,
-  TPushResponse,
-  TPullResponse,
-  TRemoteChange,
-  TCursor,
->(
-  kit: SyncConformanceKit<
-    TClient,
-    TServer,
-    TPending,
-    TPushRequest,
-    TPushResponse,
-    TPullResponse,
-    TRemoteChange,
-    TCursor
-  >,
+function lateAnswerCases<T extends SyncConformanceTypes>(
+  kit: SyncConformanceKit<T>,
 ): SyncConformanceTestCase[] {
   const { adapter, inScenario, fetchPage, submit, push, pullAll } = kit;
   return [

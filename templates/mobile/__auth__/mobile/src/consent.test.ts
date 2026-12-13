@@ -213,3 +213,48 @@ it('does not send the choice of one account for the next', async () => {
   expect(sentDecisions()).toEqual([]);
   expect(result.current.consent).toBe('unknown');
 });
+
+it('is loading until the account and its choice were read', async () => {
+  const { result, rerender } = await renderConsent(undefined);
+  expect(result.current.loading).toBe(false);
+
+  let answer: () => void = () => undefined;
+  mockFetch.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        answer = () => {
+          resolve(respond());
+        };
+      }),
+  );
+  await rerender({ id: ALICE });
+  expect(result.current.loading).toBe(true);
+  answer();
+  await settle();
+  expect(result.current).toMatchObject({ loading: false, notice: undefined });
+});
+
+it('reads the choice again after the server could not be reached', async () => {
+  mockServer.offline = true;
+  const { result } = await renderConsent(ALICE);
+  expect(result.current).toMatchObject({ loading: false, notice: 'not_saved' });
+
+  mockServer.offline = false;
+  serverRecord('granted');
+  await act(() => {
+    result.current.refresh?.();
+  });
+  await settle();
+  expect(result.current).toMatchObject({ consent: 'granted', notice: undefined });
+});
+
+it('stops loading when the profile of the account did not load', async () => {
+  const { result } = await renderHook(() => useAccountConsent(true, undefined, true));
+  await settle();
+  expect(result.current).toMatchObject({
+    consent: 'unknown',
+    loading: false,
+    notice: 'not_saved',
+    refresh: undefined,
+  });
+});

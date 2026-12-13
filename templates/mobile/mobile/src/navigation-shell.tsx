@@ -8,7 +8,13 @@ import {
   type NavigationIconState,
   type NavigationTheme,
 } from '@baukit/navigation/native';
-import type { NavigationItem, NavigationProfile } from '@baukit/navigation';
+import {
+  getNavigationLayout,
+  resolveActiveNavigation,
+  type NavigationItem,
+  type NavigationProfile,
+} from '@baukit/navigation';
+import { pressSection, type SectionTabs } from '@baukit/navigation/expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { AppRoute } from './routes';
 import { useTheme } from './theme';
@@ -34,6 +40,7 @@ function NavigationGlyph({
 }
 const homeIcon: NavigationIcon = (state) => <NavigationGlyph {...state} glyph="⌂" />;
 const itemsIcon: NavigationIcon = (state) => <NavigationGlyph {...state} glyph="☷" />;
+/** The `id` of each item is the name of its route in `app/(tabs)`. */
 function useNavigationItems() {
   const { t } = useTranslation('navigation');
   const workspace: NavigationItem<AppRoute, NavigationIcon> = {
@@ -47,7 +54,7 @@ function useNavigationItems() {
     ],
   };
   const items: readonly NavigationItem<AppRoute, NavigationIcon>[] = [
-    { id: 'home', label: t('today'), href: '/', icon: homeIcon },
+    { id: 'index', label: t('today'), href: '/', icon: homeIcon },
     workspace,
   ];
   const labels = {
@@ -76,8 +83,10 @@ function useNavigationTheme(): NavigationTheme {
   };
 }
 export function NavigationBar({
+  tabs,
   profile,
 }: {
+  readonly tabs: SectionTabs;
   readonly profile?: NavigationProfile<AppRoute>;
 }): ReactElement {
   const { items, labels } = useNavigationItems();
@@ -86,6 +95,13 @@ export function NavigationBar({
   const theme = useNavigationTheme();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
+  const openItem = resolveActiveNavigation(items, pathname).item;
+  const open = (href: AppRoute) => {
+    const { item } = resolveActiveNavigation(items, href);
+    const isOtherSection = item !== null && item !== openItem;
+    if (isOtherSection && getNavigationLayout(width) === 'bar') pressSection(tabs, item.id);
+    else router.navigate(href);
+  };
   return (
     <AppNavigation
       {...labels}
@@ -93,7 +109,7 @@ export function NavigationBar({
       pathname={pathname}
       onNavigate={(href, options) => {
         if (options?.replace === true) router.replace(href);
-        else router.navigate(href);
+        else open(href);
       }}
       theme={theme}
       insets={insets}

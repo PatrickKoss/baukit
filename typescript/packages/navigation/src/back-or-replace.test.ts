@@ -30,10 +30,25 @@ describe('backOrReplace', () => {
   });
 
   it.each([
-    { length: 1, back: 0, replaced: 1 },
-    { length: 2, back: 1, replaced: 0 },
-  ])('reads a browser history of length $length', ({ length, back, replaced }) => {
-    const browser = { history: { length, back: vi.fn() }, location: { replace: vi.fn() } };
+    {
+      title: 'an entry of the app behind it',
+      navigation: { canGoBack: true },
+      back: 1,
+      replaced: 0,
+    },
+    {
+      title: 'no entry of the app behind it',
+      navigation: { canGoBack: false },
+      back: 0,
+      replaced: 1,
+    },
+    { title: 'no Navigation API', navigation: undefined, back: 0, replaced: 1 },
+  ])('reads a browser with $title', ({ navigation: api, back, replaced }) => {
+    const browser = {
+      navigation: api,
+      history: { length: 5, back: vi.fn() },
+      location: { replace: vi.fn() },
+    };
     backOrReplace(browserNavigation(browser), '/');
 
     expect(browser.history.back).toHaveBeenCalledTimes(back);

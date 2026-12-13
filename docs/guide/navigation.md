@@ -57,7 +57,54 @@ A screen reached by a deep link has no history behind it. If its back control on
 
 The fallback is the screen's semantic parent. A detail screen falls back to its list, a nested form to the flow that owns it. Give each call site its own fallback.
 
-`backOrReplace(navigation, fallback)` from `@baukit/navigation` does both. On the web, pass `browserNavigation()`, which reads `history.length > 1`, calls `history.back()` and calls `location.replace()`. On mobile, pass the result of Expo Router's `useRouter()`. `e2e/tests/qa-route-state.spec.ts` loads deep links cold and requires a recovery control on screen.
+`backOrReplace(navigation, fallback)` from `@baukit/navigation` does both. On the web, pass `browserNavigation()`. It goes back only when the entry behind the page belongs to the app, so a user who came from a search engine stays in the app. It asks the browser's Navigation API. A browser without it gets the fallback, because `history.length` also counts other sites and forward entries. `e2e/tests/qa-route-state.spec.ts` loads deep links cold and requires a recovery control on screen.
+
+In an Expo Router app, call `useGoBack(fallback)` from `@baukit/navigation/expo-router`. It returns the action for the back control and works on Android, iOS and the web, also after a reload. `baukit/no-bare-router-back` reports a `router.back()` without a fallback.
+
+## Back in an Expo Router app
+
+Back shows the screens in the order the user saw them. These settings from the mobile template do that:
+
+- `Tabs` sets `backBehavior="fullHistory"`. Without it, Back on any tab opens the first tab. `baukit/tabs-back-behavior` requires the prop. Set it to another value when a section has a fixed parent.
+- `Tabs` sets `UNSTABLE_router={fullTabHistory}` from `@baukit/navigation/expo-router`. Expo Router removes the wrong entry from the tab history on `router.replace` between tabs. Use it only with `fullHistory`.
+- The root layout calls `useWebHistorySnapshot()`. Expo Router saves the first page of a visit before its screens exist, so browser Back built that page again without the text the user had typed. The hook saves it again once the screens are there.
+- The tab bar calls `pressSection(tabs, name)` for another section. That section opens on the screen the user left. `tabs` is the argument of `tabBar`, and `name` is the route below the tab layout. The template uses the route name as the `id` of each navigation item.
+- The layout of a nested `Stack` exports `unstable_settings = { initialRouteName }`. Back from a deep link into the section then shows its first screen.
+- A route with a parameter belongs into a `Stack`, not into `Tabs` with `href: null`. A tab exists once, so the second item replaces the first one, and Back skips it. `baukit/no-hidden-parameter-tab` reports it.
+
+The hook reads a module inside Expo Router. `expo-router.browser.test.tsx` in the package runs it against a real route tree in Chromium and WebKit. The peer range accepts only the Expo Router minor version that the test covers.
+
+## Scroll position
+
+An app that writes `history.pushState` itself calls `startScrollHistory()` from `@baukit/navigation` once at startup, as `src/bootstrap.tsx` of the web template does. A new page opens at the top. Back and Forward return to the old position, also after a reload. Use `history.replaceState` for filters, so the list keeps its position.
+
+It scrolls the window, not an inner element. A router with its own scroll restoration, such as TanStack Router's `scrollRestoration`, does not need it.
+
+## Check the way back
+
+Each app has one table, `navigation-back.json`. The web app keeps it in `web/e2e/`, the mobile app in `mobile/.maestro/`. A row is one visit:
+
+```json
+{
+  "name": "from a detail that a link opened",
+  "start": "/items",
+  "steps": [
+    { "press": "First item", "screen": "/items/1" },
+    { "open": "/items/2", "screen": "/items/2" }
+  ],
+  "back": ["/items/1", "/items"],
+  "button": { "press": "Back to items", "screen": "/items" }
+}
+```
+
+`press` is the visible name of a link or button, or a list of names to press in order when a menu opens first. A section with children only unfolds in the rail, so reach its screens with `open` when the row runs on wide screens too. `open` loads an address as a link from another app does. `back` lists every screen that Back shows, up to the first one. `button` names the app's own Back control on the last screen and the screen it opens.
+
+To add a row:
+
+1. Add the object to the table. Cover tab to tab, list to detail, a link into another section, a screen two levels deep and a cold deep link.
+2. Web: run `pnpm run test:e2e`. `e2e/tests/qa-back.spec.ts` walks each row in Chromium and WebKit with Back and then Forward, and compares address, headings and scroll position. `"reload": true` reloads the last screen first. `"field": "Note"` types into the field with that label on the first screen and expects the text after Back.
+3. Mobile: run `pnpm run back-flow`, which writes `.maestro/navigation-back.yaml`, and commit both files. `pnpm run typecheck` fails when they differ. On Android the flow presses the system's Back button for each entry, then once more, and expects the app to close. iOS has no such button and skips the rows.
+4. Mobile: `src/navigation-back.test.tsx` walks the same rows through the real tab layouts in Jest. Add a new route to its `modules`.
 
 ## Reduced motion
 
