@@ -1,12 +1,12 @@
-import sys
+import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
 
-SCRIPTS = Path(__file__).resolve().parent
-sys.path.insert(0, str(SCRIPTS))
-
-import gate_compiler  # noqa: E402 -- the module lives beside this test, not on the default path
+SCRIPT = Path(__file__).resolve().parent / "gate_compiler.py"
+SPEC = importlib.util.spec_from_file_location("gate_compiler", SCRIPT)
+gate_compiler = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(gate_compiler)
 
 
 def settings(**gate):
