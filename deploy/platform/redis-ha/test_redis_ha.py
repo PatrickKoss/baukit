@@ -4,9 +4,11 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
 
@@ -273,6 +275,7 @@ RELOAD_STUB = textwrap.dedent(
     printf 'auth=%s args=%s\\n' "${REDISCLI_AUTH:-}" "$*" >>"$STUB_DIR/cli.log"
     cp "$REDIS_ACL_FILE" "$STUB_DIR/loaded.$call"
     [ ! -f "$STUB_DIR/change.$call" ] || cat "$STUB_DIR/change.$call" >>"$REDIS_ACL_DIR/users.acl"
+    [ ! -f "$STUB_DIR/renew.$call" ] || echo renewed >>"$REDIS_TLS_DIR/tls.crt"
     reply="$STUB_DIR/reply.$call"
     [ -f "$reply" ] || reply="$STUB_DIR/reply"
     cat "$reply"
@@ -285,7 +288,7 @@ REJECTED = (
 )
 
 
-class AclReloadTest(unittest.TestCase):
+class ReloadScript(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -301,6 +304,7 @@ class AclReloadTest(unittest.TestCase):
         self.token.write_text(TOKEN)
         (self.stub_dir / "reply").write_text("OK\n")
         self.rejected = REJECTED.replace("ACL_FILE", str(self.acl_file))
+        self.extra_env: dict[str, str] = {}
 
     def reload(self, polls: int, retry_seconds: int = 3600) -> subprocess.CompletedProcess[str]:
         env = {
@@ -314,6 +318,7 @@ class AclReloadTest(unittest.TestCase):
             "ACL_POLL_SECONDS": "0",
             "ACL_RETRY_SECONDS": str(retry_seconds),
             "ACL_POLL_LIMIT": str(polls),
+            **self.extra_env,
         }
         return process_runner.run_process(
             ["sh", str(SCRIPT), "acl-reload"],
@@ -327,6 +332,8 @@ class AclReloadTest(unittest.TestCase):
         log = self.stub_dir / "cli.log"
         return log.read_text().splitlines() if log.exists() else []
 
+
+class AclReloadTest(ReloadScript):
     def test_unchanged_file_is_loaded_once_as_the_reload_user(self) -> None:
         result = self.reload(polls=3)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -382,6 +389,367 @@ class AclReloadTest(unittest.TestCase):
         result = self.reload(polls=3)
         self.assertEqual(len(self.calls()), 3)
         self.assertEqual(result.stderr.count("retrying"), 1, result.stderr)
+
+
+def write_tls_files(directory: Path, content: str) -> None:
+    directory.mkdir(exist_ok=True)
+    for name in ("tls.crt", "tls.key", "ca.crt"):
+        (directory / name).write_text(f"{name} {content}")
+
+
+PEER_STUB = textwrap.dedent(
+    """\
+    #!/bin/sh
+    printf '%s\\n' "$*" >>"$STUB_DIR/cli.log"
+    exit 1
+    """
+)
+
+
+class TlsConfigTest(RedisHaScript, unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tls_dir = Path(tmp.name) / "tls"
+        write_tls_files(self.tls_dir, "v1")
+        self.socket = str(self.tls_dir / "redis.sock")
+        self.env = {
+            "REDIS_TLS_DIR": str(self.tls_dir),
+            "REDIS_SOCKET": self.socket,
+            "SENTINEL_SOCKET": str(self.tls_dir / "sentinel.sock"),
+            "TLS_POLL_SECONDS": "0.1",
+        }
+
+    def server_args(self, extra_env: dict[str, str]) -> list[str]:
+        result = self.decide("redis-1", {}, mode="server", extra_env=extra_env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return re.findall(r"(?m)^arg (.*)$", result.stdout)
+
+    def test_server_replaces_the_plain_port_and_maps_the_client_cn_to_the_acl_user(self) -> None:
+        args = self.server_args(self.env)
+        for option, value in {
+            "--port": "0",
+            "--tls-port": "6379",
+            "--tls-cert-file": f"{self.tls_dir}/tls.crt",
+            "--tls-key-file": f"{self.tls_dir}/tls.key",
+            "--tls-ca-cert-file": f"{self.tls_dir}/ca.crt",
+            "--tls-auth-clients": "optional",
+            "--tls-auth-clients-user": "CN",
+            "--tls-replication": "yes",
+            "--unixsocket": self.socket,
+        }.items():
+            self.assertEqual(args[args.index(option) + 1], value)
+
+    def test_server_without_a_certificate_stays_on_plain_tcp(self) -> None:
+        args = self.server_args({})
+        self.assertEqual([arg for arg in args if "tls" in arg or arg == "--port"], [])
+
+    def test_sentinel_serves_tls_and_reaches_redis_over_tls(self) -> None:
+        result = self.decide(
+            "redis-0", {1: f"{fqdn(1)}\n6379\n"}, mode="sentinel", extra_env=self.env
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        for line in (
+            "port 0",
+            "tls-port 26379",
+            f"unixsocket {self.tls_dir}/sentinel.sock",
+            f"tls-ca-cert-file {self.tls_dir}/ca.crt",
+            "tls-auth-clients optional",
+            "tls-replication yes",
+            f"sentinel monitor mymaster {fqdn(1)} 6379 2",
+        ):
+            self.assertIn(line, lines)
+
+    def test_peer_sentinels_are_asked_over_tls_and_local_redis_over_its_socket(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stubs = Path(tmp)
+            (stubs / "redis-cli").write_text(PEER_STUB)
+            (stubs / "redis-sentinel").write_text("#!/bin/sh\n")
+            for stub in stubs.iterdir():
+                stub.chmod(0o755)
+            env = {
+                **os.environ,
+                **self.env,
+                "PATH": f"{stubs}:{os.environ['PATH']}",
+                "STUB_DIR": str(stubs),
+                "POD_NAME": "redis-1",
+                "RETRY_SECONDS": "0",
+                "LOCAL_WAIT_ATTEMPTS": "1",
+                "SENTINEL_CONF": str(stubs / "sentinel.conf"),
+            }
+            result = process_runner.run_process(
+                ["sh", str(SCRIPT), "sentinel"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            local, *peers = (stubs / "cli.log").read_text().splitlines()
+        self.assertTrue(local.startswith(f"-s {self.socket} "), local)
+        self.assertEqual(len(peers), 2)
+        for peer in peers:
+            self.assertIn(f"-p 26379 --raw --tls --cacert {self.tls_dir}/ca.crt", peer)
+
+
+class TlsReloadTest(ReloadScript):
+    def setUp(self) -> None:
+        super().setUp()
+        self.tls_dir = self.stub_dir / "tls"
+        write_tls_files(self.tls_dir, "v1")
+        self.socket = str(self.stub_dir / "redis.sock")
+        self.accepted = self.stub_dir / "accepted"
+        self.extra_env = {
+            "REDIS_TLS_DIR": str(self.tls_dir),
+            "REDIS_SOCKET": self.socket,
+            "REDIS_TLS_ACCEPTED_FILE": str(self.accepted),
+        }
+
+    def config_sets(self) -> list[str]:
+        return [call for call in self.calls() if "CONFIG SET" in call]
+
+    def test_certificate_is_reread_in_one_config_set_over_the_socket(self) -> None:
+        result = self.reload(polls=3)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.config_sets()), 1, self.calls())
+        call = self.config_sets()[0]
+        self.assertTrue(call.startswith(f"auth={TOKEN} args=-s {self.socket} "), call)
+        self.assertTrue(
+            call.endswith(
+                f"--user baukit-acl-reload CONFIG SET tls-cert-file {self.tls_dir}/tls.crt "
+                f"tls-key-file {self.tls_dir}/tls.key tls-ca-cert-file {self.tls_dir}/ca.crt"
+            ),
+            call,
+        )
+        self.assertIn("loaded the server certificate", result.stderr)
+
+    def test_files_swapped_during_the_load_count_only_after_the_next_one(self) -> None:
+        (self.stub_dir / "renew.2").touch()
+        result = self.reload(polls=4)
+        self.assertEqual(len(self.config_sets()), 2, result.stderr)
+        self.assertEqual(result.stderr.count("loaded the server certificate"), 1, result.stderr)
+        files = b"".join(
+            (self.tls_dir / name).read_bytes() for name in ("tls.crt", "tls.key", "ca.crt")
+        )
+        self.assertEqual(self.accepted.read_text().strip(), hashlib.sha256(files).hexdigest())
+
+    def test_rejected_certificate_is_logged_once_and_retried_on_every_poll(self) -> None:
+        (self.stub_dir / "reply.2").write_text("ERR Unable to update TLS configuration\n")
+        (self.stub_dir / "reply.3").write_text("ERR Unable to update TLS configuration\n")
+        result = self.reload(polls=5)
+        self.assertEqual(len(self.config_sets()), 3, self.calls())
+        self.assertEqual(result.stderr.count("server certificate not loaded"), 1, result.stderr)
+        self.assertEqual(result.stderr.count("loaded the server certificate"), 1, result.stderr)
+
+    def test_reload_user_may_also_set_config(self) -> None:
+        self.reload(polls=1)
+        last = (self.stub_dir / "loaded.1").read_text().splitlines()[-1]
+        self.assertTrue(last.endswith(" resetchannels -@all +acl|load +config|set"), last)
+
+
+SENTINEL_STUB = textwrap.dedent(
+    """\
+    #!/bin/sh
+    echo "start $(cat "$REDIS_TLS_DIR/tls.crt")" >>"$STUB_DIR/sentinel.log"
+    echo "sentinel known-sentinel" >>"$1"
+    trap 'echo stop >>"$STUB_DIR/sentinel.log"; exit 7' TERM
+    i=0
+    while [ ! -f "$STUB_DIR/crash" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+    exit 9
+    """
+)
+LOCAL_REDIS_STUB = textwrap.dedent(
+    """\
+    #!/bin/sh
+    case "$*" in
+      *"ACL LOAD"*) echo OK ;;
+      *"CONFIG SET"*)
+        files="$(cat "$REDIS_TLS_DIR/tls.key")"
+        answer=OK
+        case "$files" in *broken*) answer="ERR Unable to update TLS configuration" ;; esac
+        [ ! -f "$STUB_DIR/redis-down" ] || answer="Could not connect to Redis"
+        echo "$answer"
+        echo "$files: $answer" >>"$STUB_DIR/config-set.log"
+        ;;
+      *) exit 1 ;;
+    esac
+    """
+)
+BROKEN_ANSWER = "tls.key broken: ERR Unable to update TLS configuration"
+WAIT_SECONDS = 20
+SEVERAL_POLLS = 8
+
+
+class SentinelCertificateTest(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.stub_dir = Path(tmp.name)
+        self.tls_dir = self.stub_dir / "tls"
+        self.mount("v1")
+        self.conf = self.stub_dir / "sentinel.conf"
+        (self.stub_dir / "users.acl").write_text("user default on nopass -@all +ping\n")
+        (self.stub_dir / "token").write_text(TOKEN)
+        for name, body in {
+            "redis-cli": LOCAL_REDIS_STUB,
+            "redis-sentinel": SENTINEL_STUB,
+        }.items():
+            (self.stub_dir / name).write_text(body)
+            (self.stub_dir / name).chmod(0o755)
+
+    def mount(self, content: str) -> None:
+        """Swaps all three files at once, as the kubelet does."""
+        write_tls_files(self.stub_dir / content, content)
+        staged = self.stub_dir / "staged"
+        staged.symlink_to(content)
+        staged.replace(self.tls_dir)
+
+    def start(self, mode: str, extra_env: dict[str, str]) -> subprocess.Popen[bytes]:
+        env = {
+            **os.environ,
+            "PATH": f"{self.stub_dir}:{os.environ['PATH']}",
+            "STUB_DIR": str(self.stub_dir),
+            "POD_NAME": "redis-1",
+            "REDIS_TLS_DIR": str(self.tls_dir),
+            "REDIS_TLS_ACCEPTED_FILE": str(self.stub_dir / "accepted"),
+            **extra_env,
+        }
+        script = process_runner.start_process(
+            ["sh", str(SCRIPT), mode], env=env, stderr=subprocess.DEVNULL
+        )
+        self.addCleanup(self.stop, script)
+        return script
+
+    def start_sentinel(self, restart_step_seconds: int = 0) -> subprocess.Popen[bytes]:
+        script = self.start(
+            "sentinel",
+            {
+                "SENTINEL_CONF": str(self.conf),
+                "RETRY_SECONDS": "0",
+                "LOCAL_WAIT_ATTEMPTS": "1",
+                "TLS_POLL_SECONDS": "0.1",
+                "SENTINEL_RESTART_STEP_SECONDS": str(restart_step_seconds),
+            },
+        )
+        self.wait_for_log(["start tls.crt v1"])
+        return script
+
+    def start_sidecar(self) -> subprocess.Popen[bytes]:
+        return self.start(
+            "acl-reload",
+            {
+                "REDIS_ACL_DIR": str(self.stub_dir),
+                "REDIS_ACL_FILE": str(self.stub_dir / "loaded.acl"),
+                "REDIS_ACL_RELOAD_TOKEN": str(self.stub_dir / "token"),
+                "ACL_POLL_SECONDS": "0.1",
+            },
+        )
+
+    def stop(self, script: subprocess.Popen[bytes]) -> None:
+        script.terminate()
+        script.wait(WAIT_SECONDS)
+
+    def lines(self, name: str) -> list[str]:
+        log = self.stub_dir / name
+        return log.read_text().splitlines() if log.exists() else []
+
+    def wait_for_log(self, expected: list[str]) -> None:
+        deadline = time.monotonic() + WAIT_SECONDS
+        while time.monotonic() < deadline and self.lines("sentinel.log") != expected:
+            time.sleep(0.05)
+        self.assertEqual(self.lines("sentinel.log"), expected)
+
+    def wait_for_answers(self, answer: str, count: int = 1) -> None:
+        seen = self.lines("config-set.log").count(answer)
+        deadline = time.monotonic() + WAIT_SECONDS
+        while time.monotonic() < deadline:
+            if self.lines("config-set.log").count(answer) >= seen + count:
+                return
+            time.sleep(0.05)
+        self.fail(f"{answer!r} not seen {count} times: {self.lines('config-set.log')}")
+
+    def assert_stays(self, expected: list[str], seconds: float = 1) -> None:
+        time.sleep(seconds)
+        self.assertEqual(self.lines("sentinel.log"), expected)
+
+    def test_new_certificate_restarts_sentinel_on_the_config_it_rewrote(self) -> None:
+        script = self.start_sentinel()
+        self.start_sidecar()
+        self.mount("v2")
+        self.wait_for_log(["start tls.crt v1", "stop", "start tls.crt v2"])
+        conf = self.conf.read_text()
+        self.assertEqual(conf.count("sentinel known-sentinel"), 2, conf)
+        self.assertIsNone(script.poll())
+
+    def test_rejected_files_leave_sentinel_running_until_a_good_secret_restarts_it_once(
+        self,
+    ) -> None:
+        self.start_sentinel()
+        self.start_sidecar()
+        self.mount("broken")
+        self.wait_for_answers(BROKEN_ANSWER, SEVERAL_POLLS)
+        self.assertEqual(self.lines("sentinel.log"), ["start tls.crt v1"])
+        self.mount("v2")
+        restarted = ["start tls.crt v1", "stop", "start tls.crt v2"]
+        self.wait_for_log(restarted)
+        self.assert_stays(restarted)
+
+    def test_sentinel_waits_while_no_sidecar_has_reported_the_files(self) -> None:
+        self.start_sentinel()
+        self.mount("v2")
+        self.assert_stays(["start tls.crt v1"])
+        self.start_sidecar()
+        self.wait_for_log(["start tls.crt v1", "stop", "start tls.crt v2"])
+
+    def test_restarted_sidecar_does_not_report_rejected_files(self) -> None:
+        self.start_sentinel()
+        self.stop(self.start_sidecar_that_loaded("v1"))
+        self.mount("broken")
+        self.start_sidecar()
+        self.wait_for_answers(BROKEN_ANSWER, SEVERAL_POLLS)
+        self.assertEqual(self.lines("sentinel.log"), ["start tls.crt v1"])
+        self.mount("v2")
+        self.wait_for_log(["start tls.crt v1", "stop", "start tls.crt v2"])
+
+    def start_sidecar_that_loaded(self, content: str) -> subprocess.Popen[bytes]:
+        sidecar = self.start_sidecar()
+        self.wait_for_answers(f"tls.key {content}: OK")
+        return sidecar
+
+    def test_sentinel_waits_while_redis_restarts(self) -> None:
+        self.start_sentinel()
+        self.start_sidecar_that_loaded("v1")
+        down = self.stub_dir / "redis-down"
+        down.touch()
+        self.mount("v2")
+        self.wait_for_answers("tls.key v2: Could not connect to Redis", SEVERAL_POLLS)
+        self.assertEqual(self.lines("sentinel.log"), ["start tls.crt v1"])
+        down.unlink()
+        self.wait_for_log(["start tls.crt v1", "stop", "start tls.crt v2"])
+
+    def test_files_that_break_during_the_pause_of_the_ordinal_cancel_the_restart(self) -> None:
+        pause_seconds = 3
+        self.start_sentinel(restart_step_seconds=pause_seconds)
+        self.start_sidecar_that_loaded("v1")
+        self.mount("v2")
+        self.wait_for_answers("tls.key v2: OK")
+        time.sleep(0.5)
+        self.mount("broken")
+        self.assert_stays(["start tls.crt v1"], pause_seconds + 1)
+        self.mount("v3")
+        self.wait_for_log(["start tls.crt v1", "stop", "start tls.crt v3"])
+
+    def test_termination_reaches_sentinel(self) -> None:
+        script = self.start_sentinel()
+        script.send_signal(signal.SIGTERM)
+        self.assertEqual(script.wait(WAIT_SECONDS), 7)
+        self.wait_for_log(["start tls.crt v1", "stop"])
+
+    def test_a_sentinel_that_dies_ends_the_container(self) -> None:
+        script = self.start_sentinel()
+        (self.stub_dir / "crash").touch()
+        self.assertEqual(script.wait(WAIT_SECONDS), 9)
 
 
 class ExporterPasswordTest(unittest.TestCase):

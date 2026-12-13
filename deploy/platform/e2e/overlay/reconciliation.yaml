@@ -183,6 +183,25 @@ spec:
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
+  name: e2e-redis-ca
+  namespace: flux-system
+spec:
+  serviceAccountName: kustomize-controller
+  dependsOn:
+    - name: e2e-cert-manager
+  interval: 10m
+  retryInterval: 30s
+  timeout: 10m
+  path: ./deploy/platform/redis-ca
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: baukit
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
   name: e2e-redis
   namespace: flux-system
 spec:

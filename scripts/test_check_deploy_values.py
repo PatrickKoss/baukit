@@ -189,6 +189,23 @@ class DeployValuesTest(unittest.TestCase):
         )
         self.assertIn("['demo-app', 'demo-testing-extra']", stderr)
 
+    def test_shared_redis_url_may_come_from_a_mapped_key(self) -> None:
+        for key, status in (("url", 0), ("other", 1)):
+            with self.subTest(key=key), tempfile.TemporaryDirectory() as directory:
+                root = shared_redis_product(Path(directory), SHARED_REDIS_ENVIRONMENT)
+                component = root / "deploy/gitops/backing/redis-shared"
+                write(
+                    component / "redis-secret.yaml",
+                    REDIS_SECRET.replace("DEMO__RATE_LIMIT__REDIS_URL", "url"),
+                )
+                write(
+                    component / "kustomization.yaml",
+                    REDIS_SHARED_COMPONENT
+                    + "          items:\n"
+                    + f"            - {{key: {key}, path: DEMO__RATE_LIMIT__REDIS_URL}}\n",
+                )
+                self.assertEqual(run_main(root)[0], status)
+
     def test_values_the_chart_schema_rejects_fail(self) -> None:
         environment = ENVIRONMENT + "      unknownKey: true\n"
         with tempfile.TemporaryDirectory() as directory:

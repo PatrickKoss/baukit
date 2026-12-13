@@ -103,6 +103,49 @@ class SecretFilesTest(unittest.TestCase):
                 self.assertEqual([v["name"] for v in spec["volumes"]], ["tmp"])
                 self.assertNotIn("MINIMAL_API_SECRETS_DIR", env(own(spec, process)))
 
+    CLIENT_CERTIFICATE = (
+        "config.existingSecretRefs[0].name=runtime",
+        "config.existingSecretRefs[1].name=redis-client",
+        "config.existingSecretRefs[1].items[0].key=tls\\.crt",
+        "config.existingSecretRefs[1].items[0].path=MINIMAL_API__LOGIN__CERT",
+        "config.existingSecretRefs[1].items[1].key=ca\\.crt",
+        "config.existingSecretRefs[1].items[1].path=redis-ca.crt",
+    )
+
+    def test_items_map_secret_keys_to_file_names_in_every_process(self) -> None:
+        found = pods(*self.CLIENT_CERTIFICATE)
+        self.assertEqual(set(found), {"api", "worker", "migrate", "seed"})
+        for process, spec in found.items():
+            with self.subTest(process=process):
+                self.assertEqual(
+                    secret_sources(spec),
+                    [
+                        {"name": "runtime"},
+                        {
+                            "name": "redis-client",
+                            "items": [
+                                {"key": "tls.crt", "path": "MINIMAL_API__LOGIN__CERT"},
+                                {"key": "ca.crt", "path": "redis-ca.crt"},
+                            ],
+                        },
+                    ],
+                )
+
+    def test_items_fail_with_env_delivery(self) -> None:
+        with self.assertRaisesRegex(AssertionError, "redis-client has items"):
+            pods(*self.CLIENT_CERTIFICATE, "config.secretDelivery=env")
+
+    def test_the_schema_refuses_incomplete_items_and_paths_outside_the_directory(self) -> None:
+        entry = "config.existingSecretRefs[0]"
+        for item in (
+            ("items[0].key=tls\\.crt",),
+            ("items[0].key=tls\\.crt", "items[0].path=../escape"),
+            ("items[0].key=tls\\.crt", "items[0].path=nested/file"),
+            ("items[0].key=tls\\.crt", "items[0].path=a", "items[0].mode=420"),
+        ):
+            with self.subTest(item=item), self.assertRaisesRegex(AssertionError, "schema"):
+                pods(f"{entry}.name=redis-client", *(f"{entry}.{part}" for part in item))
+
     def test_an_unknown_delivery_fails(self) -> None:
         with self.assertRaises(AssertionError):
             containers("config.secretDelivery=vault")

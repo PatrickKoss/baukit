@@ -59,6 +59,24 @@ For `product: minimal-api`, the chart normalizes the configuration prefix to `MI
 
 A process reads its environment once, so with `env` a changed secret needs a restart. With `files` the kubelet updates the volume, and a process that runs `baukit_runtime::reload_secrets` uses the new value of each `LiveSecret` field within the kubelet's sync period plus ten seconds. Other settings still need a restart. A file that did not exist at startup has no effect until a restart either, so keep optional keys such as the previous receiver secret in the Secret at all times and give them the current value outside a rotation. The kubelet never updates a `subPath` mount. The chart mounts no secret with one, so do not add a `subPath` for a secret in `*.volumeMounts`.
 
+A Secret that another controller writes has its own key names. cert-manager always writes `tls.crt`, `tls.key` and `ca.crt`. Map them with `items`:
+
+```yaml
+config:
+  existingSecretRefs:
+    - name: shop-runtime
+    - name: redis-client
+      items:
+        - key: tls.crt
+          path: SHOP__RATE_LIMIT__REDIS_CREDENTIALS__CERT
+        - key: tls.key
+          path: SHOP__RATE_LIMIT__REDIS_CREDENTIALS__KEY
+        - key: ca.crt
+          path: redis-ca.crt
+```
+
+A `path` that is a full variable name becomes that setting. The loader ignores any other file, and a setting that takes a file name can point at it, such as `config.overrides.RATE_LIMIT__REDIS_CA_FILE: /etc/baukit/secrets/redis-ca.crt`. The kubelet updates mapped files after a renewal like the others. Kubernetes rejects a Deployment that maps two keys to one `path`. Every process of the release that gets secrets mounts the files.
+
 Set `config.secretDelivery: env` while one of these is true:
 
 - An image the environment pins was built with a `baukit-config` that does not read `<PREFIX>_SECRETS_DIR`. It would start without its secrets. Set `env` in the overlay of that environment until it runs the new image.
@@ -145,6 +163,7 @@ Most CNIs can apply the pod-selected CoreDNS rule. K3s installations may enforce
 | `config.overrides` | `{}` | Non-secret config suffix/value map rendered with the `<APP>__` prefix. |
 | `config.secretDelivery` | `files` | `files` mounts secrets and sets `<PREFIX>_SECRETS_DIR`. `env` passes them as environment variables, which a process cannot reload. |
 | `config.existingSecretRefs` | `[]` | Existing Secrets whose keys are full variable names, with required `name` and optional `optional`. |
+| `config.existingSecretRefs[].items` | unset | Maps Secret keys to file names in `/etc/baukit/secrets`, as `key` and `path`. Only the listed keys are mounted. Needs `config.secretDelivery: files`. |
 | `dataKeys.rootKeySecretRef.name` | `""` | Existing Secret with the root key that wraps the data keys in PostgreSQL. Only the API and the worker receive it. Empty disables injection. |
 | `dataKeys.rootKeySecretRef.key` | `current` | Secret key injected as `<APP>__DATA_KEYS__ROOT_KEY`. |
 | `dataKeys.rootKeySecretRef.previousKey` | `""` | Optional second key injected as `<APP>__DATA_KEYS__PREVIOUS_ROOT_KEY`, so a root key change needs no restart. Outside a change it holds the same value as `key`. |
@@ -259,7 +278,7 @@ runs such jobs does not need this setting.
 |---|---:|---|
 | `redis.enabled` | `false` | Create non-persistent Redis for expendable product state. |
 | `redis.replicas` | `1` | `1` creates a Deployment; odd values `>= 3` create Redis + Sentinel pods in a StatefulSet. `2` and even values fail rendering. |
-| `redis.image.repository` / `tag` / `digest` / `pullPolicy` | `redis` / `8.10.3-alpine` / `sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3` / `IfNotPresent` | Redis image settings; the default pins an exact Redis 8 Alpine patch release by digest, and the rendered image is `redis:8.10.3-alpine@<digest>`. |
+| `redis.image.repository` / `tag` / `digest` / `pullPolicy` | `redis` / `8.12.2-alpine` / `sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2` / `IfNotPresent` | Redis image settings; the default pins an exact Redis 8 Alpine patch release by digest, and the rendered image is `redis:8.12.2-alpine@<digest>`. |
 | `redis.resources.requests.cpu` / `memory` / `ephemeral-storage` | `10m` / `64Mi` / `32Mi` | Redis requests. |
 | `redis.resources.limits.memory` / `ephemeral-storage` | `64Mi` / `128Mi` | Redis limits; memory equals the request and there is no CPU limit. |
 | `redis.terminationGracePeriodSeconds` / `preStopSleepSeconds` | `30` / `5` | Grace period and the `preStop` sleep while Service endpoints drop; the sleep must stay below the grace. |

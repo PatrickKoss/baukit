@@ -40,7 +40,7 @@ The conventional namespaces are:
 | cloud provider drivers | `kube-system` (owned by k3s, not managed by a base) |
 | database operator | `cnpg-system` |
 | shared database cluster | `postgres` |
-| shared Redis (direct or Sentinel HA) | `platform-redis` |
+| shared Redis (direct or Sentinel HA) | `platform-redis`, its optional CA (`redis-ca`) in `cert-manager` |
 | metrics, logs, and traces | `observability` |
 | node-level agents (node-exporter, Alloy) | `observability-agents` |
 

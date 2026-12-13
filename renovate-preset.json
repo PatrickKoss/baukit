@@ -280,6 +280,14 @@
       "groupSlug": "platform-redis"
     },
     {
+      "description": "One PR per platform base: redis-ca",
+      "matchFileNames": [
+        "deploy/platform/redis-ca/**"
+      ],
+      "groupName": "platform redis-ca",
+      "groupSlug": "platform-redis-ca"
+    },
+    {
       "description": "One PR per platform base: redis-ha",
       "matchFileNames": [
         "deploy/platform/redis-ha/**"
