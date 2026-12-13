@@ -9,6 +9,9 @@ crates and packages your product uses.
    PostgreSQL or Redis it needs or with a local one. `ServiceInfo::log_startup` takes the whole
    `BaukitConfig`. See [startup-configuration-checks.md](startup-configuration-checks.md), which also adds
    the gate step `deploy-config`.
+2. The template renders every agent skill that fits the product, `baukit check agent-docs` fails on a named
+   skill that is missing and on links out of the repository, and `baukit check docs` is stricter. See
+   [product-skills-and-docs-check.md](product-skills-and-docs-check.md).
 
 ## Upgrading 0.44 to the next release
 

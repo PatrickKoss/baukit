@@ -10,6 +10,79 @@ Keep domain logic in `backend/crates/snapshot-app-domain`, boundary traits in po
 
 Run `make check` after changes. Run `make openapi` and commit `backend/openapi.json` when the API contract changes. Never run migrations from API startup; use `make migrate`.
 
+=== 1650 .agents/skills/baukit-code-conformance/references/typescript.md
+# TypeScript fixes
+
+## `@typescript-eslint/strict-boolean-expressions`
+
+```ts
+// before
+if (user.name) render(user.name);
+if (items.length) flush(items);
+// after
+if (user.name !== undefined && user.name !== '') render(user.name);
+if (items.length > 0) flush(items);
+```
+
+## `max-params` (4)
+
+```ts
+// before
+export function schedule(id: string, at: Date, tz: string, repeat: boolean, label: string): Job {
+// after
+export interface ScheduleRequest {
+  id: string;
+  at: Date;
+  timeZone: string;
+  repeat: boolean;
+  label: string;
+}
+export function schedule(request: ScheduleRequest): Job {
+```
+
+## `max-depth` (4) and `complexity` (15)
+
+Return early and extract the inner loop body.
+
+```ts
+// before
+for (const row of rows) {
+  if (row.active) {
+    if (row.owner === owner) {
+      if (row.items.length > 0) {
+        for (const item of row.items) { /* ... */ }
+      }
+    }
+  }
+}
+// after
+for (const row of rows.filter((candidate) => isOwnedActive(candidate, owner))) {
+  applyItems(row.items);
+}
+```
+
+## `consistent-type-assertions` and `ts-double-cast`
+
+```ts
+// before
+const body = (await response.json()) as unknown as Session;
+// after
+const body: unknown = await response.json();
+if (!isSession(body)) throw new ApiContractError('session');
+```
+
+`isSession` is built from `@baukit/type-guards` combinators. Object literal assertions such as
+`{} as Settings` become `const settings: Settings = { ... }` or `{ ... } satisfies Settings`.
+
+## `explicit-module-boundary-types`
+
+```ts
+// before
+export function formatAmount(cents: number, currency: string) {
+// after
+export function formatAmount(cents: number, currency: string): string {
+```
+
 === 1551 .agents/skills/baukit-correct/sources.md
 # Where corrections live
 
@@ -55,7 +128,7 @@ real mistake that step 4 of the skill replays.
 
 Agent transcripts, chat exports and memory files. They hold private data and do not name a fix.
 
-=== 3364 .agents/skills/baukit-docs/examples.md
+=== 3475 .agents/skills/baukit-docs/examples.md
 # What good looks like
 
 One short example per doc type. Copy the shape, not the words.
@@ -126,6 +199,9 @@ None.
 ```markdown
 # Offline attachments
 
+Issue: https://github.com/example/notes/issues/41
+End: 2026-02-28
+
 Goal: attachments open offline on mobile.
 
 - [x] Store attachment blobs in Expo SQLite, keyed by owner.
@@ -133,7 +209,7 @@ Goal: attachments open offline on mobile.
 - [-] Web support. Dropped: the web app stays online-only (ADR 0006).
 ```
 
-Delete it when the last `[ ]` turns into `[x]` or `[-]`.
+The end date is at most 60 days away. Delete the plan when the last `[ ]` turns into `[x]` or `[-]`.
 
 ## Runbook in `docs/runbooks/<alert-slug>.md`
 
@@ -311,6 +387,65 @@ another review round.
 - Never mark a finding fixed because the agent says so. The evidence command decides.
 - A finding the agent disputes goes to the refuter brief of `baukit-review` again, not straight to `[-]`.
 
+=== 3850 .agents/skills/baukit-flags/SKILL.md
+---
+name: baukit-flags
+description: Add a feature flag to a Baukit product, flip a kill switch or release flag through flagd, and delete a flag at its expiry, keeping `flags.toml`, the generated code and `baukit check flags` in step. Use when someone wants to ship code dark, turn a feature off in an incident, run an experiment behind a flag, or when `baukit check flags` reports an expired, unused or undeclared flag.
+---
+
+# Work with feature flags
+
+Read `docs/guide/feature-flags.md` in the Baukit checkout the product pins first. Flags live in `flags.toml` at the product root; everything else is generated from it.
+
+## Arguments
+
+Read them from `$ARGUMENTS` (Claude Code passes the text after `/baukit-flags`; in Codex, take them from the request).
+
+| Argument | Default | Meaning |
+|---|---|---|
+| action | none | `add <key>`, `flip <key> <value>` or `delete <key>`. |
+| `--kind KIND` | `release` | For `add`: `release`, `ops-killswitch`, `experiment` or `permission`. |
+
+## Add a flag
+
+1. Pick the kind. `release` hides unfinished code and goes away after launch. `ops-killswitch` turns a working feature off in an incident and stays. `experiment` compares variants and ends. `permission` gates a feature by plan or role and stays.
+2. Add a `[[flag]]` entry: `key`, `type`, `default`, `owner`, `kind`, `description`, and for `release` and `experiment` an `expires` date at most three months out. The `default` is what users get when flagd is down, so make it the safe value: off for a new feature, on for a kill switch.
+3. Run `baukit generate flags` and commit the generated files with `flags.toml`.
+4. Read the flag through the generated constant: `flags.flag(flags::NEW_CHECKOUT, &context).await.value` in Rust, `useFlag('new-checkout', FLAG_DEFAULTS['new-checkout'])` in React. Evaluate once per request or screen and pass the value down; do not read the same flag in many layers.
+5. Test both values. In Rust, build `Flags::Static(StaticFlags::new().with_value("new-checkout", true))` and the default; in TypeScript, `createFlagStore` with each value. A flag with only the on path tested hides a broken off path, which is the one an incident needs.
+6. Run `baukit check flags`.
+
+Never put a flag value, or a user attribute used for targeting, in browser storage. The evaluation context goes to flagd only, in the cluster.
+
+## Flip a flag
+
+Follow `docs/guide/feature-flag-flip.md` in the Baukit checkout:
+
+1. Change `value`, never `default`, in `flags.toml`.
+2. Run `baukit generate flags` and commit.
+3. Roll the regenerated flagd file out as the environment's `flags.config`. Through Git by default; in an incident a person may edit the `<release>-flagd` ConfigMap first and land the same change in Git right after.
+4. Check `baukit_feature_flag_evaluations_total` for the new variant. A `reason` of `ERROR` means the services do not reach flagd and serve the default.
+
+An agent proposes the ConfigMap edit; a person runs it.
+
+## Delete a flag at expiry
+
+`baukit check flags` fails once a `release` flag passes its `expires` date, and notes it for other kinds.
+
+1. Decide the outcome with the owner: keep the new path (usual), or keep the old one.
+2. Remove the losing branch and the flag read from the code, in Rust and TypeScript. Remove the tests of the losing path, keep those of the winner.
+3. Remove the `[[flag]]` entry and run `baukit generate flags`.
+4. Run `baukit check flags`; it fails on any read of the key that is left.
+5. Roll out the new `flags.config` after the code that no longer reads the flag is live, never before: an old pod still reading the key would get its default.
+
+Moving `expires` instead is a decision for the owner, with a reason in the commit message.
+
+## Verify
+
+- `baukit generate flags --check` and `baukit check flags` pass.
+- Both values of every new flag have a test.
+- The product's gate passes.
+
 === 2949 .agents/skills/baukit-orchestrate/brief-common.md
 # Common brief template
 
@@ -452,10 +587,13 @@ the file, the line and what done looks like.
 - [ ] Docs and changelog describe what changed, in the repo's style.
 - [ ] Nothing private (internal repo names, hosts, local paths) in a public repo.
 
-=== 2223 .agents/skills/baukit-plan/plan-template.md
+=== 2312 .agents/skills/baukit-plan/plan-template.md
 # <Title>: <what the plan ends in>
 
 Status: draft, <YYYY-MM-DD>. Base: `<branch>` at `<short sha>`. Integration branch: `task/<slug>`.
+
+Issue: <https://github.com/owner/repo/issues/N>
+End: <YYYY-MM-DD, at most 60 days away>
 
 Status markers: `[ ]` open, `[~]` in progress (agent name), `[x]` done and verified by the orchestrator,
 `[-]` dropped (reason in the Log).
@@ -629,6 +767,79 @@ Keep domain logic in `backend/crates/snapshot-app-domain`, boundary traits in po
 
 Run `make check` after changes. Run `make openapi` and commit `backend/openapi.json` when the API contract changes. Never run migrations from API startup; use `make migrate`.
 
+=== 1650 .claude/skills/baukit-code-conformance/references/typescript.md
+# TypeScript fixes
+
+## `@typescript-eslint/strict-boolean-expressions`
+
+```ts
+// before
+if (user.name) render(user.name);
+if (items.length) flush(items);
+// after
+if (user.name !== undefined && user.name !== '') render(user.name);
+if (items.length > 0) flush(items);
+```
+
+## `max-params` (4)
+
+```ts
+// before
+export function schedule(id: string, at: Date, tz: string, repeat: boolean, label: string): Job {
+// after
+export interface ScheduleRequest {
+  id: string;
+  at: Date;
+  timeZone: string;
+  repeat: boolean;
+  label: string;
+}
+export function schedule(request: ScheduleRequest): Job {
+```
+
+## `max-depth` (4) and `complexity` (15)
+
+Return early and extract the inner loop body.
+
+```ts
+// before
+for (const row of rows) {
+  if (row.active) {
+    if (row.owner === owner) {
+      if (row.items.length > 0) {
+        for (const item of row.items) { /* ... */ }
+      }
+    }
+  }
+}
+// after
+for (const row of rows.filter((candidate) => isOwnedActive(candidate, owner))) {
+  applyItems(row.items);
+}
+```
+
+## `consistent-type-assertions` and `ts-double-cast`
+
+```ts
+// before
+const body = (await response.json()) as unknown as Session;
+// after
+const body: unknown = await response.json();
+if (!isSession(body)) throw new ApiContractError('session');
+```
+
+`isSession` is built from `@baukit/type-guards` combinators. Object literal assertions such as
+`{} as Settings` become `const settings: Settings = { ... }` or `{ ... } satisfies Settings`.
+
+## `explicit-module-boundary-types`
+
+```ts
+// before
+export function formatAmount(cents: number, currency: string) {
+// after
+export function formatAmount(cents: number, currency: string): string {
+```
+
 === 1551 .claude/skills/baukit-correct/sources.md
 # Where corrections live
 
@@ -674,7 +885,7 @@ real mistake that step 4 of the skill replays.
 
 Agent transcripts, chat exports and memory files. They hold private data and do not name a fix.
 
-=== 3364 .claude/skills/baukit-docs/examples.md
+=== 3475 .claude/skills/baukit-docs/examples.md
 # What good looks like
 
 One short example per doc type. Copy the shape, not the words.
@@ -745,6 +956,9 @@ None.
 ```markdown
 # Offline attachments
 
+Issue: https://github.com/example/notes/issues/41
+End: 2026-02-28
+
 Goal: attachments open offline on mobile.
 
 - [x] Store attachment blobs in Expo SQLite, keyed by owner.
@@ -752,7 +966,7 @@ Goal: attachments open offline on mobile.
 - [-] Web support. Dropped: the web app stays online-only (ADR 0006).
 ```
 
-Delete it when the last `[ ]` turns into `[x]` or `[-]`.
+The end date is at most 60 days away. Delete the plan when the last `[ ]` turns into `[x]` or `[-]`.
 
 ## Runbook in `docs/runbooks/<alert-slug>.md`
 
@@ -930,6 +1144,65 @@ another review round.
 - Never mark a finding fixed because the agent says so. The evidence command decides.
 - A finding the agent disputes goes to the refuter brief of `baukit-review` again, not straight to `[-]`.
 
+=== 3850 .claude/skills/baukit-flags/SKILL.md
+---
+name: baukit-flags
+description: Add a feature flag to a Baukit product, flip a kill switch or release flag through flagd, and delete a flag at its expiry, keeping `flags.toml`, the generated code and `baukit check flags` in step. Use when someone wants to ship code dark, turn a feature off in an incident, run an experiment behind a flag, or when `baukit check flags` reports an expired, unused or undeclared flag.
+---
+
+# Work with feature flags
+
+Read `docs/guide/feature-flags.md` in the Baukit checkout the product pins first. Flags live in `flags.toml` at the product root; everything else is generated from it.
+
+## Arguments
+
+Read them from `$ARGUMENTS` (Claude Code passes the text after `/baukit-flags`; in Codex, take them from the request).
+
+| Argument | Default | Meaning |
+|---|---|---|
+| action | none | `add <key>`, `flip <key> <value>` or `delete <key>`. |
+| `--kind KIND` | `release` | For `add`: `release`, `ops-killswitch`, `experiment` or `permission`. |
+
+## Add a flag
+
+1. Pick the kind. `release` hides unfinished code and goes away after launch. `ops-killswitch` turns a working feature off in an incident and stays. `experiment` compares variants and ends. `permission` gates a feature by plan or role and stays.
+2. Add a `[[flag]]` entry: `key`, `type`, `default`, `owner`, `kind`, `description`, and for `release` and `experiment` an `expires` date at most three months out. The `default` is what users get when flagd is down, so make it the safe value: off for a new feature, on for a kill switch.
+3. Run `baukit generate flags` and commit the generated files with `flags.toml`.
+4. Read the flag through the generated constant: `flags.flag(flags::NEW_CHECKOUT, &context).await.value` in Rust, `useFlag('new-checkout', FLAG_DEFAULTS['new-checkout'])` in React. Evaluate once per request or screen and pass the value down; do not read the same flag in many layers.
+5. Test both values. In Rust, build `Flags::Static(StaticFlags::new().with_value("new-checkout", true))` and the default; in TypeScript, `createFlagStore` with each value. A flag with only the on path tested hides a broken off path, which is the one an incident needs.
+6. Run `baukit check flags`.
+
+Never put a flag value, or a user attribute used for targeting, in browser storage. The evaluation context goes to flagd only, in the cluster.
+
+## Flip a flag
+
+Follow `docs/guide/feature-flag-flip.md` in the Baukit checkout:
+
+1. Change `value`, never `default`, in `flags.toml`.
+2. Run `baukit generate flags` and commit.
+3. Roll the regenerated flagd file out as the environment's `flags.config`. Through Git by default; in an incident a person may edit the `<release>-flagd` ConfigMap first and land the same change in Git right after.
+4. Check `baukit_feature_flag_evaluations_total` for the new variant. A `reason` of `ERROR` means the services do not reach flagd and serve the default.
+
+An agent proposes the ConfigMap edit; a person runs it.
+
+## Delete a flag at expiry
+
+`baukit check flags` fails once a `release` flag passes its `expires` date, and notes it for other kinds.
+
+1. Decide the outcome with the owner: keep the new path (usual), or keep the old one.
+2. Remove the losing branch and the flag read from the code, in Rust and TypeScript. Remove the tests of the losing path, keep those of the winner.
+3. Remove the `[[flag]]` entry and run `baukit generate flags`.
+4. Run `baukit check flags`; it fails on any read of the key that is left.
+5. Roll out the new `flags.config` after the code that no longer reads the flag is live, never before: an old pod still reading the key would get its default.
+
+Moving `expires` instead is a decision for the owner, with a reason in the commit message.
+
+## Verify
+
+- `baukit generate flags --check` and `baukit check flags` pass.
+- Both values of every new flag have a test.
+- The product's gate passes.
+
 === 2949 .claude/skills/baukit-orchestrate/brief-common.md
 # Common brief template
 
@@ -1071,10 +1344,13 @@ the file, the line and what done looks like.
 - [ ] Docs and changelog describe what changed, in the repo's style.
 - [ ] Nothing private (internal repo names, hosts, local paths) in a public repo.
 
-=== 2223 .claude/skills/baukit-plan/plan-template.md
+=== 2312 .claude/skills/baukit-plan/plan-template.md
 # <Title>: <what the plan ends in>
 
 Status: draft, <YYYY-MM-DD>. Base: `<branch>` at `<short sha>`. Integration branch: `task/<slug>`.
+
+Issue: <https://github.com/owner/repo/issues/N>
+End: <YYYY-MM-DD, at most 60 days away>
 
 Status markers: `[ ]` open, `[~]` in progress (agent name), `[x]` done and verified by the orchestrator,
 `[-]` dropped (reason in the Log).
@@ -4232,7 +4508,7 @@ metric-prefix = "snapshot_app_"
 # `baukit check runbooks`: every alert has a runbook here, and each runbook has a tagged triage block.
 runbooks = "docs/runbooks"
 
-=== 752 baukit.toml
+=== 776 baukit.toml
 schema_version = 1
 template_version = "0.44.0"
 
@@ -4246,6 +4522,7 @@ critical_paths = []
 webkit_repeats = 3
 full_stack_e2e = false
 openapi_compatibility = "off"
+docs_policy = "enforce"
 
 [capabilities]
 analytics = "posthog"
@@ -4817,13 +5094,13 @@ worker:
 serviceMonitor:
   enabled: false
 
-=== 2654 docs/README.md
+=== 2708 docs/README.md
 # snapshot-app docs
 
 Every file under `docs/` is linked from this page or from an index it links to. `baukit check docs`
 fails on a doc that is not. Add a link here when you add a doc, and delete the doc when nobody
-needs it any more. Plans live in `docs/plans/<slug>.md` while they are open and go when they are
-done.
+needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, with an `Issue:` link and an
+`End: YYYY-MM-DD` line, and go when they are done.
 
 ## Operators
 

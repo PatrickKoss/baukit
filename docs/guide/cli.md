@@ -298,8 +298,8 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `suppressions` | A suppression has no reason, `@ts-ignore` appears, a count passes its `[suppressions.max]`, or a bulk suppression exists. Needs `ruff` for `# noqa` in Python files. |
 | `patterns` | An error-level ast-grep rule from `lint/ast-grep/` matches, or `[patterns] adapter-crates` in `baukit-check.toml` names a directory that does not exist under `backend/crates/`. Crates listed there hold adapters, such as a bank or protocol client, and `rust-ambient-time-rng` skips them. `[patterns.global-tables]` maps a table without an owner to the reason, and `rust-sql-unscoped-by-id` skips it; an entry without a reason or without a query that needs it is an error. `rust-ambient-time-rng` covers only the crates under `backend/crates/`, so fakes and test servers elsewhere stay outside it. The CLI embeds ast-grep 0.51.1. |
 | `operability` | An `ob-` ast-grep rule matches (log format, adapter and service spans, spawn spans, sleep loops, metric labels, secret log fields), or a product metric is missing from the `[observability]` metrics lists. See `lint/README.md`. |
-| `agent-docs` | `CLAUDE.md` lacks exactly one managed block equal to `lint/agent-rules.md`, or `AGENTS.md` is not a symlink to `CLAUDE.md`. |
-| `docs` | A Markdown file under `docs/` has no link from `docs/README.md` or from a `README.md` index it links to (`unindexed`); an ADR is missing from `docs/adr/README.md`, has a status outside the vocabulary or lacks `## Enforced by` or `## History` (`adr`); a plan in `docs/plans/` has only `[x]` and `[-]` items, or a file named like a plan with a checklist item sits outside `docs/plans/` (`plan`); a file is named `baukit-*-upgrade.md`, `*-adoption.md` or `*AUDIT*.md` (`tracker`); a Markdown file under `docs/` or at the root names a Linux or macOS home directory path, with at least one folder after the user name, outside a URL (`home-path`); or `baukit.toml` sets `[release] live = true` and `docs/threat-model.md` still has a `TODO(owner)` outside a code span (`threat-model-todo`). Without `baukit.toml` it prints a note and passes, so it checks products and not the baukit repository. See [product docs](quality-gates.md#product-docs). |
+| `agent-docs` | `CLAUDE.md` lacks exactly one managed block equal to `lint/agent-rules.md`; `AGENTS.md` is not a symlink to `CLAUDE.md`; `CLAUDE.md` names a skill that `.claude/skills` or `.agents/skills` lacks; a link in `CLAUDE.md`, or a symlink under `.claude/` or `.agents/`, leaves the repository. A name counts as a skill when it stands in backticks and is a `baukit-*` skill or has the word `skill` after it. |
+| `docs` | A product doc breaks a rule of [product docs](#product-docs). Without `baukit.toml` it prints a note and passes, so it checks products and not the baukit repository. |
 | `observability` | A dashboard or rule from `[observability]` in `baukit-check.toml` names an unknown metric or breaks a naming rule, or a dashboard panel charts a quantile of a histogram with trace exemplars without `"exemplar": true` on a target. Without that table it prints a note and passes. |
 | `runbooks` | An alert in the `[observability]` rules or `runbook-rules` has no `runbook_url`, or its `RUNBOOK_BASE_URL/<slug>` has no `<slug>.md` in `runbooks`; a runbook lacks one of `## Meaning`, `## Impact`, `## First checks`, `## Fix` and `## Escalation`, or has no `triage` block; a `promql` or `logql` block has unbalanced brackets or an open string, a `logql` block has no stream selector, or a triage block has no `id`, repeats an id, has an `expect` that is not an operator and a number, or uses a placeholder other than `<service>`, `<environment>`, `<namespace>` and `<window>`. Every finding is an error. Without `runbooks` set it passes. |
 | `flags` | `flags.toml` declares a key twice, a key that is not lower case letters, digits, `-` and `.`, a default or `value` that does not fit its `type`, or a flag without an owner or description; a `release` or `experiment` flag has no `expires`; a `release` flag is past its `expires` date (an expired flag of another kind is a note); code calls `useFlag`, `evaluate`, `flag` or `FlagKey::new` with a key `flags.toml` lacks; a declared flag has no such call and no use of its generated constant; or a generated file differs from `baukit generate flags`. Without `flags.toml` it passes. |
@@ -353,6 +353,31 @@ For CORS origins, the rule splits JSON arrays and comma-separated lists and judg
 `${VAR:-default}` to its default. Test code is skipped: `tests.rs`, `*_tests.rs`, `tests`,
 `benches`, `examples`, `e2e`, `baukit-test` and `*-test-support` directories, and everything after
 the first `#[cfg(test)]`.
+
+### Product docs
+
+The `docs` rule reads Markdown at the repository root, in every `docs/` directory, directly in
+`animations/` and under `openspec/`. It skips `upstream/` and `third_party/`. Each finding starts with its kind:
+
+| Kind | Fails when |
+| --- | --- |
+| `unindexed` | A file under `docs/` has no link from `docs/README.md` or from a `README.md` index it links to. |
+| `adr` | An ADR is missing from `docs/adr/README.md`, has a status outside the vocabulary, or lacks `## Enforced by` or `## History`. |
+| `plan` | A file in `docs/plans/` has no link to an issue, or no `End: YYYY-MM-DD` line. The end date has passed or is more than 60 days away. Or every item is `[x]` or `[-]`, so the plan is done. |
+| `plan-reference` | Code or a script names a file in `docs/plans/` outside a comment. |
+| `tracker` | A file outside `docs/plans/` sits in a folder `archive`, `evidence`, `experiments`, `handover`, `playtests`, `reports` or `tickets`. Or its name ends in `adoption`, `audit`, `handoff`, `handover`, `plan`, `results` or `validation`, holds a date or `review-round`, or reads `baukit-*-upgrade`. Incidents, runbooks and ADRs may have such names, and so may `daily-`, `weekly-`, `monthly-` and `yearly-plan`. |
+| `status-log` | The text tracks work: a table with a status column that says running, done or landed, a log with dated entries, milestone IDs in several headings, or several commit hashes. |
+| `stale-version` | A file names a baukit version other than `template_version`. Plans, ADRs, incidents and changelogs may. |
+| `length` | A file is longer than `max-lines`, 400 by default. Changelogs and `docs/architecture.md` may be. |
+| `home-path` | A line names a Linux or macOS home directory path outside a URL. |
+| `threat-model-todo` | `baukit.toml` sets `[release] live = true` and `docs/threat-model.md` still has a `TODO(owner)` outside a code span. |
+
+Set another length limit in `baukit-check.toml`:
+
+```toml
+[docs]
+max-lines = 600
+```
 
 ### Docs waivers
 

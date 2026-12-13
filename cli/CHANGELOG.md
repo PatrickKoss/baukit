@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- `baukit new` renders every agent skill that fits the product's capabilities into `.claude/skills` and `.agents/skills`, and `baukit check template-files` owns them. See `docs/migrations/product-skills-and-docs-check.md`.
+- Breaking: `baukit check agent-docs` fails when `CLAUDE.md` names a skill that `.claude/skills` or `.agents/skills` lacks, and on a link that leaves the repository.
+- Breaking: `baukit check docs` finds trackers by folder, name and content. A plan needs an issue link and an end date at most 60 days away, and code may not read it. Docs longer than `[docs] max-lines`, home directory paths, other baukit versions and owner TODOs in the threat model of a live product fail too.
+- `docs_policy = "enforce"` under `[quality]` in `baukit.toml` adds the `docs` rule to the product's gate. New products have it.
 - New products stop outside local without the address of PostgreSQL, and with sign-in of Redis, or when it points at localhost. Every binary takes `--check-config`, and the new gate step `deploy-config` runs it for each process of each overlay. `baukit new` adds the step to `"deploy/**"` in `[quality.affected]`. See `docs/migrations/startup-configuration-checks.md`.
 - New products with sign-in list `backing/redis-dedicated` in both overlays. Before, a product without a web app, and production with Clerk or WorkOS, rendered an API without a Redis URL.
 - The overlays of new Clerk and WorkOS products set `AUTH__ISSUER`, `AUTH__JWKS_URI` and `AUTH__CLIENT_ID` in `config.overrides` instead of `api.env`. Before, the migration Job and the worker got no issuer and stopped at startup.

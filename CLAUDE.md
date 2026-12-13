@@ -234,6 +234,15 @@ Edit it there, not here.
   Docker-gated tests run too. A red gate is never "unrelated" until you have read the failure.
 - `baukit check` must pass. Every rule it enforces is listed below.
 
+### The baukit checkout
+
+- Skills write `<baukit>` for the checkout of the product's baukit version. It is
+  `${XDG_CACHE_HOME:-$HOME/.cache}/baukit/checkouts/v<template_version>`, with `template_version` from
+  `baukit.toml`. The strict gate clones it. If it is missing, run
+  `git clone --branch v<template_version> --depth 1 https://github.com/PatrickKoss/baukit.git <baukit>`.
+- With `source = "path"` under `[dependencies.baukit]`, `<baukit>` is the parent of `path`. In the baukit
+  repository it is the repository root. Read it, never edit it.
+
 ### Code
 
 - Production code does not panic. `unwrap`, `expect`, `panic!`, indexing and lossy `as` casts are lint
