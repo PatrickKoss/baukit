@@ -32,6 +32,7 @@ mod security_txt;
 mod snapshots;
 mod suppressions;
 mod template_files;
+mod test_programs;
 mod trace_build;
 mod unused_noqa;
 mod walk;
@@ -154,6 +155,7 @@ fn all_rules() -> Vec<Box<dyn Rule>> {
         Box::new(flags::Flags),
         Box::new(mutants::Mutants),
         Box::new(snapshots::Snapshots),
+        Box::new(test_programs::TestPrograms),
     ]
 }
 
