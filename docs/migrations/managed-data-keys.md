@@ -121,7 +121,9 @@ This applies to every product that calls or implements `CredentialVault`, also w
 2. In your own adapter, add the owner to the WHERE clause, for example
    `WHERE owner_id = $1 AND scope_id = $2`. Do not load by scope and compare the owner in Rust.
 3. Return `CredentialVaultError::NotFound` for a scope of another owner, the same as for a missing one.
-4. Add a test in which the owner loads the scope and a second owner gets `NotFound`.
+4. If your tests use their own fake of the port, check the owner there too and return the same `NotFound`.
+   A fake that ignores the owner hides a caller that passes the wrong one.
+5. Add a test in which the owner loads the scope and a second owner gets `NotFound`.
 
 Both arguments are `Uuid`, so the compiler does not notice when they are swapped. The load by the owner in
 that test fails then.
