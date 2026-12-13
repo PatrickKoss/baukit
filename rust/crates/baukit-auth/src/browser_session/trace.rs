@@ -217,6 +217,8 @@ impl SessionTrace {
 pub(crate) enum Left {
     /// A logout deleted the family.
     Logout,
+    /// A logout with the cookie before an unused head deleted the family.
+    LogoutAfterLostResponse,
     /// A logout with a rotated cookie past its grace window ended nothing.
     StaleLogout,
     /// A sign-in with the family's cookie revoked it.
@@ -285,6 +287,10 @@ mod protocol {
     pub(super) fn left(left: Left) {
         match left {
             Left::Logout => logout(true),
+            Left::LogoutAfterLostResponse => {
+                grace_lapse();
+                logout(true);
+            }
             Left::StaleLogout => {
                 grace_lapse();
                 logout(false);
@@ -595,12 +601,13 @@ mod imp {
             let (sink, tab) = (&inner.sink, turn.tab());
             match left {
                 Left::Logout => lines::logout(sink, tab, family, rows.cookie, true).await,
-                Left::StaleLogout => {
+                Left::LogoutAfterLostResponse | Left::StaleLogout => {
                     let successor = rows.cookie + 1;
                     if self.lapse(family, successor) {
                         lines::grace_lapse(sink, family, successor).await;
                     }
-                    lines::logout(sink, tab, family, rows.cookie, false).await;
+                    let gone = matches!(left, Left::LogoutAfterLostResponse);
+                    lines::logout(sink, tab, family, rows.cookie, gone).await;
                 }
                 Left::SignIn => lines::sign_in(sink, tab, family, rows.cookie, true).await,
             }
