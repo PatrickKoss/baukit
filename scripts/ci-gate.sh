@@ -5,7 +5,7 @@ repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$repository_root"
 
 usage() {
-  echo "usage: scripts/ci-gate.sh [--affected BASE | --tier full|release] [--only STEP[,STEP...]] [--plan] [--no-cache] | --list-steps | --step NAME" >&2
+  echo "usage: scripts/ci-gate.sh [--affected BASE | --tier full|release] [--only STEP[,STEP...]] [--plan] [--no-cache] [--no-compiler-cache] | --list-steps | --step NAME" >&2
   exit 2
 }
 
@@ -699,7 +699,7 @@ case "${1:-}" in
     require_writable_targets "$2"
     run_counted_step "$2"
     ;;
-  "" | --affected | --tier | --only | --plan | --no-cache)
+  "" | --affected | --tier | --only | --plan | --no-cache | --no-compiler-cache)
     PYTHONPATH="templates/common/scripts${PYTHONPATH:+:$PYTHONPATH}" exec python3 templates/common/__strict__/scripts/gate.py run --name "Baukit gate" \
       --script "sh scripts/ci-gate.sh" --settings scripts/ci-gate.toml \
       --log-dir "${BAUKIT_GATE_LOG_DIR:-.ci-gate}" --cargo-workspace rust/Cargo.toml "$@"

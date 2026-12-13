@@ -120,6 +120,9 @@ defaults.
   prints each skipped step with the reason. Run the release tier before a tag.
 - `[quality.gate_budget_minutes]` sets the `full` and `affected` budgets. Going over prints a
   warning.
+- `[gate] compiler-cache = true` builds Rust through kache when it is installed.
+  `--no-compiler-cache` runs the gate without it, for a nightly run that a wrong cache hit cannot
+  pass. `[gate] nextest-threads` sets how many Rust tests run at once, 8 by default.
 - `[gate.worker-caps]` caps a worker variable. `E2E_WORKERS` is capped at 8 without an entry.
 - `quality.light` marks lanes that take no core share. `[quality.resources]` and its shared
   and creator variants lock host resources across concurrent gates when `BAUKIT_GATE_LOCK_DIR`

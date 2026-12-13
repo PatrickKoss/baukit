@@ -175,6 +175,22 @@ class KeyTests(unittest.TestCase):
         after = self.repository.keys(prober=lambda command: f"0:{command} 2.0")
         self.assertTrue(all(before[name] != after[name] for name in before))
 
+    def test_the_rustc_wrapper_keys_the_steps_that_probe_rust(self):
+        settings = {"quality": {"cache": {"step_probes": {"playwright": ["node"]}}}}
+        wrapper = Path(self.directory.name).parent / f"{Path(self.directory.name).name}-kache"
+        self.addCleanup(wrapper.unlink)
+
+        def keys_with(version):
+            wrapper.write_text(f"#!/bin/sh\necho {version}\n")
+            wrapper.chmod(0o755)
+            environment = {"RUSTC_WRAPPER": str(wrapper)}
+            return self.repository.keys(settings=settings, environment=environment)
+
+        plain, old, new = self.repository.keys(settings=settings), keys_with("1"), keys_with("2")
+        for before, after in ((plain, old), (old, new)):
+            changed = {name for name in before if before[name] != after[name]}
+            self.assertEqual(changed, {"rust-tests", "lint"})
+
     def test_a_missing_tool_is_part_of_the_key(self):
         before = self.repository.keys()
         after = self.repository.keys(prober=lambda command: results.ABSENT)

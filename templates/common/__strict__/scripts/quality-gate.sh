@@ -7,7 +7,7 @@ PYTHONDONTWRITEBYTECODE=1
 export PYTHONDONTWRITEBYTECODE
 
 usage() {
-  echo "usage: sh scripts/quality-gate.sh [--affected BASE | --tier full|release] [--only STEP[,STEP...]] [--plan] [--no-cache] | --list-steps | --step NAME{% if context.backend %} | --test-postgres{% endif %}" >&2
+  echo "usage: sh scripts/quality-gate.sh [--affected BASE | --tier full|release] [--only STEP[,STEP...]] [--plan] [--no-cache] [--no-compiler-cache] | --list-steps | --step NAME{% if context.backend %} | --test-postgres{% endif %}" >&2
   exit 2
 }
 
@@ -251,6 +251,7 @@ step_scripts_tests() {
     scripts/gate.test.py \
     scripts/gate_disk.test.py \
     scripts/gate_admission.test.py \
+    scripts/gate_compiler.test.py \
     scripts/gate_sched.test.py \
     scripts/gate_host.test.py \
     scripts/gate_main_branch.test.py \
@@ -263,6 +264,7 @@ step_scripts_tests() {
 {% if context.backend %}  set -- "$@" scripts/mutants.test.py \
     scripts/contract-breaking.test.py \
     scripts/backend-image-inputs.test.py \
+    scripts/rust-builder.test.py \
     scripts/backend-image-smoke.test.py
 {% endif %}{% if context.backend and not context.gitops.external_release %}  set -- "$@" scripts/gitops-pins.test.py \
     scripts/release-dry-run.test.py
@@ -469,6 +471,7 @@ use_nextest_report() {
 }
 
 step_rust_tests() {
+  nextest_threads=${NEXTEST_TEST_THREADS:-$(manifest_value gate.nextest-threads 8)}
   start_test_postgres
   use_nextest_report
   if [ "$gate_mode" = affected ]; then
@@ -480,7 +483,7 @@ step_rust_tests() {
       set -- --workspace
     fi
     cargo nextest run --manifest-path backend/Cargo.toml "$@" --all-targets \
-      --run-ignored all --no-fail-fast --test-threads "$workers" \
+      --run-ignored all --no-fail-fast --test-threads "$nextest_threads" \
       --tool-config-file "baukit:$nextest_config"
     count junit "$nextest_report"
     return
@@ -488,7 +491,7 @@ step_rust_tests() {
   coverage_lines=$(manifest_value quality.backend_coverage_lines)
   cargo llvm-cov nextest --manifest-path backend/Cargo.toml --workspace --all-targets \
     --fail-under-lines "$coverage_lines" --ignore-filename-regex 'src/bin/' \
-    --run-ignored all --no-fail-fast --test-threads "$workers" \
+    --run-ignored all --no-fail-fast --test-threads "$nextest_threads" \
     --tool-config-file "baukit:$nextest_config"
   count junit "$nextest_report"
   cargo llvm-cov report --manifest-path backend/Cargo.toml \
@@ -1104,7 +1107,7 @@ case "${1:-}" in
     uncached_step_note "$2"
     run_counted_step "$2"
     ;;
-  "" | --affected | --tier | --only | --plan | --no-cache)
+  "" | --affected | --tier | --only | --plan | --no-cache | --no-compiler-cache)
     exec python3 scripts/gate.py run --script "sh scripts/quality-gate.sh" --settings baukit.toml \
       --log-dir "${BAUKIT_GATE_LOG_DIR:-.quality-gate}"{% if context.backend %} --cargo-workspace backend/Cargo.toml{% endif %} "$@"
     ;;

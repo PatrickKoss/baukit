@@ -299,6 +299,14 @@ class WorkerTests(unittest.TestCase):
         gate.worker_environment(environment, 0, {"E2E_WORKERS": 4})
         self.assertEqual(environment["E2E_WORKERS"], "1")
 
+    def test_nextest_threads_follow_their_setting_and_not_the_core_grant(self):
+        environment = {}
+        gate.worker_environment(environment, 2, nextest=6)
+        self.assertEqual(environment["NEXTEST_TEST_THREADS"], "6")
+        self.assertEqual(environment["RUST_TEST_THREADS"], "2")
+        gate.worker_environment(environment, 2, {"NEXTEST_TEST_THREADS": 3}, nextest=6)
+        self.assertEqual(environment["NEXTEST_TEST_THREADS"], "3")
+
     def test_browser_workers_stop_at_the_default_cap_unless_the_product_sets_one(self):
         default = gate.DEFAULT_WORKER_CAPS["E2E_WORKERS"]
         environment = {}
@@ -325,33 +333,6 @@ class WorkerTests(unittest.TestCase):
             with self.subTest(settings=settings):
                 self.assertIn("must be a table", gate.worker_caps_error(settings))
                 self.assertEqual(gate.worker_caps(settings), {})
-
-
-class RustcWrapperTests(unittest.TestCase):
-    def test_an_unset_wrapper_is_pinned_empty_even_with_sccache_on_path(self):
-        environment = {}
-        with unittest.mock.patch("shutil.which", return_value="/usr/bin/sccache"):
-            line = gate.rustc_wrapper_line(environment)
-        self.assertEqual(environment["RUSTC_WRAPPER"], "")
-        self.assertEqual(line, "rustc wrapper none (set RUSTC_WRAPPER to use a compiler cache)")
-
-    def test_sccache_prints_its_cache_dir(self):
-        environment = {"RUSTC_WRAPPER": "/opt/bin/sccache", "SCCACHE_DIR": "/cache/sc"}
-        self.assertEqual(
-            gate.rustc_wrapper_line(environment),
-            "rustc wrapper /opt/bin/sccache, cache dir /cache/sc",
-        )
-
-    def test_kache_defaults_to_the_xdg_cache_home(self):
-        environment = {"RUSTC_WRAPPER": "kache", "XDG_CACHE_HOME": "/xdg"}
-        self.assertEqual(
-            gate.rustc_wrapper_line(environment), "rustc wrapper kache, cache dir /xdg/kache"
-        )
-
-    def test_an_unknown_wrapper_prints_only_its_name(self):
-        self.assertEqual(
-            gate.rustc_wrapper_line({"RUSTC_WRAPPER": "ccwrap"}), "rustc wrapper ccwrap"
-        )
 
 
 class BudgetTests(unittest.TestCase):
@@ -1771,7 +1752,7 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("gate: [web] b waits for the host: load", result.stdout)
         self.assertRegex(
             result.stdout,
-            r"gate: \[web\] b starts after the \d+ s maximum admission wait although the host",
+            r"gate: \[web\] b starts after \d+ s, past the maximum admission wait, although the host",
         )
         self.assertNotIn("a waits for the host", result.stdout)
         self.assertNotIn("c waits for the host", result.stdout)
@@ -1818,6 +1799,44 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("env a 1", ran)
         self.assertIn("env b 1", ran)
+
+    def test_the_nextest_thread_setting_reaches_every_step(self):
+        result, ran, _, _ = self.run_gate(
+            ["a fast - always -"],
+            [],
+            settings_text="[gate]\nnextest-threads = 3\n",
+            script_body='echo "threads $NEXTEST_TEST_THREADS" >> "$(dirname "$0")/ran"\n',
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("threads 3", ran)
+        self.assertIn("gate: workers: nextest runs 3 tests at once", result.stdout)
+
+    def test_the_compiler_cache_reaches_every_step_and_the_flag_turns_it_off(self):
+        body = 'echo "wrapper <$RUSTC_WRAPPER> $CARGO_INCREMENTAL" >> "$(dirname "$0")/ran"\n'
+        with tempfile.TemporaryDirectory() as directory:
+            kache = Path(directory) / "kache"
+            kache.write_text("#!/bin/sh\necho 1.2.3\n")
+            kache.chmod(0o755)
+            for extra, seen, line in (
+                ([], f"wrapper <{kache}> 0", f"gate: cache: rustc wrapper {kache}, cache dir"),
+                (
+                    ["--no-compiler-cache"],
+                    "wrapper <> ",
+                    "gate: cache: rustc wrapper none (--no-compiler-cache)",
+                ),
+            ):
+                with self.subTest(extra=extra):
+                    result, ran, _, _ = self.run_gate(
+                        ["a fast - always -"],
+                        [],
+                        *extra,
+                        settings_text="[gate]\ncompiler-cache = true\n",
+                        script_body=body,
+                        env={"PATH": f"{directory}:/usr/bin:/bin"},
+                    )
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertIn(seen, ran)
+                    self.assertIn(line, result.stdout)
 
     def test_unknown_worker_cap_fails(self):
         result, ran, _, _ = self.run_gate(

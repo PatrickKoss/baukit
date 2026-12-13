@@ -3,8 +3,9 @@
 A step's key hashes its name, a format version, the gate machinery (settings file,
 step script, this directory's Python modules), the `BAUKIT_*` variables outside
 `CONTEXT_EXCLUDED` and `SCOPE_VARIABLES`, the output of the host tool probes the step
-uses, and the sorted (path, blob id) pairs of its inputs. The inputs are every tracked
-file that `--affected` would send to the step, as gate.py's `select_path` decides it:
+uses, the name and version of the rustc wrapper for a step that probes rustc or cargo,
+and the sorted (path, blob id) pairs of its inputs. The inputs are every tracked file
+that `--affected` would send to the step, as gate.py's `select_path` decides it:
 files whose `[quality.affected]` globs name one of its tokens, and files that turn
 `--affected` into a full gate (a shared glob no narrower affected glob claims, or no
 affected glob at all). Steps of mode `always` or `affected` take the whole tracked tree,
@@ -42,6 +43,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from gate_compiler import wrapper_identity
 from gate_counts import COUNTS_VARIABLE, StepCounts
 from process_runner import run_process
 
@@ -88,6 +90,7 @@ DEFAULT_PROBES = {
         'sdk="${ANDROID_HOME:-$HOME/Android/Sdk}"; ls "$sdk/build-tools" "$sdk"/system-images/*/*'
     ),
 }
+RUST_PROBES = frozenset({"rustc", "cargo", "rustc-nightly"})
 PROBE_TIMEOUT_SECONDS = 30
 PROBE_WORKERS = 8
 ABSENT = "absent"
@@ -445,9 +448,12 @@ def probe_versions(commands: Mapping[str, str], prober: Prober = run_probe) -> d
     return dict(zip(names, outputs, strict=True))
 
 
-def step_tools(step: StepSpec, versions: Mapping[str, str], settings: dict) -> list[str]:
+def step_tools(
+    step: StepSpec, versions: Mapping[str, str], settings: dict, wrapper: str
+) -> list[str]:
     names = step_probe_names(settings).get(step.name, default_probe_names(versions, settings))
-    return [f"tool {name}={versions.get(name, ABSENT)}" for name in sorted(names)]
+    tools = [f"tool {name}={versions.get(name, ABSENT)}" for name in sorted(names)]
+    return tools if RUST_PROBES.isdisjoint(names) else [*tools, f"rustc wrapper={wrapper}"]
 
 
 def step_key(step: StepSpec, shared_parts: list[str], inputs: list[str], blobs: dict) -> str:
@@ -519,6 +525,7 @@ def open_cache(
     never = never_steps(request.settings)
     keyed = [step for step in request.steps if step.name not in never]
     versions = probe_versions(used_probes(keyed, request.settings), request.prober)
+    wrapper = wrapper_identity(request.environment)
     scoped = scoped_steps(request.settings)
     scope = run_scope(request.environment, git) if any(s.name in scoped for s in keyed) else []
     keys = {
@@ -527,7 +534,7 @@ def open_cache(
             [
                 *shared_parts,
                 *(scope if step.name in scoped else []),
-                *step_tools(step, versions, request.settings),
+                *step_tools(step, versions, request.settings, wrapper),
             ],
             step_inputs(step, classes),
             blobs,

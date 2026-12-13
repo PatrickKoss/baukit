@@ -307,6 +307,11 @@ past the cores they were granted, from Gradle daemons, emulators and cluster con
 
 ## `[gate]`
 
+| Key | Type | Default | Read by |
+| --- | --- | --- | --- |
+| `compiler-cache` | boolean | `false` | The strict gate. Builds Rust through kache when it is installed, without incremental compilation. `--no-compiler-cache` turns it off for one run. |
+| `nextest-threads` | integer | `8` | The strict gate. Tests nextest runs at once in `rust-tests`, as far as the host's memory allows. |
+
 ### `[gate.worker-caps]`
 
 Caps one worker variable the strict gate exports. The gate uses the smaller of its share and the
