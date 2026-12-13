@@ -10,7 +10,7 @@ import { ConsentPanel, ItemDetail, ItemList, ItemsFailure } from './app-panels';
 import { useConsent } from './consent';
 import { ConsentNoticeText } from './consent-notice';
 import { useAuthSession, type AuthSession } from './auth-session';
-import { IdentityPanel, SignInError } from './identity-panel';
+import { IdentityPanel, SessionUnavailable, SignInError } from './identity-panel';
 import {
   DELETE_PROFILE_HREF,
   DELETE_PROFILE_PAGE,
@@ -82,30 +82,32 @@ function useSignInReturn(authenticated: boolean, refreshSearch: () => void): voi
   }, [authenticated, refreshSearch]);
 }
 
-const itemsQuery = (subject: string | undefined) =>
+const itemsQuery = (subject: string | undefined, shown: boolean) =>
   queryOptions({
     queryKey: ['items', subject],
     queryFn: () => listItems(),
-    enabled: subject !== undefined,
+    enabled: shown && subject !== undefined,
   });
 
 export function App(): ReactElement {
   useAriaHiddenInert();
   const session = useAuthSession(useQueryClient());
   const { partition, user } = session;
-  const items = useQuery(itemsQuery(partition?.subject));
-  const analyticsSetting = useConsent(session.authenticated, user?.id);
-  const { consent, notice, choose, refresh } = analyticsSetting;
+  const analyticsSetting = useConsent(session.authenticated, user?.id, session.sessionUnavailable);
+  const { consent, notice, loading, choose, refresh } = analyticsSetting;
   const [search, refreshSearch] = useLocationSearch();
   const searchParams = new URLSearchParams(search);
+  const settingsOpen = searchParams.get('page') === SETTINGS_PAGE;
+  const items = useQuery(itemsQuery(partition?.subject, !settingsOpen));
   useSignInReturn(session.authenticated, refreshSearch);
   useItemsViewedEvent(items.data, consent);
 
-  if (searchParams.get('page') === SETTINGS_PAGE) {
+  if (settingsOpen) {
     return (
       <main className="shell">
         <AccountNavigation session={session} onLocationChange={refreshSearch} />
         <SignInError message={session.authError} />
+        <SessionUnavailable session={session} />
         <SettingsPage analytics={analyticsSetting} />
       </main>
     );
@@ -144,7 +146,9 @@ export function App(): ReactElement {
         onChoose={choose}
         notice={<ConsentNoticeText notice={notice} onRetry={refresh} />}
       >
-        Consent is {consent}. No events leave the app by default.
+        {loading
+          ? 'Loading your choice…'
+          : `Consent is ${consent}. No events leave the app by default.`}
       </ConsentPanel>
     </main>
   );

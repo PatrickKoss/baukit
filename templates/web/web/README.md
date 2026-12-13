@@ -148,7 +148,7 @@ When updating QA files generated before this template version, replace `field` a
 | `qa-geometry`        | No horizontal overflow, fixed-navigation overlap, scroll-container clipping, or undersized targets at 320, 1023, and 1024 CSS pixels |
 | `qa-console`         | Every console warning matches an exact allowlist entry that records why the warning is safe                                          |
 
-`qa-api-failure` reads the calls from what each route sends, so there is no list to keep. The error must have `role="alert"` and contain a button or a link. If a call may fail without a message, such as a background refresh, add its path and the reason to `silentCalls`. If a link loads the document again on purpose, add its path and the reason to `reloadingLinks`.
+`qa-api-failure` reads the calls from what each route sends, so there is no list to keep. The error must have `role="alert"` and contain a button or a link. If a call may fail without a message, such as a background refresh, add its path and the reason to `silentCalls`. If a link loads the document again on purpose, add its path and the reason to `reloadingLinks`. If a page loads nothing from the API, set `loadsNothing` with the reason on its route. `qa-route-state` then holds every API call open and expects the settled page without loading text.
 
 The product-root `limits.json` is the resource policy that backend and client checks share. Read [resource budgets](https://github.com/PatrickKoss/baukit/blob/v{{ context.template_version }}/docs/guide/resource-budgets.md) in baukit's guide before replacing its example values.
 

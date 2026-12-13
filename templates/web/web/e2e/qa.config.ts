@@ -32,6 +32,11 @@ export interface QaRoute {
   readonly focusRingRole?: Parameters<Page['getByRole']>[0];
   readonly authenticated?: boolean;
   readonly apiStubs?: readonly QaApiStub[];
+  /**
+   * Why this page loads nothing from the API. The route state spec holds every API call open and
+   * expects the settled page anyway. A page that loads anything leaves this unset.
+   */
+  readonly loadsNothing?: string;
   readonly checkScroll?: boolean;
   /** Set to false for a page without the elements that `geometry` names. */
   readonly checkGeometry?: boolean;
@@ -229,6 +234,7 @@ export const qaConfig: QaConfig = {
       screenSelector: '.shell',
       checkGeometry: false,
 {% if context.auth_enabled %}      authenticated: true,
+{% else %}      loadsNothing: 'The app has no accounts, so every choice is stored in this browser.',
 {% endif %}    },
   ],
   overlays: [

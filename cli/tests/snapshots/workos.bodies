@@ -7913,9 +7913,8 @@ export function redirectSystemPath({
     : path;
 }
 
-=== 2751 mobile/app/_layout.tsx
+=== 2907 mobile/app/_layout.tsx
 import type { ReactElement } from 'react';
-import { Text } from 'react-native';
 import { Stack } from 'expo-router';
 import type { SessionExpiredReason } from '@baukit/auth-native';
 import { useWebHistorySnapshot } from '@baukit/navigation/expo-router';
@@ -7926,6 +7925,7 @@ import { AppShell } from '../src/app-shell';
 import { AuthProvider, useAuth } from '../src/auth';
 import { useAccountConsent } from '../src/consent';
 import { AuthenticatedLocalDataProvider } from '../src/local-data';
+import { ProfileFailure } from '../src/profile-failure';
 import { useServerProfile } from '../src/server-profile';
 import { useSignInReturn } from '../src/sign-in-return';
 import { useTheme } from '../src/theme';
@@ -7944,9 +7944,13 @@ export default function RootLayout(): ReactElement {
 
 function AuthGate() {
   const auth = useAuth();
-  const { profile, error } = useServerProfile(auth.accessToken, auth.subject);
+  const { profile, error, retry } = useServerProfile(auth.accessToken, auth.subject);
   const signedIn = auth.accessToken !== undefined;
-  const accountConsent = useAccountConsent(signedIn || !auth.ready, profile?.id);
+  const accountConsent = useAccountConsent(
+    signedIn || !auth.ready,
+    profile?.id,
+    error !== undefined,
+  );
   return (
     <AppShell
       accountConsent={accountConsent}
@@ -7958,6 +7962,7 @@ function AuthGate() {
         sessionExpiredReason={auth.sessionExpiredReason}
         profileId={profile?.id}
         profileError={error}
+        onRetryProfile={retry}
       />
     </AppShell>
   );
@@ -7968,11 +7973,13 @@ function AppNavigator({
   sessionExpiredReason,
   profileId,
   profileError,
+  onRetryProfile,
 }: {
   readonly signedIn: boolean;
   readonly sessionExpiredReason: SessionExpiredReason | undefined;
   readonly profileId: string | undefined;
   readonly profileError: Error | undefined;
+  readonly onRetryProfile: () => void;
 }) {
   const { theme } = useTheme();
   useSignInReturn(signedIn);
@@ -7988,7 +7995,7 @@ function AppNavigator({
       profileId={profileId}
     >
       {profileError === undefined ? null : (
-        <Text accessibilityRole="alert">{profileError.message}</Text>
+        <ProfileFailure error={profileError} onRetry={onRetryProfile} />
       )}
       <Stack screenOptions={screenOptions}>
         <Stack.Protected guard={!signedIn}>
@@ -11113,7 +11120,7 @@ export function createAuthenticatedApiRuntime(options: AuthenticatedApiOptions):
   });
 }
 
-=== 2348 mobile/src/consent.ts
+=== 2976 mobile/src/consent.ts
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -11141,12 +11148,15 @@ export const loadAccountConsent = retryableOnce(async () => {
   return new AccountConsent({ analytics, fetch: apiFetch, storage, storageKey });
 });
 
-const LOADING: AccountConsentSnapshot = { consent: 'unknown', notice: undefined };
+const LOADING: AccountConsentSnapshot = { consent: 'unknown', notice: undefined, loading: true };
+const UNREAD: AccountConsentSnapshot = { consent: 'unknown', notice: 'not_saved', loading: false };
 const loadingSnapshot = (): AccountConsentSnapshot => LOADING;
 const subscribeToNothing = () => (): void => undefined;
 
 export interface AccountAnalyticsConsent extends AccountConsentSnapshot {
   readonly setConsent: (consent: ConsentState) => Promise<void>;
+  /** Reads the account's choice again. Missing while the profile has to load first. */
+  readonly refresh: (() => void) | undefined;
 }
 
 async function setConsent(consent: ConsentState): Promise<void> {
@@ -11157,8 +11167,9 @@ async function setConsent(consent: ConsentState): Promise<void> {
 export function useAccountConsent(
   signedIn: boolean,
   profileId: string | undefined,
+  profileFailed = false,
 ): AccountAnalyticsConsent {
-  const { latest: accountConsent } = useAsyncData(loadAccountConsent);
+  const { latest: accountConsent, state, reload } = useAsyncData(loadAccountConsent);
   useEffect(() => {
     void accountConsent?.follow(consentSubject(signedIn, profileId));
   }, [accountConsent, profileId, signedIn]);
@@ -11174,7 +11185,12 @@ export function useAccountConsent(
     accountConsent?.subscribe ?? subscribeToNothing,
     accountConsent?.getSnapshot ?? loadingSnapshot,
   );
-  return useMemo(() => ({ ...snapshot, setConsent }), [snapshot]);
+  const storageFailed = state.status === 'failed';
+  return useMemo(() => {
+    if (storageFailed) return { ...UNREAD, setConsent, refresh: reload };
+    if (profileFailed && snapshot.loading) return { ...UNREAD, setConsent, refresh: undefined };
+    return { ...snapshot, setConsent, refresh: () => void accountConsent?.refresh() };
+  }, [accountConsent, profileFailed, reload, snapshot, storageFailed]);
 }
 
 === 529 mobile/src/csp/origins.test.ts
@@ -11624,7 +11640,7 @@ it('has the same settings texts in German as in English', () => {
   expect(compareCatalogKeys(englishSettings, germanSettings)).toEqual({ missing: [], extra: [] });
 });
 
-=== 866 mobile/src/localization/de.ts
+=== 1060 mobile/src/localization/de.ts
 import { germanErasureCopy } from '../delete-profile-copy';
 
 export const germanCatalog = {
@@ -11653,10 +11669,13 @@ export const germanCatalog = {
     crashedDetail:
       'Die App hatte einen unerwarteten Fehler. Versuche es erneut, um diese Ansicht neu zu laden.',
     retry: 'Erneut versuchen',
+    profileFailed: 'Dein Konto wurde nicht geladen. Du bist weiterhin angemeldet.',
+    accountMismatch:
+      'Der Server hat für ein anderes Konto geantwortet. Melde dich ab und wieder an.',
   },
 } as const;
 
-=== 754 mobile/src/localization/en.ts
+=== 923 mobile/src/localization/en.ts
 import { englishErasureCopy } from '../delete-profile-copy';
 
 export const englishCatalog = {
@@ -11684,6 +11703,8 @@ export const englishCatalog = {
     crashed: 'Something went wrong',
     crashedDetail: 'The app hit an unexpected error. Try again to reload this screen.',
     retry: 'Try again',
+    profileFailed: 'Could not load your account. You are still signed in.',
+    accountMismatch: 'The server answered for another account. Sign out and sign in again.',
   },
 } as const;
 
@@ -12078,6 +12099,50 @@ export const MOBILE_OIDC_CLIENT_ID = 'snapshot-app-mobile';
 export const LAB_REALM = 'snapshot-app';
 /** The OIDC callback path after `<scheme>://`, `[auth] mobile_redirect_path` in `baukit.toml`. */
 export const OIDC_REDIRECT_PATH = 'oauth';
+
+=== 1365 mobile/src/profile-failure.tsx
+import type { ReactElement } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import { isPersistenceIdentityMismatchError } from '@baukit/data-contracts';
+import { useTranslation } from 'react-i18next';
+
+import { ActionButton } from './action-button';
+import { useTheme, type AppTheme } from './theme';
+
+/** Says that the profile of the signed-in account did not load, and loads it again. */
+export function ProfileFailure({
+  error,
+  onRetry,
+}: {
+  readonly error: Error;
+  readonly onRetry: () => void;
+}): ReactElement {
+  const { t } = useTranslation('status');
+  const { theme } = useTheme();
+  const styles = createStyles(theme);
+  const message = isPersistenceIdentityMismatchError(error) ? 'accountMismatch' : 'profileFailed';
+  return (
+    <View accessibilityRole="alert" style={styles.banner}>
+      <Text accessibilityLiveRegion="assertive" style={styles.message}>
+        {t(message)}
+      </Text>
+      <ActionButton label={t('retry')} onPress={onRetry} secondary />
+    </View>
+  );
+}
+
+function createStyles(theme: AppTheme) {
+  return StyleSheet.create({
+    banner: {
+      gap: theme.space.small,
+      padding: theme.space.medium,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderColor: theme.color.border,
+      backgroundColor: theme.color.surface,
+    },
+    message: { color: theme.color.error },
+  });
+}
 
 === 1531 mobile/src/profile-menu.tsx
 import { useAsyncAction } from '@baukit/async/react';
@@ -12531,8 +12596,8 @@ it('ignores a failed confirmation after unmount', async () => {
   expect(result.current.error).toBeUndefined();
 });
 
-=== 1401 mobile/src/server-profile.ts
-import { useEffect, useState } from 'react';
+=== 1694 mobile/src/server-profile.ts
+import { useCallback, useEffect, useState } from 'react';
 import { PersistenceIdentityMismatchError } from '@baukit/data-contracts';
 
 import { currentUser, type CurrentUser } from './api';
@@ -12544,11 +12609,19 @@ interface ServerProfileState {
   readonly error?: Error;
 }
 
+export interface ServerProfile extends Pick<ServerProfileState, 'profile' | 'error'> {
+  readonly retry: () => void;
+}
+
 export function useServerProfile(
   accessToken: string | undefined,
   subject: string | undefined,
-): ServerProfileState {
+): ServerProfile {
   const [state, setState] = useState<ServerProfileState>({});
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => {
+    setAttempt((previous) => previous + 1);
+  }, []);
   useEffect(() => {
     if (accessToken === undefined || subject === undefined) return;
     let active = true;
@@ -12574,10 +12647,10 @@ export function useServerProfile(
     return () => {
       active = false;
     };
-  }, [accessToken, subject]);
+  }, [accessToken, attempt, subject]);
   return accessToken === undefined || state.accessToken !== accessToken || state.subject !== subject
-    ? {}
-    : state;
+    ? { retry }
+    : { ...state, retry };
 }
 
 === 1205 mobile/src/settings/accent-presets.ts
@@ -12624,7 +12697,7 @@ export const COLOR_NAMES = {
   },
 } as const satisfies Record<string, Record<AccentPresetId, string>>;
 
-=== 1860 mobile/src/settings/analytics-choice.tsx
+=== 2182 mobile/src/settings/analytics-choice.tsx
 import type { ReactElement } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useAsyncAction } from '@baukit/async/react';
@@ -12636,20 +12709,26 @@ import { useTheme } from '../theme';
 
 /** Allows or denies usage analytics. The settings show it always, Today until the first choice. */
 export function AnalyticsChoice(): ReactElement {
-  const { consent, notice, setConsent } = useAnalyticsConsent();
+  const { consent, loading = false, notice, refresh, setConsent } = useAnalyticsConsent();
   const { t } = useTranslation('settings');
   const { theme } = useTheme();
   const saving = useAsyncAction(setConsent);
+  const unread = consent === 'unknown' && notice === 'not_saved';
   const text = { color: theme.color.muted, lineHeight: 21 };
   return (
     <View style={styles.content}>
       <Text style={[styles.title, { color: theme.color.text }]}>{t('analytics.title')}</Text>
-      <Text style={text}>{t(`analytics.state.${consent}`)}</Text>
+      {unread ? null : (
+        <Text style={text}>{t(loading ? 'analytics.loading' : `analytics.state.${consent}`)}</Text>
+      )}
       {notice === undefined ? null : (
         <Text accessibilityLiveRegion="polite" style={text}>
           {t(`analytics.notice.${notice}`)}
         </Text>
       )}
+      {notice === 'not_saved' && refresh !== undefined ? (
+        <ActionButton label={t('analytics.checkAgain')} onPress={refresh} secondary />
+      ) : null}
       {saving.state.status === 'failed' ? (
         <Text accessibilityLiveRegion="assertive" style={[text, { color: theme.color.error }]}>
           {t('saveFailed')}
@@ -12812,7 +12891,7 @@ function createStyles(theme: AppTheme) {
   });
 }
 
-=== 1919 mobile/src/settings/copy.ts
+=== 2069 mobile/src/settings/copy.ts
 import { SETTINGS_LABELS } from '@baukit/preferences-core/settings';
 
 import { COLOR_NAMES } from './accent-presets';
@@ -12826,6 +12905,7 @@ export const englishSettings = {
   signOutFailed: 'Could not sign out. Try again.',
   analytics: {
     title: 'Usage analytics',
+    loading: 'Loading your choice…',
     state: {
       unknown: 'You have not chosen yet. The app sends no usage data.',
       granted: 'Usage analytics is on.',
@@ -12833,6 +12913,7 @@ export const englishSettings = {
     },
     allow: 'Allow',
     deny: 'Deny',
+    checkAgain: 'Check again',
     notice: {
       policy_changed: 'The privacy policy changed. Please choose again.',
       global_privacy_control:
@@ -12851,6 +12932,7 @@ export const germanSettings = {
   signOutFailed: 'Abmelden hat nicht geklappt. Versuche es erneut.',
   analytics: {
     title: 'Nutzungsanalyse',
+    loading: 'Deine Auswahl wird geladen…',
     state: {
       unknown: 'Du hast noch nicht gewählt. Die App sendet keine Nutzungsdaten.',
       granted: 'Die Nutzungsanalyse ist an.',
@@ -12858,6 +12940,7 @@ export const germanSettings = {
     },
     allow: 'Erlauben',
     deny: 'Ablehnen',
+    checkAgain: 'Erneut prüfen',
     notice: {
       policy_changed: 'Die Datenschutzerklärung hat sich geändert. Bitte wähle erneut.',
       global_privacy_control:
@@ -17167,11 +17250,13 @@ test.describe('overlay dismissal', () => {
   }
 });
 
-=== 2216 web/e2e/tests/qa-route-state.spec.ts
+=== 3079 web/e2e/tests/qa-route-state.spec.ts
 import { expect, test } from '@playwright/test';
 
 import { qaConfig } from '../qa.config';
 import { openRoute, stubApi } from './qa';
+
+const RUNTIME_CONFIG_PATH = '/runtime-config.json';
 
 /**
  * A deep link that cannot resolve must land in a contextual state with a way
@@ -17200,7 +17285,21 @@ test.describe('route state', () => {
     });
   }
 
-  for (const route of qaConfig.routes) {
+  for (const route of qaConfig.routes.filter(({ loadsNothing }) => loadsNothing !== undefined)) {
+    test(`${route.name} shows its settled state without waiting for the API`, async ({ page }) => {
+      await page.route('**/*', async (call) => {
+        const request = call.request();
+        const startsTheApp = new URL(request.url()).pathname === RUNTIME_CONFIG_PATH;
+        if (!startsTheApp && ['fetch', 'xhr'].includes(request.resourceType())) return;
+        await call.fallback();
+      });
+      await openRoute(page, route.path, route.authenticated);
+      await expect(page.getByRole('heading', { name: route.heading, level: 1 })).toBeVisible();
+      await expect(page.getByText('Loading', { exact: false })).toHaveCount(0);
+    });
+  }
+
+  for (const route of qaConfig.routes.filter(({ loadsNothing }) => loadsNothing === undefined)) {
     test(`${route.name} withholds its settled state until the first load resolves`, async ({
       page,
     }) => {
@@ -19256,7 +19355,7 @@ export function renderApp(root: Root): void {
   );
 }
 
-=== 731 web/src/consent-notice.tsx
+=== 770 web/src/consent-notice.tsx
 import type { ReactElement } from 'react';
 import type { ConsentNotice } from '@baukit/api-runtime/consent';
 
@@ -19269,11 +19368,11 @@ export function ConsentNoticeText({
   onRetry,
 }: {
   readonly notice: ConsentNotice | undefined;
-  readonly onRetry: () => void;
+  readonly onRetry: (() => void) | undefined;
 }): ReactElement | null {
   if (notice === undefined) return null;
   const text = consentNoticeText[notice];
-  return notice === 'not_saved' ? (
+  return notice === 'not_saved' && onRetry !== undefined ? (
     <LoadFailure onRetry={onRetry} retryLabel="Check again">
       {text}
     </LoadFailure>
@@ -19362,7 +19461,7 @@ it('keeps a refusal when the session loads after the first render', async () => 
   expect(setConsent).not.toHaveBeenCalledWith('granted');
 });
 
-=== 2032 web/src/consent.ts
+=== 2406 web/src/consent.ts
 import { useEffect, useSyncExternalStore } from 'react';
 import type { ConsentState } from '@baukit/analytics-core';
 import {
@@ -19396,12 +19495,22 @@ export const consentNoticeText: Readonly<Record<ConsentNotice, string>> = {
 
 export interface Consent extends AccountConsentSnapshot {
   readonly choose: (next: ConsentState) => void;
-  /** Reads the account's choice from the server again. */
-  readonly refresh: () => void;
+  /** Reads the account's choice from the server again. Missing while there is no confirmed account. */
+  readonly refresh: (() => void) | undefined;
 }
 
+const UNCONFIRMED: AccountConsentSnapshot = {
+  consent: 'unknown',
+  notice: 'not_saved',
+  loading: false,
+};
+
 /** The analytics choice of the signed-in account, or of this browser while signed out. */
-export function useConsent(signedIn: boolean, accountId: string | undefined): Consent {
+export function useConsent(
+  signedIn: boolean,
+  accountId: string | undefined,
+  sessionUnavailable = false,
+): Consent {
   useEffect(() => {
     void accountConsent.follow(consentSubject(signedIn, accountId));
   }, [accountId, signedIn]);
@@ -19415,14 +19524,17 @@ export function useConsent(signedIn: boolean, accountId: string | undefined): Co
     };
   }, []);
   const snapshot = useSyncExternalStore(accountConsent.subscribe, accountConsent.getSnapshot);
+  const unreachable = sessionUnavailable && accountId === undefined;
   return {
-    ...snapshot,
+    ...(unreachable && snapshot.loading ? UNCONFIRMED : snapshot),
     choose: (next) => {
       void accountConsent.choose(next);
     },
-    refresh: () => {
-      void accountConsent.refresh();
-    },
+    refresh: unreachable
+      ? undefined
+      : () => {
+          void accountConsent.refresh();
+        },
   };
 }
 
@@ -19668,7 +19780,7 @@ export function AppFlags({ values = NO_FLAG_VALUES, children }: AppFlagsProps): 
   return <FlagStoreProvider store={store}>{children}</FlagStoreProvider>;
 }
 
-=== 2318 web/src/identity-panel.tsx
+=== 2478 web/src/identity-panel.tsx
 import type { ReactElement } from 'react';
 
 import { DELETE_PROFILE_HREF } from './account-deletion-link';
@@ -19711,16 +19823,25 @@ export function SignInError({
   );
 }
 
+export function SessionUnavailable({
+  session,
+}: {
+  readonly session: AuthSession;
+}): ReactElement | null {
+  if (!session.sessionUnavailable) return null;
+  return (
+    <LoadFailure onRetry={session.retrySession}>
+      Could not reach sign-in. You are still signed in.
+    </LoadFailure>
+  );
+}
+
 export function IdentityPanel({ session }: { readonly session: AuthSession }): ReactElement {
   return (
     <section className="panel" aria-labelledby="identity-title">
       <h2 id="identity-title">{settingsCopy[useLanguage()].menu.profile}</h2>
       <SignInError message={session.authError} />
-      {session.sessionUnavailable ? (
-        <LoadFailure onRetry={session.retrySession}>
-          Could not reach sign-in. You are still signed in.
-        </LoadFailure>
-      ) : null}
+      <SessionUnavailable session={session} />
       {session.localData.state.status === 'blocked' ? (
         <p className="error" role="alert">
           Local account data is blocked. Sign in again or contact support before continuing.
@@ -20600,7 +20721,7 @@ export function ChoiceGroup<T extends string>({
   );
 }
 
-=== 1626 web/src/settings/copy.ts
+=== 1711 web/src/settings/copy.ts
 import { SETTINGS_LABELS } from '@baukit/preferences-core/settings';
 
 import type { Language } from '../localization/language';
@@ -20611,6 +20732,7 @@ const english = {
   colors: COLOR_NAMES.en,
   analytics: {
     title: 'Usage analytics',
+    loading: 'Loading your choice…',
     state: {
       unknown: 'You have not chosen yet. The app sends no usage data.',
       granted: 'Usage analytics is on.',
@@ -20632,6 +20754,7 @@ const german = {
   colors: COLOR_NAMES.de,
   analytics: {
     title: 'Nutzungsanalyse',
+    loading: 'Deine Auswahl wird geladen…',
     state: {
       unknown: 'Du hast noch nicht gewählt. Die App sendet keine Nutzungsdaten.',
       granted: 'Die Nutzungsanalyse ist an.',

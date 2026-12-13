@@ -4547,11 +4547,13 @@ test.describe('overlay dismissal', () => {
   }
 });
 
-=== 2216 web/e2e/tests/qa-route-state.spec.ts
+=== 3079 web/e2e/tests/qa-route-state.spec.ts
 import { expect, test } from '@playwright/test';
 
 import { qaConfig } from '../qa.config';
 import { openRoute, stubApi } from './qa';
+
+const RUNTIME_CONFIG_PATH = '/runtime-config.json';
 
 /**
  * A deep link that cannot resolve must land in a contextual state with a way
@@ -4580,7 +4582,21 @@ test.describe('route state', () => {
     });
   }
 
-  for (const route of qaConfig.routes) {
+  for (const route of qaConfig.routes.filter(({ loadsNothing }) => loadsNothing !== undefined)) {
+    test(`${route.name} shows its settled state without waiting for the API`, async ({ page }) => {
+      await page.route('**/*', async (call) => {
+        const request = call.request();
+        const startsTheApp = new URL(request.url()).pathname === RUNTIME_CONFIG_PATH;
+        if (!startsTheApp && ['fetch', 'xhr'].includes(request.resourceType())) return;
+        await call.fallback();
+      });
+      await openRoute(page, route.path, route.authenticated);
+      await expect(page.getByRole('heading', { name: route.heading, level: 1 })).toBeVisible();
+      await expect(page.getByText('Loading', { exact: false })).toHaveCount(0);
+    });
+  }
+
+  for (const route of qaConfig.routes.filter(({ loadsNothing }) => loadsNothing === undefined)) {
     test(`${route.name} withholds its settled state until the first load resolves`, async ({
       page,
     }) => {
@@ -5312,7 +5328,7 @@ exec docker run --rm --init --ipc=host --network none --platform linux/amd64 \
   node node_modules/@playwright/test/cli.js test \
   --config e2e/playwright.screenshots.config.ts --update-snapshots="$mode"
 
-=== 3002 web/src/App.tsx
+=== 3070 web/src/App.tsx
 import type { ReactElement } from 'react';
 import { queryOptions, useQuery } from '@tanstack/react-query';
 import { useAriaHiddenInert } from '@baukit/a11y-core/web';
@@ -5334,11 +5350,12 @@ const itemsQuery = queryOptions({ queryKey: ['items'], queryFn: () => listItems(
 
 export function App(): ReactElement {
   useAriaHiddenInert();
-  const items = useQuery(itemsQuery);
   const { consent, choose } = useConsent();
   const [search, refreshSearch] = useLocationSearch();
-  useItemsViewedEvent(items.data, consent);
   const searchParams = new URLSearchParams(search);
+  const settingsOpen = searchParams.get('page') === SETTINGS_PAGE;
+  const items = useQuery({ ...itemsQuery, enabled: !settingsOpen });
+  useItemsViewedEvent(items.data, consent);
   const { menu } = settingsCopy[useLanguage()];
   const navigation = (
     <NavigationShell
@@ -5360,7 +5377,7 @@ export function App(): ReactElement {
       }}
     />
   );
-  if (searchParams.get('page') === SETTINGS_PAGE) {
+  if (settingsOpen) {
     return (
       <>
         {navigation}
@@ -7043,7 +7060,7 @@ export function ChoiceGroup<T extends string>({
   );
 }
 
-=== 1626 web/src/settings/copy.ts
+=== 1711 web/src/settings/copy.ts
 import { SETTINGS_LABELS } from '@baukit/preferences-core/settings';
 
 import type { Language } from '../localization/language';
@@ -7054,6 +7071,7 @@ const english = {
   colors: COLOR_NAMES.en,
   analytics: {
     title: 'Usage analytics',
+    loading: 'Loading your choice…',
     state: {
       unknown: 'You have not chosen yet. The app sends no usage data.',
       granted: 'Usage analytics is on.',
@@ -7075,6 +7093,7 @@ const german = {
   colors: COLOR_NAMES.de,
   analytics: {
     title: 'Nutzungsanalyse',
+    loading: 'Deine Auswahl wird geladen…',
     state: {
       unknown: 'Du hast noch nicht gewählt. Die App sendet keine Nutzungsdaten.',
       granted: 'Die Nutzungsanalyse ist an.',

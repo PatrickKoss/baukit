@@ -20,8 +20,10 @@ export interface AnalyticsSetting {
   readonly consent: ConsentState;
   readonly choose: (next: ConsentState) => void;
   readonly notice?: ConsentNotice | undefined;
+  /** True until the choice of the account was read. */
+  readonly loading?: boolean;
   /** Reads the choice of the account from the server again. */
-  readonly refresh?: () => void;
+  readonly refresh?: (() => void) | undefined;
 }
 
 interface SectionProps {
@@ -124,19 +126,32 @@ function LanguageSettings({ copy }: SectionProps): ReactElement {
   );
 }
 
+/** Undefined when the choice of the account could not be read: then only the notice is true. */
+function choiceText(
+  copy: Copy,
+  { consent, loading, notice }: AnalyticsSetting,
+): string | undefined {
+  if (loading === true) return copy.analytics.loading;
+  if (consent === 'unknown' && notice === 'not_saved') return undefined;
+  return copy.analytics.state[consent];
+}
+
 function AnalyticsSettings({ copy, analytics }: SectionProps): ReactElement {
-  const { consent, choose, notice, refresh } = analytics;
+  const { choose, notice, refresh } = analytics;
+  const text = choiceText(copy, analytics);
   return (
     <>
-      <p className="muted">
-        {copy.analytics.title}: {copy.analytics.state[consent]}
-      </p>
+      {text === undefined ? null : (
+        <p className="muted">
+          {copy.analytics.title}: {text}
+        </p>
+      )}
       {notice === 'not_saved' && refresh !== undefined ? (
         <LoadFailure onRetry={refresh} retryLabel={copy.analytics.checkAgain}>
           {copy.analytics.notice[notice]}
         </LoadFailure>
       ) : null}
-      {notice === undefined || notice === 'not_saved' ? null : (
+      {notice === undefined || (notice === 'not_saved' && refresh !== undefined) ? null : (
         <p role="status">{copy.analytics.notice[notice]}</p>
       )}
       <div className="actions">

@@ -26,6 +26,8 @@ export type ConsentNotice = 'policy_changed' | 'global_privacy_control' | 'not_s
 export interface AccountConsentSnapshot {
   readonly consent: AnalyticsConsent;
   readonly notice: ConsentNotice | undefined;
+  /** True until the first read of a signed-in account's choice ends. Show no choice before that. */
+  readonly loading: boolean;
 }
 
 /** `confirming` is a signed-in session whose account the API has not confirmed yet. */
@@ -81,7 +83,7 @@ export class AccountConsent {
     this.#fetch = options.fetch;
     this.#purpose = options.purpose ?? 'analytics';
     this.#ledger = new ConsentLedger(options.storage, options.storageKey);
-    this.#snapshot = { consent: options.analytics.consent, notice: undefined };
+    this.#snapshot = { consent: options.analytics.consent, notice: undefined, loading: false };
     if (this.#ledger.owner !== null && options.analytics.consent === 'granted') {
       this.#apply('unknown');
     }
@@ -168,7 +170,8 @@ export class AccountConsent {
   #claimConsent(account: string): void {
     this.#ledger.moveWithdrawal(UNCONFIRMED_ACCOUNT, account);
     this.#ledger.setOwner(account);
-    this.#apply(this.#ledger.withdrawal(account) === undefined ? 'unknown' : 'denied');
+    const refused = this.#ledger.withdrawal(account) !== undefined;
+    this.#apply(refused ? 'denied' : 'unknown', undefined, !refused);
   }
 
   #startSession(account: string): Promise<void> {
@@ -298,10 +301,12 @@ export class AccountConsent {
     }
   }
 
-  #apply(consent: AnalyticsConsent, notice?: ConsentNotice): void {
+  #apply(consent: AnalyticsConsent, notice?: ConsentNotice, loading = false): void {
     if (this.#analytics.consent !== consent) this.#analytics.setConsent(consent);
-    if (this.#snapshot.consent === consent && this.#snapshot.notice === notice) return;
-    this.#snapshot = { consent, notice };
+    const before = this.#snapshot;
+    if (before.consent === consent && before.notice === notice && before.loading === loading)
+      return;
+    this.#snapshot = { consent, notice, loading };
     for (const listener of this.#listeners) listener();
   }
 

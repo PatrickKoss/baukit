@@ -1,5 +1,4 @@
 import type { ReactElement } from 'react';
-import { Text } from 'react-native';
 import { Stack } from 'expo-router';
 import type { SessionExpiredReason } from '@baukit/auth-native';
 import { useWebHistorySnapshot } from '@baukit/navigation/expo-router';
@@ -10,6 +9,7 @@ import { AppShell } from '../src/app-shell';
 import { AuthProvider, useAuth } from '../src/auth';
 import { useAccountConsent } from '../src/consent';
 import { AuthenticatedLocalDataProvider } from '../src/local-data';
+import { ProfileFailure } from '../src/profile-failure';
 import { useServerProfile } from '../src/server-profile';
 import { useSignInReturn } from '../src/sign-in-return';
 import { useTheme } from '../src/theme';
@@ -28,9 +28,13 @@ export default function RootLayout(): ReactElement {
 
 function AuthGate() {
   const auth = useAuth();
-  const { profile, error } = useServerProfile(auth.accessToken, auth.subject);
+  const { profile, error, retry } = useServerProfile(auth.accessToken, auth.subject);
   const signedIn = auth.accessToken !== undefined;
-  const accountConsent = useAccountConsent(signedIn || !auth.ready, profile?.id);
+  const accountConsent = useAccountConsent(
+    signedIn || !auth.ready,
+    profile?.id,
+    error !== undefined,
+  );
   return (
     <AppShell
       accountConsent={accountConsent}
@@ -42,6 +46,7 @@ function AuthGate() {
         sessionExpiredReason={auth.sessionExpiredReason}
         profileId={profile?.id}
         profileError={error}
+        onRetryProfile={retry}
       />
     </AppShell>
   );
@@ -52,11 +57,13 @@ function AppNavigator({
   sessionExpiredReason,
   profileId,
   profileError,
+  onRetryProfile,
 }: {
   readonly signedIn: boolean;
   readonly sessionExpiredReason: SessionExpiredReason | undefined;
   readonly profileId: string | undefined;
   readonly profileError: Error | undefined;
+  readonly onRetryProfile: () => void;
 }) {
   const { theme } = useTheme();
   useSignInReturn(signedIn);
@@ -72,7 +79,7 @@ function AppNavigator({
       profileId={profileId}
     >
       {profileError === undefined ? null : (
-        <Text accessibilityRole="alert">{profileError.message}</Text>
+        <ProfileFailure error={profileError} onRetry={onRetryProfile} />
       )}
       <Stack screenOptions={screenOptions}>
         <Stack.Protected guard={!signedIn}>

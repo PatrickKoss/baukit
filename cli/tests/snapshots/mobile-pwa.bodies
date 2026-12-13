@@ -5962,7 +5962,7 @@ export const COLOR_NAMES = {
   },
 } as const satisfies Record<string, Record<AccentPresetId, string>>;
 
-=== 1860 mobile/src/settings/analytics-choice.tsx
+=== 2182 mobile/src/settings/analytics-choice.tsx
 import type { ReactElement } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useAsyncAction } from '@baukit/async/react';
@@ -5974,20 +5974,26 @@ import { useTheme } from '../theme';
 
 /** Allows or denies usage analytics. The settings show it always, Today until the first choice. */
 export function AnalyticsChoice(): ReactElement {
-  const { consent, notice, setConsent } = useAnalyticsConsent();
+  const { consent, loading = false, notice, refresh, setConsent } = useAnalyticsConsent();
   const { t } = useTranslation('settings');
   const { theme } = useTheme();
   const saving = useAsyncAction(setConsent);
+  const unread = consent === 'unknown' && notice === 'not_saved';
   const text = { color: theme.color.muted, lineHeight: 21 };
   return (
     <View style={styles.content}>
       <Text style={[styles.title, { color: theme.color.text }]}>{t('analytics.title')}</Text>
-      <Text style={text}>{t(`analytics.state.${consent}`)}</Text>
+      {unread ? null : (
+        <Text style={text}>{t(loading ? 'analytics.loading' : `analytics.state.${consent}`)}</Text>
+      )}
       {notice === undefined ? null : (
         <Text accessibilityLiveRegion="polite" style={text}>
           {t(`analytics.notice.${notice}`)}
         </Text>
       )}
+      {notice === 'not_saved' && refresh !== undefined ? (
+        <ActionButton label={t('analytics.checkAgain')} onPress={refresh} secondary />
+      ) : null}
       {saving.state.status === 'failed' ? (
         <Text accessibilityLiveRegion="assertive" style={[text, { color: theme.color.error }]}>
           {t('saveFailed')}
@@ -6150,7 +6156,7 @@ function createStyles(theme: AppTheme) {
   });
 }
 
-=== 1919 mobile/src/settings/copy.ts
+=== 2069 mobile/src/settings/copy.ts
 import { SETTINGS_LABELS } from '@baukit/preferences-core/settings';
 
 import { COLOR_NAMES } from './accent-presets';
@@ -6164,6 +6170,7 @@ export const englishSettings = {
   signOutFailed: 'Could not sign out. Try again.',
   analytics: {
     title: 'Usage analytics',
+    loading: 'Loading your choice…',
     state: {
       unknown: 'You have not chosen yet. The app sends no usage data.',
       granted: 'Usage analytics is on.',
@@ -6171,6 +6178,7 @@ export const englishSettings = {
     },
     allow: 'Allow',
     deny: 'Deny',
+    checkAgain: 'Check again',
     notice: {
       policy_changed: 'The privacy policy changed. Please choose again.',
       global_privacy_control:
@@ -6189,6 +6197,7 @@ export const germanSettings = {
   signOutFailed: 'Abmelden hat nicht geklappt. Versuche es erneut.',
   analytics: {
     title: 'Nutzungsanalyse',
+    loading: 'Deine Auswahl wird geladen…',
     state: {
       unknown: 'Du hast noch nicht gewählt. Die App sendet keine Nutzungsdaten.',
       granted: 'Die Nutzungsanalyse ist an.',
@@ -6196,6 +6205,7 @@ export const germanSettings = {
     },
     allow: 'Erlauben',
     deny: 'Ablehnen',
+    checkAgain: 'Erneut prüfen',
     notice: {
       policy_changed: 'Die Datenschutzerklärung hat sich geändert. Bitte wähle erneut.',
       global_privacy_control:

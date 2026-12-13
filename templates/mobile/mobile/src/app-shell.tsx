@@ -42,6 +42,10 @@ export interface AnalyticsConsent {
   readonly analytics: AnalyticsClient<ProductEvent> | undefined;
   readonly consent: ConsentState;
   readonly notice?: ConsentNotice | undefined;
+  /** True until the choice of the account was read. */
+  readonly loading?: boolean;
+  /** Reads the choice of the account from the server again. */
+  readonly refresh?: (() => void) | undefined;
   readonly setConsent: (consent: ConsentState) => Promise<void>;
 }
 

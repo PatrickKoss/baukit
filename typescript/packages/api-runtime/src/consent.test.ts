@@ -116,7 +116,11 @@ describe('a choice made after sign-in', () => {
     await consent.choose('granted');
 
     expect(api.sent).toEqual([{ account: 'alice', decision: 'granted', policyVersion: '1' }]);
-    expect(consent.getSnapshot()).toEqual({ consent: 'granted', notice: undefined });
+    expect(consent.getSnapshot()).toEqual({
+      consent: 'granted',
+      notice: undefined,
+      loading: false,
+    });
     expect(analytics.identify).toHaveBeenCalledExactlyOnceWith('alice');
   });
 
@@ -153,7 +157,7 @@ describe('a choice made after sign-in', () => {
 
     expect(analytics.history).not.toContain('granted');
     expect(api.records.get('alice')?.decision).toBe('withdrawn');
-    expect(consent.getSnapshot()).toEqual({ consent: 'denied', notice: undefined });
+    expect(consent.getSnapshot()).toEqual({ consent: 'denied', notice: undefined, loading: false });
   });
 });
 
@@ -200,7 +204,11 @@ describe('Global Privacy Control', () => {
     await consent.refresh();
     await start().follow(ALICE);
 
-    expect(consent.getSnapshot()).toEqual({ consent: 'denied', notice: 'global_privacy_control' });
+    expect(consent.getSnapshot()).toEqual({
+      consent: 'denied',
+      notice: 'global_privacy_control',
+      loading: false,
+    });
     expect(api.sent).toEqual([]);
   });
 
@@ -210,7 +218,11 @@ describe('Global Privacy Control', () => {
     await consent.follow(ALICE);
     await consent.choose('granted');
 
-    expect(consent.getSnapshot()).toEqual({ consent: 'denied', notice: 'global_privacy_control' });
+    expect(consent.getSnapshot()).toEqual({
+      consent: 'denied',
+      notice: 'global_privacy_control',
+      loading: false,
+    });
     expect(analytics.history).not.toContain('granted');
   });
 });
@@ -226,7 +238,11 @@ describe('a changed policy', () => {
     if (choice === 'denied') api.record('granted');
     await consent.choose(choice);
 
-    expect(consent.getSnapshot()).toEqual({ consent: expected, notice: 'policy_changed' });
+    expect(consent.getSnapshot()).toEqual({
+      consent: expected,
+      notice: 'policy_changed',
+      loading: false,
+    });
     expect(api.sent.filter((sent) => sent.policyVersion === '2')).toEqual([]);
 
     await consent.choose(choice);
@@ -242,7 +258,11 @@ describe('a changed policy', () => {
     };
     await consent.choose('denied');
 
-    expect(consent.getSnapshot()).toEqual({ consent: 'denied', notice: 'policy_changed' });
+    expect(consent.getSnapshot()).toEqual({
+      consent: 'denied',
+      notice: 'policy_changed',
+      loading: false,
+    });
   });
 
   it('does not run analytics on a grant for an older policy', async () => {
@@ -250,7 +270,51 @@ describe('a changed policy', () => {
     const consent = start();
     await consent.follow(ALICE);
 
-    expect(consent.getSnapshot()).toEqual({ consent: 'unknown', notice: 'policy_changed' });
+    expect(consent.getSnapshot()).toEqual({
+      consent: 'unknown',
+      notice: 'policy_changed',
+      loading: false,
+    });
+  });
+});
+
+describe('the first read of an account', () => {
+  it('is loading until the API answered, and not again on a refresh', async () => {
+    const consent = start();
+    expect(consent.getSnapshot().loading).toBe(false);
+    await consent.follow(CONFIRMING);
+    expect(consent.getSnapshot().loading).toBe(true);
+    const reading = consent.follow(ALICE);
+    expect(consent.getSnapshot().loading).toBe(true);
+    await reading;
+    expect(consent.getSnapshot().loading).toBe(false);
+
+    const refreshing = consent.refresh();
+    expect(consent.getSnapshot().loading).toBe(false);
+    await refreshing;
+  });
+
+  it('ends with a notice when the API cannot be reached', async () => {
+    api.offline = true;
+    const consent = start();
+    await consent.follow(ALICE);
+    expect(consent.getSnapshot()).toEqual({
+      consent: 'unknown',
+      notice: 'not_saved',
+      loading: false,
+    });
+  });
+
+  it('ends at once when the user refuses, and at sign-out', async () => {
+    const consent = start();
+    await consent.follow(CONFIRMING);
+    await consent.choose('denied');
+    expect(consent.getSnapshot()).toMatchObject({ consent: 'denied', loading: false });
+
+    const other = start();
+    void other.follow(BOB);
+    await other.follow(VISITOR);
+    expect(other.getSnapshot().loading).toBe(false);
   });
 });
 
@@ -261,7 +325,11 @@ describe('a failed request', () => {
     api.offline = true;
     await consent.choose('granted');
 
-    expect(consent.getSnapshot()).toEqual({ consent: 'unknown', notice: 'not_saved' });
+    expect(consent.getSnapshot()).toEqual({
+      consent: 'unknown',
+      notice: 'not_saved',
+      loading: false,
+    });
     expect(analytics.history).not.toContain('granted');
   });
 
@@ -376,7 +444,11 @@ describe('a session whose account is not confirmed yet', () => {
     const consent = start();
     await consent.follow(CONFIRMING);
     await consent.choose('granted');
-    expect(consent.getSnapshot()).toEqual({ consent: 'unknown', notice: 'not_saved' });
+    expect(consent.getSnapshot()).toEqual({
+      consent: 'unknown',
+      notice: 'not_saved',
+      loading: false,
+    });
 
     await consent.choose('denied');
     await start().follow(ALICE);
@@ -450,9 +522,10 @@ it('rejects an invalid response and notifies subscribers', async () => {
   const unsubscribe = consent.subscribe(listener);
   await consent.follow(ALICE);
   expect(consent.getSnapshot().notice).toBe('not_saved');
-  expect(listener).toHaveBeenCalledOnce();
+  expect(listener).toHaveBeenCalled();
 
   unsubscribe();
+  listener.mockClear();
   await consent.choose('denied');
-  expect(listener).toHaveBeenCalledOnce();
+  expect(listener).not.toHaveBeenCalled();
 });

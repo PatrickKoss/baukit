@@ -9,20 +9,26 @@ import { useTheme } from '../theme';
 
 /** Allows or denies usage analytics. The settings show it always, Today until the first choice. */
 export function AnalyticsChoice(): ReactElement {
-  const { consent, notice, setConsent } = useAnalyticsConsent();
+  const { consent, loading = false, notice, refresh, setConsent } = useAnalyticsConsent();
   const { t } = useTranslation('settings');
   const { theme } = useTheme();
   const saving = useAsyncAction(setConsent);
+  const unread = consent === 'unknown' && notice === 'not_saved';
   const text = { color: theme.color.muted, lineHeight: 21 };
   return (
     <View style={styles.content}>
       <Text style={[styles.title, { color: theme.color.text }]}>{t('analytics.title')}</Text>
-      <Text style={text}>{t(`analytics.state.${consent}`)}</Text>
+      {unread ? null : (
+        <Text style={text}>{t(loading ? 'analytics.loading' : `analytics.state.${consent}`)}</Text>
+      )}
       {notice === undefined ? null : (
         <Text accessibilityLiveRegion="polite" style={text}>
           {t(`analytics.notice.${notice}`)}
         </Text>
       )}
+      {notice === 'not_saved' && refresh !== undefined ? (
+        <ActionButton label={t('analytics.checkAgain')} onPress={refresh} secondary />
+      ) : null}
       {saving.state.status === 'failed' ? (
         <Text accessibilityLiveRegion="assertive" style={[text, { color: theme.color.error }]}>
           {t('saveFailed')}

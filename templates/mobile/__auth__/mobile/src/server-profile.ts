@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { PersistenceIdentityMismatchError } from '@baukit/data-contracts';
 
 import { currentUser, type CurrentUser } from './api';
@@ -10,11 +10,19 @@ interface ServerProfileState {
   readonly error?: Error;
 }
 
+export interface ServerProfile extends Pick<ServerProfileState, 'profile' | 'error'> {
+  readonly retry: () => void;
+}
+
 export function useServerProfile(
   accessToken: string | undefined,
   subject: string | undefined,
-): ServerProfileState {
+): ServerProfile {
   const [state, setState] = useState<ServerProfileState>({});
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => {
+    setAttempt((previous) => previous + 1);
+  }, []);
   useEffect(() => {
     if (accessToken === undefined || subject === undefined) return;
     let active = true;
@@ -40,8 +48,8 @@ export function useServerProfile(
     return () => {
       active = false;
     };
-  }, [accessToken, subject]);
+  }, [accessToken, attempt, subject]);
   return accessToken === undefined || state.accessToken !== accessToken || state.subject !== subject
-    ? {}
-    : state;
+    ? { retry }
+    : { ...state, retry };
 }
