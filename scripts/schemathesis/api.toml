@@ -1,0 +1,31 @@
+[warnings]
+fail-on = true
+
+[dictionaries.consent-purpose]
+from-operation = "GET /me/consents"
+pointer = "/purposes/*"
+
+[dictionaries.consent-policy-version]
+from-operation = "GET /me/consents"
+pointer = "/policyVersion"
+
+[[operations]]
+include-name = ["DELETE /me", "GET /me/erasures/{operationId}"]
+enabled = false
+
+[[operations]]
+include-name = "PUT /me/consents/{purpose}"
+
+[operations.parameters]
+"path.purpose" = { dictionary = "consent-purpose", probability = 0.5 }
+"body.policyVersion" = { dictionary = "consent-policy-version", probability = 0.5 }
+
+# Unreachable: every accepted event carries a signature of the identity hub.
+[[operations]]
+include-name = "POST /platform/inbound"
+warnings = { fail-on = false }
+
+# Unreachable: only a running identity hub can list organizations, so every id answers 403.
+[[operations]]
+include-name = "GET /organizations/{organizationId}/membership"
+warnings = { fail-on = false }

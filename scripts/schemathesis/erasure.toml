@@ -1,0 +1,27 @@
+[warnings]
+fail-on = true
+
+[dictionaries.erasure-key]
+values = ["contract-fuzz-erasure"]
+
+[dictionaries.erasure-operation]
+from-operation = "DELETE /me"
+pointer = "/operationId"
+parameters = { "header.Idempotency-Key" = { dictionary = "erasure-key" } }
+
+[[operations]]
+exclude-name = ["DELETE /me", "GET /me/erasures/{operationId}"]
+enabled = false
+
+[[operations]]
+include-name = "DELETE /me"
+checks = { negative_data_rejection = { expected-statuses = [400] } }
+
+[operations.parameters]
+"header.Idempotency-Key" = { dictionary = "erasure-key", probability = 0.5 }
+
+[[operations]]
+include-name = "GET /me/erasures/{operationId}"
+
+[operations.parameters]
+"path.operationId" = { dictionary = "erasure-operation", probability = 0.5 }

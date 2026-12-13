@@ -14,6 +14,21 @@ FAKE_DOCKER = f"""#!/bin/sh
 echo "$*" >> "$FAKE_DOCKER_CALLS"
 case "$*" in *" exec "*) exit {FUZZING_FAILED} ;; esac
 """
+FAKE_LOGIN = """#!/bin/sh
+cat > /dev/null
+echo token
+"""
+FAKE_SCHEMATHESIS = f"""#!/bin/sh
+echo "$2" >> "$FAKE_SCHEMATHESIS_CONFIGS"
+case "$2" in *"/$FAILING_CONFIG") exit {FUZZING_FAILED} ;; esac
+"""
+
+
+def write_programs(programs: dict[Path, str]) -> None:
+    for path, text in programs.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        path.chmod(0o755)
 
 
 class StackCleanupTest(unittest.TestCase):
@@ -22,14 +37,13 @@ class StackCleanupTest(unittest.TestCase):
             root = Path(directory) / "repository"
             programs = Path(directory) / "bin"
             calls = Path(directory) / "calls"
-            for path, text in (
-                (programs / "docker", FAKE_DOCKER),
-                (programs / "cargo", "#!/bin/sh\n"),
-                (root / "cli" / "target" / "debug" / "baukit", "#!/bin/sh\n"),
-            ):
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(text)
-                path.chmod(0o755)
+            write_programs(
+                {
+                    programs / "docker": FAKE_DOCKER,
+                    programs / "cargo": "#!/bin/sh\n",
+                    root / "cli" / "target" / "debug" / "baukit": "#!/bin/sh\n",
+                }
+            )
             (root / "scripts").mkdir()
             script = shutil.copy(SCRIPT, root / "scripts")
             environment = {
@@ -44,6 +58,48 @@ class StackCleanupTest(unittest.TestCase):
         self.assertEqual(run.returncode, FUZZING_FAILED, run.stderr)
         self.assertTrue(fuzzed.startswith(f"{stack} exec "))
         self.assertEqual(removed, f"{stack} down --volumes --remove-orphans")
+
+
+class FuzzRunsTest(unittest.TestCase):
+    def fuzz(self, failing_config: str) -> tuple[int, list[str]]:
+        with tempfile.TemporaryDirectory() as directory:
+            programs = Path(directory) / "bin"
+            configs = Path(directory) / "configs"
+            write_programs(
+                {
+                    programs / "python3": FAKE_LOGIN,
+                    programs / "st": FAKE_SCHEMATHESIS,
+                    programs / "migrate": "#!/bin/sh\n",
+                    programs / "api": "#!/bin/sh\n",
+                }
+            )
+            environment = {
+                **os.environ,
+                "PATH": f"{programs}{os.pathsep}{os.environ['PATH']}",
+                "FAKE_SCHEMATHESIS_CONFIGS": str(configs),
+                "FAILING_CONFIG": failing_config,
+            }
+            root = SCRIPT.parent.parent
+            run = run_process(
+                ["sh", str(SCRIPT), "--inside", str(root), directory, str(programs), directory],
+                env=environment,
+                capture_output=True,
+                text=True,
+            )
+            return run.returncode, configs.read_text().splitlines()
+
+    def test_the_account_is_erased_after_the_other_operations_were_fuzzed(self) -> None:
+        status, configs = self.fuzz(failing_config="none")
+        self.assertEqual(status, 0)
+        self.assertEqual([Path(config).name for config in configs], ["api.toml", "erasure.toml"])
+        self.assertTrue(all(Path(config).is_file() for config in configs))
+
+    def test_a_failure_in_either_run_fails_the_step_after_both_ran(self) -> None:
+        for failing in ("api.toml", "erasure.toml"):
+            with self.subTest(failing):
+                status, configs = self.fuzz(failing_config=failing)
+                self.assertEqual(status, FUZZING_FAILED)
+                self.assertEqual(len(configs), 2)
 
 
 if __name__ == "__main__":

@@ -2,7 +2,10 @@
 # Fuzzes the generated platform fixture backend with Schemathesis: renders the fixture, builds its
 # api and migrate binaries, starts its compose PostgreSQL, Redis and Keycloak, signs in the test
 # user through the web client's PKCE flow and runs the stateless phases with a fixed seed against
-# the backend's committed openapi.json. Reports land in .ci-gate/contract-fuzz/.
+# the backend's committed openapi.json. scripts/schemathesis/api.toml fuzzes every operation but the
+# account erasure, then scripts/schemathesis/erasure.toml erases the account and
+# fuzzes the operations of the erasure.
+# Reports land in .ci-gate/contract-fuzz/{api,erasure}/.
 set -eu
 
 schemathesis_image=schemathesis/schemathesis:4.35.3-trixie@sha256:ab1a3dcefa20ff1147f6e17a4263ae5c165d201a02f328cc4551e7281f4984e5
@@ -34,6 +37,20 @@ backend_environment() {
   export "${env_prefix}__PLATFORM__RECEIVER_SECRET=contract-fuzz-receiver-secret"
   export "${env_prefix}__PLATFORM_HUB__TICKET_URL=$hub_url/tickets"
   export "${env_prefix}__PLATFORM_HUB__SERVICE_TOKEN=contract-fuzz-service-token"
+}
+
+fuzz() {
+  st --config-file "$repo_root/scripts/schemathesis/$1.toml" run "$fixture/backend/openapi.json" \
+    --url "http://localhost:$api_port" \
+    --header "Authorization: Bearer $token" \
+    --phases "$phases" \
+    --checks all \
+    --seed "$seed" \
+    --max-examples "$max_examples" \
+    --workers 2 \
+    --report junit,ndjson \
+    --report-dir "$report_dir/$1" \
+    --output-sanitize true
 }
 
 # Runs inside the Schemathesis container, which shares its network namespace with Keycloak, so
@@ -83,17 +100,10 @@ print(
 )
 PY
 )
-  st run "$fixture/backend/openapi.json" \
-    --url "http://localhost:$api_port" \
-    --header "Authorization: Bearer $token" \
-    --phases "$phases" \
-    --checks all \
-    --seed "$seed" \
-    --max-examples "$max_examples" \
-    --workers 2 \
-    --report junit,ndjson \
-    --report-dir "$report_dir" \
-    --output-sanitize true
+  status=0
+  fuzz api || status=1
+  fuzz erasure || status=1
+  return "$status"
 }
 
 compose_override() {
