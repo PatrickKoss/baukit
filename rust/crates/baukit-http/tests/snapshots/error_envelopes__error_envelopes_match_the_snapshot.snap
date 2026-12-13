@@ -107,7 +107,7 @@ expression: envelopes
       requestId: "[request-id]"
 - case: rate_limited
   status: 429
-  retry_after: ~
+  retry_after: "45"
   body:
     error:
       code: rate_limited

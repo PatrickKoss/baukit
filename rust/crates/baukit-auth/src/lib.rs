@@ -93,6 +93,8 @@ mod provider_verifier;
 mod providers;
 mod secret;
 mod startup;
+#[cfg(test)]
+mod test_discovery;
 mod verifier;
 
 pub use api_token::{

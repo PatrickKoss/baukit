@@ -24,5 +24,8 @@ pub use http::{
 pub use memory::InMemoryConsentStore;
 pub use policy::{ConsentPolicy, global_privacy_control};
 #[cfg(feature = "consent")]
-pub use postgres::{CONSENT_MIGRATION_SQL, PostgresConsentStore, erase_consents};
+pub use postgres::{
+    CONSENT_MIGRATION_SQL, PostgresConsentStore, consent_permits, consent_permitted_subjects,
+    erase_consents,
+};
 pub use service::{ConsentService, ConsentStore};

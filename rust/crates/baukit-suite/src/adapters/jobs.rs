@@ -27,6 +27,11 @@ impl<D: SuiteDeliveryRunner> JobHandler for SuiteJobHandler<D> {
         cancellation: JobCancellation,
     ) -> impl Future<Output = Result<(), JobError>> + Send {
         Box::pin(async move {
+            let lease = DeliveryLease {
+                job_id: cancellation.lease().job_id,
+                worker_id: cancellation.lease().worker_id.clone(),
+                attempt: cancellation.lease().attempt,
+            };
             let result = async {
                 let action = match job.job_type.as_str() {
                     SUITE_EVENTS_DELIVER_JOB_TYPE => {
@@ -38,11 +43,7 @@ impl<D: SuiteDeliveryRunner> JobHandler for SuiteJobHandler<D> {
                                     )
                                 })?,
                                 Timestamp::now(),
-                                &DeliveryLease {
-                                    job_id: cancellation.lease().job_id,
-                                    worker_id: cancellation.lease().worker_id.clone(),
-                                    attempt: cancellation.lease().attempt,
-                                },
+                                &lease,
                             )
                             .await
                     }
@@ -82,6 +83,14 @@ impl<D: SuiteDeliveryRunner> JobHandler for SuiteJobHandler<D> {
                             .unwrap_or(SuiteErrorCode::SuiteRejected.as_str()),
                     )),
                     DeliveryAction::Delivered if job.job_type == SUITE_EVENTS_DELIVER_JOB_TYPE => {
+                        cancellation.mark_completed_in_transaction();
+                        Ok(())
+                    }
+                    DeliveryAction::Withheld => {
+                        self.service
+                            .withhold(&lease, Timestamp::now())
+                            .await
+                            .map_err(|error| service_job_error(&error))?;
                         cancellation.mark_completed_in_transaction();
                         Ok(())
                     }
@@ -239,6 +248,13 @@ mod tests {
             _: jiff::Timestamp,
         ) -> Result<DeliveryAction, SuiteServiceError> {
             Err(SuiteStoreError::InvalidData("unexpected revoke during cleanup".into()).into())
+        }
+        async fn withhold(
+            &self,
+            _: &DeliveryLease,
+            _: jiff::Timestamp,
+        ) -> Result<(), SuiteServiceError> {
+            Err(SuiteStoreError::InvalidData("unexpected withhold during cleanup".into()).into())
         }
         async fn cleanup(
             &self,

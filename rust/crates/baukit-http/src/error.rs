@@ -198,13 +198,17 @@ impl ApiError {
         )
     }
 
-    /// Returns the standard `429 rate_limited` error.
-    pub fn rate_limited() -> Self {
+    /// Returns the standard `429 rate_limited` error with a `Retry-After` header.
+    ///
+    /// Pass the wait the limiter reports. `retry_after` is rounded up to whole
+    /// seconds and is at least 1 second.
+    pub fn rate_limited(retry_after: Duration) -> Self {
         Self::new(
             StatusCode::TOO_MANY_REQUESTS,
             "rate_limited",
             "Too many requests",
         )
+        .with_retry_after(retry_after_seconds(retry_after))
     }
 
     /// Returns a `503 unavailable` error with a `Retry-After` header.

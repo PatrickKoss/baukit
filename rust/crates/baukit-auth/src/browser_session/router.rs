@@ -6,7 +6,7 @@ use axum::{
     extract::{ConnectInfo, FromRequestParts, State},
     http::{
         HeaderMap, HeaderName, HeaderValue, StatusCode,
-        header::{CACHE_CONTROL, ORIGIN, RETRY_AFTER, SET_COOKIE},
+        header::{CACHE_CONTROL, ORIGIN, SET_COOKIE},
         request::Parts,
     },
     middleware,
@@ -438,16 +438,16 @@ impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Cloc
         match self.inner.rate_limiter.check(limit, subject).await {
             RateLimitOutcome::Allowed => None,
             RateLimitOutcome::Limited { retry_after } => {
-                let seconds = retry_after.as_secs().max(1);
-                let mut response = problem(
+                let error = ApiError::new(
                     StatusCode::TOO_MANY_REQUESTS,
                     "rate_limited",
                     "Too many session requests.",
                 );
-                response
-                    .headers_mut()
-                    .insert(RETRY_AFTER, HeaderValue::from(seconds));
-                Some(response)
+                Some(
+                    error
+                        .with_retry_after(retry_after_seconds(retry_after))
+                        .into_response(),
+                )
             }
             RateLimitOutcome::Unavailable { retry_after } => {
                 Some(ApiError::unavailable(retry_after).into_response())

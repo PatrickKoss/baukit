@@ -159,7 +159,7 @@ async fn a_route_timeout_override_ends_the_request_before_the_global_timeout() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn unavailable_rounds_retry_after_up_to_whole_seconds_of_at_least_one() {
+async fn retry_after_rounds_up_to_whole_seconds_of_at_least_one() {
     let cases = [
         (Duration::ZERO, "1"),
         (Duration::from_millis(200), "1"),
@@ -176,6 +176,11 @@ async fn unavailable_rounds_retry_after_up_to_whole_seconds_of_at_least_one() {
             body["error"]["message"],
             "The service is temporarily unavailable"
         );
+
+        let response = ApiError::rate_limited(retry_after).into_response();
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(response.headers()[RETRY_AFTER], expected);
+        assert_eq!(body_json(response).await["error"]["code"], "rate_limited");
     }
 }
 

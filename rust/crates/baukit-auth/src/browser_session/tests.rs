@@ -356,7 +356,7 @@ impl BrowserSessionRateLimiter for RecordingLimiter {
             }
         } else if self.limited_group == Some(limit.group) {
             RateLimitOutcome::Limited {
-                retry_after: Duration::from_secs(7),
+                retry_after: Duration::from_millis(6_200),
             }
         } else {
             RateLimitOutcome::Allowed

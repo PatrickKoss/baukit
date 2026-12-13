@@ -661,7 +661,7 @@ impl OidcVerifier {
         }
         let jwks_uri =
             Url::parse(&metadata.jwks_uri).map_err(|_| VerificationError::InvalidJwksUri)?;
-        let client = oidc_http::discovered_jwks_client(&config, discovery, &jwks_uri)?;
+        let client = oidc_http::discovered_jwks_client(&config, &discovery, &jwks_uri)?;
         Ok(Self::with_http_keys(config, client, jwks_uri))
     }
 

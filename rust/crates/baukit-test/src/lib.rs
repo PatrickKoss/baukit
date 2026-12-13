@@ -43,6 +43,7 @@
 mod api_token;
 mod auth;
 mod auth_negative;
+mod clock_skew;
 mod connector;
 mod container_labels;
 mod container_start;
@@ -117,6 +118,7 @@ pub use baukit_openapi::{
 /// Captures spans and JSON log lines on the current thread for the observability helpers.
 #[cfg(feature = "observability")]
 pub use baukit_telemetry::testing::TraceCapture;
+pub use clock_skew::{CLOCK_SKEW, ClockSkewError, SkewedClock, check_clock_skew};
 pub use connector::{
     FAKE_SIGNATURE_HEADER, FakeConnector, FakeConnectorResponse, FakeConnectorScenario,
     UnknownScenario,

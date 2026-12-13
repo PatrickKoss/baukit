@@ -4,6 +4,8 @@ All notable changes to `baukit-http` are documented here.
 
 ## [Unreleased]
 
+- Breaking: `ApiError::rate_limited(retry_after)` takes the wait and sends it as `Retry-After`, rounded up to whole seconds and at least 1. Before, the answer had no `Retry-After` unless the caller added it. See `docs/migrations/rate-limited-retry-after.md`.
+
 ## [0.44.0] - 2026-12-12
 
 ## [0.43.2] - 2026-12-12

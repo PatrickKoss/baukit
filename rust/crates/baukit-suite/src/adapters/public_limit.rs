@@ -149,10 +149,5 @@ async fn limit_public_request<L: RateLimitStore>(
             state.limit.quota.period()
         }
     };
-    let seconds = retry_after
-        .as_secs()
-        .saturating_add(u64::from(retry_after.subsec_nanos() > 0));
-    ApiError::rate_limited()
-        .with_retry_after(seconds.max(1))
-        .into_response()
+    ApiError::rate_limited(retry_after).into_response()
 }

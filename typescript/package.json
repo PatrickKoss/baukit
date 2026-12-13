@@ -16,7 +16,7 @@
     "check": "turbo run build lint test format:check && pnpm run lint:root",
     "changeset": "changeset",
     "version-packages": "changeset version",
-    "test:source-maps": "node --test scripts/packed-source-maps.test.mjs scripts/build-dist.test.mjs"
+    "test:source-maps": "node --test scripts/packed-source-maps.test.mjs && node --test scripts/build-dist.test.mjs"
   },
   "devDependencies": {
     "@baukit/eslint-config": "workspace:*",

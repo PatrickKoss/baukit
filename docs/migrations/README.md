@@ -9,6 +9,12 @@ crates and packages your product uses.
    PostgreSQL or Redis it needs or with a local one. `ServiceInfo::log_startup` takes the whole
    `BaukitConfig`. See [startup-configuration-checks.md](startup-configuration-checks.md), which also adds
    the gate step `deploy-config`.
+2. `ApiError::rate_limited` takes the wait it sends as `Retry-After`. See
+   [rate-limited-retry-after.md](rate-limited-retry-after.md).
+3. `baukit check patterns` fails on a `_` arm that hides an open circuit breaker. See
+   [egress-error-arms.md](egress-error-arms.md).
+4. `DeliveryAction::Withheld` is new, and `SuiteDeliveryRunner` has the new required method `withhold`.
+   See [withheld-suite-events.md](withheld-suite-events.md).
 
 ## Upgrading 0.44 to the next release
 

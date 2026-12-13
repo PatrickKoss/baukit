@@ -7,6 +7,8 @@ All notable changes to `baukit-test` are documented here.
 ### Added
 
 - `check_subject_erased` and `assert_subject_erased` run a product's erasure and then search every string, uuid, json and jsonb column of every table for the subject and the user ids. Tables that may keep them come from `data-inventory.toml`. A failure names the table, the column and the number of rows.
+- `check_clock_skew` runs a repository test with the app clock one minute behind the database clock and one
+  minute ahead of it. `SkewedClock` is the clock it hands to the test.
 - `OperationFixtures::path_value_for` sets a path value for one route, for documents where `{id}` names a
   different resource on each path.
 - `assert_permission_table` and `check_permission_table` call every documented operation as every
