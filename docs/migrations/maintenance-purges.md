@@ -38,6 +38,20 @@ baukit_push::purges(pool)
 slot from running twice, so retain the kind of a job that recurs less often than that. Failed jobs stay. A suite
 product passes `SUITE_JOB_TYPES` to `retain_kinds`.
 
+### Database rights
+
+The role that runs the purges needs SELECT and DELETE on every table in the list, and UPDATE on at least one
+column of it. Most purges select their batch with `FOR UPDATE SKIP LOCKED`, and PostgreSQL asks for the UPDATE
+right for that. The generated backend runs as the owner of its tables and has all three. A product with a
+restricted runtime role grants the column:
+
+```sql
+GRANT UPDATE (received_at) ON platform_inbound_receipts TO app_runtime;
+```
+
+Without it the purge of that table fails on every run. The log has `permission denied for table`, and
+`maintenance_purges_total{outcome="failed"}` goes up.
+
 ## With a worker
 
 Replace `RetentionJobHandler` with `WorkerJobHandler` from the generated worker crate and register

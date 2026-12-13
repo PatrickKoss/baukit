@@ -41,7 +41,8 @@ How long the loop has run. A loop that is in this answer and not in the first on
 max by (instance, loop) (time() - background_loop_started_timestamp_seconds{service="<service>", environment="<environment>"})
 ```
 
-Each failed pass logs a warning with `loop_name`. The error text is at `debug`:
+Each failed pass logs a warning with `loop_name`. The error text is at `debug`. A store of baukit that loses
+the database error logs it itself, as `platform storage failed` or `data subject storage failed` at `warn`:
 
 ```logql
 {service="<service>", environment="<environment>"} | json | message="background loop iteration failed"

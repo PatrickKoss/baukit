@@ -33,7 +33,9 @@ late events for erased or unknown subjects before entitlement preparation, and
 check subject existence before read-through calls, to prevent recreating erased
 cache rows. The wrapped product handler does not receive entitlement events.
 Keep receipts for at least 30 days, then prune with
-`PostgresPlatformInbox::purge_received_before(cutoff, batch)`. Custom inboxes can
+`PostgresPlatformInbox::purge_received_before(cutoff, batch)`. The purge locks the rows it
+deletes, and PostgreSQL asks for the UPDATE right for that. A runtime role without it needs
+`GRANT UPDATE (received_at) ON platform_inbound_receipts`. Custom inboxes can
 construct `EventContext::detached()` or `EventContext::with_postgres(connection)`
 and must call `PlatformEventHandler::prepare` before claiming a receipt. The
 receiver passes its clock through the additive `prepare_at(event, now)` hook;
