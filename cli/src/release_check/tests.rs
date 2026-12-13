@@ -69,6 +69,7 @@ impl Tools for Renders {
 struct InMemoryRegistry {
     images: BTreeMap<String, Option<String>>,
     unreachable: bool,
+    silent_host: Option<&'static str>,
     lookups: RefCell<Vec<String>>,
 }
 
@@ -83,6 +84,12 @@ impl InMemoryRegistry {
 impl Registry for InMemoryRegistry {
     fn look_up(&self, reference: &str) -> Result<Lookup> {
         self.lookups.borrow_mut().push(reference.to_owned());
+        if self
+            .silent_host
+            .is_some_and(|host| reference.starts_with(host))
+        {
+            return Ok(Lookup::Silent);
+        }
         if self.unreachable {
             return Ok(Lookup::Unreachable("no such host".to_owned()));
         }
@@ -321,6 +328,41 @@ fn a_helm_repository_release_names_its_version_itself() -> Result<()> {
     };
     let report = case.run(&labelled(Some(CHART_VERSION)))?;
     assert!(!report.failed, "{:#?}", report.lines);
+    Ok(())
+}
+
+#[test]
+fn a_silent_registry_is_asked_once_and_the_others_still_answer() -> Result<()> {
+    for (moment, failed) in [(Moment::Release, true), (Moment::BetweenReleases, false)] {
+        let image = |process: &str| {
+            format!(
+                "registry.example/shop-{process}:abc@sha256:{}",
+                "a".repeat(64)
+            )
+        };
+        let registry = InMemoryRegistry {
+            silent_host: Some("registry.example"),
+            ..labelled(None)
+        };
+        let case = Case {
+            images: vec![image("api"), image("worker")],
+            moment,
+            ..Case::default()
+        };
+        let report = case.run(&registry)?;
+        assert_eq!(report.failed, failed, "{moment:?}: {:#?}", report.lines);
+        for process in ["api", "worker"] {
+            assert_line(
+                &report,
+                &format!(
+                    "skipped {}, the registry gave no answer within",
+                    image(process)
+                ),
+            );
+        }
+        assert_line(&report, "the registry has 1 of 3 images");
+        assert_eq!(registry.lookups.into_inner(), [DATABASE, &image("api")]);
+    }
     Ok(())
 }
 

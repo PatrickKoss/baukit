@@ -1,15 +1,17 @@
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, time::Duration};
 
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
 use crate::{
     dockerfile::VERSION_LABEL,
-    policy::{ToolOutput, Tools},
+    policy::{TimeLimitedTools, ToolOutput},
 };
 
 /// How buildx ends the error for a digest or repository the registry answered that it lacks.
 const MISSING_SUFFIX: &str = ": not found";
+/// buildx retries for minutes when the packets to a registry are dropped.
+pub(super) const ANSWER_LIMIT: Duration = Duration::from_secs(60);
 
 /// What a registry says about one image reference.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,6 +22,8 @@ pub enum Lookup {
     Missing,
     /// No answer about the digest: no connection, no permission or a server error.
     Unreachable(String),
+    /// Nothing came back within the time limit, so the host will not answer for other images either.
+    Silent,
 }
 
 /// Looks images up by digest.
@@ -37,7 +41,7 @@ pub struct BuildxRegistry<'a, T> {
     pub tools: &'a T,
 }
 
-impl<T: Tools> Registry for BuildxRegistry<'_, T> {
+impl<T: TimeLimitedTools> Registry for BuildxRegistry<'_, T> {
     fn look_up(&self, reference: &str) -> Result<Lookup> {
         let args = [
             "buildx",
@@ -50,8 +54,11 @@ impl<T: Tools> Registry for BuildxRegistry<'_, T> {
         .map(str::to_owned);
         let output = self
             .tools
-            .run("docker", &args)
+            .run_within("docker", &args, ANSWER_LIMIT)
             .context("baukit release check asks the registry with docker buildx imagetools")?;
+        let Some(output) = output else {
+            return Ok(Lookup::Silent);
+        };
         if output.success {
             return labels(&output.stdout)
                 .map(Lookup::Found)
@@ -110,11 +117,20 @@ mod tests {
     struct Docker {
         success: bool,
         output: String,
+        answers: bool,
         calls: RefCell<Vec<String>>,
     }
 
-    impl Tools for Docker {
-        fn run(&self, program: &str, args: &[String]) -> Result<ToolOutput> {
+    impl TimeLimitedTools for Docker {
+        fn run_within(
+            &self,
+            program: &str,
+            args: &[String],
+            _: Duration,
+        ) -> Result<Option<ToolOutput>> {
+            if !self.answers {
+                return Ok(None);
+            }
             self.calls
                 .borrow_mut()
                 .push(format!("{program} {}", args.join(" ")));
@@ -123,11 +139,11 @@ mod tests {
             } else {
                 (String::new(), self.output.clone())
             };
-            Ok(ToolOutput {
+            Ok(Some(ToolOutput {
                 success: self.success,
                 stdout,
                 stderr,
-            })
+            }))
         }
     }
 
@@ -135,6 +151,7 @@ mod tests {
         let docker = Docker {
             success,
             output: output.to_owned(),
+            answers: true,
             calls: RefCell::default(),
         };
         let found = BuildxRegistry { tools: &docker }.look_up(REFERENCE)?;
@@ -181,6 +198,19 @@ mod tests {
             let (unreachable, _) = look_up(false, &format!("ERROR: {error}\n"))?;
             assert_eq!(unreachable, Lookup::Unreachable(error.to_owned()));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_lookup_over_the_time_limit_is_a_silent_registry() -> Result<()> {
+        let docker = Docker {
+            success: true,
+            output: String::new(),
+            answers: false,
+            calls: RefCell::default(),
+        };
+        let found = BuildxRegistry { tools: &docker }.look_up(REFERENCE)?;
+        assert_eq!(found, Lookup::Silent);
         Ok(())
     }
 

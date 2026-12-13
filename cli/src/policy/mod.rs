@@ -18,7 +18,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::check::CheckConfig;
 pub use report::{Finding, Outcome};
-pub use tools::{ProcessTools, ToolOutput, Tools};
+pub use tools::{ProcessTools, TimeLimitedTools, ToolOutput, Tools};
 pub(crate) use {
     overlay::{OVERLAYS, RenderedOverlay},
     render::RELEASE_DIGEST,

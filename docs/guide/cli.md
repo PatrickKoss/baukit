@@ -406,7 +406,7 @@ image in the registry with `docker buildx imagetools`. `--baukit-root` and the t
 - a product image, named `<app>-<process>`, has no digest, the placeholder digest of the template, or
   no label `dev.baukit.version`,
 - that label differs from the version of the `baukit-app` chart the overlay installs, or
-- the registry cannot be reached.
+- the registry cannot be reached or does not answer within a minute.
 
 `baukit generate dockerfile` writes the label into every image that runs. An image without it comes
 from an older Dockerfile. Generate the file again and release.

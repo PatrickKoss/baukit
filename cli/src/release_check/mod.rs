@@ -13,7 +13,9 @@ use serde_json::Value;
 
 use crate::{
     dockerfile::VERSION_LABEL,
-    policy::{OVERLAYS, RELEASE_DIGEST, RenderedOverlay, Tools, rendered_overlays},
+    policy::{
+        OVERLAYS, RELEASE_DIGEST, RenderedOverlay, TimeLimitedTools, Tools, rendered_overlays,
+    },
     read_manifest,
 };
 pub use registry::{BuildxRegistry, Lookup, Registry};
@@ -91,6 +93,7 @@ pub fn run_release_check(
     let mut answers = Answers {
         registry,
         known: BTreeMap::new(),
+        silent: BTreeSet::new(),
     };
     for overlay in &overlays {
         check_overlay(request, &product, overlay, &mut answers, &mut report)?;
@@ -106,10 +109,12 @@ pub fn run_release_check(
     Ok(report)
 }
 
-/// Asks the registry once per reference, because overlays often pin the same images.
+/// Asks the registry once per reference, because overlays often pin the same images, and a host that
+/// gave no answer in time not again.
 struct Answers<'a, R> {
     registry: &'a R,
     known: BTreeMap<String, Lookup>,
+    silent: BTreeSet<String>,
 }
 
 impl<R: Registry> Answers<'_, R> {
@@ -117,7 +122,14 @@ impl<R: Registry> Answers<'_, R> {
         if let Some(known) = self.known.get(reference) {
             return Ok(known.clone());
         }
+        let host = reference.split('/').next().unwrap_or_default();
+        if self.silent.contains(host) {
+            return Ok(Lookup::Silent);
+        }
         let answer = self.registry.look_up(reference)?;
+        if answer == Lookup::Silent {
+            self.silent.insert(host.to_owned());
+        }
         self.known.insert(reference.to_owned(), answer.clone());
         Ok(answer)
     }
@@ -174,6 +186,13 @@ fn check_overlay<R: Registry>(
             Lookup::Unreachable(error) => report.open(
                 request.moment,
                 &format!("{label}: skipped {image}, the registry gave no answer: {error}"),
+            ),
+            Lookup::Silent => report.open(
+                request.moment,
+                &format!(
+                    "{label}: skipped {image}, the registry gave no answer within {} s",
+                    registry::ANSWER_LIMIT.as_secs()
+                ),
             ),
             Lookup::Found(labels) => {
                 resolved += 1;
@@ -259,7 +278,7 @@ fn is_pinned_image(text: &str) -> bool {
 /// Fails as [`run_release_check`] does.
 pub fn check_release(
     request: &ReleaseCheckRequest,
-    tools: &impl Tools,
+    tools: &(impl Tools + TimeLimitedTools),
 ) -> Result<(Vec<String>, bool)> {
     run_release_check(request, tools, &BuildxRegistry { tools })
         .map(|report| (report.lines, report.failed))
