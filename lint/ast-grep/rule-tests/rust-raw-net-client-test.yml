@@ -14,6 +14,12 @@ valid:
   - |
     #[cfg(test)]
     mod tests { async fn f() { TcpStream::connect(address).await; } }
+  - |
+    use baukit_egress::{EgressOptions, GuardedGrpcChannel};
+    fn f() -> Result<IngestClient<GuardedGrpcChannel>, EgressClientError> {
+        let channel = GuardedGrpcChannel::new("ingest", url, EgressOptions::default())?;
+        Ok(IngestClient::new(channel.streaming()))
+    }
 invalid:
   - |
     async fn f() { let stream = TcpStream::connect(address).await?; }

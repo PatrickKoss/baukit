@@ -39,6 +39,28 @@ options are not part of `baukit_config::BaukitConfig`. Your product builds
 To limit a whole deployment to known hosts, set `BAUKIT_EGRESS_ALLOWED_HOSTS`. See
 [the EU-only profile](tr-03161.md#keep-backend-traffic-in-the-eu).
 
+## Call a gRPC server
+
+Enable the `grpc` feature and give the generated `tonic` client a `GuardedGrpcChannel`. It
+applies the same allowlists, policy, DNS pinning, TLS roots and circuit breaker, and checks
+the host again on every reconnect:
+
+```rust,ignore
+use baukit_egress::{EgressOptions, GuardedGrpcChannel};
+
+let channel = GuardedGrpcChannel::new("ingest", url, options)?;
+let mut calls = IngestServiceClient::new(channel.clone());
+let mut streams = IngestServiceClient::new(channel.streaming());
+```
+
+The request timeout ends every call of `channel`. Use `channel.streaming()` for streams
+that stay open longer. They have an in-flight cap of their own, so open streams do not
+block other calls. The crate README lists what each limit covers and which gRPC statuses
+open the circuit.
+
+Plain `http` needs a policy for that endpoint, such as
+`AddressPolicy::OnlyEndpoint(AllowedEndpoint::from_url(&url)?)`.
+
 ## Open a raw tunnel or a local socket
 
 A proxy that accepts HTTP `CONNECT` forwards bytes it cannot read, so it needs a TCP
