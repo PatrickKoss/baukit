@@ -1,11 +1,14 @@
-//! `baukit policy check`: renders `baukit-app` with the product's values and overlays, then runs
-//! the embedded cluster policies and the cross-resource bundle checks with `kyverno apply`.
+//! `baukit policy check`: renders `baukit-app` with the product's values, builds its overlays, then
+//! runs the embedded cluster policies and the cross-resource bundle checks with `kyverno apply`.
 
 mod bundle;
 mod embedded;
+mod overlay;
 mod render;
 mod report;
 mod resources;
+mod scope;
+mod secrets;
 mod tools;
 mod values;
 
@@ -16,8 +19,11 @@ use anyhow::{Context, Result, bail};
 use crate::check::CheckConfig;
 pub use report::{Finding, Outcome};
 pub use tools::{ProcessTools, ToolOutput, Tools};
+pub(crate) use {overlay::OVERLAYS, values::VALUES};
 
 const CHART: &str = "deploy/chart/baukit-app";
+
+pub(crate) const NO_DEPLOYMENT: &str = "no deploy/values.yaml and no overlay under deploy/gitops";
 
 #[derive(Debug, Clone)]
 pub struct PolicyCheckRequest {
@@ -31,7 +37,7 @@ pub struct PolicyCheckRequest {
 pub struct PolicyCheckReport {
     pub lines: Vec<String>,
     pub findings: Vec<Finding>,
-    /// What the check left out and why, such as an overlay without a baukit-app release.
+    /// What the check left out and why, such as the objects of another chart.
     pub notes: Vec<String>,
     pub failed: bool,
 }
@@ -50,17 +56,25 @@ pub fn run_policy_check(
     let found = if let Some(dump) = &request.resources {
         resources::profiles(dump)?
     } else {
-        if !request.root.join("deploy/values.yaml").is_file() {
+        if !has_deployment(&request.root)? {
             return Ok(PolicyCheckReport {
-                lines: vec![
-                    "policy check: skipped, the product has no deploy/values.yaml".to_owned(),
-                ],
+                lines: vec![format!(
+                    "policy check: skipped, the product has {NO_DEPLOYMENT}"
+                )],
                 ..PolicyCheckReport::default()
             });
         }
         let chart = chart_dir(request.baukit_root.as_deref())?;
-        let siblings = CheckConfig::load(&request.root)?.policy.sibling_values;
-        render::profiles(&request.root, &chart, work.path(), &siblings, tools)?
+        let config = CheckConfig::load(&request.root)?.policy;
+        let context = overlay::OverlayContext {
+            tools,
+            root: &request.root,
+            chart: &chart,
+            work: work.path(),
+            siblings: &config.sibling_values,
+            non_tenants: &config.non_tenant_namespaces,
+        };
+        render::profiles(&context)?
     };
     let policies = embedded::write_policies(work.path())?;
     let profiles = found.profiles;
@@ -82,7 +96,7 @@ pub fn run_policy_check(
     }
     for profile in &profiles {
         let files = bundle::prepare(profile, &policies, work.path())?;
-        let output = tools.run("kyverno", &bundle::apply_args(&policies, &files))?;
+        let output = tools.run("kyverno", &bundle::apply_args(&policies, profile, &files))?;
         let findings = report::findings(&profile.name, &output, &policies.modes)?;
         for finding in findings {
             report.failed |= finding.outcome.fails();
@@ -103,6 +117,11 @@ pub fn run_policy_check(
             .push(format!("policy check: {} {unit} pass", profiles.len()));
     }
     Ok(report)
+}
+
+/// Whether the product deploys something the check can read.
+pub(crate) fn has_deployment(root: &Path) -> Result<bool> {
+    Ok(root.join(VALUES).is_file() || overlay::any(root)?)
 }
 
 fn chart_dir(baukit_root: Option<&Path>) -> Result<PathBuf> {

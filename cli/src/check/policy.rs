@@ -6,12 +6,15 @@ use std::{
 use anyhow::Result;
 
 use super::{CheckContext, Finding, Rule};
-use crate::policy::{Finding as PolicyFinding, PolicyCheckRequest, ProcessTools, run_policy_check};
+use crate::policy::{
+    Finding as PolicyFinding, NO_DEPLOYMENT, OVERLAYS, PolicyCheckRequest, ProcessTools, VALUES,
+    has_deployment, run_policy_check,
+};
 
 const NAME: &str = "policy";
-const VALUES: &str = "deploy/values.yaml";
+const VALUES_PROFILE: &str = "values";
 
-/// Runs `baukit policy check` over the product's chart renders. The baukit checkout is
+/// Runs `baukit policy check` over the product's chart renders and overlays. The baukit checkout is
 /// `$BAUKIT_ROOT`, or else the one this binary was built from.
 pub struct Policy;
 
@@ -21,11 +24,11 @@ impl Rule for Policy {
     }
 
     fn run(&self, context: &CheckContext<'_>) -> Result<Vec<Finding>> {
-        if !context.root.join(VALUES).is_file() {
+        if !has_deployment(context.root)? {
             return Ok(vec![Finding::note(
                 NAME,
-                VALUES,
-                "missing; the product deploys no baukit-app chart, so no policy runs",
+                "deploy",
+                format!("the product has {NO_DEPLOYMENT}, so no policy runs"),
             )]);
         }
         let request = PolicyCheckRequest {
@@ -34,10 +37,14 @@ impl Rule for Policy {
             resources: None,
         };
         let report = run_policy_check(&request, &ProcessTools)?;
-        let notes = report
-            .notes
-            .iter()
-            .map(|note| Finding::note(NAME, VALUES, note.as_str()));
+        let notes = report.notes.iter().map(|note| {
+            let path = if note.starts_with(OVERLAYS) {
+                OVERLAYS
+            } else {
+                VALUES
+            };
+            Finding::note(NAME, path, note.as_str())
+        });
         Ok(notes.chain(findings(&report.findings)).collect())
     }
 }
@@ -53,7 +60,14 @@ fn findings(found: &[PolicyFinding]) -> Vec<Finding> {
     found
         .iter()
         .filter(|finding| finding.outcome.fails())
-        .map(|finding| Finding::error(NAME, VALUES, finding.to_string()))
+        .map(|finding| {
+            let path = if finding.profile == VALUES_PROFILE {
+                VALUES
+            } else {
+                OVERLAYS
+            };
+            Finding::error(NAME, path, finding.to_string())
+        })
         .collect()
 }
 
@@ -88,7 +102,7 @@ mod tests {
     }
 
     #[test]
-    fn a_product_without_values_gets_a_note() -> Result<()> {
+    fn a_product_without_a_deployment_gets_a_note() -> Result<()> {
         let root = tempfile::tempdir()?;
         let config = super::super::CheckConfig::default();
         let context = CheckContext {
