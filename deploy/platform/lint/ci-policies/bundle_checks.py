@@ -32,6 +32,7 @@ STORING_KINDS = {
 CNPG_CRDS = Path(__file__).resolve().parent / "cnpg-crds.yaml"
 # plural: (apiVersion, kind), for every kind a bundle policy lists.
 LISTED_KINDS = {
+    "clusters": ("postgresql.cnpg.io/v1", "Cluster"),
     "cronjobs": ("batch/v1", "CronJob"),
     "deployments": ("apps/v1", "Deployment"),
     "statefulsets": ("apps/v1", "StatefulSet"),

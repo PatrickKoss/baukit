@@ -86,7 +86,7 @@ reports, one per applied universe, land next to them as `platform-kyverno-policy
 |---|---|
 | `bundle-pdb-for-replicated` | a Deployment or StatefulSet with `replicas > 1`, or targeted by an HPA with `maxReplicas > 1`, is selected by a PodDisruptionBudget |
 | `bundle-workload-netpol` | every Deployment, StatefulSet, DaemonSet, Job and CronJob is selected by a NetworkPolicy with an ingress or egress rule |
-| `bundle-service-selector` | a Service with a selector selects a Deployment, StatefulSet or DaemonSet |
+| `bundle-service-selector` | a Service with a selector selects a Deployment, StatefulSet or DaemonSet, or names a CNPG Cluster in the render |
 | `bundle-hpa-target` | an HPA's `scaleTargetRef` names a Deployment or StatefulSet in the render |
 | `bundle-backup` | a CNPG Cluster archives its WAL with a plugin and has a running ScheduledBackup, and a PersistentVolumeClaim, a StatefulSet with claim templates or a bucket names the CronJob that copies it, or the object says why it needs no backup |
 

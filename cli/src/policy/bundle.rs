@@ -39,7 +39,8 @@ const BUILT_IN_GROUPS: [&str; 15] = [
     "scheduling.k8s.io",
 ];
 /// `(plural, kind)` for kinds a policy may list that a render need not contain.
-const KNOWN_KINDS: [(&str, &str); 18] = [
+const KNOWN_KINDS: [(&str, &str); 19] = [
+    ("clusters", "Cluster"),
     ("configmaps", "ConfigMap"),
     ("cronjobs", "CronJob"),
     ("daemonsets", "DaemonSet"),

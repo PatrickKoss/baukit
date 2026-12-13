@@ -170,6 +170,23 @@ class SelectorTest(unittest.TestCase):
         results = apply([deployment(1), ALLOW, service({"app.kubernetes.io/name": "typo"})])
         self.assertEqual(results[("bundle-service-selector", "Service")], "fail")
 
+    def test_service_naming_a_cluster_passes_only_when_the_cluster_is_rendered(self) -> None:
+        database = {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
+            "metadata": {
+                "name": "api-postgres",
+                "namespace": "product",
+                "annotations": {"baukit.dev/backup": "none", "baukit.dev/backup-reason": "test"},
+            },
+            "spec": {"instances": 1},
+        }
+        for cluster, expected in (("api-postgres", "pass"), ("typo", "fail")):
+            with self.subTest(cluster=cluster):
+                metrics = service({"cnpg.io/cluster": cluster, "cnpg.io/podRole": "instance"})
+                results = apply([database, metrics])
+                self.assertEqual(results[("bundle-service-selector", "Service")], expected)
+
     def test_service_without_selector_is_not_checked(self) -> None:
         headless = copy.deepcopy(service(LABELS))
         del headless["spec"]["selector"]

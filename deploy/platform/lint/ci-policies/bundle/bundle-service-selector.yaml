@@ -1,5 +1,6 @@
-# A Service with a selector selects the pods of a workload in the same render. Services without a
-# selector (ExternalName, manual Endpoints) are skipped. Runs offline over a whole render.
+# A Service with a selector selects the pods of a workload in the same render, or names a CNPG
+# Cluster of it, whose pods only the operator creates. Services without a selector (ExternalName,
+# manual Endpoints) are skipped. Runs offline over a whole render.
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy
 metadata:
@@ -23,11 +24,17 @@ spec:
         dyn(resource.List("apps/v1", "deployments", object.metadata.namespace).items)
         + dyn(resource.List("apps/v1", "statefulsets", object.metadata.namespace).items)
         + dyn(resource.List("apps/v1", "daemonsets", object.metadata.namespace).items)
+    - name: selectsCluster
+      expression: >-
+        "cnpg.io/cluster" in variables.selector
+        && dyn(resource.List("postgresql.cnpg.io/v1", "clusters", object.metadata.namespace).items)
+        .exists(c, c.metadata.name == variables.selector["cnpg.io/cluster"])
   validations:
     - expression: >-
+        variables.selectsCluster ||
         variables.workloads.exists(w, variables.selector.all(k,
           k in w.spec.?template.metadata.?labels.orValue({})
           && w.spec.template.metadata.labels[k] == variables.selector[k]))
       messageExpression: >-
-        "Service " + object.metadata.name + " selects no Deployment, StatefulSet or DaemonSet in
-        the render"
+        "Service " + object.metadata.name + " selects no Deployment, StatefulSet, DaemonSet or
+        CNPG Cluster in the render"
