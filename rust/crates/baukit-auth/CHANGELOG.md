@@ -4,6 +4,7 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+- Fix: a logout ends the session when the response of the last refresh got lost. Before, a logout more than 10 seconds after that refresh answered `204` and left the session and its IdP token valid until the idle expiry. It works for 5 minutes after the refresh, like the recovery of a lost refresh.
 - `SessionTrace` writes `Logout` and `SignIn` lines, and `models/BffSessionFamily` checks logout, a second sign-in and the purge.
 - `purges` lists the purges of `api_tokens` and, with `browser-session`, of `baukit_auth_browser_sessions` for the maintenance run.
 - Fix: failed OIDC discovery no longer blocks the next call. The browser session exchanges tokens over its own client with its own circuit breaker, and so does the verifier when it fetches the signing keys. Before, discovery that failed several times and then succeeded opened the shared breaker, and sign-in answered 503 for about 30 seconds.

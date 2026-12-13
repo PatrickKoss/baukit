@@ -36,7 +36,8 @@ VARIABLES
     loggedOut,    \* set when the family is revoked
     accessAfterRevoke,
     gone,         \* the family's rows are deleted
-    left          \* how the browser left the family: "none", "logout", "signin"
+    left          \* how the family was left: "none", "logout", "late_logout",
+                  \* "copied_logout" or "signin"
 
 ending == <<gone, left>>
 
@@ -169,33 +170,46 @@ GraceLapse(k) ==
 \* The browser's session is the family head, or the row it replaced within grace.
 IsCurrent == ~Rotated(cookie) \/ graceOpen[cookie + 1]
 
+\* is_unused_head: row k's successor is the head and was never presented, so
+\* its response may be lost. inCap: LOST_RESPONSE_CAP has not passed.
+BeforeUnusedHead(k, inCap) == k + 1 = nrows /\ ~graceOpen[nrows] /\ inCap
+
 \* logout: delete the family and revoke its head's token at the IdP. A rotated
-\* cookie past its grace ends nothing, so a stolen old cookie cannot end the
-\* live session. The response clears the cookie either way.
-Logout(t) ==
+\* cookie past its grace ends nothing once its successor was used or the cap
+\* passed, so a stolen old cookie cannot end a session in use. The response
+\* clears the cookie either way. The logout is late when the browser lost more
+\* than one response in a row, or the cap passed.
+Logout(t, inCap) ==
+    /\ inCap \/ GraceCanLapse
     /\ pc[t] = "idle"
     /\ lock = None
     /\ cookie # 0
     /\ ~famRevoked
     /\ ~gone
-    /\ IF IsCurrent
+    /\ IF IsCurrent \/ BeforeUnusedHead(cookie, inCap)
        THEN gone' = TRUE /\ idpRevoked' = TRUE
        ELSE UNCHANGED <<gone, idpRevoked>>
     /\ cookie' = 0
-    /\ left' = "logout"
+    /\ left' = IF inCap /\ nrows - cookie <= 1 THEN "logout" ELSE "late_logout"
     /\ UNCHANGED <<idpCur, nrows, rowTok, graceOpen, famRevoked, lock, pc,
                    newTok, loggedOut, accessAfterRevoke>>
 
-\* logout by somebody who copied a cookie the browser has replaced since: it
-\* ends nothing, and the browser keeps its own cookie.
-CopiedCookieLogout(k) ==
+\* logout by somebody who copied a cookie the browser has replaced since. The
+\* server cannot tell a new cookie that got lost from one that was not used
+\* yet, so it ends the family in both cases. Once the browser used its new
+\* cookie, it ends nothing.
+CopiedCookieLogout(k, inCap) ==
     /\ k \in Rows
     /\ lock = None
     /\ Rotated(k)
     /\ ~graceOpen[k + 1]
     /\ ~famRevoked
     /\ ~gone
-    /\ UNCHANGED vars
+    /\ IF BeforeUnusedHead(k, inCap)
+       THEN gone' = TRUE /\ idpRevoked' = TRUE /\ left' = "copied_logout"
+       ELSE UNCHANGED <<gone, idpRevoked, left>>
+    /\ UNCHANGED <<idpCur, nrows, rowTok, graceOpen, famRevoked, lock, cookie,
+                   pc, newTok, loggedOut, accessAfterRevoke>>
 
 \* exchange with this family's cookie: the insert of the next family revokes
 \* this one in the same transaction. The token stays valid at the IdP, but no
@@ -223,9 +237,11 @@ Purge ==
 Next ==
     \/ \E t \in Tabs :
         \/ Begin(t) \/ Replay(t) \/ IdpRefresh(t) \/ RecoverHead(t)
-        \/ CancelAfterRotate(t) \/ Logout(t) \/ SignIn(t)
-        \/ \E d \in BOOLEAN : CommitStore(t, d)
-    \/ \E k \in Rows : GraceLapse(k) \/ CopiedCookieLogout(k)
+        \/ CancelAfterRotate(t) \/ SignIn(t)
+        \/ \E d \in BOOLEAN : CommitStore(t, d) \/ Logout(t, d)
+    \/ \E k \in Rows :
+        \/ GraceLapse(k)
+        \/ \E inCap \in BOOLEAN : CopiedCookieLogout(k, inCap)
     \/ Purge
 
 Spec == Init /\ [][Next]_vars
@@ -251,10 +267,12 @@ Ended == famRevoked \/ gone
 \* A browser has one live family: signing in again ends the previous one.
 SignInEndsFamily == left = "signin" => Ended
 
-\* After a logout nobody can refresh the family, here or at the IdP.
+\* After a logout nobody can refresh the family, here or at the IdP, also when
+\* the response of the last refresh got lost. A late logout may miss it.
 LogoutEndsFamily == left = "logout" => Ended /\ idpRevoked
 
 \* The purge never deletes a family that a browser still uses.
-PurgeKeepsLiveFamily == gone => famRevoked \/ left = "logout"
+PurgeKeepsLiveFamily ==
+    gone => famRevoked \/ left \in {"logout", "late_logout", "copied_logout"}
 
 =============================================================================
