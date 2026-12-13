@@ -1,0 +1,20 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: admission-redis-client
+  namespace: e2e-tenant
+spec:
+  secretName: admission-redis-client
+  commonName: e2e-tenant
+  duration: 1h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  usages:
+    - digital signature
+    - client auth
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: local-self-signed

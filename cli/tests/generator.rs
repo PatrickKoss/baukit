@@ -2528,7 +2528,7 @@ fn doctor_accepts_loopback_compose_ports_and_checks_configured_offsets() -> anyh
     let root = generate_new(&local)?;
     let compose = root.join("compose.yaml");
     let source = fs::read_to_string(&compose)?.replace("5532:5432", "127.0.0.1:5532:5432");
-    let source = source.replace("volumes:\n  postgres-data:", "  cache:\n    image: redis:8.10.3-alpine\n    ports:\n      - \"127.0.0.1:6379:6379\"\n\nvolumes:\n  postgres-data:");
+    let source = source.replace("volumes:\n  postgres-data:", "  cache:\n    image: redis:8.12.2-alpine\n    ports:\n      - \"127.0.0.1:6379:6379\"\n\nvolumes:\n  postgres-data:");
     fs::write(&compose, &source)?;
     doctor(&root)?;
     fs::write(

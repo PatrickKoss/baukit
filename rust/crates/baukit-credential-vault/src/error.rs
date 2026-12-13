@@ -3,7 +3,8 @@ use thiserror::Error;
 /// Failure raised by a credential vault or by its envelope encryption.
 #[derive(Debug, Error)]
 pub enum CredentialVaultError {
-    /// No credential record exists for the requested scope.
+    /// The owner has no credential record for the requested scope. A record of another owner gives
+    /// the same error.
     #[error("stored credentials were not found")]
     NotFound,
     /// Authenticated decryption failed, so the ciphertext is unusable.

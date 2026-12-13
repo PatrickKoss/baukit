@@ -32,3 +32,8 @@ rules:
     resources:
       - servicemonitors
     verbs: [get, list, watch]
+  - apiGroups: [cert-manager.io]
+    resources:
+      - certificaterequests
+      - certificates
+    verbs: [get, list, watch]

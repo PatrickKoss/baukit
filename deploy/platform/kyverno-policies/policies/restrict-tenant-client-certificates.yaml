@@ -1,0 +1,89 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: restrict-tenant-client-certificates
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  annotations:
+    policies.kyverno.io/title: Limit tenant client certificates to the tenant's own user
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      The shared Redis logs a client certificate in as the ACL user its common name names. A tenant gets
+      such a certificate only from the ClusterIssuer redis-ca, through a Certificate whose common name is
+      its namespace, with client usages and no other name. No other issuer may sign client certificates for
+      a tenant, and only cert-manager sends certificate requests to redis-ca.
+spec:
+  validationActions:
+    - Deny
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [cert-manager.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [certificates, certificaterequests]
+    namespaceSelector:
+      matchLabels:
+        baukit.dev/tenant: "true"
+  variables:
+    - name: clientIssuers
+      expression: "['redis-ca']"
+    - name: platformUsers
+      expression: "['default', 'replication', 'sentinel', 'monitor', 'admin', 'baukit-acl-reload']"
+    - name: issuer
+      expression: object.spec.issuerRef
+    - name: fromClientIssuer
+      expression: >-
+        variables.issuer.name in variables.clientIssuers &&
+        variables.issuer.?kind.orValue("Issuer") == "ClusterIssuer" &&
+        variables.issuer.?group.orValue("") in ["", "cert-manager.io"]
+    - name: usages
+      expression: object.spec.?usages.orValue([])
+    - name: commonName
+      expression: object.spec.?commonName.orValue("")
+  validations:
+    - expression: >-
+        variables.fromClientIssuer ||
+        !variables.usages.exists(usage, usage in ["client auth", "any"])
+      messageExpression: >-
+        object.kind + " " + object.metadata.name + " asks for a client certificate from " +
+        variables.issuer.?kind.orValue("Issuer") + " " + variables.issuer.name +
+        ". Only these ClusterIssuers sign tenant client certificates: " +
+        variables.clientIssuers.join(", ") + "."
+    - expression: >-
+        !variables.fromClientIssuer || object.kind != "Certificate" ||
+        (variables.commonName == object.metadata.namespace &&
+        !(variables.commonName in variables.platformUsers) &&
+        !has(object.spec.literalSubject))
+      messageExpression: >-
+        "Certificate " + object.metadata.name + " from " + variables.issuer.name +
+        " must set commonName to its namespace " + object.metadata.namespace +
+        " and no literalSubject. A namespace with the name of a platform Redis user gets no certificate."
+    - expression: >-
+        !variables.fromClientIssuer || object.kind != "Certificate" ||
+        ("client auth" in variables.usages &&
+        variables.usages.all(usage, usage in ["client auth", "digital signature", "key encipherment"]) &&
+        !object.spec.?isCA.orValue(false))
+      messageExpression: >-
+        "Certificate " + object.metadata.name + " from " + variables.issuer.name +
+        " must list the usage client auth, may add digital signature and key encipherment, and is no CA."
+    - expression: >-
+        !variables.fromClientIssuer || object.kind != "Certificate" ||
+        (object.spec.?dnsNames.orValue([]).size() == 0 &&
+        object.spec.?ipAddresses.orValue([]).size() == 0 &&
+        object.spec.?uris.orValue([]).size() == 0 &&
+        object.spec.?emailAddresses.orValue([]).size() == 0 &&
+        object.spec.?otherNames.orValue([]).size() == 0)
+      messageExpression: >-
+        "Certificate " + object.metadata.name + " from " + variables.issuer.name +
+        " must not set dnsNames, ipAddresses, uris, emailAddresses or otherNames."
+    # cert-manager's webhook writes spec.username from the request and keeps it immutable.
+    # https://cert-manager.io/docs/usage/certificaterequest/#userinfo
+    - expression: >-
+        !variables.fromClientIssuer || object.kind != "CertificateRequest" ||
+        object.spec.?username.orValue("") == "system:serviceaccount:cert-manager:cert-manager"
+      messageExpression: >-
+        "CertificateRequest " + object.metadata.name + " to " + variables.issuer.name +
+        " must come from cert-manager. Create a Certificate instead."

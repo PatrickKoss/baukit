@@ -4,8 +4,18 @@ All notable changes to `baukit-credential-vault` are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- Breaking: `CredentialVault::load` takes `owner_id` before `scope_id`, like `store` and `delete`, and returns
+  `NotFound` for a scope of another owner. `docs/migrations/managed-data-keys.md` has the steps for callers and
+  adapters.
+
 ### Added
 
+- `CredentialCipher::seal_record_for` and `open_record_for` bind a record to its owner as well, and
+  `RingKeys::seal_again_for` seals such a record again. `PostgresCredentialVault` uses them, so a row whose
+  `owner_id` was changed in the table fails as `DecryptionFailed`. To move a credential to another owner, store it
+  again. `seal_record`, `open_record` and their records did not change.
 - The `managed-keys` feature keeps the data keys of a ring in PostgreSQL, wrapped by a root key, and
   rotates them without a deploy. `ManagedKeys` seals and opens rows, `KeyRotation` is the loop, and
   `SealedRows` and `KeyChangeLog` are the ports a product implements. The reference migration creates

@@ -1,0 +1,63 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: restrict-tenant-client-certificates
+policies:
+  - ../../policies/restrict-tenant-client-certificates.yaml
+resources:
+  - resources.yaml
+clusterResources:
+  - cluster-resources.yaml
+results:
+  - isValidatingPolicy: true
+    policy: restrict-tenant-client-certificates
+    kind: Certificate
+    resources:
+      - own-user
+      - no-issuer-group
+      - server-from-own-issuer
+      - default-usages-from-own-issuer
+    result: pass
+  - isValidatingPolicy: true
+    policy: restrict-tenant-client-certificates
+    kind: Certificate
+    resources:
+      - other-tenant
+      - platform-user
+      - platform-user-namespace
+      - no-common-name
+      - literal-subject
+      - foreign-cluster-issuer
+      - namespaced-redis-ca
+      - default-kind-redis-ca
+      - foreign-issuer-group
+      - any-usage-from-own-issuer
+      - no-usages
+      - server-usage
+      - ca
+      - dns-name
+      - ip-address
+      - uri
+      - email-address
+      - other-name
+    result: fail
+  - isValidatingPolicy: true
+    policy: restrict-tenant-client-certificates
+    kind: Certificate
+    resources:
+      - platform-certificate
+    result: skip
+  - isValidatingPolicy: true
+    policy: restrict-tenant-client-certificates
+    kind: CertificateRequest
+    resources:
+      - from-cert-manager
+    result: pass
+  - isValidatingPolicy: true
+    policy: restrict-tenant-client-certificates
+    kind: CertificateRequest
+    resources:
+      - from-tenant
+      - without-username
+      - foreign-issuer
+    result: fail

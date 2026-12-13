@@ -35,13 +35,28 @@ sorted list of every field name:
 
 ```text
 "baukit-credential-vault/record/v2\0" || scope_id || key_version || record_id
-  || field count (4 bytes) || (name length (1 byte) || name)* || this field's name
+  || field count (4 bytes) || (name length (1 byte) || name)*
+  || name length (1 byte) || this field's name
 ```
 
 Store `record_id` next to the fields. Dropping, adding or renaming a field, or
 pasting a field from an earlier seal, fails as `DecryptionFailed`. Swapping in
 a whole older record is a rollback only the storage layer can refuse. Records
 written by `encrypt` keep decrypting with `decrypt`.
+
+`seal_record` does not know whose record it is. Someone with write access to
+the database can set the owner column of a row to their own id and then load
+the credential through the API. `seal_record_for` and `open_record_for` take the
+owner and put it in front of the scope, under their own label:
+
+```text
+"baukit-credential-vault/record/v2-owned\0" || owner_id || scope_id || ...
+```
+
+Both ids are always 16 bytes, so each pair of owner and scope gives different
+associated data. A record opens only for the owner it was sealed for. To move a
+credential to another owner, load it for the old owner, delete it and store it
+for the new one. An UPDATE of the owner column makes it unreadable.
 
 Plaintext lives in `CredentialSecrets`, which zeroizes every value on drop and
 implements neither `Debug` nor `Display`. Parsed key material is zeroized when
@@ -125,10 +140,10 @@ eagerly, and no window exists where stored ciphertext is unreadable.
    decrypting.
 
 2. **Re-encrypt the stored rows.** Load each credential set through the vault
-   and store it again. The cipher writes version 2 on the way back out, and the
-   row's `key_version` column moves with it. Products with few rows can do this
-   lazily by re-storing on the next successful provider refresh; products that
-   want a hard cutover run a one-off job.
+   with the owner of its row and store it again. The cipher writes version 2 on
+   the way back out, and the row's `key_version` column moves with it. Products
+   with few rows can do this lazily by re-storing on the next successful provider
+   refresh; products that want a hard cutover run a one-off job.
 
 3. **Retire the old key.** Once no row reports `key_version = 1`, drop it from
    the ring:
@@ -176,7 +191,8 @@ refresh. `rotate_after: None` is for a ring that rotates only on request.
    For the same reason, do not seal data outside the database with a managed key, such as a cookie or a
    queue message.
 3. Implement `SealedRows` for the tables of the ring, with `PostgresKeyRingStep::count_rows` for the count
-   and `RingKeys::seal_again` for each record. `PostgresCredentialVault` below already does.
+   and `RingKeys::seal_again` for each record. For records of `seal_record_for`, select the owner in the same
+   query as the record and call `RingKeys::seal_again_for`. `PostgresCredentialVault` below already does.
    Implement `KeyChangeLog` for the audit entries. Both get the step, and
    `PostgresKeyRingStep::connection` is its transaction.
 4. Call `KeyRotation::start` before the service seals anything. It makes the first key of an empty ring.
@@ -193,7 +209,9 @@ writers of the row take, and searches the hash under every version. `baukit-eras
 `PostgresCredentialVault` is the `CredentialVault` port on managed keys. Copy
 [`0002_baukit_credentials.sql`](migrations/0002_baukit_credentials.sql) after the first migration, and hand a
 clone of the vault to `KeyRotation` as its rows. The first store of a scope makes its caller the owner, and
-every later store and delete needs the same owner.
+every later store, load and delete needs the same owner. It seals with `seal_record_for`, so a row whose
+`owner_id` was changed in the table fails as `DecryptionFailed`. The rotation counts such a row as
+unopenable and does not seal it again.
 
 `ManagedKeys::request_rotation` rotates on demand. It answers `AlreadyRunning` and changes nothing while a
 request waits or a new key waits for its activation.
@@ -252,14 +270,18 @@ impl CredentialVault for PostgresCredentialVault {
         scope_id: Uuid,
         secrets: &CredentialSecrets,
     ) -> Result<(), CredentialVaultError> {
-        // cipher.encrypt(scope_id, secrets), then upsert the encrypted
-        // fields joined against a scope this owner_id owns.
+        // cipher.seal_record_for(owner_id, scope_id, secrets), then upsert the
+        // sealed fields joined against a scope this owner_id owns.
         let _ = (owner_id, scope_id, secrets);
         Ok(())
     }
 
-    async fn load(&self, scope_id: Uuid) -> Result<CredentialSecrets, CredentialVaultError> {
-        let _ = scope_id;
+    async fn load(
+        &self,
+        owner_id: Uuid,
+        scope_id: Uuid,
+    ) -> Result<CredentialSecrets, CredentialVaultError> {
+        let _ = (owner_id, scope_id);
         Err(CredentialVaultError::NotFound)
     }
 
@@ -270,9 +292,18 @@ impl CredentialVault for PostgresCredentialVault {
 }
 ```
 
-Store the ciphertext, the nonce, and the `key_version` per field. `store` and
-`delete` take `owner_id` so the adapter can enforce ownership inside the same
-statement rather than trusting a prior read.
+Store the ciphertext and the nonce per field, and the `record_id` and the
+`key_version` per record. Every method
+takes `owner_id`. Put it into the WHERE clause, so that the statement itself
+enforces ownership, and never compare it in Rust after the read. `load` returns
+`NotFound` for a scope of another owner, the same as for a missing one.
+
+Open the record with `open_record_for` and the `owner_id` of the call. The WHERE
+clause stops a caller of the API, and the sealed owner stops a change of the
+owner column in the database.
+
+A job that loads credentials needs the owner too. Put `owner_id` into the job
+payload next to the scope id.
 
 Never log a `CredentialSecrets` value, a decrypted field, or the keyring. See
 [integration reliability](../../../docs/platform/integration-reliability.md)

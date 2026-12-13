@@ -101,15 +101,26 @@ def secret_keys(documents: list[dict]) -> dict[str, set[str]]:
     }
 
 
+def provided_names(ref: dict, secrets: dict[str, set[str]]) -> set[str]:
+    """The variable names one entry of config.existingSecretRefs gives the process."""
+    keys = secrets.get(ref.get("name", ""), set())
+    if "items" not in ref:
+        return keys
+    return {item["path"] for item in ref["items"] if item["key"] in keys}
+
+
 def missing_shared_redis_url(release: dict, secrets: dict[str, set[str]]) -> list[str]:
     values = release.get("spec", {}).get("values", {})
     if values.get("backing", {}).get("redis", {}).get("mode") != "shared":
         return []
-    refs = [ref.get("name") for ref in values.get("config", {}).get("existingSecretRefs", [])]
+    entries = values.get("config", {}).get("existingSecretRefs", [])
     if any(
-        key.endswith(SHARED_REDIS_URL_SUFFIX) for ref in refs for key in secrets.get(ref, set())
+        name.endswith(SHARED_REDIS_URL_SUFFIX)
+        for entry in entries
+        for name in provided_names(entry, secrets)
     ):
         return []
+    refs = [entry.get("name") for entry in entries]
     return [
         f"backing.redis.mode is shared, but no Secret in config.existingSecretRefs {refs} "
         f"renders a *{SHARED_REDIS_URL_SUFFIX} key; an overlay patch that lists "

@@ -1,5 +1,7 @@
 use std::{collections::BTreeMap, fmt};
 
+use uuid::Uuid;
+
 use super::{KeyState, ManagedKeyError, RootKey, StoredKey, metrics};
 use crate::{CredentialCipher, KEY_LENGTH, SealedCredentials, cipher::KeyMaterial};
 
@@ -150,6 +152,27 @@ impl RingKeys {
             return Ok(None);
         };
         Ok(Some(self.cipher.seal_record(sealed.scope_id, &secrets)?))
+    }
+
+    /// Does what [`RingKeys::seal_again`] does for a record of
+    /// [`CredentialCipher::seal_record_for`]. Read `owner_id` in the query that reads the record. A
+    /// record whose owner changed in the table does not open and gives `None`.
+    ///
+    /// # Errors
+    ///
+    /// [`ManagedKeyError::Cipher`] when the system cannot seal.
+    pub fn seal_again_for(
+        &self,
+        owner_id: Uuid,
+        sealed: &SealedCredentials,
+    ) -> Result<Option<SealedCredentials>, ManagedKeyError> {
+        let Ok(secrets) = self.cipher.open_record_for(owner_id, sealed) else {
+            return Ok(None);
+        };
+        let again = self
+            .cipher
+            .seal_record_for(owner_id, sealed.scope_id, &secrets)?;
+        Ok(Some(again))
     }
 
     /// Deliberately exposes the raw key of a version, for a ring that does not seal with

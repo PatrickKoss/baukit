@@ -21,8 +21,8 @@ Settings that matter:
   background, cleanup and reports controllers.
 - `PolicyException` objects are accepted only in the `kyverno` namespace, which tenants cannot write.
 - the admission webhook timeout is 5 seconds (`--webhookTimeout=5`).
-- `background-scan-rbac.yaml` lets the reports controller read the RBAC, Traefik, Flagger and
-  ServiceMonitor kinds that background policies match. Kyverno checks these rights when a policy
+- `background-scan-rbac.yaml` lets the reports controller read the RBAC, Traefik, Flagger,
+  ServiceMonitor and cert-manager kinds that background policies match. Kyverno checks these rights when a policy
   changes and not when a role does (`pkg/controllers/policystatus/controller.go`), so a role that a
   later base installs would leave the policy not ready. It grants no access to Secrets.
 - the reports controller has 192Mi. Its background scan compiles every matching `ValidatingPolicy`

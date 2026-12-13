@@ -1,0 +1,423 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: own-user
+  namespace: shop
+spec:
+  secretName: c
+  commonName: shop
+  usages:
+    - digital signature
+    - client auth
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: redis-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: no-issuer-group
+  namespace: shop
+spec:
+  secretName: c
+  commonName: shop
+  usages:
+    - digital signature
+    - client auth
+  issuerRef:
+    name: redis-ca
+    kind: ClusterIssuer
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: server-from-own-issuer
+  namespace: shop
+spec:
+  secretName: c
+  commonName: shop.example.com
+  usages:
+    - server auth
+  issuerRef:
+    name: own-ca
+    kind: Issuer
+  dnsNames:
+    - shop.example.com
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: default-usages-from-own-issuer
+  namespace: shop
+spec:
+  secretName: c
+  issuerRef:
+    name: own-ca
+  dnsNames:
+    - shop.example.com
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: other-tenant
+  namespace: shop
+spec:
+  secretName: c
+  commonName: other
+  usages:
+    - digital signature
+    - client auth
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: redis-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: platform-user
+  namespace: shop
+spec:
+  secretName: c
+  commonName: replication
+  usages:
+    - digital signature
+    - client auth
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: redis-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: platform-user-namespace
+  namespace: replication
+spec:
+  secretName: c
+  commonName: replication
+  usages:
+    - digital signature
+    - client auth
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: redis-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: no-common-name
+  namespace: shop
+spec:
+  secretName: c
+  usages:
+    - digital signature
+    - client auth
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: redis-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: literal-subject
+  namespace: shop
+spec:
+  secretName: c
+  commonName: shop
+  usages:
+    - digital signature
+    - client auth
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: redis-ca
+  literalSubject: CN=other
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: foreign-cluster-issuer
+  namespace: shop
+spec:
+  secretName: c
+  commonName: shop
+  usages:
+    - digital signature
+    - client auth
+  issuerRef:
+    name: letsencrypt
+    kind: ClusterIssuer
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: namespaced-redis-ca
+  namespace: shop
+spec:
+  secretName: c
+  commonName: shop
+  usages:
+    - digital signature
+    - client auth
+  issuerRef:
+    name: redis-ca
+    kind: Issuer
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: default-kind-redis-ca
+  namespace: shop
+spec:
+  secretName: c
+  commonName: shop
+  usages:
+    - digital signature
+    - client auth
+  issuerRef:
+    name: redis-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: foreign-issuer-group
+  namespace: shop
+spec:
+  secretName: c
+  commonName: shop
+  usages:
+    - digital signature
+    - client auth
+  issuerRef:
+    name: redis-ca
+    kind: ClusterIssuer
+    group: issuer.example.com
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: any-usage-from-own-issuer
+  namespace: shop
+spec:
+  secretName: c
+  commonName: shop
+  usages:
+    - any
+  issuerRef:
+    name: own-ca
+    kind: Issuer
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: no-usages
+  namespace: shop
+spec:
+  secretName: c
+  commonName: shop
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: redis-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: server-usage
+  namespace: shop
+spec:
+  secretName: c
+  commonName: shop
+  usages:
+    - client auth
+    - server auth
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: redis-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: ca
+  namespace: shop
+spec:
+  secretName: c
+  commonName: shop
+  usages:
+    - digital signature
+    - client auth
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: redis-ca
+  isCA: true
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: dns-name
+  namespace: shop
+spec:
+  secretName: c
+  commonName: shop
+  usages:
+    - digital signature
+    - client auth
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: redis-ca
+  dnsNames:
+    - redis.platform-redis.svc
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: ip-address
+  namespace: shop
+spec:
+  secretName: c
+  commonName: shop
+  usages:
+    - digital signature
+    - client auth
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: redis-ca
+  ipAddresses:
+    - 127.0.0.1
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: uri
+  namespace: shop
+spec:
+  secretName: c
+  commonName: shop
+  usages:
+    - digital signature
+    - client auth
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: redis-ca
+  uris:
+    - spiffe://cluster/ns/other
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: email-address
+  namespace: shop
+spec:
+  secretName: c
+  commonName: shop
+  usages:
+    - digital signature
+    - client auth
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: redis-ca
+  emailAddresses:
+    - other@example.com
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: other-name
+  namespace: shop
+spec:
+  secretName: c
+  commonName: shop
+  usages:
+    - digital signature
+    - client auth
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: redis-ca
+  otherNames:
+    - oid: 1.3.6.1.4.1.311.20.2.3
+      utf8Value: other
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: platform-certificate
+  namespace: platform
+spec:
+  secretName: c
+  commonName: other
+  usages:
+    - digital signature
+    - client auth
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: redis-ca
+---
+apiVersion: cert-manager.io/v1
+kind: CertificateRequest
+metadata:
+  name: from-cert-manager
+  namespace: shop
+spec:
+  request: Y3Ny
+  usages:
+    - client auth
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: redis-ca
+  username: system:serviceaccount:cert-manager:cert-manager
+---
+apiVersion: cert-manager.io/v1
+kind: CertificateRequest
+metadata:
+  name: from-tenant
+  namespace: shop
+spec:
+  request: Y3Ny
+  usages:
+    - client auth
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: redis-ca
+  username: system:serviceaccount:shop:app
+---
+apiVersion: cert-manager.io/v1
+kind: CertificateRequest
+metadata:
+  name: without-username
+  namespace: shop
+spec:
+  request: Y3Ny
+  usages:
+    - client auth
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: redis-ca
+---
+apiVersion: cert-manager.io/v1
+kind: CertificateRequest
+metadata:
+  name: foreign-issuer
+  namespace: shop
+spec:
+  request: Y3Ny
+  usages:
+    - client auth
+  issuerRef:
+    name: own-ca
+    kind: Issuer
+  username: system:serviceaccount:cert-manager:cert-manager

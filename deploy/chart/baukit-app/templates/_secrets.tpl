@@ -47,6 +47,9 @@
 {{- if and .Values.config.existingSecretRefs (not (include "baukit-app.secretFiles" .)) -}}
 envFrom:
 {{- range .Values.config.existingSecretRefs }}
+  {{- if .items }}
+  {{- fail (printf "config.existingSecretRefs entry %s has items, which need config.secretDelivery=files" .name) }}
+  {{- end }}
   - secretRef:
       name: {{ required "config.existingSecretRefs[].name is required" .name }}
       {{- if hasKey . "optional" }}
@@ -65,6 +68,13 @@ envFrom:
     name: {{ required "config.existingSecretRefs[].name is required" .name | quote }}
     {{- if hasKey . "optional" }}
     optional: {{ .optional }}
+    {{- end }}
+    {{- with .items }}
+    items:
+      {{- range . }}
+      - key: {{ .key | quote }}
+        path: {{ .path | quote }}
+      {{- end }}
     {{- end }}
 {{- end }}
 {{- range include "baukit-app.secretEntries" . | fromYamlArray }}

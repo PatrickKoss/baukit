@@ -21,6 +21,16 @@ exporter_password_file="${REDIS_EXPORTER_PASSWORD_FILE:-/exporter/passwords.json
 exporter_uri="${REDIS_EXPORTER_URI:-redis://monitor@127.0.0.1:6379}"
 # A users.acl that Redis rejected is retried this often, so redis_commands_failed_calls_total keeps rising.
 acl_retry_seconds="${ACL_RETRY_SECONDS:-60}"
+# Set by components/redis-ha-tls to the mounted server certificate Secret; empty keeps Redis on plain TCP.
+tls_dir="${REDIS_TLS_DIR:-}"
+# The acl-reload sidecar writes the checksum of the files that the local Redis accepted to the pod's tmp volume.
+tls_accepted_file="${REDIS_TLS_ACCEPTED_FILE:-/tmp/redis-tls-accepted.sha256}"
+# With TLS the containers of the pod talk over these sockets, so an expired certificate cannot block its own reload.
+redis_socket="${REDIS_SOCKET:-/tmp/redis.sock}"
+sentinel_socket="${SENTINEL_SOCKET:-/tmp/sentinel.sock}"
+tls_poll_seconds="${TLS_POLL_SECONDS:-5}"
+# Pods see a new certificate at about the same time. The ordinal spreads their Sentinel restarts.
+sentinel_restart_step_seconds="${SENTINEL_RESTART_STEP_SECONDS:-15}"
 # 0 polls forever; tests set a bound.
 acl_poll_limit="${ACL_POLL_LIMIT:-0}"
 local_wait_attempts="${LOCAL_WAIT_ATTEMPTS:-24}"
@@ -72,8 +82,11 @@ log() {
 }
 
 ask_sentinel() {
-  timeout 3 redis-cli -t 2 -h "$1" -p 26379 --raw \
-    SENTINEL get-master-addr-by-name "$master_name" 2>/dev/null | head -n 1
+  set -- -t 2 -h "$1" -p 26379 --raw
+  if [ -n "$tls_dir" ]; then
+    set -- "$@" --tls --cacert "$tls_dir/ca.crt"
+  fi
+  timeout 3 redis-cli "$@" SENTINEL get-master-addr-by-name "$master_name" 2>/dev/null | head -n 1
 }
 
 # Prints one line per distinct master that a peer Sentinel reports.
@@ -149,15 +162,20 @@ ensure_reload_token() {
   mv "$acl_reload_token.$$" "$acl_reload_token"
 }
 
-# Copies users.acl from the Secret and appends the reload user, which may run ACL LOAD and nothing else.
+# Copies users.acl from the Secret and appends the reload user, which may run ACL LOAD, with TLS also
+# CONFIG SET to reread the certificate, and nothing else.
 # Appending keeps the line numbers in Redis errors equal to those of the Secret's users.acl.
 write_acl_file() {
   digest="$(sha256sum "$acl_reload_token" | cut -d ' ' -f 1)"
   # mktemp, not $$: the redis and acl-reload containers each run this script as PID 1.
   staged="$(mktemp "$acl_file.XXXXXX")"
+  reload_rights='+acl|load'
+  if [ -n "$tls_dir" ]; then
+    reload_rights="$reload_rights +config|set"
+  fi
   {
     awk 1 "$acl_dir/users.acl"
-    printf 'user %s on #%s resetkeys resetchannels -@all +acl|load\n' "$acl_reload_user" "$digest"
+    printf 'user %s on #%s resetkeys resetchannels -@all %s\n' "$acl_reload_user" "$digest" "$reload_rights"
   } >"$staged"
   mv "$staged" "$acl_file"
 }
@@ -204,6 +222,11 @@ run_server() {
   if [ "$master" != "self" ]; then
     set -- "$@" --replicaof "$master" 6379
   fi
+  if [ -n "$tls_dir" ]; then
+    set -- "$@" --port 0 --tls-port 6379 --unixsocket "$redis_socket" \
+      --tls-cert-file "$tls_dir/tls.crt" --tls-key-file "$tls_dir/tls.key" --tls-ca-cert-file "$tls_dir/ca.crt" \
+      --tls-auth-clients optional --tls-auth-clients-user CN --tls-replication yes
+  fi
   if [ -n "$acl_dir" ]; then
     write_acl_conf
     set -- "$acl_conf" "$@"
@@ -211,8 +234,19 @@ run_server() {
   exec redis-server "$@"
 }
 
+# Usage: local_cli SECONDS ARGS... Runs redis-cli against the Redis in this pod.
+local_cli() {
+  limit="$1"
+  shift
+  if [ -n "$tls_dir" ]; then
+    timeout "$limit" redis-cli -s "$redis_socket" "$@"
+  else
+    timeout "$limit" redis-cli -h 127.0.0.1 -p 6379 "$@"
+  fi
+}
+
 local_redis() {
-  timeout 3 redis-cli -t 2 -h 127.0.0.1 -p 6379 --raw "$@" 2>/dev/null
+  local_cli 3 -t 2 --raw "$@" 2>/dev/null
 }
 
 # Prints the master the local Redis chose once it answers, so Sentinel never monitors a guess.
@@ -241,10 +275,73 @@ local_master() {
   echo "$master"
 }
 
+sentinel_listener() {
+  if [ -z "$tls_dir" ]; then
+    echo 'port 26379'
+    return 0
+  fi
+  printf '%s\n' \
+    'port 0' \
+    'tls-port 26379' \
+    "unixsocket $sentinel_socket" \
+    "tls-cert-file $tls_dir/tls.crt" \
+    "tls-key-file $tls_dir/tls.key" \
+    "tls-ca-cert-file $tls_dir/ca.crt" \
+    'tls-auth-clients optional' \
+    'tls-replication yes'
+}
+
+tls_checksum() {
+  cat "$tls_dir/tls.crt" "$tls_dir/tls.key" "$tls_dir/ca.crt" | sha256sum | cut -d ' ' -f 1
+}
+
+# A foreground sleep would hold back the TERM trap until it ends.
+pause() {
+  sleep "$1" &
+  wait "$!"
+}
+
+stop_sentinel() {
+  kill -TERM "$sentinel_pid" 2>/dev/null || true
+  wait "$sentinel_pid" || return "$?"
+}
+
+# Usage: accepted_other_files CHECKSUM. True when the mounted files differ from CHECKSUM and Redis accepted them.
+accepted_other_files() {
+  mounted="$(tls_checksum)"
+  [ "$mounted" != "$1" ] && [ "$mounted" = "$(cat "$tls_accepted_file" 2>/dev/null)" ]
+}
+
+# Sentinel has no CONFIG command, so only a new process reads a new certificate, and broken files would keep
+# it from starting. The old process therefore runs until Redis has accepted the new files. The new one starts
+# from the config file that Sentinel keeps rewriting, with the current master and the known peers. Never
+# returns: exits with Sentinel's status once Sentinel ends for another reason.
+supervise_sentinel() {
+  sentinel_pid=""
+  trap 'status=0; stop_sentinel || status=$?; exit "$status"' TERM INT
+  while :; do
+    started_with="$(tls_checksum)"
+    redis-sentinel "$sentinel_conf" &
+    sentinel_pid="$!"
+    until accepted_other_files "$started_with" &&
+      pause "$((ordinal * sentinel_restart_step_seconds))" &&
+      accepted_other_files "$started_with"; do
+      pause "$tls_poll_seconds"
+      if ! kill -0 "$sentinel_pid" 2>/dev/null; then
+        status=0
+        wait "$sentinel_pid" || status="$?"
+        exit "$status"
+      fi
+    done
+    log "the server certificate changed; restarting Sentinel"
+    stop_sentinel || true
+  done
+}
+
 run_sentinel() {
   master="$(local_master)"
+  sentinel_listener >"$sentinel_conf"
   printf '%s\n' \
-    'port 26379' \
     'dir /tmp' \
     'sentinel resolve-hostnames yes' \
     'sentinel announce-hostnames yes' \
@@ -253,12 +350,15 @@ run_sentinel() {
     "sentinel down-after-milliseconds $master_name $down_after_ms" \
     "sentinel failover-timeout $master_name $failover_timeout_ms" \
     "sentinel parallel-syncs $master_name 1" \
-    >"$sentinel_conf"
+    >>"$sentinel_conf"
   if [ -n "$acl_dir" ]; then
     printf '%s\n' \
       "sentinel auth-user $master_name sentinel" \
       "sentinel auth-pass $master_name $(acl_secret sentinel-password)" \
       >>"$sentinel_conf"
+  fi
+  if [ -n "$tls_dir" ]; then
+    supervise_sentinel
   fi
   exec redis-sentinel "$sentinel_conf"
 }
@@ -273,20 +373,47 @@ redacted_acl_error() {
     sed -e "s|$acl_file|users.acl|g" -e "s/'[^']*'/'<redacted>'/g" -e 's/ WARNING: .*//'
 }
 
+as_reload_user() {
+  REDISCLI_AUTH="$(cat "$acl_reload_token")" local_cli 5 -t 3 --no-auth-warning --user "$acl_reload_user" "$@" 2>&1 ||
+    true
+}
+
 # Returns 0 when Redis loaded the file, 1 when it rejected it and kept the previous users, 2 when it did
 # not answer or has not started yet. Sets reply to the redacted answer.
 load_acl() {
   reply="redis has not created $acl_reload_token yet"
   [ -s "$acl_reload_token" ] || return 2
   write_acl_file
-  answer="$(REDISCLI_AUTH="$(cat "$acl_reload_token")" timeout 5 redis-cli -t 3 -h 127.0.0.1 -p 6379 \
-    --no-auth-warning --user "$acl_reload_user" ACL LOAD 2>&1 || true)"
+  answer="$(as_reload_user ACL LOAD)"
   reply="$(redacted_acl_error "$answer")"
   case "$answer" in
     OK) return 0 ;;
     ERR*) return 1 ;;
     *) return 2 ;;
   esac
+}
+
+# Makes the local Redis reread the certificate, key and CA after they changed. One CONFIG SET with all three
+# swaps them together, and Redis keeps the previous ones when they do not fit. Open connections stay open.
+poll_tls() {
+  tls_sum="$(tls_checksum)"
+  [ "$tls_sum" != "$tls_loaded" ] || return 0
+  [ -s "$acl_reload_token" ] || return 0
+  tls_answer="$(as_reload_user CONFIG SET tls-cert-file "$tls_dir/tls.crt" tls-key-file "$tls_dir/tls.key" \
+    tls-ca-cert-file "$tls_dir/ca.crt" | tr '\n' ' ')"
+  if [ "$tls_answer" = "OK " ]; then
+    # The kubelet may have swapped the files after the checksum. The next poll loads them again.
+    [ "$(tls_checksum)" = "$tls_sum" ] || return 0
+    printf '%s\n' "$tls_sum" >"$tls_accepted_file.staged"
+    mv "$tls_accepted_file.staged" "$tls_accepted_file"
+    tls_loaded="$tls_sum"
+    tls_failure=""
+    log "loaded the server certificate, sha256 of the mounted files $(printf '%.12s' "$tls_sum")"
+    return 0
+  fi
+  [ "$tls_answer" = "$tls_failure" ] ||
+    log "server certificate not loaded, Redis keeps the previous one, retrying: $tls_answer"
+  tls_failure="$tls_answer"
 }
 
 # Loads users.acl into the local Redis whenever the mounted Secret changes. The kubelet swaps the files of a
@@ -300,6 +427,8 @@ run_acl_reload() {
   attempted=""
   retry_at=0
   unanswered=""
+  tls_loaded=""
+  tls_failure=""
   polls=0
   while [ "$acl_poll_limit" = 0 ] || [ "$polls" -lt "$acl_poll_limit" ]; do
     polls=$((polls + 1))
@@ -324,6 +453,9 @@ run_acl_reload() {
           unanswered="$reply"
           ;;
       esac
+    fi
+    if [ -n "$tls_dir" ]; then
+      poll_tls
     fi
     sleep "$acl_poll_seconds"
   done

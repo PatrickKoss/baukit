@@ -66,6 +66,53 @@ tests:
       - eval_time: 20m
         alertname: BaukitRedisAclLoadFailing
         exp_alerts: []
+  - name: a certificate Redis keeps rejecting fires BaukitRedisCertificateLoadFailing until it loads
+    interval: 1m
+    input_series:
+      - series: 'redis_commands_failed_calls_total{namespace="platform-redis",pod="redis-1",cmd="config|set"}'
+        values: '0+12x20 240x20'
+      - series: 'redis_commands_failed_calls_total{namespace="platform-redis",pod="redis-2",cmd="config|set"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: BaukitRedisCertificateLoadFailing
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: BaukitRedisCertificateLoadFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: redis
+              namespace: platform-redis
+              pod: redis-1
+            exp_annotations:
+              summary: Redis platform-redis/redis-1 cannot load its renewed certificate
+              description: >-
+                CONFIG SET has failed on platform-redis/redis-1 for 10 minutes. The
+                acl-reload container runs it to load a changed server certificate. Redis keeps serving the
+                previous one, and clients refuse it once it expires. The running Sentinels keep it too. A Redis
+                or Sentinel container that starts anew fails until the Secret is fixed. The redis container
+                logs the reason.
+              runbook_url: RUNBOOK_BASE_URL/redis-certificate-load-failing
+      - eval_time: 27m
+        alertname: BaukitRedisCertificateLoadFailing
+        exp_alerts: []
+  - name: a certificate that loads on a later try stays quiet for BaukitRedisCertificateLoadFailing
+    interval: 1m
+    input_series:
+      - series: 'redis_commands_failed_calls_total{namespace="platform-redis",pod="redis-1",cmd="config|set"}'
+        values: '0x5 3x35'
+      - series: 'redis_commands_failed_calls_total{namespace="platform-redis",pod="redis-1",cmd="acl|load"}'
+        values: '0+1x40'
+      - series: 'redis_commands_failed_calls_total{namespace="another-app",pod="redis-0",cmd="config|set"}'
+        values: '0+12x40'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: BaukitRedisCertificateLoadFailing
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: BaukitRedisCertificateLoadFailing
+        exp_alerts: []
   - name: no pod in the master role fires BaukitRedisMasterDown
     interval: 1m
     input_series:

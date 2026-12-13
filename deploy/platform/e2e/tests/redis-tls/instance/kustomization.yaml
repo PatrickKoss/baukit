@@ -1,0 +1,40 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# A second redis-ha with the ACL and TLS components next to the cluster's plain one. Its certificates renew
+# every two minutes: cert-manager signs for one hour at least. The passwords are fixtures.
+namespace: e2e-redis-tls
+resources:
+  - ../../../../redis-ha
+components:
+  - ../../../../components/redis-ha-acl
+  - ../../../../components/redis-ha-tls
+secretGenerator:
+  - name: redis-ha-acl
+    files:
+      - users.acl
+    literals:
+      - replication-password=e2e-replication-password
+      - sentinel-password=e2e-sentinel-password
+      - monitor-password=e2e-monitor-password
+generatorOptions:
+  disableNameSuffixHash: true
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+    baukit.dev/component: redis
+patches:
+  - target:
+      kind: Certificate
+      name: redis-server
+    patch: |-
+      - op: replace
+        path: /spec/duration
+        value: 1h
+      - op: replace
+        path: /spec/renewBefore
+        value: 58m
+      - op: replace
+        path: /spec/dnsNames
+        value:
+          - localhost
+          - redis-sentinel.e2e-redis-tls.svc
+          - "*.redis-headless.e2e-redis-tls.svc.cluster.local"

@@ -16,6 +16,24 @@ groups:
             and the pod will not start again until users.acl is fixed. The acl-reload container logs
             the line Redis rejected.
           runbook_url: RUNBOOK_BASE_URL/redis-acl-load-failing
+      - alert: BaukitRedisCertificateLoadFailing
+        expr: |
+          sum by (namespace, pod) (
+            increase(redis_commands_failed_calls_total{namespace="platform-redis", cmd="config|set"}[5m])
+          ) > 0
+        for: 10m
+        labels:
+          severity: warning
+          component: redis
+        annotations:
+          summary: Redis {{ $labels.namespace }}/{{ $labels.pod }} cannot load its renewed certificate
+          description: >-
+            CONFIG SET has failed on {{ $labels.namespace }}/{{ $labels.pod }} for 10 minutes. The
+            acl-reload container runs it to load a changed server certificate. Redis keeps serving the
+            previous one, and clients refuse it once it expires. The running Sentinels keep it too. A Redis
+            or Sentinel container that starts anew fails until the Secret is fixed. The redis container
+            logs the reason.
+          runbook_url: RUNBOOK_BASE_URL/redis-certificate-load-failing
       - alert: BaukitRedisMasterDown
         expr: |
           count by (namespace) (redis_up{namespace="platform-redis"})
