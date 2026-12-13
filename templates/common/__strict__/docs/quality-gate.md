@@ -120,7 +120,7 @@ Steps that wait for cores take them longest expected time first, lane order amon
 
 `quality.jobserver = true`, or `BAUKIT_GATE_JOBSERVER=on`, creates one GNU make jobserver FIFO sized to the gate's core share and passes it to every step through `MAKEFLAGS` and `CARGO_MAKEFLAGS`, with `CARGO_BUILD_JOBS` set to the same size. Every cargo process then draws its jobs from one pool. It is off by default and still experimental.
 
-`[gate.worker-caps]` in `baukit.toml` caps single variables for tools with a ceiling. The gate exports the smaller of the share and the cap, and at least 1, to every step. Playwright accepts at most 4 workers, for example:
+`[gate.worker-caps]` in `baukit.toml` caps single variables for tools with a ceiling. The gate exports the smaller of the share and the cap, and at least 1, to every step. `E2E_WORKERS` is capped at 8 without an entry, because each Playwright worker starts a browser with several processes of its own. An entry replaces that cap, up or down:
 
 ```toml
 [gate.worker-caps]

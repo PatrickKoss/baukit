@@ -299,6 +299,17 @@ class WorkerTests(unittest.TestCase):
         gate.worker_environment(environment, 0, {"E2E_WORKERS": 4})
         self.assertEqual(environment["E2E_WORKERS"], "1")
 
+    def test_browser_workers_stop_at_the_default_cap_unless_the_product_sets_one(self):
+        default = gate.DEFAULT_WORKER_CAPS["E2E_WORKERS"]
+        environment = {}
+        gate.worker_environment(environment, default + 4)
+        self.assertEqual(environment["E2E_WORKERS"], str(default))
+        self.assertEqual(environment["VITEST_MAX_WORKERS"], str(default + 4))
+        gate.worker_environment(environment, default - 1)
+        self.assertEqual(environment["E2E_WORKERS"], str(default - 1))
+        gate.worker_environment(environment, default + 4, {"E2E_WORKERS": default + 2})
+        self.assertEqual(environment["E2E_WORKERS"], str(default + 2))
+
     def test_worker_caps_reject_unknown_names_and_non_positive_values(self):
         def error(caps):
             return gate.worker_caps_error({"gate": {"worker-caps": caps}})

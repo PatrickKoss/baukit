@@ -1665,6 +1665,7 @@ WORKER_VARIABLES = (
     "BAUKIT_QA_GRADLE_WORKERS",
     "BAUKIT_QA_NATIVE_JOBS",
 )
+DEFAULT_WORKER_CAPS = {"E2E_WORKERS": 8}
 
 
 def worker_caps(settings: dict) -> dict[str, int]:
@@ -1699,7 +1700,7 @@ def emulator_grant_environment(
 def worker_environment(
     environment: dict[str, str], workers: int, caps: dict[str, int] | None = None
 ) -> None:
-    caps = caps or {}
+    caps = DEFAULT_WORKER_CAPS | (caps or {})
     for name in WORKER_VARIABLES:
         environment[name] = str(max(1, min(workers, caps.get(name, workers))))
 

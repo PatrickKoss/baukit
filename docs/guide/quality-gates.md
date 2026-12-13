@@ -98,7 +98,7 @@ defaults.
   prints each skipped step with the reason. Run the release tier before a tag.
 - `[quality.gate_budget_minutes]` sets the `full` and `affected` budgets. Going over prints a
   warning.
-- `[gate.worker-caps]` caps a worker variable such as `E2E_WORKERS`.
+- `[gate.worker-caps]` caps a worker variable. `E2E_WORKERS` is capped at 8 without an entry.
 - `quality.light` marks lanes that take no core share. `[quality.resources]` and its shared
   and creator variants lock host resources across concurrent gates when `BAUKIT_GATE_LOCK_DIR`
   is set.
