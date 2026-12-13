@@ -158,6 +158,15 @@ export async function runDenied(): Promise<DeniedResult> {
 
   await scheduleForeign(base);
   await scheduleLeftoverOwned(base, 'stale', 6);
+  // iOS accepts a request while the permission is denied, and then lists none.
+  const listsRequests = Platform.OS !== 'ios';
+  assertEqual(
+    'identifiers while denied',
+    await identifiers(),
+    listsRequests
+      ? [FOREIGN_IDENTIFIER, ownedNotificationIdentifier(OWNER.namespace, 'stale')].sort()
+      : [],
+  );
   const replacement = await scheduler.replaceOwned(
     OWNER,
     build(base, [
@@ -169,14 +178,18 @@ export async function runDenied(): Promise<DeniedResult> {
     'denied replacement',
     replacement,
     outcome({
-      cancelled: ['stale'],
+      cancelled: listsRequests ? ['stale'] : [],
       failures: [
         { code: 'permission_denied', logicalId: 'a' },
         { code: 'permission_denied', logicalId: 'b' },
       ],
     }),
   );
-  assertEqual('identifiers after denied replacement', await identifiers(), [FOREIGN_IDENTIFIER]);
+  assertEqual(
+    'identifiers after denied replacement',
+    await identifiers(),
+    listsRequests ? [FOREIGN_IDENTIFIER] : [],
+  );
 
   await Notifications.cancelAllScheduledNotificationsAsync();
   return { status: current.status, canAskAgain: current.canAskAgain, mapped };

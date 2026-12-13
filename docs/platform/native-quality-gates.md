@@ -52,7 +52,12 @@ changes, and the Maestro flows run only in the nightly run on `main`:
   with the pass marker of the Android run.
 - `expo-notifications-ios-build` runs the shared vectors in Hermes and the
   `expo-notifications` checks in the Simulator, once with the permission
-  granted and once with it denied, with the pass markers of the Android run.
+  granted and once with it denied, with the pass markers of the Android run. It
+  uses iOS 26.5 on the `macos-26` image. No test covers notifications on iOS 27,
+  because its Simulator answers no notification call for minutes after its first
+  boot. The
+  [app's README](../../examples/expo-notifications-conformance/README.md#no-run-on-ios-27)
+  has the measurement and how to try iOS 27 again.
 
 The compile and the two conformance jobs each have a gate job that fails unless
 the run succeeded. All of them exist only in `.github/workflows/ci.yml`. The

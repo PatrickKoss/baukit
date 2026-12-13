@@ -1586,10 +1586,12 @@ jobs:
     name: Expo notifications conformance on iOS
     needs: native-changes
     if: needs.native-changes.outputs.notifications == 'true'
-    runs-on: xcode-27
+    # The iOS 27 Simulator answers no notification call for minutes after its first boot, because its
+    # scheduler dasd waits for itself: https://github.com/jsayram/nifty-outfit-nook/pull/95
+    runs-on: macos-26
     timeout-minutes: 90
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       COCOAPODS_CDN_MAX_CONCURRENCY: 16
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -9,6 +9,8 @@ RESULT_FILE=Documents/conformance-result.txt
 # The port a debug build asks for its JavaScript.
 METRO_PORT=8081
 BUNDLE_SECONDS=600
+# Right after the first boot a hosted Mac needs more than the 2 minutes Maestro allows its driver.
+DRIVER_START_MILLISECONDS=600000
 EXPO_IOS_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 EXPO_IOS_QA_SCRIPTS="$EXPO_IOS_SCRIPTS/../templates/mobile/mobile/scripts/qa"
 # shellcheck source=scripts/expo-conformance.sh
@@ -163,14 +165,23 @@ expo_ios_launch() {
   xcrun simctl launch "$simulator_udid" "$app_id"
 }
 
-# Arguments: the flow file, then the arguments for `maestro test`. An app that fails before the flow
-# finds its button has already written the reason.
-expo_ios_launch_with_flow() {
-  local flow="$1"
-  shift
+# Launches the app with a flow that taps a button of a system prompt. The flow may repeat the tap, and
+# Maestro prints each step once, so the taps are counted in its log.
+expo_ios_launch_and_answer() {
+  local flow="$1" answer="$2" output taps flow_status=0
   expo_ios_expect_result
-  if ! MAESTRO_CLI_NO_ANALYTICS=1 maestro --device "$simulator_udid" test \
-    --debug-output "$artifacts/maestro" "$@" "$flow"; then
+  output="$(mktemp -d "$artifacts/maestro-XXXXXX")"
+  MAESTRO_CLI_NO_ANALYTICS=1 MAESTRO_DRIVER_STARTUP_TIMEOUT="$DRIVER_START_MILLISECONDS" \
+    maestro --device "$simulator_udid" test --debug-output "$output" --env "ANSWER=$answer" "$flow" ||
+    flow_status=$?
+  taps="$(cat "$output"/.maestro/tests/*/maestro.log 2>/dev/null | grep -c 'Try tapping at (' || true)"
+  if ((taps > 0)); then
+    echo "Tapped '$answer' $taps time(s), $((taps - 1)) repeat(s)"
+  else
+    echo "Maestro's log has no tap on '$answer'" >&2
+  fi
+  if ((flow_status != 0 || taps == 0)); then
+    # An app that fails before the flow finds its button has already written the reason.
     expo_ios_read_result "$artifacts/result.txt"
     cat "$artifacts/result.txt" >&2
     return 1
