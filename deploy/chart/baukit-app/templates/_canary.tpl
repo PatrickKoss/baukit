@@ -63,7 +63,7 @@ baukit.dev/product: {{ include "baukit-app.labelValue" .Values.product }}
 {{- printf "%s30s" .Values.canary.metrics.interval -}}
 {{- end }}
 
-{{/* Canary webhook that sends requests for one metrics window and answers when they are done: (dict "root" $ "name" <name> "type" <hook>). hey exits 0 whatever the canary answers, so a 5xx reaches the metric checks. */}}
+{{/* Canary webhook that sends requests for one metrics window and answers when they are done: (dict "root" $ "name" <name> "type" <hook>). hey exits 0 whatever the canary answers. The pre-rollout hook therefore reads its report and fails unless every answer is 2xx, and during the rollout a 5xx reaches the metric checks. */}}
 {{- define "baukit-app.trafficWebhook" -}}
 {{- $root := .root -}}
 {{- $traffic := $root.Values.canary.traffic -}}
@@ -77,6 +77,9 @@ baukit.dev/product: {{ include "baukit-app.labelValue" .Values.product }}
     cmd: >-
       hey -z {{ $root.Values.canary.metrics.interval }} -c 1 -q {{ $traffic.requestsPerSecond }} -t 10 -disable-keepalive
       'http://{{ include "baukit-app.canaryServiceName" $root }}-canary.{{ $root.Release.Namespace }}.svc.cluster.local:{{ $root.Values.service.port }}{{ $traffic.path }}'
+      {{- if eq .type "pre-rollout" }}
+      | awk '{ print } /^ +\[[0-9]+\]/ { if (/^ +\[2[0-9][0-9]\]\t[0-9]+ responses$/) good = 1; else bad = 1 } END { exit bad || !good }'
+      {{- end }}
 {{- end }}
 
 {{/* Refuse a loadtester that no Canary calls. */}}

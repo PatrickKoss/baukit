@@ -103,6 +103,7 @@ fn cases() -> Vec<(String, Value)> {
         ("trailing BOM", "u\u{feff}".to_owned()),
         ("255 astral chars", "😀".repeat(255)),
         ("other user", "someone-else".to_owned()),
+        ("NUL", "u\0u".to_owned()),
     ] {
         add(name, "userId", json!(value));
     }
@@ -111,6 +112,7 @@ fn cases() -> Vec<(String, Value)> {
         ("NEL edge", "id\u{85}"),
         ("NBSP edge", "\u{a0}id"),
         ("inner space", "a b"),
+        ("NUL", "a\0b"),
     ] {
         add(name, "eventId", json!(value));
     }

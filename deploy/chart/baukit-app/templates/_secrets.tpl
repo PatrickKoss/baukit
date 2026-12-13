@@ -23,11 +23,13 @@
 {{- else if include "baukit-app.postgresDirect" . -}}
 {{- $entries = append $entries (dict "name" "DATABASE__URL" "secret" $direct.name "key" $direct.key) -}}
 {{- end -}}
-{{- if and (eq .process "api") $values.browserSession.enabled -}}
-{{- $ref := $values.browserSession.credentialKeysSecretRef -}}
-{{- $secret := required "browserSession.credentialKeysSecretRef.name is required" $ref.name -}}
-{{- $key := required "browserSession.credentialKeysSecretRef.key is required" $ref.key -}}
-{{- $entries = append $entries (dict "name" "AUTH__BROWSER_SESSION__CREDENTIAL_KEYS" "secret" $secret "key" $key) -}}
+{{- $root := $values.dataKeys.rootKeySecretRef -}}
+{{- if and $root.name (has .process (list "api" "worker")) -}}
+{{- $key := required "dataKeys.rootKeySecretRef.key is required" $root.key -}}
+{{- $entries = append $entries (dict "name" "DATA_KEYS__ROOT_KEY" "secret" $root.name "key" $key) -}}
+{{- with $root.previousKey -}}
+{{- $entries = append $entries (dict "name" "DATA_KEYS__PREVIOUS_ROOT_KEY" "secret" $root.name "key" .) -}}
+{{- end -}}
 {{- end -}}
 {{- $receiver := $values.platform.receiverSecretRef -}}
 {{- if and $receiver.name (or (eq .process "api") (include "baukit-app.secretFiles" .root)) -}}

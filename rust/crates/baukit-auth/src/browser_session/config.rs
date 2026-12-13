@@ -1,6 +1,5 @@
 use std::{collections::BTreeSet, fmt, net::IpAddr, time::Duration};
 
-use baukit_credential_vault::CredentialCipher;
 use baukit_egress::{AddressPolicy, AllowedEndpoint, EgressOptions, EgressOptionsError};
 use baukit_http::HttpOptions;
 use thiserror::Error;
@@ -33,7 +32,6 @@ pub struct BrowserSessionConfig {
     pub(crate) redirect_uris: BTreeSet<String>,
     pub(crate) cookie_name: String,
     pub(crate) public_api_origin: Url,
-    pub(crate) cipher: CredentialCipher,
     pub(crate) idle_timeout: Duration,
     pub(crate) absolute_timeout: Duration,
     pub(crate) insecure_local_cookie: bool,
@@ -62,7 +60,6 @@ impl BrowserSessionConfig {
         client_id: impl Into<String>,
         cookie_name: impl Into<String>,
         public_api_origin: &str,
-        cipher: CredentialCipher,
     ) -> Result<Self, BrowserSessionConfigError> {
         let issuer_text = issuer.to_owned();
         let issuer = Url::parse(issuer).map_err(|_| BrowserSessionConfigError::InvalidIssuer)?;
@@ -88,7 +85,6 @@ impl BrowserSessionConfig {
             redirect_uris: BTreeSet::new(),
             cookie_name,
             public_api_origin,
-            cipher,
             idle_timeout: DEFAULT_IDLE_TIMEOUT,
             absolute_timeout: DEFAULT_ABSOLUTE_TIMEOUT,
             insecure_local_cookie: false,
@@ -427,7 +423,9 @@ pub enum BrowserSessionConfigError {
     #[error("browser session needs at least one allowed CORS origin")]
     NoAllowedOrigins,
     /// `HttpOptions.allow_credentials` is off.
-    #[error("browser session needs CORS allow_credentials")]
+    #[error(
+        "browser session needs allow_credentials = true in the HttpOptions given to discover, the same value that goes to baukit_http::layers"
+    )]
     CredentialsDisabled,
     /// An allowed origin is not an http(s) origin.
     #[error("an allowed CORS origin is not an http(s) origin")]

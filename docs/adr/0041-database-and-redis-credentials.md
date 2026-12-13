@@ -48,7 +48,8 @@ covers direct connections only and needs a boxed stream.
   step `cli-tests`.
 - `a_rotated_database_password_works_without_a_restart` in
   `templates/backend/backend/tests/database_credentials.rs` runs in the generated fixtures.
-- Nothing checks that a deployed database URL has `sslmode=verify-full`.
+- `baukit check security` requires `sslmode=verify-full` in the database URLs it can read. It cannot
+  read a URL in an encrypted Secret, and nothing else checks one.
 
 ## Consequences
 A rotation fails no request while the server accepts the old login until the old connections are gone.

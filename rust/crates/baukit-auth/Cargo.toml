@@ -32,6 +32,7 @@ browser-session = [
   "client-auth",
   "sqlx-postgres",
   "dep:baukit-credential-vault",
+  "baukit-credential-vault/managed-keys",
   "dep:psl",
 ]
 
@@ -72,6 +73,7 @@ proptest = "1.12.0"
 proptest-state-machine.workspace = true
 baukit-auth = { path = ".", features = ["browser-session", "client-auth"] }
 baukit-config = { path = "../baukit-config" }
+baukit-credential-vault = { path = "../baukit-credential-vault", features = ["managed-keys", "test-support"] }
 baukit-core = { path = "../baukit-core" }
 baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
 baukit-resilience = { path = "../baukit-resilience", features = ["test-support", "startup"] }

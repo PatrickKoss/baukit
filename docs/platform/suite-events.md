@@ -207,12 +207,13 @@ labels.
    for product action links, such as `<scheme>://action/start-today`.
    `metadata()` still returns the full embedded list.
 2. Embed `SuiteConfig` as `suite` in the product settings and delegate its
-   `Validate` implementation. Call `validate_for(own_app, peers_json, cipher)`
-   at startup. Active mode requires a credential cipher. URLs require HTTPS;
+   `Validate` implementation. Call `validate_for(own_app, peers_json, keys)`
+   at startup. Active mode requires managed data keys. URLs require HTTPS;
    `allow_loopback` permits HTTP only for localhost, 127.0.0.1 or ::1.
 3. For a product adding suite tables, copy the suite SQL files after the
-   jobs migrations. Constants are
-   `baukit_suite::{SUITE_MIGRATION_SQL, SUITE_RUNTIME_MIGRATION_SQL, SUITE_LOCK_ORDER_MIGRATION_SQL, SUITE_RECORD_IDS_MIGRATION_SQL, SUITE_DELIVERY_PROBES_MIGRATION_SQL, SUITE_VALIDATE_LINK_CHECKS_MIGRATION_SQL}`.
+   jobs migrations and `0001_baukit_data_keys.sql` of
+   `baukit-credential-vault`. Constants are
+   `baukit_suite::{SUITE_MIGRATION_SQL, SUITE_RUNTIME_MIGRATION_SQL, SUITE_LOCK_ORDER_MIGRATION_SQL, SUITE_RECORD_IDS_MIGRATION_SQL, SUITE_DELIVERY_PROBES_MIGRATION_SQL, SUITE_VALIDATE_LINK_CHECKS_MIGRATION_SQL, SUITE_DATA_KEYS_MIGRATION_SQL, SUITE_DATA_KEYS_VALIDATE_MIGRATION_SQL, SUITE_LINK_DATA_KEY_INDEX_MIGRATION_SQL, SUITE_REQUEST_VERIFIER_DATA_KEY_INDEX_MIGRATION_SQL, SUITE_REQUEST_SECRET_DATA_KEY_INDEX_MIGRATION_SQL}`.
    Keep applied suite migrations in products that already have these tables.
    A product that copied the suite SQL under its own numbers keeps the files
    that correspond to `001_suite.sql` and `002_suite_runtime.sql`.
@@ -281,7 +282,7 @@ labels.
    Put those stores, a `ReqwestSuitePeerClient::new(allow_loopback)`, limiter,
    replay source and identities into `SuiteDependencies`. Construct
    `SuiteContext::new(registry, catalog, dependencies, SuiteServiceConfig)`.
-   The service config carries the cipher, initial replay days
+   The service config carries the data keys, initial replay days
    and global XP switch. Build link, delivery and ingest services, then
    `SuiteModule`. Mount `PostgresSuite::router(api)` or
    `adapters::public_limit::limited_router(SuiteHttpState { api }, store, limit)` and

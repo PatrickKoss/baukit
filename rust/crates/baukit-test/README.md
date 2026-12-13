@@ -97,6 +97,7 @@ types from `security_probe.rs`:
   `SecurityTarget::base_url(url)` sends real HTTP, so the same suite can probe a deployed stack.
 - `OperationFixtures` holds the path values, request bodies and headers each operation needs.
   `.path_value("itemId", id)` fills every path that names `itemId`,
+  `.path_value_for("/runs/{id}", "id", run_id)` sets the value for one path only,
   `.body("put", "/items/{itemId}", json)` sets a JSON body by method and path template, and
   `.header(name, value)` goes on every request, for example an `idempotency-key`.
 - `RouteExclusion` is a route left out of a probe. Every report prints its reason.
@@ -164,6 +165,48 @@ assert_auth_negative_suite(&document, &target, &fixtures, &AuthNegativeCase::new
     .await;
 # }
 ```
+
+### Permission table
+
+`check_permission_table(document, target, fixtures, table)` calls every operation as every caller and
+compares the outcome with the table. `PermissionTable::new([...])` takes the callers, and each
+`.route(method, path, [...])` holds one `Access` per caller:
+
+```rust,no_run
+# async fn product_test(
+#     router: axum::Router,
+#     document: serde_json::Value,
+#     item_id: &str,
+#     member_token: String,
+#     owner_token: String,
+# ) {
+use baukit_test::{
+    Access::{Allowed, NotFound, Unauthenticated},
+    Caller, OperationFixtures, PermissionTable, SecurityTarget, assert_permission_table,
+};
+
+let table = PermissionTable::new([
+    Caller::anonymous(),
+    Caller::bearer("member", member_token),
+    Caller::bearer("owner", owner_token),
+])
+.route("get", "/items", [Unauthenticated, Allowed, Allowed])
+.route("delete", "/items/{id}", [Unauthenticated, NotFound, Allowed]);
+let fixtures = OperationFixtures::new().path_value("id", item_id);
+assert_permission_table(&document, &SecurityTarget::router(router), &fixtures, &table).await;
+# }
+```
+
+- The number of callers is part of the type. A product without personal tokens or organizations
+  passes fewer callers, and a row that misses one does not compile.
+- `Allowed` means a 2xx. A 400 or 415 from the body parser matches no outcome, because it does not
+  show whether the route let the caller in. Give each write a body that the route accepts.
+- An operation without a row fails, and so does a row for an operation that is not in the document.
+  `.exclude(method, path, reason)` leaves one out.
+- `Caller::header(name, value)` adds a header to one caller's requests. Use it for an
+  `idempotency-key`, which two callers must not share.
+- Rows run from top to bottom and callers from left to right. Put an operation that deletes a fixture
+  last.
 
 ### Pull conformance
 

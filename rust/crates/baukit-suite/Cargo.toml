@@ -19,7 +19,7 @@ default = []
 postgres = ["dep:sqlx", "dep:baukit-core", "dep:jiff-sqlx", "dep:baukit-jobs", "dep:baukit-erasure", "dep:metrics", "dep:tracing"]
 http = ["runtime", "dep:axum", "dep:utoipa", "dep:baukit-http"]
 jobs = ["runtime"]
-runtime = ["postgres", "dep:baukit-core", "dep:baukit-telemetry", "dep:baukit-credential-vault", "dep:baukit-ratelimit", "dep:rand", "dep:tokio"]
+runtime = ["postgres", "dep:baukit-core", "dep:baukit-telemetry", "dep:baukit-credential-vault", "baukit-credential-vault/managed-keys", "dep:baukit-ratelimit", "dep:rand", "dep:tokio"]
 delivery = ["runtime", "dep:baukit-egress", "dep:reqwest"]
 platform = ["dep:utoipa", "dep:axum", "dep:baukit-http", "dep:baukit-core", "dep:baukit-egress", "dep:reqwest", "dep:tokio", "dep:aws-lc-rs", "dep:baukit-auth", "baukit-auth/client-auth", "dep:baukit-resilience"]
 # The hub side of a signed platform delivery and its SuiteInbox `Send` trace,
@@ -69,8 +69,10 @@ proptest = "1.12.0"
 proptest-state-machine.workspace = true
 metrics-util.workspace = true
 baukit-core = { path = "../baukit-core", features = ["webhook-signature"] }
+baukit-credential-vault = { path = "../baukit-credential-vault", features = ["managed-keys", "test-support"] }
 baukit-suite = { path = ".", features = ["postgres", "http", "jobs", "delivery", "platform", "hub-stand-in"] }
 baukit-test = { path = "../baukit-test", features = ["suite", "test-support"] }
+baukit-erasure = { path = "../baukit-erasure", features = ["test-support"] }
 baukit-runtime = { path = "../baukit-runtime" }
 baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
 tempfile.workspace = true

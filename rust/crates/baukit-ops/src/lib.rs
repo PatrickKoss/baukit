@@ -99,6 +99,7 @@ use axum::{
     response::IntoResponse,
     routing::get,
 };
+pub use background_probe::{BackgroundProbe, FirstSuccess, LatestResult};
 pub use baukit_core::ServiceIdentity;
 use baukit_telemetry::OPENMETRICS_CONTENT_TYPE;
 pub use baukit_telemetry::{ExemplarStore, PrometheusHandle};
@@ -107,12 +108,17 @@ use serde::Serialize;
 use tokio::task::JoinSet;
 use tracing::Instrument as _;
 
-#[cfg(any(feature = "jobs", feature = "log-level"))]
+#[cfg(any(feature = "data-keys", feature = "jobs", feature = "log-level"))]
 mod admin_auth;
+mod background_probe;
 #[cfg(feature = "jobs")]
 pub mod jobs_admin;
+#[cfg(feature = "data-keys")]
+pub mod keys_admin;
 #[cfg(feature = "log-level")]
 pub mod log_level;
+#[cfg(any(feature = "data-keys", feature = "log-level"))]
+mod operator_audit;
 mod readiness_metrics;
 #[cfg(feature = "sqlx-postgres")]
 pub use baukit_resilience::startup::{RetryAttempt, StartupError};

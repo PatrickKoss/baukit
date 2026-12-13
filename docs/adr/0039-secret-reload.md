@@ -54,7 +54,8 @@ Failing readiness on a bad file would take down pods that still work with the ol
 A rotation takes as long as the Secret needs to reach the pod, plus at most one poll. Products type each
 such field as `LiveSecret` and ask for the current value on each use.
 
-Key rings still need a restart, and so does a secret file that did not exist at startup. Secret files
+A key ring in the configuration still needs a restart, unlike the data keys of
+[ADR 0042](0042-managed-data-keys.md). So does a secret file that did not exist at startup. Secret files
 outside a Kubernetes volume have no `..data` link, so a poll can meet a half-finished update. A pod that
 starts while the files are broken does not start.
 

@@ -10,8 +10,9 @@ use baukit_auth::{AuthState, OidcConfig, OidcVerifier, client_auth::ClientAuth};
 use baukit_config::{Environment, HttpConfig, LiveSecret, Secret};
 use baukit_data_subject::consent::{ConsentService, PostgresConsentStore};
 use baukit_erasure::{
-    ErasureService, ErasureState, IdentityDeletionHandler, IdentityRetention, NoAccountDeleter,
-    PostgresErasureStore,
+    ErasureHashKeys, ErasureService, ErasureState, IdentityDeletionHandler, IdentityRetention,
+    NoAccountDeleter, PostgresErasureStore,
+    test_support::{started_hash_keys, test_root_key},
 };
 use baukit_jobs::{PostgresJobStore, WorkerConfig, WorkerRunner};
 use baukit_runtime::ShutdownToken;
@@ -225,11 +226,12 @@ impl IdentityErasureAdapter for EndpointAdapter {
     }
     fn run_worker(&self) -> impl Future<Output = Result<(), Self::Error>> + Send {
         adapter_result(async move {
-            let operation: Uuid =
-                sqlx::query_scalar("SELECT id FROM erasure_operations WHERE subject_hash = $1")
-                    .bind(self.store.subject_hash(&self.subject))
-                    .fetch_one(&self.pool)
-                    .await?;
+            let operation: Uuid = sqlx::query_scalar(
+                "SELECT id FROM erasure_operations WHERE subject_hash = ANY($1)",
+            )
+            .bind(self.store.subject_hashes(&self.subject).await?)
+            .fetch_one(&self.pool)
+            .await?;
             let runner = WorkerRunner::new(
                 Arc::new(PostgresJobStore::new(self.pool.clone())),
                 Arc::new(self.handler.clone().ok_or("handler not seeded")?),
@@ -281,10 +283,7 @@ async fn migrated_postgres() -> Result<(baukit_test::PostgresTestContainer, PgPo
 async fn endpoint_identity_erasure_conforms() -> Result<(), TestError> {
     let (_fixture, pool) = migrated_postgres().await?;
     let mut adapter = EndpointAdapter {
-        store: PostgresErasureStore::new(
-            pool.clone(),
-            Secret::new("test-hash-key-with-at-least-32-bytes".into()),
-        )?,
+        store: PostgresErasureStore::new(pool.clone(), started_hash_keys(&pool).await?),
         pool,
         issuer: MockOidcServer::start().await?,
         app: None,
@@ -360,27 +359,24 @@ async fn endpoint_identity_erasure_conforms() -> Result<(), TestError> {
 async fn identity_configuration_requires_production_secrets_and_https() -> Result<(), TestError> {
     let pool = PgPool::connect_lazy("postgres://postgres:postgres@localhost/configuration-test")?;
     let mut config = AuthConfig::default();
+    let erasure = |config: &AuthConfig, environment| {
+        let keys = ErasureHashKeys::new(pool.clone(), test_root_key())?;
+        identity_erasure(pool.clone(), config, environment, keys)
+    };
     assert_eq!(
-        identity_erasure(pool.clone(), &config, Environment::Local).is_ok(),
+        erasure(&config, Environment::Local).is_ok(),
         config.provider == {{ context.app_crate }}_bin::AuthProvider::Oidc
     );
     config.identity_admin_base_url = "https://keycloak.example.test".into();
-    assert!(identity_erasure(pool.clone(), &config, Environment::Production).is_err());
+    assert!(erasure(&config, Environment::Production).is_err());
     let secret = LiveSecret::fixed(Secret::new("configured-client-secret".into()));
     config.identity_admin_client_secret = Some(secret.clone());
     config.identity_admin_client_auth = Some(ClientAuth::ClientSecretBasic {
         client_secret: secret,
     });
-    assert!(identity_erasure(pool.clone(), &config, Environment::Production).is_err());
-    config.erasure_hash_key = Some(Secret::new(
-        "configured-hash-key-with-at-least-32-bytes".into(),
-    ));
-    assert!(identity_erasure(pool.clone(), &config, Environment::Production).is_ok());
+    assert!(erasure(&config, Environment::Production).is_ok());
     config.identity_admin_base_url = "http://keycloak.example.test".into();
-    assert!(identity_erasure(pool.clone(), &config, Environment::Production).is_err());
-    config.identity_admin_base_url = "https://keycloak.example.test".into();
-    config.erasure_hash_key = Some(Secret::new("too-short".into()));
-    assert!(identity_erasure(pool, &config, Environment::Production).is_err());
+    assert!(erasure(&config, Environment::Production).is_err());
     Ok(())
 }
 
@@ -403,8 +399,8 @@ async fn retained_identity_reonboards_with_a_new_profile_and_rejects_old_session
         .await?;
     assert_eq!(erased.status, 200);
     let fence: jiff_sqlx::Timestamp =
-        sqlx::query_scalar("SELECT erased_at FROM erasure_fences WHERE subject_hash = $1")
-            .bind(adapter.store.subject_hash("returning-subject"))
+        sqlx::query_scalar("SELECT erased_at FROM erasure_fences WHERE subject_hash = ANY($1)")
+            .bind(adapter.store.subject_hashes("returning-subject").await?)
             .fetch_one(&adapter.pool)
             .await?;
     let fence = fence.to_jiff();
@@ -456,10 +452,7 @@ async fn retained_identity_reonboards_with_a_new_profile_and_rejects_old_session
 async fn retaining_adapter()
 -> Result<(baukit_test::PostgresTestContainer, EndpointAdapter), TestError> {
     let (fixture, pool) = migrated_postgres().await?;
-    let store = PostgresErasureStore::new(
-        pool.clone(),
-        Secret::new("test-hash-key-with-at-least-32-bytes".into()),
-    )?;
+    let store = PostgresErasureStore::new(pool.clone(), started_hash_keys(&pool).await?);
     let issuer = MockOidcServer::start().await?;
     let verifier = OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?;
     let service =

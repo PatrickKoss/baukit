@@ -51,9 +51,9 @@ configs answer whether safety depends on that:
 | `BeginStep` | `PostgresKeyRingStore::begin` in `postgres.rs`: the loop locks the ring's row and reads what to do |
 | `CommitPrepare`, `CommitActivate`, `CommitReseal`, `CommitDelete` | the commit of that one step in `rotation.rs` |
 
-A request during a running rotation is kept. If a key is already prepared, that key becomes active first,
-then the loop prepares another one. The requester always gets a key that did not exist at the request.
-Requests before the next `CommitPrepare` count as one.
+The code refuses a request while the flag is set or a key is prepared, and says that a rotation is running.
+An accepted request always leads to a key that did not exist at the request. The model also allows a request
+while a key is prepared and keeps it, so the code takes a subset of the model's steps.
 
 ## Transactions the code must use
 
@@ -80,7 +80,8 @@ Instances:
    returned the row. If the key is gone too, the row was sealed again in between, so read the row
    again. Only a row whose second read still names a missing key is an error. A join that returns the row
    and its wrapped key in one statement needs no second read.
-4. **Request.** `UPDATE baukit_key_rings SET rotation_requested = true WHERE ring = $1`. Do not replace the flag by
+4. **Request.** Lock the ring's row as the rotation loop does. If the flag is set or a key is prepared, change
+   nothing. Otherwise `UPDATE baukit_key_rings SET rotation_requested = true WHERE ring = $1`. Do not replace the flag by
    comparing timestamps. `now()` is the start of a transaction, so a request that waited for the ring's lock
    can commit after a key that looks newer.
 
@@ -157,12 +158,15 @@ The wait without a read on a miss: the same trace, but i2 misses every refresh d
 
 ## Not modeled
 
-- Wrapping by the root key and its rotation.
+- Wrapping by the root key and its rotation. The loop wraps every key again that only the previous root key opens,
+  and sets `root_key_since` of the ring in the same transaction, under the same lock. Neither the version nor the
+  state of a key changes.
 - Rows that fail to open during the reseal. Such a row keeps its key alive, so the rotation never ends. An alert
   has to report it.
 - A ring that cannot reseal, such as the erasure hash keys. The safety properties hold for it, because they assume
   nothing about the reseal. `RetiringKeyIsDeleted` then depends on the rows going away.
-- Two rows for one subject under two hash versions.
+- Two rows for one subject under two hash versions. `baukit-erasure` prevents them with a lock that does not depend
+  on the key, and `tests/key_rotation.rs` checks it.
 
 ## Trace validation
 

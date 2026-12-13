@@ -106,12 +106,32 @@ the runtime Secret. Only the browser session accepts `none`. The API does not st
 when the issuer's discovery document does not list the browser session's method, and
 it stays unready when the document does not list the deletion client's method.
 
+The API probes account deletion every 15 seconds outside `local`. A pod becomes ready after
+the first success. When the provider refuses the credential later, the pod stays ready, the
+`identity_provider_probe` diagnostic in `/readyz` fails, and
+`readiness_check_status{check="identity_provider_probe"}` is `0`.
+
 ### Account deletion
 
 OIDC defines no account-deletion API. The OIDC flavor's deletion adapter is
 Keycloak-specific. For another issuer, supply its `IdentityAccountDeleter` in
 `identity_erasure`; do not point the Keycloak Admin API adapter at its OIDC URL.
 The product erasure transaction, fences and durable worker stay the same.
+
+### Data keys
+
+A data key in PostgreSQL encrypts the refresh tokens of browser sessions. The API{% if context.worker %} and the worker{% endif %}
+replace{% if not context.worker %}s{% endif %} it every 90 days, seal{% if not context.worker %}s{% endif %} the stored rows again with the new key and delete{% if not context.worker %}s{% endif %} the old one a day
+after its last row is gone. Each change writes an audit entry, such as `data_key_activated` for
+`browser_sessions:2`. `POST /admin/keys/rotate` on the operations listener, with `ops.admin_token`
+and the body `{"ring":"browser_sessions"}`, starts a rotation early. The route writes its own audit
+entry first, `config_changed` with the key `rotate_keys:browser_sessions`, so you can tell an early
+rotation from a scheduled one. Operators share the token, so the entry names no person.
+
+Outside local development set `{{ context.app_env }}__DATA_KEYS__ROOT_KEY` to the output of
+`openssl rand -base64 32`, and `{{ context.app_env }}__DATA_KEYS__PREVIOUS_ROOT_KEY` to the same value. The root
+key wraps the data keys, and no process starts without it. To change it, write a new value to the first
+setting only. The running processes read it and wrap the data keys again. Then write it to the second one.
 
 {% if context.web or context.pwa %}### Browser sessions
 
@@ -130,9 +150,7 @@ Android keep their tokens in SecureStore. `corepack pnpm web` serves the build
 on the declared web port, the origin the realm and
 `[http] cors_allowed_origins` allow.
 {% endif %}
-Settings live under `[auth.browser_session]`. Outside local development set
-`{{ context.app_env }}__AUTH__BROWSER_SESSION__CREDENTIAL_KEYS` to a
-`1:<base64 of 32 random bytes>` keyring, list the web origins in
+Settings live under `[auth.browser_session]`. Outside local development list the web origins in
 `{{ context.app_env }}__HTTP__CORS_ALLOWED_ORIGINS`, the callback in
 `..__REDIRECT_URIS`, and the browser-facing API origin in `..__PUBLIC_API_ORIGIN`.
 Web and API must share a registrable domain, or startup fails. The Helm
@@ -156,7 +174,9 @@ native app. `auth.allow_missing_azp`
 present `azp` must still be in the list. It defaults to
 `{{ "true" if context.mobile else "false" }}` for this product. Any Clerk
 application on the same instance can mint a token without `azp`, so leave it
-off when no native app calls the API.
+off when no native app calls the API.{% if not context.mobile %} In staging and production the
+process refuses to start with it on, until `config_loader` registers it with
+`allow_outside_local` and a reason.{% endif %}
 Clerk session tokens do not require an audience. They authenticate REST,
 while MCP uses separate OAuth access tokens. Set `mcp.oauth_client_id` for a
 dedicated OAuth client, or `mcp.required_scopes` for clients that register
@@ -380,8 +400,12 @@ runs. It fails when the client loses a role or client scope that deletion needs.
 {% endif %}
 ## Erasure secrets
 
-Set `{{ context.app_env }}__AUTH__ERASURE_HASH_KEY` to at least 32 random bytes.
-Keep it stable so erased identities remain fenced. Clerk and WorkOS always
+The database keeps erased subjects and idempotency keys as hashes. Their keys are the ring
+`erasure_hashes` in PostgreSQL, wrapped by the same root key as the browser session keys. The
+ring rotates only on request, with `POST /admin/keys/rotate` and the body
+`{"ring":"erasure_hashes"}`. New erasures use the new key five minutes later. An old key stays
+until no erasure names it, so a fence blocks under every key. If you lose the root key, sign-in and
+erasure fail until you restore it. Clerk and WorkOS always
 require their deletion API key, including local development. Only the bundled
 Keycloak flavor supplies a local admin secret, and only for local development.
 Configure `identity_admin_base_url` only for an HTTPS API proxy. The generated

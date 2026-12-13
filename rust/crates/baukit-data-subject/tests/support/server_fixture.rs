@@ -26,7 +26,8 @@ use baukit_auth::{
 use baukit_config::Secret;
 use baukit_data_subject::*;
 use baukit_erasure::{
-    ErasureService, IdentityRetention, PostgresErasureStore, reject_fenced_subject,
+    ErasureHashKeys, ErasureService, IdentityRetention, PostgresErasureStore,
+    reject_fenced_subject, test_support::started_hash_keys,
 };
 use baukit_jobs::{JobHandler, PostgresJobStore, WorkerConfig, WorkerRunner};
 use baukit_runtime::ShutdownToken;
@@ -197,6 +198,7 @@ pub type FixtureErasure = ErasureService<Deleter, Audit>;
 pub type FixtureConfig<X> = DataSubjectConfig<Deleter, X, Audit>;
 
 pub struct Fixture<X = NoExport> {
+    pub hash_keys: ErasureHashKeys,
     pub _container: PostgresTestContainer,
     pub pool: PgPool,
     pub store: PostgresDataSubjectStore<Deleter, X, Audit>,
@@ -228,11 +230,8 @@ impl Fixture {
         &self,
         clock: C,
     ) -> Result<PostgresDataSubjectStore<Deleter, NoExport, Audit, C>, Box<dyn Error>> {
-        let erasure_store = PostgresErasureStore::new(
-            self.pool.clone(),
-            Secret::new("fixture-fence-key-with-at-least-32-bytes".into()),
-        )?
-        .with_clock(clock);
+        let erasure_store =
+            PostgresErasureStore::new(self.pool.clone(), self.hash_keys.clone()).with_clock(clock);
         let erasure = ErasureService::new(erasure_store, IdentityRetention::Retain)?
             .with_audit_events(self.audit.clone());
         let config = DataSubjectConfig::new(
@@ -272,10 +271,8 @@ impl<X: DataSubjectExportProduct> Fixture<X> {
         let container = baukit_test::start_postgres().await?;
         let pool = PgPool::connect(container.connection_url()).await?;
         seed_database(&pool).await?;
-        let erasure_store = PostgresErasureStore::new(
-            pool.clone(),
-            Secret::new("fixture-fence-key-with-at-least-32-bytes".into()),
-        )?;
+        let hash_keys = started_hash_keys(&pool).await?;
+        let erasure_store = PostgresErasureStore::new(pool.clone(), hash_keys.clone());
         let deleter = Arc::new(FakeIdentityAccountDeleter::default());
         let retention = identity_retention(delete_identity, &deleter);
         let audit = Audit::new();
@@ -306,6 +303,7 @@ impl<X: DataSubjectExportProduct> Fixture<X> {
         let issuer = MockOidcServer::start().await?;
         let (router, api_token) = fixture_router(&issuer, &store, &product, &erasure).await?;
         Ok(Self {
+            hash_keys,
             _container: container,
             pool,
             store,
@@ -573,7 +571,7 @@ impl<X: DataSubjectExportProduct> Fixture<X> {
     pub async fn assert_no_stored_values(&self, forbidden: &[&str]) -> Result<(), Box<dyn Error>> {
         let tables: Vec<(String, String)> = sqlx::query_as("SELECT quote_ident(table_name), string_agg(quote_ident(column_name), ', ' ORDER BY ordinal_position) FROM information_schema.columns WHERE table_schema = 'public' GROUP BY table_name ORDER BY table_name")
             .fetch_all(&self.pool).await?;
-        assert_eq!(tables.len(), 8);
+        assert_eq!(tables.len(), 10);
         for (table, columns) in tables {
             let mut query =
                 sqlx::QueryBuilder::new("SELECT row_to_json(record)::text FROM (SELECT ");
@@ -612,6 +610,8 @@ async fn seed_database(pool: &PgPool) -> Result<(), Box<dyn Error>> {
         baukit_jobs::POSTGRES_MIGRATION_0010_SQL,
         baukit_erasure::POSTGRES_MIGRATION_SQL,
         baukit_erasure::POSTGRES_REONBOARDING_MIGRATION_SQL,
+        baukit_credential_vault::managed::DATA_KEYS_MIGRATION_SQL,
+        baukit_erasure::POSTGRES_HASH_KEYS_MIGRATION_SQL,
         POSTGRES_MIGRATION_SQL,
         POSTGRES_EXPORTS_MIGRATION_SQL,
         "CREATE TABLE product_subjects (id TEXT PRIMARY KEY, authentication_subject TEXT, lookup_hash BYTEA NOT NULL); CREATE TABLE legal_records (subject_id TEXT NOT NULL); INSERT INTO legal_records VALUES ('internal-restricted');",

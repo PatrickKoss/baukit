@@ -9,7 +9,7 @@ Apps in one suite exchange events for the same user, and the hub tells products 
 Shared secrets fit peer links, because each link has its own. Entitlements are read by many products, so they need a key only the hub can sign with.
 
 ## Decision
-`baukit-suite` links two apps with an OAuth-style code flow and PKCE S256 in `domain/link_protocol.rs`. Each link gets its own secret, sealed with the credential vault per [ADR 0018](0018-credential-vault-records.md).
+`baukit-suite` links two apps with an OAuth-style code flow and PKCE S256 in `domain/link_protocol.rs`. Each link gets its own secret, sealed with a managed data key per [ADR 0018](0018-credential-vault-records.md).
 
 Events go out through `baukit-jobs`. Each delivery carries `x-suite-signature`, HMAC-SHA256 from `baukit_core::webhook_signature::sign_webhook_hmac_sha256`, and `x-suite-signature-v2` from `domain::sign_suite_v2`, which also binds the `x-suite-replay` flag. `services/ingest.rs` `signatures_valid` requires v1 and, when present, v2. The platform receiver verifies hub notifications with `verify_webhook_hmac_sha256`.
 

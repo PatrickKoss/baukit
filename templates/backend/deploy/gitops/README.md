@@ -63,8 +63,6 @@ web app to the API as same-site and sends the cookie. The API refuses to start w
 is cross-site, for example when the domain is itself a public suffix.
 
 Browser sessions need the shared rate-limit store, so both overlays list `backing/redis-dedicated`.
-The refresh tokens they store are encrypted with the keyring in Secret
-`{{ context.app_name }}-browser-session`, the second document of `runtime-secret.enc.yaml`.
 
 The realm needs one client per environment, `{{ context.app_name }}-testing` and `{{ context.app_name }}-production`, each with:
 
@@ -83,8 +81,7 @@ runs its local adapter because `LOCAL_OIDC_ISSUER` is set, and it accepts that v
 chart's `deploymentEnvironment` is `testing` or `local`. The API verifies the realm's
 {{ "Clerk" if context.auth_clerk else "WorkOS" }}-shaped tokens with `AUTH__ISSUER` and `AUTH__JWKS_URI`. Sign-in runs through the API's browser
 session routes (`/auth/session/*`), so the testing overlay also sets the chart's `browserSession`
-values, lists `backing/redis-dedicated` for the shared rate-limit store and reads the refresh token
-keyring from Secret `{{ context.app_name }}-browser-session`, the second document of `runtime-secret.enc.yaml`.
+values and lists `backing/redis-dedicated` for the shared rate-limit store.
 
 The realm needs the public client `{{ context.app_name }}-web` with:
 
@@ -112,7 +109,21 @@ the web origin without the trailing slash to the CORS origins. Set the `REPLACE_
 `{{ context.app_env }}__AUTH__ISSUER` to the production AuthKit issuer, `https://api.workos.com/` unless it has a
 custom one, and in `{{ context.app_env }}__AUTH__CLIENT_ID` to the same client ID as `WORKOS_CLIENT_ID`.
 {% endif %}{% endif %}{% endif %}
-## Backing services
+{% if context.auth_enabled %}## Root key
+
+Secret `{{ context.app_name }}-data-keys`, the second document of `runtime-secret.enc.yaml`, holds the root key:
+32 random bytes from `openssl rand -base64 32`, different in each environment. Put the same value under
+`current` and `previous`. The API{% if context.worker %} and the worker{% endif %} wrap the data keys in PostgreSQL with it and do not start without it. The data keys
+rotate on their own.
+
+To change the root key, run `baukit keys new deploy/gitops/<environment>/runtime-secret.enc.yaml` with the
+private age key of the environment, then commit and merge. It writes a new value under `current` and moves the
+old one to `previous`. The running processes read the file again and wrap the data keys with the new root key,
+without a restart. `data_key_state_changes_total{change="rewrapped"}` then rises by the number of data keys.
+Leave the old value under `previous` until the last database backup from before the change has expired,
+because a restored backup opens only with it. `baukit keys status` shows the age of the keys.
+
+{% endif %}## Backing services
 
 Each environment picks Postgres and Redis separately. The mode is one entry in that overlay's
 `components` list; the chart sets env vars, pod labels and egress from it. The app sees
@@ -219,7 +230,8 @@ testing moves 25 then 50 percent before promotion, production 1, 5, 10, 25 and 5
 platform must run Flagger with its Gateway API provider and the Prometheus the checks query.
 A check without requests to the canary fails. When the service has little traffic, set
 `canary.traffic.enabled: true` next to `canary.enabled`: the chart then runs a loadtester that sends
-requests to the canary pods during the analysis.
+requests to the canary pods during the analysis. Users reach the new image only after it answered a first
+round of these requests with 2xx.
 {% endif %}
 ## Releases
 

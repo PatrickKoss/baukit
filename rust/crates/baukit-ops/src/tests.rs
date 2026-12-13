@@ -328,3 +328,57 @@ async fn readyz_sets_one_status_gauge_per_check() {
     );
     assert!(!rendered.contains("hunter2"), "{rendered}");
 }
+
+async fn probed_readyz(probe: &BackgroundProbe) -> (StatusCode, Value) {
+    let readiness = ReadinessRegistry::new();
+    readiness
+        .register_default("provider", probe.first_success())
+        .expect("unique gating check");
+    readiness
+        .register_diagnostic_default("provider_probe", probe.latest())
+        .expect("unique diagnostic");
+    let response = get(app(readiness, TrafficGate::new()), "/readyz").await;
+    (response.status(), json_body(response).await)
+}
+
+#[tokio::test]
+async fn background_probe_gates_until_its_first_success() {
+    let probe = BackgroundProbe::new();
+    let (status, body) = probed_readyz(&probe).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["diagnostics"][0]["error"], "not probed yet");
+
+    probe.record(Err(ReadinessError::new("credential refused")));
+    let (status, body) = probed_readyz(&probe).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["checks"][1]["error"], "credential refused");
+
+    probe.record(Ok(()));
+    let (status, body) = probed_readyz(&probe).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["diagnostics"][0]["status"], "pass");
+}
+
+#[tokio::test]
+async fn a_probe_that_fails_after_its_first_success_changes_the_diagnostic_and_not_readiness() {
+    let recorder = PrometheusBuilder::new().build_recorder();
+    let handle = recorder.handle();
+    let _guard = baukit_telemetry::metrics::set_default_local_recorder(&recorder);
+    let probe = BackgroundProbe::new();
+    probe.record(Ok(()));
+    probe.record(Err(ReadinessError::new("credential refused")));
+
+    let (status, body) = probed_readyz(&probe).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["checks"][1]["status"], "pass");
+    assert_eq!(body["diagnostics"][0]["error"], "credential refused");
+    let rendered = handle.render();
+    assert!(
+        rendered.contains("readiness_check_status{check=\"provider_probe\"} 0"),
+        "{rendered}"
+    );
+
+    probe.record(Ok(()));
+    let (_, body) = probed_readyz(&probe).await;
+    assert_eq!(body["diagnostics"][0]["status"], "pass");
+}

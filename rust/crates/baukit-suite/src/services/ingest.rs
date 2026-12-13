@@ -142,7 +142,7 @@ impl<P: SuitePorts, A: SuiteEventApplier> SuiteIngestService<P, A> {
     pub fn with_optional_applier(context: Arc<SuiteContext<P>>, applier: Option<Arc<A>>) -> Self {
         Self { context, applier }
     }
-    fn verify(
+    async fn verify(
         &self,
         link: &SuiteLink,
         h: &SignedHeaders,
@@ -151,9 +151,12 @@ impl<P: SuitePorts, A: SuiteEventApplier> SuiteIngestService<P, A> {
     ) -> Result<(), SuiteServiceError> {
         let secret = self
             .context
-            .cipher
-            .decrypt(link.id, "link_secret", &link.secret)
-            .map_err(|_| SuiteServiceError::SignatureInvalid)?;
+            .link_secret(link)
+            .await
+            .map_err(|error| match error {
+                SuiteServiceError::Cipher => SuiteServiceError::SignatureInvalid,
+                error => error,
+            })?;
         if !signature_timestamp_valid(h.timestamp, now.as_second())
             || h.source != link.peer_app
             || !signatures_valid(secret.as_slice(), h, body)
@@ -190,7 +193,7 @@ impl<P: SuitePorts, A: SuiteEventApplier> SuiteIngestService<P, A> {
         self.context
             .limit(&format!("suite:inbound:{id}"), SUITE_INBOUND_LINK_LIMIT)
             .await?;
-        self.verify(&link, h, body, now)?;
+        self.verify(&link, h, body, now).await?;
         Ok(link)
     }
     /// # Errors
@@ -235,7 +238,7 @@ impl<P: SuitePorts, A: SuiteEventApplier> SuiteIngestService<P, A> {
         link_sender_trace(&envelope);
         validate_inbound(&self.context.catalog, &envelope, &link, now, h.replay)?;
         let (mut tx, mut link) = self.lock_link(id, link.user_id).await?;
-        self.verify(&link, &h, &body, now)?;
+        self.verify(&link, &h, &body, now).await?;
         let payload = validate_inbound(&self.context.catalog, &envelope, &link, now, h.replay)?;
         let payload = match &payload {
             ValidatedInbound::Activity(payload) => payload,
@@ -388,7 +391,7 @@ impl<P: SuitePorts, A: SuiteEventApplier> SuiteIngestService<P, A> {
             .store
             .link_for_update(&mut tx, owner, id)
             .await?;
-        match self.verify(&link, &h, &body, now) {
+        match self.verify(&link, &h, &body, now).await {
             Ok(()) | Err(SuiteServiceError::LinkRevoked) => {}
             Err(e) => return Err(e),
         }

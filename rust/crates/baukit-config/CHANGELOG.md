@@ -6,6 +6,9 @@ All notable changes to `baukit-config` are documented here.
 
 ### Added
 
+- The `test-support` feature adds `effective_config`, which renders the configuration of every
+  environment for a snapshot, and `EnvironmentKeys`, which checks that every key loads from its
+  environment variable. Both show secrets as `[redacted]`.
 - `LiveSecret` is a configuration field that follows its file in the secrets directory.
   `ConfigLoader::load_reloadable` returns the configuration and a `SecretReloader`, whose `poll`
   publishes all changed values in one step and keeps the old ones when a file is broken.
@@ -20,6 +23,9 @@ All notable changes to `baukit-config` are documented here.
 
 ### Changed
 
+- Breaking: a product setting whose name starts with `allow_` stops the process when it is true in
+  staging or production. Register it with `ConfigLoader::allow_outside_local(path, reason)` where the
+  product needs it there.
 - Breaking: `DatabaseConfig::url` and `listen_url` are `LiveSecret`, so they can reload. Validation
   also refuses a value that is not a URL. See
   [the upgrade notes](../../../docs/migrations/README.md#upgrading-044-to-the-next-release).

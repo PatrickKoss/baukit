@@ -14,7 +14,7 @@ baukit-core.workspace = true
 {% endif %}{% if context.auth_enabled or context.platform %}jiff.workspace = true
 {% endif %}axum.workspace = true
 {% if context.auth_enabled %}baukit-auth = { workspace = true, features = ["browser-session"] }
-baukit-credential-vault.workspace = true
+baukit-credential-vault = { workspace = true, features = ["managed-keys"] }
 baukit-audit.workspace = true
 baukit-data-subject.workspace = true
 baukit-erasure.workspace = true
@@ -26,7 +26,7 @@ baukit-ratelimit = { workspace = true{% if context.auth_enabled %}, features = [
 {{ context.app_crate }}-mcp.workspace = true
 {% endif %}baukit-config.workspace = true
 baukit-openapi.workspace = true
-baukit-ops = { workspace = true, features = ["sqlx-postgres", "log-level"{% if context.worker %}, "jobs"{% endif %}] }
+baukit-ops = { workspace = true, features = ["sqlx-postgres", "log-level"{% if context.auth_enabled %}, "data-keys"{% endif %}{% if context.worker %}, "jobs"{% endif %}] }
 baukit-runtime.workspace = true
 baukit-sync = { workspace = true, features = ["sqlx-postgres"] }
 baukit-telemetry.workspace = true
@@ -51,8 +51,10 @@ uuid.workspace = true
 {% endif %}{% if not context.auth_enabled and not context.platform %}jiff.workspace = true
 {% endif %}{% if context.auth_enabled %}baukit-erasure = { workspace = true, features = ["test-support"] }
 jsonschema = { version = "0.58.5", default-features = false }
-{% endif %}baukit-sim.workspace = true
+{% endif %}baukit-config = { workspace = true, features = ["test-support"] }
+baukit-sim.workspace = true
 baukit-test = { workspace = true, features = ["observability", "sqlx-postgres", "test-support"{% if context.worker %}, "jobs"{% endif %}] }
+insta = "1.49.0"
 proptest = "1.12.0"
 serde_json.workspace = true
 tempfile = "3.27.0"
@@ -160,6 +162,10 @@ path = "../../tests/consent_conformance.rs"
 {% endif -%}
 {% if context.auth_enabled %}
 [[test]]
+name = "data_keys"
+path = "../../tests/data_keys.rs"
+
+[[test]]
 name = "browser_session_erasure"
 path = "../../tests/browser_session_erasure.rs"
 
@@ -170,6 +176,10 @@ path = "../../tests/profile_erasure.rs"
 [[test]]
 name = "identity_erasure_conformance"
 path = "../../tests/identity_erasure_conformance.rs"
+
+[[test]]
+name = "identity_readiness"
+path = "../../tests/identity_readiness.rs"
 {% endif %}{% if context.auth_enabled %}
 [[test]]
 name = "provider_config"

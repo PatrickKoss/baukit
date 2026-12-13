@@ -1,5 +1,6 @@
-use baukit_config::Secret;
-use baukit_erasure::{ERASURE_STEPS_TOTAL, PostgresErasureStore};
+use baukit_erasure::{
+    ERASURE_STEPS_TOTAL, ErasureHashKeys, PostgresErasureStore, test_support::test_root_key,
+};
 
 fn zero_series(snapshotter: &metrics_util::debugging::Snapshotter, name: &str) -> usize {
     snapshotter
@@ -19,12 +20,8 @@ async fn building_the_store_registers_every_step_at_zero() -> Result<(), Box<dyn
     let pool = sqlx::PgPool::connect_lazy("postgres://localhost/unused")?;
     let recorder = metrics_util::debugging::DebuggingRecorder::new();
     let snapshotter = recorder.snapshotter();
-    metrics::with_local_recorder(&recorder, || {
-        PostgresErasureStore::new(
-            pool,
-            Secret::new("test-key-with-at-least-32-bytes-of-entropy".into()),
-        )
-    })?;
+    let keys = ErasureHashKeys::new(pool.clone(), test_root_key())?;
+    metrics::with_local_recorder(&recorder, || PostgresErasureStore::new(pool, keys));
     assert_eq!(zero_series(&snapshotter, ERASURE_STEPS_TOTAL), 12);
     Ok(())
 }

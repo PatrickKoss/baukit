@@ -23,7 +23,7 @@ impl<P: SuitePorts> SuiteDeliveryService<P> {
     /// # Errors
     ///
     /// `Store` when loading or recording the link fails, `Protocol(Disabled | PeerUnknown)` when the
-    /// link's peer is not active in the registry, `Cipher` when the link secret does not decrypt and
+    /// link's peer is not active in the registry, `Cipher` or `Keys` when the link secret does not open and
     /// `PayloadInvalid` when the envelope does not serialize. Peer failures map to a [`DeliveryAction`].
     #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn deliver_claimed(
@@ -49,11 +49,7 @@ impl<P: SuitePorts> SuiteDeliveryService<P> {
             return Ok(DeliveryAction::Disabled);
         }
         let peer = self.context.active_peer(&link.peer_app)?;
-        let secret = self
-            .context
-            .cipher
-            .decrypt(link.id, "link_secret", &link.secret)
-            .map_err(|_| SuiteServiceError::Cipher)?;
+        let secret = self.context.link_secret(&link).await?;
         let envelope = with_current_traceparent(job.envelope);
         let body = serde_json::to_vec(&envelope).map_err(|_| SuiteServiceError::PayloadInvalid)?;
         let response = self
@@ -96,7 +92,7 @@ impl<P: SuitePorts> SuiteDeliveryService<P> {
     /// # Errors
     ///
     /// `Store` when loading the link fails, `Protocol(Disabled | PeerUnknown)` when its peer is not
-    /// active and `Cipher` when the link secret does not decrypt. Peer failures map to a [`DeliveryAction`].
+    /// active and `Cipher` or `Keys` when the link secret does not open. Peer failures map to a [`DeliveryAction`].
     #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn revoke(
         &self,
@@ -114,11 +110,7 @@ impl<P: SuitePorts> SuiteDeliveryService<P> {
         now: Timestamp,
     ) -> Result<DeliveryAction, SuiteServiceError> {
         let peer = self.context.active_peer(&link.peer_app)?;
-        let secret = self
-            .context
-            .cipher
-            .decrypt(link.id, "link_secret", &link.secret)
-            .map_err(|_| SuiteServiceError::Cipher)?;
+        let secret = self.context.link_secret(link).await?;
         let delivery_id = Uuid::now_v7().to_string();
         let response = self
             .context
@@ -226,37 +218,7 @@ impl<P: SuitePorts> SuiteDeliveryService<P> {
     /// `Store` when the cleanup query fails or times out.
     #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn cleanup(&self, now: Timestamp) -> Result<SuiteCleanupOutcome, SuiteServiceError> {
-        let mut outcome = self.context.store.cleanup(now).await?;
-        let resealed = self
-            .reseal_legacy_secrets(super::SUITE_RESEAL_BATCH)
-            .await?;
-        outcome.resealed_secrets = resealed.resealed_secrets;
-        outcome.unreadable_secrets = resealed.unreadable_secrets;
-        if outcome.unreadable_secrets > 0 {
-            tracing::warn!(
-                unreadable = outcome.unreadable_secrets,
-                "Suite secrets without a record id failed to open and stay v1"
-            );
-        }
-        Ok(outcome)
-    }
-    /// Seals every v1 link secret and open request secret again as a vault v2 record.
-    /// The hourly cleanup runs this; run it by hand until `resealed_secrets` is 0 before
-    /// upgrading to a release without the v1 read path.
-    ///
-    /// # Errors
-    ///
-    /// `Store` when a query fails. A secret that fails to open is counted in
-    /// `unreadable_secrets` and left as it is.
-    #[tracing::instrument(skip_all, err(level = "warn"))]
-    pub async fn reseal_legacy_secrets(
-        &self,
-        batch: u32,
-    ) -> Result<SuiteCleanupOutcome, SuiteServiceError> {
-        Ok(
-            reseal::reseal_legacy_secrets(self.context.store.as_ref(), &self.context.cipher, batch)
-                .await?,
-        )
+        Ok(self.context.store.cleanup(now).await?)
     }
 }
 /// The peer links its ingest span to the delivery attempt that sent the event.

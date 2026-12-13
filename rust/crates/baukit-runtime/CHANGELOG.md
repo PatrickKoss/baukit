@@ -9,6 +9,8 @@ All notable changes to `baukit-runtime` are documented here.
 - `reload_secrets` polls the secret files of a configuration every 10 seconds, logs each change and
   each rejected reload once, and records `secret_reloads_total{outcome}`, `secret_reload_rejected` and
   `secret_reload_last_success_timestamp_seconds`. A rejected reload does not change readiness.
+- `supervised_loop` records `background_loop_started_timestamp_seconds{loop}` and
+  `background_loop_interval_seconds{loop}` when the loop starts.
 
 ## [0.44.0] - 2026-12-12
 

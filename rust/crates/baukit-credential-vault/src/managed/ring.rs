@@ -1,9 +1,9 @@
 use std::{collections::BTreeMap, fmt};
 
 use super::{KeyState, ManagedKeyError, RootKey, StoredKey, metrics};
-use crate::{CredentialCipher, KEY_LENGTH, cipher::KeyMaterial};
+use crate::{CredentialCipher, KEY_LENGTH, SealedCredentials, cipher::KeyMaterial};
 
-const MAX_NAME_BYTES: usize = 63;
+const MAX_NAME_BYTES: usize = 48;
 
 /// The name of a ring of data keys, such as `credentials`.
 ///
@@ -16,8 +16,8 @@ impl RingName {
     ///
     /// # Errors
     ///
-    /// [`ManagedKeyError::InvalidRingName`] unless the name is lowercase snake case of at most 63
-    /// bytes.
+    /// [`ManagedKeyError::InvalidRingName`] unless the name is lowercase snake case of at most 48
+    /// bytes, so that an audit key has room for the name and a prefix or a version.
     pub fn new(name: impl Into<String>) -> Result<Self, ManagedKeyError> {
         let name = name.into();
         let valid = name.len() <= MAX_NAME_BYTES
@@ -134,6 +134,22 @@ impl RingKeys {
     #[must_use]
     pub const fn cipher(&self) -> &CredentialCipher {
         &self.cipher
+    }
+
+    /// Opens a record and seals it with the active key, for an adapter of
+    /// [`SealedRows::reseal`](super::SealedRows::reseal). `None` when the record does not open.
+    ///
+    /// # Errors
+    ///
+    /// [`ManagedKeyError::Cipher`] when the system cannot seal.
+    pub fn seal_again(
+        &self,
+        sealed: &SealedCredentials,
+    ) -> Result<Option<SealedCredentials>, ManagedKeyError> {
+        let Ok(secrets) = self.cipher.open_record(sealed) else {
+            return Ok(None);
+        };
+        Ok(Some(self.cipher.seal_record(sealed.scope_id, &secrets)?))
     }
 
     /// Deliberately exposes the raw key of a version, for a ring that does not seal with

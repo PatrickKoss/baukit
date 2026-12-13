@@ -3,7 +3,13 @@
 ## [Unreleased]
 
 - Breaking: `KeycloakDeletionConfig::client_auth` replaces `client_secret` and takes any `baukit_auth::client_auth::ClientAuth` but `none`. The old field sent the secret in the form, which is `client_secret_post`. The probe returns `IdentityDeletionError::Permanent` when the realm's discovery document does not list the method. The `keycloak` feature enables `baukit-auth/client-auth`. See `docs/migrations/oauth-client-auth.md`.
+- Breaking: subjects and idempotency keys are hashed with the managed keys of the ring `erasure_hashes`. `PostgresErasureStore::new(pool, keys)` and `MemoryErasureStore::new(jobs, keys)` take `ErasureHashKeys` and return the store without a `Result`. `ErasureHashKeys::rotation` makes the first key and rotates on request. `PostgresErasureStore::with_retired_keys` and `rehash_subjects` are gone, and `subject_hashes` replaces `subject_hash`. See `docs/migrations/managed-data-keys.md`.
+- Breaking: migration `0005_erasure_hash_keys.sql` (`POSTGRES_HASH_KEYS_MIGRATION_SQL`), required. Fences and operations name their key, and a foreign key keeps it. The migration fails while a row hashed with the configured secret exists.
+- Breaking: `ErasureError::HashKeys` reports hash keys that do not load. Every fence check, guarded write and receipt lookup returns it instead of a missing fence. `ErasureSnapshot` carries the key version of each row.
+- The advisory locks on the subject and the idempotency key no longer depend on a key. Instances of this release and of an older one do not wait for each other.
+- The `test-support` feature adds `test_support` with `started_hash_keys` and `started_memory_store`.
 - Breaking: `ApiDeletionConfig::api_key` is a `LiveSecret`. The Clerk and WorkOS deleters read it for each request, so a rotated key needs no restart.
+- A deletion that Clerk or WorkOS answers with a 401 is retryable instead of permanent. `kernel::deletion_status_outcome` returns `IdentityDeletionError::Retryable` and `kernel::deletion_answer` returns `DeletionAnswer::Retryable` for it, so a refused API key no longer fails the operation on the first attempt. A 403 stays permanent.
 
 ## [0.44.0] - 2026-12-12
 

@@ -63,7 +63,12 @@ pub(super) fn bound_error(error: &str) -> String {
     if bounded.is_empty() {
         "job failed without an error message".to_owned()
     } else {
-        bounded.chars().take(MAX_ERROR_LENGTH).collect()
+        let text = bounded.chars().take(MAX_ERROR_LENGTH);
+        text.map(|character| match character {
+            '\0' => char::REPLACEMENT_CHARACTER,
+            _ => character,
+        })
+        .collect()
     }
 }
 

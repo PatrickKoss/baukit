@@ -43,10 +43,12 @@ cargo run --manifest-path cli/Cargo.toml --bin baukit -- doctor
 | `baukit models check [NAME...]` | Model-checks every TLA+ model under `models/`. |
 | `baukit models trace` | Checks the golden traces, or with `--collect DIR` the traces every process of a run wrote under `DIR`. |
 | `baukit models stale` | Lists the commits since each model's `Synced:` sha that touched the code it guards. See [`baukit models stale`](#baukit-models-stale). |
+| `baukit keys new FILE` | Puts a new root key into a SOPS file and moves the current one to `previous`. See [`baukit keys`](#baukit-keys). |
+| `baukit keys status FILE` | Shows the age of the root keys and whether the previous one may go. |
 | `baukit observe alerts\|query\|runbook\|trace\|triage` | Read-only, redacted queries against Alertmanager, Prometheus, Loki and Tempo, driven by the runbooks' `triage` blocks. See [`baukit observe`](#baukit-observe). |
 | `baukit architecture` | Renders `docs/architecture.md` from the product's files. See [`baukit architecture`](#baukit-architecture). |
 
-`new`, `doctor`, `generate`, `compliance` and `evidence` exit 0 on success and 1 on any error. `check` and
+`new`, `doctor`, `generate`, `compliance`, `evidence` and `keys` exit 0 on success and 1 on any error. `check` and
 `policy check` have their own exit codes, listed below. `models check` exits 1 on a wrong verdict and
 `models trace` on a rejected trace; both exit 2 when they cannot run; the
 [models README](../../models/README.md#collecting-traces-from-several-processes) has the merge and split rules.
@@ -196,6 +198,39 @@ Paste each block into the named file and remove it once the release is a day old
 one app pins two different `@baukit/*` versions. It skips `fixtures`, `node_modules`, `target` and
 `vendor` directories.
 
+## `baukit keys`
+
+```sh
+baukit keys new FILE [--base REV] [--drop-previous]
+baukit keys status FILE [--base REV] [--backup-retention-days N]
+```
+
+`FILE` is a SOPS file with age recipients, such as `deploy/gitops/testing/runtime-secret.enc.yaml`. It holds one
+Secret whose name ends in `-data-keys`, with `current` and `previous` under `stringData`.
+[The runbook](../runbooks/app/root-key.md) says when to use the commands and what follows the merge.
+
+`new` makes 32 random bytes, moves the current root key to `previous` and encrypts the file again for the same
+recipients. It needs `sops` on `PATH` and the private age key, because SOPS opens the file to move a value.
+SOPS then encrypts every value again, so the whole file changes in the diff. The keys pass between the two
+programs through pipes. They are in no argument, no output and no plaintext file. The file changes in one rename,
+so a run that was killed leaves the old version.
+
+`new` compares the current root key with the file on the deployed branch. If that branch has another key or none,
+the command changes nothing, says so and exits 0. You can run it again at any time before the merge.
+It also refuses to push out a previous key that differs from the current one, unless you pass `--drop-previous`.
+
+`status` reads only what SOPS leaves readable and git, so it needs no private key. The age comes from the
+annotation `baukit.dev/root-key-created` that `new` writes. For a key made by hand, it gives the date
+since when the encrypted value is on the branch, so the key is at least that old. The previous key may go when
+every backup from before the merge, plus one day for the rewrap, has expired. The merge date is the commit date
+in git.
+
+| Flag | Default | Effect |
+| --- | --- | --- |
+| `--base` | `origin/HEAD`, else `origin/main` or `origin/master` | The deployed branch, as of the last `git fetch`. |
+| `--drop-previous` | off | Lets `new` push out a previous key that differs from the current one. |
+| `--backup-retention-days` | none | Lets `status` give the date from which the previous key may go. |
+
 ## `baukit observe`
 
 `baukit observe` reads Alertmanager, Prometheus, Loki and Tempo and never writes to them. Every
@@ -284,7 +319,7 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `trace-build` | A `Dockerfile*` or a `.github/workflows/*.yml` sets `BAUKIT_TRACE_VALIDATION` to `1` or `true`. That arg builds the `trace-validation` feature, which refuses to start in staging and production. Compose files may set it. |
 | `model-traces` | A `models/<Name>/<Name>Trace.tla` has no emitter, no test that writes its traces, or an `IsEvent("<event>")` in the spec names an event whose literal no emitter file holds. An emitter is a Rust file that calls `trace_event!`, `protocol_event!` or `TraceRecord::new(` and holds the literal `"<Name>"`, or a `*.test.ts` file that imports `@baukit/trace-validation`, calls `.emit(` and holds `'<Name>'` or `"<Name>"`. A test writes traces when it creates a `TraceRun`, or calls a function that does such as `ModelTrace::to_dir(`, and belongs to the emitter's crate or package or to a crate that depends on it. A Rust test belongs to a crate when it sits under the crate's `tests/`, or is a `[[test]]` target the crate declares, such as `path = "../../tests/flows.rs"`, or a module in that target's directory. An emitter argument is read as tokens, and a `const` string in the same file counts. An event an emitter sends that no `IsEvent` matches also fails. When `models/<Name>/<Name>.tla` exists, every action its `Next` names needs a trace-spec definition with `IsEvent(` that names it, directly or through the actions it is defined from, or a `\* trace: not observed (reason)` comment directly above its definition. A renamed event in code fails here before TLC runs. Without trace specs it passes. |
 
-`security` reads non-test Rust, YAML and TOML files. It reports:
+`security` reads Rust, YAML and TOML files and Dockerfiles. It reports:
 
 - `axum::serve` without `into_make_service_with_connect_info`, because the IP rate limiter then
   cannot see the client address.
@@ -302,7 +337,18 @@ With no rule it runs all of them, in the order below. It prints one line per fin
   `http://localhost`, `http://127.0.0.1` and `http://[::1]`, with any port, also pass in compose
   files, CI workflows and `e2e` directories.
 
-The rule splits JSON arrays and comma-separated lists and judges each origin, and it resolves
+- A manifest that passes a secret through the environment, mounts one with `subPath`, projects a
+  ServiceAccount token without an audience or for more than an hour, or holds a database URL without
+  `sslmode=verify-full`.
+- A Dockerfile that runs `cargo --manifest-path` where Cargo does not read the `.cargo/config.toml` next
+  to that manifest.
+- A product with sign-in that does not call `assert_cross_tenant_denied` and
+  `assert_auth_negative_suite`.
+
+[Secure a product](security.md#secrets-tokens-and-database-urls-in-manifests) describes the last three
+and their exceptions.
+
+For CORS origins, the rule splits JSON arrays and comma-separated lists and judges each origin, and it resolves
 `${VAR:-default}` to its default. Test code is skipped: `tests.rs`, `*_tests.rs`, `tests`,
 `benches`, `examples`, `e2e`, `baukit-test` and `*-test-support` directories, and everything after
 the first `#[cfg(test)]`.

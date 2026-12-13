@@ -1,7 +1,9 @@
 use std::{error::Error, path::PathBuf, sync::Arc, time::Duration};
 
-use baukit_config::Secret;
-use baukit_erasure::{ErasureService, IdentityRetention, PostgresErasureStore};
+use baukit_erasure::{
+    ErasureHashKeys, ErasureService, IdentityRetention, PostgresErasureStore,
+    test_support::{started_hash_keys, test_root_key},
+};
 use baukit_test::{FakeIdentityAccountDeleter, PostgresTestContainer};
 use sqlx::PgPool;
 
@@ -26,18 +28,18 @@ pub async fn erasure_fixture() -> Result<ErasureFixture, Box<dyn Error>> {
         .owner_connection_url()
         .ok_or("missing owner URL")?;
     let pool = PgPool::connect(owner_url).await?;
+    started_hash_keys(&pool).await?;
     Ok(ErasureFixture {
         erasure: erasure_api(pool)?,
         _container: container,
     })
 }
 
-/// The erasure API over `pool`, with a fake identity deleter.
+/// The erasure API over `pool`, with a fake identity deleter. An erasure needs
+/// [`started_hash_keys`] on the same database first.
 pub fn erasure_api(pool: PgPool) -> Result<FixtureErasureApi, Box<dyn Error>> {
-    let store = PostgresErasureStore::new(
-        pool,
-        Secret::new("test-hash-key-with-at-least-32-bytes".into()),
-    )?;
+    let hash_keys = ErasureHashKeys::new(pool.clone(), test_root_key())?;
+    let store = PostgresErasureStore::new(pool, hash_keys);
     Ok(ErasureApi {
         service: ErasureService::new(
             store,

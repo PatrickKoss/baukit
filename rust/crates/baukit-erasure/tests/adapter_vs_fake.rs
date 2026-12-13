@@ -1,12 +1,15 @@
 #![cfg(test)]
 
 use baukit_audit::NoAuditEvents;
-use baukit_config::Secret;
+use baukit_credential_vault::managed::{
+    KeyChangeLog, KeyRingStore, KeyRotation, ManagedKeyError, ManagedKeys, PassTime, SealedRows,
+};
 use baukit_erasure::{
-    ErasureAudit, ErasureError, ErasureOutcome, ErasureService, ErasureSnapshot, ErasureState,
-    ErasureStore, IDENTITY_DELETE_JOB_TYPE, IdentityAccountDeleter, IdentityDeletionError,
+    ErasureAudit, ErasureError, ErasureOutcome, ErasureService, ErasureState, ErasureStore,
+    IDENTITY_DELETE_JOB_TYPE, IdentityAccountDeleter, IdentityDeletionError,
     IdentityDeletionHandler, IdentityRetention, MemoryErasureStore, MemoryUnitOfWork, PgUnitOfWork,
     PostgresErasureStore, ProductErasure,
+    test_support::{IgnoredKeyChanges, started_hash_keys, started_memory_store},
 };
 use baukit_jobs::{
     JobCancellation, JobHandler, JobLease, JobStatus, JobStore, MemoryJobStore, NewJob,
@@ -33,19 +36,23 @@ use uuid::Uuid;
 const SUBJECTS: [&str; 2] = ["alice", "bob"];
 const KEYS: usize = 4;
 const RACERS: usize = 2;
-const HASH_KEY: &str = "differential-key-with-at-least-32-bytes";
 const PROVIDER: &str = "test";
 const MAX_ATTEMPTS: u32 = 2;
 const WORKER: &str = "differential-worker";
 const LEASE: Duration = Duration::from_secs(60);
 const PG_CONNECTIONS: u32 = 4;
 const STEPS: usize = 12;
+const ZERO_WAIT: SignedDuration = SignedDuration::ZERO;
+const ACTIVATION: SignedDuration = SignedDuration::from_mins(10);
+const RETIRED: SignedDuration = SignedDuration::from_hours(48);
+const BETWEEN_ROTATIONS: SignedDuration = SignedDuration::from_hours(72);
 
 #[derive(Clone, Debug)]
 enum Command {
     Erase {
         subject: usize,
         key: usize,
+        signed_in_again: bool,
         inline_fails: bool,
     },
     Concurrent {
@@ -57,6 +64,7 @@ enum Command {
         fails: bool,
     },
     Requeue,
+    RotateHashKey,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -67,14 +75,17 @@ struct Observed {
 
 #[derive(Debug, PartialEq, Eq)]
 struct Stored {
-    erasure: ErasureSnapshot,
+    /// `(subject, key version, state)` per operation, sorted.
+    operations: Vec<(&'static str, i32, ErasureState)>,
+    /// `(subject, key version)` per fence, sorted.
+    fences: Vec<(&'static str, i32)>,
     jobs: Vec<String>,
     profiles: Vec<String>,
 }
 
 fn generate(rng: &mut DifferentialRng) -> Command {
     let subject = rng.index(SUBJECTS.len());
-    match rng.below(6) {
+    match rng.below(8) {
         0 => Command::Concurrent {
             subject,
             keys: (rng.index(KEYS), rng.index(KEYS)),
@@ -84,9 +95,11 @@ fn generate(rng: &mut DifferentialRng) -> Command {
             fails: rng.chance(1, 2),
         },
         3 => Command::Requeue,
+        4 => Command::RotateHashKey,
         _ => Command::Erase {
             subject,
             key: rng.index(KEYS),
+            signed_in_again: rng.chance(1, 2),
             inline_fails: rng.chance(1, 2),
         },
     }
@@ -212,6 +225,59 @@ impl Names {
     }
 }
 
+/// The subject of a stored hash. The stores make their own keys, so only names compare.
+struct SubjectNames(Vec<(&'static str, Vec<Vec<u8>>)>);
+
+impl SubjectNames {
+    fn name(&self, hash: &[u8]) -> &'static str {
+        self.0
+            .iter()
+            .find(|(_, hashes)| hashes.iter().any(|known| known == hash))
+            .map_or("a hash of no known key", |(subject, _)| subject)
+    }
+}
+
+/// An operator's rotation of the hash key, with every pass it needs, at the time `at`.
+trait HashKeyRotator {
+    async fn rotate_hash_key(&self, at: Timestamp) -> Result<Vec<String>, ManagedKeyError>;
+}
+
+impl HashKeyRotator for MemoryErasureStore {
+    async fn rotate_hash_key(&self, at: Timestamp) -> Result<Vec<String>, ManagedKeyError> {
+        rotate(self.hash_keys().managed(), &self.hash_key_rotation()?, at).await
+    }
+}
+
+impl HashKeyRotator for PostgresErasureStore {
+    async fn rotate_hash_key(&self, at: Timestamp) -> Result<Vec<String>, ManagedKeyError> {
+        let rotation = self.hash_keys().rotation(IgnoredKeyChanges)?;
+        rotate(self.hash_keys().managed(), &rotation, at).await
+    }
+}
+
+async fn rotate<S, R, L>(
+    keys: &ManagedKeys<S>,
+    rotation: &KeyRotation<S, R, L>,
+    at: Timestamp,
+) -> Result<Vec<String>, ManagedKeyError>
+where
+    S: KeyRingStore,
+    R: SealedRows<S::Step>,
+    L: KeyChangeLog<S::Step>,
+{
+    let mut changes = vec![format!("{:?}", keys.request_rotation().await?)];
+    for wait in [ZERO_WAIT, ACTIVATION, RETIRED] {
+        let report = rotation.pass(PassTime::At(at + wait)).await?;
+        changes.extend(
+            report
+                .changes
+                .iter()
+                .map(|change| format!("{} {:?}", change.version, change.kind)),
+        );
+    }
+    Ok(changes)
+}
+
 /// An operator's requeue of every failed identity job. Returns how many it requeued.
 trait OperatorRequeue {
     async fn requeue_failed_jobs(&self) -> Result<usize, Box<dyn Error>>;
@@ -268,11 +334,12 @@ struct Runner<S, P, J> {
     deleter: Arc<RacingDeleter>,
     names: Names,
     race_start: RaceStart,
+    next_rotation: Timestamp,
 }
 
 impl<S, P, J> Runner<S, P, J>
 where
-    S: ErasureStore + OperatorRequeue + Clone,
+    S: ErasureStore + OperatorRequeue + HashKeyRotator + Clone,
     NoAuditEvents: ErasureAudit<S::UnitOfWork>,
     P: ProductErasure<S::UnitOfWork>,
     J: JobStore,
@@ -288,13 +355,14 @@ where
             deleter,
             names: Names::new(),
             race_start,
+            next_rotation: Timestamp::now() + BETWEEN_ROTATIONS,
         })
     }
 
-    async fn erase(&self, subject: usize, key: &str) -> Erased {
+    async fn erase(&self, subject: usize, login: Option<Timestamp>, key: &str) -> Erased {
         let erased = self
             .service
-            .erase(SUBJECTS[subject], None, key, &self.product)
+            .erase(SUBJECTS[subject], login, key, &self.product)
             .await;
         self.deleter.arrive();
         erased
@@ -305,10 +373,13 @@ where
             Command::Erase {
                 subject,
                 key,
+                signed_in_again,
                 inline_fails,
             } => {
                 self.deleter.alone(inline_fails);
-                let erased = self.erase(subject, &self.names.key(key)).await;
+                let login =
+                    signed_in_again.then(|| Timestamp::now() + SignedDuration::from_hours(1));
+                let erased = self.erase(subject, login, &self.names.key(key)).await;
                 vec![self.names.shown(erased)]
             }
             Command::Concurrent {
@@ -318,8 +389,8 @@ where
             } => {
                 self.deleter.race(inline_fails);
                 let (first_key, second_key) = (self.names.key(keys.0), self.names.key(keys.1));
-                let first = self.erase(subject, &first_key);
-                let second = self.erase(subject, &second_key);
+                let first = self.erase(subject, None, &first_key);
+                let second = self.erase(subject, None, &second_key);
                 let (first, second) = match self.race_start {
                     RaceStart::FirstKey => tokio::join!(first, second),
                     RaceStart::SecondKey => {
@@ -334,6 +405,11 @@ where
                 vec![run_job(&self.jobs, &self.handler).await]
             }
             Command::Requeue => vec![shown(self.store.requeue_failed_jobs().await)],
+            Command::RotateHashKey => {
+                let at = self.next_rotation;
+                self.next_rotation = at + BETWEEN_ROTATIONS;
+                vec![shown(self.store.rotate_hash_key(at).await)]
+            }
         }
     }
 }
@@ -369,6 +445,30 @@ fn status_name(status: JobStatus) -> String {
     format!("{status:?}")
 }
 
+type NamedRows = (
+    Vec<(&'static str, i32, ErasureState)>,
+    Vec<(&'static str, i32)>,
+);
+
+/// Both stores' rows with the subject in place of its hash.
+fn named(
+    names: &SubjectNames,
+    operations: &[(Vec<u8>, i32, ErasureState)],
+    fences: &[(Vec<u8>, i32)],
+) -> NamedRows {
+    let mut operations: Vec<_> = operations
+        .iter()
+        .map(|(hash, version, state)| (names.name(hash), *version, *state))
+        .collect();
+    let mut fences: Vec<_> = fences
+        .iter()
+        .map(|(hash, version)| (names.name(hash), *version))
+        .collect();
+    operations.sort();
+    fences.sort();
+    (operations, fences)
+}
+
 struct Memory {
     store: MemoryErasureStore,
     product: MemoryProfiles,
@@ -394,9 +494,9 @@ impl ProductErasure<MemoryUnitOfWork> for MemoryProfiles {
 }
 
 impl Memory {
-    fn new(race_start: RaceStart) -> Result<Self, Box<dyn Error>> {
+    async fn new(race_start: RaceStart) -> Result<Self, Box<dyn Error>> {
         let jobs = MemoryJobStore::new();
-        let store = MemoryErasureStore::new(jobs.clone(), Secret::new(HASH_KEY.into()))?;
+        let store = started_memory_store(jobs.clone()).await?;
         let profiles = SUBJECTS.map(str::to_owned).into_iter().collect();
         let product = MemoryProfiles(Arc::new(Mutex::new(profiles)));
         let runner = Runner::new(store.clone(), jobs, product.clone(), race_start)?;
@@ -407,9 +507,17 @@ impl Memory {
         })
     }
 
-    fn stored(&self) -> Stored {
-        Stored {
-            erasure: self.store.snapshot(),
+    fn stored(&self) -> Result<Stored, ErasureError> {
+        let names = SUBJECTS
+            .iter()
+            .map(|subject| Ok((*subject, self.store.subject_hashes(subject)?)))
+            .collect::<Result<_, ErasureError>>()?;
+        let snapshot = self.store.snapshot();
+        let (operations, fences) =
+            named(&SubjectNames(names), &snapshot.operations, &snapshot.fences);
+        Ok(Stored {
+            operations,
+            fences,
             jobs: self
                 .store
                 .jobs()
@@ -427,7 +535,7 @@ impl Memory {
                 .iter()
                 .cloned()
                 .collect(),
-        }
+        })
     }
 }
 
@@ -437,7 +545,7 @@ impl DifferentialSubject<Command> for Memory {
     async fn apply(&mut self, command: &Command) -> Result<Observed, String> {
         Ok(Observed {
             results: self.runner.run(command).await,
-            stored: self.stored(),
+            stored: self.stored().map_err(|error| error.to_string())?,
         })
     }
 }
@@ -462,7 +570,8 @@ impl ProductErasure for PostgresProfiles {
     }
 }
 
-const MIGRATIONS: [&str; 14] = [
+const MIGRATIONS: [&str; 16] = [
+    baukit_credential_vault::managed::DATA_KEYS_MIGRATION_SQL,
     baukit_jobs::POSTGRES_MIGRATION_SQL,
     baukit_jobs::POSTGRES_MIGRATION_0002_SQL,
     baukit_jobs::POSTGRES_MIGRATION_0003_SQL,
@@ -477,6 +586,7 @@ const MIGRATIONS: [&str; 14] = [
     baukit_erasure::POSTGRES_REONBOARDING_MIGRATION_SQL,
     baukit_erasure::POSTGRES_OPERATION_ID_GUARD_MIGRATION_SQL,
     baukit_erasure::POSTGRES_OPERATION_REQUEUE_MIGRATION_SQL,
+    baukit_erasure::POSTGRES_HASH_KEYS_MIGRATION_SQL,
 ];
 
 impl Postgres {
@@ -495,7 +605,7 @@ impl Postgres {
         )
         .execute(&pool)
         .await?;
-        let store = PostgresErasureStore::new(pool.clone(), Secret::new(HASH_KEY.into()))?;
+        let store = PostgresErasureStore::new(pool.clone(), started_hash_keys(&pool).await?);
         let jobs = PostgresJobStore::new(pool.clone());
         let runner = Runner::new(store.clone(), jobs, PostgresProfiles, RaceStart::FirstKey)?;
         Ok(Self {
@@ -506,25 +616,27 @@ impl Postgres {
         })
     }
 
-    async fn stored(&self) -> Result<Stored, sqlx::Error> {
-        let operations: Vec<(Vec<u8>, String)> = sqlx::query_as(
-            "SELECT subject_hash, state FROM erasure_operations ORDER BY subject_hash, state",
-        )
-        .fetch_all(&self.pool)
-        .await?;
-        let mut operations: Vec<(Vec<u8>, ErasureState)> = operations
+    async fn stored(&self) -> Result<Stored, Box<dyn Error>> {
+        let mut names = Vec::new();
+        for subject in SUBJECTS {
+            names.push((subject, self.store.subject_hashes(subject).await?));
+        }
+        let operations: Vec<(Vec<u8>, i32, String)> =
+            sqlx::query_as("SELECT subject_hash, key_version, state FROM erasure_operations")
+                .fetch_all(&self.pool)
+                .await?;
+        let operations: Vec<(Vec<u8>, i32, ErasureState)> = operations
             .into_iter()
-            .map(|(hash, state)| {
+            .map(|(hash, version, state)| {
                 serde_json::from_value(serde_json::Value::String(state))
-                    .map(|state| (hash, state))
+                    .map(|state| (hash, version, state))
                     .map_err(|error| sqlx::Error::Decode(Box::new(error)))
             })
             .collect::<Result<_, _>>()?;
-        operations.sort();
-        let fences =
-            sqlx::query_scalar("SELECT subject_hash FROM erasure_fences ORDER BY subject_hash")
-                .fetch_all(&self.pool)
-                .await?;
+        let fences = sqlx::query_as("SELECT subject_hash, key_version FROM erasure_fences")
+            .fetch_all(&self.pool)
+            .await?;
+        let (operations, fences) = named(&SubjectNames(names), &operations, &fences);
         let statuses: Vec<String> =
             sqlx::query_scalar("SELECT DISTINCT status FROM job_outbox ORDER BY status")
                 .fetch_all(&self.pool)
@@ -543,7 +655,8 @@ impl Postgres {
             .fetch_all(&self.pool)
             .await?;
         Ok(Stored {
-            erasure: ErasureSnapshot { operations, fences },
+            operations,
+            fences,
             jobs,
             profiles,
         })
@@ -571,8 +684,16 @@ async fn the_winner_of_a_race_never_changes_the_comparison() -> Result<(), Box<d
     check_differential(
         config,
         generate,
-        async || Memory::new(RaceStart::FirstKey).map_err(|error| error.to_string()),
-        async || Memory::new(RaceStart::SecondKey).map_err(|error| error.to_string()),
+        async || {
+            Memory::new(RaceStart::FirstKey)
+                .await
+                .map_err(|error| error.to_string())
+        },
+        async || {
+            Memory::new(RaceStart::SecondKey)
+                .await
+                .map_err(|error| error.to_string())
+        },
     )
     .await?;
     Ok(())
@@ -595,7 +716,11 @@ async fn memory_store_matches_postgres_on_generated_streams() -> Result<(), Box<
                 .await
                 .map_err(|error| error.to_string())
         },
-        async || Memory::new(RaceStart::FirstKey).map_err(|error| error.to_string()),
+        async || {
+            Memory::new(RaceStart::FirstKey)
+                .await
+                .map_err(|error| error.to_string())
+        },
     )
     .await?;
     Ok(())
@@ -651,7 +776,7 @@ async fn assert_failed_operation_never_completes(
 
 #[tokio::test]
 async fn memory_store_never_completes_a_failed_operation() -> Result<(), Box<dyn Error>> {
-    let store = Memory::new(RaceStart::FirstKey)?.store;
+    let store = Memory::new(RaceStart::FirstKey).await?.store;
     assert_failed_operation_never_completes(&store, store.jobs()).await
 }
 

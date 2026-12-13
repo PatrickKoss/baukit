@@ -4,19 +4,24 @@
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use baukit_credential_vault::{
-    EncryptedCredentials,
+    CredentialSecrets, EncryptedCredentials,
     managed::{
-        DATA_KEY_AGE_SECONDS, DATA_KEY_ROTATION_OVERDUE_SECONDS, DATA_KEY_ROWS,
-        DATA_KEY_STATE_CHANGES_TOTAL, DATA_KEY_UNOPENABLE_KEYS, DATA_KEY_UNOPENABLE_ROWS,
-        KeyChangeKind, KeyRotation, KeyState, ManagedKeyError, ManagedKeys, MemoryKeyChangeLog,
-        MemoryKeyRingStep, MemoryKeyRingStore, MemorySealedRows, PassTime, ResealBatch, RingKeys,
-        RingName, RootKey, RotationSchedule, RowWriteError, ScheduleError, SealedRows,
+        DATA_KEY_AGE_SECONDS, DATA_KEY_ROOT_KEY_AGE_SECONDS, DATA_KEY_ROTATION_OVERDUE_SECONDS,
+        DATA_KEY_ROWS, DATA_KEY_STATE_CHANGES_TOTAL, DATA_KEY_UNOPENABLE_KEYS,
+        DATA_KEY_UNOPENABLE_ROWS, KeyChangeKind, KeyRingStep as _, KeyRingStore as _, KeyRotation,
+        KeyState, ManagedKeyError, ManagedKeys, MemoryKeyChangeLog, MemoryKeyRingStep,
+        MemoryKeyRingStore, MemorySealedRows, PassTime, ResealBatch, RingKeys, RingName, RootKey,
+        RotationRequest, RotationSchedule, RowWriteError, ScheduleError, SealedRows, StoredKey,
     },
 };
 use metrics_util::debugging::{DebugValue, DebuggingRecorder, Snapshotter};
+use uuid::Uuid;
 
+#[path = "support/rows.rs"]
+mod rows;
 mod support;
-use support::{DAY, HOUR, RING, at, opened, read, replaced_root, ring, root, seal};
+use rows::{opened, read, replaced_root, seal};
+use support::{DAY, HOUR, RING, at, ring, root};
 
 const FIVE_MINUTES: i64 = 5 * 60;
 
@@ -156,20 +161,19 @@ async fn the_log_holds_one_entry_for_each_change() {
 }
 
 #[tokio::test]
-async fn a_request_during_a_rotation_gets_a_key_of_its_own() {
+async fn a_request_changes_nothing_until_the_new_key_is_active() {
     let (_, one) = started(1).await;
-    one.keys.request_rotation().await.expect("request");
+    let request = async || one.keys.request_rotation().await.expect("request");
+    assert_eq!(request().await, RotationRequest::Accepted);
+    assert_eq!(request().await, RotationRequest::AlreadyRunning);
     assert_eq!(one.pass(0).await, [(2, KeyChangeKind::Prepared)]);
-    one.keys.request_rotation().await.expect("request");
-    assert_eq!(one.pass(1).await, []);
+    assert_eq!(request().await, RotationRequest::AlreadyRunning);
     assert_eq!(
         one.pass(FIVE_MINUTES).await,
-        [
-            (1, KeyChangeKind::Retired),
-            (2, KeyChangeKind::Activated),
-            (3, KeyChangeKind::Prepared),
-        ]
+        [(1, KeyChangeKind::Retired), (2, KeyChangeKind::Activated)]
     );
+    assert_eq!(request().await, RotationRequest::Accepted);
+    assert_eq!(one.pass(FIVE_MINUTES).await, [(3, KeyChangeKind::Prepared)]);
 }
 
 #[tokio::test]
@@ -283,6 +287,30 @@ async fn a_new_root_key_wraps_every_data_key_again_and_the_old_one_can_go() {
         one.read("row").await.expect("its known keys stay"),
         b"secret"
     );
+}
+
+#[tokio::test]
+async fn the_age_of_the_root_key_starts_again_only_when_another_root_key_wraps_the_ring() {
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let _guard = metrics::set_default_local_recorder(&recorder);
+    let age = || exported(&snapshotter)[DATA_KEY_ROOT_KEY_AGE_SECONDS] / 86_400.0;
+    let (store, one) = started(1).await;
+
+    one.pass(91 * DAY).await;
+    one.pass(92 * DAY).await;
+    assert_eq!(states(&store).last(), Some(&(2, KeyState::Active)));
+    one.pass(100 * DAY).await;
+    assert_eq!(age(), 100.0);
+
+    let both = instance(&store, replaced_root(2, 1));
+    both.pass(366 * DAY).await;
+    both.pass(376 * DAY).await;
+    assert_eq!(age(), 10.0);
+
+    let only_new = instance(&store, root(2));
+    only_new.pass(386 * DAY).await;
+    assert_eq!(age(), 20.0);
 }
 
 #[tokio::test]
@@ -512,6 +540,59 @@ async fn a_ring_on_request_whose_rows_stay_rotates_only_on_request_and_shows_no_
     let shown = exported(&snapshotter);
     assert_eq!(shown[DATA_KEY_ROTATION_OVERDUE_SECONDS], 0.0);
     assert!(!shown.contains_key(DATA_KEY_AGE_SECONDS));
+    assert_eq!(
+        shown[DATA_KEY_ROOT_KEY_AGE_SECONDS],
+        2_000.0 * 86_400.0,
+        "a new data key under the same root key starts no new age"
+    );
+}
+
+#[tokio::test]
+async fn a_lookup_reads_every_key_past_a_cache_from_before_the_rotation() {
+    let (store, first) = started(1).await;
+    let stale = instance(&store, root(1));
+    assert!(matches!(
+        ManagedKeys::new(MemoryKeyRingStore::new(), ring(), root(1)).lookup_keys_now(),
+        Err(ManagedKeyError::NoActiveKey(_))
+    ));
+    stale.keys.refresh().await.expect("refresh");
+    first.keys.request_rotation().await.expect("request");
+    first.pass(0).await;
+    first.pass(DAY / 2).await;
+    let keys = stale.keys.lookup_keys_now().expect("lookup");
+    assert_eq!(keys.versions().collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(keys.active_version(), 2);
+}
+
+#[tokio::test]
+async fn a_lookup_fails_on_a_closed_key_unless_no_row_can_name_it() {
+    let (store, first) = started(1).await;
+    let other = instance(&store, root(2));
+    assert!(matches!(
+        other.keys.lookup_keys_now(),
+        Err(ManagedKeyError::NoActiveKey(_) | ManagedKeyError::UnopenableKey { .. })
+    ));
+    let mut step = store
+        .begin(&ring(), PassTime::At(at(0)))
+        .await
+        .expect("begin");
+    let prepared = StoredKey {
+        version: 2,
+        state: KeyState::Prepared,
+        wrapped: vec![7; 60],
+        state_changed_at: at(0),
+    };
+    step.insert_key(&prepared).await.expect("insert");
+    step.commit().await.expect("commit");
+    assert!(first.keys.lookup_keys_now().is_ok());
+
+    let mut step = store
+        .begin(&ring(), PassTime::At(at(0)))
+        .await
+        .expect("begin");
+    step.activate(2, at(0)).await.expect("activate");
+    step.commit().await.expect("commit");
+    assert!(first.keys.lookup_keys_now().is_err());
 }
 
 #[test]
@@ -542,7 +623,8 @@ fn a_schedule_that_activates_before_a_refresh_is_rejected() {
 #[test]
 fn ring_names_are_bounded_identifiers() {
     assert!(RingName::new("erasure_hash2").is_ok());
-    let too_long = "a".repeat(64);
+    assert!(RingName::new("a".repeat(48)).is_ok());
+    let too_long = "a".repeat(49);
     for name in ["", "A", "2fa", "a-b", "a b", too_long.as_str()] {
         assert!(RingName::new(name).is_err(), "{name}");
     }
@@ -582,4 +664,30 @@ async fn the_supervised_loops_run_until_shutdown() {
         [(1, KeyState::Active), (2, KeyState::Prepared)]
     );
     assert!(one.keys.refresh().await.expect("keys").holds(2));
+}
+
+#[tokio::test]
+async fn a_record_of_an_old_key_is_sealed_again_with_the_active_key() {
+    let (_, one) = started(1).await;
+    let secrets = CredentialSecrets::new()
+        .with("access_token", b"access".to_vec())
+        .and_then(|secrets| secrets.with("refresh_token", b"refresh".to_vec()))
+        .expect("secrets");
+    let first = one.keys.active_keys().await.expect("keys");
+    let old = first
+        .cipher()
+        .seal_record(Uuid::from_u128(1), &secrets)
+        .expect("seal");
+    one.keys.request_rotation().await.expect("request");
+    one.pass(0).await;
+    one.pass(FIVE_MINUTES).await;
+
+    let keys = one.keys.refresh().await.expect("keys");
+    let sealed = keys.seal_again(&old).expect("seal").expect("it opens");
+    assert_eq!(sealed.key_version, 2);
+    assert!(keys.cipher().open_record(&sealed).expect("open") == secrets);
+
+    let mut incomplete = old;
+    incomplete.fields.remove("refresh_token");
+    assert_eq!(keys.seal_again(&incomplete).expect("no failure"), None);
 }

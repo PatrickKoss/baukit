@@ -9,10 +9,15 @@ use axum::{
     response::{IntoResponse as _, Response},
 };
 use baukit_auth::Principal;
-use baukit_credential_vault::CredentialCipher;
+use baukit_config::{LiveSecret, Secret};
+use baukit_credential_vault::managed::{
+    KeyChange, KeyChangeLog, KeyRotation, ManagedKeyError, ManagedKeys, PassTime,
+    PostgresKeyRingStore, RingName, RootKey, RotationSchedule,
+};
 use baukit_http::ApiError;
 use baukit_ratelimit::InMemoryRateLimitStore;
 use baukit_suite::{
+    adapters::postgres::SuiteSecretRows,
     compose::{PostgresSuite, SuiteSettings},
     config::SuiteConfig,
     domain::SuiteEvent,
@@ -32,8 +37,33 @@ const SETTINGS_ENV: &str = "SUITE_LINK_SETTINGS";
 #[derive(Deserialize)]
 struct LinkSettings {
     app_id: String,
-    cipher_keys: String,
+    root_key: String,
     suite: SuiteConfig,
+}
+
+struct Unlogged;
+
+impl<Step: Send> KeyChangeLog<Step> for Unlogged {
+    async fn record(&self, _: &mut Step, _: &KeyChange) -> Result<(), ManagedKeyError> {
+        Ok(())
+    }
+}
+
+/// The suite ring with its first key. A scenario ends long before a rotation is due.
+async fn data_keys(
+    pool: &PgPool,
+    root_key: String,
+) -> Result<ManagedKeys<PostgresKeyRingStore>, ManagedKeyError> {
+    let keys = ManagedKeys::new(
+        PostgresKeyRingStore::new(pool.clone()),
+        RingName::new("suite")?,
+        RootKey::new(LiveSecret::fixed(Secret::new(root_key))),
+    );
+    let schedule = RotationSchedule::default();
+    KeyRotation::new(keys.clone(), SuiteSecretRows, Unlogged, schedule)?
+        .start(PassTime::StoreClock)
+        .await?;
+    Ok(keys)
 }
 
 struct NoHistory;
@@ -70,12 +100,13 @@ async fn suite_user(State(pool): State<PgPool>, mut request: Request, next: Next
 ///
 /// # Errors
 ///
-/// Returns an error when `SUITE_LINK_SETTINGS` is missing or invalid.
-pub fn router(pool: &PgPool) -> Result<Router, Box<dyn Error>> {
+/// Returns an error when `SUITE_LINK_SETTINGS` is missing or invalid, or when the database has no
+/// data key tables.
+pub async fn router(pool: &PgPool) -> Result<Router, Box<dyn Error>> {
     let settings: LinkSettings = serde_json::from_str(&std::env::var(SETTINGS_ENV)?)?;
-    let cipher = CredentialCipher::parse(&settings.cipher_keys)?;
+    let keys = data_keys(pool, settings.root_key).await?;
     let config = &settings.suite;
-    let settings = SuiteSettings::new(&settings.app_id, PEERS, CATALOG, config, Some(cipher))?;
+    let settings = SuiteSettings::new(&settings.app_id, PEERS, CATALOG, config, Some(keys))?;
     let limiter = Arc::new(InMemoryRateLimitStore::default());
     let suite = PostgresSuite::builder(pool.clone(), settings, limiter)
         .identity(Arc::new(Identities(pool.clone())))
