@@ -157,7 +157,17 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
         deps.auth.clone(),
         limits.as_ref(),
     )?);
-{% endif %}{% if context.mcp %}    let mcp = mcp_router(config, deps, limits.as_ref()).await?;
+{% endif %}{% if context.mcp %}    let item_reads = Arc::new(deps.item_service.clone());
+    let mcp_services = {{ context.app_crate }}_mcp::services(item_reads);
+    // baukit_mcp limits verified callers itself; the IP limiter covers requests with invalid tokens.
+    let mcp = baukit_mcp::router(
+        config.product.mcp.clone(),
+        mcp_caller_verifier(config, &deps.verifier).await?,
+        mcp_services,
+        mcp_store(config, limits.as_ref())?,
+        mcp_policy(&config.product.auth, &config.product.mcp)?,
+    )
+    .await?;
     if config.product.mcp.enabled {
         late_routes.extend(MCP_POST_ROUTES.map(|path| (Method::POST, path)));
         late_routes.extend(MCP_GET_ROUTES.map(|path| (Method::GET, path)));
@@ -206,26 +216,6 @@ fn public_http_options(
     Ok(options.with_hsts(HSTS_MAX_AGE))
 }
 {% if context.mcp %}
-async fn mcp_router<P: ApiPorts, V: IdentityVerifier>(
-    config: &BaukitConfig<ProductConfig>,
-    deps: &ApiDependencies<P, V>,
-    limits: Option<&RateLimits>,
-) -> Result<Router, Box<dyn Error>> {
-    // baukit_mcp limits verified callers itself; the IP limiter covers requests with invalid tokens.
-    let mcp_store = mcp_store(config, limits)?;
-    let item_reads = Arc::new(deps.item_service.clone());
-    let mcp_services = {{ context.app_crate }}_mcp::services(item_reads);
-    let router = baukit_mcp::router(
-        config.product.mcp.clone(),
-        mcp_caller_verifier(config, &deps.verifier).await?,
-        mcp_services,
-        mcp_store,
-        mcp_policy(&config.product.auth, &config.product.mcp)?,
-    )
-    .await?;
-    Ok(router)
-}
-
 fn mcp_store(
     config: &BaukitConfig<ProductConfig>,
     limits: Option<&RateLimits>,
