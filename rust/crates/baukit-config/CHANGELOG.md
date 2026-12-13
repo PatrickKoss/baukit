@@ -30,7 +30,7 @@ All notable changes to `baukit-config` are documented here.
   product needs it there.
 - Breaking: `DatabaseConfig::url` and `listen_url` are `LiveSecret`, so they can reload. Validation
   also refuses a value that is not a URL. See
-  [the upgrade notes](../../../docs/migrations/README.md#upgrading-044-to-the-next-release).
+  [the upgrade notes](../../../docs/migrations/README.md#upgrading-044-to-045).
 - Breaking: `RateLimitConfig::redis_url` is a `LiveSecret`. Configuration files and variables do not
   change, except that a blank value stops the process even when both scopes are disabled. Leave the
   key out instead.
