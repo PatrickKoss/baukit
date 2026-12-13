@@ -71,12 +71,21 @@ envFrom:
     optional: {{ .optional }}
     {{- end }}
 {{- end }}
-{{- range include "baukit-app.secretEntries" . | fromYamlArray }}
+{{- $entries := include "baukit-app.secretEntries" . | fromYamlArray }}
+{{- $names := list }}
+{{- range $entries }}
+{{- $names = append $names .secret | uniq }}
+{{- end }}
+{{- range $name := $names }}
 - secret:
-    name: {{ .secret | quote }}
+    name: {{ $name | quote }}
     items:
+      {{- range $entries }}
+      {{- if eq .secret $name }}
       - key: {{ .key | quote }}
         path: {{ printf "%s__%s" $prefix .name }}
+      {{- end }}
+      {{- end }}
 {{- end }}
 {{- end -}}
 {{- end }}

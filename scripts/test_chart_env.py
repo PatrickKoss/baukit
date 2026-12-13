@@ -57,8 +57,9 @@ class SecretFilesTest(unittest.TestCase):
     )
 
     @staticmethod
-    def mapped(secret: str, key: str, name: str) -> dict:
-        return {"name": secret, "items": [{"key": key, "path": f"MINIMAL_API__{name}"}]}
+    def mapped(secret: str, **paths: str) -> dict:
+        items = [{"key": key, "path": f"MINIMAL_API__{name}"} for key, name in paths.items()]
+        return {"name": secret, "items": items}
 
     def test_every_process_mounts_its_secrets_and_gets_none_through_env(self) -> None:
         found = pods(*self.SETTINGS)
@@ -78,23 +79,29 @@ class SecretFilesTest(unittest.TestCase):
                     [
                         {"name": "runtime"},
                         {"name": "extra", "optional": True},
-                        self.mapped("env-test-postgres-app", "uri", "DATABASE__URL"),
-                        self.mapped("receiver", "receiver-secret", "PLATFORM__RECEIVER_SECRET"),
-                        self.mapped("receiver", "old", "PLATFORM__PREVIOUS_RECEIVER_SECRET"),
+                        self.mapped("env-test-postgres-app", uri="DATABASE__URL"),
+                        self.mapped(
+                            "receiver",
+                            **{"receiver-secret": "PLATFORM__RECEIVER_SECRET"},
+                            old="PLATFORM__PREVIOUS_RECEIVER_SECRET",
+                        ),
                     ],
                 )
 
     def test_only_the_api_and_the_worker_mount_the_root_key_of_the_data_keys(self) -> None:
-        current = self.mapped("data-keys", "current", "DATA_KEYS__ROOT_KEY")
-        previous = self.mapped("data-keys", "old", "DATA_KEYS__PREVIOUS_ROOT_KEY")
+        current = {"current": "DATA_KEYS__ROOT_KEY"}
+        previous = {"old": "DATA_KEYS__PREVIOUS_ROOT_KEY"}
         name = "dataKeys.rootKeySecretRef.name=data-keys"
         for settings, want in [
-            ([name], [current]),
-            ([name, "dataKeys.rootKeySecretRef.previousKey=old"], [current, previous]),
+            ([name], self.mapped("data-keys", **current)),
+            (
+                [name, "dataKeys.rootKeySecretRef.previousKey=old"],
+                self.mapped("data-keys", **current, **previous),
+            ),
         ]:
             for process, spec in pods(*settings).items():
                 with self.subTest(process=process, settings=settings):
-                    expected = want if process in {"api", "worker"} else []
+                    expected = [want] if process in {"api", "worker"} else []
                     self.assertEqual(secret_sources(spec), expected)
 
     def test_a_process_without_secrets_mounts_nothing(self) -> None:

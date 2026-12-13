@@ -104,7 +104,12 @@ The chart does not care who writes the Secret. On the baukit platform,
 admit the server with `networkPolicy`, and let your own tool write the two keys, for example External Secrets
 Operator from your provider's secret store. Such a tool changes the password on the server first and then the
 Secret, and it keeps the old password valid until the pods have the new one. The kubelet takes up to 90 seconds
-to refresh the file, and the process another 15.
+to refresh the file, and the process another 15. PostgreSQL keeps one password per role, so switch between two
+roles that take turns. `username` may change with every rotation, and the pod never sees the name of one role
+with the password of the other.
+
+The migration Job then needs `backing.postgres.shared.directUrlSecretRef`. It acts as the role that owns the
+database, so both logins can alter its tables, and a pooler in transaction mode does not keep that setting.
 
 While the Secret or one of its keys is missing, the pod stays in `ContainerCreating` and is not ready. The
 volume carries the Secret's name, so the event starts with `MountVolume.SetUp failed for volume

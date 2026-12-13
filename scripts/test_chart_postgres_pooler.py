@@ -87,6 +87,19 @@ class SharedPostgresSplitTest(unittest.TestCase):
                     ],
                 )
 
+    def test_the_kubelet_reads_username_and_password_from_one_version_of_the_secret(self) -> None:
+        for docs in (render(*SHARED, PASSWORD_SECRET), render(*DIRECT, PASSWORD_SECRET)):
+            for kind, process in PROCESSES:
+                [workload] = find(docs, kind, f"{RELEASE}-baukit-app-{process}")
+                names = [
+                    source["secret"]["name"]
+                    for volume in workload["spec"]["template"]["spec"]["volumes"]
+                    for source in volume.get("projected", {}).get("sources", [])
+                    if "secret" in source
+                ]
+                with self.subTest(process=process, sources=names):
+                    self.assertEqual(names.count("platform-db-shop-owner"), 1)
+
     def test_the_volume_names_the_password_secret_for_the_kubelet_event(self) -> None:
         for secret, volume in [
             ("platform-db-shop-owner", "baukit-secrets-platform-db-shop-owner"),
