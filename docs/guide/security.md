@@ -56,6 +56,7 @@ turns weaker is a diff in review. See
   binary serves it.
 - `auth_order.rs`: the IP limiter runs before token verification, so junk bearers cannot buy
   verifier work.
+- `operator_routes.rs`: the public API answers 404 on the log level, key rotation and requeue routes.
 - `router_proptest.rs`: random requests never succeed on secured paths, never return a 5xx and
   always carry the security headers.
 

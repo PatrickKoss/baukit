@@ -19,7 +19,7 @@ workspace = true
 default = []
 sqlx-postgres = ["dep:sqlx", "dep:baukit-config", "dep:baukit-resilience", "dep:baukit-runtime", "dep:rustls", "dep:x509-parser"]
 log-level = ["dep:baukit-audit", "dep:baukit-config", "dep:baukit-http", "dep:jiff", "dep:subtle"]
-data-keys = ["dep:baukit-config", "dep:baukit-credential-vault", "dep:baukit-http", "dep:subtle"]
+data-keys = ["dep:baukit-audit", "dep:baukit-config", "dep:baukit-credential-vault", "dep:baukit-http", "dep:subtle"]
 jobs = ["dep:baukit-config", "dep:baukit-http", "dep:baukit-jobs", "dep:subtle", "dep:uuid"]
 
 [dependencies]

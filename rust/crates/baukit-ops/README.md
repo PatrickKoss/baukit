@@ -67,6 +67,12 @@ The `data-keys` feature has `keys_admin::rotate_keys_router(rings, token)`, whic
 | 200 `{"rotation":"already_running"}` | a rotation is under way, nothing changed |
 | 404 | no ring has that name |
 | 401 | the token is missing or wrong |
+| 503 | the key store or, with an audit log, the audit store does not answer. Nothing was requested if the code is `audit_unavailable` |
+
+`keys_admin::audited_rotate_keys_router(rings, token, audit)` records each call that has the right token in a
+`baukit_audit::AuditEvents` before it asks for the rotation. The event is `config_changed` with the key
+`rotate_keys:<ring>` and the actor `ops-admin-token`. It records the attempt, so a ring that does not exist or
+already rotates has an entry too.
 
 Any `KeyRotationRequests` works as `rings`, and `PostgresKeyRingStore` is one. Merge the router behind a
 rate limiter, and only when a token is configured.

@@ -497,7 +497,7 @@ canary:
   # own still gives the metric checks samples.
   traffic:
     enabled: false
-    # GET path on the API port. It must answer without a login.
+    # GET path on the API port. It must answer 2xx without a login.
     path: /.well-known/security.txt
     # Every answer counts in the error share, so a high rate hides the 5xx of real requests.
     requestsPerSecond: 1

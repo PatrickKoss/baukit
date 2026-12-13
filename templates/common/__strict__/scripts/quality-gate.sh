@@ -405,13 +405,13 @@ step_rust_tests() {
       set -- --workspace
     fi
     cargo nextest run --manifest-path backend/Cargo.toml "$@" --all-targets \
-      --run-ignored all --test-threads "$workers"
+      --run-ignored all --no-fail-fast --test-threads "$workers"
     return
   fi
   coverage_lines=$(manifest_value quality.backend_coverage_lines)
   cargo llvm-cov nextest --manifest-path backend/Cargo.toml --workspace --all-targets \
     --fail-under-lines "$coverage_lines" --ignore-filename-regex 'src/bin/' \
-    --run-ignored all --test-threads "$workers"
+    --run-ignored all --no-fail-fast --test-threads "$workers"
   cargo llvm-cov report --manifest-path backend/Cargo.toml \
     --ignore-filename-regex 'src/bin/' --html
   mkdir -p backend/target/llvm-cov

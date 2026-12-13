@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Breaking: the `pre-rollout` webhook of `canary.traffic` fails unless the canary answers every request with a 2xx. It passed whatever the canary answered, because `hey` exits 0, so a ready API that answered only 503 still got the first traffic step. `canary.traffic.path` must answer 2xx without a login; a 404 now stops the rollout.
 - Breaking: `dataKeys.rootKeySecretRef` replaces `browserSession.credentialKeysSecretRef`, and the schema refuses the old key. The API and the worker get `<APP>__DATA_KEYS__ROOT_KEY`, and with `previousKey` also `<APP>__DATA_KEYS__PREVIOUS_ROOT_KEY`. See `docs/migrations/managed-data-keys.md`.
 - Breaking: `config.secretDelivery` defaults to `files`. A release that relies on the old default `env` sets it, or moves to files first. The README says who still needs `env`, and `docs/migrations/secrets-reload.md` has the steps.
 - `serviceAccount.projectedToken` mounts a ServiceAccount token with its own audience and a lifetime of 600 to 3600 s into the API and the worker. It works while `automountToken` is `false`. Off by default.

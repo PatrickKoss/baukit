@@ -102,6 +102,9 @@ crates and packages your product uses.
     with `scripts/mutants.py`.
 22. A full run of the strict gate exits 2 when `HEAD` does not contain `main` of `origin`. Run
     `git merge origin/main` before it. `--affected`, `--only` and `--step` only warn.
+23. With `canary.traffic.enabled`, request `canary.traffic.path` on the API without a login before you
+    upgrade the chart. It must answer 2xx. Flagger now rolls the release back when one of the
+    first requests gets another status, a 404 and a 429 included.
 
 ## Upgrading 0.34 to the next release
 

@@ -2866,16 +2866,48 @@ async fn status_from(local: &str, server: SocketAddr) -> Result<u16, Box<dyn Err
     Ok(status.parse()?)
 }
 
-=== 206 backend/tests/composed/main.rs
+=== 227 backend/tests/composed/main.rs
 mod client_telemetry;
 mod layer_coverage;
 mod limiter_socket;
 #[path = "../support/openapi_responses.rs"]
 mod openapi_responses;
+mod operator_routes;
 #[path = "../support/ports.rs"]
 mod ports;
 mod router_proptest;
 mod support;
+
+=== 881 backend/tests/composed/operator_routes.rs
+use std::{
+    error::Error,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+};
+
+use axum::{
+    Router,
+    http::{Method, StatusCode},
+};
+use baukit_ops::log_level::LOG_LEVEL_PATH;
+
+use crate::support::{self, Quota};
+
+const PEER: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 40_000);
+
+async fn assert_absent(api: &Router, method: Method, path: &str) -> Result<(), Box<dyn Error>> {
+    let request = support::request(method, path, PEER, Some("Bearer any-token"), Vec::new())?;
+    let reply = support::send(api, request).await?;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND, "{path}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_public_api_serves_no_operator_route() -> Result<(), Box<dyn Error>> {
+    let composed = support::compose(&Quota::GENEROUS)?;
+    let api = &composed.api.router;
+    assert_absent(api, Method::PUT, LOG_LEVEL_PATH).await?;
+    Ok(())
+}
 
 === 2892 backend/tests/composed/router_proptest.rs
 use std::{error::Error, net::SocketAddr};
@@ -4803,7 +4835,7 @@ increase(db_pool_acquire_timeouts_total{product="snapshot-app", environment="<en
 
 Page the snapshot-app owner if the ratio stays above 5% for 15 minutes after a rollback.
 
-=== 2847 docs/runbooks/canary-aborted.md
+=== 3168 docs/runbooks/canary-aborted.md
 # Canary aborted
 
 No alert links this page. Use it when Flagger rolled a canary back: the Canary shows `Failed`, the
@@ -4850,6 +4882,11 @@ error-percent` or `Rolling back <release>-api failed checks threshold reached 5`
 that the release is bad. Check the ServiceMonitor before you blame the code, and whether anything
 sends requests to the canary. The chart's `canary.traffic.enabled` does, and the log of
 `<release>-loadtester` shows how the canary answered.
+
+`pre-rollout check traffic-before-rollout failed` means the canary answered at least one of the
+loadtester's requests with something other than 2xx, or refused it. Users got no request to this
+revision. The loadtester's log lists the status codes. `canary.traffic.path` must exist on the API and
+answer without a login.
 
 ## Fix
 

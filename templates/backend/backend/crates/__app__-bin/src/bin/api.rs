@@ -297,9 +297,11 @@ async fn serve(
         operations,
         telemetry.log_level().clone(),
         config.ops.admin_token.as_ref(),
-{% if context.auth_enabled %}        audit,
+{% if context.auth_enabled %}        audit.clone(),
 {% endif %}    )?;
-{% if context.auth_enabled %}    let operations = backend.data_keys.mount_rotation(operations, &config.ops)?;
+{% if context.auth_enabled %}    let operations = backend
+        .data_keys
+        .mount_rotation(operations, &config.ops, audit)?;
     if config.environment == Environment::Local {
         drop((readiness, erasure));
     } else {

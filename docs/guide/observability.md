@@ -138,8 +138,15 @@ curl -X POST http://localhost:9090/admin/keys/rotate \
 It answers 202 with `{"rotation":"accepted"}`. While a rotation runs it changes nothing and answers 200
 with `{"rotation":"already_running"}`. An unknown ring is 404. The ring `erasure_hashes`, whose keys hash
 erased subjects, rotates only through this route. Hand-written binaries mount it with
-`baukit_ops::keys_admin::rotate_keys_router(rings, token)` behind a rate limiter, with the `data-keys`
-feature of `baukit-ops` on.
+`baukit_ops::keys_admin::audited_rotate_keys_router(rings, token, audit)` behind a rate limiter, with the
+`data-keys` feature of `baukit-ops` on.
+
+Each call with the right token records one `config_changed` event with key `rotate_keys:<ring>` and actor
+`ops-admin-token` before it reaches the ring. If that record fails, the route answers 503 with code
+`audit_unavailable` and requests nothing. The event records the attempt, so a ring that does not exist or
+already rotates has one too. The rotation itself writes `admin_action` events such as `data_key_activated`,
+with the system as actor. A rotation without a `config_changed` event before it came from the schedule.
+Operators share the admin token, so the event does not say which person called.
 
 `audited_log_level_router(control, token, audit)` takes any `baukit_audit::AuditEvents` and
 records one `config_changed` event with key `log_level` and actor `ops-admin-token` before it
