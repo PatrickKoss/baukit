@@ -82,5 +82,6 @@ List a table whose rows stay in `baukit-check.toml`, with the reason:
 api_tokens = "Support looks up revoked tokens for as long as the account exists."
 ```
 
-The check fails for an entry without a reason and for one that is no longer needed. Add `maintenance` to the list
-of checks in `scripts/quality-gate.sh` and `.github/workflows/ci.yml`.
+The check fails for an entry without a reason and for one that is no longer needed. The template's
+`scripts/quality-gate.sh` and `.github/workflows/ci.yml` run it. Add `maintenance` to the list of checks in a
+gate of your own.

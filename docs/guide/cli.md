@@ -643,6 +643,9 @@ command = ["cargo", "test", "--manifest-path", "backend/Cargo.toml", "--test", "
 mutant = { file = "backend/crates/app/src/payment.rs", old = "AND attempt = $2", new = "" }
 ```
 
+When the test is a module of `backend/tests/main.rs`, the command ends in
+`"--test", "integration", "payment_trace", "--", "--include-ignored"`.
+
 The command runs three kinds of check:
 
 1. `baukit check model-traces`: every event a trace spec names has an emission point in the code.

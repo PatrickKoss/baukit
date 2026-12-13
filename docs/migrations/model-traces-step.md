@@ -9,9 +9,9 @@ does nothing, and the first section is all you need.
 
 ## Copy the template files
 
-Run `baukit check template-files --update` after the CLI bump, then restore the files it lists:
-`scripts/quality-gate.sh`, `docs/quality-gate.md`, `models/README.md` and, with a backend,
-`.github/workflows/nightly.yml`. The step `models` no longer checks golden traces. `model-traces` does.
+[Copy the template-owned files](../guide/upgrading.md#copy-the-template-owned-files), which include
+`scripts/quality-gate.sh`, `docs/quality-gate.md` and `.github/workflows/nightly.yml`. Copy `models/README.md`
+too, which your product owns. The step `models` no longer checks golden traces. `model-traces` does.
 
 ## Declare the paired tests
 
@@ -22,6 +22,9 @@ Add one entry per model with a trace spec to `models/verify.toml`:
 model = "Payment"
 command = ["cargo", "test", "--manifest-path", "backend/Cargo.toml", "--test", "payment_trace", "--", "--include-ignored"]
 ```
+
+With one test program per crate, as in new products, the command ends in
+`"--test", "integration", "payment_trace", "--", "--include-ignored"`.
 
 The command runs in the repository root with `BAUKIT_TRACE_DIR` set. Set `runs = "directory"` when several
 processes or sinks of the test write into one directory and belong to one run. A model without an entry

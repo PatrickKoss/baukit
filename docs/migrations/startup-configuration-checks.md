@@ -58,7 +58,9 @@ A test that loads a staging or production configuration with a local address nee
 
 The snapshot `backend/tests/snapshots/config_loader__effective_changes.snap` now shows that staging and
 production refuse an empty `[database]` section. Accept it with
-`INSTA_UPDATE=always cargo test --test config_loader effective_configuration` and read the diff.
+`INSTA_UPDATE=always cargo test --test config_loader effective_configuration` and read the diff. With one
+test program per crate the file is `integration__config_loader__effective_changes.snap`, and the arguments are
+`--test integration config_loader::effective_configuration`.
 
 ## Check the configuration of the overlays
 
@@ -72,9 +74,8 @@ if env::args().any(|argument| argument == CHECK_CONFIG_FLAG) {
 ```
 
 The strict gate's `deploy-config` step renders each overlay and runs the binary of each container that gets
-`<PREFIX>_ENVIRONMENT`, with that container's variables and placeholder secrets. Copy
-`step_deploy_config`, `install_render_tools` and the line `deploy-config backend rust-doctests selected -`
-from `scripts/quality-gate.sh`, and add the step to `"deploy/**"` in `[quality.affected]` of `baukit.toml`:
+`<PREFIX>_ENVIRONMENT`, with that container's variables and placeholder secrets. It comes with the template's
+`scripts/quality-gate.sh`. Add it to `"deploy/**"` in `[quality.affected]` of `baukit.toml`:
 
 ```toml
 "deploy/**" = ["deploy-values", "deploy-config"]

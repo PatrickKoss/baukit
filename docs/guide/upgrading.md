@@ -92,6 +92,27 @@ The render of a product with `released_by = "external"` has no `deploy/gitops`. 
 entry or a chart migration names files there, render a second time into another scratch directory,
 from a copy of `baukit.toml` without the `released_by` key, and compare only `deploy/gitops`.
 
+### Copy the template-owned files
+
+The template owns the gate scripts, the workflows, the agent skills and the other files listed in
+`.baukit/template-files.toml`. `baukit check template-files` names each one that is missing or differs from
+the render of the installed CLI. It does so once `template_version` names the version of that CLI. While
+`.upgrade-render` exists, copy them all and record the new hashes:
+
+```sh
+baukit check template-files | sed -n 's/^template-files: \(.*\): template-owned file .*/\1/p' |
+  while read -r file; do
+    mkdir -p "$(dirname "$file")"
+    cp -p ".upgrade-render/$file" "$file"
+  done
+baukit check template-files --update
+```
+
+The check passed before the upgrade, so the copy loses no change of your product. If it did not, first move
+your changes to `scripts/quality-gate.local.sh`. `--update` writes no template file.
+
+### Files the chart needs
+
 Besides the files the changelog names, a release that moves the Helm chart needs these in the
 same change:
 
@@ -149,9 +170,9 @@ records the new hashes, and fails on a template-owned file the re-render did not
 from today; re-rendering never touches those files, because the product owns them, and keeps any `Policy` or `Canonical` lines you added. A product
 created before `security.txt` existed gets the files from the re-render. Keep unrelated dependency bumps out of this change.
 
-A product created before `make/baukit.mk` existed gets the file from `baukit check template-files
---update`, but its own `Makefile` does not include it. Add this line once, at the end of the
-`Makefile`, so the targets baukit adds later reach the product without a merge:
+A product created before `make/baukit.mk` existed gets the file with the
+[template-owned files](#copy-the-template-owned-files), but its own `Makefile` does not include it. Add this
+line once, at the end of the `Makefile`, so the targets baukit adds later reach the product without a merge:
 
 ```make
 include make/baukit.mk
@@ -283,6 +304,8 @@ make check
 baukit generate openapi-client
 cargo test --manifest-path backend/Cargo.toml --test integration openapi_drift
 ```
+
+A product that still has one test program per file runs `--test openapi_drift` instead.
 
 Run the web and mobile installs, builds, lint and tests for the apps you have. In a strict
 product finish with the gate, pointing the migration guard at the commit before the upgrade:

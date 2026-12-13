@@ -25,15 +25,19 @@ profile.
 
 ## Adopt it
 
-1. Take the names from `SETTINGS_LABELS` in English, German and Spanish.
-2. Give `checkSettingsGroups` the groups that the rendered page shows, and expect an empty list. The tests
+1. Add `@baukit/preferences-core` to `web/package.json`. The mobile app already has it.
+2. Take the names from `SETTINGS_LABELS` in English, German and Spanish.
+3. Give `checkSettingsGroups` the groups that the rendered page shows, and expect an empty list. The tests
    of the templates, `settings-screen.test.tsx` and `settings-page.test.tsx`, read them from the screen.
    The check returns each group that is missing, renamed, duplicated, out of order or not declared for the app.
-3. Set `notifies`, `connects` and `syncs` to what the app does. The check then requires those groups.
-4. Build the preferences with `appearancePreferenceDefinitions` and keep the last used values with
+4. Set `notifies`, `connects` and `syncs` to what the app does. The check then requires those groups.
+5. Build the preferences with `appearancePreferenceDefinitions` and keep the last used values with
    `createLastUsedAppearance`, so the first paint and the sign-in page have the right colors.
-5. Derive the colors with `deriveAccentRoles` from `@baukit/ui-tokens` and test the presets with
-   `checkAccentPresets`.
+6. Derive the colors with `deriveAccentRoles` from `@baukit/ui-tokens` and test the presets with
+   `checkAccentPresets`. List the file with the presets under `tokenFiles` in `eslint.config.js`, as the
+   templates do, because it has raw colors.
+7. Change the Maestro flows and Playwright specs that used the theme or analytics control on the start page or
+   the sign-out button. Copy `mobile/.maestro/consent.yaml` for an example.
 
 ## What changes in the mobile template
 

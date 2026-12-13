@@ -8,7 +8,7 @@ Only products with `profile = "strict"` have to act.
 
 ## Copy the template files
 
-Run `baukit check template-files --update` after the CLI bump, then restore the files it lists. New files
+[Copy the template-owned files](../guide/upgrading.md#copy-the-template-owned-files). New files
 are `scripts/test-inventory.py`, `scripts/test-inventory.test.py` and `scripts/test-inventory.toml`. The
 step also needs the changed `scripts/quality-gate.sh` and the files of
 [gate step counts](gate-step-counts.md).
@@ -28,6 +28,13 @@ Pick one of these:
 - Run it from a step of yours in `scripts/quality-gate.local.sh` and add an entry for it.
 - Turn on the Cargo feature that the test needs, or drop the feature from `required-features`.
 - Delete the test if nothing needs it.
+
+In a product from an older template the first run lists files that the gate does run. The entries of
+`scripts/test-inventory.toml` look for the text of the current template, so write your files the same way:
+
+- `web/vitest.config.ts` names each folder in `include` by itself, so write `'e2e/explore/*.test.ts'` and
+  `'e2e/stack/*.test.ts'` in place of `'e2e/{explore,stack}/*.test.ts'`.
+- `test:scripts` in `mobile/package.json` lists `scripts/back-flow.test.mjs`.
 
 ## Describe your own test files
 

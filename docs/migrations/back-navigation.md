@@ -31,8 +31,8 @@ leaves the app for the site that linked to it.
    section: `library/_layout.tsx` with `index.tsx` and `[id].tsx`. Export
    `unstable_settings = { initialRouteName: 'index' }` from that layout.
 6. Copy `mobile/.maestro/navigation-back.json`, `mobile/scripts/back-flow.mjs`, its test and
-   `mobile/src/navigation-back.test.tsx`. Add the `back-flow` script and its `--check` call in
-   `typecheck` to `package.json`, write your rows and run `pnpm run back-flow`.
+   `mobile/src/navigation-back.test.tsx`. In `package.json`, add the `back-flow` script, its `--check` call to
+   `typecheck` and `scripts/back-flow.test.mjs` to `test:scripts`. Then write your rows and run `pnpm run back-flow`.
 
 `mobileApp` turns on `baukit/no-bare-router-back`, `baukit/no-hidden-parameter-tab` and
 `baukit/tabs-back-behavior`. They report what is left of steps 1, 3 and 5.

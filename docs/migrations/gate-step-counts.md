@@ -8,7 +8,7 @@ Only products with `profile = "strict"` have to act.
 
 ## Copy the template files
 
-Run `baukit check template-files --update` after the CLI bump, then restore the files it lists. New files
+[Copy the template-owned files](../guide/upgrading.md#copy-the-template-owned-files). New files
 are `scripts/gate_counts.py`, `scripts/gate_counts.test.py`, `scripts/step_count.py` and
 `scripts/step_count.test.py`.
 

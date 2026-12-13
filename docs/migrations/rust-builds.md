@@ -10,15 +10,14 @@ profiles below. After an edit in the domain crate, the rebuild took about a thir
 
 ## Move to Rust 1.100.1
 
-Set `rust = { version = "1.100.1", ... }` in `mise.toml`, and `toolchain: "1.100.1"` in
-`.github/workflows/`. Copy the `rust:1.100.1-trixie@sha256:...` line of the template into
-`backend/Dockerfile`. Then run `mise install`.
+Set `rust = { version = "1.100.1", ... }` in `mise.toml` and run `mise install`.
+`baukit generate dockerfile` writes the new builder image into `backend/Dockerfile`. The template's workflows
+have the new version too. Change `toolchain` in workflows of your own.
 
 ## Run cargo through `scripts/rust-builder.sh`
 
-Copy `scripts/rust-builder.sh`, `scripts/rust-builder.test.py`, `scripts/openapi.sh` and
-`make/baukit.mk`. In your `Makefile`, replace `cargo` with `$(CARGO)` and add
-`python3 scripts/rust-builder.test.py` to `test-scripts`.
+`make/baukit.mk` and `scripts/openapi.sh` of the template already use `scripts/rust-builder.sh`. In your own
+`Makefile`, replace `cargo` with `$(CARGO)` and add `python3 scripts/rust-builder.test.py` to `test-scripts`.
 
 In a shell without mise, `make test` now prints the pinned version and builds with it. Before, it built
 with whatever `cargo` was first on `PATH`.
@@ -81,9 +80,7 @@ Then compare the number of tests that `cargo nextest list --run-ignored all` pri
 compiler-cache = true
 ```
 
-The strict gate then builds Rust through kache when it is installed, with `CARGO_INCREMENTAL=0`. Copy
-`scripts/gate.py`, `scripts/gate_compiler.py`, `scripts/gate_results.py`, their tests and
-`scripts/quality-gate.sh`. Use kache 1.1.0 or newer, because older versions can return the output of
+The strict gate then builds Rust through kache when it is installed, with `CARGO_INCREMENTAL=0`. Use kache 1.1.0 or newer, because older versions can return the output of
 another build. Run `rm -rf backend/target` once when you turn the cache on or off.
 
 Run the gate once a night with `sh scripts/quality-gate.sh --no-compiler-cache`. A pass with the cache
@@ -94,6 +91,5 @@ does not count for that run, because the wrapper and its version are part of the
 `rust-tests` runs 8 tests at once, also when the step gets fewer cores. `[gate] nextest-threads` changes
 the number.
 
-Copy `scripts/gate_admission.py` with its test. When several steps waited for the host as long as
-`max_wait_seconds`, they all started in the same second. Now they start one by one, with
-`settle_seconds` between them.
+Steps that waited for the host as long as `max_wait_seconds` start one by one, with `settle_seconds` between
+them. Before, they all started in the same second.

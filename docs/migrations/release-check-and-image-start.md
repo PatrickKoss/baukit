@@ -21,15 +21,11 @@ The gate also gives Playwright at most 8 workers. Set `E2E_WORKERS` under `[gate
 ## What to do
 
 1. Run `baukit generate dockerfile` and commit the files.
-2. Copy `scripts/check-release.sh`, `scripts/release.sh`, `scripts/promote.sh`,
-   `scripts/release-dry-run.test.py`, `.github/workflows/release.yml`, `.github/workflows/promote.yml`
-   and the `release-digests` job of `.github/workflows/ci.yml` from a fresh render. When
-   another repository releases the product, skip this step. That repository runs
+2. [Copy the template-owned files](../guide/upgrading.md#copy-the-template-owned-files). They include the
+   release scripts and workflows, and the scripts of the image step.
+3. When another repository releases the product, that repository runs
    `baukit release check --root PRODUCT --overlay testing` after it writes the pins and before it
    commits them, with the `baukit` version of the chart.
-3. Copy `scripts/backend-image-inputs.py`, `scripts/backend-image-smoke.sh` and their tests. With the
-   strict profile also copy `scripts/quality-gate.sh`, `scripts/gate.py`, `scripts/gate_results.py` and
-   `docs/quality-gate.md`.
 4. Remove `images` from the `backend/crates/**` and `backend/Cargo.toml` entries of
    `[quality.affected]`. The step runs always and looks at the changed files itself.
 5. Run the image once with `BAUKIT_BASE_REVISION=HEAD sh scripts/quality-gate.sh --step images`. If the

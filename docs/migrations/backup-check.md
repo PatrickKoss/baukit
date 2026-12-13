@@ -6,10 +6,11 @@ backup. [Backups of stored data](../guide/cli.md#backups-of-stored-data) lists w
 ## Find what fails
 
 ```bash
-baukit policy check | grep bundle-backup
+BAUKIT_ROOT=<baukit> baukit policy check | grep bundle-backup
 ```
 
-Each line names the overlay, the object and both ways out.
+`<baukit>` is a checkout of the baukit version you move to, because the command reads the platform policies
+from it. Each line names the overlay, the object and both ways out.
 
 ## Add the backup
 
