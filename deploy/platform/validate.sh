@@ -93,6 +93,11 @@ if [[ ${1:-} == --target ]]; then
   status=0
   printf '==> exclusive bases\n'
   PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_exclusive_bases.py" "$@" || status=1
+  printf '==> flux dependencies\n'
+  for overlay in "$@"; do
+    kustomize build "$overlay" |
+      PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_flux_depends.py" /dev/stdin || status=1
+  done
   if ((${#target_reconciliations[@]})); then
     printf '==> monitor CRD ordering\n'
     PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_monitor_order.py" \
@@ -597,6 +602,16 @@ if ! PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_exclusive_bases
   "$platform_dir"/overlays/*/ "$platform_dir/e2e/overlay"; then
   status=1
 fi
+
+printf '==> flux dependencies\n'
+for overlay in "${overlays[@]}"; do
+  overlay_render="$rendered_dir/overlay-${overlay##*/}"
+  cluster_files=("$overlay_render.yaml")
+  [[ ! -f $overlay_render-applied.yaml ]] || cluster_files+=("$overlay_render-applied.yaml")
+  PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_flux_depends.py" "${cluster_files[@]}" || status=1
+done
+PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_flux_depends.py" \
+  "$platform_dir/e2e/overlay/reconciliation.yaml" || status=1
 
 printf '==> monitor CRD ordering\n'
 if ! PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_monitor_order.py" --rendered "$rendered_dir" \
