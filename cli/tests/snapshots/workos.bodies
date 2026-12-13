@@ -16468,11 +16468,16 @@ export default defineConfig({
   },
 });
 
-=== 149 web/e2e/screenshots/screenshots.css
+=== 256 web/e2e/screenshots/screenshots.css
 /* The template's heading is the name of the product. Remove this rule to cover your own heading. */
 h1 {
   visibility: hidden;
   block-size: 1lh;
+}
+
+/* The version changes with every release. */
+[data-settings-group='about'] > p {
+  visibility: hidden;
 }
 
 === 3472 web/e2e/screenshots/screenshots.spec.ts
@@ -20166,7 +20171,8 @@ export function createProductPersistenceLifecycle<TPersistence extends ClosableS
 === 44 web/src/product.ts
 export const PRODUCT_NAME = 'snapshot-app';
 
-=== 687 web/src/profile-menu.test.ts
+=== 1144 web/src/profile-menu.test.ts
+import { resolveActiveMenuEntry } from '@baukit/navigation';
 import { expect, it, vi } from 'vitest';
 
 import { profileMenu } from './profile-menu';
@@ -20184,13 +20190,26 @@ it('puts sign out last and leaves it out while signed out', () => {
   expect(signedOut.menu?.map(({ id }) => id)).toEqual(['profile', 'settings']);
 });
 
-=== 938 web/src/profile-menu.ts
+it.each([
+  ['/', undefined],
+  ['/#identity-title', 'profile'],
+  ['/?page=settings', 'settings'],
+  ['/?page=settings#settings-about-title', 'settings'],
+])('marks the entry of the page at %s', (address, current) => {
+  const { menu } = profileMenu(settingsCopy.en.menu, { authenticated: true, signOut: vi.fn() });
+
+  expect(resolveActiveMenuEntry(menu ?? [], address)?.id).toBe(current);
+});
+
+=== 1147 web/src/profile-menu.ts
 import type { NavigationProfile } from '@baukit/navigation';
 import type { SettingsLabels } from '@baukit/preferences-core/settings';
 
 import type { AuthSession } from './auth-session';
 import type { AppRoute } from './routes';
-import { SETTINGS_HREF } from './settings/page';
+import { isSettingsAddress, SETTINGS_HREF } from './settings/page';
+
+const PROFILE_HREF = '/#identity-title';
 
 /** The menu behind the avatar. The app's own entries go before sign out, which stays last. */
 export function profileMenu(
@@ -20208,8 +20227,18 @@ export function profileMenu(
     label: labels.profile,
     initials: 'A',
     menu: [
-      { id: 'profile', label: labels.profile, href: '/#identity-title' },
-      { id: 'settings', label: labels.settings, href: SETTINGS_HREF },
+      {
+        id: 'profile',
+        label: labels.profile,
+        href: PROFILE_HREF,
+        matches: (address) => address === PROFILE_HREF,
+      },
+      {
+        id: 'settings',
+        label: labels.settings,
+        href: SETTINGS_HREF,
+        matches: isSettingsAddress,
+      },
       ...(session.authenticated ? [signOut] : []),
     ],
   };
@@ -20846,9 +20875,13 @@ export function legalLinks(config: RuntimeConfig): readonly LegalLink[] {
   return pages.flatMap(([page, url]) => (url === undefined ? [] : [{ page, url }]));
 }
 
-=== 106 web/src/settings/page.ts
+=== 224 web/src/settings/page.ts
 export const SETTINGS_PAGE = 'settings';
 export const SETTINGS_HREF = `/?page=${SETTINGS_PAGE}` as const;
+
+export function isSettingsAddress(address: string): boolean {
+  return address.split('#', 1)[0] === SETTINGS_HREF;
+}
 
 === 3498 web/src/settings/settings-page.test.tsx
 // @vitest-environment jsdom

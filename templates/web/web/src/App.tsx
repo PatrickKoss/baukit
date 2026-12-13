@@ -10,7 +10,7 @@ import { ConsentPanel, ItemDetail, ItemList, ItemsFailure } from './app-panels';
 import { useConsent } from './consent';
 import { useLanguage } from './localization/language';
 import { settingsCopy } from './settings/copy';
-import { SETTINGS_HREF, SETTINGS_PAGE } from './settings/page';
+import { isSettingsAddress, SETTINGS_HREF, SETTINGS_PAGE } from './settings/page';
 import { SettingsPage } from './settings/settings-page';
 
 import { PRODUCT_NAME } from './product';
@@ -43,6 +43,7 @@ export function App(): ReactElement {
           </svg>
         ),
         href: SETTINGS_HREF,
+        matches: isSettingsAddress,
       }}
     />
   );

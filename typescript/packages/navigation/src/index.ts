@@ -48,7 +48,11 @@ export type NavigationProfile<Route extends string> = {
   readonly imageUrl?: string;
   readonly renderAvatar?: (state: NavigationAvatarState) => ReactNode;
 } & (
-  | { readonly href: Route; readonly menu?: never }
+  | {
+      readonly href: Route;
+      readonly matches?: (pathname: string) => boolean;
+      readonly menu?: never;
+    }
   | { readonly menu: readonly NavigationProfileMenuEntry<Route>[]; readonly href?: never }
 );
 

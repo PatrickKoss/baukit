@@ -3,7 +3,9 @@ import type { SettingsLabels } from '@baukit/preferences-core/settings';
 
 import type { AuthSession } from './auth-session';
 import type { AppRoute } from './routes';
-import { SETTINGS_HREF } from './settings/page';
+import { isSettingsAddress, SETTINGS_HREF } from './settings/page';
+
+const PROFILE_HREF = '/#identity-title';
 
 /** The menu behind the avatar. The app's own entries go before sign out, which stays last. */
 export function profileMenu(
@@ -21,8 +23,18 @@ export function profileMenu(
     label: labels.profile,
     initials: 'A',
     menu: [
-      { id: 'profile', label: labels.profile, href: '/#identity-title' },
-      { id: 'settings', label: labels.settings, href: SETTINGS_HREF },
+      {
+        id: 'profile',
+        label: labels.profile,
+        href: PROFILE_HREF,
+        matches: (address) => address === PROFILE_HREF,
+      },
+      {
+        id: 'settings',
+        label: labels.settings,
+        href: SETTINGS_HREF,
+        matches: isSettingsAddress,
+      },
       ...(session.authenticated ? [signOut] : []),
     ],
   };

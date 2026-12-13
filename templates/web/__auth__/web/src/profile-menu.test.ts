@@ -1,3 +1,4 @@
+import { resolveActiveMenuEntry } from '@baukit/navigation';
 import { expect, it, vi } from 'vitest';
 
 import { profileMenu } from './profile-menu';
@@ -13,4 +14,15 @@ it('puts sign out last and leaves it out while signed out', () => {
 
   const signedOut = profileMenu(settingsCopy.en.menu, { authenticated: false, signOut });
   expect(signedOut.menu?.map(({ id }) => id)).toEqual(['profile', 'settings']);
+});
+
+it.each([
+  ['/', undefined],
+  ['/#identity-title', 'profile'],
+  ['/?page=settings', 'settings'],
+  ['/?page=settings#settings-about-title', 'settings'],
+])('marks the entry of the page at %s', (address, current) => {
+  const { menu } = profileMenu(settingsCopy.en.menu, { authenticated: true, signOut: vi.fn() });
+
+  expect(resolveActiveMenuEntry(menu ?? [], address)?.id).toBe(current);
 });

@@ -49,7 +49,7 @@ interface ProfileProps<Route extends string> {
 }
 export function profileIsActive(profile: NavigationProfile<string>, pathname: string): boolean {
   return profile.href !== undefined
-    ? navigationMatches({ id: 'profile', label: profile.label, href: profile.href }, pathname)
+    ? navigationMatches({ ...profile, id: 'profile' }, pathname)
     : resolveActiveMenuEntry(profile.menu, pathname) !== null;
 }
 export function Profile<Route extends string>({

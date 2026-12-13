@@ -339,6 +339,19 @@ export const qaConfig: QaConfig = {
 {% if context.auth_enabled %}      authenticated: true,
 {% endif %}    },
     {
+      name: 'settings',
+      path: '/?page=settings',
+      ready: 'Preview',
+{% if context.auth_enabled %}      authenticated: true,
+{% endif %}    },
+    {
+      name: 'settings-mobile',
+      path: '/?page=settings',
+      ready: 'Preview',
+      viewport: 'mobile',
+{% if context.auth_enabled %}      authenticated: true,
+{% endif %}    },
+    {
       name: 'dialog',
       path: '/',
       open: 'Open dialog example',

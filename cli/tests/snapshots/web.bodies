@@ -3997,11 +3997,16 @@ export default defineConfig({
   },
 });
 
-=== 149 web/e2e/screenshots/screenshots.css
+=== 256 web/e2e/screenshots/screenshots.css
 /* The template's heading is the name of the product. Remove this rule to cover your own heading. */
 h1 {
   visibility: hidden;
   block-size: 1lh;
+}
+
+/* The version changes with every release. */
+[data-settings-group='about'] > p {
+  visibility: hidden;
 }
 
 === 3472 web/e2e/screenshots/screenshots.spec.ts
@@ -5328,7 +5333,7 @@ exec docker run --rm --init --ipc=host --network none --platform linux/amd64 \
   node node_modules/@playwright/test/cli.js test \
   --config e2e/playwright.screenshots.config.ts --update-snapshots="$mode"
 
-=== 3070 web/src/App.tsx
+=== 3125 web/src/App.tsx
 import type { ReactElement } from 'react';
 import { queryOptions, useQuery } from '@tanstack/react-query';
 import { useAriaHiddenInert } from '@baukit/a11y-core/web';
@@ -5341,7 +5346,7 @@ import { ConsentPanel, ItemDetail, ItemList, ItemsFailure } from './app-panels';
 import { useConsent } from './consent';
 import { useLanguage } from './localization/language';
 import { settingsCopy } from './settings/copy';
-import { SETTINGS_HREF, SETTINGS_PAGE } from './settings/page';
+import { isSettingsAddress, SETTINGS_HREF, SETTINGS_PAGE } from './settings/page';
 import { SettingsPage } from './settings/settings-page';
 
 import { PRODUCT_NAME } from './product';
@@ -5374,6 +5379,7 @@ export function App(): ReactElement {
           </svg>
         ),
         href: SETTINGS_HREF,
+        matches: isSettingsAddress,
       }}
     />
   );
@@ -7158,9 +7164,13 @@ export function legalLinks(config: RuntimeConfig): readonly LegalLink[] {
   return pages.flatMap(([page, url]) => (url === undefined ? [] : [{ page, url }]));
 }
 
-=== 106 web/src/settings/page.ts
+=== 224 web/src/settings/page.ts
 export const SETTINGS_PAGE = 'settings';
 export const SETTINGS_HREF = `/?page=${SETTINGS_PAGE}` as const;
+
+export function isSettingsAddress(address: string): boolean {
+  return address.split('#', 1)[0] === SETTINGS_HREF;
+}
 
 === 3498 web/src/settings/settings-page.test.tsx
 // @vitest-environment jsdom

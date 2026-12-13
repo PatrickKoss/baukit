@@ -7,6 +7,8 @@
 - The new entry `@baukit/navigation/expo-router` has `useGoBack(fallback)`, `pressSection`,
   `fullTabHistory`, which corrects `router.replace` between tabs with `backBehavior="fullHistory"`, and
   `useWebHistorySnapshot`, which keeps the first page of a visit when browser Back returns to it.
+- A profile with `href` takes `matches`, as items and menu entries do, for an address that differs from
+  another page only in its query.
 - `startScrollHistory()` opens a new page at the top and restores the position on Back and Forward in an
   app that writes `history.pushState` itself.
 

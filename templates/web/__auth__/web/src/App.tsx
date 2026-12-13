@@ -118,7 +118,7 @@ export function App(): ReactElement {
       <AccountNavigation session={session} onLocationChange={refreshSearch} />
       <p className="eyebrow">BAUKIT WEB</p>
       <h1>{PRODUCT_NAME}</h1>
-      <p className="lede">Sign in to open your account.</p>
+      {session.authenticated ? null : <p className="lede">Sign in to open your account.</p>}
 
       {searchParams.get('page') === DELETE_PROFILE_PAGE ? (
         <DeleteProfileRoute
