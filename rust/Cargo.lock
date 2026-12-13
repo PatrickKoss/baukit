@@ -749,6 +749,7 @@ dependencies = [
  "aws-lc-rs",
  "axum",
  "baukit-config",
+ "baukit-core",
  "baukit-egress",
  "baukit-http",
  "baukit-jobs",
@@ -916,6 +917,7 @@ name = "baukit-sync"
 version = "0.44.0"
 dependencies = [
  "axum",
+ "baukit-core",
  "baukit-http",
  "baukit-jobs",
  "baukit-sync",
@@ -1003,6 +1005,7 @@ dependencies = [
  "testcontainers",
  "thiserror",
  "tokio",
+ "toml",
  "tower",
  "tracing",
  "tracing-subscriber",

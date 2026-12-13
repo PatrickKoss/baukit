@@ -93,6 +93,8 @@ mod security_probe;
 #[cfg(feature = "test-support")]
 mod seeded_secret_rng;
 mod sim_clock;
+#[cfg(feature = "sqlx-postgres")]
+mod subject_erasure;
 mod toxiproxy;
 #[cfg(feature = "observability")]
 mod trace_continuity;
@@ -259,6 +261,11 @@ pub use security_probe::{OperationFixtures, RouteExclusion, SecurityTarget};
 #[cfg(feature = "test-support")]
 pub use seeded_secret_rng::SeededSecretRng;
 pub use sim_clock::SimClock;
+#[cfg(feature = "sqlx-postgres")]
+pub use subject_erasure::{
+    KeptSubjectRows, SeededSubject, SubjectErasureError, SubjectRows, assert_subject_erased,
+    check_subject_erased,
+};
 pub use toxiproxy::{
     Toxic, ToxicDirection, Toxiproxy, ToxiproxyError, ToxiproxyProxy, start_toxiproxy,
 };

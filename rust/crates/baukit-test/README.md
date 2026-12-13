@@ -47,6 +47,7 @@ opted into:
 - `assert_request_matches_openapi`: a request body a test sends has a documented media type and
   validates against the operation's `requestBody` schema.
 - `check_product_profile_erasure_conformance`: a user-deletion path actually removes what it claims.
+- `check_subject_erased`: after an erasure, no column of any table holds the subject or the user id.
 - `check_limit_boundaries`: a validator accepts `limit - 1` and `limit`, then rejects `limit + 1`.
 - `check_update_at_capacity` and `check_soft_delete_capacity_reuse`: live-row caps allow updates and
   release capacity after soft deletion.
@@ -615,6 +616,43 @@ These APIs are additive. Existing connector and credential-probe tests need no m
 adopting the inbox check must use a uniqueness constraint over owner, source, and event ID. Products
 adopting the signature must version their signature header and retain the previous verification
 key for their documented rotation overlap.
+
+## Erased-subject scan
+
+`check_product_profile_erasure_conformance` counts the rows of the tables a product lists, so it
+cannot see a table nobody listed. `check_subject_erased` reads the tables from the database. Seed an
+account, then hand over the pool, the path of `data-inventory.toml`, the subject with every user or
+owner id, and a closure that runs the product's erasure:
+
+```rust,no_run
+use baukit_test::{SeededSubject, assert_subject_erased};
+
+# async fn erase_account(pool: &sqlx::PgPool, subject: &str) -> Result<(), sqlx::Error> { Ok(()) }
+# async fn example(pool: sqlx::PgPool, user_id: String) {
+let subject = "erased-subject";
+let kept = assert_subject_erased(
+    &pool,
+    "data-inventory.toml",
+    SeededSubject { subject, user_ids: &[&user_id] },
+    || erase_account(&pool, subject),
+)
+.await;
+assert!(kept.iter().all(|kept| kept.rows.table != "job_outbox"));
+# }
+```
+
+The scan runs one query per table and searches every string, uuid, json and jsonb column, with their
+arrays and composites. It finds an identifier inside a longer text or a JSON document and ignores
+case. A hash of the identifier does not match. It does not read `bytea` columns.
+
+- A table with `erasure = { exempt = "reason" }` in the inventory may keep the identifier. The check
+  returns those rows with the reason. Any other match fails, also in a table the inventory does not
+  name.
+- A table with `erasure = { delete = "..." }` must hold a row before the erasure, or the check fails:
+  an empty table proves nothing.
+- A failure names the table, the column and the number of rows, never the value.
+- Connect as the owner of the tables. When row security would hide rows from the role, the check
+  fails with a database error.
 
 ## Purge-horizon fixtures
 
