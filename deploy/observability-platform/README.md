@@ -5,6 +5,14 @@ one Grafana dashboard ConfigMap per file in `dashboards/`. The first dot-separat
 name is its component, and `components.<name>` in `values.yaml` switches it on or off. Grafana's
 sidecar puts each dashboard in the folder `<dashboards.folderRoot>/<component>`.
 
+## Alerts
+
+Every alert links its runbook in `docs/runbooks/platform` and has a rule test in `tests/`. A pod labelled
+`baukit.dev/memory-alerts: "off"` raises no memory alert. `BaukitAlertmanagerNotDelivering` watches the
+receiver named `heartbeat`, so your `alertmanager-routing` Secret must send the `Watchdog` alert to a
+receiver with that name, and Alertmanager needs the feature `receiver-name-in-metrics`, which
+`observability-stack` turns on.
+
 ## Dashboards
 
 | File | Component | Source |

@@ -77,6 +77,9 @@ spec:
 
     alertmanager:
       enabled: true
+      # Adds receiver_name to the notification metrics, which BaukitAlertmanagerNotDelivering reads.
+      enableFeatures:
+        - receiver-name-in-metrics
       alertmanagerSpec:
         priorityClassName: platform-standard
         # The overlay provides Secret alertmanager-routing with key alertmanager.yaml, see
@@ -253,8 +256,10 @@ spec:
         - validatingwebhookconfigurations
         - volumeattachments
       # Platform alerts select namespaces by this label through kube_namespace_labels.
+      # BaukitContainerOomKilled and BaukitContainerMemoryNearLimit skip pods through the second.
       metricLabelsAllowlist:
         - namespaces=[app.kubernetes.io/part-of]
+        - pods=[baukit.dev/memory-alerts]
       # Flux object state as gotk_resource_info, after fluxcd/flux2-monitoring-example
       # (kube-state-metrics-config.yaml at 7ab65dc), limited to the kinds the platform uses.
       rbac:

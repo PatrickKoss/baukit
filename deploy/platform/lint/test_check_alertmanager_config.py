@@ -54,6 +54,7 @@ metadata:
 spec:
   configSecret: {config_secret}
   secrets: {secrets}
+  enableFeatures: {features}
 """
 
 BASE = """apiVersion: notification.toolkit.fluxcd.io/v1
@@ -163,8 +164,10 @@ class Case:
         self.base(BASE)
         self.overlays = {"local": secret(CONFIG)}
 
-    def chart(self, config_secret: str, secrets: str) -> None:
-        text = CHART.format(config_secret=config_secret, secrets=secrets)
+    def chart(
+        self, config_secret: str, secrets: str, features: str = f"[{cac.RECEIVER_NAME_FEATURE}]"
+    ) -> None:
+        text = CHART.format(config_secret=config_secret, secrets=secrets, features=features)
         (self.rendered / cac.CHART_RENDER).write_text(text)
 
     def base(self, text: str) -> None:
@@ -265,6 +268,16 @@ class AlertmanagerConfigTest(unittest.TestCase):
         case = Case(self)
         case.chart(cac.ROUTING_NAME, "[]")
         self.assert_one_problem(case, "does not mount Secret alertmanager-routing")
+
+    def test_alertmanager_without_receiver_names_in_metrics_fails(self) -> None:
+        case = Case(self)
+        case.chart(cac.ROUTING_NAME, f"[{cac.ROUTING_NAME}]", "[]")
+        self.assert_one_problem(case, "does not enable receiver-name-in-metrics")
+
+    def test_watchdog_to_another_receiver_fails(self) -> None:
+        case = Case(self)
+        case.example.write_text(CONFIG.replace("receiver: heartbeat", "receiver: pager"))
+        self.assert_one_problem(case, "Watchdog goes to 'pager'")
 
     def test_alertmanager_with_other_config_secret_fails(self) -> None:
         case = Case(self)
