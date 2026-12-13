@@ -11,7 +11,7 @@ use axum::{
 {% endif %}{% if context.auth_enabled %}use baukit_ops::keys_admin::ROTATE_KEYS_PATH;
 {% endif %}use baukit_ops::log_level::LOG_LEVEL_PATH;
 
-use crate::support::{self, Quota};
+use super::support::{self, Quota};
 
 const PEER: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 40_000);
 

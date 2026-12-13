@@ -5,7 +5,7 @@ description: Add, change, or review deterministic product domain logic implement
 
 # Mirror domain logic across Rust and TypeScript
 
-Read `<baukit-repo>/docs/platform/mirrored-domain-logic.md`. Mirror only deterministic rules that must run offline and server-side; keep algorithms, thresholds, schemas, codes, and fixtures in the product.
+Read `<baukit>/docs/platform/mirrored-domain-logic.md`. Mirror only deterministic rules that must run offline and server-side; keep algorithms, thresholds, schemas, codes, and fixtures in the product.
 
 ## Establish the fixture contract
 

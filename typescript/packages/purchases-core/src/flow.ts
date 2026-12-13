@@ -1,4 +1,4 @@
-import { ignoreFailure } from '@baukit/async';
+import { createCallQueue, ignoreFailure } from '@baukit/async';
 import type {
   CreditBalanceSnapshot,
   EntitlementBackend,
@@ -82,9 +82,9 @@ export class PurchaseFlow {
   readonly #sleep: (milliseconds: number) => Promise<void>;
   readonly #identityTimeout: number;
   readonly #listeners = new Set<() => void>();
+  readonly #inStoreOrder = createCallQueue();
   readonly #stopCustomerUpdates: () => void;
   #state: PurchaseState = SIGNED_OUT;
-  #lastStoreCall: Promise<unknown> = Promise.resolve();
   #generation = 0;
   #busy = false;
   #disposed = false;
@@ -265,12 +265,6 @@ export class PurchaseFlow {
       return call();
     });
     this.#assertGeneration(generation);
-  }
-
-  #inStoreOrder(call: () => Promise<void>): Promise<void> {
-    const running = this.#lastStoreCall.then(call);
-    this.#lastStoreCall = ignoreFailure(running, 'the caller gets it, and later calls still run');
-    return running;
   }
 
   async #poll<T extends Revisioned>(

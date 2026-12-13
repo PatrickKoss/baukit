@@ -264,7 +264,8 @@ renders them only from a copy of `baukit.toml` without that key, as
 ## Inside the first day
 
 pnpm refuses a package for a day after its publish when `minimumReleaseAge` is set, and that
-covers the `@baukit/*` packages your pins pull in transitively. Print the exclusions:
+covers the `@baukit/*` packages your pins pull in transitively. Print the exclusions
+with the CLI of the new release:
 
 ```sh
 baukit generate release-age-excludes
@@ -280,7 +281,7 @@ baukit doctor
 baukit check
 make check
 baukit generate openapi-client
-cargo test --manifest-path backend/Cargo.toml --test openapi_drift
+cargo test --manifest-path backend/Cargo.toml --test integration openapi_drift
 ```
 
 Run the web and mobile installs, builds, lint and tests for the apps you have. In a strict

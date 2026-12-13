@@ -6,6 +6,7 @@ use serde::Deserialize;
 pub const CONFIG_FILE: &str = "baukit-check.toml";
 pub const DEFAULT_RUST_MAX_LINES: usize = 1000;
 pub const DEFAULT_TS_MAX_LINES: usize = 500;
+pub const DEFAULT_MAX_DOC_LINES: usize = 400;
 
 /// Settings read from `baukit-check.toml` at the checked root.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -74,11 +75,21 @@ pub struct MutantsConfig {
 }
 
 /// Exceptions to `baukit check docs`.
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default, rename_all = "kebab-case")]
 pub struct DocsConfig {
-    #[serde(default)]
+    /// The most lines a doc may have. A longer one needs a `length` waiver.
+    pub max_lines: usize,
     pub waivers: Vec<DocsWaiver>,
+}
+
+impl Default for DocsConfig {
+    fn default() -> Self {
+        Self {
+            max_lines: DEFAULT_MAX_DOC_LINES,
+            waivers: Vec::new(),
+        }
+    }
 }
 
 /// One accepted `baukit check docs` finding. A waiver without a reason is itself a finding.
@@ -98,7 +109,11 @@ pub enum DocsFindingKind {
     Unindexed,
     Adr,
     Plan,
+    PlanReference,
     Tracker,
+    StatusLog,
+    StaleVersion,
+    Length,
     HomePath,
     ThreatModelTodo,
 }
@@ -110,7 +125,11 @@ impl DocsFindingKind {
             Self::Unindexed => "unindexed",
             Self::Adr => "adr",
             Self::Plan => "plan",
+            Self::PlanReference => "plan-reference",
             Self::Tracker => "tracker",
+            Self::StatusLog => "status-log",
+            Self::StaleVersion => "stale-version",
+            Self::Length => "length",
             Self::HomePath => "home-path",
             Self::ThreatModelTodo => "threat-model-todo",
         }

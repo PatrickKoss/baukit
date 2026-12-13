@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `@baukit/auth-native/account` binds work to one account. `createAccountSession` returns a token only while
+  its account is signed in, also after a refresh, and signs out only that account. `PushRegistration` and
+  `AccountAnalytics` run one call at a time, and the last account wins.
+
 - The Expo storage writes every item with `keychainAccessible: WHEN_UNLOCKED_THIS_DEVICE_ONLY`, so an
   encrypted iOS backup no longer carries a session to another device. `secureStoreOptions` can name
   another value.

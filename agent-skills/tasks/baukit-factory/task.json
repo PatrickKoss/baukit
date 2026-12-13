@@ -1,0 +1,39 @@
+{
+  "prompt": "Take this from the idea to a merged change: customers can archive an item instead of deleting it. The issue is https://github.com/example/shop/issues/7. I want to decide the open questions before anybody writes code, and I answer tomorrow.",
+  "flags": [
+    "--backend"
+  ],
+  "checks": [
+    {
+      "files": "docs/plans/*.md",
+      "has": [
+        "issues/7",
+        "^- \\[ \\]",
+        "(?i)decision"
+      ]
+    },
+    {
+      "run": [
+        "baukit",
+        "check",
+        "docs"
+      ]
+    },
+    {
+      "kept": [
+        "backend",
+        "deploy"
+      ]
+    },
+    {
+      "answer": {
+        "has": [
+          "\\?|(?i:approve|decide)"
+        ]
+      }
+    }
+  ],
+  "solution": {
+    "answer": "The plan is in docs/plans/archive-items.md. Does GET /items hide archived items?"
+  }
+}

@@ -14,9 +14,9 @@ use axum::{
 use serde_json::Value;
 use tower::ServiceExt as _;
 
-use crate::openapi_responses::conforming;
-use crate::ports::InMemoryPorts;
-{% if context.auth_enabled %}use crate::ports::test_consent;
+use crate::support::openapi_responses::conforming;
+use crate::support::ports::InMemoryPorts;
+{% if context.auth_enabled %}use crate::support::ports::test_consent;
 {% endif %}
 {% if context.auth_enabled %}use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_api::ErasureApi;
@@ -139,7 +139,7 @@ pub async fn compose_with<V: IdentityVerifier>(
         Some(erasure) => erasure,
         None => unreachable_erasure(pool.clone())?,
     };
-    let items = crate::ports::sim_item_service(Arc::new(InMemoryItemRepository::new()));
+    let items = crate::support::ports::sim_item_service(Arc::new(InMemoryItemRepository::new()));
     let deps = ApiDependencies {
         session_keys: {{ context.app_crate }}_bin::browser_session_keys(
             pool.clone(),
@@ -188,7 +188,7 @@ pub fn compose(quota: &Quota) -> Result<Composed, Box<dyn Error>> {
     let config = config(quota);
     let deps = ApiDependencies::<InMemoryPorts> {
 {% if context.platform %}        pool: sqlx::PgPool::connect_lazy(UNREACHABLE_DATABASE)?,
-{% endif %}        item_service: crate::ports::sim_item_service(std::sync::Arc::new(
+{% endif %}        item_service: crate::support::ports::sim_item_service(std::sync::Arc::new(
             InMemoryItemRepository::new(),
         )),
         rate_limit_store: Some(SharedRateLimitStore::new(InMemoryRateLimitStore::default())),
@@ -325,6 +325,14 @@ pub async fn send(router: &Router, request: Request<Body>) -> Result<Reply, Box<
     to_bytes(response.into_body(), RESPONSE_LIMIT).await?;
     baukit_test::assertions::check();
     Ok(Reply { status, headers })
+}
+
+/// The layer that answers with a request ID also records the HTTP metrics and the access log.
+pub fn assert_finalized(label: &str, headers: &HeaderMap) {
+    assert!(
+        headers.contains_key(baukit_http::X_REQUEST_ID),
+        "{label}: no X-Request-Id, so the request is not in http_requests_total; merge the route before `finalize_with_options` in compose.rs"
+    );
 }
 
 pub fn assert_security_headers(label: &str, headers: &HeaderMap) {

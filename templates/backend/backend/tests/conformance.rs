@@ -1,27 +1,5 @@
-{% if context.auth_enabled %}#[path = "support/erasure.rs"]
-mod erasure;
-{% endif %}#[path = "support/failing.rs"]
-mod failing;
-#[path = "support/openapi_responses.rs"]
-mod openapi_responses;
-{% if context.auth_enabled and context.platform %}#[path = "support/organization_hub.rs"]
-mod organization_hub;
-{% endif %}{% if context.worker %}#[path = "support/outbound_job.rs"]
-mod outbound_job;
-{% endif %}#[path = "support/owner_scoping.rs"]
-mod owner_scoping;
-{% if context.auth_enabled %}#[path = "support/permissions.rs"]
-mod permissions;
-{% endif %}#[path = "support/ports.rs"]
-mod ports;
-
 use baukit_core::{clock::SystemClock, rng::OsSecretRng};
-use std::{
-    error::Error,
-    path::PathBuf,
-    sync::{Arc, LazyLock},
-    time::Duration,
-};
+use std::{error::Error, path::PathBuf, sync::Arc, time::Duration};
 
 use axum::{
     body::{Body, to_bytes},
@@ -32,8 +10,6 @@ use axum::{
 {% endif %}use baukit_config::HttpConfig;
 {% if context.auth_enabled %}use baukit_data_subject::consent::ConsentService;
 {% endif %}use baukit_ops::TrafficGate;
-use baukit_runtime::{DeploymentEnvironment, ProcessKind, ServiceInfo, build_info};
-use baukit_telemetry::{PrometheusHandle, TelemetryBuilder};
 use baukit_test::{
     DependencyReadinessCase, OperationFixtures, PostgresMigrationOwner, PostgresTestContainer,
     PostgresTestOptions, RouteObservabilityCase, TraceCapture,
@@ -41,11 +17,17 @@ use baukit_test::{
 use serde_json::Value;
 use tower::ServiceExt as _;
 
-use failing::{FailingItemRepository, FailingPorts};
-use openapi_responses::conforming;
-use ports::InMemoryPorts;
-{% if context.auth_enabled %}use ports::test_consent;
-{% endif %}
+{% if context.auth_enabled and context.platform %}use crate::support::organization_hub;
+{% endif %}{% if context.worker %}use crate::support::outbound_job;
+{% endif %}{% if context.auth_enabled %}use crate::support::{erasure, failing, permissions, ports::test_consent};
+{% endif %}use crate::support::{
+    failing::{FailingItemRepository, FailingPorts},
+    openapi_responses::conforming,
+    owner_scoping,
+    ports::{self, InMemoryPorts},
+    telemetry::{CAPTURE_LOCK, prometheus_handle, service_info},
+};
+
 use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_api::map_limit_error;
 use {{ context.app_crate }}_api::router;
@@ -64,32 +46,6 @@ use {{ context.app_crate }}_services::UserService;
 {% endif %}
 {% if context.auth_enabled %}const AUDIENCE: &str = "{{ context.app_name }}-backend";
 {% endif %}const ZERO_ID: &str = "00000000-0000-0000-0000-000000000000";
-
-fn service_info() -> ServiceInfo {
-    ServiceInfo::new(
-        "{{ context.app_name }}",
-        ProcessKind::Api,
-        build_info!(),
-        DeploymentEnvironment::Local,
-    )
-}
-
-/// Telemetry installs process-global recorders, so every test in this binary shares one handle.
-static PROMETHEUS: LazyLock<Result<PrometheusHandle, String>> = LazyLock::new(|| {
-    TelemetryBuilder::new(service_info().telemetry_identity().clone())
-        .filter("off")
-        .init()
-        .map(|telemetry| telemetry.prometheus_handle().clone())
-        .map_err(|error| error.to_string())
-});
-
-fn prometheus_handle() -> Result<PrometheusHandle, Box<dyn Error>> {
-    Ok(PROMETHEUS.as_ref().map_err(Clone::clone)?.clone())
-}
-
-/// Tracing caches callsite interest process-wide while each capture is thread-local, so tests
-/// that capture install the global telemetry first and run one at a time.
-static CAPTURE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[tokio::test]
 {% if context.auth_enabled %}#[ignore = "requires Docker PostgreSQL"]

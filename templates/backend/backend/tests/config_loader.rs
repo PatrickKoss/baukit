@@ -74,7 +74,7 @@ fn parses_json_array_environment_values() -> Result<(), Box<dyn Error>> {
         let output = configured_command(std::env::current_exe()?, mode)
             .args([
                 "--exact",
-                "parses_json_array_environment_values",
+                "config_loader::parses_json_array_environment_values",
                 "--nocapture",
             ])
             .run_bounded()?;
@@ -83,6 +83,7 @@ fn parses_json_array_environment_values() -> Result<(), Box<dyn Error>> {
             "configuration subprocess failed: {}",
             String::from_utf8_lossy(&output.stderr),
         );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
     }
     Ok(())
 }
@@ -165,6 +166,7 @@ fn shared_mcp_environment_reaches_database_setup_in_every_command() -> Result<()
 
 {% endif %}struct CommandOutput {
     status: ExitStatus,
+    stdout: Vec<u8>,
     stderr: Vec<u8>,
 }
 
@@ -174,10 +176,11 @@ trait RunBounded {
 
 impl RunBounded for Command {
     fn run_bounded(&mut self) -> Result<CommandOutput, Box<dyn Error>> {
+        let mut stdout = tempfile::tempfile()?;
         let mut stderr = tempfile::tempfile()?;
         let mut child = self
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
+            .stdout(stdout.try_clone()?)
             .stderr(stderr.try_clone()?)
             .spawn()?;
         let pid = child.id();
@@ -199,6 +202,7 @@ impl RunBounded for Command {
         };
         Ok(CommandOutput {
             status,
+            stdout: read_all(&mut stdout)?,
             stderr: read_all(&mut stderr)?,
         })
     }

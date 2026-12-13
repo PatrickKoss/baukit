@@ -19,6 +19,24 @@ Before implementing, write down:
 
 Never log credentials, authorization headers, signature secrets, provider payloads, or raw exception text.
 
+## Declare the destination and guard the call
+
+1. Build every outbound client with `baukit-egress`. A raw `reqwest::Client` fails `baukit check patterns`.
+2. Add one `[egress.<name>]` entry per destination to `data-inventory.toml`, with `recipient`, `role`, `purpose`,
+   `location`, `data` and `callers`. `callers` names the processes that open the connection: `api`, `worker` or
+   `migration-job`. `baukit check data-inventory` fails on a destination without an entry and on an entry that
+   nothing opens. Then run `make architecture` and commit `docs/architecture.md`.
+3. Start an OAuth link with `OAuthStateService` from `baukit_integrations::oauth_state` and complete the
+   callback with it. It binds the state to the browser, uses it once and expires it. Do not write your own
+   state table.
+4. Keep provider tokens in a `baukit_credential_vault::CredentialVault`. `store`, `load` and `delete` take the
+   owner id before the scope id, so a job that loads a credential carries the owner in its payload.
+   `PostgresCredentialVault` seals each credential with the managed data keys of the auth template.
+5. Take API keys and webhook secrets as `LiveSecret`, so a rotated Secret takes effect without a restart
+   (`<baukit>/docs/migrations/secrets-reload.md`).
+6. Add the route, the webhook and the destination to `docs/threat-model.md` with the `baukit-threat-model`
+   skill.
+
 ## Build the client connection flow
 
 Use `@baukit/integrations-client` to reduce server health and client events into connection states and
@@ -81,4 +99,6 @@ Client delivery queues also need a size bound, attempt bound, idempotency/replay
 
 ## Verify the slice
 
-Run unit tests for classification and fakes, PostgreSQL integration tests including ignored Docker tests, worker telemetry conformance, migration checks, and a generated worker fixture when shared APIs or templates changed. Demonstrate one real product worker slice on `baukit-jobs` before proposing more platform abstractions; Fitness-style integration workers should migrate onto these primitives rather than preserve a second queue.
+Run unit tests for classification and fakes, PostgreSQL integration tests including ignored Docker tests, worker telemetry conformance, migration checks, and a generated worker fixture when shared APIs or templates changed. Demonstrate one real product worker slice on `baukit-jobs` before proposing more platform abstractions; product integration workers should migrate onto these primitives rather than preserve a second queue. Run
+`baukit check data-inventory patterns architecture maintenance` before the gate. An inbox or delivery table whose
+rows expire needs a purge in the maintenance run.

@@ -34,6 +34,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from gate_admission import Admission, admission_error, admission_limits
+from gate_compiler import (
+    DEFAULT_NEXTEST_THREADS,
+    choose_wrapper,
+    compiler_settings_error,
+    nextest_threads,
+)
 from gate_counts import allow_empty_error, read_counts, uncounted_steps
 from gate_disk import disk_error
 from gate_host import HostSampler
@@ -179,6 +185,7 @@ class RunContext:
     log_directory: Path
     environment: dict[str, str]
     worker_caps: dict[str, int] = field(default_factory=dict)
+    nextest_threads: int = DEFAULT_NEXTEST_THREADS
     cached: CachedRun = field(default_factory=CachedRun)
     costs: dict[str, StepCost] = field(default_factory=dict)
     jobserver_jobs: int = 0
@@ -1324,8 +1331,8 @@ class Runner:
         admitted = self.admission.admit(announce, reserve)
         if admitted.forced:
             print(
-                f"gate: [{lane}] {step.name} starts after the {admitted.waited:.0f} s maximum "
-                f"admission wait although the host is over its limits: {admitted.forced}",
+                f"gate: [{lane}] {step.name} starts after {admitted.waited:.0f} s, past the "
+                f"maximum admission wait, although the host is over its limits: {admitted.forced}",
                 flush=True,
             )
         elif admitted.waited >= 1:
@@ -1352,7 +1359,12 @@ class Runner:
         asked = time.monotonic()
         cores, drawn = self.cores_for(step)
         environment = held_environment(self.environment, waits)
-        worker_environment(environment, self.workers(step, cores), self.worker_caps)
+        worker_environment(
+            environment,
+            self.workers(step, cores),
+            self.worker_caps,
+            self.context.nextest_threads,
+        )
         if self.context.jobserver_jobs:
             environment[JOBSERVER_JOBS_VARIABLE] = str(self.context.jobserver_jobs)
         self.note_grant(step, cores, waits, environment)
@@ -1634,32 +1646,16 @@ def print_plan(
         print(f"gate:   {item.step.lane}/{item.step.name} ({item.reason})")
 
 
-def cache_environment(environment: dict[str, str]) -> list[str]:
+def cache_environment(environment: dict[str, str], wrapper_line: str) -> list[str]:
     home = Path.home()
     environment.setdefault("CARGO_HOME", str(home / ".cargo"))
     environment.setdefault("GRADLE_USER_HOME", str(home / ".gradle"))
     lines = [
         f"CARGO_HOME {environment['CARGO_HOME']}",
         f"GRADLE_USER_HOME {environment['GRADLE_USER_HOME']}",
+        wrapper_line,
     ]
-    lines.append(rustc_wrapper_line(environment))
     return [f"cache: {line}" for line in lines]
-
-
-WRAPPER_CACHE_DIRS = {"sccache": ("SCCACHE_DIR", "sccache"), "kache": ("KACHE_CACHE_DIR", "kache")}
-
-
-def rustc_wrapper_line(environment: dict[str, str]) -> str:
-    wrapper = environment.setdefault("RUSTC_WRAPPER", "")
-    if not wrapper:
-        return "rustc wrapper none (set RUSTC_WRAPPER to use a compiler cache)"
-    known = WRAPPER_CACHE_DIRS.get(Path(wrapper).name)
-    if known is None:
-        return f"rustc wrapper {wrapper}"
-    variable, folder = known
-    cache_home = Path(environment.get("XDG_CACHE_HOME") or Path.home() / ".cache")
-    cache_dir = environment.get(variable) or str(cache_home / folder)
-    return f"rustc wrapper {wrapper}, cache dir {cache_dir}"
 
 
 WORKER_VARIABLES = (
@@ -1672,6 +1668,7 @@ WORKER_VARIABLES = (
     "BAUKIT_QA_GRADLE_WORKERS",
     "BAUKIT_QA_NATIVE_JOBS",
 )
+NEXTEST_THREADS_VARIABLE = "NEXTEST_TEST_THREADS"
 DEFAULT_WORKER_CAPS = {"E2E_WORKERS": 8}
 
 
@@ -1705,11 +1702,16 @@ def emulator_grant_environment(
 
 
 def worker_environment(
-    environment: dict[str, str], workers: int, caps: dict[str, int] | None = None
+    environment: dict[str, str],
+    workers: int,
+    caps: dict[str, int] | None = None,
+    nextest: int = DEFAULT_NEXTEST_THREADS,
 ) -> None:
+    """Give every tool the step's worker cores, and nextest its own thread count."""
     caps = DEFAULT_WORKER_CAPS | (caps or {})
     for name in WORKER_VARIABLES:
-        environment[name] = str(max(1, min(workers, caps.get(name, workers))))
+        wanted = nextest if name == NEXTEST_THREADS_VARIABLE else workers
+        environment[name] = str(max(1, min(wanted, caps.get(name, wanted))))
 
 
 def rust_packages(
@@ -1749,6 +1751,14 @@ def rust_packages(
     return "rust packages: " + (", ".join(packages) if packages else "all")
 
 
+def step_nextest_threads(settings: dict) -> int:
+    return nextest_threads(settings, total_memory_mb(), worker_memory_mb())
+
+
+def worker_memory_mb() -> int:
+    return int(os.environ.get("BAUKIT_GATE_WORKER_MEMORY_MB", DEFAULT_WORKER_MEMORY_MB))
+
+
 def worker_budget(
     planned: list[PlannedStep],
     light: frozenset[str],
@@ -1759,11 +1769,10 @@ def worker_budget(
     cores = int(os.environ.get("BAUKIT_GATE_CORES") or os.cpu_count() or 1)
     pool = CorePool.from_environment(os.environ, max(1, cores))
     lanes = heavy_lanes(planned, light)
-    worker_memory = int(os.environ.get("BAUKIT_GATE_WORKER_MEMORY_MB", DEFAULT_WORKER_MEMORY_MB))
     budget = CoreBudget(
         cores,
         total_memory_mb(),
-        worker_memory,
+        worker_memory_mb(),
         EmulatorReserve(
             emulator_cores(settings, environment), emulator_steps(settings, environment)
         ),
@@ -1775,7 +1784,9 @@ def worker_budget(
     if pool is not None:
         extras.append(f"cores: {budget.cores} slots shared through {pool.directory}")
     workers = budget.share(len(lanes))
-    worker_environment(environment, workers, worker_caps(settings))
+    threads = step_nextest_threads(settings)
+    worker_environment(environment, workers, worker_caps(settings), threads)
+    extras.append(f"workers: nextest runs {environment[NEXTEST_THREADS_VARIABLE]} tests at once")
     extras.append(
         f"workers: {cores} cores across {len(lanes)} lanes "
         f"({', '.join(lanes) or 'none'}): {workers} per lane"
@@ -2200,6 +2211,7 @@ def run_command(arguments: argparse.Namespace) -> int:
         or fast_lane_wait_error(steps, resource_map(settings))
         or waits_for_error(steps, settings)
         or worker_caps_error(settings)
+        or compiler_settings_error(settings)
         or min_cores_error(settings, steps)
         or max_cores_error(settings, steps)
         or step_costs_error(settings, {step.name for step in steps}, set(light))
@@ -2223,9 +2235,10 @@ def run_command(arguments: argparse.Namespace) -> int:
     environment = run_environment(mode, arguments.affected, selection)
     packages = rust_packages(arguments.cargo_workspace, mode, selection, changed, environment)
     extras = [f"skipped {line}" for line in skipped] + ([packages] if packages else [])
+    wrapper_line = choose_wrapper(environment, settings, arguments.no_compiler_cache)
     cached, running = result_cache(arguments, planned, settings, environment, extras)
     budget = worker_budget(running, light, settings, environment, extras)
-    extras.extend(cache_environment(environment))
+    extras.extend(cache_environment(environment, wrapper_line))
     sharing = host_sharing(running, settings, environment, extras, Path(arguments.log_dir))
     print_plan(mode, arguments.affected, selection, mark_cached(planned, cached), extras)
     if (stop := plan_or_disk_exit(arguments.plan, settings, running, environment)) is not None:
@@ -2240,6 +2253,7 @@ def run_command(arguments: argparse.Namespace) -> int:
                 log_directory,
                 environment,
                 worker_caps(settings),
+                step_nextest_threads(settings),
                 cached,
                 step_costs(settings),
                 jobs,
@@ -2297,6 +2311,7 @@ def main(argv: list[str]) -> int:
     run.add_argument("--cargo-workspace")
     run.add_argument("--plan", action="store_true")
     run.add_argument("--no-cache", action="store_true")
+    run.add_argument("--no-compiler-cache", action="store_true")
     specs = commands.add_parser("check-specs")
     specs.add_argument("directory")
     arguments = parser.parse_args(argv)

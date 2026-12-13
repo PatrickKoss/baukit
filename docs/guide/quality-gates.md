@@ -120,6 +120,9 @@ defaults.
   prints each skipped step with the reason. Run the release tier before a tag.
 - `[quality.gate_budget_minutes]` sets the `full` and `affected` budgets. Going over prints a
   warning.
+- `[gate] compiler-cache = true` builds Rust through kache when it is installed.
+  `--no-compiler-cache` runs the gate without it, for a nightly run that a wrong cache hit cannot
+  pass. `[gate] nextest-threads` sets how many Rust tests run at once, 8 by default.
 - `[gate.worker-caps]` caps a worker variable. `E2E_WORKERS` is capped at 8 without an entry.
 - `quality.light` marks lanes that take no core share. `[quality.resources]` and its shared
   and creator variants lock host resources across concurrent gates when `BAUKIT_GATE_LOCK_DIR`
@@ -209,12 +212,19 @@ statements, the changelog, `docs/architecture.md` and the `docs/README.md` index
 finished plans, audits, upgrade and adoption trackers, catalogs that state counts, hand-written REST
 references and agent session notes.
 
-A plan lives in `docs/plans/<slug>.md` while it has open items. Outside that directory, a file whose
-name has the word `plan` fails when it holds a checklist item. A feature guide named after a plan
-the product makes, such as a weekly plan, has no checklist and passes. Inside `docs/plans/`, the
-rule fails once every item is `[x]` or `[-]`, so the plan is deleted when it stops being a working
-document. The
-[rule table](cli.md#rules) lists every failure and the [`[docs]` waivers](cli.md#docs-waivers).
+A plan lives in `docs/plans/<slug>.md` while it has open items. It links an issue and has an end date at most
+60 days away, and no code reads it, so deleting it breaks nothing. The rule fails when the date passes and once
+every item is `[x]` or `[-]`. Everywhere else the rule finds trackers by name, by folder and by what they hold,
+such as a status column or a list of commit hashes. [Product docs](cli.md#product-docs) lists every failure,
+and [docs waivers](cli.md#docs-waivers) shows how to accept one.
+
+`docs_policy = "enforce"` under `[quality]` in `baukit.toml` adds the rule to the gate's `baukit-check` step and
+to CI. `baukit new` sets it. A product without the key keeps its gate, so clean up first and then turn it on:
+
+```sh
+baukit check docs
+```
+
 
 The pairing of alerts and runbooks is not part of this rule. The strict gate's `metric-names` step
 runs `check-metric-names.py --runbooks docs/runbooks --require-used`, which fails on an alert

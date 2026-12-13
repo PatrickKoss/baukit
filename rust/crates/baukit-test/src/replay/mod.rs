@@ -3,8 +3,10 @@
 //! [`load`] reads one cassette and refuses an unknown format or a cassette
 //! redacted with another key, so an old cassette fails clearly instead of
 //! replaying wrong. [`run`] sends the recorded request to an app built with
-//! the cassette's egress answers and a clock pinned to the recorded time, and
-//! compares the response by status and redacted body hash.
+//! the cassette's egress answers and recorded clock readings, and compares the
+//! response by status and redacted body hash.
+
+mod clock;
 
 use std::{convert::Infallible, io, path::Path};
 
@@ -14,17 +16,17 @@ use axum::{
     http::{HeaderName, HeaderValue, Method, header},
     response::Response,
 };
+use baukit_core::capture::RecordingHandle;
 use baukit_egress::{CassetteTransport, EgressTransport};
 use baukit_http::capture::REDACTED;
 use tower::{Service, ServiceExt as _};
-
-use crate::SimClock;
 
 pub use baukit_core::capture::{
     CASSETTE_FORMAT, CapturedBody, Cassette, CassetteEntry, CassetteError, CassetteHeader,
     Exchange, JobSnapshot,
 };
 pub use baukit_http::capture::Redactor;
+pub use clock::ReplayClock;
 
 /// Why a cassette could not be loaded.
 #[derive(Debug, thiserror::Error)]
@@ -66,14 +68,13 @@ pub enum RunError {
     ResponseBody(#[source] axum::Error),
 }
 
-/// What the app gets to run against: the cassette's egress answers and a clock
-/// pinned to the recorded time.
+/// What the app gets to run against: the cassette's egress answers and clock readings.
 #[derive(Clone, Debug)]
 pub struct ReplaySetup {
     /// Give this to every `GuardedClient` with `with_transport`.
     pub transport: EgressTransport,
-    /// Starts at the cassette's `recorded_at`.
-    pub clock: SimClock,
+    /// Give this to the app where the captured app had its `CapturedClock`.
+    pub clock: ReplayClock,
 }
 
 /// The recorded and the replayed response, compared.
@@ -125,9 +126,10 @@ where
     let transport = CassetteTransport::from_cassette(cassette);
     let app = build(ReplaySetup {
         transport: EgressTransport::Cassette(transport.clone()),
-        clock: SimClock::starting_at(cassette.header.recorded_at),
+        clock: ReplayClock::new(&cassette.header),
     });
-    let Ok(response) = app.oneshot(request).await;
+    let Ok(response) =
+        baukit_core::capture::scope(RecordingHandle::default(), app.oneshot(request)).await;
     let replayed_status = response.status().as_u16();
     let body = to_bytes(response.into_body(), usize::MAX)
         .await

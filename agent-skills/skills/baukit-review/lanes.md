@@ -65,8 +65,8 @@ Hand-rolled code where a baukit crate or package already does the job.
 
 ## docs
 
-- `baukit check docs` output in a product: unindexed docs, ADR format, finished plans and plans outside
-  `docs/plans/`, trackers, home directory paths. It skips a repo without `baukit.toml`, such as baukit itself,
+- `baukit check docs` output in a product: unindexed docs, ADR format, plans without an issue or an end date,
+  trackers and status logs, stale baukit versions, long files, home directory paths. It skips a repo without `baukit.toml`, such as baukit itself,
   where `scripts/test_docs_inventory.py` covers the docs. Check by hand that every alert has a runbook.
 - The README and guide pages describe what the scope changed. Commands named in docs exist.
 

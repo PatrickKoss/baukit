@@ -10,6 +10,79 @@ Keep domain logic in `backend/crates/snapshot-app-domain`, boundary traits in po
 
 Run `make check` after changes. Run `make openapi` and commit `backend/openapi.json` when the API contract changes. Never run migrations from API startup; use `make migrate`.
 
+=== 1650 .agents/skills/baukit-code-conformance/references/typescript.md
+# TypeScript fixes
+
+## `@typescript-eslint/strict-boolean-expressions`
+
+```ts
+// before
+if (user.name) render(user.name);
+if (items.length) flush(items);
+// after
+if (user.name !== undefined && user.name !== '') render(user.name);
+if (items.length > 0) flush(items);
+```
+
+## `max-params` (4)
+
+```ts
+// before
+export function schedule(id: string, at: Date, tz: string, repeat: boolean, label: string): Job {
+// after
+export interface ScheduleRequest {
+  id: string;
+  at: Date;
+  timeZone: string;
+  repeat: boolean;
+  label: string;
+}
+export function schedule(request: ScheduleRequest): Job {
+```
+
+## `max-depth` (4) and `complexity` (15)
+
+Return early and extract the inner loop body.
+
+```ts
+// before
+for (const row of rows) {
+  if (row.active) {
+    if (row.owner === owner) {
+      if (row.items.length > 0) {
+        for (const item of row.items) { /* ... */ }
+      }
+    }
+  }
+}
+// after
+for (const row of rows.filter((candidate) => isOwnedActive(candidate, owner))) {
+  applyItems(row.items);
+}
+```
+
+## `consistent-type-assertions` and `ts-double-cast`
+
+```ts
+// before
+const body = (await response.json()) as unknown as Session;
+// after
+const body: unknown = await response.json();
+if (!isSession(body)) throw new ApiContractError('session');
+```
+
+`isSession` is built from `@baukit/type-guards` combinators. Object literal assertions such as
+`{} as Settings` become `const settings: Settings = { ... }` or `{ ... } satisfies Settings`.
+
+## `explicit-module-boundary-types`
+
+```ts
+// before
+export function formatAmount(cents: number, currency: string) {
+// after
+export function formatAmount(cents: number, currency: string): string {
+```
+
 === 1551 .agents/skills/baukit-correct/sources.md
 # Where corrections live
 
@@ -55,7 +128,7 @@ real mistake that step 4 of the skill replays.
 
 Agent transcripts, chat exports and memory files. They hold private data and do not name a fix.
 
-=== 3364 .agents/skills/baukit-docs/examples.md
+=== 3475 .agents/skills/baukit-docs/examples.md
 # What good looks like
 
 One short example per doc type. Copy the shape, not the words.
@@ -126,6 +199,9 @@ None.
 ```markdown
 # Offline attachments
 
+Issue: https://github.com/example/notes/issues/41
+End: 2026-02-28
+
 Goal: attachments open offline on mobile.
 
 - [x] Store attachment blobs in Expo SQLite, keyed by owner.
@@ -133,7 +209,7 @@ Goal: attachments open offline on mobile.
 - [-] Web support. Dropped: the web app stays online-only (ADR 0006).
 ```
 
-Delete it when the last `[ ]` turns into `[x]` or `[-]`.
+The end date is at most 60 days away. Delete the plan when the last `[ ]` turns into `[x]` or `[-]`.
 
 ## Runbook in `docs/runbooks/<alert-slug>.md`
 
@@ -311,6 +387,133 @@ another review round.
 - Never mark a finding fixed because the agent says so. The evidence command decides.
 - A finding the agent disputes goes to the refuter brief of `baukit-review` again, not straight to `[-]`.
 
+=== 3850 .agents/skills/baukit-flags/SKILL.md
+---
+name: baukit-flags
+description: Add a feature flag to a Baukit product, flip a kill switch or release flag through flagd, and delete a flag at its expiry, keeping `flags.toml`, the generated code and `baukit check flags` in step. Use when someone wants to ship code dark, turn a feature off in an incident, run an experiment behind a flag, or when `baukit check flags` reports an expired, unused or undeclared flag.
+---
+
+# Work with feature flags
+
+Read `docs/guide/feature-flags.md` in the Baukit checkout the product pins first. Flags live in `flags.toml` at the product root; everything else is generated from it.
+
+## Arguments
+
+Read them from `$ARGUMENTS` (Claude Code passes the text after `/baukit-flags`; in Codex, take them from the request).
+
+| Argument | Default | Meaning |
+|---|---|---|
+| action | none | `add <key>`, `flip <key> <value>` or `delete <key>`. |
+| `--kind KIND` | `release` | For `add`: `release`, `ops-killswitch`, `experiment` or `permission`. |
+
+## Add a flag
+
+1. Pick the kind. `release` hides unfinished code and goes away after launch. `ops-killswitch` turns a working feature off in an incident and stays. `experiment` compares variants and ends. `permission` gates a feature by plan or role and stays.
+2. Add a `[[flag]]` entry: `key`, `type`, `default`, `owner`, `kind`, `description`, and for `release` and `experiment` an `expires` date at most three months out. The `default` is what users get when flagd is down, so make it the safe value: off for a new feature, on for a kill switch.
+3. Run `baukit generate flags` and commit the generated files with `flags.toml`.
+4. Read the flag through the generated constant: `flags.flag(flags::NEW_CHECKOUT, &context).await.value` in Rust, `useFlag('new-checkout', FLAG_DEFAULTS['new-checkout'])` in React. Evaluate once per request or screen and pass the value down; do not read the same flag in many layers.
+5. Test both values. In Rust, build `Flags::Static(StaticFlags::new().with_value("new-checkout", true))` and the default; in TypeScript, `createFlagStore` with each value. A flag with only the on path tested hides a broken off path, which is the one an incident needs.
+6. Run `baukit check flags`.
+
+Never put a flag value, or a user attribute used for targeting, in browser storage. The evaluation context goes to flagd only, in the cluster.
+
+## Flip a flag
+
+Follow `docs/guide/feature-flag-flip.md` in the Baukit checkout:
+
+1. Change `value`, never `default`, in `flags.toml`.
+2. Run `baukit generate flags` and commit.
+3. Roll the regenerated flagd file out as the environment's `flags.config`. Through Git by default; in an incident a person may edit the `<release>-flagd` ConfigMap first and land the same change in Git right after.
+4. Check `baukit_feature_flag_evaluations_total` for the new variant. A `reason` of `ERROR` means the services do not reach flagd and serve the default.
+
+An agent proposes the ConfigMap edit; a person runs it.
+
+## Delete a flag at expiry
+
+`baukit check flags` fails once a `release` flag passes its `expires` date, and notes it for other kinds.
+
+1. Decide the outcome with the owner: keep the new path (usual), or keep the old one.
+2. Remove the losing branch and the flag read from the code, in Rust and TypeScript. Remove the tests of the losing path, keep those of the winner.
+3. Remove the `[[flag]]` entry and run `baukit generate flags`.
+4. Run `baukit check flags`; it fails on any read of the key that is left.
+5. Roll out the new `flags.config` after the code that no longer reads the flag is live, never before: an old pod still reading the key would get its default.
+
+Moving `expires` instead is a decision for the owner, with a reason in the commit message.
+
+## Verify
+
+- `baukit generate flags --check` and `baukit check flags` pass.
+- Both values of every new flag have a test.
+- The product's gate passes.
+
+=== 2764 .agents/skills/baukit-localization/SKILL.md
+---
+name: baukit-localization
+description: Add, extend, or review localization in a Baukit web or native product while preserving safe preference resolution, local-first persistence, Metro resource loading, catalog parity, backend-code coverage, accessible document language, and localized formatting. Use when adding locales, translating catalogs or stable API/reason codes, changing language settings, or diagnosing locale fallback and persistence behavior.
+---
+
+# Localize a Baukit product
+
+Read `<baukit>/docs/platform/localization-contract.md` before changing product code. Keep the product's localization library, languages, copy, namespace layout, settings schema, and UI product-owned.
+
+## Inventory the contract surface
+
+1. Find the locale preference type, device/browser resolution, bootstrap resources, persistence setting, sync DTO, web root, Metro resource registry, formatter helpers, catalog IDs, and backend-emitted code sets.
+2. Define the supported locale allowlist and English fallback. Normalize only `system` or allowlisted tags; test hostile non-string and path-like input.
+3. Resolve regional tags to an exact supported tag or supported base language without constructing dynamic resource paths.
+
+## Implement one locale end to end
+
+1. Add literal static imports for every Metro namespace.
+2. Match English's complete recursive key set for ordinary namespaces. For domain catalogs, match the immutable ID set instead of translating English names.
+3. Cover every stable API error, warning, and recommendation reason code with non-empty localized text.
+4. Route dates, numbers, currencies, relative time, and units through locale-aware formatters.
+5. Set `document.documentElement.lang` on web whenever the resolved locale changes.
+6. Persist the preference to the active local identity partition before enqueueing its backward-compatible optional sync field. Roll visible state/resources back if persistence fails.
+
+For `@baukit/api-runtime` errors, use `ApiError.code` and structured `ApiError.details` as the localization input. Use `ApiError.message` only as safe fallback text; never parse it or treat it as a stable key.
+
+## Verify
+
+Add focused tests for preference normalization, exact/base regional resolution, English per-key fallback, bootstrap copy, key-set and immutable-ID parity, emitted-code coverage, web `lang`, static Metro resources, formatting, persistence rollback, and no sync enqueue on failed persistence. Run at least one non-English E2E path through cold start, selection, restart, a coded backend error, and localized formatting.
+
+Run the product's required format, typecheck, lint, unit, and E2E commands. Do not add a shared localization runtime or copy another product's languages, copy, IDs, or settings schema.
+
+=== 2940 .agents/skills/baukit-mirrored-domain-logic/SKILL.md
+---
+name: baukit-mirrored-domain-logic
+description: Add, change, or review deterministic product domain logic implemented in both Rust and TypeScript using one versioned JSON fixture corpus as the executable contract. Use when offline clients and servers must make identical decisions, when parity drifts between languages, or when stable reason, warning, or validation codes cross generated API clients.
+---
+
+# Mirror domain logic across Rust and TypeScript
+
+Read `<baukit>/docs/platform/mirrored-domain-logic.md`. Mirror only deterministic rules that must run offline and server-side; keep algorithms, thresholds, schemas, codes, and fixtures in the product.
+
+## Establish the fixture contract
+
+1. Put one committed, versioned JSON corpus at a neutral path consumed directly by both test suites.
+2. Give every case a diagnostic name, canonical input, and exact expected output. Include invalid input, boundaries on both sides, every branch/code, ordering and tie cases.
+3. Specify timestamps/time zones, decimal and rounding behavior, integer range, `null` versus absence, enum strings, duplicate handling, list order, and tie-breakers.
+4. Emit stable machine codes plus structured parameters. Keep English explanation text out of the equality contract.
+
+## Implement and gate both sides
+
+Call the production Rust and TypeScript functions from their fixture tests. Assert the supported schema/algorithm version, contract constants, and complete serialized output. Do not maintain separate expected-output copies or weaken one harness with language-specific normalization.
+
+Add the fixture to both required CI jobs. Before fixing a parity bug, add a shared regression case that fails both implementations as applicable. If constants/types are generated, regenerate deterministically and add a drift check.
+
+Generated clients may transport typed inputs, outputs, stable codes, and parameters. They must not reimplement or own the rules; the server stays authoritative for persisted outcomes.
+
+## Cover sequences with a model
+
+A fixture corpus pins single decisions. When the rule keeps state across calls (a quota, a sync cursor, a session family), the two implementations can agree on every fixture and still diverge after a sequence. Write a reference model once with the `baukit-model-based-testing` skill and run it in both languages: `proptest-state-machine` in Rust, `fc.commands` with `fc.asyncModelRun` in TypeScript. Turn each shrunk failing sequence into a shared fixture case.
+
+## Verify
+
+Run both languages' format, lint, type/check, and test commands. Deliberately perturb one Rust result and one TypeScript result during test development to prove each required suite fails against the same case, then restore them. Confirm localized clients map codes outside the domain implementation.
+
+Do not extract a Baukit rules engine, copy product fixtures into Baukit, or mirror logic that has no offline/client execution requirement.
+
 === 2949 .agents/skills/baukit-orchestrate/brief-common.md
 # Common brief template
 
@@ -452,10 +655,13 @@ the file, the line and what done looks like.
 - [ ] Docs and changelog describe what changed, in the repo's style.
 - [ ] Nothing private (internal repo names, hosts, local paths) in a public repo.
 
-=== 2223 .agents/skills/baukit-plan/plan-template.md
+=== 2312 .agents/skills/baukit-plan/plan-template.md
 # <Title>: <what the plan ends in>
 
 Status: draft, <YYYY-MM-DD>. Base: `<branch>` at `<short sha>`. Integration branch: `task/<slug>`.
+
+Issue: <https://github.com/owner/repo/issues/N>
+End: <YYYY-MM-DD, at most 60 days away>
 
 Status markers: `[ ]` open, `[~]` in progress (agent name), `[x]` done and verified by the orchestrator,
 `[-]` dropped (reason in the Log).
@@ -613,6 +819,56 @@ One of:
 Add a better evidence or acceptance command if the given one is weak.
 ```
 
+=== 3610 .agents/skills/qa/references/native-mobile.md
+# Native mobile QA
+
+Use the application's native release build when the audit covers Android or iOS. A responsive browser viewport does not exercise native navigation, storage, permissions, keyboards, safe areas, deep links, or accessibility services.
+
+## Prefer repository targets
+
+Inspect the repository's Makefile and mobile documentation first. In a Baukit-generated product, use the platform-specific targets from the repository root:
+
+```sh
+make qa-android
+make e2e-android-live
+make qa-android-down
+
+make qa-ios
+make e2e-ios-live
+make qa-ios-down
+```
+
+`qa-android` and `qa-ios` leave the device and disposable services running for exploratory work. `e2e-android-live` and `e2e-ios-live` run the repository's Maestro flows against that device. Use `e2e-android` or `e2e-ios` when one automated run with cleanup is enough. Mobile-only products expose the targets through `make -C mobile`.
+
+Do not replace project targets with ad hoc Expo commands unless the targets are broken or absent. They encode the expected build type, service ports, package identifiers, native configuration, test accounts, and cleanup behavior.
+
+## Platform requirements
+
+Android emulator testing works on Linux and macOS when hardware virtualization, Java, and the Android SDK are available. Baukit's setup target installs its pinned SDK components and creates a dedicated QA AVD.
+
+The default is a stock `pixel_6` AVD with no `config.ini` edits. Set `BAUKIT_QA_AVD_CONFIG` to whitespace-separated `key=value` overrides, such as `hw.ramSize=4096 hw.cpu.ncore=4`, if the host needs custom settings.
+
+iOS Simulator testing requires macOS, Xcode, an installed iOS Simulator runtime, CocoaPods, and Node.js with Corepack. It does not require EAS. A local Simulator build is free apart from the Mac and developer time. Do not report iOS as passed when the audit ran only on Linux, Android, Expo web, or a browser's mobile viewport.
+
+Maestro must be installed for automated flows. The interactive targets still support manual testing without it.
+
+## Test sequence
+
+1. Record the host OS, Xcode or Android API version, simulator or emulator model, app build type, and commit.
+2. Start the platform environment and run the existing Maestro smoke flow before exploratory work. Treat a failed baseline as a finding or blocker, not as skipped coverage.
+3. Exercise platform Back behavior, app termination and relaunch, direct deep links, offline transitions, permission denial, keyboard avoidance, safe areas, rotation where supported, and persistence.
+4. Repeat critical workflows after a cold launch. Check both the UI result and stored or server state.
+5. Capture screenshots and platform logs for findings. Keep generated artifacts out of version control unless the user asks to commit them.
+6. Stop the platform environment when the audit ends. Confirm that the target did not stop an unrelated emulator or remove normal development data.
+
+The generated release build embeds its JavaScript, so Metro is not part of the result. Do not leave Metro running and assume the installed app is using it.
+
+## Accessibility limits
+
+Use TalkBack on Android and VoiceOver on iOS for important workflows when the environment supports them. Verify spoken names, traversal order, focus after navigation and overlays, announcements, adjustable controls, and keyboard or switch access where applicable.
+
+Simulator and emulator checks are useful, but they do not replace the project's physical-device release protocol. Record screen-reader checks on a simulator separately from physical-device evidence, and state the remaining gap in the audit report.
+
 === 32 .cargo/config.toml
 [net]
 git-fetch-with-cli = true
@@ -628,6 +884,79 @@ description: Work safely in the generated snapshot-app Baukit backend.
 Keep domain logic in `backend/crates/snapshot-app-domain`, boundary traits in ports, use cases in services, and concrete integrations in adapters. HTTP DTOs and Utoipa annotations belong in the API crate; process wiring belongs in the bin crate.
 
 Run `make check` after changes. Run `make openapi` and commit `backend/openapi.json` when the API contract changes. Never run migrations from API startup; use `make migrate`.
+
+=== 1650 .claude/skills/baukit-code-conformance/references/typescript.md
+# TypeScript fixes
+
+## `@typescript-eslint/strict-boolean-expressions`
+
+```ts
+// before
+if (user.name) render(user.name);
+if (items.length) flush(items);
+// after
+if (user.name !== undefined && user.name !== '') render(user.name);
+if (items.length > 0) flush(items);
+```
+
+## `max-params` (4)
+
+```ts
+// before
+export function schedule(id: string, at: Date, tz: string, repeat: boolean, label: string): Job {
+// after
+export interface ScheduleRequest {
+  id: string;
+  at: Date;
+  timeZone: string;
+  repeat: boolean;
+  label: string;
+}
+export function schedule(request: ScheduleRequest): Job {
+```
+
+## `max-depth` (4) and `complexity` (15)
+
+Return early and extract the inner loop body.
+
+```ts
+// before
+for (const row of rows) {
+  if (row.active) {
+    if (row.owner === owner) {
+      if (row.items.length > 0) {
+        for (const item of row.items) { /* ... */ }
+      }
+    }
+  }
+}
+// after
+for (const row of rows.filter((candidate) => isOwnedActive(candidate, owner))) {
+  applyItems(row.items);
+}
+```
+
+## `consistent-type-assertions` and `ts-double-cast`
+
+```ts
+// before
+const body = (await response.json()) as unknown as Session;
+// after
+const body: unknown = await response.json();
+if (!isSession(body)) throw new ApiContractError('session');
+```
+
+`isSession` is built from `@baukit/type-guards` combinators. Object literal assertions such as
+`{} as Settings` become `const settings: Settings = { ... }` or `{ ... } satisfies Settings`.
+
+## `explicit-module-boundary-types`
+
+```ts
+// before
+export function formatAmount(cents: number, currency: string) {
+// after
+export function formatAmount(cents: number, currency: string): string {
+```
 
 === 1551 .claude/skills/baukit-correct/sources.md
 # Where corrections live
@@ -674,7 +1003,7 @@ real mistake that step 4 of the skill replays.
 
 Agent transcripts, chat exports and memory files. They hold private data and do not name a fix.
 
-=== 3364 .claude/skills/baukit-docs/examples.md
+=== 3475 .claude/skills/baukit-docs/examples.md
 # What good looks like
 
 One short example per doc type. Copy the shape, not the words.
@@ -745,6 +1074,9 @@ None.
 ```markdown
 # Offline attachments
 
+Issue: https://github.com/example/notes/issues/41
+End: 2026-02-28
+
 Goal: attachments open offline on mobile.
 
 - [x] Store attachment blobs in Expo SQLite, keyed by owner.
@@ -752,7 +1084,7 @@ Goal: attachments open offline on mobile.
 - [-] Web support. Dropped: the web app stays online-only (ADR 0006).
 ```
 
-Delete it when the last `[ ]` turns into `[x]` or `[-]`.
+The end date is at most 60 days away. Delete the plan when the last `[ ]` turns into `[x]` or `[-]`.
 
 ## Runbook in `docs/runbooks/<alert-slug>.md`
 
@@ -930,6 +1262,133 @@ another review round.
 - Never mark a finding fixed because the agent says so. The evidence command decides.
 - A finding the agent disputes goes to the refuter brief of `baukit-review` again, not straight to `[-]`.
 
+=== 3850 .claude/skills/baukit-flags/SKILL.md
+---
+name: baukit-flags
+description: Add a feature flag to a Baukit product, flip a kill switch or release flag through flagd, and delete a flag at its expiry, keeping `flags.toml`, the generated code and `baukit check flags` in step. Use when someone wants to ship code dark, turn a feature off in an incident, run an experiment behind a flag, or when `baukit check flags` reports an expired, unused or undeclared flag.
+---
+
+# Work with feature flags
+
+Read `docs/guide/feature-flags.md` in the Baukit checkout the product pins first. Flags live in `flags.toml` at the product root; everything else is generated from it.
+
+## Arguments
+
+Read them from `$ARGUMENTS` (Claude Code passes the text after `/baukit-flags`; in Codex, take them from the request).
+
+| Argument | Default | Meaning |
+|---|---|---|
+| action | none | `add <key>`, `flip <key> <value>` or `delete <key>`. |
+| `--kind KIND` | `release` | For `add`: `release`, `ops-killswitch`, `experiment` or `permission`. |
+
+## Add a flag
+
+1. Pick the kind. `release` hides unfinished code and goes away after launch. `ops-killswitch` turns a working feature off in an incident and stays. `experiment` compares variants and ends. `permission` gates a feature by plan or role and stays.
+2. Add a `[[flag]]` entry: `key`, `type`, `default`, `owner`, `kind`, `description`, and for `release` and `experiment` an `expires` date at most three months out. The `default` is what users get when flagd is down, so make it the safe value: off for a new feature, on for a kill switch.
+3. Run `baukit generate flags` and commit the generated files with `flags.toml`.
+4. Read the flag through the generated constant: `flags.flag(flags::NEW_CHECKOUT, &context).await.value` in Rust, `useFlag('new-checkout', FLAG_DEFAULTS['new-checkout'])` in React. Evaluate once per request or screen and pass the value down; do not read the same flag in many layers.
+5. Test both values. In Rust, build `Flags::Static(StaticFlags::new().with_value("new-checkout", true))` and the default; in TypeScript, `createFlagStore` with each value. A flag with only the on path tested hides a broken off path, which is the one an incident needs.
+6. Run `baukit check flags`.
+
+Never put a flag value, or a user attribute used for targeting, in browser storage. The evaluation context goes to flagd only, in the cluster.
+
+## Flip a flag
+
+Follow `docs/guide/feature-flag-flip.md` in the Baukit checkout:
+
+1. Change `value`, never `default`, in `flags.toml`.
+2. Run `baukit generate flags` and commit.
+3. Roll the regenerated flagd file out as the environment's `flags.config`. Through Git by default; in an incident a person may edit the `<release>-flagd` ConfigMap first and land the same change in Git right after.
+4. Check `baukit_feature_flag_evaluations_total` for the new variant. A `reason` of `ERROR` means the services do not reach flagd and serve the default.
+
+An agent proposes the ConfigMap edit; a person runs it.
+
+## Delete a flag at expiry
+
+`baukit check flags` fails once a `release` flag passes its `expires` date, and notes it for other kinds.
+
+1. Decide the outcome with the owner: keep the new path (usual), or keep the old one.
+2. Remove the losing branch and the flag read from the code, in Rust and TypeScript. Remove the tests of the losing path, keep those of the winner.
+3. Remove the `[[flag]]` entry and run `baukit generate flags`.
+4. Run `baukit check flags`; it fails on any read of the key that is left.
+5. Roll out the new `flags.config` after the code that no longer reads the flag is live, never before: an old pod still reading the key would get its default.
+
+Moving `expires` instead is a decision for the owner, with a reason in the commit message.
+
+## Verify
+
+- `baukit generate flags --check` and `baukit check flags` pass.
+- Both values of every new flag have a test.
+- The product's gate passes.
+
+=== 2764 .claude/skills/baukit-localization/SKILL.md
+---
+name: baukit-localization
+description: Add, extend, or review localization in a Baukit web or native product while preserving safe preference resolution, local-first persistence, Metro resource loading, catalog parity, backend-code coverage, accessible document language, and localized formatting. Use when adding locales, translating catalogs or stable API/reason codes, changing language settings, or diagnosing locale fallback and persistence behavior.
+---
+
+# Localize a Baukit product
+
+Read `<baukit>/docs/platform/localization-contract.md` before changing product code. Keep the product's localization library, languages, copy, namespace layout, settings schema, and UI product-owned.
+
+## Inventory the contract surface
+
+1. Find the locale preference type, device/browser resolution, bootstrap resources, persistence setting, sync DTO, web root, Metro resource registry, formatter helpers, catalog IDs, and backend-emitted code sets.
+2. Define the supported locale allowlist and English fallback. Normalize only `system` or allowlisted tags; test hostile non-string and path-like input.
+3. Resolve regional tags to an exact supported tag or supported base language without constructing dynamic resource paths.
+
+## Implement one locale end to end
+
+1. Add literal static imports for every Metro namespace.
+2. Match English's complete recursive key set for ordinary namespaces. For domain catalogs, match the immutable ID set instead of translating English names.
+3. Cover every stable API error, warning, and recommendation reason code with non-empty localized text.
+4. Route dates, numbers, currencies, relative time, and units through locale-aware formatters.
+5. Set `document.documentElement.lang` on web whenever the resolved locale changes.
+6. Persist the preference to the active local identity partition before enqueueing its backward-compatible optional sync field. Roll visible state/resources back if persistence fails.
+
+For `@baukit/api-runtime` errors, use `ApiError.code` and structured `ApiError.details` as the localization input. Use `ApiError.message` only as safe fallback text; never parse it or treat it as a stable key.
+
+## Verify
+
+Add focused tests for preference normalization, exact/base regional resolution, English per-key fallback, bootstrap copy, key-set and immutable-ID parity, emitted-code coverage, web `lang`, static Metro resources, formatting, persistence rollback, and no sync enqueue on failed persistence. Run at least one non-English E2E path through cold start, selection, restart, a coded backend error, and localized formatting.
+
+Run the product's required format, typecheck, lint, unit, and E2E commands. Do not add a shared localization runtime or copy another product's languages, copy, IDs, or settings schema.
+
+=== 2940 .claude/skills/baukit-mirrored-domain-logic/SKILL.md
+---
+name: baukit-mirrored-domain-logic
+description: Add, change, or review deterministic product domain logic implemented in both Rust and TypeScript using one versioned JSON fixture corpus as the executable contract. Use when offline clients and servers must make identical decisions, when parity drifts between languages, or when stable reason, warning, or validation codes cross generated API clients.
+---
+
+# Mirror domain logic across Rust and TypeScript
+
+Read `<baukit>/docs/platform/mirrored-domain-logic.md`. Mirror only deterministic rules that must run offline and server-side; keep algorithms, thresholds, schemas, codes, and fixtures in the product.
+
+## Establish the fixture contract
+
+1. Put one committed, versioned JSON corpus at a neutral path consumed directly by both test suites.
+2. Give every case a diagnostic name, canonical input, and exact expected output. Include invalid input, boundaries on both sides, every branch/code, ordering and tie cases.
+3. Specify timestamps/time zones, decimal and rounding behavior, integer range, `null` versus absence, enum strings, duplicate handling, list order, and tie-breakers.
+4. Emit stable machine codes plus structured parameters. Keep English explanation text out of the equality contract.
+
+## Implement and gate both sides
+
+Call the production Rust and TypeScript functions from their fixture tests. Assert the supported schema/algorithm version, contract constants, and complete serialized output. Do not maintain separate expected-output copies or weaken one harness with language-specific normalization.
+
+Add the fixture to both required CI jobs. Before fixing a parity bug, add a shared regression case that fails both implementations as applicable. If constants/types are generated, regenerate deterministically and add a drift check.
+
+Generated clients may transport typed inputs, outputs, stable codes, and parameters. They must not reimplement or own the rules; the server stays authoritative for persisted outcomes.
+
+## Cover sequences with a model
+
+A fixture corpus pins single decisions. When the rule keeps state across calls (a quota, a sync cursor, a session family), the two implementations can agree on every fixture and still diverge after a sequence. Write a reference model once with the `baukit-model-based-testing` skill and run it in both languages: `proptest-state-machine` in Rust, `fc.commands` with `fc.asyncModelRun` in TypeScript. Turn each shrunk failing sequence into a shared fixture case.
+
+## Verify
+
+Run both languages' format, lint, type/check, and test commands. Deliberately perturb one Rust result and one TypeScript result during test development to prove each required suite fails against the same case, then restore them. Confirm localized clients map codes outside the domain implementation.
+
+Do not extract a Baukit rules engine, copy product fixtures into Baukit, or mirror logic that has no offline/client execution requirement.
+
 === 2949 .claude/skills/baukit-orchestrate/brief-common.md
 # Common brief template
 
@@ -1071,10 +1530,13 @@ the file, the line and what done looks like.
 - [ ] Docs and changelog describe what changed, in the repo's style.
 - [ ] Nothing private (internal repo names, hosts, local paths) in a public repo.
 
-=== 2223 .claude/skills/baukit-plan/plan-template.md
+=== 2312 .claude/skills/baukit-plan/plan-template.md
 # <Title>: <what the plan ends in>
 
 Status: draft, <YYYY-MM-DD>. Base: `<branch>` at `<short sha>`. Integration branch: `task/<slug>`.
+
+Issue: <https://github.com/owner/repo/issues/N>
+End: <YYYY-MM-DD, at most 60 days away>
 
 Status markers: `[ ]` open, `[~]` in progress (agent name), `[x]` done and verified by the orchestrator,
 `[-]` dropped (reason in the Log).
@@ -1232,6 +1694,56 @@ One of:
 Add a better evidence or acceptance command if the given one is weak.
 ```
 
+=== 3610 .claude/skills/qa/references/native-mobile.md
+# Native mobile QA
+
+Use the application's native release build when the audit covers Android or iOS. A responsive browser viewport does not exercise native navigation, storage, permissions, keyboards, safe areas, deep links, or accessibility services.
+
+## Prefer repository targets
+
+Inspect the repository's Makefile and mobile documentation first. In a Baukit-generated product, use the platform-specific targets from the repository root:
+
+```sh
+make qa-android
+make e2e-android-live
+make qa-android-down
+
+make qa-ios
+make e2e-ios-live
+make qa-ios-down
+```
+
+`qa-android` and `qa-ios` leave the device and disposable services running for exploratory work. `e2e-android-live` and `e2e-ios-live` run the repository's Maestro flows against that device. Use `e2e-android` or `e2e-ios` when one automated run with cleanup is enough. Mobile-only products expose the targets through `make -C mobile`.
+
+Do not replace project targets with ad hoc Expo commands unless the targets are broken or absent. They encode the expected build type, service ports, package identifiers, native configuration, test accounts, and cleanup behavior.
+
+## Platform requirements
+
+Android emulator testing works on Linux and macOS when hardware virtualization, Java, and the Android SDK are available. Baukit's setup target installs its pinned SDK components and creates a dedicated QA AVD.
+
+The default is a stock `pixel_6` AVD with no `config.ini` edits. Set `BAUKIT_QA_AVD_CONFIG` to whitespace-separated `key=value` overrides, such as `hw.ramSize=4096 hw.cpu.ncore=4`, if the host needs custom settings.
+
+iOS Simulator testing requires macOS, Xcode, an installed iOS Simulator runtime, CocoaPods, and Node.js with Corepack. It does not require EAS. A local Simulator build is free apart from the Mac and developer time. Do not report iOS as passed when the audit ran only on Linux, Android, Expo web, or a browser's mobile viewport.
+
+Maestro must be installed for automated flows. The interactive targets still support manual testing without it.
+
+## Test sequence
+
+1. Record the host OS, Xcode or Android API version, simulator or emulator model, app build type, and commit.
+2. Start the platform environment and run the existing Maestro smoke flow before exploratory work. Treat a failed baseline as a finding or blocker, not as skipped coverage.
+3. Exercise platform Back behavior, app termination and relaunch, direct deep links, offline transitions, permission denial, keyboard avoidance, safe areas, rotation where supported, and persistence.
+4. Repeat critical workflows after a cold launch. Check both the UI result and stored or server state.
+5. Capture screenshots and platform logs for findings. Keep generated artifacts out of version control unless the user asks to commit them.
+6. Stop the platform environment when the audit ends. Confirm that the target did not stop an unrelated emulator or remove normal development data.
+
+The generated release build embeds its JavaScript, so Metro is not part of the result. Do not leave Metro running and assume the installed app is using it.
+
+## Accessibility limits
+
+Use TalkBack on Android and VoiceOver on iOS for important workflows when the environment supports them. Verify spoken names, traversal order, focus after navigation and overlays, announcements, adjustable controls, and keyboard or switch access where applicable.
+
+Simulator and emulator checks are useful, but they do not replace the project's physical-device release protocol. Record screen-reader checks on a simulator separately from physical-device evidence, and state the remaining gap in the audit report.
+
 === 168 .dockerignore
 .git
 backend/target
@@ -1327,7 +1839,7 @@ jobs:
           install_args: aqua:sigstore/cosign
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: "1.100.0"
+          toolchain: "1.100.1"
       - name: Verify the testing images and pin them in production
         env:
           GITOPS_DEPLOY_KEY: ${{ secrets.GITOPS_DEPLOY_KEY }}
@@ -1377,7 +1889,7 @@ jobs:
           install_args: aqua:sigstore/cosign aqua:aquasecurity/trivy
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: "1.100.0"
+          toolchain: "1.100.1"
       - name: Build, push, sign, attest and pin the images
         env:
           COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
@@ -1510,20 +2022,20 @@ timeout_multiplier = 3.0
 # the unmutated run, which sets the timeout, with the tests of the mutated crate alone.
 additional_cargo_test_args = ["--workspace", "--run-ignored=all"]
 
-=== 178 backend/.config/nextest.toml
+=== 176 backend/.config/nextest.toml
 [[profile.default.overrides]]
-filter = 'binary(local_realm)'
+filter = 'test(/^local_realm::/)'
 priority = 100
 
 [[profile.default.overrides]]
-filter = 'binary(postgres_outage) | binary(conformance)'
+filter = 'test(/^(postgres_outage|conformance)::/)'
 priority = 50
 
 === 12 backend/.dockerignore
 target
 .git
 
-=== 3045 backend/Cargo.toml
+=== 3257 backend/Cargo.toml
 [workspace]
 resolver = "2"
 members = [
@@ -1630,11 +2142,27 @@ unnecessary_box_returns = "warn"
 rc_buffer = "warn"
 rc_mutex = "warn"
 
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.test]
+debug = false
+
+[profile.debugger]
+inherits = "dev"
+debug = "full"
+
+[profile.debugger.package."*"]
+debug = "full"
+
 === 2234 backend/Dockerfile
 # syntax=docker/dockerfile:1.29.0
 # Generated by Baukit. Edit backend.image in baukit.toml, then run baukit generate dockerfile.
 
-ARG RUST_IMAGE=rust:1.100.0-trixie@sha256:e19840879045c951c905d0eaa9887f3439c62000e429963371b376bac8d38c31
+ARG RUST_IMAGE=rust:1.100.1-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2
 ARG RUNTIME_IMAGE=gcr.io/distroless/cc-debian13:nonroot@sha256:cb87acc574abe719b6e5c547384defa2f7b1f24af9605d3f618cf852495d8be2
 
 FROM ${RUST_IMAGE} AS builder
@@ -1812,7 +2340,7 @@ fn export_error(error: PortableExportError) -> ApiError {
     ApiError::internal(error)
 }
 
-=== 3915 backend/crates/snapshot-app-bin/Cargo.toml
+=== 2452 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -1893,84 +2421,8 @@ path = "src/bin/purge.rs"
 
 
 [[test]]
-name = "config_loader"
-path = "../../tests/config_loader.rs"
-
-[[test]]
-name = "database_credentials"
-path = "../../tests/database_credentials.rs"
-
-[[test]]
-name = "composed"
-path = "../../tests/composed/main.rs"
-
-[[test]]
-name = "conformance"
-path = "../../tests/conformance.rs"
-
-[[test]]
-name = "openapi_drift"
-path = "../../tests/openapi_drift.rs"
-
-[[test]]
-name = "adapter_vs_fake"
-path = "../../tests/adapter_vs_fake.rs"
-
-[[test]]
-name = "simulation"
-path = "../../tests/simulation.rs"
-
-[[test]]
-name = "postgres_integration"
-path = "../../tests/postgres_integration.rs"
-
-[[test]]
-name = "postgres_outage"
-path = "../../tests/postgres_outage.rs"
-
-[[test]]
-name = "log_level_mount"
-path = "../../tests/log_level_mount.rs"
-
-[[test]]
-name = "auth_conformance"
-path = "../../tests/auth_conformance.rs"
-
-[[test]]
-name = "consent_conformance"
-path = "../../tests/consent_conformance.rs"
-
-[[test]]
-name = "data_keys"
-path = "../../tests/data_keys.rs"
-
-[[test]]
-name = "browser_session_erasure"
-path = "../../tests/browser_session_erasure.rs"
-
-[[test]]
-name = "subject_erasure"
-path = "../../tests/subject_erasure.rs"
-
-[[test]]
-name = "profile_erasure"
-path = "../../tests/profile_erasure.rs"
-
-[[test]]
-name = "identity_erasure_conformance"
-path = "../../tests/identity_erasure_conformance.rs"
-
-[[test]]
-name = "identity_readiness"
-path = "../../tests/identity_readiness.rs"
-
-[[test]]
-name = "provider_config"
-path = "../../tests/provider_config.rs"
-
-[[test]]
-name = "local_realm"
-path = "../../tests/local_realm.rs"
+name = "integration"
+path = "../../tests/main.rs"
 
 === 1606 backend/crates/snapshot-app-bin/src/bin/migrate.rs
 use std::{
@@ -3804,10 +4256,13 @@ CREATE INDEX IF NOT EXISTS erasure_operations_hash_key_idx
 CREATE INDEX IF NOT EXISTS erasure_fences_hash_key_idx
     ON erasure_fences (ring, key_version);
 
-=== 1628 backend/tests/browser_session_erasure.rs
-#[path = "support/browser_sessions.rs"]
-mod support;
+=== 195 backend/migrations/0026_identity_erasure_job_trigger.sql
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+CREATE OR REPLACE TRIGGER erasure_job_failed AFTER UPDATE OF status ON job_outbox
+    FOR EACH ROW EXECUTE FUNCTION erasure_job_failed();
 
+=== 1599 backend/tests/browser_session_erasure.rs
 use std::{error::Error, path::PathBuf};
 
 use baukit_erasure::ProductErasure as _;
@@ -3816,7 +4271,7 @@ use sqlx::PgPool;
 
 use snapshot_app_postgres::PostgresProfileErasure;
 
-use support::{insert_data_key, insert_session};
+use crate::support::browser_sessions::{insert_data_key, insert_session};
 
 const ERASED: &str = "erased-subject";
 const KEPT: &str = "kept-subject";
@@ -3869,7 +4324,7 @@ use std::{
 use axum::http::{Method, StatusCode};
 use baukit_auth::{IdentityVerifier, OidcConfig, OidcVerifier, Principal, VerificationError};
 
-use crate::support::{self, AUDIENCE, Quota};
+use super::support::{self, AUDIENCE, Quota};
 
 const ALLOWANCE: u64 = 3;
 const ATTEMPTS: usize = 20;
@@ -3943,7 +4398,7 @@ use std::{
 use axum::http::{Method, StatusCode};
 use serde_json::json;
 
-use crate::support::{self, Quota};
+use super::support::{self, Quota};
 
 const ROUTE: &str = "/telemetry/v1/logs";
 
@@ -3985,7 +4440,7 @@ async fn rejects_a_body_that_is_not_otlp_json() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-=== 2080 backend/tests/composed/layer_coverage.rs
+=== 2149 backend/tests/composed/layer_coverage.rs
 use std::{
     error::Error,
     net::{IpAddr, Ipv4Addr, SocketAddr},
@@ -3993,7 +4448,7 @@ use std::{
 
 use axum::http::StatusCode;
 
-use crate::support::{self, BODY_LIMIT, Quota};
+use super::support::{self, BODY_LIMIT, Quota};
 
 const PEER_PORT: u16 = 40_000;
 
@@ -4006,7 +4461,7 @@ fn peer(index: usize, salt: u8) -> Result<SocketAddr, Box<dyn Error>> {
     ))
 }
 
-/// G-03: every served route is limited, body-capped and carries the security headers.
+/// G-03: every served route is limited, body-capped, measured and carries the security headers.
 #[tokio::test]
 async fn every_route_is_limited_capped_and_hardened() -> Result<(), Box<dyn Error>> {
     let composed = support::compose(&Quota::ONE, None).await?;
@@ -4022,6 +4477,7 @@ async fn every_route_is_limited_capped_and_hardened() -> Result<(), Box<dyn Erro
             support::request(method.clone(), path, client, None, Vec::new())?,
         )
         .await?;
+        support::assert_finalized(&label, &first.headers);
         support::assert_security_headers(&label, &first.headers);
         let second = support::send(
             router,
@@ -4061,7 +4517,7 @@ use tokio::{
     net::{TcpListener, TcpSocket},
 };
 
-use crate::support::{self, Quota};
+use super::support::{self, Quota};
 
 const DRAIN: Duration = Duration::from_secs(1);
 const TOO_MANY_REQUESTS: u16 = 429;
@@ -4114,16 +4570,12 @@ async fn status_from(local: &str, server: SocketAddr) -> Result<u16, Box<dyn Err
     Ok(status.parse()?)
 }
 
-=== 243 backend/tests/composed/main.rs
+=== 133 backend/tests/composed/mod.rs
 mod auth_order;
 mod client_telemetry;
 mod layer_coverage;
 mod limiter_socket;
-#[path = "../support/openapi_responses.rs"]
-mod openapi_responses;
 mod operator_routes;
-#[path = "../support/ports.rs"]
-mod ports;
 mod router_proptest;
 mod support;
 
@@ -4140,7 +4592,7 @@ use axum::{
 use baukit_ops::keys_admin::ROTATE_KEYS_PATH;
 use baukit_ops::log_level::LOG_LEVEL_PATH;
 
-use crate::support::{self, Quota};
+use super::support::{self, Quota};
 
 const PEER: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 40_000);
 
@@ -4169,7 +4621,7 @@ use proptest::{
     test_runner::{Config, TestRunner},
 };
 
-use crate::support::{self, Quota};
+use super::support::{self, Quota};
 
 const CASES: u32 = 256;
 const METHODS: [Method; 7] = [
@@ -4362,6 +4814,31 @@ async fn local_realm_issues_workos_shaped_tokens_for_the_production_verifier()
     Ok(())
 }
 
+=== 509 backend/tests/main.rs
+//! The integration tests of this crate, linked into one program.
+
+mod adapter_vs_fake;
+mod auth_conformance;
+mod browser_session_erasure;
+mod composed;
+mod config_loader;
+mod conformance;
+mod consent_conformance;
+mod data_keys;
+mod database_credentials;
+mod identity_erasure_conformance;
+mod identity_readiness;
+mod local_realm;
+mod log_level_mount;
+mod openapi_drift;
+mod postgres_integration;
+mod postgres_outage;
+mod profile_erasure;
+mod provider_config;
+mod simulation;
+mod subject_erasure;
+mod support;
+
 === 546 backend/tests/openapi_drift.rs
 use snapshot_app_api::openapi_document;
 
@@ -4382,7 +4859,7 @@ fn openapi_names_are_camel_case() {
     baukit_test::assert_openapi_camel_case(&document, STANDARD_DEFINED_NAMES);
 }
 
-=== 2948 backend/tests/snapshots/config_loader__effective_changes.snap
+=== 2948 backend/tests/snapshots/integration__config_loader__effective_changes.snap
 ---
 source: tests/config_loader.rs
 expression: config.changes
@@ -4495,15 +4972,10 @@ Empty sections change the same as in local, except:
 + database.idle_timeout = 600s
 + refuses to start: database.url: must be set outside local, unless `allow_outside_local` gives a reason
 
-=== 3264 backend/tests/subject_erasure.rs
+=== 3207 backend/tests/subject_erasure.rs
 //! Seeds one account in every table the data inventory erases, deletes the account, and searches
 //! every column of the database for its subject and ids. A product that adds such a table adds a
 //! row to `seed`.
-
-#[path = "support/browser_sessions.rs"]
-mod browser_sessions;
-#[path = "support/erasure.rs"]
-mod erasure;
 
 use std::{error::Error, path::PathBuf, sync::Arc};
 
@@ -4514,6 +4986,8 @@ use baukit_erasure::PostgresErasureStore;
 use baukit_test::{SeededSubject, assert_subject_erased};
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
+
+use crate::support::{browser_sessions, erasure};
 
 use snapshot_app_bin::{audit_events, consent_store};
 use snapshot_app_domain::Item;
@@ -4800,6 +5274,16 @@ fn consent_outage() -> baukit_data_subject::consent::ConsentError {
         "forced outage in the test wiring",
     )))
 }
+
+=== 165 backend/tests/support/mod.rs
+pub mod browser_sessions;
+pub mod erasure;
+pub mod failing;
+pub mod openapi_responses;
+pub mod owner_scoping;
+pub mod permissions;
+pub mod ports;
+pub mod telemetry;
 
 === 3317 backend/tests/support/openapi_responses.rs
 use std::sync::Arc;
@@ -5141,6 +5625,38 @@ pub fn test_consent() -> Result<
     ))
 }
 
+=== 1160 backend/tests/support/telemetry.rs
+use std::{error::Error, sync::LazyLock};
+
+use baukit_runtime::{DeploymentEnvironment, ProcessKind, ServiceInfo, build_info};
+use baukit_telemetry::{PrometheusHandle, TelemetryBuilder};
+
+pub fn service_info() -> ServiceInfo {
+    ServiceInfo::new(
+        "snapshot-app",
+        ProcessKind::Api,
+        build_info!(),
+        DeploymentEnvironment::Local,
+    )
+}
+
+/// Telemetry installs process-global recorders, so every test in this binary shares one handle.
+static PROMETHEUS: LazyLock<Result<PrometheusHandle, String>> = LazyLock::new(|| {
+    TelemetryBuilder::new(service_info().telemetry_identity().clone())
+        .filter("off")
+        .init()
+        .map(|telemetry| telemetry.prometheus_handle().clone())
+        .map_err(|error| error.to_string())
+});
+
+pub fn prometheus_handle() -> Result<PrometheusHandle, Box<dyn Error>> {
+    Ok(PROMETHEUS.as_ref().map_err(Clone::clone)?.clone())
+}
+
+/// Tracing caches callsite interest process-wide while each capture is thread-local, so tests
+/// that capture install the global telemetry first and run one at a time.
+pub static CAPTURE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 === 1040 backend/tests/tool_drift.rs
 use baukit_mcp::tool_schema;
 use serde_json::Value;
@@ -5209,7 +5725,7 @@ metric-prefix = "snapshot_app_"
 # `baukit check runbooks`: every alert has a runbook here, and each runbook has a tagged triage block.
 runbooks = "docs/runbooks"
 
-=== 829 baukit.toml
+=== 853 baukit.toml
 schema_version = 1
 template_version = "0.44.0"
 
@@ -5223,6 +5739,7 @@ critical_paths = []
 webkit_repeats = 3
 full_stack_e2e = false
 openapi_compatibility = "off"
+docs_policy = "enforce"
 android_emulator_port = 5644
 android_emulators = 2
 
@@ -5941,13 +6458,13 @@ dataKeys:
 serviceMonitor:
   enabled: false
 
-=== 2990 docs/README.md
+=== 3044 docs/README.md
 # snapshot-app docs
 
 Every file under `docs/` is linked from this page or from an index it links to. `baukit check docs`
 fails on a doc that is not. Add a link here when you add a doc, and delete the doc when nobody
-needs it any more. Plans live in `docs/plans/<slug>.md` while they are open and go when they are
-done.
+needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, with an `Issue:` link and an
+`End: YYYY-MM-DD` line, and go when they are done.
 
 ## Operators
 
@@ -6733,7 +7250,7 @@ export default library({
   const STATE_PATTERN = /^ap1\.([dls])(?:\.([\dA-Fa-f]{6})\.([\dA-Fa-f]{6}))?\.[\da-f]{64,}$/u;
   const MODE_NAMES = { d: 'dark', l: 'light', s: 'system' };
   const DARK_MODE_CLASS = 'pf-v5-theme-dark';
-  const DARK_TEXT = '#0F172A';
+  const DARK_TEXT = '#000000';
   const LIGHT_TEXT = '#FFFFFF';
 
   function decodeClientData(value) {
@@ -6856,11 +7373,14 @@ styles=css/fixture.css
   }
 }
 
-=== 585 make/baukit.mk
+=== 708 make/baukit.mk
 # Baukit's make targets. Baukit owns this file and replaces it on upgrade, so product targets
 # belong in the Makefile that includes it. Point BAUKIT at another binary to override it, for
 # example `make architecture BAUKIT="cargo run --manifest-path ../baukit/cli/Cargo.toml --bin baukit --"`.
 BAUKIT ?= baukit
+
+# Runs cargo with the Rust version that mise.toml pins, also in a shell without mise.
+CARGO := sh scripts/rust-builder.sh
 
 .PHONY: architecture ui-explore
 
@@ -6873,7 +7393,7 @@ ui-explore: ; node web/scripts/ui-explore.mjs --time-limit $(UI_EXPLORE_TIME)
 === 569 mise.toml
 # Repository lint tools. CI installs the same versions with jdx/mise-action; run `mise install` locally.
 [tools]
-rust = { version = "1.100.0", components = "clippy,rustfmt" }
+rust = { version = "1.100.1", components = "clippy,rustfmt" }
 "aqua:rhysd/actionlint" = "1.7.12"
 "aqua:zizmorcore/zizmor" = "1.32.0"
 "aqua:gitleaks/gitleaks" = "8.30.1"
@@ -7538,7 +8058,7 @@ export default function DeleteProfileRoute(): ReactElement {
   );
 }
 
-=== 3491 mobile/app.config.ts
+=== 3534 mobile/app.config.ts
 import {
   type BuildVariant,
   buildVariantFrom,
@@ -7548,7 +8068,12 @@ import type { ConfigContext, ExpoConfig } from 'expo/config';
 
 import packageJson from './package.json';
 import privacyManifest from './privacy-manifest.json';
-import { MOBILE_OIDC_CLIENT_ID, OIDC_REDIRECT_PATH, PRODUCT_NAME } from './src/product.ts';
+import {
+  LAB_REALM,
+  MOBILE_OIDC_CLIENT_ID,
+  OIDC_REDIRECT_PATH,
+  PRODUCT_NAME,
+} from './src/product.ts';
 
 const configuredApiUrl: unknown = process.env['EXPO_PUBLIC_API_URL'];
 const configuredKey: unknown = process.env['EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY'];
@@ -7558,6 +8083,7 @@ const isQaBuild = process.env['BAUKIT_QA_BUILD'] === '1';
 const buildVariant = buildVariantFrom(process.env, {
   productName: PRODUCT_NAME,
   oidcClientId: MOBILE_OIDC_CLIENT_ID,
+  labRealm: LAB_REALM,
 });
 const localSignInBuild =
   buildVariant === undefined && (process.env.NODE_ENV !== 'production' || isQaBuild);
@@ -10691,11 +11217,12 @@ export function policyOrigins(env: BuildEnv): PolicyOrigins {
   };
 }
 
-=== 1999 mobile/src/delete-profile-cooldown.test.ts
+=== 2052 mobile/src/delete-profile-cooldown.test.ts
 import { isApiUnavailableError, MockFetch } from '@baukit/api-runtime';
 
 jest.mock('./auth', () => ({
   authClient: {
+    session: () => ({ subject: 'private-subject' }),
     accessToken: () => Promise.resolve('token-before-deletion'),
     clearSession: () => Promise.resolve(),
   },
@@ -11543,10 +12070,12 @@ it('reads categories and reasons in either key order', () => {
   }
 });
 
-=== 324 mobile/src/product.ts
+=== 467 mobile/src/product.ts
 export const PRODUCT_NAME = 'snapshot-app';
 /** The realm's mobile client, `[auth] mobile_client_id` in `baukit.toml`. */
 export const MOBILE_OIDC_CLIENT_ID = 'snapshot-app-mobile';
+/** The Keycloak realm the lab API trusts. Name the shared realm here when products share sign-in. */
+export const LAB_REALM = 'snapshot-app';
 /** The OIDC callback path after `<scheme>://`, `[auth] mobile_redirect_path` in `baukit.toml`. */
 export const OIDC_REDIRECT_PATH = 'oauth';
 
@@ -12533,7 +13062,7 @@ export const signInAdapter: SignInAdapter = {
   client: nativeClient(),
 };
 
-=== 1399 mobile/src/sign-in/port.ts
+=== 1450 mobile/src/sign-in/port.ts
 import type {
   ClearSessionOptions,
   OidcSession,
@@ -12551,6 +13080,7 @@ export type SignInOutcome = SignInResult | { readonly status: 'redirecting' };
 
 /** The calls the app makes on a sign-in adapter, whichever provider sits behind it. */
 export interface SignInClient {
+  readonly session: () => OidcSession | undefined;
   readonly initialize: () => Promise<OidcSession | undefined>;
   readonly subscribe: (listener: (session: OidcSession | undefined) => void) => () => void;
   readonly subscribeSessionExpired: (listener: (event: SessionExpiredEvent) => void) => () => void;
@@ -13058,7 +13588,7 @@ export type Tokens = typeof tokens;
   "exclude": ["expo-env.d.ts"]
 }
 
-=== 3018 models/README.md
+=== 3801 models/README.md
 # TLA+ protocol models
 
 A model describes a protocol of this product that spans transactions, processes or devices and
@@ -13087,6 +13617,7 @@ Add one row per model directory.
 | `<Name>/<Name>_<case>_fixed.cfg` | more settings of the fixed design | no error |
 | `<Name>/<Name>_current.cfg`, `<Name>/<Name>_<finding>_current.cfg` | today's code with a known bug | a violated invariant or property |
 | `<Name>/<Name>Trace.tla`, `<Name>/<Name>Trace.cfg` | the trace spec that maps logged events to model actions | |
+| `verify.toml` | the paired test of each model with a trace spec, run by `baukit models verify` | every trace it writes accepted |
 | `<Name>/<Name>Trace.project` | optional: the `args` key that splits a trace per entity, such as `job` | |
 | `<Name>/traces/*.ndjson` | golden traces | accepted |
 | `<Name>/traces/*_rejected_at_<N>.ndjson` | golden traces the spec must refuse | rejected, line N first unmatched |
@@ -13102,7 +13633,21 @@ baukit models check                # every model; does nothing while this README
 baukit models check Payment        # one model
 baukit models trace                # golden traces
 baukit models trace --collect .traces
+baukit models verify               # event names, paired tests, their traces and the golden traces
+baukit models verify --mutants     # the bug each paired test declares must be rejected
 ```
+
+Every model with a trace spec needs an entry in `verify.toml`. Its test drives the production code and
+writes the trace into `$BAUKIT_TRACE_DIR/<Name>/`:
+
+```toml
+[[paired]]
+model = "Payment"
+command = ["cargo", "test", "--manifest-path", "backend/Cargo.toml", "--test", "payment_trace", "--", "--include-ignored"]
+mutant = { file = "backend/crates/app/src/payment.rs", old = "AND attempt = $2", new = "" }
+```
+
+`docs/guide/cli.md` in baukit describes every key.
 
 The CLI installs the TLC jar Baukit pins, checked by sha256, into `.tools/bin` (or
 `$BAUKIT_TOOLS_DIR/bin`) and needs Java 11 or later. `TLA2TOOLS_JAR` points it at another jar.
@@ -13394,6 +13939,89 @@ cp "$repository_root/.github/corepack/package.json" "$repository_root/.github/co
 npm ci --prefix "$install_root"
 echo "$install_root/node_modules/.bin" >>"${GITHUB_PATH:?}"
 
+=== 3642 scripts/keycloak-theme-product.mjs
+import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const PLAYWRIGHT_PACKAGE = '@playwright/test';
+const PLAYWRIGHT_DIRECTORIES = ['web', 'mobile', 'e2e', '.'];
+const OVERLAY_THEME_DIRECTORY = 'keycloak/themes/baukit-accessible-test';
+const PASSWORD_FIELDS = ['password', 'password-confirm'];
+
+/** The path of the product's own Playwright, whichever app installs it. */
+export function playwrightEntry(root) {
+  for (const directory of PLAYWRIGHT_DIRECTORIES) {
+    try {
+      return createRequire(new URL(`${directory}/package.json`, root)).resolve(PLAYWRIGHT_PACKAGE);
+    } catch (error) {
+      if (error.code !== 'MODULE_NOT_FOUND') throw error;
+    }
+  }
+  throw new Error(
+    `${PLAYWRIGHT_PACKAGE} is not installed in ${PLAYWRIGHT_DIRECTORIES.join(', ')}. ` +
+      'Add it to the devDependencies of one of them and install',
+  );
+}
+
+export function requireOverlayTheme(root) {
+  const file = new URL(`${OVERLAY_THEME_DIRECTORY}/login/theme.properties`, root);
+  if (existsSync(file)) return;
+  throw new Error(
+    `The theme directory ${fileURLToPath(new URL(OVERLAY_THEME_DIRECTORY, root))} is missing. ` +
+      'The child theme test needs it. Copy it from ' +
+      `templates/backend/__auth__/${OVERLAY_THEME_DIRECTORY} in baukit`,
+  );
+}
+
+/** The first web redirect address the client allows, without its trailing wildcard. */
+export function redirectAddress(client) {
+  const root = client.rootUrl ?? '';
+  for (const pattern of client.redirectUris ?? []) {
+    const address = (pattern.startsWith('/') ? `${root}${pattern}` : pattern).replace(/\*$/u, '');
+    if (/^https?:\/\//u.test(address)) return address;
+  }
+  throw new Error(`Client ${client.clientId} has no http or https redirect address`);
+}
+
+function isRequiredFromUser(attribute, scopes) {
+  const { required, permissions } = attribute;
+  if (!required || !permissions?.edit?.includes('user')) return false;
+  if (required.roles?.length > 0 && !required.roles.includes('user')) return false;
+  return !(required.scopes?.length > 0) || required.scopes.some((scope) => scopes.includes(scope));
+}
+
+/** The names of the fields the registration form must require, from the realm's user profile. */
+export function requiredRegistrationFields({ realm, profile, scopes }) {
+  const identifier = realm.registrationEmailAsUsername ? 'email' : 'username';
+  const attributes = profile.attributes
+    .filter((attribute) => isRequiredFromUser(attribute, scopes))
+    .map((attribute) => attribute.name)
+    .filter((name) => name !== 'username');
+  return [...new Set([identifier, ...attributes, ...PASSWORD_FIELDS])].sort();
+}
+
+/** What keeps the registration form from telling every user which fields are required. */
+export function requiredFieldProblems(expected, controls) {
+  const problems = [];
+  for (const name of expected) {
+    const matching = controls.filter((control) => control.name === name);
+    if (matching.length === 0) problems.push(`${name}: the form has no such field`);
+    for (const control of matching) {
+      if (!control.marked) problems.push(`${name}: the label has no required mark`);
+      if (!control.required) problems.push(`${name}: the field is not required`);
+      if (!control.ariaRequired) problems.push(`${name}: aria-required is not true`);
+      if (!control.accessibleName) problems.push(`${name}: the field has no accessible name`);
+    }
+  }
+  for (const { name, required } of controls) {
+    if (required && !expected.includes(name)) {
+      problems.push(`${name}: the form requires it, the user profile does not`);
+    }
+  }
+  return problems;
+}
+
 === 583 scripts/lockfiles.sh
 #!/bin/sh
 set -eu
@@ -13555,7 +14183,7 @@ for output in $consumers; do
   rm "$marked"
 done
 
-=== 307 scripts/openapi.sh
+=== 328 scripts/openapi.sh
 #!/bin/sh
 set -eu
 
@@ -13563,7 +14191,7 @@ repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$repository_root"
 
 schema=$(python3 -c 'import tomllib; print(tomllib.load(open("baukit.toml", "rb"))["openapi"]["schema"])')
-cargo run --manifest-path backend/Cargo.toml -p snapshot-app-bin --bin openapi -- "$schema"
+sh scripts/rust-builder.sh run --manifest-path backend/Cargo.toml -p snapshot-app-bin --bin openapi -- "$schema"
 
 === 2524 scripts/osv-resolved-lock.py
 #!/usr/bin/env python3
@@ -14341,6 +14969,135 @@ fi
 gitops_commit_and_push "$repo_root" "chore(release): pin ${tag} in testing" "$release_file"
 printf 'Released %s to testing.\n' "$tag"
 
+=== 1047 scripts/rust-builder.sh
+#!/bin/sh
+# Runs cargo with the Rust version that mise.toml pins, also in a shell without mise.
+# Usage: scripts/rust-builder.sh CARGO_ARGUMENT...
+set -eu
+
+repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+pinned=$(python3 - "$repository_root/mise.toml" <<'PY'
+import sys
+import tomllib
+
+with open(sys.argv[1], "rb") as file:
+    rust = tomllib.load(file)["tools"]["rust"]
+print(rust["version"] if isinstance(rust, dict) else rust)
+PY
+)
+
+active=$(rustc --version 2>/dev/null || true)
+case "$active" in
+  "rustc $pinned "*)
+    echo "rust-builder: cargo with Rust $pinned" >&2
+    exec cargo "$@"
+    ;;
+esac
+if command -v mise >/dev/null 2>&1; then
+  echo "rust-builder: cargo with Rust $pinned through mise" >&2
+  exec mise exec "rust@$pinned" -- cargo "$@"
+fi
+if command -v rustup >/dev/null 2>&1; then
+  echo "rust-builder: cargo with Rust $pinned through rustup" >&2
+  RUSTUP_TOOLCHAIN=$pinned exec cargo "$@"
+fi
+echo "rust-builder: mise.toml pins Rust $pinned, found '${active:-no rustc}'. Install mise or rustup." >&2
+exit 1
+
+=== 3262 scripts/rust-builder.test.py
+#!/usr/bin/env python3
+
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+SCRIPT = Path(__file__).with_name("rust-builder.sh")
+SYSTEM_TOOLS = ("sh", "basename", "dirname", "python3")
+PINNED = "1.2.3"
+CALLED = '#!/bin/sh\necho "$(basename "$0") $* toolchain=${RUSTUP_TOOLCHAIN:-}"\n'
+
+
+class RustBuilderTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        (self.root / "scripts").mkdir()
+        shutil.copy(SCRIPT, self.root / "scripts" / SCRIPT.name)
+        self.pin('rust = { version = "1.2.3", components = "clippy" }')
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        for tool in SYSTEM_TOOLS:
+            found = sys.executable if tool == "python3" else shutil.which(tool)
+            self.assertIsNotNone(found, tool)
+            (self.bin / tool).symlink_to(found)
+        self.tool("cargo", CALLED)
+
+    def pin(self, line: str) -> None:
+        (self.root / "mise.toml").write_text(f"[tools]\n{line}\n")
+
+    def tool(self, name: str, script: str) -> None:
+        path = self.bin / name
+        path.write_text(script)
+        path.chmod(0o755)
+
+    def rustc(self, version: str) -> None:
+        self.tool("rustc", f'#!/bin/sh\necho "rustc {version} (0123456 2026-01-01)"\n')
+
+    def build(self) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["sh", "scripts/rust-builder.sh", "test", "--workspace"],
+            cwd=self.root,
+            env={"PATH": str(self.bin)},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def assert_built(self, stdout: str, stderr: str) -> None:
+        result = self.build()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), stdout)
+        self.assertEqual(result.stderr.strip(), stderr)
+
+    def test_the_pinned_compiler_on_the_path_runs_cargo_directly(self) -> None:
+        self.rustc(PINNED)
+        self.tool("mise", CALLED)
+        self.assert_built(
+            "cargo test --workspace toolchain=", "rust-builder: cargo with Rust 1.2.3"
+        )
+
+    def test_another_compiler_on_the_path_goes_through_mise(self) -> None:
+        self.rustc("1.2.30")
+        self.tool("mise", CALLED)
+        self.assert_built(
+            "mise exec rust@1.2.3 -- cargo test --workspace toolchain=",
+            "rust-builder: cargo with Rust 1.2.3 through mise",
+        )
+
+    def test_without_mise_rustup_selects_the_pinned_toolchain(self) -> None:
+        self.pin(f'rust = "{PINNED}"')
+        self.rustc("1.0.0")
+        self.tool("rustup", CALLED)
+        self.assert_built(
+            "cargo test --workspace toolchain=1.2.3",
+            "rust-builder: cargo with Rust 1.2.3 through rustup",
+        )
+
+    def test_without_a_way_to_the_pinned_compiler_nothing_builds(self) -> None:
+        self.rustc("1.0.0")
+        result = self.build()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("mise.toml pins Rust 1.2.3, found 'rustc 1.0.0", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
 === 1044 scripts/rust-toolchain-pin.test.py
 #!/usr/bin/env python3
 
@@ -14566,7 +15323,7 @@ class NoteTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 1858 scripts/test-keycloak-theme-patches.sh
+=== 1807 scripts/test-keycloak-theme-patches.sh
 #!/bin/sh
 set -eu
 
@@ -14619,7 +15376,6 @@ if theme is None or theme["RW"]:
   KEYCLOAK_BASE_URL="http://$keycloak_binding" \
   KEYCLOAK_REALM="snapshot-app" \
   KEYCLOAK_CLIENT_ID="snapshot-app-web" \
-  KEYCLOAK_REDIRECT_URI="http://localhost:5173/" \
   KEYCLOAK_LOGIN_THEME="baukit-accessible" \
   node scripts/keycloak-theme.browser.mjs
   printf 'PASS Keycloak %s browser suite\n' "$keycloak_version"
@@ -14727,142 +15483,6 @@ done
     }
   ]
 }
-
-=== 4036 scripts/tests/keycloak_theme_preferences.test.mjs
-import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import test from 'node:test';
-import vm from 'node:vm';
-
-const SCRIPT_URL = new URL(
-  '../../keycloak/themes/baukit-accessible/login/resources/js/theme-preferences.js',
-  import.meta.url,
-);
-const AUTH_URL = 'https://keycloak.test/realms/app/protocol/openid-connect/auth';
-const NONCE = 'ab'.repeat(32);
-const DARK = 'pf-v5-theme-dark';
-
-class FakeClassList {
-  constructor() {
-    this.values = new Set();
-    this.onChange = () => {};
-  }
-
-  contains(value) {
-    return this.values.has(value);
-  }
-
-  toggle(value, force) {
-    if (force) this.values.add(value);
-    else this.values.delete(value);
-    this.onChange();
-  }
-}
-
-function fakePage(query) {
-  const properties = new Map();
-  const observers = [];
-  const root = {
-    classList: new FakeClassList(),
-    dataset: {},
-    style: {
-      setProperty(name, value) {
-        properties.set(name, value);
-      },
-    },
-  };
-  class MutationObserver {
-    constructor(callback) {
-      this.callback = callback;
-    }
-
-    observe(target, options) {
-      observers.push({ target, options, callback: this.callback });
-    }
-  }
-  root.classList.onChange = () => {
-    for (const observer of observers) observer.callback([]);
-  };
-  const context = {
-    document: { documentElement: root },
-    location: { href: `${AUTH_URL}?${query}` },
-    MutationObserver,
-    URL,
-    atob,
-  };
-  return { context, root, properties, observers };
-}
-
-async function runTheme(query) {
-  const page = fakePage(query);
-  const source = await readFile(SCRIPT_URL, 'utf8');
-  vm.runInNewContext(source, page.context);
-  return page;
-}
-
-function clientData(state) {
-  return Buffer.from(JSON.stringify({ ru: 'app://oauth', st: state })).toString('base64url');
-}
-
-test("dark state pins the dark class against keycloak's media query", async () => {
-  const page = await runTheme(`state=ap1.d.${NONCE}`);
-
-  assert.equal(page.root.dataset.baukitTheme, 'dark');
-  assert.equal(page.root.classList.contains(DARK), true);
-  assert.deepEqual([...page.observers[0].options.attributeFilter], ['class']);
-
-  page.root.classList.toggle(DARK, false);
-  assert.equal(page.root.classList.contains(DARK), true);
-});
-
-test('light state removes the dark class', async () => {
-  const page = fakePage(`state=ap1.l.${NONCE}`);
-  page.root.classList.values.add(DARK);
-  vm.runInNewContext(await readFile(SCRIPT_URL, 'utf8'), page.context);
-
-  assert.equal(page.root.dataset.baukitTheme, 'light');
-  assert.equal(page.root.classList.contains(DARK), false);
-});
-
-test("system state leaves keycloak's color scheme handling alone", async () => {
-  const page = await runTheme(`state=ap1.s.${NONCE}`);
-
-  assert.equal(page.root.dataset.baukitTheme, undefined);
-  assert.equal(page.observers.length, 0);
-});
-
-test('colors become custom properties with readable text', async () => {
-  const page = await runTheme(`state=ap1.l.0a7cff.FFE066.${NONCE}`);
-
-  assert.equal(page.properties.get('--baukit-auth-primary'), '#0A7CFF');
-  assert.equal(page.properties.get('--baukit-auth-secondary'), '#FFE066');
-  assert.equal(page.properties.get('--baukit-auth-on-primary'), '#0F172A');
-
-  const dark = await runTheme(`state=ap1.d.1E1B4B.312E81.${NONCE}`);
-  assert.equal(dark.properties.get('--baukit-auth-on-primary'), '#FFFFFF');
-});
-
-test('the state survives a form post inside client_data', async () => {
-  const page = await runTheme(`client_data=${clientData(`ap1.d.${NONCE}`)}&tab_id=x`);
-
-  assert.equal(page.root.dataset.baukitTheme, 'dark');
-});
-
-test('unknown, short, or unreadable state changes nothing', async () => {
-  for (const query of [
-    '',
-    'state=plain-random-state',
-    `state=ap1.d.${NONCE.slice(2)}`,
-    `state=ap1.x.${NONCE}`,
-    `state=ap1.d.0A7CFF.${NONCE}`,
-    'client_data=%%%',
-  ]) {
-    const page = await runTheme(query);
-    assert.equal(page.root.dataset.baukitTheme, undefined, query);
-    assert.equal(page.properties.size, 0, query);
-    assert.equal(page.observers.length, 0, query);
-  }
-});
 
 === 882 scripts/with-loopback-network.sh
 #!/bin/sh

@@ -66,6 +66,12 @@ impl TraceLine {
         })
     }
 
+    /// The event name, when the line has one.
+    pub(super) fn event(&self) -> Option<String> {
+        let value: Value = serde_json::from_str(&self.text).ok()?;
+        value.get("event")?.as_str().map(str::to_owned)
+    }
+
     fn order(&self) -> (u64, u64, &str, &Path, usize) {
         (self.seq, self.clock, &self.node, &self.source, self.number)
     }
@@ -82,15 +88,8 @@ pub fn merge_dir(dir: &Path, skip: &Path) -> Result<BTreeMap<String, Vec<TraceLi
     find_traces(dir, skip, &mut files)?;
     files.sort();
     let mut models: BTreeMap<String, Vec<TraceLine>> = BTreeMap::new();
-    for file in files {
-        let text = fs::read_to_string(&file).with_context(|| format!("read {}", file.display()))?;
-        for (index, row) in text.lines().enumerate() {
-            if row.trim().is_empty() {
-                continue;
-            }
-            let line = TraceLine::parse(&file, index + 1, row)?;
-            models.entry(line.model.clone()).or_default().push(line);
-        }
+    for line in read_lines(&files)? {
+        models.entry(line.model.clone()).or_default().push(line);
     }
     for lines in models.values_mut() {
         lines.sort_by(|left, right| left.order().cmp(&right.order()));
@@ -98,7 +97,33 @@ pub fn merge_dir(dir: &Path, skip: &Path) -> Result<BTreeMap<String, Vec<TraceLi
     Ok(models)
 }
 
-fn find_traces(dir: &Path, skip: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
+/// The lines of one trace file, or of every trace file directly in a directory, in merge order.
+pub(super) fn merge_unit(unit: &Path) -> Result<Vec<TraceLine>> {
+    let mut files = vec![unit.to_path_buf()];
+    if unit.is_dir() {
+        files.clear();
+        find_traces(unit, Path::new(""), &mut files)?;
+        files.retain(|file| file.parent() == Some(unit));
+    }
+    let mut lines = read_lines(&files)?;
+    lines.sort_by(|left, right| left.order().cmp(&right.order()));
+    Ok(lines)
+}
+
+fn read_lines(files: &[PathBuf]) -> Result<Vec<TraceLine>> {
+    let mut lines = Vec::new();
+    for file in files {
+        let text = fs::read_to_string(file).with_context(|| format!("read {}", file.display()))?;
+        for (index, row) in text.lines().enumerate() {
+            if !row.trim().is_empty() {
+                lines.push(TraceLine::parse(file, index + 1, row)?);
+            }
+        }
+    }
+    Ok(lines)
+}
+
+pub(super) fn find_traces(dir: &Path, skip: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
     let entries = fs::read_dir(dir).with_context(|| format!("read {}", dir.display()))?;
     for entry in entries {
         let path = entry?.path();

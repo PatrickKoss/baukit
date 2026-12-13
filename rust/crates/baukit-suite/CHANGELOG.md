@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- `HubCredits::release` succeeds for a hold that expired before. The hub answers with the status `expired`, which was read as an invalid answer, so a caller that retried never finished.
+- Tests: `HubCredits` writes CreditSpend traces against a hub stand-in that loses answers. `models/CreditSpend` describes the order of reserve, enqueue, settle and run that charges a job once.
+- Tests: the platform entitlement cache and its event handler write EntitlementReconcile traces, which `models/EntitlementReconcile` checks.
 - `platform::purges` lists the purge of `platform_inbound_receipts` for the maintenance run.
 - Breaking: managed data keys seal the link secrets and PKCE verifiers. `SuiteSettings::new`, `SuiteSettings::with_catalog`, `SuiteConfig::validate_for` and `SuiteServiceConfig::keys` take `ManagedKeys` instead of a `CredentialCipher`. `SuiteSecretRows` seals the rows again during a rotation. `EncryptedPayload` gains `ring`, and its `record_id` is no longer optional. `SuiteStoreError::DataKeyGone` and `SuiteServiceError::Keys` are new. Five new migrations add the rings, the foreign keys to the data keys and their indexes, and delete the links and link requests from before. See `docs/migrations/managed-data-keys.md`.
 - Breaking: the reseal of v1 secrets is gone, because the rotation covers every older key. `SuiteDeliveryService::reseal_legacy_secrets`, `SUITE_RESEAL_BATCH`, `LegacySecret`, `LegacySecretKind` and the fields `resealed_secrets` and `unreadable_secrets` of `SuiteCleanupOutcome` are removed.

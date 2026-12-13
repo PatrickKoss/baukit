@@ -11,6 +11,7 @@ fn cassette(key_id: &str) -> Cassette {
             request_id: "req-1".to_owned(),
             subject_hash: None,
             recorded_at: jiff::Timestamp::UNIX_EPOCH,
+            clock: Vec::new(),
         },
         entries: Vec::new(),
     }

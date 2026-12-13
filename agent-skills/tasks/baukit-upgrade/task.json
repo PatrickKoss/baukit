@@ -1,0 +1,52 @@
+{
+  "prompt": "This product is one release behind the installed `baukit` CLI. Bring it up to the version of the CLI. The shop changed `scripts/preflight.sh` on purpose and wants to keep its line. The Rust crates come from a local path, so there are no pins to change there.",
+  "flags": [
+    "--backend"
+  ],
+  "plant_run": [
+    [
+      "sh",
+      "-c",
+      "sed -i 's/^template_version = .*/template_version = \"0.43.1\"/' baukit.toml && sed -i '$d' make/baukit.mk && printf '# shop: keep this line\\n' >> scripts/preflight.sh && printf '# old\\n' >> scripts/lockfiles.sh && git commit -q --no-verify -am 'chore: continue'"
+    ]
+  ],
+  "checks": [
+    {
+      "run": [
+        "baukit",
+        "doctor"
+      ]
+    },
+    {
+      "run": [
+        "git",
+        "diff",
+        "--exit-code",
+        "task-start~2",
+        "--",
+        "scripts/lockfiles.sh",
+        "make",
+        "baukit.toml"
+      ]
+    },
+    {
+      "files": "scripts/preflight.sh",
+      "has": [
+        "# shop: keep this line"
+      ]
+    }
+  ],
+  "solution": {
+    "run": [
+      [
+        "git",
+        "checkout",
+        "task-start~2",
+        "--",
+        "scripts/lockfiles.sh",
+        "make",
+        "baukit.toml"
+      ]
+    ]
+  }
+}

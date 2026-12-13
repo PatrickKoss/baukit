@@ -212,6 +212,7 @@ class CiGateTests(unittest.TestCase):
                 "affected-fixture",
                 "fixture-ts-packages",
                 "fixture-cli",
+                "keycloak-browser",
             },
         )
 

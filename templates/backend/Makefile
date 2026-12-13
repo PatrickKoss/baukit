@@ -11,13 +11,13 @@ preflight:
 	sh scripts/preflight.sh
 
 fmt: preflight
-	cargo fmt --manifest-path $(BACKEND_MANIFEST) --all --check
+	$(CARGO) fmt --manifest-path $(BACKEND_MANIFEST) --all --check
 
 lint: preflight
-	cargo clippy --manifest-path $(BACKEND_MANIFEST) --all-targets -- -D warnings
+	$(CARGO) clippy --manifest-path $(BACKEND_MANIFEST) --all-targets -- -D warnings
 
 test: preflight
-	cargo test --manifest-path $(BACKEND_MANIFEST) -- --include-ignored
+	$(CARGO) test --manifest-path $(BACKEND_MANIFEST) -- --include-ignored
 
 test-scripts:
 	python3 scripts/reconcile-env.test.py
@@ -26,8 +26,9 @@ test-scripts:
 	python3 scripts/contract-breaking.test.py
 	python3 scripts/backend-image-inputs.test.py
 	python3 scripts/backend-image-smoke.test.py
+	python3 scripts/rust-builder.test.py
 {% if context.auth_enabled %}	python3 -m unittest discover -s scripts/tests
-	node --test scripts/tests/keycloak_accessibility.test.mjs scripts/tests/keycloak_theme_preferences.test.mjs
+	node --test scripts/tests/keycloak_accessibility.test.mjs scripts/tests/keycloak_theme_preferences.test.mjs scripts/tests/keycloak_theme_product.test.mjs
 {% endif %}
 {% if context.quality_strict %}	python3 scripts/check-markdown-links.test.py
 
@@ -108,14 +109,14 @@ qa-down:
 	@bash mobile/scripts/qa/ios-env.sh stop
 
 {% endif %}run: preflight
-	{% if context.port_offset > 0 or context.service_ports_declared %}{{ context.app_env }}__HTTP__PORT={{ context.api_host_port }} {{ context.app_env }}__OPS__PORT={{ context.ops_host_port }} {% if context.auth_enabled %}{{ context.app_env }}__RATE_LIMIT__REDIS_URL=redis://127.0.0.1:{{ context.redis_host_port }}/ {% endif %}{% endif %}cargo run --manifest-path $(BACKEND_MANIFEST) -p {{ context.app_name }}-bin --bin api
+	{% if context.port_offset > 0 or context.service_ports_declared %}{{ context.app_env }}__HTTP__PORT={{ context.api_host_port }} {{ context.app_env }}__OPS__PORT={{ context.ops_host_port }} {% if context.auth_enabled %}{{ context.app_env }}__RATE_LIMIT__REDIS_URL=redis://127.0.0.1:{{ context.redis_host_port }}/ {% endif %}{% endif %}$(CARGO) run --manifest-path $(BACKEND_MANIFEST) -p {{ context.app_name }}-bin --bin api
 
 {% if context.worker %}run-worker: preflight
-	{% if context.port_offset > 0 or context.service_ports_declared %}{{ context.app_env }}__OPS__PORT={{ context.ops_host_port }} {% endif %}cargo run --manifest-path $(BACKEND_MANIFEST) -p {{ context.app_name }}-bin --bin worker
+	{% if context.port_offset > 0 or context.service_ports_declared %}{{ context.app_env }}__OPS__PORT={{ context.ops_host_port }} {% endif %}$(CARGO) run --manifest-path $(BACKEND_MANIFEST) -p {{ context.app_name }}-bin --bin worker
 
 {% endif %}
 migrate: preflight
-	cargo run --manifest-path $(BACKEND_MANIFEST) -p {{ context.app_name }}-bin --bin migrate
+	$(CARGO) run --manifest-path $(BACKEND_MANIFEST) -p {{ context.app_name }}-bin --bin migrate
 
 openapi: preflight
 	sh scripts/openapi.sh
@@ -133,12 +134,12 @@ keycloak-test:
 	python3 -m unittest discover -s scripts/tests
 
 keycloak-theme-test:
-	node --test scripts/tests/keycloak_accessibility.test.mjs scripts/tests/keycloak_theme_preferences.test.mjs
+	node --test scripts/tests/keycloak_accessibility.test.mjs scripts/tests/keycloak_theme_preferences.test.mjs scripts/tests/keycloak_theme_product.test.mjs
 
-{% if context.web %}keycloak-theme-browser-test: keycloak-theme-test
-	cd web && corepack pnpm install --frozen-lockfile
+{% if context.web or context.pwa %}keycloak-theme-browser-test: keycloak-theme-test
+{% if context.web %}	cd web && corepack pnpm install --frozen-lockfile
 	cd web && corepack pnpm exec playwright install chromium
-	sh scripts/test-keycloak-theme-patches.sh
+{% endif %}	sh scripts/test-keycloak-theme-patches.sh
 
 {% endif %}
 
@@ -154,11 +155,11 @@ db-down:
 	docker compose down
 
 sim: preflight
-	cargo test --manifest-path $(BACKEND_MANIFEST) -p {{ context.app_name }}-bin --test simulation
+	$(CARGO) test --manifest-path $(BACKEND_MANIFEST) -p {{ context.app_name }}-bin --test integration simulation
 
 sim-long: preflight
-	BAUKIT_SIM_SEEDS="$${BAUKIT_SIM_SEEDS:-100000}" cargo test --locked --release \
-	  --manifest-path $(BACKEND_MANIFEST) -p {{ context.app_name }}-bin --test simulation
+	BAUKIT_SIM_SEEDS="$${BAUKIT_SIM_SEEDS:-100000}" $(CARGO) test --locked --release \
+	  --manifest-path $(BACKEND_MANIFEST) -p {{ context.app_name }}-bin --test integration simulation
 
 lockfiles: preflight
 	sh scripts/lockfiles.sh

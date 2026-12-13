@@ -5,7 +5,7 @@ repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$repository_root"
 
 usage() {
-  echo "usage: scripts/ci-gate.sh [--affected BASE | --tier full|release] [--only STEP[,STEP...]] [--plan] [--no-cache] | --list-steps | --step NAME" >&2
+  echo "usage: scripts/ci-gate.sh [--affected BASE | --tier full|release] [--only STEP[,STEP...]] [--plan] [--no-cache] [--no-compiler-cache] | --list-steps | --step NAME" >&2
   exit 2
 }
 
@@ -66,6 +66,7 @@ ts-duplicates ts ts-install selected -
 ts-check ts ts-install selected -
 package-dependencies ts ts-check selected -
 ts-browser ts package-dependencies selected -
+keycloak-browser keycloak-browser ts-check,fixture-cli selected fixtures
 fixture-1 fixtures-1 fixture-ts-packages,fixture-cli selected fixtures
 fixture-2 fixtures-2 fixture-ts-packages,fixture-cli selected fixtures
 fixture-3 fixtures-3 fixture-ts-packages,fixture-cli selected fixtures
@@ -427,10 +428,11 @@ step_models_inductive() {
   scripts/install-deploy-tools.sh --only apalache >&2
   counted env APALACHE_JAR="${BAUKIT_TOOLS_DIR:-$repository_root/.tools}/bin/apalache" sh models/apalache.sh
 }
-# Paired tests (crate:test, crate:test/filter, or crate:lib/filter for unit
-# tests, plus the TypeScript C-02 test) write traces under BAUKIT_TRACE_DIR/<Model>/; models/trace-check.sh checks them against models/<Model>, then checks the golden traces,
-# one TLC per core of the step's grant (BAUKIT_GATE_WORKERS), or per online core under --step.
-trace_tests="baukit-jobs:postgres_state_machine baukit-jobs:postgres_trace_atomic baukit-jobs:postgres_trace_two_workers baukit-sync:pull_trace baukit-sync:pull_trace_order baukit-suite:membership_trace baukit-suite:membership_hub_trace baukit-auth:lib/trace_tests baukit-suite:protocol/link_trace baukit-suite:link_trace baukit-suite:inbox_trace baukit-erasure:saga_trace baukit-erasure:saga_production_trace baukit-erasure:saga_model baukit-sync:sync_model baukit-sim:job_lease/job_lease_holds_on_every_seed baukit-sim:erasure_saga/erasure_saga_holds_on_every_seed baukit-sim:key_rotation/key_rotation_holds_on_every_seed baukit-suite:inbox_model baukit-auth:lib/session_family_model"
+# Paired tests (crate:test, crate:test/filter, or crate:lib/filter for unit tests, plus the
+# TypeScript C-02 test and the sync conformance cases) write traces under BAUKIT_TRACE_DIR/<Model>/.
+# models/trace-check.sh checks them against models/<Model>, then checks the golden traces, with one
+# TLC per core of the step's grant (BAUKIT_GATE_WORKERS), or per online core under --step.
+trace_tests="baukit-jobs:postgres_state_machine baukit-jobs:postgres_trace_atomic baukit-jobs:postgres_trace_two_workers baukit-sync:pull_trace baukit-sync:pull_trace_order baukit-suite:membership_trace baukit-suite:membership_hub_trace baukit-auth:lib/trace_tests baukit-suite:protocol/link_trace baukit-suite:link_trace baukit-suite:inbox_trace baukit-erasure:saga_trace baukit-erasure:saga_production_trace baukit-erasure:saga_model baukit-sync:sync_model baukit-sim:job_lease/job_lease_holds_on_every_seed baukit-sim:erasure_saga/erasure_saga_holds_on_every_seed baukit-sim:key_rotation/key_rotation_holds_on_every_seed baukit-suite:inbox_model baukit-auth:lib/session_family_model baukit-push:send_once_trace baukit-suite:entitlement_reconcile_trace baukit-suite:credit_spend_trace"
 # One nextest call builds the paired test targets once into their own target dir and runs the
 # paired tests in parallel; `crate:test/filter` and `crate:lib/filter` pairs narrow it with a
 # filterset. The tests mostly wait on their PostgreSQL containers, so the thread count does not
@@ -475,10 +477,19 @@ step_model_traces() {
     --target-dir rust/target/model-traces --features "$features" "$@" \
     --run-ignored all --no-fail-fast --test-threads "$trace_test_threads" -E "$filter" --profile gate
   count junit rust/target/model-traces/nextest/gate/junit.xml
-  # C-02 in data-contracts writes ClientAccountSwitch traces through @baukit/trace-validation.
+  # C-02 in data-contracts and the account switch test in auth-native write ClientAccountSwitch traces, and
+  # the conformance kit in sync-client writes ClientSync traces, all through @baukit/trace-validation. They
+  # run against the built packages.
   corepack pnpm --dir typescript install --frozen-lockfile
+  (cd typescript && corepack pnpm exec turbo run build --concurrency=2 \
+    --filter '@baukit/data-contracts^...' --filter '@baukit/auth-native^...' \
+    --filter '@baukit/sync-client^...')
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/data-contracts exec \
     vitest run --config ../../vitest.config.ts src/scoped-lifecycle.property.test.ts
+  BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/sync-client exec \
+    vitest run --config ../../vitest.config.ts src/conformance.test.ts
+  BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/auth-native exec \
+    vitest run --config ../../vitest.config.ts src/account-switch.property.test.ts
   trace_check_jobs=${BAUKIT_GATE_WORKERS:-$(getconf _NPROCESSORS_ONLN)}
   counted env TLA2TOOLS_JAR="$jar" TRACE_CHECK_JOBS="$trace_check_jobs" sh models/trace-check.sh "$traces"/*
   counted env TLA2TOOLS_JAR="$jar" TRACE_CHECK_JOBS="$trace_check_jobs" sh models/trace-check.sh
@@ -602,6 +613,12 @@ step_ts_browser() {
   run_browser_suite csp
 }
 
+step_keycloak_browser() {
+  typescript_built ts-check
+  cli_built fixture-cli
+  counted scripts/keycloak-browser.sh
+}
+
 # The fixture lanes take flavors from one queue per gate run, longest first, so the lanes
 # end close together however the flavor times shift.
 fixture_queue_order="clerk workos auth platform mobile-pwa-auth platform-standalone combined mcp web mobile-pwa mobile backend"
@@ -699,7 +716,7 @@ case "${1:-}" in
     require_writable_targets "$2"
     run_counted_step "$2"
     ;;
-  "" | --affected | --tier | --only | --plan | --no-cache)
+  "" | --affected | --tier | --only | --plan | --no-cache | --no-compiler-cache)
     PYTHONPATH="templates/common/scripts${PYTHONPATH:+:$PYTHONPATH}" exec python3 templates/common/__strict__/scripts/gate.py run --name "Baukit gate" \
       --script "sh scripts/ci-gate.sh" --settings scripts/ci-gate.toml \
       --log-dir "${BAUKIT_GATE_LOG_DIR:-.ci-gate}" --cargo-workspace rust/Cargo.toml "$@"

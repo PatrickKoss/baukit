@@ -1,8 +1,3 @@
-#[path = "support/erasure.rs"]
-mod erasure;
-#[path = "support/ports.rs"]
-mod ports;
-
 use std::{error::Error, sync::Arc, time::Duration};
 use std::{path::PathBuf, process::Command};
 
@@ -19,8 +14,10 @@ use baukit_ratelimit::{InMemoryRateLimitStore, Quota, RateLimitOptions};
 use serde_json::Value;
 use tower::ServiceExt as _;
 
-use ports::InMemoryPorts;
-use ports::test_consent;
+use crate::support::{
+    erasure,
+    ports::{self, InMemoryPorts, test_consent},
+};
 
 use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_api::finalize_api;

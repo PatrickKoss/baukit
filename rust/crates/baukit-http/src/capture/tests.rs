@@ -291,6 +291,7 @@ fn cassette_for(request_id: &str, marker: &str) -> Cassette {
             request_id: request_id.to_owned(),
             subject_hash: None,
             recorded_at: Timestamp::now(),
+            clock: Vec::new(),
         },
         entries: Vec::new(),
     }

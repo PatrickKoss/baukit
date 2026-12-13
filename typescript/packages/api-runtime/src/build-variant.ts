@@ -5,6 +5,8 @@ const LAB_DOMAIN_VARIABLE = 'BAUKIT_LAB_DOMAIN';
 const HOSTNAME =
   /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/u;
 export const DEV_SCHEME_SUFFIX = '-dev';
+const LAB_ISSUER_VARIABLE = 'EXPO_PUBLIC_LAB_OIDC_ISSUER';
+const REALM = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 const DEV_BADGE_PLUGIN = './plugins/with-variant-badge.cjs';
 
 export type AppVariant = (typeof VARIANTS)[number];
@@ -15,6 +17,11 @@ export interface BuildVariantProduct {
   readonly productName: string;
   /** The client a variant signs in with unless `EXPO_PUBLIC_LAB_OIDC_CLIENT_ID` is set. */
   readonly oidcClientId: string;
+  /**
+   * The realm on `https://id.<BAUKIT_LAB_DOMAIN>` that the product's lab API trusts, unless
+   * `EXPO_PUBLIC_LAB_OIDC_ISSUER` is set. Products that share sign-in name the shared realm.
+   */
+  readonly labRealm: string;
 }
 
 /** The fields of an `ExpoConfig` that a variant changes. */
@@ -86,6 +93,17 @@ function apiUrlFor(
   return httpsUrl('EXPO_PUBLIC_API_URL', configured);
 }
 
+function issuerFor(environment: BuildEnvironment, labRealm: unknown, labDomain: string): string {
+  const configured = text(environment, LAB_ISSUER_VARIABLE);
+  if (configured !== '') return httpsUrl(LAB_ISSUER_VARIABLE, configured);
+  if (typeof labRealm !== 'string' || !REALM.test(labRealm)) {
+    throw new Error(
+      `APP_VARIANT builds need labRealm in app.config.ts, the realm the product's lab API trusts, or ${LAB_ISSUER_VARIABLE}`,
+    );
+  }
+  return `https://id.${labDomain}/realms/${labRealm}`;
+}
+
 function versionCodeFrom(environment: BuildEnvironment): number {
   const configured =
     text(environment, 'BAUKIT_VERSION_CODE') || text(environment, 'GITHUB_RUN_NUMBER');
@@ -102,7 +120,7 @@ function versionCodeFrom(environment: BuildEnvironment): number {
 /** Reads `APP_VARIANT` and the settings that go with it; `undefined` means a plain build. */
 export function buildVariantFrom(
   environment: BuildEnvironment,
-  { productName, oidcClientId }: BuildVariantProduct,
+  { productName, oidcClientId, labRealm }: BuildVariantProduct,
 ): BuildVariant | undefined {
   const variant = text(environment, 'APP_VARIANT');
   if (variant === '') return undefined;
@@ -119,11 +137,7 @@ export function buildVariantFrom(
     labDomain,
     apiUrl: apiUrlFor(variant, environment, productName, labDomain),
     versionCode: versionCodeFrom(environment),
-    oidcIssuer: httpsUrl(
-      'EXPO_PUBLIC_LAB_OIDC_ISSUER',
-      text(environment, 'EXPO_PUBLIC_LAB_OIDC_ISSUER') ||
-        `https://id.${labDomain}/realms/${productName}`,
-    ),
+    oidcIssuer: issuerFor(environment, labRealm, labDomain),
     oidcClientId: text(environment, 'EXPO_PUBLIC_LAB_OIDC_CLIENT_ID') || oidcClientId,
   };
 }

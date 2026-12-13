@@ -1,3 +1,76 @@
+=== 1650 .agents/skills/baukit-code-conformance/references/typescript.md
+# TypeScript fixes
+
+## `@typescript-eslint/strict-boolean-expressions`
+
+```ts
+// before
+if (user.name) render(user.name);
+if (items.length) flush(items);
+// after
+if (user.name !== undefined && user.name !== '') render(user.name);
+if (items.length > 0) flush(items);
+```
+
+## `max-params` (4)
+
+```ts
+// before
+export function schedule(id: string, at: Date, tz: string, repeat: boolean, label: string): Job {
+// after
+export interface ScheduleRequest {
+  id: string;
+  at: Date;
+  timeZone: string;
+  repeat: boolean;
+  label: string;
+}
+export function schedule(request: ScheduleRequest): Job {
+```
+
+## `max-depth` (4) and `complexity` (15)
+
+Return early and extract the inner loop body.
+
+```ts
+// before
+for (const row of rows) {
+  if (row.active) {
+    if (row.owner === owner) {
+      if (row.items.length > 0) {
+        for (const item of row.items) { /* ... */ }
+      }
+    }
+  }
+}
+// after
+for (const row of rows.filter((candidate) => isOwnedActive(candidate, owner))) {
+  applyItems(row.items);
+}
+```
+
+## `consistent-type-assertions` and `ts-double-cast`
+
+```ts
+// before
+const body = (await response.json()) as unknown as Session;
+// after
+const body: unknown = await response.json();
+if (!isSession(body)) throw new ApiContractError('session');
+```
+
+`isSession` is built from `@baukit/type-guards` combinators. Object literal assertions such as
+`{} as Settings` become `const settings: Settings = { ... }` or `{ ... } satisfies Settings`.
+
+## `explicit-module-boundary-types`
+
+```ts
+// before
+export function formatAmount(cents: number, currency: string) {
+// after
+export function formatAmount(cents: number, currency: string): string {
+```
+
 === 1551 .agents/skills/baukit-correct/sources.md
 # Where corrections live
 
@@ -43,7 +116,7 @@ real mistake that step 4 of the skill replays.
 
 Agent transcripts, chat exports and memory files. They hold private data and do not name a fix.
 
-=== 3364 .agents/skills/baukit-docs/examples.md
+=== 3475 .agents/skills/baukit-docs/examples.md
 # What good looks like
 
 One short example per doc type. Copy the shape, not the words.
@@ -114,6 +187,9 @@ None.
 ```markdown
 # Offline attachments
 
+Issue: https://github.com/example/notes/issues/41
+End: 2026-02-28
+
 Goal: attachments open offline on mobile.
 
 - [x] Store attachment blobs in Expo SQLite, keyed by owner.
@@ -121,7 +197,7 @@ Goal: attachments open offline on mobile.
 - [-] Web support. Dropped: the web app stays online-only (ADR 0006).
 ```
 
-Delete it when the last `[ ]` turns into `[x]` or `[-]`.
+The end date is at most 60 days away. Delete the plan when the last `[ ]` turns into `[x]` or `[-]`.
 
 ## Runbook in `docs/runbooks/<alert-slug>.md`
 
@@ -299,6 +375,133 @@ another review round.
 - Never mark a finding fixed because the agent says so. The evidence command decides.
 - A finding the agent disputes goes to the refuter brief of `baukit-review` again, not straight to `[-]`.
 
+=== 3850 .agents/skills/baukit-flags/SKILL.md
+---
+name: baukit-flags
+description: Add a feature flag to a Baukit product, flip a kill switch or release flag through flagd, and delete a flag at its expiry, keeping `flags.toml`, the generated code and `baukit check flags` in step. Use when someone wants to ship code dark, turn a feature off in an incident, run an experiment behind a flag, or when `baukit check flags` reports an expired, unused or undeclared flag.
+---
+
+# Work with feature flags
+
+Read `docs/guide/feature-flags.md` in the Baukit checkout the product pins first. Flags live in `flags.toml` at the product root; everything else is generated from it.
+
+## Arguments
+
+Read them from `$ARGUMENTS` (Claude Code passes the text after `/baukit-flags`; in Codex, take them from the request).
+
+| Argument | Default | Meaning |
+|---|---|---|
+| action | none | `add <key>`, `flip <key> <value>` or `delete <key>`. |
+| `--kind KIND` | `release` | For `add`: `release`, `ops-killswitch`, `experiment` or `permission`. |
+
+## Add a flag
+
+1. Pick the kind. `release` hides unfinished code and goes away after launch. `ops-killswitch` turns a working feature off in an incident and stays. `experiment` compares variants and ends. `permission` gates a feature by plan or role and stays.
+2. Add a `[[flag]]` entry: `key`, `type`, `default`, `owner`, `kind`, `description`, and for `release` and `experiment` an `expires` date at most three months out. The `default` is what users get when flagd is down, so make it the safe value: off for a new feature, on for a kill switch.
+3. Run `baukit generate flags` and commit the generated files with `flags.toml`.
+4. Read the flag through the generated constant: `flags.flag(flags::NEW_CHECKOUT, &context).await.value` in Rust, `useFlag('new-checkout', FLAG_DEFAULTS['new-checkout'])` in React. Evaluate once per request or screen and pass the value down; do not read the same flag in many layers.
+5. Test both values. In Rust, build `Flags::Static(StaticFlags::new().with_value("new-checkout", true))` and the default; in TypeScript, `createFlagStore` with each value. A flag with only the on path tested hides a broken off path, which is the one an incident needs.
+6. Run `baukit check flags`.
+
+Never put a flag value, or a user attribute used for targeting, in browser storage. The evaluation context goes to flagd only, in the cluster.
+
+## Flip a flag
+
+Follow `docs/guide/feature-flag-flip.md` in the Baukit checkout:
+
+1. Change `value`, never `default`, in `flags.toml`.
+2. Run `baukit generate flags` and commit.
+3. Roll the regenerated flagd file out as the environment's `flags.config`. Through Git by default; in an incident a person may edit the `<release>-flagd` ConfigMap first and land the same change in Git right after.
+4. Check `baukit_feature_flag_evaluations_total` for the new variant. A `reason` of `ERROR` means the services do not reach flagd and serve the default.
+
+An agent proposes the ConfigMap edit; a person runs it.
+
+## Delete a flag at expiry
+
+`baukit check flags` fails once a `release` flag passes its `expires` date, and notes it for other kinds.
+
+1. Decide the outcome with the owner: keep the new path (usual), or keep the old one.
+2. Remove the losing branch and the flag read from the code, in Rust and TypeScript. Remove the tests of the losing path, keep those of the winner.
+3. Remove the `[[flag]]` entry and run `baukit generate flags`.
+4. Run `baukit check flags`; it fails on any read of the key that is left.
+5. Roll out the new `flags.config` after the code that no longer reads the flag is live, never before: an old pod still reading the key would get its default.
+
+Moving `expires` instead is a decision for the owner, with a reason in the commit message.
+
+## Verify
+
+- `baukit generate flags --check` and `baukit check flags` pass.
+- Both values of every new flag have a test.
+- The product's gate passes.
+
+=== 2764 .agents/skills/baukit-localization/SKILL.md
+---
+name: baukit-localization
+description: Add, extend, or review localization in a Baukit web or native product while preserving safe preference resolution, local-first persistence, Metro resource loading, catalog parity, backend-code coverage, accessible document language, and localized formatting. Use when adding locales, translating catalogs or stable API/reason codes, changing language settings, or diagnosing locale fallback and persistence behavior.
+---
+
+# Localize a Baukit product
+
+Read `<baukit>/docs/platform/localization-contract.md` before changing product code. Keep the product's localization library, languages, copy, namespace layout, settings schema, and UI product-owned.
+
+## Inventory the contract surface
+
+1. Find the locale preference type, device/browser resolution, bootstrap resources, persistence setting, sync DTO, web root, Metro resource registry, formatter helpers, catalog IDs, and backend-emitted code sets.
+2. Define the supported locale allowlist and English fallback. Normalize only `system` or allowlisted tags; test hostile non-string and path-like input.
+3. Resolve regional tags to an exact supported tag or supported base language without constructing dynamic resource paths.
+
+## Implement one locale end to end
+
+1. Add literal static imports for every Metro namespace.
+2. Match English's complete recursive key set for ordinary namespaces. For domain catalogs, match the immutable ID set instead of translating English names.
+3. Cover every stable API error, warning, and recommendation reason code with non-empty localized text.
+4. Route dates, numbers, currencies, relative time, and units through locale-aware formatters.
+5. Set `document.documentElement.lang` on web whenever the resolved locale changes.
+6. Persist the preference to the active local identity partition before enqueueing its backward-compatible optional sync field. Roll visible state/resources back if persistence fails.
+
+For `@baukit/api-runtime` errors, use `ApiError.code` and structured `ApiError.details` as the localization input. Use `ApiError.message` only as safe fallback text; never parse it or treat it as a stable key.
+
+## Verify
+
+Add focused tests for preference normalization, exact/base regional resolution, English per-key fallback, bootstrap copy, key-set and immutable-ID parity, emitted-code coverage, web `lang`, static Metro resources, formatting, persistence rollback, and no sync enqueue on failed persistence. Run at least one non-English E2E path through cold start, selection, restart, a coded backend error, and localized formatting.
+
+Run the product's required format, typecheck, lint, unit, and E2E commands. Do not add a shared localization runtime or copy another product's languages, copy, IDs, or settings schema.
+
+=== 2940 .agents/skills/baukit-mirrored-domain-logic/SKILL.md
+---
+name: baukit-mirrored-domain-logic
+description: Add, change, or review deterministic product domain logic implemented in both Rust and TypeScript using one versioned JSON fixture corpus as the executable contract. Use when offline clients and servers must make identical decisions, when parity drifts between languages, or when stable reason, warning, or validation codes cross generated API clients.
+---
+
+# Mirror domain logic across Rust and TypeScript
+
+Read `<baukit>/docs/platform/mirrored-domain-logic.md`. Mirror only deterministic rules that must run offline and server-side; keep algorithms, thresholds, schemas, codes, and fixtures in the product.
+
+## Establish the fixture contract
+
+1. Put one committed, versioned JSON corpus at a neutral path consumed directly by both test suites.
+2. Give every case a diagnostic name, canonical input, and exact expected output. Include invalid input, boundaries on both sides, every branch/code, ordering and tie cases.
+3. Specify timestamps/time zones, decimal and rounding behavior, integer range, `null` versus absence, enum strings, duplicate handling, list order, and tie-breakers.
+4. Emit stable machine codes plus structured parameters. Keep English explanation text out of the equality contract.
+
+## Implement and gate both sides
+
+Call the production Rust and TypeScript functions from their fixture tests. Assert the supported schema/algorithm version, contract constants, and complete serialized output. Do not maintain separate expected-output copies or weaken one harness with language-specific normalization.
+
+Add the fixture to both required CI jobs. Before fixing a parity bug, add a shared regression case that fails both implementations as applicable. If constants/types are generated, regenerate deterministically and add a drift check.
+
+Generated clients may transport typed inputs, outputs, stable codes, and parameters. They must not reimplement or own the rules; the server stays authoritative for persisted outcomes.
+
+## Cover sequences with a model
+
+A fixture corpus pins single decisions. When the rule keeps state across calls (a quota, a sync cursor, a session family), the two implementations can agree on every fixture and still diverge after a sequence. Write a reference model once with the `baukit-model-based-testing` skill and run it in both languages: `proptest-state-machine` in Rust, `fc.commands` with `fc.asyncModelRun` in TypeScript. Turn each shrunk failing sequence into a shared fixture case.
+
+## Verify
+
+Run both languages' format, lint, type/check, and test commands. Deliberately perturb one Rust result and one TypeScript result during test development to prove each required suite fails against the same case, then restore them. Confirm localized clients map codes outside the domain implementation.
+
+Do not extract a Baukit rules engine, copy product fixtures into Baukit, or mirror logic that has no offline/client execution requirement.
+
 === 2949 .agents/skills/baukit-orchestrate/brief-common.md
 # Common brief template
 
@@ -440,10 +643,13 @@ the file, the line and what done looks like.
 - [ ] Docs and changelog describe what changed, in the repo's style.
 - [ ] Nothing private (internal repo names, hosts, local paths) in a public repo.
 
-=== 2223 .agents/skills/baukit-plan/plan-template.md
+=== 2312 .agents/skills/baukit-plan/plan-template.md
 # <Title>: <what the plan ends in>
 
 Status: draft, <YYYY-MM-DD>. Base: `<branch>` at `<short sha>`. Integration branch: `task/<slug>`.
+
+Issue: <https://github.com/owner/repo/issues/N>
+End: <YYYY-MM-DD, at most 60 days away>
 
 Status markers: `[ ]` open, `[~]` in progress (agent name), `[x]` done and verified by the orchestrator,
 `[-]` dropped (reason in the Log).
@@ -601,6 +807,129 @@ One of:
 Add a better evidence or acceptance command if the given one is weak.
 ```
 
+=== 3610 .agents/skills/qa/references/native-mobile.md
+# Native mobile QA
+
+Use the application's native release build when the audit covers Android or iOS. A responsive browser viewport does not exercise native navigation, storage, permissions, keyboards, safe areas, deep links, or accessibility services.
+
+## Prefer repository targets
+
+Inspect the repository's Makefile and mobile documentation first. In a Baukit-generated product, use the platform-specific targets from the repository root:
+
+```sh
+make qa-android
+make e2e-android-live
+make qa-android-down
+
+make qa-ios
+make e2e-ios-live
+make qa-ios-down
+```
+
+`qa-android` and `qa-ios` leave the device and disposable services running for exploratory work. `e2e-android-live` and `e2e-ios-live` run the repository's Maestro flows against that device. Use `e2e-android` or `e2e-ios` when one automated run with cleanup is enough. Mobile-only products expose the targets through `make -C mobile`.
+
+Do not replace project targets with ad hoc Expo commands unless the targets are broken or absent. They encode the expected build type, service ports, package identifiers, native configuration, test accounts, and cleanup behavior.
+
+## Platform requirements
+
+Android emulator testing works on Linux and macOS when hardware virtualization, Java, and the Android SDK are available. Baukit's setup target installs its pinned SDK components and creates a dedicated QA AVD.
+
+The default is a stock `pixel_6` AVD with no `config.ini` edits. Set `BAUKIT_QA_AVD_CONFIG` to whitespace-separated `key=value` overrides, such as `hw.ramSize=4096 hw.cpu.ncore=4`, if the host needs custom settings.
+
+iOS Simulator testing requires macOS, Xcode, an installed iOS Simulator runtime, CocoaPods, and Node.js with Corepack. It does not require EAS. A local Simulator build is free apart from the Mac and developer time. Do not report iOS as passed when the audit ran only on Linux, Android, Expo web, or a browser's mobile viewport.
+
+Maestro must be installed for automated flows. The interactive targets still support manual testing without it.
+
+## Test sequence
+
+1. Record the host OS, Xcode or Android API version, simulator or emulator model, app build type, and commit.
+2. Start the platform environment and run the existing Maestro smoke flow before exploratory work. Treat a failed baseline as a finding or blocker, not as skipped coverage.
+3. Exercise platform Back behavior, app termination and relaunch, direct deep links, offline transitions, permission denial, keyboard avoidance, safe areas, rotation where supported, and persistence.
+4. Repeat critical workflows after a cold launch. Check both the UI result and stored or server state.
+5. Capture screenshots and platform logs for findings. Keep generated artifacts out of version control unless the user asks to commit them.
+6. Stop the platform environment when the audit ends. Confirm that the target did not stop an unrelated emulator or remove normal development data.
+
+The generated release build embeds its JavaScript, so Metro is not part of the result. Do not leave Metro running and assume the installed app is using it.
+
+## Accessibility limits
+
+Use TalkBack on Android and VoiceOver on iOS for important workflows when the environment supports them. Verify spoken names, traversal order, focus after navigation and overlays, announcements, adjustable controls, and keyboard or switch access where applicable.
+
+Simulator and emulator checks are useful, but they do not replace the project's physical-device release protocol. Record screen-reader checks on a simulator separately from physical-device evidence, and state the remaining gap in the audit report.
+
+=== 1650 .claude/skills/baukit-code-conformance/references/typescript.md
+# TypeScript fixes
+
+## `@typescript-eslint/strict-boolean-expressions`
+
+```ts
+// before
+if (user.name) render(user.name);
+if (items.length) flush(items);
+// after
+if (user.name !== undefined && user.name !== '') render(user.name);
+if (items.length > 0) flush(items);
+```
+
+## `max-params` (4)
+
+```ts
+// before
+export function schedule(id: string, at: Date, tz: string, repeat: boolean, label: string): Job {
+// after
+export interface ScheduleRequest {
+  id: string;
+  at: Date;
+  timeZone: string;
+  repeat: boolean;
+  label: string;
+}
+export function schedule(request: ScheduleRequest): Job {
+```
+
+## `max-depth` (4) and `complexity` (15)
+
+Return early and extract the inner loop body.
+
+```ts
+// before
+for (const row of rows) {
+  if (row.active) {
+    if (row.owner === owner) {
+      if (row.items.length > 0) {
+        for (const item of row.items) { /* ... */ }
+      }
+    }
+  }
+}
+// after
+for (const row of rows.filter((candidate) => isOwnedActive(candidate, owner))) {
+  applyItems(row.items);
+}
+```
+
+## `consistent-type-assertions` and `ts-double-cast`
+
+```ts
+// before
+const body = (await response.json()) as unknown as Session;
+// after
+const body: unknown = await response.json();
+if (!isSession(body)) throw new ApiContractError('session');
+```
+
+`isSession` is built from `@baukit/type-guards` combinators. Object literal assertions such as
+`{} as Settings` become `const settings: Settings = { ... }` or `{ ... } satisfies Settings`.
+
+## `explicit-module-boundary-types`
+
+```ts
+// before
+export function formatAmount(cents: number, currency: string) {
+// after
+export function formatAmount(cents: number, currency: string): string {
+```
+
 === 1551 .claude/skills/baukit-correct/sources.md
 # Where corrections live
 
@@ -646,7 +975,7 @@ real mistake that step 4 of the skill replays.
 
 Agent transcripts, chat exports and memory files. They hold private data and do not name a fix.
 
-=== 3364 .claude/skills/baukit-docs/examples.md
+=== 3475 .claude/skills/baukit-docs/examples.md
 # What good looks like
 
 One short example per doc type. Copy the shape, not the words.
@@ -717,6 +1046,9 @@ None.
 ```markdown
 # Offline attachments
 
+Issue: https://github.com/example/notes/issues/41
+End: 2026-02-28
+
 Goal: attachments open offline on mobile.
 
 - [x] Store attachment blobs in Expo SQLite, keyed by owner.
@@ -724,7 +1056,7 @@ Goal: attachments open offline on mobile.
 - [-] Web support. Dropped: the web app stays online-only (ADR 0006).
 ```
 
-Delete it when the last `[ ]` turns into `[x]` or `[-]`.
+The end date is at most 60 days away. Delete the plan when the last `[ ]` turns into `[x]` or `[-]`.
 
 ## Runbook in `docs/runbooks/<alert-slug>.md`
 
@@ -902,6 +1234,133 @@ another review round.
 - Never mark a finding fixed because the agent says so. The evidence command decides.
 - A finding the agent disputes goes to the refuter brief of `baukit-review` again, not straight to `[-]`.
 
+=== 3850 .claude/skills/baukit-flags/SKILL.md
+---
+name: baukit-flags
+description: Add a feature flag to a Baukit product, flip a kill switch or release flag through flagd, and delete a flag at its expiry, keeping `flags.toml`, the generated code and `baukit check flags` in step. Use when someone wants to ship code dark, turn a feature off in an incident, run an experiment behind a flag, or when `baukit check flags` reports an expired, unused or undeclared flag.
+---
+
+# Work with feature flags
+
+Read `docs/guide/feature-flags.md` in the Baukit checkout the product pins first. Flags live in `flags.toml` at the product root; everything else is generated from it.
+
+## Arguments
+
+Read them from `$ARGUMENTS` (Claude Code passes the text after `/baukit-flags`; in Codex, take them from the request).
+
+| Argument | Default | Meaning |
+|---|---|---|
+| action | none | `add <key>`, `flip <key> <value>` or `delete <key>`. |
+| `--kind KIND` | `release` | For `add`: `release`, `ops-killswitch`, `experiment` or `permission`. |
+
+## Add a flag
+
+1. Pick the kind. `release` hides unfinished code and goes away after launch. `ops-killswitch` turns a working feature off in an incident and stays. `experiment` compares variants and ends. `permission` gates a feature by plan or role and stays.
+2. Add a `[[flag]]` entry: `key`, `type`, `default`, `owner`, `kind`, `description`, and for `release` and `experiment` an `expires` date at most three months out. The `default` is what users get when flagd is down, so make it the safe value: off for a new feature, on for a kill switch.
+3. Run `baukit generate flags` and commit the generated files with `flags.toml`.
+4. Read the flag through the generated constant: `flags.flag(flags::NEW_CHECKOUT, &context).await.value` in Rust, `useFlag('new-checkout', FLAG_DEFAULTS['new-checkout'])` in React. Evaluate once per request or screen and pass the value down; do not read the same flag in many layers.
+5. Test both values. In Rust, build `Flags::Static(StaticFlags::new().with_value("new-checkout", true))` and the default; in TypeScript, `createFlagStore` with each value. A flag with only the on path tested hides a broken off path, which is the one an incident needs.
+6. Run `baukit check flags`.
+
+Never put a flag value, or a user attribute used for targeting, in browser storage. The evaluation context goes to flagd only, in the cluster.
+
+## Flip a flag
+
+Follow `docs/guide/feature-flag-flip.md` in the Baukit checkout:
+
+1. Change `value`, never `default`, in `flags.toml`.
+2. Run `baukit generate flags` and commit.
+3. Roll the regenerated flagd file out as the environment's `flags.config`. Through Git by default; in an incident a person may edit the `<release>-flagd` ConfigMap first and land the same change in Git right after.
+4. Check `baukit_feature_flag_evaluations_total` for the new variant. A `reason` of `ERROR` means the services do not reach flagd and serve the default.
+
+An agent proposes the ConfigMap edit; a person runs it.
+
+## Delete a flag at expiry
+
+`baukit check flags` fails once a `release` flag passes its `expires` date, and notes it for other kinds.
+
+1. Decide the outcome with the owner: keep the new path (usual), or keep the old one.
+2. Remove the losing branch and the flag read from the code, in Rust and TypeScript. Remove the tests of the losing path, keep those of the winner.
+3. Remove the `[[flag]]` entry and run `baukit generate flags`.
+4. Run `baukit check flags`; it fails on any read of the key that is left.
+5. Roll out the new `flags.config` after the code that no longer reads the flag is live, never before: an old pod still reading the key would get its default.
+
+Moving `expires` instead is a decision for the owner, with a reason in the commit message.
+
+## Verify
+
+- `baukit generate flags --check` and `baukit check flags` pass.
+- Both values of every new flag have a test.
+- The product's gate passes.
+
+=== 2764 .claude/skills/baukit-localization/SKILL.md
+---
+name: baukit-localization
+description: Add, extend, or review localization in a Baukit web or native product while preserving safe preference resolution, local-first persistence, Metro resource loading, catalog parity, backend-code coverage, accessible document language, and localized formatting. Use when adding locales, translating catalogs or stable API/reason codes, changing language settings, or diagnosing locale fallback and persistence behavior.
+---
+
+# Localize a Baukit product
+
+Read `<baukit>/docs/platform/localization-contract.md` before changing product code. Keep the product's localization library, languages, copy, namespace layout, settings schema, and UI product-owned.
+
+## Inventory the contract surface
+
+1. Find the locale preference type, device/browser resolution, bootstrap resources, persistence setting, sync DTO, web root, Metro resource registry, formatter helpers, catalog IDs, and backend-emitted code sets.
+2. Define the supported locale allowlist and English fallback. Normalize only `system` or allowlisted tags; test hostile non-string and path-like input.
+3. Resolve regional tags to an exact supported tag or supported base language without constructing dynamic resource paths.
+
+## Implement one locale end to end
+
+1. Add literal static imports for every Metro namespace.
+2. Match English's complete recursive key set for ordinary namespaces. For domain catalogs, match the immutable ID set instead of translating English names.
+3. Cover every stable API error, warning, and recommendation reason code with non-empty localized text.
+4. Route dates, numbers, currencies, relative time, and units through locale-aware formatters.
+5. Set `document.documentElement.lang` on web whenever the resolved locale changes.
+6. Persist the preference to the active local identity partition before enqueueing its backward-compatible optional sync field. Roll visible state/resources back if persistence fails.
+
+For `@baukit/api-runtime` errors, use `ApiError.code` and structured `ApiError.details` as the localization input. Use `ApiError.message` only as safe fallback text; never parse it or treat it as a stable key.
+
+## Verify
+
+Add focused tests for preference normalization, exact/base regional resolution, English per-key fallback, bootstrap copy, key-set and immutable-ID parity, emitted-code coverage, web `lang`, static Metro resources, formatting, persistence rollback, and no sync enqueue on failed persistence. Run at least one non-English E2E path through cold start, selection, restart, a coded backend error, and localized formatting.
+
+Run the product's required format, typecheck, lint, unit, and E2E commands. Do not add a shared localization runtime or copy another product's languages, copy, IDs, or settings schema.
+
+=== 2940 .claude/skills/baukit-mirrored-domain-logic/SKILL.md
+---
+name: baukit-mirrored-domain-logic
+description: Add, change, or review deterministic product domain logic implemented in both Rust and TypeScript using one versioned JSON fixture corpus as the executable contract. Use when offline clients and servers must make identical decisions, when parity drifts between languages, or when stable reason, warning, or validation codes cross generated API clients.
+---
+
+# Mirror domain logic across Rust and TypeScript
+
+Read `<baukit>/docs/platform/mirrored-domain-logic.md`. Mirror only deterministic rules that must run offline and server-side; keep algorithms, thresholds, schemas, codes, and fixtures in the product.
+
+## Establish the fixture contract
+
+1. Put one committed, versioned JSON corpus at a neutral path consumed directly by both test suites.
+2. Give every case a diagnostic name, canonical input, and exact expected output. Include invalid input, boundaries on both sides, every branch/code, ordering and tie cases.
+3. Specify timestamps/time zones, decimal and rounding behavior, integer range, `null` versus absence, enum strings, duplicate handling, list order, and tie-breakers.
+4. Emit stable machine codes plus structured parameters. Keep English explanation text out of the equality contract.
+
+## Implement and gate both sides
+
+Call the production Rust and TypeScript functions from their fixture tests. Assert the supported schema/algorithm version, contract constants, and complete serialized output. Do not maintain separate expected-output copies or weaken one harness with language-specific normalization.
+
+Add the fixture to both required CI jobs. Before fixing a parity bug, add a shared regression case that fails both implementations as applicable. If constants/types are generated, regenerate deterministically and add a drift check.
+
+Generated clients may transport typed inputs, outputs, stable codes, and parameters. They must not reimplement or own the rules; the server stays authoritative for persisted outcomes.
+
+## Cover sequences with a model
+
+A fixture corpus pins single decisions. When the rule keeps state across calls (a quota, a sync cursor, a session family), the two implementations can agree on every fixture and still diverge after a sequence. Write a reference model once with the `baukit-model-based-testing` skill and run it in both languages: `proptest-state-machine` in Rust, `fc.commands` with `fc.asyncModelRun` in TypeScript. Turn each shrunk failing sequence into a shared fixture case.
+
+## Verify
+
+Run both languages' format, lint, type/check, and test commands. Deliberately perturb one Rust result and one TypeScript result during test development to prove each required suite fails against the same case, then restore them. Confirm localized clients map codes outside the domain implementation.
+
+Do not extract a Baukit rules engine, copy product fixtures into Baukit, or mirror logic that has no offline/client execution requirement.
+
 === 2949 .claude/skills/baukit-orchestrate/brief-common.md
 # Common brief template
 
@@ -1043,10 +1502,13 @@ the file, the line and what done looks like.
 - [ ] Docs and changelog describe what changed, in the repo's style.
 - [ ] Nothing private (internal repo names, hosts, local paths) in a public repo.
 
-=== 2223 .claude/skills/baukit-plan/plan-template.md
+=== 2312 .claude/skills/baukit-plan/plan-template.md
 # <Title>: <what the plan ends in>
 
 Status: draft, <YYYY-MM-DD>. Base: `<branch>` at `<short sha>`. Integration branch: `task/<slug>`.
+
+Issue: <https://github.com/owner/repo/issues/N>
+End: <YYYY-MM-DD, at most 60 days away>
 
 Status markers: `[ ]` open, `[~]` in progress (agent name), `[x]` done and verified by the orchestrator,
 `[-]` dropped (reason in the Log).
@@ -1204,6 +1666,56 @@ One of:
 Add a better evidence or acceptance command if the given one is weak.
 ```
 
+=== 3610 .claude/skills/qa/references/native-mobile.md
+# Native mobile QA
+
+Use the application's native release build when the audit covers Android or iOS. A responsive browser viewport does not exercise native navigation, storage, permissions, keyboards, safe areas, deep links, or accessibility services.
+
+## Prefer repository targets
+
+Inspect the repository's Makefile and mobile documentation first. In a Baukit-generated product, use the platform-specific targets from the repository root:
+
+```sh
+make qa-android
+make e2e-android-live
+make qa-android-down
+
+make qa-ios
+make e2e-ios-live
+make qa-ios-down
+```
+
+`qa-android` and `qa-ios` leave the device and disposable services running for exploratory work. `e2e-android-live` and `e2e-ios-live` run the repository's Maestro flows against that device. Use `e2e-android` or `e2e-ios` when one automated run with cleanup is enough. Mobile-only products expose the targets through `make -C mobile`.
+
+Do not replace project targets with ad hoc Expo commands unless the targets are broken or absent. They encode the expected build type, service ports, package identifiers, native configuration, test accounts, and cleanup behavior.
+
+## Platform requirements
+
+Android emulator testing works on Linux and macOS when hardware virtualization, Java, and the Android SDK are available. Baukit's setup target installs its pinned SDK components and creates a dedicated QA AVD.
+
+The default is a stock `pixel_6` AVD with no `config.ini` edits. Set `BAUKIT_QA_AVD_CONFIG` to whitespace-separated `key=value` overrides, such as `hw.ramSize=4096 hw.cpu.ncore=4`, if the host needs custom settings.
+
+iOS Simulator testing requires macOS, Xcode, an installed iOS Simulator runtime, CocoaPods, and Node.js with Corepack. It does not require EAS. A local Simulator build is free apart from the Mac and developer time. Do not report iOS as passed when the audit ran only on Linux, Android, Expo web, or a browser's mobile viewport.
+
+Maestro must be installed for automated flows. The interactive targets still support manual testing without it.
+
+## Test sequence
+
+1. Record the host OS, Xcode or Android API version, simulator or emulator model, app build type, and commit.
+2. Start the platform environment and run the existing Maestro smoke flow before exploratory work. Treat a failed baseline as a finding or blocker, not as skipped coverage.
+3. Exercise platform Back behavior, app termination and relaunch, direct deep links, offline transitions, permission denial, keyboard avoidance, safe areas, rotation where supported, and persistence.
+4. Repeat critical workflows after a cold launch. Check both the UI result and stored or server state.
+5. Capture screenshots and platform logs for findings. Keep generated artifacts out of version control unless the user asks to commit them.
+6. Stop the platform environment when the audit ends. Confirm that the target did not stop an unrelated emulator or remove normal development data.
+
+The generated release build embeds its JavaScript, so Metro is not part of the result. Do not leave Metro running and assume the installed app is using it.
+
+## Accessibility limits
+
+Use TalkBack on Android and VoiceOver on iOS for important workflows when the environment supports them. Verify spoken names, traversal order, focus after navigation and overlays, announcements, adjustable controls, and keyboard or switch access where applicable.
+
+Simulator and emulator checks are useful, but they do not replace the project's physical-device release protocol. Record screen-reader checks on a simulator separately from physical-device evidence, and state the remaining gap in the audit report.
+
 === 774 .github/corepack/package-lock.json
 {
   "name": "corepack-bootstrap",
@@ -1319,7 +1831,7 @@ nosec = 0
 shellcheck-disable = 0
 nolint = 0
 
-=== 529 baukit.toml
+=== 553 baukit.toml
 schema_version = 1
 template_version = "0.44.0"
 
@@ -1333,6 +1845,7 @@ critical_paths = []
 webkit_repeats = 3
 full_stack_e2e = false
 openapi_compatibility = "off"
+docs_policy = "enforce"
 android_emulator_port = 5644
 android_emulators = 2
 
@@ -1390,13 +1903,13 @@ accessed_apis = [
   { category = "NSPrivacyAccessedAPICategorySystemBootTime", reasons = ["35F9.1"] },
 ]
 
-=== 1790 docs/README.md
+=== 1844 docs/README.md
 # snapshot-app docs
 
 Every file under `docs/` is linked from this page or from an index it links to. `baukit check docs`
 fails on a doc that is not. Add a link here when you add a doc, and delete the doc when nobody
-needs it any more. Plans live in `docs/plans/<slug>.md` while they are open and go when they are
-done.
+needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, with an `Issue:` link and an
+`End: YYYY-MM-DD` line, and go when they are done.
 
 ## Operators
 
@@ -1772,7 +2285,7 @@ architecture: ; $(BAUKIT) architecture
 === 425 mise.toml
 # Repository lint tools. CI installs the same versions with jdx/mise-action; run `mise install` locally.
 [tools]
-rust = { version = "1.100.0", components = "clippy,rustfmt" }
+rust = { version = "1.100.1", components = "clippy,rustfmt" }
 "aqua:rhysd/actionlint" = "1.7.12"
 "aqua:zizmorcore/zizmor" = "1.32.0"
 "aqua:gitleaks/gitleaks" = "8.30.1"
@@ -2138,19 +2651,20 @@ function RootNavigator() {
   );
 }
 
-=== 2511 mobile/app.config.ts
+=== 2545 mobile/app.config.ts
 import { buildVariantFrom, withBuildVariant } from '@baukit/api-runtime/build-variant';
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 
 import packageJson from './package.json';
 import privacyManifest from './privacy-manifest.json';
-import { MOBILE_OIDC_CLIENT_ID, PRODUCT_NAME } from './src/product.ts';
+import { LAB_REALM, MOBILE_OIDC_CLIENT_ID, PRODUCT_NAME } from './src/product.ts';
 
 const configuredApiUrl: unknown = process.env['EXPO_PUBLIC_API_URL'];
 const isQaBuild = process.env['BAUKIT_QA_BUILD'] === '1';
 const buildVariant = buildVariantFrom(process.env, {
   productName: PRODUCT_NAME,
   oidcClientId: MOBILE_OIDC_CLIENT_ID,
+  labRealm: LAB_REALM,
 });
 
 function environmentText(name: string): string {
@@ -5221,10 +5735,12 @@ it('reads categories and reasons in either key order', () => {
   }
 });
 
-=== 182 mobile/src/product.ts
+=== 325 mobile/src/product.ts
 export const PRODUCT_NAME = 'snapshot-app';
 /** The realm's mobile client, `[auth] mobile_client_id` in `baukit.toml`. */
 export const MOBILE_OIDC_CLIENT_ID = 'snapshot-app-mobile';
+/** The Keycloak realm the lab API trusts. Name the shared realm here when products share sign-in. */
+export const LAB_REALM = 'snapshot-app';
 
 === 918 mobile/src/purchases.ts
 import Constants from 'expo-constants';
@@ -6187,7 +6703,7 @@ export type Tokens = typeof tokens;
   "exclude": ["expo-env.d.ts"]
 }
 
-=== 3018 models/README.md
+=== 3801 models/README.md
 # TLA+ protocol models
 
 A model describes a protocol of this product that spans transactions, processes or devices and
@@ -6216,6 +6732,7 @@ Add one row per model directory.
 | `<Name>/<Name>_<case>_fixed.cfg` | more settings of the fixed design | no error |
 | `<Name>/<Name>_current.cfg`, `<Name>/<Name>_<finding>_current.cfg` | today's code with a known bug | a violated invariant or property |
 | `<Name>/<Name>Trace.tla`, `<Name>/<Name>Trace.cfg` | the trace spec that maps logged events to model actions | |
+| `verify.toml` | the paired test of each model with a trace spec, run by `baukit models verify` | every trace it writes accepted |
 | `<Name>/<Name>Trace.project` | optional: the `args` key that splits a trace per entity, such as `job` | |
 | `<Name>/traces/*.ndjson` | golden traces | accepted |
 | `<Name>/traces/*_rejected_at_<N>.ndjson` | golden traces the spec must refuse | rejected, line N first unmatched |
@@ -6231,7 +6748,21 @@ baukit models check                # every model; does nothing while this README
 baukit models check Payment        # one model
 baukit models trace                # golden traces
 baukit models trace --collect .traces
+baukit models verify               # event names, paired tests, their traces and the golden traces
+baukit models verify --mutants     # the bug each paired test declares must be rejected
 ```
+
+Every model with a trace spec needs an entry in `verify.toml`. Its test drives the production code and
+writes the trace into `$BAUKIT_TRACE_DIR/<Name>/`:
+
+```toml
+[[paired]]
+model = "Payment"
+command = ["cargo", "test", "--manifest-path", "backend/Cargo.toml", "--test", "payment_trace", "--", "--include-ignored"]
+mutant = { file = "backend/crates/app/src/payment.rs", old = "AND attempt = $2", new = "" }
+```
+
+`docs/guide/cli.md` in baukit describes every key.
 
 The CLI installs the TLC jar Baukit pins, checked by sha256, into `.tools/bin` (or
 `$BAUKIT_TOOLS_DIR/bin`) and needs Java 11 or later. `TLA2TOOLS_JAR` points it at another jar.

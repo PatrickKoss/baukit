@@ -7,7 +7,7 @@
 {% if context.platform %}
 use {{ context.app_crate }}_bin::ProductConfig;
 
-use crate::organization_hub::{Hub, settings};
+use super::organization_hub::{Hub, settings};
 {% endif %}
 {% if context.platform %}/// Anonymous, a member of the organization, and the owner of the item and the organization.
 const CALLERS: usize = 3;

@@ -23,9 +23,46 @@ crates and packages your product uses.
 7. The templates have one settings page with a color mode and two accent colors. The web app follows the
    dark mode of the system, the mobile preference `theme` is now `mode`, and sign out is the last entry of
    the profile menu. See [settings-contract.md](settings-contract.md).
-8. Back in the browser stays in the app, tabs keep their history, and three lint rules check it.
-   `browserNavigation()` takes a window with `navigation` instead of `history.length`. See
-   [back-navigation.md](back-navigation.md).
+8. The template renders every agent skill that fits the product, `baukit check agent-docs` fails on a named
+   skill that is missing and on links out of the repository, and `baukit check docs` is stricter. See
+   [product-skills-and-docs-check.md](product-skills-and-docs-check.md).
+9. The strict gate has the new step `model-traces`. A product with a trace spec under `models/` declares its
+   paired tests in `models/verify.toml`. See [model-traces-step.md](model-traces-step.md).
+10. `@baukit/sync-client/conformance` has two new cases that a product's adapter can fail. See
+    [sync-conformance-cases.md](sync-conformance-cases.md).
+11. `buildVariantFrom` needs `labRealm`, the realm the product's lab API trusts. Add `LAB_REALM` to
+    `mobile/src/product.ts` and pass it in `mobile/app.config.ts`. A product that shares a realm with
+    others names that realm. Without `labRealm` and without `EXPO_PUBLIC_LAB_OIDC_ISSUER`, a lab or dev
+    build fails. Before, it used a realm named after the product, and the lab API refused every token.
+12. Add `0006_erasure_job_trigger.sql` of `baukit-erasure` as the next migration of the product. It
+    creates the trigger `erasure_job_failed` again where a product dropped it, and changes nothing where
+    the trigger exists.
+13. Copy `assert_finalized` from `backend/tests/composed/support.rs` and its call in `layer_coverage.rs`.
+    The test fails on a route that the composition root merges after `finalize`, because such a route has
+    no request id, no security headers and no HTTP metrics. Move the merge in front of `finalize`.
+14. The Keycloak theme check loads Playwright from `web/` or `mobile/` and reads the redirect address and the
+    required registration fields from the realm. Copy `scripts/keycloak-theme.browser.mjs`,
+    `scripts/keycloak-theme-product.mjs` with its test and `scripts/test-keycloak-theme-patches.sh`. A
+    product generated before `keycloak/themes/baukit-accessible-test` existed also copies that directory.
+    It is the child theme the check uses to prove that a product theme can override the parent.
+    Copy `theme-preferences.js` of `baukit-accessible` too: text on a brand color was below 4.5:1 for some
+    colors.
+15. Run `baukit generate release-age-excludes` with the CLI of the release you move to. It prints the
+    excludes of that release, also before the pins change, and refuses pins newer than itself.
+16. `replay::ReplaySetup::clock` is a `ReplayClock`. Build the captured app with
+    `CapturedClock(SystemClock)`, and a replay answers with the recorded timestamps. Code that names the
+    old type `SimClock` changes. Cassettes recorded before still load and keep their old limit. See
+    [record and replay](../guide/replay.md).
+17. `web/scripts/image-smoke.sh` takes the app directory, the Dockerfile and the nginx directory, so it
+    also checks the image of an Expo web build: `image-smoke.sh mobile mobile/web.Dockerfile mobile/nginx`.
+18. Optional, for mobile apps with sign-in: bind profile deletion, sign-out, store, push and analytics to
+    the account they belong to. See [account-session.md](account-session.md).
+19. Rust is 1.100.1. Optional with the same upgrade: cargo with the pinned version in every shell, smaller
+    test builds, one integration test program per crate, and a compiler cache in the strict gate. See
+    [rust-builds.md](rust-builds.md).
+20. Back in the browser stays in the app, tabs keep their history, and three lint rules check it.
+    `browserNavigation()` takes a window with `navigation` instead of `history.length`. See
+    [back-navigation.md](back-navigation.md).
 
 ## Upgrading 0.44 to the next release
 

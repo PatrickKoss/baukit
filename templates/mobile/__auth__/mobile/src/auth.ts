@@ -22,6 +22,7 @@ import {
   type SessionExpiredReason,
   type SignOutResult,
 } from '@baukit/auth-native';
+import { createAccountSession } from '@baukit/auth-native/account';
 {% if context.auth_oidc %}import { completeExpoAuthSession, createExpoOidcClient } from '@baukit/auth-native/expo';
 {% endif %}{% if context.auth_oidc and context.pwa and not context.web %}import { BrowserSessionClient } from '@baukit/auth-web';
 import { Platform } from 'react-native';
@@ -247,17 +248,20 @@ function useAuthState(): ProductAuth {
     [setNotice],
   );
 
+  const subject = session?.subject;
   const signOut = useCallback(async (): Promise<SignOutResult | undefined> => {
     setNotice(({ sessionExpiredReason: reason }) =>
       reason === undefined ? {} : { sessionExpiredReason: reason },
     );
     try {
-      return await authClient.signOut();
+      return await (subject === undefined
+        ? authClient.signOut()
+        : createAccountSession(authClient, subject).signOut());
     } catch (cause) {
       setNotice(withError(cause));
       return undefined;
     }
-  }, [setNotice]);
+  }, [setNotice, subject]);
 
   const signInSession =
     session === undefined ? undefined : unverifiedSignInSessionFromJwt(session.accessToken);

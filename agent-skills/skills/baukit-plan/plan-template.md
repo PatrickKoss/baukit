@@ -2,6 +2,9 @@
 
 Status: draft, <YYYY-MM-DD>. Base: `<branch>` at `<short sha>`. Integration branch: `task/<slug>`.
 
+Issue: <https://github.com/owner/repo/issues/N>
+End: <YYYY-MM-DD, at most 60 days away>
+
 Status markers: `[ ]` open, `[~]` in progress (agent name), `[x]` done and verified by the orchestrator,
 `[-]` dropped (reason in the Log).
 

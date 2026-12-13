@@ -12,7 +12,7 @@ use axum::{
 };
 use baukit_config::{Environment, Secret};
 use baukit_core::{
-    capture::CAPTURE_HEADER,
+    capture::{CAPTURE_HEADER, CapturedClock},
     clock::{Clock, SystemClock},
     rng::OsSecretRng,
 };
@@ -32,6 +32,7 @@ const KEY: &str = "replay-fixture-key-of-at-least-32-bytes";
 struct AppState<C> {
     client: GuardedClient,
     upstream: Url,
+    clock: C,
     items: ItemService<PostgresItemRepository, C, OsSecretRng>,
 }
 
@@ -55,12 +56,14 @@ async fn create_quoted_item<C: Clock>(
         .create("replay-owner", name.to_owned())
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok(Json(
-        json!({ "name": item.name, "rate": quote.get("rate") }),
-    ))
+    Ok(Json(json!({
+        "name": item.name,
+        "rate": quote.get("rate"),
+        "quoted_at_us": state.clock.now().as_microsecond(),
+    })))
 }
 
-fn app<C: Clock + 'static>(
+fn app<C: Clock + Clone + 'static>(
     pool: &PgPool,
     upstream: &Url,
     transport: EgressTransport,
@@ -70,6 +73,7 @@ fn app<C: Clock + 'static>(
     let state = AppState {
         client: GuardedClient::new("replay-upstream", options)?.with_transport(transport),
         upstream: upstream.clone(),
+        clock: clock.clone(),
         items: ItemService::new(
             Arc::new(PostgresItemRepository::new(pool.clone())),
             clock,
@@ -115,7 +119,8 @@ async fn a_recorded_request_replays_to_the_same_hash() -> Result<(), Box<dyn Err
         .header("content-type", "application/json")
         .header(CAPTURE_HEADER, "1")
         .body(Body::from(json!({ "name": "recorded" }).to_string()))?;
-    let response = app(&pool, &upstream, EgressTransport::Live, SystemClock)?
+    let clock = CapturedClock(SystemClock);
+    let response = app(&pool, &upstream, EgressTransport::Live, clock)?
         .layer(capture)
         .oneshot(request)
         .await?;

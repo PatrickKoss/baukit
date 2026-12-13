@@ -10,6 +10,79 @@ Keep domain logic in `backend/crates/snapshot-app-domain`, boundary traits in po
 
 Run `make check` after changes. Run `make openapi` and commit `backend/openapi.json` when the API contract changes. Never run migrations from API startup; use `make migrate`.
 
+=== 1650 .agents/skills/baukit-code-conformance/references/typescript.md
+# TypeScript fixes
+
+## `@typescript-eslint/strict-boolean-expressions`
+
+```ts
+// before
+if (user.name) render(user.name);
+if (items.length) flush(items);
+// after
+if (user.name !== undefined && user.name !== '') render(user.name);
+if (items.length > 0) flush(items);
+```
+
+## `max-params` (4)
+
+```ts
+// before
+export function schedule(id: string, at: Date, tz: string, repeat: boolean, label: string): Job {
+// after
+export interface ScheduleRequest {
+  id: string;
+  at: Date;
+  timeZone: string;
+  repeat: boolean;
+  label: string;
+}
+export function schedule(request: ScheduleRequest): Job {
+```
+
+## `max-depth` (4) and `complexity` (15)
+
+Return early and extract the inner loop body.
+
+```ts
+// before
+for (const row of rows) {
+  if (row.active) {
+    if (row.owner === owner) {
+      if (row.items.length > 0) {
+        for (const item of row.items) { /* ... */ }
+      }
+    }
+  }
+}
+// after
+for (const row of rows.filter((candidate) => isOwnedActive(candidate, owner))) {
+  applyItems(row.items);
+}
+```
+
+## `consistent-type-assertions` and `ts-double-cast`
+
+```ts
+// before
+const body = (await response.json()) as unknown as Session;
+// after
+const body: unknown = await response.json();
+if (!isSession(body)) throw new ApiContractError('session');
+```
+
+`isSession` is built from `@baukit/type-guards` combinators. Object literal assertions such as
+`{} as Settings` become `const settings: Settings = { ... }` or `{ ... } satisfies Settings`.
+
+## `explicit-module-boundary-types`
+
+```ts
+// before
+export function formatAmount(cents: number, currency: string) {
+// after
+export function formatAmount(cents: number, currency: string): string {
+```
+
 === 1551 .agents/skills/baukit-correct/sources.md
 # Where corrections live
 
@@ -55,7 +128,7 @@ real mistake that step 4 of the skill replays.
 
 Agent transcripts, chat exports and memory files. They hold private data and do not name a fix.
 
-=== 3364 .agents/skills/baukit-docs/examples.md
+=== 3475 .agents/skills/baukit-docs/examples.md
 # What good looks like
 
 One short example per doc type. Copy the shape, not the words.
@@ -126,6 +199,9 @@ None.
 ```markdown
 # Offline attachments
 
+Issue: https://github.com/example/notes/issues/41
+End: 2026-02-28
+
 Goal: attachments open offline on mobile.
 
 - [x] Store attachment blobs in Expo SQLite, keyed by owner.
@@ -133,7 +209,7 @@ Goal: attachments open offline on mobile.
 - [-] Web support. Dropped: the web app stays online-only (ADR 0006).
 ```
 
-Delete it when the last `[ ]` turns into `[x]` or `[-]`.
+The end date is at most 60 days away. Delete the plan when the last `[ ]` turns into `[x]` or `[-]`.
 
 ## Runbook in `docs/runbooks/<alert-slug>.md`
 
@@ -311,6 +387,65 @@ another review round.
 - Never mark a finding fixed because the agent says so. The evidence command decides.
 - A finding the agent disputes goes to the refuter brief of `baukit-review` again, not straight to `[-]`.
 
+=== 3850 .agents/skills/baukit-flags/SKILL.md
+---
+name: baukit-flags
+description: Add a feature flag to a Baukit product, flip a kill switch or release flag through flagd, and delete a flag at its expiry, keeping `flags.toml`, the generated code and `baukit check flags` in step. Use when someone wants to ship code dark, turn a feature off in an incident, run an experiment behind a flag, or when `baukit check flags` reports an expired, unused or undeclared flag.
+---
+
+# Work with feature flags
+
+Read `docs/guide/feature-flags.md` in the Baukit checkout the product pins first. Flags live in `flags.toml` at the product root; everything else is generated from it.
+
+## Arguments
+
+Read them from `$ARGUMENTS` (Claude Code passes the text after `/baukit-flags`; in Codex, take them from the request).
+
+| Argument | Default | Meaning |
+|---|---|---|
+| action | none | `add <key>`, `flip <key> <value>` or `delete <key>`. |
+| `--kind KIND` | `release` | For `add`: `release`, `ops-killswitch`, `experiment` or `permission`. |
+
+## Add a flag
+
+1. Pick the kind. `release` hides unfinished code and goes away after launch. `ops-killswitch` turns a working feature off in an incident and stays. `experiment` compares variants and ends. `permission` gates a feature by plan or role and stays.
+2. Add a `[[flag]]` entry: `key`, `type`, `default`, `owner`, `kind`, `description`, and for `release` and `experiment` an `expires` date at most three months out. The `default` is what users get when flagd is down, so make it the safe value: off for a new feature, on for a kill switch.
+3. Run `baukit generate flags` and commit the generated files with `flags.toml`.
+4. Read the flag through the generated constant: `flags.flag(flags::NEW_CHECKOUT, &context).await.value` in Rust, `useFlag('new-checkout', FLAG_DEFAULTS['new-checkout'])` in React. Evaluate once per request or screen and pass the value down; do not read the same flag in many layers.
+5. Test both values. In Rust, build `Flags::Static(StaticFlags::new().with_value("new-checkout", true))` and the default; in TypeScript, `createFlagStore` with each value. A flag with only the on path tested hides a broken off path, which is the one an incident needs.
+6. Run `baukit check flags`.
+
+Never put a flag value, or a user attribute used for targeting, in browser storage. The evaluation context goes to flagd only, in the cluster.
+
+## Flip a flag
+
+Follow `docs/guide/feature-flag-flip.md` in the Baukit checkout:
+
+1. Change `value`, never `default`, in `flags.toml`.
+2. Run `baukit generate flags` and commit.
+3. Roll the regenerated flagd file out as the environment's `flags.config`. Through Git by default; in an incident a person may edit the `<release>-flagd` ConfigMap first and land the same change in Git right after.
+4. Check `baukit_feature_flag_evaluations_total` for the new variant. A `reason` of `ERROR` means the services do not reach flagd and serve the default.
+
+An agent proposes the ConfigMap edit; a person runs it.
+
+## Delete a flag at expiry
+
+`baukit check flags` fails once a `release` flag passes its `expires` date, and notes it for other kinds.
+
+1. Decide the outcome with the owner: keep the new path (usual), or keep the old one.
+2. Remove the losing branch and the flag read from the code, in Rust and TypeScript. Remove the tests of the losing path, keep those of the winner.
+3. Remove the `[[flag]]` entry and run `baukit generate flags`.
+4. Run `baukit check flags`; it fails on any read of the key that is left.
+5. Roll out the new `flags.config` after the code that no longer reads the flag is live, never before: an old pod still reading the key would get its default.
+
+Moving `expires` instead is a decision for the owner, with a reason in the commit message.
+
+## Verify
+
+- `baukit generate flags --check` and `baukit check flags` pass.
+- Both values of every new flag have a test.
+- The product's gate passes.
+
 === 2949 .agents/skills/baukit-orchestrate/brief-common.md
 # Common brief template
 
@@ -452,10 +587,13 @@ the file, the line and what done looks like.
 - [ ] Docs and changelog describe what changed, in the repo's style.
 - [ ] Nothing private (internal repo names, hosts, local paths) in a public repo.
 
-=== 2223 .agents/skills/baukit-plan/plan-template.md
+=== 2312 .agents/skills/baukit-plan/plan-template.md
 # <Title>: <what the plan ends in>
 
 Status: draft, <YYYY-MM-DD>. Base: `<branch>` at `<short sha>`. Integration branch: `task/<slug>`.
+
+Issue: <https://github.com/owner/repo/issues/N>
+End: <YYYY-MM-DD, at most 60 days away>
 
 Status markers: `[ ]` open, `[~]` in progress (agent name), `[x]` done and verified by the orchestrator,
 `[-]` dropped (reason in the Log).
@@ -629,6 +767,79 @@ Keep domain logic in `backend/crates/snapshot-app-domain`, boundary traits in po
 
 Run `make check` after changes. Run `make openapi` and commit `backend/openapi.json` when the API contract changes. Never run migrations from API startup; use `make migrate`.
 
+=== 1650 .claude/skills/baukit-code-conformance/references/typescript.md
+# TypeScript fixes
+
+## `@typescript-eslint/strict-boolean-expressions`
+
+```ts
+// before
+if (user.name) render(user.name);
+if (items.length) flush(items);
+// after
+if (user.name !== undefined && user.name !== '') render(user.name);
+if (items.length > 0) flush(items);
+```
+
+## `max-params` (4)
+
+```ts
+// before
+export function schedule(id: string, at: Date, tz: string, repeat: boolean, label: string): Job {
+// after
+export interface ScheduleRequest {
+  id: string;
+  at: Date;
+  timeZone: string;
+  repeat: boolean;
+  label: string;
+}
+export function schedule(request: ScheduleRequest): Job {
+```
+
+## `max-depth` (4) and `complexity` (15)
+
+Return early and extract the inner loop body.
+
+```ts
+// before
+for (const row of rows) {
+  if (row.active) {
+    if (row.owner === owner) {
+      if (row.items.length > 0) {
+        for (const item of row.items) { /* ... */ }
+      }
+    }
+  }
+}
+// after
+for (const row of rows.filter((candidate) => isOwnedActive(candidate, owner))) {
+  applyItems(row.items);
+}
+```
+
+## `consistent-type-assertions` and `ts-double-cast`
+
+```ts
+// before
+const body = (await response.json()) as unknown as Session;
+// after
+const body: unknown = await response.json();
+if (!isSession(body)) throw new ApiContractError('session');
+```
+
+`isSession` is built from `@baukit/type-guards` combinators. Object literal assertions such as
+`{} as Settings` become `const settings: Settings = { ... }` or `{ ... } satisfies Settings`.
+
+## `explicit-module-boundary-types`
+
+```ts
+// before
+export function formatAmount(cents: number, currency: string) {
+// after
+export function formatAmount(cents: number, currency: string): string {
+```
+
 === 1551 .claude/skills/baukit-correct/sources.md
 # Where corrections live
 
@@ -674,7 +885,7 @@ real mistake that step 4 of the skill replays.
 
 Agent transcripts, chat exports and memory files. They hold private data and do not name a fix.
 
-=== 3364 .claude/skills/baukit-docs/examples.md
+=== 3475 .claude/skills/baukit-docs/examples.md
 # What good looks like
 
 One short example per doc type. Copy the shape, not the words.
@@ -745,6 +956,9 @@ None.
 ```markdown
 # Offline attachments
 
+Issue: https://github.com/example/notes/issues/41
+End: 2026-02-28
+
 Goal: attachments open offline on mobile.
 
 - [x] Store attachment blobs in Expo SQLite, keyed by owner.
@@ -752,7 +966,7 @@ Goal: attachments open offline on mobile.
 - [-] Web support. Dropped: the web app stays online-only (ADR 0006).
 ```
 
-Delete it when the last `[ ]` turns into `[x]` or `[-]`.
+The end date is at most 60 days away. Delete the plan when the last `[ ]` turns into `[x]` or `[-]`.
 
 ## Runbook in `docs/runbooks/<alert-slug>.md`
 
@@ -930,6 +1144,65 @@ another review round.
 - Never mark a finding fixed because the agent says so. The evidence command decides.
 - A finding the agent disputes goes to the refuter brief of `baukit-review` again, not straight to `[-]`.
 
+=== 3850 .claude/skills/baukit-flags/SKILL.md
+---
+name: baukit-flags
+description: Add a feature flag to a Baukit product, flip a kill switch or release flag through flagd, and delete a flag at its expiry, keeping `flags.toml`, the generated code and `baukit check flags` in step. Use when someone wants to ship code dark, turn a feature off in an incident, run an experiment behind a flag, or when `baukit check flags` reports an expired, unused or undeclared flag.
+---
+
+# Work with feature flags
+
+Read `docs/guide/feature-flags.md` in the Baukit checkout the product pins first. Flags live in `flags.toml` at the product root; everything else is generated from it.
+
+## Arguments
+
+Read them from `$ARGUMENTS` (Claude Code passes the text after `/baukit-flags`; in Codex, take them from the request).
+
+| Argument | Default | Meaning |
+|---|---|---|
+| action | none | `add <key>`, `flip <key> <value>` or `delete <key>`. |
+| `--kind KIND` | `release` | For `add`: `release`, `ops-killswitch`, `experiment` or `permission`. |
+
+## Add a flag
+
+1. Pick the kind. `release` hides unfinished code and goes away after launch. `ops-killswitch` turns a working feature off in an incident and stays. `experiment` compares variants and ends. `permission` gates a feature by plan or role and stays.
+2. Add a `[[flag]]` entry: `key`, `type`, `default`, `owner`, `kind`, `description`, and for `release` and `experiment` an `expires` date at most three months out. The `default` is what users get when flagd is down, so make it the safe value: off for a new feature, on for a kill switch.
+3. Run `baukit generate flags` and commit the generated files with `flags.toml`.
+4. Read the flag through the generated constant: `flags.flag(flags::NEW_CHECKOUT, &context).await.value` in Rust, `useFlag('new-checkout', FLAG_DEFAULTS['new-checkout'])` in React. Evaluate once per request or screen and pass the value down; do not read the same flag in many layers.
+5. Test both values. In Rust, build `Flags::Static(StaticFlags::new().with_value("new-checkout", true))` and the default; in TypeScript, `createFlagStore` with each value. A flag with only the on path tested hides a broken off path, which is the one an incident needs.
+6. Run `baukit check flags`.
+
+Never put a flag value, or a user attribute used for targeting, in browser storage. The evaluation context goes to flagd only, in the cluster.
+
+## Flip a flag
+
+Follow `docs/guide/feature-flag-flip.md` in the Baukit checkout:
+
+1. Change `value`, never `default`, in `flags.toml`.
+2. Run `baukit generate flags` and commit.
+3. Roll the regenerated flagd file out as the environment's `flags.config`. Through Git by default; in an incident a person may edit the `<release>-flagd` ConfigMap first and land the same change in Git right after.
+4. Check `baukit_feature_flag_evaluations_total` for the new variant. A `reason` of `ERROR` means the services do not reach flagd and serve the default.
+
+An agent proposes the ConfigMap edit; a person runs it.
+
+## Delete a flag at expiry
+
+`baukit check flags` fails once a `release` flag passes its `expires` date, and notes it for other kinds.
+
+1. Decide the outcome with the owner: keep the new path (usual), or keep the old one.
+2. Remove the losing branch and the flag read from the code, in Rust and TypeScript. Remove the tests of the losing path, keep those of the winner.
+3. Remove the `[[flag]]` entry and run `baukit generate flags`.
+4. Run `baukit check flags`; it fails on any read of the key that is left.
+5. Roll out the new `flags.config` after the code that no longer reads the flag is live, never before: an old pod still reading the key would get its default.
+
+Moving `expires` instead is a decision for the owner, with a reason in the commit message.
+
+## Verify
+
+- `baukit generate flags --check` and `baukit check flags` pass.
+- Both values of every new flag have a test.
+- The product's gate passes.
+
 === 2949 .claude/skills/baukit-orchestrate/brief-common.md
 # Common brief template
 
@@ -1071,10 +1344,13 @@ the file, the line and what done looks like.
 - [ ] Docs and changelog describe what changed, in the repo's style.
 - [ ] Nothing private (internal repo names, hosts, local paths) in a public repo.
 
-=== 2223 .claude/skills/baukit-plan/plan-template.md
+=== 2312 .claude/skills/baukit-plan/plan-template.md
 # <Title>: <what the plan ends in>
 
 Status: draft, <YYYY-MM-DD>. Base: `<branch>` at `<short sha>`. Integration branch: `task/<slug>`.
+
+Issue: <https://github.com/owner/repo/issues/N>
+End: <YYYY-MM-DD, at most 60 days away>
 
 Status markers: `[ ]` open, `[~]` in progress (agent name), `[x]` done and verified by the orchestrator,
 `[-]` dropped (reason in the Log).
@@ -1305,7 +1581,7 @@ jobs:
           install_args: aqua:sigstore/cosign
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: "1.100.0"
+          toolchain: "1.100.1"
       - name: Verify the testing images and pin them in production
         env:
           GITOPS_DEPLOY_KEY: ${{ secrets.GITOPS_DEPLOY_KEY }}
@@ -1355,7 +1631,7 @@ jobs:
           install_args: aqua:sigstore/cosign aqua:aquasecurity/trivy
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: "1.100.0"
+          toolchain: "1.100.1"
       - name: Build, push, sign, attest and pin the images
         env:
           COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
@@ -1386,7 +1662,7 @@ paths = ['''^\.baukit/template-files\.toml$''']
 external-sources=true
 source-path=SCRIPTDIR
 
-=== 2144 Makefile
+=== 2230 Makefile
 .PHONY: setup preflight fmt lint test test-scripts check lockfiles sim sim-long mutants mutants-diff models-inductive contract-breaking run run-worker migrate openapi openapi-client db-up db-down
 
 BACKEND_MANIFEST := backend/Cargo.toml
@@ -1400,13 +1676,13 @@ preflight:
 	sh scripts/preflight.sh
 
 fmt: preflight
-	cargo fmt --manifest-path $(BACKEND_MANIFEST) --all --check
+	$(CARGO) fmt --manifest-path $(BACKEND_MANIFEST) --all --check
 
 lint: preflight
-	cargo clippy --manifest-path $(BACKEND_MANIFEST) --all-targets -- -D warnings
+	$(CARGO) clippy --manifest-path $(BACKEND_MANIFEST) --all-targets -- -D warnings
 
 test: preflight
-	cargo test --manifest-path $(BACKEND_MANIFEST) -- --include-ignored
+	$(CARGO) test --manifest-path $(BACKEND_MANIFEST) -- --include-ignored
 
 test-scripts:
 	python3 scripts/reconcile-env.test.py
@@ -1415,18 +1691,19 @@ test-scripts:
 	python3 scripts/contract-breaking.test.py
 	python3 scripts/backend-image-inputs.test.py
 	python3 scripts/backend-image-smoke.test.py
+	python3 scripts/rust-builder.test.py
 
 check: preflight fmt lint test test-scripts
 
 run: preflight
-	cargo run --manifest-path $(BACKEND_MANIFEST) -p snapshot-app-bin --bin api
+	$(CARGO) run --manifest-path $(BACKEND_MANIFEST) -p snapshot-app-bin --bin api
 
 run-worker: preflight
-	cargo run --manifest-path $(BACKEND_MANIFEST) -p snapshot-app-bin --bin worker
+	$(CARGO) run --manifest-path $(BACKEND_MANIFEST) -p snapshot-app-bin --bin worker
 
 
 migrate: preflight
-	cargo run --manifest-path $(BACKEND_MANIFEST) -p snapshot-app-bin --bin migrate
+	$(CARGO) run --manifest-path $(BACKEND_MANIFEST) -p snapshot-app-bin --bin migrate
 
 openapi: preflight
 	sh scripts/openapi.sh
@@ -1442,11 +1719,11 @@ db-down:
 	docker compose down
 
 sim: preflight
-	cargo test --manifest-path $(BACKEND_MANIFEST) -p snapshot-app-bin --test simulation
+	$(CARGO) test --manifest-path $(BACKEND_MANIFEST) -p snapshot-app-bin --test integration simulation
 
 sim-long: preflight
-	BAUKIT_SIM_SEEDS="$${BAUKIT_SIM_SEEDS:-100000}" cargo test --locked --release \
-	  --manifest-path $(BACKEND_MANIFEST) -p snapshot-app-bin --test simulation
+	BAUKIT_SIM_SEEDS="$${BAUKIT_SIM_SEEDS:-100000}" $(CARGO) test --locked --release \
+	  --manifest-path $(BACKEND_MANIFEST) -p snapshot-app-bin --test integration simulation
 
 lockfiles: preflight
 	sh scripts/lockfiles.sh
@@ -1516,16 +1793,16 @@ timeout_multiplier = 3.0
 # the unmutated run, which sets the timeout, with the tests of the mutated crate alone.
 additional_cargo_test_args = ["--workspace", "--run-ignored=all"]
 
-=== 101 backend/.config/nextest.toml
+=== 96 backend/.config/nextest.toml
 [[profile.default.overrides]]
-filter = 'binary(postgres_outage) | binary(conformance)'
+filter = 'test(/^(postgres_outage|conformance)::/)'
 priority = 50
 
 === 12 backend/.dockerignore
 target
 .git
 
-=== 2834 backend/Cargo.toml
+=== 3046 backend/Cargo.toml
 [workspace]
 resolver = "2"
 members = [
@@ -1625,11 +1902,27 @@ unnecessary_box_returns = "warn"
 rc_buffer = "warn"
 rc_mutex = "warn"
 
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.test]
+debug = false
+
+[profile.debugger]
+inherits = "dev"
+debug = "full"
+
+[profile.debugger.package."*"]
+debug = "full"
+
 === 2420 backend/Dockerfile
 # syntax=docker/dockerfile:1.29.0
 # Generated by Baukit. Edit backend.image in baukit.toml, then run baukit generate dockerfile.
 
-ARG RUST_IMAGE=rust:1.100.0-trixie@sha256:e19840879045c951c905d0eaa9887f3439c62000e429963371b376bac8d38c31
+ARG RUST_IMAGE=rust:1.100.1-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2
 ARG RUNTIME_IMAGE=gcr.io/distroless/cc-debian13:nonroot@sha256:cb87acc574abe719b6e5c547384defa2f7b1f24af9605d3f618cf852495d8be2
 
 FROM ${RUST_IMAGE} AS builder
@@ -1722,7 +2015,7 @@ serde_json.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
 
-=== 3127 backend/crates/snapshot-app-bin/Cargo.toml
+=== 1945 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -1794,72 +2087,8 @@ path = "src/bin/worker.rs"
 
 
 [[test]]
-name = "config_loader"
-path = "../../tests/config_loader.rs"
-
-[[test]]
-name = "database_credentials"
-path = "../../tests/database_credentials.rs"
-
-[[test]]
-name = "composed"
-path = "../../tests/composed/main.rs"
-
-[[test]]
-name = "conformance"
-path = "../../tests/conformance.rs"
-
-[[test]]
-name = "openapi_drift"
-path = "../../tests/openapi_drift.rs"
-
-[[test]]
-name = "adapter_vs_fake"
-path = "../../tests/adapter_vs_fake.rs"
-
-[[test]]
-name = "simulation"
-path = "../../tests/simulation.rs"
-
-[[test]]
-name = "postgres_integration"
-path = "../../tests/postgres_integration.rs"
-
-[[test]]
-name = "postgres_outage"
-path = "../../tests/postgres_outage.rs"
-
-[[test]]
-name = "log_level_mount"
-path = "../../tests/log_level_mount.rs"
-
-[[test]]
-name = "api_process"
-path = "../../tests/api_process.rs"
-
-[[test]]
-name = "requeue_mount"
-path = "../../tests/requeue_mount.rs"
-
-[[test]]
-name = "worker_log_level_mount"
-path = "../../tests/worker_log_level_mount.rs"
-
-[[test]]
-name = "worker_drain"
-path = "../../tests/worker_drain.rs"
-
-[[test]]
-name = "worker_process"
-path = "../../tests/worker_process.rs"
-
-[[test]]
-name = "worker_integration"
-path = "../../tests/worker_integration.rs"
-
-[[test]]
-name = "replay"
-path = "../../tests/replay.rs"
+name = "integration"
+path = "../../tests/main.rs"
 
 === 1606 backend/crates/snapshot-app-bin/src/bin/migrate.rs
 use std::{
@@ -3145,15 +3374,12 @@ SET statement_timeout = '1min';
 
 CREATE SEQUENCE IF NOT EXISTS baukit_trace_seq;
 
-=== 1722 backend/tests/api_process.rs
-#[path = "support/service_process.rs"]
-mod service_process;
-
+=== 1677 backend/tests/api_process.rs
 use std::{error::Error, path::PathBuf, time::Duration};
 
 use baukit_config::ShutdownConfig;
 
-use service_process::{ServiceProcess, config_env, free_loopback_address};
+use crate::support::service_process::{ServiceProcess, config_env, free_loopback_address};
 
 const EXIT_MARGIN: Duration = Duration::from_secs(10);
 
@@ -3199,7 +3425,7 @@ use std::{
 use axum::http::{Method, StatusCode};
 use serde_json::json;
 
-use crate::support::{self, Quota};
+use super::support::{self, Quota};
 
 const ROUTE: &str = "/telemetry/v1/logs";
 
@@ -3241,7 +3467,7 @@ async fn rejects_a_body_that_is_not_otlp_json() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-=== 2068 backend/tests/composed/layer_coverage.rs
+=== 2137 backend/tests/composed/layer_coverage.rs
 use std::{
     error::Error,
     net::{IpAddr, Ipv4Addr, SocketAddr},
@@ -3249,7 +3475,7 @@ use std::{
 
 use axum::http::StatusCode;
 
-use crate::support::{self, BODY_LIMIT, Quota};
+use super::support::{self, BODY_LIMIT, Quota};
 
 const PEER_PORT: u16 = 40_000;
 
@@ -3262,7 +3488,7 @@ fn peer(index: usize, salt: u8) -> Result<SocketAddr, Box<dyn Error>> {
     ))
 }
 
-/// G-03: every served route is limited, body-capped and carries the security headers.
+/// G-03: every served route is limited, body-capped, measured and carries the security headers.
 #[tokio::test]
 async fn every_route_is_limited_capped_and_hardened() -> Result<(), Box<dyn Error>> {
     let composed = support::compose(&Quota::ONE)?;
@@ -3278,6 +3504,7 @@ async fn every_route_is_limited_capped_and_hardened() -> Result<(), Box<dyn Erro
             support::request(method.clone(), path, client, None, Vec::new())?,
         )
         .await?;
+        support::assert_finalized(&label, &first.headers);
         support::assert_security_headers(&label, &first.headers);
         let second = support::send(
             router,
@@ -3317,7 +3544,7 @@ use tokio::{
     net::{TcpListener, TcpSocket},
 };
 
-use crate::support::{self, Quota};
+use super::support::{self, Quota};
 
 const DRAIN: Duration = Duration::from_secs(1);
 const TOO_MANY_REQUESTS: u16 = 429;
@@ -3371,15 +3598,11 @@ async fn status_from(local: &str, server: SocketAddr) -> Result<u16, Box<dyn Err
     Ok(status.parse()?)
 }
 
-=== 227 backend/tests/composed/main.rs
+=== 117 backend/tests/composed/mod.rs
 mod client_telemetry;
 mod layer_coverage;
 mod limiter_socket;
-#[path = "../support/openapi_responses.rs"]
-mod openapi_responses;
 mod operator_routes;
-#[path = "../support/ports.rs"]
-mod ports;
 mod router_proptest;
 mod support;
 
@@ -3396,7 +3619,7 @@ use axum::{
 use baukit_ops::jobs_admin::REQUEUE_PATH;
 use baukit_ops::log_level::LOG_LEVEL_PATH;
 
-use crate::support::{self, Quota};
+use super::support::{self, Quota};
 
 const PEER: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 40_000);
 
@@ -3425,7 +3648,7 @@ use proptest::{
     test_runner::{Config, TestRunner},
 };
 
-use crate::support::{self, Quota};
+use super::support::{self, Quota};
 
 const CASES: u32 = 256;
 const METHODS: [Method; 7] = [
@@ -3621,6 +3844,28 @@ async fn a_rotated_database_password_works_without_a_restart() -> Result<(), Box
     Ok(())
 }
 
+=== 418 backend/tests/main.rs
+//! The integration tests of this crate, linked into one program.
+
+mod adapter_vs_fake;
+mod api_process;
+mod composed;
+mod config_loader;
+mod conformance;
+mod database_credentials;
+mod log_level_mount;
+mod openapi_drift;
+mod postgres_integration;
+mod postgres_outage;
+mod replay;
+mod requeue_mount;
+mod simulation;
+mod support;
+mod worker_drain;
+mod worker_integration;
+mod worker_log_level_mount;
+mod worker_process;
+
 === 546 backend/tests/openapi_drift.rs
 use snapshot_app_api::openapi_document;
 
@@ -3641,7 +3886,7 @@ fn openapi_names_are_camel_case() {
     baukit_test::assert_openapi_camel_case(&document, STANDARD_DEFINED_NAMES);
 }
 
-=== 2424 backend/tests/snapshots/config_loader__effective_changes.snap
+=== 2424 backend/tests/snapshots/integration__config_loader__effective_changes.snap
 ---
 source: tests/config_loader.rs
 expression: config.changes
@@ -3738,7 +3983,7 @@ Empty sections change the same as in local, except:
 + database.idle_timeout = 600s
 + refuses to start: database.url: must be set outside local, unless `allow_outside_local` gives a reason
 
-=== 1760 backend/tests/snapshots/config_loader__effective_settings.snap
+=== 1760 backend/tests/snapshots/integration__config_loader__effective_settings.snap
 ---
 source: tests/config_loader.rs
 expression: config.settings
@@ -3859,6 +4104,15 @@ impl ItemRepository for FailingItemRepository {
         Err(outage())
     }
 }
+
+=== 148 backend/tests/support/mod.rs
+pub mod failing;
+pub mod openapi_responses;
+pub mod outbound_job;
+pub mod owner_scoping;
+pub mod ports;
+pub mod service_process;
+pub mod telemetry;
 
 === 3317 backend/tests/support/openapi_responses.rs
 use std::sync::Arc;
@@ -4143,6 +4397,38 @@ impl ApiPorts for InMemoryPorts {
     type SecretRng = SeededSecretRng;
 }
 
+=== 1160 backend/tests/support/telemetry.rs
+use std::{error::Error, sync::LazyLock};
+
+use baukit_runtime::{DeploymentEnvironment, ProcessKind, ServiceInfo, build_info};
+use baukit_telemetry::{PrometheusHandle, TelemetryBuilder};
+
+pub fn service_info() -> ServiceInfo {
+    ServiceInfo::new(
+        "snapshot-app",
+        ProcessKind::Api,
+        build_info!(),
+        DeploymentEnvironment::Local,
+    )
+}
+
+/// Telemetry installs process-global recorders, so every test in this binary shares one handle.
+static PROMETHEUS: LazyLock<Result<PrometheusHandle, String>> = LazyLock::new(|| {
+    TelemetryBuilder::new(service_info().telemetry_identity().clone())
+        .filter("off")
+        .init()
+        .map(|telemetry| telemetry.prometheus_handle().clone())
+        .map_err(|error| error.to_string())
+});
+
+pub fn prometheus_handle() -> Result<PrometheusHandle, Box<dyn Error>> {
+    Ok(PROMETHEUS.as_ref().map_err(Clone::clone)?.clone())
+}
+
+/// Tracing caches callsite interest process-wide while each capture is thread-local, so tests
+/// that capture install the global telemetry first and run one at a time.
+pub static CAPTURE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 === 740 backend/tests/worker_drain.rs
 use std::{error::Error, time::Duration};
 
@@ -4167,15 +4453,12 @@ fn a_drain_shorter_than_the_release_reserve_is_rejected() {
     assert!(worker_drain_budget(worker.release_reserve, &worker).is_err());
 }
 
-=== 1578 backend/tests/worker_process.rs
-#[path = "support/service_process.rs"]
-mod service_process;
-
+=== 1533 backend/tests/worker_process.rs
 use std::{error::Error, path::PathBuf, time::Duration};
 
 use baukit_config::ShutdownConfig;
 
-use service_process::{ServiceProcess, config_env, free_loopback_address};
+use crate::support::service_process::{ServiceProcess, config_env, free_loopback_address};
 
 const EXIT_MARGIN: Duration = Duration::from_secs(10);
 
@@ -4243,7 +4526,7 @@ metric-prefix = "snapshot_app_"
 # `baukit check runbooks`: every alert has a runbook here, and each runbook has a tagged triage block.
 runbooks = "docs/runbooks"
 
-=== 752 baukit.toml
+=== 776 baukit.toml
 schema_version = 1
 template_version = "0.44.0"
 
@@ -4257,6 +4540,7 @@ critical_paths = []
 webkit_repeats = 3
 full_stack_e2e = false
 openapi_compatibility = "off"
+docs_policy = "enforce"
 
 [capabilities]
 analytics = "posthog"
@@ -4828,13 +5112,13 @@ worker:
 serviceMonitor:
   enabled: false
 
-=== 2654 docs/README.md
+=== 2708 docs/README.md
 # snapshot-app docs
 
 Every file under `docs/` is linked from this page or from an index it links to. `baukit check docs`
 fails on a doc that is not. Add a link here when you add a doc, and delete the doc when nobody
-needs it any more. Plans live in `docs/plans/<slug>.md` while they are open and go when they are
-done.
+needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, with an `Issue:` link and an
+`End: YYYY-MM-DD` line, and go when they are done.
 
 ## Operators
 
@@ -5564,11 +5848,14 @@ check, and to the platform owner when Flagger events show a provider or Gateway 
   }
 }
 
-=== 374 make/baukit.mk
+=== 497 make/baukit.mk
 # Baukit's make targets. Baukit owns this file and replaces it on upgrade, so product targets
 # belong in the Makefile that includes it. Point BAUKIT at another binary to override it, for
 # example `make architecture BAUKIT="cargo run --manifest-path ../baukit/cli/Cargo.toml --bin baukit --"`.
 BAUKIT ?= baukit
+
+# Runs cargo with the Rust version that mise.toml pins, also in a shell without mise.
+CARGO := sh scripts/rust-builder.sh
 
 .PHONY: architecture
 
@@ -5577,7 +5864,7 @@ architecture: ; $(BAUKIT) architecture
 === 569 mise.toml
 # Repository lint tools. CI installs the same versions with jdx/mise-action; run `mise install` locally.
 [tools]
-rust = { version = "1.100.0", components = "clippy,rustfmt" }
+rust = { version = "1.100.1", components = "clippy,rustfmt" }
 "aqua:rhysd/actionlint" = "1.7.12"
 "aqua:zizmorcore/zizmor" = "1.32.0"
 "aqua:gitleaks/gitleaks" = "8.30.1"
@@ -5590,7 +5877,7 @@ rust = { version = "1.100.0", components = "clippy,rustfmt" }
 "aqua:sigstore/cosign" = "3.1.4"
 "aqua:aquasecurity/trivy" = "0.76.2"
 
-=== 3018 models/README.md
+=== 3801 models/README.md
 # TLA+ protocol models
 
 A model describes a protocol of this product that spans transactions, processes or devices and
@@ -5619,6 +5906,7 @@ Add one row per model directory.
 | `<Name>/<Name>_<case>_fixed.cfg` | more settings of the fixed design | no error |
 | `<Name>/<Name>_current.cfg`, `<Name>/<Name>_<finding>_current.cfg` | today's code with a known bug | a violated invariant or property |
 | `<Name>/<Name>Trace.tla`, `<Name>/<Name>Trace.cfg` | the trace spec that maps logged events to model actions | |
+| `verify.toml` | the paired test of each model with a trace spec, run by `baukit models verify` | every trace it writes accepted |
 | `<Name>/<Name>Trace.project` | optional: the `args` key that splits a trace per entity, such as `job` | |
 | `<Name>/traces/*.ndjson` | golden traces | accepted |
 | `<Name>/traces/*_rejected_at_<N>.ndjson` | golden traces the spec must refuse | rejected, line N first unmatched |
@@ -5634,7 +5922,21 @@ baukit models check                # every model; does nothing while this README
 baukit models check Payment        # one model
 baukit models trace                # golden traces
 baukit models trace --collect .traces
+baukit models verify               # event names, paired tests, their traces and the golden traces
+baukit models verify --mutants     # the bug each paired test declares must be rejected
 ```
+
+Every model with a trace spec needs an entry in `verify.toml`. Its test drives the production code and
+writes the trace into `$BAUKIT_TRACE_DIR/<Name>/`:
+
+```toml
+[[paired]]
+model = "Payment"
+command = ["cargo", "test", "--manifest-path", "backend/Cargo.toml", "--test", "payment_trace", "--", "--include-ignored"]
+mutant = { file = "backend/crates/app/src/payment.rs", old = "AND attempt = $2", new = "" }
+```
+
+`docs/guide/cli.md` in baukit describes every key.
 
 The CLI installs the TLC jar Baukit pins, checked by sha256, into `.tools/bin` (or
 `$BAUKIT_TOOLS_DIR/bin`) and needs Java 11 or later. `TLA2TOOLS_JAR` points it at another jar.
@@ -6048,7 +6350,7 @@ for output in $consumers; do
   rm "$marked"
 done
 
-=== 307 scripts/openapi.sh
+=== 328 scripts/openapi.sh
 #!/bin/sh
 set -eu
 
@@ -6056,7 +6358,7 @@ repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$repository_root"
 
 schema=$(python3 -c 'import tomllib; print(tomllib.load(open("baukit.toml", "rb"))["openapi"]["schema"])')
-cargo run --manifest-path backend/Cargo.toml -p snapshot-app-bin --bin openapi -- "$schema"
+sh scripts/rust-builder.sh run --manifest-path backend/Cargo.toml -p snapshot-app-bin --bin openapi -- "$schema"
 
 === 2524 scripts/osv-resolved-lock.py
 #!/usr/bin/env python3
@@ -6734,6 +7036,135 @@ if git -C "$repo_root" diff --quiet -- "$release_file"; then
 fi
 gitops_commit_and_push "$repo_root" "chore(release): pin ${tag} in testing" "$release_file"
 printf 'Released %s to testing.\n' "$tag"
+
+=== 1047 scripts/rust-builder.sh
+#!/bin/sh
+# Runs cargo with the Rust version that mise.toml pins, also in a shell without mise.
+# Usage: scripts/rust-builder.sh CARGO_ARGUMENT...
+set -eu
+
+repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+pinned=$(python3 - "$repository_root/mise.toml" <<'PY'
+import sys
+import tomllib
+
+with open(sys.argv[1], "rb") as file:
+    rust = tomllib.load(file)["tools"]["rust"]
+print(rust["version"] if isinstance(rust, dict) else rust)
+PY
+)
+
+active=$(rustc --version 2>/dev/null || true)
+case "$active" in
+  "rustc $pinned "*)
+    echo "rust-builder: cargo with Rust $pinned" >&2
+    exec cargo "$@"
+    ;;
+esac
+if command -v mise >/dev/null 2>&1; then
+  echo "rust-builder: cargo with Rust $pinned through mise" >&2
+  exec mise exec "rust@$pinned" -- cargo "$@"
+fi
+if command -v rustup >/dev/null 2>&1; then
+  echo "rust-builder: cargo with Rust $pinned through rustup" >&2
+  RUSTUP_TOOLCHAIN=$pinned exec cargo "$@"
+fi
+echo "rust-builder: mise.toml pins Rust $pinned, found '${active:-no rustc}'. Install mise or rustup." >&2
+exit 1
+
+=== 3262 scripts/rust-builder.test.py
+#!/usr/bin/env python3
+
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+SCRIPT = Path(__file__).with_name("rust-builder.sh")
+SYSTEM_TOOLS = ("sh", "basename", "dirname", "python3")
+PINNED = "1.2.3"
+CALLED = '#!/bin/sh\necho "$(basename "$0") $* toolchain=${RUSTUP_TOOLCHAIN:-}"\n'
+
+
+class RustBuilderTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        (self.root / "scripts").mkdir()
+        shutil.copy(SCRIPT, self.root / "scripts" / SCRIPT.name)
+        self.pin('rust = { version = "1.2.3", components = "clippy" }')
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        for tool in SYSTEM_TOOLS:
+            found = sys.executable if tool == "python3" else shutil.which(tool)
+            self.assertIsNotNone(found, tool)
+            (self.bin / tool).symlink_to(found)
+        self.tool("cargo", CALLED)
+
+    def pin(self, line: str) -> None:
+        (self.root / "mise.toml").write_text(f"[tools]\n{line}\n")
+
+    def tool(self, name: str, script: str) -> None:
+        path = self.bin / name
+        path.write_text(script)
+        path.chmod(0o755)
+
+    def rustc(self, version: str) -> None:
+        self.tool("rustc", f'#!/bin/sh\necho "rustc {version} (0123456 2026-01-01)"\n')
+
+    def build(self) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["sh", "scripts/rust-builder.sh", "test", "--workspace"],
+            cwd=self.root,
+            env={"PATH": str(self.bin)},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def assert_built(self, stdout: str, stderr: str) -> None:
+        result = self.build()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), stdout)
+        self.assertEqual(result.stderr.strip(), stderr)
+
+    def test_the_pinned_compiler_on_the_path_runs_cargo_directly(self) -> None:
+        self.rustc(PINNED)
+        self.tool("mise", CALLED)
+        self.assert_built(
+            "cargo test --workspace toolchain=", "rust-builder: cargo with Rust 1.2.3"
+        )
+
+    def test_another_compiler_on_the_path_goes_through_mise(self) -> None:
+        self.rustc("1.2.30")
+        self.tool("mise", CALLED)
+        self.assert_built(
+            "mise exec rust@1.2.3 -- cargo test --workspace toolchain=",
+            "rust-builder: cargo with Rust 1.2.3 through mise",
+        )
+
+    def test_without_mise_rustup_selects_the_pinned_toolchain(self) -> None:
+        self.pin(f'rust = "{PINNED}"')
+        self.rustc("1.0.0")
+        self.tool("rustup", CALLED)
+        self.assert_built(
+            "cargo test --workspace toolchain=1.2.3",
+            "rust-builder: cargo with Rust 1.2.3 through rustup",
+        )
+
+    def test_without_a_way_to_the_pinned_compiler_nothing_builds(self) -> None:
+        self.rustc("1.0.0")
+        result = self.build()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("mise.toml pins Rust 1.2.3, found 'rustc 1.0.0", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
 
 === 1044 scripts/rust-toolchain-pin.test.py
 #!/usr/bin/env python3

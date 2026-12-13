@@ -25,6 +25,7 @@ jest.mock('expo-constants', () => ({
 }));
 jest.mock('@baukit/auth-native/expo', () => {
   const client = {
+    session: jest.fn(),
     subscribe: jest.fn(),
     subscribeSessionExpired: jest.fn(),
     initialize: jest.fn(),
@@ -38,6 +39,7 @@ jest.mock('@baukit/auth-native/expo', () => {
   signInAdapter: {
     providerLabel: 'local Keycloak',
     client: {
+      session: jest.fn(),
       subscribe: jest.fn(),
       subscribeSessionExpired: jest.fn(),
       initialize: jest.fn(),
@@ -291,5 +293,16 @@ describe('useAuth', () => {
     expect(completed).toEqual({ providerLogout: 'completed' });
     expect(failed).toBeUndefined();
     expect(result.current.error).toBe('OIDC login failed.');
+  });
+
+  it('keeps an account that signed in while the old one was signing out', async () => {
+    client.initialize.mockResolvedValue(session());
+    const { result } = await renderAuth();
+    client.session.mockReturnValue(session({ subject: 'subject-456' }));
+    client.signOut.mockClear();
+
+    await act(() => result.current.signOut());
+
+    expect(client.signOut).not.toHaveBeenCalled();
   });
 });

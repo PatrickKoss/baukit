@@ -10,7 +10,9 @@ admission within `settle_seconds` of that stamp waits out the rest of the window
 jitter and then samples again, so two gates that read the same good sample cannot both start.
 A quiet host, with every value inside half of its admission limit, skips the settle window:
 steps that start together there cannot push it past a limit.
-Past `max_wait_seconds` the step starts anyway and the result says why.
+Past `max_wait_seconds` a step starts although the host is over its limits, and the result says
+why. Such steps still claim the stamp, so steps that reach the limit together start one per
+settle window.
 """
 
 from __future__ import annotations
@@ -222,17 +224,14 @@ class Admission:
         announced = False
         while True:
             reasons, quiet = self.pressure(reserved_kib)
+            overdue = self.clock() >= deadline
             settle = 0.0 if quiet else self.limits.settle_seconds
-            left = 0.0 if reasons else self.stamp.claim(settle)
-            if not reasons and not left:
-                return Admitted(self.clock() - started)
-            if self.clock() >= deadline:
-                self.stamp.claim(0)
-                why = ", ".join(reasons) or "another admission still settling"
-                return Admitted(self.clock() - started, why)
+            left = self.stamp.claim(settle) if overdue or not reasons else 0.0
+            if not left and (overdue or not reasons):
+                return Admitted(self.clock() - started, ", ".join(reasons))
             if reasons and not announced:
                 on_wait(reasons)
                 announced = True
-            delay = self.limits.poll_seconds if reasons else left
+            delay = left or self.limits.poll_seconds
             delay += self.jitter(self.limits.jitter_seconds)
-            self.sleep(max(0.0, min(delay, deadline - self.clock())))
+            self.sleep(delay if overdue else max(0.0, min(delay, deadline - self.clock())))

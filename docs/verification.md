@@ -259,7 +259,7 @@ or `baukit-ratelimit`, and moves weekly with each Verus release. The twin has it
 ### Running it
 
 `make verus` runs the gate step. Verus comes from `mise.toml` (`http:verus`, release zip pinned
-by sha256, z3 bundled inside it) and needs the pinned rust 1.100.0 toolchain. For the proofs alone:
+by sha256, z3 bundled inside it) and needs the pinned rust 1.100.1 toolchain. For the proofs alone:
 
 ```sh
 cargo verus verify --manifest-path rust/verus/Cargo.toml

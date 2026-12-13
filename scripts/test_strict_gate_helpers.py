@@ -314,6 +314,39 @@ class RunBaukitCliTests(unittest.TestCase):
         self.assertEqual(target, "/logs/baukit-target")
 
 
+OPENAPI_STEP_SCRIPT = (
+    COUNT_STUBS
+    + "has_git_history=false temporary_paths=\n"
+    + 'manifest_value() { [ "$1" = openapi.consumers ] && echo client.ts || echo "$2"; }\n'
+    + gate_function("step_openapi")
+    + "set -e\nstep_openapi"
+)
+
+
+class OpenapiStepTests(unittest.TestCase):
+    def test_the_step_leaves_the_schema_to_the_rust_tests_and_compiles_nothing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            (bin_dir / "cargo").write_text('#!/bin/sh\necho "$*" >> cargo-calls\n')
+            (bin_dir / "cargo").chmod(0o755)
+            (root / "client.ts").write_text("client")
+            (root / "scripts").mkdir()
+            (root / "scripts/openapi-client.sh").write_text("touch client-generated\n")
+            result = run_process(
+                ["sh", "-c", OPENAPI_STEP_SCRIPT],
+                capture_output=True,
+                text=True,
+                check=False,
+                cwd=root,
+                env={"PATH": f"{bin_dir}:/usr/bin:/bin"},
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue((root / "client-generated").exists())
+            self.assertFalse((root / "cargo-calls").exists())
+
+
 class StepDispatchTests(unittest.TestCase):
     def test_only_goes_to_the_gate_runner(self):
         self.assertRegex(

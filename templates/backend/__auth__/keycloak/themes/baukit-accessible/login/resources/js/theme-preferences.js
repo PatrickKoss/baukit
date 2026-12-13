@@ -2,7 +2,7 @@
   const STATE_PATTERN = /^ap1\.([dls])(?:\.([\dA-Fa-f]{6})\.([\dA-Fa-f]{6}))?\.[\da-f]{64,}$/u;
   const MODE_NAMES = { d: 'dark', l: 'light', s: 'system' };
   const DARK_MODE_CLASS = 'pf-v5-theme-dark';
-  const DARK_TEXT = '#0F172A';
+  const DARK_TEXT = '#000000';
   const LIGHT_TEXT = '#FFFFFF';
 
   function decodeClientData(value) {

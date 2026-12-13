@@ -361,6 +361,7 @@ impl CaptureLayer {
                     .subject
                     .map(|subject| self.redactor.keyed_hash(subject.as_bytes())),
                 recorded_at,
+                clock: recording.clock,
             },
             entries,
         }

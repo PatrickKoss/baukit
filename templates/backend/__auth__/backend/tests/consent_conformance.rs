@@ -1,8 +1,3 @@
-#[path = "support/erasure.rs"]
-mod erasure;
-#[path = "support/ports.rs"]
-mod ports;
-
 use std::{error::Error, sync::Arc, time::Duration};
 
 use axum::{
@@ -16,8 +11,10 @@ use baukit_test::MockOidcServer;
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 
-use ports::InMemoryPorts;
-use ports::test_consent;
+use crate::support::{
+    erasure,
+    ports::{self, InMemoryPorts, test_consent},
+};
 
 use {{ context.app_crate }}_api::ApiPorts;
 use {{ context.app_crate }}_api::ApiState;

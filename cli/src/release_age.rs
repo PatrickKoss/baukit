@@ -26,14 +26,19 @@ struct WorkspaceFile {
 }
 
 /// Prints the `minimumReleaseAgeExclude` entries each pnpm app of the product
-/// needs while its `@baukit/*` pins are younger than pnpm's release age: every
-/// pinned package and every `@baukit/*` package those pull in, at the pinned version.
+/// needs while this CLI's baukit release is younger than pnpm's release age: every
+/// `@baukit/*` package the app pins and every one those pull in. The entries name the
+/// CLI's own version, so the output is the same before and after the pins are bumped.
 ///
 /// # Errors
 ///
-/// Fails when a `package.json` cannot be read or parsed, or when the `@baukit/*`
-/// pins of one app name different versions.
+/// Fails when a `package.json` cannot be read or parsed, or when an app pins a
+/// `@baukit/*` version newer than this CLI.
 pub fn release_age_excludes(root: &Path) -> Result<Vec<String>> {
+    excludes_for_release(root, env!("CARGO_PKG_VERSION"))
+}
+
+fn excludes_for_release(root: &Path, release: &str) -> Result<Vec<String>> {
     let graph = package_graph(PACKAGE_MANIFESTS)?;
     let directories = directories(root)?;
     let mut lines = Vec::new();
@@ -46,14 +51,13 @@ pub fn release_age_excludes(root: &Path) -> Result<Vec<String>> {
             .iter()
             .map(|manifest| read_package(&root.join(manifest)))
             .collect::<Result<Vec<_>>>()?;
-        let Some((version, entries)) =
-            app_excludes(&packages, &graph).with_context(|| label.clone())?
-        else {
+        let entries = app_excludes(&packages, &graph, release).with_context(|| label.clone())?;
+        if entries.is_empty() {
             continue;
-        };
-        lines.push(format!("# {label}, until @baukit/*@{version} is a day old"));
+        }
+        lines.push(format!("# {label}, until @baukit/*@{release} is a day old"));
         lines.push("minimumReleaseAgeExclude:".to_owned());
-        lines.extend(entries.iter().map(|name| format!("  - '{name}@{version}'")));
+        lines.extend(entries.iter().map(|name| format!("  - '{name}@{release}'")));
     }
     Ok(lines)
 }
@@ -177,22 +181,20 @@ fn is_pnpm_app(directory: &Path) -> bool {
 fn app_excludes(
     packages: &[Value],
     graph: &PackageGraph,
-) -> Result<Option<(String, BTreeSet<String>)>> {
+    release: &str,
+) -> Result<BTreeSet<String>> {
     let direct = packages
         .iter()
         .flat_map(|package| scoped_names(package, &DIRECT_SECTIONS))
         .collect::<Vec<_>>();
-    let versions = direct
+    if let Some((name, version)) = direct
         .iter()
-        .map(|(_, version)| version)
-        .collect::<BTreeSet<_>>();
-    let Some(version) = versions.first() else {
-        return Ok(None);
-    };
-    if versions.len() > 1 {
-        bail!("the @baukit/* pins name more than one version: {versions:?}");
+        .find(|(_, version)| release_number(version) > release_number(release))
+    {
+        bail!(
+            "{name} is pinned to {version}, but this is the {release} CLI; run the CLI of the release you move to"
+        );
     }
-    let version = (*version).clone();
     let mut pending = direct.into_iter().map(|(name, _)| name).collect::<Vec<_>>();
     let mut closure = BTreeSet::new();
     while let Some(name) = pending.pop() {
@@ -201,7 +203,12 @@ fn app_excludes(
         }
         pending.extend(graph.get(&name).into_iter().flatten().cloned());
     }
-    Ok(Some((version, closure)))
+    Ok(closure)
+}
+
+/// `None`, which sorts below every release, for a pin that is no plain version, such as `file:`.
+fn release_number(version: &str) -> Option<Vec<u64>> {
+    version.split('.').map(|part| part.parse().ok()).collect()
 }
 
 fn scoped_names(package: &Value, sections: &[&str]) -> BTreeMap<String, String> {
@@ -232,9 +239,7 @@ mod tests {
             r#"{"name":"@baukit/type-guards"}"#,
         ])?;
         let app = r#"{"dependencies":{"@baukit/suite-client":"0.30.3","react":"19.2.3"}}"#;
-        let (version, names) =
-            app_excludes(&[serde_json::from_str(app)?], &graph)?.context("excludes")?;
-        assert_eq!(version, "0.30.3");
+        let names = app_excludes(&[serde_json::from_str(app)?], &graph, "0.30.3")?;
         assert_eq!(
             names.into_iter().collect::<Vec<_>>(),
             [
@@ -247,14 +252,31 @@ mod tests {
     }
 
     #[test]
-    fn mixed_baukit_pins_are_rejected() -> Result<()> {
-        let app = r#"{"dependencies":{"@baukit/csp":"0.30.3"},"devDependencies":{"@baukit/eslint-config":"0.30.2"}}"#;
-        let error = app_excludes(&[serde_json::from_str(app)?], &PackageGraph::new())
-            .expect_err("mixed pins");
-        assert!(
-            error.to_string().contains("more than one version"),
-            "{error}"
-        );
+    fn the_blocks_name_the_release_of_the_cli_before_and_after_the_bump() -> Result<()> {
+        let release = env!("CARGO_PKG_VERSION");
+        let root = tempfile::tempdir()?;
+        write(root.path(), "web/pnpm-workspace.yaml", "")?;
+        let mut printed = Vec::new();
+        for pin in ["0.30.3", release] {
+            let package = format!(r#"{{"devDependencies":{{"@baukit/csp":"{pin}"}}}}"#);
+            write(root.path(), "web/package.json", &package)?;
+            printed.push(release_age_excludes(root.path())?);
+        }
+        assert_eq!(printed[0], printed[1]);
+        assert_eq!(printed[0][2], format!("  - '@baukit/csp@{release}'"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_pin_newer_than_the_cli_is_rejected() -> Result<()> {
+        let app = r#"{"dependencies":{"@baukit/csp":"0.31.0"}}"#;
+        let error = app_excludes(
+            &[serde_json::from_str(app)?],
+            &PackageGraph::new(),
+            "0.30.10",
+        )
+        .expect_err("newer pin");
+        assert!(error.to_string().contains("pinned to 0.31.0"), "{error}");
         Ok(())
     }
 
@@ -271,7 +293,7 @@ mod tests {
     fn products_print_one_block_per_pnpm_app() -> Result<()> {
         let root = tempfile::tempdir()?;
         pnpm_app(root.path(), "mobile", "pnpm-workspace.yaml")?;
-        let lines = release_age_excludes(root.path())?;
+        let lines = excludes_for_release(root.path(), "0.30.3")?;
         assert_eq!(
             lines[0],
             "# mobile/pnpm-workspace.yaml, until @baukit/*@0.30.3 is a day old"
@@ -289,7 +311,7 @@ mod tests {
         let root = tempfile::tempdir()?;
         pnpm_app(root.path(), "web", "pnpm-workspace.yaml")?;
         pnpm_app(root.path(), "extension", "pnpm-lock.yaml")?;
-        let headers = release_age_excludes(root.path())?
+        let headers = excludes_for_release(root.path(), "0.30.3")?
             .into_iter()
             .filter(|line| line.starts_with('#'))
             .collect::<Vec<_>>();
@@ -312,7 +334,7 @@ mod tests {
             "pnpm-workspace.yaml",
         )?;
         pnpm_app(root.path(), "vendor/widget", "pnpm-lock.yaml")?;
-        assert!(release_age_excludes(root.path())?.is_empty());
+        assert!(excludes_for_release(root.path(), "0.30.3")?.is_empty());
         Ok(())
     }
 
@@ -325,7 +347,7 @@ mod tests {
             r#"{"dependencies":{"@baukit/suite-client":"0.30.3"}}"#,
         )?;
         fs::write(root.path().join("package.json"), "{}")?;
-        assert!(release_age_excludes(root.path())?.is_empty());
+        assert!(excludes_for_release(root.path(), "0.30.3")?.is_empty());
         Ok(())
     }
 
@@ -364,7 +386,7 @@ mod tests {
             r#"{"dependencies":{"@baukit/csp":"0.30.3"}}"#,
         )?;
         assert_eq!(
-            release_age_excludes(root.path())?,
+            excludes_for_release(root.path(), "0.30.3")?,
             [
                 "# pnpm-workspace.yaml, until @baukit/*@0.30.3 is a day old",
                 "minimumReleaseAgeExclude:",
@@ -387,7 +409,7 @@ mod tests {
             "web/e2e/package.json",
             r#"{"devDependencies":{"@baukit/csp":"0.30.3"}}"#,
         )?;
-        let lines = release_age_excludes(root.path())?;
+        let lines = excludes_for_release(root.path(), "0.30.3")?;
         let e2e = lines
             .iter()
             .position(|line| line.starts_with("# web/e2e/"))
@@ -423,7 +445,7 @@ mod tests {
             r#"{"dependencies":{"@baukit/csp":"0.30.3"}}"#,
         )?;
         assert_eq!(
-            release_age_excludes(root.path())?,
+            excludes_for_release(root.path(), "0.30.3")?,
             [
                 "# packages/pnpm-workspace.yaml, until @baukit/*@0.30.3 is a day old",
                 "minimumReleaseAgeExclude:",
@@ -456,7 +478,7 @@ mod tests {
             r#"{"dependencies":{"@baukit/csp":"0.30.2"}}"#,
         )?;
         assert_eq!(
-            release_age_excludes(root.path())?,
+            excludes_for_release(root.path(), "0.30.3")?,
             [
                 "# pnpm-workspace.yaml, until @baukit/*@0.30.3 is a day old",
                 "minimumReleaseAgeExclude:",
@@ -482,7 +504,7 @@ mod tests {
             "packages/sdk-typescript/package.json",
             r#"{"dependencies":{"@baukit/csp":"0.30.3"}}"#,
         )?;
-        let headers = release_age_excludes(root.path())?
+        let headers = excludes_for_release(root.path(), "0.30.3")?
             .into_iter()
             .filter(|line| line.starts_with('#'))
             .collect::<Vec<_>>();

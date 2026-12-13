@@ -12,7 +12,7 @@ sh scripts/preflight.sh
 {% if context.backend %}cargo fmt --manifest-path backend/Cargo.toml --all --check
 cargo clippy --manifest-path backend/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path backend/Cargo.toml -- --include-ignored
-cargo test --manifest-path backend/Cargo.toml -p {{ context.app_name }}-bin --test openapi_drift
+cargo test --manifest-path backend/Cargo.toml -p {{ context.app_name }}-bin --test integration openapi_drift
 {% endif %}{% if context.web %}(cd web && corepack pnpm install --frozen-lockfile)
 (cd web && corepack pnpm build)
 (cd web && corepack pnpm lint)
@@ -29,11 +29,7 @@ cargo test --manifest-path backend/Cargo.toml -p {{ context.app_name }}-bin --te
 
 ## Agent skills
 
-Baukit ships agent skills for the work this guide asks for. Install them from a Baukit checkout:
-
-```sh
-<baukit-repo>/agent-skills/install.sh --target . --claude --codex
-```
+The template renders the Baukit agent skills for this product's capabilities into `.claude/skills` and `.agents/skills`, so Claude Code and Codex find them without an install step. `baukit check template-files` fails on a local edit. Put a skill of your own in its own folder in both places.
 
 - `baukit-code-conformance` checks a change against the agent rules below before you call it done.
 - `baukit-threat-model` updates `docs/threat-model.md` when you add a route, webhook, integration, queue or upload.

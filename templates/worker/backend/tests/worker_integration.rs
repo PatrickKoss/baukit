@@ -16,9 +16,10 @@ use std::{
     ClaimedJob, JobCancellation, JobError, JobHandler, JobStore as _, NewJob, PostgresJobStore,
     WorkerConfig, WorkerRunner,
 };
-use baukit_ops::TrafficGate;
-use baukit_runtime::{DeploymentEnvironment, ProcessKind, ServiceInfo, ShutdownToken, build_info};
-use baukit_telemetry::TelemetryBuilder;
+use baukit_ops::{ExemplarStore, TrafficGate};
+use baukit_runtime::ShutdownToken;
+
+use crate::support::telemetry::{prometheus_handle, service_info};
 
 use {{ context.app_crate }}_bin::worker_operations_router;
 {% if context.auth_enabled %}use {{ context.app_crate }}_postgres::PostgresItemRepository;
@@ -56,27 +57,19 @@ async fn durable_outbox_runs_the_generated_demo_handler() -> Result<(), Box<dyn 
 
 {% if context.auth_enabled %}    let (fake, erasure, operation) = pending_erasure(&pool).await?;
 
-{% endif %}    let service_info = ServiceInfo::new(
-        "{{ context.app_name }}",
-        ProcessKind::Worker,
-        build_info!(),
-        DeploymentEnvironment::Local,
-    );
-    let telemetry = TelemetryBuilder::new(service_info.telemetry_identity().clone())
-        .filter("off")
-        .init()?;
+{% endif %}    let prometheus = prometheus_handle()?;
     let runner = demo_runner(&pool)?;
     runner.ready().await?;
     let (ops, readiness) = worker_operations_router(
         runner.clone(),
-        service_info.telemetry_identity().clone(),
-        telemetry.prometheus_handle().clone(),
-        telemetry.exemplars().clone(),
+        service_info().telemetry_identity().clone(),
+        prometheus.clone(),
+        ExemplarStore::new(&[]),
         TrafficGate::new(),
     )?;
     baukit_test::assert_ops_router_conformance(&ops, &readiness).await;
     baukit_test::assert_metrics_conformance_with_options(
-        telemetry.prometheus_handle().render(),
+        prometheus.render(),
         baukit_test::MetricsConformanceOptions::new().require_worker_metrics(),
     );
 
@@ -103,8 +96,7 @@ async fn durable_outbox_runs_the_generated_demo_handler() -> Result<(), Box<dyn 
             .status,
         ErasureState::Pending
     );
-{% endif %}    telemetry.shutdown()?;
-    pool.close().await;
+{% endif %}    pool.close().await;
     drop(fixture);
     Ok(())
 }

@@ -70,14 +70,14 @@ The Baukit packages come from {{ context.baukit_typescript_dependency_descriptio
 
 - `APP_VARIANT=dev` installs next to the plain app as `<package>.dev`, named "{{ context.app_name }} Dev" with a dot on the launcher icon. It registers the scheme `{{ context.app_name }}-dev` and talks to `https://{{ context.app_name }}-testing.<BAUKIT_LAB_DOMAIN>`.
 - `APP_VARIANT=lab` keeps the plain package, name and scheme and needs `EXPO_PUBLIC_API_URL`, an https origin.
-{% if context.auth_enabled %}- Both sign in against `https://id.<BAUKIT_LAB_DOMAIN>/realms/{{ context.app_name }}` with the client `{{ context.mobile_client_id }}` and ask for `offline_access`, so a phone keeps its session past the realm's SSO idle timeout. `EXPO_PUBLIC_LAB_OIDC_ISSUER` and `EXPO_PUBLIC_LAB_OIDC_CLIENT_ID` override the issuer and client. The realm's mobile client must allow the redirect URIs `{{ context.app_name }}://{{ context.mobile_redirect_path }}` (lab) and `{{ context.app_name }}-dev://{{ context.mobile_redirect_path }}` (dev), and the client's users need the `offline_access` role, which Keycloak's default roles include.
+{% if context.auth_enabled %}- Both sign in against `https://id.<BAUKIT_LAB_DOMAIN>/realms/<LAB_REALM>` with the client `{{ context.mobile_client_id }}` and ask for `offline_access`, so a phone keeps its session past the realm's SSO idle timeout. `LAB_REALM` in `src/product.ts` is the realm the lab API trusts. Change it when the product shares a realm with other products, or the API refuses every token of the build. `EXPO_PUBLIC_LAB_OIDC_ISSUER` and `EXPO_PUBLIC_LAB_OIDC_CLIENT_ID` override the issuer and client. The realm's mobile client must allow the redirect URIs `{{ context.app_name }}://{{ context.mobile_redirect_path }}` (lab) and `{{ context.app_name }}-dev://{{ context.mobile_redirect_path }}` (dev), and the client's users need the `offline_access` role, which Keycloak's default roles include.
 {% endif %}- `BAUKIT_VERSION_CODE`, else `GITHUB_RUN_NUMBER`, sets the Android `versionCode` and iOS build number; a local build uses 1.
 
 A variant cannot be combined with `BAUKIT_QA_BUILD=1`.
 
 ## Purchases
 
-`src/purchases.ts` builds one `PurchaseFlow` from `@baukit/purchases-core`. With `EXPO_PUBLIC_REVENUECAT_IOS_API_KEY` or `EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY` set it uses RevenueCat. Without them it uses the no-op port and the app behaves as before. `AppShell` provides the flow and resets it on sign-out. Call `purchaseFlow().identify(suiteSubject)` after sign-in and replace the standalone entitlement backend when the product joins the suite. The `@baukit/purchases-core` README has the full order.
+`src/purchases.ts` builds one `PurchaseFlow` from `@baukit/purchases-core`. With `EXPO_PUBLIC_REVENUECAT_IOS_API_KEY` or `EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY` set it uses RevenueCat. Without them it uses the no-op port and the app behaves as before. `AppShell` provides the flow and resets it on sign-out. When the product joins the suite, replace the flow and its standalone entitlement backend with a `PurchaseSession` from the same package. Call `start(backend)` after sign-in and `end(backend)` on sign-out, with one backend per sign-in that reads its token from `createAccountSession` in `@baukit/auth-native/account`. The `@baukit/purchases-core` README has the full order.
 
 ## Delete profile
 

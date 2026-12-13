@@ -3,7 +3,10 @@
    lifecycle test in typescript/packages/data-contracts. The test drives
    ScopedPersistenceLifecycle alone, so sign-ins, sign-outs, requests and
    server-side erasure are silent here: each may fire only when the next line
-   needs it. Lines are the settled lifecycle operations. See README.md. *)
+   needs it. Lines are the settled lifecycle operations.
+   The account switch test in typescript/packages/auth-native writes the other
+   lines: sessions, service calls and deletions, with nothing of the lifecycle.
+   A wait that ends without a call is silent there. See README.md. *)
 EXTENDS ClientAccountSwitch
 
 VARIABLES l
@@ -11,7 +14,15 @@ VARIABLES l
 TraceSchema ==
     [Deliver |-> [args |-> {"op"}, state |-> {"active"}],
      Respond |-> [args |-> {"subject"}, state |-> {}],
-     EraseLocalDelete |-> [args |-> {"subject"}, state |-> {}]]
+     EraseLocalDelete |-> [args |-> {"subject"}, state |-> {}],
+     SignedIn |-> [args |-> {"subject"}, state |-> {}],
+     SignedOut |-> [args |-> {"subject"}, state |-> {}],
+     ServiceStart |-> [args |-> {"service", "subject"}, state |-> {}],
+     ServiceCall |-> [args |-> {"service", "op", "user", "token"}, state |-> {}],
+     ServiceDone |-> [args |-> {"service"}, state |-> {"user"}],
+     ServiceEnd |-> [args |-> {"service", "subject"}, state |-> {}],
+     ProfileDeleted |-> [args |-> {"subject", "token"}, state |-> {}],
+     Settled |-> [args |-> {}, state |-> {"store", "push", "analytics"}]]
 
 INSTANCE BaukitTrace WITH traceVars <- vars, Schema <- TraceSchema
 
@@ -65,7 +76,7 @@ SilentErase ==
     /\ Next1("EraseLocalDelete")
     /\ Silent(EraseStart \/ EraseServerCall)
 
-TraceNext ==
+LifecycleNext ==
     \/ IsDeliver
     \/ IsDeliverSignedOut
     \/ IsRespond
@@ -73,6 +84,89 @@ TraceNext ==
     \/ SilentSession
     \/ SilentRequest
     \/ SilentErase
+
+\* A login finished, or the session ended. SignedOut names the account that
+\* asked for it.
+IsSignedIn ==
+    /\ IsEvent("SignedIn")
+    /\ SignIn(logline.args.subject)
+
+IsSignedOut ==
+    /\ IsEvent("SignedOut")
+    /\ token = logline.args.subject
+    /\ SignOut
+
+\* The server erased the profile of the token's account for subject.
+IsProfileDeleted ==
+    /\ IsEvent("ProfileDeleted")
+    /\ erasingMem = logline.args.subject
+    /\ token = logline.args.token
+    /\ EraseServerCall
+
+\* The steps around the server call that this test does not log.
+SilentDeletion ==
+    /\ Next1("ProfileDeleted")
+    /\ Silent(Deliver \/ EraseStart \/ EraseLocalDelete)
+
+AccountNext ==
+    \/ IsSignedIn
+    \/ IsSignedOut
+    \/ IsProfileDeleted
+    \/ SilentDeletion
+
+IsServiceStart ==
+    /\ IsEvent("ServiceStart")
+    /\ token = logline.args.subject
+    /\ Start(logline.args.service)
+
+\* The call arrived at the service. Only push calls carry an access token.
+IsServiceCall ==
+    /\ IsEvent("ServiceCall")
+    /\ LET v == logline.args.service IN
+       \E i \in 1..Len(calls[v]) :
+           LET c == calls[v][i] IN
+           /\ c.op = logline.args.op
+           /\ logline.args.user = IF c.op = "set" THEN c.subj ELSE None
+           /\ logline.args.token = IF v = "push" THEN c.subj ELSE None
+           /\ Send(v, i)
+
+IsServiceDone ==
+    /\ IsEvent("ServiceDone")
+    /\ LET v == logline.args.service IN
+       /\ \E i \in 1..Len(calls[v]) : Finish(v, i)
+       /\ Logged(logline.state, "user", user'[v])
+
+IsServiceEnd ==
+    /\ IsEvent("ServiceEnd")
+    /\ LET v == logline.args.service IN
+       \E a \in started[v] : a.subj = logline.args.subject /\ End(v, a)
+
+\* The test finished every wait, so nothing is open any more.
+IsSettled ==
+    /\ IsEvent("Settled")
+    /\ \A v \in Services : Settled(v) /\ Logged(logline.state, v, user[v])
+    /\ UNCHANGED vars
+
+\* A wait ends without a call. These steps depend only on the session and
+\* their own service, so they are taken before a line about one of the two.
+SilentService ==
+    /\ l \in 1..Len(TraceLog)
+    /\ \E v \in Services :
+        /\ \/ logline.event \in {"SignedIn", "SignedOut", "Settled"}
+           \/ "service" \in DOMAIN logline.args /\ logline.args.service = v
+        /\ Silent(Drop(v) \/ \E a \in starting[v] : Prepare(v, a) \/ Refuse(v, a))
+
+ServiceTraceNext ==
+    \/ IsServiceStart
+    \/ IsServiceCall
+    \/ IsServiceDone
+    \/ IsServiceEnd
+    \/ IsSettled
+    \/ SilentService
+
+TraceNext ==
+    \/ (LifecycleNext \/ AccountNext) /\ UNCHANGED Following
+    \/ ServiceTraceNext
 
 TraceInit == Init /\ TraceCursorInit
 

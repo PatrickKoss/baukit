@@ -1,7 +1,7 @@
 {% if context.auth_enabled %}[[profile.default.overrides]]
-filter = 'binary(local_realm)'
+filter = 'test(/^local_realm::/)'
 priority = 100
 
 {% endif %}[[profile.default.overrides]]
-filter = 'binary(postgres_outage) | binary(conformance)'
+filter = 'test(/^(postgres_outage|conformance)::/)'
 priority = 50
