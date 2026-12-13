@@ -44,7 +44,6 @@ spec:
               image="$(kubectl -n postgres get cluster postgres-cluster -o jsonpath='{.status.image}')"
               for tenant in a b; do
                 ns=e2e-cert-$tenant
-                if [ "$tenant" = a ]; then other=b; else other=a; fi
                 kubectl apply -f - <<YAML
               apiVersion: v1
               kind: Namespace
@@ -79,13 +78,20 @@ spec:
                 openssl x509 -req -in "$dir/$tenant.csr" -CA "$dir/ca.crt" -CAkey "$dir/ca.key" -CAcreateserial -days 1 -extfile "$dir/usage" -out "$dir/$tenant.crt" 2>/dev/null
                 openssl verify -purpose sslclient -CAfile "$dir/ca.crt" "$dir/$tenant.crt"
                 kubectl -n "$ns" create secret generic foreign-certificate --from-file=tls.crt="$dir/$tenant.crt" --from-file=tls.key="$dir/$tenant.key"
+              done
+              for tenant in a b; do
+                kubectl -n postgres wait databaserole/e2e-cert-$tenant-direct databaserole/e2e-cert-$tenant-owner-a databaserole/e2e-cert-$tenant-owner-b database/e2e-cert-$tenant --for=jsonpath='{.status.applied}'=true --timeout=3m
+                kubectl -n e2e-cert-$tenant wait secret/platform-db-e2e-cert-$tenant-direct secret/platform-db-e2e-cert-$tenant-owner --for=jsonpath='{.data.username}' --timeout=1m
+                [ "$(kubectl -n postgres get databaserole e2e-cert-$tenant-direct -o jsonpath='{.spec.password}')" = "" ]
+              done
+              for tenant in a b; do
+                ns=e2e-cert-$tenant
+                if [ "$tenant" = a ]; then other=b; else other=a; fi
                 kubectl -n "$ns" create configmap certificate-probe --from-file=probe.sh
                 sed "s#PROBE_IMAGE#$image#; s#TENANT_LETTER#$tenant#; s#OTHER_LETTER#$other#" probe.yaml | kubectl -n "$ns" apply -f -
               done
               for tenant in a b; do
-                kubectl -n postgres wait databaserole/e2e-cert-$tenant-direct database/e2e-cert-$tenant --for=jsonpath='{.status.applied}'=true --timeout=3m
-                [ "$(kubectl -n postgres get databaserole e2e-cert-$tenant-direct -o jsonpath='{.spec.password}')" = "" ]
-                deadline=$(($(date +%s) + 240))
+                deadline=$(($(date +%s) + 120))
                 until kubectl -n e2e-cert-$tenant logs job/certificate-probe 2>/dev/null | grep -E '^certificate [0-9a-f]{12} ok$' | head -n 1 | grep .; do
                   [ "$(date +%s)" -lt "$deadline" ] || {
                     echo "tenant $tenant never logged in with its certificate" >&2
