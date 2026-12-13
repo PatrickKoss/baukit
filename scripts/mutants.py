@@ -84,6 +84,7 @@ TYPESCRIPT = "typescript"
 PACKAGES = Path(TYPESCRIPT, "packages")
 # Its own lockfile: Stryker's Babel 8 would otherwise resolve the Babel 7 peers of React Native.
 STRYKER_TOOLS = Path(TYPESCRIPT, "tools", "mutation")
+STRYKER_SANDBOXES = Path(TYPESCRIPT, ".stryker-tmp")
 STATE = Path(".ci-gate", "mutants")
 TIMING = "timing.json"
 FULL_SHARDS = 2
@@ -1082,10 +1083,13 @@ def run_turbo_mutate(
     install_stryker()
     filters = [f"--filter=./packages/{package}" for package in packages]
     command = ["corepack", "pnpm", "exec", "turbo", "run", "mutate", "--concurrency=2", *filters]
-    with start_process(
-        [*command, "--", *stryker_args], cwd=ROOT / TYPESCRIPT, start_new_session=True
-    ) as process:
-        return wait_until(process, deadline)
+    try:
+        with start_process(
+            [*command, "--", *stryker_args], cwd=ROOT / TYPESCRIPT, start_new_session=True
+        ) as process:
+            return wait_until(process, deadline)
+    finally:
+        shutil.rmtree(ROOT / STRYKER_SANDBOXES, ignore_errors=True)
 
 
 def stryker_policy(packages: list[str]) -> list[str]:

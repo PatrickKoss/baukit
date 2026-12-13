@@ -92,13 +92,13 @@ describe('@baukit/eslint-config', () => {
 });
 
 describe('ignored paths', () => {
-  it('ignores Playwright output at any depth', async () => {
+  it('ignores the output of test tools at any depth', async () => {
     const eslint = new ESLint({
       cwd: import.meta.dirname,
       overrideConfigFile: true,
       overrideConfig: entry.webApp({ root: import.meta.dirname }),
     });
-    for (const directory of ['playwright-report', 'blob-report', 'test-results']) {
+    for (const directory of ['playwright-report', 'blob-report', 'test-results', '.stryker-tmp']) {
       for (const parent of ['', 'e2e/']) {
         const bundle = `${parent}${directory}/suite/trace/assets/viewer.js`;
         assert.equal(await eslint.isPathIgnored(bundle), true, bundle);

@@ -218,7 +218,7 @@ files. Run `pnpm install` there and audit again.
 - TypeScript and JavaScript files outside the packages.
 
 It skips the directories lint ignores (`dist/`, `coverage/`, `generated/`, `.expo/`, `.turbo/`,
-`playwright-report/`, `blob-report/`, `test-results/`), so generated
+`.stryker-tmp/`, `playwright-report/`, `blob-report/`, `test-results/`), so generated
 JSON that cannot hold a comment keeps its generator's layout. It also skips `pnpm-lock.yaml`,
 `privacy-manifest.json` and files with `@generated` in their first 5 lines,
 and ignores `.prettierignore` and other prettier configs. Both commands read each `PATH` from the

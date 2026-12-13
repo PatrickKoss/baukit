@@ -11,6 +11,7 @@ export const GENERATED_DIRECTORIES = [
   'generated',
   '.expo',
   '.turbo',
+  '.stryker-tmp',
   'playwright-report',
   'blob-report',
   'test-results',

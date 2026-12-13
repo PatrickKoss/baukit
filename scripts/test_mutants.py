@@ -426,6 +426,20 @@ class DeadlineTest(unittest.TestCase):
                 time.sleep(0.05)
             self.assertFalse(alive)
 
+    def test_a_stopped_stryker_run_leaves_no_sandbox(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sandbox = root / mutants.STRYKER_SANDBOXES / "sandbox-1"
+            sandbox.mkdir(parents=True)
+            sleeper = mutants.start_process(["sleep", "60"], start_new_session=True)
+            with (
+                mock.patch.object(mutants, "ROOT", root),
+                mock.patch.object(mutants, "install_stryker"),
+                mock.patch.object(mutants, "start_process", return_value=sleeper),
+            ):
+                self.assertIsNone(mutants.run_turbo_mutate(["demo"], [], time.monotonic()))
+            self.assertFalse(sandbox.exists())
+
 
 class TimingTest(unittest.TestCase):
     def test_averages_the_phase_time_of_mutants_and_skips_the_baseline(self) -> None:
