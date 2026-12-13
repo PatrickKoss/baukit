@@ -86,9 +86,10 @@ the database URLs. "Rotated database passwords" in the chart's README shows the 
 
 1. Flux creates `platform-db-shop-owner` empty. The annotation `kustomize.toolkit.fluxcd.io/ssa: IfNotPresent`
    keeps Flux from applying it again, so Flux does not revert the copy.
-2. CNPG writes a password into `shop-owner-a-password` or `shop-owner-b-password`, runs `ALTER ROLE` and then
-   sets `status.secretResourceVersion` on the `DatabaseRole`.
-3. That status change triggers the policy `copy-database-credentials`. It picks the login whose
+2. CNPG writes a password into `shop-owner-a-password` or `shop-owner-b-password`. Its operator sets
+   `status.password.expiration` on the `DatabaseRole`, and its instance manager runs `ALTER ROLE` and then sets
+   `status.secretResourceVersion`. Either field can come first.
+3. Each of the two changes triggers the policy `copy-database-credentials`. It picks the login whose
    `status.password.expiration` is later, and copies it only when the status names the current version of its
    Secret, so the copy never has a password that PostgreSQL does not accept yet. Until then the copy keeps the
    login it has. Only an empty copy takes the other login meanwhile.
@@ -127,7 +128,9 @@ kubectl -n postgres annotate configmap platform-db-shop-owner resync="$(date +%s
 
 The kubelet needs up to 90 seconds to refresh the mounted files, and the process up to 15 seconds to read them.
 Both logins work in that time, so new connections, a growing pool and a pod that starts do not fail. Open
-connections keep the old login until `database.max_lifetime` ends them.
+connections keep the old login until `database.max_lifetime` ends them. Every pooled connection needs such a
+limit, well below three hours. One that is still open when its login rotates makes PgBouncer log in with the old
+password, and PgBouncer then also refuses the next new connections of that login.
 
 Three cases still refuse new logins until the pod has the new file. In each of them the login that a pod uses
 gets a new password:
@@ -167,7 +170,8 @@ CNPG objects. With the `DatabaseRole`, CNPG deletes the generated Secret.
 
 `databaseRoleReclaimPolicy: retain` and `databaseReclaimPolicy: retain` keep the roles and the data in PostgreSQL.
 Each login keeps its last password and works until the `VALID UNTIL` date that CNPG set, at most 31 days later.
-Close both at once from a superuser session, and drop the database and the three roles when the data may go:
+Close both at once from a superuser session, and drop the database and the three roles when the data may go.
+PgBouncer keeps idle connections for ten minutes, and `DROP DATABASE` refuses until then.
 
 ```sql
 ALTER ROLE shop_owner_a NOLOGIN PASSWORD NULL;
