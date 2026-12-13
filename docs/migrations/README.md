@@ -111,6 +111,9 @@ crates and packages your product uses.
     [pass the owner](managed-data-keys.md#pass-the-owner-to-credentialvaultload).
     `PostgresCredentialVault` also seals each credential for its owner, so an UPDATE of `owner_id` makes the
     row unreadable. See [seal credentials for their owner](managed-data-keys.md#seal-credentials-for-their-owner).
+25. In a web product, set up `make ui-explore` with the upgrade, because the new files in `web/e2e/explore/`
+    need a dev dependency and a `spec.ts`. With sign-in, also copy the two fixes for a sign-in
+    that cannot start and for the detail link of a signed-out visitor. See [ui-explore.md](ui-explore.md).
 
 ## Upgrading 0.34 to the next release
 

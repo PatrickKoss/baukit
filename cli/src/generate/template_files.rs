@@ -20,6 +20,8 @@ const TEMPLATE_OWNED: &[&str] = &[
     // Web and mobile build, token and QA harness scripts.
     "web/scripts/**",
     "mobile/scripts/**",
+    // The `make ui-explore` checks; product properties go in `web/e2e/explore/spec.ts`.
+    "web/e2e/explore/{properties,stubs,stubs.test,texts,vite.config}.ts",
     // The web image's nginx config and entrypoint; products add `web/nginx/product.d/` files.
     "web/nginx/*.conf",
     "web/nginx/*.sh",
@@ -131,6 +133,9 @@ mod tests {
             "web/nginx/30-baukit-runtime.sh",
             "web/nginx/product.d/routes.conf",
             "web/nginx/product.d/maps.values",
+            "web/e2e/explore/properties.ts",
+            "web/e2e/explore/vite.config.ts",
+            "web/e2e/explore/spec.ts",
         ] {
             rendered.insert(PathBuf::from(path), b"x\n".to_vec());
         }
@@ -158,6 +163,11 @@ mod tests {
             "{manifest}"
         );
         assert!(!manifest.contains("product.d"), "{manifest}");
+        for owned in ["properties", "vite.config"] {
+            let entry = format!("\"web/e2e/explore/{owned}.ts\" = ");
+            assert!(manifest.contains(&entry), "{manifest}");
+        }
+        assert!(!manifest.contains("explore/spec.ts"), "{manifest}");
         Ok(())
     }
 }

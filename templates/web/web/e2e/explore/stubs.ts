@@ -1,0 +1,39 @@
+import { qaConfig, type QaApiStub, type QaConfig, type QaRoute } from '../qa.config.ts';
+
+/** Answers a call that `qa.config.ts` has no stub for. `everyApiCallHasAStub` looks for it. */
+export const MISSING_STUB_STATUS = 501;
+
+const REGEXP_SYNTAX = /[\\^$.*+?()[\]{}|]/g;
+
+function globSource(glob: string): string {
+  return glob.replace(/\{([^{}]*)\}|\*\*|[\\^$.*+?()[\]{}|]/g, (token, group?: string) => {
+    if (group !== undefined) return `(?:${group.split(',').map(globSource).join('|')})`;
+    if (token === '**') return '.*';
+    return token === '*' ? '[^/]*' : token.replace(REGEXP_SYNTAX, '\\$&');
+  });
+}
+
+/** The first stub whose glob matches the URL the way `page.route` matches it. */
+export function findStub(url: string, stubs: readonly QaApiStub[]): QaApiStub | undefined {
+  return stubs.find((stub) => new RegExp(`^${globSource(stub.url)}$`).test(url));
+}
+
+type StubSources = Pick<QaConfig, 'apiStubs' | 'authentication'> &
+  Record<'routes' | 'routeStates' | 'overlays' | 'submits', readonly Pick<QaRoute, 'apiStubs'>[]>;
+
+/**
+ * Every stub of the browser specs in the order `findStub` tries them. Like with `page.route`, the
+ * last stub of a list wins. A stub of one route answers only a path that no shared stub answers.
+ */
+export function stubsInMatchOrder(config: StubSources): QaApiStub[] {
+  const { routes, routeStates, overlays, submits } = config;
+  return [
+    ...[...routeStates, ...routes, ...overlays, ...submits].flatMap(
+      ({ apiStubs }) => apiStubs ?? [],
+    ),
+    ...config.apiStubs,
+    ...(config.authentication?.apiStubs ?? []),
+  ].reverse();
+}
+
+export const EXPLORE_STUBS: readonly QaApiStub[] = stubsInMatchOrder(qaConfig);

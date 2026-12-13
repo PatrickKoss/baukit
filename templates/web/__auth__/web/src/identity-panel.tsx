@@ -56,7 +56,7 @@ export function IdentityPanel({ session }: { readonly session: AuthSession }): R
       {session.authenticated ? (
         <SignedInIdentity session={session} />
       ) : (
-        <button className="action" type="button" onClick={() => void authClient.signIn()}>
+        <button className="action" type="button" onClick={() => void session.signIn()}>
           Sign in with {authClient.providerLabel}
         </button>
       )}

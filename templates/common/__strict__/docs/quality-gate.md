@@ -233,7 +233,7 @@ The snapshot is named `baukit-clean-<hash>`. The hash covers the system image pa
 
 The template owns the files in `.github/workflows`, `scripts/quality-gate.sh` and the scripts it calls. Set these instead of editing them.
 
-The workflows call two composite actions when the product has them. `.github/actions/product-setup/action.yml` runs right after checkout in every job of `ci.yml`{% if context.backend %}, `nightly.yml`{% endif %}{% if context.mobile %}, `native.yml`{% endif %} that builds product code.{% if context.mobile %} The iOS job of `native.yml` runs it on macOS.{% endif %} Use it to install a tool or to give Cargo read access to a private repository. It must declare an optional input `key`, which gets the repository secret `PRODUCT_SETUP_KEY`. It gets no other secret. GitHub gives a pull request from a fork no secrets, so the action must also pass with an empty `key`:
+The workflows call two composite actions when the product has them. `.github/actions/product-setup/action.yml` runs right after checkout in every job of `ci.yml`{% if context.backend %}, `nightly.yml`{% endif %}{% if context.mobile %}, `native.yml`{% endif %}{% if context.web %}, `ui-explore.yml`{% endif %} that builds product code.{% if context.mobile %} The iOS job of `native.yml` runs it on macOS.{% endif %} Use it to install a tool or to give Cargo read access to a private repository. It must declare an optional input `key`, which gets the repository secret `PRODUCT_SETUP_KEY`. It gets no other secret. GitHub gives a pull request from a fork no secrets, so the action must also pass with an empty `key`:
 
 ```yaml
 name: Product setup

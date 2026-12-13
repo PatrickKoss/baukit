@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 
-import { PRODUCT_NAME } from '../src/product';
+import { PRODUCT_NAME } from '../src/product.ts';
 
 /**
  * Product-owned input for the shared `qa-*` specs. Each spec iterates over this
@@ -194,6 +194,8 @@ const OTHER_ITEMS = [{ id: '9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a', name: 'Other 
 
 const ITEM_API_STUBS: readonly QaApiStub[] = [{ url: '**/items', status: 200, body: OWNER_ITEMS }];
 
+const TELEMETRY_API_STUB: QaApiStub = { url: '**/telemetry/v1/logs', status: 200, body: {} };
+
 export const qaConfig: QaConfig = {
   routes: [
     {
@@ -353,6 +355,7 @@ export const qaConfig: QaConfig = {
   },
 {% if context.auth_enabled %}  apiStubs: [
     ...ITEM_API_STUBS,
+    TELEMETRY_API_STUB,
     {
       url: '**/me',
       status: 200,
@@ -362,6 +365,17 @@ export const qaConfig: QaConfig = {
       url: '**/me/consents',
       status: 200,
       body: { policyVersion: '1', purposes: ['analytics'], exempt: [], consents: [] },
+    },
+    {
+      url: '**/me/consents/*',
+      status: 200,
+      body: [{ purpose: 'analytics', decision: 'denied', policyVersion: '1', source: 'user' }],
+    },
+    { url: '**/auth/session/logout', status: 200, body: {} },
+    {
+      url: '**/.well-known/openid-configuration',
+      status: 503,
+      body: { title: 'Service Unavailable' },
     },
   ],
   authentication: {
@@ -383,5 +397,5 @@ export const qaConfig: QaConfig = {
       },
     ],
   },
-{% else %}  apiStubs: [...ITEM_API_STUBS],
+{% else %}  apiStubs: [...ITEM_API_STUBS, TELEMETRY_API_STUB],
 {% endif %}};

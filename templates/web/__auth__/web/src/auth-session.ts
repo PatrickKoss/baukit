@@ -33,6 +33,7 @@ export interface AuthSession {
   readonly localData: AuthenticatedLocalData;
   /** The open local partition, once it belongs to the confirmed user. */
   readonly partition: CachePartition | undefined;
+  readonly signIn: () => Promise<void>;
   readonly signOut: () => Promise<void>;
   readonly markSignedOut: () => void;
 }
@@ -206,6 +207,14 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
     localData,
     partition,
     markSignedOut,
+    signIn: async () => {
+      setAuthError(undefined);
+      try {
+        await authClient.signIn();
+      } catch (cause) {
+        setAuthError(reportedMessage(cause, 'Could not open sign-in. Try again.'));
+      }
+    },
     signOut: async () => {
       setAuthError(undefined);
       try {

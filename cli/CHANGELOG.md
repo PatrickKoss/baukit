@@ -18,6 +18,9 @@
 - The pattern rules no longer report a `Client::new()`, `serve(..)`, `Instant::now()` or `rng()` whose name the file imports from elsewhere, or a boxed `std::error::Error` under another name.
 - The new rule `rust-email-claim-unverified` fails `baukit check patterns` when a function reads the `email` claim of a `Principal` and never reads `email_verified`.
 - The protocols table of `docs/architecture.md` lists `JobLease` only for the processes that run jobs, `MembershipCache` only with sign-in, and `SuiteLink` only with an `[egress.suite-peer]` entry, between the callers and the peer apps. Run `make architecture` and commit the file.
+- New web products get `make ui-explore`, which clicks and types at random in the e2e build and checks the properties in `web/e2e/explore/`, and a weekly workflow that runs it. Except for `spec.ts`, the files of that directory are template-owned, so `baukit check template-files` requires them in every web product.
+- A signed-out visitor who opens a detail link sees the sign-in button in new products with sign-in. Before, the page said "Loading detail" forever.
+- A sign-in that cannot start shows a message in new products with sign-in. Before, the button did nothing and the browser reported an unhandled rejection.
 - `baukit new` writes `[quality.mutants_budget_seconds]` to `baukit.toml` for a strict product with a backend, and adds `scripts/gate_main_branch.py` and its test to strict products.
 - `baukit new` copies PNG files of a template byte for byte, so the web template ships screenshot baselines.
 - Products with `--auth oidc` get `backend/tests/local_realm.rs`, which deletes a user of their own `keycloak/realm.json` through the backend's service account. Clerk and WorkOS products already had the file for their sign-in test.
