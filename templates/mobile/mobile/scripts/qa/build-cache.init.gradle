@@ -3,11 +3,28 @@
 // maxSdkVersion check then reads manifests of another worktree. Keep the cache per checkout.
 def directory = System.getenv('BAUKIT_QA_GRADLE_BUILD_CACHE')
 
+// Checkouts and hosts share a remote cache, which an init script of the host configures. These
+// Android Gradle plugin tasks write absolute paths of the checkout into their outputs, and Gradle
+// can't keep one task out of the remote cache only. https://docs.gradle.org/current/userguide/build_cache.html
+def holdsCheckoutPaths = ~/process\w*Manifest|(merge|package|verify)\w*Resources|compile\w*LibraryResources|extract\w*NativeSymbolTables/
+
 if (directory) {
   settingsEvaluated { settings ->
     settings.buildCache {
       local {
         setDirectory(new File(directory))
+      }
+    }
+  }
+}
+
+projectsLoaded { build ->
+  if (build.settings.buildCache.remote?.enabled) {
+    build.allprojects { project ->
+      project.tasks.configureEach { task ->
+        if (task.name ==~ holdsCheckoutPaths) {
+          task.outputs.doNotCacheIf('the output holds absolute paths of the checkout') { true }
+        }
       }
     }
   }
