@@ -174,7 +174,7 @@ rust-tests backend rust-msrv selected -
 rust-doctests backend rust-tests selected -
 deploy-config backend rust-doctests selected -
 fuzz fuzz - selected -
-images images - selected -
+images images - always -
 {% endif %}{% if context.web %}web-install web - always -
 web-build web web-install{% if context.backend %},openapi{% endif %} selected web-e2e,playwright
 web-lint web web-build always -
@@ -231,6 +231,8 @@ step_scripts_tests() {
   python3 scripts/gate_timing.test.py
 {% if context.backend %}  python3 scripts/mutants.test.py
   python3 scripts/contract-breaking.test.py
+  python3 scripts/backend-image-inputs.test.py
+  python3 scripts/backend-image-smoke.test.py
 {% endif %}{% if context.web %}  python3 scripts/with-loopback-network.test.py
   python3 scripts/web-image-entrypoint.test.py
 {% endif %}}
@@ -707,31 +709,20 @@ step_images() {
     echo "quality gate: no backend/Dockerfile"
     return
   fi
-  if [ "$(manifest_value dependencies.baukit.source)" = "path" ]; then
-    baukit_path=$(manifest_value dependencies.baukit.path)
-    build_context=$(mktemp -d)
-    temporary_paths="$temporary_paths $build_context"
-    mkdir -p "$build_context/backend" "$build_context/baukit"
-    tar -C backend --exclude target -cf - . | tar -C "$build_context/backend" -xf -
-    tar -C "$baukit_path" --exclude target -cf - . | tar -C "$build_context/baukit" -xf -
-    cp limits.json "$build_context/limits.json"
-    python3 - <<'PY' | tar --null -T - -cf - | tar -C "$build_context" -xf -
-import sys
-import tomllib
-
-with open("baukit.toml", "rb") as source:
-    image = tomllib.load(source).get("backend", {}).get("image", {})
-for build_input in image.get("build_inputs", []):
-    sys.stdout.write(build_input["source"] + "\0")
-PY
-    sh scripts/docker.sh build -f backend/Dockerfile \
-      --build-arg BACKEND_CONTEXT=backend \
-      --build-arg BAUKIT_CONTEXT=baukit \
-      --build-arg BAUKIT_DESTINATION="$baukit_path" \
-      "$build_context"
-  else
-    sh scripts/docker.sh build -f backend/Dockerfile --build-arg BACKEND_CONTEXT=backend .
+  if [ "$has_git_history" = true ]; then
+    use_base_revision
+    # A full gate on the base itself has no change to look at, so it builds.
+    if [ "$gate_mode" = affected ] || [ "$(git rev-parse "$base_revision^{commit}")" != "$(git rev-parse HEAD)" ]; then
+      image_inputs=$(python3 scripts/backend-image-inputs.py --base "$base_revision")
+      if [ -z "$image_inputs" ]; then
+        echo "quality gate: no change of backend/Dockerfile, backend/Cargo.lock or an included file since $base_revision"
+        return
+      fi
+      printf 'quality gate: the image changes through\n%s\n' "$image_inputs"
+    fi
   fi
+  start_test_postgres
+  sh scripts/backend-image-smoke.sh "$test_postgres_container"
 }
 {% endif %}{% if context.web %}
 step_spec_purposes() {

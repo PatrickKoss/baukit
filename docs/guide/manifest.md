@@ -39,7 +39,7 @@ full = 10
 affected = 5
 
 [quality.affected]
-"backend/crates/**" = ["backend", "fuzz", "images"]
+"backend/crates/**" = ["backend", "fuzz"]
 "web/src/**" = ["web"]
 "docs/**" = []
 

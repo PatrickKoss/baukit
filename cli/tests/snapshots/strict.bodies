@@ -3652,7 +3652,7 @@ metric-prefix = "snapshot_app_"
 # `baukit check runbooks`: every alert has a runbook here, and each runbook has a tagged triage block.
 runbooks = "docs/runbooks"
 
-=== 1508 baukit.toml
+=== 1488 baukit.toml
 schema_version = 1
 template_version = "0.44.0"
 
@@ -3686,9 +3686,9 @@ never = ["secret-scan", "osv", "cargo-deny", "migrations", "ts-duplicates"]
 "CHANGELOG.md" = []
 "CLAUDE.md" = []
 "README.md" = []
-"backend/Cargo.toml" = ["backend", "fuzz", "images"]
+"backend/Cargo.toml" = ["backend", "fuzz"]
 "backend/Dockerfile" = ["images"]
-"backend/crates/**" = ["backend", "fuzz", "images"]
+"backend/crates/**" = ["backend", "fuzz"]
 "deploy/**" = ["deploy-values", "deploy-config"]
 "docs/**" = []
 "mobile/**" = ["mobile"]

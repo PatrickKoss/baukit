@@ -751,65 +751,19 @@ fn assert_docker_passthrough(root: &Path, tools: &Path) -> anyhow::Result<()> {
 }
 
 #[cfg(unix)]
-fn assert_image_gate_prefix(
-    root: &Path,
-    tools: &Path,
-    parent: &Path,
-    expected: &str,
-) -> anyhow::Result<()> {
+fn assert_image_smoke(root: &Path) -> anyhow::Result<()> {
     let runner = fs::read_to_string(root.join("scripts/quality-gate.sh"))?;
-    let start = runner.find("step_images() {").expect("image build gate");
-    let end = runner[start..].find("\n}\n").expect("next gate") + start + 3;
-    let baukit = parent.join("baukit");
-    fs::create_dir_all(&baukit)?;
-    fs::write(baukit.join("Cargo.toml"), "fixture")?;
-    fs::create_dir_all(root.join("content/nested"))?;
-    fs::write(root.join("content/nested/input.txt"), "build input")?;
-    let manifest = fs::read_to_string(root.join("baukit.toml"))?;
-    fs::write(
-        root.join("baukit.toml"),
-        format!(
-            "{manifest}\n[backend.image]\nbuild_inputs = [{{ source = \"content\", destination = \"/content\" }}]\n"
-        ),
-    )?;
-    for source in ["registry", "path"] {
-        let commands = format!(
-            "set -eu\ntemporary_paths=\nmanifest_value() {{ case $1 in dependencies.baukit.source) echo {source};; dependencies.baukit.path) printf %s \"$TEST_BAUKIT_PATH\";; esac; }}\n{}step_images\n",
-            &runner[start..end]
-        );
-        let output = Command::new("sh")
-            .args(["-c", &commands])
-            .current_dir(root)
-            .env(
-                "PATH",
-                format!("{}:{}", tools.display(), std::env::var("PATH")?),
-            )
-            .env("TEST_BAUKIT_PATH", &baukit)
-            .env_remove("CARGO_TARGET_CACHE_PREFIX")
-            .output()?;
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let output = String::from_utf8(output.stdout)?;
-        assert!(
-            output.starts_with(&format!(
-                "{expected}\nbuild\n--build-arg\nCARGO_TARGET_CACHE_PREFIX={expected}\n"
-            )),
-            "{output}"
-        );
-        assert!(output.contains("BACKEND_CONTEXT=backend\n"));
-        assert_eq!(output.contains("BAUKIT_CONTEXT=baukit\n"), source == "path");
-        if source == "path" {
-            let context = Path::new(output.lines().last().expect("build context"));
-            assert_eq!(
-                fs::read_to_string(context.join("content/nested/input.txt"))?,
-                "build input"
-            );
-            fs::remove_dir_all(context)?;
-        }
-    }
+    assert!(runner.contains("sh scripts/backend-image-smoke.sh \"$test_postgres_container\""));
+    let output = Command::new("python3")
+        .arg("scripts/backend-image-smoke.test.py")
+        .current_dir(root)
+        .env_remove("CARGO_TARGET_CACHE_PREFIX")
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     Ok(())
 }
 
@@ -831,7 +785,7 @@ fn docker_callers_isolate_checkouts_and_preserve_overrides() -> anyhow::Result<(
         let makefile = fs::read_to_string(root.join("Makefile"))?;
         assert!(makefile.contains("\tdocker compose up -d postgres"));
         assert_docker_passthrough(&root, &tools)?;
-        assert_image_gate_prefix(&root, &tools, parent.path(), &expected)?;
+        assert_image_smoke(&root)?;
     }
     assert_ne!(prefixes[0], prefixes[1]);
     Ok(())

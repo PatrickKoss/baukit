@@ -22,6 +22,8 @@ jobs:
       - run: python3 scripts/rust-toolchain-pin.test.py
 {% if context.backend %}      - run: python3 scripts/mutants.test.py
       - run: python3 scripts/contract-breaking.test.py
+      - run: python3 scripts/backend-image-inputs.test.py
+      - run: python3 scripts/backend-image-smoke.test.py
 {% endif %}{% if context.backend and not context.gitops.external_release %}      - run: python3 scripts/gitops-pins.test.py
       - run: python3 scripts/release-dry-run.test.py
 {% endif %}{% if context.quality_strict %}      - run: python3 scripts/check-markdown-links.test.py

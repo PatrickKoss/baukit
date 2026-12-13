@@ -1386,7 +1386,7 @@ paths = ['''^\.baukit/template-files\.toml$''']
 external-sources=true
 source-path=SCRIPTDIR
 
-=== 1939 Makefile
+=== 2030 Makefile
 .PHONY: setup preflight fmt lint test test-scripts check lockfiles sim sim-long mutants mutants-diff models-inductive contract-breaking run migrate openapi openapi-client db-up db-down
 
 BACKEND_MANIFEST := backend/Cargo.toml
@@ -1413,6 +1413,8 @@ test-scripts:
 	python3 scripts/lockfiles.test.py
 	python3 scripts/mutants.test.py
 	python3 scripts/contract-breaking.test.py
+	python3 scripts/backend-image-inputs.test.py
+	python3 scripts/backend-image-smoke.test.py
 
 check: preflight fmt lint test test-scripts
 

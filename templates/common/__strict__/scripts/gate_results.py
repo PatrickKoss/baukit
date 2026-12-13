@@ -60,6 +60,7 @@ SCOPE_VARIABLES = frozenset(
 DEFAULT_SCOPED = frozenset(
     {
         "rust-tests",
+        "images",
         "kani",
         "web-unit",
         "playwright",

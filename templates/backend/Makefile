@@ -24,6 +24,8 @@ test-scripts:
 	python3 scripts/lockfiles.test.py
 	python3 scripts/mutants.test.py
 	python3 scripts/contract-breaking.test.py
+	python3 scripts/backend-image-inputs.test.py
+	python3 scripts/backend-image-smoke.test.py
 {% if context.auth_enabled %}	python3 -m unittest discover -s scripts/tests
 	node --test scripts/tests/keycloak_accessibility.test.mjs scripts/tests/keycloak_theme_preferences.test.mjs
 {% endif %}

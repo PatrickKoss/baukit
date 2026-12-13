@@ -1,0 +1,190 @@
+#!/bin/sh
+# Builds every backend image, applies the migrations with the migrate image to a fresh database and
+# runs the api image like the chart does, read-only and without capabilities, until /readyz answers
+# 200. The containers share the network of a running PostgreSQL container, so the run creates no
+# Docker network and publishes no port. It removes its containers and its database, also on failure
+# or interrupt, and keeps the images and the build cache.
+# NAME=VALUE lines in backend/image-smoke.env reach both containers, for values the product needs to
+# start. Usage: sh scripts/backend-image-smoke.sh POSTGRES_CONTAINER
+set -eu
+
+postgres=${1:?usage: backend-image-smoke.sh POSTGRES_CONTAINER}
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
+cd "$root"
+app={{ context.app_name }}
+env_prefix={{ context.app_env }}
+run="$app-image-smoke-$$"
+database="image_smoke_$$"
+ready_attempts=240
+ops_port=9090
+work=$(mktemp -d)
+
+on_server() {
+  docker exec -i "$postgres" psql --username postgres --quiet --no-psqlrc --set ON_ERROR_STOP=1 "$@"
+}
+
+cleanup() {
+  docker rm --force --volumes "$run-migrate" "$run-api"{% if context.auth_enabled %} "$run-redis"{% endif %} >/dev/null 2>&1 || true
+  on_server --command "DROP DATABASE IF EXISTS $database WITH (FORCE)" \
+    --command "DROP ROLE IF EXISTS $database" >/dev/null 2>&1 || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+fail() {
+  echo "backend image smoke: $1" >&2
+  exit 1
+}
+
+manifest_value() {
+  python3 -c '
+import sys
+import tomllib
+
+value = tomllib.load(open("baukit.toml", "rb"))
+for part in sys.argv[1].split("."):
+    value = value.get(part, {})
+print(value if value != {} else "")
+' "$1"
+}
+
+# A product that uses a Baukit checkout needs it in the build context, at the path its Cargo.toml names.
+prepare_context() {
+  context=.
+  [ "$(manifest_value dependencies.baukit.source)" = path ] || return 0
+  baukit_path=$(manifest_value dependencies.baukit.path)
+  context=$work/context
+  mkdir -p "$context/backend" "$context/baukit"
+  tar -C backend --exclude target -cf - . | tar -C "$context/backend" -xf -
+  tar -C "$baukit_path" --exclude target -cf - . | tar -C "$context/baukit" -xf -
+  cp limits.json "$context/limits.json"
+  python3 - <<'PY' | tar --null -T - -cf - | tar -C "$context" -xf -
+import sys
+import tomllib
+
+with open("baukit.toml", "rb") as source:
+    image = tomllib.load(source).get("backend", {}).get("image", {})
+for build_input in image.get("build_inputs", []):
+    sys.stdout.write(build_input["source"] + "\0")
+PY
+}
+
+# The stages that start the binary they are named after, which leaves out the image variants.
+image_stages() {
+  awk '$1 == "FROM" { stage = $4 } $1 == "ENTRYPOINT" && index($2, "\"/app/" stage "\"") { print stage }' \
+    backend/Dockerfile
+}
+
+build_image() {
+  stage=$1
+  set -- --file backend/Dockerfile --target "$stage" --build-arg BACKEND_CONTEXT=backend \
+    --tag "$app-$stage:image-smoke" --iidfile "$work/$stage.id"
+  if [ "$context" != . ]; then
+    set -- "$@" --build-arg BAUKIT_CONTEXT=baukit --build-arg "BAUKIT_DESTINATION=$baukit_path"
+  fi
+  sh scripts/docker.sh build "$@" "$context"
+}
+
+# The labels let a test-container reaper remove the container once this shell is gone.
+start() {
+  name=$1
+  shift
+  shell_path=$(readlink "/proc/$$/exe" 2>/dev/null || true)
+  docker run --name "$run-$name" --network "container:$postgres" \
+    --label dev.baukit.test=true \
+    --label "dev.baukit.test.pid=$$" \
+    --label "dev.baukit.test.started-at=$(date +%s)" \
+    --label "dev.baukit.test.binary=${shell_path##*/}" \
+    --label "dev.baukit.test.pid-ns=$(readlink /proc/self/ns/pid 2>/dev/null || true)" \
+    --label "dev.baukit.test.host=$(uname -n)" \
+    "$@"
+}
+
+# Runs an image by its id, because another checkout of the product may move the tag.
+start_backend() {
+  stage=$1
+  shift
+  start "$stage" --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+    --env-file "$work/env" "$@" "$(cat "$work/$stage.id")"
+}
+
+create_database() {
+  password=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
+  on_server <<SQL
+CREATE ROLE $database LOGIN PASSWORD '$password' NOSUPERUSER NOCREATEDB NOREPLICATION NOBYPASSRLS{% if context.postgres_owner_create_role %} CREATEROLE{% endif %};
+CREATE DATABASE $database OWNER $database;
+SQL
+  (umask 077 && : >"$work/env")
+  cat >"$work/env" <<ENV
+${env_prefix}__DATABASE__URL=postgres://$database:$password@127.0.0.1:5432/$database
+${env_prefix}__HTTP__BIND_ADDRESS=127.0.0.1
+${env_prefix}__OPS__BIND_ADDRESS=127.0.0.1
+${env_prefix}__OPS__PORT=$ops_port
+{% if context.auth_enabled %}${env_prefix}__RATE_LIMIT__REDIS_URL=redis://127.0.0.1:6379/
+${env_prefix}__AUTH__ISSUER=http://127.0.0.1:8081/realms/$app
+${env_prefix}__AUTH__JWKS_URI=http://127.0.0.1:8081/realms/$app/certs
+{% if context.auth_oidc %}${env_prefix}__AUTH__AUDIENCE=$app-backend
+{% else %}${env_prefix}__AUTH__IDENTITY_ADMIN_CLIENT_SECRET=image-smoke-placeholder
+{% endif %}{% endif %}{% if context.auth_enabled and (context.web or context.pwa) %}${env_prefix}__AUTH__BROWSER_SESSION__ENABLED=false
+{% endif %}ENV
+  [ ! -f backend/image-smoke.env ] || cat backend/image-smoke.env >>"$work/env"
+}
+
+has_stage() {
+  printf '%s\n' "$stages" | grep -qx "$1"
+}
+
+{% if context.auth_enabled %}start_redis() {
+  redis_image=$(sed -n 's/^ *image: \(redis:[^ ]*\)$/\1/p' compose.yaml | head -n 1)
+  [ -n "$redis_image" ] || fail "compose.yaml names no redis image"
+  start redis --detach "$redis_image" redis-server --bind 127.0.0.1 --save '' >/dev/null
+  attempt=0
+  until docker exec "$run-redis" redis-cli ping >/dev/null 2>&1; do
+    attempt=$((attempt + 1))
+    [ "$attempt" -lt "$ready_attempts" ] || fail "redis did not answer in time"
+    sleep 0.5
+  done
+}
+
+{% endif %}wait_ready() {
+  attempt=0
+  until docker exec "$postgres" wget -q -O /dev/null "http://127.0.0.1:$ops_port/readyz" 2>/dev/null; do
+    attempt=$((attempt + 1))
+    if [ "$(docker inspect --format '{% raw %}{{.State.Running}}{% endraw %}' "$run-api")" != true ]; then
+      docker logs "$run-api" >&2
+      fail "the api image stopped before /readyz answered 200"
+    fi
+    if [ "$attempt" -ge "$ready_attempts" ]; then
+      docker logs "$run-api" >&2
+      docker exec "$postgres" wget -q -S -O - "http://127.0.0.1:$ops_port/readyz" >&2 || true
+      fail "/readyz did not answer 200 in time"
+    fi
+    sleep 0.5
+  done
+}
+
+stages=$(image_stages)
+[ -n "$stages" ] || fail "backend/Dockerfile has no stage that starts /app/<stage>"
+prepare_context
+for stage in $stages; do
+  build_image "$stage"
+done
+
+built=$(printf '%s\n' "$stages" | paste -sd ' ' -)
+
+create_database
+if has_stage migrate; then
+  start_backend migrate || fail "the migrate image failed"
+fi
+if ! has_stage api; then
+  echo "backend image smoke: built $built; no api stage to start"
+  exit 0
+fi
+{% if context.auth_enabled %}start_redis
+{% endif %}set -- --detach
+[ ! -d config ] || set -- "$@" --volume "$root/config:/app/config:ro"
+start_backend api "$@" >/dev/null
+wait_ready
+echo "backend image smoke: the api image answers /readyz; built $built"
