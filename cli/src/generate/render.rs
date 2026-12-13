@@ -216,6 +216,10 @@ pub(crate) fn render_product(
         );
         if components.worker() {
             renderer.directory(&WORKER_TEMPLATE)?;
+            renderer.rendered.remove(Path::new(&format!(
+                "backend/crates/{}-bin/src/bin/purge.rs",
+                context.app_name
+            )));
         }
     }
     if components.mobile() {
@@ -381,12 +385,6 @@ fn schema_object<'a>(
 }
 
 fn add_platform_files(context: &TemplateContext, rendered: &mut RenderedFiles) -> Result<()> {
-    if context.components.worker() {
-        rendered.remove(Path::new(&format!(
-            "backend/crates/{}-bin/src/bin/platform-purge.rs",
-            context.app_name
-        )));
-    }
     let schema_path = Path::new("backend/openapi.json");
     let mut schema: serde_json::Value = serde_json::from_slice(
         rendered

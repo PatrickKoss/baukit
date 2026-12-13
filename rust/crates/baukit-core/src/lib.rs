@@ -23,6 +23,7 @@ pub mod capture;
 pub mod clock;
 pub mod export;
 pub mod limits;
+pub mod maintenance;
 #[cfg(feature = "media-grants")]
 pub mod media_grant;
 #[cfg(feature = "pagination")]

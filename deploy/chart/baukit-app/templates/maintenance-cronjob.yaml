@@ -1,0 +1,70 @@
+{{- if .Values.maintenance.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "baukit-app.fullname" . }}-maintenance
+  labels:
+    {{- include "baukit-app.processLabels" (dict "root" . "process" "maintenance") | nindent 4 }}
+spec:
+  schedule: {{ .Values.maintenance.schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: {{ .Values.maintenance.backoffLimit }}
+      activeDeadlineSeconds: {{ .Values.maintenance.activeDeadlineSeconds }}
+      ttlSecondsAfterFinished: {{ .Values.maintenance.ttlSecondsAfterFinished }}
+      template:
+        metadata:
+          labels:
+            {{- include "baukit-app.processLabels" (dict "root" . "process" "maintenance") | nindent 12 }}
+            {{- with include "baukit-app.podLabels" (dict "root" . "process" "maintenance") }}
+            {{- . | nindent 12 }}
+            {{- end }}
+          {{- with .Values.podAnnotations }}
+          annotations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+        spec:
+          restartPolicy: Never
+          {{- include "baukit-app.podIdentity" (dict "root" . "process" "maintenance") | nindent 10 }}
+          securityContext:
+            {{- toYaml .Values.podSecurityContext | nindent 12 }}
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: maintenance
+              image: {{ include "baukit-app.image" (dict "image" .Values.api.image "name" "maintenance") | quote }}
+              imagePullPolicy: {{ .Values.api.image.pullPolicy }}
+              securityContext:
+                {{- toYaml .Values.containerSecurityContext | nindent 16 }}
+              {{- with .Values.maintenance.command }}
+              command:
+                {{- toYaml . | nindent 16 }}
+              {{- end }}
+              env:
+                {{- include "baukit-app.env" (dict "root" . "process" "maintenance") | nindent 16 }}
+                {{- with .Values.maintenance.env }}
+                {{- toYaml . | nindent 16 }}
+                {{- end }}
+              {{- with include "baukit-app.envFrom" . }}
+              {{- . | nindent 14 }}
+              {{- end }}
+              resources:
+                {{- include "baukit-app.resources" (dict "name" "maintenance" "resources" .Values.maintenance.resources) | nindent 16 }}
+              volumeMounts:
+                {{- include "baukit-app.tmpVolumeMount" . | nindent 16 }}
+                {{- with include "baukit-app.secretVolumeMount" (dict "root" . "process" "maintenance") }}
+                {{- . | nindent 16 }}
+                {{- end }}
+          volumes:
+            {{- include "baukit-app.tmpVolume" . | nindent 12 }}
+            {{- with include "baukit-app.secretVolume" (dict "root" . "process" "maintenance") }}
+            {{- . | nindent 12 }}
+            {{- end }}
+{{- end }}

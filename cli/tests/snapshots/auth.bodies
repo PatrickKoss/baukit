@@ -1800,7 +1800,7 @@ fn export_error(error: PortableExportError) -> ApiError {
     ApiError::internal(error)
 }
 
-=== 3695 backend/crates/snapshot-app-bin/Cargo.toml
+=== 3835 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -1826,7 +1826,7 @@ baukit-http.workspace = true
 baukit-ratelimit = { workspace = true, features = ["browser-session"] }
 baukit-config.workspace = true
 baukit-openapi.workspace = true
-baukit-ops = { workspace = true, features = ["sqlx-postgres", "log-level", "data-keys"] }
+baukit-ops = { workspace = true, features = ["sqlx-postgres", "log-level", "maintenance", "data-keys"] }
 baukit-runtime.workspace = true
 baukit-sync = { workspace = true, features = ["sqlx-postgres"] }
 baukit-telemetry.workspace = true
@@ -1871,6 +1871,10 @@ path = "src/bin/migrate.rs"
 [[bin]]
 name = "openapi"
 path = "src/bin/openapi.rs"
+
+[[bin]]
+name = "purge"
+path = "src/bin/purge.rs"
 
 
 [[test]]
@@ -1928,6 +1932,10 @@ path = "../../tests/data_keys.rs"
 [[test]]
 name = "browser_session_erasure"
 path = "../../tests/browser_session_erasure.rs"
+
+[[test]]
+name = "subject_erasure"
+path = "../../tests/subject_erasure.rs"
 
 [[test]]
 name = "profile_erasure"
@@ -2013,6 +2021,57 @@ fn main() -> Result<(), Box<dyn Error>> {
         .unwrap_or_else(|| PathBuf::from("backend/openapi.json"));
     baukit_openapi::write_schema(&openapi_document(), &path)?;
     writeln!(std::io::stdout().lock(), "wrote {}", path.display())?;
+    Ok(())
+}
+
+=== 1506 backend/crates/snapshot-app-bin/src/bin/purge.rs
+use std::{
+    env,
+    error::Error,
+    io::{self, Write as _},
+};
+
+use baukit_config::{CHECK_CONFIG_FLAG, Environment};
+use baukit_core::clock::SystemClock;
+
+use snapshot_app_bin::{ProductConfig, config_loader, maintenance};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn Error>> {
+    let environment = env::var("SNAPSHOT_APP_ENVIRONMENT")
+        .ok()
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(Environment::Local);
+    let config = config_loader(environment)?
+        .requires_database()
+        .load::<ProductConfig>()?;
+    if env::args().any(|argument| argument == CHECK_CONFIG_FLAG) {
+        return Ok(config.unknown_keys.reject()?);
+    }
+    if !config.unknown_keys.is_empty() {
+        writeln!(
+            io::stderr().lock(),
+            "warning: the configuration does not read these keys: {}",
+            config.unknown_keys
+        )?;
+    }
+    let mut database = config
+        .database
+        .clone()
+        .ok_or("the purge requires database configuration")?;
+    database.max_connections = 1;
+    database.min_connections = 0;
+    let pool = baukit_ops::connect_with_backoff(&database, config.startup.budget).await?;
+    let report = maintenance(&pool).run(&SystemClock, || false).await;
+    pool.close().await;
+    let mut stdout = io::stdout().lock();
+    for purged in report.tables() {
+        writeln!(stdout, "{purged}")?;
+    }
+    if !report.is_complete() {
+        return Err("a purge failed".into());
+    }
     Ok(())
 }
 
@@ -2310,6 +2369,44 @@ async fn run_probe(
         result.map_err(|_| ReadinessError::new("identity provider deletion is unavailable")),
     );
     Ok(())
+}
+
+=== 1322 backend/crates/snapshot-app-bin/src/maintenance.rs
+use baukit_core::maintenance::Purges;
+use baukit_ops::maintenance::Maintenance;
+use jiff::SignedDuration;
+use sqlx::PgPool;
+
+/// A device that pulls less often than this gets a full resync.
+const TOMBSTONE_RETENTION: SignedDuration = SignedDuration::from_hours(90 * 24);
+
+/// The maintenance run of this product, which the `purge` binary starts.
+#[must_use]
+pub fn maintenance(pool: &PgPool) -> Maintenance {
+    baukit_ops::maintenance::describe_metrics();
+    baukit_audit::describe_metrics();
+    Maintenance::new(pool.clone(), purges(pool))
+}
+
+/// Every purge of this product. Add one for each table whose rows expire.
+///
+/// `baukit check` fails when a migration creates a baukit table that expires and no purge here
+/// covers it.
+#[must_use]
+pub fn purges(pool: &PgPool) -> Purges {
+    Purges::new()
+        .with_all(baukit_auth::purges(pool))
+        .with_all(baukit_data_subject::purges(pool))
+        .with_all(baukit_sync::purge::tombstone_purges(
+            pool,
+            snapshot_app_postgres::SYNCED_TABLES,
+            TOMBSTONE_RETENTION,
+        ))
+        .with_all(baukit_jobs::PostgresJobStore::new(pool.clone()).purges())
+        .with_all(baukit_audit::purges(
+            baukit_audit::PostgresAuditLog::new(pool.clone()),
+            baukit_audit::RetentionPolicy::default(),
+        ))
 }
 
 === 3172 backend/crates/snapshot-app-bin/src/probe.rs
@@ -3608,15 +3705,19 @@ CREATE INDEX IF NOT EXISTS erasure_operations_hash_key_idx
 CREATE INDEX IF NOT EXISTS erasure_fences_hash_key_idx
     ON erasure_fences (ring, key_version);
 
-=== 2639 backend/tests/browser_session_erasure.rs
+=== 1628 backend/tests/browser_session_erasure.rs
+#[path = "support/browser_sessions.rs"]
+mod support;
+
 use std::{error::Error, path::PathBuf};
 
 use baukit_erasure::ProductErasure as _;
 use jiff::{SignedDuration, Timestamp};
 use sqlx::PgPool;
-use uuid::Uuid;
 
 use snapshot_app_postgres::PostgresProfileErasure;
+
+use support::{insert_data_key, insert_session};
 
 const ERASED: &str = "erased-subject";
 const KEPT: &str = "kept-subject";
@@ -3652,39 +3753,6 @@ async fn profile_erasure_deletes_only_the_erased_subjects_browser_sessions()
             .fetch_all(&pool)
             .await?;
     assert_eq!(subjects, [KEPT]);
-    Ok(())
-}
-
-async fn insert_data_key(pool: &PgPool) -> Result<(), sqlx::Error> {
-    sqlx::raw_sql(
-        "INSERT INTO baukit_key_rings (ring, root_key_since) VALUES ('browser_sessions', now());
-         INSERT INTO baukit_data_keys (ring, version, state, wrapped_key, state_changed_at)
-         VALUES ('browser_sessions', 1, 'active', decode(repeat('00', 60), 'hex'), now());",
-    )
-    .execute(pool)
-    .await?;
-    Ok(())
-}
-
-async fn insert_session(
-    pool: &PgPool,
-    subject: &str,
-    expires_at: Timestamp,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO baukit_auth_browser_sessions (
-             id, secret_hash, family_id, subject, ring, key_version, record_id, refresh_token,
-             created_at, last_used_at, idle_expires_at, absolute_expires_at
-         ) VALUES ($1, $2, $3, $4, 'browser_sessions', 1, $1, $5, now(), now(), $6, $6)",
-    )
-    .bind(Uuid::new_v4())
-    .bind(vec![0_u8; 32])
-    .bind(Uuid::new_v4())
-    .bind(subject)
-    .bind(vec![0_u8; 16])
-    .bind(jiff_sqlx::Timestamp::from(expires_at))
-    .execute(pool)
-    .await?;
     Ok(())
 }
 
@@ -4524,6 +4592,138 @@ product.data_keys = DataKeySettings
 product.data_keys.root_key = None
 product.data_keys.previous_root_key = None
 
+=== 3264 backend/tests/subject_erasure.rs
+//! Seeds one account in every table the data inventory erases, deletes the account, and searches
+//! every column of the database for its subject and ids. A product that adds such a table adds a
+//! row to `seed`.
+
+#[path = "support/browser_sessions.rs"]
+mod browser_sessions;
+#[path = "support/erasure.rs"]
+mod erasure;
+
+use std::{error::Error, path::PathBuf, sync::Arc};
+
+use baukit_data_subject::consent::{
+    ConsentChange, ConsentDecision, ConsentSource, ConsentStore as _, PolicyVersion, Purpose,
+};
+use baukit_erasure::PostgresErasureStore;
+use baukit_test::{SeededSubject, assert_subject_erased};
+use jiff::{SignedDuration, Timestamp};
+use uuid::Uuid;
+
+use snapshot_app_bin::{audit_events, consent_store};
+use snapshot_app_domain::Item;
+use snapshot_app_ports::ItemRepository as _;
+use snapshot_app_postgres::{
+    PostgresItemRepository, PostgresProfileErasure, PostgresUserRepository, sync_owner_id,
+};
+use snapshot_app_services::UserService;
+
+const SUBJECT: &str = "erased-subject";
+const ERASE_KEY: &str = "subject-erase-key-01";
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn no_column_holds_the_subject_after_the_account_is_erased() -> Result<(), Box<dyn Error>> {
+    let fixture = erasure::erasure_fixture().await?;
+    let store = fixture.erasure.service.store().clone();
+    let pool = store.pool().clone();
+    let user_id = seed(&store).await?.to_string();
+    let owner_id = sync_owner_id(SUBJECT).to_string();
+    let service = fixture
+        .erasure
+        .service
+        .clone()
+        .with_audit_events(audit_events(pool.clone())?);
+    let product = PostgresProfileErasure::default();
+
+    let kept = assert_subject_erased(
+        &pool,
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../data-inventory.toml"),
+        SeededSubject {
+            subject: SUBJECT,
+            user_ids: &[&user_id, &owner_id],
+        },
+        || async {
+            service
+                .erase(SUBJECT, None, ERASE_KEY, &product)
+                .await
+                .map(drop)
+        },
+    )
+    .await;
+
+    let mut tables: Vec<&str> = kept.iter().map(|kept| kept.rows.table.as_str()).collect();
+    tables.sort_unstable();
+    assert_eq!(tables, ["sync_purge_horizons", "sync_revisions"]);
+    Ok(())
+}
+
+/// Returns the internal user id.
+async fn seed(store: &PostgresErasureStore) -> Result<Uuid, Box<dyn Error>> {
+    let pool = store.pool();
+    let users = UserService::new(Arc::new(PostgresUserRepository::new(
+        pool.clone(),
+        store.clone(),
+    )));
+    let user = users.resolve_subject(SUBJECT, None).await?;
+    PostgresItemRepository::new(pool.clone())
+        .create(Item::new(Uuid::now_v7(), SUBJECT, "item")?)
+        .await?;
+    let consent = ConsentChange {
+        purpose: Purpose::new("analytics")?,
+        decision: ConsentDecision::Granted,
+        policy_version: PolicyVersion::new("2026-12")?,
+        source: ConsentSource::User,
+    };
+    consent_store(pool.clone())?
+        .record(SUBJECT, &[consent], Timestamp::now())
+        .await?;
+    browser_sessions::insert_data_key(pool).await?;
+    let expires_at = Timestamp::now() + SignedDuration::from_hours(24);
+    browser_sessions::insert_session(pool, SUBJECT, expires_at).await?;
+    Ok(user.id)
+}
+
+=== 1161 backend/tests/support/browser_sessions.rs
+use jiff::Timestamp;
+use sqlx::PgPool;
+use uuid::Uuid;
+
+pub async fn insert_data_key(pool: &PgPool) -> Result<(), sqlx::Error> {
+    sqlx::raw_sql(
+        "INSERT INTO baukit_key_rings (ring, root_key_since) VALUES ('browser_sessions', now());
+         INSERT INTO baukit_data_keys (ring, version, state, wrapped_key, state_changed_at)
+         VALUES ('browser_sessions', 1, 'active', decode(repeat('00', 60), 'hex'), now());",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn insert_session(
+    pool: &PgPool,
+    subject: &str,
+    expires_at: Timestamp,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO baukit_auth_browser_sessions (
+             id, secret_hash, family_id, subject, ring, key_version, record_id, refresh_token,
+             created_at, last_used_at, idle_expires_at, absolute_expires_at
+         ) VALUES ($1, $2, $3, $4, 'browser_sessions', 1, $1, $5, now(), now(), $6, $6)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(vec![0_u8; 32])
+    .bind(Uuid::new_v4())
+    .bind(subject)
+    .bind(vec![0_u8; 16])
+    .bind(jiff_sqlx::Timestamp::from(expires_at))
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 === 1999 backend/tests/support/erasure.rs
 use std::{error::Error, path::PathBuf, sync::Arc, time::Duration};
 
@@ -5224,7 +5424,7 @@ spec:
         - name: snapshot-app-web
           port: 80
 
-=== 2742 deploy/gitops/base/helmrelease.yaml
+=== 2834 deploy/gitops/base/helmrelease.yaml
 # Environment identity, hosts, auth and image pins come from the testing and production overlays.
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
@@ -5297,6 +5497,10 @@ spec:
               - {protocol: TCP, port: 4317}
     worker:
       enabled: false
+    maintenance:
+      enabled: true
+      networkPolicy:
+        additionalEgress: *egress
     migration:
       enabled: true
       image:
@@ -5740,7 +5944,7 @@ groups:
           description: The 5xx share of snapshot-app API requests has stayed above 5% for 10 minutes.
           runbook_url: docs/runbooks/api-high-error-ratio.md
 
-=== 1424 deploy/values.yaml
+=== 1530 deploy/values.yaml
 product: snapshot-app
 deploymentEnvironment: staging
 
@@ -5772,6 +5976,10 @@ migration:
 
 worker:
   enabled: false
+
+# Without a worker, a daily CronJob runs the purge binary of the API image.
+maintenance:
+  enabled: true
 
 
 # The root key that wraps the data keys in PostgreSQL. The API and the worker do not start without it.

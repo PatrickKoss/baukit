@@ -63,6 +63,8 @@ pub const CATALOG_METRICS: &[&str] = &[
     "readiness_check_status",
     "audit_chain_verifications_total",
     "audit_chain_broken_tenants",
+    "maintenance_deleted_rows_total",
+    "maintenance_purges_total",
     "background_loop_last_success_timestamp_seconds",
     "background_loop_started_timestamp_seconds",
     "background_loop_interval_seconds",

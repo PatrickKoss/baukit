@@ -17,6 +17,7 @@ mod claim;
 mod enqueue;
 mod lease;
 mod listener;
+mod maintenance;
 #[cfg(feature = "test-support")]
 mod memory;
 mod queue;

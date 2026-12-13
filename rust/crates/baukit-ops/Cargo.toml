@@ -20,6 +20,7 @@ default = []
 sqlx-postgres = ["dep:sqlx", "dep:baukit-config", "dep:baukit-resilience", "dep:baukit-runtime", "dep:rustls", "dep:x509-parser"]
 log-level = ["dep:baukit-audit", "dep:baukit-config", "dep:baukit-http", "dep:jiff", "dep:subtle"]
 data-keys = ["dep:baukit-audit", "dep:baukit-config", "dep:baukit-credential-vault", "dep:baukit-http", "dep:subtle"]
+maintenance = ["dep:baukit-jobs", "dep:jiff", "dep:sqlx"]
 jobs = ["dep:baukit-config", "dep:baukit-http", "dep:baukit-jobs", "dep:subtle", "dep:uuid"]
 
 [dependencies]
@@ -49,8 +50,8 @@ required-features = ["sqlx-postgres"]
 
 [dev-dependencies]
 baukit-audit = { path = "../baukit-audit", default-features = false, features = ["test-support"] }
-baukit-jobs = { path = "../baukit-jobs" }
-baukit-ops = { path = ".", features = ["log-level"] }
+baukit-jobs = { path = "../baukit-jobs", features = ["test-support"] }
+baukit-ops = { path = ".", features = ["log-level", "maintenance"] }
 baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
 baukit-runtime = { path = "../baukit-runtime" }
 baukit-test = { path = "../baukit-test" }

@@ -71,7 +71,7 @@ spec:
               command: [/bin/sh, -c, "true"]
           containers:
             - name: purge
-              command: [/app/platform-purge, --once]
+              command: [/app/purge, --once]
               env:
                 - {name: DEMO_ENVIRONMENT, value: testing}
                 - {name: DEMO__AUTH__ISSUER, value: REPLACE_ME}
@@ -131,7 +131,7 @@ class DeployConfigTest(unittest.TestCase):
     def test_every_process_gets_the_environment_of_its_container(self) -> None:
         product = Product(self.directory)
         product.add("purge.yaml", PURGE)
-        product.binary("platform-purge")
+        product.binary("purge")
 
         self.assertEqual(product.check(), (0, ""))
         for name in ("api", "worker", "migrate"):
@@ -141,7 +141,7 @@ class DeployConfigTest(unittest.TestCase):
             self.assertEqual(seen["directory"], ["secrets"])
         self.assertIn("DEMO__RATE_LIMIT__REDIS_URL", product.seen("api")["environment"])
         self.assertNotIn("DEMO__RATE_LIMIT__REDIS_URL", product.seen("migrate")["environment"])
-        purge = product.seen("platform-purge")
+        purge = product.seen("purge")
         self.assertEqual(purge["arguments"], ["--once", "--check-config"])
         self.assertEqual(purge["environment"]["DEMO__AUTH__ISSUER"], "https://placeholder.example")
 
@@ -180,7 +180,7 @@ class DeployConfigTest(unittest.TestCase):
 
     def test_a_reference_to_a_key_the_secret_lacks_fails(self) -> None:
         product = Product(self.directory)
-        product.binary("platform-purge")
+        product.binary("purge")
         product.add("purge.yaml", PURGE.replace("key: DEMO__DATABASE__URL", "key: url"))
         status, stderr = product.check()
         self.assertEqual(status, 1)

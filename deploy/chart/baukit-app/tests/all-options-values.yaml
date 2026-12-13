@@ -117,6 +117,17 @@ migration:
           - protocol: TCP
             port: 5432
 
+maintenance:
+  enabled: true
+  networkPolicy:
+    additionalEgress:
+      - to:
+          - ipBlock:
+              cidr: 198.51.100.21/32
+        ports:
+          - protocol: TCP
+            port: 443
+
 seed:
   enabled: true
   image:

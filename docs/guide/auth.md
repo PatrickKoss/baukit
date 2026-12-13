@@ -171,8 +171,7 @@ client IP, and 12 plus 4 per session. Only `config/local.toml` raises them, so e
 sign in many times from one address pass.
 
 Erasure and cleanup are wired too. `PostgresProfileErasure` deletes the subject's session rows, and
-with `--worker` the durable worker calls `purge_browser_sessions` daily. Without the worker, call
-`baukit_auth::browser_session::purge_browser_sessions` from a daily scheduled command.
+the daily [maintenance run](jobs.md#one-run-for-every-purge) deletes ended sessions and old API tokens.
 
 ### Chart values
 

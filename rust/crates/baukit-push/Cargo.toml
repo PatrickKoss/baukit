@@ -15,13 +15,14 @@ readme = "README.md"
 workspace = true
 
 [features]
-sqlx-postgres = ["dep:sqlx", "dep:jiff-sqlx"]
+sqlx-postgres = ["dep:baukit-core", "dep:sqlx", "dep:jiff-sqlx"]
 test-support = ["dep:tokio"]
 
 [dependencies]
 aws-lc-rs.workspace = true
 axum.workspace = true
 baukit-config.workspace = true
+baukit-core = { workspace = true, optional = true }
 baukit-egress.workspace = true
 baukit-http.workspace = true
 jiff.workspace = true

@@ -133,6 +133,7 @@ Helpers, all re-exported from the `baukit_test` crate root:
 |---|---|---|
 | `assert_auth_negative_suite`, `check_auth_negative_suite`, `AuthNegativeCase`, `InvalidCredential` | `rust/crates/baukit-test/src/auth_negative.rs` | every `InvalidCredential::ALL` case gets 401 on every secured operation, a valid token does not, and every unsecured operation is declared with `.public(method, path, reason)` |
 | `assert_cross_tenant_denied`, `check_cross_tenant_denied`, `CrossTenantCase` | `rust/crates/baukit-test/src/cross_tenant.rs` | principal B gets 403 or 404 on A's ids, no body leaks a `.leak_marker`, and with `.owner(a_token)` A's resource is unchanged after each denied mutation |
+| `assert_subject_erased`, `check_subject_erased`, `SeededSubject` | `rust/crates/baukit-test/src/subject_erasure.rs` | after an erasure no text, uuid or json column of any table holds the subject or the user id, except in tables that `data-inventory.toml` exempts; needs PostgreSQL, see `backend/tests/subject_erasure.rs` |
 | `SecurityTarget`, `OperationFixtures`, `RouteExclusion` | `rust/crates/baukit-test/src/security_probe.rs` | the in-process router or a base URL to probe, and the path values, bodies and headers per operation |
 | `MockOidcServer` | `rust/crates/baukit-test/src/jwt.rs` | the issuer that mints valid and invalid tokens |
 

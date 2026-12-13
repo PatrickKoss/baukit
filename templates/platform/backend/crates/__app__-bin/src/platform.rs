@@ -21,10 +21,8 @@ use {{ context.app_crate }}_postgres::ProductPlatformHandler;
 {% endif %}use {{ context.app_crate }}_services::LoggingPlatformEvents;
 
 use crate::ProductConfig;
-{% if not context.worker %}
-const RECEIPT_RETENTION_DAYS: i64 = 30;
-const PURGE_BATCH: u32 = 1000;
-{% endif %}{% if not context.auth_enabled %}const ERASURE_REPORT_BATCH: u32 = 100;
+{% if not context.auth_enabled %}
+const ERASURE_REPORT_BATCH: u32 = 100;
 /// Erased-subject fences outlive the receipt replay window.
 const ERASURE_FENCE_DAYS: i64 = 30;
 const ERASURE_FENCE_PURGE_BATCH: u32 = 1000;
@@ -107,24 +105,8 @@ pub fn compose_with<S: EntitlementSource, E: PlatformEvents>(
         entitlements,
 {% if context.auth_enabled %}        organization_routes,
 {% endif %}    })
-}{% if not context.worker %}
-
-/// Daily scheduler hook. The cutoff keeps at least 30 days of delivery receipts.
-pub async fn purge_receipts(pool: PgPool) -> Result<u64, baukit_suite::platform::PlatformError> {
-    let inbox = PostgresPlatformInbox::new(pool);
-    let cutoff =
-        jiff::Timestamp::now() - jiff::SignedDuration::from_hours(24 * RECEIPT_RETENTION_DAYS);
-    let mut total = 0;
-    loop {
-        let removed = inbox.purge_received_before(cutoff, PURGE_BATCH).await?;
-        total += removed;
-        if removed == 0 {
-            return Ok(total);
-        }
-    }
 }
-{% else %}
-{% endif %}{% if not context.auth_enabled %}
+{% if not context.auth_enabled %}
 /// Reports committed erasures to the hub, oldest first. Stops at the first failed report,
 /// so the next run retries it.
 pub async fn report_erasures<R: ErasureCompletions>(

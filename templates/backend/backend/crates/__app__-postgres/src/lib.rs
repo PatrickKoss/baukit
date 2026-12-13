@@ -8,7 +8,7 @@ pub use platform::*;
 {% endif %}use baukit_sync::{
     horizon::PullCursorError,
     pull::{PullCursor, merge_pull_page},
-    purge::PullGuardError,
+    purge::{PullGuardError, TombstoneTable},
     trace::{PullIsolation, SyncTrace, TracedRow},
 };
 use sqlx::{PgPool, Postgres, Transaction, pool::PoolConnection};
@@ -84,6 +84,15 @@ type ChangeRow = (Uuid, i64, Option<String>, bool);
 
 /// The `items` table's index in the sync trace.
 const ITEMS_TABLE: usize = 0;
+
+/// Tables whose tombstones the maintenance run purges, children before parents.
+pub const SYNCED_TABLES: &[TombstoneTable] = &[TombstoneTable::new(
+    "items",
+    "SELECT id, owner_id, revision FROM items WHERE deleted_at < $1 \
+     ORDER BY deleted_at, id LIMIT $2 FOR UPDATE SKIP LOCKED",
+    "DELETE FROM items item USING UNNEST($1::uuid[], $2::uuid[]) AS purged (id, owner_id) \
+     WHERE item.id = purged.id AND item.owner_id = purged.owner_id",
+)];
 
 /// Namespace of the UUIDv5 that keys an owner's sync counter and rows.
 const OWNER_NAMESPACE: Uuid = Uuid::from_u128(0x6a3f_2c1e_8d4b_4f7a_9e05_b1c2_d3e4_f5a6);

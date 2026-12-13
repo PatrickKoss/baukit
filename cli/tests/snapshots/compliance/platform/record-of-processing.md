@@ -29,8 +29,8 @@ Keep a tamper-evident record of sign-ins, API token changes, data exports, erasu
 
 | Column | Category | Legal basis | Retention |
 |---|---|---|---|
-| `baukit_audit_entries.payload` | pseudonymous id | Art. 6(1)(f) GDPR | security and administration entries 400 days, privacy entries 3 years; the daily audit.maintenance job redacts expired payloads and deletes rows below the tenant's anchor |
-| `baukit_audit_entries.subject` | pseudonymous id | Art. 6(1)(f) GDPR | security and administration entries 400 days, privacy entries 3 years; the daily audit.maintenance job redacts expired payloads and deletes rows below the tenant's anchor |
+| `baukit_audit_entries.payload` | pseudonymous id | Art. 6(1)(f) GDPR | security and administration entries 400 days, privacy entries 3 years; the daily maintenance run redacts expired payloads and deletes rows below the tenant's anchor |
+| `baukit_audit_entries.subject` | pseudonymous id | Art. 6(1)(f) GDPR | security and administration entries 400 days, privacy entries 3 years; the daily maintenance run redacts expired payloads and deletes rows below the tenant's anchor |
 | `baukit_audit_subjects.external_id` | user id | Art. 6(1)(f) GDPR | until the account is erased |
 | `baukit_audit_subjects.subject` | pseudonymous id | Art. 6(1)(f) GDPR | until the account is erased |
 

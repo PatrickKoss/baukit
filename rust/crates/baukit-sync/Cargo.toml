@@ -15,7 +15,7 @@ readme = "README.md"
 workspace = true
 
 [features]
-sqlx-postgres = ["dep:jiff", "dep:jiff-sqlx", "dep:sqlx", "dep:uuid"]
+sqlx-postgres = ["dep:baukit-core", "dep:jiff", "dep:jiff-sqlx", "dep:sqlx", "dep:uuid"]
 # SyncTrace writes SyncPull trace lines (models/SyncPull). Off, it only runs
 # the steps it wraps.
 trace-validation = ["sqlx-postgres", "baukit-trace/trace-validation", "dep:tokio"]
@@ -23,6 +23,7 @@ trace-validation = ["sqlx-postgres", "baukit-trace/trace-validation", "dep:tokio
 test-support = ["sqlx-postgres"]
 
 [dependencies]
+baukit-core = { workspace = true, optional = true }
 baukit-trace = { workspace = true }
 metrics.workspace = true
 tracing.workspace = true

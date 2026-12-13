@@ -1,16 +1,20 @@
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use std::num::NonZeroU32;
 
-use jiff::{Timestamp, civil::Date};
+use baukit_core::maintenance::{PURGE_BATCH, PurgeBatch, Purges, cutoff};
+use jiff::{SignedDuration, Timestamp, civil::Date, tz::TimeZone};
 use sqlx::{PgConnection, PgExecutor, PgPool, Row as _, postgres::PgRow};
 use uuid::Uuid;
 
 use crate::{
     ClaimToken, DEFAULT_DEVICES_PER_OWNER, DeliveryClaim, DeliveryClaimStore, DevicePlatform,
     DeviceRegistration, DeviceRegistry, DeviceTimeZone, DeviceToken, PendingReceipt,
-    PendingReceiptStore, PushStoreError, PushTicketId, RegisteredDevice, RegistrationOutcome,
-    TakeoverDecision, takeover_decision,
+    PendingReceiptStore, PushStoreError, PushTicketId, RECEIPT_RETENTION, RegisteredDevice,
+    RegistrationOutcome, TakeoverDecision, takeover_decision,
 };
+
+/// A claim only has to outlive the local day it guards in every time zone.
+const CLAIM_RETENTION: SignedDuration = SignedDuration::from_hours(30 * 24);
 
 const OWNER_LOCK_NAMESPACE: &str = "baukit_push.devices:";
 
@@ -358,6 +362,36 @@ where
     .await?
     .rows_affected();
     Ok(deleted)
+}
+
+/// The purges of `push_delivery_claims` and `push_pending_receipts` for the maintenance run.
+///
+/// Claims go 30 days after their local date, receipts after [`RECEIPT_RETENTION`].
+#[must_use]
+pub fn purges(pool: &PgPool) -> Purges {
+    let claims = pool.clone();
+    let receipts = PostgresPendingReceiptStore::new(pool.clone());
+    Purges::new()
+        .with("push_delivery_claims", move |now| {
+            let pool = claims.clone();
+            async move {
+                let before = cutoff(now, CLAIM_RETENTION)
+                    .to_zoned_datetime(TimeZone::UTC)
+                    .date();
+                purge_delivery_claims(&pool, before, PURGE_BATCH)
+                    .await
+                    .map(|deleted| PurgeBatch::of(deleted, PURGE_BATCH))
+            }
+        })
+        .with("push_pending_receipts", move |now| {
+            let store = receipts.clone();
+            async move {
+                store
+                    .purge(cutoff(now, RECEIPT_RETENTION), PURGE_BATCH)
+                    .await
+                    .map(|deleted| PurgeBatch::of(deleted, PURGE_BATCH))
+            }
+        })
 }
 
 /// PostgreSQL [`PendingReceiptStore`] over the table in

@@ -1,7 +1,8 @@
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use std::{collections::BTreeSet, num::NonZeroU32};
 
-use jiff::Timestamp;
+use baukit_core::maintenance::{PURGE_BATCH, PurgeBatch, Purges, cutoff};
+use jiff::{SignedDuration, Timestamp};
 use sqlx::{PgConnection, PgExecutor, PgPool, Row as _, postgres::PgRow};
 use uuid::Uuid;
 
@@ -15,6 +16,9 @@ macro_rules! token_columns {
         "id, owner_id, name, token_prefix, grants, created_at, expires_at, last_used_at, revoked_at"
     };
 }
+
+/// How long a revoked or expired token stays listed before [`purges`] deletes it.
+const INACTIVE_TOKEN_RETENTION: SignedDuration = SignedDuration::from_hours(30 * 24);
 
 const OWNER_LOCK_NAMESPACE: &str = "baukit_auth.api_tokens:";
 
@@ -253,6 +257,33 @@ where
     .await?
     .rows_affected();
     Ok(deleted)
+}
+
+/// The purges of every table this crate ships, for the maintenance run.
+///
+/// It deletes `api_tokens` rows revoked or expired for 30 days and, with the `browser-session`
+/// feature, session families that ended a day ago or earlier. To keep tokens longer, drop their
+/// purge with [`Purges::without`] and add one that calls [`purge_inactive_api_tokens`] with
+/// another cutoff.
+#[must_use]
+pub fn purges(pool: &PgPool) -> Purges {
+    let purges = api_token_purges(pool);
+    #[cfg(feature = "browser-session")]
+    let purges = purges.with_all(crate::browser_session::purges(pool));
+    purges
+}
+
+fn api_token_purges(pool: &PgPool) -> Purges {
+    let pool = pool.clone();
+    Purges::new().with("api_tokens", move |now| {
+        let pool = pool.clone();
+        async move {
+            let before = cutoff(now, INACTIVE_TOKEN_RETENTION);
+            purge_inactive_api_tokens(&pool, before, PURGE_BATCH)
+                .await
+                .map(|deleted| PurgeBatch::of(deleted, PURGE_BATCH))
+        }
+    })
 }
 
 async fn lock_and_count_active(

@@ -56,6 +56,22 @@ messages from static text, never from a provider payload or a raw driver error.
 - `GET /metrics`: renders the `PrometheusHandle` that `baukit-telemetry` created.
 - `GET /buildinfo`: service name, version, commit, Rust version.
 
+## Daily maintenance
+
+The feature `maintenance` runs the purges of a product. Merge the `purges` of each crate whose tables you
+migrated, and add your own with `with`:
+
+```rust,ignore
+let purges = Purges::new()
+    .with_all(baukit_auth::purges(&pool))
+    .with_all(PostgresJobStore::new(pool.clone()).purges());
+let maintenance = Maintenance::new(pool.clone(), purges);
+```
+
+`MaintenanceJob` runs it daily in a `baukit-jobs` worker. Without a worker, call `Maintenance::run` from a
+binary that a CronJob starts. A failed purge does not stop the others. The run counts deleted rows and outcomes
+by table.
+
 ## Rotating data keys on request
 
 The `data-keys` feature has `keys_admin::rotate_keys_router(rings, token)`, which serves

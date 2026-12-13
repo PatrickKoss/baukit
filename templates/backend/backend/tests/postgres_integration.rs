@@ -9,7 +9,7 @@ use std::{
     sync::Arc,
 };
 
-use baukit_sync::purge::{TombstoneTable, purge_tombstones};
+use baukit_sync::purge::purge_tombstones;
 
 use {{ context.app_crate }}_domain::Item;
 use {{ context.app_crate }}_domain::ItemPull;
@@ -17,9 +17,9 @@ use {{ context.app_crate }}_domain::SyncCursor;
 use {{ context.app_crate }}_ports::ItemRepository;
 use {{ context.app_crate }}_ports::RepositoryError;
 
-use {{ context.app_crate }}_postgres::PostgresItemRepository;
 {% if context.auth_enabled %}use {{ context.app_crate }}_postgres::PostgresUserRepository;
-{% endif %}
+{% endif %}use {{ context.app_crate }}_postgres::{PostgresItemRepository, SYNCED_TABLES};
+
 {% if context.auth_enabled %}use {{ context.app_crate }}_services::ItemService;
 use {{ context.app_crate }}_services::UserService;
 {% else %}use {{ context.app_crate }}_services::ItemService;
@@ -28,13 +28,6 @@ const OWNER: &str = "postgres-owner";
 const SYNC_OWNER: &str = "sync-owner";
 const PAGE_OF_ONE: NonZeroUsize = NonZeroUsize::MIN;
 const PURGE_LIMIT: NonZeroU32 = NonZeroU32::MIN.saturating_add(99);
-const ITEMS: TombstoneTable = TombstoneTable::new(
-    "items",
-    "SELECT id, owner_id, revision FROM items WHERE deleted_at < $1 \
-     ORDER BY deleted_at, id LIMIT $2 FOR UPDATE SKIP LOCKED",
-    "DELETE FROM items item USING UNNEST($1::uuid[], $2::uuid[]) AS purged (id, owner_id) \
-     WHERE item.id = purged.id AND item.owner_id = purged.owner_id",
-);
 
 fn pull(after: SyncCursor, horizon_revision: Option<i64>) -> ItemPull {
     ItemPull {
@@ -84,7 +77,7 @@ async fn postgres_pull_pages_tombstones_and_guards_the_purge_horizon() -> Result
     assert_eq!(first_page.horizon_revision, None);
 
     let cutoff = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(1);
-    purge_tombstones(&pool, &[ITEMS], cutoff, PURGE_LIMIT).await?;
+    purge_tombstones(&pool, SYNCED_TABLES, cutoff, PURGE_LIMIT).await?;
     let stale = repository
         .pull(SYNC_OWNER, pull(first_page.next, None))
         .await;

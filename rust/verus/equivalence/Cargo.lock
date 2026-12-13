@@ -384,6 +384,7 @@ dependencies = [
 name = "baukit-sync"
 version = "0.44.0"
 dependencies = [
+ "baukit-core",
  "baukit-trace",
  "jiff",
  "jiff-sqlx",

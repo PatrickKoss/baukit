@@ -4,6 +4,8 @@ All notable changes to `baukit-sync` are documented here.
 
 ## [Unreleased]
 
+- `purge::tombstone_purges` lists the purge of each synced table for the maintenance run.
+
 ## [0.44.0] - 2026-12-12
 
 ## [0.43.2] - 2026-12-12

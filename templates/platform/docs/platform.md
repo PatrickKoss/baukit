@@ -156,31 +156,26 @@ read-through calls. The product owns its suite-subject mapping and this filter.
 {% endif %}
 ## Receipt retention
 
-{% if context.worker %}The durable worker registers `RetentionJobHandler` alongside the demo job handler.
-At startup, every replica calls `enqueue_initial(now)`. A daily `FixedUtcInterval`
-slot supplies the idempotency key, so replicas and restarts share one job per
-UTC day. After purging bounded batches, the handler commits the next slot and
-current job completion in one transaction. Delayed jobs skip missed days.
-Monitor failed `retention.purge` jobs and retry them through the job
-operations API after fixing the failure. The worker must be running for retention
-to advance.
+The daily maintenance run deletes receipts 30 days after they arrived. Its list of
+purges is in the binary crate's `maintenance` module.
 
-`RECEIPT_RETENTION_DAYS` lives in the worker crate's `retention` module. Increase
-it for a longer replay window; never lower it below 30 days.
-{% else %}This flavor has no durable worker. Schedule this command daily with the
-deployment's scheduler, using the same runtime database settings:
+{% if context.worker %}`WorkerJobHandler` runs it as the job `retention.purge`. At startup, every replica
+enqueues the slot of the current UTC day, whose idempotency key makes replicas and
+restarts share one job. A failed purge makes the job retry. Monitor failed
+`retention.purge` jobs and retry them through the job operations API after fixing the
+failure. The worker must be running for retention to advance.
+{% else %}This flavor has no durable worker. The chart's `maintenance` CronJob runs the `purge`
+binary of the API image. To run it by hand, with the same runtime database settings:
 
 ```sh
-cargo run --manifest-path backend/Cargo.toml -p {{ context.app_name }}-bin --bin platform-purge
+cargo run --manifest-path backend/Cargo.toml -p {{ context.app_name }}-bin --bin purge
 ```
 
-`platform::purge_receipts(pool)` is the equivalent hook for a product maintenance
-job. It deletes bounded batches until none remain. `RECEIPT_RETENTION_DAYS` lives
-in the binary crate's `platform` module. Increase it for a longer replay window;
-never lower it below 30 days. The generated Dockerfile can include the command
-by adding `platform-purge` to `backend.image.binaries` and running
-`baukit generate dockerfile`.
+It prints one line per table and fails when a purge failed.
 {% endif %}
+For a longer replay window, replace the entry with `without("platform_inbound_receipts")`
+and `with`, and call `PostgresPlatformInbox::purge_received_before` in it;
+never lower it below 30 days.
 Pruning receipts permits replay, so external effects must tolerate it.
 
 ## Deploy and client checks

@@ -6,6 +6,7 @@ All notable changes to `baukit-ops` are documented here.
 
 ### Added
 
+- The feature `maintenance` adds `Maintenance`, which runs every purge of a product in batches and goes on after a failed one, and `MaintenanceJob`, which runs it daily in a worker. It exports `maintenance_deleted_rows_total` and `maintenance_purges_total`.
 - The `data-keys` feature adds `keys_admin::rotate_keys_router`, which serves
   `POST /admin/keys/rotate` on the operations listener. The body names a ring of managed data keys.
   A second call while a rotation runs changes nothing and says so. `audited_rotate_keys_router` takes a

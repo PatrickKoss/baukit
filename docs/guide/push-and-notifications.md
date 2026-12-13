@@ -163,8 +163,8 @@ later would otherwise wait for the next send. Record the accepted tickets with
 baukit ships no scheduler. Run `poll_pending_receipts` from a `baukit-jobs` handler that a
 `FixedUtcInterval` re-enqueues every few minutes. Each run takes up to `limit` due tickets,
 reads their receipts, invalidates dead tokens and deletes settled tickets. Loop while
-`ReceiptPoll::taken` equals the limit. Call `purge` with `now - RECEIPT_RETENTION` (24
-hours) in the same job. The full handler is in the "Deferred receipts" section of
+`ReceiptPoll::taken` equals the limit. Merge `baukit_push::purges(pool)` into the
+[maintenance run](jobs.md#one-run-for-every-purge), which deletes receipts after `RECEIPT_RETENTION` (24 hours). The full handler is in the "Deferred receipts" section of
 `rust/crates/baukit-push/README.md`. [Run background jobs](jobs.md) covers the worker.
 
 ## Send scheduled pushes once per day
@@ -172,9 +172,8 @@ hours) in the same job. The full handler is in the "Deferred receipts" section o
 A daily reminder must not go out twice when two workers run. Claim a `DeliveryClaim` keyed
 by owner, local date and `DeliveryKind` before sending. `claim` returns `None` when another
 worker holds it and a `ClaimToken` otherwise. If the send fails before anything went out,
-`release` the claim with that token. On a `PushSendError` with `outcomes`, keep the claim. Call
-`DeliveryClaimStore::purge` from a recurring job, because claims grow by one row per owner,
-kind and day. Event-driven pushes need no claims.
+`release` the claim with that token. On a `PushSendError` with `outcomes`, keep the claim. Claims grow by
+one row per owner, kind and day, and `baukit_push::purges` deletes them after 30 days. Event-driven pushes need no claims.
 
 ## Erase an owner's push data
 

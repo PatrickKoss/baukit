@@ -16,6 +16,7 @@ mod flags;
 mod fuzz_lockfile;
 mod hash_comments;
 mod lints;
+mod maintenance;
 mod markup_comments;
 mod models;
 mod mutants;
@@ -142,6 +143,7 @@ fn all_rules() -> Vec<Box<dyn Rule>> {
         Box::new(policy::Policy),
         Box::new(compliance::Compliance),
         Box::new(data_inventory::DataInventory),
+        Box::new(maintenance::Maintenance),
         Box::new(replay_redaction::ReplayRedaction),
         Box::new(continuity::Continuity),
         Box::new(trace_build::TraceBuild),

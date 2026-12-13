@@ -314,6 +314,18 @@ The `managed-keys` feature exports them from every instance that runs the rotati
 per rotation and a process reports the versions that it saw, so the label stays small. A pass that fails
 updates no gauge after the failure. `background_loop_last_success_timestamp_seconds` shows that.
 
+### 2.24 Maintenance (owned by `baukit-ops`)
+
+| Metric | Type | Labels |
+|---|---|---|
+| `maintenance_deleted_rows_total` | counter | `table` |
+| `maintenance_purges_total` | counter | `table`, `outcome` (`success`, `failed`, `absent`, `cancelled`) |
+
+The `maintenance` feature counts each purge of the daily run once. `table` comes from the purge list in the
+code, so the label stays small. `absent` means that the database has no such table. A product without a
+worker runs the purges in a CronJob, which nothing scrapes. Its counts are in the log of the Job, and a
+failed purge fails the Job.
+
 ## 3. Logs
 
 - JSON to stdout in deployed environments; human-readable format in local development. The switch follows `deployment.environment.name`.

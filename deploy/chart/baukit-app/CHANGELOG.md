@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `maintenance.enabled` runs `/app/purge` of the API image as a daily CronJob, for a release without a worker. Runs never overlap, and a run whose purge fails ends in a failed Job. Off by default.
 - `worker.singleInstance: true` is for a worker that must not run beside itself. It rolls the worker out with `Recreate` and annotates the Deployment `baukit.dev/single-instance: "true"`, which the platform policies of the same release admit. More than one replica fails the render. Off by default. The README says what `Recreate` does not guarantee.
 - Breaking: the `pre-rollout` webhook of `canary.traffic` fails unless the canary answers every request with a 2xx. It passed whatever the canary answered, because `hey` exits 0, so a ready API that answered only 503 still got the first traffic step. `canary.traffic.path` must answer 2xx without a login; a 404 now stops the rollout.
 - Breaking: `dataKeys.rootKeySecretRef` replaces `browserSession.credentialKeysSecretRef`, and the schema refuses the old key. The API and the worker get `<APP>__DATA_KEYS__ROOT_KEY`, and with `previousKey` also `<APP>__DATA_KEYS__PREVIOUS_ROOT_KEY`. See `docs/migrations/managed-data-keys.md`.

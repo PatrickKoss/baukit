@@ -968,6 +968,43 @@
       },
       "additionalProperties": false
     },
+    "maintenance": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "schedule": {
+          "type": "string",
+          "pattern": "^\\S+( \\S+){4}$"
+        },
+        "command": {
+          "$ref": "#/$defs/command"
+        },
+        "env": {
+          "$ref": "#/$defs/envList"
+        },
+        "resources": {
+          "$ref": "#/$defs/resources"
+        },
+        "backoffLimit": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "activeDeadlineSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ttlSecondsAfterFinished": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "networkPolicy": {
+          "$ref": "#/$defs/jobNetworkPolicy"
+        }
+      },
+      "additionalProperties": false
+    },
     "seed": {
       "type": "object",
       "properties": {

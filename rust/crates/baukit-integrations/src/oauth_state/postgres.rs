@@ -1,5 +1,6 @@
 //! PostgreSQL [`OAuthStateStore`]. Apply [`OAUTH_STATE_MIGRATION_SQL`] first.
 
+use baukit_core::maintenance::{PURGE_BATCH, PurgeBatch, Purges};
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
 use sqlx::PgPool;
@@ -85,6 +86,41 @@ impl PostgresOAuthStateStore {
             .await?;
         Ok(pending.rows_affected().saturating_add(used.rows_affected()))
     }
+}
+
+const PURGE_PENDING_SQL: &str = "DELETE FROM oauth_states WHERE state_hash IN (
+    SELECT state_hash FROM oauth_states WHERE expires_at <= $1
+    ORDER BY expires_at, state_hash LIMIT $2 FOR UPDATE SKIP LOCKED)";
+const PURGE_USED_SQL: &str = "DELETE FROM oauth_states_used WHERE state_hash IN (
+    SELECT state_hash FROM oauth_states_used WHERE expires_at <= $1
+    ORDER BY expires_at, state_hash LIMIT $2 FOR UPDATE SKIP LOCKED)";
+
+/// The purges of `oauth_states` and `oauth_states_used` for the maintenance run.
+#[must_use]
+pub fn purges(pool: &PgPool) -> Purges {
+    let pending = pool.clone();
+    let used = pool.clone();
+    Purges::new()
+        .with("oauth_states", move |now| {
+            purge_batch(pending.clone(), PURGE_PENDING_SQL, now)
+        })
+        .with("oauth_states_used", move |now| {
+            purge_batch(used.clone(), PURGE_USED_SQL, now)
+        })
+}
+
+async fn purge_batch(
+    pool: PgPool,
+    sql: &'static str,
+    now: Timestamp,
+) -> Result<PurgeBatch, sqlx::Error> {
+    let deleted = sqlx::query(sql)
+        .bind(now.to_sqlx())
+        .bind(i64::from(PURGE_BATCH.get()))
+        .execute(&pool)
+        .await?
+        .rows_affected();
+    Ok(PurgeBatch::of(deleted, PURGE_BATCH))
 }
 
 fn store_error(error: &sqlx::Error) -> OAuthStateError {

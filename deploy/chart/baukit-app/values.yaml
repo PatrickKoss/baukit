@@ -360,6 +360,29 @@ migration:
   networkPolicy:
     additionalEgress: []
 
+# Runs the purge binary of the API image on a schedule. A release with a worker leaves this off,
+# because the worker runs the same maintenance as a daily job.
+maintenance:
+  enabled: false
+  # Cron expression in UTC.
+  schedule: "17 3 * * *"
+  command:
+    - /app/purge
+  env: []
+  backoffLimit: 1
+  activeDeadlineSeconds: 1800
+  ttlSecondsAfterFinished: 86400
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+      ephemeral-storage: 64Mi
+    limits:
+      memory: 128Mi
+      ephemeral-storage: 256Mi
+  networkPolicy:
+    additionalEgress: []
+
 seed:
   enabled: false
   allowProduction: false

@@ -547,7 +547,7 @@ fn plain_http_cors_origins_are_accepted_only_in_local() {
     assert!(http_options(&config, baukit_config::Environment::Production).is_err());
 }
 
-{% if context.auth_enabled or (context.worker and context.platform) %}/// No server listens on port 1, so a pool aimed there fails on refusal; a longer wait only retries.
+{% if context.auth_enabled or context.worker %}/// No server listens on port 1, so a pool aimed there fails on refusal; a longer wait only retries.
 const UNREACHABLE_POOL_ACQUIRE_TIMEOUT: Duration = Duration::from_millis(50);
 
 {% endif %}{% if context.auth_enabled %}/// No server listens on port 1, so the failing wiring's erasure store errors on every call.
@@ -747,9 +747,8 @@ async fn an_item_request_traces_into_its_job_and_the_outbound_call() -> Result<(
     use outbound_job::{OutboundJob, run_until_drained};
 
     use {{ context.app_crate }}_domain::ITEM_CREATED_JOB_TYPE;
-{% if context.platform or context.auth_enabled %}    use {{ context.app_crate }}_worker::retention::RetentionJobHandler;
-{% else %}    use {{ context.app_crate }}_worker::DemoJobHandler;
-{% endif %}
+    use {{ context.app_crate }}_worker::WorkerJobHandler;
+
     let _serial = CAPTURE_LOCK.lock().await;
     let prometheus = prometheus_handle()?;
     let capture = TraceCapture::install();
@@ -786,13 +785,15 @@ async fn an_item_request_traces_into_its_job_and_the_outbound_call() -> Result<(
         ))?;
     assert_eq!(api.oneshot(request).await?.status(), StatusCode::CREATED);
 
-{% if context.platform or context.auth_enabled %}    let handler = Arc::new(RetentionJobHandler::new(
-        pool.clone(),
+    let handler = Arc::new(WorkerJobHandler::new(
+        {{ context.app_crate }}_bin::maintenance(&pool),
         baukit_jobs::PostgresJobStore::new(pool.clone()),
     )?);
-    let _initial = handler.enqueue_initial(jiff::Timestamp::now()).await?;
-{% else %}    let handler = Arc::new(DemoJobHandler::new());
-{% endif %}    let job_types = handler.job_types();
+    let _initial = handler
+        .maintenance()
+        .enqueue_initial(jiff::Timestamp::now())
+        .await?;
+    let job_types = handler.job_types();
     let receiver = baukit_test::ScriptedWebhookReceiver::start().await?;
     run_until_drained(
         &pool,
@@ -820,21 +821,19 @@ async fn an_item_request_traces_into_its_job_and_the_outbound_call() -> Result<(
 /// The handler's own database is unreachable, so jobs that touch it fail; the span still counts.
 #[tokio::test]
 async fn every_job_kind_is_traced() -> Result<(), Box<dyn Error>> {
-{% if context.platform or context.auth_enabled %}    use {{ context.app_crate }}_worker::retention::RetentionJobHandler;
-{% else %}    use {{ context.app_crate }}_worker::DemoJobHandler;
-{% endif %}
+    use {{ context.app_crate }}_worker::WorkerJobHandler;
+
     let _serial = CAPTURE_LOCK.lock().await;
     let _global = prometheus_handle()?;
     let capture = TraceCapture::install();
-{% if context.platform or context.auth_enabled %}    let pool = sqlx::postgres::PgPoolOptions::new()
+    let pool = sqlx::postgres::PgPoolOptions::new()
         .acquire_timeout(UNREACHABLE_POOL_ACQUIRE_TIMEOUT)
         .connect_lazy("postgres://unused:unused@127.0.0.1:1/unused")?;
-    let handler = Arc::new(RetentionJobHandler::new(
-        pool.clone(),
+    let handler = Arc::new(WorkerJobHandler::new(
+        {{ context.app_crate }}_bin::maintenance(&pool),
         baukit_jobs::PostgresJobStore::new(pool),
     )?);
-{% else %}    let handler = Arc::new(DemoJobHandler::new());
-{% endif %}    let traced = baukit_test::assert_jobs_traced(handler, &[], &capture).await;
+    let traced = baukit_test::assert_jobs_traced(handler, &[], &capture).await;
     assert!(!traced.is_empty(), "the worker registers job kinds");
     Ok(())
 }

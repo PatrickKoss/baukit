@@ -20,13 +20,12 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
 const CHILD_MODE: &str = "BAUKIT_CONFIG_LOADER_TEST_MODE";
 const ENV_PREFIX: &str = "{{ context.app_env }}";
 const ORIGINS: &str = r#"["https://app.example.com", "http://127.0.0.1:5173"]"#;
-{% if context.worker or context.platform %}const COMMANDS: &[&str] = &[
+const COMMANDS: &[&str] = &[
     env!("CARGO_BIN_EXE_api"),
     env!("CARGO_BIN_EXE_migrate"),
-    env!("CARGO_BIN_EXE_{% if context.worker %}worker{% else %}platform-purge{% endif %}"),
+    env!("CARGO_BIN_EXE_{% if context.worker %}worker{% else %}purge{% endif %}"),
 ];
-{% else %}const COMMANDS: &[&str] = &[env!("CARGO_BIN_EXE_api"), env!("CARGO_BIN_EXE_migrate")];
-{% endif %}{% if context.auth_enabled %}const REDIRECT_URIS: &str = r#"["https://app.example.com/", "https://app.example.com/callback"]"#;
+{% if context.auth_enabled %}const REDIRECT_URIS: &str = r#"["https://app.example.com/", "https://app.example.com/callback"]"#;
 {% endif %}{% if context.mcp %}const HOSTS: &str = r#"["mcp.example.com", "localhost:8080"]"#;
 {% endif %}
 #[test]

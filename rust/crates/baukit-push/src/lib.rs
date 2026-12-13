@@ -122,7 +122,7 @@ pub use port::{
 pub use postgres::{
     PostgresDeliveryClaimStore, PostgresDeviceRegistry, PostgresPendingReceiptStore,
     erase_owner_delivery_claims, erase_owner_pending_receipts, erase_owner_push_devices,
-    purge_delivery_claims,
+    purge_delivery_claims, purges,
 };
 pub use registry::{
     DEFAULT_DEVICES_PER_OWNER, DevicePlatform, DeviceRegistration, DeviceRegistry, DeviceTimeZone,

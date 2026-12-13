@@ -164,7 +164,10 @@ children before parents. The
 [purging section](../../rust/crates/baukit-sync/README.md#purging) of the README has a parent and
 child example as a doctest.
 
-Run `purge_tombstones(pool, &tables, cutoff, limit)` from a recurring job. Each batch is one
+The generated `SYNCED_TABLES` in `backend/crates/<app>-postgres/src/lib.rs` lists them, and the daily
+[maintenance run](jobs.md#one-run-for-every-purge) purges tombstones older than 90 days with
+`tombstone_purges`. To run it yourself, call `purge_tombstones(pool, &tables, cutoff, limit)` from a
+recurring job. Each batch is one
 transaction that deletes at most `limit` rows and raises each affected owner's horizon. An owner
 that is mid-write, mid-pull or mid-purge is skipped and picked up next time. Derive the cutoff from
 the job's slot, not the wall clock, so a retried attempt purges the same rows. The README's

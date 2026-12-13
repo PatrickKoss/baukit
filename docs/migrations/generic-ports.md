@@ -39,7 +39,7 @@ such as `CircuitBreaker<C = SystemClock, J = SplitMixJitter>` or `WorkerRunner<H
 Name the assembled type once with an alias at your composition root, and use the alias everywhere else:
 
 ```rust,ignore
-pub type AppWorkerRunner = WorkerRunner<RetentionJobHandler>;
+pub type AppWorkerRunner = WorkerRunner<WorkerJobHandler>;
 pub type IdentityErasureService = ErasureService<KeycloakAccountDeleter>;
 ```
 

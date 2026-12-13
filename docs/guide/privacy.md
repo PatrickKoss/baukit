@@ -96,7 +96,12 @@ what it must cover, and other crates' tables belong in it. For push, see
 The service works on an `ErasureStore`. `PostgresErasureStore` is the default, and
 `MemoryErasureStore` (feature `test-support`) runs the same erasure without a database. The
 template's `backend/tests/profile_erasure.rs` runs one set of assertions on both. Add your
-tables to its `seed` and `rows` and to both `ProductErasure` implementations. To move an
+tables to its `seed` and `rows` and to both `ProductErasure` implementations.
+
+`backend/tests/subject_erasure.rs` catches a table you forgot. `baukit_test::assert_subject_erased` erases a
+seeded account and then searches every text, uuid and json column of every table for its subject and user id,
+also inside longer values. It names the table, the column and the number of rows. A table whose rows must stay has
+`erasure = { exempt = "reason" }` in `data-inventory.toml`. `baukit check security` requires the call. To move an
 existing product to the port, see
 [the migration guide](../migrations/erasure-store-port.md).
 
@@ -137,7 +142,7 @@ The steps:
    `establish_principal` and merge `discovery_routes` outside it.
 5. Run a `WorkerRunner` with `DataSubjectHandler`. In delete mode, also register
    `IdentityDeletionHandler`.
-6. Call `store.purge_expired(now, limit)` from a recurring job.
+6. Merge `baukit_data_subject::purges(pool)` into the [maintenance run](jobs.md#one-run-for-every-purge).
 
 The full `mount` function is a compiled doctest in the "Mounting the erasure server"
 section of `rust/crates/baukit-data-subject/README.md`. Copy it from there.
@@ -231,8 +236,8 @@ that deletes the profile.
 
 Retention runs per data class (security and administration 400 days, privacy 3 years by default).
 Expired payloads are redacted, and the expired start of the chain is deleted behind an anchor, so
-what remains still verifies. The worker's daily `audit.maintenance` job verifies every chain first
-and applies retention second. A break raises `BaukitAuditChainBroken`; follow the
+what remains still verifies. The daily [maintenance run](jobs.md#one-run-for-every-purge) verifies every
+chain first and applies retention second. A break raises `BaukitAuditChainBroken`; follow the
 [audit chain runbook](../runbooks/app/audit-chain-broken.md).
 
 `data-inventory.toml` in a product with sign-in classifies the three audit tables.

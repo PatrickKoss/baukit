@@ -125,7 +125,7 @@ fn read_migrations(root: &Path, directory: &str, product: &mut Product) -> Resul
 }
 
 /// Non-test `.rs` files under `backend/crates/*/src`, sorted by path.
-fn rust_sources(backend: &Path) -> Result<Vec<(PathBuf, String)>> {
+pub(crate) fn rust_sources(backend: &Path) -> Result<Vec<(PathBuf, String)>> {
     let mut files = Vec::new();
     let crates = backend.join("crates");
     if !crates.is_dir() {

@@ -6,6 +6,7 @@ All notable changes to `baukit-test` are documented here.
 
 ### Added
 
+- `check_subject_erased` and `assert_subject_erased` run a product's erasure and then search every string, uuid, json and jsonb column of every table for the subject and the user ids. Tables that may keep them come from `data-inventory.toml`. A failure names the table, the column and the number of rows.
 - `OperationFixtures::path_value_for` sets a path value for one route, for documents where `{id}` names a
   different resource on each path.
 - `assert_permission_table` and `check_permission_table` call every documented operation as every

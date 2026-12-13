@@ -194,5 +194,42 @@ class RouteTest(unittest.TestCase):
             )
 
 
+class MaintenanceTest(unittest.TestCase):
+    def test_the_schedule_runs_the_purge_binary_of_the_api_image_within_bounds(self) -> None:
+        docs = render()
+        [cron] = [
+            doc
+            for name, doc in by_kind(docs, "CronJob").items()
+            if name == f"{FULLNAME}-maintenance"
+        ]
+        self.assertEqual(cron["spec"]["concurrencyPolicy"], "Forbid")
+        self.assertEqual(cron["spec"]["timeZone"], "Etc/UTC")
+        job = cron["spec"]["jobTemplate"]
+        self.assertEqual(job["spec"]["activeDeadlineSeconds"], 1800)
+        purge = container(job)
+        self.assertEqual(purge["command"], ["/app/purge"])
+        self.assertEqual(purge["image"], container(deployment(docs, "api"))["image"])
+
+    def test_the_pod_may_reach_the_database(self) -> None:
+        policies = [
+            doc
+            for doc in render("backing.postgres.mode=dedicated")
+            if doc["kind"] == "NetworkPolicy"
+            and doc["spec"]["podSelector"].get("matchLabels", {}).get("baukit.dev/process")
+            == "maintenance"
+        ]
+        ports = {
+            port["port"]
+            for policy in policies
+            for rule in policy["spec"].get("egress", [])
+            for port in rule.get("ports", [])
+        }
+        self.assertIn(5432, ports)
+
+    def test_a_release_with_a_worker_renders_no_schedule_by_default(self) -> None:
+        docs = render("maintenance.enabled=false")
+        self.assertNotIn(f"{FULLNAME}-maintenance", by_kind(docs, "CronJob"))
+
+
 if __name__ == "__main__":
     unittest.main()

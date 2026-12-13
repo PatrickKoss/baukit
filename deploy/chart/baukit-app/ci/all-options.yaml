@@ -77,6 +77,8 @@ worker:
 migration:
   image:
     tag: 1.0.0
+maintenance:
+  enabled: true
 seed:
   enabled: true
   image:
