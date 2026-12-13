@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `consent_permits` and `consent_permitted_subjects` check the consent for a purpose on the caller's connection or transaction, so a product needs no SQL on `consent_records`.
 - Breaking: `ValidationError::IdentifierNul` is new. An identifier with a NUL character answers 422 `request_invalid`. Before, it reached the product's database lookup, which failed.
 
 ## [0.44.0] - 2026-12-12
