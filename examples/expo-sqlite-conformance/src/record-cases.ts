@@ -8,7 +8,7 @@ export const recordCases: readonly Case[] = [
     run: async ({ makeStore }: CaseContext): Promise<void> => {
       const store = await makeStore();
       await store.records.put(RECORDS.first);
-      assertDeep(await store.records.get('b'), RECORDS.second, 'record put failed');
+      assertDeep(await store.records.get('b'), RECORDS.first, 'record put failed');
       const replacement = { ...RECORDS.first, label: 'replacement' };
       await store.records.put(replacement);
       assertDeep(await store.records.get('b'), replacement, 'record replacement failed');
