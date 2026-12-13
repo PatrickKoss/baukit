@@ -73,8 +73,8 @@ crates and packages your product uses.
     `baukit-config` with the `test-support` feature and `insta` to the dev-dependencies of the `-bin`
     crate. Create the two snapshots once with `INSTA_UPDATE=always`, read them and commit them. From then on, a
     bump that changes a default fails the test until you accept the diff.
-18. Run `baukit check security`. It now requires the calls of `assert_cross_tenant_denied` and
-    `assert_auth_negative_suite` in a product with sign-in. It also rejects secrets in the environment,
+18. Run `baukit check security`. It now requires the calls of `assert_cross_tenant_denied`,
+    `assert_auth_negative_suite` and `assert_subject_erased` in a product with sign-in. It also rejects secrets in the environment,
     `subPath` on a Secret, wide or long-lived ServiceAccount tokens, database URLs without
     `sslmode=verify-full`, and image builds that miss a `.cargo/config.toml`. See
     [security-check-rules.md](security-check-rules.md).
@@ -128,6 +128,10 @@ crates and packages your product uses.
 
     The platform ships none of these kinds. Read each policy and delete what you did not create yourself.
     Then reconcile the objects that platform Flux applies in that namespace.
+27. Replace your purge jobs with the one maintenance run, and delete queued `audit.maintenance` jobs. The
+    `platform-purge` binary is now `purge`, and a product without a worker enables `maintenance` in the chart.
+    `baukit check` fails for an expiring table without a purge. See
+    [maintenance-purges.md](maintenance-purges.md).
 
 ## Upgrading 0.34 to the next release
 

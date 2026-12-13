@@ -4,6 +4,8 @@ use anyhow::Result;
 
 use crate::{Manifest, doctor_backend::sql_creates_table, doctor_layout};
 
+const RECEIPT_PURGES: [&str; 2] = ["platform::purges", "purge_received_before"];
+
 pub(super) fn validate(
     root: &Path,
     manifest: &Manifest,
@@ -49,13 +51,16 @@ pub(super) fn validate(
         "PostgresEntitlementCache",
         "EntitlementEventHandler",
         "PlatformEvents",
-        "purge_received_before",
     ] {
         if !source.contains(symbol) {
             failures.push(format!(
                 "missing platform {symbol} in declared backend crates"
             ));
         }
+    }
+    if !RECEIPT_PURGES.iter().any(|call| source.contains(call)) {
+        failures
+            .push("missing the purge of platform receipts in declared backend crates".to_owned());
     }
     if !dependencies.contains("baukit-suite")
         || !dependencies.contains("\"platform\"")

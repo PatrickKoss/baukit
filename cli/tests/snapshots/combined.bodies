@@ -1699,7 +1699,7 @@ serde_json.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
 
-=== 2478 backend/crates/snapshot-app-bin/Cargo.toml
+=== 2543 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -1712,6 +1712,7 @@ workspace = true
 
 [dependencies]
 baukit-core.workspace = true
+jiff.workspace = true
 axum.workspace = true
 baukit-egress.workspace = true
 baukit-flags.workspace = true
@@ -1719,7 +1720,7 @@ baukit-http.workspace = true
 baukit-ratelimit = { workspace = true }
 baukit-config.workspace = true
 baukit-openapi.workspace = true
-baukit-ops = { workspace = true, features = ["sqlx-postgres", "log-level"] }
+baukit-ops = { workspace = true, features = ["sqlx-postgres", "log-level", "maintenance"] }
 baukit-runtime.workspace = true
 baukit-sync = { workspace = true, features = ["sqlx-postgres"] }
 baukit-telemetry.workspace = true
@@ -1735,7 +1736,6 @@ url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-jiff.workspace = true
 baukit-config = { workspace = true, features = ["test-support"] }
 baukit-sim.workspace = true
 baukit-test = { workspace = true, features = ["observability", "sqlx-postgres", "test-support"] }
@@ -1761,6 +1761,10 @@ path = "src/bin/migrate.rs"
 [[bin]]
 name = "openapi"
 path = "src/bin/openapi.rs"
+
+[[bin]]
+name = "purge"
+path = "src/bin/purge.rs"
 
 
 [[test]]
@@ -1860,6 +1864,41 @@ fn main() -> Result<(), Box<dyn Error>> {
         .unwrap_or_else(|| PathBuf::from("backend/openapi.json"));
     baukit_openapi::write_schema(&openapi_document(), &path)?;
     writeln!(std::io::stdout().lock(), "wrote {}", path.display())?;
+    Ok(())
+}
+
+=== 1093 backend/crates/snapshot-app-bin/src/bin/purge.rs
+use std::{env, error::Error, io::Write as _};
+
+use baukit_config::Environment;
+use baukit_core::clock::SystemClock;
+
+use snapshot_app_bin::{ProductConfig, config_loader, maintenance};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn Error>> {
+    let environment = env::var("SNAPSHOT_APP_ENVIRONMENT")
+        .ok()
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(Environment::Local);
+    let config = config_loader(environment)?.load::<ProductConfig>()?;
+    let mut database = config
+        .database
+        .clone()
+        .ok_or("the purge requires database configuration")?;
+    database.max_connections = 1;
+    database.min_connections = 0;
+    let pool = baukit_ops::connect_with_backoff(&database, config.startup.budget).await?;
+    let report = maintenance(&pool).run(&SystemClock, || false).await;
+    pool.close().await;
+    let mut stdout = std::io::stdout().lock();
+    for purged in report.tables() {
+        writeln!(stdout, "{purged}")?;
+    }
+    if !report.is_complete() {
+        return Err("a purge failed".into());
+    }
     Ok(())
 }
 
@@ -2029,6 +2068,35 @@ mod tests {
         assert!(matches!(feature_flags(&config, [])?, Flags::Flagd(_)));
         Ok(())
     }
+}
+
+=== 892 backend/crates/snapshot-app-bin/src/maintenance.rs
+use baukit_core::maintenance::Purges;
+use baukit_ops::maintenance::Maintenance;
+use jiff::SignedDuration;
+use sqlx::PgPool;
+
+/// A device that pulls less often than this gets a full resync.
+const TOMBSTONE_RETENTION: SignedDuration = SignedDuration::from_hours(90 * 24);
+
+/// The maintenance run of this product, which the `purge` binary starts.
+#[must_use]
+pub fn maintenance(pool: &PgPool) -> Maintenance {
+    baukit_ops::maintenance::describe_metrics();
+    Maintenance::new(pool.clone(), purges(pool))
+}
+
+/// Every purge of this product. Add one for each table whose rows expire.
+///
+/// `baukit check` fails when a migration creates a baukit table that expires and no purge here
+/// covers it.
+#[must_use]
+pub fn purges(pool: &PgPool) -> Purges {
+    baukit_sync::purge::tombstone_purges(
+        pool,
+        snapshot_app_postgres::SYNCED_TABLES,
+        TOMBSTONE_RETENTION,
+    )
 }
 
 === 3172 backend/crates/snapshot-app-bin/src/probe.rs
@@ -3912,7 +3980,7 @@ spec:
         - name: snapshot-app-web
           port: 80
 
-=== 2616 deploy/gitops/base/helmrelease.yaml
+=== 2708 deploy/gitops/base/helmrelease.yaml
 # Environment identity, hosts, auth and image pins come from the testing and production overlays.
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
@@ -3980,6 +4048,10 @@ spec:
               - {protocol: TCP, port: 4317}
     worker:
       enabled: false
+    maintenance:
+      enabled: true
+      networkPolicy:
+        additionalEgress: *egress
     migration:
       enabled: true
       image:
@@ -4370,7 +4442,7 @@ groups:
           description: The 5xx share of snapshot-app API requests has stayed above 5% for 10 minutes.
           runbook_url: docs/runbooks/api-high-error-ratio.md
 
-=== 847 deploy/values.yaml
+=== 953 deploy/values.yaml
 product: snapshot-app
 deploymentEnvironment: staging
 
@@ -4402,6 +4474,10 @@ migration:
 
 worker:
   enabled: false
+
+# Without a worker, a daily CronJob runs the purge binary of the API image.
+maintenance:
+  enabled: true
 
 
 serviceMonitor:

@@ -44,6 +44,10 @@ worker:
   ops:
     port: {{ context.ops_container_port }}
 {% endif %}
+{% else %}
+# Without a worker, a daily CronJob runs the purge binary of the API image.
+maintenance:
+  enabled: true
 {% endif %}
 
 {% if context.mcp %}mcp:

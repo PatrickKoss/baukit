@@ -11,8 +11,8 @@ workspace = true
 [dependencies]
 baukit-core.workspace = true
 {% if context.platform %}baukit-suite = { workspace = true, features = ["platform", "postgres"] }
-{% endif %}{% if context.auth_enabled or context.platform %}jiff.workspace = true
-{% endif %}axum.workspace = true
+{% endif %}jiff.workspace = true
+axum.workspace = true
 {% if context.auth_enabled %}baukit-auth = { workspace = true, features = ["browser-session"] }
 baukit-credential-vault = { workspace = true, features = ["managed-keys"] }
 baukit-audit.workspace = true
@@ -26,7 +26,7 @@ baukit-ratelimit = { workspace = true{% if context.auth_enabled %}, features = [
 {{ context.app_crate }}-mcp.workspace = true
 {% endif %}baukit-config.workspace = true
 baukit-openapi.workspace = true
-baukit-ops = { workspace = true, features = ["sqlx-postgres", "log-level"{% if context.auth_enabled %}, "data-keys"{% endif %}{% if context.worker %}, "jobs"{% endif %}] }
+baukit-ops = { workspace = true, features = ["sqlx-postgres", "log-level", "maintenance"{% if context.auth_enabled %}, "data-keys"{% endif %}{% if context.worker %}, "jobs"{% endif %}] }
 baukit-runtime.workspace = true
 baukit-sync = { workspace = true, features = ["sqlx-postgres"] }
 baukit-telemetry.workspace = true
@@ -48,7 +48,6 @@ uuid.workspace = true
 {% if context.platform or context.auth_clerk or context.auth_workos %}base64 = "0.22.1"
 {% endif %}{% if context.platform %}ed25519-dalek = "3.0.0"
 {% endif %}{% if context.auth_enabled or context.platform %}jiff-sqlx.workspace = true
-{% endif %}{% if not context.auth_enabled and not context.platform %}jiff.workspace = true
 {% endif %}{% if context.auth_enabled %}baukit-erasure = { workspace = true, features = ["test-support"] }
 jsonschema = { version = "0.58.5", default-features = false }
 {% endif %}baukit-config = { workspace = true, features = ["test-support"] }
@@ -80,6 +79,10 @@ path = "src/bin/openapi.rs"
 [[bin]]
 name = "worker"
 path = "src/bin/worker.rs"
+{% else %}
+[[bin]]
+name = "purge"
+path = "src/bin/purge.rs"
 {% endif %}
 
 [[test]]
@@ -170,6 +173,10 @@ name = "browser_session_erasure"
 path = "../../tests/browser_session_erasure.rs"
 
 [[test]]
+name = "subject_erasure"
+path = "../../tests/subject_erasure.rs"
+
+[[test]]
 name = "profile_erasure"
 path = "../../tests/profile_erasure.rs"
 
@@ -191,11 +198,7 @@ name = "local_realm"
 path = "../../tests/local_realm.rs"
 {% endif -%}
 {% if context.platform %}
-{% if not context.worker %}
-[[bin]]
-name = "platform-purge"
-path = "src/bin/platform-purge.rs"
-{% endif %}
+
 [[test]]
 name = "platform_integration"
 path = "../../tests/platform_integration.rs"

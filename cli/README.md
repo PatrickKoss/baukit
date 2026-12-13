@@ -361,10 +361,9 @@ reads return free entitlements and the receiver route is disabled.
 The binary composes `PostgresPlatformInbox`, `PostgresEntitlementCache`, the
 verified HTTP ticket source and the product's `PlatformEvents` port. Authenticated
 products also delete entitlement cache rows in the account-erasure transaction.
-With `--worker`, the generated worker schedules daily `platform.receipts.purge`
-jobs using `FixedUtcInterval` slot keys. Without a worker, schedule the generated
-`platform-purge` command daily using the deployment's scheduler. Increase
-`RECEIPT_RETENTION_DAYS` for a longer replay window; never lower it below 30 days.
+The daily maintenance run purges receipts after 30 days. With `--worker` it is a
+job. Without a worker, a CronJob of the chart runs the generated `purge` binary.
+Never keep receipts for less than 30 days.
 
 Existing products use the same `new --into-existing` conflict workflow described
 above. Add the capability and next migration path to the product manifest:

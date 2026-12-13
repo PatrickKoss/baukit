@@ -24,8 +24,7 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use {{ context.app_crate }}_api::HubTicketSource;
-{% if not context.worker %}use {{ context.app_crate }}_bin::platform::purge_receipts;
-{% endif %}use {{ context.app_crate }}_bin::{
+use {{ context.app_crate }}_bin::{
     ProductConfig, RateLimits,
     platform::{PlatformServices, compose},
 };
@@ -232,7 +231,10 @@ async fn signed_fixture_event_reads_entitlements_and_retains_receipts() -> Resul
     assert_eq!(receipts, 1);
     sqlx::query("INSERT INTO platform_inbound_receipts(event_id,body_hash,received_at) VALUES('old',decode(repeat('00',32),'hex'),now()-interval '31 days'),('recent',decode(repeat('00',32),'hex'),now()-interval '29 days')").execute(&pool).await?;
 {% if context.worker %}    run_receipt_purge(pool.clone()).await?;
-{% else %}    assert_eq!(purge_receipts(pool.clone()).await?, 1);
+{% else %}    let report = {{ context.app_crate }}_bin::maintenance(&pool)
+        .run(&baukit_core::clock::SystemClock, || false)
+        .await;
+    assert!(report.is_complete(), "{report:?}");
 {% endif %}    let receipts: i64 = sqlx::query_scalar("SELECT count(*) FROM platform_inbound_receipts")
         .fetch_one(&pool)
         .await?;
@@ -438,20 +440,23 @@ async fn run_receipt_purge(pool: sqlx::PgPool) -> Result<(), Box<dyn Error>> {
     use baukit_runtime::ShutdownToken;
     use std::time::Duration;
 
-    use {{ context.app_crate }}_worker::retention::{PURGE_JOB_TYPE, RetentionJobHandler};
+    use {{ context.app_crate }}_worker::WorkerJobHandler;
 
     let now = jiff::Timestamp::now();
     let interval = FixedUtcInterval::new(Duration::from_secs(24 * 60 * 60))?;
     let slot = interval.slot_at(now)?;
-    let handler = Arc::new(RetentionJobHandler::new(
-        pool.clone(),
+    let handler = Arc::new(WorkerJobHandler::new(
+        {{ context.app_crate }}_bin::maintenance(&pool),
         PostgresJobStore::new(pool.clone()),
     )?);
-    let initial = handler.enqueue_initial(now).await?;
+    let initial = handler.maintenance().enqueue_initial(now).await?;
     assert!(initial.created);
     assert_eq!(initial.job.idempotency_key, Some(slot.identifier()));
-    let replica = RetentionJobHandler::new(pool.clone(), PostgresJobStore::new(pool.clone()))?;
-    let duplicate = replica.enqueue_initial(now).await?;
+    let replica = WorkerJobHandler::new(
+        {{ context.app_crate }}_bin::maintenance(&pool),
+        PostgresJobStore::new(pool.clone()),
+    )?;
+    let duplicate = replica.maintenance().enqueue_initial(now).await?;
     assert!(!duplicate.created);
     assert_eq!(duplicate.job.id, initial.job.id);
     let runner = WorkerRunner::new(
@@ -485,14 +490,15 @@ async fn run_receipt_purge(pool: sqlx::PgPool) -> Result<(), Box<dyn Error>> {
     let next = interval.next_slot(slot, jiff::Timestamp::now())?;
     let pending: Vec<(String, jiff_sqlx::Timestamp, Value)> = sqlx::query_as(
         "SELECT idempotency_key, run_after, payload FROM job_outbox WHERE job_type = $1 AND status = 'pending'",
-    ).bind(PURGE_JOB_TYPE).fetch_all(&pool).await?;
+    ).bind(baukit_ops::maintenance::MAINTENANCE_JOB_TYPE).fetch_all(&pool).await?;
     let [(key, run_after, payload)] = pending.as_slice() else {
         return Err(format!("expected one pending purge, found {}", pending.len()).into());
     };
     assert_eq!(*key, next.identifier());
     assert_eq!(run_after.to_jiff(), next.starts_at());
     assert_eq!(payload.get("slot"), Some(&json!(next.starts_at())));
-    assert!(!replica.enqueue_initial(now).await?.created);
+    let repeated = replica.maintenance().enqueue_initial(now).await?;
+    assert!(!repeated.created);
     let old: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM platform_inbound_receipts WHERE event_id = 'old')",
     )

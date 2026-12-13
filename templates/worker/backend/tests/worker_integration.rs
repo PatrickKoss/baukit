@@ -112,7 +112,7 @@ async fn durable_outbox_runs_the_generated_demo_handler() -> Result<(), Box<dyn 
 #[tokio::test]
 #[ignore = "requires a reachable Docker daemon; run explicitly for durable worker verification"]
 async fn retention_job_purges_expired_browser_sessions() -> Result<(), Box<dyn Error>> {
-    use {{ context.app_crate }}_worker::retention::RetentionJobHandler;
+    use {{ context.app_crate }}_worker::WorkerJobHandler;
 
     let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
     let fixture = baukit_test::start_postgres_with_owner_migrations(
@@ -128,11 +128,11 @@ async fn retention_job_purges_expired_browser_sessions() -> Result<(), Box<dyn E
     insert_browser_session(&pool, "expired", now - three_days).await?;
     insert_browser_session(&pool, "active", now + three_days).await?;
 
-    let handler = Arc::new(RetentionJobHandler::new(
-        pool.clone(),
+    let handler = Arc::new(WorkerJobHandler::new(
+        {{ context.app_crate }}_bin::maintenance(&pool),
         PostgresJobStore::new(pool.clone()),
     )?);
-    let job_id = handler.enqueue_initial(now).await?.job.id;
+    let job_id = handler.maintenance().enqueue_initial(now).await?.job.id;
     let runner = WorkerRunner::new(
         Arc::new(PostgresJobStore::new(pool.clone())),
         handler,

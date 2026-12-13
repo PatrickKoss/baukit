@@ -22,7 +22,11 @@ pwa = false
 {% endif %}
 {% if context.auth_enabled %}auth = "{{ context.auth_provider }}"
 {% endif %}
-
+{% if not context.worker %}
+[backend.image]
+binaries = ["api", "purge", "migrate"]
+runtime_binaries = [{ stage = "api", binary = "purge" }]
+{% endif %}
 [dependencies.baukit]
 {{ context.baukit_manifest }}
 

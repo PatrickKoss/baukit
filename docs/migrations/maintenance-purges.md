@@ -1,0 +1,86 @@
+# Purge every expiring table with one maintenance run
+
+The generated backend now has one list of purges, and the worker or a CronJob runs it daily. `baukit check
+maintenance` fails for a table that expires and has no purge. [ADR 0043](../adr/0043-maintenance-purges.md) has the
+reasons.
+
+## Add the purge list
+
+1. Copy `backend/crates/<app>-bin/src/maintenance.rs` from a freshly generated product and export it in the
+   crate's `lib.rs`. Enable the feature `maintenance` of `baukit-ops`.
+2. Merge the list of every crate whose tables you migrated:
+
+   | Tables | Purges |
+   |---|---|
+   | `api_tokens`, `baukit_auth_browser_sessions` | `baukit_auth::purges(pool)` |
+   | `job_outbox` | `PostgresJobStore::purges()` on a store with your retained kinds |
+   | `data_subject_operations`, `data_subject_export_parts` | `baukit_data_subject::purges(pool)` |
+   | `push_delivery_claims`, `push_pending_receipts` | `baukit_push::purges(pool)` |
+   | `oauth_states`, `oauth_states_used` | `baukit_integrations::oauth_state::postgres::purges(pool)` |
+   | `platform_inbound_receipts` | `baukit_suite::platform::purges(pool)` |
+   | `baukit_audit_entries` | `baukit_audit::purges(log, policy)` |
+   | synced tables with tombstones | `baukit_sync::purge::tombstone_purges(pool, TABLES, retention)` |
+
+3. Add your own tables with `Purges::with("table", |now| ...)`. The closure deletes one batch and returns
+   `PurgeBatch::of(deleted, limit)`, which says whether another batch may follow.
+4. Remove your own jobs for these tables.
+
+The first run deletes the rows that piled up, in batches of 1000. The deleted rows do not come back, so compare
+the retention periods with your privacy notice first. To change one, drop the entry and add your own:
+
+```rust,ignore
+baukit_push::purges(pool)
+    .without("push_delivery_claims")
+    .with("push_delivery_claims", move |now| purge_old_claims(pool.clone(), now))
+```
+
+`PostgresJobStore::purges` deletes succeeded and cancelled jobs after 30 days. A finished recurring job keeps its
+slot from running twice, so retain the kind of a job that recurs less often than that. Failed jobs stay. A suite
+product passes `SUITE_JOB_TYPES` to `retain_kinds`.
+
+## With a worker
+
+Replace `RetentionJobHandler` with `WorkerJobHandler` from the generated worker crate and register
+`handler.maintenance().recurring()`. The job type stays `retention.purge`, so a queued job runs with the new code.
+
+The run includes the audit log. Remove `AuditMaintenanceJob` from the worker, and delete its queued job, which no
+handler claims any more:
+
+```sql
+DELETE FROM job_outbox WHERE job_type = 'audit.maintenance' AND status = 'pending';
+```
+
+## Without a worker
+
+1. Copy `backend/crates/<app>-bin/src/bin/purge.rs` and its `[[bin]]` entry. It replaces `platform-purge`.
+2. Add the binary to the API image in `baukit.toml` and run `baukit generate dockerfile`:
+
+   ```toml
+   [backend.image]
+   binaries = ["api", "purge", "migrate"]
+   runtime_binaries = [{ stage = "api", binary = "purge" }]
+   ```
+
+3. Set `maintenance.enabled: true` in the chart values, after the image with the binary is released. The CronJob
+   uses the API image and the database settings of the release.
+   Its pod needs the egress rules that the migration job has for the database. Copy them to
+   `maintenance.networkPolicy.additionalEgress`, unless `backing.postgres` sets them.
+4. Remove your own CronJob for `platform-purge`.
+
+Run it once by hand and read the report, which has one line per table:
+
+```sh
+kubectl create job purge-once --from=cronjob/<release>-maintenance
+```
+
+## Keep a table
+
+List a table whose rows stay in `baukit-check.toml`, with the reason:
+
+```toml
+[maintenance.unpurged-tables]
+api_tokens = "Support looks up revoked tokens for as long as the account exists."
+```
+
+The check fails for an entry without a reason and for one that is no longer needed. Add `maintenance` to the list
+of checks in `scripts/quality-gate.sh` and `.github/workflows/ci.yml`.

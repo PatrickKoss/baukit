@@ -1,10 +1,44 @@
 //! Static resolution of Rust paths through a file's `use` items, shared by `baukit doctor` and
-//! `baukit check security`.
+//! `baukit check`.
+
+use std::sync::LazyLock;
+
+use regex::Regex;
 
 const LIMITING_FUNCTIONS: [&str; 2] = ["rate_limited", "protect_routes"];
 const LIMITING_PATHS: [&str; 1] = ["baukit_ratelimit::layers"];
 const TEST_MODULE: &str = "#[cfg(test)]";
 const RENAME: char = '@';
+static CALL: LazyLock<Result<Regex, regex::Error>> =
+    LazyLock::new(|| Regex::new(r"(?P<keyword>\bfn\s+)?(?P<path>\b\w+(?:\s*::\s*\w+)*)\s*\("));
+
+/// One call in a file: its path with imports resolved, and whether it is a method call.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Call {
+    pub(crate) path: Vec<String>,
+    pub(crate) method: bool,
+}
+
+/// The calls in `code`, whose comments and strings are already blanked. Definitions and bare
+/// imports are no calls.
+pub(crate) fn calls(code: &str, imports: &Imports) -> Result<Vec<Call>, regex::Error> {
+    let pattern = CALL.as_ref().map_err(Clone::clone)?;
+    Ok(pattern
+        .captures_iter(code)
+        .filter(|found| found.name("keyword").is_none())
+        .filter_map(|found| {
+            let path = found.name("path")?;
+            let method = code.get(..path.start())?.trim_end().ends_with('.');
+            let compact: String = path.as_str().split_whitespace().collect();
+            let path = if method {
+                vec![compact]
+            } else {
+                imports.expand(&compact)
+            };
+            Some(Call { path, method })
+        })
+        .collect())
+}
 
 /// The `use` items of one file: names bound to paths, and glob imports.
 #[derive(Debug, Default, PartialEq, Eq)]

@@ -94,7 +94,7 @@ Wire it into your backend like this:
 - Build `OAuthStateService::new(Arc::new(PostgresOAuthStateStore::new(pool)))`.
 - Mount the start route behind your authentication, for example `GET /me/integrations/{provider}/start`. Respond 303 to the provider authorize URL with `started.state.expose()` and `started.pkce_challenge` in it, and set the cookie.
 - Mount the callback outside authentication and inside the rate limiter. Parse the state with `OAuthState::parse`, call `complete`, check that `flow.provider` matches the path, exchange the code with `flow.pkce_verifier`, store the tokens through your vault, and clear the cookie with `binding_clear_cookie()`.
-- Call `OAuthStateStore::purge_expired(now)` from a daily job.
+- Merge `baukit_integrations::oauth_state::postgres::purges(pool)` into the [maintenance run](jobs.md#one-run-for-every-purge).
 - Map every `OAuthStateError` on the callback to one response. Log the variant, but do not tell the browser which one fired.
 
 A browser holds one binding cookie. A second flow started in another tab replaces it, so the first tab's callback fails with `BrowserMismatch`.

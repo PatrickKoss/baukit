@@ -23,6 +23,8 @@ pub struct CheckConfig {
     #[serde(default)]
     pub mutants: MutantsConfig,
     #[serde(default)]
+    pub maintenance: MaintenanceConfig,
+    #[serde(default)]
     pub patterns: PatternsConfig,
     #[serde(default)]
     pub security: SecurityConfig,
@@ -36,6 +38,16 @@ pub struct SecurityConfig {
     /// reason. Each must still do so.
     #[serde(default)]
     pub env_secrets: BTreeMap<String, String>,
+}
+
+/// Settings for `baukit check maintenance`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct MaintenanceConfig {
+    /// Tables whose expired rows stay, each with the reason. Each must be a table that needs a
+    /// purge and has none.
+    #[serde(default)]
+    pub unpurged_tables: BTreeMap<String, String>,
 }
 
 /// Settings for `baukit check patterns`.

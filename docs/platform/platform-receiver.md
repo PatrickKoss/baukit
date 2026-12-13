@@ -9,9 +9,8 @@ rules match the mirrored v1 contract; Baukit does not choose a hub name.
 
 Run `baukit new my-product --backend --platform` to generate the receiver,
 PostgreSQL migration, free standalone reads, verified hub ticket source, product
-handler port and receipt retention. With `--worker`, daily fixed-slot jobs purge
-receipts. Other flavors provide a `platform-purge` command for an external
-scheduler. Add `--auth oidc` for the generated account erasure flow. The generated
+handler port and receipt retention. The daily maintenance run
+purges receipts, as a job with `--worker` and as a CronJob without it. Add `--auth oidc` for the generated account erasure flow. The generated
 `docs/platform.md` describes runtime settings and adoption work. See the [CLI guide](../../cli/README.md#platform-receiver).
 Existing products can re-render with `new --into-existing`; review the conflicts
 and copy the wiring into their own composition.
@@ -87,9 +86,11 @@ one transaction. Concurrent copies of an event wait for that transaction, then
 return success without calling the handler again. Handler failure or cancellation rolls
 back both writes and receipt. Reusing an event ID with different raw bytes returns
 409. Retain receipts for at least 30 days to match the hub's delivery retention.
-For a longer operational replay window, keep them longer. Schedule
+For a longer operational replay window, keep them longer. The generated
+maintenance run purges them through `baukit_suite::platform::purges`. For another
+window, replace that entry with one that calls
 `inbox.purge_received_before(Timestamp::now() - SignedDuration::from_hours(30 * 24), 1000).await?`
-in a maintenance job, repeating batches until it returns zero. The cutoff is
+The run repeats batches until one is not full. The cutoff is
 exclusive and the batch must be positive. An index on `received_at` supports the
 cleanup. Pruning receipts allows replay. Receipt rows retain only the event ID,
 body hash and receipt timestamp.

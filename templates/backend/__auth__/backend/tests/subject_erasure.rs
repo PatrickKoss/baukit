@@ -1,0 +1,104 @@
+//! Seeds one account in every table the data inventory erases, deletes the account, and searches
+//! every column of the database for its subject and ids. A product that adds such a table adds a
+//! row to `seed`.
+
+#[path = "support/browser_sessions.rs"]
+mod browser_sessions;
+#[path = "support/erasure.rs"]
+mod erasure;
+
+use std::{error::Error, path::PathBuf, sync::Arc};
+
+use baukit_data_subject::consent::{
+    ConsentChange, ConsentDecision, ConsentSource, ConsentStore as _, PolicyVersion, Purpose,
+};
+use baukit_erasure::PostgresErasureStore;
+{% if context.platform %}use baukit_suite::platform::{EntitlementSnapshot, PostgresEntitlementCache};
+{% endif %}use baukit_test::{SeededSubject, assert_subject_erased};
+use jiff::{SignedDuration, Timestamp};
+use uuid::Uuid;
+
+use {{ context.app_crate }}_bin::{audit_events, consent_store};
+use {{ context.app_crate }}_domain::Item;
+use {{ context.app_crate }}_ports::ItemRepository as _;
+use {{ context.app_crate }}_postgres::{
+    PostgresItemRepository, PostgresProfileErasure, PostgresUserRepository, sync_owner_id,
+};
+use {{ context.app_crate }}_services::UserService;
+
+const SUBJECT: &str = "erased-subject";
+const ERASE_KEY: &str = "subject-erase-key-01";
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn no_column_holds_the_subject_after_the_account_is_erased() -> Result<(), Box<dyn Error>> {
+    let fixture = erasure::erasure_fixture().await?;
+    let store = fixture.erasure.service.store().clone();
+    let pool = store.pool().clone();
+    let user_id = seed(&store).await?.to_string();
+    let owner_id = sync_owner_id(SUBJECT).to_string();
+    let service = fixture
+        .erasure
+        .service
+        .clone()
+        .with_audit_events(audit_events(pool.clone())?);
+    let product = PostgresProfileErasure::default();
+
+    let kept = assert_subject_erased(
+        &pool,
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../data-inventory.toml"),
+        SeededSubject {
+            subject: SUBJECT,
+            user_ids: &[&user_id, &owner_id],
+        },
+        || async {
+            service
+                .erase(SUBJECT, None, ERASE_KEY, &product)
+                .await
+                .map(drop)
+        },
+    )
+    .await;
+
+    let mut tables: Vec<&str> = kept.iter().map(|kept| kept.rows.table.as_str()).collect();
+    tables.sort_unstable();
+    assert_eq!(tables, ["sync_purge_horizons", "sync_revisions"]);
+    Ok(())
+}
+
+/// Returns the internal user id.
+async fn seed(store: &PostgresErasureStore) -> Result<Uuid, Box<dyn Error>> {
+    let pool = store.pool();
+    let users = UserService::new(Arc::new(PostgresUserRepository::new(
+        pool.clone(),
+        store.clone(),
+    )));
+    let user = users.resolve_subject(SUBJECT, None).await?;
+    PostgresItemRepository::new(pool.clone())
+        .create(Item::new(Uuid::now_v7(), SUBJECT, "item")?)
+        .await?;
+    let consent = ConsentChange {
+        purpose: Purpose::new("analytics")?,
+        decision: ConsentDecision::Granted,
+        policy_version: PolicyVersion::new("2026-12")?,
+        source: ConsentSource::User,
+    };
+    consent_store(pool.clone())?
+        .record(SUBJECT, &[consent], Timestamp::now())
+        .await?;
+    browser_sessions::insert_data_key(pool).await?;
+    let expires_at = Timestamp::now() + SignedDuration::from_hours(24);
+    browser_sessions::insert_session(pool, SUBJECT, expires_at).await?;
+{% if context.platform %}    let entitlement = EntitlementSnapshot {
+        subject: SUBJECT.to_owned(),
+        product_id: "{{ context.app_crate }}".to_owned(),
+        tier: "paid".to_owned(),
+        features: vec!["export".to_owned()],
+        revision: 1,
+        valid_until: expires_at.as_second(),
+        grace_until: None,
+    };
+    PostgresEntitlementCache::store_in_transaction(&entitlement, &mut *pool.acquire().await?)
+        .await?;
+{% endif %}    Ok(user.id)
+}

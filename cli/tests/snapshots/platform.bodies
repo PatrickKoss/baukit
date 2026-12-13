@@ -2315,6 +2315,45 @@ async fn run_probe(
     Ok(())
 }
 
+=== 1376 backend/crates/snapshot-app-bin/src/maintenance.rs
+use baukit_core::maintenance::Purges;
+use baukit_ops::maintenance::Maintenance;
+use jiff::SignedDuration;
+use sqlx::PgPool;
+
+/// A device that pulls less often than this gets a full resync.
+const TOMBSTONE_RETENTION: SignedDuration = SignedDuration::from_hours(90 * 24);
+
+/// The maintenance run of this product, which the worker starts daily.
+#[must_use]
+pub fn maintenance(pool: &PgPool) -> Maintenance {
+    baukit_ops::maintenance::describe_metrics();
+    baukit_audit::describe_metrics();
+    Maintenance::new(pool.clone(), purges(pool))
+}
+
+/// Every purge of this product. Add one for each table whose rows expire.
+///
+/// `baukit check` fails when a migration creates a baukit table that expires and no purge here
+/// covers it.
+#[must_use]
+pub fn purges(pool: &PgPool) -> Purges {
+    Purges::new()
+        .with_all(baukit_auth::purges(pool))
+        .with_all(baukit_data_subject::purges(pool))
+        .with_all(baukit_suite::platform::purges(pool))
+        .with_all(baukit_sync::purge::tombstone_purges(
+            pool,
+            snapshot_app_postgres::SYNCED_TABLES,
+            TOMBSTONE_RETENTION,
+        ))
+        .with_all(baukit_jobs::PostgresJobStore::new(pool.clone()).purges())
+        .with_all(baukit_audit::purges(
+            baukit_audit::PostgresAuditLog::new(pool.clone()),
+            baukit_audit::RetentionPolicy::default(),
+        ))
+}
+
 === 3419 backend/crates/snapshot-app-bin/src/platform.rs
 use std::sync::Arc;
 
@@ -3045,7 +3084,7 @@ impl PlatformEvents for LoggingPlatformEvents {
     }
 }
 
-=== 592 backend/crates/snapshot-app-worker/Cargo.toml
+=== 376 backend/crates/snapshot-app-worker/Cargo.toml
 [package]
 name = "snapshot-app-worker"
 version.workspace = true
@@ -3057,16 +3096,98 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-baukit-suite = { workspace = true, features = ["platform", "postgres"] }
-baukit-audit.workspace = true
-baukit-auth = { workspace = true, features = ["browser-session"] }
-baukit-ops = { workspace = true, features = ["sqlx-postgres"] }
-jiff.workspace = true
-sqlx.workspace = true
 baukit-jobs.workspace = true
+baukit-ops = { workspace = true, features = ["maintenance"] }
 baukit-telemetry.workspace = true
 snapshot-app-domain.workspace = true
 serde_json.workspace = true
+
+=== 2556 backend/crates/snapshot-app-worker/src/lib.rs
+use baukit_jobs::{ClaimedJob, JobCancellation, JobError, JobHandler, PostgresJobStore};
+use baukit_ops::maintenance::{MAINTENANCE_JOB_TYPE, Maintenance, MaintenanceJob};
+use baukit_telemetry::tracing;
+
+use snapshot_app_domain::{ITEM_CREATED_JOB_TYPE, ItemCreatedJob};
+
+const JOB_TYPES: &[&str] = &[ITEM_CREATED_JOB_TYPE];
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DemoJobHandler;
+
+impl DemoJobHandler {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self
+    }
+}
+
+/// Handles every job type of the worker: the demo job and the daily maintenance run.
+#[derive(Clone, Debug)]
+pub struct WorkerJobHandler {
+    maintenance: MaintenanceJob<PostgresJobStore>,
+}
+
+impl WorkerJobHandler {
+    /// # Errors
+    ///
+    /// The errors of [`MaintenanceJob::new`].
+    pub fn new(maintenance: Maintenance, store: PostgresJobStore) -> Result<Self, JobError> {
+        Ok(Self {
+            maintenance: MaintenanceJob::new(maintenance, store)?,
+        })
+    }
+
+    /// The daily maintenance run. Register it with `WorkerRunner::with_recurring` and enqueue its
+    /// first slot at startup.
+    #[must_use]
+    pub const fn maintenance(&self) -> &MaintenanceJob<PostgresJobStore> {
+        &self.maintenance
+    }
+}
+
+impl JobHandler for WorkerJobHandler {
+    fn job_types(&self) -> &'static [&'static str] {
+        &[ITEM_CREATED_JOB_TYPE, MAINTENANCE_JOB_TYPE]
+    }
+
+    async fn handle(
+        &self,
+        job: &ClaimedJob,
+        cancellation: JobCancellation,
+    ) -> Result<(), JobError> {
+        if job.job_type == MAINTENANCE_JOB_TYPE {
+            return self.maintenance.handle(job, cancellation).await;
+        }
+        DemoJobHandler.handle(job, cancellation).await
+    }
+}
+
+impl JobHandler for DemoJobHandler {
+    fn job_types(&self) -> &'static [&'static str] {
+        JOB_TYPES
+    }
+
+    async fn handle(
+        &self,
+        job: &ClaimedJob,
+        cancellation: JobCancellation,
+    ) -> Result<(), JobError> {
+        if job.job_type != ITEM_CREATED_JOB_TYPE {
+            return Err(JobError::permanent("unsupported demo job type"));
+        }
+        if cancellation.is_cancelled() {
+            return Err(JobError::retryable("demo job was cancelled"));
+        }
+        let payload: ItemCreatedJob = serde_json::from_value(job.payload.clone())
+            .map_err(|_| JobError::permanent("invalid item-created payload"))?;
+        tracing::info!(
+            message = "demo item-created job handled",
+            job_id = %job.id,
+            item_id = %payload.item_id,
+        );
+        Ok(())
+    }
+}
 
 === 711 backend/deny.toml
 [advisories]
@@ -3797,15 +3918,19 @@ CREATE TABLE platform_entitlement_cache (
     PRIMARY KEY (subject, product_id)
 );
 
-=== 2639 backend/tests/browser_session_erasure.rs
+=== 1628 backend/tests/browser_session_erasure.rs
+#[path = "support/browser_sessions.rs"]
+mod support;
+
 use std::{error::Error, path::PathBuf};
 
 use baukit_erasure::ProductErasure as _;
 use jiff::{SignedDuration, Timestamp};
 use sqlx::PgPool;
-use uuid::Uuid;
 
 use snapshot_app_postgres::PostgresProfileErasure;
+
+use support::{insert_data_key, insert_session};
 
 const ERASED: &str = "erased-subject";
 const KEPT: &str = "kept-subject";
@@ -3841,39 +3966,6 @@ async fn profile_erasure_deletes_only_the_erased_subjects_browser_sessions()
             .fetch_all(&pool)
             .await?;
     assert_eq!(subjects, [KEPT]);
-    Ok(())
-}
-
-async fn insert_data_key(pool: &PgPool) -> Result<(), sqlx::Error> {
-    sqlx::raw_sql(
-        "INSERT INTO baukit_key_rings (ring, root_key_since) VALUES ('browser_sessions', now());
-         INSERT INTO baukit_data_keys (ring, version, state, wrapped_key, state_changed_at)
-         VALUES ('browser_sessions', 1, 'active', decode(repeat('00', 60), 'hex'), now());",
-    )
-    .execute(pool)
-    .await?;
-    Ok(())
-}
-
-async fn insert_session(
-    pool: &PgPool,
-    subject: &str,
-    expires_at: Timestamp,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO baukit_auth_browser_sessions (
-             id, secret_hash, family_id, subject, ring, key_version, record_id, refresh_token,
-             created_at, last_used_at, idle_expires_at, absolute_expires_at
-         ) VALUES ($1, $2, $3, $4, 'browser_sessions', 1, $1, $5, now(), now(), $6, $6)",
-    )
-    .bind(Uuid::new_v4())
-    .bind(vec![0_u8; 32])
-    .bind(Uuid::new_v4())
-    .bind(subject)
-    .bind(vec![0_u8; 16])
-    .bind(jiff_sqlx::Timestamp::from(expires_at))
-    .execute(pool)
-    .await?;
     Ok(())
 }
 
@@ -4602,6 +4694,150 @@ Empty sections change the same as in local.
 + http.hsts_max_age = 31536000s
 
 Empty sections change the same as in local.
+
+=== 3758 backend/tests/subject_erasure.rs
+//! Seeds one account in every table the data inventory erases, deletes the account, and searches
+//! every column of the database for its subject and ids. A product that adds such a table adds a
+//! row to `seed`.
+
+#[path = "support/browser_sessions.rs"]
+mod browser_sessions;
+#[path = "support/erasure.rs"]
+mod erasure;
+
+use std::{error::Error, path::PathBuf, sync::Arc};
+
+use baukit_data_subject::consent::{
+    ConsentChange, ConsentDecision, ConsentSource, ConsentStore as _, PolicyVersion, Purpose,
+};
+use baukit_erasure::PostgresErasureStore;
+use baukit_suite::platform::{EntitlementSnapshot, PostgresEntitlementCache};
+use baukit_test::{SeededSubject, assert_subject_erased};
+use jiff::{SignedDuration, Timestamp};
+use uuid::Uuid;
+
+use snapshot_app_bin::{audit_events, consent_store};
+use snapshot_app_domain::Item;
+use snapshot_app_ports::ItemRepository as _;
+use snapshot_app_postgres::{
+    PostgresItemRepository, PostgresProfileErasure, PostgresUserRepository, sync_owner_id,
+};
+use snapshot_app_services::UserService;
+
+const SUBJECT: &str = "erased-subject";
+const ERASE_KEY: &str = "subject-erase-key-01";
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn no_column_holds_the_subject_after_the_account_is_erased() -> Result<(), Box<dyn Error>> {
+    let fixture = erasure::erasure_fixture().await?;
+    let store = fixture.erasure.service.store().clone();
+    let pool = store.pool().clone();
+    let user_id = seed(&store).await?.to_string();
+    let owner_id = sync_owner_id(SUBJECT).to_string();
+    let service = fixture
+        .erasure
+        .service
+        .clone()
+        .with_audit_events(audit_events(pool.clone())?);
+    let product = PostgresProfileErasure::default();
+
+    let kept = assert_subject_erased(
+        &pool,
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../data-inventory.toml"),
+        SeededSubject {
+            subject: SUBJECT,
+            user_ids: &[&user_id, &owner_id],
+        },
+        || async {
+            service
+                .erase(SUBJECT, None, ERASE_KEY, &product)
+                .await
+                .map(drop)
+        },
+    )
+    .await;
+
+    let mut tables: Vec<&str> = kept.iter().map(|kept| kept.rows.table.as_str()).collect();
+    tables.sort_unstable();
+    assert_eq!(tables, ["sync_purge_horizons", "sync_revisions"]);
+    Ok(())
+}
+
+/// Returns the internal user id.
+async fn seed(store: &PostgresErasureStore) -> Result<Uuid, Box<dyn Error>> {
+    let pool = store.pool();
+    let users = UserService::new(Arc::new(PostgresUserRepository::new(
+        pool.clone(),
+        store.clone(),
+    )));
+    let user = users.resolve_subject(SUBJECT, None).await?;
+    PostgresItemRepository::new(pool.clone())
+        .create(Item::new(Uuid::now_v7(), SUBJECT, "item")?)
+        .await?;
+    let consent = ConsentChange {
+        purpose: Purpose::new("analytics")?,
+        decision: ConsentDecision::Granted,
+        policy_version: PolicyVersion::new("2026-12")?,
+        source: ConsentSource::User,
+    };
+    consent_store(pool.clone())?
+        .record(SUBJECT, &[consent], Timestamp::now())
+        .await?;
+    browser_sessions::insert_data_key(pool).await?;
+    let expires_at = Timestamp::now() + SignedDuration::from_hours(24);
+    browser_sessions::insert_session(pool, SUBJECT, expires_at).await?;
+    let entitlement = EntitlementSnapshot {
+        subject: SUBJECT.to_owned(),
+        product_id: "snapshot_app".to_owned(),
+        tier: "paid".to_owned(),
+        features: vec!["export".to_owned()],
+        revision: 1,
+        valid_until: expires_at.as_second(),
+        grace_until: None,
+    };
+    PostgresEntitlementCache::store_in_transaction(&entitlement, &mut *pool.acquire().await?)
+        .await?;
+    Ok(user.id)
+}
+
+=== 1161 backend/tests/support/browser_sessions.rs
+use jiff::Timestamp;
+use sqlx::PgPool;
+use uuid::Uuid;
+
+pub async fn insert_data_key(pool: &PgPool) -> Result<(), sqlx::Error> {
+    sqlx::raw_sql(
+        "INSERT INTO baukit_key_rings (ring, root_key_since) VALUES ('browser_sessions', now());
+         INSERT INTO baukit_data_keys (ring, version, state, wrapped_key, state_changed_at)
+         VALUES ('browser_sessions', 1, 'active', decode(repeat('00', 60), 'hex'), now());",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn insert_session(
+    pool: &PgPool,
+    subject: &str,
+    expires_at: Timestamp,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO baukit_auth_browser_sessions (
+             id, secret_hash, family_id, subject, ring, key_version, record_id, refresh_token,
+             created_at, last_used_at, idle_expires_at, absolute_expires_at
+         ) VALUES ($1, $2, $3, $4, 'browser_sessions', 1, $1, $5, now(), now(), $6, $6)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(vec![0_u8; 32])
+    .bind(Uuid::new_v4())
+    .bind(subject)
+    .bind(vec![0_u8; 16])
+    .bind(jiff_sqlx::Timestamp::from(expires_at))
+    .execute(pool)
+    .await?;
+    Ok(())
+}
 
 === 1999 backend/tests/support/erasure.rs
 use std::{error::Error, path::PathBuf, sync::Arc, time::Duration};

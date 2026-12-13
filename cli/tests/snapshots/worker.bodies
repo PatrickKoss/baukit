@@ -1711,7 +1711,7 @@ serde_json.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
 
-=== 3112 backend/crates/snapshot-app-bin/Cargo.toml
+=== 3127 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -1724,6 +1724,7 @@ workspace = true
 
 [dependencies]
 baukit-core.workspace = true
+jiff.workspace = true
 axum.workspace = true
 baukit-egress.workspace = true
 baukit-flags.workspace = true
@@ -1731,7 +1732,7 @@ baukit-http.workspace = true
 baukit-ratelimit = { workspace = true }
 baukit-config.workspace = true
 baukit-openapi.workspace = true
-baukit-ops = { workspace = true, features = ["sqlx-postgres", "log-level", "jobs"] }
+baukit-ops = { workspace = true, features = ["sqlx-postgres", "log-level", "maintenance", "jobs"] }
 baukit-runtime.workspace = true
 baukit-sync = { workspace = true, features = ["sqlx-postgres"] }
 baukit-telemetry.workspace = true
@@ -1750,7 +1751,6 @@ url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-jiff.workspace = true
 baukit-config = { workspace = true, features = ["test-support"] }
 baukit-sim.workspace = true
 baukit-test = { workspace = true, features = ["observability", "sqlx-postgres", "test-support", "jobs"] }
@@ -2072,6 +2072,37 @@ mod tests {
         assert!(matches!(feature_flags(&config, [])?, Flags::Flagd(_)));
         Ok(())
     }
+}
+
+=== 1016 backend/crates/snapshot-app-bin/src/maintenance.rs
+use baukit_core::maintenance::Purges;
+use baukit_ops::maintenance::Maintenance;
+use jiff::SignedDuration;
+use sqlx::PgPool;
+
+/// A device that pulls less often than this gets a full resync.
+const TOMBSTONE_RETENTION: SignedDuration = SignedDuration::from_hours(90 * 24);
+
+/// The maintenance run of this product, which the worker starts daily.
+#[must_use]
+pub fn maintenance(pool: &PgPool) -> Maintenance {
+    baukit_ops::maintenance::describe_metrics();
+    Maintenance::new(pool.clone(), purges(pool))
+}
+
+/// Every purge of this product. Add one for each table whose rows expire.
+///
+/// `baukit check` fails when a migration creates a baukit table that expires and no purge here
+/// covers it.
+#[must_use]
+pub fn purges(pool: &PgPool) -> Purges {
+    Purges::new()
+        .with_all(baukit_sync::purge::tombstone_purges(
+            pool,
+            snapshot_app_postgres::SYNCED_TABLES,
+            TOMBSTONE_RETENTION,
+        ))
+        .with_all(baukit_jobs::PostgresJobStore::new(pool.clone()).purges())
 }
 
 === 3172 backend/crates/snapshot-app-bin/src/probe.rs
@@ -2651,7 +2682,7 @@ pub enum ServiceError {
     Random(#[from] SecretRngError),
 }
 
-=== 314 backend/crates/snapshot-app-worker/Cargo.toml
+=== 376 backend/crates/snapshot-app-worker/Cargo.toml
 [package]
 name = "snapshot-app-worker"
 version.workspace = true
@@ -2664,19 +2695,21 @@ workspace = true
 
 [dependencies]
 baukit-jobs.workspace = true
+baukit-ops = { workspace = true, features = ["maintenance"] }
 baukit-telemetry.workspace = true
 snapshot-app-domain.workspace = true
 serde_json.workspace = true
 
-=== 1219 backend/crates/snapshot-app-worker/src/lib.rs
-use baukit_jobs::{ClaimedJob, JobCancellation, JobError, JobHandler};
+=== 2556 backend/crates/snapshot-app-worker/src/lib.rs
+use baukit_jobs::{ClaimedJob, JobCancellation, JobError, JobHandler, PostgresJobStore};
+use baukit_ops::maintenance::{MAINTENANCE_JOB_TYPE, Maintenance, MaintenanceJob};
 use baukit_telemetry::tracing;
 
 use snapshot_app_domain::{ITEM_CREATED_JOB_TYPE, ItemCreatedJob};
 
 const JOB_TYPES: &[&str] = &[ITEM_CREATED_JOB_TYPE];
 
-#[derive(Clone, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct DemoJobHandler;
 
 impl DemoJobHandler {
@@ -2685,6 +2718,48 @@ impl DemoJobHandler {
         Self
     }
 }
+
+/// Handles every job type of the worker: the demo job and the daily maintenance run.
+#[derive(Clone, Debug)]
+pub struct WorkerJobHandler {
+    maintenance: MaintenanceJob<PostgresJobStore>,
+}
+
+impl WorkerJobHandler {
+    /// # Errors
+    ///
+    /// The errors of [`MaintenanceJob::new`].
+    pub fn new(maintenance: Maintenance, store: PostgresJobStore) -> Result<Self, JobError> {
+        Ok(Self {
+            maintenance: MaintenanceJob::new(maintenance, store)?,
+        })
+    }
+
+    /// The daily maintenance run. Register it with `WorkerRunner::with_recurring` and enqueue its
+    /// first slot at startup.
+    #[must_use]
+    pub const fn maintenance(&self) -> &MaintenanceJob<PostgresJobStore> {
+        &self.maintenance
+    }
+}
+
+impl JobHandler for WorkerJobHandler {
+    fn job_types(&self) -> &'static [&'static str] {
+        &[ITEM_CREATED_JOB_TYPE, MAINTENANCE_JOB_TYPE]
+    }
+
+    async fn handle(
+        &self,
+        job: &ClaimedJob,
+        cancellation: JobCancellation,
+    ) -> Result<(), JobError> {
+        if job.job_type == MAINTENANCE_JOB_TYPE {
+            return self.maintenance.handle(job, cancellation).await;
+        }
+        DemoJobHandler.handle(job, cancellation).await
+    }
+}
+
 impl JobHandler for DemoJobHandler {
     fn job_types(&self) -> &'static [&'static str] {
         JOB_TYPES
@@ -4951,7 +5026,7 @@ patch of the Canary; suspend that HelmRelease for the promotion and resume it af
 Stop and page the product owner when the promoted release raises the error ratio. Escalate to the
 platform owner when Flagger ignores `skipAnalysis` or the Canary stays in `Progressing`.
 
-=== 3841 docs/durable-jobs.md
+=== 4082 docs/durable-jobs.md
 # Durable job maintenance and recurrence
 
 The generated worker uses Baukit's `job_outbox` state machine. Applications
@@ -4967,6 +5042,10 @@ label. A job type that no running handler declares stays pending, and the
 type starts.
 
 ## Delete old terminal jobs
+
+The daily `retention.purge` job deletes succeeded and cancelled jobs after 30
+days, together with every other purge in the binary crate's `maintenance` module.
+Failed jobs stay. Use the call below to delete those, or to keep other periods.
 
 Build one `TerminalJobCutoffs` value from application configuration and call
 `PostgresJobStore::cleanup_terminal_jobs`. The batch size must be nonzero and

@@ -6412,13 +6412,11 @@ fn assert_platform_receiver_wiring(
             Some(&vec![toml::Value::String("platform".into())])
         );
     }
-    let purge_binary = root.join(format!(
-        "backend/crates/{name}-bin/src/bin/platform-purge.rs"
-    ));
+    let purge_binary = root.join(format!("backend/crates/{name}-bin/src/bin/purge.rs"));
     assert_eq!(purge_binary.exists(), !worker);
     let docs = fs::read_to_string(root.join("docs/platform.md"))?;
     assert!(docs.contains("never lower it below 30 days"));
-    assert_eq!(docs.contains("RetentionJobHandler"), worker);
+    assert_eq!(docs.contains("WorkerJobHandler"), worker);
     let api = fs::read_to_string(root.join(format!("backend/crates/{name}-bin/src/compose.rs")))?;
     assert!(api.contains(".merge(rate_limited(platform.router, limits.as_ref()))"));
     if auth.is_some() {

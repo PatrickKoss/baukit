@@ -1,8 +1,9 @@
 use std::{env, error::Error, io::Write as _};
 
 use baukit_config::Environment;
+use baukit_core::clock::SystemClock;
 
-use {{ context.app_crate }}_bin::{ProductConfig, config_loader, platform::purge_receipts};
+use {{ context.app_crate }}_bin::{ProductConfig, config_loader, maintenance};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -12,19 +13,21 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .transpose()?
         .unwrap_or(Environment::Local);
     let config = config_loader(environment)?.load::<ProductConfig>()?;
-    let database = config
+    let mut database = config
         .database
-        .as_ref()
-        .ok_or("receipt purge requires database configuration")?;
-    let mut purge_database = database.clone();
-    purge_database.max_connections = 1;
-    purge_database.min_connections = 0;
-    let pool = baukit_ops::connect_with_backoff(&purge_database, config.startup.budget).await?;
-    let removed = purge_receipts(pool.clone()).await?;
+        .clone()
+        .ok_or("the purge requires database configuration")?;
+    database.max_connections = 1;
+    database.min_connections = 0;
+    let pool = baukit_ops::connect_with_backoff(&database, config.startup.budget).await?;
+    let report = maintenance(&pool).run(&SystemClock, || false).await;
     pool.close().await;
-    writeln!(
-        std::io::stdout().lock(),
-        "purged {removed} platform receipts"
-    )?;
+    let mut stdout = std::io::stdout().lock();
+    for purged in report.tables() {
+        writeln!(stdout, "{purged}")?;
+    }
+    if !report.is_complete() {
+        return Err("a purge failed".into());
+    }
     Ok(())
 }
