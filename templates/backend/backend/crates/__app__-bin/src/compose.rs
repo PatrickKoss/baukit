@@ -162,7 +162,7 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
         late_routes.extend(MCP_POST_ROUTES.map(|path| (Method::POST, path)));
         late_routes.extend(MCP_GET_ROUTES.map(|path| (Method::GET, path)));
     }
-    let api = api.merge(mcp);
+    let api = api.merge(rate_limited(mcp, limits.as_ref()));
 {% endif %}{% if context.platform %}    let api = api
         .merge(rate_limited(platform.router, limits.as_ref()))
         .layer(axum::Extension(platform.entitlements));
@@ -215,7 +215,7 @@ async fn mcp_router<P: ApiPorts, V: IdentityVerifier>(
     let mcp_store = mcp_store(config, limits)?;
     let item_reads = Arc::new(deps.item_service.clone());
     let mcp_services = {{ context.app_crate }}_mcp::services(item_reads);
-    let mcp = baukit_mcp::router(
+    let router = baukit_mcp::router(
         config.product.mcp.clone(),
         mcp_caller_verifier(config, &deps.verifier).await?,
         mcp_services,
@@ -223,7 +223,7 @@ async fn mcp_router<P: ApiPorts, V: IdentityVerifier>(
         mcp_policy(&config.product.auth, &config.product.mcp)?,
     )
     .await?;
-    Ok(rate_limited(mcp, limits))
+    Ok(router)
 }
 
 fn mcp_store(
