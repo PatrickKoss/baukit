@@ -13,7 +13,7 @@
     "start": "/",
     "steps": [
       { "press": "Workspace", "screen": "/workspace/items" },
-      { "press": "Workspace", "screen": "/workspace/privacy" }
+      { "press": ["Workspace, Items", "Privacy"], "screen": "/workspace/privacy" }
     ],
     "back": ["/workspace/items", "/"]
   },
@@ -22,7 +22,7 @@
     "start": "/",
     "steps": [
       { "press": "Workspace", "screen": "/workspace/items" },
-      { "press": "Workspace", "screen": "/workspace/privacy" },
+      { "press": ["Workspace, Items", "Privacy"], "screen": "/workspace/privacy" },
       { "press": "Today", "screen": "/" },
       { "press": "Workspace", "screen": "/workspace/privacy" }
     ],

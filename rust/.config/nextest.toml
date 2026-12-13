@@ -4,3 +4,11 @@ fail-fast = false
 
 [profile.gate.junit]
 path = "junit.xml"
+
+# nextest writes every report below rust/target/nextest, whatever the target dir. A profile of its
+# own keeps the model-traces step from writing the report of rust-tests.
+[profile.model-traces]
+inherits = "gate"
+
+[profile.model-traces.junit]
+path = "junit.xml"

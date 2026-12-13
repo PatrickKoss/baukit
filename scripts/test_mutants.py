@@ -156,6 +156,7 @@ class BudgetedStepTest(unittest.TestCase):
             self.write(f"rust/{name}.rs", name)
         self.changes: dict = {}
         self.unfiltered: list[str] = []
+        self.without_mutants: set[str] = set()
         write_budget(self.root, 30, 20)
 
     def write(self, name: str, text: str) -> None:
@@ -211,9 +212,10 @@ class BudgetedStepTest(unittest.TestCase):
         self.tested.append(arguments[1])
         name = arguments[1].partition(":")[0]
         mutant = {"status": self.summaries.get(name, "Killed"), "location": {"start": {"line": 1}}}
+        found = [] if name in self.without_mutants else [mutant]
         report = mutants.stryker_report(packages[0])
         report.parent.mkdir(parents=True, exist_ok=True)
-        report.write_text(json.dumps({"files": {name: {"mutants": [mutant]}}}))
+        report.write_text(json.dumps({"files": {name: {"mutants": found}}}))
         return 0
 
     def step(self, command: str = "rust-diff") -> tuple[int, str]:
@@ -319,6 +321,17 @@ class BudgetedStepTest(unittest.TestCase):
         self.summaries["src/kernels/fee.ts"] = "Killed"
         self.assertEqual(self.step("ts-diff")[0], 0)
         self.assertEqual(self.tested, ["src/kernels/fee.ts:3-3"])
+
+    def test_a_typescript_file_without_a_mutant_counts_as_tested(self) -> None:
+        self.changes = {"demo": {"src/index.ts": [(1, 1)], "src/view.ts": [(1, 2)]}}
+        for name in self.changes["demo"]:
+            self.write(f"typescript/packages/demo/{name}", "export {}\n")
+        self.without_mutants = {"src/index.ts"}
+        status, output = self.step("ts-diff")
+        self.assertEqual(status, 0, output)
+        self.assertIn("tested 1 in", output)
+        self.assertEqual(self.step("ts-diff")[0], 0)
+        self.assertEqual(self.tested, [])
 
 
 class StrykerSandboxTest(unittest.TestCase):

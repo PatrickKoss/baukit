@@ -476,8 +476,8 @@ step_model_traces() {
   done
   BAUKIT_TRACE_DIR=$traces cargo nextest run --manifest-path rust/Cargo.toml \
     --target-dir rust/target/model-traces --features "$features" "$@" \
-    --run-ignored all --no-fail-fast --test-threads "$trace_test_threads" -E "$filter" --profile gate
-  count junit rust/target/model-traces/nextest/gate/junit.xml
+    --run-ignored all --no-fail-fast --test-threads "$trace_test_threads" -E "$filter" --profile model-traces
+  count junit rust/target/nextest/model-traces/junit.xml
   # C-02 in data-contracts and the account switch test in auth-native write ClientAccountSwitch traces, and
   # the conformance kit in sync-client writes ClientSync traces, all through @baukit/trace-validation. They
   # run against the built packages.

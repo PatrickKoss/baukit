@@ -27,6 +27,51 @@ impl StoreError {
     pub(crate) fn database(error: sqlx::Error) -> Self {
         Self::Database(error)
     }
+
+    /// Describes the error for a log without the values of a row, as [`database_error_without_values`]
+    /// does.
+    #[must_use]
+    pub fn without_values(&self) -> String {
+        match self {
+            Self::Database(error) => database_error_without_values(error),
+            Self::InvalidInput(_) => "invalid job store input".to_owned(),
+            Self::Task(_) => "job store task failed".to_owned(),
+            Self::InvalidData(_) => "invalid job outbox data".to_owned(),
+            Self::Timeout(_) => self.to_string(),
+        }
+    }
+}
+
+/// SQLSTATE class of a missing right, table or column. Its messages name objects of the schema.
+const ACCESS_RULE_OR_SYNTAX: &str = "42";
+
+/// Describes a database error for a log without the values of a row.
+///
+/// PostgreSQL repeats a rejected value in some messages, for example `invalid input syntax for type
+/// uuid: "..."`, and sqlx repeats a value it cannot decode. This text has the SQLSTATE and the
+/// constraint instead. Only class 42 keeps its message, because `permission denied for table jobs`
+/// names the table and no value.
+#[must_use]
+pub fn database_error_without_values(error: &sqlx::Error) -> String {
+    match error {
+        sqlx::Error::Database(error) => {
+            let code = error.code().unwrap_or_default();
+            if code.starts_with(ACCESS_RULE_OR_SYNTAX) {
+                return format!("SQLSTATE {code}: {}", error.message());
+            }
+            error.constraint().map_or_else(
+                || format!("SQLSTATE {code}"),
+                |constraint| format!("SQLSTATE {code}, constraint {constraint}"),
+            )
+        }
+        sqlx::Error::Io(_)
+        | sqlx::Error::Tls(_)
+        | sqlx::Error::RowNotFound
+        | sqlx::Error::PoolTimedOut
+        | sqlx::Error::PoolClosed
+        | sqlx::Error::WorkerCrashed => error.to_string(),
+        _ => "the database client rejected a query or a row".to_owned(),
+    }
 }
 
 /// An error returned by product job handling.

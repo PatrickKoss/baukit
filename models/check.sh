@@ -27,9 +27,12 @@ tlc() {
     spec=$2
     cfg=$3
     shift 3
+    # TLC copies its standard modules into java.io.tmpdir and deletes them at the end. Two runs that
+    # share the directory delete each other's modules.
+    mkdir -p "$scratch/tmp-$(basename "$cfg" .cfg)"
     (
         cd "$dir"
-        java "$@" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers "$workers" -deadlock \
+        java "$@" -XX:+UseParallelGC "-Djava.io.tmpdir=$scratch/tmp-$(basename "$cfg" .cfg)" -cp "$jar" tlc2.TLC -workers "$workers" -deadlock \
             -cleanup -metadir "$scratch/states-$(basename "$cfg" .cfg)" \
             -config "$cfg" "$spec.tla"
     ) >"$(log_of "$cfg")" 2>&1 || true

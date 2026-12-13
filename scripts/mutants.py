@@ -1149,7 +1149,7 @@ def ts_results(candidate: Candidate, number: int, status: int | None, seconds: f
         status,
         finished={candidate.key},
         retest={candidate.key} if candidate.blocks and survived else set(),
-        seconds=[seconds / len(statuses)] * len(statuses),
+        seconds=[seconds / len(statuses) for _ in statuses],
         tested=sum(status not in UNTESTED for status in statuses),
         built=True,
         policy=["--stryker", f"{PACKAGES / package}={kept}"],

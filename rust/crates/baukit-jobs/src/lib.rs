@@ -62,7 +62,7 @@ mod wakeup;
 
 #[cfg(feature = "egress")]
 pub use egress::egress_job_error;
-pub use error::{JobError, RunnerError, StoreError};
+pub use error::{JobError, RunnerError, StoreError, database_error_without_values};
 pub use lease::{JobLease, LeaseRow, lease_predicate_holds};
 pub use model::{
     CancellationOutcome, ClaimedJob, EnqueueOutcome, FailureDisposition, Job, JobFailureReason,

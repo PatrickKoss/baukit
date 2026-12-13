@@ -7,6 +7,7 @@ import rows from '../.maestro/navigation-back.json';
 import TabLayout from '../app/(tabs)/_layout';
 import * as workspace from '../app/(tabs)/workspace/_layout';
 import { initializeI18n } from './localization/i18n';
+import { WorkspacePicker } from './navigation-shell';
 
 jest.mock('./theme', () => {
   const theme = jest.requireActual<typeof import('./theme')>('./theme');
@@ -27,6 +28,12 @@ interface Step {
 type BackListener = Parameters<typeof BackHandler.addEventListener>[1];
 
 const Path = () => <Text testID="path">{usePathname()}</Text>;
+const WorkspaceScreen = () => (
+  <>
+    <WorkspacePicker />
+    <Path />
+  </>
+);
 {% if context.auth_enabled %}const Profile = () => (
   <>
     <Path />
@@ -46,8 +53,8 @@ const modules: Record<string, object & { readonly default: ComponentType }> = {
   './(tabs)/_layout.tsx': { default: TabLayout },
   './(tabs)/index.tsx': { default: Path },
   './(tabs)/workspace/_layout.tsx': workspace,
-  './(tabs)/workspace/items.tsx': { default: Path },
-  './(tabs)/workspace/privacy.tsx': { default: Path },
+  './(tabs)/workspace/items.tsx': { default: WorkspaceScreen },
+  './(tabs)/workspace/privacy.tsx': { default: WorkspaceScreen },
   './(tabs)/settings.tsx': { default: Path },
 {% if context.auth_enabled %}  './(tabs)/profile.tsx': { default: Profile },
   './delete-profile.tsx': { default: Path },

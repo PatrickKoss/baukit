@@ -281,6 +281,9 @@ impl EntitlementCache for PostgresEntitlementCache {
     }
 }
 fn storage(error: &sqlx::Error) -> PlatformError {
-    tracing::warn!(%error, "platform storage failed");
+    tracing::warn!(
+        error = baukit_jobs::database_error_without_values(error),
+        "platform storage failed"
+    );
     PlatformError::Unavailable
 }

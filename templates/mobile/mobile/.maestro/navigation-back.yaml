@@ -50,7 +50,8 @@ appId: ${APP_ID}
           visible:
             id: screen</workspace/items>
           timeout: 30000
-      - tapOn: "Workspace"
+      - tapOn: "Workspace, Items"
+      - tapOn: "Privacy"
       - extendedWaitUntil:
           visible:
             id: screen</workspace/privacy>
@@ -81,7 +82,8 @@ appId: ${APP_ID}
           visible:
             id: screen</workspace/items>
           timeout: 30000
-      - tapOn: "Workspace"
+      - tapOn: "Workspace, Items"
+      - tapOn: "Privacy"
       - extendedWaitUntil:
           visible:
             id: screen</workspace/privacy>
