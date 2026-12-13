@@ -185,8 +185,9 @@ them. It never changes an existing file, and prints `added PATH` or `kept PATH (
 
 pnpm refuses a package for a day after its publish when `minimumReleaseAge` is set. This command
 walks the product for pnpm apps, a directory with `pnpm-workspace.yaml` or `pnpm-lock.yaml`, and
-prints for each one the `@baukit/*` packages it pins plus every `@baukit/*` package those pull in,
-at the pinned version:
+prints for each one the `@baukit/*` packages it pins plus every `@baukit/*` package those pull in.
+The entries name the version of the CLI, so run the CLI of the release you move to. The output is the
+same before and after you bump the pins:
 
 ```text
 # web/pnpm-workspace.yaml, until @baukit/*@0.31.0 is a day old
@@ -195,7 +196,7 @@ minimumReleaseAgeExclude:
 ```
 
 Paste each block into the named file and remove it once the release is a day old. It fails when
-one app pins two different `@baukit/*` versions. It skips `fixtures`, `node_modules`, `target` and
+an app pins a newer `@baukit/*` version than the CLI's. It skips `fixtures`, `node_modules`, `target` and
 `vendor` directories.
 
 ## `baukit keys`
