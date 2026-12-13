@@ -3,17 +3,17 @@
     "name": "between two sections",
     "start": "/",
     "steps": [
-      { "press": "Workspace", "screen": "/#items-title" },
+      { "press": {% if context.auth_enabled %}["Profile", "App settings"]{% else %}"App settings"{% endif %}, "screen": "/?page=settings" },
       { "press": "Home", "screen": "/" }
     ],
-    "back": ["/#items-title", "/"]
+    "back": ["/?page=settings", "/"]
   },
   {
     "name": "between two screens of a section after a reload",
     "start": "/",
     "steps": [
-      { "press": "Workspace", "screen": "/#items-title" },
-      { "press": "Workspace", "screen": "/#privacy-title" }
+      { "open": "/#items-title", "screen": "/#items-title" },
+      { "open": "/#privacy-title", "screen": "/#privacy-title" }
     ],
     "reload": true,
     "back": ["/#items-title", "/"]
@@ -36,14 +36,5 @@
     "steps": [],
     "back": [],
     "button": { "press": "Back to items", "screen": "/" }
-  },
-  {
-    "name": "from the settings",
-    "start": "/",
-    "steps": [
-      { "press": "Workspace", "screen": "/#items-title" },
-      { "press": {% if context.auth_enabled %}["Profile", "App settings"]{% else %}"App settings"{% endif %}, "screen": "/?page=settings" }
-    ],
-    "back": ["/#items-title", "/"]
   }
 ]

@@ -97,7 +97,7 @@ Each app has one table, `navigation-back.json`. The web app keeps it in `web/e2e
 }
 ```
 
-`press` is the visible name of a link or button, or a list of names to press in order when a menu opens first. `open` loads an address as a link from another app does. `back` lists every screen that Back shows, up to the first one. `button` names the app's own Back control on the last screen and the screen it opens.
+`press` is the visible name of a link or button, or a list of names to press in order when a menu opens first. A section with children only unfolds in the rail, so reach its screens with `open` when the row runs on wide screens too. `open` loads an address as a link from another app does. `back` lists every screen that Back shows, up to the first one. `button` names the app's own Back control on the last screen and the screen it opens.
 
 To add a row:
 

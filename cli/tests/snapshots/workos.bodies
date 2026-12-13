@@ -15551,23 +15551,23 @@ test('a refresh the API times out after the IdP rotated keeps the account signed
   await expect(signedIn(page, user)).toBeVisible();
 });
 
-=== 1321 web/e2e/navigation-back.json
+=== 1097 web/e2e/navigation-back.json
 [
   {
     "name": "between two sections",
     "start": "/",
     "steps": [
-      { "press": "Workspace", "screen": "/#items-title" },
+      { "press": ["Profile", "App settings"], "screen": "/?page=settings" },
       { "press": "Home", "screen": "/" }
     ],
-    "back": ["/#items-title", "/"]
+    "back": ["/?page=settings", "/"]
   },
   {
     "name": "between two screens of a section after a reload",
     "start": "/",
     "steps": [
-      { "press": "Workspace", "screen": "/#items-title" },
-      { "press": "Workspace", "screen": "/#privacy-title" }
+      { "open": "/#items-title", "screen": "/#items-title" },
+      { "open": "/#privacy-title", "screen": "/#privacy-title" }
     ],
     "reload": true,
     "back": ["/#items-title", "/"]
@@ -15590,15 +15590,6 @@ test('a refresh the API times out after the IdP rotated keeps the account signed
     "steps": [],
     "back": [],
     "button": { "press": "Back to items", "screen": "/" }
-  },
-  {
-    "name": "from the settings",
-    "start": "/",
-    "steps": [
-      { "press": "Workspace", "screen": "/#items-title" },
-      { "press": ["Profile", "App settings"], "screen": "/?page=settings" }
-    ],
-    "back": ["/#items-title", "/"]
   }
 ]
 

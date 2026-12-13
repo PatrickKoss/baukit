@@ -33,22 +33,36 @@ interface Visit {
 }
 
 const SCROLL_BY = 150;
+const SETTLED_MS = 500;
+const LOAD_TIMEOUT_MS = 20_000;
 const TYPED = 'Typed before leaving';
 const rows: readonly BackRow[] = table;
 
 const scrollY = (page: Page) => page.evaluate(() => Math.round(window.scrollY));
 
-async function expectScreen(page: Page, screen: string): Promise<readonly string[]> {
+const headingsOf = (page: Page) => page.locator('h1, h2').filter({ visible: true }).allInnerTexts();
+
+async function expectScreen(page: Page, screen: string): Promise<void> {
   await expect(page).toHaveURL(screen);
-  const headings = page.locator('h1, h2').filter({ visible: true });
-  await expect(headings.first()).toBeVisible();
+  await expect(page.locator('h1, h2').filter({ visible: true }).first()).toBeVisible();
   await expect(page.getByText('Loading', { exact: false })).toHaveCount(0);
-  return headings.allInnerTexts();
+}
+
+/** The headings once they stopped changing, because a screen may add them after its data. */
+async function settledHeadings(page: Page): Promise<readonly string[]> {
+  let headings: readonly string[] = [];
+  await expect(async () => {
+    const before = headings;
+    headings = await headingsOf(page);
+    expect(headings).toEqual(before);
+  }).toPass({ intervals: [SETTLED_MS], timeout: LOAD_TIMEOUT_MS });
+  return headings;
 }
 
 /** Scrolls a little and remembers the screen as the user leaves it. */
 async function leave(page: Page, screen: string): Promise<Visit> {
-  const headings = await expectScreen(page, screen);
+  await expectScreen(page, screen);
+  const headings = await settledHeadings(page);
   await page.evaluate((top) => {
     window.scrollBy(0, top);
   }, SCROLL_BY);
@@ -56,7 +70,10 @@ async function leave(page: Page, screen: string): Promise<Visit> {
 }
 
 async function expectVisit(page: Page, visit: Visit): Promise<void> {
-  expect(await expectScreen(page, visit.screen)).toEqual(visit.headings);
+  await expectScreen(page, visit.screen);
+  await expect
+    .poll(() => headingsOf(page), { message: `${visit.screen} shows` })
+    .toEqual(visit.headings);
   await expect
     .poll(() => scrollY(page), { message: `${visit.screen} scrolls` })
     .toBe(visit.scrollY);

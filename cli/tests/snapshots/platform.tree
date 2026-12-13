@@ -348,7 +348,7 @@ b57c8286f126d197e768dacd911f05db70a64ed03812e4ab6ca39752f70fcb17  web/e2e/explor
 de111230000e9c256d8ccb77c21ddd695518c0239a0cddf221d0f3bd819951f1  web/e2e/explore/texts.ts
 7ec3e4af9f348e115b787defc1f84c2ebf95aedbf6b3a791927993cca81eabac  web/e2e/explore/vite.config.ts
 832c20cdc1e54c0adece6a84ac8f1dc535d5849d7d26475ef633f8af3e1ab7a2  web/e2e/faults/refresh-cancel.spec.ts
-c2135fb808a1667b29a24ebaa832723fa4cbf5364a03d08447987cf45843f5f4  web/e2e/navigation-back.json
+bc1ad845ce6e1f720ad195c79cb14b9b2a802dcd1926b978ae0c85e35216f3fb  web/e2e/navigation-back.json
 e6eeadda8ed1fb75cab41425d87758934175f03151a2d09591650cea394f7e87  web/e2e/playwright.config.ts
 af5c927ec1cf277064db15f7127f59456bf4934be70d9fc2ebad301e5ad9a2fe  web/e2e/playwright.faults.config.ts
 a34fa96e128d0bdf11ef86d190ae438daf0e0019ddf799d2e3060eff6b8b9550  web/e2e/playwright.screenshots.config.ts
@@ -381,7 +381,7 @@ d3ed971c43196cf02b69e512b70fcdfe7a200d49e16232009f2c307bfb7ba92f  web/e2e/tests/
 5eefc0599f5b3a6b1ab89122607d46141db0d592e76ab8e4e86fd031fba61e10  web/e2e/tests/qa-auth-expiry.spec.ts
 4279ef9b4eb81fa19319060684721f24ff6a8eb38c225beed11d23b0d82b1ed2  web/e2e/tests/qa-auth-isolation.spec.ts
 74ec2b9be63a018d3313fcd6617af3442cc9f2d4be80b727a4cd21d0052c6d3a  web/e2e/tests/qa-axe.spec.ts
-1f45030e580cb895e720023edf86bcdc488b4d3fd286334ea0d5804bd258c1aa  web/e2e/tests/qa-back.spec.ts
+b3f162ca700e775cd58daa5be7da55e09e604e4520320401a9d66e6a737fb3c6  web/e2e/tests/qa-back.spec.ts
 6d2c3a41950ed17ddabfa7cfadeb76ef379b570231afd67647d1f7499ba8a1a5  web/e2e/tests/qa-console.spec.ts
 6474ef1fc69c7905cb8fbd35c69e8e5ff26a5aec243485a1a2cf30a619ab236a  web/e2e/tests/qa-dialog-focus.spec.ts
 fc28ba756f3280a45f3f5f3564afc868d20f4c866f5fcc13aeeac267292ccaa7  web/e2e/tests/qa-geometry.spec.ts
