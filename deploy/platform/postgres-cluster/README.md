@@ -78,7 +78,7 @@ on different nodes with a PDB of `maxUnavailable: 1`.
 | PgBouncer `reserve_pool_size` | 2 | `pooler.yaml` |
 | PgBouncer `max_db_connections` per database | 12 | `pooler.yaml` |
 | PgBouncer `max_client_conn` | 500 | `pooler.yaml` |
-| Tenant owner `connectionLimit` | 25 | `components/tenant-database` |
+| Tenant `connectionLimit`, for the database and for each of its two logins | 25 | `components/tenant-database` |
 | Keycloak pool (`KC_DB_POOL_MAX_SIZE`) | 10 | `keycloak/statefulset.yaml` |
 | Keycloak owner `connectionLimit` | 12 | `keycloak/database.yaml` |
 | PostgreSQL `max_connections` | 150 | `cluster.yaml` |
@@ -89,9 +89,12 @@ server connections, plus 2 reserve ones when a client waits longer than
 `reserve_pool_timeout`, capped at `max_db_connections` 12. The worker, the
 migration Job and the seed Job connect to `postgres-cluster-rw` directly, so
 their startup timeouts apply and no `query_timeout` cuts a long job. Each tenant
-owner can open 25 connections: 12 through the pooler and 13 direct, enough for
+database takes 25 connections: 12 through the pooler and 13 direct, enough for
 one worker pod at the default pool of 10 plus the migration Job and an operator
-session. More worker replicas need a smaller worker pool. Five tenants at their
+session. While pods move from one login to the other, both share these 25, and a
+pool opens no more connections than before. PgBouncer keeps a pool per login, but
+`max_db_connections` counts both and closes an idle connection of one login when
+the other needs a place. More worker replicas need a smaller worker pool. Five tenants at their
 limit (125), Keycloak (12), CNPG's own connections and the 3 superuser slots fit
 under 150. Raise `max_connections` before the sixth tenant, and size memory
 with it.
@@ -101,17 +104,17 @@ with it.
 baukit-config sends `statement_timeout` (29 s), `lock_timeout` (5 s) and
 `idle_in_transaction_session_timeout` (60 s) as startup `options`. PgBouncer
 cannot forward those to a shared server connection, so the pooler lists
-`options` in `ignore_startup_parameters` and the owner role carries the same
-values through `ALTER ROLE ... SET`. `cluster.yaml` sets them for the bootstrap
-owner in `postInitApplicationSQL`; every other tenant owner sets them on itself
-once over a direct connection, as the README of `components/tenant-database` shows, so
-nothing execs into the `postgres` namespace. An API that overrides a
-timeout in its config gets the role's value through the pooler. The worker and
+`options` in `ignore_startup_parameters` and PostgreSQL carries the same values as
+defaults. `cluster.yaml` sets them for the bootstrap owner with `ALTER ROLE ... SET`
+in `postInitApplicationSQL`; every other tenant sets them on its database with
+`ALTER DATABASE ... SET` once over a direct connection, as the README of
+`components/tenant-database` shows, so nothing execs into the `postgres` namespace.
+An API that overrides a timeout in its config gets the default through the pooler. The worker and
 migrations run on direct connections to `postgres-cluster-rw`, where startup
 options still apply: the worker's `statement_timeout` follows its job timeout
-and the migration connection drops `statement_timeout`.
+and the migration connection turns `statement_timeout` off.
 
-PgBouncer adds two limits of its own. `query_timeout` 35 s sits above the role's
+PgBouncer adds two limits of its own. `query_timeout` 35 s sits above the default
 `statement_timeout`, so PostgreSQL cancels a slow statement first and the
 client sees its error; the pooler only cuts a server that stopped answering.
 `idle_transaction_timeout` 60 s matches `idle_in_transaction_session_timeout`.
@@ -181,8 +184,8 @@ that must be replaced.
 The initial `Cluster.spec.bootstrap.initdb` pair encodes the convention as the
 placeholder database `product`, owner `product_owner`, and overlay-owned
 `product-db-credentials` Secret. For every subsequent product, stamp
-[`components/tenant-database`](../components/tenant-database/README.md), which creates two `DatabaseRole`
-objects, one `Database` and the copy of the password. Standalone `DatabaseRole` resources are CNPG's
+[`components/tenant-database`](../components/tenant-database/README.md), which creates three `DatabaseRole`
+objects, one `Database` and the copy of the current login. Standalone `DatabaseRole` resources are CNPG's
 GitOps-oriented role API; retain policies keep deleting a Kubernetes object from
 silently deleting a production role or database. Application migrations still
 own schemas and tables.
@@ -211,7 +214,7 @@ host all      +baukit_tenants all reject
 A member of `baukit_tenants` (`tenant-group.yaml`) gets in only where the
 database name equals a role it belongs to, and is rejected everywhere else.
 That is why the component creates a `NOLOGIN` role named like the database and
-lists both it and `baukit_tenants` in the owner's `inRoles`. An owner without
+lists both it and `baukit_tenants` in the `inRoles` of each login. A login without
 `baukit_tenants` falls through to CNPG's default line and reaches every
 database that still admits `PUBLIC`, so consumers should check the pair in CI.
 The bootstrap `product_owner`, `keycloak_owner`, `streaming_replica` and the local `postgres`
@@ -220,15 +223,15 @@ a restart.
 
 ## Password rotation
 
-CNPG generates the password of every owner that `components/tenant-database` creates. It sets a new one
-30 days after the last, 7 days before the old one expires, and Kyverno copies it into the product's
-namespace. No one writes these passwords into Git. The component's README has the copy, its longest
-waits and the steps for offboarding. Rotate at once with the annotation
-`cnpg.io/rotatePassword` on the `DatabaseRole`.
+CNPG generates the passwords of every product that `components/tenant-database` sets up. Each product has two
+logins that take turns. CNPG sets a new password for each about every 23 days, 7 days before the old one
+expires, and Kyverno copies the login that was rotated into the product's namespace. No one writes these
+passwords into Git. The component's README has the schedule, the copy, how to rotate at once and the steps for
+offboarding.
 
-A rotation is not free of errors. Open connections survive it, but PostgreSQL refuses new logins until the pods
-have the new file. In a test with a rotation every three minutes that took between 2 and 71 seconds, most of it
-the kubelet's refresh.
+A rotation refuses no login. The pods need up to two minutes to read the new login, and the one they use keeps
+its password until its own turn, hours or days later. With a single role, PostgreSQL refused new logins for 2
+to 71 seconds per rotation in a test, most of it the kubelet's refresh.
 
 Two logins stay static. The bootstrap owner's `product-db-credentials` also creates the cluster and logs
 in to the restored one, so an `initdb` and a restore need it before any `DatabaseRole` exists. Keycloak reads

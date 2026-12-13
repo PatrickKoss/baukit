@@ -20,9 +20,6 @@ Settings that matter:
   ConfigMap, which `kyverno-monitoring` ships to turn on the ServiceMonitors for the admission,
   background, cleanup and reports controllers.
 - `PolicyException` objects are accepted only in the `kyverno` namespace, which tenants cannot write.
-- the background controller repeats generating and mutating policies every 10 minutes
-  (`BACKGROUND_SCAN_INTERVAL`, one hour by default). `resync-database-credentials` uses that run to
-  copy a database password again whose rotation Kyverno missed.
 - the admission webhook timeout is 5 seconds (`--webhookTimeout=5`).
 - `background-scan-rbac.yaml` lets the reports controller read the RBAC, Traefik, Flagger and
   ServiceMonitor kinds that background policies match. Kyverno checks these rights when a policy

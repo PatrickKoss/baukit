@@ -178,10 +178,10 @@ These cases back the reliability claims in the hardening plan (R1, R2) and the r
   ops admin token in a mounted Secret. It patches the Secret and waits until `PUT /ops/log-level`
   accepts the new token. The old token must then get 401, from the same pod with no restart.
 - `tests/database-rotation` stamps `../components/tenant-database` for a tenant. The app pod waits with
-  an event that names the empty Secret and starts once Kyverno fills it. After CNPG rotates the
-  password, a probe logs in with the mounted files again, directly and through the pooler. A
-  placeholder that is deleted and created again is filled without a rotation, and the tenant's admin
-  cannot change the copy.
+  an event that names the empty Secret and starts once Kyverno fills it. After CNPG rotates the other
+  login, a probe moves to it without a failed login, directly and through the pooler, and alters a
+  table that the first login created. A placeholder that is deleted and created again is filled
+  without a rotation, and the tenant's admin cannot change the copy.
 
 ## Continuity records
 

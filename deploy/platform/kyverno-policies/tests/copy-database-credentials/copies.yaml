@@ -4,6 +4,9 @@ metadata:
   name: platform-db-shop-owner
   namespace: shop
 type: Opaque
+data:
+  username: c2E=
+  password: czA=
 ---
 apiVersion: v1
 kind: Secret
@@ -11,9 +14,6 @@ metadata:
   name: platform-db-news-owner
   namespace: news
 type: Opaque
-data:
-  username: bmV3cw==
-  password: bjE=
 ---
 apiVersion: v1
 kind: Secret
@@ -22,12 +22,26 @@ metadata:
   namespace: late
 type: Opaque
 data:
-  username: bGF0ZQ==
-  password: bDE=
+  username: bGI=
+  password: bDA=
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: platform-db-fresh-owner
+  namespace: fresh
+type: Opaque
 ---
 apiVersion: v1
 kind: Secret
 metadata:
   name: platform-db-stray-owner
   namespace: news
+type: Opaque
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: platform-db-torn-owner
+  namespace: late
 type: Opaque

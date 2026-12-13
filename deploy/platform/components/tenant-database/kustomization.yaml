@@ -1,7 +1,7 @@
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
-# One database, its owner role with a generated password, and the copy of that password in the
-# tenant's namespace. Use it in a kustomization without `namespace:`; see README.md.
+# One database, two logins that take turns with generated passwords, and the copy of the current one
+# in the tenant's namespace. Use it in a kustomization without `namespace:`; see README.md.
 resources:
   - database.yaml
   - credentials.yaml
@@ -13,7 +13,7 @@ replacements:
     targets:
       - select:
           kind: DatabaseRole
-          name: product-owner
+          name: ^product-owner-[ab]$
         fieldPaths:
           - metadata.annotations.[baukit.dev/credentials-namespace]
       - select:
@@ -32,12 +32,12 @@ replacements:
           - spec.name
       - select:
           kind: DatabaseRole
-          name: product-owner
+          name: ^product-owner-[ab]$
         fieldPaths:
           - spec.inRoles.1
       - select:
           kind: DatabaseRole
-          name: product-owner
+          name: ^product-owner-[ab]$
         fieldPaths:
           - spec.name
         options:
@@ -51,9 +51,6 @@ replacements:
           kind: Database
         fieldPaths:
           - spec.owner
-        options:
-          delimiter: _
-          index: 0
   - source:
       kind: ConfigMap
       name: baukit-tenant-database
@@ -63,7 +60,7 @@ replacements:
           kind: Role
           name: product-owner-password
         fieldPaths:
-          - rules.0.resourceNames.0
+          - rules.0.resourceNames.*
         options:
           delimiter: "-"
           index: 0

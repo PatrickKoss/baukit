@@ -46,16 +46,23 @@ class PostgresTenantIsolationTest(unittest.TestCase):
         kustomization = yaml.safe_load((POSTGRES / "kustomization.yaml").read_text())
         self.assertIn("tenant-group.yaml", kustomization["resources"])
 
-    def test_component_owner_joins_the_group_and_its_database_role(self) -> None:
+    def test_both_component_logins_join_the_group_and_the_role_that_owns_the_database(self) -> None:
         docs = rendered(PLATFORM / "lint/tenant-database-universe")
         (database,) = by_kind(docs, "Database")
         roles = {doc["spec"]["name"]: doc["spec"] for doc in by_kind(docs, "DatabaseRole")}
         name = database["spec"]["name"]
-        self.assertFalse(roles[name]["login"])
-        owner = roles[database["spec"]["owner"]]
-        self.assertTrue(owner["login"])
-        self.assertEqual(sorted(owner["inRoles"]), sorted([TENANT_GROUP, name]))
-        self.assertEqual(owner["connectionLimit"], TENANT_CONNECTION_LIMIT)
+        self.assertEqual(database["spec"]["owner"], name)
+        self.assertFalse(roles.pop(name)["login"])
+        self.assertEqual(sorted(roles), [f"{name}_owner_a", f"{name}_owner_b"])
+        for login in roles.values():
+            self.assertTrue(login["login"])
+            self.assertFalse(login["superuser"])
+            self.assertEqual(sorted(login["inRoles"]), sorted([TENANT_GROUP, name]))
+            self.assertEqual(login["connectionLimit"], TENANT_CONNECTION_LIMIT)
+
+    def test_two_logins_share_the_connections_of_one_tenant(self) -> None:
+        (database,) = by_kind(rendered(PLATFORM / "lint/tenant-database-universe"), "Database")
+        self.assertEqual(database["spec"]["connectionLimit"], TENANT_CONNECTION_LIMIT)
 
     def test_connection_budget_fits_max_connections(self) -> None:
         (cluster,) = documents(POSTGRES / "cluster.yaml")
@@ -89,10 +96,10 @@ class PostgresTenantIsolationTest(unittest.TestCase):
         ]
         self.assertEqual(initdb["postInitApplicationSQL"], expected)
 
-    def test_component_documents_the_same_owner_timeouts(self) -> None:
+    def test_component_documents_the_same_database_timeouts(self) -> None:
         readme = (PLATFORM / "components/tenant-database/README.md").read_text()
         for name, seconds in config_timeouts().items():
-            self.assertIn(f"ALTER ROLE shop_owner SET {name} = '{seconds}s'", readme)
+            self.assertIn(f"ALTER DATABASE shop SET {name} = '{seconds}s'", readme)
 
     def test_pooler_timeouts_sit_above_the_role_timeouts(self) -> None:
         (pooler,) = documents(POSTGRES / "pooler.yaml")

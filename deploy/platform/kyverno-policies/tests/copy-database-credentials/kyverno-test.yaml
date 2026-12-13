@@ -1,3 +1,8 @@
+# shop: the older login's status changes last, and the copy still takes the one that expires last.
+# news: the first login expires last. late: the latest password is not applied, so the copy keeps
+# what it has. fresh: an empty copy takes the other login meanwhile. torn: the two roles
+# name different namespaces. stray: they name none, so there is no target and no result to list, but
+# an expression that fails on the missing annotation would fail the whole run.
 apiVersion: cli.kyverno.io/v1alpha1
 kind: Test
 metadata:
@@ -14,11 +19,16 @@ results:
   - isMutatingPolicy: true
     policy: copy-database-credentials
     kind: Secret
-    resources: [shop/platform-db-shop-owner, news/platform-db-news-owner]
+    resources:
+      - shop/platform-db-shop-owner
+      - news/platform-db-news-owner
+      - fresh/platform-db-fresh-owner
     patchedResources: filled.yaml
     result: pass
   - isMutatingPolicy: true
     policy: copy-database-credentials
     kind: Secret
-    resources: [late/platform-db-late-owner, news/platform-db-stray-owner]
+    resources:
+      - late/platform-db-late-owner
+      - late/platform-db-torn-owner
     result: skip

@@ -43,7 +43,7 @@ timeout and lifetimes and sends the three session timeouts as startup parameters
 | Function | Use |
 | --- | --- |
 | `connect_with_backoff(&config, budget)` | API and worker startup. Retries transient errors within `budget`, fails fast on auth and configuration errors |
-| `connect_for_migrations(&config, budget)` | the migrate binary. Sends only `lock_timeout`, so a long migration is not cut off |
+| `connect_for_migrations(&config, budget)` | the migrate binary. Sends `lock_timeout` and turns the other two off, so a long migration is not cut off. Acts as the role that owns the database if the login is a member of it |
 | `connect_pool(&config)` | one attempt, no retry |
 | `connect_pool_lazy(&config)` | opens connections on first use |
 | `pool_options(&config)`, `connect_options(&config)` | the two halves, for a custom pool |
@@ -80,10 +80,11 @@ lists the new error variants.
 ## Shared platform Postgres
 
 PgBouncer in transaction mode drops the client's startup parameters, so on shared Postgres the session
-timeouts live on the owner role. The bootstrap owner `product_owner` gets them through
-`postInitApplicationSQL`, which CNPG runs only when it creates the cluster. On an existing cluster, or
-for any other tenant owner, have the owner run the statements on itself once over a direct connection to
-`postgres-cluster-rw`:
+timeouts live in PostgreSQL. The bootstrap owner `product_owner` gets them through
+`postInitApplicationSQL`, which CNPG runs only when it creates the cluster. On an existing cluster, have
+it run the statements on itself once over a direct connection to `postgres-cluster-rw`. A database of
+`deploy/platform/components/tenant-database` has two logins and takes `ALTER DATABASE ... SET` instead, as
+the component's README shows.
 
 ```bash
 psql "host=postgres-cluster-rw.postgres dbname=product user=product_owner sslmode=require" \
@@ -92,7 +93,7 @@ psql "host=postgres-cluster-rw.postgres dbname=product user=product_owner sslmod
   -c "ALTER ROLE product_owner SET idle_in_transaction_session_timeout = '60s'"
 ```
 
-Set `connectionLimit: 25` on the owner's `DatabaseRole`, as
+Set `connectionLimit: 25` on the owner's `DatabaseRole`, or on the `Database` when two logins share it, as
 `deploy/platform/components/tenant-database` does. The pooler takes at most 12 of
 them (`max_db_connections`), which leaves 13 direct connections for one worker pod, migrations and an
 operator.

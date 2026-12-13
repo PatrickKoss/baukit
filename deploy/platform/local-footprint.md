@@ -107,7 +107,7 @@ extra worker replica does: run a second worker only after lowering
 `<PREFIX>__DATABASE__MAX_CONNECTIONS` for the worker so that the worker pods
 together stay at 10. Five tenants at 25 (125), Keycloak's 12, CNPG's own
 connections and the 3 superuser slots fit under 150. Through the pooler the
-owner role's `ALTER ROLE ... SET` timeouts replace the API's startup options
+timeouts set in PostgreSQL replace the API's startup options
 (see "Timeouts through the pooler" in `postgres-cluster/README.md`). `deploy/platform/lint/test_postgres_tenant_isolation.py` reads these values from
 the manifests and fails when the budget no longer fits. The pooler pod is not in
 the August sample above.

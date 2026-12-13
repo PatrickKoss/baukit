@@ -5,8 +5,8 @@ metadata:
   namespace: shop
 type: Opaque
 data:
-  username: c2hvcA==
-  password: czI=
+  username: c2I=
+  password: c2Iy
 ---
 apiVersion: v1
 kind: Secret
@@ -15,5 +15,15 @@ metadata:
   namespace: news
 type: Opaque
 data:
-  username: bmV3cw==
-  password: bjI=
+  username: bmE=
+  password: bmEy
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: platform-db-fresh-owner
+  namespace: fresh
+type: Opaque
+data:
+  username: ZmE=
+  password: ZmEy

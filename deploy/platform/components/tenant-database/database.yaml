@@ -1,3 +1,4 @@
+# Owns the database and everything in it. Nobody logs in as this role.
 apiVersion: postgresql.cnpg.io/v1
 kind: DatabaseRole
 metadata:
@@ -13,21 +14,21 @@ spec:
   createrole: false
   databaseRoleReclaimPolicy: retain
 ---
-# The owner joins baukit_tenants and the role named like the database, so the cluster's pg_hba
-# admits it to that database and rejects it on every other one. connectionLimit caps the owner at 25
-# connections: 12 through the pooler (max_db_connections) and 13 direct ones for the worker,
-# migrations and LISTEN.
+# Two logins take turns, and the tenant's copy holds the one whose password expires last. Each joins
+# baukit_tenants and the role named like the database, so the cluster's pg_hba admits it to that
+# database and rejects it on every other one. The second password lives 3 hours longer, which moves
+# the two rotations further apart with every turn. README.md "Two logins" has the arithmetic.
 apiVersion: postgresql.cnpg.io/v1
 kind: DatabaseRole
 metadata:
-  name: product-owner
+  name: product-owner-a
   namespace: postgres
   annotations:
     baukit.dev/credentials-namespace: product
 spec:
   cluster:
     name: postgres-cluster
-  name: product_owner
+  name: product_owner_a
   login: true
   superuser: false
   createdb: false
@@ -43,6 +44,31 @@ spec:
     renewBefore: 168h
 ---
 apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: product-owner-b
+  namespace: postgres
+  annotations:
+    baukit.dev/credentials-namespace: product
+spec:
+  cluster:
+    name: postgres-cluster
+  name: product_owner_b
+  login: true
+  superuser: false
+  createdb: false
+  createrole: false
+  connectionLimit: 25
+  inRoles:
+    - baukit_tenants
+    - product
+  databaseRoleReclaimPolicy: retain
+  password:
+    mode: generate
+    duration: 723h
+    renewBefore: 168h
+---
+apiVersion: postgresql.cnpg.io/v1
 kind: Database
 metadata:
   name: product
@@ -51,5 +77,8 @@ spec:
   cluster:
     name: postgres-cluster
   name: product
-  owner: product_owner
+  owner: product
+  # Both logins together: 12 connections through the pooler (max_db_connections) and 13 direct ones
+  # for the worker, migrations and LISTEN.
+  connectionLimit: 25
   databaseReclaimPolicy: retain
