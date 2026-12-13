@@ -60,13 +60,40 @@ All policies use the Kyverno 1.20 CEL types (`ValidatingPolicy`, `ImageValidatin
 | `require-ingress-tls` | all Ingresses: every rule has a host listed under `spec.tls`; tenant Ingresses take no wildcard host | Deny |
 | `restrict-rbac-escalation` | Roles and ClusterRoles outside system namespaces: no `escalate`, `bind` or `impersonate`, no `nodes/proxy`; Roles in tenants also no `list` or `watch` on `secrets` | Deny |
 | `restrict-secret-list-rbac` | Roles and ClusterRoles outside tenants and system namespaces that `list` or `watch` `secrets` (cert-manager, CNPG, Traefik and other operators do) | Audit |
-| `deny-legacy-sa-token-secrets` | all Secrets of type `kubernetes.io/service-account-token` | Deny |
-| `block-ephemeral-containers` | Pods and `pods/ephemeralcontainers` in tenants labelled `baukit.dev/environment=production` | Deny |
+| `deny-legacy-sa-token-secrets` | all Secrets of type `kubernetes.io/service-account-token` | Deny, background off |
+| `block-ephemeral-containers` | Pods and `pods/ephemeralcontainers` in tenants labelled `baukit.dev/environment=production` | Deny, background off |
 | `require-workload-netpol` | tenant Pods: a NetworkPolicy other than `default-deny` and `allow-dns-egress` with ingress or egress rules selects the Pod | Audit |
 | `restrict-privileged-ports` | tenant Pods: no `containerPort` below 1024 | Deny |
 
 `ValidatingPolicy` has one `validationActions` list per policy, so "Audit everywhere, Deny in
 tenants" is two policies with complementary namespace selectors.
+
+## Background scanning
+
+Kyverno's reports controller scans existing objects for every policy with background scanning on and
+writes the result to PolicyReports. It needs `get`, `list` and `watch` on each kind the policy
+matches. Without them the policy still works at admission, but shows `READY=False` with
+`RBACPermissionsGranted=False`. `../kyverno/background-scan-rbac.yaml` grants the kinds the built-in
+`view` role leaves out. A policy that matches a new kind needs it there too, and
+`../lint/test_kyverno_background_scan.py` fails until it is.
+
+The reports controller may not read Secrets, so `deny-legacy-sa-token-secrets` runs at admission only.
+It denies every new or updated token Secret and does not report the ones that already exist. List them
+with:
+
+```bash
+kubectl get secrets --all-namespaces --field-selector type=kubernetes.io/service-account-token
+```
+
+`block-ephemeral-containers` runs at admission only as well. It matches the subresource
+`pods/ephemeralcontainers`, which Kubernetes can neither list nor watch. The API server accepts
+ephemeral containers only through that subresource, so admission sees each one that is added. A Pod
+keeps the ones it got before its namespace became a production tenant, until it is replaced. List
+every Pod that has one with:
+
+```bash
+kubectl get pods --all-namespaces -o jsonpath='{range .items[?(@.spec.ephemeralContainers)]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}'
+```
 
 ## Reliability policies
 

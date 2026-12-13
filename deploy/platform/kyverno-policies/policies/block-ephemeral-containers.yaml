@@ -7,12 +7,18 @@ metadata:
   annotations:
     policies.kyverno.io/title: Block ephemeral containers in production tenants
     policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      Admission denies every ephemeral container added to a production tenant Pod. Background scanning
+      is off, because Kyverno asks for get, list and watch on each matched resource and Kubernetes
+      cannot list or watch the `pods/ephemeralcontainers` subresource, so the policy would never be
+      ready. A Pod that got a debug container before its namespace became a production tenant gets no
+      report.
 spec:
   validationActions:
     - Deny
   evaluation:
     background:
-      enabled: true
+      enabled: false
   matchConstraints:
     resourceRules:
       - apiGroups: [""]

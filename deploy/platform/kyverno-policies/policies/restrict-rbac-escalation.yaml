@@ -28,7 +28,7 @@ spec:
           (object.metadata.name.startsWith("system:") ||
             object.metadata.name in ["cluster-admin", "admin", "edit", "view"]))
     - name: rules
-      expression: object.?rules.orValue([])
+      expression: "object.?rules.orValue(null) == null ? [] : object.rules"
     - name: escalating
       expression: >-
         variables.rules.filter(r, r.?verbs.orValue([]).exists(v, v in ["escalate", "bind", "impersonate"]))
