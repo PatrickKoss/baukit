@@ -10,13 +10,17 @@ use baukit_runtime::ShutdownToken;
 
 use serde_json::{Value, json};
 use sqlx::{PgPool, Row as _, postgres::PgPoolOptions};
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{Notify, Semaphore, mpsc};
 
 const WAIT_LIMIT: Duration = Duration::from_secs(15);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const SHORT_TIMEOUT: Duration = Duration::from_secs(1);
 const LONG_TIMEOUT: Duration = Duration::from_secs(60);
 const ORIGINAL_PAYLOAD: Value = Value::Null;
+/// The pool that the baukit-app chart gives a worker with a direct connection to a shared cluster.
+const CHART_WORKER_POOL: u32 = 5;
+const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
+const SHORT_LEASE: Duration = Duration::from_secs(3);
 
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
@@ -108,6 +112,111 @@ async fn timeout_drops_the_handler_transaction_before_recording_the_outcome()
 
     fixture.close().await;
     Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn default_concurrency_leaves_the_runner_a_connection_of_the_chart_pool()
+-> Result<(), Box<dyn Error>> {
+    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let container = baukit_test::start_postgres_with_migrations(migrations).await?;
+    let worker_pool = PgPoolOptions::new()
+        .max_connections(CHART_WORKER_POOL)
+        .acquire_timeout(ACQUIRE_TIMEOUT)
+        .connect(container.connection_url())
+        .await?;
+    let store = Arc::new(PostgresJobStore::new(worker_pool.clone()));
+    let config = WorkerConfig {
+        lease_duration: SHORT_LEASE,
+        ..WorkerConfig::default()
+    };
+    let concurrency = config.concurrency;
+    for _ in 0..concurrency {
+        store
+            .enqueue(NewJob::new("transaction.job", json!({}), 3))
+            .await?;
+    }
+    let (started, mut starts) = mpsc::channel(concurrency);
+    let shutdown = ShutdownToken::new(WAIT_LIMIT);
+    let handler = Arc::new(TransactionHandler {
+        pool: worker_pool.clone(),
+        started,
+        commit: Semaphore::new(0),
+    });
+    let runner = WorkerRunner::new(Arc::clone(&store), Arc::clone(&handler), config)?;
+    let task = tokio::spawn(runner.run(shutdown.clone()));
+
+    for _ in 0..concurrency {
+        tokio::time::timeout(WAIT_LIMIT, starts.recv())
+            .await?
+            .expect("every handler holds a transaction");
+    }
+    tokio::time::sleep(2 * SHORT_LEASE).await;
+    handler.commit.add_permits(concurrency);
+    let observer = PgPool::connect(container.connection_url()).await?;
+    tokio::time::timeout(WAIT_LIMIT, wait_until_no_job_is_open(&observer)).await??;
+    shutdown.trigger();
+    task.await??;
+
+    let outcomes: Vec<(String, i32)> =
+        sqlx::query_as("SELECT status, attempts FROM job_outbox ORDER BY id")
+            .fetch_all(&observer)
+            .await?;
+    assert_eq!(outcomes, vec![("succeeded".to_owned(), 1); concurrency]);
+
+    observer.close().await;
+    worker_pool.close().await;
+    drop(container);
+    Ok(())
+}
+
+async fn wait_until_no_job_is_open(pool: &PgPool) -> Result<(), sqlx::Error> {
+    loop {
+        let open: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM job_outbox WHERE status IN ('pending', 'running')",
+        )
+        .fetch_one(pool)
+        .await?;
+        if open == 0 {
+            return Ok(());
+        }
+        tokio::time::sleep(POLL_INTERVAL).await;
+    }
+}
+
+/// Holds one transaction from the start of the job until the test lets it commit.
+struct TransactionHandler {
+    pool: PgPool,
+    started: mpsc::Sender<()>,
+    commit: Semaphore,
+}
+
+impl JobHandler for TransactionHandler {
+    fn job_types(&self) -> &'static [&'static str] {
+        &["transaction.job"]
+    }
+
+    async fn handle(
+        &self,
+        _job: &ClaimedJob,
+        _cancellation: JobCancellation,
+    ) -> Result<(), JobError> {
+        let retryable = |error: &dyn std::fmt::Display| JobError::retryable(error.to_string());
+        let transaction = self.pool.begin().await.map_err(|error| retryable(&error))?;
+        self.started
+            .send(())
+            .await
+            .map_err(|error| retryable(&error))?;
+        self.commit
+            .acquire()
+            .await
+            .map_err(|error| retryable(&error))?
+            .forget();
+        transaction
+            .commit()
+            .await
+            .map_err(|error| retryable(&error))
+    }
 }
 
 struct LockingHandler {

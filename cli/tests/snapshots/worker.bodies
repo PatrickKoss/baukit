@@ -3660,7 +3660,7 @@ product = ProductConfig
 product.flags = FlagsConfig
 product.flags.ofrep_url = None
 product.worker = WorkerProductConfig
-product.worker.concurrency = 5
+product.worker.concurrency = 4
 product.worker.admin_token = None
 product.worker.job_timeout_seconds = 600
 product.worker.poll_interval_milliseconds = 250
@@ -4258,7 +4258,7 @@ spec:
       secretDelivery: files
       otlpEndpoint: http://otel-collector.observability.svc.cluster.local:4317
       overrides:
-        WORKER__CONCURRENCY: "5"
+        WORKER__CONCURRENCY: "4"
         WORKER__JOB_TIMEOUT_SECONDS: "600"
         WORKER__POLL_INTERVAL_MILLISECONDS: "250"
       existingSecretRefs:
@@ -4662,7 +4662,7 @@ config:
   overrides:
     # Assumes one ingress hop (Traefik) in front of the API.
     RATE_LIMIT__TRUSTED_PROXY_HOPS: 1
-    WORKER__CONCURRENCY: 5
+    WORKER__CONCURRENCY: 4
     WORKER__JOB_TIMEOUT_SECONDS: 600
     WORKER__POLL_INTERVAL_MILLISECONDS: 250
 
