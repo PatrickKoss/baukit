@@ -399,17 +399,18 @@ run_proof_mutants() {
   jar=$(tla2tools_jar)
   counted env TLA2TOOLS_JAR="$jar" python3 scripts/proof-mutants.py "$@"
 }
+no_browsers=/nonexistent
 # Mutate the lines changed since BAUKIT_GATE_BASE, or else the merge base with origin/main, when the
 # estimate from the last full run fits 60 seconds; otherwise defer to the nightly full run.
 step_mutants() { counted python3 scripts/mutants.py rust-diff ${BAUKIT_GATE_BASE:+--base "$BAUKIT_GATE_BASE"}; }
-step_ts_mutants() { counted python3 scripts/mutants.py ts-diff ${BAUKIT_GATE_BASE:+--base "$BAUKIT_GATE_BASE"}; }
+step_ts_mutants() { counted env PLAYWRIGHT_BROWSERS_PATH="$no_browsers" python3 scripts/mutants.py ts-diff ${BAUKIT_GATE_BASE:+--base "$BAUKIT_GATE_BASE"}; }
 # BAUKIT_MUTANTS_NIGHTLY_JOB runs the shard that today's date gives this job of the nightly matrix, and
 # BAUKIT_MUTANTS_SHARD one shard by number. With neither, every mutant runs.
 step_mutants_full() {
   counted python3 scripts/mutants.py rust-full ${BAUKIT_MUTANTS_NIGHTLY_JOB:+--nightly-job "$BAUKIT_MUTANTS_NIGHTLY_JOB"} \
     ${BAUKIT_MUTANTS_SHARD:+--shard "$BAUKIT_MUTANTS_SHARD"}
 }
-step_ts_mutants_full() { counted python3 scripts/mutants.py ts-full; }
+step_ts_mutants_full() { counted env PLAYWRIGHT_BROWSERS_PATH="$no_browsers" python3 scripts/mutants.py ts-full; }
 # Prints TLA2TOOLS_JAR, or installs the deploy/tools.toml pin and prints its path.
 tla2tools_jar() {
   if [ -n "${TLA2TOOLS_JAR:-}" ]; then
