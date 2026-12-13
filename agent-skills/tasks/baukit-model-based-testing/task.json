@@ -1,0 +1,64 @@
+{
+  "prompt": "`backend/crates/shop-domain/src/stock.rs` has no tests. Its bugs show up only after several calls in an unlucky order. Write the test that finds such a bug, whatever the order is.",
+  "flags": [
+    "--backend"
+  ],
+  "plant": [
+    {
+      "file": "backend/crates/shop-domain/src/lib.rs",
+      "find": "pub mod limits;",
+      "replace": "pub mod limits;\npub mod stock;"
+    }
+  ],
+  "checks": [
+    {
+      "run": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "backend/Cargo.toml",
+        "-p",
+        "shop-domain"
+      ],
+      "mutate": [
+        {
+          "file": "backend/crates/shop-domain/src/stock.rs",
+          "find": "        self.on_hand -= units;",
+          "replace": "        self.on_hand = self.on_hand.saturating_sub(1).max(self.reserved);"
+        }
+      ]
+    },
+    {
+      "run": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "backend/Cargo.toml",
+        "-p",
+        "shop-domain"
+      ],
+      "mutate": [
+        {
+          "file": "backend/crates/shop-domain/src/stock.rs",
+          "find": "if units > self.available()",
+          "replace": "if units > self.on_hand"
+        }
+      ]
+    },
+    {
+      "files": "backend/**/*.rs",
+      "has": [
+        "proptest!|StateMachineTest|TestRunner::new"
+      ]
+    }
+  ],
+  "solution": {
+    "edits": [
+      {
+        "file": "backend/crates/shop-domain/Cargo.toml",
+        "find": "uuid.workspace = true\n",
+        "replace": "uuid.workspace = true\n\n[dev-dependencies]\nproptest = \"1.12.0\"\n"
+      }
+    ]
+  }
+}

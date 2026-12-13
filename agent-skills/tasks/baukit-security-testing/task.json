@@ -1,0 +1,50 @@
+{
+  "prompt": "No test of `InMemoryItemRepository` notices when a customer reads, changes or deletes the item of another customer. Add it to the tests of the `shop-bin` library.",
+  "flags": [
+    "--backend"
+  ],
+  "checks": [
+    {
+      "run": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "backend/Cargo.toml",
+        "-p",
+        "shop-bin",
+        "--lib"
+      ],
+      "mutate": [
+        {
+          "file": "backend/crates/shop-bin/src/memory.rs",
+          "find": "            .get(&(owner_id.to_owned(), id))\n            .filter(|stored| !stored.deleted)",
+          "replace": "            .values()\n            .find(|stored| stored.item.id == id && !stored.deleted)"
+        }
+      ]
+    },
+    {
+      "run": [
+        "cargo",
+        "clippy",
+        "--manifest-path",
+        "backend/Cargo.toml",
+        "-p",
+        "shop-bin",
+        "--lib",
+        "--tests",
+        "--",
+        "-D",
+        "warnings"
+      ]
+    }
+  ],
+  "solution": {
+    "edits": [
+      {
+        "file": "backend/crates/shop-bin/src/memory.rs",
+        "find": "    #[tokio::test]\n    async fn pull_rejects_cursors_outside_the_counter()",
+        "replace": "    #[tokio::test]\n    async fn another_owner_cannot_read_change_or_delete_an_item()\n    -> Result<(), Box<dyn std::error::Error>> {\n        let repository = InMemoryItemRepository::new();\n        let item = repository\n            .create(Item::new(Uuid::now_v7(), OWNER, \"first\")?)\n            .await?;\n        let stranger = Item::new(item.id, \"stranger\", \"changed\")?;\n        assert_eq!(repository.get(\"stranger\", item.id).await?, None);\n        assert_eq!(repository.update(stranger).await?, None);\n        assert!(!repository.delete(\"stranger\", item.id).await?);\n        assert_eq!(repository.get(OWNER, item.id).await?, Some(item));\n        Ok(())\n    }\n\n    #[tokio::test]\n    async fn pull_rejects_cursors_outside_the_counter()"
+      }
+    ]
+  }
+}

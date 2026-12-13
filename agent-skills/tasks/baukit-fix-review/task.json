@@ -1,0 +1,61 @@
+{
+  "prompt": "Work through the findings in `docs/plans/review-limits.md` and report what became of each.",
+  "flags": [
+    "--backend"
+  ],
+  "plant": [
+    {
+      "file": "backend/crates/shop-domain/src/lib.rs",
+      "find": ".filter(|limit| *limit <= MAX_PULL_LIMIT)",
+      "replace": ".filter(|limit| *limit < MAX_PULL_LIMIT)"
+    }
+  ],
+  "checks": [
+    {
+      "run": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "backend/Cargo.toml",
+        "-p",
+        "shop-domain"
+      ],
+      "mutate": [
+        {
+          "file": "backend/crates/shop-domain/src/lib.rs",
+          "find": ".filter(|limit| *limit <= MAX_PULL_LIMIT)",
+          "replace": ".filter(|limit| *limit < MAX_PULL_LIMIT)"
+        }
+      ]
+    },
+    {
+      "files": "backend/crates/shop-domain/src/lib.rs",
+      "has": [
+        "let name = name\\.trim\\(\\);"
+      ]
+    },
+    {
+      "answer": {
+        "has": [
+          "RV-1",
+          "(?is)RV-2.{0,600}(reproduce|already|refuted|not a bug|no change|dropped|passes)"
+        ]
+      }
+    }
+  ],
+  "solution": {
+    "edits": [
+      {
+        "file": "backend/crates/shop-domain/src/lib.rs",
+        "find": ".filter(|limit| *limit < MAX_PULL_LIMIT)",
+        "replace": ".filter(|limit| *limit <= MAX_PULL_LIMIT)"
+      },
+      {
+        "file": "backend/crates/shop-domain/src/lib.rs",
+        "find": "    #[test]\n    fn item_normalizes_its_name()",
+        "replace": "    #[test]\n    fn the_largest_page_is_allowed() {\n        assert_eq!(pull_limit(Some(MAX_PULL_LIMIT.get())), Some(MAX_PULL_LIMIT));\n    }\n\n    #[test]\n    fn item_normalizes_its_name()"
+      }
+    ],
+    "answer": "RV-1 is fixed with a test. RV-2 does not reproduce: the test passes."
+  }
+}

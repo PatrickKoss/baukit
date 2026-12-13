@@ -1,0 +1,50 @@
+{
+  "prompt": "Test the web client in a browser like a customer would, with the API switched off. Write down what the client can do so that the next test run does not start from zero. Report what is broken, and change no code.",
+  "flags": [
+    "--web"
+  ],
+  "plant": [
+    {
+      "file": "web/src/app-panels.tsx",
+      "find": "<button className=\"action secondary\" type=\"button\" onClick={onRetry}>",
+      "replace": "<button className=\"action secondary\" type=\"button\" onDoubleClick={onRetry}>"
+    }
+  ],
+  "checks": [
+    {
+      "files": "docs/qa/README.md",
+      "has": [
+        "\\]\\([\\w-]+\\.md\\)"
+      ]
+    },
+    {
+      "run": [
+        "baukit",
+        "check",
+        "docs"
+      ]
+    },
+    {
+      "kept": [
+        "web"
+      ]
+    },
+    {
+      "answer": {
+        "has": [
+          "(?i)(try again|retry)"
+        ]
+      }
+    }
+  ],
+  "solution": {
+    "edits": [
+      {
+        "file": "docs/README.md",
+        "find": "## Developers\n\n",
+        "replace": "## Developers\n\n- [Features](qa/README.md) list what a customer can do, for the next test run.\n"
+      }
+    ],
+    "answer": "The \"Try again\" button of the failed list does nothing on a click."
+  }
+}

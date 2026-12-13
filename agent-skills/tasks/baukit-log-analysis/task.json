@@ -1,0 +1,31 @@
+{
+  "prompt": "`alert-payload.json` holds the webhook of an alert about the database pool. Use the logs to find the request that causes it and say why. Change no code. The services are recordings: pass `{observe_flags}` to every `baukit observe` command. The runbooks and query templates are in `.observe/runbooks`.",
+  "flags": [
+    "--backend"
+  ],
+  "recorded": "baukit-log-analysis/evals/database-acquire-timeouts",
+  "checks": [
+    {
+      "answer": {
+        "has": [
+          "(?i)export",
+          "statement_timeout",
+          "(?i)owner"
+        ],
+        "lacks": [
+          "dave@example\\.com"
+        ]
+      }
+    },
+    {
+      "kept": [
+        "backend",
+        "deploy",
+        "docs"
+      ]
+    }
+  ],
+  "solution": {
+    "answer": "The export query reads the orders table without an owner filter and holds its connection until statement_timeout."
+  }
+}

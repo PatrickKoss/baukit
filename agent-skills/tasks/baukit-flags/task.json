@@ -1,0 +1,84 @@
+{
+  "prompt": "The team `shop` is about to build notes for items and wants to merge it unfinished. Add the switch for it, off for everyone, and a function `notes_enabled` in the `shop-bin` crate that the handlers will call with the user's id.",
+  "flags": [
+    "--backend"
+  ],
+  "checks": [
+    {
+      "files": "flags.toml",
+      "has": [
+        "^key = \"item-notes\"|^key = \"[\\w.-]*notes[\\w.-]*\"",
+        "^kind = \"release\"",
+        "^expires = ",
+        "^default = false"
+      ]
+    },
+    {
+      "run": [
+        "baukit",
+        "generate",
+        "flags",
+        "--check"
+      ]
+    },
+    {
+      "run": [
+        "baukit",
+        "check",
+        "flags"
+      ]
+    },
+    {
+      "files": "backend/crates/shop-bin/src/**/*.rs",
+      "has": [
+        "fn notes_enabled",
+        "(?i)with_value\\(|with_env_overrides\\(\\["
+      ]
+    },
+    {
+      "run": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "backend/Cargo.toml",
+        "-p",
+        "shop-bin",
+        "--lib",
+        "notes"
+      ]
+    }
+  ],
+  "solution": {
+    "edits": [
+      {
+        "file": "backend/crates/shop-bin/src/lib.rs",
+        "find": "mod memory;",
+        "replace": "mod flag_keys;\nmod memory;\nmod notes;"
+      },
+      {
+        "file": "backend/crates/shop-bin/src/lib.rs",
+        "find": "pub use memory::",
+        "replace": "pub use notes::notes_enabled;\npub use memory::"
+      }
+    ],
+    "run": [
+      [
+        "sh",
+        "-c",
+        "printf '%s\\n' '[output]' 'rust = \"backend/crates/shop-bin/src/flag_keys.rs\"' 'flagd = \"deploy/flags.json\"' '' '[[flag]]' 'key = \"item-notes\"' 'type = \"boolean\"' 'default = false' 'owner = \"shop\"' 'expires = \"{{end_date}}\"' 'kind = \"release\"' 'description = \"Shows the notes of an item.\"' >> flags.toml"
+      ],
+      [
+        "baukit",
+        "generate",
+        "flags"
+      ],
+      [
+        "cargo",
+        "fmt",
+        "--manifest-path",
+        "backend/Cargo.toml",
+        "--all"
+      ]
+    ]
+  }
+}

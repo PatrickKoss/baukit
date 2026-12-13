@@ -1,0 +1,37 @@
+{
+  "prompt": "Start a new product called `parcels` in this folder: a Rust API and a web client, no app for phones, and the strict checks from the first day. Take the baukit crates from the checkout in `{{rust}}`.",
+  "flags": [],
+  "checks": [
+    {
+      "files": "parcels/baukit.toml",
+      "has": [
+        "^profile = \"strict\"",
+        "^backend = true",
+        "^web = true",
+        "^mobile = false"
+      ]
+    },
+    {
+      "run": [
+        "baukit",
+        "doctor"
+      ],
+      "cwd": "parcels"
+    }
+  ],
+  "solution": {
+    "run": [
+      [
+        "baukit",
+        "new",
+        "parcels",
+        "--backend",
+        "--web",
+        "--quality",
+        "strict",
+        "--baukit-path",
+        "{{rust}}"
+      ]
+    ]
+  }
+}

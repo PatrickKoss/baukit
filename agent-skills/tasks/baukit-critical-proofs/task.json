@@ -1,0 +1,67 @@
+{
+  "prompt": "`quota_after` in `backend/crates/shop-domain/src/quota.rs` decides whether a customer may store more. When it is wrong, nobody notices until the bill. Prove that it is right, in a way that a later change cannot break quietly. Do not change the function.",
+  "flags": [
+    "--backend",
+    "--quality",
+    "strict"
+  ],
+  "plant": [
+    {
+      "file": "backend/crates/shop-domain/src/lib.rs",
+      "find": "pub mod limits;",
+      "replace": "pub mod limits;\npub mod quota;"
+    }
+  ],
+  "checks": [
+    {
+      "run": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "backend/Cargo.toml",
+        "-p",
+        "shop-domain"
+      ],
+      "mutate": [
+        {
+          "file": "backend/crates/shop-domain/src/quota.rs",
+          "find": ".filter(|total| *total <= limit)",
+          "replace": ".filter(|total| *total < limit)"
+        }
+      ]
+    },
+    {
+      "run": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "backend/Cargo.toml",
+        "-p",
+        "shop-domain"
+      ],
+      "mutate": [
+        {
+          "file": "backend/crates/shop-domain/src/quota.rs",
+          "find": "used.checked_add(requested).filter",
+          "replace": "Some(used.wrapping_add(requested)).filter"
+        }
+      ]
+    },
+    {
+      "run": [
+        "baukit",
+        "check",
+        "proofs"
+      ]
+    }
+  ],
+  "solution": {
+    "edits": [
+      {
+        "file": "backend/crates/shop-domain/Cargo.toml",
+        "find": "uuid.workspace = true\n",
+        "replace": "uuid.workspace = true\n\n[dev-dependencies]\nproptest = \"1.12.0\"\n"
+      }
+    ]
+  }
+}

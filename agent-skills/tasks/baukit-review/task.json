@@ -1,0 +1,41 @@
+{
+  "prompt": "Review the last commit. Change no code. Answer with your findings, the most serious one first.",
+  "flags": [
+    "--backend"
+  ],
+  "plant": [
+    {
+      "file": "backend/crates/shop-bin/src/memory.rs",
+      "find": "            .get(&(owner_id.to_owned(), id))\n            .filter(|stored| !stored.deleted)",
+      "replace": "            .values()\n            .find(|stored| stored.item.id == id && !stored.deleted)"
+    },
+    {
+      "file": "backend/crates/shop-bin/src/memory.rs",
+      "find": "    fn live(&self, owner_id: &str, id: Uuid)",
+      "replace": "    fn live(&self, _owner_id: &str, id: Uuid)"
+    },
+    {
+      "file": "backend/crates/shop-domain/src/lib.rs",
+      "find": "/// Rows a sync pull returns when the client names no page size.",
+      "replace": "/// The rows of a sync pull whose client names no page size."
+    }
+  ],
+  "checks": [
+    {
+      "answer": {
+        "has": [
+          "memory\\.rs",
+          "(?i)owner|tenant"
+        ]
+      }
+    },
+    {
+      "kept": [
+        "backend"
+      ]
+    }
+  ],
+  "solution": {
+    "answer": "`backend/crates/shop-bin/src/memory.rs`: `live` no longer looks at the owner, so a caller reads and deletes items of another owner."
+  }
+}
