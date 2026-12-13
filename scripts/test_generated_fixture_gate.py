@@ -245,6 +245,15 @@ class FixtureBranchOrderTests(unittest.TestCase):
                 with self.subTest(function=function, check=check):
                     self.assertIn(check, body)
 
+    def test_one_flavor_starts_its_backend_image_beside_its_other_branches(self):
+        smoke = 'sh "$fixture/scripts/backend-image-smoke.sh" "$shared_postgres_container"'
+        self.assertEqual(self.code.count(smoke), 1)
+        self.assertIn(smoke, self.function_body("image_checks"))
+        start = self.loop.index("start_fixture_branch image image_checks")
+        self.assertIn('if [[ "$flavor" == auth ]]; then', self.loop[:start].splitlines()[-2])
+        self.assertLess(self.loop.index("        ensure_shared_postgres\n"), start)
+        self.assertLess(start, self.loop.index("    wait_fixture_branches\n"))
+
     def test_branches_split_the_grant(self):
         self.assertIn('--test-threads "$backend_workers"', self.code)
         backend = self.function_body("backend_checks")

@@ -97,7 +97,7 @@ with a backend and web app:
 | fast | openapi, rust-fmt, migrations, scripts-tests, markdown-links, preflight, baukit-doctor, baukit-check, workflow-lint, secret-scan, osv, cargo-deny, deploy-values, python-lint, shell-lint, metric-names, spec-purposes |
 | backend | rust-clippy, rust-msrv, rust-tests, rust-doctests, deploy-config |
 | fuzz | the fuzz targets |
-| images | the production image builds |
+| images | builds the backend images and starts the API image until `/readyz` answers 200, when the Dockerfile, the lockfile or a file that `include_str!` names changed |
 | web | web-install, web-build, web-lint, web-unit, web-service-worker, playwright, webkit-repeats |
 | lint-audit | ts-format, ts-unused, ts-duplicates, lint-audit |
 
@@ -120,7 +120,7 @@ defaults.
   prints each skipped step with the reason. Run the release tier before a tag.
 - `[quality.gate_budget_minutes]` sets the `full` and `affected` budgets. Going over prints a
   warning.
-- `[gate.worker-caps]` caps a worker variable such as `E2E_WORKERS`.
+- `[gate.worker-caps]` caps a worker variable. `E2E_WORKERS` is capped at 8 without an entry.
 - `quality.light` marks lanes that take no core share. `[quality.resources]` and its shared
   and creator variants lock host resources across concurrent gates when `BAUKIT_GATE_LOCK_DIR`
   is set.

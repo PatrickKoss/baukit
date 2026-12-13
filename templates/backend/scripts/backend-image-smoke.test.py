@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""Runs backend-image-smoke.sh in a scratch product against a fake Docker client."""
+
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+SCRIPTS = Path(__file__).resolve().parent
+COPIED = ["backend-image-smoke.sh", "docker.sh"]
+DOCKERFILE = """\
+FROM rust AS build
+RUN cargo build
+FROM scratch AS api
+ENTRYPOINT ["/app/api"]
+FROM scratch AS migrate
+ENTRYPOINT ["/app/migrate"]
+FROM scratch AS api-smoke
+ENTRYPOINT ["/app/api"]
+"""
+FAKE_DOCKER = """\
+#!/bin/sh
+echo "$*" >>"$FAKE/calls"
+case $1 in
+  build)
+    for context; do :; done
+    rm -rf "$FAKE/context"
+    [ "$context" = . ] || cp -R "$context" "$FAKE/context"
+    while [ "$#" -gt 0 ]; do
+      case $1 in
+        --iidfile) echo "id-$stage" >"$2" ;;
+        --target) stage=$2 ;;
+      esac
+      shift
+    done
+    ;;
+  run)
+    [ "$2" = --name ] || exit 64
+    echo "$3" >>"$FAKE/started"
+    while [ "$#" -gt 0 ]; do
+      [ "$1" != --env-file ] || cp "$2" "$FAKE/env"
+      shift
+    done
+    ! grep -q -- -migrate "$FAKE/started" || [ ! -f "$FAKE/migrate-fails" ] || exit 1
+    ;;
+  exec)
+    case "$*" in
+      *psql*DROP*) echo dropped >>"$FAKE/dropped" ;;
+      *psql*) cat >"$FAKE/sql" ;;
+      *readyz*) [ -f "$FAKE/ready" ] ;;
+    esac
+    ;;
+  inspect) if [ -f "$FAKE/stopped" ]; then echo false; else echo true; fi ;;
+  logs) echo "log of $2" ;;
+  rm) shift; echo "$*" >"$FAKE/removed" ;;
+esac
+"""
+
+
+class BackendImageSmokeTest(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name) / "product"
+        self.fake = Path(directory.name) / "fake"
+        (self.root / "scripts").mkdir(parents=True)
+        (self.root / "backend").mkdir()
+        self.fake.mkdir()
+        for name in COPIED:
+            shutil.copy2(SCRIPTS / name, self.root / "scripts" / name)
+        for name in ("baukit.toml", "compose.yaml"):
+            shutil.copy2(SCRIPTS.parent / name, self.root / name)
+        manifest = (self.root / "baukit.toml").read_text(encoding="utf-8")
+        self.write("baukit.toml", manifest.replace('source = "path"', 'source = "tag"'))
+        self.write("backend/Dockerfile", DOCKERFILE)
+        self.command("docker", FAKE_DOCKER)
+        self.command("sleep", "#!/bin/sh\n")
+        (self.fake / "ready").touch()
+
+    def write(self, relative: str, text: str) -> None:
+        (self.root / relative).write_text(text, encoding="utf-8")
+
+    def command(self, name: str, text: str) -> None:
+        path = self.fake / name
+        path.write_text(text, encoding="utf-8")
+        path.chmod(0o755)
+
+    def recorded(self, name: str) -> str:
+        path = self.fake / name
+        return path.read_text(encoding="utf-8") if path.exists() else ""
+
+    def smoke(self) -> subprocess.CompletedProcess[str]:
+        result = subprocess.run(
+            ["sh", "scripts/backend-image-smoke.sh", "test-postgres"],
+            cwd=self.root,
+            env={
+                **os.environ,
+                "PATH": f"{self.fake}{os.pathsep}{os.environ['PATH']}",
+                "FAKE": str(self.fake),
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        started = set(self.recorded("started").split())
+        self.assertLessEqual(started, set(self.recorded("removed").split()))
+        self.assertTrue(self.recorded("dropped"))
+        return result
+
+    def backend_runs(self) -> list[str]:
+        calls = self.recorded("calls").splitlines()
+        return [call for call in calls if call.startswith("run ") and " id-" in call]
+
+    def test_migrates_then_starts_the_api_image_until_it_is_ready(self) -> None:
+        result = self.smoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("the api image answers /readyz; built api migrate", result.stdout)
+        migrate, api = self.backend_runs()
+        self.assertTrue(migrate.endswith(" id-migrate"), migrate)
+        self.assertTrue(api.endswith(" id-api"), api)
+        for call in (migrate, api):
+            self.assertIn("--network container:test-postgres", call)
+            self.assertIn("--read-only", call)
+            self.assertIn("--cap-drop ALL", call)
+
+    def test_the_product_settings_reach_the_images(self) -> None:
+        self.write("backend/image-smoke.env", "PRODUCT_SETTING=1\n")
+        self.assertEqual(self.smoke().returncode, 0)
+        self.assertIn("__DATABASE__URL=postgres://image_smoke_", self.recorded("env"))
+        self.assertIn("PRODUCT_SETTING=1\n", self.recorded("env"))
+
+    def test_builds_share_the_cargo_cache_of_this_checkout_only(self) -> None:
+        self.assertEqual(self.smoke().returncode, 0)
+        with (self.root / "baukit.toml").open("rb") as source:
+            app = tomllib.load(source)["app"]["name"]
+        checkout = hashlib.sha256(str(self.root.resolve()).encode()).hexdigest()[:12]
+        builds = [c for c in self.recorded("calls").splitlines() if c.startswith("build ")]
+        self.assertEqual(len(builds), 2)
+        for build in builds:
+            self.assertIn(f"CARGO_TARGET_CACHE_PREFIX={app}-{checkout} ", build)
+            self.assertIn("--build-arg BACKEND_CONTEXT=backend ", build)
+            self.assertNotIn("BAUKIT_CONTEXT", build)
+
+    def test_a_baukit_checkout_and_the_build_inputs_join_the_context(self) -> None:
+        self.write(
+            "baukit.toml",
+            '[dependencies.baukit]\nsource = "path"\npath = "../baukit"\n'
+            '[backend.image]\nbuild_inputs = [{ source = "content", destination = "/content" }]\n',
+        )
+        for path in ("../baukit/Cargo.toml", "content/nested/input.txt", "limits.json"):
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            self.write(path, path)
+        for target in ("../baukit/target", "backend/target"):
+            (self.root / target).mkdir()
+        result = self.smoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        context = self.fake / "context"
+        self.assertEqual(
+            {str(p.relative_to(context)) for p in context.rglob("*") if p.is_file()},
+            {
+                "backend/Dockerfile",
+                "baukit/Cargo.toml",
+                "content/nested/input.txt",
+                "limits.json",
+            },
+        )
+        self.assertIn("--build-arg BAUKIT_CONTEXT=baukit ", self.recorded("calls"))
+        self.assertIn("--build-arg BAUKIT_DESTINATION=../baukit ", self.recorded("calls"))
+        self.assertFalse(list(context.rglob("target")))
+
+    def test_a_failed_migration_stops_before_the_api(self) -> None:
+        (self.fake / "migrate-fails").touch()
+        result = self.smoke()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("the migrate image failed", result.stderr)
+        self.assertEqual(len(self.backend_runs()), 1)
+
+    def test_an_api_that_stops_fails_with_its_log(self) -> None:
+        (self.fake / "ready").unlink()
+        (self.fake / "stopped").touch()
+        result = self.smoke()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("stopped before /readyz answered 200", result.stderr)
+        self.assertIn("log of ", result.stderr)
+
+    def test_an_api_that_never_becomes_ready_fails(self) -> None:
+        (self.fake / "ready").unlink()
+        result = self.smoke()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("/readyz did not answer 200 in time", result.stderr)
+
+    def test_a_dockerfile_without_a_process_fails_instead_of_passing_empty(self) -> None:
+        self.write("backend/Dockerfile", "FROM scratch AS build\n")
+        result = self.smoke()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no stage that starts", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

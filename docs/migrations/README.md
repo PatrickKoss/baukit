@@ -17,6 +17,9 @@ crates and packages your product uses.
    See [withheld-suite-events.md](withheld-suite-events.md).
 5. `baukit policy check` fails for a database, volume or bucket without a backup. Add the backup, or say
    in an annotation why the data needs none. See [backup-check.md](backup-check.md).
+6. A release checks its pinned images in the registry before it commits them, and the strict gate starts
+   the backend image when one of its inputs changed. Generate the Dockerfiles again and release once
+   before the first promotion. See [release-check-and-image-start.md](release-check-and-image-start.md).
 
 ## Upgrading 0.44 to the next release
 

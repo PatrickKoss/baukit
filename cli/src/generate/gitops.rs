@@ -16,6 +16,7 @@ const RELEASE_FILES: &[&str] = &[
     ".github/workflows/promote.yml",
     "scripts/release.sh",
     "scripts/promote.sh",
+    "scripts/check-release.sh",
     "scripts/image-signing.sh",
     "scripts/gitops-git.sh",
     "scripts/gitops-pins.py",

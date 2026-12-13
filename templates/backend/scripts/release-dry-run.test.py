@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Runs release.sh and promote.sh with --dry-run in a scratch clone of the GitOps files."""
 
+import os
 import shutil
 import subprocess
 import sys
@@ -102,6 +103,7 @@ class ReleaseDryRunTest(unittest.TestCase):
         self.assertIn("--type openvex", release.stderr)
         self.assert_provenance(release.stderr)
         self.assertIn("trivy image", release.stderr)
+        self.assert_release_check(release.stderr, "testing")
         self.assertEqual(git(self.root, "status", "--porcelain"), "")
 
         refused = self.script("promote.sh", "0" * 12)
@@ -110,6 +112,7 @@ class ReleaseDryRunTest(unittest.TestCase):
         promote = self.script("promote.sh", source)
         self.assertEqual(promote.returncode, 0, promote.stderr)
         self.assertIn("cosign verify", promote.stderr)
+        self.assert_release_check(promote.stderr, "production")
         self.assertEqual(tag(self.root, PRODUCTION), source)
         self.assertIn("promote", git(self.root, "log", "-1", "--format=%s"))
 
@@ -136,6 +139,50 @@ class ReleaseDryRunTest(unittest.TestCase):
         promote = self.script("promote.sh")
         self.assertEqual(promote.returncode, 0, promote.stderr)
         self.assertEqual(pins(self.root, PRODUCTION), pins(self.root, TESTING))
+
+    def assert_release_check(self, stderr: str, overlay: str) -> None:
+        check = f"+ bash {self.root}/scripts/check-release.sh --overlay {overlay}"
+        self.assertIn(check, stderr.splitlines())
+
+    def stub(self, directory: Path, name: str, body: str) -> None:
+        path = directory / name
+        path.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+        path.chmod(0o755)
+
+    def test_a_failed_release_check_restores_the_testing_pins(self) -> None:
+        for path in (self.root / "deploy/gitops").rglob("*.enc.yaml"):
+            text = path.read_text(encoding="utf-8")
+            path.write_text(f"{text}sops:\n  mac: ENC[stub]\n", encoding="utf-8")
+        (self.root / "deploy/cosign.pub").write_text("stub\n", encoding="utf-8")
+        checker = self.root / "scripts/check-release.sh"
+        checker.write_text('echo "refused $*" >&2\nexit 1\n', encoding="utf-8")
+        self.commit("a release check that refuses")
+        before = git(self.root, "rev-parse", "HEAD")
+        with tempfile.TemporaryDirectory() as temporary:
+            commands = Path(temporary)
+            for name in ("cargo", "cosign", "trivy"):
+                self.stub(commands, name, "exit 0")
+            digest = "sha256:" + "a" * 64
+            self.stub(commands, "docker", f'[ "$2" != imagetools ] || echo {digest}')
+            release = subprocess.run(
+                ["bash", str(self.root / "scripts/release.sh")],
+                cwd=self.root,
+                env={
+                    **os.environ,
+                    "PATH": f"{commands}{os.pathsep}{os.environ['PATH']}",
+                    "COSIGN_PRIVATE_KEY": "stub",
+                    "COSIGN_PASSWORD": "",
+                    "REGISTRY_TOKEN": "",
+                    "LAB_REGISTRY_TOKEN": "",
+                },
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(release.returncode, 1, release.stderr)
+        self.assertIn("refused --overlay testing", release.stderr)
+        self.assertEqual(git(self.root, "rev-parse", "HEAD"), before)
+        self.assertEqual(git(self.root, "status", "--porcelain"), "")
 
     def assert_provenance(self, stderr: str) -> None:
         builds = len([line for line in stderr.splitlines() if " buildx build " in line])

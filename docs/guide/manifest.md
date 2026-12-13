@@ -39,7 +39,7 @@ full = 10
 affected = 5
 
 [quality.affected]
-"backend/crates/**" = ["backend", "fuzz", "images"]
+"backend/crates/**" = ["backend", "fuzz"]
 "web/src/**" = ["web"]
 "docs/**" = []
 
@@ -310,7 +310,7 @@ past the cores they were granted, from Gradle daemons, emulators and cluster con
 ### `[gate.worker-caps]`
 
 Caps one worker variable the strict gate exports. The gate uses the smaller of its share and the
-cap. The keys are `BAUKIT_GATE_WORKERS`, `CARGO_BUILD_JOBS`, `NEXTEST_TEST_THREADS`,
+cap. `E2E_WORKERS` is capped at 8 without an entry, and an entry replaces that cap. The keys are `BAUKIT_GATE_WORKERS`, `CARGO_BUILD_JOBS`, `NEXTEST_TEST_THREADS`,
 `RUST_TEST_THREADS`, `VITEST_MAX_WORKERS`, `E2E_WORKERS`, `BAUKIT_QA_GRADLE_WORKERS` and
 `BAUKIT_QA_NATIVE_JOBS`. Values are integers of at least 1. Reading the manifest fails on an
 unknown key.

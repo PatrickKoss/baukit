@@ -13,7 +13,7 @@ use super::{
 const DEFAULT_RELEASE: &str = "product";
 const DEFAULT_NAMESPACE: &str = "product";
 /// A product release pins every image by digest; values files carry placeholder tags.
-const RELEASE_DIGEST: &str =
+pub const RELEASE_DIGEST: &str =
     "@sha256:0000000000000000000000000000000000000000000000000000000000000000";
 const POD_SPEC_POINTERS: [&str; 3] = [
     "/spec",

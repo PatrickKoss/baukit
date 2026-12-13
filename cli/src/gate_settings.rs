@@ -116,9 +116,8 @@ pub fn default_affected(capabilities: &Capabilities) -> BTreeMap<String, Vec<Str
         add(document, &[]);
     }
     if capabilities.components.backend() {
-        // backend/fuzz path-depends on the crates, and the image builds them from source.
-        add("backend/crates/**", &["backend", "fuzz", "images"]);
-        add("backend/Cargo.toml", &["backend", "fuzz", "images"]);
+        add("backend/crates/**", &["backend", "fuzz"]);
+        add("backend/Cargo.toml", &["backend", "fuzz"]);
         add("backend/Dockerfile", &["images"]);
         add("deploy/**", &[DEPLOY_VALUES_STEP, DEPLOY_CONFIG_STEP]);
     }
@@ -661,10 +660,7 @@ mod tests {
     #[test]
     fn default_table_follows_capabilities() {
         let backend_only = default_affected(&capabilities(true, false, false));
-        assert_eq!(
-            backend_only["backend/crates/**"],
-            ["backend", "fuzz", "images"]
-        );
+        assert_eq!(backend_only["backend/crates/**"], ["backend", "fuzz"]);
         assert_eq!(
             backend_only["deploy/**"],
             ["deploy-values", "deploy-config"]
