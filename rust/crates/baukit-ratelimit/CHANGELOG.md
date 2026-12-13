@@ -4,6 +4,8 @@ All notable changes to `baukit-ratelimit` are documented here.
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-13
+
 ### Added
 
 - `rediss://` and `rediss+sentinel://` URLs connect over TLS. In Sentinel mode TLS covers the

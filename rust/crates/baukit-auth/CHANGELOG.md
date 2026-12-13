@@ -8,6 +8,9 @@ All notable changes to `baukit-auth` are documented here.
 - `purges` lists the purges of `api_tokens` and, with `browser-session`, of `baukit_auth_browser_sessions` for the maintenance run.
 - Fix: failed OIDC discovery no longer blocks the next call. The browser session exchanges tokens over its own client with its own circuit breaker, and so does the verifier when it fetches the signing keys. Before, discovery that failed several times and then succeeded opened the shared breaker, and sign-in answered 503 for about 30 seconds.
 - A rate-limited browser session request rounds `Retry-After` up to whole seconds. Before, it rounded down, so a client came back too early.
+
+## [0.45.0] - 2026-12-13
+
 - Breaking: managed data keys seal the browser sessions. `BrowserSessionConfig::new` loses its `cipher`, `BrowserSessionState::discover` takes the `ManagedKeys` of the session ring, and `BrowserSessionRows` seals the rows again during a rotation. Three new reference migrations add the ring, the foreign key to the data key and its index. Sessions from before end. See `docs/migrations/managed-data-keys.md`.
 - A rotated or revoked session drops its tokens. Before, the row kept them until the purge.
 - Breaking: `BrowserSessionConfig::with_client_auth(ClientAuth)` replaces `with_client_secret`. `with_client_secret` sent HTTP Basic, which is `client_secret_basic`. Discovery fails with the new `IdpDiscoveryError::ClientAuth` when the IdP does not list the method. `browser-session` enables `client-auth`. See `docs/migrations/oauth-client-auth.md`.

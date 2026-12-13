@@ -155,7 +155,7 @@ impl TicketSource for ScriptedTickets {
     }
 }
 
-struct FailingCredits;
+struct FailingCredits(CreditsError);
 impl Credits for FailingCredits {
     async fn reserve(&self, _: &str, _: u64, _: &str) -> Result<CreditHold, CreditsError> {
         Err(CreditsError::Unavailable)
@@ -167,7 +167,7 @@ impl Credits for FailingCredits {
         Err(CreditsError::Unavailable)
     }
     async fn balance(&self, _: &str) -> Result<CreditBalance, CreditsError> {
-        Err(CreditsError::Unavailable)
+        Err(self.0.clone())
     }
 }
 
@@ -178,6 +178,10 @@ type HubPlan = HubAccountPlan<
 >;
 
 fn hub_plan(tickets: Arc<ScriptedTickets>) -> HubPlan {
+    hub_plan_with_credits(tickets, CreditsError::Unavailable)
+}
+
+fn hub_plan_with_credits(tickets: Arc<ScriptedTickets>, credits: CreditsError) -> HubPlan {
     let fixture: Fixture = serde_json::from_str(TICKETS).expect("fixture");
     let verifier =
         TicketVerifier::with_source(fixture.issuer, PRODUCT.into(), Arc::new(StaticKeys))
@@ -186,7 +190,7 @@ fn hub_plan(tickets: Arc<ScriptedTickets>) -> HubPlan {
         PRODUCT.into(),
         VerifiedTicketSource::new(tickets, verifier),
         Arc::new(InMemoryEntitlementCache::default()),
-        Arc::new(FailingCredits),
+        Arc::new(FailingCredits(credits)),
         PLANS_URL,
     )
     .expect("plan")
@@ -342,6 +346,24 @@ async fn hub_refresh_rejects_bad_tickets_as_unavailable() {
     );
 }
 
+#[tokio::test]
+async fn an_account_the_hub_does_not_serve_has_an_empty_wallet() {
+    for refusal in [CreditsError::SubjectNotFound, CreditsError::AccountInactive] {
+        let plan = hub_plan_with_credits(Arc::default(), refusal);
+        let balance = plan.credits(SUBJECT).await.expect("balance");
+        assert_eq!((balance.total, balance.revision), (0, 0));
+        assert_eq!(balance.suite_subject, SUBJECT);
+        assert_eq!(balance.wallet, PRODUCT);
+    }
+    for failure in [CreditsError::Unavailable, CreditsError::WalletUnknown] {
+        let plan = hub_plan_with_credits(Arc::default(), failure);
+        assert_eq!(
+            plan.credits(SUBJECT).await,
+            Err(PlanError::CreditsUnavailable)
+        );
+    }
+}
+
 #[test]
 fn hub_plan_needs_an_http_plans_url_and_a_product() {
     let fixture: Fixture = serde_json::from_str(TICKETS).expect("fixture");
@@ -359,7 +381,7 @@ fn hub_plan_needs_an_http_plans_url_and_a_product() {
                 product.into(),
                 source.clone(),
                 Arc::new(InMemoryEntitlementCache::default()),
-                Arc::new(FailingCredits),
+                Arc::new(FailingCredits(CreditsError::Unavailable)),
                 url,
             )
             .is_err()

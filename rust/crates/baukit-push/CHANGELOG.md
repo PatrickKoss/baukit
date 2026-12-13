@@ -7,6 +7,8 @@ All notable changes to `baukit-push` are documented here.
 - `models/SendOnce` checks delivery claims. `tests/send_once_trace.rs` writes its traces behind the `trace-validation` feature, which no production build needs.
 - `purges` lists the purges of `push_delivery_claims` and `push_pending_receipts` for the maintenance run.
 
+## [0.45.0] - 2026-12-13
+
 ## [0.44.0] - 2026-12-12
 
 ## [0.43.2] - 2026-12-12

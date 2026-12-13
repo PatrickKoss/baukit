@@ -1,0 +1,38 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: ClusterResource
+metadata:
+  name: postgres
+spec:
+  crds:
+  - crds/databaserole.yaml
+  resources:
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: web-direct-client-cert
+      namespace: postgres
+    type: kubernetes.io/tls
+    data:
+      tls.crt: d2My
+      tls.key: d2sy
+      ca.crt: Y2E=
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: news-direct-client-cert
+      namespace: postgres
+    type: kubernetes.io/tls
+    data:
+      tls.crt: bmMy
+      tls.key: bmsy
+      ca.crt: Y2E=
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: stray-direct-client-cert
+      namespace: postgres
+    type: kubernetes.io/tls
+    data:
+      tls.crt: c2My
+      tls.key: c2sy
+      ca.crt: Y2E=

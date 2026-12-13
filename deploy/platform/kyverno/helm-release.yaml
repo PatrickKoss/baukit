@@ -101,8 +101,8 @@ spec:
         enabled: true
         namespace: kyverno
     admissionController:
-      # The working set sits near 400 MiB because Kyverno sets GOMEMLIMIT to 0.9 of the limit and
-      # the GC lets the heap grow to it. The live heap is 175 MiB, two thirds compiled policies.
+      # The GC lets the heap grow to GOMEMLIMIT, so the working set sits near the ratio below. The live
+      # heap is 175 MiB, two thirds compiled policies.
       priorityClassName: platform-critical
       replicas: 1
       podDisruptionBudget:
@@ -125,6 +125,11 @@ spec:
           tag: "v1.20.0@sha256:9de49c5416ea536f00a205527197ac048abdf32c5a75d633cd9afff8928f359d"
         extraArgs:
           webhookTimeout: "5"
+          autoMemLimitRatio: "0.8"
+        # https://pkg.go.dev/runtime#hdr-Environment_Variables
+        extraEnvVars:
+          - name: GODEBUG
+            value: memprofilerate=0
         resources:
           requests:
             cpu: 50m
@@ -163,10 +168,15 @@ spec:
           memory: 128Mi
     reportsController:
       # Background scans recompile each ValidatingPolicy and its exceptions per scanned resource,
-      # so memory tracks scan churn, not cached objects. Kyverno sets GOMEMLIMIT to 0.9 of the
-      # limit; at 144Mi the GC thrashed and the pod was OOMKilled. The e2e peak is 141Mi.
+      # so memory tracks scan churn, not cached objects. Go's heap profiler kept a table of every
+      # allocating call stack, which grew to 80 MiB in 11 hours until the pod was OOMKilled.
       image:
         tag: "v1.20.0@sha256:f54e3cc106fadb1a615d0ec11c42f741f51d3580a5f70dfbe7bd7ec58864ef03"
+      extraArgs:
+        autoMemLimitRatio: "0.8"
+      extraEnvVars:
+        - name: GODEBUG
+          value: memprofilerate=0
       replicas: 1
       podDisruptionBudget:
         enabled: true

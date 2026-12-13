@@ -23,6 +23,15 @@
 {{- else if include "baukit-app.postgresDirect" . -}}
 {{- $entries = append $entries (dict "name" "DATABASE__URL" "secret" $direct.name "key" $direct.key) -}}
 {{- end -}}
+{{- with include "baukit-app.postgresLogin" . | fromYaml -}}
+{{- $entries = append $entries (dict "name" "DATABASE__CREDENTIALS__USERNAME" "secret" .secret "key" "username") -}}
+{{- if eq .method "client_certificate" -}}
+{{- $entries = append $entries (dict "name" "DATABASE__CREDENTIALS__CERT" "secret" .secret "key" "tls.crt") -}}
+{{- $entries = append $entries (dict "name" "DATABASE__CREDENTIALS__KEY" "secret" .secret "key" "tls.key") -}}
+{{- else -}}
+{{- $entries = append $entries (dict "name" "DATABASE__CREDENTIALS__PASSWORD" "secret" .secret "key" "password") -}}
+{{- end -}}
+{{- end -}}
 {{- $root := $values.dataKeys.rootKeySecretRef -}}
 {{- if and $root.name (has .process (list "api" "worker")) -}}
 {{- $key := required "dataKeys.rootKeySecretRef.key is required" $root.key -}}
@@ -77,19 +86,37 @@ envFrom:
       {{- end }}
     {{- end }}
 {{- end }}
-{{- range include "baukit-app.secretEntries" . | fromYamlArray }}
+{{- $entries := include "baukit-app.secretEntries" . | fromYamlArray }}
+{{- $names := list }}
+{{- range $entries }}
+{{- $names = append $names .secret | uniq }}
+{{- end }}
+{{- range $name := $names }}
 - secret:
-    name: {{ .secret | quote }}
+    name: {{ $name | quote }}
     items:
+      {{- range $entries }}
+      {{- if eq .secret $name }}
       - key: {{ .key | quote }}
         path: {{ printf "%s__%s" $prefix .name }}
+      {{- end }}
+      {{- end }}
 {{- end }}
 {{- end -}}
 {{- end }}
 
+{{/*
+Name of the secrets volume. A key that a Secret lacks keeps the pod in ContainerCreating, and the
+kubelet's event names the volume and the key but not the Secret, so the volume carries its name.
+*/}}
+{{- define "baukit-app.secretVolumeName" -}}
+{{- $login := include "baukit-app.postgresLogin" . | fromYaml -}}
+{{- printf "baukit-secrets-%s" (default "" $login.secret) | replace "." "-" | trunc 63 | trimSuffix "-" -}}
+{{- end }}
+
 {{- define "baukit-app.secretVolumeMount" -}}
 {{- if include "baukit-app.secretSources" . -}}
-- name: baukit-secrets
+- name: {{ include "baukit-app.secretVolumeName" . }}
   mountPath: {{ include "baukit-app.secretsDir" .root }}
   readOnly: true
 {{- end -}}
@@ -97,8 +124,9 @@ envFrom:
 
 {{/* World-readable inside the pod: the files belong to root and the container runs as another user. */}}
 {{- define "baukit-app.secretVolume" -}}
+{{- $name := include "baukit-app.secretVolumeName" . -}}
 {{- with include "baukit-app.secretSources" . -}}
-- name: baukit-secrets
+- name: {{ $name }}
   projected:
     defaultMode: 0444
     sources:

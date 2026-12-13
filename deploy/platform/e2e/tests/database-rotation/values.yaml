@@ -1,0 +1,23 @@
+# The echo app with the login of the rotated database role mounted.
+fullnameOverride: rotation-app
+product: e2e-rotation
+deploymentEnvironment: local
+backing:
+  postgres:
+    mode: shared
+    passwordSecretRef:
+      name: platform-db-e2e-rotation-owner
+api:
+  image:
+    repository: localhost/baukit-e2e/echo
+    tag: local
+    pullPolicy: Never
+  command:
+    - nginx
+    - -g
+    - daemon off;
+migration:
+  enabled: false
+networkPolicy:
+  dns:
+    k3sCompatible: true

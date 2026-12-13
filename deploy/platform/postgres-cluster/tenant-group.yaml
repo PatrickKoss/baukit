@@ -11,3 +11,17 @@ spec:
   createdb: false
   createrole: false
   databaseRoleReclaimPolicy: retain
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: baukit-tenants-cert
+spec:
+  cluster:
+    name: postgres-cluster
+  name: baukit_tenants_cert
+  login: false
+  superuser: false
+  createdb: false
+  createrole: false
+  databaseRoleReclaimPolicy: retain

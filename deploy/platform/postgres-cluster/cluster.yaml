@@ -23,9 +23,12 @@ spec:
       checkpoint_timeout: 30min
       max_wal_size: 2GB
       wal_compression: zstd
-      max_connections: "150"
-    # A member of baukit_tenants may connect only to the database named like a role it belongs to.
+      max_connections: "175"
+    # A member of either group may connect only to the database named like a role it belongs to,
+    # baukit_tenants with a password and baukit_tenants_cert with a client certificate over TLS.
     pg_hba:
+      - hostssl samerole +baukit_tenants_cert all cert
+      - host all +baukit_tenants_cert all reject
       - host samerole +baukit_tenants all scram-sha-256
       - host all +baukit_tenants all reject
   bootstrap:
@@ -34,10 +37,10 @@ spec:
       owner: product_owner
       secret:
         name: product-db-credentials
-      # Tenant role settings, as in product-database.example.yaml. PgBouncer drops the
+      # Tenant role settings, as in components/tenant-database/README.md. PgBouncer drops the
       # client's startup options, so the role carries baukit-config's default timeouts.
       postInitApplicationSQL:
-        - ALTER ROLE product_owner CONNECTION LIMIT 25
+        - ALTER ROLE product_owner CONNECTION LIMIT 30
         - ALTER ROLE product_owner SET statement_timeout = '29s'
         - ALTER ROLE product_owner SET lock_timeout = '5s'
         - ALTER ROLE product_owner SET idle_in_transaction_session_timeout = '60s'

@@ -4,6 +4,18 @@
 
 - Breaking: `buildVariantFrom` needs `labRealm`, the realm the product's lab API trusts. Before, a lab build of a product that shares a realm signed in against a realm named after the product, and the API refused every token. A build without `labRealm` and without `EXPO_PUBLIC_LAB_OIDC_ISSUER` fails and names both.
 
+## 0.45.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.45.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.45.0
+  - @baukit/type-guards@0.45.0
+
 ## 0.44.0
 
 ### Minor Changes

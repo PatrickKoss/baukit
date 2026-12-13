@@ -4,6 +4,12 @@
 
 - `createCallQueue` runs calls one at a time, in the order they were requested. A failed call does not stop the next.
 
+## 0.45.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.45.0 train.
+
 ## 0.44.0
 
 ### Minor Changes

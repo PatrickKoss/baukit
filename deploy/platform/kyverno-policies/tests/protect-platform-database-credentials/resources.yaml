@@ -1,0 +1,56 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: platform-db-shop-owner
+  namespace: shop
+type: Opaque
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: platform-db-filled
+  namespace: shop
+type: Opaque
+data:
+  password: Zm9yZWlnbg==
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: shop-runtime
+  namespace: shop
+type: Opaque
+data:
+  token: b3du
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: platform-db-outside
+  namespace: platform
+type: Opaque
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: platform-db-role
+  namespace: shop
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [platform-db-shop-owner]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: platform-db-binding
+  namespace: shop
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: platform-db-role
+subjects:
+  - kind: ServiceAccount
+    name: kyverno-background-controller
+    namespace: kyverno

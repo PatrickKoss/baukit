@@ -131,19 +131,8 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
     ];
     if config.product.auth.browser_session.enabled {
         http.allow_credentials = true;
-        let dependencies = BrowserSessionDependencies {
-            issuer: &config.product.auth.issuer,
-            http: &http,
-            pool: deps.pool.clone(),
-            keys: deps.session_keys.clone(),
-            rate_limit: &rate_limit_options,
-            rate_limit_store: redis,
-            environment: config.environment,
-            startup_budget: config.startup.budget,
-        };
-        if let Some(router) =
-            browser_session_router(&config.product.auth.browser_session, dependencies).await?
-        {
+        let sessions = session_router(config, deps, &http, &rate_limit_options, redis).await?;
+        if let Some(router) = sessions {
             late.push(router);
             late_routes.extend(BROWSER_SESSION_ROUTES.map(|path| (Method::POST, path)));
         }
@@ -168,15 +157,14 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
         deps.auth.clone(),
         limits.as_ref(),
     )?);
-{% endif %}{% if context.mcp %}    // baukit_mcp limits verified callers itself; the IP limiter covers requests with invalid tokens.
-    let mcp_store = mcp_store(config, limits.as_ref())?;
-    let item_reads = Arc::new(deps.item_service.clone());
+{% endif %}{% if context.mcp %}    let item_reads = Arc::new(deps.item_service.clone());
     let mcp_services = {{ context.app_crate }}_mcp::services(item_reads);
+    // baukit_mcp limits verified callers itself; the IP limiter covers requests with invalid tokens.
     let mcp = baukit_mcp::router(
         config.product.mcp.clone(),
         mcp_caller_verifier(config, &deps.verifier).await?,
         mcp_services,
-        mcp_store,
+        mcp_store(config, limits.as_ref())?,
         mcp_policy(&config.product.auth, &config.product.mcp)?,
     )
     .await?;
@@ -196,6 +184,26 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
         router: finalize_with_options(api, http),
         late_routes,
     })
+}
+
+async fn session_router<P: ApiPorts, V: IdentityVerifier>(
+    config: &BaukitConfig<ProductConfig>,
+    deps: &ApiDependencies<P, V>,
+    http: &HttpOptions,
+    rate_limit: &RateLimitOptions,
+    rate_limit_store: Option<RedisRateLimitStore>,
+) -> Result<Option<Router>, Box<dyn Error>> {
+    let dependencies = BrowserSessionDependencies {
+        issuer: &config.product.auth.issuer,
+        http,
+        pool: deps.pool.clone(),
+        keys: deps.session_keys.clone(),
+        rate_limit,
+        rate_limit_store,
+        environment: config.environment,
+        startup_budget: config.startup.budget,
+    };
+    browser_session_router(&config.product.auth.browser_session, dependencies).await
 }
 
 fn public_http_options(

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.45.0] - 2026-12-13
+
 - A failed `/me` load, a failed consent load and a failed items load show a retry button. Retry after a
   failed session refresh also loads the user again.
 - The delete-profile link keeps the document, and a route change closes an open dialog.

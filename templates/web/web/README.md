@@ -155,7 +155,7 @@ Install the browsers once with `pnpm exec playwright install --with-deps chromiu
 
 ## Random exploration
 
-`make{% if not context.backend %} -f make/baukit.mk{% endif %} ui-explore` in the product root builds the same e2e app and clicks and types at random in it for 60 seconds. `UI_EXPLORE_TIME=10m` changes the time. It answers the API from the stubs in `e2e/qa.config.ts` and checks every property that `e2e/explore/spec.ts` exports, for example that no page stays blank and no text shows `undefined`. Add your own properties to that file. Baukit owns the other files in `e2e/explore`.
+`make -f make/baukit.mk ui-explore` in the product root builds the same e2e app and clicks and types at random in it for 60 seconds. `UI_EXPLORE_TIME=10m` changes the time. It answers the API from the stubs in `e2e/qa.config.ts` and checks every property that `e2e/explore/spec.ts` exports, for example that no page stays blank and no text shows `undefined`. Add your own properties to that file. Baukit owns the other files in `e2e/explore`.
 
 A violation prints the actions before it, the property and the command that opens the trace with a screenshot per action. The reproduce command that Bombadil prints can diverge from the first run, and its exit 0 does not mean that the violation is fixed. Fix the finding together with a Playwright spec that fails first. `.github/workflows/ui-explore.yml` runs it every week, and the quality gate does not. [The guide](https://github.com/PatrickKoss/baukit/blob/v{{ context.template_version }}/docs/guide/frontend.md#explore-the-ui-at-random) lists the properties.
 

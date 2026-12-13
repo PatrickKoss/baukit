@@ -460,7 +460,7 @@ class AppProfileTest(unittest.TestCase):
 
 
 class SuitesTest(unittest.TestCase):
-    def test_every_in_cluster_policy_has_a_pass_and_fail_suite(self) -> None:
+    def test_every_in_cluster_policy_has_a_suite_that_can_fail(self) -> None:
         names = rcl.run_ci_policies.policy_names(POLICIES)
         self.assertGreaterEqual(len(names), 20)
         for name in names:
@@ -469,7 +469,8 @@ class SuitesTest(unittest.TestCase):
             text = suite.read_text()
             if name != "generate-tenant-defaults":
                 self.assertIn("result: pass", text, name)
-                self.assertIn("result: fail", text, name)
+                mutating = (POLICIES / f"{name}.yaml").read_text().count("kind: MutatingPolicy")
+                self.assertIn("patchedResources:" if mutating else "result: fail", text, name)
 
 
 if __name__ == "__main__":

@@ -34,6 +34,9 @@ The component adds:
   (`restrict-tenant-metric-templates`), and `protect-tenant-metrics-proxy` keeps the tenant from
   changing it. The registry allowlist must admit `quay.io/`.
 
+A product that needs a database on the shared PostgreSQL also uses
+[`components/tenant-database`](../tenant-database/README.md).
+
 ## Parameters
 
 A ConfigMap named `baukit-tenant` with `config.kubernetes.io/local-config: "true"` carries them. It

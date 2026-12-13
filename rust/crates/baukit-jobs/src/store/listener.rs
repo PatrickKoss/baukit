@@ -16,11 +16,11 @@ const RECONNECT_MAX: Duration = Duration::from_secs(30);
 
 /// Spawns a task that turns `NOTIFY job_enqueued` into [`JobWakeup::wake`].
 ///
-/// The task holds one connection from `pool` outside the pool for as long as
-/// it listens. Behind a transaction-mode pooler such as PgBouncer, `LISTEN`
-/// misses every notification, so pass a pool that connects to PostgreSQL
-/// directly, for example one built from
-/// `baukit_config::DatabaseConfig::listener_config` with `listen_url` set.
+/// The task keeps one connection of `pool` for as long as it listens. Behind a
+/// transaction-mode pooler such as PgBouncer, `LISTEN` misses every
+/// notification, so pass a pool that connects to PostgreSQL directly, for
+/// example one built from `baukit_config::DatabaseConfig::listener_config`
+/// with `listen_url` set.
 ///
 /// A lost connection wakes the runner once, because notifications sent
 /// meanwhile are gone, and reconnects with jittered backoff capped at 30 s.

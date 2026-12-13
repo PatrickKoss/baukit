@@ -1,0 +1,23 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: resync-database-credentials
+policies:
+  - ../../policies/resync-database-credentials.yaml
+resources:
+  - resources.yaml
+values:
+  globalValues:
+    request.operation: UPDATE
+results:
+  - isMutatingPolicy: true
+    policy: resync-database-credentials
+    kind: ConfigMap
+    resources: [platform-db-new-owner, platform-db-shop-owner, platform-db-news-owner]
+    patchedResources: turned.yaml
+    result: pass
+  - isMutatingPolicy: true
+    policy: resync-database-credentials
+    kind: ConfigMap
+    resources: [platform-db-tenant, queries]
+    result: skip

@@ -1,0 +1,35 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: protect-platform-database-credentials-delete
+policies:
+  - ../../policies/protect-platform-database-credentials.yaml
+resources:
+  - ../protect-platform-database-credentials/resources.yaml
+clusterResources:
+  - ../protect-platform-database-credentials/cluster-resources.yaml
+userinfo: user-info.yaml
+values:
+  globalValues:
+    request.operation: DELETE
+results:
+  - isValidatingPolicy: true
+    policy: protect-platform-database-credentials
+    kind: Secret
+    resources: [platform-db-shop-owner, platform-db-filled]
+    result: fail
+  - isValidatingPolicy: true
+    policy: protect-platform-database-credentials
+    kind: Role
+    resources: [platform-db-role]
+    result: fail
+  - isValidatingPolicy: true
+    policy: protect-platform-database-credentials
+    kind: RoleBinding
+    resources: [platform-db-binding]
+    result: fail
+  - isValidatingPolicy: true
+    policy: protect-platform-database-credentials
+    kind: Secret
+    resources: [shop-runtime, platform-db-outside]
+    result: skip

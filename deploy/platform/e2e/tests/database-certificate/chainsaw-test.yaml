@@ -1,0 +1,217 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/kyverno/chainsaw/v0.2.15/.schemas/json/test-chainsaw-v1alpha1.json
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: database-certificate
+spec:
+  description: >-
+    Two tenants stamp components/tenant-database and components/tenant-database-certificate. Each logs
+    in to postgres-cluster with its own client certificate and no password. PostgreSQL refuses tenant
+    a's certificate for tenant b's user and database, a certificate of another CA with the right name,
+    and a password on the certificate login over TLS, without TLS and through the pooler, while the
+    same probe logs in with the right proof. The password logins of the same tenants still work,
+    directly and through the pooler, and alter a table that the certificate login created. CNPG then
+    issues a new certificate, the probe moves to it without a refused login, and the old one still
+    works. A placeholder that is deleted and created again gets the certificate back, and the
+    tenant's admin cannot edit the copy or read the source.
+  timeouts:
+    exec: 10m
+  catch:
+    - script:
+        content: |
+          kubectl -n e2e-cert-a get pods,events -o wide
+          kubectl -n e2e-cert-b get pods,events -o wide
+          kubectl -n postgres get databaserole,database -o wide
+          kubectl -n kyverno get updaterequests.kyverno.io -o wide
+          kubectl -n kyverno logs -l app.kubernetes.io/component=background-controller --tail=40
+  steps:
+    - name: earlier-run-is-gone
+      try:
+        - script:
+            timeout: 30m
+            content: |
+              kubectl -n postgres wait database/e2e-cert-a database/e2e-cert-b databaserole/e2e-cert-a-owner-a databaserole/e2e-cert-a-owner-b databaserole/e2e-cert-a-direct databaserole/e2e-cert-a-database databaserole/e2e-cert-b-owner-a databaserole/e2e-cert-b-owner-b databaserole/e2e-cert-b-direct databaserole/e2e-cert-b-database --for=delete --timeout=29m
+    - name: each-tenant-logs-in-with-its-certificate
+      try:
+        - script:
+            timeout: 9m
+            content: |
+              set -eu
+              flux=system:serviceaccount:flux-system:kustomize-controller
+              dir=$(mktemp -d)
+              trap 'rm -rf "$dir"' EXIT
+              openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj "/CN=postgres-cluster" -keyout "$dir/ca.key" -out "$dir/ca.crt" 2>/dev/null
+              image="$(kubectl -n postgres get cluster postgres-cluster -o jsonpath='{.status.image}')"
+              for tenant in a b; do
+                ns=e2e-cert-$tenant
+                kubectl apply -f - <<YAML
+              apiVersion: v1
+              kind: Namespace
+              metadata:
+                name: $ns
+                labels:
+                  baukit.dev/tenant: "true"
+                  baukit.dev/postgres-client: "true"
+                  pod-security.kubernetes.io/enforce: restricted
+                  pod-security.kubernetes.io/enforce-version: v1.37
+                  pod-security.kubernetes.io/audit: restricted
+                  pod-security.kubernetes.io/warn: restricted
+              ---
+              apiVersion: rbac.authorization.k8s.io/v1
+              kind: RoleBinding
+              metadata:
+                name: tenant-admin
+                namespace: $ns
+              roleRef:
+                apiGroup: rbac.authorization.k8s.io
+                kind: ClusterRole
+                name: admin
+              subjects:
+                - kind: ServiceAccount
+                  name: flux-reconciler
+                  namespace: $ns
+              YAML
+                ./render.sh "$tenant" access | kubectl --as="$flux" apply -f -
+                ./render.sh "$tenant" cnpg | kubectl --as="$flux" apply -f -
+                openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=e2e_cert_${tenant}_direct" -keyout "$dir/$tenant.key" -out "$dir/$tenant.csr" 2>/dev/null
+                printf 'extendedKeyUsage=clientAuth\n' >"$dir/usage"
+                openssl x509 -req -in "$dir/$tenant.csr" -CA "$dir/ca.crt" -CAkey "$dir/ca.key" -CAcreateserial -days 1 -extfile "$dir/usage" -out "$dir/$tenant.crt" 2>/dev/null
+                openssl verify -purpose sslclient -CAfile "$dir/ca.crt" "$dir/$tenant.crt"
+                kubectl -n "$ns" create secret generic foreign-certificate --from-file=tls.crt="$dir/$tenant.crt" --from-file=tls.key="$dir/$tenant.key"
+              done
+              for tenant in a b; do
+                kubectl -n postgres wait databaserole/e2e-cert-$tenant-direct databaserole/e2e-cert-$tenant-owner-a databaserole/e2e-cert-$tenant-owner-b database/e2e-cert-$tenant --for=jsonpath='{.status.applied}'=true --timeout=3m
+                kubectl -n e2e-cert-$tenant wait secret/platform-db-e2e-cert-$tenant-direct secret/platform-db-e2e-cert-$tenant-owner --for=jsonpath='{.data.username}' --timeout=1m
+                [ "$(kubectl -n postgres get databaserole e2e-cert-$tenant-direct -o jsonpath='{.spec.password}')" = "" ]
+              done
+              for tenant in a b; do
+                ns=e2e-cert-$tenant
+                if [ "$tenant" = a ]; then other=b; else other=a; fi
+                kubectl -n "$ns" create configmap certificate-probe --from-file=probe.sh
+                sed "s#PROBE_IMAGE#$image#; s#TENANT_LETTER#$tenant#; s#OTHER_LETTER#$other#" probe.yaml | kubectl -n "$ns" apply -f -
+              done
+              for tenant in a b; do
+                deadline=$(($(date +%s) + 120))
+                until kubectl -n e2e-cert-$tenant logs job/certificate-probe 2>/dev/null | grep -E '^certificate [0-9a-f]{12} ok$' | head -n 1 | grep .; do
+                  [ "$(date +%s)" -lt "$deadline" ] || {
+                    echo "tenant $tenant never logged in with its certificate" >&2
+                    kubectl -n e2e-cert-$tenant logs job/certificate-probe --tail=20 >&2
+                    exit 1
+                  }
+                  sleep 2
+                done
+              done
+              echo "PASS: both tenants log in with a certificate and no password"
+      cleanup:
+        - script:
+            timeout: 5m
+            content: |
+              kubectl delete namespace e2e-cert-a e2e-cert-b --ignore-not-found --wait=true --timeout=3m
+              for tenant in a b; do
+                kubectl -n postgres delete database e2e-cert-$tenant --ignore-not-found --wait=false
+                kubectl -n postgres delete databaserole e2e-cert-$tenant-owner-a e2e-cert-$tenant-owner-b e2e-cert-$tenant-direct e2e-cert-$tenant-database --ignore-not-found --wait=false
+                kubectl -n postgres delete role,rolebinding e2e-cert-$tenant-owner-password e2e-cert-$tenant-direct-certificate --ignore-not-found
+                kubectl -n postgres delete configmap platform-db-e2e-cert-$tenant-owner platform-db-e2e-cert-$tenant-direct --ignore-not-found
+              done
+    - name: only-the-right-proof-gets-in
+      try:
+        - script:
+            timeout: 4m
+            content: |
+              set -eu
+              for tenant in a b; do
+                if [ "$tenant" = a ]; then other=b; else other=a; fi
+                lines() { kubectl -n e2e-cert-$tenant logs job/certificate-probe; }
+                deadline=$(($(date +%s) + 120))
+                until [ "$(lines | grep -c '^password login pooled ok$')" -ge 5 ]; do
+                  [ "$(date +%s)" -lt "$deadline" ] || { lines | tail -n 20 >&2; exit 1; }
+                  sleep 2
+                done
+                seen=$(lines)
+                # always NAME PATTERN: the attempt ran five times or more, and every line matches.
+                always() {
+                  count=$(printf '%s\n' "$seen" | grep -c "^$1 " || true)
+                  [ "$count" -ge 5 ] || { echo "tenant $tenant tried '$1' $count times" >&2; exit 1; }
+                  different=$(printf '%s\n' "$seen" | grep "^$1 " | grep -Ev "^$1 $2" || true)
+                  [ -z "$different" ] || { echo "tenant $tenant, expected $2: $different" >&2; exit 1; }
+                  echo "tenant $tenant: $1 $2 ($count)"
+                }
+                once() { printf '%s\n' "$seen" | grep -Fx "$1" || { echo "tenant $tenant has no line: $1" >&2; exit 1; }; }
+                once 'own password set ok'
+                once 'table created ok'
+                once 'table altered ok'
+                always certificate '[0-9a-f]{12} ok$'
+                always 'password login direct' 'ok$'
+                always 'password login pooled' 'ok$'
+                always 'other user' "refused: .*certificate authentication failed for user \"e2e_cert_${other}_direct\""
+                always 'other database' "refused: .*pg_hba.conf rejects connection .* user \"e2e_cert_${tenant}_direct\", database \"e2e_cert_${other}\""
+                always 'other CA' 'refused: .*unknown ca'
+                always 'password over TLS' 'refused: .*connection requires a valid client certificate'
+                always 'password without TLS' 'refused: .*pg_hba.conf rejects connection .* no encryption'
+                always 'password through the pooler' 'refused: '
+              done
+              echo "PASS: no other certificate and no password gets in"
+    - name: new-certificate-arrives-without-a-refused-login
+      try:
+        - script:
+            timeout: 5m
+            content: |
+              set -eu
+              ns=e2e-cert-a
+              lines() { kubectl -n "$ns" logs job/certificate-probe; }
+              current() { lines | sed -n 's/^certificate \([0-9a-f]*\) ok$/\1/p' | tail -n 1; }
+              before=$(current)
+              from=$(lines | wc -l)
+              # CNPG issues a certificate at once when the lifetime changes, the same way as before an expiry.
+              kubectl -n postgres patch databaserole e2e-cert-a-direct --type merge -p '{"spec":{"clientCertificate":{"duration":"167h"}}}'
+              deadline=$(($(date +%s) + 180))
+              until [ "$(current)" != "$before" ]; do
+                [ "$(date +%s)" -lt "$deadline" ] || { echo 'the pod never used the new certificate' >&2; exit 1; }
+                sleep 2
+              done
+              sleep 10
+              refused=$(lines | tail -n +"$from" | grep -E '^(certificate|first certificate|password login) .*refused' || true)
+              [ -z "$refused" ] || { echo "a login was refused during the renewal: $refused" >&2; exit 1; }
+              lines | tail -n 22 | grep -Fx 'first certificate ok'
+              echo "PASS: the pod moved to the new certificate and the old one still works"
+    - name: recreated-placeholder-gets-the-certificate-back
+      try:
+        - script:
+            timeout: 3m
+            content: |
+              set -eu
+              ns=e2e-cert-a
+              flux=system:serviceaccount:flux-system:kustomize-controller
+              name=platform-db-e2e-cert-a-direct
+              digest() { kubectl -n "$ns" get secret "$name" -o json | jq -cS .data | sha256sum; }
+              copied=$(digest)
+              kubectl --as="$flux" -n "$ns" delete secret "$name"
+              ./render.sh a certificate-placeholder | kubectl --as="$flux" create -f -
+              kubectl -n "$ns" wait "secret/$name" --for=jsonpath='{.data.username}' --timeout=60s
+              [ "$copied" = "$(digest)" ] || { echo 'the new copy differs' >&2; exit 1; }
+              echo "PASS: the new placeholder has the certificate again"
+    - name: tenant-cannot-touch-the-certificate
+      try:
+        - script:
+            timeout: 2m
+            content: |
+              set -eu
+              ns=e2e-cert-a
+              as=system:serviceaccount:$ns:flux-reconciler
+              copy=platform-db-e2e-cert-a-direct
+              refused() {
+                wanted=$1
+                shift
+                if out=$("$@" 2>&1); then echo "allowed: $*" >&2; exit 1; fi
+                case "$out" in
+                  *"$wanted"*) echo "refused: $*" ;;
+                  *) echo "refused for another reason: $out" >&2; exit 1 ;;
+                esac
+              }
+              refused 'belong to the platform' kubectl --as="$as" -n "$ns" patch secret "$copy" --type merge -p '{"stringData":{"tls.key":"mine"}}'
+              refused 'belong to the platform' kubectl --as="$as" -n "$ns" delete secret "$copy"
+              refused 'forbidden' kubectl --as="$as" -n postgres get secret e2e-cert-a-direct-client-cert
+              refused 'forbidden' kubectl --as="$as" -n postgres get secret postgres-cluster-ca
+              kubectl --as="$as" -n "$ns" create secret generic tenant-own --from-literal=key=value
+              kubectl --as="$as" -n "$ns" delete secret tenant-own
+              echo "PASS: only the platform changes the copy"

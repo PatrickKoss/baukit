@@ -1,6 +1,6 @@
 # Secrets that reload without a restart
 
-The next release after 0.44 mounts secrets as files by default and lets a running process pick up a
+Baukit 0.45 mounts secrets as files by default and lets a running process pick up a
 changed admin token or platform receiver secret.
 
 ## Chart: `config.secretDelivery` defaults to `files`

@@ -7,6 +7,17 @@
 - `useSessionPersistence` takes the session end reason `account_changed` and closes the old profile's data,
   as it does for `signed_out`.
 
+## 0.45.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.45.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.45.0
+
 ## 0.44.0
 
 ### Minor Changes

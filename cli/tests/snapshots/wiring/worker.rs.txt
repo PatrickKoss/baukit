@@ -412,7 +412,7 @@ pub struct WorkerProductConfig {
 impl Default for WorkerProductConfig {
     fn default() -> Self {
         Self {
-            concurrency: 5,
+            concurrency: 4,
             admin_token: None,
             job_timeout_seconds: 10 * 60,
             poll_interval_milliseconds: 250,
