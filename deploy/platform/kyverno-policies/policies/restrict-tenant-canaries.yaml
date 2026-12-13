@@ -17,6 +17,8 @@ metadata:
       namespace traefik named after the tenant namespace.
       Flagger's NetworkPolicy reaches the loadtester of every tenant, and a loadtester runs the command
       in the call, so a webhook URL names a Service in the Canary's own namespace.
+      Flagger runs a primary beside the canary, so a Canary never targets a Deployment annotated
+      baukit.dev/single-instance: "true".
 spec:
   validationActions:
     - Deny
@@ -57,6 +59,12 @@ spec:
           p.?namespace.orValue(variables.namespace) == "traefik" &&
           p.name == variables.namespace &&
           p.?sectionName.orValue("") != ""))
+    - name: singleInstances
+      expression: >-
+        dyn(resource.List("apps/v1", "deployments",
+            object.metadata.?namespace.orValue("")).items)
+          .filter(d, d.metadata.?annotations[?"baukit.dev/single-instance"].orValue("") == "true")
+          .map(d, d.metadata.name)
   validations:
     - expression: object.spec.?provider.orValue("") in ["", "gatewayapi:v1"]
       message: "Set spec.provider to gatewayapi:v1 or leave it out."
@@ -73,3 +81,9 @@ spec:
       messageExpression: >-
         "Canary " + object.metadata.name + " webhooks " + variables.foreignWebhooks.join(", ") +
         " must call http://<service>." + variables.namespace + ".svc.cluster.local."
+    - expression: >-
+        object.spec.?targetRef.?kind.orValue("") != "Deployment" ||
+        !(object.spec.?targetRef.?name.orValue("") in variables.singleInstances)
+      messageExpression: >-
+        "Deployment " + object.spec.targetRef.name + " is annotated baukit.dev/single-instance, " +
+        "and Flagger would run a primary beside it. Remove the Canary."

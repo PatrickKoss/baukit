@@ -753,6 +753,9 @@
         "enabled": {
           "type": "boolean"
         },
+        "singleInstance": {
+          "type": "boolean"
+        },
         "replicas": {
           "type": "integer",
           "minimum": 0

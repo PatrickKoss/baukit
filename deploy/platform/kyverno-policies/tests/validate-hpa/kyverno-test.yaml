@@ -17,7 +17,7 @@ results:
   - isValidatingPolicy: true
     policy: validate-hpa
     kind: HorizontalPodAutoscaler
-    resources: [single-minimum, default-minimum]
+    resources: [single-minimum, default-minimum, undeclared, other-namespace, same-name-sts]
     result: pass
   - isValidatingPolicy: true
     policy: validate-hpa
@@ -27,5 +27,5 @@ results:
   - isValidatingPolicy: true
     policy: validate-hpa
     kind: HorizontalPodAutoscaler
-    resources: [zero-minimum, inverted]
+    resources: [zero-minimum, inverted, single-instance]
     result: fail

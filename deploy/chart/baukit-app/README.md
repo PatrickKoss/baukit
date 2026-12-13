@@ -189,6 +189,7 @@ The pod and container security-context maps can be replaced when an image needs 
 | Value | Default | Description |
 |---|---:|---|
 | `worker.enabled` / `worker.replicas` | `false` / `1` | Enable the optional worker Deployment and set replicas. |
+| `worker.singleInstance` | `false` | Annotate the worker Deployment `baukit.dev/single-instance: "true"` and roll it out with `Recreate`, so a release ends the old pod before it starts the new one. `worker.strategy` does not apply, and more than one replica fails rendering. See [A worker that runs once](#a-worker-that-runs-once). |
 | `worker.image.repository` / `tag` / `digest` / `pullPolicy` | `ghcr.io/example/minimal-worker` / `""` / `""` / `IfNotPresent` | Worker-only image settings. |
 | `worker.command` / `worker.args` | `[]` / `[]` | Optional worker entrypoint and arguments. |
 | `worker.env` | `[]` | Raw worker container environment entries. |
@@ -233,6 +234,24 @@ The pod and container security-context maps can be replaced when an image needs 
 A budget limits voluntary evictions such as node drains. It does not stop a rolling update, which `api.strategy` controls. A single replica gets no budget and no spread, because any budget on one pod either blocks every drain or protects nothing. A replicated process always gets both, and values cannot drop them. Sentinel Redis (three or more replicas) gets a budget with `maxUnavailable: 1`, the hostname spread and a preferred pod anti-affinity. With two replicas, `minAvailable: 1` lets a drain evict one pod at a time. A `minAvailable` equal to the replica count blocks every drain, so leave room below it. The API budget works with the HPA because it counts the pods that currently match its selector.
 
 Migration uses `helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded`, so completed release Jobs do not accumulate while failed Jobs remain inspectable. Seed uses a `post-install,post-upgrade` hook and refuses to render in production unless both seed flags are explicitly true.
+
+### A worker that runs once
+
+Set `worker.singleInstance: true` when two worker pods must not run at the same time, such as a
+scheduler without a lease or the only writer of a volume. The default rollout starts the new pod
+first. `maxSurge: 0` does not fix that: Kubernetes starts the new pod as soon as the old one is
+told to stop, so both run for up to `worker.terminationGracePeriodSeconds`.
+
+`Recreate` waits until the old pods are gone, but
+[only on a rollout](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#recreate-deployment).
+After `kubectl delete pod` or an eviction the replacement starts while the old pod still
+terminates, and a pod on a node that lost its network can keep running beside its replacement. The
+API server also accepts `kubectl scale`, which no policy checks. A worker whose correctness depends
+on running alone therefore also needs a lease or a write that fails for the older pod. The jobs of
+`baukit-jobs` have both: a lease per job, and `complete_lease_in_transaction`, which refuses the
+write of a worker that lost its lease. See
+[Leases and side effects](../../../docs/guide/jobs.md#leases-and-side-effects). A worker that only
+runs such jobs does not need this setting.
 
 ### Redis
 
@@ -463,8 +482,8 @@ and KY-R in `docs/assurance-plan.md`):
 - Pods behind a Service sleep in `preStop`, and the grace period covers that sleep plus the drain
   deadline the chart passes as `<PREFIX>__SHUTDOWN__DRAIN_TIMEOUT` (35 s for the API, 40 s for
   the worker by default) plus the shutdown slack after it.
-- Deployments and StatefulSets keep at most 5 revisions and never roll every pod at once. Jobs set
-  `backoffLimit` and `ttlSecondsAfterFinished`.
+- Deployments and StatefulSets keep at most 5 revisions and never roll every pod at once, except a
+  worker with `worker.singleInstance`. Jobs set `backoffLimit` and `ttlSecondsAfterFinished`.
 - One replica is always allowed. A replicated process (more than one replica, or the API HPA with
   `maxReplicas > 1`) always gets a budget and a hostname spread, and an HPA-targeted Deployment
   leaves `replicas` unset.
@@ -472,7 +491,7 @@ and KY-R in `docs/assurance-plan.md`):
 The default `config.secretDelivery: files` keeps secrets out of the process environment. `env`
 breaks that rule as soon as a value names a Secret.
 
-`ci/` holds the values profiles the policy checks render: `replicas-1`, `replicas-3`, `hpa` and
+`ci/` holds the values profiles the policy checks render: `replicas-1`, `replicas-3`, `single-instance`, `hpa` and
 `all-options`. `scripts/test_chart_policy_profiles.py` checks the rules above against the default
 values and every profile.
 
