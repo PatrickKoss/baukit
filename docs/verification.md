@@ -173,6 +173,14 @@ mutant in code behind it is therefore never compiled, and cargo-mutants reports 
 mutant survives in a proof-guarded or `kernels/` file that has such code, the script tests that
 mutant again with the feature on, and the second result counts. It survives only when both runs miss it.
 
+Many crates are tested from the crates that use them. So the mutants that a package's own tests miss
+face the tests of every package in the workspace, in one more cargo-mutants call with the features
+of all packages on. cargo-mutants measures the test timeout of that call on those tests, so a slow
+workspace does not turn missed mutants into timeouts. Only a mutant that both calls miss survives.
+Within the budget of the `mutants` step these mutants go last. The step names each one it had no
+time for as `not tested against the workspace`, and the next run tests them. `cli/` is one
+package, so it has no second call.
+
 cargo-mutants runs in a copy of the repository under `<workspace>/target/mutants`, because tests
 read `fixtures/`, `models/` and `templates/` outside the Cargo workspace. The copy keeps symlinks
 and file modes, and the CLI's policy tests use the pinned tools of the checkout, which the step

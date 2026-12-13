@@ -63,7 +63,12 @@ if arguments[0] == "metadata":
 if "--list" in arguments:
     print(json.dumps(listed))
     sys.exit(0)
-package = arguments[arguments.index("--package") + 1]
+own, _, for_tests = " ".join(arguments).partition(" -- ")
+package = arguments[arguments.index("--package") + 1] if "--package" in own else None
+if package is None and "--workspace" not in for_tests:
+    sys.exit("only the tests of the mutated packages set the timeout")
+if package is None and "--features" in own:
+    sys.exit("the selected package does not contain these features")
 run = {
     "package": package,
     "features": arguments[arguments.index("--features") + 1].split(","),
@@ -72,7 +77,7 @@ run = {
 }
 with (state / "runs").open("a") as runs:
     runs.write(json.dumps(run) + "\\n")
-if (state / "hangs").exists():
+if (state / "hangs").exists() or (package is None and (state / "hangs-workspace").exists()):
     parent = os.getppid()
     while os.getppid() == parent:
         time.sleep(0.1)
@@ -85,8 +90,10 @@ if "--shard" in arguments:
 names = [value for flag, value in zip(arguments, arguments[1:]) if flag == "--re"]
 traced = f"{package}/trace-validation" in run["features"]
 summaries = state / ("traced.json" if traced else "untraced.json")
+if package is None and (state / "workspace.json").exists():
+    summaries = state / "workspace.json"
 summary = json.loads(summaries.read_text()) if summaries.exists() else {}
-selected = [mutant for mutant in listed if mutant["package"] == package][part::parts]
+selected = [mutant for mutant in listed if package in (None, mutant["package"])][part::parts]
 if names:
     selected = [mutant for mutant in selected if any(re.search(n, mutant["name"]) for n in names)]
 with (state / "tested").open("a") as tested:
@@ -98,7 +105,7 @@ outcomes += [
     {
         "scenario": {"Mutant": mutant},
         "summary": summary.get(mutant["name"], "CaughtMutant"),
-        "phase_results": [{"duration": SECONDS[package]}],
+        "phase_results": [{"duration": SECONDS[mutant["package"]]}],
     }
     for mutant in selected
 ]
