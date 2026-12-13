@@ -69,6 +69,8 @@ released_by = "external"
 
 The template then leaves out the overlays, `release.yml`, `promote.yml` and the scripts they call. In an existing product, delete those workflows and scripts, copy `.github/workflows/ci.yml` from a fresh render, and for the strict profile also `scripts/quality-gate.sh` and `docs/quality-gate.md`. Then run `baukit check template-files --update`. Overlays you keep under `deploy/gitops/` belong to the product and stay. `baukit generate gitops` refuses to run until you remove the key.
 
+The repository that writes the pins into such an overlay runs [`baukit release check`](cli.md#baukit-release-check) with `--root` on the product before it commits them.
+
 ## Testing and production namespaces
 
 Both environments run in their own namespace on the same platform:
