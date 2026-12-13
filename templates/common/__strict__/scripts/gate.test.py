@@ -1012,8 +1012,8 @@ class WaitsForTests(unittest.TestCase):
     def waits(self, settings=None, steps=STEPS):
         return gate.step_waits(steps, gate.waits_for_settings(settings or {}))
 
-    def test_android_e2e_waits_for_the_compile_heavy_steps_by_default(self):
-        self.assertEqual(self.waits(), {"android-e2e": ("rust-clippy", "rust-tests")})
+    def test_android_e2e_waits_for_the_steps_that_starve_emulators_by_default(self):
+        self.assertEqual(self.waits(), {"android-e2e": ("rust-clippy", "rust-tests", "playwright")})
 
     def test_android_e2e_does_not_wait_for_images_or_light_backend_steps(self):
         steps = gate.parse_steps(
@@ -1024,12 +1024,13 @@ class WaitsForTests(unittest.TestCase):
             "fuzz fuzz - selected -\n"
             "kani kani - always -\n"
             "images images - selected -\n"
+            "web-build web - selected -\n"
+            "playwright web web-build selected -\n"
+            "webkit-repeats web playwright selected -\n"
             "android-e2e mobile - selected -\n"
         )
-        self.assertEqual(
-            self.waits(steps=steps),
-            {"android-e2e": ("rust-clippy", "rust-tests", "fuzz", "kani")},
-        )
+        waited = ("rust-clippy", "rust-tests", "fuzz", "kani", "playwright", "webkit-repeats")
+        self.assertEqual(self.waits(steps=steps), {"android-e2e": waited})
 
     def test_android_boot_waits_like_android_e2e(self):
         steps = gate.parse_steps(
@@ -1093,8 +1094,9 @@ class WaitsForTests(unittest.TestCase):
         runner.record("mobile-unit", 5, "passed")
         runner.record("rust-clippy", 5, "passed")
         runner.record("images", 5, "failed with exit 1")
-        self.assertEqual(runner.budget.reserved, 0)
         runner.record("rust-tests", 5, "passed")
+        self.assertEqual(runner.budget.reserved, 0)
+        runner.record("playwright", 5, "failed with exit 1")
         self.assertEqual(runner.budget.reserved, 8)
 
 
