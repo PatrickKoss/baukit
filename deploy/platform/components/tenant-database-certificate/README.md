@@ -64,6 +64,7 @@ CNPG issues the certificate for 168 hours and renews it 72 hours before the end.
 `copy-database-certificate` copies the new one, the kubelet refreshes the mounted files and the process reads them
 for its next connection. The old certificate works until it expires, so nothing has to happen at the same moment.
 PostgreSQL checks a certificate only at login, so a session that is open when its certificate expires goes on.
+In a test under load with three renewals in 11 minutes, none of 19,124 requests failed, 2,640 of them new logins.
 The hourly resync and the triggers are those of the password copy, see
 ["How the copy works"](../tenant-database/README.md#how-the-copy-works).
 
@@ -140,14 +141,14 @@ CNPG creates a new CA with a new key. The same Secret is the CA of the server ce
 too. Then it issues every client certificate again. PostgreSQL reloads the files and does not restart. Open sessions
 stay, so end them as above.
 
-One test with one product gives these times, counted from the deletion:
+Two tests with one product give these times, the longer of the two, counted from the deletion:
 
 | What | Time |
 |---|---|
 | CNPG has the new CA and the new certificates | 0.1 seconds |
 | The copy in the tenant namespace is new | 2 seconds |
 | PostgreSQL refuses the old certificate | about 2 seconds |
-| The worker pod reads its new certificate | 44 seconds |
+| The worker pod reads its new certificate | 62 seconds |
 | The last failed certificate login | 64 seconds |
 
 Every new certificate login of every product fails in between, also the one of a migration. The kubelet's refresh of

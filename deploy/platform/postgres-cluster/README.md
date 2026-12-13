@@ -131,8 +131,16 @@ Five tenants at their limit (150), Keycloak (12), and 13 for CNPG's own connecti
 and the 3 superuser slots are 175. Raise `max_connections` before the sixth tenant,
 and size memory with it. PostgreSQL restarts for a change of `max_connections`.
 
-The sum leaves out a rolling restart of the pooler. The old and the new PgBouncer
-then each open up to 12 server connections for one database.
+The sum leaves out two overlaps:
+
+- A rolling restart of the pooler. The old and the new PgBouncer then each open up to
+  12 server connections for one database. In a test with a light load the restart
+  failed one new login and one request that waited for a connection.
+- An API pod that ends in the middle of its queries. PgBouncer closes those server
+  connections and opens new ones at once, while PostgreSQL still runs the old queries
+  and counts both. At full load the limit can then refuse a replacement. In a test of
+  four rollouts that happened once. PgBouncer tried again after 15 seconds
+  (`server_login_retry`), and no query of the application failed.
 
 ### Timeouts through the pooler
 
