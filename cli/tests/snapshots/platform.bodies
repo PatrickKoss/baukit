@@ -13890,14 +13890,14 @@ export default defineConfig({
   },
 });
 
-=== 1055 web/vitest.config.ts
+=== 1040 web/vitest.config.ts
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
     environment: 'node',
     setupFiles: ['src/test-setup.ts'],
-    include: ['src/**/*.test.{ts,tsx}', 'csp/**/*.test.ts', 'e2e/explore/*.test.ts', 'e2e/stack/*.test.ts'],
+    include: ['src/**/*.test.{ts,tsx}', 'csp/**/*.test.ts', 'e2e/{explore,stack}/*.test.ts'],
 
     coverage: {
       provider: 'v8',

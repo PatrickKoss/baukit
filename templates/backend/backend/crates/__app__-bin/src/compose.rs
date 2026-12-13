@@ -131,19 +131,8 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
     ];
     if config.product.auth.browser_session.enabled {
         http.allow_credentials = true;
-        let dependencies = BrowserSessionDependencies {
-            issuer: &config.product.auth.issuer,
-            http: &http,
-            pool: deps.pool.clone(),
-            keys: deps.session_keys.clone(),
-            rate_limit: &rate_limit_options,
-            rate_limit_store: redis,
-            environment: config.environment,
-            startup_budget: config.startup.budget,
-        };
-        if let Some(router) =
-            browser_session_router(&config.product.auth.browser_session, dependencies).await?
-        {
+        let sessions = session_router(config, deps, &http, &rate_limit_options, redis).await?;
+        if let Some(router) = sessions {
             late.push(router);
             late_routes.extend(BROWSER_SESSION_ROUTES.map(|path| (Method::POST, path)));
         }
@@ -168,23 +157,12 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
         deps.auth.clone(),
         limits.as_ref(),
     )?);
-{% endif %}{% if context.mcp %}    // baukit_mcp limits verified callers itself; the IP limiter covers requests with invalid tokens.
-    let mcp_store = mcp_store(config, limits.as_ref())?;
-    let item_reads = Arc::new(deps.item_service.clone());
-    let mcp_services = {{ context.app_crate }}_mcp::services(item_reads);
-    let mcp = baukit_mcp::router(
-        config.product.mcp.clone(),
-        mcp_caller_verifier(config, &deps.verifier).await?,
-        mcp_services,
-        mcp_store,
-        mcp_policy(&config.product.auth, &config.product.mcp)?,
-    )
-    .await?;
+{% endif %}{% if context.mcp %}    let mcp = mcp_router(config, deps, limits.as_ref()).await?;
     if config.product.mcp.enabled {
         late_routes.extend(MCP_POST_ROUTES.map(|path| (Method::POST, path)));
         late_routes.extend(MCP_GET_ROUTES.map(|path| (Method::GET, path)));
     }
-    let api = api.merge(rate_limited(mcp, limits.as_ref()));
+    let api = api.merge(mcp);
 {% endif %}{% if context.platform %}    let api = api
         .merge(rate_limited(platform.router, limits.as_ref()))
         .layer(axum::Extension(platform.entitlements));
@@ -198,6 +176,26 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
     })
 }
 
+async fn session_router<P: ApiPorts, V: IdentityVerifier>(
+    config: &BaukitConfig<ProductConfig>,
+    deps: &ApiDependencies<P, V>,
+    http: &HttpOptions,
+    rate_limit: &RateLimitOptions,
+    rate_limit_store: Option<RedisRateLimitStore>,
+) -> Result<Option<Router>, Box<dyn Error>> {
+    let dependencies = BrowserSessionDependencies {
+        issuer: &config.product.auth.issuer,
+        http,
+        pool: deps.pool.clone(),
+        keys: deps.session_keys.clone(),
+        rate_limit,
+        rate_limit_store,
+        environment: config.environment,
+        startup_budget: config.startup.budget,
+    };
+    browser_session_router(&config.product.auth.browser_session, dependencies).await
+}
+
 fn public_http_options(
     config: &BaukitConfig<ProductConfig>,
 ) -> Result<HttpOptions, HttpOptionsError> {
@@ -208,6 +206,26 @@ fn public_http_options(
     Ok(options.with_hsts(HSTS_MAX_AGE))
 }
 {% if context.mcp %}
+async fn mcp_router<P: ApiPorts, V: IdentityVerifier>(
+    config: &BaukitConfig<ProductConfig>,
+    deps: &ApiDependencies<P, V>,
+    limits: Option<&RateLimits>,
+) -> Result<Router, Box<dyn Error>> {
+    // baukit_mcp limits verified callers itself; the IP limiter covers requests with invalid tokens.
+    let mcp_store = mcp_store(config, limits)?;
+    let item_reads = Arc::new(deps.item_service.clone());
+    let mcp_services = {{ context.app_crate }}_mcp::services(item_reads);
+    let mcp = baukit_mcp::router(
+        config.product.mcp.clone(),
+        mcp_caller_verifier(config, &deps.verifier).await?,
+        mcp_services,
+        mcp_store,
+        mcp_policy(&config.product.auth, &config.product.mcp)?,
+    )
+    .await?;
+    Ok(rate_limited(mcp, limits))
+}
+
 fn mcp_store(
     config: &BaukitConfig<ProductConfig>,
     limits: Option<&RateLimits>,

@@ -1204,6 +1204,13 @@ One of:
 Add a better evidence or acceptance command if the given one is weak.
 ```
 
+=== 173 .github/actionlint.yaml
+self-hosted-runner:
+  labels:
+    # GitHub-hosted label that actionlint 1.7.12 does not list:
+    # https://github.com/actions/runner-images#available-images
+    - xcode-27
+
 === 774 .github/corepack/package-lock.json
 {
   "name": "corepack-bootstrap",

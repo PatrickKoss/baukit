@@ -1245,6 +1245,13 @@ web/dist
 web/playwright-report
 web/test-results
 
+=== 173 .github/actionlint.yaml
+self-hosted-runner:
+  labels:
+    # GitHub-hosted label that actionlint 1.7.12 does not list:
+    # https://github.com/actions/runner-images#available-images
+    - xcode-27
+
 === 774 .github/corepack/package-lock.json
 {
   "name": "corepack-bootstrap",
@@ -19043,14 +19050,14 @@ export default defineConfig({
   },
 });
 
-=== 1055 web/vitest.config.ts
+=== 1040 web/vitest.config.ts
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
     environment: 'node',
     setupFiles: ['src/test-setup.ts'],
-    include: ['src/**/*.test.{ts,tsx}', 'csp/**/*.test.ts', 'e2e/explore/*.test.ts', 'e2e/stack/*.test.ts'],
+    include: ['src/**/*.test.{ts,tsx}', 'csp/**/*.test.ts', 'e2e/{explore,stack}/*.test.ts'],
 
     coverage: {
       provider: 'v8',

@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Importing the package no longer calls `new Function('')`, which a page without `'unsafe-eval'` reported as a CSP violation on every load. The package builds its schemas with Zod's `jitless` setting and then restores the product's value. A product that builds Zod object schemas of its own has to set `z.config({ jitless: true })` before the first one; the README shows where.
-- `eventId` and `userId` with a NUL character are invalid, as in `baukit-events`.
+- Breaking: the event envelope rejects an `eventId` or `userId` with a NUL character, as in `baukit-events`.
 
 ## 0.44.0
 

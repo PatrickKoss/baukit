@@ -114,9 +114,7 @@ def uses_pooler(docs: list[dict], process: str) -> bool:
             " with networkPolicy.enabled: true"
         )
     peers = [peer for rule in policies[0]["spec"]["egress"] for peer in rule["to"]]
-    return any(
-        POOLER_PEER in peer.get("podSelector", {}).get("matchLabels", {}) for peer in peers
-    )
+    return any(POOLER_PEER in peer.get("podSelector", {}).get("matchLabels", {}) for peer in peers)
 
 
 def pod_count(docs: list[dict], deployment: dict) -> int:
@@ -237,7 +235,7 @@ def findings(old: Release, new: Release, limit: Limits) -> list[str]:
         if need.password > admitted:
             found.append(f"login {name} admits {admitted} connections, {need.password} can use it")
     if need.certificate and not limit.certificate_logins:
-        found.append("a process logs in with a client certificate, but the database has no such login")
+        found.append("a process uses a client certificate, but the database has no such login")
     for name, admitted in limit.certificate_logins.items():
         if need.certificate > admitted:
             found.append(

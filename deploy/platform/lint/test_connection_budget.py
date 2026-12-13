@@ -7,7 +7,6 @@ count on one side fails until the limit on the other side follows.
 from __future__ import annotations
 
 import re
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -15,6 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import connection_budget
+import helm_yaml
 import yaml
 from test_flux_tenancy import PLATFORM, TOOLS, objects, rendered, run
 
@@ -156,7 +156,7 @@ class ConnectionBudgetTest(unittest.TestCase):
             for name, settings, code in [("fits", (), 0), ("over", (OLD_POOL,), 1)]:
                 manifest = root / f"{name}.yaml"
                 manifest.write_text(chart(*SHARED, *settings))
-                result = subprocess.run(
+                result = helm_yaml.process_runner.run_process(
                     [
                         sys.executable,
                         str(PLATFORM / "lint/connection_budget.py"),
