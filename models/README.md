@@ -49,6 +49,9 @@ sh models/check.sh JobLease        # one model
 `scripts/install-deploy-tools.sh --only tla2tools`) and `$TLC_WORKERS` (default 4), runs TLC with `-deadlock` (the models are finite and stop when their bounds are reached), and exits
 non-zero if any config gives the wrong verdict.
 
+The configs that must pass run one after another. The `_current` configs run beside them in a second JVM
+with one worker, because TLC stops at their first violation.
+
 One config by hand:
 
 ```sh

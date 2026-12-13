@@ -125,14 +125,14 @@ fn row(snapshot: Option<EntitlementSnapshot>) -> Result<(u32, String), TestError
 fn entitlements_changed(run: &str, revision: u32) -> Result<PlatformEvent, TestError> {
     let body = serde_json::json!({
         "eventId": format!("{run}-revision-{revision}"),
-        "type": "schluesselbund.entitlements.changed",
+        "type": "hub.entitlements.changed",
         "userId": SUBJECT,
         "occurredAt": "2027-01-15T08:00:00Z",
-        "sourceApp": "schluesselbund",
+        "sourceApp": "hub",
         "schemaVersion": 1,
         "payload": { "suiteSubject": SUBJECT, "product": PRODUCT, "revision": revision }
     });
-    Ok(PlatformEventDecoder::new("schluesselbund".into(), None)?
+    Ok(PlatformEventDecoder::new("hub".into(), None)?
         .decode(&serde_json::to_vec(&body)?, "2027-01-15T08:00:00Z".parse()?)?)
 }
 
