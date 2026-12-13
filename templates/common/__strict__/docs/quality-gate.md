@@ -13,13 +13,13 @@ The gate warns that main was not checked, and runs, when the fetch fails, when t
 | Lane | Steps in order |
 | --- | --- |
 | fast | openapi, rust-fmt, migrations, scripts-tests, markdown-links, preflight, baukit-doctor, baukit-check, models, models-inductive, workflow-lint, secret-scan, osv, {% if context.backend %}cargo-deny, contract-breaking, {% endif %}python-lint, shell-lint, metric-names, spec-purposes |
-| backend | rust-clippy, rust-msrv, rust-tests, rust-doctests, deploy-config |
+| backend | rust-clippy, rust-msrv, rust-tests, rust-doctests, deploy-config{% if context.backend %}, model-traces{% endif %} |
 {% if context.backend %}| mutants | mutants |
 | fuzz | fuzz |
 {% endif %}| images | images |
 {% if context.backend %}| kani | kani, only when a file under `backend/crates` has `cfg(kani)` |
-{% endif %}| web | web-install, web-build, web-lint, web-unit, web-service-worker, {% if context.auth_enabled and not context.auth_oidc %}web-bundle, {% endif %}playwright, webkit-repeats |
-| mobile | mobile-install, mobile-typecheck, mobile-lint, maestro-lint, native-lint, expo-doctor, mobile-unit, mobile-service-worker, {% if context.auth_enabled and not context.auth_oidc %}mobile-bundle, {% endif %}ios-check, android-build, android-boot, android-e2e |
+{% endif %}| web | web-install, web-build, web-lint, web-unit, {% if not context.backend and context.web %}model-traces, {% endif %}web-service-worker, {% if context.auth_enabled and not context.auth_oidc %}web-bundle, {% endif %}playwright, webkit-repeats |
+| mobile | mobile-install, mobile-typecheck, mobile-lint, maestro-lint, native-lint, expo-doctor, mobile-unit, {% if not context.backend and not context.web %}model-traces, {% endif %}mobile-service-worker, {% if context.auth_enabled and not context.auth_oidc %}mobile-bundle, {% endif %}ios-check, android-build, android-boot, android-e2e |
 {% if context.web or context.mobile %}| lint-audit | ts-format, ts-unused, ts-duplicates, lint-audit |
 {% endif %}| stack | full-stack-e2e, only when `quality.full_stack_e2e = true` |
 
@@ -40,7 +40,9 @@ While it runs, the gate samples the host every 15 s and appends one line per sam
 
 `compliance` reads `compliance/controls.toml`, the product's controls on top of the Baukit catalog. It fails when a product control uses the `BK-` prefix, redefines a Baukit framework, or names an `enforced_by` gate step, test or file that does not exist. The file starts empty, so every Baukit control is inherited.
 
-`models` runs `baukit models check` and `baukit models trace`, which checks the golden traces. It does nothing while `models/` holds only its README. Once a directory under `models/` holds a TLA+ model, the step installs the TLC jar Baukit pins in `deploy/tools.toml`, verified by sha256, into `~/.cache/baukit/tools` (or `BAUKIT_TOOLS_DIR`) and model-checks every config by the naming rules in `models/README.md`. It then needs Java 11 or later on `PATH`.
+`models` runs `baukit models check`. It does nothing while `models/` holds only its README. Once a directory under `models/` holds a TLA+ model, the step installs the TLC jar Baukit pins in `deploy/tools.toml`, verified by sha256, into `~/.cache/baukit/tools` (or `BAUKIT_TOOLS_DIR`) and model-checks every config by the naming rules in `models/README.md`. It then needs Java 11 or later on `PATH`.
+
+`model-traces` runs `baukit models verify`, which checks that the code follows the models. It fails when an event of a trace spec has no emission point in the code, runs the paired tests that `models/verify.toml` declares, and checks the traces they write and the golden traces with TLC. A paired test that writes no trace line fails the step. Without a trace spec under `models/` the step does nothing and costs no build. A full run starts it, and so does a change that selects {% if context.backend %}the `backend` lane{% elif context.web %}the `web` lane{% else %}the `mobile` lane{% endif %} or the token `models`. When a paired test covers code that another lane builds, add `model-traces` to the globs of that code under `[quality.affected]`.{% if context.backend %} The step starts one PostgreSQL server for the tests, as `rust-tests` does. The nightly workflow also runs `--step model-mutants`, which plants the bug each paired test declares and fails when the traces still pass.{% endif %}
 
 `models-inductive` runs `sh scripts/models-inductive.sh`. It does nothing until a model under `models/` declares `IndInv ==`. Then it installs the Apalache jar Baukit pins, verified by sha256, into `.tools/bin` and checks that `IndInv` holds initially, is kept by every step and implies `Safety`, and that it is satisfiable. It needs Java 17 or later.
 {% if context.backend %}

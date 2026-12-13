@@ -5477,7 +5477,7 @@ rust = { version = "1.100.0", components = "clippy,rustfmt" }
 "aqua:sigstore/cosign" = "3.1.4"
 "aqua:aquasecurity/trivy" = "0.76.2"
 
-=== 3018 models/README.md
+=== 3801 models/README.md
 # TLA+ protocol models
 
 A model describes a protocol of this product that spans transactions, processes or devices and
@@ -5506,6 +5506,7 @@ Add one row per model directory.
 | `<Name>/<Name>_<case>_fixed.cfg` | more settings of the fixed design | no error |
 | `<Name>/<Name>_current.cfg`, `<Name>/<Name>_<finding>_current.cfg` | today's code with a known bug | a violated invariant or property |
 | `<Name>/<Name>Trace.tla`, `<Name>/<Name>Trace.cfg` | the trace spec that maps logged events to model actions | |
+| `verify.toml` | the paired test of each model with a trace spec, run by `baukit models verify` | every trace it writes accepted |
 | `<Name>/<Name>Trace.project` | optional: the `args` key that splits a trace per entity, such as `job` | |
 | `<Name>/traces/*.ndjson` | golden traces | accepted |
 | `<Name>/traces/*_rejected_at_<N>.ndjson` | golden traces the spec must refuse | rejected, line N first unmatched |
@@ -5521,7 +5522,21 @@ baukit models check                # every model; does nothing while this README
 baukit models check Payment        # one model
 baukit models trace                # golden traces
 baukit models trace --collect .traces
+baukit models verify               # event names, paired tests, their traces and the golden traces
+baukit models verify --mutants     # the bug each paired test declares must be rejected
 ```
+
+Every model with a trace spec needs an entry in `verify.toml`. Its test drives the production code and
+writes the trace into `$BAUKIT_TRACE_DIR/<Name>/`:
+
+```toml
+[[paired]]
+model = "Payment"
+command = ["cargo", "test", "--manifest-path", "backend/Cargo.toml", "--test", "payment_trace", "--", "--include-ignored"]
+mutant = { file = "backend/crates/app/src/payment.rs", old = "AND attempt = $2", new = "" }
+```
+
+`docs/guide/cli.md` in baukit describes every key.
 
 The CLI installs the TLC jar Baukit pins, checked by sha256, into `.tools/bin` (or
 `$BAUKIT_TOOLS_DIR/bin`) and needs Java 11 or later. `TLA2TOOLS_JAR` points it at another jar.

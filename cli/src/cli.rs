@@ -175,6 +175,19 @@ pub enum ModelsCommand {
         #[arg(long, requires = "collect")]
         out: Option<PathBuf>,
     },
+    /// Run the paired tests `models/verify.toml` declares and check that every trace they write is a
+    /// behavior of its model; also checks the event names and the golden traces. Exits 1 when a
+    /// test fails, writes no trace line or writes a rejected one, and does nothing while models/
+    /// holds no trace spec.
+    Verify {
+        /// The repository root.
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+        /// Plant each declared mutant in a copy of the repository and exit 1 when the model still
+        /// accepts the traces.
+        #[arg(long)]
+        mutants: bool,
+    },
     /// List, per model and SMT check, the commits since its `Synced:` sha that touched the files it
     /// guards or emits trace events from. A report: it always exits 0 once the history is readable.
     Stale {

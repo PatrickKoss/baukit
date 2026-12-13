@@ -18,8 +18,8 @@ use baukit_cli::{
     generate_dockerfile, generate_flags, generate_gitops, generate_new, generate_openapi_client,
     generate_scaffolds,
     models::{
-        CollectRequest, ModelCheckRequest, TlcSource, check as check_models, check_golden, collect,
-        tlc::CurlFetch,
+        CollectRequest, ModelCheckRequest, TlcSource, VerifyRequest, check as check_models,
+        check_golden, collect, tlc::CurlFetch, verify,
     },
     plan_new,
     policy::{PolicyCheckRequest, ProcessTools, run_policy_check},
@@ -63,6 +63,9 @@ fn main() -> ExitCode {
                     out,
                 },
         } => models_trace(dir, models, out),
+        Commands::Models {
+            command: ModelsCommand::Verify { root, mutants },
+        } => models_verify(root, mutants),
         Commands::Models {
             command: ModelsCommand::Stale { root },
         } => report(model_drift(&root, &GitHistory { root: &root })),
@@ -156,6 +159,16 @@ fn models_trace(dir: Option<PathBuf>, models: PathBuf, out: Option<PathBuf>) -> 
         }
     };
     findings_report(report.map(|report| (report.lines, report.failed)))
+}
+
+fn models_verify(root: PathBuf, mutants: bool) -> ExitCode {
+    let tlc = TlcSource {
+        tools: &tools_dir(&root.join("models")),
+        fetch: &CurlFetch,
+    };
+    findings_report(
+        verify(&VerifyRequest { root, mutants }, &tlc).map(|report| (report.lines, report.failed)),
+    )
 }
 
 fn policy_check(command: &PolicyCheckCommand) -> ExitCode {

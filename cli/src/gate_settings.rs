@@ -304,6 +304,7 @@ fn known_tokens(capabilities: &Capabilities, quality: &QualityManifest) -> Vec<&
         "baukit-check",
         "models",
         "models-inductive",
+        "model-traces",
         "workflow-lint",
         "secret-scan",
         "osv",

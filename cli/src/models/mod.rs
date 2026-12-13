@@ -1,11 +1,15 @@
 //! `baukit models trace --collect`: merge the trace files every process wrote,
 //! split them per model and entity, and check each part with
 //! `models/trace-check.sh`. `baukit models check`: run TLC over every model.
+//! `baukit models verify`: run the declared paired tests and check their traces.
 
 mod check;
+mod declaration;
 mod merge;
+mod mutants;
 mod scripts;
 pub mod tlc;
+mod verify;
 
 use std::{
     fs,
@@ -19,6 +23,7 @@ pub use merge::{Projection, TraceLine, merge_dir, split};
 pub use scripts::TlcSource;
 use scripts::{BaukitSpecs, TRACE_SCRIPT, Workspace, model_names};
 use tlc::Fetch;
+pub use verify::{VerifyRequest, verify};
 
 /// Inputs of one collect run.
 #[derive(Clone, Debug)]
@@ -33,10 +38,22 @@ pub struct CollectRequest {
 }
 
 /// What a collect run found.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CollectReport {
     pub lines: Vec<String>,
     pub failed: bool,
+}
+
+impl CollectReport {
+    fn fail(&mut self, line: String) {
+        self.lines.push(line);
+        self.failed = true;
+    }
+
+    fn append(&mut self, other: Self) {
+        self.lines.extend(other.lines);
+        self.failed |= other.failed;
+    }
 }
 
 /// Merges, splits and checks the traces under `request.dir`.

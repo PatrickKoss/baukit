@@ -578,6 +578,14 @@ fn check_actions(root: &Path, model: &str, trace: &str) -> Result<Vec<Finding>> 
         .collect())
 }
 
+/// The events a trace spec maps with `IsEvent("event")`.
+pub(crate) fn trace_spec_events(spec: &str) -> Vec<String> {
+    spec_events(spec)
+        .into_iter()
+        .map(|(_, event)| event)
+        .collect()
+}
+
 /// `(line, event)` for each `IsEvent("event")` in the trace spec, first use only.
 fn spec_events(spec: &str) -> Vec<(usize, String)> {
     let mut seen = BTreeSet::new();

@@ -15,6 +15,8 @@ crates and packages your product uses.
    [egress-error-arms.md](egress-error-arms.md).
 4. `DeliveryAction::Withheld` is new, and `SuiteDeliveryRunner` has the new required method `withhold`.
    See [withheld-suite-events.md](withheld-suite-events.md).
+5. The strict gate has the new step `model-traces`. A product with a trace spec under `models/` declares its
+   paired tests in `models/verify.toml`. See [model-traces-step.md](model-traces-step.md).
 
 ## Upgrading 0.44 to the next release
 

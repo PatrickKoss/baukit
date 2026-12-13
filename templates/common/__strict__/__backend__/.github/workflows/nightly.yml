@@ -16,7 +16,7 @@ env:
 
 jobs:
   proofs:
-    name: Every Kani harness and proof mutant
+    name: Every Kani harness, proof mutant and model mutant
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -38,6 +38,7 @@ jobs:
           BAUKIT_KANI_HARNESS_SECONDS: 1800
         run: sh scripts/quality-gate.sh --step kani
       - run: sh scripts/quality-gate.sh --step proof-mutants
+      - run: sh scripts/quality-gate.sh --step model-mutants
 
   mutants:
     name: Every cargo mutant, shard {% raw %}${{ matrix.shard }}{% endraw %}
