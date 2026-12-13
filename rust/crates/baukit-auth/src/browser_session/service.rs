@@ -23,7 +23,7 @@ use super::{
     },
     idp::{IdentityProvider, IdpError, TokenSet},
     store::{SessionRow, SessionStore, SessionTransaction},
-    trace::{Revoke, SessionTrace, Turn},
+    trace::{Left, Revoke, SessionTrace, Turn},
 };
 
 /// How long a rotated secret may still fetch its successor's access token.
@@ -208,14 +208,22 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
             lifetimes: &lifetimes,
         };
         self.load_keys().await?;
+        let turn = self.trace.turn().await;
         let mut transaction = self.store.begin().await?;
+        let mut ended = None;
         if let Some(previous) = previous
             && let Ok(previous) = locked_match(&mut transaction, previous).await
         {
             transaction.revoke_family(previous.family_id, now).await?;
+            ended = Some((previous.family_id, previous.id));
         }
         self.insert(&mut transaction, &row).await?;
         transaction.commit().await?;
+        if let Some((family, presented)) = ended {
+            self.trace
+                .left(&turn, family, presented, Left::SignIn)
+                .await;
+        }
         self.trace.exchanged(row.family_id, credential.id);
         self.trace.signed_in(&subject).await?;
         Ok(Issued {
@@ -478,6 +486,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         let Some(credential) = credential else {
             return Ok(None);
         };
+        let turn = self.trace.turn().await;
         let mut transaction = self.store.begin().await?;
         let row = match locked_match(&mut transaction, credential).await {
             Ok(row) => row,
@@ -485,6 +494,9 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
             Err(error) => return Err(error),
         };
         if !self.is_current(&mut transaction, &row).await? {
+            self.trace
+                .left(&turn, row.family_id, row.id, Left::StaleLogout)
+                .await;
             return Ok(None);
         }
         let head = transaction
@@ -498,6 +510,9 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         };
         transaction.delete_family(row.family_id).await?;
         transaction.commit().await?;
+        self.trace
+            .left(&turn, row.family_id, row.id, Left::Logout)
+            .await;
         if head.is_none() {
             return Ok(None);
         }

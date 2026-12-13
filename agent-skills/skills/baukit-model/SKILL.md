@@ -104,6 +104,17 @@ baukit models trace                       # golden traces
 baukit models trace --collect .traces     # traces of a run
 ```
 
+Declare the paired test in `models/verify.toml`, with the bug it should catch:
+
+```toml
+[[paired]]
+model = "Payment"
+command = ["cargo", "test", "--manifest-path", "backend/Cargo.toml", "--test", "payment_trace", "--", "--include-ignored"]
+mutant = { file = "backend/crates/app/src/payment.rs", old = "AND attempt = $2", new = "" }
+```
+
+`baukit models verify` then runs the test and checks its traces, the golden traces and the event names. `baukit models verify --mutants` plants the bug in a copy of the repository and expects a rejected trace.
+
 ## 7. Prove the invariant inductive with Apalache
 
 TLC checks every state up to its constants. Apalache can prove that a safety property holds for traces of any length, if you find an inductive invariant: a predicate that holds initially, survives every step, and implies the property. Baukit proves JobLease and SyncPull this way with `models/apalache.sh` (gate step `models-inductive`); read their `IndInv` blocks first.
@@ -156,7 +167,7 @@ Then:
 
 ## 9. Finish
 
-- `baukit models check` and `baukit models trace` pass. A strict product's `models` gate step runs both.
-- Revert the fix in the code, run the paired test with `BAUKIT_TRACE_DIR` set, and see the trace rejected. Then restore the fix.
+- `baukit models check` and `baukit models verify` pass. A strict product runs them as the gate steps `models` and `model-traces`.
+- `baukit models verify --mutants` reports the declared bug as rejected.
 - `models/<Name>/README.md` maps each action to a function and each event to where the code emits it.
 - `models/README.md` has the row, and the protocol's row in `docs/threat-model.md` says `modelled`.

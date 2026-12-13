@@ -16,6 +16,10 @@ interleaving of a small instance.
 | M-07 | [ClientAccountSwitch](ClientAccountSwitch/README.md) | `typescript/packages/data-contracts`, `api-runtime` | F-38, F-53, F-54 | C-02 |
 | M-08 | [MembershipCache](MembershipCache/README.md) | `rust/crates/baukit-suite/src/platform/plan_organization.rs` | F-39 | P-15 |
 | M-09 | [KeyRotation](KeyRotation/README.md) | `rust/crates/baukit-credential-vault/src/managed` | none | credential vault tests |
+| M-10 | [SendOnce](SendOnce/README.md) | `rust/crates/baukit-push/src/delivery_claim.rs` | none | `send_once_trace.rs` |
+| M-11 | [ClientSync](ClientSync/README.md) | `typescript/packages/sync-client/src/conformance*.ts` | none | sync conformance cases |
+| M-12 | [EntitlementReconcile](EntitlementReconcile/README.md) | `rust/crates/baukit-suite/src/platform/cache.rs` | none | `entitlement_reconcile_trace.rs` |
+| M-13 | [CreditSpend](CreditSpend/README.md) | `rust/crates/baukit-suite/src/platform/credits.rs` | none | `credit_spend_trace.rs` |
 
 ## Config convention
 
@@ -44,6 +48,9 @@ sh models/check.sh JobLease        # one model
 `check.sh` uses `$TLA2TOOLS_JAR` (default `.tools/bin/tla2tools`, the version the gate pins, installed by
 `scripts/install-deploy-tools.sh --only tla2tools`) and `$TLC_WORKERS` (default 4), runs TLC with `-deadlock` (the models are finite and stop when their bounds are reached), and exits
 non-zero if any config gives the wrong verdict.
+
+The configs that must pass run one after another. The `_current` configs run beside them in a second JVM
+with one worker, because TLC stops at their first violation.
 
 One config by hand:
 

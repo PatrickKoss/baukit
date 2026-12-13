@@ -176,7 +176,10 @@ proptest! {
                     ledger.finish(key, ReservationStatus::Released, None);
                     let honest = ledger.reservations[&key].clone();
                     if let Ok(released) = checked_release(apply(tamper, honest)) {
-                        prop_assert_eq!(released.status, ReservationStatus::Released);
+                        prop_assert!(matches!(
+                            released.status,
+                            ReservationStatus::Released | ReservationStatus::Expired
+                        ));
                         prop_assert!(released.charged.unwrap_or_default() == 0);
                         finished.entry(key).or_insert(ReservationStatus::Released);
                     }
@@ -222,6 +225,9 @@ fn settle_and_release_answers_are_checked() {
     assert!(checked_settlement(settled(ReservationStatus::Settled, None), 2).is_err());
     assert!(checked_settlement(settled(ReservationStatus::Pending, Some(1)), 2).is_err());
     assert!(checked_release(settled(ReservationStatus::Released, None)).is_ok());
+    assert!(checked_release(settled(ReservationStatus::Expired, None)).is_ok());
     assert!(checked_release(settled(ReservationStatus::Released, Some(1))).is_err());
+    assert!(checked_release(settled(ReservationStatus::Expired, Some(1))).is_err());
+    assert!(checked_release(settled(ReservationStatus::Pending, None)).is_err());
     assert!(checked_release(settled(ReservationStatus::Settled, Some(1))).is_err());
 }

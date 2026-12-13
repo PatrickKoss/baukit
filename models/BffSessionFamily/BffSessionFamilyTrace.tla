@@ -2,9 +2,9 @@
 (* Trace spec for BffSessionFamily, fixed design with response loss. Each
    refresh logs its steps in order: Begin, then Replay, or IdpRefresh or
    RecoverHead followed by CommitStore when the IdP rotated. GraceLapse comes
-   before the Replay or RecoverHead that found the grace passed. The logged state is what the driver
-   observed in the store and at the IdP, and the service leaves out what it
-   cannot observe (idpCur, delivered). Nothing is silent. See README.md. *)
+   before the Replay, RecoverHead or Logout that found the grace passed. The
+   logged state is what the driver observed in the store and at the IdP, and
+   the service leaves out what it cannot observe (idpCur, delivered). Nothing is silent. See README.md. *)
 EXTENDS BffSessionFamily
 
 VARIABLES l
@@ -15,7 +15,10 @@ TraceSchema ==
      IdpRefresh |-> [args |-> {"tab"}, state |-> {"idpCur", "loggedOut"}],
      CommitStore |-> [args |-> {"tab"}, state |-> {"nrows", "cookie", "delivered"}],
      RecoverHead |-> [args |-> {"tab"}, state |-> {"idpCur", "loggedOut"}],
-     GraceLapse |-> [args |-> {"row"}, state |-> {}]]
+     GraceLapse |-> [args |-> {"row"}, state |-> {}],
+     Logout |-> [args |-> {"tab"}, state |-> {"cookie", "gone"}],
+     SignIn |-> [args |-> {"tab"}, state |-> {"cookie", "revoked"}],
+     Purge |-> [args |-> {}, state |-> {"gone"}]]
 
 INSTANCE BaukitTrace WITH traceVars <- vars, Schema <- TraceSchema
 
@@ -66,6 +69,29 @@ IsGraceLapse ==
     /\ logline.args.row \in Rows
     /\ GraceLapse(logline.args.row)
 
+\* cookie: the row the request presented. The browser presents the cookie it
+\* has, and whoever copied an older one presents that.
+IsLogout ==
+    /\ IsEvent("Logout")
+    /\ logline.args.tab \in Tabs
+    /\ \/ /\ Logged(logline.state, "cookie", cookie)
+          /\ Logout(logline.args.tab)
+       \/ /\ "cookie" \in DOMAIN logline.state
+          /\ CopiedCookieLogout(logline.state.cookie)
+    /\ Logged(logline.state, "gone", gone')
+
+IsSignIn ==
+    /\ IsEvent("SignIn")
+    /\ logline.args.tab \in Tabs
+    /\ Logged(logline.state, "cookie", cookie)
+    /\ SignIn(logline.args.tab)
+    /\ Logged(logline.state, "revoked", famRevoked')
+
+IsPurge ==
+    /\ IsEvent("Purge")
+    /\ Purge
+    /\ Logged(logline.state, "gone", gone')
+
 TraceNext ==
     \/ IsBegin
     \/ IsReplay
@@ -73,6 +99,9 @@ TraceNext ==
     \/ IsCommitStore
     \/ IsRecoverHead
     \/ IsGraceLapse
+    \/ IsLogout
+    \/ IsSignIn
+    \/ IsPurge
 
 TraceInit == Init /\ TraceCursorInit
 

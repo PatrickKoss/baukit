@@ -90,6 +90,7 @@ mod replay_safe_mutation;
 mod route_observability;
 #[cfg(feature = "observability")]
 mod route_tracing;
+mod same_key_race;
 mod security_probe;
 #[cfg(feature = "test-support")]
 mod seeded_secret_rng;
@@ -259,6 +260,7 @@ pub use route_observability::{
 pub use route_tracing::{
     PLACEHOLDER_PATH_VALUE, RoutesTracedError, assert_routes_traced, check_routes_traced,
 };
+pub use same_key_race::{SameKeyGate, SameKeyRaceError, assert_same_key_race, check_same_key_race};
 pub use security_probe::{OperationFixtures, RouteExclusion, SecurityTarget};
 #[cfg(feature = "test-support")]
 pub use seeded_secret_rng::SeededSecretRng;

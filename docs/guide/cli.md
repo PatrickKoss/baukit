@@ -43,6 +43,7 @@ cargo run --manifest-path cli/Cargo.toml --bin baukit -- doctor
 | `baukit evidence --release TAG` | Collects SBOMs, VEX, provenance, the gate summary, policy reports, signed restore drill records and the control matrix into one archive signed with the product cosign key. Flags: `--root`, `--out`, `--repo`, `--attestations`, `--gate-dir`, `--policy-reports`, `--restore-drills`, `--key`, `--public-key`, `--signing-config`, `--allow-missing`. See [Compliance](compliance.md#collect-the-evidence-of-a-release). |
 | `baukit models check [NAME...]` | Model-checks every TLA+ model under `models/`. |
 | `baukit models trace` | Checks the golden traces, or with `--collect DIR` the traces every process of a run wrote under `DIR`. |
+| `baukit models verify` | Runs the paired tests of `models/verify.toml` and checks that the traces the code writes follow the models. See [`baukit models verify`](#baukit-models-verify). |
 | `baukit models stale` | Lists the commits since each model's `Synced:` sha that touched the code it guards. See [`baukit models stale`](#baukit-models-stale). |
 | `baukit keys new FILE` | Puts a new root key into a SOPS file and moves the current one to `previous`. See [`baukit keys`](#baukit-keys). |
 | `baukit keys status FILE` | Shows the age of the root keys and whether the previous one may go. |
@@ -51,7 +52,7 @@ cargo run --manifest-path cli/Cargo.toml --bin baukit -- doctor
 
 `new`, `doctor`, `generate`, `release`, `compliance`, `evidence` and `keys` exit 0 on success and 1 on any error. `check` and
 `policy check` have their own exit codes, listed below. `models check` exits 1 on a wrong verdict and
-`models trace` on a rejected trace; both exit 2 when they cannot run; the
+`models trace` and `models verify` on a rejected trace; all three exit 2 when they cannot run; the
 [models README](../../models/README.md#collecting-traces-from-several-processes) has the merge and split rules.
 
 ## `baukit new`
@@ -604,7 +605,7 @@ dump, because a dump need not hold the ScheduledBackups and CronJobs.
 Runs TLC over every model under `--models` (default `models`), or only the named ones, by the naming
 rules in `models/README.md`. It passes without Java or a download while the directory holds no model.
 
-`models check` and `models trace` need Java 11 or later. They use the TLC jar in `TLA2TOOLS_JAR`, or install
+`models check`, `models trace` and `models verify` need Java 11 or later. They use the TLC jar in `TLA2TOOLS_JAR`, or install
 the one `deploy/tools.toml` pins, verified by sha256, into `.tools/bin` next to `models` (or
 `$BAUKIT_TOOLS_DIR/bin`). The check scripts, `BaukitTrace.tla` and the specs of Baukit's own models are
 built into the CLI, so a product needs no copies. A `models` directory with its own `check.sh` or
@@ -623,6 +624,46 @@ expected verdict, 1 on the first rejected file, which it prints with the offendi
 2 when `DIR` is missing or a line lacks a merge field. The
 [models README](../../models/README.md#collecting-traces-from-several-processes) gives the merge order
 and the tie rule, and [jobs](jobs.md#check-a-multi-process-run-against-the-model) shows a compose run.
+
+## `baukit models verify`
+
+```sh
+baukit models verify [--root DIR] [--mutants]
+```
+
+Checks that the code of a product follows its models. `models/verify.toml` names the paired test of each
+model that has a trace spec:
+
+```toml
+[[paired]]
+model = "Payment"
+command = ["cargo", "test", "--manifest-path", "backend/Cargo.toml", "--test", "payment_trace", "--", "--include-ignored"]
+mutant = { file = "backend/crates/app/src/payment.rs", old = "AND attempt = $2", new = "" }
+```
+
+The command runs three kinds of check:
+
+1. `baukit check model-traces`: every event a trace spec names has an emission point in the code.
+2. Each `command` runs in the repository root with `BAUKIT_TRACE_DIR` set to an empty directory. The test
+   must pass and write at least one line for its model, and TLC must accept every trace it wrote.
+3. The golden traces get the verdict in their file names.
+
+| Key | Meaning |
+| --- | --- |
+| `model` | The directory under `models/`. |
+| `command` | Program and arguments of the test. |
+| `env` | More environment variables for the test. |
+| `runs` | `"file"`, the default: every trace file is one run. `"directory"`: the files of one directory come from several processes of one run, and the command merges them as `models trace --collect` does. |
+| `mutant` | A bug to plant in `file`: `old` occurs once and becomes `new`. Only `--mutants` reads it. |
+
+`--mutants` copies the repository into `.tools/model-mutants`, plants each `mutant` there, runs the paired
+test and expects TLC to reject a trace. A mutant whose traces all pass is reported as `SURVIVED`. A mutant
+that does not compile is an error, not a catch.
+
+A repository without a trace spec and without `models/verify.toml` passes without Java, a test or a
+download. The command exits 1 on a finding and 2 when it cannot run, for example when `old` no longer
+occurs in the file. The strict gate runs it as the step `model-traces`, and the nightly workflow runs
+`--mutants`.
 
 ## `baukit models stale`
 

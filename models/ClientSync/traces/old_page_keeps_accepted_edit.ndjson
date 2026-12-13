@@ -1,0 +1,8 @@
+{"v":1,"model":"ClientSync","seq":1,"clock":1,"node":"a","event":"ServerWrite","args":{"client":"a","row":"record.old-page","time":10,"value":"server"},"state":{}}
+{"v":1,"model":"ClientSync","seq":2,"clock":2,"node":"b","event":"ServerWrite","args":{"client":"b","row":"record.old-page","time":10,"value":"server"},"state":{}}
+{"v":1,"model":"ClientSync","seq":3,"clock":3,"node":"a","event":"Edit","args":{"change":"change-old-page","client":"a","row":"record.old-page","time":20,"value":"local"},"state":{"local":"local","local_time":20,"pending":["change-old-page"]}}
+{"v":1,"model":"ClientSync","seq":4,"clock":4,"node":"a","event":"Submit","args":{"changes":["change-old-page"],"client":"a","row":"record.old-page"},"state":{"server":"local","server_time":20}}
+{"v":1,"model":"ClientSync","seq":5,"clock":5,"node":"b","event":"ServerWrite","args":{"client":"b","row":"record.old-page","time":20,"value":"local"},"state":{}}
+{"v":1,"model":"ClientSync","seq":6,"clock":6,"node":"a","event":"Settle","args":{"changes":["change-old-page"],"client":"a","row":"record.old-page"},"state":{"local":"local","local_time":20,"pending":[]}}
+{"v":1,"model":"ClientSync","seq":7,"clock":7,"node":"a","event":"ApplyPage","args":{"client":"a","row":"record.old-page"},"state":{"local":"local","local_time":20,"pending":[]}}
+{"v":1,"model":"ClientSync","seq":8,"clock":8,"node":"a","event":"ApplyPage","args":{"client":"a","row":"record.old-page"},"state":{"local":"local","local_time":20,"pending":[]}}

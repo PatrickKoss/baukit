@@ -26,6 +26,10 @@ crates and packages your product uses.
 8. The template renders every agent skill that fits the product, `baukit check agent-docs` fails on a named
    skill that is missing and on links out of the repository, and `baukit check docs` is stricter. See
    [product-skills-and-docs-check.md](product-skills-and-docs-check.md).
+9. The strict gate has the new step `model-traces`. A product with a trace spec under `models/` declares its
+   paired tests in `models/verify.toml`. See [model-traces-step.md](model-traces-step.md).
+10. `@baukit/sync-client/conformance` has two new cases that a product's adapter can fail. See
+   [sync-conformance-cases.md](sync-conformance-cases.md).
 
 ## Upgrading 0.44 to the next release
 

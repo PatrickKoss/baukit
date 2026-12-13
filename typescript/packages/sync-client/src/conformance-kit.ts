@@ -2,6 +2,7 @@ import type {
   SyncConformanceAdapter,
   SyncConformanceFullResyncCallbacks,
   SyncConformanceLocalApplyOptions,
+  SyncConformancePullPage,
   SyncConformancePushResult,
   SyncConformanceScenario,
   SyncConformanceStaleCursor,
@@ -100,15 +101,23 @@ export class SyncConformanceKit<
     await this.applySubmittedBatchOutcome(client, await this.submit(client, server));
   };
 
+  public readonly fetchPage = async (
+    client: TClient,
+    server: TServer,
+  ): Promise<SyncConformancePullPage<TRemoteChange, TCursor>> => {
+    const cursor = (await this.adapter.local.readCursor(client)) as TCursor;
+    const response = await this.adapter.server.servePull(server, cursor, PAGE_SIZE);
+    const page = await this.adapter.wire.decodePull(response);
+    validatePullPage(cursor, page, (left, right) => this.adapter.wire.compareCursors(left, right));
+    return page;
+  };
+
   public readonly pullPage = async (
     client: TClient,
     server: TServer,
     options?: SyncConformanceLocalApplyOptions,
   ): Promise<boolean> => {
-    const cursor = (await this.adapter.local.readCursor(client)) as TCursor;
-    const response = await this.adapter.server.servePull(server, cursor, PAGE_SIZE);
-    const page = await this.adapter.wire.decodePull(response);
-    validatePullPage(cursor, page, (left, right) => this.adapter.wire.compareCursors(left, right));
+    const page = await this.fetchPage(client, server);
     await this.adapter.local.applyPullPage(client, page, options);
     return page.hasMore;
   };
