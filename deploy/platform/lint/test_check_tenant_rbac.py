@@ -55,7 +55,8 @@ class TenantRbacTest(unittest.TestCase):
                 )
                 self.assertEqual(code, 1)
                 self.assertIn(
-                    f"tenants may patch example.com/gadgets through widgets-{label} (chart-widgets.yaml)",
+                    f"tenants may patch example.com/gadgets through widgets-{label}"
+                    " (chart-widgets.yaml)",
                     output,
                 )
 
@@ -81,7 +82,8 @@ class TenantRbacTest(unittest.TestCase):
         self.assertEqual(code, 0, output)
 
     def test_an_aggregated_role_that_aggregates_others_fails(self) -> None:
-        role = cluster_role("admin", ["create", "delete"]) + "aggregationRule: {clusterRoleSelectors: []}\n"
+        role = cluster_role("admin", ["create", "delete"])
+        role += "aggregationRule: {clusterRoleSelectors: []}\n"
         code, output = self.run_check(role, allowed=WIDGETS)
         self.assertEqual(code, 1)
         self.assertIn("aggregates other ClusterRoles", output)

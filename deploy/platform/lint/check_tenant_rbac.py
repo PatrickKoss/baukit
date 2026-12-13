@@ -97,9 +97,10 @@ def compare(grants: dict[str, Grant], allowed: dict[str, set[str]]) -> list[str]
             )
     for resource, verbs in sorted(allowed.items()):
         rendered = grants[resource].verbs if resource in grants else set()
-        if verbs - rendered:
+        stale = verbs - rendered
+        if stale:
             problems.append(
-                f"no rendered ClusterRole lets tenants {', '.join(sorted(verbs - rendered))} {resource}"
+                f"no rendered ClusterRole lets tenants {', '.join(sorted(stale))} {resource}"
             )
     return problems
 
@@ -119,8 +120,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: {problem}", file=sys.stderr)
     if problems:
         print(
-            f"Review the right before {args.allowlist.name} changes: switch it off in the chart when"
-            " a tenant could act through the controller that reads the object.",
+            f"Review the right before {args.allowlist.name} changes: switch it off in the chart"
+            " when a tenant could act through the controller that reads the object.",
             file=sys.stderr,
         )
         return 1
