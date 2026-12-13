@@ -1,7 +1,7 @@
 ---------------------------- MODULE CreditSpend ----------------------------
 \* M-13: one paid piece of work, the attempts that ask for it, and the credit holds in the hub.
 \* Guards: rust/crates/baukit-suite/src/platform/credits.rs
-\* Mutant: models/CreditSpend/CreditSpend.tla: `ELSE "refused"` -> `ELSE "held"`
+\* Mutant: models/CreditSpend/CreditSpend.tla: `(heard /\ after = "settled")` -> `heard`
 \* Synced: c16513ae68bb5e7d306c016a7186bebdc481e550
 (* An attempt holds credits under a key, enqueues the job, and gives the hold
    back when the job was not created. The worker settles the hold on the job
