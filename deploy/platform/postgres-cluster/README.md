@@ -94,7 +94,8 @@ one worker pod at the default pool of 10 plus the migration Job and an operator
 session. While pods move from one login to the other, both share these 25, and a
 pool opens no more connections than before. PgBouncer keeps a pool per login, but
 `max_db_connections` counts both and closes an idle connection of one login when
-the other needs a place. More worker replicas need a smaller worker pool. Five tenants at their
+the other needs a place. A certificate login has a limit of 13, the direct share,
+and counts against the same 25. More worker replicas need a smaller worker pool. Five tenants at their
 limit (125), Keycloak (12), CNPG's own connections and the 3 superuser slots fit
 under 150. Raise `max_connections` before the sixth tenant, and size memory
 with it.
@@ -136,7 +137,7 @@ certificate and its `authQuery` returns no password. In a container test with th
 configuration CNPG renders, it served its own tenant and refused every other
 certificate, and its key could not log in as another tenant. That costs a `Pooler`
 per tenant, so use client certificates only on direct connections to
-`postgres-cluster-rw`.
+`postgres-cluster-rw`, as `components/tenant-database-certificate` does.
 
 ## Synchronous replication
 
@@ -203,12 +204,14 @@ first grant `CONNECT` on it to `streaming_replica`, `cnpg_pooler_pgbouncer` and
 `cnpg_metrics_exporter` as the superuser.
 
 The second layer is `pg_hba`, which covers databases of every age. CNPG's default
-admits every role to every database, so the Cluster adds two `pg_hba` lines ahead
+admits every role to every database, so the Cluster adds these `pg_hba` lines ahead
 of CNPG's final `host all all all scram-sha-256`:
 
 ```text
-host samerole +baukit_tenants all scram-sha-256
-host all      +baukit_tenants all reject
+hostssl samerole +baukit_tenants_cert all cert
+host    all      +baukit_tenants_cert all reject
+host    samerole +baukit_tenants      all scram-sha-256
+host    all      +baukit_tenants      all reject
 ```
 
 A member of `baukit_tenants` (`tenant-group.yaml`) gets in only where the
@@ -217,6 +220,15 @@ That is why the component creates a `NOLOGIN` role named like the database and
 lists both it and `baukit_tenants` in the `inRoles` of each login. A login without
 `baukit_tenants` falls through to CNPG's default line and reaches every
 database that still admits `PUBLIC`, so consumers should check the pair in CI.
+
+The first two lines apply only to members of `baukit_tenants_cert`, the logins of
+[`components/tenant-database-certificate`](../components/tenant-database-certificate/README.md).
+They need a client certificate over TLS whose common name is the login, and a
+password does not help. A superuser is a member only when someone grants it the
+group. Every other role skips these lines and logs in as before. In an existing
+cluster the lines may arrive before the group role, since a group that does not
+exist has no members.
+
 The bootstrap `product_owner`, `keycloak_owner`, `streaming_replica` and the local `postgres`
 superuser are not tenants and keep their access. CNPG reloads `pg_hba` without
 a restart.

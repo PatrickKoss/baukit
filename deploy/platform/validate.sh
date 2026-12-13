@@ -553,6 +553,13 @@ else
   status=1
 fi
 
+printf '==> tenant database certificate universe: kustomize build\n'
+if kustomize build "$platform_dir/lint/tenant-database-certificate-universe" >"$rendered_dir/overlay-tenant-database-certificate-universe.yaml"; then
+  ((rendered_overlays += 1))
+else
+  status=1
+fi
+
 # The image scan and the image-digest convention rule read the Flux install platform-up applies.
 # shellcheck source=deploy/platform/flux-lockdown.sh
 . "$platform_dir/flux-lockdown.sh"

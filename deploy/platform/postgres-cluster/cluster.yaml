@@ -21,8 +21,11 @@ spec:
     # Sized in README.md "Connection budget".
     parameters:
       max_connections: "150"
-    # A member of baukit_tenants may connect only to the database named like a role it belongs to.
+    # A member of either group may connect only to the database named like a role it belongs to,
+    # baukit_tenants with a password and baukit_tenants_cert with a client certificate over TLS.
     pg_hba:
+      - hostssl samerole +baukit_tenants_cert all cert
+      - host all +baukit_tenants_cert all reject
       - host samerole +baukit_tenants all scram-sha-256
       - host all +baukit_tenants all reject
   bootstrap:

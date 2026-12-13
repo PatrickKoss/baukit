@@ -17,6 +17,7 @@ ROLE_TIMEOUTS = {
 }
 KEYCLOAK_POOL_MAX = 10
 TENANT_GROUP = "baukit_tenants"
+CERTIFICATE_GROUP = "baukit_tenants_cert"
 TENANT_CONNECTION_LIMIT = 25
 MAX_CONNECTIONS = 150
 TENANTS_IN_BUDGET = 5
@@ -24,6 +25,8 @@ KEYCLOAK_CONNECTION_LIMIT = 12
 # One direct worker pod at the default pool, the migration Job and an operator psql.
 MIGRATION_AND_OPERATOR_CONNECTIONS = 3
 EXPECTED_PG_HBA = [
+    f"hostssl samerole +{CERTIFICATE_GROUP} all cert",
+    f"host all +{CERTIFICATE_GROUP} all reject",
     f"host samerole +{TENANT_GROUP} all scram-sha-256",
     f"host all +{TENANT_GROUP} all reject",
 ]
@@ -38,11 +41,15 @@ class PostgresTenantIsolationTest(unittest.TestCase):
         (cluster,) = documents(POSTGRES / "cluster.yaml")
         self.assertEqual(cluster["spec"]["postgresql"]["pg_hba"], EXPECTED_PG_HBA)
 
-    def test_tenant_group_is_a_nologin_role_in_the_base(self) -> None:
-        (role,) = documents(POSTGRES / "tenant-group.yaml")
-        self.assertEqual(role["kind"], "DatabaseRole")
-        self.assertEqual(role["spec"]["name"], TENANT_GROUP)
-        self.assertFalse(role["spec"]["login"])
+    def test_tenant_groups_are_nologin_roles_in_the_base(self) -> None:
+        roles = documents(POSTGRES / "tenant-group.yaml")
+        self.assertEqual({role["kind"] for role in roles}, {"DatabaseRole"})
+        self.assertEqual(
+            [role["spec"]["name"] for role in roles], [TENANT_GROUP, CERTIFICATE_GROUP]
+        )
+        for role in roles:
+            self.assertFalse(role["spec"]["login"])
+            self.assertNotIn("inRoles", role["spec"])
         kustomization = yaml.safe_load((POSTGRES / "kustomization.yaml").read_text())
         self.assertIn("tenant-group.yaml", kustomization["resources"])
 
@@ -59,6 +66,32 @@ class PostgresTenantIsolationTest(unittest.TestCase):
             self.assertFalse(login["superuser"])
             self.assertEqual(sorted(login["inRoles"]), sorted([TENANT_GROUP, name]))
             self.assertEqual(login["connectionLimit"], TENANT_CONNECTION_LIMIT)
+
+    def test_only_the_certificate_login_joins_the_certificate_group(self) -> None:
+        docs = rendered(PLATFORM / "lint/tenant-database-certificate-universe")
+        (database,) = by_kind(docs, "Database")
+        name = database["spec"]["name"]
+        roles = {doc["spec"]["name"]: doc["spec"] for doc in by_kind(docs, "DatabaseRole")}
+        members = [r for r, spec in roles.items() if CERTIFICATE_GROUP in spec.get("inRoles", [])]
+        self.assertEqual(members, [f"{name}_direct"])
+        login = roles[f"{name}_direct"]
+        self.assertEqual(sorted(login["inRoles"]), sorted([CERTIFICATE_GROUP, name]))
+        self.assertTrue(login["login"])
+        self.assertFalse(login["superuser"])
+        self.assertTrue(login["disablePassword"])
+        self.assertNotIn("password", login)
+        self.assertNotIn("passwordSecret", login)
+
+    def test_the_certificate_login_gets_what_the_pooler_leaves(self) -> None:
+        docs = rendered(PLATFORM / "lint/tenant-database-certificate-universe")
+        (login,) = [
+            doc["spec"]
+            for doc in by_kind(docs, "DatabaseRole")
+            if doc["spec"]["name"].endswith("_direct")
+        ]
+        (pooler,) = documents(POSTGRES / "pooler.yaml")
+        pooled = int(pooler["spec"]["pgbouncer"]["parameters"]["max_db_connections"])
+        self.assertEqual(login["connectionLimit"], TENANT_CONNECTION_LIMIT - pooled)
 
     def test_two_logins_share_the_connections_of_one_tenant(self) -> None:
         (database,) = by_kind(rendered(PLATFORM / "lint/tenant-database-universe"), "Database")

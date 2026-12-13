@@ -1,0 +1,29 @@
+# Logs in with a client certificate only. It joins the role that owns the database, and
+# baukit_tenants_cert instead of baukit_tenants, so pg_hba asks it for a certificate and refuses a
+# password. The limit is what the pooler leaves of the database's 25 connections.
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: product-direct
+  namespace: postgres
+  annotations:
+    baukit.dev/credentials-namespace: product
+spec:
+  cluster:
+    name: postgres-cluster
+  name: product_direct
+  login: true
+  superuser: false
+  createdb: false
+  createrole: false
+  connectionLimit: 13
+  inRoles:
+    - baukit_tenants_cert
+    - product
+  databaseRoleReclaimPolicy: retain
+  disablePassword: true
+  # CNPG has no revocation list, so the lifetime bounds how long a stolen key works.
+  clientCertificate:
+    enabled: true
+    duration: 168h
+    renewBefore: 72h

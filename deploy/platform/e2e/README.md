@@ -188,6 +188,10 @@ These cases back the reliability claims in the hardening plan (R1, R2) and the r
   login, a probe moves to it without a failed login, directly and through the pooler, and alters a
   table that the first login created. A placeholder that is deleted and created again is filled
   without a rotation, and the tenant's admin cannot change the copy.
+- `tests/database-certificate` adds `../components/tenant-database-certificate` for two tenants. Each logs in
+  directly with its certificate. A probe that logs in all the time must not fail while CNPG renews the
+  certificate and Kyverno copies it. PostgreSQL refuses the certificate of the other tenant, one of another CA,
+  a password on the certificate login and the other database, each next to a login that works.
 
 ## Continuity records
 

@@ -3,6 +3,7 @@ kind: Kustomization
 resources:
   - pod-security-oci-repository.yaml
   - pod-security-release.yaml
+  - policies/copy-database-certificate.yaml
   - policies/copy-database-credentials.yaml
   - policies/disallow-default-namespace.yaml
   - policies/disallow-latest-image-tag.yaml

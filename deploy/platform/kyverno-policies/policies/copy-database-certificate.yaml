@@ -1,0 +1,95 @@
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: copy-database-certificate
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  annotations:
+    policies.kyverno.io/title: Copy a renewed database client certificate to its tenant
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      DatabaseRole <name>-direct of components/tenant-database-certificate logs in with a client
+      certificate. CNPG issues it into Secret <name>-direct-client-cert in postgres and renews it
+      before it expires. This policy writes the role's name, the certificate and its key into Secret
+      platform-db-<name>-direct in the namespace that the role's baukit.dev/credentials-namespace
+      annotation names. CNPG writes the Secret before the expiration in the role's status, so a
+      change of that field is the trigger. The old certificate stays valid until it expires, so a pod
+      with the old files can still log in. The component creates the copy empty and grants the
+      background controller get on the one source and get and update on the one copy. An empty
+      placeholder is a trigger of its own, so a recreated one is filled at once.
+spec:
+  failurePolicy: Fail
+  evaluation:
+    # resync-database-credentials triggers this policy as Kyverno's background controller.
+    skipBackgroundRequests: false
+    background:
+      enabled: false
+    mutateExisting:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [postgresql.cnpg.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [databaseroles, databaseroles/status]
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [secrets]
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [UPDATE]
+        resources: [configmaps]
+  matchConditions:
+    - name: issued-certificate-or-empty-placeholder
+      expression: >-
+        object != null && (request.kind.kind == "Secret"
+          ? object.metadata.name.matches("^platform-db-.+-direct$") && object.?data.orValue({}).size() == 0
+          : request.kind.kind == "ConfigMap"
+          ? object.metadata.namespace == "postgres" && object.metadata.name.matches("^platform-db-.+-direct$")
+          : object.metadata.namespace == "postgres" && object.metadata.name.endsWith("-direct") &&
+            object.metadata.?annotations[?"baukit.dev/credentials-namespace"].orValue("") != "" &&
+            object.?status.?clientCertificate.?expiration.orValue("") != "" &&
+            (oldObject == null || !has(oldObject.metadata) ||
+              object.status.clientCertificate.expiration !=
+                oldObject.?status.?clientCertificate.?expiration.orValue("") ||
+              object.metadata.annotations["baukit.dev/credentials-namespace"] !=
+                oldObject.metadata.?annotations[?"baukit.dev/credentials-namespace"].orValue("")))
+  variables:
+    - name: name
+      expression: object.metadata.name.replace("platform-db-", "", 1)
+    - name: login
+      expression: resource.Get("postgresql.cnpg.io/v1", "databaseroles", "postgres", variables.name)
+    - name: source
+      expression: resource.Get("v1", "secrets", "postgres", variables.name + "-client-cert")
+  # The Kyverno CLI compiles this expression without the variables. A login without a mapping has no
+  # target, and resource.Get for an empty namespace would be an error.
+  targetMatchConstraints:
+    expression: >-
+      [object.metadata.name.replace("platform-db-", "", 1)]
+        .map(name, [dyn(name), dyn(resource.Get("postgresql.cnpg.io/v1", "databaseroles", "postgres", name)
+          .metadata.?annotations[?"baukit.dev/credentials-namespace"].orValue(""))])
+        .map(copy, copy[1] == ""
+          ? {"items": dyn([])}
+          : resource.Get("v1", "secrets", copy[1], "platform-db-" + copy[0]))[0]
+  targetMatchConditions:
+    - name: mapped-namespace
+      expression: >-
+        object.metadata.namespace ==
+          variables.login.metadata.?annotations[?"baukit.dev/credentials-namespace"].orValue("")
+    # Until CNPG has issued the first certificate there is no Secret to read.
+    - name: certificate-issued
+      expression: variables.login.?status.?clientCertificate.?expiration.orValue("") != ""
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          [JSONPatch{
+            op: "add",
+            path: "/data",
+            value: {
+              "username": base64.encode(bytes(string(variables.login.spec.name))),
+              "tls.crt": string(variables.source.data["tls.crt"]),
+              "tls.key": string(variables.source.data["tls.key"])
+            }
+          }]

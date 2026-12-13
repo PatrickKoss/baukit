@@ -1,5 +1,6 @@
-# copy-database-credentials reads the DatabaseRole that names a password's version and its tenant.
-# Rights on Secrets come only from components/tenant-database, one Role per Secret.
+# copy-database-credentials and copy-database-certificate read the DatabaseRole that names the
+# version of a credential and its tenant. Rights on Secrets come only from
+# components/tenant-database and components/tenant-database-certificate, one Role per Secret.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

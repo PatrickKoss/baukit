@@ -82,6 +82,9 @@ psql "host=postgres-cluster-rw.postgres dbname=shop user=shop_owner_b sslmode=re
 Set `backing.postgres.passwordSecretRef.name: platform-db-shop-owner` in the app chart and take the login out of
 the database URLs. "Rotated database passwords" in the chart's README shows the values.
 
+The worker and the migrations can log in with a client certificate instead. See
+[`components/tenant-database-certificate`](../tenant-database-certificate/README.md).
+
 ## How the copy works
 
 1. Flux creates `platform-db-shop-owner` empty. The annotation `kustomize.toolkit.fluxcd.io/ssa: IfNotPresent`

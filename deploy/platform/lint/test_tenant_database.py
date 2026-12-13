@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import re
 import unittest
 from datetime import timedelta
 
@@ -14,6 +15,9 @@ OWNER = "web-shop-owner"
 LOGINS = [f"{OWNER}-a", f"{OWNER}-b"]
 COPY = f"platform-db-{OWNER}"
 SOURCE_SUFFIX = "-password"
+DIRECT = "web-shop-direct"
+CERTIFICATE = f"{DIRECT}-client-cert"
+CERTIFICATE_COPY = f"platform-db-{DIRECT}"
 MAPPING = "baukit.dev/credentials-namespace"
 BACKGROUND = {
     "kind": "ServiceAccount",
@@ -51,6 +55,13 @@ def secret_grants(docs: list[dict]) -> dict[tuple[str, str], list[str]]:
 
 def hours(duration: str) -> timedelta:
     return timedelta(hours=int(duration.removesuffix("h")))
+
+
+def placeholder_pattern(policy: dict) -> str:
+    """The name pattern that makes an empty Secret and a resync ConfigMap triggers of a copy."""
+    [condition] = policy["spec"]["matchConditions"]
+    [pattern] = set(re.findall(r'matches\("(\^platform-db-[^"]+)"\)', condition["expression"]))
+    return pattern
 
 
 def shortest_notice(
@@ -190,6 +201,84 @@ class TenantDatabaseTest(unittest.TestCase):
                     for rule in role["rules"]:
                         named = {resource.split("/")[0] for resource in rule["resources"]}
                         self.assertEqual({"secrets", WILDCARD} & named, set(), role["metadata"])
+
+
+class TenantDatabaseCertificateTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.docs = rendered(PLATFORM / "lint/tenant-database-certificate-universe")
+        self.policies = {
+            doc["metadata"]["name"]: doc for doc in rendered(PLATFORM / "kyverno-policies")
+        }
+
+    def named(self, kind: str, name: str) -> dict:
+        [found] = [doc for doc in by_kind(self.docs, kind) if doc["metadata"]["name"] == name]
+        return found
+
+    def test_kyverno_gets_one_more_source_and_updates_one_more_copy(self) -> None:
+        without = secret_grants(rendered(PLATFORM / "lint/tenant-database-universe"))
+        self.assertEqual(
+            secret_grants(self.docs),
+            without
+            | {
+                ("postgres", CERTIFICATE): ["get"],
+                (NAMESPACE, CERTIFICATE_COPY): ["get", "update"],
+            },
+        )
+        self.assertEqual(by_kind(self.docs, "ClusterRole"), [])
+        self.assertEqual(by_kind(self.docs, "ClusterRoleBinding"), [])
+
+    def test_the_component_leaves_the_password_logins_as_they_are(self) -> None:
+        def key(doc: dict) -> tuple[str, str, str]:
+            return doc["kind"], doc["metadata"].get("namespace", ""), doc["metadata"]["name"]
+
+        before = {key(d): d for d in rendered(PLATFORM / "lint/tenant-database-universe")}
+        after = {key(d): d for d in self.docs}
+        self.assertEqual({k: after.get(k) for k in before}, before)
+
+    def test_the_login_maps_to_the_namespace_of_its_empty_copy(self) -> None:
+        role = self.named("DatabaseRole", DIRECT)
+        self.assertEqual(role["metadata"]["annotations"], {MAPPING: NAMESPACE})
+        copy = self.named("Secret", CERTIFICATE_COPY)
+        self.assertEqual(copy["metadata"]["namespace"], NAMESPACE)
+        self.assertEqual(
+            copy["metadata"]["annotations"], {"kustomize.toolkit.fluxcd.io/ssa": "IfNotPresent"}
+        )
+        self.assertEqual({"data", "stringData"} & copy.keys(), set())
+
+    def test_the_policy_uses_the_names_of_the_component(self) -> None:
+        copy = self.policies["copy-database-certificate"]["spec"]
+        variables = {entry["name"]: entry["expression"] for entry in copy["variables"]}
+        self.assertIn('replace("platform-db-", "", 1)', variables["name"])
+        suffix = CERTIFICATE.removeprefix(DIRECT)
+        self.assertIn(f'variables.name + "{suffix}"', variables["source"])
+
+    def test_each_copy_policy_takes_only_its_own_placeholders(self) -> None:
+        for policy, own, other in [
+            ("copy-database-credentials", COPY, CERTIFICATE_COPY),
+            ("copy-database-certificate", CERTIFICATE_COPY, COPY),
+        ]:
+            with self.subTest(policy=policy):
+                pattern = placeholder_pattern(self.policies[policy])
+                self.assertRegex(own, pattern)
+                self.assertNotRegex(other, pattern)
+
+    def test_the_scheduled_resync_repeats_the_copy_of_the_certificate(self) -> None:
+        resync = self.policies["resync-database-credentials"]["spec"]
+        turned = self.named("ConfigMap", CERTIFICATE_COPY)
+        self.assertEqual(turned["metadata"]["namespace"], "postgres")
+        self.assertEqual(
+            turned["metadata"]["labels"],
+            resync["matchConstraints"]["objectSelector"]["matchLabels"],
+        )
+        copy = self.policies["copy-database-certificate"]["spec"]
+        self.assertFalse(copy["evaluation"]["skipBackgroundRequests"])
+
+    def test_a_pod_reads_the_new_certificate_long_before_the_old_one_expires(self) -> None:
+        certificate = self.named("DatabaseRole", DIRECT)["spec"]["clientCertificate"]
+        self.assertTrue(certificate["enabled"])
+        renew_before = hours(certificate["renewBefore"])
+        self.assertGreater(renew_before, 24 * SWITCH)
+        self.assertLessEqual(2 * renew_before, hours(certificate["duration"]), "CNPG refuses more")
 
 
 if __name__ == "__main__":
