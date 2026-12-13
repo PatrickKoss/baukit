@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- The template owns all agent skills that fit the product, in `.claude/skills` and `.agents/skills`. Delete links and older copies, copy both folders and run `baukit check template-files --update`. See `docs/migrations/product-skills-and-docs-check.md` in baukit.
+- {% if context.quality_strict %}`scripts/quality-gate.sh`{% else %}`.github/workflows/ci.yml`{% endif %} runs `baukit check docs` when `baukit.toml` sets `docs_policy = "enforce"` under `[quality]`. Copy the file, clean up the docs, then set the key.
 {% if context.backend %}- One daily run purges every table whose rows expire. The list is in `backend/crates/<app>-bin/src/maintenance.rs`, and {% if context.worker %}`WorkerJobHandler` runs it as the job `retention.purge`{% else %}the chart's `maintenance` CronJob runs it through the `purge` binary{% endif %}. `baukit check maintenance` fails for an expiring table without a purge. See `docs/migrations/maintenance-purges.md` in baukit.{% if context.auth_enabled %}
 - `backend/tests/subject_erasure.rs` erases an account and searches every table for it. Copy the test and seed your own tables.{% endif %}
 {% endif %}{% if context.backend %}- Breaking: outside local a process stops when the URL of PostgreSQL{% if context.auth_enabled %} or Redis{% endif %} is missing or points at localhost. Add `requires_database()`{% if context.auth_enabled %}, and in `bin/api.rs` `requires_redis()`,{% endif %} between `config_loader` and the load in each file of `crates/<product>-bin/src/bin/`. The startup log warns about variables and secret files that nothing reads. Copy the `--check-config` branch into each binary, and copy `backend/tests/config_loader.rs`. See `docs/migrations/startup-configuration-checks.md` in baukit.
