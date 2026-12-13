@@ -60,17 +60,20 @@ ESLint runs the rules that need types or data flow. `@baukit/eslint-config` ship
 | `baukit/no-error-message-text` | `error.message` as a text for users, in apps only |
 | `baukit/no-hook-result-prop` | a prop typed `ReturnType<typeof useX>` |
 | `baukit/no-local-type-guard` | a local copy of `isRecord` |
+| `baukit/no-missing-hermes-api` | a call to an API that Hermes lacks, such as `signal.throwIfAborted()`, `toSorted()` or `new Intl.PluralRules()`, without a test for it, in mobile apps only |
 | `baukit/no-number-fallback` | `Number(x) \|\| y`, which replaces a 0 |
 | `baukit/no-partial-fake` | `as unknown as T` in tests |
 | `baukit/no-react-mock` | a test that mocks `react` |
 | `baukit/no-setter-bag` | a type with 3 or more `Dispatch` fields |
 | `baukit/no-sticky-rejection` | `this.loading ??= load()` that keeps a failed load |
 | `baukit/no-test-branch` | `NODE_ENV === 'test'` |
+| `baukit/no-text-instant-order` | `a.created_at < b.created_at` and `localeCompare` between two strings, except two fields of one record and a field that its own file fills with `toISOString()` |
 | `baukit/no-unchecked-fixture` | `JSON.parse(...) as T` in tests |
 | `baukit/no-updater-side-effect` | a call with an unused result in a `useState` updater |
 | `baukit/no-utc-day` | `created_at.slice(0, 10)`; in mobile apps also the first 10 characters of `new Date().toISOString()`, direct or through a variable |
 | `baukit/prefer-async-action` | `setBusy(true)` with `finally { setBusy(false) }` |
 | `baukit/secure-store-accessible` | a `setItem` or `setItemAsync` of `expo-secure-store` whose options do not name `keychainAccessible`, or the whole module handed to other code |
+| `baukit/secure-store-key` | a SecureStore key with a character other than letters, digits, `.`, `-` and `_`, in mobile apps only |
 | `baukit/stable-async-load` | a load function that is new on every render |
 | `baukit/typed-error-code` | `new Error('some_code')` and comparing `error.message` |
 

@@ -4,6 +4,15 @@
 
 ### Minor Changes
 
+- The new rule `baukit/no-text-instant-order` fails on `<`, `<=`, `>`, `>=` and `localeCompare` between two
+  strings when one is named like `created_at` or `readAt`. Text order is wrong when the offset or the
+  number of fraction digits differs. Use `compareInstants` from `@baukit/localization-core`. Two fields of
+  one record, such as `row.updated_at > row.pushed_at`, pass, because one writer fills both. A field that
+  its own file fills with `toISOString()` passes too.
+- `mobileApp` turns on `baukit/no-missing-hermes-api`, which fails on a call to an API that Hermes lacks,
+  such as `signal.throwIfAborted()`, `toSorted()` or `new Intl.PluralRules()`.
+- `mobileApp` turns on `baukit/secure-store-key`, which fails on a key with a character that SecureStore
+  rejects.
 - The new rule `baukit/secure-store-accessible` fails on a write to `expo-secure-store` that does not set
   `keychainAccessible`, and on code that hands the whole module over. It follows options through a
   `const` and accepts options that come from a parameter or another module.
