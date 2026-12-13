@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Minor Changes
+
+- Add `deriveAccentRoles`, which turns a chosen color into readable `fill`, `onFill`, `text` and `control` colors, and
+  `checkAccentPresets` and `checkAccentRoles`, which report every pair below its contrast limit.
+
 ## 0.44.0
 
 ### Minor Changes

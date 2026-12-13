@@ -1,3 +1,4 @@
+export * from './accent.js';
 export * from './compiler.js';
 export * from './contrast.js';
 export * from './example.js';
