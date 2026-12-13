@@ -135,6 +135,38 @@ certificate, and its key could not log in as another tenant. That costs a `Poole
 per tenant, so use client certificates only on direct connections to
 `postgres-cluster-rw`.
 
+## WAL volume
+
+The instance archives every WAL file, and the ObjectStore keeps the files for its `retentionPolicy`. A
+small database with a steady trickle of writes can fill the bucket with WAL long before its base
+backups do. Most of that WAL is full page images: after each checkpoint, PostgreSQL logs the whole 8 KiB
+page the first time it changes
+([WAL configuration](https://www.postgresql.org/docs/18/wal-configuration.html)). `cluster.yaml` sets
+three parameters against it:
+
+| Parameter | Default | Here | Why |
+|---|---|---|---|
+| `checkpoint_timeout` | `5min` | `30min` | A page that changes all the time is logged in full twice an hour instead of twelve times |
+| `max_wal_size` | `1GB` | `2GB` | With `checkpoint_completion_target` 0.9 a checkpoint starts after about 1 GiB of WAL, so the timeout decides up to 2 GiB per hour |
+| `wal_compression` | `off` | `zstd` | Shrinks the full page images in `pg_wal`, on the way to a standby and in the archive |
+
+The price is crash recovery. PostgreSQL replays the WAL since the last checkpoint, at most about 1 GiB
+here instead of half of that, and decompresses the images. A failover to a standby does not wait for it.
+
+`max_wal_size` is a soft limit, and 2 GiB stays below the 30% of the 10 GiB volume at which
+`BaukitCnpgWalLarge` fires. Scale it with the volume: an overlay with a smaller volume lowers
+`max_wal_size` in the same patch.
+
+`scripts/measure-postgres-wal.py` compares the defaults with these values in throwaway containers of the
+catalog's image, over an idle phase, a light write load and a crash recovery. It reads the values from
+`cluster.yaml`, so run it after you change them. It needs Docker and takes about two hours:
+
+```bash
+python3 scripts/measure-postgres-wal.py
+```
+
+`BaukitCnpgWalRateHigh` fires when an instance writes more than 512 MiB of WAL per hour over 6 hours.
+
 ## Synchronous replication
 
 An overlay with two or more instances sets
