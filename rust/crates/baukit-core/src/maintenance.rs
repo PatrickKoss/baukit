@@ -129,12 +129,13 @@ impl Purges {
 
     /// The purged tables, in order.
     pub fn tables(&self) -> impl Iterator<Item = &'static str> + '_ {
-        self.iter().map(DynPurge::table)
+        self.0.iter().map(|purge| purge.table())
     }
 
     /// The purges, in order.
-    pub fn iter(&self) -> impl Iterator<Item = &dyn DynPurge> {
-        self.0.iter().map(|purge| &**purge)
+    #[must_use]
+    pub fn as_slice(&self) -> &[Box<dyn DynPurge>] {
+        &self.0
     }
 }
 

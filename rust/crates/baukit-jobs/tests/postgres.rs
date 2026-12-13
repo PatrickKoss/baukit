@@ -497,7 +497,7 @@ async fn the_maintenance_purge_keeps_failed_running_and_recent_jobs() -> Result<
         .ok_or("the running job was not claimed")?;
 
     let purges = store.purges();
-    let purge = purges.iter().next().ok_or("job_outbox has no purge")?;
+    let purge = purges.as_slice().first().ok_or("job_outbox has no purge")?;
     let batch = purge.batch(now).await.map_err(|error| error.to_string())?;
 
     assert_eq!((batch.deleted, batch.more), (2, false));

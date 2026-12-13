@@ -119,7 +119,7 @@ async fn the_purges_delete_only_expired_states() -> TestResult {
     service.start_at(input(), old).await?;
     let live = service.start_at(input(), now).await?;
 
-    for purge in purges(&pool).iter() {
+    for purge in purges(&pool).as_slice() {
         let batch = purge.batch(now).await.map_err(|error| error.to_string())?;
         assert_eq!(batch.deleted, 1, "{}", purge.table());
     }

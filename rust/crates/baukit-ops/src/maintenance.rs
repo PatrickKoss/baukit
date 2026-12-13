@@ -25,9 +25,11 @@ use baukit_jobs::{
     ClaimedJob, EnqueueOutcome, FixedUtcInterval, JobCancellation, JobError, JobHandler, JobStore,
     RecurringJob, StoreError,
 };
-use baukit_telemetry::{metrics, tracing};
+use baukit_telemetry::{MetricLabel, metrics, tracing};
 use jiff::Timestamp;
 use sqlx::PgPool;
+
+mod postgres;
 
 /// Counter of rows the maintenance run deleted, by `table`.
 pub const DELETED_ROWS_METRIC: &str = "maintenance_deleted_rows_total";
@@ -58,16 +60,6 @@ pub fn describe_metrics() {
 pub trait Tables: Send + Sync + 'static {
     /// Returns whether `table` exists.
     fn has_table(&self, table: &str) -> impl Future<Output = Result<bool, PurgeError>> + Send;
-}
-
-impl Tables for PgPool {
-    async fn has_table(&self, table: &str) -> Result<bool, PurgeError> {
-        sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL")
-            .bind(table)
-            .fetch_one(self)
-            .await
-            .map_err(Into::into)
-    }
 }
 
 /// How the purge of one table ended.
@@ -165,11 +157,12 @@ impl<T: Tables> Maintenance<T> {
     ) -> MaintenanceReport {
         let now = clock.now();
         let mut report = Vec::new();
-        for purge in self.purges.iter() {
-            let purged = self.drain(purge, now, &is_cancelled).await;
-            metrics::counter!(PURGES_METRIC, "table" => purged.table, "outcome" => purged.outcome.as_str())
+        for purge in self.purges.as_slice() {
+            let purged = self.drain(&**purge, now, &is_cancelled).await;
+            let table = MetricLabel::fixed(purged.table);
+            metrics::counter!(PURGES_METRIC, "table" => table.as_label(), "outcome" => purged.outcome.as_str())
                 .increment(1);
-            metrics::counter!(DELETED_ROWS_METRIC, "table" => purged.table)
+            metrics::counter!(DELETED_ROWS_METRIC, "table" => table.as_label())
                 .increment(purged.deleted);
             report.push(purged);
         }
@@ -178,7 +171,7 @@ impl<T: Tables> Maintenance<T> {
 
     async fn drain(
         &self,
-        purge: &dyn DynPurge,
+        purge: &(impl DynPurge + ?Sized),
         now: Timestamp,
         is_cancelled: &(impl Fn() -> bool + Send + Sync),
     ) -> PurgedTable {
@@ -200,7 +193,7 @@ impl<T: Tables> Maintenance<T> {
 
     async fn batches(
         &self,
-        purge: &dyn DynPurge,
+        purge: &(impl DynPurge + ?Sized),
         now: Timestamp,
         is_cancelled: &(impl Fn() -> bool + Send + Sync),
         deleted: &mut u64,

@@ -888,7 +888,7 @@ async fn purge_never_removes_a_pending_erasure() -> TestResult {
     .execute(&f.pool)
     .await?;
     assert_eq!(f.store.purge_expired(Timestamp::now(), 1).await?, 0);
-    for purge in purges(&f.pool).iter() {
+    for purge in purges(&f.pool).as_slice() {
         let batch = purge
             .batch(Timestamp::now())
             .await

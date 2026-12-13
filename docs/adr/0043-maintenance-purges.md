@@ -44,3 +44,6 @@ one list per crate, so a crate that it adopts later needs one more line, and the
 
 A retention period belongs to the crate. A product changes it by dropping the entry with `without` and adding its
 own. Failed jobs pile up until somebody repairs or deletes them.
+
+## History
+- 2026-12-13: accepted.
