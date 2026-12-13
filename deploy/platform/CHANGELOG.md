@@ -21,6 +21,7 @@
 - `flux-tenant-alert-sources` also denies a tenant Flux Receiver whose `resources` name another namespace. Its webhook could make Flux reconcile platform and other tenants' objects at any rate. Upgrade note: the platform operator creates a Receiver for such objects.
 - `restrict-tenant-canaries` denies a tenant Canary alert whose `providerRef` names an AlertProvider in another namespace, because Flagger posts it with that provider's address and Secret. Upgrade note: the platform operator creates the AlertProvider in the tenant's namespace, as tenants cannot write that kind.
 - `BaukitRedisCertificateLoadFailing` in the platform observability chart fires when redis-ha rejects a renewed server certificate for 10 minutes.
+- The Kyverno reports controller no longer runs out of memory after some hours. Go's heap profiler kept a table that only grew, so the admission and reports controllers run with `GODEBUG=memprofilerate=0`. Both set `GOMEMLIMIT` to 0.8 of the container limit instead of 0.9. Upgrade note: a `pprof` heap profile of these two is empty; remove the variable while you take one.
 
 ## [0.44.0] - 2026-12-12
 

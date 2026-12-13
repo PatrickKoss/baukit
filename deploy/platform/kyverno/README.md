@@ -28,12 +28,16 @@ Settings that matter:
 - the reports controller has 192Mi. Its background scan compiles every matching `ValidatingPolicy`
   and its exceptions again for each resource it scans (`ScanResource` in Kyverno's
   `pkg/controllers/report/utils/scanner.go`), and two workers do that at once. A heap profile showed
-  93% of its allocations there, with a live heap near 40 MiB. Kyverno sets `GOMEMLIMIT` to 0.9 of the
-  container limit (`--autoMemLimitRatio`), so at 144Mi the GC ran thousands of times a minute and
-  spikes still hit the limit. The platform e2e suites peak at 141 MiB with 192Mi.
-- the admission controller has 448Mi and shows about 400 MiB in the e2e memory peaks. That is
-  Kyverno's `GOMEMLIMIT` (0.9 of the limit) at work, not need: the GC lets the heap grow to the soft
-  limit. A heap profile under eight parallel suites showed a live heap of 146-175 MiB and 60 GCs in
+  93% of its allocations there, with a live heap near 40 MiB.
+- the admission and reports controllers run with `GODEBUG=memprofilerate=0`. Go's heap profiler keeps
+  one entry for each allocating call stack and never drops one. On a cluster with twelve tenants that
+  table grew to 80 MiB in 11 hours. It counts toward `GOMEMLIMIT`, so the GC ran up to 2600 times a
+  minute and the reports controller was OOMKilled every 8 to 10 hours. The `admission` e2e suite fails
+  when the table exists. Without the profiler a `pprof` heap profile is empty.
+- both set `GOMEMLIMIT` to 0.8 of the container limit (`--autoMemLimitRatio`, 0.9 by default), which
+  leaves a fifth of the limit for spikes.
+- the admission controller has 448Mi, and its working set sits near the soft limit. That is
+  `GOMEMLIMIT` at work, not need: the GC lets the heap grow to the soft limit. A heap profile under eight parallel suites showed a live heap of 146-175 MiB and 60 GCs in
   13 minutes. About 114 MiB of it is the compiled `ValidatingPolicy` set, which the reconciler builds
   once per policy change (`pkg/cel/policies/vpol/engine/reconciler.go`), each with its own base CEL
   environment. `resource.List` goes to the API server uncached (`pkg/cel/libs/context.go`) and
