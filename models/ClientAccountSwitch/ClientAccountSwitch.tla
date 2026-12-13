@@ -1,19 +1,27 @@
 ------------------------- MODULE ClientAccountSwitch -------------------------
 \* M-07: account switching and erasure on one device.
 \* Guards: typescript/packages/data-contracts
+\* Guards: typescript/packages/auth-native
+\* Guards: typescript/packages/purchases-core
 \* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `IF Design = "fixed" THEN s ELSE lastSel` -> `IF Design = "fixed" THEN lastSel ELSE lastSel`
-\* Synced: 9e8376f60b1ede4589a89ada8c29132e4b862ce6
+\* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `IF Design = "fixed" /\ owner[v] # a` -> `IF Design = "fixed" /\ FALSE`
+\* Synced: 0b4fc4e2845445dd7c3bb10fd8ef0e25a8080240
 (* One device, several tabs sharing a session token, a lifecycle in the tab
    under test, per-subject partitions with an outbox, and server-side erasure.
+   Next to it the services that follow the signed-in account: the store user,
+   the push registration and the analytics identity.
    See README.md for the mapping to the TypeScript packages. *)
-EXTENDS Naturals
+EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS
     Subjects,
     MaxGen,      \* bound on session generations (sign-ins and sign-outs)
+    Services,    \* the services checked: "store", "push", "analytics"
+    MaxCalls,    \* bound on open starts and calls of one service
     Design       \* "current" or "fixed"
 
 ASSUME Design \in {"current", "fixed"}
+ASSUME Services \subseteq {"store", "push", "analytics"}
 
 None == "none"
 NoReq == [subj |-> None, gen |-> 0]
@@ -34,11 +42,26 @@ VARIABLES
     adopt,        \* tab 1 adopt: NoReq, or [subj, gen] after the subject recheck
     badPush,      \* a push from partition p carried another subject's token
     badErase,     \* a profile_erased signal deleted a partition of a live subject
-    pushAfterErase \* a push for s after this device erased s on the server
+    pushAfterErase, \* a push for s after this device erased s on the server
+    badDelete,    \* the server erased another profile than the one this tab erases
+    owner,        \* service -> the login [subj, gen] that started it last, or NoReq
+    user,         \* service -> subject the service acts for, or None
+    starting,     \* service -> logins whose start still waits (see Prepare)
+    calls,        \* service -> calls in request order: [op, subj, gen, sent]
+    started,      \* service -> logins that started it
+    orphan,       \* service -> an unregister could not remove the user
+    badCall,      \* a call of one account carried another account's token
+    badSignOut    \* the sign-out of one account ended another account's session
+
+Following == <<owner, user, starting, calls, started, orphan, badCall>>
+local == <<token, gen, active, lastSel, pending, partition, outbox, serverErased,
+           erasedMark, erasingMem, erasedByMe, inflight, adopt, badPush, badErase,
+           pushAfterErase, badDelete, badSignOut>>
 
 vars == <<token, gen, active, lastSel, pending, partition, outbox, serverErased,
           erasedMark, erasingMem, erasedByMe, inflight, adopt, badPush, badErase,
-          pushAfterErase>>
+          pushAfterErase, badDelete, owner, user, starting, calls, started,
+          orphan, badCall, badSignOut>>
 
 Init ==
     /\ token = None /\ gen = 0
@@ -51,13 +74,20 @@ Init ==
     /\ erasedByMe = [s \in Subjects |-> FALSE]
     /\ inflight = NoReq /\ adopt = NoReq
     /\ badPush = FALSE /\ badErase = FALSE /\ pushAfterErase = FALSE
+    /\ badDelete = FALSE
+    /\ owner = [v \in Services |-> NoReq]
+    /\ user = [v \in Services |-> None]
+    /\ starting = [v \in Services |-> {}]
+    /\ calls = [v \in Services |-> <<>>]
+    /\ started = [v \in Services |-> {}]
+    /\ orphan = [v \in Services |-> FALSE]
+    /\ badCall = FALSE /\ badSignOut = FALSE
 
-Flags == <<badPush, badErase, pushAfterErase>>
+Flags == <<badPush, badErase, pushAfterErase, badDelete, badSignOut>>
 Erasure == <<erasingMem, erasedByMe>>
 
 \* Sign-in or sign-out in any tab: the token changes now, the broadcast reaches
 \* tab 1 later. clearSession in the template broadcasts the same way.
-\* trace: not observed (the lifecycle test drives ScopedPersistenceLifecycle alone; SilentSession and SilentRequest take it before a Deliver or Respond line)
 SignIn(s) ==
     /\ gen < MaxGen
     /\ token # s
@@ -66,7 +96,6 @@ SignIn(s) ==
     /\ UNCHANGED <<active, lastSel, partition, outbox, serverErased, erasedMark,
                    Erasure, inflight, adopt, Flags>>
 
-\* trace: not observed (the lifecycle test drives ScopedPersistenceLifecycle alone; SilentSession takes it before a Deliver line)
 SignOut ==
     /\ gen < MaxGen
     /\ token # None
@@ -140,7 +169,7 @@ Respond ==
                /\ gen' = IF gen < MaxGen THEN gen + 1 ELSE gen
                /\ pending' = FALSE
     /\ UNCHANGED <<lastSel, serverErased, erasedMark, Erasure, adopt, badPush,
-                   pushAfterErase>>
+                   pushAfterErase, badDelete, badSignOut>>
 
 \* recheckServerSubjectBeforeSyncAdoption: the server confirms the token's
 \* subject equals the active partition's subject.
@@ -168,7 +197,8 @@ Push ==
             /\ badPush' = (badPush \/ token # p)
             /\ pushAfterErase' = (pushAfterErase \/ erasedByMe[p])
     /\ UNCHANGED <<token, gen, active, lastSel, pending, partition, serverErased,
-                   erasedMark, Erasure, inflight, badErase>>
+                   erasedMark, Erasure, inflight, badErase, badDelete,
+                   badSignOut>>
 
 \* This device erases its own profile (erasure.ts): stop sync, mark erased,
 \* server erase, then delete the partition and sign out. Current: the erased
@@ -184,25 +214,36 @@ EraseStart ==
     /\ UNCHANGED <<token, gen, active, lastSel, pending, partition, outbox,
                    serverErased, erasedByMe, inflight, Flags>>
 
-\* trace: not observed (erasure.ts steps before the local delete; SilentErase takes it before an EraseLocalDelete line)
+\* The server erases the profile of the token the request carries. Current: the
+\* token of whoever is signed in at send time. Fixed: the account session
+\* refuses the request when its own account is no longer signed in.
 EraseServerCall ==
-    /\ erasingMem # None
+    /\ erasingMem # None /\ token # None
     /\ ~erasedByMe[erasingMem]
-    /\ serverErased' = [serverErased EXCEPT ![erasingMem] = TRUE]
+    /\ Design = "fixed" => token = erasingMem
+    /\ serverErased' = [serverErased EXCEPT ![token] = TRUE]
+    /\ badDelete' = (badDelete \/ token # erasingMem)
     /\ erasedByMe' = [erasedByMe EXCEPT ![erasingMem] = TRUE]
     /\ UNCHANGED <<token, gen, active, lastSel, pending, partition, outbox,
-                   erasedMark, erasingMem, inflight, adopt, Flags>>
+                   erasedMark, erasingMem, inflight, adopt, badPush, badErase,
+                   pushAfterErase, badSignOut>>
 
+\* Then the tab signs out. Fixed: not when another account signed in since.
 EraseLocalDelete ==
     /\ erasingMem # None /\ erasedByMe[erasingMem]
     /\ LocalErase(erasingMem)
     /\ erasedMark' = [erasedMark EXCEPT ![erasingMem] = FALSE]
     /\ erasingMem' = None
-    /\ active' = None
-    /\ token' = None /\ gen' = IF gen < MaxGen THEN gen + 1 ELSE gen
-    /\ pending' = FALSE
+    /\ LET other == token \notin {None, erasingMem} IN
+       IF Design = "fixed" /\ other
+       THEN /\ active' = IF active = erasingMem THEN None ELSE active
+            /\ UNCHANGED <<token, gen, pending, badSignOut>>
+       ELSE /\ active' = None
+            /\ token' = None /\ gen' = IF gen < MaxGen THEN gen + 1 ELSE gen
+            /\ pending' = FALSE
+            /\ badSignOut' = (badSignOut \/ other)
     /\ UNCHANGED <<lastSel, serverErased, erasedByMe, inflight, adopt, badPush,
-                   pushAfterErase>>
+                   pushAfterErase, badDelete>>
 
 \* Reload or crash of tab 1: memory is gone, durable state stays. The tab
 \* reads the shared session again on start.
@@ -214,10 +255,130 @@ Reload ==
     /\ UNCHANGED <<token, gen, partition, outbox, serverErased, erasedMark,
                    erasedByMe, Flags>>
 
+(* The services that follow the account. They share only token and gen with the
+   partition part and with each other, so ServiceSpec checks them without it,
+   one service per config. *)
+
+Login(a) == [subj |-> a.subj, gen |-> a.gen]
+Call(op, a) == [op |-> op, subj |-> a.subj, gen |-> a.gen, sent |-> FALSE]
+Without(q, i) == SubSeq(q, 1, i - 1) \o SubSeq(q, i + 1, Len(q))
+Room(v) == Len(calls[v]) + Cardinality(starting[v]) < MaxCalls
+
+\* A sign-out that s asked for arrives after another account signed in.
+\* Current: it ends whatever session there is. Fixed: it does nothing.
+\* trace: not observed (the fixed design takes no step)
+LateSignOut(s) ==
+    /\ Design = "current"
+    /\ gen \in 2..(MaxGen - 1) /\ token \notin {None, s}
+    /\ token' = None /\ gen' = gen + 1 /\ pending' = TRUE
+    /\ badSignOut' = TRUE
+    /\ UNCHANGED <<active, lastSel, partition, outbox, serverErased, erasedMark,
+                   Erasure, inflight, adopt, badPush, badErase,
+                   pushAfterErase, badDelete, owner, user, starting, calls,
+                   started, orphan, badCall>>
+
+\* The app starts service v for the signed-in account. Fixed: a start for the
+\* store resets the store first when the previous account never ended it.
+Start(v) ==
+    LET a == [subj |-> token, gen |-> gen] IN
+    /\ token # None /\ a \notin started[v] /\ Room(v)
+    /\ started' = [started EXCEPT ![v] = @ \cup {a}]
+    /\ starting' = [starting EXCEPT ![v] = @ \cup {a}]
+    /\ owner' = [owner EXCEPT ![v] = a]
+    /\ calls' = IF Design = "fixed" /\ v = "store" /\ owner[v] # NoReq
+                THEN [calls EXCEPT ![v] = Append(@, Call("clear", owner[v]))]
+                ELSE calls
+    /\ UNCHANGED <<user, orphan, badCall, local>>
+
+\* The start has what it needs: the entitlement with the suite subject (store),
+\* the device token (push) or the loaded client (analytics). Fixed: it ends
+\* here when another login or an end replaced it.
+\* trace: not observed (the end of a wait reaches no service; SilentService takes it)
+Prepare(v, a) ==
+    /\ a \in starting[v]
+    /\ starting' = [starting EXCEPT ![v] = @ \ {a}]
+    /\ calls' = IF Design = "fixed" /\ owner[v] # a
+                THEN calls
+                ELSE [calls EXCEPT ![v] = Append(@, Call("set", a))]
+    /\ badCall' = (badCall \/ (Design = "current" /\ v = "store" /\ token # a.subj))
+    /\ UNCHANGED <<owner, user, started, orphan, local>>
+
+\* The account session rejects the token of a start whose account is gone.
+\* trace: not observed (no call reaches the service; SilentService takes it)
+Refuse(v, a) ==
+    /\ Design = "fixed"
+    /\ a \in starting[v] /\ token # a.subj
+    /\ starting' = [starting EXCEPT ![v] = @ \ {a}]
+    /\ UNCHANGED <<owner, user, calls, started, orphan, badCall, local>>
+
+\* Whether the fixed design lets call c of service v out when its turn comes.
+\* The store call needs no token of the session: Prepare read the entitlement.
+Allowed(v, c) ==
+    /\ c.op = "set" => owner[v] = Login(c)
+    /\ (v = "push" \/ (v = "analytics" /\ c.op = "set")) => token = c.subj
+
+\* Call i of service v leaves the device. Current: at once, with the token of
+\* whoever is signed in. Fixed: after every earlier call has finished.
+Send(v, i) ==
+    /\ i \in 1..Len(calls[v]) /\ ~calls[v][i].sent
+    /\ Design = "fixed" => i = 1 /\ Allowed(v, calls[v][i])
+    /\ calls' = [calls EXCEPT ![v][i].sent = TRUE]
+    /\ badCall' = (badCall \/ (v = "push" /\ token # calls[v][i].subj))
+    /\ UNCHANGED <<owner, user, starting, started, orphan, local>>
+
+\* The fixed design drops the call instead. An unregister is also dropped when
+\* the device remembers no token. The server then keeps what it has.
+\* trace: not observed (no call reaches the service; SilentService takes it)
+Drop(v) ==
+    /\ Design = "fixed"
+    /\ calls[v] # <<>> /\ ~Head(calls[v]).sent
+    /\ LET c == Head(calls[v]) IN
+       /\ \/ ~Allowed(v, c)
+          \/ v = "push" /\ c.op = "clear" /\ (user[v] = None \/ orphan[v])
+       /\ orphan' = [orphan EXCEPT ![v] = @ \/ (c.op = "clear" /\ user[v] # None)]
+    /\ calls' = [calls EXCEPT ![v] = Tail(@)]
+    /\ UNCHANGED <<owner, user, starting, started, badCall, local>>
+
+\* The service has done call i. A push server removes only the caller's device.
+Finish(v, i) ==
+    /\ i \in 1..Len(calls[v]) /\ calls[v][i].sent
+    /\ LET c == calls[v][i]
+           left == IF c.op = "set" THEN c.subj
+                   ELSE IF v = "push" /\ user[v] # c.subj THEN user[v]
+                   ELSE None
+       IN /\ user' = [user EXCEPT ![v] = left]
+          /\ orphan' = [orphan EXCEPT ![v] = c.op = "clear" /\ left # None]
+    /\ calls' = [calls EXCEPT ![v] = Without(@, i)]
+    /\ UNCHANGED <<owner, starting, started, badCall, local>>
+
+\* The app ends service v for login a, maybe after another login started it.
+\* Fixed: such a late end does nothing.
+End(v, a) ==
+    /\ a \in started[v] /\ Room(v)
+    /\ owner' = [owner EXCEPT ![v] = IF @ = a THEN NoReq ELSE @]
+    /\ calls' = IF Design = "fixed" /\ owner[v] \notin {NoReq, a}
+                THEN calls
+                ELSE [calls EXCEPT ![v] = Append(@, Call("clear", a))]
+    /\ UNCHANGED <<user, starting, started, orphan, badCall, local>>
+
+Service(v) ==
+    \/ Start(v) \/ Drop(v)
+    \/ \E a \in starting[v] : Prepare(v, a) \/ Refuse(v, a)
+    \/ \E i \in 1..Len(calls[v]) : Send(v, i) \/ Finish(v, i)
+    \/ \E a \in started[v] : End(v, a)
+
+ServiceNext ==
+    \/ ((\E s \in Subjects : SignIn(s)) \/ SignOut) /\ UNCHANGED Following
+    \/ \E s \in Subjects : LateSignOut(s)
+    \/ \E v \in Services : Service(v)
+
+ServiceSpec == Init /\ [][ServiceNext]_vars
+
 Next ==
-    \/ \E s \in Subjects : SignIn(s) \/ EraseServerElsewhere(s)
-    \/ SignOut \/ Deliver \/ Edit \/ Request \/ Respond \/ Recheck \/ Push
-    \/ EraseStart \/ EraseServerCall \/ EraseLocalDelete \/ Reload
+    /\ \/ \E s \in Subjects : SignIn(s) \/ EraseServerElsewhere(s)
+       \/ SignOut \/ Deliver \/ Edit \/ Request \/ Respond \/ Recheck \/ Push
+       \/ EraseStart \/ EraseServerCall \/ EraseLocalDelete \/ Reload
+    /\ UNCHANGED Following
 
 Spec == Init /\ [][Next]_vars
 
@@ -231,5 +392,24 @@ EraseTouchesOnlyErased == ~badErase
 
 \* No push for s after this device erased s on the server (F-54).
 NoPushAfterErase == ~pushAfterErase
+
+\* A deletion erases the profile of the account that asked for it.
+DeletionHitsOwnProfile == ~badDelete
+
+\* Every entitlement read and push request carries its own account's token.
+CallCarriesOwnToken == ~badCall
+
+\* A sign-out ends only the session of the account that asked for it.
+SignOutEndsOwnSession == ~badSignOut
+
+Settled(v) == starting[v] = {} /\ calls[v] = <<>>
+
+\* Once a service has nothing left to do, it acts for the account that started
+\* it last, or for nobody after that account ended it. Excluded: a push server
+\* that an unregister could not reach, and an account that is signed out.
+ServiceFollowsAccount ==
+    \A v \in Services : Settled(v) =>
+        /\ owner[v] = NoReq => user[v] = None \/ orphan[v]
+        /\ owner[v] = [subj |-> token, gen |-> gen] => user[v] = token
 
 =============================================================================

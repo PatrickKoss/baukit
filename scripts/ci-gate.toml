@@ -282,6 +282,9 @@ migrations = 30
 # baukit-sim's trace tests write JobLease, ErasureSaga, SyncPull and KeyRotation traces that model-traces checks.
 "rust/crates/baukit-sim/**" = ["model-traces"]
 "typescript/packages/data-contracts/**" = ["models", "model-traces"]
+"typescript/packages/auth-native/**" = ["models", "model-traces"]
+"typescript/packages/purchases-core/**" = ["models", "model-traces"]
+"typescript/packages/async/**" = ["models", "model-traces"]
 "typescript/packages/trace-validation/**" = ["model-traces"]
 # rust/crates/baukit-sim/tests/job_lease.rs, erasure_saga.rs and key_rotation.rs include_str! their golden traces.
 "models/JobLease/traces/sim_seed4.ndjson" = ["models", "models-inductive", "model-traces", "cli", "fixtures", "native-android", "rust", "proof-mutants"]

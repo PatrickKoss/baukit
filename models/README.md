@@ -13,7 +13,7 @@ interleaving of a small instance.
 | M-04 | [SuiteLink](SuiteLink/README.md) | `rust/crates/baukit-suite/src/services/link.rs` | none | suite link tests |
 | M-05 | [SuiteInbox](SuiteInbox/README.md) | `rust/crates/baukit-suite/src/platform/postgres.rs` | none | suite inbox tests |
 | M-06 | [ErasureSaga](ErasureSaga/README.md) | `rust/crates/baukit-erasure` | F-40, F-42 | P-14, K-22, K-23 |
-| M-07 | [ClientAccountSwitch](ClientAccountSwitch/README.md) | `typescript/packages/data-contracts`, `api-runtime` | F-38, F-53, F-54 | C-02 |
+| M-07 | [ClientAccountSwitch](ClientAccountSwitch/README.md) | `typescript/packages/data-contracts`, `api-runtime`, `auth-native`, `purchases-core` | F-38, F-53, F-54, account switch | C-02, `account-switch.property.test.ts` |
 | M-08 | [MembershipCache](MembershipCache/README.md) | `rust/crates/baukit-suite/src/platform/plan_organization.rs` | F-39 | P-15 |
 | M-09 | [KeyRotation](KeyRotation/README.md) | `rust/crates/baukit-credential-vault/src/managed` | none | credential vault tests |
 
