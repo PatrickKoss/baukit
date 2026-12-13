@@ -64,7 +64,8 @@ spec:
                 -subj /CN=e2e-redis-cert -addext extendedKeyUsage=clientAuth \
                 -keyout "$dir/foreign.key" -out "$dir/foreign.crt" 2>/dev/null
               for file in own.crt own.key foreign.crt foreign.key; do
-                kubectl -n "$ns" exec -i redis-0 -c redis -- sh -c "umask 077; cat >/tmp/e2e-$file" <"$dir/$file"
+                kubectl -n "$ns" exec redis-0 -c redis -- \
+                  sh -c 'umask 077; printf "%s\n" "$2" >"/tmp/e2e-$1"' sh "$file" "$(cat "$dir/$file")"
               done
               master=$(kubectl -n "$ns" exec redis-0 -c sentinel -- \
                 redis-cli -s /tmp/sentinel.sock --raw SENTINEL get-master-addr-by-name mymaster | head -n 1)
