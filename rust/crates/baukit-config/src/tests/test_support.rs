@@ -155,6 +155,24 @@ fn an_empty_section_that_changes_a_setting_is_shown() {
 }
 
 #[test]
+fn only_the_empty_sections_that_differ_from_local_repeat_for_a_deployment() {
+    let text = product_text();
+
+    let (_, production) = text
+        .split_once("# production, compared with local\n")
+        .expect("production");
+    let (_, exceptions) = production
+        .split_once("the same as in local, except:\n")
+        .expect("a database without a URL is refused outside local");
+    assert_eq!(exceptions.matches("## empty [").count(), 1, "{exceptions}");
+    assert!(exceptions.contains("## empty [database]\n"), "{exceptions}");
+    assert!(
+        exceptions.contains("+ refuses to start: database.url: must be set outside local"),
+        "{exceptions}"
+    );
+}
+
+#[test]
 fn secret_defaults_are_redacted_by_their_type() {
     let text = product_text();
 

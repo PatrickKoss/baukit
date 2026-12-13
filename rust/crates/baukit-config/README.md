@@ -120,6 +120,44 @@ let loader = ConfigLoader::new("myapp", Environment::Production)?.allow_outside_
 # Ok::<(), baukit_config::LoadError>(())
 ```
 
+## Keys that nothing reads
+
+An environment variable or secret file under the prefix that no field reads does not stop the process.
+`BaukitConfig::unknown_keys` names it, without the value, and `baukit_runtime::ServiceInfo::log_startup`
+logs one warning. `unknown_keys.reject()` turns the names into an error, for a check before a deployment.
+`CHECK_CONFIG_FLAG` is the flag that the generated binaries use for it.
+
+Several processes can share one prefix. When other code reads a key, declare it with the reason:
+
+```rust
+use baukit_config::{ConfigLoader, Environment};
+
+let loader = ConfigLoader::new("myapp", Environment::Production)?
+    .read_elsewhere("content.seed_on_start", "the seed command reads the variable itself");
+# Ok::<(), baukit_config::LoadError>(())
+```
+
+Serde hides a skipped key below a flattened field, or inside a tagged enum without
+`deny_unknown_fields`. Such a key is not reported.
+
+## Addresses of PostgreSQL and Redis
+
+Outside local, loading fails when `database.url`, `database.listen_url` or `rate_limit.redis_url` points at
+`localhost`, a loopback address or no host. `requires_database()` and `requires_redis()` also make the
+address mandatory there. Call them in each process that uses the service:
+
+```rust
+use baukit_config::{ConfigLoader, Environment};
+
+let loader = ConfigLoader::new("myapp", Environment::Production)?
+    .requires_database()
+    .requires_redis()
+    .allow_outside_local("database.url", "the database proxy runs in the same pod");
+# Ok::<(), baukit_config::LoadError>(())
+```
+
+The last line is the exception for a proxy beside the process.
+
 ## Test the configuration
 
 The `test-support` feature has two checks. Enable it under `[dev-dependencies]` only.

@@ -20,9 +20,21 @@ All notable changes to `baukit-config` are documented here.
 - `RateLimitConfig::redis_ca_file` names the CA file for a Redis TLS URL.
 - `RateLimitConfig::redis_credentials` logs in to Redis with a user and password or with a client
   certificate that are kept apart from the URL.
+- `BaukitConfig::unknown_keys` names the environment variables and secret files under the prefix that no
+  field reads. `ConfigLoader::read_elsewhere(path, reason)` declares a key that other code reads, and
+  `UnknownKeys::reject` turns the names into an error.
+- `ConfigLoader::requires_database` and `requires_redis` stop a process outside local that has no address
+  of the service.
+- `CHECK_CONFIG_FLAG` is the flag that makes a process binary load its configuration and exit.
 
 ### Changed
 
+- Breaking: outside local, loading fails when `database.url`, `database.listen_url` or
+  `rate_limit.redis_url` points at this host, or when the `database` section has no `url`. Allow a proxy
+  beside the process with `ConfigLoader::allow_outside_local(path, reason)`. See
+  [the migration guide](../../../docs/migrations/startup-configuration-checks.md).
+- `test_support::effective_config` lists, for staging and production, only the empty sections that change
+  something else than in local.
 - Breaking: a product setting whose name starts with `allow_` stops the process when it is true in
   staging or production. Register it with `ConfigLoader::allow_outside_local(path, reason)` where the
   product needs it there.

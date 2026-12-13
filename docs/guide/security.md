@@ -39,7 +39,8 @@ The [`baukit-test` README](../../rust/crates/baukit-test/README.md) documents al
 
 `ConfigLoader` refuses to start in staging and production while a product setting whose name starts
 with `allow_` is true, such as `suite.allow_loopback`, `suite.allow_dev_scheme` or
-`platform_hub.allow_local_http`. `config_loader` in `crates/<product>-bin/src/config.rs` lists the
+`platform_hub.allow_local_http`. Outside local it also refuses a URL of PostgreSQL or Redis on
+localhost. `config_loader` in `crates/<product>-bin/src/config.rs` lists the
 exceptions with a reason. The template has one, `auth.allow_missing_azp`, in products with a mobile
 app. The snapshots in `backend/tests/snapshots/` show every setting per environment, so a default that
 turns weaker is a diff in review. See
