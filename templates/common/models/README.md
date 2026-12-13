@@ -52,7 +52,7 @@ writes the trace into `$BAUKIT_TRACE_DIR/<Name>/`:
 ```toml
 [[paired]]
 model = "Payment"
-command = ["cargo", "test", "--manifest-path", "backend/Cargo.toml", "--test", "payment_trace", "--", "--include-ignored"]
+command = ["cargo", "test", "--manifest-path", "backend/Cargo.toml", "--test", "integration", "payment_trace", "--", "--include-ignored"]
 mutant = { file = "backend/crates/app/src/payment.rs", old = "AND attempt = $2", new = "" }
 ```
 

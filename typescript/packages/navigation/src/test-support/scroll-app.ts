@@ -6,7 +6,9 @@ const heights: Record<string, string> = { '/scroll/list': '4000px', '/scroll/det
 /** Shows the page of the address after a moment, as an app does that loads its data first. */
 function render(): void {
   const { pathname } = window.location;
-  document.body.innerHTML = `<h1>${pathname}</h1>`;
+  const heading = document.createElement('h1');
+  heading.textContent = pathname;
+  document.body.replaceChildren(heading);
   setTimeout(() => {
     document.body.style.height = heights[pathname] ?? '';
   }, LOADING_MS);

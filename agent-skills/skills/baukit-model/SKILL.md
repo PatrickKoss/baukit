@@ -109,7 +109,7 @@ Declare the paired test in `models/verify.toml`, with the bug it should catch:
 ```toml
 [[paired]]
 model = "Payment"
-command = ["cargo", "test", "--manifest-path", "backend/Cargo.toml", "--test", "payment_trace", "--", "--include-ignored"]
+command = ["cargo", "test", "--manifest-path", "backend/Cargo.toml", "--test", "integration", "payment_trace", "--", "--include-ignored"]
 mutant = { file = "backend/crates/app/src/payment.rs", old = "AND attempt = $2", new = "" }
 ```
 
