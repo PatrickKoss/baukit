@@ -19,11 +19,12 @@ const itemsQuery = queryOptions({ queryKey: ['items'], queryFn: () => listItems(
 
 export function App(): ReactElement {
   useAriaHiddenInert();
-  const items = useQuery(itemsQuery);
   const { consent, choose } = useConsent();
   const [search, refreshSearch] = useLocationSearch();
-  useItemsViewedEvent(items.data, consent);
   const searchParams = new URLSearchParams(search);
+  const settingsOpen = searchParams.get('page') === SETTINGS_PAGE;
+  const items = useQuery({ ...itemsQuery, enabled: !settingsOpen });
+  useItemsViewedEvent(items.data, consent);
   const { menu } = settingsCopy[useLanguage()];
   const navigation = (
     <NavigationShell
@@ -45,7 +46,7 @@ export function App(): ReactElement {
       }}
     />
   );
-  if (searchParams.get('page') === SETTINGS_PAGE) {
+  if (settingsOpen) {
     return (
       <>
         {navigation}

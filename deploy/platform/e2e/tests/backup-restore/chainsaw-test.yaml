@@ -38,10 +38,22 @@ spec:
               rto_target=${BAUKIT_E2E_RESTORE_RTO_SECONDS:-1800}
               rpo_target=${BAUKIT_E2E_RESTORE_RPO_SECONDS:-900}
               record=${BAUKIT_E2E_ARTIFACTS:-${TMPDIR:-/tmp}/baukit-platform-e2e}/continuity/backup-restore.json
+              no_password=75
+              # kubectl exec can drop its input under load. The password is missing before psql starts,
+              # so running the statement again is safe. https://github.com/kubernetes/kubernetes/issues/112834
               psql_as_owner() {
+                for attempt in 1 2 3 4 5; do
+                  psql_status=0
+                  psql_once "$@" || psql_status=$?
+                  [ "$psql_status" -eq "$no_password" ] || return "$psql_status"
+                  sleep "$attempt"
+                done
+                return "$no_password"
+              }
+              psql_once() {
                 printf '%s\n' "$password" |
                   kubectl -n "$ns" exec -i "$1" -c postgres -- sh -ec \
-                    'IFS= read -r PGPASSWORD; export PGPASSWORD; exec psql -h 127.0.0.1 -U "$1" -d product -v ON_ERROR_STOP=1 -tAXq -c "$2"' \
+                    'IFS= read -r PGPASSWORD || exit '"$no_password"'; export PGPASSWORD; exec psql -h 127.0.0.1 -U "$1" -d product -v ON_ERROR_STOP=1 -tAXq -c "$2"' \
                     sentinel "$user" "$2"
               }
               # After Ready, CNPG replaces the restored pod once to drop the Barman sidecar.

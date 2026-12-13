@@ -2182,21 +2182,21 @@ publish = false
 axum = "0.8.9"
 jiff = { version = "1.0.0", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
-baukit-core = "0.44.0"
-baukit-config = "0.44.0"
-baukit-egress = "0.44.0"
-baukit-flags = "0.44.0"
-baukit-http = "0.44.0"
-baukit-openapi = "0.44.0"
-baukit-ops = "0.44.0"
-baukit-ratelimit = "0.44.0"
-baukit-runtime = "0.44.0"
-baukit-sim = "0.44.0"
-baukit-sync = "0.44.0"
-baukit-telemetry = "0.44.0"
-baukit-test = "0.44.0"
-baukit-trace = "0.44.0"
-baukit-suite = "0.44.0"
+baukit-core = "0.45.0"
+baukit-config = "0.45.0"
+baukit-egress = "0.45.0"
+baukit-flags = "0.45.0"
+baukit-http = "0.45.0"
+baukit-openapi = "0.45.0"
+baukit-ops = "0.45.0"
+baukit-ratelimit = "0.45.0"
+baukit-runtime = "0.45.0"
+baukit-sim = "0.45.0"
+baukit-sync = "0.45.0"
+baukit-telemetry = "0.45.0"
+baukit-test = "0.45.0"
+baukit-trace = "0.45.0"
+baukit-suite = "0.45.0"
 url = "2.5.8"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -2312,7 +2312,7 @@ RUN --mount=type=cache,id=snapshot-app-cargo-registry,target=/usr/local/cargo/re
 FROM ${RUNTIME_IMAGE} AS api
 WORKDIR /app
 COPY --from=builder /out/api /app/api
-LABEL dev.baukit.version="0.44.0"
+LABEL dev.baukit.version="0.45.0"
 ENTRYPOINT ["/app/api"]
 
 FROM ${RUNTIME_IMAGE} AS migrate
@@ -2321,7 +2321,7 @@ COPY --from=builder /out/migrate /app/migrate
 # Preserve the migrator's compile-time crate and migrations paths.
 COPY --from=builder /workspace/migrations /workspace/migrations
 COPY --from=builder /workspace/crates/snapshot-app-bin/Cargo.toml /workspace/crates/snapshot-app-bin/Cargo.toml
-LABEL dev.baukit.version="0.44.0"
+LABEL dev.baukit.version="0.45.0"
 ENTRYPOINT ["/app/migrate"]
 
 === 918 backend/clippy.toml
@@ -4684,7 +4684,7 @@ runbooks = "docs/runbooks"
 
 === 855 baukit.toml
 schema_version = 1
-template_version = "0.44.0"
+template_version = "0.45.0"
 
 [app]
 name = "snapshot-app"
@@ -4709,7 +4709,7 @@ platform = true
 
 [dependencies.baukit]
 source = "registry"
-version = "0.44.0"
+version = "0.45.0"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -4766,7 +4766,7 @@ spec:
   timeout: 2m
   url: https://github.com/PatrickKoss/baukit.git
   ref:
-    tag: v0.44.0
+    tag: v0.45.0
   ignore: |
     /*
     !/deploy/chart/baukit-app/
@@ -5375,12 +5375,12 @@ needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, wit
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
-- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
-- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
-- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
+- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
+- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
+- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1079 docs/adr/0001-backend-boundaries.md
 # ADR 0001: Enforce hexagonal backend boundaries with Cargo crates
@@ -5736,7 +5736,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.44.0 --depth 1 \
+git clone --branch v0.45.0 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -6143,7 +6143,7 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "S", "PL"]
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-version=v0.44.0
+version=v0.45.0
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/baukit
 
 if [[ -z ${BAUKIT_ROOT:-} ]]; then
@@ -7770,7 +7770,7 @@ COPY --from=build ${BAUKIT_WORKSPACE}/web/dist/ /usr/share/nginx/html/
 RUN mv /usr/share/nginx/html/csp-template.txt /etc/nginx/baukit-web/csp-template.txt
 USER 101
 EXPOSE 8080
-LABEL dev.baukit.version="0.44.0"
+LABEL dev.baukit.version="0.45.0"
 
 === 272 web/Dockerfile.dockerignore
 # Generated by Baukit with web/Dockerfile. The image build reads only these paths.
@@ -8193,6 +8193,48 @@ const apiStubs: Plugin = {
 };
 
 export default mergeConfig(base, defineConfig({ plugins: [apiStubs] }));
+
+=== 1084 web/e2e/navigation-back.json
+[
+  {
+    "name": "between two sections",
+    "start": "/",
+    "steps": [
+      { "press": "App settings", "screen": "/?page=settings" },
+      { "press": "Home", "screen": "/" }
+    ],
+    "back": ["/?page=settings", "/"]
+  },
+  {
+    "name": "between two screens of a section after a reload",
+    "start": "/",
+    "steps": [
+      { "open": "/#items-title", "screen": "/#items-title" },
+      { "open": "/#privacy-title", "screen": "/#privacy-title" }
+    ],
+    "reload": true,
+    "back": ["/#items-title", "/"]
+  },
+  {
+    "name": "from a detail that a link opened",
+    "start": "/#items-title",
+    "steps": [
+      {
+        "open": "/?item=3f2a1b0c-4d5e-4f60-8a91-2b3c4d5e6f70",
+        "screen": "/?item=3f2a1b0c-4d5e-4f60-8a91-2b3c4d5e6f70"
+      }
+    ],
+    "back": ["/#items-title"],
+    "button": { "press": "Back to items", "screen": "/#items-title" }
+  },
+  {
+    "name": "from a detail as the first page",
+    "start": "/?item=3f2a1b0c-4d5e-4f60-8a91-2b3c4d5e6f70",
+    "steps": [],
+    "back": [],
+    "button": { "press": "Back to items", "screen": "/" }
+  }
+]
 
 === 2416 web/e2e/playwright.config.ts
 import { defineConfig, devices } from '@playwright/test';
@@ -8839,11 +8881,13 @@ test.describe('overlay dismissal', () => {
   }
 });
 
-=== 2216 web/e2e/tests/qa-route-state.spec.ts
+=== 3079 web/e2e/tests/qa-route-state.spec.ts
 import { expect, test } from '@playwright/test';
 
 import { qaConfig } from '../qa.config';
 import { openRoute, stubApi } from './qa';
+
+const RUNTIME_CONFIG_PATH = '/runtime-config.json';
 
 /**
  * A deep link that cannot resolve must land in a contextual state with a way
@@ -8872,7 +8916,21 @@ test.describe('route state', () => {
     });
   }
 
-  for (const route of qaConfig.routes) {
+  for (const route of qaConfig.routes.filter(({ loadsNothing }) => loadsNothing !== undefined)) {
+    test(`${route.name} shows its settled state without waiting for the API`, async ({ page }) => {
+      await page.route('**/*', async (call) => {
+        const request = call.request();
+        const startsTheApp = new URL(request.url()).pathname === RUNTIME_CONFIG_PATH;
+        if (!startsTheApp && ['fetch', 'xhr'].includes(request.resourceType())) return;
+        await call.fallback();
+      });
+      await openRoute(page, route.path, route.authenticated);
+      await expect(page.getByRole('heading', { name: route.heading, level: 1 })).toBeVisible();
+      await expect(page.getByText('Loading', { exact: false })).toHaveCount(0);
+    });
+  }
+
+  for (const route of qaConfig.routes.filter(({ loadsNothing }) => loadsNothing === undefined)) {
     test(`${route.name} withholds its settled state until the first load resolves`, async ({
       page,
     }) => {
@@ -9194,23 +9252,23 @@ add_header Referrer-Policy "no-referrer" always;
     "test:screenshots:update": "pnpm run build:e2e && sh scripts/screenshots.sh --update"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.44.0",
-    "@baukit/analytics-core": "0.44.0",
-    "@baukit/api-runtime": "0.44.0",
-    "@baukit/data-contracts": "0.44.0",
-    "@baukit/navigation": "0.44.0",
-    "@baukit/ui-tokens": "0.44.0",
-    "@baukit/preferences-core": "0.44.0",
-    "@baukit/telemetry-web": "0.44.0",
-    "@baukit/type-guards": "0.44.0",
-    "@baukit/flags-core": "0.44.0",
+    "@baukit/a11y-core": "0.45.0",
+    "@baukit/analytics-core": "0.45.0",
+    "@baukit/api-runtime": "0.45.0",
+    "@baukit/data-contracts": "0.45.0",
+    "@baukit/navigation": "0.45.0",
+    "@baukit/ui-tokens": "0.45.0",
+    "@baukit/preferences-core": "0.45.0",
+    "@baukit/telemetry-web": "0.45.0",
+    "@baukit/type-guards": "0.45.0",
+    "@baukit/flags-core": "0.45.0",
     "@tanstack/react-query": "5.104.1",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
   "devDependencies": {
-    "@baukit/csp": "0.44.0",
-    "@baukit/eslint-config": "0.44.0",
+    "@baukit/csp": "0.45.0",
+    "@baukit/eslint-config": "0.45.0",
     "@antithesishq/bombadil": "0.8.1",
     "@axe-core/playwright": "4.13.0",
     "@playwright/test": "1.63.0",
@@ -9604,7 +9662,7 @@ exec docker run --rm --init --ipc=host --network none --platform linux/amd64 \
   node node_modules/@playwright/test/cli.js test \
   --config e2e/playwright.screenshots.config.ts --update-snapshots="$mode"
 
-=== 3002 web/src/App.tsx
+=== 3070 web/src/App.tsx
 import type { ReactElement } from 'react';
 import { queryOptions, useQuery } from '@tanstack/react-query';
 import { useAriaHiddenInert } from '@baukit/a11y-core/web';
@@ -9626,11 +9684,12 @@ const itemsQuery = queryOptions({ queryKey: ['items'], queryFn: () => listItems(
 
 export function App(): ReactElement {
   useAriaHiddenInert();
-  const items = useQuery(itemsQuery);
   const { consent, choose } = useConsent();
   const [search, refreshSearch] = useLocationSearch();
-  useItemsViewedEvent(items.data, consent);
   const searchParams = new URLSearchParams(search);
+  const settingsOpen = searchParams.get('page') === SETTINGS_PAGE;
+  const items = useQuery({ ...itemsQuery, enabled: !settingsOpen });
+  useItemsViewedEvent(items.data, consent);
   const { menu } = settingsCopy[useLanguage()];
   const navigation = (
     <NavigationShell
@@ -9652,7 +9711,7 @@ export function App(): ReactElement {
       }}
     />
   );
-  if (searchParams.get('page') === SETTINGS_PAGE) {
+  if (settingsOpen) {
     return (
       <>
         {navigation}
@@ -10500,10 +10559,11 @@ export function RuntimeConfigFailure(): ReactElement {
   );
 }
 
-=== 1026 web/src/bootstrap.tsx
+=== 1107 web/src/bootstrap.tsx
 import { StrictMode } from 'react';
 import type { Root } from 'react-dom/client';
 import { QueryClientProvider } from '@tanstack/react-query';
+import { startScrollHistory } from '@baukit/navigation';
 import { AppErrorBoundary, installWebErrorHandlers } from '@baukit/telemetry-web';
 
 import { App } from './App';
@@ -10516,6 +10576,7 @@ import { createAppQueryClient } from './query-client';
 /** Renders the app. `main.tsx` imports this only after the runtime config loaded. */
 export function renderApp(root: Root): void {
   installWebErrorHandlers(telemetry);
+  startScrollHistory();
   const queryClient = createAppQueryClient();
   root.render(
     <StrictMode>
@@ -11333,7 +11394,7 @@ export function ChoiceGroup<T extends string>({
   );
 }
 
-=== 1626 web/src/settings/copy.ts
+=== 1711 web/src/settings/copy.ts
 import { SETTINGS_LABELS } from '@baukit/preferences-core/settings';
 
 import type { Language } from '../localization/language';
@@ -11344,6 +11405,7 @@ const english = {
   colors: COLOR_NAMES.en,
   analytics: {
     title: 'Usage analytics',
+    loading: 'Loading your choice…',
     state: {
       unknown: 'You have not chosen yet. The app sends no usage data.',
       granted: 'Usage analytics is on.',
@@ -11365,6 +11427,7 @@ const german = {
   colors: COLOR_NAMES.de,
   analytics: {
     title: 'Nutzungsanalyse',
+    loading: 'Deine Auswahl wird geladen…',
     state: {
       unknown: 'Du hast noch nicht gewählt. Die App sendet keine Nutzungsdaten.',
       granted: 'Die Nutzungsanalyse ist an.',

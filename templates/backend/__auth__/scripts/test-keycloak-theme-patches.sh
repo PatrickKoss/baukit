@@ -11,6 +11,9 @@ theme_compose=$(mktemp)
 cat > "$theme_compose" <<'YAML'
 services:
   keycloak:
+    environment:
+      KC_HOSTNAME: !reset null
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: !reset null
     ports: !override
       - "127.0.0.1::8080"
 YAML

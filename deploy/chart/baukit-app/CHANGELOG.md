@@ -3,9 +3,16 @@
 ## [Unreleased]
 
 - `maintenance.enabled` runs `/app/purge` of the API image as a daily CronJob, for a release without a worker. Runs never overlap, and a run whose purge fails ends in a failed Job. Off by default.
+
+## [0.45.0] - 2026-12-13
+
+- Breaking: in `shared` mode with `backing.postgres.shared.directUrlSecretRef`, the worker gets `<PREFIX>__DATABASE__MAX_CONNECTIONS=5`, where it had the 10 of `baukit-config`. A product that sets its own pool in `config.overrides` or `worker.env` keeps it. Set `WORKER__CONCURRENCY` to at most 4 with the new pool. `deploy/platform/lint/connection_budget.py` tells you when a release needs more connections than its database admits.
 - `worker.singleInstance: true` is for a worker that must not run beside itself. It rolls the worker out with `Recreate` and annotates the Deployment `baukit.dev/single-instance: "true"`, which the platform policies of the same release admit. More than one replica fails the render. Off by default. The README says what `Recreate` does not guarantee.
 - Breaking: the `pre-rollout` webhook of `canary.traffic` fails unless the canary answers every request with a 2xx. It passed whatever the canary answered, because `hey` exits 0, so a ready API that answered only 503 still got the first traffic step. `canary.traffic.path` must answer 2xx without a login; a 404 now stops the rollout.
 - Breaking: `dataKeys.rootKeySecretRef` replaces `browserSession.credentialKeysSecretRef`, and the schema refuses the old key. The API and the worker get `<APP>__DATA_KEYS__ROOT_KEY`, and with `previousKey` also `<APP>__DATA_KEYS__PREVIOUS_ROOT_KEY`. See `docs/migrations/managed-data-keys.md`.
+- `backing.postgres.passwordSecretRef.name` reads the database login from a Secret with the keys `username` and `password` instead of the URL, as files that a process follows through a rotation. While a key is missing, the pod stays in `ContainerCreating` and its event names the Secret. Unset by default.
+- `backing.postgres.shared.clientCertificateSecretRef.name` gives the worker, migrate and seed processes a login with a client certificate from a Secret with the keys `username`, `tls.crt` and `tls.key`. It needs `backing.postgres.shared.directUrlSecretRef` and `config.secretDelivery: files`. The API goes through the pooler and keeps its password. Unset by default.
+- The secrets volume has one source per Secret instead of one per key. The kubelet reads each source on its own, so a pod could get one key from before a change of the Secret and another from after it, such as a new `username` with the old `password`.
 - Breaking: `config.secretDelivery` defaults to `files`. A release that relies on the old default `env` sets it, or moves to files first. The README says who still needs `env`, and `docs/migrations/secrets-reload.md` has the steps.
 - `serviceAccount.projectedToken` mounts a ServiceAccount token with its own audience and a lifetime of 600 to 3600 s into the API and the worker. It works while `automountToken` is `false`. Off by default.
 - `web.runtime.POPUP_SIGN_IN: "true"` makes the web image keep the opener of a sign-in popup on another origin. Unset, every response keeps `Cross-Origin-Opener-Policy: same-origin`. The chart passes it like every other runtime value.

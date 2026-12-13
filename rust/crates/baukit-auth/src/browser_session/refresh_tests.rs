@@ -84,13 +84,44 @@ async fn logout_with_a_stale_rotated_cookie_keeps_the_live_family() -> TestResul
     let harness = harness(FakeIdp::default()).await?;
     let first = signed_in(&harness).await?;
     let second = rotated_cookie(&harness, &first).await?;
+    let third = rotated_cookie(&harness, &second).await?;
     harness.clock.advance(SignedDuration::from_secs(11));
     let response = send(&harness.app, request("logout", Some(&first), None)?).await?;
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
-    assert_eq!(harness.store.snapshot().await.len(), 2);
+    assert_eq!(harness.store.snapshot().await.len(), 3);
+    assert!(harness.idp.revoked().is_empty());
+    assert_eq!(refreshed(&harness, &third).await?.status, StatusCode::OK);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn logout_after_a_lost_refresh_response_ends_the_family() -> TestResult {
+    let harness = harness(FakeIdp::default()).await?;
+    let first = signed_in(&harness).await?;
+    let lost = rotated_cookie(&harness, &first).await?;
+    harness.clock.advance(SignedDuration::from_secs(300));
+    let response = send(&harness.app, request("logout", Some(&first), None)?).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(harness.store.snapshot().await.is_empty());
+    assert_eq!(harness.idp.revoked(), ["refresh-1"]);
+    assert_eq!(
+        refreshed(&harness, &lost).await?.status,
+        StatusCode::UNAUTHORIZED
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn logout_past_the_lost_response_cap_keeps_the_family() -> TestResult {
+    let harness = harness(FakeIdp::default()).await?;
+    let first = signed_in(&harness).await?;
+    let second = rotated_cookie(&harness, &first).await?;
+    harness.clock.advance(SignedDuration::from_secs(301));
+    let response = send(&harness.app, request("logout", Some(&first), None)?).await?;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
     assert!(harness.idp.revoked().is_empty());
     assert_eq!(refreshed(&harness, &second).await?.status, StatusCode::OK);
-
     Ok(())
 }
 

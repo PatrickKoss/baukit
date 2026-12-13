@@ -629,10 +629,12 @@ impl<C: EntitlementCache, V: ClaimsSource, R: Credits, G: OrganizationGrants, K:
         ))
     }
     async fn credits(&self, suite_subject: &str) -> Result<CreditBalance, PlanError> {
-        self.credits
-            .balance(suite_subject)
-            .await
-            .map_err(|_| PlanError::CreditsUnavailable)
+        match self.credits.balance(suite_subject).await {
+            Err(CreditsError::SubjectNotFound | CreditsError::AccountInactive) => {
+                Ok(CreditBalance::empty(suite_subject, &self.product_id))
+            }
+            balance => balance.map_err(|_| PlanError::CreditsUnavailable),
+        }
     }
     async fn organization_refresh(
         &self,

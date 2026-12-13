@@ -58,6 +58,18 @@ pub struct CreditBalance {
     /// Earliest expiry first, the order a spend takes them.
     pub packs: Vec<CreditPack>,
 }
+impl CreditBalance {
+    pub(super) fn empty(suite_subject: &str, wallet: &str) -> Self {
+        Self {
+            suite_subject: suite_subject.into(),
+            wallet: wallet.into(),
+            revision: 0,
+            total: 0,
+            grant: CreditGrant::default(),
+            packs: Vec::new(),
+        }
+    }
+}
 
 /// A zero-cost action holds nothing and needs no settle or release.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -237,14 +249,7 @@ impl Credits for ZeroCostCredits {
         Err(CreditsError::ReservationNotFound)
     }
     async fn balance(&self, suite_subject: &str) -> Result<CreditBalance, CreditsError> {
-        Ok(CreditBalance {
-            suite_subject: suite_subject.into(),
-            wallet: self.product_id.clone(),
-            revision: 0,
-            total: 0,
-            grant: CreditGrant::default(),
-            packs: Vec::new(),
-        })
+        Ok(CreditBalance::empty(suite_subject, &self.product_id))
     }
 }
 

@@ -14,7 +14,7 @@ import { boxShadowRules, reactAppRules, reactNativeRules } from './react-rules.j
 import { GENERATED_DIRECTORIES } from './repository.js';
 import { specFiles, testRules } from './rules-for-tests.js';
 import { domAccessibility } from './react-web.js';
-import { tanstackRoutes } from './router-rules.js';
+import { expoRouterRules, tanstackRoutes } from './router-rules.js';
 
 const jsxFiles = ['**/*.tsx'];
 const e2eFiles = ['**/e2e/**'];
@@ -186,6 +186,7 @@ export const kinds = {
     ...appRules(options),
     { ...productionFiles, ...reactAppRules },
     { ...productionFiles, ...reactNativeRules },
+    { ...productionFiles, rules: expoRouterRules },
     userDayRules,
     deviceRules,
     // Token files name their shadow levels `elevation`, like the style property the rule looks for.

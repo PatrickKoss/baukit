@@ -9,6 +9,8 @@ All notable changes to `baukit-runtime` are documented here.
 - Breaking: `ServiceInfo::log_startup` takes a `baukit_config::BaukitConfig`. It logs one warning that
   names the keys of the environment and the secrets directory that nothing reads.
 
+## [0.45.0] - 2026-12-13
+
 ### Added
 
 - `reload_secrets` polls the secret files of a configuration every 10 seconds, logs each change and

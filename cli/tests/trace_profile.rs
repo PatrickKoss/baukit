@@ -237,7 +237,7 @@ fn the_stack_config_checks_traces_in_global_teardown() -> Result<()> {
     ensure!(!root.join("web/e2e/stack").exists());
     let vitest = fs::read_to_string(root.join("web/vitest.config.ts"))?;
     ensure!(
-        !vitest.contains("e2e/stack"),
+        !vitest.contains("stack"),
         "a client without the stack specs includes them"
     );
     Ok(())

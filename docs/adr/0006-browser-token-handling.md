@@ -42,7 +42,9 @@ The product backend is a narrow backend-for-frontend for token issuance only. AP
   token the IdP already rotated. An old secret inside the successor's 10-second `GRACE_WINDOW` gets
   the successor's grace access token and no new cookie. If the successor was never presented, the
   old secret can rotate it once more for up to 5 minutes (`LOST_RESPONSE_CAP`). This recovers a
-  response lost after commit. Any other reuse revokes the family and the IdP refresh token.
+  response lost after commit. Any other reuse revokes the family and the IdP refresh token. Logout
+  follows the same rule: a rotated secret past its grace ends nothing, unless it precedes a head that
+  was never presented and is at most 5 minutes old.
 - `exchange` and `refresh` pass two buckets behind the `BrowserSessionRateLimiter` port. They are
   `auth-session-ip` with 30 per minute and burst 10, and `auth-session-id` with 12 per minute and
   burst 4. Logout uses the IP bucket only. `StoreBrowserSessionRateLimiter` in `baukit-ratelimit`
@@ -107,3 +109,4 @@ API must share a registrable domain. A reload costs one refresh round trip.
 - 2026-11-26, commit `60aeee69`: session tokens sealed as one vault v2 record instead of one
   ciphertext per column.
 - 2026-11-27: amended to the code. The migration steps and implementation task list were removed.
+- 2026-12-13: logout also ends a family whose last refresh response was lost.

@@ -1,0 +1,55 @@
+[
+  {
+    "name": "between two sections",
+    "start": "/",
+    "steps": [
+      { "press": "Workspace", "screen": "/workspace/items" },
+      { "press": "Today", "screen": "/" }
+    ],
+    "back": ["/workspace/items", "/"]
+  },
+  {
+    "name": "between two screens of a section",
+    "start": "/",
+    "steps": [
+      { "press": "Workspace", "screen": "/workspace/items" },
+      { "press": "Workspace", "screen": "/workspace/privacy" }
+    ],
+    "back": ["/workspace/items", "/"]
+  },
+  {
+    "name": "into a section on the screen that was open there",
+    "start": "/",
+    "steps": [
+      { "press": "Workspace", "screen": "/workspace/items" },
+      { "press": "Workspace", "screen": "/workspace/privacy" },
+      { "press": "Today", "screen": "/" },
+      { "press": "Workspace", "screen": "/workspace/privacy" }
+    ],
+    "back": ["/workspace/items", "/", "/workspace/items", "/"]
+  },
+  {
+    "name": "from a deep link to the first screen of its section",
+    "start": "/workspace/privacy",
+    "steps": [],
+    "back": ["/workspace/items"]
+  },
+  {
+    "name": "from the settings",
+    "start": "/",
+    "steps": [
+      { "press": "Workspace", "screen": "/workspace/items" },
+      { "press": {% if context.auth_enabled %}["Profile", "App settings"]{% else %}"App settings"{% endif %}, "screen": "/settings" }
+    ],
+    "back": ["/workspace/items", "/"]
+  }{% if context.auth_enabled %},
+  {
+    "name": "from a screen above the tabs",
+    "start": "/",
+    "steps": [
+      { "open": "/profile", "screen": "/profile" },
+      { "press": "Delete profile", "screen": "/delete-profile" }
+    ],
+    "back": ["/profile", "/"]
+  }{% endif %}
+]

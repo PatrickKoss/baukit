@@ -1,6 +1,6 @@
 # Managed data keys
 
-The next release after 0.44 moves the keys of stored secrets from the configuration into PostgreSQL. The
+Baukit 0.45 moves the keys of stored secrets from the configuration into PostgreSQL. The
 application rotates them every 90 days without a deploy. One root key in the configuration wraps them.
 [Managed keys](../../rust/crates/baukit-credential-vault/README.md#managed-keys) explains the rotation.
 

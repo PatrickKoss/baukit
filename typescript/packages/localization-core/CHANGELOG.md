@@ -12,6 +12,12 @@
 - `isCivilDate`, `parseCivilDate` and `addCivilDays` accept a year below 100, such as the zero time
   `0001-01-01` that some servers send.
 
+## 0.45.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.45.0 train.
+
 ## 0.44.0
 
 ### Minor Changes

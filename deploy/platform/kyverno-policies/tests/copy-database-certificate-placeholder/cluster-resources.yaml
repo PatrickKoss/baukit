@@ -1,0 +1,31 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: ClusterResource
+metadata:
+  name: postgres
+spec:
+  crds:
+  - crds/databaserole.yaml
+  resources:
+  - apiVersion: postgresql.cnpg.io/v1
+    kind: DatabaseRole
+    metadata:
+      name: web-direct
+      namespace: postgres
+      annotations:
+        baukit.dev/credentials-namespace: shop
+    spec:
+      name: wd
+    status:
+      clientCertificate:
+        secretName: web-direct-client-cert
+        expiration: '2027-01-20T06:00:00Z'
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: web-direct-client-cert
+      namespace: postgres
+    type: kubernetes.io/tls
+    data:
+      tls.crt: d2My
+      tls.key: d2sy
+      ca.crt: Y2E=

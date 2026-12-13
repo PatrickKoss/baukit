@@ -421,19 +421,8 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
     ];
     if config.product.auth.browser_session.enabled {
         http.allow_credentials = true;
-        let dependencies = BrowserSessionDependencies {
-            issuer: &config.product.auth.issuer,
-            http: &http,
-            pool: deps.pool.clone(),
-            keys: deps.session_keys.clone(),
-            rate_limit: &rate_limit_options,
-            rate_limit_store: redis,
-            environment: config.environment,
-            startup_budget: config.startup.budget,
-        };
-        if let Some(router) =
-            browser_session_router(&config.product.auth.browser_session, dependencies).await?
-        {
+        let sessions = session_router(config, deps, &http, &rate_limit_options, redis).await?;
+        if let Some(router) = sessions {
             late.push(router);
             late_routes.extend(BROWSER_SESSION_ROUTES.map(|path| (Method::POST, path)));
         }
@@ -469,6 +458,26 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
         router: finalize_with_options(api, http),
         late_routes,
     })
+}
+
+async fn session_router<P: ApiPorts, V: IdentityVerifier>(
+    config: &BaukitConfig<ProductConfig>,
+    deps: &ApiDependencies<P, V>,
+    http: &HttpOptions,
+    rate_limit: &RateLimitOptions,
+    rate_limit_store: Option<RedisRateLimitStore>,
+) -> Result<Option<Router>, Box<dyn Error>> {
+    let dependencies = BrowserSessionDependencies {
+        issuer: &config.product.auth.issuer,
+        http,
+        pool: deps.pool.clone(),
+        keys: deps.session_keys.clone(),
+        rate_limit,
+        rate_limit_store,
+        environment: config.environment,
+        startup_budget: config.startup.budget,
+    };
+    browser_session_router(&config.product.auth.browser_session, dependencies).await
 }
 
 fn public_http_options(
@@ -1105,7 +1114,7 @@ pub struct WorkerProductConfig {
 impl Default for WorkerProductConfig {
     fn default() -> Self {
         Self {
-            concurrency: 5,
+            concurrency: 4,
             admin_token: None,
             job_timeout_seconds: 10 * 60,
             poll_interval_milliseconds: 250,

@@ -1,0 +1,29 @@
+# web: a renewed certificate replaces the old one. news: the first one fills the empty copy. early:
+# CNPG has not issued a certificate, so the copy stays empty. stray: the role names no namespace, so
+# there is no target and no result to list, but an expression that fails on it would fail the run.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: copy-database-certificate
+policies:
+  - ../../policies/copy-database-certificate.yaml
+resources:
+  - roles.yaml
+targetResources:
+  - copies.yaml
+clusterResources:
+  - cluster-resources.yaml
+results:
+  - isMutatingPolicy: true
+    policy: copy-database-certificate
+    kind: Secret
+    resources:
+      - shop/platform-db-web-direct
+      - news/platform-db-news-direct
+    patchedResources: filled.yaml
+    result: pass
+  - isMutatingPolicy: true
+    policy: copy-database-certificate
+    kind: DatabaseRole
+    resources: [early-direct]
+    result: skip

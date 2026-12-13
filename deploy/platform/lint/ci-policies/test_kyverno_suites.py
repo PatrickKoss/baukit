@@ -49,6 +49,17 @@ class ExpectationsTest(unittest.TestCase):
         problems = self.expect(row("a", "fail"), row("gen", "pass", generating=True))
         self.assertEqual(problems, [])
 
+    def test_mutating_policy_must_compare_a_patched_object(self) -> None:
+        mutating = {**row("mut", "pass"), "isMutatingPolicy": True}
+        compared = {**mutating, "patchedResources": ["patched.yaml"]}
+        self.assertEqual(self.expect(row("a", "fail"), compared), [])
+        self.assertEqual(
+            self.expect(row("a", "fail"), mutating),
+            ["suite: policy mut has no test row that expects a fail"],
+        )
+        skipped = {**row("mut", "skip"), "isMutatingPolicy": True, "patchedResources": ["p.yaml"]}
+        self.assertEqual(len(self.expect(row("a", "fail"), skipped)), 1)
+
     def test_rows_count_their_resources(self) -> None:
         found = ks.Expectations()
         found.add(row("a", "fail", resources=3))

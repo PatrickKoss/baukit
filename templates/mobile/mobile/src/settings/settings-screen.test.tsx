@@ -22,7 +22,7 @@ jest.mock('../app-shell', () => ({
   useAppPreferences: jest.fn(),
 }));
 
-import { useAnalyticsConsent, useAppPreferences } from '../app-shell';
+import { useAnalyticsConsent, useAppPreferences, type AnalyticsConsent } from '../app-shell';
 import { SettingsScreen } from './settings-screen';
 
 /** What this app does. The test requires a group for each line that is true. */
@@ -31,7 +31,11 @@ const APP: SettingsApp = { notifies: false, connects: false, syncs: false };
 const save = jest.fn<Promise<AppPreferences>, [Partial<AppPreferences>]>();
 const setConsent = jest.fn(() => Promise.resolve());
 
-function Settings(): ReactElement {
+function Settings({
+  account = {},
+}: {
+  readonly account?: Partial<AnalyticsConsent>;
+}): ReactElement {
   const [preferences, setPreferences] = useState(defaultAppPreferences);
   const update = async (patch: Partial<AppPreferences>): Promise<AppPreferences> => {
     await save(patch);
@@ -46,6 +50,7 @@ function Settings(): ReactElement {
     resetPreferenceIdentity: () => Promise.resolve(),
     setConsent,
     updatePreferences: update,
+    ...account,
   };
   jest.mocked(useAppPreferences).mockReturnValue(shell);
   jest.mocked(useAnalyticsConsent).mockReturnValue(shell);
@@ -123,6 +128,25 @@ it('asks for usage analytics in the privacy group', async () => {
   const privacy = within(screen.getByTestId('settings-privacy'));
   await fireEvent.press(privacy.getByRole('button', { name: 'Deny' }));
   expect(setConsent).toHaveBeenCalledWith('denied');
+});
+
+it('shows no analytics choice while the choice of the account loads', async () => {
+  const account = { loading: true };
+  await render(<Settings account={account} />);
+  const privacy = within(screen.getByTestId('settings-privacy'));
+  expect(privacy.getByText('Loading your choice…')).toBeOnTheScreen();
+  expect(privacy.queryByText(/You have not chosen yet/u)).toBeNull();
+});
+
+it('offers to read the choice of the account again after a failure', async () => {
+  const refresh = jest.fn();
+  const account = { notice: 'not_saved', refresh } as const;
+  await render(<Settings account={account} />);
+  const privacy = within(screen.getByTestId('settings-privacy'));
+  expect(privacy.getByText('We could not confirm your choice with the server.')).toBeOnTheScreen();
+  expect(privacy.queryByText(/You have not chosen yet/u)).toBeNull();
+  await fireEvent.press(privacy.getByRole('button', { name: 'Check again' }));
+  expect(refresh).toHaveBeenCalledTimes(1);
 });
 
 it('shows the version of the build, only configured legal pages and no sign out', async () => {

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { ESLint } from 'eslint';
-import { webApp } from './factories.js';
+import { mobileApp, webApp } from './factories.js';
 
 const RULES = ['@typescript-eslint/only-throw-error', 'react-refresh/only-export-components'];
 
@@ -71,5 +71,45 @@ describe('tanstackRouteFiles', () => {
       '@typescript-eslint/only-throw-error',
       'react-refresh/only-export-components',
     ]);
+  });
+});
+
+describe('back rules of mobileApp', () => {
+  const layout = `import { Tabs, router } from 'expo-router';
+export const close = () => {
+  router.back();
+};
+export default function Layout() {
+  return (
+    <Tabs>
+      <Tabs.Screen name="library/[id]" options={{ href: null }} />
+    </Tabs>
+  );
+}
+`;
+
+  async function backProblems(factory) {
+    const eslint = new ESLint({
+      cwd: root,
+      overrideConfigFile: true,
+      overrideConfig: factory({ root }),
+    });
+    const [result] = await eslint.lintText(layout, { filePath: join(root, 'src/page.tsx') });
+    return result.messages
+      .map(({ ruleId }) => ruleId)
+      .filter((rule) => /router-back|hidden-parameter-tab|tabs-back-behavior/.test(rule ?? ''))
+      .sort();
+  }
+
+  it('reports a layout that breaks Back', async () => {
+    assert.deepEqual(await backProblems(mobileApp), [
+      'baukit/no-bare-router-back',
+      'baukit/no-hidden-parameter-tab',
+      'baukit/tabs-back-behavior',
+    ]);
+  });
+
+  it('stays out of a web app', async () => {
+    assert.deepEqual(await backProblems(webApp), []);
   });
 });

@@ -576,7 +576,7 @@ in memory. Setup in a generated backend is in the
 |---|---|
 | `POST /auth/session/exchange` | Redeems `code`, `codeVerifier` and `redirectUri` at the IdP, stores the session and sets the cookie. |
 | `POST /auth/session/refresh` | Rotates the cookie and returns a new access token. |
-| `POST /auth/session/logout` | Deletes the family, revokes the refresh token at the IdP, clears the cookie, and returns `endSessionUrl` when the IdP has one, or `204` otherwise. |
+| `POST /auth/session/logout` | Deletes the family, revokes the refresh token at the IdP, clears the cookie, and returns `endSessionUrl` when the IdP has one, or `204` otherwise. A rotated cookie past its grace window ends nothing, unless its successor was never used and is at most 5 minutes old. |
 
 Exchange and refresh answer `accessToken`, `expiresAt`, `expiresIn` and
 `subject`. Every request must carry `X-Baukit-Session: 1`

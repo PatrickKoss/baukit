@@ -47,6 +47,10 @@ profile.
 - The mode control and the analytics choice moved from the start page to `/settings`. The start page asks
   for analytics only until the person has chosen.
 - The avatar opens a menu instead of the profile.
+- With sign-in, the analytics choice of the account shows a loading text until the first read ends. If the
+  read fails, the settings offer "Check again". If the profile does not load, the app says so and offers a
+  retry. Copy `src/consent.ts`, `src/server-profile.ts`, `src/profile-failure.tsx`, `app/_layout.tsx` and
+  `src/settings/analytics-choice.tsx`.
 - The settings, telemetry and analytics show the version of `mobile/package.json`.
 
 ## What changes in the web template
@@ -57,6 +61,15 @@ profile.
 - Read the locale with `currentLocale()` from `src/localization/language.ts`, not from
   `navigator.language`.
 - Use `--app-color-accent-text` for text and `--app-color-accent-control` for borders and focus rings.
+- With sign-in, the settings page shows a loading text until the choice of the account was read, and an error
+  with a retry when the session or the account does not load. Before, it said that nobody had chosen, and a
+  failed session showed no error there. Copy `src/consent.ts`, `src/consent-notice.tsx` and the settings
+  branch of `src/App.tsx`.
+- The settings page does not request the items any more. Nothing there shows them, so a failed request had
+  no message. Turn off every query that the settings page does not show.
+- `qa-route-state` expects a loading text on every route in `e2e/qa.config.ts`. Set `loadsNothing` with the
+  reason on a route that loads nothing from the API. The spec then holds every API call open and expects the
+  settled page.
 - Sign out and the deletion link moved. Sign out is the last entry of the menu, and the profile section
   links to the deletion.
 - Telemetry and analytics report the version of `web/package.json`.

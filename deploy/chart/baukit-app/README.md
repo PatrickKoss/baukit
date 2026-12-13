@@ -98,6 +98,51 @@ Persistence is disabled in both modes: Redis data, Sentinel configuration, and s
 
 Kubernetes metadata carries `app.kubernetes.io/part-of` and `baukit.dev/product` for the telemetry `product` identity, plus `app.kubernetes.io/component` and `baukit.dev/process` for `api`, `worker`, `migrate`, `seed`, or the optional `redis` component. The application continues to own OpenTelemetry resource attributes such as `service.name=<product>-<process>` and its build version/commit.
 
+### Rotated database passwords
+
+`backing.postgres.passwordSecretRef.name` names a Secret with the keys `username` and `password`. The process
+reads both as files, so it follows a rotation without a restart. Take the login out of every URL the release
+uses, also out of `backing.postgres.shared.directUrlSecretRef`, because `baukit-config` refuses a URL with a
+login next to it:
+
+```yaml
+backing:
+  postgres:
+    mode: shared
+    passwordSecretRef:
+      name: platform-db-shop-owner
+config:
+  existingSecretRefs:
+    # SHOP__DATABASE__URL: postgres://postgres-cluster-pooler-rw.postgres.svc:5432/shop?sslmode=require
+    - name: shop-runtime
+```
+
+The chart does not care who writes the Secret. On the baukit platform,
+`deploy/platform/components/tenant-database` does. For a managed or self-hosted PostgreSQL, leave `mode` empty,
+admit the server with `networkPolicy`, and let your own tool write the two keys, for example External Secrets
+Operator from your provider's secret store. Such a tool changes the password on the server first and then the
+Secret, and it keeps the old password valid until the pods have the new one. The kubelet takes up to 90 seconds
+to refresh the file, and the process another 15. PostgreSQL keeps one password per role, so switch between two
+roles that take turns. `username` may change with every rotation, and the pod never sees the name of one role
+with the password of the other.
+
+The migration Job then needs `backing.postgres.shared.directUrlSecretRef`. It acts as the role that owns the
+database, so both logins can alter its tables, and a pooler in transaction mode does not keep that setting.
+
+### Client certificate for direct connections
+
+`backing.postgres.shared.clientCertificateSecretRef.name` names a Secret with the keys `username`, `tls.crt` and
+`tls.key`. The worker, the migrations and the seed Job then log in with that certificate and follow a renewal
+without a restart. It needs `directUrlSecretRef`, because PgBouncer does not pass a client certificate on, and
+`config.secretDelivery: files`. The render fails without either. The API keeps the password from
+`passwordSecretRef`, and so does its notification listener, because one process has one database login. On the baukit platform,
+`deploy/platform/components/tenant-database-certificate` keeps the Secret.
+
+While the Secret or one of its keys is missing, the pod stays in `ContainerCreating` and is not ready. The
+volume carries the Secret's name, so the event starts with `MountVolume.SetUp failed for volume
+"baukit-secrets-platform-db-shop-owner"` and lists the missing keys. The pod starts on its
+own once the keys are there.
+
 ## Networking and scraping
 
 Only the API and web Services are route backends. The private ops Service exposes the ops container port inside the cluster and no route references it. Liveness uses `/healthz`, readiness uses `/readyz`, and Prometheus uses `/metrics`.
@@ -329,8 +374,10 @@ Redis uses a fixed image-specific UID/GID security context (`999:1000`), drops a
 | `serviceMonitor.enabled` | `false` | Request capability-gated API/worker ServiceMonitors. |
 | `serviceMonitor.interval` / `scrapeTimeout` | `30s` / `10s` | ServiceMonitor endpoint timing. |
 | `serviceMonitor.labels` | `{}` | Extra labels used by the Prometheus Operator's monitor selector. |
+| `backing.postgres.passwordSecretRef.name` | `""` | Secret with the database login in its keys `username` and `password`, such as the copy that `deploy/platform/components/tenant-database` keeps. Every process gets them as the files `<PREFIX>__DATABASE__CREDENTIALS__USERNAME` and `__PASSWORD` plus `<PREFIX>__DATABASE__CREDENTIALS__METHOD=password`, and follows a rotation without a restart. `<PREFIX>__DATABASE__URL` then carries no user and no password. See "Rotated database passwords". |
 | `backing.postgres.shared.poolerName` | `""` | PgBouncer Pooler the API may reach in shared mode. Empty means `<clusterName>-pooler-rw`. |
-| `backing.postgres.shared.directUrlSecretRef.name` / `key` | `""` / `uri` | Secret holding a URL to `<clusterName>-rw`. When set, the worker, migrate and seed processes read `<PREFIX>__DATABASE__URL` from it and get no egress to the pooler; only the API keeps the pooled URL from `config.existingSecretRefs`. Transaction pooling drops the worker's `statement_timeout` and the pooler's 35 s `query_timeout` cuts longer jobs. Without it the worker's `LISTEN` for enqueue wakeups runs through the pooler, never hears a `NOTIFY`, and the worker falls back to idle polling. |
+| `backing.postgres.shared.directUrlSecretRef.name` / `key` | `""` / `uri` | Secret holding a URL to `<clusterName>-rw`. When set, the worker, migrate and seed processes read `<PREFIX>__DATABASE__URL` from it and get no egress to the pooler; only the API keeps the pooled URL from `config.existingSecretRefs`. Transaction pooling drops the worker's `statement_timeout` and the pooler's 35 s `query_timeout` cuts longer jobs. Without it the worker's `LISTEN` for enqueue wakeups runs through the pooler, never hears a `NOTIFY`, and the worker falls back to idle polling. With it the worker also gets `<PREFIX>__DATABASE__MAX_CONNECTIONS=5`, so two worker pods fit the tenant database during a rollout. A value in `config.overrides` or `worker.env` wins. The chart cannot see a value in a Secret, in `envFrom` or in a file of the image, and its default replaces that one. |
+| `backing.postgres.shared.clientCertificateSecretRef.name` | `""` | Secret with `username`, `tls.crt` and `tls.key`, such as the copy that `deploy/platform/components/tenant-database-certificate` keeps. The worker, migrate and seed processes get `<PREFIX>__DATABASE__CREDENTIALS__METHOD=client_certificate` and the three files instead of the password. See "Client certificate for direct connections". |
 | `canary.enabled` | `false` | Render a Flagger `Canary` for the API Deployment, its three `MetricTemplate`s and no API `HTTPRoute`, which Flagger writes. See "Progressive delivery". |
 | `canary.prometheusAddress` | `""` | Prometheus API the `MetricTemplate`s query. Empty means `http://tenant-metrics-proxy.<namespace>.svc.cluster.local:8080`, which tenant namespaces require. |
 | `canary.progressDeadlineSeconds` | `600` | Flagger's progress deadline for the canary Deployment. |

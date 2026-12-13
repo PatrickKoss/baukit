@@ -4,7 +4,8 @@ The Kyverno CLI accepts an expected `skip` for a resource the policy never match
 whose rows are all pass or skip can stay green while its policy matches nothing. Each suite must
 therefore expect at least one fail, and so must every validating policy it tests. The CLI also
 passes an expected `pass` or `fail` for a resource of a known kind that the policy never matched,
-marked `Excluded`. Only an expected `skip` may be excluded.
+marked `Excluded`. Only an expected `skip` may be excluded. A policy that writes objects has no
+verdict to fail. A mutating one must instead compare a patched object.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ TEST_FILE = "kyverno-test.yaml"
 class Expectations:
     counts: Counter = field(default_factory=Counter)
     fails_by_policy: dict[str, int] = field(default_factory=lambda: defaultdict(int))
-    generating: set[str] = field(default_factory=set)
+    writes_compared: set[str] = field(default_factory=set)
     skips: set[tuple[str, str]] = field(default_factory=set)
 
     def add(self, row: dict) -> None:
@@ -42,8 +43,10 @@ class Expectations:
             self.fails_by_policy[policy] += rows
         if outcome == "skip":
             self.skips.update((policy, base_name(name)) for name in row.get("resources") or [])
-        if row.get("isGeneratingPolicy"):
-            self.generating.add(policy)
+        if row.get("isGeneratingPolicy") or (
+            row.get("isMutatingPolicy") and row.get("patchedResources") and outcome == "pass"
+        ):
+            self.writes_compared.add(policy)
 
     def problems(self, suite: Path) -> list[str]:
         if self.counts["fail"] == 0:
@@ -51,7 +54,7 @@ class Expectations:
         return [
             f"{suite}: policy {policy} has no test row that expects a fail"
             for policy, fails in sorted(self.fails_by_policy.items())
-            if fails == 0 and policy not in self.generating
+            if fails == 0 and policy not in self.writes_compared
         ]
 
 

@@ -74,10 +74,11 @@ IsGraceLapse ==
 IsLogout ==
     /\ IsEvent("Logout")
     /\ logline.args.tab \in Tabs
-    /\ \/ /\ Logged(logline.state, "cookie", cookie)
-          /\ Logout(logline.args.tab)
+    /\ \E inCap \in BOOLEAN :
+       \/ /\ Logged(logline.state, "cookie", cookie)
+          /\ Logout(logline.args.tab, inCap)
        \/ /\ "cookie" \in DOMAIN logline.state
-          /\ CopiedCookieLogout(logline.state.cookie)
+          /\ CopiedCookieLogout(logline.state.cookie, inCap)
     /\ Logged(logline.state, "gone", gone')
 
 IsSignIn ==

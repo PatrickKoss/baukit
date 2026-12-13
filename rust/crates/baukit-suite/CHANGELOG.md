@@ -6,12 +6,16 @@
 - Tests: `HubCredits` writes CreditSpend traces against a hub stand-in that loses answers. `models/CreditSpend` describes the order of reserve, enqueue, settle and run that charges a job once.
 - Tests: the platform entitlement cache and its event handler write EntitlementReconcile traces, which `models/EntitlementReconcile` checks.
 - `platform::purges` lists the purge of `platform_inbound_receipts` for the maintenance run.
+- Breaking: `DeliveryAction::Withheld` is new, for an event the product holds back, for example because consent is missing. The outbox row ends `succeeded` with `last_error = 'suite_delivery_withheld'` (`SUITE_DELIVERY_WITHHELD`), `suite_deliveries_total` counts the outcome `withheld` and the link stays as it is. `SuiteDeliveryRunner::withhold` and `SuiteLinkStore::withhold_delivery` are new required methods. See `docs/migrations/withheld-suite-events.md`.
+
+## [0.45.0] - 2026-12-13
+
 - Breaking: managed data keys seal the link secrets and PKCE verifiers. `SuiteSettings::new`, `SuiteSettings::with_catalog`, `SuiteConfig::validate_for` and `SuiteServiceConfig::keys` take `ManagedKeys` instead of a `CredentialCipher`. `SuiteSecretRows` seals the rows again during a rotation. `EncryptedPayload` gains `ring`, and its `record_id` is no longer optional. `SuiteStoreError::DataKeyGone` and `SuiteServiceError::Keys` are new. Five new migrations add the rings, the foreign keys to the data keys and their indexes, and delete the links and link requests from before. See `docs/migrations/managed-data-keys.md`.
 - Breaking: the reseal of v1 secrets is gone, because the rotation covers every older key. `SuiteDeliveryService::reseal_legacy_secrets`, `SUITE_RESEAL_BATCH`, `LegacySecret`, `LegacySecretKind` and the fields `resealed_secrets` and `unreadable_secrets` of `SuiteCleanupOutcome` are removed.
 - Breaking: `PlatformConfig::receiver_secret`, `PlatformConfig::previous_receiver_secret` and the secrets `PlatformReceiver::new` takes are `LiveSecret`s. The receiver reads the pair on every request from one reload, so a rotation needs no restart. The previous secret may equal the current one, which is its value outside a rotation. An empty secret fails when the configuration loads.
 - Breaking: `HubClientConfig::client_auth` replaces `client_secret` and takes any `baukit_auth::client_auth::ClientAuth` but `none`. The old field sent the secret in the form, which is `client_secret_post`. The `platform` feature enables `baukit-auth/client-auth`. See `docs/migrations/oauth-client-auth.md`.
 - Breaking: `HubClientConfig::token` is a `LiveSecret`. Each request reads the current value, so a rotated service token needs no restart.
-- Breaking: `DeliveryAction::Withheld` is new, for an event the product holds back, for example because consent is missing. The outbox row ends `succeeded` with `last_error = 'suite_delivery_withheld'` (`SUITE_DELIVERY_WITHHELD`), `suite_deliveries_total` counts the outcome `withheld` and the link stays as it is. `SuiteDeliveryRunner::withhold` and `SuiteLinkStore::withhold_delivery` are new required methods. See `docs/migrations/withheld-suite-events.md`.
+- `HubAccountPlan::credits` returns an empty wallet for an account the hub does not know yet or has deactivated, as `refresh` returns the free plan. It answered 503 before, so `GET /me/credits` failed for every user who had never opened the hub.
 - `PlatformOpenApi` documents the event envelope that `/platform/inbound` accepts and its size limit. The body schema was empty.
 
 ## [0.44.0] - 2026-12-12

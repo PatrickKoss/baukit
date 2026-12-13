@@ -453,7 +453,8 @@ async fn bff_session_concurrent_refreshes_take_two_tabs() -> TestResult {
 }
 
 /// Every way a browser leaves a family, one per seed: a logout, a logout with the cookie that a
-/// lost response left behind, the same one past the grace window, and a second sign-in. With
+/// lost response left behind, the same one past the grace window, a second sign-in, a logout with
+/// an old cookie after the browser used its new one, and one past `LOST_RESPONSE_CAP`. With
 /// `BAUKIT_TRACE_DIR` set, each seed writes `BffSessionFamily/bff_session_end-<seed>.ndjson`.
 #[tokio::test]
 async fn bff_session_end_trace_matches_the_model() -> TestResult {
@@ -468,13 +469,25 @@ async fn bff_session_end_trace_matches_the_model() -> TestResult {
     let browser = EndingBrowser::start(3).await?;
     browser.inner.clock.advance(SignedDuration::from_secs(30));
     browser.logout(&browser.predecessor).await?;
-    browser.assert_families(1, StatusCode::OK).await?;
+    browser.assert_families(0, StatusCode::UNAUTHORIZED).await?;
 
     let browser = EndingBrowser::start(4).await?;
     let second = sign_in(&browser.inner.app, Some(&browser.head)).await?;
     let refreshed = refreshed_with(&browser.inner.app, &second).await?;
     assert_eq!(refreshed.status, StatusCode::OK);
-    browser.assert_families(1, StatusCode::UNAUTHORIZED).await
+    browser.assert_families(1, StatusCode::UNAUTHORIZED).await?;
+
+    let mut browser = EndingBrowser::start(5).await?;
+    let used = refreshed_with(&browser.inner.app, &browser.head).await?;
+    browser.head = cookie_pair(&used.set_cookie.ok_or("the second refresh rotates")?)?;
+    browser.inner.clock.advance(SignedDuration::from_secs(30));
+    browser.logout(&browser.predecessor).await?;
+    browser.assert_families(1, StatusCode::OK).await?;
+
+    let browser = EndingBrowser::start(6).await?;
+    browser.inner.clock.advance(SignedDuration::from_mins(6));
+    browser.logout(&browser.predecessor).await?;
+    browser.assert_families(1, StatusCode::OK).await
 }
 
 /// A browser whose family rotated once.

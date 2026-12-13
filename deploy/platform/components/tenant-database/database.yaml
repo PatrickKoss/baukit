@@ -1,0 +1,83 @@
+# Owns the database and everything in it. Nobody logs in as this role.
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: product-database
+  namespace: postgres
+spec:
+  cluster:
+    name: postgres-cluster
+  name: product
+  login: false
+  superuser: false
+  createdb: false
+  createrole: false
+  databaseRoleReclaimPolicy: retain
+---
+# Two logins take turns, and the tenant's copy holds the one whose password expires last. Each joins
+# baukit_tenants and the role named like the database, so the cluster's pg_hba admits it to that
+# database and rejects it on every other one. The second password lives 3 hours longer, which moves
+# the two rotations further apart with every turn. README.md "Two logins" has the arithmetic.
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: product-owner-a
+  namespace: postgres
+  annotations:
+    baukit.dev/credentials-namespace: product
+spec:
+  cluster:
+    name: postgres-cluster
+  name: product_owner_a
+  login: true
+  superuser: false
+  createdb: false
+  createrole: false
+  connectionLimit: 30
+  inRoles:
+    - baukit_tenants
+    - product
+  databaseRoleReclaimPolicy: retain
+  password:
+    mode: generate
+    duration: 720h
+    renewBefore: 168h
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: product-owner-b
+  namespace: postgres
+  annotations:
+    baukit.dev/credentials-namespace: product
+spec:
+  cluster:
+    name: postgres-cluster
+  name: product_owner_b
+  login: true
+  superuser: false
+  createdb: false
+  createrole: false
+  connectionLimit: 30
+  inRoles:
+    - baukit_tenants
+    - product
+  databaseRoleReclaimPolicy: retain
+  password:
+    mode: generate
+    duration: 723h
+    renewBefore: 168h
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: product
+  namespace: postgres
+spec:
+  cluster:
+    name: postgres-cluster
+  name: product
+  owner: product
+  # Both logins together. lint/connection_budget.py adds up what the app chart can open.
+  connectionLimit: 30
+  databaseReclaimPolicy: retain

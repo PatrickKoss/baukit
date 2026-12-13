@@ -60,10 +60,71 @@ crates and packages your product uses.
 19. Rust is 1.100.1. Optional with the same upgrade: cargo with the pinned version in every shell, smaller
     test builds, one integration test program per crate, and a compiler cache in the strict gate. See
     [rust-builds.md](rust-builds.md).
-20. Optional, for strict products: gate steps can run on another host over SSH while this one is busy.
+20. Platform operators: copy `network-policy.yaml`, the patch that deletes the NetworkPolicies of
+    `flux bootstrap` and the two `--concurrent` patches of `deploy/platform/components/flux-lockdown` into `flux-system/` of your GitOps repository. Before
+    you apply the policies, add one of your own for each Git server, registry or bucket on a private
+    address or a port other than 22 and 443, and for a Flux Receiver you expose. Otherwise Flux stops
+    fetching from it. "Flux network policies" in `deploy/platform/README.md` has the details.
+21. Platform operators: give the receiver of the `Watchdog` alert a name that ends in `heartbeat`, and send it
+    at least every minute. `BaukitAlertmanagerNotDelivering` reads the metrics of those receivers, also of
+    one from an `AlertmanagerConfig`, which the operator names `<namespace>/<config>/<receiver>`.
+22. Products: a tenant `Certificate` may name only hosts of your product Gateway and Services of your
+    namespace. List yours with `kubectl get certificates -n <namespace>` and compare `dnsNames` with the
+    listeners of Gateway `traefik/<namespace>`. Ask the platform operator for a listener when a host is
+    missing. cert-manager also creates a `Certificate` for an annotated Ingress, and the same rule applies.
+23. Products: label the pod template of a build or browser workload that fills its memory limit on
+    purpose with `baukit.dev/memory-alerts: "off"`.
+24. `baukit/no-text-instant-order` fails on `<`, `>` and `localeCompare` between two timestamp texts,
+    unless both are fields of one record or the file that declares the field fills it with
+    `toISOString()`. Use
+    `compareInstants` from `@baukit/localization-core`. It throws `RangeError` for a text that is not a
+    timestamp, so check untrusted text before the call.
+25. In mobile apps `baukit/no-missing-hermes-api` fails on a call to an API that Hermes lacks, and
+    `baukit/secure-store-key` fails on a key that SecureStore rejects. Each finding throws on a device and
+    passes in Jest. Replace `signal.throwIfAborted()` with a check of `signal.aborted`, and
+    `rows.toSorted()` with `[...rows].sort()`. For `Intl.PluralRules` and `Intl.RelativeTimeFormat`, load a
+    polyfill or fall back where the class is missing. The
+    [eslint-config README](../../typescript/packages/eslint-config/README.md) lists what the rules accept.
+26. `SilentTokenBroker`, `SilentTokenError` and `completeSilentTokenCallback` are gone from
+    `@baukit/auth-web`. Use `BrowserSessionClient`, and delete the callback page of the broker.
+27. `PurchaseFlow.signOut()` in `@baukit/purchases-core` resolves after the store calls before it, also
+    after an open purchase sheet. Do not make the user wait for it. The state of the flow still changes at
+    once. `identify()` and `signOut()` reject with the new code `timeout` when the store does not answer
+    within 30 seconds. Add the code to each `switch` over `PurchaseErrorCode`. Do not call `identify()`
+    again after it, because the flow goes on by itself when the store answers.
+28. In a mobile app with sign-in whose web build has no separate web app, a login returned to the start
+    page instead of the page in `returnTo`. Take `sign-in-return.ts`, `sign-in/port.ts`,
+    `sign-in/browser-client.ts`, `auth.ts`, `auth-feedback.ts` and `web-sign-in-return.test.tsx` from
+    `mobile/src` of the auth template, and the `rememberSignInReturn` call from
+    `mobile/app/(auth)/sign-in.tsx`. `signIn()` now resolves with `{ status: 'redirecting' }` when the page
+    leaves for the provider. It was `cancelled`. The route waits in `sessionStorage`, so add its key
+    `<product>.return-route` to your own list of browser storage keys if you keep one.
+29. `BrowserSessionClient` ends the old account's session in a tab with the new reason `account_changed`
+    when another tab signs in as another account. Without a change, the app treats it as a sign-out and a
+    reload shows the new account. To switch at once, take `useSessionEvents`, `endSession`
+    and `clearReason` from `web/src/auth-session.ts` of the auth template. Add
+    the reason to each `switch` over `SessionExpiredReason`, and pass it to `useSessionPersistence`.
+30. Replace your purge jobs with the one maintenance run, and delete queued `audit.maintenance` jobs. The
+    `platform-purge` binary is now `purge`, and a product without a worker enables `maintenance` in the chart.
+    `baukit check` fails for an expiring table without a purge. See
+    [maintenance-purges.md](maintenance-purges.md).
+31. Strict products: every gate step reports how much it checked, and one that checked nothing fails. Copy
+    the gate scripts, list the steps that are empty on purpose under `[quality.allow_empty]`, and report a
+    count from your own steps. See [gate-step-counts.md](gate-step-counts.md).
+32. Strict products: the new gate step `test-inventory` fails on a test file that no step runs. See
+    [test-inventory.md](test-inventory.md).
+33. Web products: browsers behind `scripts/with-loopback-network.sh` count as online. Copy the script and
+    its test, and remove overrides of `navigator.onLine` from the specs. A page that polls only while online
+    now sends those requests, so stub them. The script exits 69 on a kernel without the veth interface type.
+34. `baukit check security` requires a call of `assert_subject_erased` in a product with sign-in. Copy
+    `backend/tests/subject_erasure.rs` and its `mod` line in `backend/tests/main.rs`, and seed your own tables.
+35. Back in the browser stays in the app, tabs keep their history, and three lint rules check it.
+    `browserNavigation()` takes a window with `navigation` instead of `history.length`. See
+    [back-navigation.md](back-navigation.md).
+36. Optional, for strict products: gate steps can run on another host over SSH while this one is busy.
     See [gate-remote-steps.md](gate-remote-steps.md).
 
-## Upgrading 0.44 to the next release
+## Upgrading 0.44 to 0.45
 
 1. Code that matches on `StartupError::BudgetExhausted { first, .. }` gets `Option<Box<E>>` instead of
    `Option<E>`. See [startup-budget-and-postgres-timeouts.md](startup-budget-and-postgres-timeouts.md).
@@ -133,8 +194,8 @@ crates and packages your product uses.
     `baukit-config` with the `test-support` feature and `insta` to the dev-dependencies of the `-bin`
     crate. Create the two snapshots once with `INSTA_UPDATE=always`, read them and commit them. From then on, a
     bump that changes a default fails the test until you accept the diff.
-18. Run `baukit check security`. It now requires the calls of `assert_cross_tenant_denied`,
-    `assert_auth_negative_suite` and `assert_subject_erased` in a product with sign-in. It also rejects secrets in the environment,
+18. Run `baukit check security`. It now requires the calls of `assert_cross_tenant_denied` and
+    `assert_auth_negative_suite` in a product with sign-in. It also rejects secrets in the environment,
     `subPath` on a Secret, wide or long-lived ServiceAccount tokens, database URLs without
     `sslmode=verify-full`, and image builds that miss a `.cargo/config.toml`. See
     [security-check-rules.md](security-check-rules.md).
@@ -188,62 +249,11 @@ crates and packages your product uses.
 
     The platform ships none of these kinds. Read each policy and delete what you did not create yourself.
     Then reconcile the objects that platform Flux applies in that namespace.
-27. Platform operators: copy `network-policy.yaml`, the patch that deletes the NetworkPolicies of
-    `flux bootstrap` and the two `--concurrent` patches of `deploy/platform/components/flux-lockdown` into `flux-system/` of your GitOps repository. Before
-    you apply the policies, add one of your own for each Git server, registry or bucket on a private
-    address or a port other than 22 and 443, and for a Flux Receiver you expose. Otherwise Flux stops
-    fetching from it. "Flux network policies" in `deploy/platform/README.md` has the details.
-28. Platform operators: give the receiver of the `Watchdog` alert a name that ends in `heartbeat`, and send it
-    at least every minute. `BaukitAlertmanagerNotDelivering` reads the metrics of those receivers, also of
-    one from an `AlertmanagerConfig`, which the operator names `<namespace>/<config>/<receiver>`.
-29. Products: a tenant `Certificate` may name only hosts of your product Gateway and Services of your
-    namespace. List yours with `kubectl get certificates -n <namespace>` and compare `dnsNames` with the
-    listeners of Gateway `traefik/<namespace>`. Ask the platform operator for a listener when a host is
-    missing. cert-manager also creates a `Certificate` for an annotated Ingress, and the same rule applies.
-30. Products: label the pod template of a build or browser workload that fills its memory limit on
-    purpose with `baukit.dev/memory-alerts: "off"`.
-31. `baukit/no-text-instant-order` fails on `<`, `>` and `localeCompare` between two timestamp texts,
-    unless both are fields of one record or the file that declares the field fills it with
-    `toISOString()`. Use
-    `compareInstants` from `@baukit/localization-core`. It throws `RangeError` for a text that is not a
-    timestamp, so check untrusted text before the call.
-32. In mobile apps `baukit/no-missing-hermes-api` fails on a call to an API that Hermes lacks, and
-    `baukit/secure-store-key` fails on a key that SecureStore rejects. Each finding throws on a device and
-    passes in Jest. Replace `signal.throwIfAborted()` with a check of `signal.aborted`, and
-    `rows.toSorted()` with `[...rows].sort()`. For `Intl.PluralRules` and `Intl.RelativeTimeFormat`, load a
-    polyfill or fall back where the class is missing. The
-    [eslint-config README](../../typescript/packages/eslint-config/README.md) lists what the rules accept.
-33. `SilentTokenBroker`, `SilentTokenError` and `completeSilentTokenCallback` are gone from
-    `@baukit/auth-web`. Use `BrowserSessionClient`, and delete the callback page of the broker.
-34. `PurchaseFlow.signOut()` in `@baukit/purchases-core` resolves after the store calls before it, also
-    after an open purchase sheet. Do not make the user wait for it. The state of the flow still changes at
-    once. `identify()` and `signOut()` reject with the new code `timeout` when the store does not answer
-    within 30 seconds. Add the code to each `switch` over `PurchaseErrorCode`. Do not call `identify()`
-    again after it, because the flow goes on by itself when the store answers.
-35. In a mobile app with sign-in whose web build has no separate web app, a login returned to the start
-    page instead of the page in `returnTo`. Take `sign-in-return.ts`, `sign-in/port.ts`,
-    `sign-in/browser-client.ts`, `auth.ts`, `auth-feedback.ts` and `web-sign-in-return.test.tsx` from
-    `mobile/src` of the auth template, and the `rememberSignInReturn` call from
-    `mobile/app/(auth)/sign-in.tsx`. `signIn()` now resolves with `{ status: 'redirecting' }` when the page
-    leaves for the provider. It was `cancelled`. The route waits in `sessionStorage`, so add its key
-    `<product>.return-route` to your own list of browser storage keys if you keep one.
-36. `BrowserSessionClient` ends the old account's session in a tab with the new reason `account_changed`
-    when another tab signs in as another account. Without a change, the app treats it as a sign-out and a
-    reload shows the new account. To switch at once, take `useSessionEvents`, `endSession`
-    and `clearReason` from `web/src/auth-session.ts` of the auth template. Add
-    the reason to each `switch` over `SessionExpiredReason`, and pass it to `useSessionPersistence`.
-37. Replace your purge jobs with the one maintenance run, and delete queued `audit.maintenance` jobs. The
-    `platform-purge` binary is now `purge`, and a product without a worker enables `maintenance` in the chart.
-    `baukit check` fails for an expiring table without a purge. See
-    [maintenance-purges.md](maintenance-purges.md).
-38. Strict products: every gate step reports how much it checked, and one that checked nothing fails. Copy
-    the gate scripts, list the steps that are empty on purpose under `[quality.allow_empty]`, and report a
-    count from your own steps. See [gate-step-counts.md](gate-step-counts.md).
-39. Strict products: the new gate step `test-inventory` fails on a test file that no step runs. See
-    [test-inventory.md](test-inventory.md).
-40. Web products: browsers behind `scripts/with-loopback-network.sh` count as online. Copy the script and
-    its test, and remove overrides of `navigator.onLine` from the specs. A page that polls only while online
-    now sends those requests, so stub them. The script exits 69 on a kernel without the veth interface type.
+27. On a shared cluster, the chart gives a worker with `backing.postgres.shared.directUrlSecretRef` a pool of 5
+    connections. A product that sets its own pool keeps it. Set `WORKER__CONCURRENCY` to at most 4, or the
+    runner can lose its leases. `postgres-cluster` restarts once for `max_connections: 175`, so update it
+    before the app. Then run `deploy/platform/lint/connection_budget.py` on the rendered release, with the
+    live one as `--from-app`. See "Connection budget" in `deploy/platform/postgres-cluster/README.md`.
 
 ## Upgrading 0.34 to the next release
 

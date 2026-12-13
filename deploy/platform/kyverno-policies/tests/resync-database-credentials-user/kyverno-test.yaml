@@ -1,0 +1,19 @@
+# Kyverno's own update arrives as an admission request and must not turn the value again.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: resync-database-credentials-user
+policies:
+  - ../../policies/resync-database-credentials.yaml
+resources:
+  - ../resync-database-credentials/resources.yaml
+userinfo: user-info.yaml
+values:
+  globalValues:
+    request.operation: UPDATE
+results:
+  - isMutatingPolicy: true
+    policy: resync-database-credentials
+    kind: ConfigMap
+    resources: [platform-db-shop-owner, platform-db-news-owner]
+    result: skip

@@ -11,6 +11,18 @@
   signs in as another account. Before, the tab took the new token and kept showing the old account.
   `getAccessToken()` resolves `undefined` for a call that began under the old account.
 
+## 0.45.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.45.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.45.0
+  - @baukit/type-guards@0.45.0
+
 ## 0.44.0
 
 ### Minor Changes

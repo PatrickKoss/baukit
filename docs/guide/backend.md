@@ -188,9 +188,14 @@ The process reads the CA file again only when the URL or the login changes, or w
 
 ### Session timeouts of migrations
 
-The `migrate` binary uses `connect_for_migrations`, which sends only `lock_timeout`. On shared
-platform Postgres the pooler drops these parameters, so set them on the owner role as the
-[startup budget migration guide](../migrations/startup-budget-and-postgres-timeouts.md) shows.
+The `migrate` binary uses `connect_for_migrations`, which sends `lock_timeout` and turns
+`statement_timeout` and `idle_in_transaction_session_timeout` off. On shared platform Postgres the
+pooler drops the parameters that the API sends, so set them on the database as the
+[component's README](../../deploy/platform/components/tenant-database/README.md#database-timeouts) shows.
+
+If another role owns the database and the login is a member of it, the connection acts as the owner.
+The two logins of a tenant database on shared Postgres can so alter each other's tables. Run
+migrations on a direct connection and not through the pooler.
 
 ## Add a resource
 

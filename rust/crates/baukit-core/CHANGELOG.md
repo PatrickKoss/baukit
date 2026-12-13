@@ -5,8 +5,11 @@ All notable changes to `baukit-core` are documented here.
 ## [Unreleased]
 
 - `maintenance::Purges` is a list of purges by table. Crates with expiring tables export one, and `baukit_ops::maintenance` runs them.
-- `limits::check_no_nul` and `limits::check_json_no_nul` reject U+0000, which PostgreSQL `text` and `jsonb` cannot store. Call them where client text enters the domain, so the client gets a validation error instead of a 503.
 - `capture::CapturedClock` records each wall-clock reading of a captured request, and `CassetteHeader::clock` keeps them. Breaking for code that builds a `CassetteHeader`: add `clock`. Cassettes in format 1 without the field still load.
+
+## [0.45.0] - 2026-12-13
+
+- `limits::check_no_nul` and `limits::check_json_no_nul` reject U+0000, which PostgreSQL `text` and `jsonb` cannot store. Call them where client text enters the domain, so the client gets a validation error instead of a 503.
 
 ## [0.44.0] - 2026-12-12
 

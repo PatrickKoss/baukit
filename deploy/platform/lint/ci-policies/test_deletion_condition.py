@@ -24,9 +24,10 @@ CONDITION = "not-an-unchanged-object-in-deletion"
 OLD_OBJECT = "request.oldObject"
 # Kyverno derives the workload rules of a Pod policy by replacing this text in every expression.
 REWRITTEN_FOR_WORKLOADS = re.compile(r"object\.(spec|metadata)\b")
-# Matches DELETE, so it never holds up the garbage collector, which it trusts. Its subject is the
-# label on the object, which nobody else may change on a Pod that is being deleted either.
-JUDGES_DELETIONS_ITSELF = {"protect-tenant-metrics-proxy"}
+# These match DELETE and decide by who asks, so an object that predates them cannot get stuck: they
+# trust the garbage collector, which removes the finalizers. Their subject is a label or a reserved
+# name, and nobody else may edit such an object while it is being deleted either.
+JUDGES_DELETIONS_ITSELF = {"protect-platform-database-credentials", "protect-tenant-metrics-proxy"}
 
 TENANT = {
     "apiVersion": "cli.kyverno.io/v1alpha1",

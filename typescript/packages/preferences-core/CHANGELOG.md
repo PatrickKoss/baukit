@@ -9,6 +9,12 @@
 - Add `@baukit/preferences-core/settings` with the groups, order and names of a settings screen and
   `checkSettingsGroups`.
 
+## 0.45.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.45.0 train.
+
 ## 0.44.0
 
 ### Minor Changes

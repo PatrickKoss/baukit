@@ -1,0 +1,21 @@
+# The CLI cannot load one Secret as trigger and target, so the trigger stands in another namespace.
+# It still fills the copy in the namespace that the role names.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: copy-database-credentials-placeholder
+policies:
+  - ../../policies/copy-database-credentials.yaml
+resources:
+  - placeholder.yaml
+targetResources:
+  - copy.yaml
+clusterResources:
+  - cluster-resources.yaml
+results:
+  - isMutatingPolicy: true
+    policy: copy-database-credentials
+    kind: Secret
+    resources: [shop/platform-db-shop-owner]
+    patchedResources: filled.yaml
+    result: pass

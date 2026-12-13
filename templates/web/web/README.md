@@ -140,6 +140,7 @@ When updating QA files generated before this template version, replace `field` a
 | `qa-submit-guards`   | A double activation produces one result; a failed submit keeps every input and focuses the configured invalid field                  |
 | `qa-api-failure`     | Each API call of a route fails with a 500 and with a dropped connection: an alert offers a button or link, and using it recovers     |
 | `qa-navigation`      | An internal link keeps the document, and a route change closes an open overlay                                                       |
+| `qa-back`            | Back and Forward show the screens of each visit in `e2e/navigation-back.json`, with their headings and scroll position               |
 | `qa-route-state`     | A deep link that cannot resolve renders a contextual state with a recovery control, never a blank page                               |
 | `qa-auth-expiry`     | An expired session removes private data and says so, and recovers when the session is valid again                                    |
 | `qa-auth-isolation`  | An account switch never leaks one account's records into another's view                                                              |
@@ -147,7 +148,7 @@ When updating QA files generated before this template version, replace `field` a
 | `qa-geometry`        | No horizontal overflow, fixed-navigation overlap, scroll-container clipping, or undersized targets at 320, 1023, and 1024 CSS pixels |
 | `qa-console`         | Every console warning matches an exact allowlist entry that records why the warning is safe                                          |
 
-`qa-api-failure` reads the calls from what each route sends, so there is no list to keep. The error must have `role="alert"` and contain a button or a link. If a call may fail without a message, such as a background refresh, add its path and the reason to `silentCalls`. If a link loads the document again on purpose, add its path and the reason to `reloadingLinks`.
+`qa-api-failure` reads the calls from what each route sends, so there is no list to keep. The error must have `role="alert"` and contain a button or a link. If a call may fail without a message, such as a background refresh, add its path and the reason to `silentCalls`. If a link loads the document again on purpose, add its path and the reason to `reloadingLinks`. If a page loads nothing from the API, set `loadsNothing` with the reason on its route. `qa-route-state` then holds every API call open and expects the settled page without loading text.
 
 The product-root `limits.json` is the resource policy that backend and client checks share. Read [resource budgets](https://github.com/PatrickKoss/baukit/blob/v{{ context.template_version }}/docs/guide/resource-budgets.md) in baukit's guide before replacing its example values.
 
@@ -155,7 +156,7 @@ Install the browsers once with `pnpm exec playwright install --with-deps chromiu
 
 ## Random exploration
 
-`make{% if not context.backend %} -f make/baukit.mk{% endif %} ui-explore` in the product root builds the same e2e app and clicks and types at random in it for 60 seconds. `UI_EXPLORE_TIME=10m` changes the time. It answers the API from the stubs in `e2e/qa.config.ts` and checks every property that `e2e/explore/spec.ts` exports, for example that no page stays blank and no text shows `undefined`. Add your own properties to that file. Baukit owns the other files in `e2e/explore`.
+`make -f make/baukit.mk ui-explore` in the product root builds the same e2e app and clicks and types at random in it for 60 seconds. `UI_EXPLORE_TIME=10m` changes the time. It answers the API from the stubs in `e2e/qa.config.ts` and checks every property that `e2e/explore/spec.ts` exports, for example that no page stays blank and no text shows `undefined`. Add your own properties to that file. Baukit owns the other files in `e2e/explore`.
 
 A violation prints the actions before it, the property and the command that opens the trace with a screenshot per action. The reproduce command that Bombadil prints can diverge from the first run, and its exit 0 does not mean that the violation is fixed. Fix the finding together with a Playwright spec that fails first. `.github/workflows/ui-explore.yml` runs it every week, and the quality gate does not. [The guide](https://github.com/PatrickKoss/baukit/blob/v{{ context.template_version }}/docs/guide/frontend.md#explore-the-ui-at-random) lists the properties.
 

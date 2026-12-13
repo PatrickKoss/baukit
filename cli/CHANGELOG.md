@@ -30,6 +30,11 @@
 - Breaking: new backends purge every expiring table in one daily run, in the worker or through the `purge` binary and the chart's `maintenance` CronJob. `purge` replaces `platform-purge`.
 - `[quality.allow_empty]` in `baukit.toml` names the gate steps that may check nothing, each with a reason. New strict products get the entries of their empty steps, and `baukit doctor` reports a name that is no gate step.
 - `baukit doctor` expects the gate scripts `gate_counts.py`, `step_count.py` and `test-inventory.py` with their tests.
+- Breaking: `baukit policy check` and the `policy` rule fail for a CNPG Cluster without a running ScheduledBackup and for a PersistentVolumeClaim, a StatefulSet with claim templates or a bucket that names no backup CronJob. The annotations `baukit.dev/backup: none` and `baukit.dev/backup-reason` opt an object or a whole overlay out. See `docs/migrations/backup-check.md`.
+- `baukit policy check` accepts a Service that selects the pods of a CNPG Cluster in the same render. Before, every overlay with the template's `backing/postgres-dedicated` failed `bundle-service-selector` on its metrics Service.
+
+## [0.45.0] - 2026-12-13
+
 - Generated mobile products check the Mac in `make qa-ios-setup`, boot the Simulator with Xcode 27, and fail `make e2e-ios` when the app crashed or a flow failed.
 - Generated iOS apps start when Xcode 27 builds them. Before, iOS 27 ended them at launch, because Expo 57 leaves the UIKit scene life cycle off by default.
 - The `rust-raw-net-client` finding names `baukit_egress::GuardedGrpcChannel` for gRPC over TCP. The note alone changed.
@@ -59,8 +64,6 @@
 - The OpenAPI document of new products states the length and the characters of an item name, the page size range of `GET /sync/items` and the accepted `Idempotency-Key` of `DELETE /me`. With `--platform` it also describes the event envelope of `POST /platform/inbound`.
 - `baukit doctor` and `baukit new` reject a relative `PLAYWRIGHT_BROWSERS_PATH` in `[quality.ci.env]`. The browser install runs in `web/` and the gate in the repository root, so a relative path named two directories.
 - New products install Corepack in their workflows from the lockfile in `.github/corepack` and keep every Playwright browser in `~/.cache/ms-playwright`. The template changelog names the files to copy.
-- Breaking: `baukit policy check` and the `policy` rule fail for a CNPG Cluster without a running ScheduledBackup and for a PersistentVolumeClaim, a StatefulSet with claim templates or a bucket that names no backup CronJob. The annotations `baukit.dev/backup: none` and `baukit.dev/backup-reason` opt an object or a whole overlay out. See `docs/migrations/backup-check.md`.
-- `baukit policy check` accepts a Service that selects the pods of a CNPG Cluster in the same render. Before, every overlay with the template's `backing/postgres-dedicated` failed `bundle-service-selector` on its metrics Service.
 
 ## [0.44.0] - 2026-12-12
 

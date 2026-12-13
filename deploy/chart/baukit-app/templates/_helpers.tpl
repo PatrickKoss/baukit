@@ -159,6 +159,14 @@ baukit.dev/workload: {{ printf "%s-%s" (include "baukit-app.fullname" .root) .pr
 {{- $_ := set $overrides "OPS__PORT" (toString $root.Values.worker.ops.port) -}}
 {{- $_ := set $overrides "SHUTDOWN__DRAIN_TIMEOUT" (include "baukit-app.workerDrainSeconds" $root) -}}
 {{- end }}
+{{- if and (eq $process "worker") (include "baukit-app.postgresDirect" .) (not (hasKey $overrides "DATABASE__MAX_CONNECTIONS")) }}
+{{- $pool := printf "%s__DATABASE__MAX_CONNECTIONS" $prefix -}}
+{{- $own := dict -}}
+{{- range $root.Values.worker.env }}{{- $_ := set $own .name true -}}{{- end }}
+{{- if not (hasKey $own $pool) }}
+{{- $_ := set $overrides "DATABASE__MAX_CONNECTIONS" (include "baukit-app.directWorkerPool" $root) -}}
+{{- end }}
+{{- end }}
 {{- range $key, $value := $overrides }}
 - name: {{ printf "%s__%s" $prefix (regexReplaceAll "[^A-Z0-9_]" ($key | upper) "_") }}
   value: {{ $value | toString | quote }}

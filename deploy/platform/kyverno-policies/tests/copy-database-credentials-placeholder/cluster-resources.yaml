@@ -1,0 +1,52 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: ClusterResource
+metadata:
+  name: postgres
+spec:
+  crds:
+  - crds/databaserole.yaml
+  resources:
+  - apiVersion: postgresql.cnpg.io/v1
+    kind: DatabaseRole
+    metadata:
+      name: shop-owner-a
+      namespace: postgres
+      annotations:
+        baukit.dev/credentials-namespace: shop
+    status:
+      password:
+        expiration: '2027-01-10T06:00:00Z'
+      secretResourceVersion: '41'
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: shop-owner-a-password
+      namespace: postgres
+      resourceVersion: '41'
+    type: kubernetes.io/basic-auth
+    data:
+      username: c2E=
+      password: c2Ey
+      pgpass: YWxs
+  - apiVersion: postgresql.cnpg.io/v1
+    kind: DatabaseRole
+    metadata:
+      name: shop-owner-b
+      namespace: postgres
+      annotations:
+        baukit.dev/credentials-namespace: shop
+    status:
+      password:
+        expiration: '2027-01-20T06:00:00Z'
+      secretResourceVersion: '42'
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: shop-owner-b-password
+      namespace: postgres
+      resourceVersion: '42'
+    type: kubernetes.io/basic-auth
+    data:
+      username: c2I=
+      password: c2Iy
+      pgpass: YWxs
