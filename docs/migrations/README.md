@@ -9,6 +9,9 @@ crates and packages your product uses.
    PostgreSQL or Redis it needs or with a local one. `ServiceInfo::log_startup` takes the whole
    `BaukitConfig`. See [startup-configuration-checks.md](startup-configuration-checks.md), which also adds
    the gate step `deploy-config`.
+2. Back in the browser stays in the app, tabs keep their history, and three lint rules check it.
+   `browserNavigation()` takes a window with `navigation` instead of `history.length`. See
+   [back-navigation.md](back-navigation.md).
 
 ## Upgrading 0.44 to the next release
 
