@@ -5771,7 +5771,7 @@ appId: ${APP_ID}
 - tapOn: Allow
 - assertVisible: Usage analytics is on.
 
-=== 1298 mobile/.maestro/navigation-back.json
+=== 1338 mobile/.maestro/navigation-back.json
 [
   {
     "name": "between two sections",
@@ -5787,7 +5787,7 @@ appId: ${APP_ID}
     "start": "/",
     "steps": [
       { "press": "Workspace", "screen": "/workspace/items" },
-      { "press": "Workspace", "screen": "/workspace/privacy" }
+      { "press": ["Workspace, Items", "Privacy"], "screen": "/workspace/privacy" }
     ],
     "back": ["/workspace/items", "/"]
   },
@@ -5796,7 +5796,7 @@ appId: ${APP_ID}
     "start": "/",
     "steps": [
       { "press": "Workspace", "screen": "/workspace/items" },
-      { "press": "Workspace", "screen": "/workspace/privacy" },
+      { "press": ["Workspace, Items", "Privacy"], "screen": "/workspace/privacy" },
       { "press": "Today", "screen": "/" },
       { "press": "Workspace", "screen": "/workspace/privacy" }
     ],
@@ -8939,7 +8939,7 @@ export async function initializeI18n(rawPreference: unknown = 'system'): Promise
   }
 }
 
-=== 3233 mobile/src/navigation-back.test.tsx
+=== 3392 mobile/src/navigation-back.test.tsx
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { BackHandler, Platform, Text } from 'react-native';
 import { ExpoRoot, Stack, router, usePathname, type Href } from 'expo-router';
@@ -8949,6 +8949,7 @@ import rows from '../.maestro/navigation-back.json';
 import TabLayout from '../app/(tabs)/_layout';
 import * as workspace from '../app/(tabs)/workspace/_layout';
 import { initializeI18n } from './localization/i18n';
+import { WorkspacePicker } from './navigation-shell';
 
 jest.mock('./theme', () => {
   const theme = jest.requireActual<typeof import('./theme')>('./theme');
@@ -8965,14 +8966,20 @@ interface Step {
 type BackListener = Parameters<typeof BackHandler.addEventListener>[1];
 
 const Path = () => <Text testID="path">{usePathname()}</Text>;
+const WorkspaceScreen = () => (
+  <>
+    <WorkspacePicker />
+    <Path />
+  </>
+);
 
 const modules: Record<string, object & { readonly default: ComponentType }> = {
   './_layout.tsx': { default: () => <Stack /> },
   './(tabs)/_layout.tsx': { default: TabLayout },
   './(tabs)/index.tsx': { default: Path },
   './(tabs)/workspace/_layout.tsx': workspace,
-  './(tabs)/workspace/items.tsx': { default: Path },
-  './(tabs)/workspace/privacy.tsx': { default: Path },
+  './(tabs)/workspace/items.tsx': { default: WorkspaceScreen },
+  './(tabs)/workspace/privacy.tsx': { default: WorkspaceScreen },
   './(tabs)/settings.tsx': { default: Path },
 };
 const context = Object.assign((id: string) => modules[id], {

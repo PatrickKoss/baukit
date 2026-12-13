@@ -7465,7 +7465,7 @@ appId: ${APP_ID}
 - tapOn: Allow
 - assertVisible: Usage analytics is on.
 
-=== 1551 mobile/.maestro/navigation-back.json
+=== 1591 mobile/.maestro/navigation-back.json
 [
   {
     "name": "between two sections",
@@ -7481,7 +7481,7 @@ appId: ${APP_ID}
     "start": "/",
     "steps": [
       { "press": "Workspace", "screen": "/workspace/items" },
-      { "press": "Workspace", "screen": "/workspace/privacy" }
+      { "press": ["Workspace, Items", "Privacy"], "screen": "/workspace/privacy" }
     ],
     "back": ["/workspace/items", "/"]
   },
@@ -7490,7 +7490,7 @@ appId: ${APP_ID}
     "start": "/",
     "steps": [
       { "press": "Workspace", "screen": "/workspace/items" },
-      { "press": "Workspace", "screen": "/workspace/privacy" },
+      { "press": ["Workspace, Items", "Privacy"], "screen": "/workspace/privacy" },
       { "press": "Today", "screen": "/" },
       { "press": "Workspace", "screen": "/workspace/privacy" }
     ],
@@ -11827,7 +11827,7 @@ describe('OIDC native callback routing', () => {
   });
 });
 
-=== 3715 mobile/src/navigation-back.test.tsx
+=== 3874 mobile/src/navigation-back.test.tsx
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { BackHandler, Platform, Text } from 'react-native';
 import { ExpoRoot, Stack, router, usePathname, type Href } from 'expo-router';
@@ -11837,6 +11837,7 @@ import rows from '../.maestro/navigation-back.json';
 import TabLayout from '../app/(tabs)/_layout';
 import * as workspace from '../app/(tabs)/workspace/_layout';
 import { initializeI18n } from './localization/i18n';
+import { WorkspacePicker } from './navigation-shell';
 
 jest.mock('./theme', () => {
   const theme = jest.requireActual<typeof import('./theme')>('./theme');
@@ -11857,6 +11858,12 @@ interface Step {
 type BackListener = Parameters<typeof BackHandler.addEventListener>[1];
 
 const Path = () => <Text testID="path">{usePathname()}</Text>;
+const WorkspaceScreen = () => (
+  <>
+    <WorkspacePicker />
+    <Path />
+  </>
+);
 const Profile = () => (
   <>
     <Path />
@@ -11876,8 +11883,8 @@ const modules: Record<string, object & { readonly default: ComponentType }> = {
   './(tabs)/_layout.tsx': { default: TabLayout },
   './(tabs)/index.tsx': { default: Path },
   './(tabs)/workspace/_layout.tsx': workspace,
-  './(tabs)/workspace/items.tsx': { default: Path },
-  './(tabs)/workspace/privacy.tsx': { default: Path },
+  './(tabs)/workspace/items.tsx': { default: WorkspaceScreen },
+  './(tabs)/workspace/privacy.tsx': { default: WorkspaceScreen },
   './(tabs)/settings.tsx': { default: Path },
   './(tabs)/profile.tsx': { default: Profile },
   './delete-profile.tsx': { default: Path },
