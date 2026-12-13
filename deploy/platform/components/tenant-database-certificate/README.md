@@ -64,9 +64,9 @@ The hourly resync and the triggers are those of the password copy, see
 ### Alert when the renewal stops
 
 `BaukitCredentialExpiring` watches the certificate that the worker has loaded, so a fault in CNPG, in the copy, in
-the kubelet or in the reload ends in the same alert. It fires when less than 5 % of the lifetime is left. With
-168 hours that is about 8 hours before the end, not when the renewal was due. A longer `duration` gives more
-notice, and a stolen key then works for longer.
+the kubelet or in the reload ends in the same alert. It fires when less than 25 % of the lifetime is left. With
+168 hours that is 42 hours before the end and 30 hours after the renewal was due. If you change `duration`, keep
+`renewBefore` at a third of it or more, or the alert fires before every renewal.
 
 A product that uses the certificate only for migrations has no process that reports it. Compare the Secret with the
 clock before you rely on a migration that runs seldom:

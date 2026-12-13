@@ -328,7 +328,11 @@ groups:
             (credential_expiry_timestamp_seconds{service!=""} - time())
             /
             (credential_expiry_timestamp_seconds{service!=""} - credential_issued_timestamp_seconds{service!=""})
-          ) < 0.05
+            < 0.05 + 0.2 * (
+              (credential_expiry_timestamp_seconds{service!=""} - credential_issued_timestamp_seconds{service!=""})
+              >= bool 86400
+            )
+          )
         for: 5m
         labels:
           severity: warning
