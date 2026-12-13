@@ -1,0 +1,2 @@
+{"v":1,"model":"SendOnce","seq":1,"clock":1,"node":"w1","event":"Claim","args":{"worker":"w1"},"state":{"held":true,"won":true}}
+{"v":1,"model":"SendOnce","seq":2,"clock":2,"node":"w2","event":"Claim","args":{"worker":"w2"},"state":{"held":true,"won":true}}

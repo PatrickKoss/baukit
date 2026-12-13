@@ -279,6 +279,8 @@ migrations = 30
 "rust/crates/baukit-suite/**" = ["models", "model-traces"]
 "rust/crates/baukit-erasure/**" = ["models", "model-traces"]
 "rust/crates/baukit-credential-vault/**" = ["models", "model-traces"]
+"rust/crates/baukit-push/src/**" = ["models", "model-traces"]
+"rust/crates/baukit-push/tests/send_once_trace.rs" = ["model-traces"]
 # baukit-sim's trace tests write JobLease, ErasureSaga, SyncPull and KeyRotation traces that model-traces checks.
 "rust/crates/baukit-sim/**" = ["model-traces"]
 "typescript/packages/data-contracts/**" = ["models", "model-traces"]
