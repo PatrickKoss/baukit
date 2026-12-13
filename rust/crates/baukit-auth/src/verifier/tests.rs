@@ -313,6 +313,7 @@ mod discovery_retry {
     use serde_json::json;
 
     use super::*;
+    use crate::test_discovery::{open_breaker, outage, within_time_limit};
 
     const IDP_COMES_UP_AFTER: Duration = Duration::from_secs(3);
 
@@ -349,6 +350,31 @@ mod discovery_retry {
             .expect("discovery succeeds once the issuer is up");
         assert!(started.elapsed() >= IDP_COMES_UP_AFTER);
         assert_eq!(verifier.issuer(), issuer);
+    }
+
+    #[tokio::test]
+    async fn an_open_discovery_breaker_does_not_block_the_key_fetch() {
+        within_time_limit(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("listener");
+            let issuer = format!("http://{}", listener.local_addr().expect("address"));
+            let router = outage().route("/certs", get(|| async { Json(json!({"keys": []})) }));
+            tokio::spawn(async move { axum::serve(listener, router).await });
+            let config = OidcConfig::new(&issuer, "api").expect("config");
+            let jwks_uri = Url::parse(&format!("{issuer}/certs")).expect("JWKS URL");
+            let discovery =
+                oidc_http::configured_client(&config, &config.issuer_url).expect("client");
+            let keys =
+                oidc_http::discovered_jwks_client(&config, &discovery, &jwks_uri).expect("client");
+            open_breaker(&discovery, &issuer).await;
+
+            let fetched =
+                oidc_http::get_json::<serde_json::Value>(&keys, jwks_uri, Document::Jwks).await;
+
+            assert_eq!(fetched.expect("the key set"), json!({"keys": []}));
+        })
+        .await;
     }
 
     #[tokio::test]

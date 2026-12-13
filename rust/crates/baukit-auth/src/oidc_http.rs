@@ -33,19 +33,20 @@ pub(crate) fn configured_client(
 
 /// Returns the client for a JWKS URL named by the discovery document.
 ///
-/// The discovery client is reused when its policy allows the URL. Otherwise
-/// the client reaches only the JWKS URL's exact scheme, host and port: the
-/// configured issuer is trusted to name its own key endpoint, and metadata
-/// and link-local addresses stay blocked.
+/// It is a new client with its own circuit breaker, so failed discovery
+/// attempts do not count against key fetches. It keeps the discovery client's
+/// policy when that allows the URL. Otherwise it reaches only the JWKS URL's
+/// exact scheme, host and port: the configured issuer is trusted to name its
+/// own key endpoint, and metadata and link-local addresses stay blocked.
 pub(crate) fn discovered_jwks_client(
     config: &OidcConfig,
-    discovery: GuardedClient,
+    discovery: &GuardedClient,
     jwks_uri: &Url,
 ) -> Result<GuardedClient, VerificationError> {
     if config.egress_policy.is_some()
         || validate_destination(jwks_uri, discovery.options().policy()).is_ok()
     {
-        return Ok(discovery);
+        return build(config, discovery.options().policy().clone());
     }
     configured_client(config, jwks_uri)
 }
