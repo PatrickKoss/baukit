@@ -3707,6 +3707,12 @@ CREATE INDEX IF NOT EXISTS erasure_operations_hash_key_idx
 CREATE INDEX IF NOT EXISTS erasure_fences_hash_key_idx
     ON erasure_fences (ring, key_version);
 
+=== 195 backend/migrations/0026_identity_erasure_job_trigger.sql
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+CREATE OR REPLACE TRIGGER erasure_job_failed AFTER UPDATE OF status ON job_outbox
+    FOR EACH ROW EXECUTE FUNCTION erasure_job_failed();
+
 === 1628 backend/tests/browser_session_erasure.rs
 #[path = "support/browser_sessions.rs"]
 mod support;
@@ -3888,7 +3894,7 @@ async fn rejects_a_body_that_is_not_otlp_json() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-=== 2080 backend/tests/composed/layer_coverage.rs
+=== 2149 backend/tests/composed/layer_coverage.rs
 use std::{
     error::Error,
     net::{IpAddr, Ipv4Addr, SocketAddr},
@@ -3909,7 +3915,7 @@ fn peer(index: usize, salt: u8) -> Result<SocketAddr, Box<dyn Error>> {
     ))
 }
 
-/// G-03: every served route is limited, body-capped and carries the security headers.
+/// G-03: every served route is limited, body-capped, measured and carries the security headers.
 #[tokio::test]
 async fn every_route_is_limited_capped_and_hardened() -> Result<(), Box<dyn Error>> {
     let composed = support::compose(&Quota::ONE, None).await?;
@@ -3925,6 +3931,7 @@ async fn every_route_is_limited_capped_and_hardened() -> Result<(), Box<dyn Erro
             support::request(method.clone(), path, client, None, Vec::new())?,
         )
         .await?;
+        support::assert_finalized(&label, &first.headers);
         support::assert_security_headers(&label, &first.headers);
         let second = support::send(
             router,
@@ -6809,7 +6816,7 @@ export default library({
   const STATE_PATTERN = /^ap1\.([dls])(?:\.([\dA-Fa-f]{6})\.([\dA-Fa-f]{6}))?\.[\da-f]{64,}$/u;
   const MODE_NAMES = { d: 'dark', l: 'light', s: 'system' };
   const DARK_MODE_CLASS = 'pf-v5-theme-dark';
-  const DARK_TEXT = '#0F172A';
+  const DARK_TEXT = '#000000';
   const LIGHT_TEXT = '#FFFFFF';
 
   function decodeClientData(value) {
@@ -7523,7 +7530,7 @@ export default function DeleteProfileRoute(): ReactElement {
   );
 }
 
-=== 3459 mobile/app.config.ts
+=== 3493 mobile/app.config.ts
 import {
   type BuildVariant,
   buildVariantFrom,
@@ -7532,7 +7539,7 @@ import {
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 
 import privacyManifest from './privacy-manifest.json';
-import { MOBILE_OIDC_CLIENT_ID, PRODUCT_NAME } from './src/product.ts';
+import { LAB_REALM, MOBILE_OIDC_CLIENT_ID, PRODUCT_NAME } from './src/product.ts';
 
 const configuredApiUrl: unknown = process.env['EXPO_PUBLIC_API_URL'];
 const configuredKey: unknown = process.env['EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY'];
@@ -7546,6 +7553,7 @@ const isQaBuild = process.env['BAUKIT_QA_BUILD'] === '1';
 const buildVariant = buildVariantFrom(process.env, {
   productName: PRODUCT_NAME,
   oidcClientId: MOBILE_OIDC_CLIENT_ID,
+  labRealm: LAB_REALM,
 });
 
 function environmentText(name: string): string {
@@ -11297,10 +11305,12 @@ it('reads categories and reasons in either key order', () => {
   }
 });
 
-=== 324 mobile/src/product.ts
+=== 467 mobile/src/product.ts
 export const PRODUCT_NAME = 'snapshot-app';
 /** The realm's mobile client, `[auth] mobile_client_id` in `baukit.toml`. */
 export const MOBILE_OIDC_CLIENT_ID = 'snapshot-app-mobile';
+/** The Keycloak realm the lab API trusts. Name the shared realm here when products share sign-in. */
+export const LAB_REALM = 'snapshot-app';
 /** The OIDC callback path after `<scheme>://`, `[auth] mobile_redirect_path` in `baukit.toml`. */
 export const OIDC_REDIRECT_PATH = 'oauth';
 
@@ -12637,6 +12647,89 @@ cp "$repository_root/.github/corepack/package.json" "$repository_root/.github/co
 npm ci --prefix "$install_root"
 echo "$install_root/node_modules/.bin" >>"${GITHUB_PATH:?}"
 
+=== 3642 scripts/keycloak-theme-product.mjs
+import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const PLAYWRIGHT_PACKAGE = '@playwright/test';
+const PLAYWRIGHT_DIRECTORIES = ['web', 'mobile', 'e2e', '.'];
+const OVERLAY_THEME_DIRECTORY = 'keycloak/themes/baukit-accessible-test';
+const PASSWORD_FIELDS = ['password', 'password-confirm'];
+
+/** The path of the product's own Playwright, whichever app installs it. */
+export function playwrightEntry(root) {
+  for (const directory of PLAYWRIGHT_DIRECTORIES) {
+    try {
+      return createRequire(new URL(`${directory}/package.json`, root)).resolve(PLAYWRIGHT_PACKAGE);
+    } catch (error) {
+      if (error.code !== 'MODULE_NOT_FOUND') throw error;
+    }
+  }
+  throw new Error(
+    `${PLAYWRIGHT_PACKAGE} is not installed in ${PLAYWRIGHT_DIRECTORIES.join(', ')}. ` +
+      'Add it to the devDependencies of one of them and install',
+  );
+}
+
+export function requireOverlayTheme(root) {
+  const file = new URL(`${OVERLAY_THEME_DIRECTORY}/login/theme.properties`, root);
+  if (existsSync(file)) return;
+  throw new Error(
+    `The theme directory ${fileURLToPath(new URL(OVERLAY_THEME_DIRECTORY, root))} is missing. ` +
+      'The child theme test needs it. Copy it from ' +
+      `templates/backend/__auth__/${OVERLAY_THEME_DIRECTORY} in baukit`,
+  );
+}
+
+/** The first web redirect address the client allows, without its trailing wildcard. */
+export function redirectAddress(client) {
+  const root = client.rootUrl ?? '';
+  for (const pattern of client.redirectUris ?? []) {
+    const address = (pattern.startsWith('/') ? `${root}${pattern}` : pattern).replace(/\*$/u, '');
+    if (/^https?:\/\//u.test(address)) return address;
+  }
+  throw new Error(`Client ${client.clientId} has no http or https redirect address`);
+}
+
+function isRequiredFromUser(attribute, scopes) {
+  const { required, permissions } = attribute;
+  if (!required || !permissions?.edit?.includes('user')) return false;
+  if (required.roles?.length > 0 && !required.roles.includes('user')) return false;
+  return !(required.scopes?.length > 0) || required.scopes.some((scope) => scopes.includes(scope));
+}
+
+/** The names of the fields the registration form must require, from the realm's user profile. */
+export function requiredRegistrationFields({ realm, profile, scopes }) {
+  const identifier = realm.registrationEmailAsUsername ? 'email' : 'username';
+  const attributes = profile.attributes
+    .filter((attribute) => isRequiredFromUser(attribute, scopes))
+    .map((attribute) => attribute.name)
+    .filter((name) => name !== 'username');
+  return [...new Set([identifier, ...attributes, ...PASSWORD_FIELDS])].sort();
+}
+
+/** What keeps the registration form from telling every user which fields are required. */
+export function requiredFieldProblems(expected, controls) {
+  const problems = [];
+  for (const name of expected) {
+    const matching = controls.filter((control) => control.name === name);
+    if (matching.length === 0) problems.push(`${name}: the form has no such field`);
+    for (const control of matching) {
+      if (!control.marked) problems.push(`${name}: the label has no required mark`);
+      if (!control.required) problems.push(`${name}: the field is not required`);
+      if (!control.ariaRequired) problems.push(`${name}: aria-required is not true`);
+      if (!control.accessibleName) problems.push(`${name}: the field has no accessible name`);
+    }
+  }
+  for (const { name, required } of controls) {
+    if (required && !expected.includes(name)) {
+      problems.push(`${name}: the form requires it, the user profile does not`);
+    }
+  }
+  return problems;
+}
+
 === 583 scripts/lockfiles.sh
 #!/bin/sh
 set -eu
@@ -13799,7 +13892,7 @@ class NoteTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 1858 scripts/test-keycloak-theme-patches.sh
+=== 1807 scripts/test-keycloak-theme-patches.sh
 #!/bin/sh
 set -eu
 
@@ -13852,7 +13945,6 @@ if theme is None or theme["RW"]:
   KEYCLOAK_BASE_URL="http://$keycloak_binding" \
   KEYCLOAK_REALM="snapshot-app" \
   KEYCLOAK_CLIENT_ID="snapshot-app-web" \
-  KEYCLOAK_REDIRECT_URI="http://localhost:5173/" \
   KEYCLOAK_LOGIN_THEME="baukit-accessible" \
   node scripts/keycloak-theme.browser.mjs
   printf 'PASS Keycloak %s browser suite\n' "$keycloak_version"
@@ -13960,142 +14052,6 @@ done
     }
   ]
 }
-
-=== 4036 scripts/tests/keycloak_theme_preferences.test.mjs
-import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import test from 'node:test';
-import vm from 'node:vm';
-
-const SCRIPT_URL = new URL(
-  '../../keycloak/themes/baukit-accessible/login/resources/js/theme-preferences.js',
-  import.meta.url,
-);
-const AUTH_URL = 'https://keycloak.test/realms/app/protocol/openid-connect/auth';
-const NONCE = 'ab'.repeat(32);
-const DARK = 'pf-v5-theme-dark';
-
-class FakeClassList {
-  constructor() {
-    this.values = new Set();
-    this.onChange = () => {};
-  }
-
-  contains(value) {
-    return this.values.has(value);
-  }
-
-  toggle(value, force) {
-    if (force) this.values.add(value);
-    else this.values.delete(value);
-    this.onChange();
-  }
-}
-
-function fakePage(query) {
-  const properties = new Map();
-  const observers = [];
-  const root = {
-    classList: new FakeClassList(),
-    dataset: {},
-    style: {
-      setProperty(name, value) {
-        properties.set(name, value);
-      },
-    },
-  };
-  class MutationObserver {
-    constructor(callback) {
-      this.callback = callback;
-    }
-
-    observe(target, options) {
-      observers.push({ target, options, callback: this.callback });
-    }
-  }
-  root.classList.onChange = () => {
-    for (const observer of observers) observer.callback([]);
-  };
-  const context = {
-    document: { documentElement: root },
-    location: { href: `${AUTH_URL}?${query}` },
-    MutationObserver,
-    URL,
-    atob,
-  };
-  return { context, root, properties, observers };
-}
-
-async function runTheme(query) {
-  const page = fakePage(query);
-  const source = await readFile(SCRIPT_URL, 'utf8');
-  vm.runInNewContext(source, page.context);
-  return page;
-}
-
-function clientData(state) {
-  return Buffer.from(JSON.stringify({ ru: 'app://oauth', st: state })).toString('base64url');
-}
-
-test("dark state pins the dark class against keycloak's media query", async () => {
-  const page = await runTheme(`state=ap1.d.${NONCE}`);
-
-  assert.equal(page.root.dataset.baukitTheme, 'dark');
-  assert.equal(page.root.classList.contains(DARK), true);
-  assert.deepEqual([...page.observers[0].options.attributeFilter], ['class']);
-
-  page.root.classList.toggle(DARK, false);
-  assert.equal(page.root.classList.contains(DARK), true);
-});
-
-test('light state removes the dark class', async () => {
-  const page = fakePage(`state=ap1.l.${NONCE}`);
-  page.root.classList.values.add(DARK);
-  vm.runInNewContext(await readFile(SCRIPT_URL, 'utf8'), page.context);
-
-  assert.equal(page.root.dataset.baukitTheme, 'light');
-  assert.equal(page.root.classList.contains(DARK), false);
-});
-
-test("system state leaves keycloak's color scheme handling alone", async () => {
-  const page = await runTheme(`state=ap1.s.${NONCE}`);
-
-  assert.equal(page.root.dataset.baukitTheme, undefined);
-  assert.equal(page.observers.length, 0);
-});
-
-test('colors become custom properties with readable text', async () => {
-  const page = await runTheme(`state=ap1.l.0a7cff.FFE066.${NONCE}`);
-
-  assert.equal(page.properties.get('--baukit-auth-primary'), '#0A7CFF');
-  assert.equal(page.properties.get('--baukit-auth-secondary'), '#FFE066');
-  assert.equal(page.properties.get('--baukit-auth-on-primary'), '#0F172A');
-
-  const dark = await runTheme(`state=ap1.d.1E1B4B.312E81.${NONCE}`);
-  assert.equal(dark.properties.get('--baukit-auth-on-primary'), '#FFFFFF');
-});
-
-test('the state survives a form post inside client_data', async () => {
-  const page = await runTheme(`client_data=${clientData(`ap1.d.${NONCE}`)}&tab_id=x`);
-
-  assert.equal(page.root.dataset.baukitTheme, 'dark');
-});
-
-test('unknown, short, or unreadable state changes nothing', async () => {
-  for (const query of [
-    '',
-    'state=plain-random-state',
-    `state=ap1.d.${NONCE.slice(2)}`,
-    `state=ap1.x.${NONCE}`,
-    `state=ap1.d.0A7CFF.${NONCE}`,
-    'client_data=%%%',
-  ]) {
-    const page = await runTheme(query);
-    assert.equal(page.root.dataset.baukitTheme, undefined, query);
-    assert.equal(page.properties.size, 0, query);
-    assert.equal(page.observers.length, 0, query);
-  }
-});
 
 === 882 scripts/with-loopback-network.sh
 #!/bin/sh

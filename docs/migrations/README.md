@@ -17,6 +17,31 @@ crates and packages your product uses.
    See [withheld-suite-events.md](withheld-suite-events.md).
 5. `baukit policy check` fails for a database, volume or bucket without a backup. Add the backup, or say
    in an annotation why the data needs none. See [backup-check.md](backup-check.md).
+7. `buildVariantFrom` needs `labRealm`, the realm the product's lab API trusts. Add `LAB_REALM` to
+   `mobile/src/product.ts` and pass it in `mobile/app.config.ts`. A product that shares a realm with
+   others names that realm. Without `labRealm` and without `EXPO_PUBLIC_LAB_OIDC_ISSUER`, a lab or dev
+   build fails. Before, it used a realm named after the product, and the lab API refused every token.
+8. Add `0006_erasure_job_trigger.sql` of `baukit-erasure` as the next migration of the product. It
+   creates the trigger `erasure_job_failed` again where a product dropped it, and changes nothing where
+   the trigger exists.
+9. Copy `assert_finalized` from `backend/tests/composed/support.rs` and its call in `layer_coverage.rs`.
+   The test fails on a route that the composition root merges after `finalize`, because such a route has
+   no request id, no security headers and no HTTP metrics. Move the merge in front of `finalize`.
+10. The Keycloak theme check loads Playwright from `web/` or `mobile/` and reads the redirect address and the
+    required registration fields from the realm. Copy `scripts/keycloak-theme.browser.mjs`,
+    `scripts/keycloak-theme-product.mjs` with its test and `scripts/test-keycloak-theme-patches.sh`. A
+    product generated before `keycloak/themes/baukit-accessible-test` existed also copies that directory.
+    It is the child theme the check uses to prove that a product theme can override the parent.
+    Copy `theme-preferences.js` of `baukit-accessible` too: text on a brand color was below 4.5:1 for some
+    colors.
+11. Run `baukit generate release-age-excludes` with the CLI of the release you move to. It prints the
+    excludes of that release, also before the pins change, and refuses pins newer than itself.
+12. `replay::ReplaySetup::clock` is a `ReplayClock`. Build the captured app with
+    `CapturedClock(SystemClock)`, and a replay answers with the recorded timestamps. Code that names the
+    old type `SimClock` changes. Cassettes recorded before still load and keep their old limit. See
+    [record and replay](../guide/replay.md).
+13. `web/scripts/image-smoke.sh` takes the app directory, the Dockerfile and the nginx directory, so it
+    also checks the image of an Expo web build: `image-smoke.sh mobile mobile/web.Dockerfile mobile/nginx`.
 
 ## Upgrading 0.44 to the next release
 
