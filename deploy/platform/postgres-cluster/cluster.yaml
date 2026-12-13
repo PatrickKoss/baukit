@@ -18,8 +18,11 @@ spec:
     major: 18
   enableSuperuserAccess: false
   postgresql:
-    # Sized in README.md "Connection budget".
+    # Sized in README.md "WAL volume" and "Connection budget".
     parameters:
+      checkpoint_timeout: 30min
+      max_wal_size: 2GB
+      wal_compression: zstd
       max_connections: "150"
     # A member of baukit_tenants may connect only to the database named like a role it belongs to.
     pg_hba:

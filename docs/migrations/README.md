@@ -15,6 +15,8 @@ crates and packages your product uses.
    [egress-error-arms.md](egress-error-arms.md).
 4. `DeliveryAction::Withheld` is new, and `SuiteDeliveryRunner` has the new required method `withhold`.
    See [withheld-suite-events.md](withheld-suite-events.md).
+5. `baukit policy check` fails for a database, volume or bucket without a backup. Add the backup, or say
+   in an annotation why the data needs none. See [backup-check.md](backup-check.md).
 
 ## Upgrading 0.44 to the next release
 

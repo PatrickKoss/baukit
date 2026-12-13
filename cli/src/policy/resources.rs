@@ -42,6 +42,7 @@ pub fn profiles(dump: &Path) -> Result<Profiles> {
             namespace,
             objects,
             tenant: true,
+            rendered: false,
         })
         .collect();
     Ok(Profiles { profiles, notes })

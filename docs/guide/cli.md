@@ -412,8 +412,9 @@ policy sets the CLI embeds:
   still runs those, and the first output line names them.
 - the bundle checks from `deploy/platform/lint/ci-policies/bundle/`: a PodDisruptionBudget for
   every Deployment or StatefulSet with more than one replica or an HPA with `maxReplicas` above 1,
-  a NetworkPolicy with an ingress or egress rule for every workload, and Service and HPA selectors
-  that hit a workload in the render.
+  a NetworkPolicy with an ingress or egress rule for every workload, Service and HPA selectors that
+  hit a workload in the render, and a backup for stored data. See
+  [Backups of stored data](#backups-of-stored-data).
 
 The bundle lands in a namespace labelled like a production tenant (`components/tenant` plus
 `baukit.dev/environment: production`). Image tags in a chart render get a placeholder digest as a
@@ -437,7 +438,8 @@ Most cluster policies select tenant namespaces by the label `baukit.dev/tenant: 
 has to know which namespaces carry it:
 
 - When the overlay renders the Namespace object, its labels decide. Without the tenant label, the
-  tenant policies and the bundle checks skip the namespace, and a note says so.
+  tenant policies and the bundle checks skip the namespace, and a note says so. The backup check still
+  runs, because data needs a backup in every namespace.
 - Otherwise the namespace counts as a tenant, the stricter reading. A note says so when no
   `baukit-app` release installs into it.
 - `baukit-check.toml` can name a namespace that is no tenant:
@@ -448,6 +450,42 @@ has to know which namespaces carry it:
   ```
 
   The policies without a tenant selector still run on it, and a note names it on every run.
+
+### Backups of stored data
+
+The bundle check `bundle-backup` fails for an object that stores data and shows no backup:
+
+| Object | What counts as a backup |
+| --- | --- |
+| CNPG `Cluster` | An enabled plugin with `isWALArchiver: true`, and a `ScheduledBackup` with `method: plugin` that names the cluster and that plugin and is not suspended |
+| `PersistentVolumeClaim`, `StatefulSet` with `volumeClaimTemplates` | The annotation `baukit.dev/backup: cronjob/<name>`, where the render holds that CronJob and it is not suspended |
+| `Bucket`, `BucketClaim` or `ObjectBucketClaim` of any API group except Flux | The same annotation |
+
+The check reads manifests. It cannot tell whether the CronJob copies the volume, or whether a restore
+works. A volume that CNPG creates for a Cluster is in no render, so it needs no annotation. A bucket that
+no manifest declares, such as one named only in an environment variable, stays unchecked.
+
+Data that you can afford to lose opts out with a reason:
+
+```yaml
+metadata:
+  annotations:
+    baukit.dev/backup: none
+    baukit.dev/backup-reason: Test data. A seed Job recreates it.
+```
+
+`baukit.dev/backup: none` without a reason fails. To opt out a whole overlay, such as a testing
+environment, put both annotations into its `kustomization.yaml`:
+
+```yaml
+commonAnnotations:
+  baukit.dev/backup: none
+  baukit.dev/backup-reason: Test data. A seed Job recreates it.
+```
+
+kustomize also copies `commonAnnotations` into pod templates, so adding them restarts the pods once. Use
+a patch with a `target` to annotate only some objects. On the platform, the annotation on a Cluster also
+silences `BaukitCnpgBackupMissing` and `BaukitCnpgBackupStale`.
 
 ### What gets a note
 
@@ -499,7 +537,8 @@ baukit policy check --resources shop.yaml
 
 Each namespace in the file becomes one profile named after it, labelled like a production tenant.
 Objects without a namespace are left out with a note. Images are checked as they are, without the
-placeholder digest, and `--root` and `--baukit-root` are not read.
+placeholder digest, and `--root` and `--baukit-root` are not read. The backup check does not run on a
+dump, because a dump need not hold the ScheduledBackups and CronJobs.
 
 | Exit code | Meaning |
 | --- | --- |

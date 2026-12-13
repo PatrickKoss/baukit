@@ -125,7 +125,7 @@ fn each_namespace_is_a_profile_and_undecided_ones_are_tenants_with_a_note() -> R
     assert_eq!(
         found.notes,
         [
-            "deploy/gitops/testing: devices is no tenant by [policy] non-tenant-namespaces, so the tenant policies and the bundle checks skip it",
+            "deploy/gitops/testing: devices is no tenant by [policy] non-tenant-namespaces, so the tenant policies and the bundle checks other than bundle-backup skip it",
             "deploy/gitops/testing: no Namespace object says whether shop is a tenant, so it is checked as one; list it under [policy] non-tenant-namespaces if it is not",
         ]
     );

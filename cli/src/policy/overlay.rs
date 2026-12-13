@@ -283,6 +283,7 @@ fn profiles_of<T>(
             namespace,
             objects,
             tenant,
+            rendered: true,
         });
     }
     if !cluster.is_empty() {
@@ -291,6 +292,7 @@ fn profiles_of<T>(
             namespace: String::new(),
             objects: cluster,
             tenant: false,
+            rendered: true,
         });
     }
     if profiles.is_empty() {
@@ -312,7 +314,7 @@ fn tenancy(
 ) -> (bool, Option<String>) {
     if non_tenants.iter().any(|name| name == namespace) {
         let note = format!(
-            "{namespace} is no tenant by [policy] non-tenant-namespaces, so the tenant policies and the bundle checks skip it"
+            "{namespace} is no tenant by [policy] non-tenant-namespaces, so the tenant policies and the bundle checks other than bundle-backup skip it"
         );
         return (false, Some(note));
     }
@@ -324,7 +326,7 @@ fn tenancy(
         Some(true) => (true, None),
         Some(false) => {
             let note = format!(
-                "the Namespace {namespace} has no label baukit.dev/tenant: \"true\", so the tenant policies and the bundle checks skip it"
+                "the Namespace {namespace} has no label baukit.dev/tenant: \"true\", so the tenant policies and the bundle checks other than bundle-backup skip it"
             );
             (false, Some(note))
         }

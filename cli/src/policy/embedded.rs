@@ -20,12 +20,15 @@ const TENANT_COMPONENT: &str =
 /// Policies that read cluster state no render carries: the registry allowlist ConfigMap and
 /// image signatures. Admission still runs them.
 const CLUSTER_STATE_MARKERS: [&str; 2] = ["resource.Get(", "kind: ImageValidatingPolicy"];
+const BACKUP_POLICY: &str = "bundle-backup";
 const ENVIRONMENT_LABEL: (&str, &str) = ("baukit.dev/environment", "production");
 
 #[derive(Debug)]
 pub struct Policies {
     pub cluster_dir: PathBuf,
     pub bundle_dir: PathBuf,
+    /// The bundle check that also runs on namespaces that are no tenants.
+    pub backup_dir: PathBuf,
     pub modes: BTreeMap<String, Mode>,
     pub skipped: Vec<String>,
     /// `(apiVersion, plural)` of every `resource.List` call, which needs a stand-in object.
@@ -36,13 +39,15 @@ pub struct Policies {
 pub fn write_policies(work: &Path) -> Result<Policies> {
     let cluster_dir = work.join("policies/cluster");
     let bundle_dir = work.join("policies/bundle");
-    for dir in [&cluster_dir, &bundle_dir] {
+    let backup_dir = work.join("policies/backup");
+    for dir in [&cluster_dir, &bundle_dir, &backup_dir] {
         fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
     let list_call = Regex::new(r#"resource\.List\(\s*"([^"]+)",\s*"([^"]+)""#)?;
     let mut policies = Policies {
         cluster_dir,
         bundle_dir,
+        backup_dir,
         modes: BTreeMap::new(),
         skipped: Vec::new(),
         listed: BTreeSet::new(),
@@ -82,14 +87,14 @@ pub fn write_policies(work: &Path) -> Result<Policies> {
             } else {
                 Mode::of(&policy)
             };
-            policies.modes.insert(policy_name, mode);
-            let dir = if bundle {
-                &policies.bundle_dir
-            } else {
-                &policies.cluster_dir
+            let dir = match (bundle, policy_name.as_str()) {
+                (true, BACKUP_POLICY) => &policies.backup_dir,
+                (true, _) => &policies.bundle_dir,
+                (false, _) => &policies.cluster_dir,
             };
             let target = dir.join(&name);
             fs::write(&target, text).with_context(|| format!("writing {}", target.display()))?;
+            policies.modes.insert(policy_name, mode);
         }
     }
     Ok(policies)
@@ -143,6 +148,7 @@ mod tests {
         let work = tempfile::tempdir()?;
         let policies = write_policies(work.path())?;
         for name in [
+            "bundle-backup",
             "bundle-pdb-for-replicated",
             "bundle-workload-netpol",
             "bundle-service-selector",

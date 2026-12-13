@@ -1,0 +1,87 @@
+# Stored data has a backup or says why it needs none. A CNPG Cluster needs a running plugin
+# ScheduledBackup and a plugin that archives its WAL. A PersistentVolumeClaim, a StatefulSet with
+# claim templates and a bucket name the CronJob that copies them. Runs offline over a whole render.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: bundle-backup
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [postgresql.cnpg.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [clusters]
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [persistentvolumeclaims]
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [statefulsets]
+      - apiGroups: ["*"]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [buckets, bucketclaims, objectbucketclaims]
+  matchConditions:
+    - name: not-a-flux-source
+      expression: "!object.apiVersion.startsWith('source.toolkit.fluxcd.io/')"
+    - name: stores-data
+      expression: >-
+        object.kind != "StatefulSet" || size(object.spec.?volumeClaimTemplates.orValue([])) > 0
+  variables:
+    - name: annotations
+      expression: object.metadata.?annotations.orValue({})
+    - name: backup
+      expression: variables.annotations[?"baukit.dev/backup"].orValue("")
+    - name: optedOut
+      expression: variables.backup == "none"
+    - name: optOut
+      expression: >-
+        "or set the annotations baukit.dev/backup: none and baukit.dev/backup-reason on the object,
+        or under commonAnnotations in the overlay's kustomization.yaml"
+    - name: plugins
+      expression: >-
+        object.kind != "Cluster" ? [] : object.spec.?plugins.orValue([])
+        .filter(p, p.?enabled.orValue(true) && p.?isWALArchiver.orValue(false))
+        .map(p, p.name)
+    - name: schedules
+      expression: >-
+        object.kind != "Cluster" ? [] :
+        dyn(resource.List("postgresql.cnpg.io/v1", "scheduledbackups", object.metadata.namespace).items)
+        .filter(s, s.spec.?cluster.?name.orValue("") == object.metadata.name)
+    - name: scheduled
+      expression: >-
+        variables.schedules.exists(s, !s.spec.?suspend.orValue(false)
+          && s.spec.?method.orValue("") == "plugin"
+          && s.spec.?pluginConfiguration.?name.orValue("") in variables.plugins)
+    - name: copied
+      expression: >-
+        object.kind == "Cluster" ||
+        dyn(resource.List("batch/v1", "cronjobs", object.metadata.namespace).items)
+        .exists(c, variables.backup == "cronjob/" + c.metadata.name && !c.spec.?suspend.orValue(false))
+  validations:
+    - expression: >-
+        !variables.optedOut
+        || variables.annotations[?"baukit.dev/backup-reason"].orValue("").trim() != ""
+      messageExpression: >-
+        object.kind + " " + object.metadata.name + " sets baukit.dev/backup: none without
+        baukit.dev/backup-reason. Say there why losing this data is fine"
+    - expression: object.kind != "Cluster" || variables.optedOut || size(variables.plugins) > 0
+      messageExpression: >-
+        "Cluster " + object.metadata.name + " has no backup: no enabled entry in spec.plugins sets
+        isWALArchiver: true. Add the backup plugin and a ScheduledBackup, " + variables.optOut
+    - expression: object.kind != "Cluster" || variables.optedOut || variables.scheduled
+      messageExpression: >-
+        "Cluster " + object.metadata.name + " has no backup: "
+        + (size(variables.schedules) == 0 ? "no ScheduledBackup in the namespace names it"
+          : variables.schedules.all(s, s.spec.?suspend.orValue(false)) ? "its ScheduledBackup is suspended"
+          : "its ScheduledBackup does not use the plugin that archives the WAL")
+        + ". Add a ScheduledBackup with method: plugin, " + variables.optOut
+    - expression: variables.optedOut || variables.copied
+      messageExpression: >-
+        object.kind + " " + object.metadata.name + " has no backup"
+        + (variables.backup == "" ? "" : ": no running CronJob in the render matches baukit.dev/backup: " + variables.backup)
+        + ". Set baukit.dev/backup: cronjob/<name> to the CronJob that copies it, " + variables.optOut
