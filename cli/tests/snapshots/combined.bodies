@@ -7114,17 +7114,34 @@ apk="$root/mobile/android/app/build/outputs/apk/$qa_apk_variant/app-$qa_apk_vari
 [[ -f "$apk" ]] || { echo "qa: Android build did not produce $apk" >&2; exit 1; }
 echo "qa: built $apk"
 
-=== 489 mobile/scripts/qa/build-cache.init.gradle
+=== 1266 mobile/scripts/qa/build-cache.init.gradle
 // Gradle's local build cache lives in GRADLE_USER_HOME, which worktrees share. A cached
 // processManifest output holds absolute paths of the checkout that stored it, and Expo's
 // maxSdkVersion check then reads manifests of another worktree. Keep the cache per checkout.
 def directory = System.getenv('BAUKIT_QA_GRADLE_BUILD_CACHE')
+
+// Checkouts and hosts share a remote cache, which an init script of the host configures. These
+// Android Gradle plugin tasks write absolute paths of the checkout into their outputs, and Gradle
+// can't keep one task out of the remote cache only. https://docs.gradle.org/current/userguide/build_cache.html
+def holdsCheckoutPaths = ~/process\w*Manifest|(merge|package|verify)\w*Resources|compile\w*LibraryResources|extract\w*NativeSymbolTables/
 
 if (directory) {
   settingsEvaluated { settings ->
     settings.buildCache {
       local {
         setDirectory(new File(directory))
+      }
+    }
+  }
+}
+
+projectsLoaded { build ->
+  if (build.settings.buildCache.remote?.enabled) {
+    build.allprojects { project ->
+      project.tasks.configureEach { task ->
+        if (task.name ==~ holdsCheckoutPaths) {
+          task.outputs.doNotCacheIf('the output holds absolute paths of the checkout') { true }
+        }
       }
     }
   }

@@ -27,7 +27,7 @@ f355d70f87e39cc211a0b79b9caf541cfa796bc04d55b7ba319dbf63b1520833  .agents/skills
 4f3fdd15fb43e745136a9e54605a995e36d890c037aad46350a3327424e84dcd  .agents/skills/baukit-plan/plan-template.md
 eb75f21a1deb197592b83e3a387c8522be0ff2bab62b575b18bf4e2148a1a3c0  .agents/skills/baukit-plan/research-brief.md
 228ff8b158fb5dd98d33bdcae15e797bded3594c7fa8de4fa4f1fb97ea8539c6  .agents/skills/baukit-postmortem/SKILL.md
-0d0c510bf8b849bd1675a655aafbe00e3463b0ecb129ef17b0063b43e8102e29  .agents/skills/baukit-quality-gates/SKILL.md
+b88e2188d6a5189f764c78404f996dff988b1f837dc4e24e50d6c5d949c9e3a1  .agents/skills/baukit-quality-gates/SKILL.md
 06ad2454447b0872ccde8b5c6879acd2bfe0df9914cc9427410a359d0ce1b417  .agents/skills/baukit-review/SKILL.md
 cbe724c62e03f38ee607157feb5144d6573a8c8b034fdba36e343ff1f7d0f568  .agents/skills/baukit-review/adoption-catalog.md
 ed463c414033aabf92bbcb2aae153fb5e5ba62854fb43829f8e4df4132b3ff29  .agents/skills/baukit-review/lanes.md
@@ -39,7 +39,7 @@ d9cb796230476ff762aa88499d3426d6c6517bd7c22844a1b902580592f74cb7  .agents/skills
 8c0fcc18440c4c00273233b8ec4aafbbab8b5757c3a6409ff2b48fa1490b130d  .agents/skills/baukit-upgrade/SKILL.md
 aaab8b5af3f0064d7dd267fb50b9709f351cd072b9f75f66ccb1737eb6489a5a  .agents/skills/qa/SKILL.md
 40f93793e369a5453c6d48e29f80098a8736481e226abbdc1704c0144b5eca4a  .agents/skills/qa/references/native-mobile.md
-d0bd275f0fcf339f903668bb41c54136955d45204b663298e37734a33b95d5f6  .baukit/template-files.toml
+c0477998ca63db14d8c7c1500610d708dacfe9ae790c63ba43358e7b5c196b74  .baukit/template-files.toml
 38953fb9ab66250891abfac5684aed406f208a5027df65f265c96404216f0744  .claude/skills/baukit-accessibility/SKILL.md
 50e29b59bbb74862944b24f3d7e941f73d2c255a139f55105a56ba60a8e76653  .claude/skills/baukit-add-endpoint/SKILL.md
 52b55e155626f16b16cd068485c0ad5b7178a9a6039e0820f5cb2c9b401fc12d  .claude/skills/baukit-add-integration/SKILL.md
@@ -69,7 +69,7 @@ f355d70f87e39cc211a0b79b9caf541cfa796bc04d55b7ba319dbf63b1520833  .claude/skills
 4f3fdd15fb43e745136a9e54605a995e36d890c037aad46350a3327424e84dcd  .claude/skills/baukit-plan/plan-template.md
 eb75f21a1deb197592b83e3a387c8522be0ff2bab62b575b18bf4e2148a1a3c0  .claude/skills/baukit-plan/research-brief.md
 228ff8b158fb5dd98d33bdcae15e797bded3594c7fa8de4fa4f1fb97ea8539c6  .claude/skills/baukit-postmortem/SKILL.md
-0d0c510bf8b849bd1675a655aafbe00e3463b0ecb129ef17b0063b43e8102e29  .claude/skills/baukit-quality-gates/SKILL.md
+b88e2188d6a5189f764c78404f996dff988b1f837dc4e24e50d6c5d949c9e3a1  .claude/skills/baukit-quality-gates/SKILL.md
 06ad2454447b0872ccde8b5c6879acd2bfe0df9914cc9427410a359d0ce1b417  .claude/skills/baukit-review/SKILL.md
 cbe724c62e03f38ee607157feb5144d6573a8c8b034fdba36e343ff1f7d0f568  .claude/skills/baukit-review/adoption-catalog.md
 ed463c414033aabf92bbcb2aae153fb5e5ba62854fb43829f8e4df4132b3ff29  .claude/skills/baukit-review/lanes.md
