@@ -4,6 +4,14 @@
   "sslRequired": "external",
   "passwordPolicy": "length(12) and notUsername and notEmail and maxLength(128)",
   "bruteForceProtected": true,
+  "identityProviders": [
+    {
+      "alias": "cluster",
+      "providerId": "kubernetes",
+      "enabled": true,
+      "config": {"issuer": "https://kubernetes.default.svc.cluster.local"}
+    }
+  ],
   "clients": [
     {
       "clientId": "e2e-web",
@@ -19,6 +27,28 @@
           "protocol": "openid-connect",
           "protocolMapper": "oidc-audience-mapper",
           "config": {"included.custom.audience": "https://api.e2e.lab.example.test/mcp", "access.token.claim": "true", "id.token.claim": "false"}
+        }
+      ]
+    },
+    {
+      "clientId": "e2e-assertion",
+      "publicClient": false,
+      "clientAuthenticatorType": "federated-jwt",
+      "standardFlowEnabled": true,
+      "serviceAccountsEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["https://e2e.lab.example.test/assertion/callback"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "jwt.credential.issuer": "cluster",
+        "jwt.credential.sub": "system:serviceaccount:keycloak-client-assertion:assertion"
+      },
+      "protocolMappers": [
+        {
+          "name": "Introspection audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {"included.client.audience": "e2e-assertion", "access.token.claim": "true", "id.token.claim": "false"}
         }
       ]
     }

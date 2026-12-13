@@ -5,18 +5,60 @@ metadata:
   name: admission
 spec:
   description: >-
+    Every platform policy is ready, so Kyverno also reports on existing objects, ClusterRoles among them.
     Every Kyverno policy in Deny mode rejects its violating manifest with an error that names the policy
     and admits its compliant one. Each cases/<policy>/ holds deny.yaml, admit.yaml, more
     deny-*.yaml and admit-*.yaml for a policy with several rules, an optional
     setup.yaml that is created first, an optional file as naming the user the manifests are
     sent as, and an optional file subresource naming the Pod subresource both manifests replace
     (ephemeralcontainers, on a Pod the setup's controller creates, waited for first). Manifests go through server-side dry run, so only setup objects
-    persist, and those are deleted at the end. Flagger may scale the validate-hpa case's Deployment to
-    zero on the main resource, and nobody else may. test_admission_cases.py checks that the case
-    directories match the Deny policies.
+    persist, and those are deleted at the end. The admission and reports controllers keep no heap profile
+    table, which grows until the pod is OOMKilled. Flagger may scale the validate-hpa case's Deployment to
+    zero on the main resource, and nobody else may. A Pod that runs with its token mounted when its
+    namespace becomes a tenant can still be labelled, while its Deployment cannot be updated as it is.
+    test_admission_cases.py checks that the case directories match the Deny policies.
   timeouts:
     exec: 5m
   steps:
+    - name: policies-ready
+      try:
+        - script:
+            content: |
+              set -eu
+              for policy in $(kubectl get validatingpolicies.policies.kyverno.io,imagevalidatingpolicies.policies.kyverno.io \
+                -l app.kubernetes.io/part-of!=e2e-tenant-policies -o name); do
+                kubectl wait "$policy" --for='jsonpath={.status.conditionStatus.ready}=true' --timeout=1m >/dev/null || {
+                  kubectl get "$policy" -o jsonpath='{.metadata.name}: {.status.conditionStatus.conditions}{"\n"}'
+                  exit 1
+                }
+              done
+        - script:
+            content: |
+              set -eu
+              tries=60
+              until kubectl get clusterpolicyreports.wgpolicyk8s.io -o json | jq -e '
+                any(.items[]; .scope.kind == "ClusterRole" and
+                  any(.results[]?; .policy == "restrict-rbac-escalation"))' >/dev/null; do
+                tries=$((tries - 1))
+                [ "$tries" -gt 0 ] || { echo "no background report on any ClusterRole"; exit 1; }
+                sleep 2
+              done
+    - name: no-heap-profile-table
+      try:
+        - script:
+            content: |
+              set -eu
+              for component in admission-controller reports-controller; do
+                pod=$(kubectl -n kyverno get pods -l "app.kubernetes.io/component=$component" \
+                  --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')
+                kubectl get --raw "/api/v1/namespaces/kyverno/pods/$pod:8000/proxy/metrics" |
+                  awk -v component="$component" '
+                    $1 ~ /^go_memstats_buck_hash_sys_bytes/ { found = 1; bytes = $2 }
+                    END {
+                      printf "%s: heap profile table %d bytes\n", component, bytes
+                      exit !(found && bytes < 1048576)
+                    }'
+              done
     - name: deny-and-admit
       try:
         - script:
@@ -74,6 +116,28 @@ spec:
                 exit 1
               fi
               printf '%s\n' "$output" | grep -F 'Policy validate-hpa failed:'
+        - script:
+            content: |
+              set -eu
+              ns=e2e-late-tenant
+              kubectl create namespace "$ns" --dry-run=client -o yaml |
+                kubectl label --local -f - -o yaml \
+                  pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/enforce-version=v1.37 \
+                  pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted |
+                kubectl apply -f -
+              sed "s/namespace: e2e-tenant/namespace: $ns/" cases/disallow-sa-token-automount/deny-workload.yaml |
+                kubectl apply -f -
+              kubectl -n "$ns" wait --for=create --timeout=2m pod -l app=admission-automount
+              kubectl label namespace "$ns" baukit.dev/tenant=true
+
+              tries=30
+              while output=$(kubectl -n "$ns" annotate deployment admission-automount e2e=updated --dry-run=server 2>&1); do
+                tries=$((tries - 1))
+                [ "$tries" -gt 0 ] || { echo "the policy never matched $ns" >&2; exit 1; }
+                sleep 2
+              done
+              printf '%s\n' "$output" | grep -F 'Policy disallow-sa-token-automount failed:'
+              kubectl -n "$ns" label pod -l app=admission-automount e2e=updated --dry-run=server
       finally:
         - script:
             content: |
@@ -81,3 +145,4 @@ spec:
               for setup in cases/*/setup.yaml; do
                 kubectl delete --ignore-not-found -f "$setup"
               done
+              kubectl delete --ignore-not-found namespace e2e-late-tenant

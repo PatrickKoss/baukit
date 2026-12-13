@@ -2,7 +2,7 @@
   "$schema": "./tools/mutation/node_modules/@stryker-mutator/core/schema/stryker-schema.json",
   "testRunner": "vitest",
   "plugins": ["../../tools/mutation/node_modules/@stryker-mutator/vitest-runner/dist/src/index.js"],
-  "vitest": { "configFile": "../../../../vitest.config.ts" },
+  "vitest": { "configFile": "../../vitest.config.ts", "related": false },
   "coverageAnalysis": "perTest",
   "mutate": [
     "src/**/*.ts",
@@ -15,7 +15,8 @@
   "incrementalFile": "reports/stryker-incremental.json",
   "reporters": ["json", "clear-text", "progress"],
   "jsonReporter": { "fileName": "reports/mutation/mutation.json" },
-  "tempDirName": ".stryker-tmp",
+  "tempDirName": "../../.stryker-tmp",
+  "tsconfigFile": "../../tsconfig.base.json",
   "cleanTempDir": "always",
   "concurrency": 2,
   "thresholds": { "high": 100, "low": 0, "break": null }

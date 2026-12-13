@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use baukit_credential_vault::{CredentialCipher, CredentialSecrets, EncryptedCredentials};
+use baukit_credential_vault::{
+    CredentialCipher, CredentialSecrets, EncryptedCredentials, EncryptedField, SealedCredentials,
+};
 use proptest::prelude::*;
 use uuid::Uuid;
 
@@ -39,6 +41,39 @@ fn encrypt(fields: &BTreeMap<String, Vec<u8>>, scope: u128) -> EncryptedCredenti
     cipher()
         .encrypt(Uuid::from_u128(scope), &credential_set(fields))
         .expect("encrypt")
+}
+
+fn record_sealed_outside_this_crate(ciphertext: [u8; 17]) -> SealedCredentials {
+    let field = EncryptedField {
+        ciphertext: ciphertext.to_vec(),
+        nonce: (0..12).collect(),
+    };
+    SealedCredentials {
+        scope_id: Uuid::from_u128(2),
+        record_id: Uuid::from_u128(3),
+        fields: BTreeMap::from([("access_token".to_owned(), field)]),
+        key_version: 1,
+    }
+}
+
+#[test]
+fn stored_records_of_the_documented_layout_open() {
+    let expected = credential_set(&BTreeMap::from([(
+        "access_token".to_owned(),
+        b"a".to_vec(),
+    )]));
+    let record = record_sealed_outside_this_crate([
+        0x26, 0x96, 0x58, 0xb9, 0xd9, 0xbc, 0x83, 0x4d, 0xd6, 0xa1, 0xa2, 0x5d, 0x4b, 0xb4, 0xeb,
+        0x5a, 0x42,
+    ]);
+    assert!(cipher().open_record(&record).expect("open") == expected);
+
+    let owned = record_sealed_outside_this_crate([
+        0x26, 0x69, 0xeb, 0x3a, 0xc8, 0x91, 0x74, 0x28, 0x07, 0xeb, 0x06, 0x0f, 0x34, 0x8e, 0x5e,
+        0x33, 0xe6,
+    ]);
+    let opened = cipher().open_record_for(Uuid::from_u128(1), &owned);
+    assert!(opened.expect("open") == expected);
 }
 
 proptest! {

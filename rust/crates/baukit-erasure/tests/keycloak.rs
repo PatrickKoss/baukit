@@ -1,6 +1,7 @@
 #![cfg(test)]
 #![cfg(feature = "keycloak")]
-use baukit_config::Secret;
+use baukit_auth::client_auth::ClientAuth;
+use baukit_config::{LiveSecret, Secret};
 use baukit_erasure::{
     IdentityAccountDeleter, IdentityDeletionError, KeycloakAccountDeleter, KeycloakDeletionConfig,
 };
@@ -264,7 +265,9 @@ async fn deletes_user_treats_404_as_success_and_requires_manage_users() -> Resul
         base_url: base.clone(),
         realm: "erasure".into(),
         client_id: "unprivileged".into(),
-        client_secret: Secret::new("test-secret".into()),
+        client_auth: ClientAuth::ClientSecretPost {
+            client_secret: LiveSecret::fixed(Secret::new("test-secret".into())),
+        },
         allow_local_http: true,
     };
     assert_eq!(

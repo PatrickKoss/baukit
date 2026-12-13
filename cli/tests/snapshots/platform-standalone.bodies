@@ -1245,7 +1245,7 @@ web/dist
 web/playwright-report
 web/test-results
 
-=== 1288 .env.example
+=== 1306 .env.example
 # Backend runtime settings. Omitting hub settings selects free standalone entitlements.
 SNAPSHOT_APP__DATABASE__URL=postgres://app:app@localhost:5432/snapshot_app
 SNAPSHOT_APP__PLATFORM__PRODUCT_ID=snapshot_app
@@ -1257,7 +1257,7 @@ SNAPSHOT_APP__PLATFORM__STANDALONE_DEFAULT__FEATURES=[]
 # SNAPSHOT_APP__PLATFORM__SOURCE_APP=identity_hub
 # SNAPSHOT_APP__PLATFORM__EVENT_TYPE_PREFIX=identity_hub
 # SNAPSHOT_APP__PLATFORM__RECEIVER_SECRET=replace-through-secret-manager
-# SNAPSHOT_APP__PLATFORM__PREVIOUS_RECEIVER_SECRET=previous-during-rotation
+# SNAPSHOT_APP__PLATFORM__PREVIOUS_RECEIVER_SECRET=same-as-receiver-secret-outside-a-rotation
 # SNAPSHOT_APP__PLATFORM_HUB__TICKET_URL=https://hub.example/platform/v1/entitlements/tickets
 # SNAPSHOT_APP__PLATFORM_HUB__API_URL=https://hub.example
 # SNAPSHOT_APP__PLATFORM_HUB__SERVICE_TOKEN=replace-through-secret-manager
@@ -1265,6 +1265,46 @@ SNAPSHOT_APP__PLATFORM__STANDALONE_DEFAULT__FEATURES=[]
 # Only when the backend embeds baukit_suite::platform::HubClientConfig as platform_client.
 # SNAPSHOT_APP__PLATFORM_CLIENT__API_URL=https://hub.example
 # SNAPSHOT_APP__PLATFORM_CLIENT__TOKEN=replace-through-secret-manager
+
+=== 774 .github/corepack/package-lock.json
+{
+  "name": "corepack-bootstrap",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "corepack-bootstrap",
+      "dependencies": {
+        "corepack": "0.37.0"
+      }
+    },
+    "node_modules/corepack": {
+      "version": "0.37.0",
+      "resolved": "https://registry.npmjs.org/corepack/-/corepack-0.37.0.tgz",
+      "integrity": "sha512-UUwGVbTx7z3torUdJiXulXyhbU5T1KCpXamE5ol0COoO17+brpf26jy5ehZvG0Lo4tj2KRI1/c7oQkhYGWrTiw==",
+      "license": "MIT",
+      "bin": {
+        "corepack": "dist/corepack.js",
+        "pnpm": "dist/pnpm.js",
+        "pnpx": "dist/pnpx.js",
+        "yarn": "dist/yarn.js",
+        "yarnpkg": "dist/yarnpkg.js"
+      },
+      "engines": {
+        "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+      }
+    }
+  }
+}
+
+=== 104 .github/corepack/package.json
+{
+  "name": "corepack-bootstrap",
+  "private": true,
+  "dependencies": {
+    "corepack": "0.37.0"
+  }
+}
 
 === 441 .github/workflows/native.yml
 name: Native quality unavailable
@@ -1380,6 +1420,58 @@ jobs:
           REGISTRY_TOKEN: ${{ github.token }}
         run: bash scripts/release.sh
 
+=== 1857 .github/workflows/ui-explore.yml
+name: UI exploration
+
+on:
+  schedule:
+    - cron: "43 2 * * 0"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ui-explore-${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  ui-explore:
+    name: Random clicks through the web app
+    runs-on: ${{ fromJSON(vars.BAUKIT_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 30
+    permissions:
+      contents: read # checkout
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Product setup
+        if: ${{ hashFiles('.github/actions/product-setup/action.yml') != '' }}
+        uses: ./.github/actions/product-setup # zizmor: ignore[self-repository] -- `$/` is fetched before the step `if`, so a missing action fails the job
+        with:
+          key: ${{ secrets.PRODUCT_SETUP_KEY }}
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 26.10.0
+      - name: Install Corepack
+        run: sh scripts/install-corepack.sh
+      - run: corepack pnpm --dir web install --frozen-lockfile
+      - name: Install Chromium and system dependencies
+        run: corepack pnpm --dir web exec playwright install --with-deps chromium
+      - name: Allow unprivileged user namespaces for the loopback-only run
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - run: make -f make/baukit.mk ui-explore UI_EXPLORE_TIME=10m
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ failure() }}
+        with:
+          name: ui-explore-trace
+          path: web/reports/ui-explore
+          if-no-files-found: warn
+          retention-days: 14
+
 === 82 .gitignore
 /backend/target/
 /.env
@@ -1401,11 +1493,11 @@ paths = ['''^\.baukit/template-files\.toml$''']
 external-sources=true
 source-path=SCRIPTDIR
 
-=== 2288 Makefile
+=== 2350 Makefile
 .PHONY: setup preflight fmt lint test test-scripts check check-web lockfiles sim sim-long mutants mutants-diff ts-mutants models-inductive contract-breaking run migrate openapi openapi-client db-up db-down
 
 BACKEND_MANIFEST := backend/Cargo.toml
-PLAYWRIGHT_BROWSERS_PATH ?= $(abspath web/.playwright-browsers)
+PLAYWRIGHT_BROWSERS_PATH := $(abspath $(or $(PLAYWRIGHT_BROWSERS_PATH),$(or $(XDG_CACHE_HOME),$(HOME)/.cache)/ms-playwright))
 export PLAYWRIGHT_BROWSERS_PATH
 
 setup:
@@ -1525,13 +1617,17 @@ This file is the coordinated vulnerability disclosure policy. When you publish i
 more than a year ahead, and when `Contact` is missing. Run `baukit check security-txt --update` to
 set `Expires` 364 days ahead in every `security.txt`, then commit and deploy.
 
-=== 380 backend/.cargo/mutants.toml
+=== 736 backend/.cargo/mutants.toml
 # cargo-mutants settings for the backend workspace. scripts/mutants.py runs it: `make mutants-diff`
 # and the gate's mutants step on the branch diff, `make mutants` and the nightly workflow on all of it.
 # Every exclude_re or exclude_globs entry needs a `# reason` and counts against
 # `[mutants] max-excludes` in baukit-check.toml.
 test_tool = "nextest"
 timeout_multiplier = 3.0
+# A mutant faces every test of `make test`: the ignored ones too, and those of other crates, because
+# the PostgreSQL tests of the adapter crate belong to the binary crate. `test_workspace` would leave
+# the unmutated run, which sets the timeout, with the tests of the mutated crate alone.
+additional_cargo_test_args = ["--workspace", "--run-ignored=all"]
 
 === 101 backend/.config/nextest.toml
 [[profile.default.overrides]]
@@ -1565,21 +1661,21 @@ publish = false
 axum = "0.8.9"
 jiff = { version = "1.0.0", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
-baukit-core = "0.44.0"
-baukit-config = "0.44.0"
-baukit-egress = "0.44.0"
-baukit-flags = "0.44.0"
-baukit-http = "0.44.0"
-baukit-openapi = "0.44.0"
-baukit-ops = "0.44.0"
-baukit-ratelimit = "0.44.0"
-baukit-runtime = "0.44.0"
-baukit-sim = "0.44.0"
-baukit-sync = "0.44.0"
-baukit-telemetry = "0.44.0"
-baukit-test = "0.44.0"
-baukit-trace = "0.44.0"
-baukit-suite = "0.44.0"
+baukit-core = "0.45.0"
+baukit-config = "0.45.0"
+baukit-egress = "0.45.0"
+baukit-flags = "0.45.0"
+baukit-http = "0.45.0"
+baukit-openapi = "0.45.0"
+baukit-ops = "0.45.0"
+baukit-ratelimit = "0.45.0"
+baukit-runtime = "0.45.0"
+baukit-sim = "0.45.0"
+baukit-sync = "0.45.0"
+baukit-telemetry = "0.45.0"
+baukit-test = "0.45.0"
+baukit-trace = "0.45.0"
+baukit-suite = "0.45.0"
 url = "2.5.8"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -1734,7 +1830,7 @@ tracing.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
 
-=== 2639 backend/crates/snapshot-app-bin/Cargo.toml
+=== 2807 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -1775,8 +1871,10 @@ uuid.workspace = true
 base64 = "0.22.1"
 ed25519-dalek = "3.0.0"
 jiff-sqlx.workspace = true
+baukit-config = { workspace = true, features = ["test-support"] }
 baukit-sim.workspace = true
 baukit-test = { workspace = true, features = ["observability", "sqlx-postgres", "test-support"] }
+insta = "1.49.0"
 proptest = "1.12.0"
 serde_json.workspace = true
 tempfile = "3.27.0"
@@ -1803,6 +1901,10 @@ path = "src/bin/openapi.rs"
 [[test]]
 name = "config_loader"
 path = "../../tests/config_loader.rs"
+
+[[test]]
+name = "database_credentials"
+path = "../../tests/database_credentials.rs"
 
 [[test]]
 name = "composed"
@@ -1905,10 +2007,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-=== 1009 backend/crates/snapshot-app-bin/src/bin/platform-purge.rs
+=== 1010 backend/crates/snapshot-app-bin/src/bin/platform-purge.rs
 use std::{env, error::Error, io::Write as _};
 
 use baukit_config::Environment;
+
 use snapshot_app_bin::{ProductConfig, config_loader, platform::purge_receipts};
 
 #[tokio::main]
@@ -2036,14 +2139,14 @@ pub fn compose_api<P: ApiPorts>(
     })
 }
 
-=== 331 backend/crates/snapshot-app-bin/src/config.rs
+=== 347 backend/crates/snapshot-app-bin/src/config.rs
 use baukit_config::{ConfigLoader, Environment, LoadError};
 
 const PRODUCT: &str = "snapshot-app";
 
 pub fn config_loader(environment: Environment) -> Result<ConfigLoader, LoadError> {
-    let loader = ConfigLoader::new(PRODUCT, environment)?
-        .environment_collection("platform.standalone_default.features");
+    let loader = ConfigLoader::new(PRODUCT, environment)?;
+    let loader = loader.environment_collection("platform.standalone_default.features");
     Ok(loader)
 }
 
@@ -2293,7 +2396,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 
-=== 3158 backend/crates/snapshot-app-domain/src/lib.rs
+=== 3546 backend/crates/snapshot-app-domain/src/lib.rs
 use std::num::NonZeroUsize;
 
 use serde::{Deserialize, Serialize};
@@ -2406,6 +2509,19 @@ mod tests {
         assert_eq!(Item::new(id, "owner", "  first  ")?.name, "first");
         assert_eq!(Item::new(id, "owner", " "), Err(DomainError::EmptyName));
         Ok(())
+    }
+
+    #[test]
+    fn item_names_with_a_nul_character_are_invalid() {
+        for name in ["\0", "a\0b", " a\0 "] {
+            assert!(matches!(
+                Item::new(Uuid::nil(), "owner", name),
+                Err(DomainError::Limit(limits::LimitError::NulCharacter {
+                    field: "item.name",
+                    ..
+                }))
+            ));
+        }
     }
 }
 
@@ -2708,10 +2824,10 @@ pub enum ServiceError {
 }
 
 === 874 backend/crates/snapshot-app-services/src/platform.rs
-use baukit_telemetry::tracing;
-use snapshot_app_ports::PlatformEvents;
-
 use baukit_suite::platform::{EventContext, PlatformError, PlatformEvent, PlatformEventKind};
+use baukit_telemetry::tracing;
+
+use snapshot_app_ports::PlatformEvents;
 
 /// Replace with product policy before enabling hub erasure deliveries.
 pub struct LoggingPlatformEvents;
@@ -2878,7 +2994,7 @@ CREATE TABLE platform_erasures (
 CREATE INDEX platform_erasures_subject_digest ON platform_erasures (subject_digest);
 CREATE INDEX platform_erasures_unreported ON platform_erasures (erased_at) WHERE reported_at IS NULL;
 
-=== 828 backend/migrations/0021_platform.sql
+=== 828 backend/migrations/0026_platform.sql
 -- Independent of peer-link tables. Copy into the product's forward migrations.
 CREATE TABLE platform_inbound_receipts (
     event_id text PRIMARY KEY,
@@ -3127,16 +3243,48 @@ async fn status_from(local: &str, server: SocketAddr) -> Result<u16, Box<dyn Err
     Ok(status.parse()?)
 }
 
-=== 206 backend/tests/composed/main.rs
+=== 227 backend/tests/composed/main.rs
 mod client_telemetry;
 mod layer_coverage;
 mod limiter_socket;
 #[path = "../support/openapi_responses.rs"]
 mod openapi_responses;
+mod operator_routes;
 #[path = "../support/ports.rs"]
 mod ports;
 mod router_proptest;
 mod support;
+
+=== 881 backend/tests/composed/operator_routes.rs
+use std::{
+    error::Error,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+};
+
+use axum::{
+    Router,
+    http::{Method, StatusCode},
+};
+use baukit_ops::log_level::LOG_LEVEL_PATH;
+
+use crate::support::{self, Quota};
+
+const PEER: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 40_000);
+
+async fn assert_absent(api: &Router, method: Method, path: &str) -> Result<(), Box<dyn Error>> {
+    let request = support::request(method, path, PEER, Some("Bearer any-token"), Vec::new())?;
+    let reply = support::send(api, request).await?;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND, "{path}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_public_api_serves_no_operator_route() -> Result<(), Box<dyn Error>> {
+    let composed = support::compose(&Quota::GENEROUS)?;
+    let api = &composed.api.router;
+    assert_absent(api, Method::PUT, LOG_LEVEL_PATH).await?;
+    Ok(())
+}
 
 === 2892 backend/tests/composed/router_proptest.rs
 use std::{error::Error, net::SocketAddr};
@@ -3231,6 +3379,118 @@ fn random_requests_fail_closed_without_server_errors() -> Result<(), Box<dyn Err
     Ok(())
 }
 
+=== 4093 backend/tests/database_credentials.rs
+use std::{error::Error, io, net::Ipv4Addr, path::Path, time::Duration};
+
+use baukit_config::{BaukitConfig, Environment, SecretReloader};
+use baukit_runtime::{ShutdownToken, TaskSupervisor};
+use tokio::{
+    io::{AsyncReadExt as _, AsyncWriteExt as _},
+    net::{TcpListener, TcpStream},
+    sync::mpsc,
+};
+
+use snapshot_app_bin::connect_database;
+use snapshot_app_bin::spawn_secret_reload;
+use snapshot_app_bin::{ProductConfig, config_loader};
+
+const ENV_PREFIX: &str = "SNAPSHOT_APP";
+const OLD_PASSWORD: &str = "old:p@ss/?";
+const NEW_PASSWORD: &str = "new:p@ss/?";
+const STEP_LIMIT: Duration = Duration::from_secs(60);
+const ASK_FOR_PASSWORD: &[u8] = b"R\0\0\0\x08\0\0\0\x03";
+const LOGIN_ACCEPTED: &[u8] = b"R\0\0\0\x08\0\0\0\0Z\0\0\0\x05I";
+
+fn load(directory: &Path) -> Result<(BaukitConfig<ProductConfig>, SecretReloader), Box<dyn Error>> {
+    Ok(config_loader(Environment::Local)?
+        .without_local_file()
+        .without_dotenv()
+        .secrets_dir(directory)
+        .load_reloadable::<ProductConfig>()?)
+}
+
+async fn read_frame(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
+    let length = stream.read_u32().await?;
+    let body = usize::try_from(length).map_err(io::Error::other)?;
+    let mut frame = vec![0; body.saturating_sub(size_of::<u32>())];
+    stream.read_exact(&mut frame).await?;
+    Ok(frame)
+}
+
+/// Accepts one PostgreSQL login, returns its password, and drops the session.
+async fn accept_login(listener: &TcpListener) -> io::Result<String> {
+    let (mut stream, _) = listener.accept().await?;
+    let _startup = read_frame(&mut stream).await?;
+    stream.write_all(ASK_FOR_PASSWORD).await?;
+    let _message_type = stream.read_u8().await?;
+    let password = read_frame(&mut stream).await?;
+    stream.write_all(LOGIN_ACCEPTED).await?;
+    Ok(String::from_utf8_lossy(&password)
+        .trim_end_matches('\0')
+        .to_owned())
+}
+
+async fn next_password(
+    passwords: &mut mpsc::UnboundedReceiver<String>,
+) -> Result<String, Box<dyn Error>> {
+    let password = tokio::time::timeout(STEP_LIMIT, passwords.recv()).await?;
+    password.ok_or_else(|| "the login server stopped".into())
+}
+
+#[tokio::test]
+async fn a_rotated_database_password_works_without_a_restart() -> Result<(), Box<dyn Error>> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+    let port = listener.local_addr()?.port();
+    let (sender, mut passwords) = mpsc::unbounded_channel();
+    let server = tokio::spawn(async move {
+        while let Ok(password) = accept_login(&listener).await {
+            if sender.send(password).is_err() {
+                return;
+            }
+        }
+    });
+
+    let secrets_dir = tempfile::tempdir()?;
+    let write = |key: &str, value: &str| {
+        std::fs::write(
+            secrets_dir.path().join(format!("{ENV_PREFIX}__{key}")),
+            value,
+        )
+    };
+    write(
+        "DATABASE__URL",
+        &format!("postgres://127.0.0.1:{port}/app?sslmode=disable"),
+    )?;
+    write("DATABASE__CREDENTIALS__METHOD", "password")?;
+    write("DATABASE__CREDENTIALS__USERNAME", "app")?;
+    write("DATABASE__CREDENTIALS__PASSWORD", OLD_PASSWORD)?;
+    let (config, secrets) = load(secrets_dir.path())?;
+    let database = config.database.ok_or("database section")?;
+
+    let shutdown = ShutdownToken::new(STEP_LIMIT);
+    let mut tasks = TaskSupervisor::new(shutdown.clone());
+    spawn_secret_reload(&mut tasks, secrets, &shutdown);
+    let pool = connect_database(&mut tasks, &database, STEP_LIMIT, &shutdown).await?;
+    assert_eq!(next_password(&mut passwords).await?, OLD_PASSWORD);
+
+    write("DATABASE__CREDENTIALS__PASSWORD", NEW_PASSWORD)?;
+    let rotated = async {
+        loop {
+            let _dropped_session = pool.acquire().await;
+            if next_password(&mut passwords).await? == NEW_PASSWORD {
+                return Ok::<(), Box<dyn Error>>(());
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    };
+    tokio::time::timeout(STEP_LIMIT, rotated).await??;
+
+    shutdown.trigger();
+    tasks.join().await?;
+    server.abort();
+    Ok(())
+}
+
 === 319 backend/tests/fixtures/platform-event.json
 {
   "eventId": "platform-fixture-1",
@@ -3244,86 +3504,6 @@ fn random_requests_fail_closed_without_server_errors() -> Result<(), Box<dyn Err
     "product": "snapshot_app",
     "revision": 7
   }
-}
-
-=== 2575 backend/tests/log_level_mount.rs
-use std::{
-    error::Error,
-    net::{Ipv4Addr, SocketAddr},
-};
-
-use axum::{
-    Router,
-    body::Body,
-    extract::ConnectInfo,
-    http::{Request, StatusCode, header},
-};
-use baukit_config::Secret;
-use baukit_ops::log_level::LOG_LEVEL_PATH;
-use baukit_telemetry::{LogLevelControl, ReloadableFilter};
-use tower::ServiceExt as _;
-
-use snapshot_app_bin::LOG_LEVEL_REQUESTS_PER_PERIOD;
-use snapshot_app_bin::mount_log_level_route;
-
-const TOKEN: &str = "expected-admin-token";
-const CLIENT_PORT: u16 = 40_001;
-
-fn operations(
-    admin_token: Option<&Secret<String>>,
-) -> Result<(Router, ReloadableFilter), Box<dyn Error>> {
-    let (filter, control) = LogLevelControl::reloadable("info")?;
-    let router = mount_log_level_route(Router::new(), control, admin_token)?;
-    Ok((router, filter))
-}
-
-fn log_level_request(token: &str) -> Result<Request<Body>, axum::http::Error> {
-    let mut request = Request::put(LOG_LEVEL_PATH)
-        .header(header::AUTHORIZATION, format!("Bearer {token}"))
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(
-            r#"{"filter":"tower_http=debug","ttlSeconds":1}"#,
-        ))?;
-    request
-        .extensions_mut()
-        .insert(ConnectInfo(SocketAddr::from((
-            Ipv4Addr::LOCALHOST,
-            CLIENT_PORT,
-        ))));
-    Ok(request)
-}
-
-#[tokio::test]
-async fn the_log_level_route_is_absent_without_an_admin_token() -> Result<(), Box<dyn Error>> {
-    let (router, _filter) = operations(None)?;
-    let response = router.oneshot(log_level_request("anything")?).await?;
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    Ok(())
-}
-
-#[tokio::test]
-async fn the_log_level_route_rejects_a_wrong_token() -> Result<(), Box<dyn Error>> {
-    let token = Secret::new(TOKEN.to_owned());
-    let (router, _filter) = operations(Some(&token))?;
-    let response = router
-        .oneshot(log_level_request("wrong-admin-token")?)
-        .await?;
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    Ok(())
-}
-
-#[tokio::test]
-async fn the_log_level_route_answers_429_once_the_ip_quota_is_used_up() -> Result<(), Box<dyn Error>>
-{
-    let token = Secret::new(TOKEN.to_owned());
-    let (limited, _filter) = operations(Some(&token))?;
-    for _ in 0..LOG_LEVEL_REQUESTS_PER_PERIOD {
-        let response = limited.clone().oneshot(log_level_request(TOKEN)?).await?;
-        assert_eq!(response.status(), StatusCode::OK);
-    }
-    let response = limited.oneshot(log_level_request(TOKEN)?).await?;
-    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
-    Ok(())
 }
 
 === 546 backend/tests/openapi_drift.rs
@@ -3345,6 +3525,142 @@ fn openapi_names_are_camel_case() {
     let document = openapi_document();
     baukit_test::assert_openapi_camel_case(&document, STANDARD_DEFINED_NAMES);
 }
+
+=== 1387 backend/tests/snapshots/config_loader__effective_changes.snap
+---
+source: tests/config_loader.rs
+expression: config.changes
+---
+# local
+
+## empty sections that change nothing
+
+[http]
+[ops]
+[rate_limit]
+[rate_limit.identity]
+[rate_limit.ip]
+[telemetry]
+[telemetry.resource]
+[shutdown]
+[startup]
+[flags]
+[platform]
+[platform.standalone_default]
+[platform_hub]
+
+## empty [database]
+
+- database = None
++ database = DatabaseConfig
++ database.url = [redacted]
++ database.credentials = Url
++ database.listen_url = None
++ database.max_connections = 10
++ database.min_connections = 1
++ database.acquire_timeout = 5s
++ database.statement_timeout = 29s
++ database.lock_timeout = 5s
++ database.idle_in_transaction_session_timeout = 60s
++ database.max_lifetime = 1800s
++ database.idle_timeout = 600s
+
+## empty [database.credentials]
+
+fails to load: failed to load configuration: missing configuration field "database.credentials.method"
+
+## empty [rate_limit.redis_credentials]
+
+fails to load: failed to load configuration: missing configuration field "rate_limit.redis_credentials.method"
+
+# staging, compared with local
+
+- environment = Local
+- http.hsts_max_age = None
++ environment = Staging
++ http.hsts_max_age = 31536000s
+
+Empty sections change the same as in local.
+
+# production, compared with local
+
+- environment = Local
+- http.hsts_max_age = None
++ environment = Production
++ http.hsts_max_age = 31536000s
+
+Empty sections change the same as in local.
+
+=== 2201 backend/tests/snapshots/config_loader__effective_settings.snap
+---
+source: tests/config_loader.rs
+expression: config.settings
+---
+environment = Local
+http = HttpConfig
+http.bind_address = 0.0.0.0
+http.port = 8080
+http.request_timeout = 30s
+http.body_size_limit = 2097152
+http.concurrency_limit = 1024
+http.cors_allowed_origins = []
+http.hsts_max_age = None
+ops = OpsConfig
+ops.bind_address = 0.0.0.0
+ops.port = 9090
+ops.admin_token = None
+database = None
+rate_limit = RateLimitConfig
+rate_limit.redis_url = [redacted]
+rate_limit.redis_credentials = Url
+rate_limit.redis_ca_file = None
+rate_limit.identity = RateLimitScopeConfig
+rate_limit.identity.enabled = true
+rate_limit.identity.requests_per_period = 60
+rate_limit.identity.period = 60s
+rate_limit.identity.burst = 10
+rate_limit.ip = RateLimitScopeConfig
+rate_limit.ip.enabled = true
+rate_limit.ip.requests_per_period = 6000
+rate_limit.ip.period = 60s
+rate_limit.ip.burst = 500
+rate_limit.fail_mode = Open
+rate_limit.trusted_proxy_hops = 0
+rate_limit.ipv6_prefix_len = 64
+rate_limit.key_prefix = "rl:"
+rate_limit.redis_key_namespace = ""
+telemetry = TelemetryConfig
+telemetry.otlp_endpoint = None
+telemetry.trace_sampling_ratio = 1.0
+telemetry.log_format = Auto
+telemetry.resource = TelemetryResourceConfig
+telemetry.resource.service_name = None
+telemetry.resource.service_version = None
+telemetry.resource.service_commit = None
+telemetry.resource.product = None
+shutdown = ShutdownConfig
+shutdown.drain_timeout = 35s
+startup = StartupConfig
+startup.budget = 60s
+product = ProductConfig
+product.flags = FlagsConfig
+product.flags.ofrep_url = None
+product.platform = PlatformConfig
+product.platform.hub_issuer = None
+product.platform.jwks_url = None
+product.platform.product_id = ""
+product.platform.source_app = ""
+product.platform.event_type_prefix = None
+product.platform.receiver_secret = None
+product.platform.previous_receiver_secret = None
+product.platform.standalone_default = StandaloneEntitlements
+product.platform.standalone_default.tier = "free"
+product.platform.standalone_default.features = []
+product.platform_hub = PlatformHubConfig
+product.platform_hub.ticket_url = None
+product.platform_hub.service_token = None
+product.platform_hub.allow_local_http = false
+product.platform_hub.api_url = None
 
 === 1671 backend/tests/support/failing.rs
 use uuid::Uuid;
@@ -3726,7 +4042,7 @@ runbooks = "docs/runbooks"
 
 === 831 baukit.toml
 schema_version = 1
-template_version = "0.44.0"
+template_version = "0.45.0"
 
 [app]
 name = "snapshot-app"
@@ -3750,14 +4066,14 @@ platform = true
 
 [dependencies.baukit]
 source = "registry"
-version = "0.44.0"
+version = "0.45.0"
 
 [openapi]
 schema = "backend/openapi.json"
 consumers = ["generated/openapi.d.ts"]
 
 [platform]
-migration = "backend/migrations/0021_platform.sql"
+migration = "backend/migrations/0026_platform.sql"
 
 [gitops]
 domain = "lab.example.com"
@@ -3807,7 +4123,7 @@ spec:
   timeout: 2m
   url: https://github.com/PatrickKoss/baukit.git
   ref:
-    tag: v0.44.0
+    tag: v0.45.0
   ignore: |
     /*
     !/deploy/chart/baukit-app/
@@ -4307,7 +4623,7 @@ groups:
           description: The 5xx share of snapshot-app API requests has stayed above 5% for 10 minutes.
           runbook_url: docs/runbooks/api-high-error-ratio.md
 
-=== 1887 deploy/values.yaml
+=== 2018 deploy/values.yaml
 product: snapshot-app
 deploymentEnvironment: staging
 
@@ -4345,7 +4661,7 @@ platform:
   receiverSecretRef:
     name: ""
     key: current
-    previousKey: ""
+    previousKey: previous
 
 # Hub mode: merge these keys into config.overrides above and enable the Secret.
 # config:
@@ -4360,8 +4676,10 @@ platform:
 #   receiverSecretRef:
 #     name: snapshot-app-platform-receiver
 #     key: current
-#     previousKey: "" # Set to previous only while rotating.
+#     previousKey: previous
 # The API, worker and migration all validate the hub configuration, and all get the receiver secret.
+# Keep both keys in the Secret at all times. Outside a rotation previous holds the same value as
+# current, so the API picks up a rotation without a restart.
 # Put PLATFORM_HUB__SERVICE_TOKEN in the runtime Secret with the product prefix.
 # A backend that embeds HubClientConfig as platform_client sets
 # PLATFORM_CLIENT__API_URL in config.overrides and puts PLATFORM_CLIENT__TOKEN in
@@ -4406,12 +4724,12 @@ done.
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
-- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
-- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
-- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
+- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
+- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
+- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1079 docs/adr/0001-backend-boundaries.md
 # ADR 0001: Enforce hexagonal backend boundaries with Cargo crates
@@ -4499,7 +4817,7 @@ Earlier decisions this one replaced, with dates.
 |---|---|---|
 | 0001 | [Enforce hexagonal backend boundaries with Cargo crates](0001-backend-boundaries.md) | Accepted |
 
-=== 3292 docs/architecture.md
+=== 3088 docs/architecture.md
 <!-- Generated by `baukit architecture`. Do not edit: change the inputs below and run `make architecture`. `baukit check architecture` fails when this file is stale. -->
 
 # Architecture of snapshot-app
@@ -4585,10 +4903,7 @@ From backend/openapi.json.
 
 | Model | Source | Edges | Check |
 |---|---|---|---|
-| JobLease | baukit | API → PostgreSQL | TLC in baukit's gate |
-| MembershipCache | baukit | API → Suite hub | TLC in baukit's gate |
 | SuiteInbox | baukit | Suite hub → API | TLC in baukit's gate |
-| SuiteLink | baukit | API → Suite hub | TLC in baukit's gate |
 | SyncPull | baukit | Web app → API | TLC in baukit's gate |
 
 === 2310 docs/canary-manual-promotion.md
@@ -4770,7 +5085,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.44.0 --depth 1 \
+git clone --branch v0.45.0 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -4902,7 +5217,7 @@ increase(db_pool_acquire_timeouts_total{product="snapshot-app", environment="<en
 
 Page the snapshot-app owner if the ratio stays above 5% for 15 minutes after a rollback.
 
-=== 2847 docs/runbooks/canary-aborted.md
+=== 3168 docs/runbooks/canary-aborted.md
 # Canary aborted
 
 No alert links this page. Use it when Flagger rolled a canary back: the Canary shows `Failed`, the
@@ -4949,6 +5264,11 @@ error-percent` or `Rolling back <release>-api failed checks threshold reached 5`
 that the release is bad. Check the ServiceMonitor before you blame the code, and whether anything
 sends requests to the canary. The chart's `canary.traffic.enabled` does, and the log of
 `<release>-loadtester` shows how the canary answered.
+
+`pre-rollout check traffic-before-rollout failed` means the canary answered at least one of the
+loadtester's requests with something other than 2xx, or refused it. Users got no request to this
+revision. The loadtester's log lists the status codes. `canary.traffic.path` must exist on the API and
+answer without a login.
 
 ## Fix
 
@@ -5022,15 +5342,19 @@ export default library({
   }
 }
 
-=== 374 make/baukit.mk
+=== 585 make/baukit.mk
 # Baukit's make targets. Baukit owns this file and replaces it on upgrade, so product targets
 # belong in the Makefile that includes it. Point BAUKIT at another binary to override it, for
 # example `make architecture BAUKIT="cargo run --manifest-path ../baukit/cli/Cargo.toml --bin baukit --"`.
 BAUKIT ?= baukit
 
-.PHONY: architecture
+.PHONY: architecture ui-explore
 
 architecture: ; $(BAUKIT) architecture
+
+# Clicks and types at random in the web app and checks the properties in web/e2e/explore/spec.ts.
+UI_EXPLORE_TIME ?= 60s
+ui-explore: ; node web/scripts/ui-explore.mjs --time-limit $(UI_EXPLORE_TIME)
 
 === 569 mise.toml
 # Repository lint tools. CI installs the same versions with jdx/mise-action; run `mise install` locally.
@@ -5326,6 +5650,18 @@ gitops_commit_and_push() {
   return 1
 }
 
+=== 365 scripts/install-corepack.sh
+#!/bin/sh
+set -eu
+
+repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+install_root=${RUNNER_TEMP:?}/corepack
+
+mkdir -p "$install_root"
+cp "$repository_root/.github/corepack/package.json" "$repository_root/.github/corepack/package-lock.json" "$install_root/"
+npm ci --prefix "$install_root"
+echo "$install_root/node_modules/.bin" >>"${GITHUB_PATH:?}"
+
 === 497 scripts/lockfiles.sh
 #!/bin/sh
 set -eu
@@ -5551,100 +5887,6 @@ if [ "$checked" -eq 0 ] && [ "$failures" -eq 0 ]; then
 fi
 
 [ "$failures" -eq 0 ]
-
-=== 3402 scripts/mutants.test.py
-#!/usr/bin/env python3
-
-import importlib.util
-import shutil
-import sys
-import tempfile
-import unittest
-from pathlib import Path
-
-sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).parent))
-SPEC = importlib.util.spec_from_file_location("mutants", Path(__file__).with_name("mutants.py"))
-mutants = importlib.util.module_from_spec(SPEC)
-sys.modules[SPEC.name] = mutants
-SPEC.loader.exec_module(mutants)
-
-
-def outcome(summary: str, file: str, line: int = 3, seconds: float = 2.0) -> dict:
-    return {
-        "summary": summary,
-        "scenario": {
-            "Mutant": {"file": file, "name": f"mutant in {file}", "span": {"start": {"line": line}}}
-        },
-        "phase_results": [{"duration": seconds}],
-    }
-
-
-class BudgetTest(unittest.TestCase):
-    def test_no_timing_defers(self) -> None:
-        self.assertEqual(
-            mutants.deferral(4, mutants.estimate_seconds(4, {}), 60),
-            "no timing from a full run yet",
-        )
-
-    def test_estimate_over_budget_defers_and_under_runs(self) -> None:
-        timing = {"seconds_per_mutant": 20.0}
-        self.assertIn("over 60 s", mutants.deferral(4, mutants.estimate_seconds(4, timing), 60))
-        self.assertIsNone(mutants.deferral(3, mutants.estimate_seconds(3, timing), 60))
-
-    def test_seconds_per_mutant_skips_the_baseline(self) -> None:
-        outcomes = {
-            "outcomes": [
-                {"scenario": "Baseline", "phase_results": [{"duration": 100}]},
-                outcome("CaughtMutant", "a.rs", seconds=4),
-                outcome("MissedMutant", "a.rs", seconds=2),
-            ]
-        }
-        self.assertEqual(mutants.seconds_per_mutant(outcomes), (3.0, 2))
-
-
-class SurvivorPolicyTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.root = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.root)
-
-    def write(self, relative: str, text: str) -> None:
-        path = self.root / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
-
-    def test_survivor_in_a_kernel_fails(self) -> None:
-        self.write("backend/crates/app-domain/src/kernels/fees.rs", "pub fn fee() {}\n")
-        found = mutants.survivors(
-            {"outcomes": [outcome("MissedMutant", "crates/app-domain/src/kernels/fees.rs")]}
-        )
-        self.assertEqual(mutants.report(found, self.root), 1)
-
-    def test_survivor_in_a_file_with_a_kani_proof_fails(self) -> None:
-        self.write("backend/crates/app-domain/src/limits.rs", "#[kani::proof]\nfn check() {}\n")
-        found = mutants.survivors(
-            {"outcomes": [outcome("MissedMutant", "crates/app-domain/src/limits.rs")]}
-        )
-        self.assertEqual(mutants.report(found, self.root), 1)
-
-    def test_other_survivors_and_timeouts_pass(self) -> None:
-        self.write("backend/crates/app-api/src/routes.rs", "pub fn route() {}\n")
-        found = mutants.survivors(
-            {
-                "outcomes": [
-                    outcome("MissedMutant", "crates/app-api/src/routes.rs"),
-                    outcome("Timeout", "crates/app-domain/src/kernels/fees.rs"),
-                ]
-            }
-        )
-        self.assertEqual(
-            [survivor.path for survivor in found], ["backend/crates/app-api/src/routes.rs"]
-        )
-        self.assertEqual(mutants.report(found, self.root), 0)
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 === 1285 scripts/openapi-client.sh
 #!/bin/sh
@@ -5877,7 +6119,7 @@ class ResolvedLockTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 3661 scripts/preflight.sh
+=== 3801 scripts/preflight.sh
 #!/bin/sh
 set -eu
 
@@ -5931,7 +6173,11 @@ if [ -f "$repository_root/web/package.json" ] && grep -Eq '"(@playwright/test|pl
 fi
 
 if [ "$has_playwright" = "true" ]; then
-  PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$repository_root/web/.playwright-browsers}"
+  PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright}"
+  case "$PLAYWRIGHT_BROWSERS_PATH" in
+    /*) ;;
+    *) PLAYWRIGHT_BROWSERS_PATH="$repository_root/$PLAYWRIGHT_BROWSERS_PATH" ;;
+  esac
   export PLAYWRIGHT_BROWSERS_PATH
   if ! command -v corepack >/dev/null 2>&1; then
     echo 'preflight: Playwright requires current Node.js LTS with corepack.' >&2
@@ -6449,6 +6695,100 @@ else
   echo "setup: local environment files are current"
 fi
 
+=== 3233 scripts/shared_postgres.py
+"""The PostgreSQL server the tests of a mutation run share."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import select
+import shutil
+import subprocess
+import time
+from pathlib import Path
+from threading import Lock
+
+from process_runner import run_process, start_process
+
+URL_VARIABLE = "BAUKIT_TEST_POSTGRES_SERVER_URL"
+TEST_LABEL = "label=dev.baukit.test=true"
+MANIFEST_LABEL = "dev.baukit.test.manifest-dir"
+STOP_SECONDS = 30
+
+
+class SharedPostgres:
+    """Starts the server when the first test run asks for its URL.
+
+    `holder` is a command that prints the URL and removes the server when its stdin closes, which
+    also happens when this process is killed.
+    """
+
+    def __init__(self, holder: list[str], cwd: Path) -> None:
+        self.command = holder
+        self.cwd = cwd
+        self.holder: subprocess.Popen | None = None
+        self.address: str | None = None
+        self.lock = Lock()
+
+    def __enter__(self) -> SharedPostgres:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        if self.holder is None:
+            return
+        with contextlib.suppress(OSError):
+            self.holder.stdin.close()
+        self.holder.terminate()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            self.holder.wait(STOP_SECONDS)
+        self.holder.stdout.close()
+
+    def url(self, deadline: float | None) -> str | None:
+        """The server's superuser URL, or None when it is not ready at the deadline."""
+        with self.lock:
+            if self.address is None:
+                self.address = self.start(deadline)
+            return self.address
+
+    def start(self, deadline: float | None) -> str | None:
+        # Its own session: a signal to this process group must not stop the removal.
+        self.holder = start_process(
+            self.command,
+            cwd=self.cwd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        timeout = None if deadline is None else max(0.0, deadline - time.monotonic())
+        if not select.select([self.holder.stdout], [], [], timeout)[0]:
+            return None
+        address = self.holder.stdout.readline().strip()
+        if not address:
+            raise SystemExit("mutants: the shared PostgreSQL server did not start")
+        return address
+
+
+def remove_leftover_containers(directory: Path) -> None:
+    """Remove the containers of tests that ran in `directory` and were killed before cleanup."""
+    if shutil.which("docker") is None:
+        return
+    listing = run_process(
+        ["docker", "ps", "--all", "--quiet", "--filter", TEST_LABEL],
+        capture_output=True,
+        text=True,
+    )
+    identities = listing.stdout.split()
+    if not identities:
+        return
+    found = run_process(["docker", "inspect", *identities], capture_output=True, text=True)
+    for container in json.loads(found.stdout or "[]"):
+        manifest = container["Config"]["Labels"].get(MANIFEST_LABEL)
+        if manifest and Path(manifest).is_relative_to(directory):
+            command = ["docker", "rm", "--force", "--volumes", container["Id"]]
+            run_process(command, capture_output=True)
+
 === 406 scripts/with-loopback-network.sh
 #!/bin/sh
 set -eu
@@ -6563,7 +6903,7 @@ ARG BAUKIT_WORKSPACE
 # Where the product's file: dependencies expect the local Baukit packages.
 ARG BAUKIT_TYPESCRIPT_PACKAGES=/opt/baukit-typescript/packages
 ENV CI=true
-RUN npm install --global corepack@0.36.0
+RUN npm install --global corepack@0.37.0
 WORKDIR ${BAUKIT_WORKSPACE}
 COPY --from=baukit-typescript / ${BAUKIT_TYPESCRIPT_PACKAGES}/
 COPY limits.json limits.json
@@ -6603,14 +6943,14 @@ web/test-results
 **/target
 **/.git
 
-=== 2006 web/csp/check-build.test.ts
+=== 2835 web/csp/check-build.test.ts
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { findUnhashedInlineScripts } from './check-build.ts';
+import { checkBuild, findEmbeddedFonts, findUnhashedInlineScripts } from './check-build.ts';
 import { contentSecurityPolicyTemplate, policySlot } from '@baukit/csp';
 import { POLICY_TEMPLATE_FILE, scriptHashSources } from './vite-plugin.ts';
 
@@ -6658,9 +6998,26 @@ describe('build check', () => {
 
     await expect(findUnhashedInlineScripts(outDir)).resolves.toEqual([]);
   });
+
+  it('fails and names the stylesheet when a font is in a data: URL', async () => {
+    const font = '@font-face{font-family:App;src:url(data:font/woff2;base64,d09GMg==)}';
+    const outDir = await builtApp({ 'assets/index.css': font }, "default-src 'self'");
+
+    const { findings } = await checkBuild(outDir, '{"scripts":{}}');
+
+    expect(findings).toEqual(['font in a data: URL, which the policy blocks: assets/index.css']);
+  });
+
+  it('accepts a font file next to an image in a data: URL', async () => {
+    const css =
+      '@font-face{font-family:App;src:url(/assets/app.woff2)}.icon{background:url(data:image/png;base64,iVBO)}';
+    const outDir = await builtApp({ 'assets/index.css': css }, "default-src 'self'");
+
+    await expect(findEmbeddedFonts(outDir)).resolves.toEqual([]);
+  });
 });
 
-=== 3343 web/csp/check-build.ts
+=== 4054 web/csp/check-build.ts
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 
@@ -6678,10 +7035,13 @@ import {
 } from './script-inventory.ts';
 import { POLICY_TEMPLATE_FILE, sha256Base64 } from './vite-plugin.ts';
 
-async function htmlFiles(directory: string): Promise<string[]> {
+const FONT_FACE = /@font-face\s*\{[^}]*\}/giu;
+const DATA_URL = /url\(\s*["']?data:/iu;
+
+async function builtFiles(directory: string, extension: string): Promise<string[]> {
   const entries = await readdir(directory, { recursive: true, withFileTypes: true });
   return entries
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.html'))
+    .filter((entry) => entry.isFile() && entry.name.endsWith(extension))
     .map((entry) => join(entry.parentPath, entry.name));
 }
 
@@ -6689,9 +7049,19 @@ async function htmlFiles(directory: string): Promise<string[]> {
 export async function findUnhashedInlineScripts(outDir: string): Promise<string[]> {
   const policy = await readFile(join(outDir, POLICY_TEMPLATE_FILE), 'utf8');
   const findings: string[] = [];
-  for (const file of await htmlFiles(outDir)) {
+  for (const file of await builtFiles(outDir, '.html')) {
     const missing = unhashedInlineScripts(await readFile(file, 'utf8'), policy, sha256Base64);
     findings.push(...missing.map((source) => `${relative(outDir, file)}: ${source}`));
+  }
+  return findings;
+}
+
+/** Lists every built stylesheet with a font in a `data:` URL, which `font-src 'self'` blocks. */
+export async function findEmbeddedFonts(outDir: string): Promise<string[]> {
+  const findings: string[] = [];
+  for (const file of await builtFiles(outDir, '.css')) {
+    const fontFaces = (await readFile(file, 'utf8')).match(FONT_FACE) ?? [];
+    if (fontFaces.some((rule) => DATA_URL.test(rule))) findings.push(relative(outDir, file));
   }
   return findings;
 }
@@ -6701,7 +7071,7 @@ export interface BuildCheck extends InventoryResult {
   readonly findings: readonly string[];
 }
 
-/** Checks the scripts of a build and writes `script-inventory.json` next to them. */
+/** Checks the scripts and stylesheets of a build and writes `script-inventory.json` next to them. */
 export async function checkBuild(outDir: string, committedInventory: string): Promise<BuildCheck> {
   const inventory = parseInventory(committedInventory);
   const scripts = await emittedScripts(outDir);
@@ -6714,6 +7084,9 @@ export async function checkBuild(outDir: string, committedInventory: string): Pr
         (finding) => `no ${POLICY_TEMPLATE_FILE} hash: ${finding}`,
       ),
       ...(await findScriptIntegrityProblems(outDir)),
+      ...(await findEmbeddedFonts(outDir)).map(
+        (file) => `font in a data: URL, which the policy blocks: ${file}`,
+      ),
       ...result.unlisted.map((script) => `no purpose in ${INVENTORY_FILE}: ${script}`),
     ],
   };
@@ -6745,9 +7118,7 @@ if (import.meta.main) {
     process.stdout.write(`Changed since ${INVENTORY_FILE} was generated: ${changed.join(', ')}\n`);
   }
   if (findings.length > 0) {
-    process.stderr.write(
-      `The scripts in ${outDir} fail the build check:\n${findings.join('\n')}\n`,
-    );
+    process.stderr.write(`The build in ${outDir} fails its check:\n${findings.join('\n')}\n`);
     process.exitCode = 1;
   } else {
     process.stdout.write(`Every script in ${outDir} is pinned and listed in ${INVENTORY_FILE}.\n`);
@@ -6804,6 +7175,179 @@ export const PAYMENT_PROVIDER: PaymentProvider | undefined = undefined;
     }
   }
 }
+
+=== 454 web/e2e/explore/spec.ts
+import { englishCatalog } from '../../src/localization/en.ts';
+import { noKeysOf } from './texts.ts';
+
+/**
+ * What `make ui-explore` checks while it clicks and types at random. This file belongs to the
+ * product, the other files of this directory to the template. Export your own properties and
+ * actions below, or list the names you want instead of `*`.
+ */
+export * from './properties.ts';
+
+export const noTranslationKeys = noKeysOf(englishCatalog);
+
+=== 1766 web/e2e/explore/stubs.test.ts
+import { describe, expect, it } from 'vitest';
+
+import { qaConfig } from '../qa.config.ts';
+import { EXPLORE_STUBS, findStub, stubsInMatchOrder } from './stubs.ts';
+
+const ORIGIN = 'http://localhost:4173';
+
+describe('findStub', () => {
+  it.each([
+    ['**/items', '/items', true],
+    ['**/items', '/v1/items', true],
+    ['**/items', '/items/7', false],
+    ['**/items', '/items?limit=2', false],
+    ['**/items*', '/items?limit=2', true],
+    ['**/items/*', '/items/7', true],
+    ['**/items/*', '/items/7/notes', false],
+    ['**/{me,items}', '/me', true],
+    ['**/{me,items}', '/you', false],
+    ['**/a.json', '/axjson', false],
+  ])('matches %s against %s like page.route does: %s', (url, path, matches) => {
+    const stub = { url, status: 200, body: {} };
+
+    expect(findStub(ORIGIN + path, [stub])).toBe(matches ? stub : undefined);
+  });
+});
+
+describe('stubsInMatchOrder', () => {
+  const answer = (url: string, body: string) => ({ url, status: 200, body });
+  const stubs = stubsInMatchOrder({
+    apiStubs: [answer('**/items', 'first'), answer('**/items', 'last')],
+    routes: [{ apiStubs: [answer('**/items', 'route')] }, {}],
+    routeStates: [{ apiStubs: [answer('**/items/missing', 'route state')] }],
+    overlays: [],
+    submits: [],
+  });
+
+  it.each([
+    ['/items', 'last'],
+    ['/items/missing', 'route state'],
+  ])('answers %s with the %s stub', (path, body) => {
+    expect(findStub(ORIGIN + path, stubs)?.body).toBe(body);
+  });
+});
+
+describe('EXPLORE_STUBS', () => {
+  it('answers every stubbed path of the browser specs', () => {
+    const paths = qaConfig.apiStubs.map(({ url }) => url.replace('**', ORIGIN).replace('*', 'x'));
+
+    expect(paths.filter((path) => findStub(path, EXPLORE_STUBS) === undefined)).toEqual([]);
+  });
+});
+
+=== 1678 web/e2e/explore/stubs.ts
+import { qaConfig, type QaApiStub, type QaConfig, type QaRoute } from '../qa.config.ts';
+
+/** Answers a call that `qa.config.ts` has no stub for. `everyApiCallHasAStub` looks for it. */
+export const MISSING_STUB_STATUS = 501;
+
+const REGEXP_SYNTAX = /[\\^$.*+?()[\]{}|]/g;
+
+function globSource(glob: string): string {
+  return glob.replace(/\{([^{}]*)\}|\*\*|[\\^$.*+?()[\]{}|]/g, (token, group?: string) => {
+    if (group !== undefined) return `(?:${group.split(',').map(globSource).join('|')})`;
+    if (token === '**') return '.*';
+    return token === '*' ? '[^/]*' : token.replace(REGEXP_SYNTAX, '\\$&');
+  });
+}
+
+/** The first stub whose glob matches the URL the way `page.route` matches it. */
+export function findStub(url: string, stubs: readonly QaApiStub[]): QaApiStub | undefined {
+  return stubs.find((stub) => new RegExp(`^${globSource(stub.url)}$`).test(url));
+}
+
+type StubSources = Pick<QaConfig, 'apiStubs' | 'authentication'> &
+  Record<'routes' | 'routeStates' | 'overlays' | 'submits', readonly Pick<QaRoute, 'apiStubs'>[]>;
+
+/**
+ * Every stub of the browser specs in the order `findStub` tries them. Like with `page.route`, the
+ * last stub of a list wins. A stub of one route answers only a path that no shared stub answers.
+ */
+export function stubsInMatchOrder(config: StubSources): QaApiStub[] {
+  const { routes, routeStates, overlays, submits } = config;
+  return [
+    ...[...routeStates, ...routes, ...overlays, ...submits].flatMap(
+      ({ apiStubs }) => apiStubs ?? [],
+    ),
+    ...config.apiStubs,
+    ...(config.authentication?.apiStubs ?? []),
+  ].reverse();
+}
+
+export const EXPLORE_STUBS: readonly QaApiStub[] = stubsInMatchOrder(qaConfig);
+
+=== 1281 web/e2e/explore/texts.ts
+import { always, type Formula } from '@antithesishq/bombadil';
+import { extract, type State } from '@antithesishq/bombadil/browser';
+
+/** The texts a user can see, one per text node. Typed input is not part of it. */
+export function visibleTexts({ document }: State): string[] {
+  const texts: string[] = [];
+  const walker = document.createTreeWalker(document, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode() !== null) {
+    const text = walker.currentNode.textContent?.trim() ?? '';
+    if (text !== '' && walker.currentNode.parentElement?.checkVisibility() === true) {
+      texts.push(text);
+    }
+  }
+  return texts;
+}
+
+function dottedKeys(catalog: object, prefix = ''): string[] {
+  return Object.entries(catalog).flatMap(([key, value]: [string, unknown]) =>
+    typeof value === 'object' && value !== null
+      ? dottedKeys(value, `${prefix}${key}.`)
+      : [`${prefix}${key}`],
+  );
+}
+
+/** No text is the key of a translation. One-word keys are left out, since they are also words. */
+export function noKeysOf(catalog: object): Formula {
+  const keys = new Set(dottedKeys(catalog).filter((key) => key.includes('.')));
+  const shownKeys = extract((state) => visibleTexts(state).filter((text) => keys.has(text)));
+  return always(() => shownKeys.current.length === 0);
+}
+
+=== 1392 web/e2e/explore/vite.config.ts
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { defineConfig, mergeConfig, type Plugin } from 'vite';
+
+import base from '../../vite.config.ts';
+import { EXPLORE_STUBS, findStub, MISSING_STUB_STATUS } from './stubs.ts';
+
+const DIST = fileURLToPath(new URL('../../dist', import.meta.url));
+
+/** Serves the API from the stubs of the browser specs, on the origin of the app. */
+const apiStubs: Plugin = {
+  name: 'explore-api-stubs',
+  enforce: 'post',
+  configurePreviewServer({ middlewares }) {
+    middlewares.use((request, response, next) => {
+      const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`);
+      const stub = findStub(url.href, EXPLORE_STUBS);
+      const isApiCall = request.headers['sec-fetch-dest'] === 'empty';
+      if (stub === undefined && (!isApiCall || existsSync(`${DIST}${url.pathname}`))) {
+        next();
+        return;
+      }
+      const title = `No stub in e2e/qa.config.ts for ${request.method ?? ''} ${url.pathname}`;
+      if (stub === undefined) process.stderr.write(`${title}\n`);
+      response.statusCode = stub?.status ?? MISSING_STUB_STATUS;
+      response.setHeader('Content-Type', 'application/json');
+      response.end(JSON.stringify(stub === undefined ? { title } : stub.body));
+    });
+  },
+};
+
+export default mergeConfig(base, defineConfig({ plugins: [apiStubs] }));
 
 === 2416 web/e2e/playwright.config.ts
 import { defineConfig, devices } from '@playwright/test';
@@ -6865,6 +7409,138 @@ export default defineConfig({
     timeout: 120_000,
   },
 });
+
+=== 945 web/e2e/playwright.screenshots.config.ts
+import { defineConfig } from '@playwright/test';
+
+/** Run this through `scripts/screenshots.sh`. Outside its image the fonts differ. */
+export default defineConfig({
+  testDir: './screenshots',
+  outputDir: '../test-results/screenshots',
+  snapshotPathTemplate: '{testDir}/baselines/{arg}{ext}',
+  fullyParallel: true,
+  forbidOnly: Boolean(process.env['CI']),
+  workers: 2,
+  reporter: [
+    ['line'],
+    ['html', { open: 'never', outputFolder: '../playwright-report/screenshots' }],
+  ],
+  expect: {
+    timeout: 20_000,
+    toHaveScreenshot: {
+      animations: 'disabled',
+      caret: 'hide',
+      // Every run uses the same browser, so this only absorbs rounding between CPU models.
+      threshold: 0.01,
+      stylePath: './screenshots/screenshots.css',
+    },
+  },
+  use: {
+    browserName: 'chromium',
+    locale: 'en-US',
+    timezoneId: 'UTC',
+    contextOptions: { reducedMotion: 'reduce' },
+    serviceWorkers: 'block',
+  },
+});
+
+=== 149 web/e2e/screenshots/screenshots.css
+/* The template's heading is the name of the product. Remove this rule to cover your own heading. */
+h1 {
+  visibility: hidden;
+  block-size: 1lh;
+}
+
+=== 3472 web/e2e/screenshots/screenshots.spec.ts
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+import { expect, test, type Locator, type Page } from '@playwright/test';
+
+import { RUNTIME_DEFAULTS } from '../../csp/origins.ts';
+import {
+  readRuntimeValueSpecs,
+  runtimeConfigBody,
+  runtimeValues,
+} from '../../csp/runtime-values.ts';
+import { qaConfig, type QaScreenshot } from '../qa.config';
+import { openRoute, stubApi } from '../tests/qa';
+
+const WEB_ROOT = fileURLToPath(new URL('../..', import.meta.url));
+const APP_ORIGIN = 'http://localhost';
+const NOW = new Date('2026-01-15T09:30:00Z');
+const THEMES = ['light', 'dark'] as const;
+const VIEWPORTS = {
+  desktop: { width: 1440, height: 900 },
+  mobile: { width: 390, height: 844 },
+} as const;
+
+/** Serves the built app without a server. Unknown paths get `index.html`, as in the image. */
+async function serveApp(page: Page): Promise<void> {
+  const specs = await readRuntimeValueSpecs(WEB_ROOT);
+  const runtimeConfig = runtimeConfigBody(specs, runtimeValues(specs, {}, RUNTIME_DEFAULTS));
+  await page.route(`${APP_ORIGIN}/**`, async (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === '/runtime-config.json') return route.fulfill({ json: runtimeConfig });
+    const file = `${WEB_ROOT}dist${pathname}`;
+    const isFile = !pathname.endsWith('/') && existsSync(file);
+    return route.fulfill({ path: isFile ? file : `${WEB_ROOT}dist/index.html` });
+  });
+}
+
+async function openScreen(page: Page, screen: QaScreenshot, theme: string): Promise<void> {
+  await page.clock.setFixedTime(NOW);
+  await serveApp(page);
+  await stubApi(page, qaConfig.apiStubs);
+  await stubApi(page, screen.apiStubs ?? []);
+  await openRoute(page, `${APP_ORIGIN}${screen.path}`, screen.authenticated);
+  await page.evaluate((value) => {
+    document.documentElement.dataset['theme'] = value;
+  }, theme);
+  const loading = page.getByText('Loading', { exact: false });
+  if (screen.open !== undefined) {
+    const opener = page.getByRole('button', { name: screen.open });
+    await expect(opener).toBeVisible();
+    await expect(loading).toHaveCount(0);
+    await opener.click();
+  }
+  await expect(page.getByText(screen.ready)).toBeVisible();
+  await expect(loading).toHaveCount(0);
+  await page.evaluate(() => document.fonts.ready);
+}
+
+/** Puts the component alone on gray, so that its corners show and nothing behind it does. */
+async function isolate(page: Page, selector: string): Promise<Locator> {
+  const component = page.locator(selector);
+  await component.evaluate((element) => {
+    document.documentElement.style.background = 'gray';
+    document.body.style.visibility = 'hidden';
+    if (element instanceof HTMLElement) element.style.visibility = 'visible';
+  });
+  return component;
+}
+
+for (const theme of THEMES) {
+  test.describe(theme, () => {
+    test.use({ colorScheme: theme });
+
+    for (const screen of qaConfig.screenshots ?? []) {
+      test.describe(() => {
+        test.use({ viewport: VIEWPORTS[screen.viewport ?? 'desktop'] });
+
+        test(`${screen.name} looks the same`, async ({ page }) => {
+          await openScreen(page, screen, theme);
+          const name = `${screen.name}-${theme}.png`;
+          if (screen.component === undefined) {
+            await expect(page).toHaveScreenshot(name, { fullPage: true });
+          } else {
+            await expect(await isolate(page, screen.component)).toHaveScreenshot(name);
+          }
+        });
+      });
+    }
+  });
+}
 
 === 2571 web/e2e/tests/console-warnings.ts
 import type { Page } from '@playwright/test';
@@ -7621,7 +8297,7 @@ export default webApp({ root: import.meta.dirname });
 === 80 web/nginx/product.d/.gitkeep
 Product nginx server snippets (*.conf) and runtime values (*.values) live here.
 
-=== 614 web/nginx/runtime-values.conf
+=== 654 web/nginx/runtime-values.conf
 # Runtime values the web image reads from BAUKIT_WEB_<NAME> at start.
 # Columns: NAME KIND REQUIRED JSON_KEY
 # REQUIRED is required, optional or required-unless:<NAME>, where NAME is on an earlier line.
@@ -7632,16 +8308,17 @@ ENVIRONMENT pattern:local|testing|staging|production optional environment
 POSTHOG_HOST url optional posthogHost
 MEDIA_ORIGIN url optional mediaOrigin
 SUITE_HUB_API_URL url optional suiteHubApiUrl
+POPUP_SIGN_IN bool optional popupSignIn
 
-=== 356 web/nginx/security-headers.conf
-# The 30-baukit-runtime.sh entrypoint writes csp.conf at start. nginx refuses to start without it.
+=== 347 web/nginx/security-headers.conf
+# The 30-baukit-runtime.sh entrypoint writes both includes at start. nginx refuses to start without them.
 include /tmp/baukit-web/csp.conf;
-add_header Cross-Origin-Opener-Policy "same-origin" always;
+include /tmp/baukit-web/opener-policy.conf;
 add_header Cross-Origin-Resource-Policy "same-origin" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "no-referrer" always;
 
-=== 2160 web/package.json
+=== 2393 web/package.json
 {
   "name": "snapshot-app-web",
   "version": "0.1.0",
@@ -7657,28 +8334,31 @@ add_header Referrer-Policy "no-referrer" always;
     "scripts:inventory": "pnpm run tokens && vite build && node csp/check-build.ts dist --write",
     "lint": "eslint . --max-warnings=0",
     "test": "vitest run && pnpm run test:scripts",
-    "test:scripts": "node --test scripts/build-sw.test.mjs scripts/generate-tokens.test.mjs",
+    "test:scripts": "node --test scripts/build-sw.test.mjs scripts/generate-tokens.test.mjs scripts/ui-explore.test.mjs",
     "test:coverage": "vitest run --coverage",
     "build:e2e": "pnpm run tokens && tsc --noEmit -p e2e/tsconfig.json && vite build --mode e2e && node csp/check-build.ts dist",
-    "test:e2e": "pnpm run build:e2e && playwright test --config e2e/playwright.config.ts"
+    "test:e2e": "pnpm run build:e2e && playwright test --config e2e/playwright.config.ts",
+    "test:screenshots": "pnpm run build:e2e && sh scripts/screenshots.sh",
+    "test:screenshots:update": "pnpm run build:e2e && sh scripts/screenshots.sh --update"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.44.0",
-    "@baukit/analytics-core": "0.44.0",
-    "@baukit/api-runtime": "0.44.0",
-    "@baukit/data-contracts": "0.44.0",
-    "@baukit/navigation": "0.44.0",
-    "@baukit/ui-tokens": "0.44.0",
-    "@baukit/telemetry-web": "0.44.0",
-    "@baukit/type-guards": "0.44.0",
-    "@baukit/flags-core": "0.44.0",
+    "@baukit/a11y-core": "0.45.0",
+    "@baukit/analytics-core": "0.45.0",
+    "@baukit/api-runtime": "0.45.0",
+    "@baukit/data-contracts": "0.45.0",
+    "@baukit/navigation": "0.45.0",
+    "@baukit/ui-tokens": "0.45.0",
+    "@baukit/telemetry-web": "0.45.0",
+    "@baukit/type-guards": "0.45.0",
+    "@baukit/flags-core": "0.45.0",
     "@tanstack/react-query": "5.104.1",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
   "devDependencies": {
-    "@baukit/csp": "0.44.0",
-    "@baukit/eslint-config": "0.44.0",
+    "@baukit/csp": "0.45.0",
+    "@baukit/eslint-config": "0.45.0",
+    "@antithesishq/bombadil": "0.8.1",
     "@axe-core/playwright": "4.13.0",
     "@playwright/test": "1.63.0",
     "@testing-library/dom": "10.4.2",
@@ -8028,7 +8708,50 @@ test('design-tokens.json that misses WCAG contrast fails without writing output'
   await assert.rejects(access(join(directory, 'tokens.css')));
 });
 
-=== 1976 web/src/App.tsx
+=== 1515 web/scripts/screenshots.sh
+#!/bin/sh
+# Compares the screens in e2e/qa.config.ts with e2e/screenshots/baselines, or records them anew
+# with --update. It runs Playwright in one pinned image, so fonts and rendering are the same on
+# every machine. It reads web/dist, so build the app first.
+set -eu
+
+image=mcr.microsoft.com/playwright:v1.63.0-noble@sha256:eff16c30e6f3f4af0a03fa4b706120d5e9b0891c344a27d64559aff5900a4a27
+
+web=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+root=$(dirname -- "$web")
+
+case "${1:-}" in
+  "") mode=none ;;
+  --update) mode=all ;;
+  *) echo "usage: scripts/screenshots.sh [--update]" >&2; exit 2 ;;
+esac
+
+if [ ! -f "$web/dist/index.html" ]; then
+  echo "screenshots: $web/dist is missing; run 'pnpm run build:e2e' first" >&2
+  exit 1
+fi
+
+installed=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$web/node_modules/@playwright/test/package.json")
+case "$image" in
+  *":v$installed-"*) ;;
+  *)
+    echo "screenshots: @playwright/test is $installed, but the image is $image; change both together" >&2
+    exit 1
+    ;;
+esac
+
+if [ "$mode" = all ]; then
+  rm -f "$web"/e2e/screenshots/baselines/*.png
+fi
+
+# The container has no network: the specs serve dist/ and the API stubs through page.route.
+exec docker run --rm --init --ipc=host --network none --platform linux/amd64 \
+  --user "$(id -u):$(id -g)" --env HOME=/tmp --env CI="${CI:-}" \
+  --volume "$root:$root" --workdir "$web" "$image" \
+  node node_modules/@playwright/test/cli.js test \
+  --config e2e/playwright.screenshots.config.ts --update-snapshots="$mode"
+
+=== 1972 web/src/App.tsx
 import type { ReactElement } from 'react';
 import { queryOptions, useQuery } from '@tanstack/react-query';
 import { useAriaHiddenInert } from '@baukit/a11y-core/web';
@@ -8037,7 +8760,7 @@ import { NavigationShell } from './navigation-shell';
 import { AccessibleDialogExample } from './accessible-dialog';
 import { listItems } from './api';
 import { useItemsViewedEvent, useLocationSearch } from './app-hooks';
-import { ConsentPanel, ItemDetail, ItemList } from './app-panels';
+import { ConsentPanel, ItemDetail, ItemList, ItemsFailure } from './app-panels';
 import { useConsent } from './consent';
 
 import { PRODUCT_NAME } from './product';
@@ -8064,7 +8787,7 @@ export function App(): ReactElement {
         <section className="panel" aria-labelledby="items-title">
           <h2 id="items-title">Items</h2>
           {items.isPending ? <p className="muted">Loading items…</p> : null}
-          {items.error === null ? null : <p className="error">{items.error.message}</p>}
+          <ItemsFailure error={items.error} onRetry={items.refetch} />
           {items.data?.length === 0 ? <p className="muted">No items yet.</p> : null}
           <ItemList items={items.data} />
         </section>
@@ -8132,7 +8855,7 @@ describe('generated accessibility scan', () => {
   });
 });
 
-=== 2651 web/src/accessible-dialog.test.tsx
+=== 3163 web/src/accessible-dialog.test.tsx
 // @vitest-environment jsdom
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -8178,6 +8901,20 @@ describe('AccessibleDialogExample', () => {
 
     await flushFocusRestore();
     expect(document.activeElement).toBe(opener);
+  });
+
+  it('closes when the address changes and leaves the page usable', async () => {
+    const result = render(<AccessibleDialogExample />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open dialog example' }));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+
+    act(() => {
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(result.container.hasAttribute('inert')).toBe(false);
+    await flushFocusRestore();
   });
 
   it('announces validation and focuses the first invalid field', () => {
@@ -8550,12 +9287,39 @@ export function useLocationSearch(): readonly [string, () => void] {
   ];
 }
 
-=== 2713 web/src/app-panels.tsx
+=== 901 web/src/app-panels.test.tsx
+// @vitest-environment jsdom
+
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+
+import { ItemsFailure } from './app-panels';
+
+afterEach(cleanup);
+
+it('shows a translated text and a retry instead of the error of the API', () => {
+  const retry = vi.fn(() => Promise.resolve());
+  render(<ItemsFailure error={new Error('HTTP 500 from pod-7')} onRetry={retry} />);
+
+  const alert = screen.getByRole('alert');
+  expect(alert.textContent).toContain('Could not load the items.');
+  expect(alert.textContent).not.toContain('pod-7');
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(retry).toHaveBeenCalledTimes(1);
+});
+
+it('shows nothing while the items are fine', () => {
+  render(<ItemsFailure error={null} onRetry={() => Promise.resolve()} />);
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+=== 3597 web/src/app-panels.tsx
 import type { ReactElement, ReactNode } from 'react';
 import type { ConsentState } from '@baukit/analytics-core';
 import { backOrReplace, browserNavigation, deriveDetailRouteState } from '@baukit/navigation';
 
 import type { Item } from './api';
+import { statusCopy } from './api-status';
 import { DetailRouteStateView } from './route-state-view';
 
 const ITEM_ID_PATTERN =
@@ -8606,6 +9370,44 @@ export function ItemDetail({
   );
 }
 
+export function LoadFailure({
+  children,
+  onRetry,
+  retryLabel,
+}: {
+  readonly children: ReactNode;
+  readonly onRetry: () => void;
+  readonly retryLabel?: string;
+}): ReactElement {
+  return (
+    <div className="load-failure" role="alert">
+      <p className="error">{children}</p>
+      <button className="action secondary" type="button" onClick={onRetry}>
+        {retryLabel ?? statusCopy().retry}
+      </button>
+    </div>
+  );
+}
+
+export function ItemsFailure({
+  error,
+  onRetry,
+}: {
+  readonly error: Error | null;
+  readonly onRetry: () => Promise<unknown>;
+}): ReactElement | null {
+  if (error === null) return null;
+  return (
+    <LoadFailure
+      onRetry={() => {
+        void onRetry();
+      }}
+    >
+      {statusCopy().itemsFailed}
+    </LoadFailure>
+  );
+}
+
 export function ItemList({ items }: { readonly items: readonly Item[] | undefined }): ReactElement {
   return (
     <ul className="items">
@@ -8621,15 +9423,18 @@ export function ItemList({ items }: { readonly items: readonly Item[] | undefine
 
 export function ConsentPanel({
   onChoose,
+  notice,
   children,
 }: {
   readonly onChoose: (next: ConsentState) => void;
+  readonly notice?: ReactNode;
   readonly children: ReactNode;
 }): ReactElement {
   return (
     <aside className="consent" aria-labelledby="privacy-title">
       <h2 id="privacy-title">Analytics privacy</h2>
       <p className="muted">{children}</p>
+      {notice}
       <div className="actions">
         <button
           className="action"
@@ -8918,7 +9723,7 @@ export function AppFlags({ values = NO_FLAG_VALUES, children }: AppFlagsProps): 
   return <FlagStoreProvider store={store}>{children}</FlagStoreProvider>;
 }
 
-=== 797 web/src/localization/de.ts
+=== 892 web/src/localization/de.ts
 export const germanCatalog = {
   navigation: {
     primary: 'Hauptnavigation',
@@ -8933,6 +9738,8 @@ export const germanCatalog = {
   },
   status: {
     unavailable: 'Der Dienst ist nicht erreichbar. Neuer Versuch um {time}.',
+    itemsFailed: 'Die Einträge konnten nicht geladen werden.',
+    retry: 'Erneut versuchen',
     crashed: 'Etwas ist schiefgelaufen',
     crashedDetail:
       'Die Seite hatte einen unerwarteten Fehler. Lade sie neu, um es erneut zu versuchen.',
@@ -8943,7 +9750,7 @@ export const germanCatalog = {
   },
 } as const;
 
-=== 695 web/src/localization/en.ts
+=== 761 web/src/localization/en.ts
 export const englishCatalog = {
   navigation: {
     primary: 'Primary',
@@ -8958,6 +9765,8 @@ export const englishCatalog = {
   },
   status: {
     unavailable: 'The service is unavailable. Retrying at {time}.',
+    itemsFailed: 'Could not load the items.',
+    retry: 'Retry',
     crashed: 'Something went wrong',
     crashedDetail: 'The page hit an unexpected error. Reload to try again.',
     reload: 'Reload',
@@ -9592,12 +10401,14 @@ export function validationAccessibilityProps({
   "include": ["src", "csp", "*.config.ts"]
 }
 
-=== 502 web/vite.config.ts
+=== 743 web/vite.config.ts
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
 import { PAYMENT_PROVIDER, policyOrigins, RUNTIME_DEFAULTS } from './csp/origins.ts';
 import { contentSecurityPolicyPlugin } from './csp/vite-plugin.ts';
+
+const FONT_FILE = /\.(?:woff2?|ttf|otf)$/iu;
 
 export default defineConfig({
   plugins: [
@@ -9609,19 +10420,23 @@ export default defineConfig({
       runtimeDefaults: RUNTIME_DEFAULTS,
     }),
   ],
+  build: {
+    // The policy blocks fonts in `data:` URLs. `undefined` keeps Vite's size limit for other assets.
+    assetsInlineLimit: (file) => (FONT_FILE.test(file) ? false : undefined),
+  },
   server: {
     port: 5173,
   },
 });
 
-=== 1007 web/vitest.config.ts
+=== 1032 web/vitest.config.ts
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
     environment: 'node',
     setupFiles: ['src/test-setup.ts'],
-    include: ['src/**/*.test.{ts,tsx}', 'csp/**/*.test.ts'],
+    include: ['src/**/*.test.{ts,tsx}', 'csp/**/*.test.ts', 'e2e/explore/*.test.ts'],
 
     coverage: {
       provider: 'v8',
@@ -9649,12 +10464,6 @@ export default defineConfig({
   },
 });
 
-=== 222 zizmor.yml
-rules:
-  # Every ad-hoc install pins an exact version (corepack@0.36.0). Global CLIs have no lockfile,
-  # so bump them together with the setup-node version.
-  adhoc-packages:
-    ignore:
-      - ci.yml
-      - native.yml
+=== 10 zizmor.yml
+rules: {}
 

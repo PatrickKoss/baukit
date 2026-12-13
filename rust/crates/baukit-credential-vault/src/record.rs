@@ -11,6 +11,7 @@ use crate::{
 };
 
 const RECORD_AAD_DOMAIN: &[u8] = b"baukit-credential-vault/record/v2\0";
+const OWNED_RECORD_AAD_DOMAIN: &[u8] = b"baukit-credential-vault/record/v2-owned\0";
 const RECORD_ID_LENGTH: usize = 16;
 
 /// A credential record sealed as one unit.
@@ -21,6 +22,9 @@ const RECORD_ID_LENGTH: usize = 16;
 /// the same scope (a different record id) fails as
 /// [`CredentialVaultError::DecryptionFailed`]. Replacing the whole record with
 /// an older one, record id included, is a rollback the storage layer must stop.
+///
+/// A record of [`CredentialCipher::seal_record_for`] also binds its owner. The record does not hold
+/// the owner, so store it next to the record and pass it to [`CredentialCipher::open_record_for`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SealedCredentials {
     /// Identifier of the credential scope the ciphertext is bound to.
@@ -49,6 +53,58 @@ impl CredentialCipher {
         scope_id: Uuid,
         secrets: &CredentialSecrets,
     ) -> Result<SealedCredentials, CredentialVaultError> {
+        self.seal_bound(None, scope_id, secrets)
+    }
+
+    /// Seals a record as [`CredentialCipher::seal_record`] does and binds it to `owner_id` as well.
+    ///
+    /// It opens only through [`CredentialCipher::open_record_for`] with the same owner. A change of
+    /// the owner in the table therefore makes the record unreadable. To move a credential to
+    /// another owner, open it for the old one and seal it again for the new one.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`CredentialCipher::seal_record`].
+    #[tracing::instrument(
+        name = "credential_vault seal_record_for",
+        skip_all,
+        err(level = "debug")
+    )]
+    pub fn seal_record_for(
+        &self,
+        owner_id: Uuid,
+        scope_id: Uuid,
+        secrets: &CredentialSecrets,
+    ) -> Result<SealedCredentials, CredentialVaultError> {
+        self.seal_bound(Some(owner_id), scope_id, secrets)
+    }
+
+    /// Opens a record of [`CredentialCipher::seal_record_for`], all fields or none.
+    ///
+    /// # Errors
+    ///
+    /// [`CredentialVaultError::DecryptionFailed`] under the same conditions as
+    /// [`CredentialCipher::open_record`], for another owner, and for a record that
+    /// [`CredentialCipher::seal_record`] sealed without one.
+    #[tracing::instrument(
+        name = "credential_vault open_record_for",
+        skip_all,
+        err(level = "debug")
+    )]
+    pub fn open_record_for(
+        &self,
+        owner_id: Uuid,
+        sealed: &SealedCredentials,
+    ) -> Result<CredentialSecrets, CredentialVaultError> {
+        self.open_bound(Some(owner_id), sealed)
+    }
+
+    fn seal_bound(
+        &self,
+        owner_id: Option<Uuid>,
+        scope_id: Uuid,
+        secrets: &CredentialSecrets,
+    ) -> Result<SealedCredentials, CredentialVaultError> {
         crate::metrics::observe(crate::metrics::Operation::Seal, || {
             if secrets.is_empty() {
                 return Err(CredentialVaultError::InvalidConfiguration);
@@ -58,7 +114,14 @@ impl CredentialCipher {
             let names: Vec<&str> = secrets.field_names().collect();
             let mut fields = BTreeMap::new();
             for (name, plaintext) in secrets.iter() {
-                let aad = record_aad(scope_id, self.active_version(), record_id, &names, name);
+                let aad = record_aad(
+                    owner_id,
+                    scope_id,
+                    self.active_version(),
+                    record_id,
+                    &names,
+                    name,
+                );
                 fields.insert(name.to_owned(), self.seal_field(key, &aad, plaintext)?);
             }
             Ok(SealedCredentials {
@@ -82,6 +145,14 @@ impl CredentialCipher {
         &self,
         sealed: &SealedCredentials,
     ) -> Result<CredentialSecrets, CredentialVaultError> {
+        self.open_bound(None, sealed)
+    }
+
+    fn open_bound(
+        &self,
+        owner_id: Option<Uuid>,
+        sealed: &SealedCredentials,
+    ) -> Result<CredentialSecrets, CredentialVaultError> {
         crate::metrics::observe(crate::metrics::Operation::Open, || {
             if sealed.fields.is_empty() {
                 return Err(CredentialVaultError::DecryptionFailed);
@@ -93,6 +164,7 @@ impl CredentialCipher {
             let mut secrets = CredentialSecrets::new();
             for (name, field) in &sealed.fields {
                 let aad = record_aad(
+                    owner_id,
                     sealed.scope_id,
                     sealed.key_version,
                     sealed.record_id,
@@ -111,14 +183,20 @@ impl CredentialCipher {
 
 /// Field names are at most 64 bytes, so a one-byte length prefix is unambiguous.
 fn record_aad(
+    owner_id: Option<Uuid>,
     scope_id: Uuid,
     version: i32,
     record_id: Uuid,
     names: &[&str],
     name: &str,
 ) -> Vec<u8> {
-    let mut value = Vec::with_capacity(RECORD_AAD_DOMAIN.len() + 64 + names.len() * 16);
-    value.extend_from_slice(RECORD_AAD_DOMAIN);
+    let mut value = Vec::with_capacity(OWNED_RECORD_AAD_DOMAIN.len() + 80 + names.len() * 16);
+    if let Some(owner_id) = owner_id {
+        value.extend_from_slice(OWNED_RECORD_AAD_DOMAIN);
+        value.extend_from_slice(owner_id.as_bytes());
+    } else {
+        value.extend_from_slice(RECORD_AAD_DOMAIN);
+    }
     value.extend_from_slice(scope_id.as_bytes());
     value.extend_from_slice(&version.to_be_bytes());
     value.extend_from_slice(record_id.as_bytes());
@@ -175,7 +253,39 @@ mod tests {
         assert!(cipher.open_record(&sealed).expect("open") == input);
     }
 
+    #[test]
+    fn a_record_of_an_owner_opens_only_for_that_owner() {
+        let cipher = cipher();
+        let (owner, stranger) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let scope = Uuid::from_u128(3);
+        let input = secrets(&[("access_token".into(), b"a".to_vec())]);
+        let sealed = cipher.seal_record_for(owner, scope, &input).expect("seal");
+        assert!(cipher.open_record_for(owner, &sealed).expect("open") == input);
+        assert!(failed(&cipher.open_record_for(stranger, &sealed)));
+        assert!(failed(&cipher.open_record(&sealed)));
+
+        let mut swapped = sealed;
+        swapped.scope_id = owner;
+        assert!(failed(&cipher.open_record_for(scope, &swapped)));
+
+        let without_owner = cipher.seal_record(scope, &input).expect("seal");
+        assert!(failed(&cipher.open_record_for(owner, &without_owner)));
+    }
+
     proptest! {
+        #[test]
+        fn two_pairs_of_owner_and_scope_never_share_associated_data(
+            first in (prop::option::of(0..3_u128), 0..3_u128),
+            second in (prop::option::of(0..3_u128), 0..3_u128),
+        ) {
+            prop_assume!(first != second);
+            let aad = |(owner, scope): (Option<u128>, u128)| {
+                let owner = owner.map(Uuid::from_u128);
+                record_aad(owner, Uuid::from_u128(scope), 1, Uuid::nil(), &["token"], "token")
+            };
+            prop_assert_ne!(aad(first), aad(second));
+        }
+
         #[test]
         fn dropping_any_field_fails(values in field_set(), index in any::<prop::sample::Index>()) {
             let cipher = cipher();

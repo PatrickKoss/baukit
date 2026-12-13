@@ -1,4 +1,9 @@
-export { SECURITY_HEADERS } from './headers.js';
+export {
+  isSignInCallback,
+  SECURITY_HEADERS,
+  securityHeaders,
+  type SecurityHeaderOptions,
+} from './headers.js';
 export {
   assertProductionOrigins,
   clerkFrontendApiOrigin,

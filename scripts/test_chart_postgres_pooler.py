@@ -3,6 +3,8 @@ from __future__ import annotations
 import unittest
 
 from test_chart_canary import RELEASE, find, render
+from test_chart_secret_volumes import ALL_OPTIONS
+from test_chart_secret_volumes import render as render_result
 
 SHARED = (
     "backing.postgres.mode=shared",
@@ -11,14 +13,53 @@ SHARED = (
     "product=shop",
 )
 DIRECT = (*SHARED, "backing.postgres.shared.directUrlSecretRef.name=shop-db-direct")
+PASSWORD_SECRET = "backing.postgres.passwordSecretRef.name=platform-db-shop-owner"
+CERTIFICATE = "backing.postgres.shared.clientCertificateSecretRef.name=platform-db-shop-direct"
+PROCESSES = [("Deployment", "api"), ("Deployment", "worker"), ("Job", "migrate")]
 URL = "SHOP__DATABASE__URL"
+POOL = "SHOP__DATABASE__MAX_CONNECTIONS"
 POOLER = {"cnpg.io/poolerName": "postgres-cluster-pooler-rw"}
 
 
-def database_env(docs: list[dict], kind: str, process: str) -> list[dict]:
+def database_secret(docs: list[dict], kind: str, process: str) -> list[dict]:
     [workload] = find(docs, kind, f"{RELEASE}-baukit-app-{process}")
-    container = workload["spec"]["template"]["spec"]["containers"][0]
-    return [entry for entry in container.get("env", []) if entry["name"] == URL]
+    return [
+        {"name": source["secret"]["name"], "key": item["key"]}
+        for volume in workload["spec"]["template"]["spec"]["volumes"]
+        for source in volume.get("projected", {}).get("sources", [])
+        for item in source["secret"].get("items", [])
+        if item["path"] == URL
+    ]
+
+
+def login(docs: list[dict], kind: str, process: str) -> tuple[str | None, dict[str, str]]:
+    """The login method of a process, and the Secret and key behind each of its login files."""
+    [workload] = find(docs, kind, f"{RELEASE}-baukit-app-{process}")
+    spec = workload["spec"]["template"]["spec"]
+    env = {entry["name"]: entry.get("value") for entry in spec["containers"][0]["env"]}
+    prefix = "SHOP__DATABASE__CREDENTIALS__"
+    files = {
+        item["path"].removeprefix(prefix): f"{source['secret']['name']}/{item['key']}"
+        for volume in spec["volumes"]
+        for source in volume.get("projected", {}).get("sources", [])
+        for item in source.get("secret", {}).get("items", [])
+        if item["path"].startswith(prefix)
+    }
+    return env.get(f"{prefix}METHOD"), files
+
+
+def pools(docs: list[dict]) -> dict[str, list[str]]:
+    """Every value of the pool size that a process gets through its environment."""
+    return {
+        process: [
+            entry["value"]
+            for entry in find(docs, kind, f"{RELEASE}-baukit-app-{process}")[0]["spec"]["template"][
+                "spec"
+            ]["containers"][0]["env"]
+            if entry["name"] == POOL
+        ]
+        for kind, process in PROCESSES
+    }
 
 
 def pod_selectors(docs: list[dict], process: str) -> list[dict]:
@@ -35,21 +76,152 @@ class SharedPostgresSplitTest(unittest.TestCase):
         docs = render(*SHARED)
         for kind, process in [("Deployment", "api"), ("Deployment", "worker"), ("Job", "migrate")]:
             with self.subTest(process=process):
-                self.assertEqual(database_env(docs, kind, process), [])
+                self.assertEqual(database_secret(docs, kind, process), [])
                 self.assertIn(POOLER, pod_selectors(docs, process))
 
     def test_direct_url_moves_worker_and_migrations_off_the_pooler(self) -> None:
         docs = render(*DIRECT)
-        expected = [
-            {"name": URL, "valueFrom": {"secretKeyRef": {"name": "shop-db-direct", "key": "uri"}}}
-        ]
+        expected = [{"name": "shop-db-direct", "key": "uri"}]
         for kind, process in [("Deployment", "worker"), ("Job", "migrate")]:
             with self.subTest(process=process):
-                self.assertEqual(database_env(docs, kind, process), expected)
+                self.assertEqual(database_secret(docs, kind, process), expected)
                 self.assertNotIn(POOLER, pod_selectors(docs, process))
                 self.assertIn({"cnpg.io/cluster": "postgres-cluster"}, pod_selectors(docs, process))
-        self.assertEqual(database_env(docs, "Deployment", "api"), [])
+        self.assertEqual(database_secret(docs, "Deployment", "api"), [])
         self.assertIn(POOLER, pod_selectors(docs, "api"))
+
+    def test_only_a_worker_with_a_direct_connection_gets_a_smaller_pool(self) -> None:
+        self.assertEqual(pools(render(*DIRECT)), {"api": [], "worker": ["5"], "migrate": []})
+        for settings in (
+            SHARED,
+            (*SHARED, "backing.postgres.mode="),
+            (*DIRECT, "backing.postgres.mode=dedicated"),
+        ):
+            with self.subTest(settings=settings):
+                self.assertEqual(pools(render(*settings))["worker"], [])
+
+    def test_a_pool_that_the_product_sets_wins_over_the_default(self) -> None:
+        everywhere = pools(render(*DIRECT, "config.overrides.DATABASE__MAX_CONNECTIONS=8"))
+        self.assertEqual(everywhere, {"api": ["8"], "worker": ["8"], "migrate": ["8"]})
+        own = (f"worker.env[0].name={POOL}", "worker.env[0].value=3")
+        self.assertEqual(pools(render(*DIRECT, *own))["worker"], [3])
+
+    def test_password_secret_reaches_every_process_as_files(self) -> None:
+        docs = render(*SHARED, PASSWORD_SECRET)
+        for kind, process in PROCESSES:
+            with self.subTest(process=process):
+                [workload] = find(docs, kind, f"{RELEASE}-baukit-app-{process}")
+                spec = workload["spec"]["template"]["spec"]
+                [container] = spec["containers"]
+                env = {entry["name"]: entry.get("value") for entry in container["env"]}
+                self.assertEqual(env["SHOP__DATABASE__CREDENTIALS__METHOD"], "password")
+                [mount] = [
+                    mount
+                    for mount in container["volumeMounts"]
+                    if mount["mountPath"] == env["SHOP_SECRETS_DIR"]
+                ]
+                [volume] = [v for v in spec["volumes"] if v["name"] == mount["name"]]
+                login = [
+                    item
+                    for source in volume["projected"]["sources"]
+                    if source["secret"]["name"] == "platform-db-shop-owner"
+                    for item in source["secret"]["items"]
+                ]
+                self.assertEqual(
+                    login,
+                    [
+                        {"key": "username", "path": "SHOP__DATABASE__CREDENTIALS__USERNAME"},
+                        {"key": "password", "path": "SHOP__DATABASE__CREDENTIALS__PASSWORD"},
+                    ],
+                )
+
+    def test_the_kubelet_reads_username_and_password_from_one_version_of_the_secret(self) -> None:
+        for docs in (render(*SHARED, PASSWORD_SECRET), render(*DIRECT, PASSWORD_SECRET)):
+            for kind, process in PROCESSES:
+                [workload] = find(docs, kind, f"{RELEASE}-baukit-app-{process}")
+                names = [
+                    source["secret"]["name"]
+                    for volume in workload["spec"]["template"]["spec"]["volumes"]
+                    for source in volume.get("projected", {}).get("sources", [])
+                    if "secret" in source
+                ]
+                with self.subTest(process=process, sources=names):
+                    self.assertEqual(names.count("platform-db-shop-owner"), 1)
+
+    def test_the_volume_names_the_password_secret_for_the_kubelet_event(self) -> None:
+        for secret, volume in [
+            ("platform-db-shop-owner", "baukit-secrets-platform-db-shop-owner"),
+            ("db.login", "baukit-secrets-db-login"),
+            ("a" * 47 + "-" + "b" * 60, "baukit-secrets-" + "a" * 47),
+        ]:
+            with self.subTest(secret=secret):
+                docs = render(*SHARED, f"backing.postgres.passwordSecretRef.name={secret}")
+                [api] = find(docs, "Deployment", f"{RELEASE}-baukit-app-api")
+                names = [v["name"] for v in api["spec"]["template"]["spec"]["volumes"]]
+                self.assertIn(volume, names)
+
+    def test_a_process_that_cannot_follow_the_password_does_not_render(self) -> None:
+        for setting, reason in [
+            ("config.secretDelivery=env", "needs config.secretDelivery files"),
+            ("backing.postgres.mode=dedicated", "needs mode shared or empty"),
+        ]:
+            with self.subTest(setting=setting):
+                result = render_result(ALL_OPTIONS, PASSWORD_SECRET, setting)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(reason, result.stderr)
+
+    def test_the_certificate_replaces_the_password_only_on_direct_connections(self) -> None:
+        certificate = (
+            "client_certificate",
+            {
+                "USERNAME": "platform-db-shop-direct/username",
+                "CERT": "platform-db-shop-direct/tls.crt",
+                "KEY": "platform-db-shop-direct/tls.key",
+            },
+        )
+        password = (
+            "password",
+            {
+                "USERNAME": "platform-db-shop-owner/username",
+                "PASSWORD": "platform-db-shop-owner/password",
+            },
+        )
+        seed = ("seed.enabled=true", "deploymentEnvironment=local")
+        for settings, api in [
+            ((*DIRECT, *seed, PASSWORD_SECRET, CERTIFICATE), password),
+            ((*DIRECT, *seed, CERTIFICATE), (None, {})),
+        ]:
+            docs = render(*settings)
+            self.assertEqual(login(docs, "Deployment", "api"), api)
+            for kind, process in [("Deployment", "worker"), ("Job", "migrate"), ("Job", "seed")]:
+                with self.subTest(process=process, api=api[0]):
+                    self.assertEqual(login(docs, kind, process), certificate)
+                    [workload] = find(docs, kind, f"{RELEASE}-baukit-app-{process}")
+                    volumes = workload["spec"]["template"]["spec"]["volumes"]
+                    self.assertIn(
+                        "baukit-secrets-platform-db-shop-direct", [v["name"] for v in volumes]
+                    )
+
+    def test_without_a_certificate_the_direct_processes_keep_the_password(self) -> None:
+        docs = render(*DIRECT, PASSWORD_SECRET)
+        api = login(docs, "Deployment", "api")
+        self.assertEqual(api[0], "password")
+        self.assertEqual(login(docs, "Deployment", "worker"), api)
+        self.assertEqual(login(docs, "Job", "migrate"), api)
+
+    def test_a_certificate_that_no_process_could_use_does_not_render(self) -> None:
+        for settings, reason in [
+            (SHARED, "needs mode shared and directUrlSecretRef"),
+            (
+                (*DIRECT, "backing.postgres.mode=dedicated"),
+                "needs mode shared and directUrlSecretRef",
+            ),
+            ((*DIRECT, "config.secretDelivery=env"), "needs config.secretDelivery files"),
+        ]:
+            with self.subTest(reason=reason):
+                result = render_result(ALL_OPTIONS, CERTIFICATE, *settings)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(reason, result.stderr)
 
 
 if __name__ == "__main__":

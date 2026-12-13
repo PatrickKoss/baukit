@@ -1,0 +1,36 @@
+id: rust-email-claim-unverified
+valid:
+  - |
+    fn verified_email(principal: &Principal) -> Option<&str> {
+        let verified = principal.profile_claim("email_verified").and_then(ProfileClaim::as_bool);
+        principal.profile_claim("email").filter(|_| verified == Some(true))?.as_str()
+    }
+  - |
+    fn display_name(principal: &Principal) -> Option<&str> {
+        principal.profile_claim("name").and_then(ProfileClaim::as_str)
+    }
+  - |
+    fn token(issuer: &Issuer) -> String {
+        issuer.mint(&claims().claim("email", "ada@example.test"))
+    }
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn copies_the_selected_claims() {
+            assert!(principal().profile_claim("email").is_some());
+        }
+    }
+invalid:
+  - |
+    fn email(principal: &Principal) -> Option<&str> {
+        principal.profile_claim("email").and_then(ProfileClaim::as_str)
+    }
+  - |
+    fn email(principal: &Principal) -> Option<&ProfileClaim> {
+        principal.profile_claims().get("email")
+    }
+  - |
+    fn profile(claims: &BTreeMap<String, ProfileClaim>) -> Profile {
+        let claim = |name| claims.get(name).and_then(ProfileClaim::as_str);
+        Profile::new(claim("name"), claim("email"))
+    }

@@ -15,6 +15,24 @@ valid:
   - |
     #[cfg(test)]
     mod tests { fn f() -> jiff::Timestamp { jiff::Timestamp::now() } }
+  - |
+    use std::time::{Duration, Instant as StdInstant};
+    use tokio::time::Instant;
+    fn f() -> Instant { Instant::now() }
+  - |
+    use tokio::time;
+    fn f() -> time::Instant { time::Instant::now() }
+  - |
+    use std::{time::Duration, sync::Arc};
+    use tokio::time::Instant as Moment;
+    fn f() -> Moment { Moment::now() }
+  - |
+    use std::{time::Duration};
+    use tokio::{time::{Instant}};
+    fn f() { tracing::info!(at = ?Instant::now()); }
+  - |
+    use rand::{Rng, seq::{rng}};
+    fn f() -> u8 { rng() }
 invalid:
   - |
     fn f() -> jiff::Timestamp { jiff::Timestamp::now() }
@@ -54,3 +72,33 @@ invalid:
   - |
     use std::time::Instant;
     fn f() { tracing::info!(at = ?Instant::now()); }
+  - |
+    use std::{time::{Duration, Instant as Moment}};
+    fn f() -> Moment { Moment::now() }
+  - |
+    use std::time;
+    fn f() -> time::Instant { time::Instant::now() }
+  - |
+    use std::{sync::Arc, time as clock};
+    fn f() -> clock::Instant { clock::Instant::now() }
+  - |
+    use {std::time::Instant};
+    fn f() -> Instant { Instant::now() }
+  - |
+    use std::{time::{SystemTime as Wall}};
+    fn f() -> Wall { Wall::now() }
+  - |
+    use chrono::{DateTime, Utc as Zulu};
+    fn f() -> DateTime<Zulu> { Zulu::now() }
+  - |
+    use rand::{Rng, rng as generator};
+    fn f() -> u64 { generator().random() }
+  - |
+    use {rand::thread_rng as generator};
+    fn f() -> u64 { generator().next_u64() }
+  - |
+    use rand as random;
+    fn f() -> u64 { random::rng().next_u64() }
+  - |
+    use std::time::{Instant as Moment};
+    fn f() { tracing::info!(at = ?Moment::now()); }

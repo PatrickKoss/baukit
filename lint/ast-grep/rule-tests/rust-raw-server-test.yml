@@ -10,6 +10,15 @@ valid:
   - |
     #[cfg(test)]
     mod tests { async fn f() { axum::serve(listener, app).await; } }
+  - |
+    use axum::{extract::{State, serve}};
+    async fn f() { serve(listener, app).await; }
+  - |
+    use axum::{serve as run};
+    async fn f() { serve(listener, app).await; }
+  - |
+    use axum as web;
+    fn f() { let app = web::Router::new(); }
 invalid:
   - |
     async fn f() { axum::serve(listener, app).await; }
@@ -22,3 +31,15 @@ invalid:
     fn f() { let service = app.into_make_service(); }
   - |
     fn f() { let service = app.into_make_service_with_connect_info::<SocketAddr>(); }
+  - |
+    use {axum::serve, std::sync::Arc};
+    async fn f() { serve(listener, app).await; }
+  - |
+    use axum::{Router, serve as run};
+    async fn f() { run(listener, app).await; }
+  - |
+    use axum as web;
+    async fn f() { web::serve(listener, app).await; }
+  - |
+    use axum::{self as web, Router};
+    async fn f() { web::serve(listener, app).await; }

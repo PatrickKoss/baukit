@@ -1,0 +1,91 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+# A third login for components/tenant-database that proves itself with a client certificate, for the
+# processes that connect to PostgreSQL directly. Use it next to that component; see README.md.
+resources:
+  - role.yaml
+  - credentials.yaml
+replacements:
+  - source:
+      kind: ConfigMap
+      name: baukit-tenant-database
+      fieldPath: data.namespace
+    targets:
+      - select:
+          kind: DatabaseRole
+          name: product-direct
+        fieldPaths:
+          - metadata.annotations.[baukit.dev/credentials-namespace]
+      - select:
+          namespace: product
+        fieldPaths:
+          - metadata.namespace
+  - source:
+      kind: ConfigMap
+      name: baukit-tenant-database
+      fieldPath: data.database
+    targets:
+      - select:
+          kind: DatabaseRole
+          name: product-direct
+        fieldPaths:
+          - spec.inRoles.1
+      - select:
+          kind: DatabaseRole
+          name: product-direct
+        fieldPaths:
+          - spec.name
+        options:
+          delimiter: _
+          index: 0
+  - source:
+      kind: ConfigMap
+      name: baukit-tenant-database
+      fieldPath: data.name
+    targets:
+      - select:
+          kind: Role
+          name: product-direct-certificate
+        fieldPaths:
+          - rules.0.resourceNames.0
+        options:
+          delimiter: "-"
+          index: 0
+      - select:
+          kind: Role
+          name: platform-db-product-direct
+        fieldPaths:
+          - rules.0.resourceNames.0
+        options:
+          delimiter: "-"
+          index: 2
+      - select:
+          kind: RoleBinding
+          name: product-direct-certificate
+        fieldPaths:
+          - roleRef.name
+        options:
+          delimiter: "-"
+          index: 0
+      - select:
+          kind: RoleBinding
+          name: platform-db-product-direct
+        fieldPaths:
+          - roleRef.name
+        options:
+          delimiter: "-"
+          index: 2
+      - select:
+          name: ^product-direct.*$
+        fieldPaths:
+          - metadata.name
+        options:
+          delimiter: "-"
+          index: 0
+      - select:
+          name: ^platform-db-product-direct$
+        fieldPaths:
+          - metadata.name
+        options:
+          delimiter: "-"
+          index: 2

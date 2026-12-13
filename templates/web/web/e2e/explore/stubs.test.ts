@@ -1,0 +1,51 @@
+import { describe, expect, it } from 'vitest';
+
+import { qaConfig } from '../qa.config.ts';
+import { EXPLORE_STUBS, findStub, stubsInMatchOrder } from './stubs.ts';
+
+const ORIGIN = 'http://localhost:4173';
+
+describe('findStub', () => {
+  it.each([
+    ['**/items', '/items', true],
+    ['**/items', '/v1/items', true],
+    ['**/items', '/items/7', false],
+    ['**/items', '/items?limit=2', false],
+    ['**/items*', '/items?limit=2', true],
+    ['**/items/*', '/items/7', true],
+    ['**/items/*', '/items/7/notes', false],
+    ['**/{me,items}', '/me', true],
+    ['**/{me,items}', '/you', false],
+    ['**/a.json', '/axjson', false],
+  ])('matches %s against %s like page.route does: %s', (url, path, matches) => {
+    const stub = { url, status: 200, body: {} };
+
+    expect(findStub(ORIGIN + path, [stub])).toBe(matches ? stub : undefined);
+  });
+});
+
+describe('stubsInMatchOrder', () => {
+  const answer = (url: string, body: string) => ({ url, status: 200, body });
+  const stubs = stubsInMatchOrder({
+    apiStubs: [answer('**/items', 'first'), answer('**/items', 'last')],
+    routes: [{ apiStubs: [answer('**/items', 'route')] }, {}],
+    routeStates: [{ apiStubs: [answer('**/items/missing', 'route state')] }],
+    overlays: [],
+    submits: [],
+  });
+
+  it.each([
+    ['/items', 'last'],
+    ['/items/missing', 'route state'],
+  ])('answers %s with the %s stub', (path, body) => {
+    expect(findStub(ORIGIN + path, stubs)?.body).toBe(body);
+  });
+});
+
+describe('EXPLORE_STUBS', () => {
+  it('answers every stubbed path of the browser specs', () => {
+    const paths = qaConfig.apiStubs.map(({ url }) => url.replace('**', ORIGIN).replace('*', 'x'));
+
+    expect(paths.filter((path) => findStub(path, EXPLORE_STUBS) === undefined)).toEqual([]);
+  });
+});

@@ -11,6 +11,7 @@
     "react-native-web": "~0.21.0",
     "@expo/metro-runtime": "~57.0.18",
     "react-native": "0.86.3",
+    "expo-build-properties": "~57.0.23",
     "expo-constants": "~57.0.24",
     "expo-crypto": "~57.0.4",
     "expo-linking": "~57.0.14",

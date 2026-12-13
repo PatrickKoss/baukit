@@ -23,5 +23,5 @@ results:
   policy: validate-jobs
   kind: Job
   resources:
-  - db-1-initdb
+  - db-1-major-upgrade
   result: fail

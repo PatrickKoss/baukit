@@ -7,8 +7,14 @@ valid:
   - |
     #[cfg(test)]
     mod tests { fn f() -> &'static str { Box::leak(s.into_boxed_str()) } }
+  - |
+    use crate::Bucket as Boxed;
+    fn f() { Boxed::leak(value); }
 invalid:
   - |
     fn f(s: String) -> &'static str { Box::leak(s.into_boxed_str()) }
   - |
     fn f() -> &'static mut u8 { std::boxed::Box::leak(Box::new(1)) }
+  - |
+    use std::{boxed::{Box as Boxed}};
+    fn f() { let s: &'static str = Boxed::leak(value); }

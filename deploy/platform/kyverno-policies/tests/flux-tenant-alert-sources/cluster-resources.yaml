@@ -5,6 +5,7 @@ metadata:
 spec:
   crds:
     - crds/alert.yaml
+    - crds/receiver.yaml
   resources:
     - apiVersion: v1
       kind: Namespace

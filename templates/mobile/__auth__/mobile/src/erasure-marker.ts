@@ -12,7 +12,9 @@ async function markerKey(subject: string): Promise<string> {
 /** Survives a crash between the server erase and the local wipe; the lifecycle finishes the wipe. */
 export const profileErasureMarker: ProfileErasureMarkerStore = {
   mark: async (subject) => {
-    await SecureStore.setItemAsync(await markerKey(subject), '1');
+    await SecureStore.setItemAsync(await markerKey(subject), '1', {
+      keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+    });
   },
   isMarked: async (subject) => (await SecureStore.getItemAsync(await markerKey(subject))) !== null,
   clear: async (subject) => {

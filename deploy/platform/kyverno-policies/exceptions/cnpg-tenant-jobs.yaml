@@ -7,10 +7,11 @@ metadata:
     app.kubernetes.io/part-of: baukit-platform
   annotations:
     baukit.dev/reason: >-
-      CloudNativePG 1.30.2 builds its initdb, join, import and recovery Jobs (pkg/specs/jobs.go) with
-      a JobSpec that holds only the pod template, and the Cluster spec has no field for
-      ttlSecondsAfterFinished, backoffLimit or activeDeadlineSeconds. The operator deletes the Jobs
-      itself once the instance is up. Only Jobs the operator creates for a Cluster it owns qualify.
+      CloudNativePG 1.31.0 upgrades a Cluster to a new PostgreSQL major with a Job
+      (pkg/reconciler/majorupgrade/job.go) that sets backoffLimit 0 but no ttlSecondsAfterFinished,
+      and the Cluster spec has no field for one. The operator deletes the Job itself after the
+      upgrade. It creates no other Job, as instances bootstrap in an init container. Only the
+      major-upgrade Job the operator creates for a Cluster it owns qualifies.
       The background scan evaluates with an empty username, which the API server never
       sends to admission (an unauthenticated caller is system:anonymous), so there the operator's
       ownerReferences and labels stand in for the user check that admission already enforced.
@@ -23,7 +24,7 @@ spec:
       expression: >-
         object.kind == "Job" &&
         object.metadata.?labels[?"cnpg.io/cluster"].orValue("") != "" &&
-        object.metadata.?labels[?"cnpg.io/jobRole"].orValue("") != "" &&
+        object.metadata.?labels[?"cnpg.io/jobRole"].orValue("") == "major-upgrade" &&
         (string(request.?userInfo.?username.orValue("")) == "system:serviceaccount:cnpg-system:cloudnative-pg" || string(request.?userInfo.?username.orValue("")) == "") &&
         object.metadata.?ownerReferences.orValue([]).exists(o,
           o.kind == "Cluster" && o.apiVersion == "postgresql.cnpg.io/v1" &&

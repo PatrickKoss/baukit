@@ -99,7 +99,7 @@ A product with the web component deploys its web app next to the API, from one i
 
 `POSTHOG_HOST`, `MEDIA_ORIGIN` and `SUITE_HUB_API_URL` are optional and left out. Add them to `web.runtime` when the app uses them. Replace each `REPLACE_ME` with the vendor value of that environment. The chart refuses to render without `API_URL`, and the image exits at start on a missing or invalid value, so a bad value stops the rollout.
 
-The API trusts the web origin of its own environment. OIDC products sign in through the API's browser session routes, so each overlay sets the chart's `browserSession` values to the web host: the CORS origin with credentials, the return URL the API accepts after sign-in and logout, and the API's public origin. Both overlays list `backing/redis-dedicated`, because browser sessions need the shared rate-limit store, and `runtime-secret.enc.yaml` carries a second Secret, `<app>-browser-session`, with the keyring for stored refresh tokens. The session cookie is `__Host-<app>-session` with `SameSite=Strict` and no `Domain`. The web host and the API host both sit under `<domain>` and share its registrable domain, so the browser counts the web app's calls to the API as same-site and sends that cookie without a `Domain` attribute. The testing overlay of Clerk and WorkOS products has the same session setup. Their production overlay, and both overlays of products without auth, get only `HTTP__CORS_ALLOWED_ORIGINS` in `config.overrides`, because the API sets no cookie there.
+The API trusts the web origin of its own environment. OIDC products sign in through the API's browser session routes, so each overlay sets the chart's `browserSession` values to the web host: the CORS origin with credentials, the return URL the API accepts after sign-in and logout, and the API's public origin. Both overlays list `backing/redis-dedicated`, because browser sessions need the shared rate-limit store, and `runtime-secret.enc.yaml` carries a second Secret, `<app>-data-keys`, with the root key that wraps the data keys in PostgreSQL. Every product with sign-in has it, also without a web app. The session cookie is `__Host-<app>-session` with `SameSite=Strict` and no `Domain`. The web host and the API host both sit under `<domain>` and share its registrable domain, so the browser counts the web app's calls to the API as same-site and sends that cookie without a `Domain` attribute. The testing overlay of Clerk and WorkOS products has the same session setup. Their production overlay, and both overlays of products without auth, get only `HTTP__CORS_ALLOWED_ORIGINS` in `config.overrides`, because the API sets no cookie there.
 
 In production, the Clerk and WorkOS web images sign in with the vendor, so `<APP>__AUTH__ISSUER` holds `REPLACE_ME`, and WorkOS adds `<APP>__AUTH__CLIENT_ID` the same way. The Clerk overlay also sets `AUTH__AUTHORIZED_PARTIES` to the web origin, the `azp` the API accepts. A product without a web app keeps the issuer placeholders in testing too.
 
@@ -129,10 +129,16 @@ Locking and expand, migrate, contract ordering stay the application's job. See [
 
 ## Secrets with SOPS
 
-New products set `config.secretDelivery: files`, so the chart mounts these Secrets as files and
-`baukit-config` reads them. Name every key like the environment variable it replaces, for example
+The chart mounts these Secrets as files by default, and `baukit-config` reads them. The API and the
+worker read the files again every 10 seconds. A changed admin token, platform receiver secret, OAuth
+client secret, root key of the data keys, database login or rate-limit Redis login works without a
+restart once the kubelet has updated the volume. [backend.md](backend.md#log-in-to-postgresql) describes
+the database login. Name every key like the environment variable it replaces, for example
 `NOTES__DATABASE__URL`. The "Runtime contract" section of `deploy/chart/baukit-app/README.md` lists
-what to check before you switch an existing product.
+who still needs `config.secretDelivery: env`, and how to mount a ServiceAccount token for an identity
+provider with `serviceAccount.projectedToken`. "ServiceAccount tokens as client assertions" in
+`deploy/platform/keycloak/README.md` has the Keycloak side. [The auth guide](auth.md#authenticate-to-the-provider-and-rotate-the-credential)
+has the steps to rotate a provider credential.
 
 The `*.enc.yaml` files under `deploy/gitops/` start as plaintext placeholders. Put the tenant's age recipients into `deploy/gitops/.sops.yaml`, fill in the values, and encrypt each file in place:
 

@@ -25,11 +25,13 @@ const mockStoreConstructed = jest.fn();
 const mockDeleteDatabase = jest.fn<Promise<void>, [string]>().mockResolvedValue(undefined);
 
 jest.mock('expo-secure-store', () => ({
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'device-only',
   getItemAsync: (key: string) => {
     mockValidateSecureStoreKey(key);
     return Promise.resolve(mockSecureStore.get(key) ?? null);
   },
-  setItemAsync: (key: string, value: string) => {
+  setItemAsync: (key: string, value: string, options?: { keychainAccessible?: string }) => {
+    if (options?.keychainAccessible !== 'device-only') throw new Error('Item leaves the device');
     mockValidateSecureStoreKey(key);
     if (value.length > 2048) throw new Error('SecureStore item too large');
     mockSecureStore.set(key, value);

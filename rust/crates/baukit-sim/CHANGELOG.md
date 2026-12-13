@@ -4,6 +4,13 @@ All notable changes to `baukit-sim` are documented here.
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-13
+
+### Added
+
+- The KeyRotation simulation runs the key rotation loop of `baukit-credential-vault` with two instances,
+  paused writers and crashes.
+
 ## [0.44.0] - 2026-12-12
 
 ### Changed

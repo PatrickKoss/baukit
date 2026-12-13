@@ -8,7 +8,6 @@ ts-max-lines = 500
 [file_size.allowlist]
 "rust/crates/baukit-suite/src/adapters/http.rs" = 1033
 "rust/crates/baukit-test/src/data_subject_conformance.rs" = 1025
-"rust/crates/baukit-test/src/jwt.rs" = 1031
 "typescript/packages/auth-node/src/device-flow.ts" = 524
 "typescript/packages/auth-web/src/silent-token-broker.ts" = 543
 "typescript/packages/data-contracts/src/durable-draft.ts" = 502
@@ -49,3 +48,13 @@ runbook-rules = ["deploy/observability-platform/loki-rules"]
 # The count may only go down.
 [mutants]
 max-excludes = 0
+
+# Tables without an owner column. `rust-sql-unscoped-by-id` skips queries on them.
+[patterns.global-tables]
+job_outbox = "Only the worker asks about a job, with the id from the lease it holds."
+suite_links = "The caller proves the link by a signature made with the secret in the row, or holds its id from a delivery job."
+
+# Manifests that pass secrets through the environment. `baukit check security` reports every other one.
+[security.env-secrets]
+"deploy/platform/cnpg/plugin-barman-cloud-v0.16.0.yaml" = "The plugin's release manifest, unchanged. The Secret holds the name of an image."
+"deploy/platform/posthog/dependencies.yaml" = "The cluster config of ClickHouse reads its password with `from_env`."

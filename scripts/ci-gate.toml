@@ -163,6 +163,11 @@ release_only = ["models-inductive", "runbook-queries", "platform-e2e", "native-a
 full = 30
 affected = 15
 
+# mutants and ts-mutants, build included, until a full run has stored a timing.
+[quality.mutants_budget_seconds]
+first_run = 300
+later = 60
+
 # Lanes over budget print a warning; enforce = true makes them fail the gate.
 [quality.lane_budget_seconds]
 full = 600
@@ -223,6 +228,7 @@ migrations = 30
 "deploy/media-grants/njs/package.json" = ["ts"]
 # Template manifests land in generated products, like the rest of templates/**.
 "templates/**/package.json" = ["cli", "fixtures", "native-android"]
+"templates/**/package-lock.json" = ["cli", "fixtures", "native-android"]
 "templates/**/pnpm-workspace.yaml" = ["cli", "fixtures", "native-android"]
 # Only scripts-tests (test_renovate_preset.py) reads the Renovate configs.
 "renovate*.json" = []
@@ -272,14 +278,17 @@ migrations = 30
 "rust/crates/baukit-auth/src/browser_session/**" = ["models", "model-traces"]
 "rust/crates/baukit-suite/**" = ["models", "model-traces"]
 "rust/crates/baukit-erasure/**" = ["models", "model-traces"]
-# baukit-sim's trace tests write JobLease, ErasureSaga and SyncPull traces that model-traces checks.
+"rust/crates/baukit-credential-vault/**" = ["models", "model-traces"]
+# baukit-sim's trace tests write JobLease, ErasureSaga, SyncPull and KeyRotation traces that model-traces checks.
 "rust/crates/baukit-sim/**" = ["model-traces"]
 "typescript/packages/data-contracts/**" = ["models", "model-traces"]
 "typescript/packages/trace-validation/**" = ["model-traces"]
-# rust/crates/baukit-sim/tests/job_lease.rs and erasure_saga.rs include_str! their golden traces.
+# rust/crates/baukit-sim/tests/job_lease.rs, erasure_saga.rs and key_rotation.rs include_str! their golden traces.
 "models/JobLease/traces/sim_seed4.ndjson" = ["models", "models-inductive", "model-traces", "cli", "fixtures", "native-android", "rust", "proof-mutants"]
 "models/ErasureSaga/traces/sim_seed22.ndjson" = ["models", "models-inductive", "model-traces", "cli", "fixtures", "native-android", "rust", "proof-mutants"]
 "models/ErasureSaga/traces/sim_seed47.ndjson" = ["models", "models-inductive", "model-traces", "cli", "fixtures", "native-android", "rust", "proof-mutants"]
+"models/KeyRotation/traces/sim_seed7.ndjson" = ["models", "models-inductive", "model-traces", "cli", "fixtures", "native-android", "rust", "proof-mutants"]
+"models/KeyRotation/traces/sim_seed150.ndjson" = ["models", "models-inductive", "model-traces", "cli", "fixtures", "native-android", "rust", "proof-mutants"]
 "scripts/trace_to_tla.py" = ["model-traces", "cli", "fixtures", "native-android"]
 "scripts/regenerate-vectors.py" = ["vectors"]
 # twin-diff runs Rust kernels and their TypeScript twins on the same seeded inputs. It builds the
@@ -299,6 +308,8 @@ migrations = 30
 "templates/backend/**/openapi.json" = ["rust", "model-traces", "proof-mutants", "openapi-breaking"]
 "scripts/openapi-breaking.sh" = ["openapi-breaking"]
 "scripts/schemathesis-nightly.sh" = []
+"scripts/schemathesis/**" = []
+"scripts/ui-explore-nightly.sh" = []
 # rust/crates/baukit-egress/tests/host_allowlist.rs include_str!s the EU egress profile.
 "docs/guide/tr-03161.md" = ["rust", "model-traces", "proof-mutants"]
 "agent-skills/**" = ["cli", "fixtures"]
@@ -334,6 +345,9 @@ migrations = 30
 "scripts/affected-fixture-gate.sh" = ["affected-fixture"]
 "scripts/mcp-remote-smoke.py" = ["fixtures"]
 "scripts/expo-android-conformance.sh" = ["expo-sqlite", "expo-notifications"]
+"scripts/expo-conformance.sh" = ["expo-sqlite", "expo-notifications"]
+# Only the iOS jobs of ci.yml run it, on a hosted Mac.
+"scripts/expo-ios-conformance.sh" = []
 "scripts/check_docs_links.py" = ["docs-links"]
 # Runbook triage blocks and the alerts they answer; matching globs add up with docs/** and deploy/**.
 "docs/runbooks/**" = ["runbook-queries"]

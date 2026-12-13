@@ -8,7 +8,7 @@ use axum::{
     http::{HeaderMap, Method, Request, StatusCode, header},
 };
 {% if context.auth_enabled %}use baukit_auth::{AuthState, IdentityVerifier, OidcConfig, OidcVerifier, ProviderVerifier};
-{% endif %}{% if context.platform %}use baukit_config::{BaukitConfig, RateLimitScopeConfig, Secret};
+{% endif %}{% if context.platform %}use baukit_config::{BaukitConfig, LiveSecret, RateLimitScopeConfig, Secret};
 {% else %}use baukit_config::{BaukitConfig, RateLimitScopeConfig};
 {% endif %}use baukit_ratelimit::{InMemoryRateLimitStore, SharedRateLimitStore};
 use serde_json::Value;
@@ -92,12 +92,14 @@ pub fn config(quota: &Quota) -> BaukitConfig<ProductConfig> {
     config.product.platform.jwks_url = Some(format!("{HUB}/keys"));
     "composed_fixture".clone_into(&mut config.product.platform.product_id);
     "identity_hub".clone_into(&mut config.product.platform.source_app);
-    config.product.platform.receiver_secret =
-        Some(Secret::new("composed-receiver-secret".to_owned()));
+    config.product.platform.receiver_secret = Some(LiveSecret::fixed(Secret::new(
+        "composed-receiver-secret".to_owned(),
+    )));
     config.product.platform_hub.ticket_url = Some(format!("{HUB}/tickets"));
 {% if not context.auth_enabled %}    config.product.platform_hub.api_url = Some(HUB.to_owned());
-{% endif %}    config.product.platform_hub.service_token =
-        Some(Secret::new("composed-service-token".to_owned()));
+{% endif %}    config.product.platform_hub.service_token = Some(LiveSecret::fixed(Secret::new(
+        "composed-service-token".to_owned(),
+    )));
 {% endif %}    config
 }
 {% if context.auth_enabled %}
@@ -139,6 +141,11 @@ pub async fn compose_with<V: IdentityVerifier>(
     };
     let items = crate::ports::sim_item_service(Arc::new(InMemoryItemRepository::new()));
     let deps = ApiDependencies {
+        session_keys: {{ context.app_crate }}_bin::browser_session_keys(
+            pool.clone(),
+            &config.product.data_keys,
+            config.environment,
+        )?,
         pool,
         item_service: items.clone(),
         api_state: ApiState::<InMemoryPorts> {
@@ -160,9 +167,9 @@ pub async fn compose_with<V: IdentityVerifier>(
 
 fn unreachable_erasure(pool: sqlx::PgPool) -> Result<TestErasureApi, Box<dyn Error>> {
     let store = baukit_erasure::PostgresErasureStore::new(
-        pool,
-        baukit_config::Secret::new("test-hash-key-with-at-least-32-bytes".into()),
-    )?;
+        pool.clone(),
+        baukit_erasure::ErasureHashKeys::new(pool, baukit_erasure::test_support::test_root_key())?,
+    );
     Ok(ErasureApi {
         service: baukit_erasure::ErasureService::new(
             store,

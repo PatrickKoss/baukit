@@ -97,7 +97,8 @@ Sentinel into TILT mode; at 250m it was throttled in under 9%. With
 and is limited to 20m CPU / 16 MiB; on the e2e cluster it used 1m CPU and under
 1 MiB. Redis is capped at 48 MB with `allkeys-lru`. These values target
 near-zero traffic and should be patched from measurements when traffic or key
-cardinality grows.
+cardinality grows. `components/redis-ha-tls` raises the Redis limit to 80 MiB, because every TLS
+connection holds its own buffers and a certificate reload builds a second TLS context.
 
 ## NetworkPolicy client opt-in
 
@@ -187,9 +188,9 @@ redis+sentinel://<tenant>:<password>@redis-sentinel.platform-redis.svc:26379/mym
 
 Sentinel stays open because Sentinel ACLs would need the same user on every
 Sentinel plus `sentinel sentinel-user`/`sentinel-pass` for Sentinel-to-Sentinel
-traffic, and a client that can reach Sentinel learns only the master's
-address. The NetworkPolicy still limits who reaches port 26379, and nothing
-behind Sentinel is readable without a data-node password.
+traffic. The NetworkPolicy limits who reaches port 26379. Keys stay unreadable
+without a login on a data node, but a client that reaches Sentinel can also run
+its commands, such as `SENTINEL FAILOVER`.
 
 ### Changing users without a restart
 
@@ -213,6 +214,9 @@ user baukit-acl-reload on #<sha256 of a per-pod random password> resetkeys reset
 The password is 32 random bytes the redis container writes to the pod's `tmp`
 volume on first start, readable only by the Redis user. That user may run
 `ACL LOAD` and nothing else, so the reload needs no admin user in the Secret.
+With `components/redis-ha-tls` the line ends in `+acl|load +config|set`, its only
+other right. `CONFIG SET` loads a new certificate. Redis cannot limit it to the
+TLS settings, so the user could change others too.
 `acl-reload` rewrites the copy before each `ACL LOAD`. The user name
 `baukit-acl-reload` is reserved; a Secret that defines it fails with
 `Duplicate user`. Because the copy appends at the end, line numbers in Redis
@@ -237,6 +241,172 @@ Two limits remain:
 - Users created with `ACL SETUSER` at runtime vanish at the next Secret change
   or restart, since `ACL SAVE` writes only the copy in `/tmp`. Put every user
   in the Secret.
+
+## TLS and client certificates (opt-in)
+
+`components/redis-ha-tls` encrypts ports 6379 and 26379 and lets a client log in
+with a certificate instead of a password. It needs Redis 8.6 or later for
+`tls-auth-clients-user`, cert-manager, and `components/redis-ha-acl`. Passwords
+keep working, and no client has to present a certificate.
+
+Apply `deploy/platform/redis-ca` after cert-manager. It creates a private CA in
+the `cert-manager` namespace and the ClusterIssuer `redis-ca`. Then compose the
+component after the ACL one:
+
+```yaml
+resources:
+  - ../../baukit/deploy/platform/redis-ha
+  - redis-ha-acl.enc.yaml
+components:
+  - ../../baukit/deploy/platform/components/redis-ha-acl
+  - ../../baukit/deploy/platform/components/redis-ha-tls
+```
+
+cert-manager issues the server certificate into Secret
+`platform-redis/redis-server-tls`. Clients change the URL scheme to
+`rediss+sentinel://` and trust the CA through `rate_limit.redis_ca_file`. The CA
+certificate is public. Every Secret that `redis-ca` issues has it as `ca.crt`, and
+a client without a certificate gets a copy from:
+
+```bash
+kubectl -n platform-redis get secret redis-server-tls -o jsonpath='{.data.ca\.crt}' | base64 -d
+```
+
+The plain ports close when the component is added. Pods that already use TLS
+cannot talk to pods that do not, and every client needs the new URL scheme, so
+plan an interruption. Delete the three pods together to keep it short:
+`kubectl -n platform-redis delete pod -l app.kubernetes.io/name=redis`.
+
+### Giving a tenant a certificate
+
+Redis takes the ACL user from the common name of the certificate. For a
+certificate login, the tenant's ACL user has the name of the tenant's namespace:
+
+```text
+user shop on resetkeys ~shop-production:* resetchannels -@all +eval +role +time +hmget +hset +pexpire +get +set +incrby +pexpireat
+```
+
+A user without a password can log in only with a certificate. Add `>password` to
+allow both. The tenant then creates the Certificate in its own namespace, and
+cert-manager writes the Secret there:
+
+```yaml
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: redis-client
+  namespace: shop
+spec:
+  secretName: redis-client
+  commonName: shop
+  duration: 72h
+  renewBefore: 24h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  usages:
+    - digital signature
+    - client auth
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: redis-ca
+```
+
+The Kyverno policy `restrict-tenant-client-certificates` denies any other common
+name, other usages, alternative names, client certificates from another issuer, and
+a CertificateRequest the tenant sends to `redis-ca` itself. It also denies a
+`duration` above 168h and a Certificate without one, for which cert-manager would
+ask for 90 days. It checks namespaces
+labelled `baukit.dev/tenant: "true"`. Platform namespaces are not checked.
+
+The `baukit-app` chart maps the keys of the cert-manager Secret to the file names
+the settings expect. Replace `SHOP` with the product's environment prefix:
+
+```yaml
+config:
+  existingSecretRefs:
+    - name: redis-client
+      items:
+        - key: tls.crt
+          path: SHOP__RATE_LIMIT__REDIS_CREDENTIALS__CERT
+        - key: tls.key
+          path: SHOP__RATE_LIMIT__REDIS_CREDENTIALS__KEY
+        - key: ca.crt
+          path: redis-ca.crt
+```
+
+The remaining settings are `RATE_LIMIT__REDIS_URL`
+(`rediss+sentinel://redis-sentinel.platform-redis.svc:26379/mymaster`),
+`RATE_LIMIT__REDIS_CA_FILE` (`/etc/baukit/secrets/redis-ca.crt`),
+`RATE_LIMIT__REDIS_CREDENTIALS__METHOD` (`client_certificate`) and
+`RATE_LIMIT__REDIS_CREDENTIALS__USERNAME` (`shop`). The
+[crate README](../../../rust/crates/baukit-ratelimit/README.md#login) describes them.
+
+### Renewal
+
+`acl-reload` also watches the mounted certificate, key and CA. On a change it runs
+`CONFIG SET` for the three files on the Redis in its pod. Redis reads them
+together and keeps the old ones when they do not load. Open connections stay open
+and new ones get the new certificate.
+
+Sentinel has no command that reloads a certificate. The script in the Sentinel
+container restarts the Sentinel process on the config it last wrote, while the
+container keeps running. It does so only for files that the Redis in its pod has
+loaded: `acl-reload` writes their checksum to the pod's `tmp` volume, and the script
+compares it with the mounted files before it stops the old process. Each pod waits 15 seconds times its ordinal first, so the
+three Sentinels rarely restart together. The kubelets do not update the Secret at
+the same moment, so an overlap can happen. A failover that starts then waits until two
+Sentinels are back.
+
+A Sentinel refuses connections while it restarts. A client that opens a connection at that
+moment through the `redis-sentinel` Service can hit it. Name the three Sentinels in
+the URL instead, and the client asks the next one:
+
+```text
+rediss+sentinel://redis-0.redis-headless.platform-redis.svc.cluster.local:26379,redis-1.redis-headless.platform-redis.svc.cluster.local:26379,redis-2.redis-headless.platform-redis.svc.cluster.local:26379/mymaster
+```
+
+A failed load is logged by `acl-reload` and tried again. It counts in
+`redis_commands_failed_calls_total{cmd="config|set"}`, and
+`BaukitRedisCertificateLoadFailing` fires after 10 minutes of failures. Its
+[runbook](../../../docs/runbooks/platform/redis-certificate-load-failing.md) has the checks.
+
+With a broken Secret the running Redis and Sentinel processes keep the previous
+certificate, and failover works. A Redis or Sentinel container that starts anew reads
+the broken files and fails until the Secret is fixed, so do not restart the pods.
+
+Redis checks a client certificate only when the connection opens. A connection
+stays open after its certificate expires, until either side closes it.
+
+### When a certificate leaks
+
+Redis keeps no revocation list and asks no OCSP server, so cert-manager cannot
+withdraw a certificate. Whoever has the key can log in as that user until the
+certificate expires, if the NetworkPolicy lets them reach Redis. Short lifetimes
+limit that time, for a tenant to 168h at most, and renewing alone does not end it: the old certificate stays
+valid next to the new one.
+
+To stop one leaked certificate at once:
+
+1. Add a user under another name, with a password and the same key namespace, and
+   switch the tenant to the `password` method.
+2. Remove the line of the leaked user from `users.acl`. `ACL LOAD` closes its
+   connections, about a minute after the Secret changes. The certificate is then
+   only the `default` user, which may run `PING` and `INFO`.
+3. Find out how the key leaked, renew with
+   `cmctl renew --namespace shop redis-client`, and wait until the leaked
+   certificate has expired.
+4. Add the line back and return the tenant to its certificate.
+
+When the CA key leaks, every user is affected. Remove the users that log in by
+certificate from `users.acl`, or add passwords and switch them as above. Then delete Secret
+`cert-manager/redis-ca`, wait until cert-manager has issued a new CA, and renew
+`platform-redis/redis-server` and every client certificate with `cmctl renew`.
+Clients and servers trust one CA at a time, so connections fail until both sides
+have the new one. The same holds for a planned change of the CA key. A routine
+renewal of the CA certificate keeps its key, and certificates signed before stay valid.
 
 ## Metrics
 

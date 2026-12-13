@@ -49,6 +49,8 @@ jobs:
               - 'scripts/android-sdk-setup.sh'
               - 'scripts/ci-free-disk.sh'
               - 'scripts/ci-android-ndk.sh'
+              - 'scripts/build-fixture-ts-packages.sh'
+              - 'scripts/fixture-ts-packages.txt'
               - 'scripts/check-gradle-deprecations.py'
               - 'cli/**'
               - 'templates/common/.github/**'
@@ -74,6 +76,9 @@ jobs:
               - 'scripts/ci-android-ndk.sh'
               - 'scripts/check-gradle-deprecations.py'
               - 'scripts/expo-android-conformance.sh'
+              - 'scripts/expo-conformance.sh'
+              - 'scripts/expo-ios-conformance.sh'
+              - 'templates/mobile/mobile/scripts/qa/ios-app-crashes.py'
               - 'examples/expo-sqlite-conformance/**'
               - 'typescript/pnpm-lock.yaml'
               - 'typescript/packages/data-contracts/**'
@@ -86,6 +91,10 @@ jobs:
               - 'scripts/ci-android-ndk.sh'
               - 'scripts/check-gradle-deprecations.py'
               - 'scripts/expo-android-conformance.sh'
+              - 'scripts/expo-conformance.sh'
+              - 'scripts/expo-ios-conformance.sh'
+              - 'templates/mobile/mobile/scripts/qa/ios-app-crashes.py'
+              - 'templates/mobile/mobile/scripts/qa/install-maestro.sh'
               - 'examples/expo-notifications-conformance/**'
               - 'fixtures/zoned-time/**'
               - 'fixtures/notifications/**'
@@ -299,11 +308,11 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: typescript/.nvmrc
+      - name: Install Corepack
+        run: sh templates/common/scripts/install-corepack.sh
       - name: Enable pinned pnpm
         working-directory: typescript
         run: |
-          npm install --global corepack@0.36.0
-          corepack enable
           corepack install
           pnpm --version
       - name: Find pnpm store
@@ -334,7 +343,7 @@ jobs:
         run: scripts/ci-gate.sh --step package-dependencies
       - name: Restore an empty Ubuntu apt source
         run: bash scripts/ci-apt-sources.sh
-      - name: Test Dexie conformance in Chromium and WebKit
+      - name: Test the browser suites in Chromium and WebKit
         working-directory: typescript
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/typescript/.playwright-browsers
@@ -345,6 +354,7 @@ jobs:
           fi
           ../scripts/with-loopback-network.sh pnpm --filter @baukit/data-contracts-dexie run test:browser
           ../scripts/with-loopback-network.sh pnpm --filter @baukit/navigation run test:browser
+          ../scripts/with-loopback-network.sh pnpm --filter @baukit/csp run test:browser
 
   observability-lint:
     name: Observability metric names
@@ -465,12 +475,11 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: typescript/.nvmrc
+      - name: Install Corepack
+        run: sh templates/common/scripts/install-corepack.sh
       - name: Enable pinned pnpm for release train tests
         working-directory: typescript
-        run: |
-          npm install --global corepack@0.36.0
-          corepack enable
-          corepack install
+        run: corepack install
       - name: Install TypeScript dependencies for package checks
         working-directory: typescript
         run: pnpm install --frozen-lockfile
@@ -656,7 +665,7 @@ jobs:
           version: 2026.8.11
           cache: true
           install_args: rust node cargo:cargo-mutants cargo:cargo-nextest
-      # The newest nightly timing per language; without one the steps defer.
+      # The newest nightly timing per language; without one the steps test what their budget allows.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ci-gate/mutants/timing.json
@@ -666,12 +675,11 @@ jobs:
           BAUKIT_GATE_BASE: ${{ github.event.pull_request.base.sha }}
         run: scripts/ci-gate.sh --step mutants
       - run: rm -f .ci-gate/mutants/timing.json
+      - name: Install Corepack
+        run: sh templates/common/scripts/install-corepack.sh
       - name: Enable pinned pnpm
         working-directory: typescript
-        run: |
-          npm install --global corepack@0.36.0
-          corepack enable
-          corepack install
+        run: corepack install
       - run: corepack pnpm --dir typescript install --frozen-lockfile
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -740,12 +748,11 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: typescript/.nvmrc
+      - name: Install Corepack
+        run: sh templates/common/scripts/install-corepack.sh
       - name: Enable pinned pnpm
         working-directory: typescript
-        run: |
-          npm install --global corepack@0.36.0
-          corepack enable
-          corepack install
+        run: corepack install
       - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2.90.2
         with:
           tool: cargo-nextest@0.9.140
@@ -767,12 +774,11 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: typescript/.nvmrc
+      - name: Install Corepack
+        run: sh templates/common/scripts/install-corepack.sh
       - name: Enable pinned pnpm
         working-directory: typescript
-        run: |
-          npm install --global corepack@0.36.0
-          corepack enable
-          corepack install
+        run: corepack install
       - run: scripts/ci-gate.sh --step release-diff
       - if: always()
         run: cat .release-diff/report.md >> "$GITHUB_STEP_SUMMARY" || true
@@ -914,11 +920,11 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: typescript/.nvmrc
+      - name: Install Corepack
+        run: sh templates/common/scripts/install-corepack.sh
       - name: Enable pinned pnpm
         working-directory: typescript
         run: |
-          npm install --global corepack@0.36.0
-          corepack enable
           corepack install
           pnpm --version
       - name: Find pnpm store
@@ -1010,12 +1016,11 @@ jobs:
         with:
           distribution: temurin
           java-version: "25.0.4+101.0.LTS"
+      - name: Install Corepack
+        run: sh templates/common/scripts/install-corepack.sh
       - name: Enable pinned pnpm
         working-directory: typescript
-        run: |
-          npm install --global corepack@0.36.0
-          corepack enable
-          corepack install
+        run: corepack install
       - name: Find pnpm store
         id: native-pnpm-store
         working-directory: typescript
@@ -1131,6 +1136,182 @@ jobs:
             exit 1
           fi
 
+  generated-mobile-ios-build:
+    name: Build generated mobile iOS fixture (${{ matrix.provider }})
+    needs: native-changes
+    if: needs.native-changes.outputs.mobile == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      COCOAPODS_CDN_MAX_CONCURRENCY: 16
+      FIXTURE_FLAGS: ${{ matrix.flags }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - provider: none
+            flags: ''
+          - provider: oidc
+            flags: --auth oidc
+          - provider: clerk
+            flags: --auth clerk
+          - provider: workos
+            flags: --auth workos
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &ios-show-mac
+        name: Show Xcode, simulator runtimes and free disk
+        run: |
+          sw_vers
+          xcodebuild -version
+          xcrun simctl list runtimes
+          df -h /
+      - &ios-rust
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.0"
+      - &ios-node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: typescript/.nvmrc
+      - &ios-corepack
+        name: Install Corepack
+        run: sh templates/common/scripts/install-corepack.sh
+      - &ios-pnpm
+        name: Enable pinned pnpm
+        working-directory: typescript
+        run: corepack install
+      - &ios-pnpm-store
+        name: Find pnpm store
+        id: ios-pnpm-store
+        working-directory: typescript
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - &ios-pnpm-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.ios-pnpm-store.outputs.path }}
+          key: ${{ runner.os }}-pnpm-native-${{ hashFiles('typescript/pnpm-lock.yaml') }}
+          restore-keys: ${{ runner.os }}-pnpm-native-
+      - &ios-pods-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/Library/Caches/CocoaPods
+            ~/.cocoapods/repos/trunk
+          key: ${{ runner.os }}-cocoapods-${{ hashFiles('templates/mobile/**/package.json') }}
+          restore-keys: ${{ runner.os }}-cocoapods-
+      - &ios-cargo-cache
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: cli -> target
+          shared-key: generated-ios-fixture-cli
+      - &ios-packages
+        name: Build local mobile dependencies
+        run: |
+          pnpm --dir typescript install --frozen-lockfile
+          scripts/build-fixture-ts-packages.sh
+      - &ios-generate
+        name: Generate mobile fixture
+        run: |
+          read -r -a fixture_flags <<< "${FIXTURE_FLAGS:-}"
+          cargo build --manifest-path cli/Cargo.toml --bin baukit
+          cli/target/debug/baukit new fixture --mobile ${fixture_flags[@]+"${fixture_flags[@]}"} --dir .generated-native-fixture --baukit-path rust
+      - name: Build the Simulator app
+        working-directory: .generated-native-fixture/fixture/mobile
+        run: |
+          df -h /
+          time bash scripts/qa/build-ios.sh
+          df -h /
+          du -sh node_modules ios ios-build
+      - name: Upload iOS failure diagnostics
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: generated-mobile-ios-failure-${{ matrix.provider }}
+          if-no-files-found: warn
+          retention-days: 7
+          include-hidden-files: true
+          path: |
+            .generated-native-fixture/fixture/mobile/.qa/ios-build.log
+            .generated-native-fixture/fixture/mobile/ios/Podfile
+            .generated-native-fixture/fixture/mobile/ios/Podfile.lock
+            .generated-native-fixture/fixture/mobile/ios-build/Logs/
+
+  generated-mobile-ios-e2e:
+    name: Run generated mobile iOS flows
+    if: github.event_name == 'schedule'
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      COCOAPODS_CDN_MAX_CONCURRENCY: 16
+      MAESTRO_CLI_NO_ANALYTICS: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - *ios-show-mac
+      - *ios-rust
+      - *ios-node
+      - *ios-corepack
+      - *ios-pnpm
+      - *ios-pnpm-store
+      - *ios-pnpm-cache
+      - *ios-pods-cache
+      - *ios-cargo-cache
+      - *ios-packages
+      - *ios-generate
+      - name: Install what qa-ios-setup asks for
+        working-directory: .generated-native-fixture/fixture/mobile
+        run: |
+          brew install bash
+          /bin/bash scripts/qa/install-maestro.sh
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+      - name: Check the Mac and create the Simulator
+        run: make -C .generated-native-fixture/fixture/mobile qa-ios-setup
+      - name: Check the flows without a device
+        working-directory: .generated-native-fixture/fixture/mobile
+        run: bash scripts/qa/maestro-lint.sh
+      - name: Build the app and run every flow
+        run: |
+          df -h /
+          trap 'df -h /' EXIT
+          time make -C .generated-native-fixture/fixture/mobile e2e-ios
+      - name: Upload iOS flow diagnostics
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: generated-mobile-ios-e2e-failure
+          if-no-files-found: warn
+          retention-days: 7
+          include-hidden-files: true
+          path: |
+            .generated-native-fixture/fixture/mobile/.qa/ios-build.log
+            .generated-native-fixture/fixture/mobile/maestro-debug-ios/
+
+  generated-mobile-ios-gate:
+    name: Generated mobile iOS gate
+    needs: [native-changes, generated-mobile-ios-build]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enforce relevant iOS build result
+        env:
+          MOBILE_RELEVANT: ${{ needs.native-changes.outputs.mobile }}
+          BUILD_RESULT: ${{ needs.generated-mobile-ios-build.result }}
+        run: |
+          if [[ "$MOBILE_RELEVANT" != "true" ]]; then
+            echo "No mobile, config, CLI, or dependency paths changed; gate is not applicable."
+          elif [[ "$BUILD_RESULT" == "success" ]]; then
+            echo "Generated mobile iOS fixture compiled successfully."
+          else
+            echo "Relevant iOS build result was $BUILD_RESULT; skipped or unavailable is not green." >&2
+            exit 1
+          fi
+
   expo-sqlite-android-build:
     name: Expo SQLite conformance on Android
     needs: native-changes
@@ -1149,11 +1330,10 @@ jobs:
         with:
           distribution: temurin
           java-version: "25.0.4+101.0.LTS"
+      - name: Install Corepack
+        run: sh templates/common/scripts/install-corepack.sh
       - name: Enable pinned pnpm
-        run: |
-          npm install --global corepack@0.36.0
-          corepack enable
-          corepack install
+        run: corepack install
       - name: Enable KVM for the runner user
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -1238,6 +1418,64 @@ jobs:
             exit 1
           fi
 
+  expo-sqlite-ios-build:
+    name: Expo SQLite conformance on iOS
+    needs: native-changes
+    if: needs.native-changes.outputs.sqlite == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      COCOAPODS_CDN_MAX_CONCURRENCY: 16
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - *ios-show-mac
+      - *ios-node
+      - *ios-corepack
+      - *ios-pnpm
+      - *ios-pnpm-store
+      - *ios-pnpm-cache
+      - *ios-pods-cache
+      - name: Install bash 5
+        run: |
+          brew install bash
+      - name: Run the conformance app in the iOS Simulator
+        run: ./examples/expo-sqlite-conformance/scripts/run-ios.sh
+      - name: Upload conformance failure diagnostics
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: expo-sqlite-ios-failure
+          if-no-files-found: warn
+          include-hidden-files: true
+          retention-days: 7
+          path: |
+            examples/expo-sqlite-conformance/artifacts/
+            examples/expo-sqlite-conformance/ios/Podfile.lock
+            examples/expo-sqlite-conformance/ios-build/Logs/
+
+  expo-sqlite-ios-gate:
+    name: Expo SQLite iOS gate
+    needs: [native-changes, expo-sqlite-ios-build]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enforce relevant Simulator-conformance result
+        env:
+          SQLITE_RELEVANT: ${{ needs.native-changes.outputs.sqlite }}
+          BUILD_RESULT: ${{ needs.expo-sqlite-ios-build.result }}
+        run: |
+          if [[ "$SQLITE_RELEVANT" != "true" ]]; then
+            echo "No SQLite adapter or conformance paths changed; gate is not applicable."
+          elif [[ "$BUILD_RESULT" == "success" ]]; then
+            echo "Real Expo SQLite conformance passed in the iOS Simulator."
+          else
+            echo "Relevant SQLite conformance result was $BUILD_RESULT; skipped or unavailable is not green." >&2
+            exit 1
+          fi
+
   expo-notifications-android-build:
     name: Expo notifications conformance on Android
     needs: native-changes
@@ -1256,11 +1494,10 @@ jobs:
         with:
           distribution: temurin
           java-version: "25.0.4+101.0.LTS"
+      - name: Install Corepack
+        run: sh templates/common/scripts/install-corepack.sh
       - name: Enable pinned pnpm
-        run: |
-          npm install --global corepack@0.36.0
-          corepack enable
-          corepack install
+        run: corepack install
       - name: Enable KVM for the runner user
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -1340,6 +1577,68 @@ jobs:
             echo "No notifications, zoned-time, or conformance paths changed; gate is not applicable."
           elif [[ "$BUILD_RESULT" == "success" ]]; then
             echo "Hermes vectors and expo-notifications conformance passed on Android."
+          else
+            echo "Relevant notifications conformance result was $BUILD_RESULT; skipped or unavailable is not green." >&2
+            exit 1
+          fi
+
+  expo-notifications-ios-build:
+    name: Expo notifications conformance on iOS
+    needs: native-changes
+    if: needs.native-changes.outputs.notifications == 'true'
+    # The iOS 27 Simulator answers no notification call for minutes after its first boot, because its
+    # scheduler dasd waits for itself: https://github.com/jsayram/nifty-outfit-nook/pull/95
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      COCOAPODS_CDN_MAX_CONCURRENCY: 16
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - *ios-show-mac
+      - *ios-node
+      - *ios-corepack
+      - *ios-pnpm
+      - *ios-pnpm-store
+      - *ios-pnpm-cache
+      - *ios-pods-cache
+      - name: Install bash 5 and the pinned Maestro
+        run: |
+          brew install bash
+          /bin/bash templates/mobile/mobile/scripts/qa/install-maestro.sh
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+      - name: Run the conformance app in the iOS Simulator
+        run: ./examples/expo-notifications-conformance/scripts/run-ios.sh
+      - name: Upload conformance failure diagnostics
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: expo-notifications-ios-failure
+          if-no-files-found: warn
+          include-hidden-files: true
+          retention-days: 7
+          path: |
+            examples/expo-notifications-conformance/artifacts/
+            examples/expo-notifications-conformance/ios/Podfile.lock
+            examples/expo-notifications-conformance/ios-build/Logs/
+
+  expo-notifications-ios-gate:
+    name: Expo notifications iOS gate
+    needs: [native-changes, expo-notifications-ios-build]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enforce relevant Simulator-conformance result
+        env:
+          NOTIFICATIONS_RELEVANT: ${{ needs.native-changes.outputs.notifications }}
+          BUILD_RESULT: ${{ needs.expo-notifications-ios-build.result }}
+        run: |
+          if [[ "$NOTIFICATIONS_RELEVANT" != "true" ]]; then
+            echo "No notifications, zoned-time, or conformance paths changed; gate is not applicable."
+          elif [[ "$BUILD_RESULT" == "success" ]]; then
+            echo "Hermes vectors and expo-notifications conformance passed in the iOS Simulator."
           else
             echo "Relevant notifications conformance result was $BUILD_RESULT; skipped or unavailable is not green." >&2
             exit 1

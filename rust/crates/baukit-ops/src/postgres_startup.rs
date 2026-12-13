@@ -1,6 +1,6 @@
 //! PostgreSQL connects that wait for the server during startup.
 
-use std::{str::FromStr, time::Duration};
+use std::time::Duration;
 
 use baukit_config::DatabaseConfig;
 use sqlx::{
@@ -10,13 +10,30 @@ use sqlx::{
 
 use baukit_resilience::startup::{RetryAttempt, StartupError, retry_within};
 
-use crate::postgres_pool::{connect_options, pool_options};
+use crate::{
+    postgres_credentials::LoginSource,
+    postgres_pool::{connect_options, pool_options},
+};
 
 const DEPENDENCY: &str = "postgres";
 const MIGRATION_CONNECTIONS: u32 = 1;
 const TOO_MANY_CONNECTIONS: &str = "53300";
 const CANNOT_CONNECT_NOW: &str = "57P03";
 const ADMIN_SHUTDOWN: &str = "57P01";
+/// Servers before PostgreSQL 16 know no `SET` privilege on a role, only membership.
+const ACT_AS_DATABASE_OWNER: &str = "
+    SELECT set_config('role', owner.rolname, false)
+    FROM pg_database
+    JOIN pg_roles AS owner ON owner.oid = pg_database.datdba
+    JOIN pg_roles AS login ON login.rolname = session_user
+    WHERE pg_database.datname = current_database()
+      AND owner.oid <> login.oid
+      AND NOT login.rolsuper
+      AND pg_has_role(
+            login.oid,
+            owner.oid,
+            CASE WHEN current_setting('server_version_num')::int >= 160000 THEN 'SET' ELSE 'MEMBER' END
+          )";
 
 /// Connects a pool like [`crate::connect_pool`], retrying transient failures
 /// within `budget`.
@@ -25,7 +42,10 @@ const ADMIN_SHUTDOWN: &str = "57P01";
 /// other I/O errors, pool timeouts, and the server codes `57P03`
 /// (`cannot_connect_now`), `57P01` (`admin_shutdown`) and `53300`
 /// (`too_many_connections`). Bad credentials, a missing database, TLS and URL
-/// errors fail at once.
+/// errors fail at once. Each attempt uses the current credentials.
+///
+/// The pool keeps the credentials of its first connection. Call
+/// [`crate::refresh_credentials`] to follow rotated ones.
 ///
 /// # Errors
 ///
@@ -35,14 +55,13 @@ pub async fn connect_with_backoff(
     config: &DatabaseConfig,
     budget: Duration,
 ) -> Result<PgPool, StartupError<sqlx::Error>> {
-    let options = connect_options(config).map_err(StartupError::Permanent)?;
     let pool = pool_options(config);
     retry_within(
         DEPENDENCY,
         budget,
         is_transient_connect_error,
         log_retry,
-        || pool.clone().connect_with(options.clone()),
+        || async { pool.clone().connect_with(connect_options(config)?).await },
     )
     .await
 }
@@ -50,9 +69,16 @@ pub async fn connect_with_backoff(
 /// Connects a single-connection pool for a migration binary, retrying like
 /// [`connect_with_backoff`].
 ///
-/// The session keeps the configured `lock_timeout` but not the
-/// `statement_timeout` or `idle_in_transaction_session_timeout`, so a long
-/// migration step is not cancelled at the request-sized limit.
+/// The session keeps the configured `lock_timeout` and turns
+/// `statement_timeout` and `idle_in_transaction_session_timeout` off, also
+/// when the role or the database sets them, so a long migration step is not
+/// cancelled at the request-sized limit.
+///
+/// When another role owns the database and the login may act as it, the
+/// session does, as after `SET ROLE`. Two logins that take turns then create
+/// objects with one owner. A superuser stays itself. Use a direct connection:
+/// a pooler in transaction mode spreads the session over several server
+/// connections.
 ///
 /// # Errors
 ///
@@ -61,17 +87,28 @@ pub async fn connect_for_migrations(
     config: &DatabaseConfig,
     budget: Duration,
 ) -> Result<PgPool, StartupError<sqlx::Error>> {
-    let options = migration_connect_options(config).map_err(StartupError::Permanent)?;
     let pool = PgPoolOptions::new()
         .max_connections(MIGRATION_CONNECTIONS)
         .min_connections(0)
-        .acquire_timeout(config.acquire_timeout);
+        .acquire_timeout(config.acquire_timeout)
+        .after_connect(|connection, _| {
+            Box::pin(async move {
+                sqlx::query(ACT_AS_DATABASE_OWNER)
+                    .execute(connection)
+                    .await
+                    .map(drop)
+            })
+        });
     retry_within(
         DEPENDENCY,
         budget,
         is_transient_connect_error,
         log_retry,
-        || pool.clone().connect_with(options.clone()),
+        || async {
+            pool.clone()
+                .connect_with(migration_connect_options(config)?)
+                .await
+        },
     )
     .await
 }
@@ -99,11 +136,15 @@ fn log_retry(retry: &RetryAttempt<'_, sqlx::Error>) {
 }
 
 fn migration_connect_options(config: &DatabaseConfig) -> Result<PgConnectOptions, sqlx::Error> {
-    let options = PgConnectOptions::from_str(config.url.expose())?;
-    Ok(options.options([(
-        "lock_timeout",
-        format!("{}ms", config.lock_timeout.as_millis()),
-    )]))
+    let options = LoginSource::new(config)?.options()?;
+    Ok(options.options([
+        (
+            "lock_timeout",
+            format!("{}ms", config.lock_timeout.as_millis()),
+        ),
+        ("statement_timeout", "0".to_owned()),
+        ("idle_in_transaction_session_timeout", "0".to_owned()),
+    ]))
 }
 
 #[cfg(test)]

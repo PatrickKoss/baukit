@@ -7,7 +7,7 @@ use std::{
 use serde_json::{Value, json};
 use testcontainers::{
     ContainerAsync, GenericImage, Image, ImageExt as _,
-    core::{IntoContainerPort as _, WaitFor},
+    core::{IntoContainerPort as _, WaitFor, wait::HttpWaitStrategy},
 };
 
 use crate::{InspectContainer as _, StartContainer as _};
@@ -322,6 +322,16 @@ impl ToxiproxyProxy<'_> {
     }
 }
 
+/// Toxiproxy logs its start before it listens, and Docker's port forwarding resets a connection
+/// that arrives in between.
+fn api_answers() -> WaitFor {
+    WaitFor::http(
+        HttpWaitStrategy::new("/version")
+            .with_port(TOXIPROXY_API_PORT.tcp())
+            .with_expected_status_code(reqwest::StatusCode::OK.as_u16()),
+    )
+}
+
 /// Starts a disposable Toxiproxy `2.13.0` container (pinned by digest).
 ///
 /// The container publishes its API and a fixed set of proxy ports. Create proxies with
@@ -335,9 +345,7 @@ pub async fn start_toxiproxy() -> Result<Toxiproxy, ToxiproxyError> {
     let image = (0..PROXY_PORT_COUNT).fold(
         GenericImage::new(TOXIPROXY_IMAGE_NAME, TOXIPROXY_IMAGE_TAG)
             .with_exposed_port(TOXIPROXY_API_PORT.tcp())
-            .with_wait_for(WaitFor::message_on_either_std(
-                "Starting Toxiproxy HTTP server",
-            )),
+            .with_wait_for(api_answers()),
         |image, offset| image.with_exposed_port((FIRST_PROXY_PORT + offset).tcp()),
     );
     let request = image.with_labels(crate::container_labels());

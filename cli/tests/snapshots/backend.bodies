@@ -1380,11 +1380,11 @@ paths = ['''^\.baukit/template-files\.toml$''']
 external-sources=true
 source-path=SCRIPTDIR
 
-=== 1877 Makefile
+=== 1939 Makefile
 .PHONY: setup preflight fmt lint test test-scripts check lockfiles sim sim-long mutants mutants-diff models-inductive contract-breaking run migrate openapi openapi-client db-up db-down
 
 BACKEND_MANIFEST := backend/Cargo.toml
-PLAYWRIGHT_BROWSERS_PATH ?= $(abspath web/.playwright-browsers)
+PLAYWRIGHT_BROWSERS_PATH := $(abspath $(or $(PLAYWRIGHT_BROWSERS_PATH),$(or $(XDG_CACHE_HOME),$(HOME)/.cache)/ms-playwright))
 export PLAYWRIGHT_BROWSERS_PATH
 
 setup:
@@ -1493,13 +1493,17 @@ This file is the coordinated vulnerability disclosure policy. When you publish i
 more than a year ahead, and when `Contact` is missing. Run `baukit check security-txt --update` to
 set `Expires` 364 days ahead in every `security.txt`, then commit and deploy.
 
-=== 380 backend/.cargo/mutants.toml
+=== 736 backend/.cargo/mutants.toml
 # cargo-mutants settings for the backend workspace. scripts/mutants.py runs it: `make mutants-diff`
 # and the gate's mutants step on the branch diff, `make mutants` and the nightly workflow on all of it.
 # Every exclude_re or exclude_globs entry needs a `# reason` and counts against
 # `[mutants] max-excludes` in baukit-check.toml.
 test_tool = "nextest"
 timeout_multiplier = 3.0
+# A mutant faces every test of `make test`: the ignored ones too, and those of other crates, because
+# the PostgreSQL tests of the adapter crate belong to the binary crate. `test_workspace` would leave
+# the unmutated run, which sets the timeout, with the tests of the mutated crate alone.
+additional_cargo_test_args = ["--workspace", "--run-ignored=all"]
 
 === 101 backend/.config/nextest.toml
 [[profile.default.overrides]]
@@ -1532,20 +1536,20 @@ publish = false
 [workspace.dependencies]
 axum = "0.8.9"
 jiff = { version = "1.0.0", features = ["serde"] }
-baukit-core = "0.44.0"
-baukit-config = "0.44.0"
-baukit-egress = "0.44.0"
-baukit-flags = "0.44.0"
-baukit-http = "0.44.0"
-baukit-openapi = "0.44.0"
-baukit-ops = "0.44.0"
-baukit-ratelimit = "0.44.0"
-baukit-runtime = "0.44.0"
-baukit-sim = "0.44.0"
-baukit-sync = "0.44.0"
-baukit-telemetry = "0.44.0"
-baukit-test = "0.44.0"
-baukit-trace = "0.44.0"
+baukit-core = "0.45.0"
+baukit-config = "0.45.0"
+baukit-egress = "0.45.0"
+baukit-flags = "0.45.0"
+baukit-http = "0.45.0"
+baukit-openapi = "0.45.0"
+baukit-ops = "0.45.0"
+baukit-ratelimit = "0.45.0"
+baukit-runtime = "0.45.0"
+baukit-sim = "0.45.0"
+baukit-sync = "0.45.0"
+baukit-telemetry = "0.45.0"
+baukit-test = "0.45.0"
+baukit-trace = "0.45.0"
 url = "2.5.8"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -1696,7 +1700,7 @@ serde_json.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
 
-=== 2310 backend/crates/snapshot-app-bin/Cargo.toml
+=== 2478 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -1733,8 +1737,10 @@ uuid.workspace = true
 
 [dev-dependencies]
 jiff.workspace = true
+baukit-config = { workspace = true, features = ["test-support"] }
 baukit-sim.workspace = true
 baukit-test = { workspace = true, features = ["observability", "sqlx-postgres", "test-support"] }
+insta = "1.49.0"
 proptest = "1.12.0"
 serde_json.workspace = true
 tempfile = "3.27.0"
@@ -1761,6 +1767,10 @@ path = "src/bin/openapi.rs"
 [[test]]
 name = "config_loader"
 path = "../../tests/config_loader.rs"
+
+[[test]]
+name = "database_credentials"
+path = "../../tests/database_credentials.rs"
 
 [[test]]
 name = "composed"
@@ -2198,7 +2208,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 
-=== 3158 backend/crates/snapshot-app-domain/src/lib.rs
+=== 3546 backend/crates/snapshot-app-domain/src/lib.rs
 use std::num::NonZeroUsize;
 
 use serde::{Deserialize, Serialize};
@@ -2311,6 +2321,19 @@ mod tests {
         assert_eq!(Item::new(id, "owner", "  first  ")?.name, "first");
         assert_eq!(Item::new(id, "owner", " "), Err(DomainError::EmptyName));
         Ok(())
+    }
+
+    #[test]
+    fn item_names_with_a_nul_character_are_invalid() {
+        for name in ["\0", "a\0b", " a\0 "] {
+            assert!(matches!(
+                Item::new(Uuid::nil(), "owner", name),
+                Err(DomainError::Limit(limits::LimitError::NulCharacter {
+                    field: "item.name",
+                    ..
+                }))
+            ));
+        }
     }
 }
 
@@ -2936,16 +2959,48 @@ async fn status_from(local: &str, server: SocketAddr) -> Result<u16, Box<dyn Err
     Ok(status.parse()?)
 }
 
-=== 206 backend/tests/composed/main.rs
+=== 227 backend/tests/composed/main.rs
 mod client_telemetry;
 mod layer_coverage;
 mod limiter_socket;
 #[path = "../support/openapi_responses.rs"]
 mod openapi_responses;
+mod operator_routes;
 #[path = "../support/ports.rs"]
 mod ports;
 mod router_proptest;
 mod support;
+
+=== 881 backend/tests/composed/operator_routes.rs
+use std::{
+    error::Error,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+};
+
+use axum::{
+    Router,
+    http::{Method, StatusCode},
+};
+use baukit_ops::log_level::LOG_LEVEL_PATH;
+
+use crate::support::{self, Quota};
+
+const PEER: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 40_000);
+
+async fn assert_absent(api: &Router, method: Method, path: &str) -> Result<(), Box<dyn Error>> {
+    let request = support::request(method, path, PEER, Some("Bearer any-token"), Vec::new())?;
+    let reply = support::send(api, request).await?;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND, "{path}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_public_api_serves_no_operator_route() -> Result<(), Box<dyn Error>> {
+    let composed = support::compose(&Quota::GENEROUS)?;
+    let api = &composed.api.router;
+    assert_absent(api, Method::PUT, LOG_LEVEL_PATH).await?;
+    Ok(())
+}
 
 === 2892 backend/tests/composed/router_proptest.rs
 use std::{error::Error, net::SocketAddr};
@@ -3040,206 +3095,115 @@ fn random_requests_fail_closed_without_server_errors() -> Result<(), Box<dyn Err
     Ok(())
 }
 
-=== 3705 backend/tests/config_loader.rs
-use std::{
-    error::Error,
-    ffi::OsStr,
-    fs::File,
-    io::{Read, Seek, SeekFrom},
-    process::{Command, ExitStatus, Stdio},
+=== 4093 backend/tests/database_credentials.rs
+use std::{error::Error, io, net::Ipv4Addr, path::Path, time::Duration};
+
+use baukit_config::{BaukitConfig, Environment, SecretReloader};
+use baukit_runtime::{ShutdownToken, TaskSupervisor};
+use tokio::{
+    io::{AsyncReadExt as _, AsyncWriteExt as _},
+    net::{TcpListener, TcpStream},
     sync::mpsc,
-    thread,
-    time::Duration,
 };
 
-use baukit_config::Environment;
-
+use snapshot_app_bin::connect_database;
+use snapshot_app_bin::spawn_secret_reload;
 use snapshot_app_bin::{ProductConfig, config_loader};
 
-const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
-const CHILD_MODE: &str = "BAUKIT_CONFIG_LOADER_TEST_MODE";
 const ENV_PREFIX: &str = "SNAPSHOT_APP";
-const ORIGINS: &str = r#"["https://app.example.com", "http://127.0.0.1:5173"]"#;
+const OLD_PASSWORD: &str = "old:p@ss/?";
+const NEW_PASSWORD: &str = "new:p@ss/?";
+const STEP_LIMIT: Duration = Duration::from_secs(60);
+const ASK_FOR_PASSWORD: &[u8] = b"R\0\0\0\x08\0\0\0\x03";
+const LOGIN_ACCEPTED: &[u8] = b"R\0\0\0\x08\0\0\0\0Z\0\0\0\x05I";
 
-#[test]
-fn parses_json_array_environment_values() -> Result<(), Box<dyn Error>> {
-    if let Ok(mode) = std::env::var(CHILD_MODE) {
-        let config = config_loader(Environment::Staging)?
-            .without_local_file()
-            .without_dotenv()
-            .load::<ProductConfig>()?;
-        let origins = if mode == "empty" {
-            Vec::new()
-        } else {
-            vec!["https://app.example.com", "http://127.0.0.1:5173"]
-        };
-        assert_eq!(config.http.cors_allowed_origins, origins);
-        return Ok(());
-    }
-
-    for mode in ["empty", "populated"] {
-        let output = configured_command(std::env::current_exe()?, mode)
-            .args([
-                "--exact",
-                "parses_json_array_environment_values",
-                "--nocapture",
-            ])
-            .run_bounded()?;
-        assert!(
-            output.status.success(),
-            "configuration subprocess failed: {}",
-            String::from_utf8_lossy(&output.stderr),
-        );
-    }
-    Ok(())
+fn load(directory: &Path) -> Result<(BaukitConfig<ProductConfig>, SecretReloader), Box<dyn Error>> {
+    Ok(config_loader(Environment::Local)?
+        .without_local_file()
+        .without_dotenv()
+        .secrets_dir(directory)
+        .load_reloadable::<ProductConfig>()?)
 }
 
-struct CommandOutput {
-    status: ExitStatus,
-    stderr: Vec<u8>,
+async fn read_frame(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
+    let length = stream.read_u32().await?;
+    let body = usize::try_from(length).map_err(io::Error::other)?;
+    let mut frame = vec![0; body.saturating_sub(size_of::<u32>())];
+    stream.read_exact(&mut frame).await?;
+    Ok(frame)
 }
 
-trait RunBounded {
-    fn run_bounded(&mut self) -> Result<CommandOutput, Box<dyn Error>>;
+/// Accepts one PostgreSQL login, returns its password, and drops the session.
+async fn accept_login(listener: &TcpListener) -> io::Result<String> {
+    let (mut stream, _) = listener.accept().await?;
+    let _startup = read_frame(&mut stream).await?;
+    stream.write_all(ASK_FOR_PASSWORD).await?;
+    let _message_type = stream.read_u8().await?;
+    let password = read_frame(&mut stream).await?;
+    stream.write_all(LOGIN_ACCEPTED).await?;
+    Ok(String::from_utf8_lossy(&password)
+        .trim_end_matches('\0')
+        .to_owned())
 }
 
-impl RunBounded for Command {
-    fn run_bounded(&mut self) -> Result<CommandOutput, Box<dyn Error>> {
-        let mut stderr = tempfile::tempfile()?;
-        let mut child = self
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(stderr.try_clone()?)
-            .spawn()?;
-        let pid = child.id();
-        let (sender, receiver) = mpsc::channel();
-        thread::spawn(move || sender.send(child.wait()));
-        let status = match receiver.recv_timeout(COMMAND_TIMEOUT) {
-            Ok(status) => status?,
-            Err(_) => {
-                let state = process_state(pid);
-                Command::new("kill")
-                    .args(["-KILL", &pid.to_string()])
-                    .status()?;
-                receiver.recv()??;
-                return Err(format!(
-                    "{self:?} ran longer than {COMMAND_TIMEOUT:?}; child state: {state}"
-                )
-                .into());
+async fn next_password(
+    passwords: &mut mpsc::UnboundedReceiver<String>,
+) -> Result<String, Box<dyn Error>> {
+    let password = tokio::time::timeout(STEP_LIMIT, passwords.recv()).await?;
+    password.ok_or_else(|| "the login server stopped".into())
+}
+
+#[tokio::test]
+async fn a_rotated_database_password_works_without_a_restart() -> Result<(), Box<dyn Error>> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+    let port = listener.local_addr()?.port();
+    let (sender, mut passwords) = mpsc::unbounded_channel();
+    let server = tokio::spawn(async move {
+        while let Ok(password) = accept_login(&listener).await {
+            if sender.send(password).is_err() {
+                return;
             }
-        };
-        Ok(CommandOutput {
-            status,
-            stderr: read_all(&mut stderr)?,
-        })
-    }
-}
+        }
+    });
 
-fn process_state(pid: u32) -> String {
-    let read = |name: &str| std::fs::read_to_string(format!("/proc/{pid}/{name}")).ok();
-    let status = read("status").unwrap_or_default();
-    let state = status.lines().find(|line| line.starts_with("State:"));
-    format!(
-        "{} wchan={}",
-        state.unwrap_or("unknown"),
-        read("wchan").unwrap_or_default()
-    )
-}
+    let secrets_dir = tempfile::tempdir()?;
+    let write = |key: &str, value: &str| {
+        std::fs::write(
+            secrets_dir.path().join(format!("{ENV_PREFIX}__{key}")),
+            value,
+        )
+    };
+    write(
+        "DATABASE__URL",
+        &format!("postgres://127.0.0.1:{port}/app?sslmode=disable"),
+    )?;
+    write("DATABASE__CREDENTIALS__METHOD", "password")?;
+    write("DATABASE__CREDENTIALS__USERNAME", "app")?;
+    write("DATABASE__CREDENTIALS__PASSWORD", OLD_PASSWORD)?;
+    let (config, secrets) = load(secrets_dir.path())?;
+    let database = config.database.ok_or("database section")?;
 
-fn read_all(file: &mut File) -> Result<Vec<u8>, Box<dyn Error>> {
-    file.seek(SeekFrom::Start(0))?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
-    Ok(bytes)
-}
+    let shutdown = ShutdownToken::new(STEP_LIMIT);
+    let mut tasks = TaskSupervisor::new(shutdown.clone());
+    spawn_secret_reload(&mut tasks, secrets, &shutdown);
+    let pool = connect_database(&mut tasks, &database, STEP_LIMIT, &shutdown).await?;
+    assert_eq!(next_password(&mut passwords).await?, OLD_PASSWORD);
 
-fn configured_command(executable: impl AsRef<OsStr>, mode: &str) -> Command {
-    let mut command = Command::new(executable);
-    let origins = if mode == "empty" { "[]" } else { ORIGINS };
-    command
-        .env_clear()
-        .env(CHILD_MODE, mode)
-        .env(format!("{ENV_PREFIX}__HTTP__CORS_ALLOWED_ORIGINS"), origins);
-    command
-}
+    write("DATABASE__CREDENTIALS__PASSWORD", NEW_PASSWORD)?;
+    let rotated = async {
+        loop {
+            let _dropped_session = pool.acquire().await;
+            if next_password(&mut passwords).await? == NEW_PASSWORD {
+                return Ok::<(), Box<dyn Error>>(());
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    };
+    tokio::time::timeout(STEP_LIMIT, rotated).await??;
 
-=== 2575 backend/tests/log_level_mount.rs
-use std::{
-    error::Error,
-    net::{Ipv4Addr, SocketAddr},
-};
-
-use axum::{
-    Router,
-    body::Body,
-    extract::ConnectInfo,
-    http::{Request, StatusCode, header},
-};
-use baukit_config::Secret;
-use baukit_ops::log_level::LOG_LEVEL_PATH;
-use baukit_telemetry::{LogLevelControl, ReloadableFilter};
-use tower::ServiceExt as _;
-
-use snapshot_app_bin::LOG_LEVEL_REQUESTS_PER_PERIOD;
-use snapshot_app_bin::mount_log_level_route;
-
-const TOKEN: &str = "expected-admin-token";
-const CLIENT_PORT: u16 = 40_001;
-
-fn operations(
-    admin_token: Option<&Secret<String>>,
-) -> Result<(Router, ReloadableFilter), Box<dyn Error>> {
-    let (filter, control) = LogLevelControl::reloadable("info")?;
-    let router = mount_log_level_route(Router::new(), control, admin_token)?;
-    Ok((router, filter))
-}
-
-fn log_level_request(token: &str) -> Result<Request<Body>, axum::http::Error> {
-    let mut request = Request::put(LOG_LEVEL_PATH)
-        .header(header::AUTHORIZATION, format!("Bearer {token}"))
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(
-            r#"{"filter":"tower_http=debug","ttlSeconds":1}"#,
-        ))?;
-    request
-        .extensions_mut()
-        .insert(ConnectInfo(SocketAddr::from((
-            Ipv4Addr::LOCALHOST,
-            CLIENT_PORT,
-        ))));
-    Ok(request)
-}
-
-#[tokio::test]
-async fn the_log_level_route_is_absent_without_an_admin_token() -> Result<(), Box<dyn Error>> {
-    let (router, _filter) = operations(None)?;
-    let response = router.oneshot(log_level_request("anything")?).await?;
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    Ok(())
-}
-
-#[tokio::test]
-async fn the_log_level_route_rejects_a_wrong_token() -> Result<(), Box<dyn Error>> {
-    let token = Secret::new(TOKEN.to_owned());
-    let (router, _filter) = operations(Some(&token))?;
-    let response = router
-        .oneshot(log_level_request("wrong-admin-token")?)
-        .await?;
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    Ok(())
-}
-
-#[tokio::test]
-async fn the_log_level_route_answers_429_once_the_ip_quota_is_used_up() -> Result<(), Box<dyn Error>>
-{
-    let token = Secret::new(TOKEN.to_owned());
-    let (limited, _filter) = operations(Some(&token))?;
-    for _ in 0..LOG_LEVEL_REQUESTS_PER_PERIOD {
-        let response = limited.clone().oneshot(log_level_request(TOKEN)?).await?;
-        assert_eq!(response.status(), StatusCode::OK);
-    }
-    let response = limited.oneshot(log_level_request(TOKEN)?).await?;
-    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    shutdown.trigger();
+    tasks.join().await?;
+    server.abort();
     Ok(())
 }
 
@@ -3262,6 +3226,123 @@ fn openapi_names_are_camel_case() {
     let document = openapi_document();
     baukit_test::assert_openapi_camel_case(&document, STANDARD_DEFINED_NAMES);
 }
+
+=== 1331 backend/tests/snapshots/config_loader__effective_changes.snap
+---
+source: tests/config_loader.rs
+expression: config.changes
+---
+# local
+
+## empty sections that change nothing
+
+[http]
+[ops]
+[rate_limit]
+[rate_limit.identity]
+[rate_limit.ip]
+[telemetry]
+[telemetry.resource]
+[shutdown]
+[startup]
+[flags]
+
+## empty [database]
+
+- database = None
++ database = DatabaseConfig
++ database.url = [redacted]
++ database.credentials = Url
++ database.listen_url = None
++ database.max_connections = 10
++ database.min_connections = 1
++ database.acquire_timeout = 5s
++ database.statement_timeout = 29s
++ database.lock_timeout = 5s
++ database.idle_in_transaction_session_timeout = 60s
++ database.max_lifetime = 1800s
++ database.idle_timeout = 600s
+
+## empty [database.credentials]
+
+fails to load: failed to load configuration: missing configuration field "database.credentials.method"
+
+## empty [rate_limit.redis_credentials]
+
+fails to load: failed to load configuration: missing configuration field "rate_limit.redis_credentials.method"
+
+# staging, compared with local
+
+- environment = Local
+- http.hsts_max_age = None
++ environment = Staging
++ http.hsts_max_age = 31536000s
+
+Empty sections change the same as in local.
+
+# production, compared with local
+
+- environment = Local
+- http.hsts_max_age = None
++ environment = Production
++ http.hsts_max_age = 31536000s
+
+Empty sections change the same as in local.
+
+=== 1537 backend/tests/snapshots/config_loader__effective_settings.snap
+---
+source: tests/config_loader.rs
+expression: config.settings
+---
+environment = Local
+http = HttpConfig
+http.bind_address = 0.0.0.0
+http.port = 8080
+http.request_timeout = 30s
+http.body_size_limit = 2097152
+http.concurrency_limit = 1024
+http.cors_allowed_origins = []
+http.hsts_max_age = None
+ops = OpsConfig
+ops.bind_address = 0.0.0.0
+ops.port = 9090
+ops.admin_token = None
+database = None
+rate_limit = RateLimitConfig
+rate_limit.redis_url = [redacted]
+rate_limit.redis_credentials = Url
+rate_limit.redis_ca_file = None
+rate_limit.identity = RateLimitScopeConfig
+rate_limit.identity.enabled = true
+rate_limit.identity.requests_per_period = 60
+rate_limit.identity.period = 60s
+rate_limit.identity.burst = 10
+rate_limit.ip = RateLimitScopeConfig
+rate_limit.ip.enabled = true
+rate_limit.ip.requests_per_period = 6000
+rate_limit.ip.period = 60s
+rate_limit.ip.burst = 500
+rate_limit.fail_mode = Open
+rate_limit.trusted_proxy_hops = 0
+rate_limit.ipv6_prefix_len = 64
+rate_limit.key_prefix = "rl:"
+rate_limit.redis_key_namespace = ""
+telemetry = TelemetryConfig
+telemetry.otlp_endpoint = None
+telemetry.trace_sampling_ratio = 1.0
+telemetry.log_format = Auto
+telemetry.resource = TelemetryResourceConfig
+telemetry.resource.service_name = None
+telemetry.resource.service_version = None
+telemetry.resource.service_commit = None
+telemetry.resource.product = None
+shutdown = ShutdownConfig
+shutdown.drain_timeout = 35s
+startup = StartupConfig
+startup.budget = 60s
+product = ProductConfig
+product.flags = FlagsConfig
+product.flags.ofrep_url = None
 
 === 1671 backend/tests/support/failing.rs
 use uuid::Uuid;
@@ -3643,7 +3724,7 @@ runbooks = "docs/runbooks"
 
 === 753 baukit.toml
 schema_version = 1
-template_version = "0.44.0"
+template_version = "0.45.0"
 
 [app]
 name = "snapshot-app"
@@ -3666,7 +3747,7 @@ pwa = false
 
 [dependencies.baukit]
 source = "registry"
-version = "0.44.0"
+version = "0.45.0"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -3774,7 +3855,7 @@ spec:
   timeout: 2m
   url: https://github.com/PatrickKoss/baukit.git
   ref:
-    tag: v0.44.0
+    tag: v0.45.0
   ignore: |
     /*
     !/deploy/chart/baukit-app/
@@ -4287,11 +4368,11 @@ done.
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
-- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
-- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
+- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
+- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1079 docs/adr/0001-backend-boundaries.md
 # ADR 0001: Enforce hexagonal backend boundaries with Cargo crates
@@ -4379,7 +4460,7 @@ Earlier decisions this one replaced, with dates.
 |---|---|---|
 | 0001 | [Enforce hexagonal backend boundaries with Cargo crates](0001-backend-boundaries.md) | Accepted |
 
-=== 2200 docs/architecture.md
+=== 2127 docs/architecture.md
 <!-- Generated by `baukit architecture`. Do not edit: change the inputs below and run `make architecture`. `baukit check architecture` fails when this file is stale. -->
 
 # Architecture of snapshot-app
@@ -4448,9 +4529,7 @@ From backend/openapi.json.
 
 ## Protocols
 
-| Model | Source | Edges | Check |
-|---|---|---|---|
-| JobLease | baukit | API → PostgreSQL | TLC in baukit's gate |
+No TLA+ model covers an edge of this product.
 
 === 2310 docs/canary-manual-promotion.md
 # Promote a canary by hand
@@ -4631,7 +4710,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.44.0 --depth 1 \
+git clone --branch v0.45.0 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -4763,7 +4842,7 @@ increase(db_pool_acquire_timeouts_total{product="snapshot-app", environment="<en
 
 Page the snapshot-app owner if the ratio stays above 5% for 15 minutes after a rollback.
 
-=== 2847 docs/runbooks/canary-aborted.md
+=== 3168 docs/runbooks/canary-aborted.md
 # Canary aborted
 
 No alert links this page. Use it when Flagger rolled a canary back: the Canary shows `Failed`, the
@@ -4810,6 +4889,11 @@ error-percent` or `Rolling back <release>-api failed checks threshold reached 5`
 that the release is bad. Check the ServiceMonitor before you blame the code, and whether anything
 sends requests to the canary. The chart's `canary.traffic.enabled` does, and the log of
 `<release>-loadtester` shows how the canary answered.
+
+`pre-rollout check traffic-before-rollout failed` means the canary answered at least one of the
+loadtester's requests with something other than 2xx, or refused it. Users got no request to this
+revision. The loadtester's log lists the status codes. `canary.traffic.path` must exist on the API and
+answer without a login.
 
 ## Fix
 
@@ -5396,100 +5480,6 @@ fi
 
 [ "$failures" -eq 0 ]
 
-=== 3402 scripts/mutants.test.py
-#!/usr/bin/env python3
-
-import importlib.util
-import shutil
-import sys
-import tempfile
-import unittest
-from pathlib import Path
-
-sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).parent))
-SPEC = importlib.util.spec_from_file_location("mutants", Path(__file__).with_name("mutants.py"))
-mutants = importlib.util.module_from_spec(SPEC)
-sys.modules[SPEC.name] = mutants
-SPEC.loader.exec_module(mutants)
-
-
-def outcome(summary: str, file: str, line: int = 3, seconds: float = 2.0) -> dict:
-    return {
-        "summary": summary,
-        "scenario": {
-            "Mutant": {"file": file, "name": f"mutant in {file}", "span": {"start": {"line": line}}}
-        },
-        "phase_results": [{"duration": seconds}],
-    }
-
-
-class BudgetTest(unittest.TestCase):
-    def test_no_timing_defers(self) -> None:
-        self.assertEqual(
-            mutants.deferral(4, mutants.estimate_seconds(4, {}), 60),
-            "no timing from a full run yet",
-        )
-
-    def test_estimate_over_budget_defers_and_under_runs(self) -> None:
-        timing = {"seconds_per_mutant": 20.0}
-        self.assertIn("over 60 s", mutants.deferral(4, mutants.estimate_seconds(4, timing), 60))
-        self.assertIsNone(mutants.deferral(3, mutants.estimate_seconds(3, timing), 60))
-
-    def test_seconds_per_mutant_skips_the_baseline(self) -> None:
-        outcomes = {
-            "outcomes": [
-                {"scenario": "Baseline", "phase_results": [{"duration": 100}]},
-                outcome("CaughtMutant", "a.rs", seconds=4),
-                outcome("MissedMutant", "a.rs", seconds=2),
-            ]
-        }
-        self.assertEqual(mutants.seconds_per_mutant(outcomes), (3.0, 2))
-
-
-class SurvivorPolicyTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.root = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.root)
-
-    def write(self, relative: str, text: str) -> None:
-        path = self.root / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
-
-    def test_survivor_in_a_kernel_fails(self) -> None:
-        self.write("backend/crates/app-domain/src/kernels/fees.rs", "pub fn fee() {}\n")
-        found = mutants.survivors(
-            {"outcomes": [outcome("MissedMutant", "crates/app-domain/src/kernels/fees.rs")]}
-        )
-        self.assertEqual(mutants.report(found, self.root), 1)
-
-    def test_survivor_in_a_file_with_a_kani_proof_fails(self) -> None:
-        self.write("backend/crates/app-domain/src/limits.rs", "#[kani::proof]\nfn check() {}\n")
-        found = mutants.survivors(
-            {"outcomes": [outcome("MissedMutant", "crates/app-domain/src/limits.rs")]}
-        )
-        self.assertEqual(mutants.report(found, self.root), 1)
-
-    def test_other_survivors_and_timeouts_pass(self) -> None:
-        self.write("backend/crates/app-api/src/routes.rs", "pub fn route() {}\n")
-        found = mutants.survivors(
-            {
-                "outcomes": [
-                    outcome("MissedMutant", "crates/app-api/src/routes.rs"),
-                    outcome("Timeout", "crates/app-domain/src/kernels/fees.rs"),
-                ]
-            }
-        )
-        self.assertEqual(
-            [survivor.path for survivor in found], ["backend/crates/app-api/src/routes.rs"]
-        )
-        self.assertEqual(mutants.report(found, self.root), 0)
-
-
-if __name__ == "__main__":
-    unittest.main()
-
 === 1193 scripts/openapi-client.sh
 #!/bin/sh
 set -eu
@@ -5721,7 +5711,7 @@ class ResolvedLockTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 3661 scripts/preflight.sh
+=== 3801 scripts/preflight.sh
 #!/bin/sh
 set -eu
 
@@ -5775,7 +5765,11 @@ if [ -f "$repository_root/web/package.json" ] && grep -Eq '"(@playwright/test|pl
 fi
 
 if [ "$has_playwright" = "true" ]; then
-  PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$repository_root/web/.playwright-browsers}"
+  PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright}"
+  case "$PLAYWRIGHT_BROWSERS_PATH" in
+    /*) ;;
+    *) PLAYWRIGHT_BROWSERS_PATH="$repository_root/$PLAYWRIGHT_BROWSERS_PATH" ;;
+  esac
   export PLAYWRIGHT_BROWSERS_PATH
   if ! command -v corepack >/dev/null 2>&1; then
     echo 'preflight: Playwright requires current Node.js LTS with corepack.' >&2
@@ -6288,12 +6282,100 @@ else
   echo "setup: local environment files are current"
 fi
 
-=== 222 zizmor.yml
-rules:
-  # Every ad-hoc install pins an exact version (corepack@0.36.0). Global CLIs have no lockfile,
-  # so bump them together with the setup-node version.
-  adhoc-packages:
-    ignore:
-      - ci.yml
-      - native.yml
+=== 3233 scripts/shared_postgres.py
+"""The PostgreSQL server the tests of a mutation run share."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import select
+import shutil
+import subprocess
+import time
+from pathlib import Path
+from threading import Lock
+
+from process_runner import run_process, start_process
+
+URL_VARIABLE = "BAUKIT_TEST_POSTGRES_SERVER_URL"
+TEST_LABEL = "label=dev.baukit.test=true"
+MANIFEST_LABEL = "dev.baukit.test.manifest-dir"
+STOP_SECONDS = 30
+
+
+class SharedPostgres:
+    """Starts the server when the first test run asks for its URL.
+
+    `holder` is a command that prints the URL and removes the server when its stdin closes, which
+    also happens when this process is killed.
+    """
+
+    def __init__(self, holder: list[str], cwd: Path) -> None:
+        self.command = holder
+        self.cwd = cwd
+        self.holder: subprocess.Popen | None = None
+        self.address: str | None = None
+        self.lock = Lock()
+
+    def __enter__(self) -> SharedPostgres:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        if self.holder is None:
+            return
+        with contextlib.suppress(OSError):
+            self.holder.stdin.close()
+        self.holder.terminate()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            self.holder.wait(STOP_SECONDS)
+        self.holder.stdout.close()
+
+    def url(self, deadline: float | None) -> str | None:
+        """The server's superuser URL, or None when it is not ready at the deadline."""
+        with self.lock:
+            if self.address is None:
+                self.address = self.start(deadline)
+            return self.address
+
+    def start(self, deadline: float | None) -> str | None:
+        # Its own session: a signal to this process group must not stop the removal.
+        self.holder = start_process(
+            self.command,
+            cwd=self.cwd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        timeout = None if deadline is None else max(0.0, deadline - time.monotonic())
+        if not select.select([self.holder.stdout], [], [], timeout)[0]:
+            return None
+        address = self.holder.stdout.readline().strip()
+        if not address:
+            raise SystemExit("mutants: the shared PostgreSQL server did not start")
+        return address
+
+
+def remove_leftover_containers(directory: Path) -> None:
+    """Remove the containers of tests that ran in `directory` and were killed before cleanup."""
+    if shutil.which("docker") is None:
+        return
+    listing = run_process(
+        ["docker", "ps", "--all", "--quiet", "--filter", TEST_LABEL],
+        capture_output=True,
+        text=True,
+    )
+    identities = listing.stdout.split()
+    if not identities:
+        return
+    found = run_process(["docker", "inspect", *identities], capture_output=True, text=True)
+    for container in json.loads(found.stdout or "[]"):
+        manifest = container["Config"]["Labels"].get(MANIFEST_LABEL)
+        if manifest and Path(manifest).is_relative_to(directory):
+            command = ["docker", "rm", "--force", "--volumes", container["Id"]]
+            run_process(command, capture_output=True)
+
+=== 10 zizmor.yml
+rules: {}
 

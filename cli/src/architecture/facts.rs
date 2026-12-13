@@ -5,6 +5,7 @@ use serde::Deserialize;
 
 use super::ProductFiles;
 use crate::{
+    compliance::inventory::model::Caller,
     components::Components,
     manifest::{AuthProvider, Manifest},
 };
@@ -17,6 +18,9 @@ pub(super) const OPENAPI: &str = "backend/openapi.json";
 pub(super) const MODELS_DIR: &str = "models";
 pub(super) const SUITE_HUB: &str = "Suite hub";
 pub(super) const TODO: &str = "TODO";
+
+/// The destination name `baukit-suite` opens its connections to linked peer apps under.
+const SUITE_PEER: &str = "suite-peer";
 
 /// Who runs the product, from the optional `[architecture.operator]` section of `baukit.toml`.
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -35,6 +39,15 @@ pub(super) struct Recipient {
     pub locations: BTreeSet<String>,
     pub purposes: BTreeSet<String>,
     pub data: BTreeSet<String>,
+    /// The data classes each process sends, from the entries that name it in `callers`.
+    pub calls: BTreeMap<Caller, BTreeSet<String>>,
+}
+
+/// The peer apps the product links accounts with, from its `[egress.suite-peer]` entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct SuitePeer {
+    pub recipient: String,
+    pub callers: BTreeSet<Caller>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,6 +80,7 @@ pub(super) struct Facts {
     pub auth: Option<AuthProvider>,
     pub operator: Option<Operator>,
     pub recipients: BTreeMap<String, Recipient>,
+    pub suite_peer: Option<SuitePeer>,
     pub stored: BTreeSet<String>,
     pub hosts: BTreeMap<String, BTreeSet<String>>,
     pub network_policies: Vec<NetworkPolicy>,
@@ -98,23 +112,24 @@ pub(super) fn collect(files: &impl ProductFiles) -> Result<Facts> {
             "operator: {TODO}. Add `[architecture.operator]` with `name` and `location` to {MANIFEST}."
         ));
     }
-    let (recipients, stored) = match files.read(DATA_INVENTORY)? {
-        Some(text) => inventory(&text)?,
+    let components = manifest.capabilities.components;
+    let inventory = match files.read(DATA_INVENTORY)? {
+        Some(text) => inventory(&text, components, &mut gaps)?,
         None => {
             gaps.push(format!(
                 "{DATA_INVENTORY} is missing, so the document shows no recipients or data classes."
             ));
-            (BTreeMap::new(), BTreeSet::new())
+            InventoryFacts::default()
         }
     };
-    let components = manifest.capabilities.components;
     let mut facts = Facts {
         app: manifest.app.name,
         components,
         auth: manifest.capabilities.auth,
         operator,
-        recipients,
-        stored,
+        recipients: inventory.recipients,
+        suite_peer: inventory.suite_peer,
+        stored: inventory.stored,
         hosts: BTreeMap::new(),
         network_policies: network_policies(files)?,
         interfaces: BTreeMap::new(),
@@ -150,7 +165,7 @@ fn ensure_recipient(facts: &mut Facts, name: Option<&str>, what: &str) {
         return;
     }
     facts.gaps.push(format!(
-        "{name} ({what}) has no `[egress.*]` entry in {DATA_INVENTORY}: role and location {TODO}."
+        "{name} ({what}) has no `[egress.*]` entry in {DATA_INVENTORY}: role, location and calling process {TODO}."
     ));
     facts.recipients.insert(
         name.to_owned(),
@@ -199,6 +214,8 @@ struct Egress {
     location: String,
     #[serde(default)]
     data: Vec<String>,
+    #[serde(default)]
+    callers: BTreeSet<Caller>,
 }
 
 #[derive(Deserialize)]
@@ -214,27 +231,80 @@ struct Column {
     personal: bool,
 }
 
-type InventoryFacts = (BTreeMap<String, Recipient>, BTreeSet<String>);
+#[derive(Default)]
+struct InventoryFacts {
+    recipients: BTreeMap<String, Recipient>,
+    suite_peer: Option<SuitePeer>,
+    stored: BTreeSet<String>,
+}
 
-fn inventory(text: &str) -> Result<InventoryFacts> {
+fn inventory(text: &str, components: Components, gaps: &mut Vec<String>) -> Result<InventoryFacts> {
     let inventory: Inventory =
         toml::from_str(text).with_context(|| format!("could not parse {DATA_INVENTORY}"))?;
-    let mut recipients: BTreeMap<String, Recipient> = BTreeMap::new();
-    for egress in inventory.egress.into_values() {
-        let recipient = recipients.entry(egress.recipient).or_default();
+    let mut facts = InventoryFacts::default();
+    for (name, egress) in inventory.egress {
+        let callers = drawn_callers(&name, &egress, components, gaps);
+        if name == SUITE_PEER {
+            facts.suite_peer = Some(SuitePeer {
+                recipient: egress.recipient.clone(),
+                callers: callers.clone(),
+            });
+        }
+        let recipient = facts.recipients.entry(egress.recipient).or_default();
         recipient.roles.insert(egress.role);
         recipient.locations.insert(egress.location);
         recipient.purposes.insert(egress.purpose);
+        for caller in callers {
+            recipient
+                .calls
+                .entry(caller)
+                .or_default()
+                .extend(egress.data.iter().cloned());
+        }
         recipient.data.extend(egress.data);
     }
-    let stored = inventory
+    facts.stored = inventory
         .tables
         .into_values()
         .flat_map(|table| table.columns.into_values())
         .filter(|column| column.personal)
         .map(|column| column.category)
         .collect();
-    Ok((recipients, stored))
+    Ok(facts)
+}
+
+/// The callers of an entry that the product runs. An entry without `callers`, and a caller the
+/// product does not run, become gaps.
+fn drawn_callers(
+    name: &str,
+    egress: &Egress,
+    components: Components,
+    gaps: &mut Vec<String>,
+) -> BTreeSet<Caller> {
+    let recipient = &egress.recipient;
+    if egress.callers.is_empty() {
+        gaps.push(format!(
+            "`[egress.{name}]` in {DATA_INVENTORY} has no `callers`, so no edge shows which process calls {recipient} for it."
+        ));
+    }
+    let (drawn, absent): (BTreeSet<Caller>, BTreeSet<Caller>) = egress
+        .callers
+        .iter()
+        .partition(|caller| runs(components, **caller));
+    for caller in absent {
+        gaps.push(format!(
+            "`[egress.{name}]` in {DATA_INVENTORY} names the caller `{}`, which this product does not run, so that call to {recipient} has no edge.",
+            caller.key()
+        ));
+    }
+    drawn
+}
+
+fn runs(components: Components, caller: Caller) -> bool {
+    match caller {
+        Caller::Api | Caller::MigrationJob => components.backend(),
+        Caller::Worker => components.backend() && components.worker(),
+    }
 }
 
 const HOST_KEY_SUFFIXES: [&str; 2] = ["hosts", "Hosts"];

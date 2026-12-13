@@ -1,6 +1,6 @@
 //! PostgreSQL pool construction from [`DatabaseConfig`].
 
-use std::{str::FromStr, time::Duration};
+use std::time::Duration;
 
 use baukit_config::DatabaseConfig;
 use sqlx::{
@@ -8,16 +8,20 @@ use sqlx::{
     postgres::{PgConnectOptions, PgPoolOptions},
 };
 
-/// Parses the configured URL and adds the session timeouts as startup parameters.
+use crate::postgres_credentials::LoginSource;
+
+/// Builds options from the current credentials and adds the session timeouts as startup parameters.
 ///
 /// Every connection opened with these options runs with the configured
 /// `statement_timeout`, `lock_timeout` and `idle_in_transaction_session_timeout`.
 ///
 /// # Errors
 ///
-/// Returns [`sqlx::Error::Configuration`] when the URL is not a valid PostgreSQL URL.
+/// Returns [`sqlx::Error::Configuration`] when the URL is not a valid PostgreSQL URL, when the
+/// client certificate and its key cannot be read or do not belong together, or when the credentials
+/// come from separate configuration loads.
 pub fn connect_options(config: &DatabaseConfig) -> Result<PgConnectOptions, sqlx::Error> {
-    let options = PgConnectOptions::from_str(config.url.expose())?;
+    let options = LoginSource::new(config)?.options()?;
     Ok(options.options([
         ("statement_timeout", milliseconds(config.statement_timeout)),
         ("lock_timeout", milliseconds(config.lock_timeout)),
@@ -40,12 +44,15 @@ pub fn pool_options(config: &DatabaseConfig) -> PgPoolOptions {
 
 /// Connects a pool built from [`pool_options`] and [`connect_options`].
 ///
+/// The pool keeps the credentials it starts with. Call [`crate::refresh_credentials`] to
+/// follow rotated ones.
+///
 /// Query through [`crate::acquire`] and [`crate::begin`] so the pool
 /// acquisition metrics record every checkout.
 ///
 /// # Errors
 ///
-/// Returns the [`sqlx::Error`] from URL parsing or the initial connection.
+/// Returns the [`sqlx::Error`] from [`connect_options`] or the initial connection.
 pub async fn connect_pool(config: &DatabaseConfig) -> Result<PgPool, sqlx::Error> {
     pool_options(config)
         .connect_with(connect_options(config)?)
@@ -56,7 +63,7 @@ pub async fn connect_pool(config: &DatabaseConfig) -> Result<PgPool, sqlx::Error
 ///
 /// # Errors
 ///
-/// Returns [`sqlx::Error::Configuration`] when the URL is invalid.
+/// Returns the [`sqlx::Error`] from [`connect_options`].
 pub fn connect_pool_lazy(config: &DatabaseConfig) -> Result<PgPool, sqlx::Error> {
     Ok(pool_options(config).connect_lazy_with(connect_options(config)?))
 }

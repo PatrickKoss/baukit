@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.45.0
+
+### Minor Changes
+
+- `securityHeaders({ popupSignIn, requestUrl })` returns the security headers for one request. With `popupSignIn: true` a sign-in popup on another origin keeps its opener. `SECURITY_HEADERS` is unchanged. `isSignInCallback` tells whether a request returns from the identity provider.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.45.0 train.
+
 ## 0.44.0
 
 ### Minor Changes

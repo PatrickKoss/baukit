@@ -1,0 +1,204 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: ClusterResource
+metadata:
+  name: postgres
+spec:
+  crds:
+  - crds/databaserole.yaml
+  resources:
+  - apiVersion: postgresql.cnpg.io/v1
+    kind: DatabaseRole
+    metadata:
+      name: shop-owner-b
+      namespace: postgres
+      annotations:
+        baukit.dev/credentials-namespace: shop
+    status:
+      password:
+        expiration: '2027-01-20T06:00:00Z'
+      secretResourceVersion: '42'
+  - apiVersion: postgresql.cnpg.io/v1
+    kind: DatabaseRole
+    metadata:
+      name: news-owner-a
+      namespace: postgres
+      annotations:
+        baukit.dev/credentials-namespace: news
+    status:
+      password:
+        expiration: '2027-01-20T06:00:00Z'
+      secretResourceVersion: '51'
+  - apiVersion: postgresql.cnpg.io/v1
+    kind: DatabaseRole
+    metadata:
+      name: late-owner-b
+      namespace: postgres
+      annotations:
+        baukit.dev/credentials-namespace: late
+    status:
+      password:
+        expiration: '2027-01-20T06:00:00Z'
+      secretResourceVersion: '60'
+  - apiVersion: postgresql.cnpg.io/v1
+    kind: DatabaseRole
+    metadata:
+      name: fresh-owner-b
+      namespace: postgres
+      annotations:
+        baukit.dev/credentials-namespace: fresh
+    status:
+      password:
+        expiration: '2027-01-20T06:00:00Z'
+      secretResourceVersion: '70'
+  - apiVersion: postgresql.cnpg.io/v1
+    kind: DatabaseRole
+    metadata:
+      name: stray-owner-b
+      namespace: postgres
+    status:
+      password:
+        expiration: '2027-01-20T06:00:00Z'
+      secretResourceVersion: '82'
+  - apiVersion: postgresql.cnpg.io/v1
+    kind: DatabaseRole
+    metadata:
+      name: torn-owner-b
+      namespace: postgres
+      annotations:
+        baukit.dev/credentials-namespace: news
+    status:
+      password:
+        expiration: '2027-01-20T06:00:00Z'
+      secretResourceVersion: '92'
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: shop-owner-a-password
+      namespace: postgres
+      resourceVersion: '41'
+    type: kubernetes.io/basic-auth
+    data:
+      username: c2E=
+      password: c2Ey
+      pgpass: YWxs
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: shop-owner-b-password
+      namespace: postgres
+      resourceVersion: '42'
+    type: kubernetes.io/basic-auth
+    data:
+      username: c2I=
+      password: c2Iy
+      pgpass: YWxs
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: news-owner-a-password
+      namespace: postgres
+      resourceVersion: '51'
+    type: kubernetes.io/basic-auth
+    data:
+      username: bmE=
+      password: bmEy
+      pgpass: YWxs
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: news-owner-b-password
+      namespace: postgres
+      resourceVersion: '52'
+    type: kubernetes.io/basic-auth
+    data:
+      username: bmI=
+      password: bmIy
+      pgpass: YWxs
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: late-owner-a-password
+      namespace: postgres
+      resourceVersion: '61'
+    type: kubernetes.io/basic-auth
+    data:
+      username: bGE=
+      password: bGEy
+      pgpass: YWxs
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: late-owner-b-password
+      namespace: postgres
+      resourceVersion: '62'
+    type: kubernetes.io/basic-auth
+    data:
+      username: bGI=
+      password: bGIy
+      pgpass: YWxs
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: fresh-owner-a-password
+      namespace: postgres
+      resourceVersion: '71'
+    type: kubernetes.io/basic-auth
+    data:
+      username: ZmE=
+      password: ZmEy
+      pgpass: YWxs
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: fresh-owner-b-password
+      namespace: postgres
+      resourceVersion: '72'
+    type: kubernetes.io/basic-auth
+    data:
+      username: ZmI=
+      password: ZmIy
+      pgpass: YWxs
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: stray-owner-a-password
+      namespace: postgres
+      resourceVersion: '81'
+    type: kubernetes.io/basic-auth
+    data:
+      username: c2E=
+      password: c2Ey
+      pgpass: YWxs
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: stray-owner-b-password
+      namespace: postgres
+      resourceVersion: '82'
+    type: kubernetes.io/basic-auth
+    data:
+      username: c2I=
+      password: c2Iy
+      pgpass: YWxs
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: torn-owner-a-password
+      namespace: postgres
+      resourceVersion: '91'
+    type: kubernetes.io/basic-auth
+    data:
+      username: dGE=
+      password: dGEy
+      pgpass: YWxs
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: torn-owner-b-password
+      namespace: postgres
+      resourceVersion: '92'
+    type: kubernetes.io/basic-auth
+    data:
+      username: dGI=
+      password: dGIy
+      pgpass: YWxs

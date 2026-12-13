@@ -2,6 +2,7 @@
 // a status has a series only once a response had it, so a canary gets samples only from real traffic.
 /* global ngx -- njs defines ngx in every script: https://nginx.org/en/docs/njs/reference.html#ngx */
 const LATENCY_BUCKETS = ['0.05', '+Inf'];
+const ANSWERS_BEFORE_FADING = 45;
 
 function answer(r, status, body) {
   ngx.shared.requests.incr(String(status), 1, 0);
@@ -16,6 +17,15 @@ function fail(r) {
   answer(r, 500, 'baukit e2e echo fails\n');
 }
 
+function fade(r) {
+  const healthy = ngx.shared.requests.get('200') || 0;
+  if (healthy < ANSWERS_BEFORE_FADING) {
+    ok(r);
+  } else {
+    fail(r);
+  }
+}
+
 function metrics(r) {
   const counts = ngx.shared.requests.items();
   const total = counts.reduce((sum, entry) => sum + entry[1], 0);
@@ -27,4 +37,4 @@ function metrics(r) {
   r.return(200, `${lines.join('\n')}\n`);
 }
 
-export default { ok, fail, metrics };
+export default { ok, fail, fade, metrics };

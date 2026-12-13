@@ -14,11 +14,13 @@ import {
 } from '@baukit/notifications-expo';
 import { isRecord } from '@baukit/type-guards';
 import * as Notifications from 'expo-notifications';
+import { Platform } from 'react-native';
 
 import { assertEqual } from './check';
 
 type Spec = readonly [logicalId: string, hour: number, contentDigest?: string];
 
+const MILLISECONDS_PER_SECOND = 1000;
 const MILLISECONDS_PER_HOUR = 3_600_000;
 const HOURS_AHEAD = 24;
 const PERMISSION_REQUEST_TIMEOUT_MS = 15_000;
@@ -40,8 +42,14 @@ export interface DeniedResult {
   readonly mapped: string;
 }
 
-export async function isPermissionGranted(): Promise<boolean> {
-  return (await Notifications.getPermissionsAsync()).granted;
+/** On iOS the first launch shows the system prompt, which is the only way to grant the permission there. */
+export async function isPermissionGranted(onStatus: (status: string) => void): Promise<boolean> {
+  const current = await Notifications.getPermissionsAsync();
+  onStatus(current.status);
+  if (Platform.OS === 'ios' && current.status === Notifications.PermissionStatus.UNDETERMINED) {
+    return (await Notifications.requestPermissionsAsync()).granted;
+  }
+  return current.granted;
 }
 
 export async function runGranted(): Promise<GrantedResult> {
@@ -54,6 +62,7 @@ export async function runGranted(): Promise<GrantedResult> {
   const sibling = await scheduler.replaceOwned(PREFIX_SIBLING, build(base, [['s1', 1]]));
   assertEqual('sibling owner', sibling.scheduled, ['s1']);
 
+  const scheduledFrom = Date.now();
   const first = await scheduler.replaceOwned(
     OWNER,
     build(base, [
@@ -72,7 +81,7 @@ export async function runGranted(): Promise<GrantedResult> {
       ['c', 4],
     ]),
   );
-  const trigger = await checkRequestOfA(base);
+  const trigger = await checkRequestOfA(base, scheduledFrom);
 
   const next: Spec[] = [
     ['a', 2],
@@ -104,19 +113,34 @@ export async function runGranted(): Promise<GrantedResult> {
   return { permission, trigger };
 }
 
-async function checkRequestOfA(base: number): Promise<unknown> {
+async function checkRequestOfA(base: number, scheduledFrom: number): Promise<unknown> {
   const request = await requestOf(ownedNotificationIdentifier(OWNER.namespace, 'a'));
   const trigger: unknown = request?.trigger ?? null;
-  assertEqual('date trigger of a', pick(trigger, ['type', 'value']), {
-    type: 'date',
-    value: base + 2 * MILLISECONDS_PER_HOUR,
-  });
+  assertTrigger(trigger, base + 2 * MILLISECONDS_PER_HOUR, scheduledFrom);
   assertEqual(
     'content of a',
     { title: request?.content.title, route: request?.content.data?.['route'] },
     { title: 'Reminder a', route: '/today' },
   );
   return trigger;
+}
+
+/** expo-notifications turns a date into a countdown on iOS, so the instant is checked against the clock. */
+function assertTrigger(trigger: unknown, instant: number, scheduledFrom: number): void {
+  if (Platform.OS !== 'ios') {
+    assertEqual('date trigger of a', pick(trigger, ['type', 'value']), {
+      type: 'date',
+      value: instant,
+    });
+    return;
+  }
+  const { type, repeats, seconds } = pick(trigger, ['type', 'repeats', 'seconds']);
+  assertEqual('countdown of a', { type, repeats }, { type: 'timeInterval', repeats: false });
+  const startedAt = instant - Number(seconds) * MILLISECONDS_PER_SECOND;
+  const inWindow =
+    startedAt >= scheduledFrom - MILLISECONDS_PER_SECOND &&
+    startedAt <= Date.now() + MILLISECONDS_PER_SECOND;
+  assertEqual(`countdown of ${String(seconds)} s ends at the instant of a`, inWindow, true);
 }
 
 export async function runDenied(): Promise<DeniedResult> {
@@ -134,6 +158,15 @@ export async function runDenied(): Promise<DeniedResult> {
 
   await scheduleForeign(base);
   await scheduleLeftoverOwned(base, 'stale', 6);
+  // iOS accepts a request while the permission is denied, and then lists none.
+  const listsRequests = Platform.OS !== 'ios';
+  assertEqual(
+    'identifiers while denied',
+    await identifiers(),
+    listsRequests
+      ? [FOREIGN_IDENTIFIER, ownedNotificationIdentifier(OWNER.namespace, 'stale')].sort()
+      : [],
+  );
   const replacement = await scheduler.replaceOwned(
     OWNER,
     build(base, [
@@ -145,14 +178,18 @@ export async function runDenied(): Promise<DeniedResult> {
     'denied replacement',
     replacement,
     outcome({
-      cancelled: ['stale'],
+      cancelled: listsRequests ? ['stale'] : [],
       failures: [
         { code: 'permission_denied', logicalId: 'a' },
         { code: 'permission_denied', logicalId: 'b' },
       ],
     }),
   );
-  assertEqual('identifiers after denied replacement', await identifiers(), [FOREIGN_IDENTIFIER]);
+  assertEqual(
+    'identifiers after denied replacement',
+    await identifiers(),
+    listsRequests ? [FOREIGN_IDENTIFIER] : [],
+  );
 
   await Notifications.cancelAllScheduledNotificationsAsync();
   return { status: current.status, canAskAgain: current.canAskAgain, mapped };

@@ -16,17 +16,18 @@ const TYPED = {
 
 /**
  * Runs `valid` and `invalid` cases. Each invalid case is the code and the expected message ids.
- * `typed` gives the rule type information.
+ * `typed` gives the rule type information, and `options` go to the rule in every case.
  */
-export function testRule(name, rule, { valid, invalid }, { typed = false } = {}) {
+export function testRule(name, rule, { valid, invalid }, { typed = false, options = [] } = {}) {
   const tester = new RuleTester({
     languageOptions: { parserOptions: { ecmaFeatures: { jsx: true }, ...(typed ? TYPED : {}) } },
     defaultFilenames: { ts: 'file.tsx', tsx: 'file.tsx' },
   });
   tester.run(name, rule, {
-    valid,
+    valid: valid.map((code) => ({ code, options })),
     invalid: invalid.map(([code, ...messageIds]) => ({
       code,
+      options,
       errors: messageIds.map((messageId) => ({ messageId })),
     })),
   });

@@ -7,8 +7,14 @@ valid:
   - |
     #[cfg(test)]
     mod tests { fn f(x: &String) -> String { Clone::clone(x) } }
+  - |
+    use crate::Copier as Duplicate;
+    fn f() { Duplicate::clone(&x); }
 invalid:
   - |
     fn f(x: &String) -> String { Clone::clone(x) }
   - |
     fn f(x: &Arc<Pool>) -> Arc<Pool> { std::clone::Clone::clone(&x) }
+  - |
+    use std::{clone::{Clone as Duplicate}};
+    fn f() { let y = Duplicate::clone(&x); }

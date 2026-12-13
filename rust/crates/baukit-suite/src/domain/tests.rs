@@ -40,8 +40,9 @@ fn test_link() -> SuiteLink {
         secret: EncryptedPayload {
             ciphertext: vec![1],
             nonce: vec![2],
+            ring: "suite".into(),
             key_version: 1,
-            record_id: None,
+            record_id: Uuid::nil(),
         },
         sends: Vec::new(),
         receives: vec!["beta.activity.completed".into()],

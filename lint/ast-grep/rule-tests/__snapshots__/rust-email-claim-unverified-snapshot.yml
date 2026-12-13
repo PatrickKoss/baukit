@@ -1,0 +1,42 @@
+id: rust-email-claim-unverified
+snapshots:
+  "fn email(principal: &Principal) -> Option<&ProfileClaim> {\n    principal.profile_claims().get(\"email\")\n}\n":
+    labels:
+    - source: principal.profile_claims().get("email")
+      style: primary
+      start: 63
+      end: 102
+    - source: |-
+        fn email(principal: &Principal) -> Option<&ProfileClaim> {
+            principal.profile_claims().get("email")
+        }
+      style: secondary
+      start: 0
+      end: 104
+  "fn email(principal: &Principal) -> Option<&str> {\n    principal.profile_claim(\"email\").and_then(ProfileClaim::as_str)\n}\n":
+    labels:
+    - source: principal.profile_claim("email")
+      style: primary
+      start: 54
+      end: 86
+    - source: |-
+        fn email(principal: &Principal) -> Option<&str> {
+            principal.profile_claim("email").and_then(ProfileClaim::as_str)
+        }
+      style: secondary
+      start: 0
+      end: 119
+  "fn profile(claims: &BTreeMap<String, ProfileClaim>) -> Profile {\n    let claim = |name| claims.get(name).and_then(ProfileClaim::as_str);\n    Profile::new(claim(\"name\"), claim(\"email\"))\n}\n":
+    labels:
+    - source: claim("email")
+      style: primary
+      start: 169
+      end: 183
+    - source: |-
+        fn profile(claims: &BTreeMap<String, ProfileClaim>) -> Profile {
+            let claim = |name| claims.get(name).and_then(ProfileClaim::as_str);
+            Profile::new(claim("name"), claim("email"))
+        }
+      style: secondary
+      start: 0
+      end: 186

@@ -1539,7 +1539,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Compare with the interval of the loop. A line that keeps rising is a stuck or failing loop.",
+      "description": "Each age counts from the last success, or from the start of a loop that never succeeded. Compare it with the interval. BaukitBackgroundLoopStale fires at three intervals plus five minutes. A line that keeps rising is a stuck or failing loop.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1574,10 +1574,17 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "time() - max by (service, loop) (background_loop_last_success_timestamp_seconds{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"})",
+          "expr": "max by (service, loop) (time() - background_loop_last_success_timestamp_seconds{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"} or time() - background_loop_started_timestamp_seconds{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"})",
           "legendFormat": "{{service}} {{loop}}",
           "range": true,
           "refId": "A"
+        },
+        {
+          "editorMode": "code",
+          "expr": "max by (service, loop) (background_loop_interval_seconds{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"})",
+          "legendFormat": "{{service}} {{loop}} interval",
+          "range": true,
+          "refId": "B"
         }
       ],
       "title": "Time since a background loop succeeded",
@@ -1899,12 +1906,367 @@
       "type": "timeseries"
     },
     {
-      "collapsed": true,
+      "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
         "y": 128
+      },
+      "id": 64,
+      "panels": [],
+      "title": "Secrets and credentials",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "Changed counts polls that published new values. Rejected counts the first failed poll of each reason.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 129
+      },
+      "id": 65,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "sum by (service, outcome) (increase(secret_reloads_total{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"}[1h]))",
+          "legendFormat": "{{service}} {{outcome}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Secret reloads (1h)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "The loop polls every 10 seconds. A line that keeps rising means that it rejects the files or is stuck.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 129
+      },
+      "id": 66,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "time() - min by (service) (secret_reload_last_success_timestamp_seconds{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"})",
+          "legendFormat": "{{service}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Time since the secret files were usable",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "A renewal makes the line jump up. Below zero the credential has expired.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 129
+      },
+      "id": 67,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "min by (service, credential) (credential_expiry_timestamp_seconds{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"}) - time()",
+          "legendFormat": "{{service}} {{credential}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Time until a loaded credential expires",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "The rotation replaces the key after 90 days. BaukitDataKeyTooOld fires after 100. A ring that rotates only on request shows nothing.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 0,
+        "y": 137
+      },
+      "id": 68,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "max by (service, ring) (data_key_age_seconds{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"})",
+          "legendFormat": "{{service}} {{ring}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Age of the active data key",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "Time since the data keys of the ring were first wrapped with the current root key. Every ring shows it. BaukitRootKeyTooOld fires after 365 days.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 6,
+        "y": 137
+      },
+      "id": 71,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "max by (service, ring) (data_key_root_key_age_seconds{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"})",
+          "legendFormat": "{{service}} {{ring}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Age of the root key",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "During a rotation the rows move to the newest version. The old key is deleted once it has none.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 12,
+        "y": 137
+      },
+      "id": 69,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "max by (service, ring, version) (data_key_rows{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"})",
+          "legendFormat": "{{service}} {{ring}} v{{version}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Rows per data key version",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "Every change of a data key. Rewrapped means that a new root key wraps it.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 18,
+        "y": 137
+      },
+      "id": 70,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "sum by (service, ring, change) (increase(data_key_state_changes_total{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"}[1h]))",
+          "legendFormat": "{{service}} {{ring}} {{change}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Data key changes (1h)",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 145
       },
       "id": 57,
       "panels": [
@@ -1928,7 +2290,7 @@
             "h": 8,
             "w": 8,
             "x": 0,
-            "y": 129
+            "y": 138
           },
           "id": 37,
           "options": {
@@ -1977,7 +2339,7 @@
             "h": 8,
             "w": 8,
             "x": 8,
-            "y": 129
+            "y": 138
           },
           "id": 38,
           "options": {
@@ -2026,7 +2388,7 @@
             "h": 8,
             "w": 8,
             "x": 16,
-            "y": 129
+            "y": 138
           },
           "id": 39,
           "options": {
@@ -2082,7 +2444,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 137
+            "y": 146
           },
           "id": 40,
           "options": {
@@ -2131,7 +2493,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 137
+            "y": 146
           },
           "id": 41,
           "options": {
@@ -2170,7 +2532,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 129
+        "y": 146
       },
       "id": 58,
       "panels": [
@@ -2194,7 +2556,7 @@
             "h": 8,
             "w": 8,
             "x": 0,
-            "y": 130
+            "y": 139
           },
           "id": 42,
           "options": {
@@ -2243,7 +2605,7 @@
             "h": 8,
             "w": 8,
             "x": 8,
-            "y": 130
+            "y": 139
           },
           "id": 43,
           "options": {
@@ -2292,7 +2654,7 @@
             "h": 8,
             "w": 8,
             "x": 16,
-            "y": 130
+            "y": 139
           },
           "id": 44,
           "options": {
@@ -2331,7 +2693,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 130
+        "y": 147
       },
       "id": 59,
       "panels": [
@@ -2355,7 +2717,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 131
+            "y": 140
           },
           "id": 45,
           "options": {
@@ -2404,7 +2766,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 131
+            "y": 140
           },
           "id": 46,
           "options": {
@@ -2443,7 +2805,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 131
+        "y": 148
       },
       "id": 60,
       "panels": [
@@ -2467,7 +2829,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 132
+            "y": 141
           },
           "id": 47,
           "options": {
@@ -2516,7 +2878,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 132
+            "y": 141
           },
           "id": 48,
           "options": {
@@ -2565,7 +2927,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 140
+            "y": 149
           },
           "id": 49,
           "options": {
@@ -2614,7 +2976,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 140
+            "y": 149
           },
           "id": 50,
           "options": {
@@ -2653,7 +3015,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 132
+        "y": 149
       },
       "id": 61,
       "panels": [],
@@ -2669,7 +3031,7 @@
         "h": 12,
         "w": 24,
         "x": 0,
-        "y": 133
+        "y": 150
       },
       "id": 12,
       "options": {
@@ -2706,7 +3068,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 145
+        "y": 162
       },
       "id": 20,
       "options": {
@@ -2753,7 +3115,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 153
+        "y": 170
       },
       "id": 63,
       "options": {

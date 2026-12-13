@@ -1,0 +1,76 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/kyverno/chainsaw/v0.2.15/.schemas/json/test-chainsaw-v1alpha1.json
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: secret-reload
+spec:
+  description: >-
+    The API of a generated backend gets its ops admin token from a Secret the baukit-app chart mounts
+    as files. After the Secret changes, PUT /ops/log-level accepts the new token and refuses the old
+    one within the kubelet's sync and one poll of the process, from the same pod with no container
+    restart.
+  timeouts:
+    exec: 5m
+  steps:
+    - name: install
+      try:
+        - script:
+            timeout: 6m
+            content: |
+              set -eu
+              kubectl -n "$NAMESPACE" create secret generic reload-runtime \
+                --from-literal=TRACE_FIXTURE__OPS__ADMIN_TOKEN=old-admin-token
+              helm install reload ../../../../chart/baukit-app --namespace "$NAMESPACE" \
+                --values values.yaml --wait --timeout 4m
+    - name: rotate-without-restart
+      try:
+        - script:
+            timeout: 5m
+            content: |
+              set -eu
+              dir=$(mktemp -d)
+              kubectl -n "$NAMESPACE" port-forward deployment/reload-api :9090 >"$dir/pf.log" 2>&1 &
+              pf=$!
+              trap 'kill "$pf" 2>/dev/null; rm -rf "$dir"' EXIT
+              deadline=$(($(date +%s) + 30))
+              until port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$dir/pf.log" | head -n 1) && [ -n "$port" ]; do
+                [ "$(date +%s)" -lt "$deadline" ] || { echo 'port-forward to the API never started' >&2; cat "$dir/pf.log" >&2; exit 1; }
+                sleep 1
+              done
+              status() {
+                curl -sS -o /dev/null -w '%{http_code}' -X PUT -H "authorization: Bearer $1" \
+                  -H 'content-type: application/json' -d '{"filter":"tower_http=debug","ttlSeconds":1}' \
+                  "http://127.0.0.1:$port/ops/log-level"
+              }
+              pod_state() {
+                kubectl -n "$NAMESPACE" get pods -l baukit.dev/process=api \
+                  -o 'jsonpath={range .items[*]}{.metadata.uid} {.status.containerStatuses[0].restartCount}{"\n"}{end}'
+              }
+              expect() {
+                got=$(status "$2")
+                [ "$got" = "$1" ] || { echo "$3: expected $1, got $got" >&2; exit 1; }
+              }
+              expect 200 old-admin-token 'the mounted token'
+              expect 401 new-admin-token 'the next token before the rotation'
+              before=$(pod_state)
+              kubectl -n "$NAMESPACE" patch secret reload-runtime --type merge -p \
+                '{"stringData":{"TRACE_FIXTURE__OPS__ADMIN_TOKEN":"new-admin-token"}}'
+              # The route admits 10 calls a minute, and a 429 would hide the answer.
+              deadline=$(($(date +%s) + 180))
+              until [ "$(status new-admin-token)" = 200 ]; do
+                [ "$(date +%s)" -lt "$deadline" ] || { echo 'the API never accepted the new token' >&2; exit 1; }
+                sleep 10
+              done
+              expect 401 old-admin-token 'the replaced token'
+              after=$(pod_state)
+              [ "$before" = "$after" ] || { echo "API pod changed: $before -> $after" >&2; exit 1; }
+              case "$after" in
+                *" 0") ;;
+                *) echo "the API restarted: $after" >&2; exit 1 ;;
+              esac
+              echo "PASS: the new token works in the same pod with no restart ($after)"
+      catch:
+        - script:
+            content: |
+              kubectl -n "$NAMESPACE" get pods -o wide
+              kubectl -n "$NAMESPACE" logs deployment/reload-api --tail=60

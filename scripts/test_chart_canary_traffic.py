@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import re
 import shlex
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import yaml
+from process_runner import run_process
 from test_chart_canary import API, CANARY, NAMESPACE, RELEASE, find, render, render_raw
 
 FLAGGER_POLICY = Path(__file__).resolve().parents[1] / "deploy/platform/flagger/network-policy.yaml"
@@ -19,6 +22,21 @@ DNS_NAMESPACE = {"kubernetes.io/metadata.name": "kube-system"}
 DNS_POD = {"k8s-app": "kube-dns"}
 UPSTREAM_CHART_POD = {"app": "loadtester", "app.kubernetes.io/name": "loadtester"}
 SECONDS = {"s": 1, "m": 60, "h": 3600}
+
+HEY_ANSWER = "  [{status}]\t{count} responses\n"
+HEY_REFUSED = '  [{count}]\tGet "http://canary/": dial tcp 10.0.0.1:80: connection refused\n'
+HEY_REPORT = """
+Summary:
+  Total:\t30.0020 secs
+
+Response time histogram:
+  0.000 [1]\t|\u25a0\u25a0
+  0.200 [200]\t|\u25a0\u25a0
+
+Status code distribution:
+{answers}
+{errors}
+"""
 
 Pod = tuple[dict, dict]
 
@@ -67,6 +85,35 @@ def webhooks(docs: list[dict]) -> list[dict]:
     return find(docs, "Canary", API)[0]["spec"]["analysis"].get("webhooks", [])
 
 
+def hey_report(statuses: dict[int, int], refused: int = 0) -> str:
+    answers = "".join(
+        HEY_ANSWER.format(status=status, count=count) for status, count in statuses.items()
+    )
+    errors = "Error distribution:\n" + HEY_REFUSED.format(count=refused) if refused else ""
+    return HEY_REPORT.format(answers=answers, errors=errors)
+
+
+def run_hook(hook: dict, report: str) -> subprocess.CompletedProcess[str]:
+    """Runs a webhook's command as the loadtester does, with a hey that prints the report."""
+    with tempfile.TemporaryDirectory() as bin_dir:
+        Path(bin_dir, "report").write_text(report)
+        hey = Path(bin_dir, "hey")
+        hey.write_text(f"#!/bin/sh\ncat {bin_dir}/report\n")
+        hey.chmod(0o755)
+        return run_process(
+            ["bash", "-c", hook["metadata"]["cmd"]],
+            env={"PATH": f"{bin_dir}:/usr/bin:/bin"},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+
+def hey_command(hook: dict) -> list[str]:
+    command = shlex.split(hook["metadata"]["cmd"])
+    return command[: command.index("|")] if "|" in command else command
+
+
 def loadtester_args(docs: list[dict]) -> dict:
     [deployment] = find(docs, "Deployment", LOADTESTER)
     [container] = deployment["spec"]["template"]["spec"]["containers"]
@@ -101,7 +148,7 @@ class TrafficWebhookTest(unittest.TestCase):
         docs = render(*TRAFFIC, "service.port=8000", "canary.traffic.path=/health/public")
         for hook in webhooks(docs):
             with self.subTest(hook=hook["name"]):
-                command = shlex.split(hook["metadata"]["cmd"])
+                command = hey_command(hook)
                 self.assertEqual(command[0], "hey")
                 target = urlsplit(command[-1])
                 self.assertEqual(target.netloc, f"{API}-canary.{NAMESPACE}.svc.cluster.local:8000")
@@ -112,13 +159,35 @@ class TrafficWebhookTest(unittest.TestCase):
         for hook in webhooks(docs):
             with self.subTest(hook=hook["name"]):
                 self.assertEqual(hook["metadata"]["type"], "bash")
-                command = shlex.split(hook["metadata"]["cmd"])
+                command = hey_command(hook)
                 options = dict(zip(command[1:-1:2], command[2:-1:2], strict=False))
                 self.assertEqual((options["-z"], options["-q"]), ("90s", "3"))
                 self.assertGreater(seconds(hook["timeout"]), 90)
                 self.assertGreaterEqual(
                     seconds(loadtester_args(docs)["timeout"]), seconds(hook["timeout"])
                 )
+
+    def test_the_check_before_the_rollout_passes_only_on_successful_answers(self) -> None:
+        [before, _] = webhooks(render(*TRAFFIC))
+        for name, report, passes in [
+            ("only 200", hey_report({200: 30}), True),
+            ("200 and 204", hey_report({200: 29, 204: 1}), True),
+            ("only 503", hey_report({503: 30}), False),
+            ("one 500", hey_report({200: 29, 500: 1}), False),
+            ("missing path", hey_report({404: 30}), False),
+            ("one refused connection", hey_report({200: 29}, refused=1), False),
+            ("only refused connections", hey_report({}, refused=30), False),
+            ("no report", "", False),
+        ]:
+            with self.subTest(name=name):
+                result = run_hook(before, report)
+                self.assertEqual(result.returncode == 0, passes, result.stderr)
+                self.assertEqual(result.stdout, report)
+
+    def test_traffic_during_the_rollout_leaves_the_decision_to_the_metrics(self) -> None:
+        [_, during] = webhooks(render(*TRAFFIC))
+        for report in [hey_report({503: 30}), hey_report({}, refused=30)]:
+            self.assertEqual(run_hook(during, report).returncode, 0)
 
     def test_traffic_needs_the_canary(self) -> None:
         result = render_raw("canary.traffic.enabled=true")

@@ -15,6 +15,7 @@ interleaving of a small instance.
 | M-06 | [ErasureSaga](ErasureSaga/README.md) | `rust/crates/baukit-erasure` | F-40, F-42 | P-14, K-22, K-23 |
 | M-07 | [ClientAccountSwitch](ClientAccountSwitch/README.md) | `typescript/packages/data-contracts`, `api-runtime` | F-38, F-53, F-54 | C-02 |
 | M-08 | [MembershipCache](MembershipCache/README.md) | `rust/crates/baukit-suite/src/platform/plan_organization.rs` | F-39 | P-15 |
+| M-09 | [KeyRotation](KeyRotation/README.md) | `rust/crates/baukit-credential-vault/src/managed` | none | credential vault tests |
 
 ## Config convention
 
@@ -22,7 +23,8 @@ The `models` CI step depends on file names, so keep to them.
 
 - `models/<Name>/<Name>.cfg` models the fixed design. TLC must finish with "No error has been found".
 - `models/<Name>/<Name>*_current.cfg` models today's code. TLC must report a violated invariant or
-  property. A model may have several, one per finding, so each counterexample stays short.
+  property. A model may have several, one per finding, so each counterexample stays short. For a protocol
+  that was modelled before its code, such as KeyRotation, it models a rejected design.
 - Anything else, such as `models/<Name>/residual/*.cfg`, is a reproduction kept for reference. CI does not
   run it. The model's README says what it shows.
 
@@ -39,15 +41,15 @@ sh models/check.sh                 # every model
 sh models/check.sh JobLease        # one model
 ```
 
-`check.sh` uses `$TLA2TOOLS_JAR` (default `~/.local/share/tla/tla2tools.jar`) and `$TLC_WORKERS` (default 4),
-runs TLC with `-deadlock` (the models are finite and stop when their bounds are reached), and exits
+`check.sh` uses `$TLA2TOOLS_JAR` (default `.tools/bin/tla2tools`, the version the gate pins, installed by
+`scripts/install-deploy-tools.sh --only tla2tools`) and `$TLC_WORKERS` (default 4), runs TLC with `-deadlock` (the models are finite and stop when their bounds are reached), and exits
 non-zero if any config gives the wrong verdict.
 
 One config by hand:
 
 ```sh
 cd models/JobLease
-java -XX:+UseParallelGC -cp ~/.local/share/tla/tla2tools.jar tlc2.TLC -workers 4 -deadlock \
+java -XX:+UseParallelGC -cp ../../.tools/bin/tla2tools tlc2.TLC -workers 4 -deadlock \
   -config JobLease_current.cfg JobLease.tla
 ```
 

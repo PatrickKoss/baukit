@@ -39,6 +39,10 @@ kubelet_volume_stats_used_bytes{namespace="<namespace>"} / kubelet_volume_stats_
 - Disk full: see `cnpg-volume-filling`, grow the PVC, and PostgreSQL starts again.
 - Crash loop after a config change: revert the `postgresql.parameters` change in Git.
 - Recovery in progress after a crash: wait; the log shows `redo` progress.
+- Standby joins again: wait while the pod `<cluster>-<n>-join` runs, or the init container
+  `bootstrap-instance` from CNPG 1.31 on. PostgreSQL spreads the checkpoint before the base backup over
+  about 270 s, and a running one ends first, so even a small database takes 5 to 10 minutes. The log of
+  the primary shows `checkpoint starting: force wait` and `checkpoint complete`.
 - Corruption: do not delete the PVC. Restore into a new cluster from the object store (see the
   postgres-cluster README) and switch the product Secret over.
 

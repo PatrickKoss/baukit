@@ -1,10 +1,11 @@
 use std::time::Duration;
 
 use serde::Deserialize;
+use url::Url;
 
 use crate::{
-    Secret, Validate, ValidationError, ValidationErrors, duration_seconds, require_non_zero,
-    validation_result,
+    LiveSecret, Secret, Validate, ValidationError, ValidationErrors, duration_seconds,
+    require_non_zero, validation_result,
 };
 
 const DEFAULT_MAX_CONNECTIONS: u32 = 10;
@@ -15,21 +16,107 @@ const DEFAULT_LOCK_TIMEOUT: Duration = Duration::from_secs(5);
 const DEFAULT_IDLE_IN_TRANSACTION_SESSION_TIMEOUT: Duration = Duration::from_secs(60);
 const DEFAULT_MAX_LIFETIME: Duration = Duration::from_secs(30 * 60);
 const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// Query parameters that SQLx reads besides the user part of the URL.
+const LOGIN_PARAMETERS: [&str; 2] = ["user", "password"];
+const CERTIFICATE_PARAMETERS: [&str; 4] = ["sslcert", "ssl-cert", "sslkey", "ssl-key"];
 const LISTENER_MAX_CONNECTIONS: u32 = 1;
 
-/// Plain database connection, pool, and session-timeout configuration.
+/// How a process logs in to PostgreSQL.
+///
+/// With `password` and `client_certificate` the URL holds host, database and TLS settings, and
+/// validation refuses one that also carries a user or password. The values go to the server as they
+/// are, so a password with URL special characters needs no escaping.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(tag = "method", rename_all = "snake_case", deny_unknown_fields)]
+pub enum DatabaseCredentials {
+    /// The user and password in the URL.
+    #[default]
+    Url,
+    /// A login role and its password.
+    Password {
+        /// Login role.
+        username: LiveSecret,
+        /// Password of the role.
+        password: LiveSecret,
+    },
+    /// A login role and the client certificate that proves it.
+    ClientCertificate {
+        /// Login role. PostgreSQL compares it with the common name of the certificate.
+        username: LiveSecret,
+        /// PEM certificate chain, client certificate first.
+        cert: LiveSecret,
+        /// PEM private key of the client certificate.
+        key: LiveSecret,
+    },
+}
+
+impl DatabaseCredentials {
+    fn fields(&self) -> Vec<(&'static str, &LiveSecret)> {
+        match self {
+            Self::Url => Vec::new(),
+            Self::Password { username, password } => {
+                vec![
+                    ("credentials.username", username),
+                    ("credentials.password", password),
+                ]
+            }
+            Self::ClientCertificate {
+                username,
+                cert,
+                key,
+            } => vec![
+                ("credentials.username", username),
+                ("credentials.cert", cert),
+                ("credentials.key", key),
+            ],
+        }
+    }
+
+    fn validate_url(&self, url: &LiveSecret) -> Result<(), &'static str> {
+        let url = url.current();
+        if url.expose().trim().is_empty() {
+            return Err("must not be empty");
+        }
+        let url = Url::parse(url.expose()).map_err(|_| "must be a URL")?;
+        if !matches!(self, Self::Url) && carries_login(&url) {
+            return Err(
+                "must not carry a user or password, because database.credentials sets them",
+            );
+        }
+        if matches!(self, Self::ClientCertificate { .. })
+            && has_parameter(&url, &CERTIFICATE_PARAMETERS)
+        {
+            return Err(
+                "must not set sslcert or sslkey, because database.credentials sets the certificate",
+            );
+        }
+        Ok(())
+    }
+}
+
+fn carries_login(url: &Url) -> bool {
+    !url.username().is_empty() || url.password().is_some() || has_parameter(url, &LOGIN_PARAMETERS)
+}
+
+fn has_parameter(url: &Url, names: &[&str]) -> bool {
+    url.query_pairs().any(|(key, _)| names.contains(&&*key))
+}
+
+/// Database connection, pool, and session-timeout configuration.
 ///
 /// Every duration deserializes from integer seconds.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default)]
 pub struct DatabaseConfig {
     /// Database connection URL. Formatting the wrapper always redacts it.
-    pub url: Secret<String>,
+    pub url: LiveSecret,
+    /// Login for `url` and `listen_url`. Omitted, the URL carries it.
+    pub credentials: DatabaseCredentials,
     /// Direct PostgreSQL URL for `LISTEN`, when `url` goes through a
     /// transaction-mode pooler such as PgBouncer. The pooler hands the
     /// listening server connection to other clients, so notifications get lost.
     /// `None` listens on `url`.
-    pub listen_url: Option<Secret<String>>,
+    pub listen_url: Option<LiveSecret>,
     /// Maximum number of connections in the pool.
     pub max_connections: u32,
     /// Minimum number of connections retained by the pool.
@@ -56,7 +143,7 @@ pub struct DatabaseConfig {
 
 impl DatabaseConfig {
     /// Returns the settings for a `LISTEN` pool: `listen_url` (or `url`), at
-    /// most one pooled connection, and the same session timeouts.
+    /// most one pooled connection, and the same credentials and session timeouts.
     #[must_use]
     pub fn listener_config(&self) -> Self {
         Self {
@@ -85,7 +172,8 @@ impl DatabaseConfig {
 impl Default for DatabaseConfig {
     fn default() -> Self {
         Self {
-            url: Secret::new("postgres://localhost/app".to_owned()),
+            url: LiveSecret::fixed(Secret::new("postgres://localhost/app".to_owned())),
+            credentials: DatabaseCredentials::default(),
             listen_url: None,
             max_connections: DEFAULT_MAX_CONNECTIONS,
             min_connections: DEFAULT_MIN_CONNECTIONS,
@@ -102,15 +190,19 @@ impl Default for DatabaseConfig {
 impl Validate for DatabaseConfig {
     fn validate(&self) -> Result<(), ValidationErrors> {
         let mut errors = Vec::new();
-        if self.url.expose().trim().is_empty() {
-            errors.push(ValidationError::new("url", "must not be empty"));
+        for (path, url) in [
+            ("url", Some(&self.url)),
+            ("listen_url", self.listen_url.as_ref()),
+        ] {
+            let Some(url) = url else { continue };
+            if let Err(message) = self.credentials.validate_url(url) {
+                errors.push(ValidationError::new(path, message));
+            }
         }
-        if self
-            .listen_url
-            .as_ref()
-            .is_some_and(|url| url.expose().trim().is_empty())
-        {
-            errors.push(ValidationError::new("listen_url", "must not be empty"));
+        for (path, secret) in self.credentials.fields() {
+            if secret.current().expose().trim().is_empty() {
+                errors.push(ValidationError::new(path, "must not be empty"));
+            }
         }
         require_non_zero(self.max_connections, "max_connections", &mut errors);
         if self.min_connections > self.max_connections {
@@ -137,40 +229,5 @@ impl Validate for DatabaseConfig {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn config(listen_url: Option<&str>) -> DatabaseConfig {
-        DatabaseConfig {
-            url: Secret::new("postgres://pooler/app".to_owned()),
-            listen_url: listen_url.map(|url| Secret::new(url.to_owned())),
-            max_connections: 20,
-            min_connections: 5,
-            ..DatabaseConfig::default()
-        }
-    }
-
-    #[test]
-    fn listener_config_prefers_the_direct_url_and_one_connection() {
-        let listener = config(Some("postgres://direct/app")).listener_config();
-        assert_eq!(listener.url.expose(), "postgres://direct/app");
-        assert!(listener.listen_url.is_none());
-        assert_eq!(listener.max_connections, 1);
-        assert_eq!(listener.min_connections, 0);
-        assert_eq!(listener.statement_timeout, DEFAULT_STATEMENT_TIMEOUT);
-        listener.validate().expect("listener config is valid");
-    }
-
-    #[test]
-    fn listener_config_falls_back_to_url() {
-        let listener = config(None).listener_config();
-        assert_eq!(listener.url.expose(), "postgres://pooler/app");
-    }
-
-    #[test]
-    fn an_empty_listen_url_is_rejected() {
-        let errors = config(Some(" ")).validate().expect_err("empty listen_url");
-        let paths: Vec<_> = errors.errors().iter().map(ValidationError::path).collect();
-        assert_eq!(paths, ["listen_url"]);
-    }
-}
+#[path = "tests/database.rs"]
+mod tests;

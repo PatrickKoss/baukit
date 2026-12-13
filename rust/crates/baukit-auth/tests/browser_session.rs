@@ -6,7 +6,6 @@ use std::{
     error::Error,
     future::Future,
     net::{IpAddr, Ipv4Addr, SocketAddr},
-    path::PathBuf,
     pin::Pin,
     time::Duration,
 };
@@ -30,10 +29,17 @@ use baukit_auth::{
     OidcConfig, OidcVerifier,
     browser_session::{
         self, BROWSER_SESSION_HEADER, BrowserSessionConfig, BrowserSessionRateLimit,
-        BrowserSessionRateLimiter, BrowserSessionState, RateLimitOutcome,
+        BrowserSessionRateLimiter, BrowserSessionRows, BrowserSessionState, RateLimitOutcome,
     },
 };
-use baukit_credential_vault::{CredentialCipher, EncryptedField, NONCE_LENGTH, SealedCredentials};
+use baukit_config::{LiveSecret, Secret};
+use baukit_credential_vault::{
+    EncryptedField, NONCE_LENGTH, SealedCredentials,
+    managed::{
+        KeyChange, KeyChangeLog, KeyRotation, ManagedKeyError, ManagedKeys, PassTime,
+        PostgresKeyRingStep, PostgresKeyRingStore, RingName, RootKey, RotationSchedule,
+    },
+};
 use baukit_http::HttpOptions;
 use baukit_ratelimit::{RateLimitOptions, RedisRateLimitStore, StoreBrowserSessionRateLimiter};
 use baukit_test::{KeycloakTestContainer, PostgresTestContainer, RedisTestContainer};
@@ -42,6 +48,10 @@ use sqlx::PgPool;
 use tower::ServiceExt as _;
 use url::{Url, form_urlencoded};
 use uuid::Uuid;
+
+#[path = "support/migrations.rs"]
+mod merged;
+use merged::migrations;
 
 type TestError = Box<dyn Error + Send + Sync>;
 type TestResult = Result<(), TestError>;
@@ -137,15 +147,41 @@ struct Fixture {
     _postgres: PostgresTestContainer,
     _redis: Option<RedisTestContainer>,
     pool: PgPool,
+    keys: ManagedKeys<PostgresKeyRingStore>,
     app: Router,
 }
 
+struct NoLog;
+
+impl KeyChangeLog<PostgresKeyRingStep> for NoLog {
+    async fn record(
+        &self,
+        _: &mut PostgresKeyRingStep,
+        _: &KeyChange,
+    ) -> Result<(), ManagedKeyError> {
+        Ok(())
+    }
+}
+
+async fn session_keys(pool: &PgPool) -> Result<ManagedKeys<PostgresKeyRingStore>, TestError> {
+    let root = RootKey::new(LiveSecret::fixed(Secret::new(STANDARD.encode(KEY))));
+    let store = PostgresKeyRingStore::new(pool.clone());
+    let keys = ManagedKeys::new(store, RingName::new("sessions")?, root);
+    let schedule = RotationSchedule::default();
+    KeyRotation::new(keys.clone(), BrowserSessionRows, NoLog, schedule)?
+        .start(PassTime::StoreClock)
+        .await?;
+    Ok(keys)
+}
+
 async fn fixture(with_redis: bool) -> Result<Fixture, TestError> {
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let migrations = migrations()?;
     let (keycloak, postgres) = tokio::try_join!(
         async { Ok::<_, TestError>(KeycloakTestContainer::start(REALM, realm_json()).await?) },
         async {
-            Ok::<_, TestError>(baukit_test::start_postgres_with_migrations(migrations).await?)
+            Ok::<_, TestError>(
+                baukit_test::start_postgres_with_migrations(migrations.path()).await?,
+            )
         },
     )?;
     let pool = PgPool::connect(postgres.connection_url()).await?;
@@ -162,24 +198,22 @@ async fn fixture(with_redis: bool) -> Result<Fixture, TestError> {
     } else {
         (None, Limiter::Allow(AllowAll))
     };
-    let config = BrowserSessionConfig::new(
-        &keycloak.issuer(),
-        CLIENT_ID,
-        "acme-session",
-        API_ORIGIN,
-        CredentialCipher::parse(&format!("1:{}", STANDARD.encode(KEY)))?,
-    )?
-    .with_redirect_uris([REDIRECT_URI])
-    .with_post_logout_redirect_uri(format!("{WEB_ORIGIN}/"))
-    .with_insecure_local_cookie(true);
+    let config =
+        BrowserSessionConfig::new(&keycloak.issuer(), CLIENT_ID, "acme-session", API_ORIGIN)?
+            .with_redirect_uris([REDIRECT_URI])
+            .with_post_logout_redirect_uri(format!("{WEB_ORIGIN}/"))
+            .with_insecure_local_cookie(true);
     let mut http = HttpOptions::default().with_allowed_origins([WEB_ORIGIN])?;
     http.allow_credentials = true;
-    let state = BrowserSessionState::discover(config, &http, pool.clone(), limiter).await?;
+    let keys = session_keys(&pool).await?;
+    let state =
+        BrowserSessionState::discover(config, &http, pool.clone(), keys.clone(), limiter).await?;
     Ok(Fixture {
         keycloak,
         _postgres: postgres,
         _redis: redis,
         pool,
+        keys,
         app: browser_session::router(state),
     })
 }
@@ -379,13 +413,13 @@ fn unpack(packed: &[u8]) -> Result<EncryptedField, TestError> {
     })
 }
 
-async fn stored_refresh_token(pool: &PgPool, row_id: Uuid) -> Result<String, TestError> {
+async fn stored_refresh_token(fixture: &Fixture, row_id: Uuid) -> Result<String, TestError> {
     let (subject, key_version, record_id, refresh, id_token, grace): StoredTokens = sqlx::query_as(
         "SELECT subject, key_version, record_id, refresh_token, id_token, grace_access_token
              FROM baukit_auth_browser_sessions WHERE id = $1",
     )
     .bind(row_id)
-    .fetch_one(pool)
+    .fetch_one(&fixture.pool)
     .await?;
     let mut fields = BTreeMap::from([("refresh_token".to_owned(), unpack(&refresh)?)]);
     for (name, packed) in [("id_token", id_token), ("grace_access_token", grace)] {
@@ -393,8 +427,8 @@ async fn stored_refresh_token(pool: &PgPool, row_id: Uuid) -> Result<String, Tes
             fields.insert(name.to_owned(), unpack(&packed)?);
         }
     }
-    let cipher = CredentialCipher::parse(&format!("1:{}", STANDARD.encode(KEY)))?;
-    let secrets = cipher.open_record(&SealedCredentials {
+    let keys = fixture.keys.keys_for(key_version).await?.ok_or("no key")?;
+    let secrets = keys.cipher().open_record(&SealedCredentials {
         scope_id: aad_scope(row_id, &subject),
         record_id: record_id.ok_or("new rows carry a record id")?,
         fields,
@@ -441,13 +475,13 @@ async fn code_exchange_refresh_rotation_and_logout_against_keycloak() -> TestRes
             .as_str()
             .is_some_and(|subject| !subject.is_empty())
     );
-    let original_refresh = stored_refresh_token(&fixture.pool, session_id(&first)?).await?;
+    let original_refresh = stored_refresh_token(&fixture, session_id(&first)?).await?;
 
     let response = refresh(&fixture, &first).await?;
     assert_eq!(response.status(), StatusCode::OK);
     let second = cookie_of(&response)?;
     assert_eq!(json(response).await?["subject"], issued["subject"]);
-    let rotated_refresh = stored_refresh_token(&fixture.pool, session_id(&second)?).await?;
+    let rotated_refresh = stored_refresh_token(&fixture, session_id(&second)?).await?;
     assert_ne!(rotated_refresh, original_refresh);
     assert_eq!(
         keycloak_refresh_status(&fixture.keycloak, &original_refresh).await?,
@@ -499,7 +533,7 @@ async fn reusing_a_rotated_cookie_after_the_grace_window_revokes_the_session() -
     let used = refresh(&fixture, &second).await?;
     assert_eq!(used.status(), StatusCode::OK);
     let third = cookie_of(&used)?;
-    let live_refresh = stored_refresh_token(&fixture.pool, session_id(&third)?).await?;
+    let live_refresh = stored_refresh_token(&fixture, session_id(&third)?).await?;
 
     lapse_grace_windows(&fixture.pool).await?;
     let reuse = refresh(&fixture, &first).await?;

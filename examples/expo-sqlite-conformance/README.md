@@ -36,6 +36,17 @@ directory. The script deletes that file before it starts the app. Diagnostics ar
 Set `METRO_PORT` to run Metro on a host port other than 8081. The script maps the device's fixed
 `localhost:8081` debug endpoint to that host port with `adb reverse`.
 
-iOS uses the same JavaScript runner, but compiling and executing it requires a
-macOS runner with Xcode and an iOS Simulator. Linux results are never recorded
-as an iOS pass; iOS is a scheduled/manual platform gate.
+On a Mac with Xcode 27.2, CocoaPods and bash 5:
+
+```sh
+./examples/expo-sqlite-conformance/scripts/run-ios.sh
+```
+
+The run builds the debug app, creates its own Simulator, starts Metro on port 8081 and waits for the
+same marker. It reads `Documents/conformance-result.txt` from the app's data container. It fails
+when the app crashes, and it stops Metro and deletes the Simulator on exit. Set
+`BAUKIT_IOS_DEVICE_TYPE` to use a device type other than `iPhone 17`, and
+`BAUKIT_IOS_RESULT_SECONDS` to change how long the run waits for the result.
+
+Baukit's CI runs it on a hosted Mac when a relevant path changes. On Linux the script fails, so a
+Linux result never counts as an iOS pass.

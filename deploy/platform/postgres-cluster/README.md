@@ -15,9 +15,9 @@ only the catalog. CNPG manages its own data directory and PVC mounts; the
 Docker Official Image mount convention does not apply here. Recreate local
 clusters and PVCs when switching major versions.
 
-18.7 is the newest PostgreSQL release with a `system-trixie` image. PostgreSQL 19
-has only `19rc2` tags on `ghcr.io/cloudnative-pg/postgresql` (checked
-2026-11-15), so the major stays at 18. Moving to 19 once it is GA is a separate
+18.7 is the newest PostgreSQL 18 release with a `system-trixie` image. CNPG 1.31
+uses PostgreSQL 19 for new clusters that name no image; the catalog and the
+operator's `POSTGRES_IMAGE_NAME` keep the major at 18. Moving to 19 is a separate
 migration: add a `major: 19` catalog entry, then upgrade the cluster with CNPG's
 offline in-place major upgrade or a new cluster imported from the old one.
 
@@ -73,49 +73,113 @@ on different nodes with a PDB of `maxUnavailable: 1`.
 
 | Setting | Value | Where |
 |---|---:|---|
-| App pool per pod (`database.max_connections`) | 10 | `baukit-config` default |
+| API pool per pod, to PgBouncer (`database.max_connections`) | 10 | `baukit-config` default |
+| Worker pool per pod, direct (`database.max_connections`) | 5 | app chart, `shared` mode with `directUrlSecretRef` |
+| Listener per worker pod, and per API pod with `database.listen_url` | 1 | `baukit-config` |
 | PgBouncer `default_pool_size` per database and user | 10 | `pooler.yaml` |
 | PgBouncer `reserve_pool_size` | 2 | `pooler.yaml` |
 | PgBouncer `max_db_connections` per database | 12 | `pooler.yaml` |
 | PgBouncer `max_client_conn` | 500 | `pooler.yaml` |
-| Tenant owner `connectionLimit` | 25 | `product-database.example.yaml` |
+| Tenant `connectionLimit`, for the database and for each of its two logins | 30 | `components/tenant-database` |
+| Certificate login `connectionLimit` | 13 | `components/tenant-database-certificate` |
 | Keycloak pool (`KC_DB_POOL_MAX_SIZE`) | 10 | `keycloak/statefulset.yaml` |
 | Keycloak owner `connectionLimit` | 12 | `keycloak/database.yaml` |
-| PostgreSQL `max_connections` | 150 | `cluster.yaml` |
+| PostgreSQL `max_connections` | 175 | `cluster.yaml` |
 
 Only API pods go through the pooler. An API pod opens up to 10 client
 connections to PgBouncer, and every API pod of a product shares the same 10
 server connections, plus 2 reserve ones when a client waits longer than
 `reserve_pool_timeout`, capped at `max_db_connections` 12. The worker, the
 migration Job and the seed Job connect to `postgres-cluster-rw` directly, so
-their startup timeouts apply and no `query_timeout` cuts a long job. Each tenant
-owner can open 25 connections: 12 through the pooler and 13 direct, enough for
-one worker pod at the default pool of 10 plus the migration Job and an operator
-session. More worker replicas need a smaller worker pool. Five tenants at their
-limit (125), Keycloak (12), CNPG's own connections and the 3 superuser slots fit
-under 150. Raise `max_connections` before the sixth tenant, and size memory
-with it.
+their startup timeouts apply and no `query_timeout` cuts a long job.
+
+A rollout needs the most connections, because old and new pods run side by side.
+The sum for one product, with one worker, an API of at most four replicas and the
+chart's surge of one pod:
+
+| Connections | Password only | Password to certificate | Certificate only |
+|---|---:|---:|---:|
+| API and other pooled sessions | 12 | 12 | 12 |
+| Two worker pods, each a pool of 5 and a listener | 12 | 6 + 6 | 12 |
+| Migration Job | 1 | 1 | 1 |
+| Listeners of five API pods, only with `database.listen_url` | 5 | 5 | 5 |
+| Sum, limit 30 | 30 | 30 | 30 |
+| Of these with the certificate login, limit 13 | 0 | 7 | 13 |
+
+`lint/connection_budget.py` computes the sums from a rendered release and the
+built database component. The platform's lint runs it on the defaults. Run it on
+your own release when you set the pool, the surge, the replicas or the canary, and
+pass the release that is live as `--from-app`:
+
+```sh
+helm template shop <chart> -f values.yaml > shop.yaml
+kustomize build <the product's database kustomization> > database.yaml
+python3 deploy/platform/lint/connection_budget.py --app shop.yaml \
+  --database database.yaml --pooler deploy/platform/postgres-cluster/pooler.yaml
+```
+
+Add `--api-listens` if the API sets `database.listen_url`. If the sum does not
+fit, make the worker pool smaller or patch `connectionLimit`. An operator's `psql`
+also takes a connection, but only a rollout at full load uses all 30. A canary with an HPA runs
+twice the API pods, so its listeners need more than the default.
+
+While pods move from one login to the other, both share the limit of the database.
+PgBouncer keeps a pool per login, but `max_db_connections` counts both and closes an
+idle connection of one login when the other needs a place.
+
+Five tenants at their limit (150), Keycloak (12), and 13 for CNPG's own connections
+and the 3 superuser slots are 175. Raise `max_connections` before the sixth tenant,
+and size memory with it. PostgreSQL restarts for a change of `max_connections`.
+
+The sum leaves out two overlaps:
+
+- A rolling restart of the pooler. The old and the new PgBouncer then each open up to
+  12 server connections for one database. In a test with a light load the restart
+  failed one new login and one request that waited for a connection.
+- An API pod that ends in the middle of its queries. PgBouncer closes those server
+  connections and opens new ones at once, while PostgreSQL still runs the old queries
+  and counts both. At full load the limit can then refuse a replacement. In a test of
+  four rollouts that happened once. PgBouncer tried again after 15 seconds
+  (`server_login_retry`), and no query of the application failed.
 
 ### Timeouts through the pooler
 
 baukit-config sends `statement_timeout` (29 s), `lock_timeout` (5 s) and
 `idle_in_transaction_session_timeout` (60 s) as startup `options`. PgBouncer
 cannot forward those to a shared server connection, so the pooler lists
-`options` in `ignore_startup_parameters` and the owner role carries the same
-values through `ALTER ROLE ... SET`. `cluster.yaml` sets them for the bootstrap
-owner in `postInitApplicationSQL`; every other tenant owner sets them on itself
-once over a direct connection, as `product-database.example.yaml` shows, so
-nothing execs into the `postgres` namespace. An API that overrides a
-timeout in its config gets the role's value through the pooler. The worker and
+`options` in `ignore_startup_parameters` and PostgreSQL carries the same values as
+defaults. `cluster.yaml` sets them for the bootstrap owner with `ALTER ROLE ... SET`
+in `postInitApplicationSQL`; every other tenant sets them on its database with
+`ALTER DATABASE ... SET` once over a direct connection, as the README of
+`components/tenant-database` shows, so nothing execs into the `postgres` namespace.
+An API that overrides a timeout in its config gets the default through the pooler. The worker and
 migrations run on direct connections to `postgres-cluster-rw`, where startup
 options still apply: the worker's `statement_timeout` follows its job timeout
-and the migration connection drops `statement_timeout`.
+and the migration connection turns `statement_timeout` off.
 
-PgBouncer adds two limits of its own. `query_timeout` 35 s sits above the role's
+PgBouncer adds two limits of its own. `query_timeout` 35 s sits above the default
 `statement_timeout`, so PostgreSQL cancels a slow statement first and the
 client sees its error; the pooler only cuts a server that stopped answering.
 `idle_transaction_timeout` 60 s matches `idle_in_transaction_session_timeout`.
 Keycloak connects directly and keeps its own timeouts.
+
+### No client certificates through the pooler
+
+Apps keep logging in to the pooler with a password. PgBouncer 1.26.1 does accept a
+client certificate and rejects one whose common name is not the requested role, but
+it cannot prove that identity to PostgreSQL. It opens its own server connection, and
+with the SCRAM hash that `auth_query` returns the server login fails with `wrong
+password type`. The variants in which a shared pooler worked all give the pooler a
+login as any tenant: MD5 hashes, which are enough to log in and which PostgreSQL is
+removing, a file with every tenant's clear-text password, which the CNPG `Pooler`
+cannot mount, or a `pg_ident.conf` map from the pooler's certificate to every tenant
+role. With that map, the pooler's key alone opened a direct session as a tenant. Only
+one pooler per tenant avoids this. Its `serverTLSSecret` holds that tenant's
+certificate and its `authQuery` returns no password. In a container test with the
+configuration CNPG renders, it served its own tenant and refused every other
+certificate, and its key could not log in as another tenant. That costs a `Pooler`
+per tenant, so use client certificates only on direct connections to
+`postgres-cluster-rw`, as `components/tenant-database-certificate` does.
 
 ## Synchronous replication
 
@@ -126,7 +190,7 @@ for one standby to flush it, so a failover does not lose acknowledged writes.
 With `preferred`, CNPG drops the standby from `synchronous_standby_names` while
 it is unavailable, so the primary keeps accepting writes instead of blocking;
 those commits are async until the standby is back. `required` would block
-writes instead. Both fields exist in the CNPG 1.30.2 `Cluster` CRD pinned in
+writes instead. Both fields exist in the CNPG 1.31.0 `Cluster` CRD pinned in
 `deploy/platform/cnpg`.
 
 ## Node drains and PodDisruptionBudgets
@@ -162,32 +226,82 @@ that must be replaced.
 
 The initial `Cluster.spec.bootstrap.initdb` pair encodes the convention as the
 placeholder database `product`, owner `product_owner`, and overlay-owned
-`product-db-credentials` Secret. For every subsequent product, copy
-`product-database.example.yaml` into the overlay and create two `DatabaseRole`
-objects plus one `Database`. Standalone `DatabaseRole` resources are the CNPG 1.30
+`product-db-credentials` Secret. For every subsequent product, stamp
+[`components/tenant-database`](../components/tenant-database/README.md), which creates three `DatabaseRole`
+objects, one `Database` and the copy of the current login. Standalone `DatabaseRole` resources are CNPG's
 GitOps-oriented role API; retain policies keep deleting a Kubernetes object from
 silently deleting a production role or database. Application migrations still
 own schemas and tables.
 
-Postgres grants `CONNECT` on every database to `PUBLIC`, and CNPG's default
-`pg_hba` admits every role to every database, so without more a product owner
-could log in to another product's database and to `postgres`. The Cluster adds
-two `pg_hba` lines ahead of CNPG's final `host all all all scram-sha-256`:
+Two layers keep a product owner out of another product's database and out of
+`postgres`. Since 1.31, CNPG revokes `CONNECT` from `PUBLIC` on `postgres`,
+`template1`, the initial application database and every database a `Database`
+object creates, so only the owner, superusers and the roles granted `CONNECT` can
+connect. Grant it to any other role under `permissions.connect` of the `Database`.
+CNPG leaves existing and restored databases alone, so one created before 1.31
+still admits `PUBLIC`. To close such a database, list a grant for
+`cnpg_metrics_exporter` and then a `revoke` for `public` under
+`permissions.connect`. To close `postgres`, which a `Database` cannot manage,
+first grant `CONNECT` on it to `streaming_replica`, `cnpg_pooler_pgbouncer` and
+`cnpg_metrics_exporter` as the superuser.
+
+The second layer is `pg_hba`, which covers databases of every age. CNPG's default
+admits every role to every database, so the Cluster adds these `pg_hba` lines ahead
+of CNPG's final `host all all all scram-sha-256`:
 
 ```text
-host samerole +baukit_tenants all scram-sha-256
-host all      +baukit_tenants all reject
+hostssl samerole +baukit_tenants_cert all cert
+host    all      +baukit_tenants_cert all reject
+host    samerole +baukit_tenants      all scram-sha-256
+host    all      +baukit_tenants      all reject
 ```
 
 A member of `baukit_tenants` (`tenant-group.yaml`) gets in only where the
 database name equals a role it belongs to, and is rejected everywhere else.
-That is why the example creates a `NOLOGIN` role named like the database and
-lists both it and `baukit_tenants` in the owner's `inRoles`. An owner without
+That is why the component creates a `NOLOGIN` role named like the database and
+lists both it and `baukit_tenants` in the `inRoles` of each login. A login without
 `baukit_tenants` falls through to CNPG's default line and reaches every
-database, so consumers should check the pair in CI. The bootstrap
-`product_owner`, `keycloak_owner`, `streaming_replica` and the local `postgres`
+database that still admits `PUBLIC`, so consumers should check the pair in CI. The same
+happens to a certificate login that loses `baukit_tenants_cert`. It can then use a
+password, and any role may set its own. Set `login: false` before you take a group away.
+
+The first two lines apply only to members of `baukit_tenants_cert`, the logins of
+[`components/tenant-database-certificate`](../components/tenant-database-certificate/README.md).
+They need a client certificate over TLS whose common name is the login, and a
+password does not help. A superuser is a member only when someone grants it the
+group. Every other role skips these lines and logs in as before. In an existing
+cluster the lines may arrive before the group role, since a group that does not
+exist has no members.
+
+The bootstrap `product_owner`, `keycloak_owner`, `streaming_replica` and the local `postgres`
 superuser are not tenants and keep their access. CNPG reloads `pg_hba` without
 a restart.
+
+## Password rotation
+
+CNPG generates the passwords of every product that `components/tenant-database` sets up. Each product has two
+logins that take turns. CNPG sets a new password for each about every 23 days, 7 days before the old one
+expires, and Kyverno copies the login that was rotated into the product's namespace. No one writes these
+passwords into Git. The component's README has the schedule, the copy, how to rotate at once and the steps for
+offboarding.
+
+A rotation refuses no login. The pods need up to two minutes to read the new login, and the one they use keeps
+its password until its own turn, hours or days later. With a single role, PostgreSQL refused new logins for 2
+to 71 seconds per rotation in a test, most of it the kubelet's refresh.
+
+Two logins stay static. The bootstrap owner's `product-db-credentials` also creates the cluster and logs
+in to the restored one, so an `initdb` and a restore need it before any `DatabaseRole` exists. Keycloak reads
+`keycloak-db-credentials` only when it starts. Change either in the overlay.
+
+### Another PostgreSQL
+
+baukit's services need none of this to follow a rotation. They need the login in two files,
+`<PREFIX>__DATABASE__CREDENTIALS__USERNAME` and `__PASSWORD`, and something that replaces the files. For a
+managed PostgreSQL that is the provider's rotation plus External Secrets Operator, for a self-hosted one
+your own job, and outside Kubernetes a process that writes the directory. The app chart takes any Secret
+with the keys `username` and `password` in `backing.postgres.passwordSecretRef.name`. Keep the old password
+valid until every pod has read the new one, or switch between two roles that take turns. Otherwise new
+connections fail in between.
 
 ## Restore proof
 
@@ -211,8 +325,9 @@ that a restored cluster turns `Ready`:
 4. A second container, `read-sentinel` (the pinned CNPG Postgres image), reads
    the sentinel back over the network. Once the cluster is `Ready`,
    `restore-test` writes the host `postgres-cluster-restore-test-rw` to the
-   shared `emptyDir`. `read-sentinel` retries `select 1` for up to
-   `WAIT_SECONDS` (300) and then queries the row. The restored cluster carries
+   shared `emptyDir`. `read-sentinel` queries the row and retries a lost
+   connection for up to `WAIT_SECONDS` (300), because CNPG replaces the restored
+   pod once after `Ready` to drop the Barman sidecar. The restored cluster carries
    the source's roles, so it logs in as the product owner with the password from
    `product-db-credentials`, which reaches psql through the environment, not the
    command line. It writes the token back to the `emptyDir`, or the reason it

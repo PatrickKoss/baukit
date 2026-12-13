@@ -9,7 +9,7 @@ config:
   overrides:
     # Assumes one ingress hop (Traefik) in front of the API.
     RATE_LIMIT__TRUSTED_PROXY_HOPS: 1
-    WORKER__CONCURRENCY: 5
+    WORKER__CONCURRENCY: 4
     WORKER__JOB_TIMEOUT_SECONDS: 600
     WORKER__POLL_INTERVAL_MILLISECONDS: 250
 
@@ -39,6 +39,13 @@ worker:
     - /app/worker
 
 
+# The root key that wraps the data keys in PostgreSQL. The API and the worker do not start without it.
+dataKeys:
+  rootKeySecretRef:
+    name: snapshot-app-data-keys
+    key: current
+    previousKey: previous
+
 # The web client signs in through /auth/session (ADR 0006). The runtime Secret
 # above may not set CORS origins; browserSession.allowedOrigins owns them.
 browserSession:
@@ -47,15 +54,12 @@ browserSession:
   redirectUris: [https://app.example.com/]
   postLogoutRedirectUri: https://app.example.com/
   publicApiOrigin: https://api.example.com
-  credentialKeysSecretRef:
-    name: snapshot-app-browser-session
-    key: keys
 
 platform:
   receiverSecretRef:
     name: ""
     key: current
-    previousKey: ""
+    previousKey: previous
 
 # Hub mode: merge these keys into config.overrides above and enable the Secret.
 # config:
@@ -69,8 +73,10 @@ platform:
 #   receiverSecretRef:
 #     name: snapshot-app-platform-receiver
 #     key: current
-#     previousKey: "" # Set to previous only while rotating.
+#     previousKey: previous
 # The API, worker and migration all validate the hub configuration, and all get the receiver secret.
+# Keep both keys in the Secret at all times. Outside a rotation previous holds the same value as
+# current, so the API picks up a rotation without a restart.
 # Put PLATFORM_HUB__SERVICE_TOKEN in the runtime Secret with the product prefix.
 # A backend that embeds HubClientConfig as platform_client sets
 # PLATFORM_CLIENT__API_URL in config.overrides and puts PLATFORM_CLIENT__TOKEN in

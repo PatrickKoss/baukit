@@ -4,6 +4,31 @@ All notable changes to `baukit-ratelimit` are documented here.
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-13
+
+### Added
+
+- `rediss://` and `rediss+sentinel://` URLs connect over TLS. In Sentinel mode TLS covers the
+  Sentinel nodes and the master they name.
+- `RedisConnectionSettings::with_ca_file` and `rate_limit.redis_ca_file` trust a private CA. The
+  connect functions take the settings or a URL.
+- The store follows a changed URL, login or CA file without a restart. It swaps in a new connection
+  and keeps the old one when the new one fails.
+- `RedisConnectionSettings::with_credentials` and `rate_limit.redis_credentials` log in with an ACL
+  user and password or with a client certificate, apart from the URL.
+
+### Changed
+
+- Breaking: `RateLimitOptions::redis_url` is removed. Use `RateLimitOptions::redis_connection_settings`.
+- The store never sends a command twice. Before, Sentinel mode repeated a command after a refused
+  connection. A connection that the server closed while idle is now replaced before the next command,
+  so that command succeeds.
+- `RedisRateLimitStore::connect` on a `redis://` URL makes one attempt. Before, it retried for some
+  seconds. Use `connect_with_backoff` or `connect_or_degraded` to wait for Redis.
+- The store uses RESP3 whatever `protocol` the URL names, so Redis must be version 6 or later.
+- A server certificate that the client refuses fails startup at once instead of using up the
+  startup budget.
+
 ## [0.44.0] - 2026-12-12
 
 ## [0.43.2] - 2026-12-12

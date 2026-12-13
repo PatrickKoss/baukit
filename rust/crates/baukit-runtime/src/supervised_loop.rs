@@ -10,13 +10,15 @@ use tracing::Instrument as _;
 use crate::ShutdownToken;
 
 const LAST_SUCCESS_METRIC: &str = "background_loop_last_success_timestamp_seconds";
+const STARTED_METRIC: &str = "background_loop_started_timestamp_seconds";
+const INTERVAL_METRIC: &str = "background_loop_interval_seconds";
 const MAX_IDENTIFIER_BYTES: usize = 64;
 
 /// What [`supervised_loop`] runs: the loop name and the interval.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LoopSpec {
-    name: &'static str,
-    interval: Duration,
+    pub(crate) name: &'static str,
+    pub(crate) interval: Duration,
 }
 
 /// A [`LoopSpec`] that cannot label a metric or run.
@@ -60,9 +62,11 @@ fn is_identifier(value: &str) -> bool {
 /// Runs `body` every `spec.interval` until `shutdown` is triggered.
 ///
 /// The first iteration starts at once. Each iteration runs in a `loop iteration` span. A
-/// success sets the heartbeat gauge to the current Unix time, so an alert on its age finds a
-/// stuck loop. A failure logs a `warn` line with the loop name; the error text goes to
-/// `debug`. An iteration in progress when shutdown begins runs to completion, then the loop
+/// success sets the heartbeat gauge to the current Unix time. The loop also exports its start as
+/// `background_loop_started_timestamp_seconds` and its interval as
+/// `background_loop_interval_seconds`, so one alert finds a stuck loop and a loop that never
+/// succeeded, whatever its interval. A failure logs a `warn` line with the loop name; the error
+/// text goes to `debug`. An iteration in progress when shutdown begins runs to completion, then the loop
 /// returns.
 pub async fn supervised_loop<F, Fut, E>(spec: LoopSpec, shutdown: &ShutdownToken, mut body: F)
 where
@@ -70,11 +74,7 @@ where
     Fut: Future<Output = Result<(), E>>,
     E: fmt::Display,
 {
-    metrics::describe_gauge!(
-        LAST_SUCCESS_METRIC,
-        metrics::Unit::Seconds,
-        "Unix time of the last successful loop iteration"
-    );
+    record_start(&spec);
     let mut ticker = tokio::time::interval(spec.interval);
     ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
@@ -95,11 +95,41 @@ where
     tracing::info!(loop_name = spec.name, "background loop stopped");
 }
 
+fn record_start(spec: &LoopSpec) {
+    metrics::describe_gauge!(
+        LAST_SUCCESS_METRIC,
+        metrics::Unit::Seconds,
+        "Unix time of the last successful loop iteration"
+    );
+    metrics::describe_gauge!(
+        STARTED_METRIC,
+        metrics::Unit::Seconds,
+        "Unix time of the loop's start"
+    );
+    metrics::describe_gauge!(
+        INTERVAL_METRIC,
+        metrics::Unit::Seconds,
+        "Time between two loop iterations"
+    );
+    metrics::gauge!(INTERVAL_METRIC, "loop" => baukit_telemetry::MetricLabel::fixed(spec.name).as_label())
+        .set(spec.interval.as_secs_f64());
+    if let Some(now) = unix_seconds() {
+        metrics::gauge!(STARTED_METRIC, "loop" => baukit_telemetry::MetricLabel::fixed(spec.name).as_label())
+            .set(now);
+    }
+}
+
 fn record_success(spec: &LoopSpec) {
-    let Ok(now) = Duration::try_from(SystemClock.now().as_duration()) else {
-        return;
-    };
-    metrics::gauge!(LAST_SUCCESS_METRIC, "loop" => baukit_telemetry::MetricLabel::fixed(spec.name).as_label()).set(now.as_secs_f64());
+    if let Some(now) = unix_seconds() {
+        metrics::gauge!(LAST_SUCCESS_METRIC, "loop" => baukit_telemetry::MetricLabel::fixed(spec.name).as_label())
+            .set(now);
+    }
+}
+
+fn unix_seconds() -> Option<f64> {
+    Duration::try_from(SystemClock.now().as_duration())
+        .ok()
+        .map(|now| now.as_secs_f64())
 }
 
 #[cfg(test)]
@@ -175,24 +205,33 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_failing_loop_records_no_heartbeat() {
+    async fn a_loop_that_never_succeeds_shows_its_start_and_interval_and_no_heartbeat() {
         let recorder = DebuggingRecorder::new();
         let snapshotter = recorder.snapshotter();
         let _guard = metrics::set_default_local_recorder(&recorder);
         let shutdown = ShutdownToken::new(Duration::from_secs(5));
         let trigger = shutdown.clone();
-        let spec = LoopSpec::new("sweep", Duration::from_secs(1)).expect("spec");
+        let spec = LoopSpec::new("sweep", Duration::from_secs(90)).expect("spec");
         supervised_loop(spec, &shutdown, move || {
             trigger.trigger();
             async { Err("always fails") }
         })
         .await;
-        assert!(
-            snapshotter
-                .snapshot()
-                .into_vec()
-                .iter()
-                .all(|(key, ..)| key.key().name() != LAST_SUCCESS_METRIC)
+        let shown: std::collections::BTreeMap<_, _> = snapshotter
+            .snapshot()
+            .into_vec()
+            .into_iter()
+            .map(|(key, _, _, value)| (key.key().to_string(), value))
+            .collect();
+        let gauge = |name: &str| match shown.get(&format!("Key({name}, [loop = sweep])")) {
+            Some(DebugValue::Gauge(value)) => Some(value.into_inner()),
+            _ => None,
+        };
+        assert_eq!(gauge("background_loop_interval_seconds"), Some(90.0));
+        assert!(gauge("background_loop_started_timestamp_seconds") > Some(1_000_000_000.0));
+        assert_eq!(
+            gauge("background_loop_last_success_timestamp_seconds"),
+            None
         );
     }
 }

@@ -4,7 +4,6 @@
 use std::{collections::BTreeMap, error::Error, path::Path, sync::Arc};
 
 use axum::{Extension, Router};
-use baukit_credential_vault::CredentialCipher;
 use baukit_ratelimit::InMemoryRateLimitStore;
 use baukit_suite::{
     adapters::postgres::{
@@ -24,6 +23,9 @@ use sqlx::{PgConnection, PgPool};
 use tokio::net::TcpListener;
 use url::Url;
 use uuid::Uuid;
+
+#[path = "support/ring.rs"]
+mod ring;
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -85,6 +87,7 @@ async fn database() -> TestResult<(baukit_test::PostgresTestContainer, PgPool)> 
     ] {
         sqlx::raw_sql(migration).execute(&pool).await?;
     }
+    ring::migrate(&pool).await?;
     Ok((container, pool))
 }
 
@@ -103,8 +106,8 @@ fn serve(
     config
         .peers
         .insert(peer.to_owned(), PeerUrls::new(peer_url, peer_url));
-    let cipher = CredentialCipher::parse(&format!("1:{}=", "A".repeat(43)))?;
-    let settings = SuiteSettings::new(own, PEERS, CATALOG, &config, Some(cipher))?;
+    let keys = ring::postgres_keys(&pool)?;
+    let settings = SuiteSettings::new(own, PEERS, CATALOG, &config, Some(keys))?;
     let limiter = Arc::new(InMemoryRateLimitStore::default());
     let suite = PostgresSuite::builder(pool, settings, limiter)
         .identity(Arc::new(OwnerIsSubject))

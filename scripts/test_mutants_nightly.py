@@ -1,0 +1,178 @@
+"""The nightly Rust run rotates through its shards and tests code behind left-out features."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import signal
+import unittest
+from collections import Counter
+from datetime import date, timedelta
+from itertools import product
+
+from test_mutants import mutants
+from test_mutants_postgres import MutationRun, mutant
+
+ANY_DAY = date(2026, 12, 12)
+CYCLE = [ANY_DAY + timedelta(days=night) for night in range(mutants.NIGHTS)]
+JOBS = range(1, mutants.NIGHT_JOBS + 1)
+
+
+class RotationTest(unittest.TestCase):
+    def test_a_day_gives_each_job_its_own_fixed_shard(self) -> None:
+        self.assertEqual(mutants.night_shard(date(1, 1, 1), 1), mutants.NIGHT_JOBS + 1)
+        self.assertEqual(mutants.night_shard(date(1, 1, 1), 2), mutants.NIGHT_JOBS + 2)
+        for job in JOBS:
+            self.assertEqual(
+                mutants.night_shard(ANY_DAY, job),
+                mutants.night_shard(CYCLE[-1] + timedelta(1), job),
+            )
+
+    def test_any_full_cycle_runs_every_shard_once(self) -> None:
+        for offset in range(mutants.NIGHTS):
+            days = [day + timedelta(days=offset) for day in CYCLE]
+            shards = sorted(mutants.night_shard(day, job) for day, job in product(days, JOBS))
+            self.assertEqual(shards, list(range(1, mutants.NIGHT_SHARDS + 1)))
+
+
+class NightlyRunTest(MutationRun):
+    def setUp(self) -> None:
+        super().setUp()
+        self.names = [mutant("store", line) for line in range(1, 42)]
+        self.names += [mutant("api", line) for line in range(1, 20)]
+        self.list_mutants(rust=self.names)
+
+    def nightly(self, day: date = ANY_DAY, *arguments: str, job: int = 1) -> tuple[int, str]:
+        return self.step("rust-full", "--nightly-job", str(job), "--date", str(day), *arguments)
+
+    def names_tested(self) -> list[str]:
+        return (self.state / "tested").read_text().splitlines()
+
+    def build_directories(self) -> list[str]:
+        return [path.name for path in (self.root / "rust/target/mutants").glob("*")]
+
+    def test_a_full_run_deletes_its_builds_and_keeps_that_of_the_diff(self) -> None:
+        self.step("rust-diff", "--base", "HEAD")
+        self.step("rust-full")
+        self.assertEqual(self.build_directories(), ["diff"])
+        self.assertTrue((self.root / ".ci-gate/mutants/full-rust-1/store/mutants.out").is_dir())
+
+    def timing(self) -> dict:
+        path = self.root / ".ci-gate/mutants/timing.json"
+        return json.loads(path.read_text())["rust"] if path.exists() else {}
+
+    def test_a_cycle_tests_every_mutant_exactly_once(self) -> None:
+        for day, job in product(CYCLE, JOBS):
+            status, output = self.nightly(day, job=job)
+            self.assertEqual(status, 0, output)
+        self.assertEqual(Counter(self.names_tested()), Counter(item["name"] for item in self.names))
+
+    def test_a_run_without_a_shard_tests_every_mutant(self) -> None:
+        status, output = self.step("rust-full")
+        self.assertEqual(status, 0, output)
+        self.assertEqual(Counter(self.names_tested()), Counter(item["name"] for item in self.names))
+
+    def test_the_output_names_the_shard_and_the_length_of_a_cycle(self) -> None:
+        number = mutants.night_shard(ANY_DAY, 2)
+        _, output = self.nightly(job=2)
+        self.assertIn(f"shard {number} of {mutants.NIGHT_SHARDS}", output)
+        self.assertIn(f"A full cycle takes {mutants.NIGHTS} nights", output)
+        self.assertIn(f"shard {number} of {mutants.NIGHT_SHARDS} is covered", output)
+
+    def test_one_covered_shard_gives_each_package_its_own_estimate(self) -> None:
+        self.nightly()
+        self.assertEqual(self.timing()["packages"], {"api": 3, "store": 1})
+        self.list_mutants(rust=[mutant("api", line) for line in range(1, 22)])
+        self.assertIn("estimate 63 s for 21 mutants", self.step()[1])
+
+    def test_a_shard_that_fails_in_one_package_is_not_covered(self) -> None:
+        (self.state / "fails-api").touch()
+        status, output = self.nightly()
+        self.assertEqual((status, self.timing()), (1, {}))
+        self.assertIn("failed and does not count as covered", output)
+
+    def test_a_shard_cut_off_by_its_time_limit_is_not_covered(self) -> None:
+        (self.state / "hangs").touch()
+        status, output = self.nightly(ANY_DAY, "--time-limit", "3")
+        self.assertEqual((status, self.timing(), self.servers()), (1, {}, []))
+        self.assertIn("was cut off and does not count as covered", output)
+
+    def test_an_interrupted_shard_is_not_covered(self) -> None:
+        (self.state / "hangs").touch()
+        command = ("rust-full", "--nightly-job", "1")
+        with self.start(*command, start_new_session=True) as process:
+            self.wait_for(self.runs)
+            os.killpg(process.pid, signal.SIGINT)
+            output, _ = process.communicate(timeout=60)
+        self.assertEqual(self.build_directories(), [])
+        self.assertNotEqual(process.returncode, 0)
+        self.assertEqual((len(self.runs()), self.servers()), (1, []))
+        self.assertIn("was cut off and does not count as covered", output)
+
+
+KERNEL = "src/kernels/store.rs"
+COMMANDS = (("rust-diff", "--base", "HEAD"), ("rust-full", "--shard", "1"), ("rust-full",))
+
+
+def kernel_mutant(line: int) -> dict:
+    return {**mutant("store", line), "file": KERNEL}
+
+
+class LeftOutFeatureTest(MutationRun):
+    """`store` has a kernel file with code behind trace-validation."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.write(f"rust/{KERNEL}", '#[cfg(feature = "trace-validation")]\nfn f() {}\n')
+        self.survivor = kernel_mutant(1)
+        self.list_mutants(rust=[self.survivor, kernel_mutant(2), mutant("api")])
+
+    def survivor_is(self, without_feature: str, with_feature: str) -> None:
+        for name, summary in (("untraced", without_feature), ("traced", with_feature)):
+            (self.state / f"{name}.json").write_text(json.dumps({self.survivor["name"]: summary}))
+
+    def run_commands(self):
+        for command in COMMANDS:
+            with self.subTest(command=command):
+                shutil.rmtree(self.root / ".ci-gate", ignore_errors=True)
+                (self.state / "runs").unlink(missing_ok=True)
+                yield self.step(*command)
+
+    def runs_with_the_feature(self) -> list[dict]:
+        return [run for run in self.runs() if "store/trace-validation" in run["features"]]
+
+    def test_a_mutant_caught_or_not_compiled_with_the_feature_on_does_not_survive(self) -> None:
+        for with_feature in ("CaughtMutant", "Unviable"):
+            self.survivor_is("MissedMutant", with_feature)
+            for status, output in self.run_commands():
+                self.assertEqual(status, 0, output)
+                self.assertIn("0 survived", output)
+                self.assertEqual(len(self.runs_with_the_feature()), 1)
+
+    def test_a_mutant_that_survives_both_runs_fails(self) -> None:
+        self.survivor_is("MissedMutant", "MissedMutant")
+        for status, output in self.run_commands():
+            self.assertEqual(status, 1, output)
+            self.assertIn(f"BLOCKS rust/{KERNEL}:1", output)
+
+    def test_the_second_run_tests_only_the_survivor(self) -> None:
+        self.survivor_is("MissedMutant", "CaughtMutant")
+        self.step("rust-diff", "--base", "HEAD")
+        tested = Counter((self.state / "tested").read_text().splitlines())
+        self.assertEqual(tested.pop(self.survivor["name"]), 2)
+        self.assertEqual(set(tested.values()), {1})
+
+    def test_a_file_that_is_not_guarded_or_has_no_such_code_is_tested_once(self) -> None:
+        self.survivor_is("MissedMutant", "CaughtMutant")
+        self.write(f"rust/{KERNEL}", "fn f() {}\n")
+        for status, _ in self.run_commands():
+            self.assertEqual((status, self.runs_with_the_feature()), (1, []))
+        self.write("rust/src/store.rs", '#[cfg(feature = "trace-validation")]\nfn f() {}\n')
+        self.list_mutants(rust=[mutant("store")])
+        for status, _ in self.run_commands():
+            self.assertEqual((status, self.runs_with_the_feature()), (0, []))
+
+
+if __name__ == "__main__":
+    unittest.main()

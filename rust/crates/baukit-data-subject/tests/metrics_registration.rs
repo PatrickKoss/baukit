@@ -1,7 +1,10 @@
 #![cfg(feature = "server")]
 use baukit_config::Secret;
 use baukit_data_subject::*;
-use baukit_erasure::{ErasureService, IdentityRetention, NoAccountDeleter, PostgresErasureStore};
+use baukit_erasure::{
+    ErasureHashKeys, ErasureService, IdentityRetention, NoAccountDeleter, PostgresErasureStore,
+    test_support::test_root_key,
+};
 
 fn zero_series(snapshotter: &metrics_util::debugging::Snapshotter, name: &str) -> usize {
     snapshotter
@@ -22,8 +25,8 @@ async fn building_the_store_registers_every_request_at_zero()
     let erasure = ErasureService::new(
         PostgresErasureStore::new(
             pool.clone(),
-            Secret::new("registration-fence-key-at-least-32-bytes".into()),
-        )?,
+            ErasureHashKeys::new(pool.clone(), test_root_key())?,
+        ),
         IdentityRetention::<NoAccountDeleter>::Retain,
     )?;
     let config = DataSubjectConfig::new(

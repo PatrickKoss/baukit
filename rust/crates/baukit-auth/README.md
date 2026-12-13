@@ -596,7 +596,9 @@ out after 30 days and end after 90 days by default. Change that with
 # #[cfg(feature = "browser-session")]
 # async fn example(
 #     pool: sqlx::PgPool,
-#     cipher: baukit_credential_vault::CredentialCipher,
+#     keys: baukit_credential_vault::managed::ManagedKeys<
+#         baukit_credential_vault::managed::PostgresKeyRingStore,
+#     >,
 #     limiter: impl baukit_auth::browser_session::BrowserSessionRateLimiter,
 # ) -> Result<(), Box<dyn std::error::Error>> {
 use axum::Router;
@@ -610,18 +612,19 @@ let config = BrowserSessionConfig::new(
     "orders-web",
     "orders-session",
     "https://api.example.com",
-    cipher,
 )?
 .with_redirect_uris(["https://app.example.com/auth/callback"]);
-let state = BrowserSessionState::discover(config, &http, pool, limiter).await?;
+let state = BrowserSessionState::discover(config, &http, pool, keys, limiter).await?;
 let _app: Router = Router::new().merge(browser_session::router(state));
 # Ok(())
 # }
 ```
 
-This is the module example from `src/browser_session/mod.rs`. Pass the same
-`HttpOptions` to `baukit_http::layers`. `discover` fails when the allowlist is
-empty or `allow_credentials` is off. `baukit-ratelimit`'s `browser-session`
+This is the module example from `src/browser_session/mod.rs`. Build the
+`HttpOptions` once, set `allow_credentials = true`, pass `&http` to `discover`
+and then `http` itself to `baukit_http::layers`. `discover` checks the value that
+it gets, so it fails with `CredentialsDisabled` when a second value was built
+without the flag. It also fails when the allowlist is empty. `baukit-ratelimit`'s `browser-session`
 feature has `StoreBrowserSessionRateLimiter`, which applies
 `AUTH_SESSION_IP_LIMIT` (30 per minute, burst 10, per client IP, all three
 routes) and `AUTH_SESSION_ID_LIMIT` (12 per minute, burst 4, per session id,
@@ -639,17 +642,26 @@ lines and the single-replica limit.
 ### Store and migrations
 
 Sessions live in PostgreSQL, in `baukit_auth_browser_sessions`. The refresh
-token, ID token and grace access token are sealed with the
-`baukit-credential-vault` cipher. Copy both reference migrations into the
-product, in order. Nothing migrates on startup.
+token, ID token and grace access token are sealed together with the active key
+of a `ManagedKeys` ring from `baukit-credential-vault`. A foreign key keeps each
+data key until no row uses it. A row that was rotated or revoked drops its tokens.
+Copy the data key migration of `baukit-credential-vault` and then these reference
+migrations into the product, in order. Nothing migrates on startup.
 
 | File | Constant |
 |---|---|
 | `migrations/0002_baukit_auth_browser_sessions.sql` | `POSTGRES_BROWSER_SESSIONS_MIGRATION_SQL` |
 | `migrations/0003_baukit_auth_browser_session_record_ids.sql` | `POSTGRES_BROWSER_SESSION_RECORD_IDS_MIGRATION_SQL` |
+| `migrations/0004_baukit_auth_browser_session_data_keys.sql` | `POSTGRES_BROWSER_SESSION_DATA_KEYS_MIGRATION_SQL` |
+| `migrations/0005_baukit_auth_browser_session_data_keys_validate.sql` | `POSTGRES_BROWSER_SESSION_DATA_KEYS_VALIDATE_MIGRATION_SQL` |
+| `migrations/0006_baukit_auth_browser_session_data_key_index.sql` | `POSTGRES_BROWSER_SESSION_DATA_KEY_INDEX_MIGRATION_SQL` |
 
-0003 adds the nullable vault v2 `record_id` column without a table rewrite.
-Rows from before it keep a `NULL` `record_id` and open through the v1 path.
+0004 deletes the sessions that a configured key ring sealed. Their users sign in
+again.
+
+Run a `KeyRotation` with `BrowserSessionRows` in every process that serves
+sessions. Await `KeyRotation::start` before the router serves a request, because
+the store refuses a session while its ring has no key.
 
 `purge_browser_sessions(executor, cutoff, limit)` deletes at most `limit` whole
 families that were revoked or expired before `cutoff`. Run it from a daily job.
@@ -678,6 +690,80 @@ A rotated cookie that comes back is handled by time since the rotation:
 
 The TLA+ model in `models/BffSessionFamily/` covers the rotation and grace
 rules. Its README lists the lost-response cases that still log a user out.
+
+## OAuth client authentication
+
+The `client-auth` feature sends form requests to an authorization server and proves the client's
+identity with the method from the configuration. Use it for token, revocation and introspection
+endpoints.
+
+| `method` | Other setting | What it sends |
+|---|---|---|
+| `none` | none | `client_id` in the form |
+| `client_secret_basic` | `client_secret` | the form-encoded id and secret in the `Authorization` header |
+| `client_secret_post` | `client_secret` | `client_id` and `client_secret` in the form |
+| `client_assertion_file` | `path` | `client_id` and the JWT from the file in the form (RFC 7523) |
+
+`ClientAuth` is a field type for a product's configuration. A setting that the method does not use
+stops the process at startup. `client_secret` is a `LiveSecret`, so it follows its file in the
+secrets directory.
+
+```rust,no_run
+# #[cfg(feature = "client-auth")]
+# async fn example(auth: baukit_auth::client_auth::ClientAuth) -> Result<(), Box<dyn std::error::Error>> {
+use baukit_auth::client_auth::{OAuthClient, OAuthClientError};
+use baukit_egress::{EgressOptions, GuardedClient};
+use url::Url;
+
+let egress = GuardedClient::new("idp", EgressOptions::default().with_error_body_limit(4096)?)?;
+let client = OAuthClient::new(egress, "orders-api", auth)?;
+let token_endpoint = Url::parse("https://identity.example.com/token")?;
+
+match client.post_form(&token_endpoint, &[("grant_type", "client_credentials")]).await {
+    Ok(response) => drop(response.into_body()),
+    Err(OAuthClientError::Credential(fault)) => tracing::error!(%fault, "fix the configuration"),
+    Err(OAuthClientError::ClientRefused { status }) => tracing::error!(%status, "wrong credential"),
+    Err(error) => tracing::warn!(%error, "no token"),
+}
+# Ok(())
+# }
+```
+
+The egress client needs an error body limit, because the OAuth error code is in the body.
+
+When the server answers a secret with `invalid_client`, or with 401 and `unauthorized_client` as
+Keycloak's token endpoint does, the client rereads the secret files and sends the request once more if
+the secret changed. Requests that the server refuses at the same time share
+the reread. An unchanged secret is not sent again, and neither is an assertion. Both attempts share one
+request timeout, so a caller never waits longer than the egress client's `request_timeout`. A refused
+client and a credential that cannot be used are logged as warnings with the client id, the method and
+the reason.
+
+`client_assertion_file` reads the file for each request, so a renewed token needs no reload. An
+expired assertion is not sent and gives `ClientAuthError::AssertionExpired`. The check compares the
+`exp` claim with the local clock and allows no difference. It does not verify the token; the server
+does that. A missing or broken file fails the first request that needs it, not the startup. A missing
+file is looked up a second time, because the kubelet deletes the old directory of a projected volume
+while a reader may still follow the old link.
+
+The client sends `client_id` along with the assertion. RFC 7521 makes it optional because the subject
+of the assertion names the client. The subject of a Kubernetes token is the ServiceAccount and not the
+client id, so the request states both.
+
+If you read the server's discovery document, pass its `token_endpoint_auth_methods_supported` to
+`ClientAuth::check_supported` at startup. Without that list, RFC 8414 allows only
+`client_secret_basic`. `client_assertion_file` needs `private_key_jwt` in the list.
+
+`none` always passes that check. Servers accept public clients without naming `none`: Keycloak lists it
+only with its CIMD feature on. A strict check would stop web logins that work.
+
+`ClientAuth::check_confidential` refuses `none` and an empty secret. Call it where the endpoint serves
+only confidential clients, such as introspection and the `client_credentials` grant.
+
+The browser session uses this client for its token requests. Set the method with
+`BrowserSessionConfig::with_client_auth`; the default is `none`. Discovery fails with
+`IdpDiscoveryError::ClientAuth` when the IdP does not list the method. When the IdP refuses the client,
+a refresh answers 503 and keeps the session, because the user's grant is still good.
 
 ## ID tokens and secret comparisons
 

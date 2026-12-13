@@ -132,12 +132,12 @@ Each key lookup counts once: `fresh` and `stale` were served from the cache, `fe
 
 | Metric | Type | Labels |
 |---|---|---|
-| `egress_requests_total` | counter | `destination`, `status`, `outcome` (`success`, `unavailable`, `timeout`, `rate_limited`, `revoked`, `permanent`, `circuit_open`, `saturated`) |
+| `egress_requests_total` | counter | `destination`, `status`, `outcome` (`success`, `unavailable`, `timeout`, `rate_limited`, `revoked`, `permanent`, `circuit_open`, `saturated`, `canceled`) |
 | `egress_request_duration_seconds` | histogram | `destination` |
 | `egress_circuit_state` | gauge | `destination` (`0` closed, `1` half-open, `2` open) |
 | `egress_circuit_transitions_total` | counter | `destination`, `to` (`closed`, `half_open`, `open`) |
 
-`destination` is the name passed to `GuardedClient::new` (`oidc`, `idp`, `hub`, `suite-peer`, `expo`, `keycloak-admin`, `mcp-introspection`, or a product provider name), never a host. `status` is the numeric response status, or `none` when no response arrived. `GuardedClient` construction registers `egress_requests_total{destination}` at `0` and an empty `egress_request_duration_seconds{destination}`, so both families are in a scrape before the first request; that zero series has no `status` or `outcome`. Each call to `execute` or `execute_stream` adds one `egress_requests_total` sample, including calls refused by an open circuit or a full in-flight cap. Each `GuardedConnector::connect_tunnel` adds one too, always with `status="none"`, and no duration. `egress_request_duration_seconds` measures the time to the response headers of requests that were sent and uses the HTTP buckets from 2.1. `egress_circuit_state` is the worst state across the `(scheme, host, port)` breakers of one destination. A breaker reports open until the next call moves it to half-open, so a destination nobody calls keeps reporting open.
+`destination` is the name passed to `GuardedClient::new` (`oidc`, `idp`, `hub`, `suite-peer`, `expo`, `keycloak-admin`, `mcp-introspection`, or a product provider name), never a host. `status` is the numeric response status, or `none` when no response arrived. `GuardedClient` construction registers `egress_requests_total{destination}` at `0` and an empty `egress_request_duration_seconds{destination}`, so both families are in a scrape before the first request; that zero series has no `status` or `outcome`. Each call to `execute` or `execute_stream` adds one `egress_requests_total` sample, including calls refused by an open circuit or a full in-flight cap. Each `GuardedConnector::connect_tunnel` adds one too, always with `status="none"`, and no duration. Each call through a `GuardedGrpcChannel` adds one when it ends: `status` is the HTTP status, `outcome` follows the gRPC status, and `canceled` marks a call the caller dropped before the first message. `egress_request_duration_seconds` measures the time to the response headers of requests that were sent and uses the HTTP buckets from 2.1. `egress_circuit_state` is the worst state across the `(scheme, host, port)` breakers of one destination. A breaker reports open until the next call moves it to half-open, so a destination nobody calls keeps reporting open.
 
 ### 2.10 Push (owned by `baukit-push`)
 
@@ -229,11 +229,14 @@ A check appears after the first `/readyz` run.
 | Metric | Type | Labels |
 |---|---|---|
 | `background_loop_last_success_timestamp_seconds` | gauge | `loop` |
+| `background_loop_started_timestamp_seconds` | gauge | `loop` |
+| `background_loop_interval_seconds` | gauge | `loop` |
 
 `baukit_runtime::supervised_loop` sets this gauge to the Unix time of each successful
-iteration. The service dashboard shows its age per loop. Alert on
-`time() - background_loop_last_success_timestamp_seconds` exceeding a few intervals of
-your loop. A failed iteration logs `background loop iteration failed` at
+iteration. When the loop starts, it sets the other two to its start time and to the interval of its
+`LoopSpec`. A loop that never succeeded has a start and no last success. The service dashboard shows the
+age per loop, and `BaukitBackgroundLoopStale` fires when the last success, or the start of a loop without
+one, is older than three intervals plus five minutes. A failed iteration logs `background loop iteration failed` at
 `warn` with `loop_name`, and its error text at `debug`.
 
 ### 2.18 Audit log (owned by `baukit-audit`)
@@ -268,6 +271,48 @@ sample too.
 Every evaluation through `baukit_flags::Flags` adds one sample and the span event
 `feature_flag.evaluation` with the OpenTelemetry feature-flag attributes. Keys come from the product's
 `flags.toml` and variants from its flag file, so both are bounded by the source.
+
+### 2.21 Secret reload (owned by `baukit-runtime`)
+
+| Metric | Type | Labels |
+|---|---|---|
+| `secret_reloads_total` | counter | `outcome` (`changed`, `rejected`) |
+| `secret_reload_rejected` | gauge, 1 while the last poll rejected the files, else 0 | none |
+| `secret_reload_last_success_timestamp_seconds` | gauge, Unix time of the last poll that found usable files | none |
+
+`reload_secrets` polls every 10 seconds. A poll that finds nothing new updates the two gauges and counts
+no reload. `rejected` rises when polls start to fail and when the reason changes, not on every poll.
+The heartbeat `background_loop_last_success_timestamp_seconds{loop="secret_reload"}` continues during a
+rejection, so it shows a stuck loop only. File names are in the logs.
+
+### 2.22 Loaded credentials (owned by `baukit-telemetry`)
+
+| Metric | Type | Labels |
+|---|---|---|
+| `credential_issued_timestamp_seconds` | gauge, Unix time from which the credential is valid | `credential` |
+| `credential_expiry_timestamp_seconds` | gauge, Unix time at which the credential expires | `credential` |
+
+The adapter that parses a certificate or token calls `baukit_telemetry::record_credential_lifetime` each
+time it starts to use a new one. `credential` is the name of a file or setting. An adapter that reads a
+credential only when a request needs it does not report it, because it would look expired while idle.
+
+### 2.23 Data keys (owned by `baukit-credential-vault`)
+
+| Metric | Type | Labels |
+|---|---|---|
+| `data_key_age_seconds` | gauge, time since the active key of the ring became active | `ring` |
+| `data_key_root_key_age_seconds` | gauge, time since the current root key first wrapped a data key of the ring | `ring` |
+| `data_key_rotation_overdue_seconds` | gauge, how long the most delayed step of the rotation is past its due time, else 0 | `ring` |
+| `data_key_rows` | gauge, rows that the key version seals | `ring`, `version` |
+| `data_key_state_changes_total` | counter | `ring`, `change` (`created`, `prepared`, `activated`, `retired`, `rewrapped`, `deleted`) |
+| `data_key_unopenable_keys` | gauge, data keys that neither root key opens | `ring` |
+| `data_key_unopenable_rows` | gauge, rows that the last reseal could not open | `ring` |
+
+The `managed-keys` feature exports them from every instance that runs the rotation, so aggregate with
+`max`, except for the counter. A ring that rotates only on request exports no
+`data_key_age_seconds`. It still exports the age of its root key. `version` grows by one
+per rotation and a process reports the versions that it saw, so the label stays small. A pass that fails
+updates no gauge after the failure. `background_loop_last_success_timestamp_seconds` shows that.
 
 ## 3. Logs
 

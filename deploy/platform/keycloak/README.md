@@ -93,6 +93,75 @@ The `lab` class rejects default, known and literal passwords (use `$(file:UTF-8:
 plain-HTTP redirect URIs, public clients without PKCE S256, and an MCP audience mapper that does not
 name the policy's `mcpResourceUrl`.
 
+## ServiceAccount tokens as client assertions
+
+A confidential client can authenticate with the token Kubernetes issues to its pod, so no client secret
+exists in a Secret or a realm file. The realm needs a `kubernetes` identity provider and a client that
+names one ServiceAccount
+([Keycloak 26.8.2, Kubernetes identity provider](https://www.keycloak.org/docs/26.8.2/server_admin/#_identity_broker_kubernetes)):
+
+```json
+{
+  "identityProviders": [
+    {
+      "alias": "cluster",
+      "providerId": "kubernetes",
+      "enabled": true,
+      "config": {"issuer": "https://kubernetes.default.svc.cluster.local"}
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "app",
+      "publicClient": false,
+      "clientAuthenticatorType": "federated-jwt",
+      "serviceAccountsEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "attributes": {
+        "jwt.credential.issuer": "cluster",
+        "jwt.credential.sub": "system:serviceaccount:app-testing:app"
+      }
+    }
+  ]
+}
+```
+
+- `config.issuer` is the issuer of the cluster's tokens, the `iss` claim. k3s uses the value above
+  unless the API server gets another `--service-account-issuer`.
+- `jwt.credential.issuer` is the alias of the identity provider, and `jwt.credential.sub` the only
+  ServiceAccount the client accepts.
+- Name a ServiceAccount in one client only. Keycloak finds the client by the token's issuer and subject, and
+  [refuses the login when two enabled clients match](https://github.com/keycloak/keycloak/blob/26.8.2/services/src/main/java/org/keycloak/cache/DefaultAlternativeLookupProvider.java).
+- The app chart mounts the token with `serviceAccount.projectedToken.enabled: true`. Its `audience`
+  is the issuer URL of the realm, such as `https://id.lab.example.com/realms/app`. Keycloak refuses a
+  token with any other audience.
+- The backend reads the file with `client_assertion_file` of `baukit-auth`.
+- A client that introspects tokens must be in their audience. Add an `oidc-audience-mapper` with
+  `included.client.audience` set to its client ID.
+
+Keycloak reads the issuer's keys from the API server, which the base does not allow. The overlay adds
+the component `../components/keycloak-cluster-issuer`, and `node-cidr` with the cluster's
+`baukit-cluster-network` ConfigMap, as `../components/network-policy/README.md` describes:
+
+```yaml
+components:
+  - ../../platform/components/keycloak-cluster-issuer
+  - ../../platform/components/network-policy/node-cidr
+```
+
+The component gives the server container, and no init container, a token of its own ServiceAccount
+`keycloak` and the cluster's CA, and opens egress to the node CIDR on 6443. No role is bound to the
+account. Kubernetes lets every ServiceAccount read the issuer's discovery document and keys through
+`system:service-account-issuer-discovery`.
+
+An existing realm keeps its client authentication flow. If the flow has no "Signed JWT - Federated"
+step, add it, or Keycloak refuses the client with `invalid_client`. Keycloak still generates a random
+secret for the client in its own database. The client does not accept it while its authenticator is
+`federated-jwt`.
+
+Anyone who copies a token can use it until it expires, and Keycloak accepts it more than once. Keep
+`expirationSeconds` short.
+
 ## NetworkPolicy
 
 | Policy | Allows |
@@ -101,6 +170,7 @@ name the policy's `mcpResourceUrl`.
 | `allow-prometheus-scrape` | 9000 from Prometheus in `observability` |
 | `allow-keycloak-postgres-egress` | Keycloak to CNPG instances in `postgres` on 5432 |
 | `allow-realm-import-egress` | the import Job to Keycloak on 8080 |
+| `allow-keycloak-issuer-egress` | Keycloak to the node CIDR on 6443, only with `components/keycloak-cluster-issuer` |
 
 The postgres side admits Keycloak through `baukit.dev/postgres-client` on the namespace and the pod.
 

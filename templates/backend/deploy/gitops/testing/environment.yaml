@@ -56,9 +56,6 @@ spec:
       redirectUris: [https://{{ context.app_name }}-web-testing.{{ context.gitops.domain }}/]
       postLogoutRedirectUri: https://{{ context.app_name }}-web-testing.{{ context.gitops.domain }}/
       publicApiOrigin: https://{{ context.app_name }}-testing.{{ context.gitops.domain }}
-      credentialKeysSecretRef:
-        name: {{ context.app_name }}-browser-session
-        key: keys
 {% if context.auth_clerk %}    config:
       overrides:
         AUTH__AUTHORIZED_PARTIES: '["{{ context.app_name }}-web"]'

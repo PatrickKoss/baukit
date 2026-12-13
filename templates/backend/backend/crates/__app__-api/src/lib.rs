@@ -30,19 +30,27 @@ use baukit_erasure::{
     WriteFence, reject_fenced_subject, with_write_fence,
 };
 {% endif %}
-use baukit_http::{
+{% if context.auth_enabled %}use baukit_http::IdempotencyKeyRule;
+{% endif %}use baukit_http::{
     ApiError, ApiJson, ApiPath, ApiQuery, ErrorBody, ErrorEnvelope, HttpOptions, HttpOptionsError,
     JsonRejectionCodes,
 };
-use baukit_openapi::{ErrorResponseRules, OpenApiMetadata, OperationCondition as When};
+{% if context.auth_enabled %}use baukit_openapi::idempotency_key_parameter;
+{% endif %}use baukit_openapi::{ErrorResponseRules, OpenApiMetadata, OperationCondition as When};
 use baukit_sync::horizon::{HORIZON_REVISION_DETAIL, RESYNC_REQUIRED_CODE};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use utoipa::{IntoParams, OpenApi, ToSchema};
+{% if context.auth_enabled %}use utoipa::openapi::path::{Parameter, ParameterIn};
+{% endif %}use utoipa::{
+    IntoParams, OpenApi, ToSchema,
+    openapi::{ObjectBuilder, Type},
+};
 use uuid::Uuid;
 
 use {{ context.app_crate }}_domain::{
-    DomainError, Item, ItemChange, ItemPull, ItemPullPage, SyncCursor, limits::LimitError,
+    DEFAULT_PULL_LIMIT, DomainError, Item, ItemChange, ItemPull, ItemPullPage, MAX_PULL_LIMIT,
+    SyncCursor,
+    limits::{LimitError, limits_policy},
     pull_limit,
 };
 use {{ context.app_crate }}_ports::Clock;
@@ -215,7 +223,28 @@ impl From<Item> for ItemDto {
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveItemRequest {
+    #[schema(schema_with = item_name_schema)]
     pub name: String,
+}
+
+const NOT_BLANK_AND_NO_NUL: &str = r"^[^\u0000]*[^\s\u0000\u0085][^\u0000]*$";
+
+fn item_name_schema() -> ObjectBuilder {
+    let max_characters = limits_policy().map(|policy| policy.text.max_characters);
+    ObjectBuilder::new()
+        .schema_type(Type::String)
+        .min_length(Some(1))
+        .max_length(max_characters.ok())
+        .pattern(Some(NOT_BLANK_AND_NO_NUL))
+}
+
+fn pull_limit_schema() -> ObjectBuilder {
+    ObjectBuilder::new()
+        .schema_type(Type::Integer)
+        .description(Some("Page size."))
+        .minimum(Some(1))
+        .maximum(Some(MAX_PULL_LIMIT.get()))
+        .default(Some(DEFAULT_PULL_LIMIT.get().into()))
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, IntoParams)]
@@ -224,12 +253,13 @@ pub struct SaveItemRequest {
 pub struct PullItemsQuery {
     /// Revision of the last change the client applied; 0 pulls everything.
     #[serde(default)]
+    #[param(minimum = 0)]
     pub after_revision: i64,
     /// Id of the last change the client applied. Omitted, the pull skips every change of `afterRevision`.
     pub after_id: Option<Uuid>,
     /// The `horizonRevision` the previous page returned, while a resync pass is running.
     pub horizon_revision: Option<i64>,
-    /// Page size, 1 to 500. Defaults to 100.
+    #[param(schema_with = pull_limit_schema)]
     pub limit: Option<usize>,
     /// Random id the device keeps for its install; each device of an account sends its own, because the cursor belongs to one device.
     pub device_id: Option<Uuid>,
@@ -284,8 +314,10 @@ impl From<ItemPullPage> for ItemPullPageDto {
 
 impl PullItemsQuery {
     fn pull(self) -> Result<ItemPull, ApiError> {
-        let limit = pull_limit(self.limit)
-            .ok_or_else(|| ApiError::validation_field("limit", "must be between 1 and 500"))?;
+        let limit = pull_limit(self.limit).ok_or_else(|| {
+            let message = format!("must be between 1 and {MAX_PULL_LIMIT}");
+            ApiError::validation_field("limit", message)
+        })?;
         let after = match self.after_id {
             Some(id) => SyncCursor {
                 revision: self.after_revision,
@@ -351,9 +383,22 @@ pub async fn erasure_fence<P: ApiPorts>(
     Ok(with_write_fence(fence, next.run(request)).await)
 }
 
+pub const ERASURE_KEY: IdempotencyKeyRule = IdempotencyKeyRule::new(16, 128);
+
+struct ErasureKeyHeader;
+
+impl IntoParams for ErasureKeyHeader {
+    fn into_params(_: impl Fn() -> Option<ParameterIn>) -> Vec<Parameter> {
+        vec![idempotency_key_parameter(
+            ERASURE_KEY.min_bytes(),
+            ERASURE_KEY.max_bytes(),
+        )]
+    }
+}
+
 #[utoipa::path(
     delete, path = "/me", security(("bearerAuth" = [])), tag = "auth",
-    params(("Idempotency-Key" = String, Header, description = "Required 16 to 128 visible ASCII characters")),
+    params(ErasureKeyHeader),
     responses(
         (status = 200, description = "Identity and product data deleted", body = ErasureDto),
         (status = 202, description = "Product data deleted; identity deletion queued", body = ErasureDto, headers(("Location" = String, description = "Operation status URL"))),
@@ -367,15 +412,13 @@ async fn erase_current_user<P: ApiPorts>(
     principal: Principal,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let key = baukit_http::IdempotencyKeyRule::new(16, 128)
-        .required(&headers)
-        .map_err(|_| {
-            ApiError::new(
-                StatusCode::BAD_REQUEST,
-                "erasure_idempotency_key_invalid",
-                "A valid Idempotency-Key is required",
-            )
-        })?;
+    let key = ERASURE_KEY.required(&headers).map_err(|_| {
+        ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "erasure_idempotency_key_invalid",
+            "A valid Idempotency-Key is required",
+        )
+    })?;
     let erasure = &state.erasure;
     let result = erasure
         .service
@@ -787,6 +830,11 @@ mod tests {
         let error = map_service_error(ServiceError::Invalid(error));
         assert_eq!(error.status(), StatusCode::BAD_REQUEST);
         assert_eq!(error.code(), "text_too_long");
+
+        let error = Item::new(Uuid::nil(), "owner", "a\0b").expect_err("NUL should be rejected");
+        let error = map_service_error(ServiceError::Invalid(error));
+        assert_eq!(error.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(error.code(), "validation_failed");
     }
 
     fn query(limit: Option<usize>) -> PullItemsQuery {

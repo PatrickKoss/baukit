@@ -101,6 +101,7 @@ header() {
 check_headers() {
     path=$1
     headers=$2
+    opener=${3-same-origin}
     policy=$(header "$headers" content-security-policy)
     [ -n "$policy" ] || fail "$path has no Content-Security-Policy"
     case $policy in *@*) fail "$path keeps an unfilled policy slot: $policy" ;; esac
@@ -113,10 +114,25 @@ check_headers() {
         fail "$path connect-src lacks $api_origin"
     printf '%s' "$policy" | tr ';' '\n' | grep -qx " *frame-ancestors 'none'" ||
         fail "$path frame-ancestors is not 'none'"
-    [ "$(header "$headers" cross-origin-opener-policy)" = same-origin ] || fail "$path lacks COOP same-origin"
+    [ "$(header "$headers" cross-origin-opener-policy)" = "$opener" ] ||
+        fail "$path does not send COOP '$opener'"
     [ "$(header "$headers" cross-origin-resource-policy)" = same-origin ] || fail "$path lacks CORP same-origin"
     [ "$(header "$headers" x-content-type-options)" = nosniff ] || fail "$path lacks nosniff"
     [ "$(header "$headers" referrer-policy)" = no-referrer ] || fail "$path lacks Referrer-Policy no-referrer"
+}
+
+# Points $base at $container and waits until it answers.
+wait_ready() {
+    base="http://$(docker port "$container" 8080/tcp | head -n 1)"
+    attempt=0
+    until curl -sf "$base/healthz" >/dev/null 2>&1; do
+        attempt=$((attempt + 1))
+        if [ "$attempt" -ge 100 ] || [ -z "$(docker ps -q --filter "id=$container")" ]; then
+            docker logs "$container" >&2
+            fail "the image did not answer /healthz"
+        fi
+        sleep 0.2
+    done
 }
 
 fetch() {
@@ -129,16 +145,7 @@ built_script_src=$(docker run --rm --entrypoint cat "$tag" /etc/nginx/baukit-web
 [ -n "$built_script_src" ] || fail "the image has no script-src in csp-template.txt"
 
 container=$(start)
-base="http://$(docker port "$container" 8080/tcp | head -n 1)"
-attempt=0
-until curl -sf "$base/healthz" >/dev/null 2>&1; do
-    attempt=$((attempt + 1))
-    if [ "$attempt" -ge 100 ] || [ -z "$(docker ps -q --filter "id=$container")" ]; then
-        docker logs "$container" >&2
-        fail "the image did not answer /healthz"
-    fi
-    sleep 0.2
-done
+wait_ready
 [ "$(fetch /healthz)" = 200 ] || fail "/healthz is not 200"
 
 [ "$(fetch /)" = 200 ] || fail "/ is not 200"
@@ -173,6 +180,10 @@ assert config["posthogHost"] == sys.argv[3], config
 assert "mediaOrigin" not in config, config
 PY
 check_headers /runtime-config.json "$work/headers"
+
+callback="/callback?code=x&state=y"
+[ "$(fetch "$callback")" = 200 ] || fail "$callback is not 200"
+check_headers "$callback" "$work/headers"
 
 for path in "/suite/authorize?x=1" "/smoke-$$/deep/link"; do
     [ "$(fetch "$path")" = 200 ] || fail "$path is not 200"
@@ -241,6 +252,17 @@ assert first["document_uri"] == "https://shop.smoke.example.test/pay", first
 assert first["source_file"] == "https://shop.smoke.example.test/app.js", first
 assert first["line_number"] == "7", first
 PY
+
+container=$(start '' --env BAUKIT_WEB_POPUP_SIGN_IN=true)
+wait_ready
+for path in / "/callback?state=y" "/search?mystate=y&barcode=x" "$asset"; do
+    [ "$(fetch "$path")" = 200 ] || fail "$path is not 200 with popup sign-in"
+    check_headers "$path" "$work/headers" same-origin-allow-popups
+done
+for path in "$callback" "/?state=y&iss=z&error=access_denied"; do
+    [ "$(fetch "$path")" = 200 ] || fail "$path is not 200 with popup sign-in"
+    check_headers "$path" "$work/headers" ''
+done
 
 refused "BAUKIT_WEB_API_URL unset" API_URL
 refused "BAUKIT_WEB_API_URL='https://x;y'" API_URL --env 'BAUKIT_WEB_API_URL=https://x;y'

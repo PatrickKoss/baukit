@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 
-import { PRODUCT_NAME } from '../src/product';
+import { PRODUCT_NAME } from '../src/product.ts';
 
 /**
  * Product-owned input for the shared `qa-*` specs. Each spec iterates over this
@@ -138,6 +138,34 @@ export interface QaConfig {
   readonly accounts: readonly QaAccount[];
   /** Browser state installed before a case marked `authenticated` opens. */
   readonly authentication?: QaAuthentication;
+  /** API calls that may fail without a message, each with the reason the user loses nothing. */
+  readonly silentCalls?: readonly QaException[];
+  /** Links that load the whole document again on purpose. */
+  readonly reloadingLinks?: readonly QaException[];
+  /** Compared with `e2e/screenshots/baselines`, light and dark. Keep this list short. */
+  readonly screenshots?: readonly QaScreenshot[];
+}
+
+export interface QaScreenshot {
+  /** File name of the baseline, followed by the theme. */
+  readonly name: string;
+  readonly path: string;
+  /** Text that shows once the screen is complete. */
+  readonly ready: string;
+  /** Accessible name of a button to press first. */
+  readonly open?: string;
+  /** CSS selector of the one component to capture. Leave it out to capture the whole page. */
+  readonly component?: string;
+  /** Defaults to `desktop`. */
+  readonly viewport?: 'desktop' | 'mobile';
+  readonly authenticated?: boolean;
+  readonly apiStubs?: readonly QaApiStub[];
+}
+
+export interface QaException {
+  /** Path as the browser requests it, without origin and query. */
+  readonly path: string;
+  readonly reason: string;
 }
 
 export interface QaGeometry {
@@ -165,6 +193,8 @@ const OWNER_ITEMS = [
 const OTHER_ITEMS = [{ id: '9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a', name: 'Other item' }];
 
 const ITEM_API_STUBS: readonly QaApiStub[] = [{ url: '**/items', status: 200, body: OWNER_ITEMS }];
+
+const TELEMETRY_API_STUB: QaApiStub = { url: '**/telemetry/v1/logs', status: 200, body: {} };
 
 export const qaConfig: QaConfig = {
   routes: [
@@ -243,7 +273,7 @@ export const qaConfig: QaConfig = {
       path: '/',
       api: '**/items',
 {% if context.auth_enabled %}      expiredMessage: 'Sign in to open your local data partition.',
-{% else %}      expiredMessage: 'HTTP 401',
+{% else %}      expiredMessage: 'Could not load the items.',
 {% endif %}      privateText: 'Owner item',
 {% if context.auth_enabled %}      authenticated: true,
 {% endif %}    },
@@ -276,6 +306,44 @@ export const qaConfig: QaConfig = {
 {% endif %}      privateText: 'Other item',
     },
   ],
+  screenshots: [
+    {
+      name: 'home',
+      path: '/',
+      ready: 'Owner item',
+{% if context.auth_enabled %}      authenticated: true,
+{% endif %}    },
+    {
+      name: 'home-mobile',
+      path: '/',
+      ready: 'Owner item',
+      viewport: 'mobile',
+{% if context.auth_enabled %}      authenticated: true,
+{% endif %}    },
+    {
+      name: 'dialog',
+      path: '/',
+      open: 'Open dialog example',
+      ready: 'Example note',
+      component: '.dialog',
+{% if context.auth_enabled %}      authenticated: true,
+{% endif %}    },
+    {
+      name: 'route-state',
+      path: '/?item=not-a-uuid',
+      ready: 'Invalid link',
+      component: '.route-state',
+{% if context.auth_enabled %}      authenticated: true,
+{% endif %}    },
+    {
+      name: 'load-failure',
+      path: '/',
+      ready: 'Could not load the items.',
+      component: '.load-failure',
+      apiStubs: [{ url: '**/items', status: 500, body: { title: 'Internal Server Error' } }],
+{% if context.auth_enabled %}      authenticated: true,
+{% endif %}    },
+  ],
   screenSelector: '.shell',
   geometry: {
     fixedNavigationSelector: '[data-testid="primary-navigation"]',
@@ -287,6 +355,7 @@ export const qaConfig: QaConfig = {
   },
 {% if context.auth_enabled %}  apiStubs: [
     ...ITEM_API_STUBS,
+    TELEMETRY_API_STUB,
     {
       url: '**/me',
       status: 200,
@@ -296,6 +365,17 @@ export const qaConfig: QaConfig = {
       url: '**/me/consents',
       status: 200,
       body: { policyVersion: '1', purposes: ['analytics'], exempt: [], consents: [] },
+    },
+    {
+      url: '**/me/consents/*',
+      status: 200,
+      body: [{ purpose: 'analytics', decision: 'denied', policyVersion: '1', source: 'user' }],
+    },
+    { url: '**/auth/session/logout', status: 200, body: {} },
+    {
+      url: '**/.well-known/openid-configuration',
+      status: 503,
+      body: { title: 'Service Unavailable' },
     },
   ],
   authentication: {
@@ -317,5 +397,5 @@ export const qaConfig: QaConfig = {
       },
     ],
   },
-{% else %}  apiStubs: [...ITEM_API_STUBS],
+{% else %}  apiStubs: [...ITEM_API_STUBS, TELEMETRY_API_STUB],
 {% endif %}};

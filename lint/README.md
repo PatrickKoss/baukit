@@ -10,15 +10,16 @@ injection. baukit ships the same rules to every product.
 | `rust-secret-debug` | error | `#[derive(Debug)]` on a type with a secret-named `String`, `Vec<u8>` or `&str` field |
 | `rust-raw-http-client` | error | `reqwest::Client::new/builder`, `ClientBuilder::new`, `reqwest::get` outside `adapters/egress` |
 | `rust-raw-server` | error | `axum::serve`, `into_make_service` or `into_make_service_with_connect_info` outside baukit-http and baukit-runtime |
-| `rust-raw-db` | error | `sqlx::query*` macros and functions, `PgPool::connect*` or `PgPoolOptions::new` in product code outside `adapters/`, `*-postgres` crates, SQLite modules and `migrations/` |
+| `rust-raw-db` | error | `sqlx::query*` macros and functions, `PgPool::connect*` or `PgPoolOptions::new` in product code outside `adapters/`, `*-postgres` crates, SQLite modules, `migrations/` and `scripts/` |
 | `rust-raw-redis` | error | a `redis::` path or `use redis` outside the baukit-ratelimit Redis store (`redis_store`) and `adapters/` |
-| `rust-raw-net-client` | error | `TcpStream::connect`, `hyper`/`hyper_util` client paths or `tonic` channels and endpoints outside baukit-egress. Unix-domain sockets pass through `UnixStream` or `baukit_egress::UnixSocketChannel` |
+| `rust-raw-net-client` | error | `TcpStream::connect`, `hyper`/`hyper_util` client paths or `tonic` channels and endpoints outside baukit-egress. gRPC over TCP passes through `baukit_egress::GuardedGrpcChannel`. Unix-domain sockets pass through `UnixStream` or `baukit_egress::UnixSocketChannel` |
 | `rust-sql-format` | error | `format!` that builds SQL (statements and fragments such as predicates, `ORDER BY`, text with `$1`) and interpolates anything but a SCREAMING_CASE constant |
 | `rust-sql-splice` | error | `replacen`, `split_once`, `rsplit_once`, `find` on a `" WHERE "` text |
 | `rust-sql-include-replace` | error | `replace` or `replacen` with a slot or placeholder literal (`{x}`, `$1`, `__X__`) on SQL from `include_str!("*.sql")`, direct or let-bound |
 | `rust-sql-assert-safe` | error | `AssertSqlSafe(...)` outside tests |
 | `rust-sql-format-const` | error | `format!` with a captured `{IDENT}` and an uppercase `SELECT`, `FROM` or `WHERE` |
-| `rust-sql-unscoped-by-id` | hint | SQL literal whose only predicate is `WHERE id = $1` |
+| `rust-sql-unscoped-by-id` | error | a `SELECT` or `DELETE` literal that filters by `WHERE id = $1` alone, in a function that takes an id and neither an owner nor a transaction or connection. It skips updates, `FOR UPDATE` locks, a query that only returns the owner column, tests and the tables under `[patterns.global-tables]` in `baukit-check.toml` |
+| `rust-email-claim-unverified` | error | `profile_claim("email")`, `profile_claims().get("email")` or a local `claim("email")` in a function that never names `email_verified`, outside tests |
 | `rust-async-trait` | error | `#[async_trait]` outside tests; declare `fn op(&self) -> impl Future<Output = T> + Send` |
 | `rust-dyn-port` | error | `Arc<dyn T>`, `Box<dyn T>`, `&dyn T` in fields, parameters, return types and type aliases; not `*Error`, `Any`, `Fn*`, `Future`, direct elements of a `Vec`, slice or map, or method signatures in `impl Trait for Type` |
 | `rust-boxed-future` | error | `Pin<Box<dyn Future>>` or `BoxFuture` outside a trait named `Dyn*`, its impls, and an impl's `type Future` |
@@ -31,6 +32,11 @@ injection. baukit ships the same rules to every product.
 | `ts-dangerous-html` | error | `dangerouslySetInnerHTML`, `innerHTML =`/`outerHTML =` with non-constant values |
 
 Each rule's `message` says what to do instead and its `note` says why.
+
+The Rust rules follow a name through its import. They find `use tonic::{transport::{Channel}}`,
+`use reqwest::Client as Http` with `Http::new()`, and `use axum as web` with `web::serve(..)`. The
+shared rules in `lint/ast-grep/utils/` do that. They read one file at a time, so a `pub use` or a
+`type` alias that renames a client in another file hides it.
 
 `rust-raw-server`, `rust-raw-db`, `rust-raw-redis` and `rust-raw-net-client` keep inbound requests,
 database calls, cache calls and outbound calls on code paths that open spans. `rust-raw-db` also accepts
@@ -62,8 +68,9 @@ ESLint runs the rules that need types or data flow. `@baukit/eslint-config` ship
 | `baukit/no-test-branch` | `NODE_ENV === 'test'` |
 | `baukit/no-unchecked-fixture` | `JSON.parse(...) as T` in tests |
 | `baukit/no-updater-side-effect` | a call with an unused result in a `useState` updater |
-| `baukit/no-utc-day` | `created_at.slice(0, 10)` |
+| `baukit/no-utc-day` | `created_at.slice(0, 10)`; in mobile apps also the first 10 characters of `new Date().toISOString()`, direct or through a variable |
 | `baukit/prefer-async-action` | `setBusy(true)` with `finally { setBusy(false) }` |
+| `baukit/secure-store-accessible` | a `setItem` or `setItemAsync` of `expo-secure-store` whose options do not name `keychainAccessible`, or the whole module handed to other code |
 | `baukit/stable-async-load` | a load function that is new on every render |
 | `baukit/typed-error-code` | `new Error('some_code')` and comparing `error.message` |
 
@@ -257,7 +264,7 @@ Lines marked `note:` never fail the run.
 | `template-files` | Every file in `.baukit/template-files.toml` still has the SHA-256 that `baukit new` recorded. `--update` rewrites the hashes after a deliberate upgrade, drops rows whose file is gone, and adds a row for each file the current template owns for this product (rendered from `baukit.toml`) that the product holds with identical content. A template-owned file with different content is not added and is printed as `template-owned but diverged, not tracked`. Without the manifest it prints a note and passes. |
 | `proofs` | A proof breaks the [header grammar](../docs/verification.md#proof-headers), a `Guards:` or `Mutant:` line no longer matches the code, a Kani harness does not call a function it guards (directly or through a helper in the same file), a Verus twin has no equivalence proof, or Kani harnesses exist and no script or workflow runs `cargo kani`. A product also fails above 8 Kani harnesses, 2 Verus twins, 6 fuzz targets or 2 TLA+ models. |
 | `fuzz-lockfile` | In a product whose `baukit.toml` sets `[quality] profile = "strict"` and that has `backend/fuzz/Cargo.toml`, git must not track `backend/fuzz/Cargo.lock`. The gate's fuzz step copies `backend/Cargo.lock` over it, so a committed copy drifts from the backend pins. Other repositories pass. |
-| `security` | In non-test Rust code, every `axum::serve(` call passes `into_make_service_with_connect_info`, so the IP rate limiter sees the client address. In a crate whose directory ends in `-bin`, every `.merge(x)` wraps `x` in `rate_limited(`, `protect_routes(` or `baukit_ratelimit::layers(`, or calls a function of the same file whose tail expression is one of those calls. The Rust checks skip `tests.rs`, `*_tests.rs`, files under `tests`, `benches`, `examples`, `e2e` and `baukit-test` directories or a directory ending in `-test-support`, and everything after the first `#[cfg(test)]`. In YAML, `opsService.type` must be `ClusterIP`. In YAML and TOML, a CORS origin is a string under a key that, lowercased with non-alphanumerics dropped, contains `allowedorigin`, `corsorigin` or `apiorigin`. A bare `origin` key is not one. YAML files with a top-level `openapi`, `swagger` or `$schema` key are not checked for origins. A value can hold a JSON array or a comma-separated list, and the rule judges each element. `${VAR:-default}` resolves to its default. A value that is only `${VAR}` or `${VAR:?message}` is skipped, and inside a longer value such a reference resolves to nothing. An origin must not be `null` anywhere. It must start with `https://` unless the file path contains `local`. `http://` on `localhost`, `127.0.0.1` or `[::1]`, with or without a port, also passes in `compose*` and `docker-compose*` YAML files, under `.github/workflows/` and under an `e2e` directory. |
+| `security` | In non-test Rust code, every `axum::serve(` call passes `into_make_service_with_connect_info`, so the IP rate limiter sees the client address. In a crate whose directory ends in `-bin`, every `.merge(x)` wraps `x` in `rate_limited(`, `protect_routes(` or `baukit_ratelimit::layers(`, or calls a function of the same file whose tail expression is one of those calls. The Rust checks skip `tests.rs`, `*_tests.rs`, files under `tests`, `benches`, `examples`, `e2e` and `baukit-test` directories or a directory ending in `-test-support`, and everything after the first `#[cfg(test)]`. In YAML, `opsService.type` must be `ClusterIP`. In YAML and TOML, a CORS origin is a string under a key that, lowercased with non-alphanumerics dropped, contains `allowedorigin`, `corsorigin` or `apiorigin`. A bare `origin` key is not one. YAML files with a top-level `openapi`, `swagger` or `$schema` key are not checked for origins. A value can hold a JSON array or a comma-separated list, and the rule judges each element. `${VAR:-default}` resolves to its default. A value that is only `${VAR}` or `${VAR:?message}` is skipped, and inside a longer value such a reference resolves to nothing. An origin must not be `null` anywhere. It must start with `https://` unless the file path contains `local`. `http://` on `localhost`, `127.0.0.1` or `[::1]`, with or without a port, also passes in `compose*` and `docker-compose*` YAML files, under `.github/workflows/` and under an `e2e` directory. The rule also checks [manifests, image builds and access probes](../docs/guide/security.md#secrets-tokens-and-database-urls-in-manifests). |
 
 `target/`, `node_modules/`, `vendor/`, `.generated-fixture/` and `.git/` are never scanned.
 
@@ -291,6 +298,9 @@ nolint = 0
 # Top-level deploy/values.yaml keys that feed another chart, not baukit-app.
 [policy]
 sibling-values = ["suite"]
+# Namespaces of the deploy/gitops overlays that are no tenants. `baukit policy check` runs no tenant
+# policy there and prints a note for each.
+non-tenant-namespaces = ["devices"]
 
 # Accepted `baukit check docs` findings. Each one needs a reason.
 [[docs.waivers]]

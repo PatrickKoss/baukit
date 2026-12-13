@@ -16,6 +16,7 @@ spec:
           pod-security.kubernetes.io/enforce-version: v1.37
           pod-security.kubernetes.io/audit: restricted
           pod-security.kubernetes.io/warn: restricted
-  # Namespace deletion waits for pod termination and finalizers; under gate load that outlasts the 30s default.
+  # The namespace controller asks the API server about every resource type in turn. With all 4 CPUs of a
+  # hosted runner busy, that took 192 s and then ended; a healthy run needs about 50 s.
   timeouts:
-    cleanup: 2m
+    cleanup: 5m

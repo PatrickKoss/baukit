@@ -31,7 +31,56 @@ Screens in the mobile template pass `useRouteHeadingFocus(headingRef, ready)` fr
 
 The web template's Playwright suite runs axe on every route, overlay and route state in `e2e/qa.config.ts` and fails on any WCAG 2.2 level A or AA violation. `qa-smoke` also opens every page in `STATIC_ROUTES` from `src/routes.ts` and fails on an uncaught exception or a console error. Chromium logs every 4xx or 5xx response as a console error, so the smoke has no allowlist for them: stub each API call a page makes in `qaConfig.apiStubs`. An empty state the API answers with 404 fails the smoke, so either stub it with the empty success body or have the API answer it with 200 and an empty body. The mobile template's `eslint.config.js` turns on every `eslint-plugin-react-native-a11y` rule, and `pnpm lint` allows no warnings. A product with a web or mobile client also gets `docs/accessibility-statement.md`, a German (BFSG) and English accessibility statement with `TODO(owner)` fields to fill before launch.
 
+The same suite fails each API call of a route, once with a 500 and once with a dropped connection. The page must show a `role="alert"` with a button or a link, and using it must bring the page back. `LoadFailure` in `src/app-panels.tsx` is the template's version. A separate run compares a few screens and components with committed screenshots in a pinned browser image, in light and dark. After a design change, run `pnpm test:screenshots:update` and review the changed images.
+
 The [accessibility contract](../platform/accessibility-contract.md) states what a product must meet and names the export for each rule that has shared code.
+
+## Explore the UI at random
+
+`make ui-explore` builds the web app in e2e mode, serves it and lets [Bombadil](https://github.com/antithesishq/bombadil) click, type, scroll and navigate at random. After each action it checks the properties that `web/e2e/explore/spec.ts` exports. A run takes 60 seconds. `make ui-explore UI_EXPLORE_TIME=10m` runs longer. A product without a backend has no root `Makefile` and uses `make -f make/baukit.mk ui-explore`.
+
+The server answers the API from the stubs in `web/e2e/qa.config.ts`, the same ones the Playwright specs use, and the page has the same Content Security Policy as in the preview. When the product has sign-in, the run switches between signed out and signed in with the `authentication` entry of that file. No real credential is involved.
+
+These properties come with the template:
+
+| Property | Fails when |
+| --- | --- |
+| `noUncaughtExceptions`, `noUnhandledPromiseRejections`, `noConsoleErrors` | the page throws, drops a rejected promise or calls `console.error` |
+| `noHttpErrorCodes` | a page load answers with a 4xx or 5xx status |
+| `pageIsNotBlank` | the page shows no text for 10 seconds |
+| `loadingEnds` | a text with "Loading" stays for 10 seconds |
+| `noRawValues` | a text contains `undefined`, `NaN` or `[object Object]` |
+| `noTranslationKeys` | a text is a key of the translation catalog, such as `status.retry` |
+| `noHorizontalOverflow` | the page is wider than the window |
+| `escapeClosesTheDialog` | a dialog is still open 5 seconds after Escape |
+| `everyApiCallHasAStub` | the app calls an API path that `qa.config.ts` does not stub. The output names the method and the path |
+
+`spec.ts` belongs to the product. The other files of the directory belong to the template, and `baukit check template-files` fails when they change. Export your own properties and actions there. To drop a template property, export the ones you want by name instead of `*`:
+
+```ts
+import { always } from '@antithesishq/bombadil';
+import { extract } from '@antithesishq/bombadil/browser';
+
+const total = extract(({ document }) => document.querySelector('#total')?.textContent ?? '0');
+export const totalIsNeverNegative = always(() => !total.current.startsWith('-'));
+```
+
+Write the file extension in every relative import that `spec.ts` reaches. Bombadil does not resolve an import without it.
+
+The first violation ends the run, and the target fails. The output lists every action up to the violation, names the property with the value that broke it, and gives the path of the trace. `bombadil browser inspect` opens the trace and shows each action with a screenshot. Read the finding, then write a Playwright spec that fails on it and commit that spec with the fix, because the next random run takes another path.
+
+Bombadil also prints a reproduce command of its own. That run can diverge from the first one, and its exit 0 does not mean that the violation is fixed.
+
+On Linux, the server and the browser run in a network namespace with only loopback. On macOS, or with `BAUKIT_E2E_NETWORK_ISOLATION=0`, Chrome also contacts Google hosts on its own.
+
+Bombadil has these limits:
+
+- It has no build for Windows or for Macs with an Intel processor.
+- It stops its Chrome on Ctrl-C only ([issue 551](https://github.com/antithesishq/bombadil/issues/551)), so `ui-explore.mjs` stops Chrome after every other end.
+- Before the first action it waits 5 seconds for a screenshot of Chrome and [does not retry](https://github.com/antithesishq/bombadil/blob/v0.8.1/lib/bombadil-browser/src/browser.rs#L1557-L1568). `ui-explore.mjs` starts it again after that error, at most twice, and prints each restart. After the third failure the run exits 1 with Bombadil's message.
+- `bombadil browser inspect` listens on every network interface of your machine and asks for no login. Stop it when you are done.
+
+`.github/workflows/ui-explore.yml` runs 10 minutes every Sunday and keeps the trace of a failed run as an artifact. The schedule is weekly to save hosted runner minutes, and you can start the workflow by hand at any time. It is not part of the quality gate, because a random run can fail on code that a pull request did not touch. The gate only type-checks and lints the files.
 
 ## Navigation
 
@@ -65,7 +114,7 @@ Consent, identity and what may never leave the device are rules, not code choice
 
 `@baukit/pwa-web` decides the cache strategy for a service worker request. The decision is a pure function of method, URL, mode and destination, so tests run in Node.
 
-The generated web app ships without a service worker. To add one, follow the steps in `templates/web/web/README.md`: add `@baukit/pwa-web`, set `capabilities.pwa = true` in `baukit.toml`, and run `pnpm build:sw`. The script `scripts/build-sw.mjs` copies `@baukit/pwa-web/worker` to `public/baukit-pwa-worker.js`. Your own `sw.js` loads it with `importScripts`. Requests with an `Authorization` header and every `/auth/session/*` call stay network only. `baukit doctor` checks the worker build when the capability is on.
+The generated web app ships without a service worker. To add one, follow the steps in `templates/web/web/README.md`: add `@baukit/pwa-web`, set `capabilities.pwa = true` in `baukit.toml`, and run `pnpm build:sw`. The script `scripts/build-sw.mjs` copies `@baukit/pwa-web/worker` to `public/baukit-pwa-worker.js`. Your own `sw.js` loads it with `importScripts` and registers `createFetchListener({...})` as its `fetch` listener. The listener leaves every request that is not a GET to the browser. Requests with an `Authorization` header and every `/auth/session/*` call stay network only. `baukit doctor` checks the worker build when the capability is on.
 
 ## Content Security Policy with `@baukit/csp`
 
@@ -93,9 +142,22 @@ Browsers post violations to `/csp-reports`, which nginx logs as JSON lines. Apps
 
 `contentSecurityPolicyTemplate` throws on any script source that is not a `'sha256-...'` hash, and `assertProductionOrigins` still checks the fixed vendor origins. `frame-ancestors` is `'none'`, so no other site can frame the app.
 
-At start, `web/nginx/30-baukit-runtime.sh` in the image reads each `BAUKIT_WEB_<NAME>` value listed in `web/nginx/runtime-values.conf`. It refuses a value that is not a plain absolute https URL and names the variable in the log. Then it writes `/runtime-config.json` for the app and fills each slot with the value's origin. An unset optional value drops out of both, and a directive left with no source becomes `'none'`. nginx sends the policy on every response with `SECURITY_HEADERS`: COOP and CORP `same-origin`, `nosniff` and `Referrer-Policy: no-referrer`. `vite preview` fills the same template from the local environment, and the dev server sends `developmentContentSecurityPolicy`, which adds inline styles and the HMR socket.
+At start, `web/nginx/30-baukit-runtime.sh` in the image reads each `BAUKIT_WEB_<NAME>` value listed in `web/nginx/runtime-values.conf`. It refuses a value that is not a plain absolute https URL and names the variable in the log. Then it writes `/runtime-config.json` for the app and fills each slot with the value's origin. An unset optional value drops out of both, and a directive left with no source becomes `'none'`. nginx sends the policy on every response with `SECURITY_HEADERS`: COOP and CORP `same-origin` (see [popup sign-in](#sign-in-through-a-popup) for the exception), `nosniff` and `Referrer-Policy: no-referrer`. `vite preview` fills the same template from the local environment, and the dev server sends `developmentContentSecurityPolicy`, which adds inline styles and the HMR socket.
 
 A value in `runtime-values.conf` is `required`, `optional` or `required-unless:<NAME>`. The last form lets a value stay unset when the named one is set. The Clerk key and the WorkOS client ID use it with `LOCAL_OIDC_ISSUER`, so one Clerk or WorkOS image can sign in against a Keycloak realm on a lab or testing cluster. The image refuses to start with `BAUKIT_WEB_LOCAL_OIDC_ISSUER` unless `BAUKIT_WEB_ENVIRONMENT` is `local` or `testing`, and the app shows its config error screen on the same condition. The chart sets `BAUKIT_WEB_ENVIRONMENT` from `deploymentEnvironment`. The [deploying guide](deploying.md) describes the testing overlay.
+
+### Sign in through a popup
+
+`Cross-Origin-Opener-Policy: same-origin` cuts a popup on another origin from the page that opened it, so a sign-in popup can never hand its result back. If your app signs in through a popup, set `POPUP_SIGN_IN` to `true`. It is a runtime value like the others, so it is `web.runtime.POPUP_SIGN_IN` in the chart and `BAUKIT_WEB_POPUP_SIGN_IN` for the image and `vite preview`. It is off by default.
+
+With it, every page sends `same-origin-allow-popups`. The callback sends no opener policy at all, because the popup arrives there from the identity provider and even `same-origin-allow-popups` would cut it off. A request counts as the callback when its query has `state` with `code` or `error`, on any path. The provider must therefore answer in the query, not in the fragment.
+
+You give up part of the isolation:
+
+- A page your app opens in a popup keeps a `window.opener` reference. It can navigate your app's window to another address and send it messages. Check `event.origin` on every message, and keep `rel="noopener"` on links to other sites.
+- Anyone can add `?state=x&code=y` to an address of your app and open it from their own page. That window has no opener policy, so the other page keeps a reference to it, can navigate it and can count its frames. It still cannot read the page, and `frame-ancestors 'none'` still blocks framing.
+
+Leave it off when your app signs in with a redirect, as the template's OIDC client does.
 
 When your app talks to a new origin, add a line to `web/nginx/product.d/<name>.values`, a slot to `csp/origins.ts` and a key to `src/runtime-config.ts`. Do not edit the directives.
 
@@ -141,7 +203,7 @@ import { mobileApp } from '@baukit/eslint-config';
 export default mobileApp({ root: import.meta.dirname });
 ```
 
-- `webApp` is for a React app on Vite. It includes `eslint-plugin-jsx-a11y` and `no-raw-color`.
+- `webApp` is for a React app on Vite. It includes `eslint-plugin-jsx-a11y`, `no-raw-color` and `baukit/no-reloading-link`.
 - `mobileApp` is for an Expo app. It includes `eslint-plugin-react-native-a11y` and `no-raw-color`.
 - `extension` is for a browser extension and includes `eslint-plugin-jsx-a11y`.
 - `library` is for packages and tools without an app.

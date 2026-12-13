@@ -170,6 +170,17 @@ blocks of 8 ports from 5556 to 5683. Doctor rejects a range that runs past its b
 
 The gate prints a warning over budget and never fails on it.
 
+### `[quality.mutants_budget_seconds]`
+
+| Key | Type | Default |
+| --- | --- | --- |
+| `first_run` | integer above 0 | `300` |
+| `later` | integer above 0 | `60` |
+
+The seconds the `mutants` step may use, build included. `first_run` applies until the step has tested
+a mutant, `later` after that. `later` is also the limit for the estimate from a nightly full run.
+`scripts/mutants.py` rejects an unknown key and a value below 1.
+
 ### `[quality.lane_budget_seconds]`
 
 | Key | Type | Default |
@@ -232,6 +243,10 @@ an existing manifest when it re-renders.
 | --- | --- | --- |
 | `timeout_minutes` | integer 1 to 360 | `90` |
 | `env` | table of `UPPER_SNAKE` name to string | `{}` |
+
+A `PLAYWRIGHT_BROWSERS_PATH` in `env` must be an absolute path or start with a GitHub expression,
+such as `${{ github.workspace }}/web/.playwright-browsers`. Without it, the job installs the browsers
+in `~/.cache/ms-playwright`, where the gate looks for them.
 
 ### `[quality.cache]`
 

@@ -898,7 +898,8 @@ esac
         self.assertIn("database product not reachable as product_owner after 0s", result.stderr)
         self.assertFalse(self.sql.exists())
 
-    def stub_restored_psql(self, restored_token: str | None) -> None:
+    def stub_restored_psql(self, restored_token: str | None, lost_connections: int) -> None:
+        attempts = self.work / "psql-read.calls"
         query = (
             f'printf "%s\\n" "$PGHOST $PGUSER $PGDATABASE $PGSSLMODE $*" >> "{self.read_log}"\n'
             f"printf %s {restored_token!r}"
@@ -908,10 +909,10 @@ esac
         write_stub(
             self.work,
             "psql",
-            f"""case "$*" in
-  *"select 1"*) ;;
-  *) {query} ;;
-esac
+            f"""case "$*" in *baukit_restore_sentinel*) ;; *) exit 0 ;; esac
+echo x >> "{attempts}"
+[ "$(wc -l < "{attempts}")" -gt {lost_connections} ] || exit 2
+{query}
 """,
         )
 
@@ -925,7 +926,13 @@ esac
         )
 
     def run_restore(
-        self, storage_class: str, restored_token: str | None, *, reader: bool = True, **values: str
+        self,
+        storage_class: str,
+        restored_token: str | None,
+        *,
+        reader: bool = True,
+        lost_connections: int = 0,
+        **values: str,
     ) -> subprocess.CompletedProcess[str]:
         write_stub(
             self.work,
@@ -942,7 +949,7 @@ esac
         )
         write_stub(self.work, "wget", f'cat > "{self.pushed}"\n')
         write_stub(self.work, "sleep", f"exec {shutil.which('sleep')} 0.01\n")
-        self.stub_restored_psql(restored_token)
+        self.stub_restored_psql(restored_token, lost_connections)
         env = self.container_env(
             self.restorer,
             RESTORE_STORAGE_CLASS=storage_class,
@@ -1033,6 +1040,13 @@ esac
         self.assert_reads_mounted_credentials(self.reader)
         restorer_env = {item["name"] for item in self.restorer["env"]}
         self.assertFalse(restorer_env & {"PGUSER", "PGPASSWORD"})
+
+    def test_sentinel_read_survives_the_restored_pod_being_replaced(self) -> None:
+        token = self.write_sentinel()
+        result = self.run_restore("", token, lost_connections=2)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.reader_returncode, 0, self.reader_stderr)
+        self.assertIn(f"restored sentinel {token} matches", result.stdout)
 
     def test_role_cannot_exec_or_read_pods(self) -> None:
         role = next(doc for doc in self.manifest if doc["kind"] == "Role")

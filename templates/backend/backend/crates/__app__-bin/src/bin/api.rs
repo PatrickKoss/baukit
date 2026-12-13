@@ -8,14 +8,14 @@ use std::{
 
 use axum::Router;
 {% if context.auth_enabled %}use baukit_auth::AuthState;
-{% endif %}use baukit_config::{BaukitConfig, Environment};
+{% endif %}use baukit_config::{BaukitConfig, Environment, SecretReloader};
 use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 {% if context.auth_enabled %}use baukit_data_subject::consent::ConsentService;
 {% endif %}{% if context.auth_enabled %}use baukit_jobs::{PostgresJobStore, WorkerConfig, WorkerRunner};
 {% endif %}use baukit_ops::{PoolMetricsSampler, TrafficGate, spawn_pool_metrics_sampler};
 use baukit_runtime::{
-    DrainBudget, ProcessKind, ServiceInfo, ShutdownOrder, ShutdownToken, build_info,
-    serve_listener_pair_with_shutdown_order,
+    DrainBudget, ProcessKind, ServiceInfo, ShutdownOrder, ShutdownToken, TaskSupervisor,
+    build_info, serve_listener_pair_with_shutdown_order,
 };
 use baukit_telemetry::{Telemetry, TelemetryBuilder, tracing};
 {% if context.auth_enabled %}use tracing::Instrument as _;
@@ -26,7 +26,9 @@ use tokio::net::TcpListener;
 {% if context.auth_enabled %}use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_api::ErasureApi;
 {% endif %}use {{ context.app_crate }}_bin::ApiDependencies;
-{% if context.auth_enabled %}use {{ context.app_crate }}_bin::IdentityDeletionHandler;
+{% if context.auth_enabled %}use {{ context.app_crate }}_bin::DataKeys;
+use {{ context.app_crate }}_bin::IDENTITY_PROVIDER_PROBE_INTERVAL;
+use {{ context.app_crate }}_bin::IdentityDeletionHandler;
 {% endif %}{% if not context.auth_enabled and not context.platform %}use {{ context.app_crate }}_bin::InMemoryItemRepository;
 use {{ context.app_crate }}_bin::ItemStore;
 {% endif %}use {{ context.app_crate }}_bin::ProductApiDependencies;
@@ -35,13 +37,15 @@ use {{ context.app_crate }}_bin::ProductConfig;
 use {{ context.app_crate }}_bin::auth_verifier;
 {% endif %}use {{ context.app_crate }}_bin::compose_api;
 use {{ context.app_crate }}_bin::config_loader;
+use {{ context.app_crate }}_bin::connect_database;
 {% if context.auth_enabled %}use {{ context.app_crate }}_bin::consent_store;
 {% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_bin::identity_erasure;
 {% endif %}{% if context.worker %}use {{ context.app_crate }}_bin::job_trace;
 {% endif %}use {{ context.app_crate }}_bin::mount_log_level_route;
 use {{ context.app_crate }}_bin::operations_router;
 {% if context.auth_enabled %}use {{ context.app_crate }}_bin::register_identity_provider_readiness;
-{% endif %}use {{ context.app_crate }}_bin::sync_trace;
+{% endif %}use {{ context.app_crate }}_bin::spawn_secret_reload;
+use {{ context.app_crate }}_bin::sync_trace;
 use {{ context.app_crate }}_bin::{PROBE_READINESS_FLAG, probe_readiness};
 use {{ context.app_crate }}_postgres::PostgresItemRepository;
 {% if context.auth_enabled %}use {{ context.app_crate }}_postgres::PostgresProfileErasure;
@@ -60,7 +64,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .map(|value| value.parse())
         .transpose()?
         .unwrap_or(Environment::Local);
-    let config: BaukitConfig<ProductConfig> = config_loader(environment)?.load()?;
+    let (config, secrets) = config_loader(environment)?.load_reloadable()?;
     if env::args().any(|argument| argument == PROBE_READINESS_FLAG) {
         let ops = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), config.ops.port);
         return if probe_readiness(ops).await? {
@@ -69,17 +73,35 @@ async fn main() -> Result<(), Box<dyn Error>> {
             Err("not ready".into())
         };
     }
-    run(config).await
+    run(config, secrets).await
 }
 
-async fn run(config: BaukitConfig<ProductConfig>) -> Result<(), Box<dyn Error>> {
+async fn run(
+    config: BaukitConfig<ProductConfig>,
+    secrets: SecretReloader,
+) -> Result<(), Box<dyn Error>> {
     let service_info =
         ServiceInfo::new(PRODUCT, ProcessKind::Api, build_info!(), config.environment);
     let telemetry = init_telemetry(&config, &service_info)?;
     service_info.log_startup(&config);
-    let backend = Backend::connect(&config).await?;
+    let shutdown = ShutdownToken::with_budget(DrainBudget::new(
+        config.shutdown.drain_timeout,
+        config.http.request_timeout,
+    )?);
+    let mut tasks = TaskSupervisor::new(shutdown.clone());
+    spawn_secret_reload(&mut tasks, secrets, &shutdown);
+    let backend = Backend::connect(&config, &mut tasks, &shutdown).await?;
     let api = compose_api(&config, &backend.api){% if context.auth_enabled %}.await{% endif %}?.router;
-    serve(&config, &service_info, telemetry, backend, api).await
+    serve(
+        &config,
+        tasks,
+        shutdown,
+        &service_info,
+        telemetry,
+        backend,
+        api,
+    )
+    .await
 }
 
 fn init_telemetry(
@@ -97,11 +119,13 @@ fn init_telemetry(
 
 async fn connect_pool(
     config: &BaukitConfig<ProductConfig>,
+    tasks: &mut TaskSupervisor,
+    shutdown: &ShutdownToken,
 ) -> Result<Option<(PgPool, PoolMetricsSampler)>, Box<dyn Error>> {
     let Some(database) = &config.database else {
         return Ok(None);
     };
-    let pool = baukit_ops::connect_with_backoff(database, config.startup.budget).await?;
+    let pool = connect_database(tasks, database, config.startup.budget, shutdown).await?;
     let pool_metrics = spawn_pool_metrics_sampler(pool.clone(), POOL_METRICS_INTERVAL)?;
     Ok(Some((pool, pool_metrics)))
 }
@@ -109,16 +133,28 @@ async fn connect_pool(
 struct Backend {
     api: ProductApiDependencies,
     pool_metrics: Option<PoolMetricsSampler>,
-{% if context.auth_enabled %}    erasure_runner: WorkerRunner<IdentityDeletionHandler>,
+{% if context.auth_enabled %}    data_keys: DataKeys,
+    erasure_runner: WorkerRunner<IdentityDeletionHandler>,
 {% endif %}}
 
 impl Backend {
-{% if context.auth_enabled %}    async fn connect(config: &BaukitConfig<ProductConfig>) -> Result<Self, Box<dyn Error>> {
-        let (pool, pool_metrics) = connect_pool(config)
+{% if context.auth_enabled %}    async fn connect(
+        config: &BaukitConfig<ProductConfig>,
+        tasks: &mut TaskSupervisor,
+        shutdown: &ShutdownToken,
+    ) -> Result<Self, Box<dyn Error>> {
+        let (pool, pool_metrics) = connect_pool(config, tasks, shutdown)
             .await?
             .ok_or("authenticated backend requires database configuration")?;
-        let (erasure_service, erasure_handler) =
-            identity_erasure(pool.clone(), &config.product.auth, config.environment)?;
+        let data_keys =
+            DataKeys::start(pool.clone(), &config.product.data_keys, config.environment).await?;
+        data_keys.spawn(tasks, shutdown);
+        let (erasure_service, erasure_handler) = identity_erasure(
+            pool.clone(),
+            &config.product.auth,
+            config.environment,
+            data_keys.erasure_hashes(),
+        )?;
         let erasure_runner = WorkerRunner::new(
             Arc::new(
                 PostgresJobStore::new(pool.clone())
@@ -161,17 +197,23 @@ impl Backend {
             api: ApiDependencies {
                 pool,
                 item_service,
+                session_keys: data_keys.browser_sessions(),
                 api_state,
                 auth,
 {% if context.mcp %}                verifier,
 {% endif %}                rate_limit_store: None,
             },
             pool_metrics: Some(pool_metrics),
+            data_keys,
             erasure_runner,
         })
     }
-{% elif context.platform %}    async fn connect(config: &BaukitConfig<ProductConfig>) -> Result<Self, Box<dyn Error>> {
-        let (pool, pool_metrics) = connect_pool(config)
+{% elif context.platform %}    async fn connect(
+        config: &BaukitConfig<ProductConfig>,
+        tasks: &mut TaskSupervisor,
+        shutdown: &ShutdownToken,
+    ) -> Result<Self, Box<dyn Error>> {
+        let (pool, pool_metrics) = connect_pool(config, tasks, shutdown)
             .await?
             .ok_or("platform backend requires database configuration")?;
 {% if context.worker %}        let items = PostgresItemRepository::new(pool.clone())
@@ -189,9 +231,13 @@ impl Backend {
             pool_metrics: Some(pool_metrics),
         })
     }
-{% else %}    async fn connect(config: &BaukitConfig<ProductConfig>) -> Result<Self, Box<dyn Error>> {
+{% else %}    async fn connect(
+        config: &BaukitConfig<ProductConfig>,
+        tasks: &mut TaskSupervisor,
+        shutdown: &ShutdownToken,
+    ) -> Result<Self, Box<dyn Error>> {
 {% if context.worker %}        let trace = job_trace("api")?;
-{% endif %}        let (repository, pool_metrics) = match connect_pool(config).await? {
+{% endif %}        let (repository, pool_metrics) = match connect_pool(config, tasks, shutdown).await? {
             Some((pool, pool_metrics)) => (
                 ItemStore::Postgres({% if context.worker %}
                     PostgresItemRepository::new(pool)
@@ -221,15 +267,13 @@ impl Backend {
 
 async fn serve(
     config: &BaukitConfig<ProductConfig>,
+    {% if context.auth_enabled %}mut {% endif %}tasks: TaskSupervisor,
+    shutdown: ShutdownToken,
     service_info: &ServiceInfo,
     telemetry: Arc<Telemetry>,
     backend: Backend,
     api: Router,
 ) -> Result<(), Box<dyn Error>> {
-    let shutdown = ShutdownToken::with_budget(DrainBudget::new(
-        config.shutdown.drain_timeout,
-        config.http.request_timeout,
-    )?);
     let traffic_gate = TrafficGate::new();
     shutdown.on_drain({
         let traffic_gate = traffic_gate.clone();
@@ -253,12 +297,21 @@ async fn serve(
         operations,
         telemetry.log_level().clone(),
         config.ops.admin_token.as_ref(),
-{% if context.auth_enabled %}        audit,
+{% if context.auth_enabled %}        audit.clone(),
 {% endif %}    )?;
-{% if context.auth_enabled %}    if config.environment == Environment::Local {
+{% if context.auth_enabled %}    let operations = backend
+        .data_keys
+        .mount_rotation(operations, &config.ops, audit)?;
+    if config.environment == Environment::Local {
         drop((readiness, erasure));
     } else {
-        register_identity_provider_readiness(&readiness, erasure)?;
+        register_identity_provider_readiness(
+            &readiness,
+            erasure,
+            &mut tasks,
+            &shutdown,
+            IDENTITY_PROVIDER_PROBE_INTERVAL,
+        )?;
     }
 {% else %}    drop(readiness);
 {% endif %}    let api_listener =
@@ -295,6 +348,7 @@ async fn serve(
         signal_task.abort();
     }
     let _signal_result = signal_task.await;
+    shutdown.run_during_drain(tasks.join()).await??;
 {% if context.auth_enabled %}    shutdown.run_during_drain(erasure_task).await???;
 {% endif %}{% if context.platform and not context.auth_enabled %}    if let Some(erasure_reports) = erasure_reports {
         shutdown.run_during_drain(erasure_reports).await??;

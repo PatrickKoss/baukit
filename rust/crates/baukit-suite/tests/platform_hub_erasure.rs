@@ -7,7 +7,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use baukit_config::Secret;
+use baukit_config::{LiveSecret, Secret};
 use baukit_egress::{AddressPolicy, EgressOptions, GuardedClient};
 use baukit_suite::platform::{HubClient, HubClientConfig, HubError};
 use serde_json::{Value, json};
@@ -117,7 +117,7 @@ impl MockHub {
     fn client(&self, token: &str) -> Result<HubClient, Box<dyn std::error::Error>> {
         let config = HubClientConfig {
             api_url: format!("{}/api", self.base),
-            token: Some(Secret::new(token.to_owned())),
+            token: Some(LiveSecret::fixed(Secret::new(token.to_owned()))),
             ..HubClientConfig::default()
         };
         let guarded = GuardedClient::new(

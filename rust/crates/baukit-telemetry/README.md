@@ -31,6 +31,7 @@ telemetry.shutdown()?;
 | `TelemetryBuilder` | `new(identity)`, then optional `filter`, `log_format`, `otlp_endpoint`, `sampling_ratio` and `sdk_disabled`, then `init()`. |
 | `Telemetry` | `prometheus_handle()` for the `/metrics` text, `is_otel_sdk_disabled()` and `shutdown()`. |
 | `TelemetryError` | Why `init` or `shutdown` failed, such as `AlreadyInitialized` or `MissingOtlpEndpoint`. |
+| `record_credential_lifetime` | Reports from when until when a loaded certificate or token is valid. `BaukitCredentialExpiring` fires when less than 25% of that is left, or less than 5% of a lifetime under a day. |
 | `HTTP_DURATION_BUCKETS`, `DB_POOL_ACQUIRE_DURATION_BUCKETS`, `WORKER_DURATION_BUCKETS` | Histogram buckets, see below. |
 | `ServiceIdentity`, `ProcessKind`, `DeploymentEnvironment`, `LogFormat` | Re-exported from `baukit-core`. |
 | `tracing`, `metrics`, `opentelemetry`, `OpenTelemetrySpanExt`, `PrometheusHandle` | Re-exported upstream crates and types. |

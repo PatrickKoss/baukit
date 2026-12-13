@@ -21,4 +21,9 @@ rule:
   kind: call_expression
   has:
     field: function
-    regex: '(^|::)AssertSqlSafe$'
+    any:
+      - regex: '(^|::)AssertSqlSafe$'
+      - matches:
+          rust-imported-name:
+            PATH:
+              regex: '(^|::)AssertSqlSafe$'

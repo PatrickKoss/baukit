@@ -18,6 +18,26 @@ stop_all() {
   bash "$root/mobile/scripts/qa/services.sh" stop
 }
 
+app_url_schemes() {
+  python3 - "$1/Info.plist" <<'PYTHON'
+import plistlib
+import sys
+
+with open(sys.argv[1], "rb") as file:
+    for url_type in plistlib.load(file).get("CFBundleURLTypes", []):
+        print(*url_type.get("CFBundleURLSchemes", []), sep="\n")
+PYTHON
+}
+
+approve_deep_links() {
+  local udid="$1" app="$2" schemes scheme
+  schemes="$(app_url_schemes "$app")"
+  for scheme in $schemes; do
+    xcrun simctl spawn "$udid" defaults write com.apple.launchservices.schemeapproval \
+      "com.apple.CoreSimulator.CoreSimulatorBridge-->$scheme" -string "$qa_ios_bundle_id"
+  done
+}
+
 if [[ "$action" == stop ]]; then
   stop_all
   echo "qa: iOS environment stopped"
@@ -27,10 +47,10 @@ fi
 
 stop_all
 bash "$root/mobile/scripts/qa/services.sh" start
-bash "$root/mobile/scripts/qa/ios-simulator.sh" boot
 if [[ "${BAUKIT_QA_SKIP_BUILD:-0}" != 1 ]]; then
   bash "$root/mobile/scripts/qa/build-ios.sh"
 fi
+bash "$root/mobile/scripts/qa/ios-simulator.sh" boot
 
 [[ -f "$state_dir/ios-udid" ]] || { echo "qa: missing iOS Simulator state" >&2; exit 1; }
 [[ -f "$state_dir/ios-app" ]] || { echo "qa: missing iOS app; run 'make qa-ios-build'" >&2; exit 1; }
@@ -38,6 +58,7 @@ udid="$(<"$state_dir/ios-udid")"
 app="$(<"$state_dir/ios-app")"
 [[ -d "$app" ]] || { echo "qa: iOS app no longer exists at $app" >&2; exit 1; }
 xcrun simctl install "$udid" "$app"
+approve_deep_links "$udid" "$app"
 xcrun simctl launch "$udid" "$qa_ios_bundle_id"
 
 echo "qa: iOS app ready on Simulator $udid"

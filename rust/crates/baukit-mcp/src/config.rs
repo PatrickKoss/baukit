@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use baukit_auth::OidcConfigError;
+use baukit_auth::{OidcConfigError, client_auth::ClientAuth};
 use baukit_ratelimit::{Quota, QuotaError};
 use http::uri::Authority;
 use serde::{Deserialize, Serialize};
@@ -23,7 +23,7 @@ pub struct McpConfig {
     pub jwks_uri: Option<String>,
     pub introspection_client_id: Option<String>,
     #[serde(skip_serializing)]
-    pub introspection_client_secret: Option<baukit_config::Secret<String>>,
+    pub introspection_client_auth: Option<ClientAuth>,
     pub allowed_hosts: Vec<String>,
     pub allowed_origins: Vec<String>,
     pub max_request_body_bytes: usize,
@@ -45,7 +45,7 @@ impl Default for McpConfig {
             required_scopes: Vec::new(),
             jwks_uri: None,
             introspection_client_id: None,
-            introspection_client_secret: None,
+            introspection_client_auth: None,
             allowed_hosts: Vec::new(),
             allowed_origins: Vec::new(),
             max_request_body_bytes: DEFAULT_BODY_LIMIT,
@@ -194,6 +194,7 @@ pub enum McpConfigError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use baukit_config::{LiveSecret, Secret};
 
     fn valid() -> McpConfig {
         McpConfig {
@@ -207,9 +208,11 @@ mod tests {
     #[test]
     fn serialized_defaults_round_trip_without_the_secret() {
         let mut config = valid();
-        config.introspection_client_secret = Some(baukit_config::Secret::new("hidden".into()));
+        config.introspection_client_auth = Some(ClientAuth::ClientSecretBasic {
+            client_secret: LiveSecret::fixed(Secret::new("hidden".into())),
+        });
         let value = serde_json::to_value(&config).expect("serialize");
-        assert!(value.get("introspection_client_secret").is_none());
+        assert!(value.get("introspection_client_auth").is_none());
         let restored: McpConfig = serde_json::from_value(value).expect("deserialize");
         assert_eq!(restored.resource_url, config.resource_url);
         assert_eq!(restored.requests_per_minute, config.requests_per_minute);

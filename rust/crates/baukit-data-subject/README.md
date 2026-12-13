@@ -7,7 +7,7 @@ operation store and a durable worker.
 
 ```toml
 [dependencies]
-baukit-data-subject = { version = "0.44", default-features = false }
+baukit-data-subject = { version = "0.45", default-features = false }
 serde_json = "1"
 ```
 
@@ -67,7 +67,8 @@ the format rules and the switching process.
 
 ## Mounting the erasure server
 
-Copy the jobs migrations, both erasure migrations and this crate's
+Copy the jobs migrations, `baukit-credential-vault`'s `migrations/0001_baukit_data_keys.sql`, the
+erasure migrations and this crate's
 `migrations/0001_data_subject.sql` and `migrations/0002_data_subject_exports.sql`
 into the product's migration sequence, in that order. `0001_data_subject.sql`
 adds a trigger to `job_outbox` and references
@@ -97,7 +98,9 @@ use baukit_data_subject::{
     PostgresDataSubjectStore, ReceiptSigner, Service,
     authenticated_routes, discovery_routes,
 };
-use baukit_erasure::{ErasureService, IdentityRetention, NoAccountDeleter, PostgresErasureStore};
+use baukit_erasure::{
+    ErasureHashKeys, ErasureService, IdentityRetention, NoAccountDeleter, PostgresErasureStore,
+};
 use baukit_jobs::{PostgresJobStore, WorkerConfig, WorkerRunner};
 use sqlx::PgPool;
 
@@ -110,10 +113,10 @@ fn mount<P: DataSubjectProduct>(
     product: Arc<P>,
     signer: ReceiptSigner,
     hash_key: Secret<String>,
-    fence_hash_key: Secret<String>,
+    erasure_keys: ErasureHashKeys,
 ) -> Result<(Router, WorkerRunner<Handler<P>>, Store), Box<dyn std::error::Error>> {
     let erasure = ErasureService::new(
-        PostgresErasureStore::new(pool.clone(), fence_hash_key)?,
+        PostgresErasureStore::new(pool.clone(), erasure_keys),
         IdentityRetention::<NoAccountDeleter>::Retain,
     )?;
     let config = DataSubjectConfig::new(
@@ -168,8 +171,8 @@ Resolver failures happen before acceptance and return a safe `internal` error.
 
 Authentication fences work only when product requests call
 `baukit_erasure::reject_fenced_subject` and profile creation calls
-`PostgresErasureStore::guard_subject`. Use the same erasure hash key as the
-product's self-service profile erasure. Retain mode permits a new empty profile
+`PostgresErasureStore::guard_subject`. Use the same `ErasureHashKeys` as the
+product's self-service profile erasure, and start its rotation before the first request. Retain mode permits a new empty profile
 only after a fresh login strictly after the fence and no unfinished erasure.
 
 For delete mode, pass `IdentityRetention::Delete` with the product's provider

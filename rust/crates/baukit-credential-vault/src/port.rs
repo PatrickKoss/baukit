@@ -14,8 +14,8 @@ use crate::{error::CredentialVaultError, model::CredentialSecrets};
 ///
 /// `owner_id` is the principal the credentials belong to, and `scope_id`
 /// identifies the individual credential set, such as one linked third-party
-/// connection. Write and delete take both so an adapter can enforce ownership
-/// in the same statement.
+/// connection. Every method takes both, and an adapter enforces ownership in the
+/// same statement.
 pub trait CredentialVault: Send + Sync + 'static {
     /// Stores or replaces the secrets for one scope owned by `owner_id`.
     ///
@@ -28,9 +28,13 @@ pub trait CredentialVault: Send + Sync + 'static {
         secrets: &CredentialSecrets,
     ) -> impl Future<Output = Result<(), CredentialVaultError>> + Send;
 
-    /// Loads and decrypts the secrets stored for one scope.
+    /// Loads and decrypts the secrets stored for one scope owned by `owner_id`.
+    ///
+    /// Returns [`CredentialVaultError::NotFound`] when the owner has no
+    /// credentials for that scope. A scope of another owner gives the same result.
     fn load(
         &self,
+        owner_id: Uuid,
         scope_id: Uuid,
     ) -> impl Future<Output = Result<CredentialSecrets, CredentialVaultError>> + Send;
 

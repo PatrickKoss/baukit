@@ -1,23 +1,22 @@
 # 12: tailscale-proxies admits the operator's privileged kernel-mode proxy pods.
-# 13: cnpg-tenant-pods lets CNPG instance and job pods in tenant namespaces mount their token.
-# 14: emulator-slots lets the optional emulator-slots device plugin mount the kubelet socket
+# 13: emulator-slots lets the optional emulator-slots device plugin mount the kubelet socket
 #     directory and /dev/kvm and run as root.
-# 15: netpol-ipset-check runs ipset save as root with NET_ADMIN in the host network.
-# 16: cnpg-tenant-jobs exempts CNPG Jobs from validate-jobs; CNPG 1.30.2 has no Cluster field for
-#     a Job's ttlSecondsAfterFinished or backoffLimit.
-# 17: cnpg-barman-plugin-volume exempts the barman-cloud plugin's "plugins" emptyDir from
+# 14: netpol-ipset-check runs ipset save as root with NET_ADMIN in the host network.
+# 15: cnpg-tenant-jobs exempts the CNPG major-upgrade Job from validate-jobs; CNPG 1.31.0 has no
+#     Cluster field for a Job's ttlSecondsAfterFinished.
+# 16: cnpg-barman-plugin-volume exempts the barman-cloud plugin's "plugins" emptyDir from
 #     require-emptydir-sizelimit; plugin 0.16.0 has no sizeLimit setting for it.
-# 18: cnpg-tenant-roles lets the CNPG operator and plugin-barman-cloud create each Cluster's Role,
+# 17: cnpg-tenant-roles lets the CNPG operator and plugin-barman-cloud create each Cluster's Role,
 #     which reads that Cluster's Secrets by resourceNames (CNPG roles.go, plugin specs/role.go).
-# 19-20: restrict-secret-list-rbac. Each operator reconciles Secrets named by user objects at
+# 18-19: restrict-secret-list-rbac. Each operator reconciles Secrets named by user objects at
 #     runtime, so resourceNames cannot list them: operator-secret-rbac (cert-manager Certificate
 #     TLS, ACME and CA keys and cainjector CA sources; CNPG Cluster credentials and ObjectStore
 #     keys; Traefik route TLS in every namespace), tailscale-secret-rbac (per-proxy state Secrets
 #     in the tailscale namespace).
-# 21: posthog-env-secrets. posthog/posthog release-1.43.1 and clickhouse-server 22.8 read their
+# 20: posthog-env-secrets. posthog/posthog release-1.43.1 and clickhouse-server 22.8 read their
 #     credentials from env only (SECRET_KEY, POSTHOG_DB_PASSWORD, CLICKHOUSE_PASSWORD, ...).
-# 22: falcosidekick-env-config. falcosidekick chart 0.14.1 loads its config Secret via envFrom
+# 21: falcosidekick-env-config. falcosidekick chart 0.14.1 loads its config Secret via envFrom
 #     and has no file option; the Secret holds no credential.
-# 23: hcloud-csi-node. The Hetzner CSI node plugin mounts volumes on the host as a privileged
+# 22: hcloud-csi-node. The Hetzner CSI node plugin mounts volumes on the host as a privileged
 #     root container with host paths; chart 2.25.0 has no value to change that.
-policy_exceptions = 23
+policy_exceptions = 22

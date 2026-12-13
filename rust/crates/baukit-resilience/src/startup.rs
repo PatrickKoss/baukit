@@ -65,7 +65,7 @@ pub enum StartupError<E> {
         /// Number of attempts made.
         attempts: u32,
         /// The error of the first attempt, when more than one attempt ran.
-        first: Option<E>,
+        first: Option<Box<E>>,
         /// The error of the last attempt.
         last: E,
     },
@@ -177,7 +177,7 @@ where
             error: &error,
         });
         if first.is_none() {
-            first = Some(error);
+            first = Some(Box::new(error));
         }
         tokio::time::sleep(delay).await;
     }

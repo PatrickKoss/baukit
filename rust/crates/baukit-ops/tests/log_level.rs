@@ -1,7 +1,7 @@
 #![cfg(feature = "log-level")]
 
 use std::{
-    io,
+    fs, io,
     sync::{Arc, Mutex, OnceLock, PoisonError},
     time::Duration,
 };
@@ -12,7 +12,7 @@ use axum::{
     http::{Request, StatusCode},
 };
 use baukit_audit::{AuditAction, AuditError, AuditEvents, RecordedAction, RecordingAuditEvents};
-use baukit_config::Secret;
+use baukit_config::{ConfigLoader, Environment, LiveSecret, PollOutcome, Secret};
 use baukit_ops::log_level::{
     ADMIN_PRINCIPAL, LOG_LEVEL_PATH, MAX_BODY_BYTES, audited_log_level_router, log_level_router,
 };
@@ -83,8 +83,12 @@ impl AuditEvents for FailingAuditEvents {
     }
 }
 
+fn fixed_token() -> LiveSecret {
+    LiveSecret::fixed(Secret::new(TOKEN.to_owned()))
+}
+
 fn harness() -> TestResult<Harness> {
-    harness_with(|control| log_level_router(control, Secret::new(TOKEN.to_owned())))
+    harness_with(|control| log_level_router(control, fixed_token()))
 }
 
 fn harness_with(router: impl FnOnce(LogLevelControl) -> Router) -> TestResult<Harness> {
@@ -266,11 +270,37 @@ async fn the_default_ttl_applies_when_none_is_given() -> TestResult {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_rotated_token_replaces_the_old_one_on_the_next_request() -> TestResult {
+    let secrets = tempfile::tempdir()?;
+    let token_file = secrets.path().join("LOG_APP__OPS__ADMIN_TOKEN");
+    fs::write(&token_file, TOKEN)?;
+    let (config, reloader) = ConfigLoader::new("log-app", Environment::Local)?
+        .without_local_file()
+        .without_dotenv()
+        .secrets_dir(secrets.path())
+        .load_reloadable::<()>()?;
+    let token = config.ops.admin_token.ok_or("no admin token loaded")?;
+    let harness = harness_with(|control| log_level_router(control, token))?;
+    assert_eq!(harness.raise("orders=debug", 60).await?.0, StatusCode::OK);
+
+    fs::write(&token_file, "rotated-token")?;
+    assert!(matches!(reloader.poll(), PollOutcome::Changed(_)));
+
+    let body = r#"{"filter":"orders=debug"}"#;
+    let (status, _) = harness
+        .put(Some("Bearer rotated-token"), body.to_owned())
+        .await?;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = harness.raise("orders=debug", 60).await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_accepted_change_records_one_config_changed_event() -> TestResult {
     let audit = RecordingAuditEvents::new();
-    let harness = harness_with(|control| {
-        audited_log_level_router(control, Secret::new(TOKEN.to_owned()), audit.clone())
-    })?;
+    let harness =
+        harness_with(|control| audited_log_level_router(control, fixed_token(), audit.clone()))?;
 
     let (status, body) = harness.raise("orders=debug", 60).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -288,9 +318,8 @@ async fn an_accepted_change_records_one_config_changed_event() -> TestResult {
 #[tokio::test(start_paused = true)]
 async fn refused_requests_record_nothing() -> TestResult {
     let audit = RecordingAuditEvents::new();
-    let harness = harness_with(|control| {
-        audited_log_level_router(control, Secret::new(TOKEN.to_owned()), audit.clone())
-    })?;
+    let harness =
+        harness_with(|control| audited_log_level_router(control, fixed_token(), audit.clone()))?;
 
     assert_eq!(
         harness.raise("orders=loud", 60).await?.0,
@@ -310,7 +339,7 @@ async fn refused_requests_record_nothing() -> TestResult {
 #[tokio::test(start_paused = true)]
 async fn a_failing_audit_log_answers_503_and_keeps_the_filter() -> TestResult {
     let harness = harness_with(|control| {
-        audited_log_level_router(control, Secret::new(TOKEN.to_owned()), FailingAuditEvents)
+        audited_log_level_router(control, fixed_token(), FailingAuditEvents)
     })?;
 
     let (status, body) = harness.raise("orders=debug", 60).await?;

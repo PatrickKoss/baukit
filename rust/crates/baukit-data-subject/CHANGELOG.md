@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-13
+
+- Breaking: `ValidationError::IdentifierNul` is new. An identifier with a NUL character answers 422 `request_invalid`. Before, it reached the product's database lookup, which failed.
+
 ## [0.44.0] - 2026-12-12
 
 - `ConsentService<S, C = SystemClock>` holds the clock its HTTP routes record decisions at. `ConsentService::with_clock` sets another one, `consent_routes_with_clock` and `record_global_privacy_control_with_clock` mount it. `ConsentService::new`, `consent_routes` and `record_global_privacy_control` keep the system clock and their signatures.

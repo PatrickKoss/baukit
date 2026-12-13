@@ -10,7 +10,8 @@ spec:
     written after the backup and right before the deletion measures the data-loss window: the restore
     replays only archived WAL, so a row missing afterwards counts from the newest row that survived.
     At the end the restored Cluster grows to two instances with enablePDB, as overlays/baremetal runs
-    it, so the operator's PodDisruptionBudget and join Job must pass admission and the NetworkPolicies.
+    it, so the operator's PodDisruptionBudget and the joining instance must pass admission and the
+    NetworkPolicies.
     The recovery time runs from the deletion to the verified sentinel. continuity.py writes both as a
     result record and fails the suite above BAUKIT_E2E_RESTORE_RTO_SECONDS (1800) or
     BAUKIT_E2E_RESTORE_RPO_SECONDS (900).
@@ -42,6 +43,15 @@ spec:
                   kubectl -n "$ns" exec -i "$1" -c postgres -- sh -ec \
                     'IFS= read -r PGPASSWORD; export PGPASSWORD; exec psql -h 127.0.0.1 -U "$1" -d product -v ON_ERROR_STOP=1 -tAXq -c "$2"' \
                     sentinel "$user" "$2"
+              }
+              # After Ready, CNPG replaces the restored pod once to drop the Barman sidecar.
+              read_restored() {
+                read_deadline=$(($(date +%s) + 300))
+                until answer="$(psql_as_owner "$(primary "$restored")" "$1")"; do
+                  [ "$(date +%s)" -lt "$read_deadline" ] || { printf 'cannot read from %s\n' "$restored" >&2; return 1; }
+                  sleep 3
+                done
+                printf '%s\n' "$answer"
               }
               primary() { kubectl -n "$ns" get cluster "$1" -o jsonpath='{.status.currentPrimary}'; }
               cluster_manifest() {
@@ -170,14 +180,14 @@ spec:
               } | kubectl apply -f -
               kubectl -n "$ns" wait cluster/"$restored" --for=condition=Ready --timeout=20m
 
-              got="$(psql_as_owner "$(primary "$restored")" "SELECT token FROM baukit_e2e_sentinel WHERE token = '$token'")"
+              got="$(read_restored "SELECT token FROM baukit_e2e_sentinel WHERE token = '$token'")"
               if [ "$got" != "$token" ]; then
                 printf 'restored sentinel %s, expected %s\n' "${got:-<missing>}" "$token" >&2
                 exit 1
               fi
               recovered_at="$(date +%s.%N)"
               printf 'restored sentinel matches: %s\n' "$got"
-              last_recovered="$(psql_as_owner "$(primary "$restored")" \
+              last_recovered="$(read_restored \
                 "SELECT extract(epoch from max(written_at)) FROM baukit_e2e_sentinel")"
               python3 ../../continuity.py record --suite backup-restore --cluster "${BAUKIT_E2E_CLUSTER:-unknown}" \
                 --out "$record" --outage-start "$outage_start" --recovered-at "$recovered_at" \
@@ -191,7 +201,7 @@ spec:
       catch:
         - script:
             content: |
-              kubectl -n postgres get pods -l 'cnpg.io/jobRole in (full-recovery,join)' -o name |
+              kubectl -n postgres get pods -l 'cnpg.io/cluster in (e2e-backup-source,e2e-backup-restored)' -o name |
                 xargs -r -n1 kubectl -n postgres logs --all-containers --prefix --tail=60
       finally:
         - script:

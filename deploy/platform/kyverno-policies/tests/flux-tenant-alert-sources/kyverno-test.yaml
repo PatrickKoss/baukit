@@ -24,3 +24,18 @@ results:
     kind: Alert
     resources: [platform-alert]
     result: skip
+  - isValidatingPolicy: true
+    policy: flux-tenant-alert-sources
+    kind: Receiver
+    resources: [own-resources]
+    result: pass
+  - isValidatingPolicy: true
+    policy: flux-tenant-alert-sources
+    kind: Receiver
+    resources: [platform-resources]
+    result: fail
+  - isValidatingPolicy: true
+    policy: flux-tenant-alert-sources
+    kind: Receiver
+    resources: [platform-receiver]
+    result: skip

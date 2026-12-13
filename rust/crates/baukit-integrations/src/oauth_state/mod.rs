@@ -20,6 +20,7 @@ use std::{fmt, future::Future, sync::Arc, time::Duration};
 
 use baukit_core::{
     clock::{Clock, SystemClock},
+    limits::{NulCharacter, check_no_nul},
     rng::{OsSecretRng, SecretRng},
 };
 use jiff::Timestamp;
@@ -58,6 +59,9 @@ pub enum OAuthStateError {
     /// The TTL does not fit the clock.
     #[error("oauth state ttl is out of range")]
     InvalidTtl,
+    /// The user, provider or redirect of a new flow cannot be stored.
+    #[error("oauth flow input {0}")]
+    InvalidInput(#[from] NulCharacter),
     /// The store failed.
     #[error("oauth state store failed: {0}")]
     Store(String),
@@ -266,7 +270,7 @@ impl<S: OAuthStateStore, C: Clock, R: SecretRng> OAuthStateService<S, C, R> {
     ///
     /// # Errors
     ///
-    /// [`OAuthStateError::Random`], [`OAuthStateError::InvalidTtl`] or a store error.
+    /// See [`Self::start_at`].
     pub async fn start(&self, input: StartOAuthFlow) -> Result<StartedOAuthFlow, OAuthStateError> {
         self.start_at(input, self.clock.now()).await
     }
@@ -275,12 +279,16 @@ impl<S: OAuthStateStore, C: Clock, R: SecretRng> OAuthStateService<S, C, R> {
     ///
     /// # Errors
     ///
+    /// [`OAuthStateError::InvalidInput`] when a field of `input` contains a NUL character,
     /// [`OAuthStateError::Random`], [`OAuthStateError::InvalidTtl`] or a store error.
     pub async fn start_at(
         &self,
         input: StartOAuthFlow,
         now: Timestamp,
     ) -> Result<StartedOAuthFlow, OAuthStateError> {
+        for field in [&input.user, &input.provider, &input.redirect] {
+            check_no_nul(field)?;
+        }
         let ttl = SignedDuration::try_from(self.ttl).map_err(|_| OAuthStateError::InvalidTtl)?;
         let expires_at = now
             .checked_add(ttl)

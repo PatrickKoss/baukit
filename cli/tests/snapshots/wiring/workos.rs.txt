@@ -9,14 +9,14 @@ use std::{
 
 use axum::Router;
 use baukit_auth::AuthState;
-use baukit_config::{BaukitConfig, Environment};
+use baukit_config::{BaukitConfig, Environment, SecretReloader};
 use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 use baukit_data_subject::consent::ConsentService;
 use baukit_jobs::{PostgresJobStore, WorkerConfig, WorkerRunner};
 use baukit_ops::{PoolMetricsSampler, TrafficGate, spawn_pool_metrics_sampler};
 use baukit_runtime::{
-    DrainBudget, ProcessKind, ServiceInfo, ShutdownOrder, ShutdownToken, build_info,
-    serve_listener_pair_with_shutdown_order,
+    DrainBudget, ProcessKind, ServiceInfo, ShutdownOrder, ShutdownToken, TaskSupervisor,
+    build_info, serve_listener_pair_with_shutdown_order,
 };
 use baukit_telemetry::{Telemetry, TelemetryBuilder, tracing};
 use tracing::Instrument as _;
@@ -27,6 +27,8 @@ use tokio::net::TcpListener;
 use snapshot_app_api::ApiState;
 use snapshot_app_api::ErasureApi;
 use snapshot_app_bin::ApiDependencies;
+use snapshot_app_bin::DataKeys;
+use snapshot_app_bin::IDENTITY_PROVIDER_PROBE_INTERVAL;
 use snapshot_app_bin::IdentityDeletionHandler;
 use snapshot_app_bin::ProductApiDependencies;
 use snapshot_app_bin::ProductConfig;
@@ -34,11 +36,13 @@ use snapshot_app_bin::audit_events;
 use snapshot_app_bin::auth_verifier;
 use snapshot_app_bin::compose_api;
 use snapshot_app_bin::config_loader;
+use snapshot_app_bin::connect_database;
 use snapshot_app_bin::consent_store;
 use snapshot_app_bin::identity_erasure;
 use snapshot_app_bin::mount_log_level_route;
 use snapshot_app_bin::operations_router;
 use snapshot_app_bin::register_identity_provider_readiness;
+use snapshot_app_bin::spawn_secret_reload;
 use snapshot_app_bin::sync_trace;
 use snapshot_app_bin::{PROBE_READINESS_FLAG, probe_readiness};
 use snapshot_app_postgres::PostgresItemRepository;
@@ -58,7 +62,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .map(|value| value.parse())
         .transpose()?
         .unwrap_or(Environment::Local);
-    let config: BaukitConfig<ProductConfig> = config_loader(environment)?.load()?;
+    let (config, secrets) = config_loader(environment)?.load_reloadable()?;
     if env::args().any(|argument| argument == PROBE_READINESS_FLAG) {
         let ops = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), config.ops.port);
         return if probe_readiness(ops).await? {
@@ -67,17 +71,35 @@ async fn main() -> Result<(), Box<dyn Error>> {
             Err("not ready".into())
         };
     }
-    run(config).await
+    run(config, secrets).await
 }
 
-async fn run(config: BaukitConfig<ProductConfig>) -> Result<(), Box<dyn Error>> {
+async fn run(
+    config: BaukitConfig<ProductConfig>,
+    secrets: SecretReloader,
+) -> Result<(), Box<dyn Error>> {
     let service_info =
         ServiceInfo::new(PRODUCT, ProcessKind::Api, build_info!(), config.environment);
     let telemetry = init_telemetry(&config, &service_info)?;
     service_info.log_startup(&config);
-    let backend = Backend::connect(&config).await?;
+    let shutdown = ShutdownToken::with_budget(DrainBudget::new(
+        config.shutdown.drain_timeout,
+        config.http.request_timeout,
+    )?);
+    let mut tasks = TaskSupervisor::new(shutdown.clone());
+    spawn_secret_reload(&mut tasks, secrets, &shutdown);
+    let backend = Backend::connect(&config, &mut tasks, &shutdown).await?;
     let api = compose_api(&config, &backend.api).await?.router;
-    serve(&config, &service_info, telemetry, backend, api).await
+    serve(
+        &config,
+        tasks,
+        shutdown,
+        &service_info,
+        telemetry,
+        backend,
+        api,
+    )
+    .await
 }
 
 fn init_telemetry(
@@ -95,11 +117,13 @@ fn init_telemetry(
 
 async fn connect_pool(
     config: &BaukitConfig<ProductConfig>,
+    tasks: &mut TaskSupervisor,
+    shutdown: &ShutdownToken,
 ) -> Result<Option<(PgPool, PoolMetricsSampler)>, Box<dyn Error>> {
     let Some(database) = &config.database else {
         return Ok(None);
     };
-    let pool = baukit_ops::connect_with_backoff(database, config.startup.budget).await?;
+    let pool = connect_database(tasks, database, config.startup.budget, shutdown).await?;
     let pool_metrics = spawn_pool_metrics_sampler(pool.clone(), POOL_METRICS_INTERVAL)?;
     Ok(Some((pool, pool_metrics)))
 }
@@ -107,16 +131,28 @@ async fn connect_pool(
 struct Backend {
     api: ProductApiDependencies,
     pool_metrics: Option<PoolMetricsSampler>,
+    data_keys: DataKeys,
     erasure_runner: WorkerRunner<IdentityDeletionHandler>,
 }
 
 impl Backend {
-    async fn connect(config: &BaukitConfig<ProductConfig>) -> Result<Self, Box<dyn Error>> {
-        let (pool, pool_metrics) = connect_pool(config)
+    async fn connect(
+        config: &BaukitConfig<ProductConfig>,
+        tasks: &mut TaskSupervisor,
+        shutdown: &ShutdownToken,
+    ) -> Result<Self, Box<dyn Error>> {
+        let (pool, pool_metrics) = connect_pool(config, tasks, shutdown)
             .await?
             .ok_or("authenticated backend requires database configuration")?;
-        let (erasure_service, erasure_handler) =
-            identity_erasure(pool.clone(), &config.product.auth, config.environment)?;
+        let data_keys =
+            DataKeys::start(pool.clone(), &config.product.data_keys, config.environment).await?;
+        data_keys.spawn(tasks, shutdown);
+        let (erasure_service, erasure_handler) = identity_erasure(
+            pool.clone(),
+            &config.product.auth,
+            config.environment,
+            data_keys.erasure_hashes(),
+        )?;
         let erasure_runner = WorkerRunner::new(
             Arc::new(
                 PostgresJobStore::new(pool.clone())
@@ -155,12 +191,14 @@ impl Backend {
             api: ApiDependencies {
                 pool,
                 item_service,
+                session_keys: data_keys.browser_sessions(),
                 api_state,
                 auth,
                 verifier,
                 rate_limit_store: None,
             },
             pool_metrics: Some(pool_metrics),
+            data_keys,
             erasure_runner,
         })
     }
@@ -168,15 +206,13 @@ impl Backend {
 
 async fn serve(
     config: &BaukitConfig<ProductConfig>,
+    mut tasks: TaskSupervisor,
+    shutdown: ShutdownToken,
     service_info: &ServiceInfo,
     telemetry: Arc<Telemetry>,
     backend: Backend,
     api: Router,
 ) -> Result<(), Box<dyn Error>> {
-    let shutdown = ShutdownToken::with_budget(DrainBudget::new(
-        config.shutdown.drain_timeout,
-        config.http.request_timeout,
-    )?);
     let traffic_gate = TrafficGate::new();
     shutdown.on_drain({
         let traffic_gate = traffic_gate.clone();
@@ -195,12 +231,21 @@ async fn serve(
         operations,
         telemetry.log_level().clone(),
         config.ops.admin_token.as_ref(),
-        audit,
+        audit.clone(),
     )?;
+    let operations = backend
+        .data_keys
+        .mount_rotation(operations, &config.ops, audit)?;
     if config.environment == Environment::Local {
         drop((readiness, erasure));
     } else {
-        register_identity_provider_readiness(&readiness, erasure)?;
+        register_identity_provider_readiness(
+            &readiness,
+            erasure,
+            &mut tasks,
+            &shutdown,
+            IDENTITY_PROVIDER_PROBE_INTERVAL,
+        )?;
     }
     let api_listener =
         TcpListener::bind(SocketAddr::new(config.http.bind_address, config.http.port)).await?;
@@ -236,6 +281,7 @@ async fn serve(
         signal_task.abort();
     }
     let _signal_result = signal_task.await;
+    shutdown.run_during_drain(tasks.join()).await??;
     shutdown.run_during_drain(erasure_task).await???;
     if let Some(pool_metrics) = backend.pool_metrics {
         pool_metrics.shutdown().await;
@@ -255,7 +301,10 @@ use axum::{Router, http::Method};
 use baukit_auth::{AuthState, IdentityVerifier, ProviderVerifier};
 use baukit_config::{BaukitConfig, Environment};
 use baukit_core::{clock::SystemClock, rng::OsSecretRng};
-use baukit_http::{CLIENT_TELEMETRY_ROUTE, ClientTelemetryOptions, client_telemetry_router};
+use baukit_http::{
+    CLIENT_TELEMETRY_ROUTE, ClientTelemetryOptions, HttpOptions, HttpOptionsError,
+    client_telemetry_router,
+};
 use baukit_ratelimit::{RateLimitOptions, RedisRateLimitStore, SharedRateLimitStore};
 use sqlx::PgPool;
 
@@ -268,7 +317,9 @@ use snapshot_app_postgres::PostgresProfileErasure;
 use snapshot_app_postgres::PostgresUserRepository;
 
 use crate::IdentityDeleter;
-use crate::{BrowserSessionDependencies, browser_session_router, protect_routes};
+use crate::{
+    BrowserSessionDependencies, BrowserSessionKeys, browser_session_router, protect_routes,
+};
 use crate::{
     ProductConfig, RateLimits, SECURITY_TXT_ROUTE, feature_flags, rate_limited, security_txt_router,
 };
@@ -316,6 +367,7 @@ fn client_telemetry() -> Router {
 pub struct ApiDependencies<P: ApiPorts, V = ProviderVerifier> {
     pub pool: PgPool,
     pub item_service: ApiItemService<P>,
+    pub session_keys: BrowserSessionKeys,
     pub api_state: ApiState<P>,
     pub auth: AuthState<V>,
     pub verifier: Arc<ProviderVerifier>,
@@ -358,10 +410,7 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
             store,
             options: rate_limit_options.clone(),
         });
-    let mut http = http_options(&config.http, config.environment)?;
-    if config.environment != Environment::Local {
-        http = http.with_hsts(HSTS_MAX_AGE);
-    }
+    let mut http = public_http_options(config)?;
     let mut late = Vec::new();
     let mut late_routes = vec![
         (Method::GET, SECURITY_TXT_ROUTE),
@@ -369,18 +418,8 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
     ];
     if config.product.auth.browser_session.enabled {
         http.allow_credentials = true;
-        let dependencies = BrowserSessionDependencies {
-            issuer: &config.product.auth.issuer,
-            http: &http,
-            pool: deps.pool.clone(),
-            rate_limit: &rate_limit_options,
-            rate_limit_store: redis,
-            environment: config.environment,
-            startup_budget: config.startup.budget,
-        };
-        if let Some(router) =
-            browser_session_router(&config.product.auth.browser_session, dependencies).await?
-        {
+        let sessions = session_router(config, deps, &http, &rate_limit_options, redis).await?;
+        if let Some(router) = sessions {
             late.push(router);
             late_routes.extend(BROWSER_SESSION_ROUTES.map(|path| (Method::POST, path)));
         }
@@ -394,15 +433,14 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
     let api = api
         .merge(rate_limited(security_txt_router(), limits.as_ref()))
         .merge(rate_limited(client_telemetry(), limits.as_ref()));
-    // baukit_mcp limits verified callers itself; the IP limiter covers requests with invalid tokens.
-    let mcp_store = mcp_store(config, limits.as_ref())?;
     let item_reads = Arc::new(deps.item_service.clone());
     let mcp_services = snapshot_app_mcp::services(item_reads);
+    // baukit_mcp limits verified callers itself; the IP limiter covers requests with invalid tokens.
     let mcp = baukit_mcp::router(
         config.product.mcp.clone(),
         mcp_caller_verifier(config, &deps.verifier).await?,
         mcp_services,
-        mcp_store,
+        mcp_store(config, limits.as_ref())?,
         mcp_policy(&config.product.auth, &config.product.mcp)?,
     )
     .await?;
@@ -419,6 +457,36 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
         router: finalize_with_options(api, http),
         late_routes,
     })
+}
+
+async fn session_router<P: ApiPorts, V: IdentityVerifier>(
+    config: &BaukitConfig<ProductConfig>,
+    deps: &ApiDependencies<P, V>,
+    http: &HttpOptions,
+    rate_limit: &RateLimitOptions,
+    rate_limit_store: Option<RedisRateLimitStore>,
+) -> Result<Option<Router>, Box<dyn Error>> {
+    let dependencies = BrowserSessionDependencies {
+        issuer: &config.product.auth.issuer,
+        http,
+        pool: deps.pool.clone(),
+        keys: deps.session_keys.clone(),
+        rate_limit,
+        rate_limit_store,
+        environment: config.environment,
+        startup_budget: config.startup.budget,
+    };
+    browser_session_router(&config.product.auth.browser_session, dependencies).await
+}
+
+fn public_http_options(
+    config: &BaukitConfig<ProductConfig>,
+) -> Result<HttpOptions, HttpOptionsError> {
+    let options = http_options(&config.http, config.environment)?;
+    if config.environment == Environment::Local {
+        return Ok(options);
+    }
+    Ok(options.with_hsts(HSTS_MAX_AGE))
 }
 
 fn mcp_store(
@@ -672,19 +740,23 @@ pub fn mcp_policy(
 ) -> Result<baukit_mcp::SelectedPolicy<impl baukit_mcp::AuthenticationPolicy>, Box<dyn Error>> {
     match (
         &config.introspection_client_id,
-        &config.introspection_client_secret,
+        &config.introspection_client_auth,
     ) {
         (None, None) => Ok(baukit_mcp::SelectedPolicy::Product(
             snapshot_app_mcp::authentication_policy(),
         )),
-        (Some(id), Some(secret)) if auth.provider == AuthProvider::Oidc => {
+        (Some(id), Some(client_auth)) if auth.provider == AuthProvider::Oidc => {
             Ok(baukit_mcp::KeycloakIntrospectionPolicy::new(
-                baukit_mcp::KeycloakIntrospectionConfig::new(&config.issuer, id, secret.clone()),
+                baukit_mcp::KeycloakIntrospectionConfig::new(
+                    &config.issuer,
+                    id,
+                    client_auth.clone(),
+                ),
             )?
             .into())
         }
         _ => Err(
-            "MCP introspection requires an OIDC Keycloak issuer and both client credentials".into(),
+            "MCP introspection requires an OIDC Keycloak issuer, client ID and client_auth".into(),
         ),
     }
 }
@@ -696,8 +768,8 @@ use baukit_auth::browser_session::{
     self, AUTH_SESSION_ID_LIMIT, AUTH_SESSION_IP_LIMIT, BrowserSessionConfig,
     BrowserSessionRateLimit, BrowserSessionRateLimits, BrowserSessionState, SessionTrace,
 };
-use baukit_config::{Environment, Secret, Validate, ValidationError, ValidationErrors};
-use baukit_credential_vault::CredentialCipher;
+use baukit_auth::client_auth::ClientAuth;
+use baukit_config::{Environment, Validate, ValidationError, ValidationErrors};
 use baukit_http::HttpOptions;
 use baukit_ratelimit::{
     InMemoryRateLimitStore, RateLimitOptions, RedisRateLimitStore, SharedRateLimitStore,
@@ -706,12 +778,13 @@ use baukit_ratelimit::{
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
+use crate::BrowserSessionKeys;
+
 const PRODUCT: &str = "snapshot-app";
 const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
 const DEFAULT_IDLE_TIMEOUT_DAYS: u64 = 30;
 const DEFAULT_ABSOLUTE_TIMEOUT_DAYS: u64 = 90;
 const LOCAL_WEB_PORTS: &[u16] = &[5173];
-const LOCAL_CREDENTIAL_KEYS: &str = "1:bG9jYWwtYnJvd3Nlci1zZXNzaW9uLWtleS1ub3Qtb2s=";
 
 /// Backend-for-frontend that keeps web refresh tokens server side (ADR 0006).
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -720,7 +793,7 @@ pub struct BrowserSessionSettings {
     pub enabled: bool,
     pub client_id: String,
     #[serde(skip_serializing)]
-    pub client_secret: Option<Secret<String>>,
+    pub client_auth: ClientAuth,
     /// Realm URL the backend calls when the public issuer is only reachable from browsers.
     pub internal_issuer: Option<String>,
     pub redirect_uris: Vec<String>,
@@ -730,9 +803,6 @@ pub struct BrowserSessionSettings {
     pub idle_timeout_seconds: u64,
     pub absolute_timeout_seconds: u64,
     pub insecure_local_cookie: bool,
-    /// `version:base64key,...` keyring that encrypts stored refresh tokens.
-    #[serde(skip_serializing)]
-    pub credential_keys: Option<Secret<String>>,
     /// Per client IP bucket. Defaults to the ADR 0006 limit; raise it only in test stacks.
     pub ip_rate_per_minute: u64,
     pub ip_rate_burst: u64,
@@ -746,7 +816,7 @@ impl Default for BrowserSessionSettings {
         Self {
             enabled: false,
             client_id: format!("{PRODUCT}-web"),
-            client_secret: None,
+            client_auth: ClientAuth::None,
             internal_issuer: None,
             redirect_uris: LOCAL_WEB_PORTS
                 .iter()
@@ -758,7 +828,6 @@ impl Default for BrowserSessionSettings {
             idle_timeout_seconds: DEFAULT_IDLE_TIMEOUT_DAYS * SECONDS_PER_DAY,
             absolute_timeout_seconds: DEFAULT_ABSOLUTE_TIMEOUT_DAYS * SECONDS_PER_DAY,
             insecure_local_cookie: false,
-            credential_keys: None,
             ip_rate_per_minute: AUTH_SESSION_IP_LIMIT.requests_per_minute,
             ip_rate_burst: AUTH_SESSION_IP_LIMIT.burst,
             session_rate_per_minute: AUTH_SESSION_ID_LIMIT.requests_per_minute,
@@ -833,6 +902,7 @@ pub struct BrowserSessionDependencies<'a> {
     pub issuer: &'a str,
     pub http: &'a HttpOptions,
     pub pool: PgPool,
+    pub keys: BrowserSessionKeys,
     pub rate_limit: &'a RateLimitOptions,
     pub rate_limit_store: Option<RedisRateLimitStore>,
     pub environment: Environment,
@@ -848,34 +918,21 @@ pub async fn browser_session_router(
         return Ok(None);
     }
     let local = dependencies.environment == Environment::Local;
-    let keys = match &settings.credential_keys {
-        Some(keys) => keys.expose().clone(),
-        None if local => LOCAL_CREDENTIAL_KEYS.to_owned(),
-        None => {
-            return Err(
-                "auth.browser_session.credential_keys must be configured outside local development"
-                    .into(),
-            );
-        }
-    };
     let mut config = BrowserSessionConfig::new(
         dependencies.issuer,
         settings.client_id.clone(),
         settings.cookie_name.clone(),
         &settings.public_api_origin,
-        CredentialCipher::parse(&keys)?,
     )?
     .with_redirect_uris(settings.redirect_uris.iter().cloned())
     .with_idle_timeout(Duration::from_secs(settings.idle_timeout_seconds))?
     .with_absolute_timeout(Duration::from_secs(settings.absolute_timeout_seconds))?
     .with_insecure_local_cookie(settings.insecure_local_cookie)
     .with_rate_limits(settings.rate_limits())?
+    .with_client_auth(settings.client_auth.clone())
     .with_startup_budget(dependencies.startup_budget)?;
     if let Some(internal_issuer) = &settings.internal_issuer {
         config = config.with_internal_issuer(internal_issuer)?;
-    }
-    if let Some(secret) = &settings.client_secret {
-        config = config.with_client_secret(secret.expose().clone());
     }
     if let Some(uri) = &settings.post_logout_redirect_uri {
         config = config.with_post_logout_redirect_uri(uri.clone());
@@ -888,11 +945,16 @@ pub async fn browser_session_router(
     let audit = crate::audit_events(dependencies.pool.clone())?;
     let trace =
         SessionTrace::from_env("api")?.with_subject_logins("api", dependencies.pool.clone())?;
-    let state =
-        BrowserSessionState::discover(config, dependencies.http, dependencies.pool, limiter)
-            .await?
-            .with_audit_events(audit)
-            .with_trace(trace)?;
+    let state = BrowserSessionState::discover(
+        config,
+        dependencies.http,
+        dependencies.pool,
+        dependencies.keys,
+        limiter,
+    )
+    .await?
+    .with_audit_events(audit)
+    .with_trace(trace)?;
     Ok(Some(browser_session::router(state)))
 }
 
@@ -1012,12 +1074,23 @@ pub use security_txt::{SECURITY_TXT_ROUTE, security_txt_router};
 
 mod browser_session;
 mod consent;
+mod data_keys;
 mod identity;
+mod identity_readiness;
 pub use browser_session::{
     BrowserSessionDependencies, BrowserSessionSettings, browser_session_router,
 };
 pub use consent::ConsentConfig;
+pub use data_keys::{
+    BROWSER_SESSION_RING, BrowserSessionKeys, DataKeySettings, DataKeys,
+    ROTATE_KEYS_REQUESTS_PER_PERIOD, browser_session_keys, erasure_hash_keys,
+    mount_rotate_keys_route,
+};
 pub use identity::{auth_verifier, mcp_policy, mcp_verifier};
+pub use identity_readiness::{
+    IDENTITY_PROVIDER_CHECK, IDENTITY_PROVIDER_PROBE, IDENTITY_PROVIDER_PROBE_INTERVAL,
+    register_identity_provider_readiness,
+};
 
 const PRODUCT: &str = "snapshot-app";
 
@@ -1027,6 +1100,7 @@ pub struct ProductConfig {
     pub flags: FlagsConfig,
     pub auth: AuthConfig,
     pub consent: ConsentConfig,
+    pub data_keys: DataKeySettings,
     pub mcp: baukit_mcp::McpConfig,
 }
 
@@ -1039,7 +1113,7 @@ impl Validate for ProductConfig {
         errors.extend(self.consent.validation_error());
         if self.auth.provider != AuthProvider::Oidc
             && (self.mcp.introspection_client_id.is_some()
-                || self.mcp.introspection_client_secret.is_some())
+                || self.mcp.introspection_client_auth.is_some())
         {
             errors.push(ValidationError::new(
                 "mcp.introspection_client_id",
@@ -1099,10 +1173,12 @@ pub struct AuthConfig {
     pub audience: String,
     pub identity_admin_base_url: String,
     pub identity_admin_realm: String,
+    /// Clerk and WorkOS only: the API key that deletes accounts.
     #[serde(skip_serializing)]
-    pub identity_admin_client_secret: Option<baukit_config::Secret<String>>,
+    pub identity_admin_client_secret: Option<baukit_config::LiveSecret>,
+    /// OIDC only: how the backend client authenticates to Keycloak for account deletion.
     #[serde(skip_serializing)]
-    pub erasure_hash_key: Option<baukit_config::Secret<String>>,
+    pub identity_admin_client_auth: Option<baukit_auth::client_auth::ClientAuth>,
     pub browser_session: BrowserSessionSettings,
 }
 
@@ -1120,7 +1196,7 @@ impl Default for AuthConfig {
             identity_admin_base_url: "https://api.workos.com".to_owned(),
             identity_admin_realm: PRODUCT.to_owned(),
             identity_admin_client_secret: None,
-            erasure_hash_key: None,
+            identity_admin_client_auth: None,
             browser_session: BrowserSessionSettings::default(),
         }
     }
@@ -1234,6 +1310,57 @@ pub const LOG_LEVEL_REQUESTS_PER_PERIOD: u64 = 10;
 /// Refill period of the log-level route's IP quota.
 pub const LOG_LEVEL_PERIOD: std::time::Duration = std::time::Duration::from_secs(60);
 
+const SECRET_RELOAD_RESTARTS: usize = 3;
+const DATABASE_CREDENTIALS_RESTARTS: usize = 3;
+
+/// Keeps every `LiveSecret` of the configuration equal to its mounted file until shutdown.
+pub fn spawn_secret_reload(
+    tasks: &mut baukit_runtime::TaskSupervisor,
+    secrets: baukit_config::SecretReloader,
+    shutdown: &baukit_runtime::ShutdownToken,
+) {
+    let shutdown = shutdown.child_token();
+    tasks.spawn(
+        "secret-reload",
+        baukit_runtime::RestartPolicy::Restart {
+            max_restarts: SECRET_RELOAD_RESTARTS,
+        },
+        move || {
+            let (secrets, shutdown) = (secrets.clone(), shutdown.clone());
+            async move { baukit_runtime::reload_secrets(secrets, &shutdown).await }
+        },
+    );
+}
+
+/// Connects a pool and keeps it on the current login of `database` until shutdown.
+///
+/// Start [`spawn_secret_reload`] first, so that each attempt during startup reads a rotated login.
+///
+/// # Errors
+///
+/// Returns the error of [`baukit_ops::connect_with_backoff`].
+pub async fn connect_database(
+    tasks: &mut baukit_runtime::TaskSupervisor,
+    database: &baukit_config::DatabaseConfig,
+    startup_budget: std::time::Duration,
+    shutdown: &baukit_runtime::ShutdownToken,
+) -> Result<sqlx::PgPool, baukit_ops::StartupError<sqlx::Error>> {
+    let pool = baukit_ops::connect_with_backoff(database, startup_budget).await?;
+    let (refreshed, database, shutdown) = (pool.clone(), database.clone(), shutdown.child_token());
+    tasks.spawn(
+        "database-credentials",
+        baukit_runtime::RestartPolicy::Restart {
+            max_restarts: DATABASE_CREDENTIALS_RESTARTS,
+        },
+        move || {
+            let (pool, database, shutdown) =
+                (refreshed.clone(), database.clone(), shutdown.clone());
+            async move { baukit_ops::refresh_credentials(&pool, &database, &shutdown).await }
+        },
+    );
+    Ok(pool)
+}
+
 /// Merges `PUT /ops/log-level` into `operations` only when `ops.admin_token` is configured.
 ///
 /// The route sits behind its own in-memory IP limiter. Every accepted change records a
@@ -1246,7 +1373,7 @@ pub const LOG_LEVEL_PERIOD: std::time::Duration = std::time::Duration::from_secs
 pub fn mount_log_level_route<A>(
     operations: Router,
     control: baukit_telemetry::LogLevelControl,
-    admin_token: Option<&baukit_config::Secret<String>>,
+    admin_token: Option<&baukit_config::LiveSecret>,
     audit: A,
 ) -> Result<Router, baukit_ratelimit::QuotaError>
 where
@@ -1322,7 +1449,8 @@ impl IdentityAccountDeleter for IdentityDeleter {
 pub const AUDIT_TENANT: &str = "snapshot-app";
 pub type ProductAuditEvents = baukit_audit::PostgresAuditEvents;
 
-/// Records erasures, sign-ins and log-level changes in the hash-chained audit log.
+/// Records erasures, sign-ins, data key changes and the calls of operator routes in the
+/// hash-chained audit log.
 pub fn audit_events(pool: sqlx::PgPool) -> Result<ProductAuditEvents, baukit_audit::AuditError> {
     Ok(baukit_audit::PostgresAuditEvents::new(
         pool,
@@ -1346,40 +1474,20 @@ pub type IdentityErasureService =
     baukit_erasure::ErasureService<Arc<IdentityDeleter>, ProductAuditEvents>;
 pub type IdentityDeletionHandler = baukit_erasure::IdentityDeletionHandler<Arc<IdentityDeleter>>;
 
-/// Fails readiness while the identity provider rejects the deleter's base URL or credentials.
-/// Local stacks skip it because they run with placeholder provider secrets.
-pub fn register_identity_provider_readiness(
-    readiness: &ReadinessRegistry,
-    service: IdentityErasureService,
-) -> Result<(), RegistrationError> {
-    readiness.register_fn_default("identity_provider", move || {
-        let service = service.clone();
-        async move {
-            service
-                .probe_identity_provider()
-                .await
-                .map_err(|_| ReadinessError::new("identity provider deletion is unavailable"))
-        }
-    })
+fn local_backend_auth() -> baukit_auth::client_auth::ClientAuth {
+    baukit_auth::client_auth::ClientAuth::ClientSecretPost {
+        client_secret: baukit_config::LiveSecret::fixed(baukit_config::Secret::new(
+            "local-backend-secret".to_owned(),
+        )),
+    }
 }
 
-pub fn identity_erasure(
-    pool: sqlx::PgPool,
+/// The account deleter that `identity_erasure` gives the API and the deletion jobs.
+pub fn identity_deleter(
     auth: &AuthConfig,
     environment: baukit_config::Environment,
-) -> Result<(IdentityErasureService, IdentityDeletionHandler), Box<dyn std::error::Error>> {
+) -> Result<IdentityDeleter, Box<dyn std::error::Error>> {
     let local = environment == baukit_config::Environment::Local;
-    let secret = |value: &Option<baukit_config::Secret<String>>, default: &str| {
-        value
-            .clone()
-            .or_else(|| local.then(|| baukit_config::Secret::new(default.to_owned())))
-            .ok_or_else(|| {
-                std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "identity erasure secrets must be configured outside local development",
-                )
-            })
-    };
     let api_config = || -> Result<baukit_erasure::ApiDeletionConfig, std::io::Error> {
         Ok(baukit_erasure::ApiDeletionConfig {
             base_url: auth.identity_admin_base_url.clone(),
@@ -1392,13 +1500,17 @@ pub fn identity_erasure(
             allow_local_http: local,
         })
     };
-    let deleter = match auth.provider {
+    Ok(match auth.provider {
         AuthProvider::Oidc => IdentityDeleter::Keycloak(
             baukit_erasure::KeycloakAccountDeleter::new(baukit_erasure::KeycloakDeletionConfig {
                 base_url: auth.identity_admin_base_url.clone(),
                 realm: auth.identity_admin_realm.clone(),
                 client_id: auth.audience.clone(),
-                client_secret: secret(&auth.identity_admin_client_secret, "local-backend-secret")?,
+                client_auth: auth
+                    .identity_admin_client_auth
+                    .clone()
+                    .or_else(|| local.then(local_backend_auth))
+                    .ok_or("auth.identity_admin_client_auth is required for identity erasure")?,
                 allow_local_http: local,
             })?,
         ),
@@ -1408,20 +1520,22 @@ pub fn identity_erasure(
         AuthProvider::Workos => {
             IdentityDeleter::WorkOs(baukit_erasure::WorkOsAccountDeleter::new(api_config()?)?)
         }
-    };
+    })
+}
+
+pub fn identity_erasure(
+    pool: sqlx::PgPool,
+    auth: &AuthConfig,
+    environment: baukit_config::Environment,
+    hash_keys: baukit_erasure::ErasureHashKeys,
+) -> Result<(IdentityErasureService, IdentityDeletionHandler), Box<dyn std::error::Error>> {
+    let deleter = identity_deleter(auth, environment)?;
     let provider = deleter.provider_id();
     let deleter = Arc::new(deleter);
     let audit = audit_events(pool.clone())?;
-    let store = baukit_erasure::PostgresErasureStore::new(
-        pool,
-        secret(
-            &auth.erasure_hash_key,
-            "local-erasure-hash-key-not-for-production",
-        )?,
-    )?
-    .with_trace(baukit_erasure::ErasureTrace::from_env(&trace_process(
-        "api",
-    ))?);
+    let store = baukit_erasure::PostgresErasureStore::new(pool, hash_keys).with_trace(
+        baukit_erasure::ErasureTrace::from_env(&trace_process("api"))?,
+    );
     let handler = baukit_erasure::IdentityDeletionHandler::new(
         store.clone(),
         provider.into(),
@@ -1433,7 +1547,7 @@ pub fn identity_erasure(
             deleter,
             provider_id: provider.into(),
             inline_timeout: std::time::Duration::from_secs(3),
-            max_attempts: 12,
+            max_attempts: 100,
         },
     )?
     .with_audit_events(audit);

@@ -799,14 +799,17 @@ async fn assert_exports_store_no_identifiers(logs: &fixture::Logs) -> TestResult
 #[tokio::test]
 async fn configuration_rejects_unsafe_keys_limits_retention_and_receipt_keys() -> TestResult {
     use baukit_config::Secret;
-    use baukit_erasure::{ErasureService, IdentityRetention, PostgresErasureStore};
+    use baukit_erasure::{
+        ErasureHashKeys, ErasureService, IdentityRetention, PostgresErasureStore,
+        test_support::test_root_key,
+    };
     let pool = sqlx::PgPool::connect_lazy("postgres://localhost/configuration")?;
     for invalid in 0..18 {
         let erasure = ErasureService::new(
             PostgresErasureStore::new(
                 pool.clone(),
-                Secret::new("configuration-fence-key-at-least-32-bytes".into()),
-            )?,
+                ErasureHashKeys::new(pool.clone(), test_root_key())?,
+            ),
             IdentityRetention::<baukit_erasure::NoAccountDeleter>::Retain,
         )?;
         let mut config = DataSubjectConfig::new(

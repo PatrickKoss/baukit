@@ -61,7 +61,7 @@ jobs:
           java-version: "25.0.4+101.0.LTS"
       - run: scripts/ci-gate.sh --step proof-mutants-full
   mutants-full:
-    name: Every cargo mutant, shard ${{ matrix.shard }}
+    name: Cargo mutants of tonight, job ${{ matrix.job }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
     permissions:
@@ -69,7 +69,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        # scripts/mutants.py picks the shard of each job from the date; NIGHT_JOBS there is the job count.
+        job: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -83,13 +84,13 @@ jobs:
           cache: true
           install_args: rust cargo:cargo-mutants cargo:cargo-nextest
       - env:
-          BAUKIT_MUTANTS_SHARD: ${{ matrix.shard }}
+          BAUKIT_MUTANTS_NIGHTLY_JOB: ${{ matrix.job }}
         run: scripts/ci-gate.sh --step mutants-full
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: always() && github.ref == 'refs/heads/main' && hashFiles('.ci-gate/mutants/timing.json') != ''
         with:
           path: .ci-gate/mutants/timing.json
-          key: mutants-timing-rust-main-${{ github.run_id }}-shard-${{ matrix.shard }}
+          key: mutants-timing-rust-main-${{ github.run_id }}-job-${{ matrix.job }}
   ts-mutants-full:
     name: Every Stryker mutant
     runs-on: ubuntu-latest
@@ -105,12 +106,11 @@ jobs:
           version: 2026.8.11
           cache: true
           install_args: node
+      - name: Install Corepack
+        run: sh templates/common/scripts/install-corepack.sh
       - name: Enable pinned pnpm
         working-directory: typescript
-        run: |
-          npm install --global corepack@0.36.0
-          corepack enable
-          corepack install
+        run: corepack install
       - run: corepack pnpm --dir typescript install --frozen-lockfile
       - run: scripts/ci-gate.sh --step ts-mutants-full
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -177,6 +177,46 @@ jobs:
         with:
           workspaces: cli -> target
       - run: scripts/ci-gate.sh --step skill-evals
+  ui-explore:
+    name: Random clicks through the generated web apps
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read # checkout
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.0"
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: cli -> target
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          version: 2026.8.11
+          cache: true
+          install_args: node
+      - name: Install Corepack
+        run: sh templates/common/scripts/install-corepack.sh
+      - name: Enable pinned pnpm
+        working-directory: typescript
+        run: corepack install
+      - name: Allow unprivileged user namespaces for the loopback-only run
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - run: scripts/ci-gate.sh --step ui-explore
+      - name: Upload the traces of a failed run
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-explore-traces
+          path: .ci-gate/ui-explore
+          if-no-files-found: warn
+          retention-days: 14
   sim-long:
     name: Simulations over 100000 seeds
     runs-on: ubuntu-latest

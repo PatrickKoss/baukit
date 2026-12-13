@@ -194,7 +194,11 @@ async fn start_mcp_server(
     let mut policy_config = KeycloakIntrospectionConfig::new(
         issuer,
         "mcp-resource",
-        baukit_config::Secret::new("test-secret".to_owned()),
+        baukit_auth::client_auth::ClientAuth::ClientSecretBasic {
+            client_secret: baukit_config::LiveSecret::fixed(baukit_config::Secret::new(
+                "test-secret".to_owned(),
+            )),
+        },
     );
     policy_config.cache_ttl = POLICY_CACHE_TTL;
     let policy = Arc::new(KeycloakIntrospectionPolicy::new(policy_config)?);

@@ -1204,6 +1204,53 @@ One of:
 Add a better evidence or acceptance command if the given one is weak.
 ```
 
+=== 173 .github/actionlint.yaml
+self-hosted-runner:
+  labels:
+    # GitHub-hosted label that actionlint 1.7.12 does not list:
+    # https://github.com/actions/runner-images#available-images
+    - xcode-27
+
+=== 774 .github/corepack/package-lock.json
+{
+  "name": "corepack-bootstrap",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "corepack-bootstrap",
+      "dependencies": {
+        "corepack": "0.37.0"
+      }
+    },
+    "node_modules/corepack": {
+      "version": "0.37.0",
+      "resolved": "https://registry.npmjs.org/corepack/-/corepack-0.37.0.tgz",
+      "integrity": "sha512-UUwGVbTx7z3torUdJiXulXyhbU5T1KCpXamE5ol0COoO17+brpf26jy5ehZvG0Lo4tj2KRI1/c7oQkhYGWrTiw==",
+      "license": "MIT",
+      "bin": {
+        "corepack": "dist/corepack.js",
+        "pnpm": "dist/pnpm.js",
+        "pnpx": "dist/pnpx.js",
+        "yarn": "dist/yarn.js",
+        "yarnpkg": "dist/yarnpkg.js"
+      },
+      "engines": {
+        "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+      }
+    }
+  }
+}
+
+=== 104 .github/corepack/package.json
+{
+  "name": "corepack-bootstrap",
+  "private": true,
+  "dependencies": {
+    "corepack": "0.37.0"
+  }
+}
+
 === 143 .gitleaks.toml
 [extend]
 useDefault = true
@@ -1281,7 +1328,7 @@ nolint = 0
 
 === 529 baukit.toml
 schema_version = 1
-template_version = "0.44.0"
+template_version = "0.45.0"
 
 [app]
 name = "snapshot-app"
@@ -1306,7 +1353,7 @@ pwa = true
 
 [dependencies.baukit]
 source = "registry"
-version = "0.44.0"
+version = "0.45.0"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -1379,9 +1426,9 @@ done.
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1671 docs/adr/README.md
 # Architecture decision records
@@ -1606,7 +1653,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.44.0 --depth 1 \
+git clone --branch v0.45.0 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -1614,7 +1661,7 @@ python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --rules deploy/observability/rules/api.rules.yml
 ```
 
-=== 3320 docs/threat-model.md
+=== 2769 docs/threat-model.md
 # snapshot-app threat model
 
 The template generated this file from the capabilities in `baukit.toml`. Each pre-filled row names a boundary the generated code has and the test or check that covers it. Replace every `TODO(owner)` before the first release, and add a row when you add a route, webhook, integration, queue or file upload.
@@ -1648,7 +1695,6 @@ The zones are the subgraphs of the container view in [architecture.md](architect
 | ID | Boundary | STRIDE | Threat | Control | Test | Proved by | Status |
 |---|---|---|---|---|---|---|---|
 | M-01 | device to native app | I | Local data read by the next user of the device | TODO(owner) | TODO(owner) | - | open |
-| O-01 | operator to ops port | S, E, I | `PUT /ops/log-level` reachable without the admin token or from the public API, exposing `debug` fields | route mounted only with `ops.admin_token`, rate limited, absent from the API router; the override reverts after its TTL | `backend/tests/log_level_mount.rs::the_log_level_route_is_absent_without_an_admin_token`, `backend/tests/log_level_mount.rs::the_log_level_route_rejects_a_wrong_token`, `backend/tests/log_level_mount.rs::the_log_level_route_answers_429_once_the_ip_quota_is_used_up` | - | covered |
 | T-01 | API to third parties | S, I | TODO(owner) | outbound HTTP through `baukit-egress` | TODO(owner) | - | open |
 
 ## Protocols to model
@@ -1834,7 +1880,7 @@ appId: ${APP_ID}
     clearState: true
 - runFlow: shared/sign-in.yaml
 
-=== 1453 mobile/Makefile
+=== 1568 mobile/Makefile
 .PHONY: qa-setup qa-android-setup qa-ios-setup qa-android-build qa-ios-build qa-android qa-ios e2e-mobile e2e-mobile-live e2e-android e2e-android-live e2e-ios e2e-ios-live qa-android-down qa-ios-down qa-down
 
 qa-setup: qa-android-setup
@@ -1843,6 +1889,7 @@ qa-android-setup:
 	bash scripts/qa/android-sdk.sh
 
 qa-ios-setup:
+	bash scripts/qa/ios-setup.sh
 	bash scripts/qa/ios-simulator.sh prepare
 
 qa-android-build: qa-android-setup
@@ -1876,8 +1923,10 @@ e2e-android:
 
 e2e-ios:
 	@set -eu; \
-		cleanup() { $(MAKE) --no-print-directory qa-ios-down; }; \
-		trap cleanup EXIT INT TERM; \
+		cleanup() { status=$$?; $(MAKE) --no-print-directory qa-ios-down || status=$$?; exit "$$status"; }; \
+		trap cleanup EXIT; \
+		trap 'exit 130' INT; \
+		trap 'exit 143' TERM; \
 		$(MAKE) --no-print-directory qa-ios; \
 		$(MAKE) --no-print-directory e2e-ios-live
 
@@ -2009,7 +2058,7 @@ function RootNavigator() {
   );
 }
 
-=== 1947 mobile/app.config.ts
+=== 2185 mobile/app.config.ts
 import { buildVariantFrom, withBuildVariant } from '@baukit/api-runtime/build-variant';
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 
@@ -2046,6 +2095,9 @@ const baseConfig = ({ config }: ConfigContext): ExpoConfig => ({
   plugins: [
     ...(config.plugins ?? []),
     ...(isQaBuild ? ['./plugins/with-qa-local-network.cjs'] : []),
+    // iOS 27 ends an app built with its SDK at launch without scenes, and Expo 57 leaves them off:
+    // https://docs.expo.dev/versions/v57.0.0/sdk/build-properties/
+    ['expo-build-properties', { ios: { enableSceneSupport: true } }],
     ['./plugins/with-data-protection.cjs', { cleartextTraffic: isQaBuild }],
   ],
   extra: {
@@ -2202,7 +2254,7 @@ config.resolver.blockList = [
 
 export default config;
 
-=== 3351 mobile/package.json
+=== 3391 mobile/package.json
 {
   "name": "snapshot-app-mobile",
   "version": "0.1.0",
@@ -2227,26 +2279,27 @@ export default config;
     "test:coverage": "jest --ci --coverage"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.44.0",
-    "@baukit/analytics-core": "0.44.0",
-    "@baukit/api-runtime": "0.44.0",
-    "@baukit/data-contracts": "0.44.0",
-    "@baukit/navigation": "0.44.0",
-    "@baukit/ui-tokens": "0.44.0",
-    "@baukit/data-contracts-expo-sqlite": "0.44.0",
-    "@baukit/localization-core": "0.44.0",
-    "@baukit/preferences-core": "0.44.0",
-    "@baukit/analytics-posthog-native": "0.44.0",
-    "@baukit/purchases-core": "0.44.0",
-    "@baukit/purchases-revenuecat": "0.44.0",
-    "@baukit/telemetry-native": "0.44.0",
-    "@baukit/async": "0.44.0",
-    "@baukit/type-guards": "0.44.0",
-    "@baukit/flags-core": "0.44.0",
-    "@baukit/pwa-web": "0.44.0",
+    "@baukit/a11y-core": "0.45.0",
+    "@baukit/analytics-core": "0.45.0",
+    "@baukit/api-runtime": "0.45.0",
+    "@baukit/data-contracts": "0.45.0",
+    "@baukit/navigation": "0.45.0",
+    "@baukit/ui-tokens": "0.45.0",
+    "@baukit/data-contracts-expo-sqlite": "0.45.0",
+    "@baukit/localization-core": "0.45.0",
+    "@baukit/preferences-core": "0.45.0",
+    "@baukit/analytics-posthog-native": "0.45.0",
+    "@baukit/purchases-core": "0.45.0",
+    "@baukit/purchases-revenuecat": "0.45.0",
+    "@baukit/telemetry-native": "0.45.0",
+    "@baukit/async": "0.45.0",
+    "@baukit/type-guards": "0.45.0",
+    "@baukit/flags-core": "0.45.0",
+    "@baukit/pwa-web": "0.45.0",
     "@expo/metro-runtime": "57.0.18",
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "57.0.33",
+    "expo-build-properties": "57.0.23",
     "expo-constants": "catalog:",
     "expo-crypto": "57.0.4",
     "expo-linking": "57.0.14",
@@ -2269,8 +2322,8 @@ export default config;
     "react-native-worklets": "0.10.1"
   },
   "devDependencies": {
-    "@baukit/csp": "0.44.0",
-    "@baukit/eslint-config": "0.44.0",
+    "@baukit/csp": "0.45.0",
+    "@baukit/eslint-config": "0.45.0",
     "@jest/globals": "29.7.0",
     "@testing-library/react-native": "14.0.1",
     "@types/node": "26.6.4",
@@ -3063,7 +3116,7 @@ if (directory) {
   }
 }
 
-=== 2655 mobile/scripts/qa/build-ios.sh
+=== 2679 mobile/scripts/qa/build-ios.sh
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -3127,6 +3180,7 @@ NODE_ENV=production xcodebuild \
   -configuration Release \
   -sdk iphonesimulator \
   -derivedDataPath "$root/mobile/ios-build" \
+  ARCHS="$(uname -m)" \
   CODE_SIGNING_ALLOWED=NO \
   build 2>&1 | tee "$state_dir/ios-build.log"
 
@@ -3141,7 +3195,7 @@ services:
     ports: !override
       - '127.0.0.1:${BAUKIT_QA_POSTGRES_PORT:-15432}:5432'
   redis:
-    image: redis:8.10.3-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3
+    image: redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
     ports: !override
       - '127.0.0.1:${BAUKIT_QA_REDIS_PORT:-16379}:6379'
     healthcheck:
@@ -3150,7 +3204,104 @@ services:
       timeout: 2s
       retries: 15
 
-=== 1499 mobile/scripts/qa/ios-env.sh
+=== 1201 mobile/scripts/qa/install-maestro.sh
+#!/usr/bin/env bash
+# Installs the pinned Maestro for this user. `install-maestro.sh version` prints the pin.
+set -euo pipefail
+
+maestro_version=2.13.0
+maestro_sha256=ccc536679ed35e3a84b7e9e5c364f2371204c291fb331fec8c00e3e496dda5ff
+install_dir="${MAESTRO_DIR:-$HOME/.maestro}"
+
+case "${1:-install}" in
+  version)
+    echo "$maestro_version"
+    exit 0
+    ;;
+  install) ;;
+  *)
+    echo "usage: $0 [install|version]" >&2
+    exit 2
+    ;;
+esac
+
+download_dir="$(mktemp -d)"
+trap 'rm -rf "$download_dir"' EXIT
+curl --fail --silent --show-error --location --retry 3 --output "$download_dir/maestro.zip" \
+  "https://github.com/mobile-dev-inc/Maestro/releases/download/cli-$maestro_version/maestro.zip"
+actual_sha256="$(shasum -a 256 "$download_dir/maestro.zip" | cut -d' ' -f1)"
+[[ "$actual_sha256" == "$maestro_sha256" ]] || {
+  echo "qa: maestro.zip has sha256 $actual_sha256, expected $maestro_sha256" >&2
+  exit 1
+}
+unzip -q "$download_dir/maestro.zip" -d "$download_dir"
+mkdir -p "$install_dir"
+rm -rf "${install_dir:?}/bin" "${install_dir:?}/lib"
+mv "$download_dir/maestro/bin" "$download_dir/maestro/lib" "$install_dir/"
+echo "qa: installed Maestro $maestro_version; add $install_dir/bin to PATH"
+
+=== 1903 mobile/scripts/qa/ios-app-crashes.py
+"""Fail when macOS wrote a crash report of the app under test during the run.
+
+Usage: ios-app-crashes.py REPORTS_DIR BUNDLE_ID UDID STARTED_FILE KEEP_DIR
+
+A report counts when it names BUNDLE_ID, comes from the Simulator UDID and is newer than
+STARTED_FILE. KEEP_DIR receives a copy. A start file that is missing fails, because the run then
+proves nothing.
+"""
+
+import json
+import shutil
+import sys
+from pathlib import Path
+
+USAGE_ERROR = 2
+ARGUMENT_COUNT = 5
+
+
+def is_app_report(path: Path, bundle_id: str, udid: str) -> bool:
+    header, _, body = path.read_text(encoding="utf-8", errors="replace").partition("\n")
+    try:
+        return json.loads(header).get("bundleID") == bundle_id and udid in body
+    except json.JSONDecodeError:
+        return False
+
+
+def app_reports(directory: Path, bundle_id: str, udid: str, since: float) -> list[Path]:
+    return sorted(
+        path
+        for path in directory.glob("*.ips")
+        if path.stat().st_mtime >= since and is_app_report(path, bundle_id, udid)
+    )
+
+
+def main(arguments: list[str]) -> int:
+    if len(arguments) != ARGUMENT_COUNT:
+        print(
+            f"usage: {sys.argv[0]} REPORTS_DIR BUNDLE_ID UDID STARTED_FILE KEEP_DIR",
+            file=sys.stderr,
+        )
+        return USAGE_ERROR
+    directory, bundle_id, udid, started, keep = arguments
+    try:
+        since = Path(started).stat().st_mtime
+    except OSError as error:
+        print(f"qa: cannot tell when the run started: {error}", file=sys.stderr)
+        return 1
+    reports = app_reports(Path(directory), bundle_id, udid, since)
+    if not reports:
+        return 0
+    Path(keep).mkdir(parents=True, exist_ok=True)
+    print(f"qa: {bundle_id} crashed during the run:", file=sys.stderr)
+    for report in reports:
+        print(f"qa: kept {shutil.copy(report, keep)}", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+
+=== 2122 mobile/scripts/qa/ios-env.sh
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -3169,6 +3320,26 @@ stop_all() {
   bash "$root/mobile/scripts/qa/services.sh" stop
 }
 
+app_url_schemes() {
+  python3 - "$1/Info.plist" <<'PYTHON'
+import plistlib
+import sys
+
+with open(sys.argv[1], "rb") as file:
+    for url_type in plistlib.load(file).get("CFBundleURLTypes", []):
+        print(*url_type.get("CFBundleURLSchemes", []), sep="\n")
+PYTHON
+}
+
+approve_deep_links() {
+  local udid="$1" app="$2" schemes scheme
+  schemes="$(app_url_schemes "$app")"
+  for scheme in $schemes; do
+    xcrun simctl spawn "$udid" defaults write com.apple.launchservices.schemeapproval \
+      "com.apple.CoreSimulator.CoreSimulatorBridge-->$scheme" -string "$qa_ios_bundle_id"
+  done
+}
+
 if [[ "$action" == stop ]]; then
   stop_all
   echo "qa: iOS environment stopped"
@@ -3178,10 +3349,10 @@ fi
 
 stop_all
 bash "$root/mobile/scripts/qa/services.sh" start
-bash "$root/mobile/scripts/qa/ios-simulator.sh" boot
 if [[ "${BAUKIT_QA_SKIP_BUILD:-0}" != 1 ]]; then
   bash "$root/mobile/scripts/qa/build-ios.sh"
 fi
+bash "$root/mobile/scripts/qa/ios-simulator.sh" boot
 
 [[ -f "$state_dir/ios-udid" ]] || { echo "qa: missing iOS Simulator state" >&2; exit 1; }
 [[ -f "$state_dir/ios-app" ]] || { echo "qa: missing iOS app; run 'make qa-ios-build'" >&2; exit 1; }
@@ -3189,12 +3360,13 @@ udid="$(<"$state_dir/ios-udid")"
 app="$(<"$state_dir/ios-app")"
 [[ -d "$app" ]] || { echo "qa: iOS app no longer exists at $app" >&2; exit 1; }
 xcrun simctl install "$udid" "$app"
+approve_deep_links "$udid" "$app"
 xcrun simctl launch "$udid" "$qa_ios_bundle_id"
 
 echo "qa: iOS app ready on Simulator $udid"
 echo "qa: run 'make e2e-ios-live' or inspect Simulator, then 'make qa-ios-down'"
 
-=== 3143 mobile/scripts/qa/ios-simulator.sh
+=== 3444 mobile/scripts/qa/ios-simulator.sh
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -3221,34 +3393,52 @@ print(next((item["udid"] for values in devices.values() for item in values if it
 ' "$device_name"
 }
 
-prepare() {
-  require_macos
-  command -v xcodebuild >/dev/null || { echo "qa: Xcode is required" >&2; exit 1; }
-  command -v pod >/dev/null || { echo "qa: CocoaPods is required" >&2; exit 1; }
-  command -v corepack >/dev/null || { echo "qa: Node.js with Corepack is required" >&2; exit 1; }
+# Newest runtime that supports a numbered iPhone; some runtimes list only special models.
+select_runtime_and_device_type() {
+  xcrun simctl list runtimes available -j | python3 -c '
+import json, re, sys
 
+def version(runtime):
+    return [int(part) for part in re.findall(r"\d+", runtime.get("version", "0"))]
+
+def iphone_number(device_type):
+    match = re.fullmatch(r"iPhone (\d+)", device_type["name"])
+    return int(match[1]) if match else 0
+
+runtimes = [
+    value for value in json.load(sys.stdin)["runtimes"]
+    if ".SimRuntime.iOS-" in value["identifier"]
+]
+if not runtimes:
+    sys.exit("qa: Xcode has no available iOS Simulator runtime; run: xcodebuild -downloadPlatform iOS")
+for runtime in sorted(runtimes, key=version, reverse=True):
+    newest = max(runtime.get("supportedDeviceTypes", []), key=iphone_number, default=None)
+    if newest and iphone_number(newest):
+        print(runtime["identifier"], newest["identifier"])
+        sys.exit()
+sys.exit("qa: no iOS Simulator runtime supports a numbered iPhone")
+'
+}
+
+# The flows need no window, so a Mac without a window server still runs them.
+show_window() {
+  local developer_dir
+  developer_dir="$(xcode-select -p)"
+  if [[ -d "$developer_dir/Applications/Simulator.app" ]]; then
+    open -a "$developer_dir/Applications/Simulator.app" --args -CurrentDeviceUDID "$1"
+  else
+    open -a "$developer_dir/../Applications/DeviceHub.app"
+  fi || echo "qa: the Simulator runs without a window" >&2
+}
+
+prepare() {
+  local selection
+  require_macos
   udid="$(find_device)"
   if [[ -z "$udid" ]]; then
-    runtime_id="$(xcrun simctl list runtimes -j | python3 -c '
-import json, re, sys
-runtimes = [
-    value for value in json.load(sys.stdin).get("runtimes", [])
-    if value.get("isAvailable") and ".SimRuntime.iOS-" in value.get("identifier", "")
-]
-def version(value):
-    return tuple(int(part) for part in re.findall(r"\d+", value.get("version", "0")))
-print(max(runtimes, key=version).get("identifier", "") if runtimes else "")
-')"
-    device_type="$(xcrun simctl list devicetypes -j | python3 -c '
-import json, sys
-devices = json.load(sys.stdin).get("devicetypes", [])
-preferred = next((item for item in devices if item.get("name") == "iPhone 16"), None)
-fallback = next((item for item in reversed(devices) if item.get("name", "").startswith("iPhone")), None)
-print((preferred or fallback or {}).get("identifier", ""))
-')"
-    [[ -n "$runtime_id" ]] || { echo "qa: Xcode has no available iOS Simulator runtime" >&2; exit 1; }
-    [[ -n "$device_type" ]] || { echo "qa: Xcode has no available iPhone device type" >&2; exit 1; }
-    udid="$(xcrun simctl create "$device_name" "$device_type" "$runtime_id")"
+    selection="$(select_runtime_and_device_type)"
+    udid="$(xcrun simctl create "$device_name" "${selection#* }" "${selection%% *}")"
+    echo "qa: created Simulator '$device_name' with ${selection#* } on ${selection%% *}"
   fi
 
   mkdir -p "$state_dir"
@@ -3263,9 +3453,9 @@ case "$action" in
   boot)
     prepare
     udid="$(<"$state_dir/ios-udid")"
-    open -a Simulator --args -CurrentDeviceUDID "$udid"
     xcrun simctl boot "$udid" >/dev/null 2>&1 || true
     xcrun simctl bootstatus "$udid" -b
+    show_window "$udid"
     touch "$state_dir/ios-owned"
     echo "qa: iOS Simulator booted ($udid)"
     ;;
@@ -3426,7 +3616,7 @@ def main(arguments: list[str]) -> int:
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
 
-=== 1115 mobile/scripts/qa/maestro-lint.sh
+=== 1136 mobile/scripts/qa/maestro-lint.sh
 #!/usr/bin/env bash
 # Checks every flow below mobile/.maestro*. Needs no device.
 set -euo pipefail
@@ -3435,7 +3625,7 @@ mobile_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$mobile_dir"
 export MAESTRO_CLI_NO_ANALYTICS=1
 
-# `maestro check-syntax` takes one flow and does not print its name.
+# Before Maestro 2.13, `maestro check-syntax` takes one flow and does not print its name.
 if [[ "${1:-}" == --syntax ]]; then
   output="$(maestro check-syntax "$2" 2>&1)" || {
     echo "qa: $2: $output" >&2
@@ -4185,7 +4375,7 @@ function isItem(value: unknown): value is Item {
   return isRecord(value) && typeof value['id'] === 'string' && typeof value['name'] === 'string';
 }
 
-=== 3776 mobile/src/app-config-variant.test.ts
+=== 4076 mobile/src/app-config-variant.test.ts
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 
 import { PRODUCT_NAME } from './product';
@@ -4250,6 +4440,12 @@ describe('app config variants', () => {
       plugin,
       { cleartextTraffic: true },
     ]);
+  });
+
+  it('starts with the UIKit scene life cycle in every build', () => {
+    const plugin = ['expo-build-properties', { ios: { enableSceneSupport: true } }];
+    expect(configFor({}).plugins).toContainEqual(plugin);
+    expect(configFor({ BAUKIT_QA_BUILD: '1' }).plugins).toContainEqual(plugin);
   });
 
   it('builds dev against the testing tenant and the lab realm', () => {
@@ -5800,6 +5996,18 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "S", "PL"]
 "**/scripts/pkce-login.py" = ["S310"]
 "**/scripts/reconcile_keycloak.py" = ["S310"]
 
+=== 365 scripts/install-corepack.sh
+#!/bin/sh
+set -eu
+
+repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+install_root=${RUNNER_TEMP:?}/corepack
+
+mkdir -p "$install_root"
+cp "$repository_root/.github/corepack/package.json" "$repository_root/.github/corepack/package-lock.json" "$install_root/"
+npm ci --prefix "$install_root"
+echo "$install_root/node_modules/.bin" >>"${GITHUB_PATH:?}"
+
 === 428 scripts/lockfiles.sh
 #!/bin/sh
 set -eu
@@ -6197,7 +6405,7 @@ class ResolvedLockTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 3661 scripts/preflight.sh
+=== 3801 scripts/preflight.sh
 #!/bin/sh
 set -eu
 
@@ -6251,7 +6459,11 @@ if [ -f "$repository_root/web/package.json" ] && grep -Eq '"(@playwright/test|pl
 fi
 
 if [ "$has_playwright" = "true" ]; then
-  PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$repository_root/web/.playwright-browsers}"
+  PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright}"
+  case "$PLAYWRIGHT_BROWSERS_PATH" in
+    /*) ;;
+    *) PLAYWRIGHT_BROWSERS_PATH="$repository_root/$PLAYWRIGHT_BROWSERS_PATH" ;;
+  esac
   export PLAYWRIGHT_BROWSERS_PATH
   if ! command -v corepack >/dev/null 2>&1; then
     echo 'preflight: Playwright requires current Node.js LTS with corepack.' >&2
@@ -6621,12 +6833,6 @@ else
   echo "setup: local environment files are current"
 fi
 
-=== 222 zizmor.yml
-rules:
-  # Every ad-hoc install pins an exact version (corepack@0.36.0). Global CLIs have no lockfile,
-  # so bump them together with the setup-node version.
-  adhoc-packages:
-    ignore:
-      - ci.yml
-      - native.yml
+=== 10 zizmor.yml
+rules: {}
 

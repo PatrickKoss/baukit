@@ -27,7 +27,7 @@ Payload keys are camelCase, at most `MAX_EVENT_PAYLOAD_KEYS` (32) of them.
 | Code | When |
 |---|---|
 | `event_schema_unsupported` | `schemaVersion` is not `EVENT_SCHEMA_VERSION` (1). |
-| `event_id_invalid` | `eventId` is empty, padded or longer than `MAX_EVENT_ID_CHARACTERS` (64). |
+| `event_id_invalid` | `eventId` is empty, padded, longer than `MAX_EVENT_ID_CHARACTERS` (64) or has a NUL character. |
 | `event_type_invalid` | `type` does not have three bounded lower-snake-case segments. |
 | `event_user_mismatch` | `userId` differs from the subject bound to the connection. |
 | `event_too_old` | `occurredAt` is more than `MAX_EVENT_AGE_SECONDS` (seven days) before `now`. |

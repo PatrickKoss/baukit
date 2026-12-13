@@ -100,6 +100,8 @@ impl Fixture {
         for migration in [
             baukit_erasure::POSTGRES_MIGRATION_SQL,
             baukit_erasure::POSTGRES_REONBOARDING_MIGRATION_SQL,
+            baukit_credential_vault::managed::DATA_KEYS_MIGRATION_SQL,
+            baukit_erasure::POSTGRES_HASH_KEYS_MIGRATION_SQL,
             "ALTER TABLE users ADD COLUMN subject TEXT UNIQUE",
         ] {
             sqlx::raw_sql(migration).execute(&db.pool).await?;
@@ -122,8 +124,8 @@ impl Fixture {
         let service = ErasureService::new(
             PostgresErasureStore::new(
                 db.pool.clone(),
-                baukit_config::Secret::new("suite-erasure-key-material-32-bytes".into()),
-            )?,
+                baukit_erasure::test_support::started_hash_keys(&db.pool).await?,
+            ),
             IdentityRetention::<baukit_erasure::NoAccountDeleter>::Retain,
         )?;
         Ok(Self {
@@ -242,8 +244,8 @@ async fn fenced_login_after_reonboarding_does_not_notify_or_revoke_new_links() -
     let fixture = Fixture::new().await?;
     let (_, link, _) = fixture.reonboard().await?;
     let erased_at: jiff_sqlx::Timestamp =
-        sqlx::query_scalar("SELECT erased_at FROM erasure_fences WHERE subject_hash = $1")
-            .bind(fixture.service.store().subject_hash(SUBJECT))
+        sqlx::query_scalar("SELECT erased_at FROM erasure_fences WHERE subject_hash = ANY($1)")
+            .bind(fixture.service.store().subject_hashes(SUBJECT).await?)
             .fetch_one(&fixture.db.pool)
             .await?;
     let erased_at = erased_at.to_jiff();

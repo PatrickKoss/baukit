@@ -4,6 +4,10 @@ All notable changes to `baukit-openapi` are documented here.
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-13
+
+- `idempotency_key_parameter` documents a required `Idempotency-Key` header with the length bounds and the characters that the route's `IdempotencyKeyRule` accepts.
+
 ## [0.44.0] - 2026-12-12
 
 ## [0.43.2] - 2026-12-12

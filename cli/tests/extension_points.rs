@@ -95,10 +95,13 @@ fn uses(step: &Value) -> &str {
 #[test]
 fn workflows_call_the_product_actions_only_when_their_files_exist() -> Result<()> {
     for (quality, files) in [
-        (QualityProfile::Standard, &["ci.yml", "native.yml"][..]),
+        (
+            QualityProfile::Standard,
+            &["ci.yml", "native.yml", "ui-explore.yml"][..],
+        ),
         (
             QualityProfile::Strict,
-            &["ci.yml", "native.yml", "nightly.yml"][..],
+            &["ci.yml", "native.yml", "nightly.yml", "ui-explore.yml"][..],
         ),
     ] {
         let parent = tempfile::tempdir()?;

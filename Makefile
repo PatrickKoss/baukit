@@ -15,7 +15,7 @@ fmt: ts-fmt
 	cargo fmt --manifest-path $(RUST_MANIFEST) --all --check
 
 lint: ts-lint
-	cargo clippy --manifest-path $(RUST_MANIFEST) --all-targets -- -D warnings
+	sh scripts/ci-gate.sh --step rust-clippy
 
 test: ts-test
 	cargo test --manifest-path $(RUST_MANIFEST)
@@ -177,6 +177,7 @@ ts-browser-test: ts-install
 	PLAYWRIGHT_BROWSERS_PATH="$(CURDIR)/$(TS_DIR)/.playwright-browsers" corepack pnpm --dir $(TS_DIR) --filter @baukit/data-contracts-dexie exec playwright install chromium webkit
 	PLAYWRIGHT_BROWSERS_PATH="$(CURDIR)/$(TS_DIR)/.playwright-browsers" scripts/with-loopback-network.sh corepack pnpm --dir $(TS_DIR) --filter @baukit/data-contracts-dexie run test:browser
 	PLAYWRIGHT_BROWSERS_PATH="$(CURDIR)/$(TS_DIR)/.playwright-browsers" scripts/with-loopback-network.sh corepack pnpm --dir $(TS_DIR) --filter @baukit/navigation run test:browser
+	PLAYWRIGHT_BROWSERS_PATH="$(CURDIR)/$(TS_DIR)/.playwright-browsers" scripts/with-loopback-network.sh corepack pnpm --dir $(TS_DIR) --filter @baukit/csp run test:browser
 
 ts-check: ts-install
 	corepack pnpm --dir $(TS_DIR) run check
@@ -185,7 +186,7 @@ ts-check: ts-install
 	node $(TS_DIR)/packages/eslint-config/lint-audit.js $(TS_DIR) deploy examples
 
 # Verification lanes. Each target runs one ci-gate step, the same command CI runs.
-.PHONY: contract-fuzz skill-evals kani kani-full verus proof-mutants mutants mutants-diff ts-mutants ts-mutants-diff models model-traces sim-long fuzz fuzz-long migrations-check workflows-audit vectors vectors-check proofs-list verify
+.PHONY: contract-fuzz skill-evals ui-explore kani kani-full verus proof-mutants mutants mutants-diff ts-mutants ts-mutants-diff models model-traces sim-long fuzz fuzz-long migrations-check workflows-audit vectors vectors-check proofs-list verify
 FUZZ_SECONDS ?= 1800
 
 kani:
@@ -207,7 +208,7 @@ mutants:
 	$(GATE_LEASE) sh scripts/ci-gate.sh --step mutants-full
 
 mutants-diff:
-	python3 scripts/mutants.py rust-diff --no-budget
+	$(GATE_LEASE) python3 scripts/mutants.py rust-diff --no-budget
 
 ts-mutants:
 	$(GATE_LEASE) sh scripts/ci-gate.sh --step ts-mutants-full
@@ -232,6 +233,9 @@ contract-fuzz:
 
 skill-evals:
 	sh scripts/ci-gate.sh --step skill-evals
+
+ui-explore:
+	sh scripts/ci-gate.sh --step ui-explore
 
 fuzz-long:
 	BAUKIT_FUZZ_SECONDS=$(FUZZ_SECONDS) sh scripts/ci-gate.sh --step fuzz-nightly

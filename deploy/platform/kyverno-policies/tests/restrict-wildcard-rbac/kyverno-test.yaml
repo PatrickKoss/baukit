@@ -30,5 +30,5 @@ results:
   - isValidatingPolicy: true
     policy: restrict-wildcard-rbac
     kind: ClusterRole
-    resources: [cluster-admin]
+    resources: [cluster-admin, null-rules]
     result: pass

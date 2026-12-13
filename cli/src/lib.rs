@@ -31,6 +31,7 @@ mod gate_settings;
 mod gate_worker_caps;
 mod generate;
 mod identity;
+pub mod keys;
 mod manifest;
 pub mod models;
 pub mod observe;
@@ -80,8 +81,8 @@ pub const TEMPLATE_VERSION: &str = include_str!("../../templates/VERSION").trim_
 
 const OPENAPI_TYPESCRIPT_PACKAGE: &str = "openapi-typescript@7.13.0";
 const MAX_APPLICATION_NAME_LEN: usize = 41;
-const PLATFORM_MIGRATION_PATH: &str = "backend/migrations/0021_platform.sql";
-const LAST_TEMPLATE_MIGRATION_VERSION: u64 = 20;
+const PLATFORM_MIGRATION_PATH: &str = "backend/migrations/0026_platform.sql";
+const LAST_TEMPLATE_MIGRATION_VERSION: u64 = 25;
 
 const EXPECTED_BACKEND_FILES: &[&str] = &[
     "README.md",
@@ -123,6 +124,8 @@ const EXPECTED_STRICT_FILES: &[&str] = &[
     "scripts/gate_host.test.py",
     "scripts/gate_locks.py",
     "scripts/gate_locks.test.py",
+    "scripts/gate_main_branch.py",
+    "scripts/gate_main_branch.test.py",
     "scripts/gate_results.py",
     "scripts/gate_results.test.py",
     "scripts/gate_sched.py",

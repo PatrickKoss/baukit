@@ -53,7 +53,8 @@ fixture_backend_tests() {
     local filter=()
     if "$mcp"; then filter=(-E "not binary_id($name-mcp::tool_drift)"); fi
     fixture_cargo nextest run --manifest-path "$fixture/backend/Cargo.toml" --workspace \
-        --all-targets --run-ignored all --test-threads "$backend_workers" "${filter[@]}"
+        --all-targets --run-ignored all --no-fail-fast \
+        --test-threads "$backend_workers" "${filter[@]}"
     fixture_cargo test --manifest-path "$fixture/backend/Cargo.toml" --workspace --doc
 }
 
@@ -112,6 +113,7 @@ web_checks() {
         scripts/with-loopback-network.sh sh scripts/check-web-headers.sh "$fixture/web"
         corepack pnpm --dir "$fixture/web" exec playwright install chromium
         scripts/with-loopback-network.sh corepack pnpm --dir "$fixture/web" run test:e2e --project=desktop-chromium
+        sh "$fixture/web/scripts/screenshots.sh"
     fi
     if [[ "$flavor" == clerk || "$flavor" == workos ]]; then
         corepack pnpm --dir "$fixture/web" run check:bundle

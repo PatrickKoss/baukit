@@ -16,6 +16,7 @@ RELEASE = "profile-test"
 WORKLOADS = {"Deployment", "StatefulSet", "Job"}
 SERVING = {"Deployment", "StatefulSet"}
 HOSTNAME = "kubernetes.io/hostname"
+SINGLE_INSTANCE = "baukit.dev/single-instance"
 MAX_REVISIONS = 5
 PRIVILEGED_PORTS = 1024
 FULL_PERCENT = 100
@@ -188,6 +189,15 @@ def availability_problems(doc: dict, docs: list[dict]) -> list[str]:
     return problems
 
 
+def single_instance_problems(doc: dict) -> list[str]:
+    problems = []
+    if doc["spec"].get("strategy") != {"type": "Recreate"}:
+        problems.append("single instance without Recreate")
+    if doc["spec"].get("replicas", 1) > 1:
+        problems.append("single instance with replicas")
+    return problems
+
+
 def rollout_problems(doc: dict, docs: list[dict]) -> list[str]:
     problems = []
     if doc["spec"].get("revisionHistoryLimit", 10) > MAX_REVISIONS:
@@ -198,6 +208,9 @@ def rollout_problems(doc: dict, docs: list[dict]) -> list[str]:
         problems.append("selector does not match the template")
     if doc["kind"] == "Deployment":
         strategy = doc["spec"].get("strategy") or {}
+        annotations = doc["metadata"].get("annotations") or {}
+        if annotations.get(SINGLE_INSTANCE) == "true":
+            return problems + single_instance_problems(doc)
         if strategy.get("type") != "RollingUpdate":
             problems.append("strategy is not RollingUpdate")
         unavailable = str((strategy.get("rollingUpdate") or {}).get("maxUnavailable", "25%"))
@@ -294,6 +307,21 @@ class ProfilesTest(unittest.TestCase):
                 [constraint] = pod_spec(doc)["topologySpreadConstraints"]
                 self.assertEqual(constraint["topologyKey"], HOSTNAME)
                 self.assertEqual(constraint["whenUnsatisfiable"], "ScheduleAnyway")
+
+    def test_a_single_instance_worker_is_declared_and_recreated(self) -> None:
+        declared = {
+            name(d): d["spec"]["strategy"]
+            for d in render(PROFILES["single-instance"])
+            if SINGLE_INSTANCE in (d["metadata"].get("annotations") or {})
+        }
+        self.assertEqual(
+            declared, {f"Deployment/{RELEASE}-baukit-app-worker": {"type": "Recreate"}}
+        )
+
+    def test_a_single_instance_worker_rejects_a_second_replica(self) -> None:
+        error = render_error(PROFILES["single-instance"], "worker.replicas=2")
+        self.assertIn("worker.singleInstance allows at most one replica", error)
+        render(PROFILES["single-instance"], "worker.replicas=0")
 
     def test_hpa_leaves_replicas_unset(self) -> None:
         docs = render(PROFILES["hpa"])

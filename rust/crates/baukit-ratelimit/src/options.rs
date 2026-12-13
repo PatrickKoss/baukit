@@ -4,7 +4,7 @@ use baukit_config::{
     RateLimitConfig, RateLimitFailMode, RateLimitScopeConfig, Validate as _, ValidationErrors,
 };
 
-use crate::{Quota, QuotaError, ip_bucket};
+use crate::{Quota, QuotaError, RedisConnectionSettings, ip_bucket};
 
 const MAX_ROUTE_GROUP_NAME_LENGTH: usize = 64;
 
@@ -20,7 +20,7 @@ pub struct RateLimitScopeOptions {
 /// Validated rate-limit middleware and adapter options.
 #[derive(Clone)]
 pub struct RateLimitOptions {
-    redis_url: String,
+    redis: RedisConnectionSettings,
     /// Authenticated-principal policy.
     pub identity: RateLimitScopeOptions,
     /// Client-IP safety-net policy.
@@ -45,7 +45,7 @@ impl RateLimitOptions {
     pub fn from_config(config: &RateLimitConfig) -> Result<Self, RateLimitOptionsError> {
         validate_config(config)?;
         Ok(Self {
-            redis_url: config.redis_url.expose().clone(),
+            redis: redis_settings(config),
             identity: scope_options(&config.identity)?,
             ip: scope_options(&config.ip)?,
             fail_mode: config.fail_mode,
@@ -64,10 +64,10 @@ impl RateLimitOptions {
         &self.redis_key_namespace
     }
 
-    /// Returns the Redis connection URL.
+    /// Returns the Redis URL, credentials and CA file, which follow their files.
     #[must_use]
-    pub fn redis_url(&self) -> &str {
-        &self.redis_url
+    pub fn redis_connection_settings(&self) -> RedisConnectionSettings {
+        self.redis.clone()
     }
 
     /// Returns whether either request scope needs a store.
@@ -123,7 +123,7 @@ impl fmt::Debug for RateLimitOptions {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("RateLimitOptions")
-            .field("redis_url", &"[redacted]")
+            .field("redis", &self.redis)
             .field("identity", &self.identity)
             .field("ip", &self.ip)
             .field("fail_mode", &self.fail_mode)
@@ -227,6 +227,15 @@ pub enum RateLimitOptionsError {
     Quota(#[from] QuotaError),
 }
 
+fn redis_settings(config: &RateLimitConfig) -> RedisConnectionSettings {
+    let settings = RedisConnectionSettings::from(config.redis_url.clone())
+        .with_credentials(config.redis_credentials.clone());
+    match &config.redis_ca_file {
+        Some(path) => settings.with_ca_file(path),
+        None => settings,
+    }
+}
+
 fn scope_options(config: &RateLimitScopeConfig) -> Result<RateLimitScopeOptions, QuotaError> {
     // Disabled scopes still retain a well-formed quota so enabling them does not
     // require reconstructing the middleware. Validation permits zero values for
@@ -253,7 +262,9 @@ fn validate_config(config: &RateLimitConfig) -> Result<(), RateLimitOptionsError
     let errors = errors
         .into_errors()
         .into_iter()
-        .filter(|error| error.path() != "redis_url")
+        .filter(|error| {
+            error.path() != "redis_url" && !error.path().starts_with("redis_credentials.")
+        })
         .collect::<Vec<_>>();
     if errors.is_empty() {
         Ok(())
@@ -268,9 +279,13 @@ fn validate_config(config: &RateLimitConfig) -> Result<(), RateLimitOptionsError
 mod tests {
     use std::time::Duration;
 
-    use baukit_config::{RateLimitConfig, Secret};
+    use baukit_config::{LiveSecret, RateLimitConfig, RedisCredentials, Secret};
 
     use super::*;
+
+    fn blank() -> LiveSecret {
+        LiveSecret::fixed(Secret::new(String::new()))
+    }
 
     #[test]
     fn defaults_are_valid_and_identity_is_lower_than_ip() {
@@ -286,7 +301,7 @@ mod tests {
         let mut config = RateLimitConfig::default();
         config.identity.requests_per_period = 0;
         config.identity.period = Duration::ZERO;
-        config.redis_url = Secret::new(String::new());
+        config.redis_url = blank();
         config.key_prefix.clear();
         let error = RateLimitOptions::from_config(&config).expect_err("invalid options");
         let rendered = error.to_string();
@@ -311,16 +326,19 @@ mod tests {
     }
 
     #[test]
-    fn disabled_scopes_do_not_require_a_redis_url() {
+    fn disabled_scopes_do_not_require_redis_settings() {
         let mut config = RateLimitConfig::default();
         config.identity.enabled = false;
         config.ip.enabled = false;
-        config.redis_url = Secret::new(String::new());
+        config.redis_url = blank();
+        config.redis_credentials = RedisCredentials::Password {
+            username: blank(),
+            password: blank(),
+        };
 
         let options = RateLimitOptions::from_config(&config).expect("disabled options");
 
         assert!(!options.is_enabled());
-        assert!(options.redis_url().is_empty());
     }
 
     #[test]

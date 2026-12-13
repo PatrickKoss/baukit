@@ -314,7 +314,7 @@ async fn probe(
     violations: &mut Vec<String>,
 ) {
     let label = operation.label();
-    let mut values = fixtures.path_values().clone();
+    let mut values = fixtures.path_values(&operation.path);
     for name in operation.path_parameters() {
         values
             .entry(name.to_owned())

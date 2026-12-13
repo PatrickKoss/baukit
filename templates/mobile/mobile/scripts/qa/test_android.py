@@ -1114,6 +1114,7 @@ if [[ "$*" == *'ip -4 route get 10.0.2.2' ]]; then echo '10.0.2.2 dev wlan0 src 
         self.executable(maestro, 'printf "%s\\n" "$*" >> "$EVENTS"\n')
         self.environment["PATH"] = f"{maestro.parent}:{self.environment['PATH']}"
         self.environment["BAUKIT_QA_POLL_SECONDS"] = "0"
+        self.environment["BAUKIT_QA_IOS_CRASH_REPORT_SECONDS"] = "0"
         mobile = self.root / "mobile"
         (mobile / ".maestro").mkdir(parents=True)
         (mobile / ".maestro/one.yaml").write_text("appId: x\n")

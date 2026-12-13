@@ -4,6 +4,32 @@ All notable changes to `baukit-credential-vault` are documented here.
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-13
+
+### Changed
+
+- Breaking: `CredentialVault::load` takes `owner_id` before `scope_id`, like `store` and `delete`, and returns
+  `NotFound` for a scope of another owner. `docs/migrations/managed-data-keys.md` has the steps for callers and
+  adapters.
+
+### Added
+
+- `CredentialCipher::seal_record_for` and `open_record_for` bind a record to its owner as well, and
+  `RingKeys::seal_again_for` seals such a record again. `PostgresCredentialVault` uses them, so a row whose
+  `owner_id` was changed in the table fails as `DecryptionFailed`. To move a credential to another owner, store it
+  again. `seal_record`, `open_record` and their records did not change.
+- The `managed-keys` feature keeps the data keys of a ring in PostgreSQL, wrapped by a root key, and
+  rotates them without a deploy. `ManagedKeys` seals and opens rows, `KeyRotation` is the loop, and
+  `SealedRows` and `KeyChangeLog` are the ports a product implements. The reference migration creates
+  `baukit_key_rings` and `baukit_data_keys`.
+- `PostgresCredentialVault` stores credentials under managed keys. `0002_baukit_credentials.sql` creates its
+  table.
+- `ManagedKeys::lookup_keys_on` reads the whole ring on the connection of a lookup by keyed hash. It fails when a
+  key that rows may name does not open.
+- `baukit_key_rings.root_key_since` holds the time at which the current root key first wrapped the ring, and
+  `data_key_root_key_age_seconds` exports its age.
+- The `test-support` feature adds `MemoryKeyRingStore`, `MemorySealedRows` and `MemoryKeyChangeLog`.
+
 ## [0.44.0] - 2026-12-12
 
 ## [0.43.2] - 2026-12-12

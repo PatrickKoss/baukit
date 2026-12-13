@@ -55,11 +55,38 @@ Every image needs `image.tag` or `image.digest`. The chart has no default tag, a
 
 For `product: minimal-api`, the chart normalizes the configuration prefix to `MINIMAL_API`. It injects `MINIMAL_API_ENVIRONMENT`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG` when configured, listener/drain values such as `MINIMAL_API__HTTP__PORT`, and every entry in `config.overrides` as `MINIMAL_API__<KEY>`. Override keys are suffixes, so `DATABASE__MAX_CONNECTIONS` becomes `MINIMAL_API__DATABASE__MAX_CONNECTIONS`.
 
-`config.secretDelivery` picks how the API, worker, migration and seed processes get their secrets. `env`, the default, uses `envFrom` for `config.existingSecretRefs` and `secretKeyRef` for the database URL, the browser-session keyring and the receiver secret. The platform policy `disallow-secrets-in-env` reports both. `files` mounts the same Secrets in one read-only volume at `/etc/baukit/secrets` and sets `<PREFIX>_SECRETS_DIR`, which `baukit-config` reads. Check three things before you switch a running product to `files`:
+`config.secretDelivery` picks how the API, worker, migration and seed processes get their secrets. `files`, the default, mounts the Secrets in one read-only volume at `/etc/baukit/secrets` and sets `<PREFIX>_SECRETS_DIR`, which `baukit-config` reads. `env` uses `envFrom` for `config.existingSecretRefs` and `secretKeyRef` for the database URL, the browser-session keyring and the receiver secret. The platform policy `disallow-secrets-in-env` reports both.
 
-- Every image the environment pins must be built with a `baukit-config` that reads `<PREFIX>_SECRETS_DIR`. An older image starts without its secrets. Set the value in the overlay of each environment after that environment runs the new image.
-- Every key in `config.existingSecretRefs` needs the full name with the `<PREFIX>__` prefix. The loader ignores other keys, so a program that reads `OTHER_TOKEN` with `getenv` no longer finds it.
-- Remove `secretKeyRef` entries from `api.env`, `worker.env`, `migration.env` and `seed.env`, and put those keys in a Secret that `config.existingSecretRefs` lists.
+A process reads its environment once, so with `env` a changed secret needs a restart. With `files` the kubelet updates the volume, and a process that runs `baukit_runtime::reload_secrets` uses the new value of each `LiveSecret` field within the kubelet's sync period plus ten seconds. Other settings still need a restart. A file that did not exist at startup has no effect until a restart either, so keep optional keys such as the previous receiver secret in the Secret at all times and give them the current value outside a rotation. The kubelet never updates a `subPath` mount. The chart mounts no secret with one, so do not add a `subPath` for a secret in `*.volumeMounts`.
+
+A Secret that another controller writes has its own key names. cert-manager always writes `tls.crt`, `tls.key` and `ca.crt`. Map them with `items`:
+
+```yaml
+config:
+  existingSecretRefs:
+    - name: shop-runtime
+    - name: redis-client
+      items:
+        - key: tls.crt
+          path: SHOP__RATE_LIMIT__REDIS_CREDENTIALS__CERT
+        - key: tls.key
+          path: SHOP__RATE_LIMIT__REDIS_CREDENTIALS__KEY
+        - key: ca.crt
+          path: redis-ca.crt
+```
+
+A `path` that is a full variable name becomes that setting. The loader ignores any other file, and a setting that takes a file name can point at it, such as `config.overrides.RATE_LIMIT__REDIS_CA_FILE: /etc/baukit/secrets/redis-ca.crt`. The kubelet updates mapped files after a renewal like the others. Kubernetes rejects a Deployment that maps two keys to one `path`. Every process of the release that gets secrets mounts the files.
+
+Set `config.secretDelivery: env` while one of these is true:
+
+- An image the environment pins was built with a `baukit-config` that does not read `<PREFIX>_SECRETS_DIR`. It would start without its secrets. Set `env` in the overlay of that environment until it runs the new image.
+- A program in the image reads a key of `config.existingSecretRefs` with `getenv`, or a key lacks the `<PREFIX>__` prefix. The loader ignores files without the prefix. Rename the key and read it through the configuration.
+
+`baukit check security` fails on `secretDelivery: env` until `[security.env-secrets]` in `baukit-check.toml` names the values file and the reason.
+
+Before you drop `env`, also move `secretKeyRef` entries from `api.env`, `worker.env`, `migration.env` and `seed.env` into a Secret that `config.existingSecretRefs` lists.
+
+`serviceAccount.projectedToken` gives the API and the worker a token of the release's ServiceAccount for one service outside the API server, such as an identity provider that accepts it as a client assertion. The token is in `/var/run/secrets/baukit/serviceaccount/token`. `audience` names the service that accepts it and has no default. The kubelet replaces the file before `expirationSeconds` pass, so read it on each use. It needs no `automountToken`, which stays `false`, and the platform policy `disallow-sa-token-automount` admits it. Anyone who copies a token can use it until it expires.
 
 This chart deliberately has no value that accepts secret contents; create encrypted Secret manifests separately with SOPS/age. Process `env` entries are appended after chart-managed entries and should not redefine those names.
 
@@ -70,6 +97,51 @@ Set `redis.enabled=true` to create Redis for application-level rate limiting or 
 Persistence is disabled in both modes: Redis data, Sentinel configuration, and scratch paths use `emptyDir` volumes, with no PVC. HA replication covers individual pod loss, but a full StatefulSet restart resets all rate-limit buckets. This is acceptable only for expendable state.
 
 Kubernetes metadata carries `app.kubernetes.io/part-of` and `baukit.dev/product` for the telemetry `product` identity, plus `app.kubernetes.io/component` and `baukit.dev/process` for `api`, `worker`, `migrate`, `seed`, or the optional `redis` component. The application continues to own OpenTelemetry resource attributes such as `service.name=<product>-<process>` and its build version/commit.
+
+### Rotated database passwords
+
+`backing.postgres.passwordSecretRef.name` names a Secret with the keys `username` and `password`. The process
+reads both as files, so it follows a rotation without a restart. Take the login out of every URL the release
+uses, also out of `backing.postgres.shared.directUrlSecretRef`, because `baukit-config` refuses a URL with a
+login next to it:
+
+```yaml
+backing:
+  postgres:
+    mode: shared
+    passwordSecretRef:
+      name: platform-db-shop-owner
+config:
+  existingSecretRefs:
+    # SHOP__DATABASE__URL: postgres://postgres-cluster-pooler-rw.postgres.svc:5432/shop?sslmode=require
+    - name: shop-runtime
+```
+
+The chart does not care who writes the Secret. On the baukit platform,
+`deploy/platform/components/tenant-database` does. For a managed or self-hosted PostgreSQL, leave `mode` empty,
+admit the server with `networkPolicy`, and let your own tool write the two keys, for example External Secrets
+Operator from your provider's secret store. Such a tool changes the password on the server first and then the
+Secret, and it keeps the old password valid until the pods have the new one. The kubelet takes up to 90 seconds
+to refresh the file, and the process another 15. PostgreSQL keeps one password per role, so switch between two
+roles that take turns. `username` may change with every rotation, and the pod never sees the name of one role
+with the password of the other.
+
+The migration Job then needs `backing.postgres.shared.directUrlSecretRef`. It acts as the role that owns the
+database, so both logins can alter its tables, and a pooler in transaction mode does not keep that setting.
+
+### Client certificate for direct connections
+
+`backing.postgres.shared.clientCertificateSecretRef.name` names a Secret with the keys `username`, `tls.crt` and
+`tls.key`. The worker, the migrations and the seed Job then log in with that certificate and follow a renewal
+without a restart. It needs `directUrlSecretRef`, because PgBouncer does not pass a client certificate on, and
+`config.secretDelivery: files`. The render fails without either. The API keeps the password from
+`passwordSecretRef`, and so does its notification listener, because one process has one database login. On the baukit platform,
+`deploy/platform/components/tenant-database-certificate` keeps the Secret.
+
+While the Secret or one of its keys is missing, the pod stays in `ContainerCreating` and is not ready. The
+volume carries the Secret's name, so the event starts with `MountVolume.SetUp failed for volume
+"baukit-secrets-platform-db-shop-owner"` and lists the missing keys. The pod starts on its
+own once the keys are there.
 
 ## Networking and scraping
 
@@ -121,6 +193,9 @@ Most CNIs can apply the pod-selected CoreDNS rule. K3s installations may enforce
 | `serviceAccount.name` | `""` | ServiceAccount name. Empty uses the release full name; required when `create` is false. |
 | `serviceAccount.annotations` | `{}` | Annotations on the created ServiceAccount. |
 | `serviceAccount.automountToken` | `false` | Mount the service-account token into pods. |
+| `serviceAccount.projectedToken.enabled` | `false` | Mount a token for one external service into the API and worker, at `/var/run/secrets/baukit/serviceaccount/token`. |
+| `serviceAccount.projectedToken.audience` | `""` | The service that accepts the token. Required when enabled. |
+| `serviceAccount.projectedToken.expirationSeconds` | `3600` | Token lifetime, from 600 to 3600. |
 | `topologySpread.maxSkew` / `whenUnsatisfiable` | `1` / `ScheduleAnyway` | Spread on `kubernetes.io/hostname` for every replicated process. `ScheduleAnyway` never blocks scheduling on one node; multi-node overlays set `DoNotSchedule`. There is no switch to turn the spread off. |
 | `revisionHistoryLimit` | `3` | Old ReplicaSets kept per Deployment and StatefulSet; at most 5. |
 | `priorityClassName` | `tenant-standard` | Priority class on every pod. Empty sets none, which `require-priorityclass-production` denies in production tenants. |
@@ -131,11 +206,15 @@ Most CNIs can apply the pod-selected CoreDNS rule. K3s installations may enforce
 | `config.tracesSampler` | `""` | Value for `OTEL_TRACES_SAMPLER`: `always_on`, `always_off`, `traceidratio`, `parentbased_always_on`, `parentbased_always_off` or `parentbased_traceidratio`; omitted when empty. |
 | `config.tracesSamplerArg` | `""` | Value for `OTEL_TRACES_SAMPLER_ARG`, the ratio from 0 to 1 for the ratio samplers; omitted when empty. |
 | `config.overrides` | `{}` | Non-secret config suffix/value map rendered with the `<APP>__` prefix. |
-| `config.secretDelivery` | `env` | `env` passes secrets as environment variables. `files` mounts them and sets `<PREFIX>_SECRETS_DIR`. |
+| `config.secretDelivery` | `files` | `files` mounts secrets and sets `<PREFIX>_SECRETS_DIR`. `env` passes them as environment variables, which a process cannot reload. |
 | `config.existingSecretRefs` | `[]` | Existing Secrets whose keys are full variable names, with required `name` and optional `optional`. |
+| `config.existingSecretRefs[].items` | unset | Maps Secret keys to file names in `/etc/baukit/secrets`, as `key` and `path`. Only the listed keys are mounted. Needs `config.secretDelivery: files`. |
+| `dataKeys.rootKeySecretRef.name` | `""` | Existing Secret with the root key that wraps the data keys in PostgreSQL. Only the API and the worker receive it. Empty disables injection. |
+| `dataKeys.rootKeySecretRef.key` | `current` | Secret key injected as `<APP>__DATA_KEYS__ROOT_KEY`. |
+| `dataKeys.rootKeySecretRef.previousKey` | `""` | Optional second key injected as `<APP>__DATA_KEYS__PREVIOUS_ROOT_KEY`, so a root key change needs no restart. Outside a change it holds the same value as `key`. |
 | `platform.receiverSecretRef.name` | `""` | Existing receiver HMAC Secret. Empty disables injection. With `secretDelivery: env` only the API receives it; with `files` every backend process does. |
 | `platform.receiverSecretRef.key` | `receiver-secret` | Secret key injected as `<APP>__PLATFORM__RECEIVER_SECRET`. |
-| `platform.receiverSecretRef.previousKey` | `""` | Optional previous secret key injected as `<APP>__PLATFORM__PREVIOUS_RECEIVER_SECRET`. |
+| `platform.receiverSecretRef.previousKey` | `""` | Optional second key injected as `<APP>__PLATFORM__PREVIOUS_RECEIVER_SECRET`. Outside a rotation it holds the same value as `key`. |
 
 Every application pod also mounts a sized `emptyDir` at `/tmp`, so libraries that write temp files keep working with a read-only root filesystem. Do not add a `tmp` volume or a `/tmp` mount in values: the render fails, because it would duplicate the chart's own. An `emptyDir` in `*.volumes` without `sizeLimit` fails rendering too.
 
@@ -174,6 +253,7 @@ The pod and container security-context maps can be replaced when an image needs 
 | Value | Default | Description |
 |---|---:|---|
 | `worker.enabled` / `worker.replicas` | `false` / `1` | Enable the optional worker Deployment and set replicas. |
+| `worker.singleInstance` | `false` | Annotate the worker Deployment `baukit.dev/single-instance: "true"` and roll it out with `Recreate`, so a release ends the old pod before it starts the new one. `worker.strategy` does not apply, and more than one replica fails rendering. See [A worker that runs once](#a-worker-that-runs-once). |
 | `worker.image.repository` / `tag` / `digest` / `pullPolicy` | `ghcr.io/example/minimal-worker` / `""` / `""` / `IfNotPresent` | Worker-only image settings. |
 | `worker.command` / `worker.args` | `[]` / `[]` | Optional worker entrypoint and arguments. |
 | `worker.env` | `[]` | Raw worker container environment entries. |
@@ -219,13 +299,31 @@ A budget limits voluntary evictions such as node drains. It does not stop a roll
 
 Migration uses `helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded`, so completed release Jobs do not accumulate while failed Jobs remain inspectable. Seed uses a `post-install,post-upgrade` hook and refuses to render in production unless both seed flags are explicitly true.
 
+### A worker that runs once
+
+Set `worker.singleInstance: true` when two worker pods must not run at the same time, such as a
+scheduler without a lease or the only writer of a volume. The default rollout starts the new pod
+first. `maxSurge: 0` does not fix that: Kubernetes starts the new pod as soon as the old one is
+told to stop, so both run for up to `worker.terminationGracePeriodSeconds`.
+
+`Recreate` waits until the old pods are gone, but
+[only on a rollout](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#recreate-deployment).
+After `kubectl delete pod` or an eviction the replacement starts while the old pod still
+terminates, and a pod on a node that lost its network can keep running beside its replacement. The
+API server also accepts `kubectl scale`, which no policy checks. A worker whose correctness depends
+on running alone therefore also needs a lease or a write that fails for the older pod. The jobs of
+`baukit-jobs` have both: a lease per job, and `complete_lease_in_transaction`, which refuses the
+write of a worker that lost its lease. See
+[Leases and side effects](../../../docs/guide/jobs.md#leases-and-side-effects). A worker that only
+runs such jobs does not need this setting.
+
 ### Redis
 
 | Value | Default | Description |
 |---|---:|---|
 | `redis.enabled` | `false` | Create non-persistent Redis for expendable product state. |
 | `redis.replicas` | `1` | `1` creates a Deployment; odd values `>= 3` create Redis + Sentinel pods in a StatefulSet. `2` and even values fail rendering. |
-| `redis.image.repository` / `tag` / `digest` / `pullPolicy` | `redis` / `8.10.3-alpine` / `sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3` / `IfNotPresent` | Redis image settings; the default pins an exact Redis 8 Alpine patch release by digest, and the rendered image is `redis:8.10.3-alpine@<digest>`. |
+| `redis.image.repository` / `tag` / `digest` / `pullPolicy` | `redis` / `8.12.2-alpine` / `sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2` / `IfNotPresent` | Redis image settings; the default pins an exact Redis 8 Alpine patch release by digest, and the rendered image is `redis:8.12.2-alpine@<digest>`. |
 | `redis.resources.requests.cpu` / `memory` / `ephemeral-storage` | `10m` / `64Mi` / `32Mi` | Redis requests. |
 | `redis.resources.limits.memory` / `ephemeral-storage` | `64Mi` / `128Mi` | Redis limits; memory equals the request and there is no CPU limit. |
 | `redis.terminationGracePeriodSeconds` / `preStopSleepSeconds` | `30` / `5` | Grace period and the `preStop` sleep while Service endpoints drop; the sleep must stay below the grace. |
@@ -267,15 +365,17 @@ Redis uses a fixed image-specific UID/GID security context (`999:1000`), drops a
 | `serviceMonitor.enabled` | `false` | Request capability-gated API/worker ServiceMonitors. |
 | `serviceMonitor.interval` / `scrapeTimeout` | `30s` / `10s` | ServiceMonitor endpoint timing. |
 | `serviceMonitor.labels` | `{}` | Extra labels used by the Prometheus Operator's monitor selector. |
+| `backing.postgres.passwordSecretRef.name` | `""` | Secret with the database login in its keys `username` and `password`, such as the copy that `deploy/platform/components/tenant-database` keeps. Every process gets them as the files `<PREFIX>__DATABASE__CREDENTIALS__USERNAME` and `__PASSWORD` plus `<PREFIX>__DATABASE__CREDENTIALS__METHOD=password`, and follows a rotation without a restart. `<PREFIX>__DATABASE__URL` then carries no user and no password. See "Rotated database passwords". |
 | `backing.postgres.shared.poolerName` | `""` | PgBouncer Pooler the API may reach in shared mode. Empty means `<clusterName>-pooler-rw`. |
-| `backing.postgres.shared.directUrlSecretRef.name` / `key` | `""` / `uri` | Secret holding a URL to `<clusterName>-rw`. When set, the worker, migrate and seed processes read `<PREFIX>__DATABASE__URL` from it and get no egress to the pooler; only the API keeps the pooled URL from `config.existingSecretRefs`. Transaction pooling drops the worker's `statement_timeout` and the pooler's 35 s `query_timeout` cuts longer jobs. Without it the worker's `LISTEN` for enqueue wakeups runs through the pooler, never hears a `NOTIFY`, and the worker falls back to idle polling. |
+| `backing.postgres.shared.directUrlSecretRef.name` / `key` | `""` / `uri` | Secret holding a URL to `<clusterName>-rw`. When set, the worker, migrate and seed processes read `<PREFIX>__DATABASE__URL` from it and get no egress to the pooler; only the API keeps the pooled URL from `config.existingSecretRefs`. Transaction pooling drops the worker's `statement_timeout` and the pooler's 35 s `query_timeout` cuts longer jobs. Without it the worker's `LISTEN` for enqueue wakeups runs through the pooler, never hears a `NOTIFY`, and the worker falls back to idle polling. With it the worker also gets `<PREFIX>__DATABASE__MAX_CONNECTIONS=5`, so two worker pods fit the tenant database during a rollout. A value in `config.overrides` or `worker.env` wins. The chart cannot see a value in a Secret, in `envFrom` or in a file of the image, and its default replaces that one. |
+| `backing.postgres.shared.clientCertificateSecretRef.name` | `""` | Secret with `username`, `tls.crt` and `tls.key`, such as the copy that `deploy/platform/components/tenant-database-certificate` keeps. The worker, migrate and seed processes get `<PREFIX>__DATABASE__CREDENTIALS__METHOD=client_certificate` and the three files instead of the password. See "Client certificate for direct connections". |
 | `canary.enabled` | `false` | Render a Flagger `Canary` for the API Deployment, its three `MetricTemplate`s and no API `HTTPRoute`, which Flagger writes. See "Progressive delivery". |
 | `canary.prometheusAddress` | `""` | Prometheus API the `MetricTemplate`s query. Empty means `http://tenant-metrics-proxy.<namespace>.svc.cluster.local:8080`, which tenant namespaces require. |
 | `canary.progressDeadlineSeconds` | `600` | Flagger's progress deadline for the canary Deployment. |
 | `canary.analysis.interval` / `threshold` / `stepWeight` / `maxWeight` | `1m` / `5` / `10` / `50` | Flagger analysis schedule; `threshold` failed checks roll back. |
 | `canary.metrics.interval` / `maxBurnRate` / `maxErrorPercent` / `maxP95Seconds` | `1m` / `14.4` / `1` / `0.5` | `rate()` window and the gates on the canary's error budget burn, 5xx percentage and p95 latency. The burn rate divides the 5xx share by the budget of `slo.availability.objective`. |
 | `canary.traffic.enabled` | `false` | Run a Flagger loadtester that sends requests to the canary pods. See "Traffic for the analysis". |
-| `canary.traffic.path` | `/.well-known/security.txt` | GET path on the API port. It must answer without a login. |
+| `canary.traffic.path` | `/.well-known/security.txt` | GET path on the API port. It must answer 2xx without a login. |
 | `canary.traffic.requestsPerSecond` | `1` | Requests per second during each check, 1 to 10. |
 | `canary.traffic.image` | `ghcr.io/fluxcd/flagger-loadtester` `0.39.0` by digest | Loadtester image. |
 | `canary.traffic.resources` | 10m CPU, 64Mi memory | Loadtester resources. |
@@ -360,14 +460,19 @@ check. Both send `GET canary.traffic.path` to `<fullname>-api-canary` for one `c
 and answer when that time is over, so the metric checks that follow read a full window. One check
 therefore takes `canary.metrics.interval` or `canary.analysis.interval`, whichever is longer.
 
-The webhooks never decide about the release. They succeed also when the canary answers 5xx or refuses
-the connection, and the error gates then fail on the 5xx or on the missing data. The synthetic requests
+`pre-rollout` passes only when the canary answers every request with a 2xx. Any other status and a
+refused or timed-out connection fail the check, and users get no request to the canary before it
+passes. Flagger repeats it and rolls back after `canary.analysis.threshold` failed checks.
+
+`rollout` never decides about the release. It succeeds also when the canary answers 5xx or refuses the
+connection, and the error gates then fail on the 5xx or on the missing data. The synthetic requests
 count in the error share next to those of users, so a high `requestsPerSecond` hides the 5xx that only
 user requests hit. At the default of one request a second, one 5xx in a window of one minute is above
 `canary.metrics.maxErrorPercent`. Turn the option off once the service has steady traffic.
 
-The path has to exist on the API without a login. Any status outside 5xx counts as a success, also 404.
-The default is the security.txt that a generated backend serves.
+The path has to answer 2xx on the API without a login, and the API's rate limit has to admit
+`requestsPerSecond` from one address: a 404 or a 429 fails `pre-rollout`. The default is the
+security.txt that a generated backend serves.
 
 The loadtester runs commands it receives over HTTP. Its NetworkPolicy admits only the Flagger pods of
 `networkPolicy.flagger` and lets it reach only DNS and the canary API pods, also with
@@ -405,10 +510,14 @@ helm upgrade --install app deploy/chart/baukit-app --set web.enabled=true \
   --set-string web.runtime.OIDC_ISSUER=https://identity.example.com/realms/app
 ```
 
+`--set-string web.runtime.POPUP_SIGN_IN=true` is for an app that signs in through a popup on another
+origin. Pages then send `Cross-Origin-Opener-Policy: same-origin-allow-popups`, and the sign-in
+callback sends none. The frontend guide says what that gives up.
+
 `web.runtime.API_URL` is required, and rendering fails without it. The schema accepts names
 matching `^[A-Z][A-Z0-9_]*$` and non-empty string values. The names the template web app reads are
-`API_URL`, `OIDC_ISSUER`, `LOCAL_OIDC_ISSUER`, `POSTHOG_HOST`, `MEDIA_ORIGIN`, `SUITE_HUB_API_URL`
-and `CLERK_PUBLISHABLE_KEY`; a product adds its own the same way.
+`API_URL`, `OIDC_ISSUER`, `LOCAL_OIDC_ISSUER`, `POSTHOG_HOST`, `MEDIA_ORIGIN`, `SUITE_HUB_API_URL`,
+`POPUP_SIGN_IN` and `CLERK_PUBLISHABLE_KEY`; a product adds its own the same way.
 
 The root filesystem is read-only. The pod gets two `emptyDir` volumes, `/tmp` (`tmpVolume.sizeLimit`)
 for everything the image renders at start and `/var/cache/nginx` (`web.cacheSizeLimit`).
@@ -439,16 +548,16 @@ and KY-R in `docs/assurance-plan.md`):
 - Pods behind a Service sleep in `preStop`, and the grace period covers that sleep plus the drain
   deadline the chart passes as `<PREFIX>__SHUTDOWN__DRAIN_TIMEOUT` (35 s for the API, 40 s for
   the worker by default) plus the shutdown slack after it.
-- Deployments and StatefulSets keep at most 5 revisions and never roll every pod at once. Jobs set
-  `backoffLimit` and `ttlSecondsAfterFinished`.
+- Deployments and StatefulSets keep at most 5 revisions and never roll every pod at once, except a
+  worker with `worker.singleInstance`. Jobs set `backoffLimit` and `ttlSecondsAfterFinished`.
 - One replica is always allowed. A replicated process (more than one replica, or the API HPA with
   `maxReplicas > 1`) always gets a budget and a hostname spread, and an HPA-targeted Deployment
   leaves `replicas` unset.
 
-`config.secretDelivery: files` keeps secrets out of the process environment. The default `env`
+The default `config.secretDelivery: files` keeps secrets out of the process environment. `env`
 breaks that rule as soon as a value names a Secret.
 
-`ci/` holds the values profiles the policy checks render: `replicas-1`, `replicas-3`, `hpa` and
+`ci/` holds the values profiles the policy checks render: `replicas-1`, `replicas-3`, `single-instance`, `hpa` and
 `all-options`. `scripts/test_chart_policy_profiles.py` checks the rules above against the default
 values and every profile.
 
@@ -480,9 +589,10 @@ rate limiting across replicas.
 
 ## Platform receiver secret
 
-`platform.receiverSecretRef.name` optionally mounts a pre-existing receiver Secret
-into the API as `<PREFIX>__PLATFORM__RECEIVER_SECRET`. `key` defaults to
-`receiver-secret`. Set `previousKey` to mount the rotation secret as
-`<PREFIX>__PLATFORM__PREVIOUS_RECEIVER_SECRET`. Workers and migration jobs do not
-receive these references. Keep secret values in the deployment's secret manager.
+`platform.receiverSecretRef.name` optionally names a pre-existing receiver Secret, which the API
+gets as `<PREFIX>__PLATFORM__RECEIVER_SECRET`. `key` defaults to `receiver-secret`. Set
+`previousKey` to a second key, which becomes `<PREFIX>__PLATFORM__PREVIOUS_RECEIVER_SECRET`, and
+keep that key in the Secret at all times. Outside a rotation both keys hold the same value, so the
+process can pick up a later rotation without a restart. With `secretDelivery: files` the worker,
+migration and seed processes get both files too. Keep secret values in the deployment's secret manager.
 See [platform adoption](../../../docs/platform/platform-receiver.md) for hub settings.

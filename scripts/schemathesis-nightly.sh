@@ -2,7 +2,10 @@
 # Fuzzes the generated platform fixture backend with Schemathesis: renders the fixture, builds its
 # api and migrate binaries, starts its compose PostgreSQL, Redis and Keycloak, signs in the test
 # user through the web client's PKCE flow and runs the stateless phases with a fixed seed against
-# the backend's committed openapi.json. Reports land in .ci-gate/contract-fuzz/.
+# the backend's committed openapi.json. scripts/schemathesis/api.toml fuzzes every operation but the
+# account erasure, then scripts/schemathesis/erasure.toml erases the account and
+# fuzzes the operations of the erasure.
+# Reports land in .ci-gate/contract-fuzz/{api,erasure}/.
 set -eu
 
 schemathesis_image=schemathesis/schemathesis:4.35.3-trixie@sha256:ab1a3dcefa20ff1147f6e17a4263ae5c165d201a02f328cc4551e7281f4984e5
@@ -10,6 +13,7 @@ name=platform-fixture
 api_port=8080
 ops_port=9090
 ready_timeout_seconds=120
+hub_url=https://hub.invalid
 
 seed=${BAUKIT_CONTRACT_FUZZ_SEED:-20261208}
 max_examples=${BAUKIT_CONTRACT_FUZZ_EXAMPLES:-25}
@@ -18,9 +22,35 @@ phases=${BAUKIT_CONTRACT_FUZZ_PHASES:-examples,coverage,fuzzing}
 env_prefix=$(printf %s "$name" | tr '[:lower:]-' '[:upper:]_')
 database=$(printf %s "$name" | tr - _)
 
+# No rate limits, because a 429 hides what the operation answers, and hub mode, because
+# only a configured hub mounts the documented /platform/inbound route.
 backend_environment() {
   export "${env_prefix}__DATABASE__URL=postgres://app:app@postgres:5432/$database"
   export "${env_prefix}__RATE_LIMIT__REDIS_URL=redis://redis:6379/"
+  for scope in IDENTITY IP; do
+    export "${env_prefix}__RATE_LIMIT__${scope}__ENABLED=false"
+  done
+  export "${env_prefix}__PLATFORM__HUB_ISSUER=$hub_url"
+  export "${env_prefix}__PLATFORM__JWKS_URL=$hub_url/keys"
+  export "${env_prefix}__PLATFORM__PRODUCT_ID=$database"
+  export "${env_prefix}__PLATFORM__SOURCE_APP=identity_hub"
+  export "${env_prefix}__PLATFORM__RECEIVER_SECRET=contract-fuzz-receiver-secret"
+  export "${env_prefix}__PLATFORM_HUB__TICKET_URL=$hub_url/tickets"
+  export "${env_prefix}__PLATFORM_HUB__SERVICE_TOKEN=contract-fuzz-service-token"
+}
+
+fuzz() {
+  st --config-file "$repo_root/scripts/schemathesis/$1.toml" run "$fixture/backend/openapi.json" \
+    --url "http://localhost:$api_port" \
+    --header "Authorization: Bearer $token" \
+    --phases "$phases" \
+    --checks all \
+    --seed "$seed" \
+    --max-examples "$max_examples" \
+    --workers 2 \
+    --report junit,ndjson \
+    --report-dir "$report_dir/$1" \
+    --output-sanitize true
 }
 
 # Runs inside the Schemathesis container, which shares its network namespace with Keycloak, so
@@ -70,17 +100,10 @@ print(
 )
 PY
 )
-  st run "$fixture/backend/openapi.json" \
-    --url "http://localhost:$api_port" \
-    --header "Authorization: Bearer $token" \
-    --phases "$phases" \
-    --checks all \
-    --seed "$seed" \
-    --max-examples "$max_examples" \
-    --workers 2 \
-    --report junit,ndjson \
-    --report-dir "$report_dir" \
-    --output-sanitize true
+  status=0
+  fuzz api || status=1
+  fuzz erasure || status=1
+  return "$status"
 }
 
 compose_override() {
@@ -120,6 +143,15 @@ services:
 YAML
 }
 
+compose() {
+  docker compose --project-name "$project" --file "$fixture/compose.yaml" --file "$override" "$@"
+}
+
+remove_stack() {
+  compose down --volumes --remove-orphans
+  rm -f "$override"
+}
+
 run() {
   repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
   cd "$repo_root"
@@ -140,10 +172,11 @@ run() {
   override=$(mktemp)
   project=baukit-contract-fuzz-$$
   compose_override >"$override"
-  set -- docker compose --project-name "$project" --file "$fixture/compose.yaml" --file "$override"
-  trap '"$@" down --volumes --remove-orphans; rm -f "$override"' EXIT
-  "$@" up --detach --wait postgres redis keycloak fuzz
-  "$@" exec --no-TTY --env "BAUKIT_CONTRACT_FUZZ_SEED=$seed" \
+  trap remove_stack EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  compose up --detach --wait postgres redis keycloak fuzz
+  compose exec --no-TTY --env "BAUKIT_CONTRACT_FUZZ_SEED=$seed" \
     --env "BAUKIT_CONTRACT_FUZZ_EXAMPLES=$max_examples" --env "BAUKIT_CONTRACT_FUZZ_PHASES=$phases" \
     fuzz sh "$repo_root/scripts/schemathesis-nightly.sh" --inside \
     "$repo_root" "$fixture" "$binaries" "$report_dir"

@@ -48,7 +48,7 @@ EOF
     cat >"$chart/templates/policies.yaml" <<'EOF'
 {{- $skipped := list "HelmRelease" "OCIRepository" }}
 {{- $enforced := list "ValidatingPolicy" "ImageValidatingPolicy" }}
-{{- $known := list "GeneratingPolicy" "PolicyException" }}
+{{- $known := list "GeneratingPolicy" "MutatingPolicy" "PolicyException" }}
 {{- range $doc := regexSplit "(?m)^---[ \\t]*$" (.Files.Get "files/policies.yaml") -1 }}
 {{- $obj := fromYaml $doc }}
 {{- if hasKey $obj "Error" }}{{ fail $obj.Error }}{{ end }}
@@ -138,6 +138,7 @@ wait_for_policies() {
             ValidatingPolicy) resource=validatingpolicies.policies.kyverno.io ;;
             ImageValidatingPolicy) resource=imagevalidatingpolicies.policies.kyverno.io ;;
             GeneratingPolicy) resource=generatingpolicies.policies.kyverno.io ;;
+            MutatingPolicy) resource=mutatingpolicies.policies.kyverno.io ;;
             *) continue ;;
         esac
         kubectl wait --for="jsonpath=$webhook_configured=True" "$resource/$name" \

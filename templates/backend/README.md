@@ -32,7 +32,7 @@ make run
 
 Migrations are never run during API startup. The public API listens on port {{ context.api_host_port }} and private health, readiness, metrics, and build endpoints listen on port {{ context.ops_host_port }} by default.
 
-`routes` in the API crate builds the product routes and `finalize_api` applies the Baukit HTTP layers. The API binary adds {% if context.auth_enabled %}authentication and rate limiting{% else %}any request middleware{% endif %} between the two, so every public response, including {% if context.auth_enabled %}401 and 429 rejections{% else %}middleware rejections{% endif %}, carries CORS headers, a request ID, and `Cache-Control: private, no-store`. Browsers can read `Retry-After` and the `RateLimit-*` headers. A handler that sets its own `Cache-Control` keeps it. The operations listener does not use these layers. Setting `{{ context.app_env }}__OPS__ADMIN_TOKEN` adds `PUT /ops/log-level` to the operations listener, which raises the log filter for named targets until a TTL ends (default 300 s, at most 3600 s); the route has its own IP limit of 10 calls a minute and never exists on the API port. An OpenMetrics scrape of `/metrics` carries `trace_id` exemplars on the duration histograms.
+`routes` in the API crate builds the product routes and `finalize_api` applies the Baukit HTTP layers. The API binary adds {% if context.auth_enabled %}authentication and rate limiting{% else %}any request middleware{% endif %} between the two, so every public response, including {% if context.auth_enabled %}401 and 429 rejections{% else %}middleware rejections{% endif %}, carries CORS headers, a request ID, and `Cache-Control: private, no-store`. Browsers can read `Retry-After` and the `RateLimit-*` headers. A handler that sets its own `Cache-Control` keeps it. The operations listener does not use these layers. Setting `{{ context.app_env }}__OPS__ADMIN_TOKEN` adds `PUT /ops/log-level` to the operations listener, which raises the log filter for named targets until a TTL ends (default 300 s, at most 3600 s); the route has its own IP limit of 10 calls a minute and never exists on the API port. When `{{ context.app_env }}_SECRETS_DIR` names a directory, as in the deployed pods, the token comes from the file `{{ context.app_env }}__OPS__ADMIN_TOKEN` in it. The process reads the directory again every 10 seconds, so a changed token works without a restart and the old one stops working. Each `LiveSecret` field of the configuration reloads this way, including the database{% if context.auth_enabled %} and Redis logins and OAuth client secrets. Key rings still need a restart{% else %} login{% endif %}. An OpenMetrics scrape of `/metrics` carries `trace_id` exemplars on the duration histograms.
 
 `backend/Dockerfile` has separate `api`, `migrate`{% if context.worker %}, and
 `worker`{% endif %} runtime targets. Build each process from the backend context,
@@ -92,6 +92,7 @@ python3 scripts/pkce-login.py \
 {% if context.mobile %}For the mobile client, also pass `--redirect-uri {{ context.app_name }}://{{ context.mobile_redirect_path }}`. {% endif %}The helper's client ID is always explicit so product smoke tests cannot silently use another product's client.
 {% else %}This realm has no public PKCE client. Add a product-owned public client before using `scripts/pkce-login.py`; its `--client-id` argument is mandatory so smoke tests cannot silently use another product's client.
 {% endif %}
+The ignored `local_realm` test imports `keycloak/realm.json` into a disposable Keycloak and deletes the `test` user through the backend's service account. Run it after a Keycloak upgrade or a realm change.
 {% endif %}{% if context.auth_clerk or context.auth_workos %}
 Every generated API route requires a bearer token. Production verifies {{ "Clerk session tokens" if context.auth_clerk else "WorkOS AuthKit access tokens" }}. Locally, `make dev` starts Keycloak and Redis and reconciles a realm whose clients issue tokens with the same claim names, and `config/local.toml` points the same {{ "`ClerkVerifier`" if context.auth_clerk else "`WorkOsVerifier`" }} at that realm's issuer and JWKS. [Authentication provider setup](docs/auth-providers.md#local-development) lists the mappers. Sign in as `test` / `development-password` through the `{{ context.app_name }}-local` PKCE client:
 
@@ -124,9 +125,11 @@ needs a private Git dependency but its SSH agent is missing, unusable, or has no
 loaded identity. Set `BAUKIT_PREBUILT_IMAGES=true` only when the required images
 already exist and no build will fetch private dependencies. If the web product
 adds Playwright, the same script checks, installs, and runs a supplied command
-with browsers under the repository-local
-`web/.playwright-browsers` cache (for example,
+with browsers under `~/.cache/ms-playwright`, where Playwright on Linux and the
+strict gate look too (for example,
 `sh scripts/preflight.sh -- corepack pnpm --dir web exec playwright test`).
+`PLAYWRIGHT_BROWSERS_PATH` selects another directory. The scripts read a relative
+path from the repository root.
 
 `.github/workflows/ci.yml` runs every generated backend{% if context.web %}, web{% endif %}{% if context.mobile %}, and mobile{% endif %} gate, including ignored Docker-backed Rust tests. `deploy/values.yaml` is the product-owned input for the shared `baukit-app` Helm chart. Matching backend workflow notes are installed for both Codex and Claude discovery paths.
 
@@ -196,7 +199,7 @@ Ordinary requests from fenced subjects return 401 `profile_erased`. Status
 lookup and DELETE replay remain available to the original token's subject.
 Subject resolution checks the fence in the profile-insert transaction.
 
-Configure the deletion API credential and a stable erasure hash key as described
+Configure the deletion API credential and the root key of the data keys as described
 in [authentication provider setup](docs/auth-providers.md). The selected provider's
 adapter deletes the identity after the product transaction commits. A provider
 404 completes deletion; 5xx and 429 responses use the durable retry worker.

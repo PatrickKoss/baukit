@@ -6,8 +6,12 @@ use axum::{Router, http::Method};
 {% if context.auth_enabled %}use baukit_auth::{AuthState, IdentityVerifier, ProviderVerifier};
 {% endif %}use baukit_config::{% if context.auth_enabled %}{BaukitConfig, Environment}{% else %}BaukitConfig{% endif %};
 use baukit_core::{clock::SystemClock, rng::OsSecretRng};
-use baukit_http::{CLIENT_TELEMETRY_ROUTE, ClientTelemetryOptions, client_telemetry_router};
-{% if context.auth_enabled %}use baukit_ratelimit::{RateLimitOptions, RedisRateLimitStore, SharedRateLimitStore};
+{% if context.auth_enabled %}use baukit_http::{
+    CLIENT_TELEMETRY_ROUTE, ClientTelemetryOptions, HttpOptions, HttpOptionsError,
+    client_telemetry_router,
+};
+{% else %}use baukit_http::{CLIENT_TELEMETRY_ROUTE, ClientTelemetryOptions, client_telemetry_router};
+{% endif %}{% if context.auth_enabled %}use baukit_ratelimit::{RateLimitOptions, RedisRateLimitStore, SharedRateLimitStore};
 {% else %}use baukit_ratelimit::{InMemoryRateLimitStore, RateLimitOptions, SharedRateLimitStore};
 {% endif %}{% if context.auth_enabled or context.platform %}use sqlx::PgPool;
 {% endif %}
@@ -22,7 +26,9 @@ use {{ context.app_crate }}_postgres::PostgresItemRepository;
 use {{ context.app_crate }}_postgres::PostgresUserRepository;
 {% endif %}
 {% if context.auth_enabled %}use crate::IdentityDeleter;
-use crate::{BrowserSessionDependencies, browser_session_router, protect_routes};
+use crate::{
+    BrowserSessionDependencies, BrowserSessionKeys, browser_session_router, protect_routes,
+};
 {% endif %}{% if not context.auth_enabled and not context.platform %}use crate::ItemStore;
 {% endif %}use crate::{
     ProductConfig, RateLimits, SECURITY_TXT_ROUTE, feature_flags, rate_limited, security_txt_router,
@@ -74,7 +80,8 @@ fn client_telemetry() -> Router {
 pub struct ApiDependencies<P: ApiPorts{% if context.auth_enabled %}, V = ProviderVerifier{% endif %}> {
 {% if context.auth_enabled or context.platform %}    pub pool: PgPool,
 {% endif %}    pub item_service: ApiItemService<P>,
-{% if context.auth_enabled %}    pub api_state: ApiState<P>,
+{% if context.auth_enabled %}    pub session_keys: BrowserSessionKeys,
+    pub api_state: ApiState<P>,
     pub auth: AuthState<V>,
 {% endif %}{% if context.mcp %}    pub verifier: Arc<ProviderVerifier>,
 {% endif %}    /// Replaces the configured rate-limit store. Tests pass an in-memory store here.
@@ -116,10 +123,7 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
             store,
             options: rate_limit_options.clone(),
         });
-    let mut http = http_options(&config.http, config.environment)?;
-    if config.environment != Environment::Local {
-        http = http.with_hsts(HSTS_MAX_AGE);
-    }
+    let mut http = public_http_options(config)?;
     let mut late = Vec::new();
     let mut late_routes = vec![
         (Method::GET, SECURITY_TXT_ROUTE),
@@ -127,18 +131,8 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
     ];
     if config.product.auth.browser_session.enabled {
         http.allow_credentials = true;
-        let dependencies = BrowserSessionDependencies {
-            issuer: &config.product.auth.issuer,
-            http: &http,
-            pool: deps.pool.clone(),
-            rate_limit: &rate_limit_options,
-            rate_limit_store: redis,
-            environment: config.environment,
-            startup_budget: config.startup.budget,
-        };
-        if let Some(router) =
-            browser_session_router(&config.product.auth.browser_session, dependencies).await?
-        {
+        let sessions = session_router(config, deps, &http, &rate_limit_options, redis).await?;
+        if let Some(router) = sessions {
             late.push(router);
             late_routes.extend(BROWSER_SESSION_ROUTES.map(|path| (Method::POST, path)));
         }
@@ -163,15 +157,14 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
         deps.auth.clone(),
         limits.as_ref(),
     )?);
-{% endif %}{% if context.mcp %}    // baukit_mcp limits verified callers itself; the IP limiter covers requests with invalid tokens.
-    let mcp_store = mcp_store(config, limits.as_ref())?;
-    let item_reads = Arc::new(deps.item_service.clone());
+{% endif %}{% if context.mcp %}    let item_reads = Arc::new(deps.item_service.clone());
     let mcp_services = {{ context.app_crate }}_mcp::services(item_reads);
+    // baukit_mcp limits verified callers itself; the IP limiter covers requests with invalid tokens.
     let mcp = baukit_mcp::router(
         config.product.mcp.clone(),
         mcp_caller_verifier(config, &deps.verifier).await?,
         mcp_services,
-        mcp_store,
+        mcp_store(config, limits.as_ref())?,
         mcp_policy(&config.product.auth, &config.product.mcp)?,
     )
     .await?;
@@ -191,6 +184,36 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
         router: finalize_with_options(api, http),
         late_routes,
     })
+}
+
+async fn session_router<P: ApiPorts, V: IdentityVerifier>(
+    config: &BaukitConfig<ProductConfig>,
+    deps: &ApiDependencies<P, V>,
+    http: &HttpOptions,
+    rate_limit: &RateLimitOptions,
+    rate_limit_store: Option<RedisRateLimitStore>,
+) -> Result<Option<Router>, Box<dyn Error>> {
+    let dependencies = BrowserSessionDependencies {
+        issuer: &config.product.auth.issuer,
+        http,
+        pool: deps.pool.clone(),
+        keys: deps.session_keys.clone(),
+        rate_limit,
+        rate_limit_store,
+        environment: config.environment,
+        startup_budget: config.startup.budget,
+    };
+    browser_session_router(&config.product.auth.browser_session, dependencies).await
+}
+
+fn public_http_options(
+    config: &BaukitConfig<ProductConfig>,
+) -> Result<HttpOptions, HttpOptionsError> {
+    let options = http_options(&config.http, config.environment)?;
+    if config.environment == Environment::Local {
+        return Ok(options);
+    }
+    Ok(options.with_hsts(HSTS_MAX_AGE))
 }
 {% if context.mcp %}
 fn mcp_store(

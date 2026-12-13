@@ -43,13 +43,11 @@ def env(container: dict) -> dict[str, object]:
     return {e["name"]: e.get("value", e.get("valueFrom")) for e in container["env"]}
 
 
-FILES = "config.secretDelivery=files"
 SECRETS_DIR = "/etc/baukit/secrets"
 
 
 class SecretFilesTest(unittest.TestCase):
     SETTINGS = (
-        FILES,
         "config.existingSecretRefs[0].name=runtime",
         "config.existingSecretRefs[1].name=extra",
         "config.existingSecretRefs[1].optional=true",
@@ -59,8 +57,9 @@ class SecretFilesTest(unittest.TestCase):
     )
 
     @staticmethod
-    def mapped(secret: str, key: str, name: str) -> dict:
-        return {"name": secret, "items": [{"key": key, "path": f"MINIMAL_API__{name}"}]}
+    def mapped(secret: str, **paths: str) -> dict:
+        items = [{"key": key, "path": f"MINIMAL_API__{name}"} for key, name in paths.items()]
+        return {"name": secret, "items": items}
 
     def test_every_process_mounts_its_secrets_and_gets_none_through_env(self) -> None:
         found = pods(*self.SETTINGS)
@@ -80,30 +79,79 @@ class SecretFilesTest(unittest.TestCase):
                     [
                         {"name": "runtime"},
                         {"name": "extra", "optional": True},
-                        self.mapped("env-test-postgres-app", "uri", "DATABASE__URL"),
-                        self.mapped("receiver", "receiver-secret", "PLATFORM__RECEIVER_SECRET"),
-                        self.mapped("receiver", "old", "PLATFORM__PREVIOUS_RECEIVER_SECRET"),
+                        self.mapped("env-test-postgres-app", uri="DATABASE__URL"),
+                        self.mapped(
+                            "receiver",
+                            **{"receiver-secret": "PLATFORM__RECEIVER_SECRET"},
+                            old="PLATFORM__PREVIOUS_RECEIVER_SECRET",
+                        ),
                     ],
                 )
 
-    def test_only_the_api_mounts_the_session_keyring(self) -> None:
-        found = pods(
-            FILES,
-            "browserSession.enabled=true",
-            "browserSession.allowedOrigins={https://a.example}",
-            "browserSession.redirectUris={https://a.example/}",
-            "browserSession.publicApiOrigin=https://api.example",
-            "browserSession.credentialKeysSecretRef.name=session",
-        )
-        keyring = self.mapped("session", "keys", "AUTH__BROWSER_SESSION__CREDENTIAL_KEYS")
-        self.assertEqual(secret_sources(found["api"]), [keyring])
-        self.assertEqual(secret_sources(found["worker"]), [])
+    def test_only_the_api_and_the_worker_mount_the_root_key_of_the_data_keys(self) -> None:
+        current = {"current": "DATA_KEYS__ROOT_KEY"}
+        previous = {"old": "DATA_KEYS__PREVIOUS_ROOT_KEY"}
+        name = "dataKeys.rootKeySecretRef.name=data-keys"
+        for settings, want in [
+            ([name], self.mapped("data-keys", **current)),
+            (
+                [name, "dataKeys.rootKeySecretRef.previousKey=old"],
+                self.mapped("data-keys", **current, **previous),
+            ),
+        ]:
+            for process, spec in pods(*settings).items():
+                with self.subTest(process=process, settings=settings):
+                    expected = [want] if process in {"api", "worker"} else []
+                    self.assertEqual(secret_sources(spec), expected)
 
     def test_a_process_without_secrets_mounts_nothing(self) -> None:
-        for process, spec in pods(FILES).items():
+        for process, spec in pods().items():
             with self.subTest(process=process):
                 self.assertEqual([v["name"] for v in spec["volumes"]], ["tmp"])
                 self.assertNotIn("MINIMAL_API_SECRETS_DIR", env(own(spec, process)))
+
+    CLIENT_CERTIFICATE = (
+        "config.existingSecretRefs[0].name=runtime",
+        "config.existingSecretRefs[1].name=redis-client",
+        "config.existingSecretRefs[1].items[0].key=tls\\.crt",
+        "config.existingSecretRefs[1].items[0].path=MINIMAL_API__LOGIN__CERT",
+        "config.existingSecretRefs[1].items[1].key=ca\\.crt",
+        "config.existingSecretRefs[1].items[1].path=redis-ca.crt",
+    )
+
+    def test_items_map_secret_keys_to_file_names_in_every_process(self) -> None:
+        found = pods(*self.CLIENT_CERTIFICATE)
+        self.assertEqual(set(found), {"api", "worker", "migrate", "seed"})
+        for process, spec in found.items():
+            with self.subTest(process=process):
+                self.assertEqual(
+                    secret_sources(spec),
+                    [
+                        {"name": "runtime"},
+                        {
+                            "name": "redis-client",
+                            "items": [
+                                {"key": "tls.crt", "path": "MINIMAL_API__LOGIN__CERT"},
+                                {"key": "ca.crt", "path": "redis-ca.crt"},
+                            ],
+                        },
+                    ],
+                )
+
+    def test_items_fail_with_env_delivery(self) -> None:
+        with self.assertRaisesRegex(AssertionError, "redis-client has items"):
+            pods(*self.CLIENT_CERTIFICATE, "config.secretDelivery=env")
+
+    def test_the_schema_refuses_incomplete_items_and_paths_outside_the_directory(self) -> None:
+        entry = "config.existingSecretRefs[0]"
+        for item in (
+            ("items[0].key=tls\\.crt",),
+            ("items[0].key=tls\\.crt", "items[0].path=../escape"),
+            ("items[0].key=tls\\.crt", "items[0].path=nested/file"),
+            ("items[0].key=tls\\.crt", "items[0].path=a", "items[0].mode=420"),
+        ):
+            with self.subTest(item=item), self.assertRaisesRegex(AssertionError, "schema"):
+                pods(f"{entry}.name=redis-client", *(f"{entry}.{part}" for part in item))
 
     def test_an_unknown_delivery_fails(self) -> None:
         with self.assertRaises(AssertionError):
@@ -138,8 +186,9 @@ class EnvContractTest(unittest.TestCase):
         for job in ["migrate", "seed"]:
             self.assertNotIn("MINIMAL_API__OPS__PORT", env(found[job]))
 
-    def test_secrets_arrive_only_as_references(self) -> None:
+    def test_env_delivery_passes_secrets_only_as_references(self) -> None:
         found = containers(
+            "config.secretDelivery=env",
             "config.existingSecretRefs[0].name=runtime",
             "platform.receiverSecretRef.name=receiver",
         )

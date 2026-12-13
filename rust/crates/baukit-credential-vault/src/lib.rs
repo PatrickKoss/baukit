@@ -25,6 +25,10 @@
 //! a random record id and the full field list as well, so a record opens with
 //! all its fields or not at all. Both formats stay readable.
 //!
+//! [`CredentialCipher::seal_record_for`] and
+//! [`CredentialCipher::open_record_for`] bind the owner too. A change of the
+//! owner in the table then makes the record unreadable.
+//!
 //! Plaintext lives in [`CredentialSecrets`], which zeroizes every value on drop
 //! and implements neither `Debug` nor `Display`.
 //!
@@ -58,12 +62,19 @@
 //! [`CredentialVaultConfig`] reads the keyring from
 //! `<APP>__CREDENTIAL_VAULT__KEYRING`. The README documents the string format
 //! and the rotation procedure.
+//!
+//! # Keys that rotate on their own
+//!
+//! With the `managed-keys` feature, the `managed` module keeps the keys of a ring in PostgreSQL,
+//! wrapped by a root key, and rotates them without a deploy.
 
 #![deny(missing_docs)]
 
 mod cipher;
 mod config;
 mod error;
+#[cfg(feature = "managed-keys")]
+pub mod managed;
 mod metrics;
 mod model;
 mod port;

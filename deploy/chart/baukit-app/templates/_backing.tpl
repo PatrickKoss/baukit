@@ -7,6 +7,43 @@
 {{- $mode -}}
 {{- end }}
 
+{{/* Secret with the database login; empty means the URL carries it. */}}
+{{- define "baukit-app.postgresPasswordSecret" -}}
+{{- with .Values.backing.postgres.passwordSecretRef.name -}}
+{{- if eq (include "baukit-app.postgresMode" $) "dedicated" -}}
+{{- fail "backing.postgres.passwordSecretRef needs mode shared or empty: a dedicated cluster's URL carries its login" -}}
+{{- end -}}
+{{- if not (include "baukit-app.secretFiles" $) -}}
+{{- fail "backing.postgres.passwordSecretRef needs config.secretDelivery files: a process never sees a rotated env variable" -}}
+{{- end -}}
+{{- . -}}
+{{- end -}}
+{{- end }}
+
+{{/* Secret with the client certificate of the direct processes; empty means they log in like the API. */}}
+{{- define "baukit-app.postgresCertificateSecret" -}}
+{{- with .Values.backing.postgres.shared.clientCertificateSecretRef.name -}}
+{{- if not (and (eq (include "baukit-app.postgresMode" $) "shared") $.Values.backing.postgres.shared.directUrlSecretRef.name) -}}
+{{- fail "backing.postgres.shared.clientCertificateSecretRef needs mode shared and directUrlSecretRef: PgBouncer cannot pass a client certificate on" -}}
+{{- end -}}
+{{- if not (include "baukit-app.secretFiles" $) -}}
+{{- fail "backing.postgres.shared.clientCertificateSecretRef needs config.secretDelivery files: a process never sees a renewed env variable" -}}
+{{- end -}}
+{{- . -}}
+{{- end -}}
+{{- end }}
+
+{{/* Database login of a process as method and secret; empty means the URL carries it: (dict "root" $ "process" <name>). */}}
+{{- define "baukit-app.postgresLogin" -}}
+{{- $certificate := include "baukit-app.postgresCertificateSecret" .root -}}
+{{- $password := include "baukit-app.postgresPasswordSecret" .root -}}
+{{- if and $certificate (include "baukit-app.postgresDirect" .) -}}
+{{- dict "method" "client_certificate" "secret" $certificate | toYaml -}}
+{{- else if $password -}}
+{{- dict "method" "password" "secret" $password | toYaml -}}
+{{- end -}}
+{{- end }}
+
 {{/* Validated backing.redis.mode; empty means the values wire Redis. */}}
 {{- define "baukit-app.redisMode" -}}
 {{- $mode := toString .Values.backing.redis.mode -}}
@@ -32,6 +69,9 @@
 {{- if and (eq (include "baukit-app.postgresMode" $root) "shared") $root.Values.backing.postgres.shared.directUrlSecretRef.name (ne .process "api") }}true{{ end -}}
 {{- end }}
 
+{{/* Pool of a worker with a direct connection. deploy/platform/postgres-cluster/README.md "Connection budget" has the sum. */}}
+{{- define "baukit-app.directWorkerPool" -}}5{{- end }}
+
 {{- define "baukit-app.postgresClusterName" -}}
 {{- default (printf "%s-postgres" .Release.Name) .Values.backing.postgres.dedicated.clusterName | trunc 50 | trimSuffix "-" -}}
 {{- end }}
@@ -56,6 +96,10 @@
 {{- if and (include "baukit-app.redisClient" .) (eq (include "baukit-app.redisMode" $root) "dedicated") }}
 - name: {{ printf "%s__RATE_LIMIT__REDIS_URL" $prefix }}
   value: {{ include "baukit-app.redisUrl" $root | quote }}
+{{- end }}
+{{- with include "baukit-app.postgresLogin" . | fromYaml }}
+- name: {{ printf "%s__DATABASE__CREDENTIALS__METHOD" $prefix }}
+  value: {{ .method }}
 {{- end }}
 {{- if include "baukit-app.flagsClient" . }}
 - name: {{ printf "%s__FLAGS__OFREP_URL" $prefix }}

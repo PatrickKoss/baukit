@@ -137,6 +137,38 @@ async fn serve(router: Router) -> Result<SecurityTarget, Box<dyn Error>> {
 }
 
 #[tokio::test]
+async fn each_path_gets_its_own_value_for_a_shared_parameter_name() -> Result<(), Box<dyn Error>> {
+    let only = |known: &'static str| {
+        get(move |Path(id): Path<String>| async move {
+            if id == known {
+                StatusCode::OK
+            } else {
+                StatusCode::NOT_FOUND
+            }
+        })
+    };
+    let router = Router::new()
+        .route("/runs/{id}", only("run-1"))
+        .route("/lists/{id}", only("list-1"))
+        .route("/notes/{id}", only("note-1"));
+    let fixtures = OperationFixtures::new()
+        .path_value("id", "note-1")
+        .path_value_for("/runs/{id}", "id", "run-1")
+        .path_value_for("/lists/{id}", "id", "list-1");
+    let failure = check_cross_tenant_denied(
+        &document(&["/runs/{id}", "/lists/{id}", "/notes/{id}"]),
+        &SecurityTarget::router(router),
+        &fixtures,
+        &CrossTenantCase::new(BOB),
+    )
+    .await
+    .err()
+    .ok_or("every resource exists and has no owner check")?;
+    assert_eq!(failure.violations().len(), 3, "{failure}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn owner_scoped_routes_pass_in_process_and_over_http() -> Result<(), Box<dyn Error>> {
     let issuer = MockOidcServer::start().await?;
     let router = app(&issuer).await?;

@@ -934,6 +934,7 @@ except BlockingIOError: print(1)' "{root}/locks/docker-network.lock")" >> "{trac
                 "--log-dir",
                 str(root / "logs"),
             ],
+            cwd=root,
             capture_output=True,
             text=True,
             check=False,

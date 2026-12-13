@@ -48,6 +48,11 @@ Product fields flatten into the top level of the document, next to the standard 
 `database`, `rate_limit`, `telemetry`, and `shutdown` sections. `database` is `Option`, so a
 service with no database omits the section instead of configuring one it never opens.
 
+`database.url` carries the login unless `database.credentials` sets one. Its `method` is `url`,
+`password` with `username` and `password`, or `client_certificate` with `username`, `cert` and `key`
+as PEM text. With the last two, validation refuses a URL that also has a user or password. All of
+these are `LiveSecret`.
+
 The `database` section also carries PostgreSQL session timeouts and pool lifetimes, all in integer
 seconds: `statement_timeout` (29), `lock_timeout` (5), `idle_in_transaction_session_timeout` (60),
 `max_lifetime` (1800) and `idle_timeout` (600). Each must be non-zero, and validation rejects a
@@ -94,6 +99,46 @@ Durations in the standard sections deserialize from integer seconds.
 `http.hsts_max_age` (seconds) sets the `Strict-Transport-Security` max-age. Omitted, it is off in
 `local` and one year elsewhere; `0` turns it off.
 
+## Settings that relax a check
+
+Name a setting that turns a check off `allow_...`. The loader refuses to start in staging and
+production while such a product setting is true, at any nesting level, and names it in the error:
+
+```text
+product.suite.allow_loopback: must not be true outside local, unless `allow_outside_local` gives a reason
+```
+
+If the product needs one there, register it with the reason:
+
+```rust
+use baukit_config::{ConfigLoader, Environment};
+
+let loader = ConfigLoader::new("myapp", Environment::Production)?.allow_outside_local(
+    "auth.allow_missing_azp",
+    "the native app sends no Origin, so the provider leaves azp out of its tokens",
+);
+# Ok::<(), baukit_config::LoadError>(())
+```
+
+## Test the configuration
+
+The `test-support` feature has two checks. Enable it under `[dev-dependencies]` only.
+
+`effective_config::<ProductConfig>(config_loader)` returns the configuration that the process runs
+with as two texts. `settings` has one `path = value` line per setting in local. `changes` lists what
+differs in staging and production. It also says what each section changes when it is present but
+empty, because such a section takes the defaults of its own type and can lose the ones your product
+sets. Compare both with snapshots, and a changed default shows up in review. The text comes from `Debug`, so
+every `Secret` and `LiveSecret` prints `[redacted]`.
+
+`EnvironmentKeys::new(loader).check::<ProductConfig>()` sets every key through its environment
+variable and fails unless it reads back as the same value from a file. It derives the keys from the
+config types. `.sample(path, json)` supplies a value where the type accepts only certain ones, and
+`.exempt(path, reason)` leaves a key out. A sample or an exemption that names no key fails.
+`environment` is left out, since the process chooses it before it loads the rest.
+
+Neither check reads the `.env` file, the variables or the secrets directory of the machine it runs on.
+
 ## Secrets
 
 Wrap a secret in `Secret<T>`. Its `Debug` and `Display` both print `[redacted]`, and the inner value
@@ -111,9 +156,86 @@ Reading the value is spelled `expose` on purpose. `secret.expose()` is greppable
 `secret.get()` or a `Deref` would not be. The point is that revealing a secret has to be a visible
 choice in the diff rather than something a `{:?}` in a log line does by accident.
 
+## Secrets that change without a restart
+
+Give a field the type `LiveSecret` and load the configuration with `load_reloadable`. The field then
+follows its file in the secrets directory.
+
+```rust,no_run
+use baukit_config::{
+    BaukitConfig, ConfigLoader, Environment, LiveSecret, PollOutcome, Validate, ValidationErrors,
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+struct ProductConfig {
+    #[serde(skip_serializing)]
+    api_key: Option<LiveSecret>,
+}
+
+impl Validate for ProductConfig {
+    fn validate(&self) -> Result<(), ValidationErrors> {
+        Ok(())
+    }
+}
+
+let (config, reloader): (BaukitConfig<ProductConfig>, _) =
+    ConfigLoader::new("myapp", Environment::Production)?.load_reloadable()?;
+
+match reloader.poll() {
+    PollOutcome::Unchanged => {}
+    PollOutcome::Changed(files) => println!("now using new values from {files:?}"),
+    PollOutcome::Rejected(reason) => println!("kept the old values: {reason}"),
+}
+if let Some(api_key) = &config.product.api_key {
+    let version = api_key.current();
+    let (_value, _generation) = (version.expose(), version.generation());
+}
+# Ok::<(), baukit_config::LoadError>(())
+```
+
+Call `current()` each time you send the secret. An adapter that keeps connections open compares
+`generation()` with the one it connected with. `reread()` polls at once, for a caller whose secret was
+just refused.
+
+Only `LiveSecret` fields reload. A value from the environment, the local file or a default never
+changes, and neither does a plain `Secret` or any other setting. `load` returns `LiveSecret` fields
+that never change.
+
+A poll checks the new secrets like startup does, together with the settings that startup read. If a
+file is missing, unreadable or blank, or validation fails, every secret keeps its old value and
+`poll` returns `Rejected`. The reason names the file or the field and never contains a value, so it
+leaves out the message of a product's own check. At startup the same problems stop the process, and
+there the message of the check is shown.
+
+A file that did not exist at startup has no effect until a restart, and deleting a live file is
+rejected. For a secret that is only sometimes needed, such as the previous value of a webhook secret,
+always mount the file and give it the current value while no rotation runs.
+
+Read secrets that belong together through a `LiveSecretGroup`. Two separate `current()` calls can
+fall on both sides of a reload.
+
+```rust
+use baukit_config::{LiveSecret, LiveSecretGroup, Secret};
+
+let username = LiveSecret::fixed(Secret::new("app".to_owned()));
+let password = LiveSecret::fixed(Secret::new("s3cr3t".to_owned()));
+let login = LiveSecretGroup::new([username, password])?;
+
+let current = login.current();
+let [_username, _password] = current.expose();
+let _generation = current.generation();
+# Ok::<(), baukit_config::SecretGroupError>(())
+```
+
+With a Kubernetes volume, a poll reads all files from one version of the volume. In a directory of
+plain files, such as on a development machine, it reads each file on its own. Replace such a file by
+renaming a finished one over it, and expect that a poll can see one file of a pair before the other.
+
 ## Scope
 
-The crate does not fetch from a secret manager, watch for changes, or reload at runtime. Configuration
-is read once at startup and stays fixed for the life of the process, which is what makes it safe to
-validate once. Environment and log-format vocabulary comes from `baukit-core` and is re-exported here,
-so configuration and telemetry cannot disagree about what `production` means.
+The crate does not fetch from a secret manager, and it starts no thread or timer. The process decides
+when to call `poll`, which does blocking file I/O. Environment and log-format vocabulary comes from
+`baukit-core` and is re-exported here, so configuration and telemetry cannot disagree about what
+`production` means.

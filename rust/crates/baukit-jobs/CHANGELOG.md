@@ -4,6 +4,14 @@ All notable changes to `baukit-jobs` are documented here.
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-13
+
+- Breaking: `WorkerConfig::default().concurrency` is 4, down from 5. Five handlers that each held a connection left the runner none of a pool of 5, so it could not renew the leases, and the jobs ran again. Keep the concurrency below the pool size, and one lower still when the enqueue listener shares the pool.
+- Fix: an error text with a NUL character no longer keeps a failed job running. PostgreSQL cannot store the character, so recording the failure failed and the job stayed leased until the lease expired. The store writes U+FFFD in its place.
+- Fix: a claim that commits after `WorkerConfig::store_call_timeout` is no longer lost. The runner used to drop it, so the job stayed leased with no handler until the lease expired, and a job on its last attempt failed without a run. The runner now keeps the timed-out claim as its only one and runs the job once the claim commits. If less than a third of the lease is left, it releases the job with its attempt.
+- Fix: a claim in flight at shutdown no longer delays the cancellation of running attempts until the drain budget is spent.
+- Fix: a worker whose clock is behind the enqueuing pod's no longer fails `CHECK (updated_at >= created_at)` when it claims a recurring slot or cancels a fresh job. Every write to `job_outbox` sets `updated_at` to the later of its own time and `created_at`. `MemoryJobStore` does the same.
+
 ## [0.44.0] - 2026-12-12
 
 - Upgrade note, since 0.43.0: the runner's future carries the clock type, so a `JobHandler` with deeply nested futures can fail to compile in a test binary with `queries overflow the depth limit`. `cargo clippy` does not report it. Box the handler's inner future as [the job guide](../../../docs/guide/jobs.md#write-the-handler) shows.

@@ -6,7 +6,7 @@
 //! filter, and the configured filter comes back once `ttlSeconds` (default 300, at most 3600) have
 //! passed or when the next `PUT` replaces the override. Every request needs
 //! `Authorization: Bearer <token>` matching the operations admin token; a missing or wrong token
-//! gets `401`. Bodies above [`MAX_BODY_BYTES`] get `413`. Merge the router into the
+//! gets `401`. The route reads the token on every request, so a reload replaces it. Bodies above [`MAX_BODY_BYTES`] get `413`. Merge the router into the
 //! [`OpsRouter`](crate::OpsRouter) output behind a rate limiter, never into the public router.
 //!
 //! [`audited_log_level_router`] also records a `config_changed` audit event with key
@@ -14,15 +14,14 @@
 //! changes. When recording fails, the filter stays as it was and the route answers `503`.
 //!
 //! ```no_run
-//! # fn compose(ops: axum::Router, telemetry: &baukit_telemetry::Telemetry, token: baukit_config::Secret<String>) -> axum::Router {
+//! # fn compose(ops: axum::Router, telemetry: &baukit_telemetry::Telemetry, token: baukit_config::LiveSecret) -> axum::Router {
 //! use baukit_ops::log_level::log_level_router;
 //!
 //! ops.merge(log_level_router(telemetry.log_level().clone(), token))
 //! # }
 //! ```
 
-use baukit_core::clock::{Clock as _, SystemClock};
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
 use axum::{
     Json, Router,
@@ -31,27 +30,27 @@ use axum::{
     response::{IntoResponse, Response},
     routing::put,
 };
-use baukit_audit::{AuditAction, AuditEvents, Code, NoAuditEvents};
-use baukit_config::Secret;
+use baukit_audit::{AuditEvents, NoAuditEvents};
+use baukit_config::LiveSecret;
 use baukit_http::ApiError;
 use baukit_telemetry::{DEFAULT_LOG_LEVEL_TTL, LogLevelControl, LogLevelError};
 use serde::{Deserialize, Serialize};
 
-use crate::admin_auth::bearer_matches;
+use crate::{admin_auth::bearer_matches, operator_audit::record_operator_change};
+
+pub use crate::operator_audit::ADMIN_PRINCIPAL;
 
 /// Path of the log-level route.
 pub const LOG_LEVEL_PATH: &str = "/ops/log-level";
 /// Largest request body the route reads, in bytes.
 pub const MAX_BODY_BYTES: usize = 1024;
-/// The principal the log line names: the holder of the operations admin token.
-pub const ADMIN_PRINCIPAL: &str = "ops-admin-token";
 /// The configuration key a log-level change is audited under.
 pub const AUDIT_KEY: &str = "log_level";
 
 #[derive(Clone)]
 struct LogLevelState<A> {
     control: LogLevelControl,
-    admin_token: Arc<Secret<String>>,
+    admin_token: LiveSecret,
     audit: A,
 }
 
@@ -71,14 +70,14 @@ struct LogLevelResponse {
 }
 
 /// Builds the log-level route guarded by `admin_token`, without an audit log.
-pub fn log_level_router(control: LogLevelControl, admin_token: Secret<String>) -> Router {
+pub fn log_level_router(control: LogLevelControl, admin_token: LiveSecret) -> Router {
     audited_log_level_router(control, admin_token, NoAuditEvents)
 }
 
 /// Builds the log-level route guarded by `admin_token` that records every change in `audit`.
 pub fn audited_log_level_router<A>(
     control: LogLevelControl,
-    admin_token: Secret<String>,
+    admin_token: LiveSecret,
     audit: A,
 ) -> Router
 where
@@ -89,7 +88,7 @@ where
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(LogLevelState {
             control,
-            admin_token: Arc::new(admin_token),
+            admin_token,
             audit,
         })
 }
@@ -126,14 +125,8 @@ where
     if let Err(error) = state.control.validate(&request.filter, ttl) {
         return ApiError::bad_request(error.to_string()).into_response();
     }
-    if let Err(error) = record_change(&state.audit).await {
-        tracing::error!(error = %error, "log level change not audited; filter unchanged");
-        return ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "audit_unavailable",
-            "The change could not be recorded. Retry later.",
-        )
-        .into_response();
+    if let Err(unavailable) = record_operator_change(&state.audit, AUDIT_KEY).await {
+        return unavailable.into_response();
     }
     match state.control.raise(&request.filter, ttl) {
         Ok(()) => {
@@ -156,13 +149,4 @@ where
         }
         Err(error) => ApiError::bad_request(error.to_string()).into_response(),
     }
-}
-
-async fn record_change(audit: &impl AuditEvents) -> Result<(), baukit_audit::AuditError> {
-    let key = Code::new(AUDIT_KEY)?;
-    let action = AuditAction::ConfigChanged {
-        actor: Some(ADMIN_PRINCIPAL),
-        key: &key,
-    };
-    audit.record(action, SystemClock.now()).await
 }

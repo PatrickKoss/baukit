@@ -76,6 +76,7 @@
 
 mod budget;
 mod listeners;
+mod secret_reload;
 mod server;
 mod supervised_loop;
 #[cfg(feature = "tls")]
@@ -86,6 +87,7 @@ pub use listeners::{
     ListenerKind, ListenerPairError, ServeOptions, ShutdownOrder, serve_listener,
     serve_listener_pair, serve_listener_pair_with_options, serve_listener_pair_with_shutdown_order,
 };
+pub use secret_reload::reload_secrets;
 pub use server::{ServerOptions, ServerOptionsError, serve};
 pub use supervised_loop::{LoopSpec, LoopSpecError, supervised_loop};
 #[cfg(feature = "tls")]

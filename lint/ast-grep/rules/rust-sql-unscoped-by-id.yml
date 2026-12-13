@@ -1,21 +1,48 @@
 id: rust-sql-unscoped-by-id
 language: rust
-severity: hint
-message: Query filters only by id. Add the tenant or owner predicate (AND tenant_id = $2) unless the table is global.
-note: A lookup by primary key alone lets any caller who guesses an id read or change another tenant's row (IDOR).
+severity: error
+message: This function takes an id and no owner, and its query filters by that id alone. Take the owner and add it to the WHERE (owner_id = $1 AND id = $2), or name the table in [patterns.global-tables] of baukit-check.toml.
+note: "A lookup by primary key alone lets any caller who guesses an id read or change another tenant's row (IDOR), and nothing in the signature reminds the caller to check the owner. A function that takes an owner, or a transaction or connection whose caller already locked the row, passes."
 ignores:
   - "**/tests/**"
+  - "**/benches/**"
+  - "**/examples/**"
+  - "**/test-support/**"
+  - "**/*-test-support/**"
   - "**/*_test.rs"
+  - "**/*_tests.rs"
+  - "**/*_tests/**"
   - "**/tests.rs"
+  - "**/tests_*.rs"
+utils:
+  takes-an-id:
+    regex: '(?s):\s*&?(\w+::)*(Uuid|\w+Id)\b'
+  takes-an-owner-or-transaction:
+    regex: '(?s)\b(\w+_)?(owner|user|tenant|organization|org|account|household|family|profile|member|actor|principal|subject|client|access|scope|context|ctx)(_id|_subject)?\s*:|\b(\w*Transaction|\w*Connection|Principal)\b'
+  updates-or-locks:
+    regex: '(?i)\bupdate\b'
+  looks-up-the-owner:
+    regex: '(?is)\bselect\s+(\w+_)?(owner|user|tenant|organization|org|account|household|family|profile)_id\s+from\b'
 rule:
-  not:
-    inside:
-      stopBy: end
-      kind: mod_item
-      follows:
-        kind: attribute_item
-        regex: 'cfg\(test\)'
   any:
     - kind: string_literal
     - kind: raw_string_literal
   regex: '(?is)\bwhere\s+id\s*=\s*\$1\s*("|;|\breturning\b|\bfor\s+update\b|\blimit\b|\border\b)'
+  inside:
+    stopBy: end
+    kind: function_item
+    has:
+      field: parameters
+      matches: takes-an-id
+      not:
+        matches: takes-an-owner-or-transaction
+  not:
+    any:
+      - matches: updates-or-locks
+      - matches: looks-up-the-owner
+      - inside:
+          stopBy: end
+          kind: mod_item
+          follows:
+            kind: attribute_item
+            regex: 'cfg\(test\)'

@@ -69,6 +69,8 @@ own Cargo metadata.
 The `limits` module measures trimmed Unicode scalar values, compact JSON UTF-8 bytes, byte slices,
 and collection slices. A check returns the measured and allowed values. Products map
 `LimitExceeded` into their own error code and keep the limit itself in product configuration.
+`check_no_nul` and `check_json_no_nul` reject a NUL character, which PostgreSQL `text` and `jsonb`
+cannot store.
 
 ```rust
 use baukit_core::limits::{check_compact_json_utf8_bytes, check_trimmed_unicode_scalars};
@@ -152,7 +154,7 @@ Enable the `pagination` feature to use `baukit_core::pagination` from domain and
 without depending on Axum:
 
 ```toml
-baukit-core = { version = "0.44", features = ["pagination"] }
+baukit-core = { version = "0.45", features = ["pagination"] }
 ```
 
 `PageParams` validates `limit` and carries the still-encoded cursor. `Page::from_rows` truncates an
@@ -179,7 +181,7 @@ Enable the `media-grants` feature to sign short-lived URLs for media that an edg
 from object storage:
 
 ```toml
-baukit-core = { version = "0.44", features = ["media-grants"] }
+baukit-core = { version = "0.45", features = ["media-grants"] }
 ```
 
 A grant is the query `expires=<unix seconds>&keyId=<id>&mode=playback&signature=<base64url>`. The
@@ -246,7 +248,7 @@ Enable the `webhook-signature` feature to sign outbound webhooks and verify them
 side:
 
 ```toml
-baukit-core = { version = "0.44", features = ["webhook-signature"] }
+baukit-core = { version = "0.45", features = ["webhook-signature"] }
 ```
 
 `webhook_signature::sign_webhook_hmac_sha256` signs the delivery with HMAC-SHA256 over the version

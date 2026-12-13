@@ -671,7 +671,6 @@ export interface operations {
                 afterId?: string;
                 /** @description The `horizonRevision` the previous page returned, while a resync pass is running. */
                 horizonRevision?: number;
-                /** @description Page size, 1 to 500. Defaults to 100. */
                 limit?: number;
                 /** @description Random id the device keeps for its install; each device of an account sends its own, because the cursor belongs to one device. */
                 deviceId?: string;

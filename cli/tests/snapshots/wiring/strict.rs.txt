@@ -8,12 +8,12 @@ use std::{
 };
 
 use axum::Router;
-use baukit_config::{BaukitConfig, Environment};
+use baukit_config::{BaukitConfig, Environment, SecretReloader};
 use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 use baukit_ops::{PoolMetricsSampler, TrafficGate, spawn_pool_metrics_sampler};
 use baukit_runtime::{
-    DrainBudget, ProcessKind, ServiceInfo, ShutdownOrder, ShutdownToken, build_info,
-    serve_listener_pair_with_shutdown_order,
+    DrainBudget, ProcessKind, ServiceInfo, ShutdownOrder, ShutdownToken, TaskSupervisor,
+    build_info, serve_listener_pair_with_shutdown_order,
 };
 use baukit_telemetry::{Telemetry, TelemetryBuilder, tracing};
 
@@ -27,8 +27,10 @@ use snapshot_app_bin::ProductApiDependencies;
 use snapshot_app_bin::ProductConfig;
 use snapshot_app_bin::compose_api;
 use snapshot_app_bin::config_loader;
+use snapshot_app_bin::connect_database;
 use snapshot_app_bin::mount_log_level_route;
 use snapshot_app_bin::operations_router;
+use snapshot_app_bin::spawn_secret_reload;
 use snapshot_app_bin::sync_trace;
 use snapshot_app_bin::{PROBE_READINESS_FLAG, probe_readiness};
 use snapshot_app_postgres::PostgresItemRepository;
@@ -45,7 +47,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .map(|value| value.parse())
         .transpose()?
         .unwrap_or(Environment::Local);
-    let config: BaukitConfig<ProductConfig> = config_loader(environment)?.load()?;
+    let (config, secrets) = config_loader(environment)?.load_reloadable()?;
     if env::args().any(|argument| argument == PROBE_READINESS_FLAG) {
         let ops = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), config.ops.port);
         return if probe_readiness(ops).await? {
@@ -54,17 +56,35 @@ async fn main() -> Result<(), Box<dyn Error>> {
             Err("not ready".into())
         };
     }
-    run(config).await
+    run(config, secrets).await
 }
 
-async fn run(config: BaukitConfig<ProductConfig>) -> Result<(), Box<dyn Error>> {
+async fn run(
+    config: BaukitConfig<ProductConfig>,
+    secrets: SecretReloader,
+) -> Result<(), Box<dyn Error>> {
     let service_info =
         ServiceInfo::new(PRODUCT, ProcessKind::Api, build_info!(), config.environment);
     let telemetry = init_telemetry(&config, &service_info)?;
     service_info.log_startup(&config);
-    let backend = Backend::connect(&config).await?;
+    let shutdown = ShutdownToken::with_budget(DrainBudget::new(
+        config.shutdown.drain_timeout,
+        config.http.request_timeout,
+    )?);
+    let mut tasks = TaskSupervisor::new(shutdown.clone());
+    spawn_secret_reload(&mut tasks, secrets, &shutdown);
+    let backend = Backend::connect(&config, &mut tasks, &shutdown).await?;
     let api = compose_api(&config, &backend.api)?.router;
-    serve(&config, &service_info, telemetry, backend, api).await
+    serve(
+        &config,
+        tasks,
+        shutdown,
+        &service_info,
+        telemetry,
+        backend,
+        api,
+    )
+    .await
 }
 
 fn init_telemetry(
@@ -82,11 +102,13 @@ fn init_telemetry(
 
 async fn connect_pool(
     config: &BaukitConfig<ProductConfig>,
+    tasks: &mut TaskSupervisor,
+    shutdown: &ShutdownToken,
 ) -> Result<Option<(PgPool, PoolMetricsSampler)>, Box<dyn Error>> {
     let Some(database) = &config.database else {
         return Ok(None);
     };
-    let pool = baukit_ops::connect_with_backoff(database, config.startup.budget).await?;
+    let pool = connect_database(tasks, database, config.startup.budget, shutdown).await?;
     let pool_metrics = spawn_pool_metrics_sampler(pool.clone(), POOL_METRICS_INTERVAL)?;
     Ok(Some((pool, pool_metrics)))
 }
@@ -97,8 +119,12 @@ struct Backend {
 }
 
 impl Backend {
-    async fn connect(config: &BaukitConfig<ProductConfig>) -> Result<Self, Box<dyn Error>> {
-        let (repository, pool_metrics) = match connect_pool(config).await? {
+    async fn connect(
+        config: &BaukitConfig<ProductConfig>,
+        tasks: &mut TaskSupervisor,
+        shutdown: &ShutdownToken,
+    ) -> Result<Self, Box<dyn Error>> {
+        let (repository, pool_metrics) = match connect_pool(config, tasks, shutdown).await? {
             Some((pool, pool_metrics)) => (
                 ItemStore::Postgres(
                     PostgresItemRepository::new(pool).with_sync_trace(sync_trace("api")?),
@@ -124,15 +150,13 @@ impl Backend {
 
 async fn serve(
     config: &BaukitConfig<ProductConfig>,
+    tasks: TaskSupervisor,
+    shutdown: ShutdownToken,
     service_info: &ServiceInfo,
     telemetry: Arc<Telemetry>,
     backend: Backend,
     api: Router,
 ) -> Result<(), Box<dyn Error>> {
-    let shutdown = ShutdownToken::with_budget(DrainBudget::new(
-        config.shutdown.drain_timeout,
-        config.http.request_timeout,
-    )?);
     let traffic_gate = TrafficGate::new();
     shutdown.on_drain({
         let traffic_gate = traffic_gate.clone();
@@ -175,6 +199,7 @@ async fn serve(
         signal_task.abort();
     }
     let _signal_result = signal_task.await;
+    shutdown.run_during_drain(tasks.join()).await??;
     if let Some(pool_metrics) = backend.pool_metrics {
         pool_metrics.shutdown().await;
     }
@@ -459,6 +484,57 @@ pub const LOG_LEVEL_REQUESTS_PER_PERIOD: u64 = 10;
 /// Refill period of the log-level route's IP quota.
 pub const LOG_LEVEL_PERIOD: std::time::Duration = std::time::Duration::from_secs(60);
 
+const SECRET_RELOAD_RESTARTS: usize = 3;
+const DATABASE_CREDENTIALS_RESTARTS: usize = 3;
+
+/// Keeps every `LiveSecret` of the configuration equal to its mounted file until shutdown.
+pub fn spawn_secret_reload(
+    tasks: &mut baukit_runtime::TaskSupervisor,
+    secrets: baukit_config::SecretReloader,
+    shutdown: &baukit_runtime::ShutdownToken,
+) {
+    let shutdown = shutdown.child_token();
+    tasks.spawn(
+        "secret-reload",
+        baukit_runtime::RestartPolicy::Restart {
+            max_restarts: SECRET_RELOAD_RESTARTS,
+        },
+        move || {
+            let (secrets, shutdown) = (secrets.clone(), shutdown.clone());
+            async move { baukit_runtime::reload_secrets(secrets, &shutdown).await }
+        },
+    );
+}
+
+/// Connects a pool and keeps it on the current login of `database` until shutdown.
+///
+/// Start [`spawn_secret_reload`] first, so that each attempt during startup reads a rotated login.
+///
+/// # Errors
+///
+/// Returns the error of [`baukit_ops::connect_with_backoff`].
+pub async fn connect_database(
+    tasks: &mut baukit_runtime::TaskSupervisor,
+    database: &baukit_config::DatabaseConfig,
+    startup_budget: std::time::Duration,
+    shutdown: &baukit_runtime::ShutdownToken,
+) -> Result<sqlx::PgPool, baukit_ops::StartupError<sqlx::Error>> {
+    let pool = baukit_ops::connect_with_backoff(database, startup_budget).await?;
+    let (refreshed, database, shutdown) = (pool.clone(), database.clone(), shutdown.child_token());
+    tasks.spawn(
+        "database-credentials",
+        baukit_runtime::RestartPolicy::Restart {
+            max_restarts: DATABASE_CREDENTIALS_RESTARTS,
+        },
+        move || {
+            let (pool, database, shutdown) =
+                (refreshed.clone(), database.clone(), shutdown.clone());
+            async move { baukit_ops::refresh_credentials(&pool, &database, &shutdown).await }
+        },
+    );
+    Ok(pool)
+}
+
 /// Merges `PUT /ops/log-level` into `operations` only when `ops.admin_token` is configured.
 ///
 /// The route sits behind its own in-memory IP limiter.
@@ -469,7 +545,7 @@ pub const LOG_LEVEL_PERIOD: std::time::Duration = std::time::Duration::from_secs
 pub fn mount_log_level_route(
     operations: Router,
     control: baukit_telemetry::LogLevelControl,
-    admin_token: Option<&baukit_config::Secret<String>>,
+    admin_token: Option<&baukit_config::LiveSecret>,
 ) -> Result<Router, baukit_ratelimit::QuotaError> {
     let Some(token) = admin_token else {
         return Ok(operations);

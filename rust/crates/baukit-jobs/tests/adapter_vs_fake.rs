@@ -24,6 +24,7 @@ const JOB_TYPES: [&str; 2] = ["df-a", "df-b"];
 const WORKERS: [&str; 3] = ["worker-0", "worker-1", " "];
 const KEYS: [&str; 2] = ["peer-0", "peer-1"];
 const START_SECOND: i64 = 1_800_000_000;
+const MAX_CLOCK_LAG_SECS: i64 = 5;
 
 #[derive(Clone, Debug)]
 enum Command {
@@ -89,7 +90,7 @@ fn generate(rng: &mut DifferentialRng) -> Command {
     let small =
         |rng: &mut DifferentialRng, bound: u64| i64::try_from(rng.below(bound)).unwrap_or(0);
     match rng.below(15) {
-        0 | 1 => Command::Advance(small(rng, 25)),
+        0 | 1 => Command::Advance(small(rng, 25) - MAX_CLOCK_LAG_SECS),
         2..=4 => Command::Enqueue {
             job_type: rng.index(JOB_TYPES.len()),
             max_attempts: u32::try_from(rng.below(3)).unwrap_or(0) + 1,
@@ -398,7 +399,7 @@ impl<S: JobStore + Rows> Driver<S> {
                 let retry_at = self.at(*delay);
                 shown(
                     self.store
-                        .record_failure(&lease, *retryable, retry_at, " handler failed ", now)
+                        .record_failure(&lease, *retryable, retry_at, " handler\0 failed ", now)
                         .await,
                 )
             }

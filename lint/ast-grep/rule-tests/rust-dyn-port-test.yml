@@ -25,6 +25,9 @@ valid:
     impl Source for Defaults { fn clone_into_box(&self) -> Box<dyn Source + Send + Sync> { todo!() } }
   - |
     impl Visit for Fields { fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {} }
+  - |
+    use std::{error::{Error as Failure}};
+    fn f() -> Result<(), Box<dyn Failure + Send + Sync>> { Ok(()) }
 invalid:
   - |
     struct Service { store: Arc<dyn Store> }
@@ -44,3 +47,6 @@ invalid:
     impl Service { fn new(store: Arc<dyn Store>) -> Self { todo!() } }
   - |
     impl Deref for Holder { type Target = Arc<dyn Store>; fn deref(&self) -> &Self::Target { todo!() } }
+  - |
+    use std::{sync::{Arc as Shared}};
+    struct S { store: Shared<dyn NoteStore> }

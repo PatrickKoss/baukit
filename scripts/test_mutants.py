@@ -3,7 +3,10 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
+import re
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -11,6 +14,15 @@ from unittest import mock
 from test_verification_scripts import load
 
 mutants = load("mutants")
+
+
+def write_budget(root: Path, first_run: float, later: float) -> None:
+    path = root / mutants.SETTINGS
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"[quality.mutants_budget_seconds]\nfirst_run = {first_run}\nlater = {later}\n")
+
+
+KILL_SECONDS = 10
 
 
 class LineRangesTest(unittest.TestCase):
@@ -31,7 +43,9 @@ class RustDiffBudgetTest(unittest.TestCase):
             mock.patch.object(mutants, "ROOT", self.root),
             mock.patch.object(mutants, "rust_diff_file", lambda workspace, *_: Path(workspace)),
             mock.patch.object(
-                mutants, "listed_mutants", lambda workspace, _: self.counts[workspace]
+                mutants,
+                "listed_mutants",
+                lambda workspace, *_: [{"package": "demo"}] * self.counts[workspace],
             ),
             mock.patch.object(mutants, "run_cargo_mutants", self.fake_run),
             mock.patch.object(mutants, "survivors", lambda _: 0),
@@ -39,10 +53,11 @@ class RustDiffBudgetTest(unittest.TestCase):
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
+        write_budget(self.root, 300, 60)
         self.counts = {"rust": 10, "cli": 0}
 
-    def fake_run(self, workspace: str, *_: object) -> int:
-        self.ran.append(workspace)
+    def fake_run(self, _database: object, run: mutants.CargoRun, _deadline: float | None) -> int:
+        self.ran.append(run.workspace)
         return 0
 
     def store(self, seconds_per_mutant: float) -> None:
@@ -56,13 +71,6 @@ class RustDiffBudgetTest(unittest.TestCase):
         with contextlib.redirect_stdout(output):
             status = mutants.main(["rust-diff", "--base", "base", *arguments])
         return status, output.getvalue()
-
-    def test_defers_without_timing(self) -> None:
-        status, output = self.run_step()
-        self.assertEqual(status, 0)
-        self.assertIn("no timing from a full run yet; deferred to nightly", output)
-        self.assertIn("make mutants-diff", output)
-        self.assertEqual(self.ran, [])
 
     def test_defers_an_estimate_over_the_budget(self) -> None:
         self.store(7.0)
@@ -88,6 +96,267 @@ class RustDiffBudgetTest(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertNotIn("deferred", output)
         self.assertEqual(self.ran, [])
+
+
+class BudgetedStepTest(unittest.TestCase):
+    """Without the timing of a full run, the diff steps test changed lines within a budget."""
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.tested: list[str] = []
+        self.build_seconds = 0.0
+        self.summaries = {"a": "CaughtMutant", "b": "CaughtMutant", "guarded": "CaughtMutant"}
+        policy = mutants.survivor_policy()
+        for target, name, value in (
+            (mutants, "ROOT", self.root),
+            (mutants, "rust_diff_file", lambda workspace, *_: Path(workspace)),
+            (mutants, "listed_mutants", self.listed),
+            (mutants, "run_cargo_mutants", self.run_cargo),
+            (mutants, "run_turbo_mutate", self.run_turbo),
+            (mutants, "survivors", lambda found: policy.main(["--root", str(self.root), *found])),
+            (mutants, "changed_lines", lambda _: self.changes),
+            (policy, "guarded_files", lambda *_: {"rust/guarded.rs"}),
+        ):
+            patch = mock.patch.object(target, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        for name in self.summaries:
+            self.write(f"rust/{name}.rs", name)
+        self.changes: dict = {}
+        self.unfiltered: list[str] = []
+        write_budget(self.root, 30, 20)
+
+    def write(self, name: str, text: str) -> None:
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def listed(self, workspace: str, *_: str) -> list[dict]:
+        if workspace != "rust":
+            return []
+        return [self.mutant(name) for name in self.summaries]
+
+    def mutant(self, name: str) -> dict:
+        return {
+            "name": f"{name}.rs:1:1: replace {name} with ()",
+            "file": f"{name}.rs",
+            "package": "demo",
+            "span": {"start": {"line": 1}},
+        }
+
+    def run_cargo(self, _database: object, run: mutants.CargoRun, deadline: float) -> int | None:
+        if time.monotonic() + self.build_seconds > deadline:
+            return None
+        outcomes = [{"scenario": "Baseline", "summary": "Success"}]
+        for flag, pattern in zip(run.filters[::2], run.filters[1::2], strict=True):
+            if flag != "--re":
+                continue
+            name = next(
+                name for name in self.summaries if re.search(pattern, self.mutant(name)["name"])
+            )
+            self.tested.append(name)
+            outcomes.append(
+                {
+                    "scenario": {"Mutant": self.mutant(name)},
+                    "summary": self.summaries[name],
+                    "phase_results": [{"duration": 2}],
+                }
+            )
+        for name in self.unfiltered:
+            scenario = {"Mutant": self.mutant(name)}
+            outcomes.append({"scenario": scenario, "summary": "CaughtMutant"})
+        path = mutants.cargo_outcomes(run.output)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"outcomes": outcomes}))
+        return 0
+
+    def run_turbo(self, packages: list[str], arguments: list[str], deadline: float) -> int | None:
+        if time.monotonic() + self.build_seconds > deadline:
+            return None
+        self.tested.append(arguments[1])
+        name = arguments[1].partition(":")[0]
+        mutant = {"status": self.summaries.get(name, "Killed"), "location": {"start": {"line": 1}}}
+        report = mutants.stryker_report(packages[0])
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.write_text(json.dumps({"files": {name: {"mutants": [mutant]}}}))
+        return 0
+
+    def step(self, command: str = "rust-diff") -> tuple[int, str]:
+        self.tested.clear()
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            status = mutants.main([command, "--base", "base"])
+        return status, output.getvalue()
+
+    def timing(self, language: str) -> dict:
+        return json.loads((self.root / mutants.STATE / mutants.TIMING).read_text())[language]
+
+    def test_a_first_run_tests_guarded_files_first_and_fails_on_their_survivor(self) -> None:
+        self.summaries["guarded"] = "MissedMutant"
+        for _ in range(2):
+            status, output = self.step()
+            self.assertEqual(status, 1, output)
+            self.assertEqual(self.tested[0], "guarded")
+            self.assertIn("BLOCKS rust/guarded.rs:1", output)
+        self.assertEqual(self.tested, ["guarded"])
+
+    def test_survivors_elsewhere_and_timeouts_are_listed(self) -> None:
+        self.summaries |= {"a": "MissedMutant", "guarded": "Timeout"}
+        status, output = self.step()
+        self.assertEqual(status, 0, output)
+        self.assertIn("survived rust/a.rs:1: a.rs:1:1: replace a with ()", output)
+        self.assertIn("timeout rust/guarded.rs:1: guarded.rs:1:1: replace guarded with ()", output)
+        self.assertIn("tested 3 in", output)
+        self.assertEqual(self.timing("rust")["seconds_per_mutant"], 2)
+
+    def test_a_mutant_cargo_adds_to_the_selection_is_ignored(self) -> None:
+        self.unfiltered = ["unselected"]
+        status, output = self.step()
+        self.assertEqual(status, 0, output)
+        self.assertIn("tested 3 in", output)
+
+    def test_later_runs_test_only_what_changed_since(self) -> None:
+        self.step()
+        self.assertEqual(self.step()[0], 0)
+        self.assertEqual(self.tested, [])
+        self.write("rust/b.rs", "changed")
+        status, output = self.step()
+        self.assertEqual((status, self.tested), (0, ["b"]))
+        self.assertIn("testing for up to 20 s", output)
+
+    def test_the_second_run_in_a_row_without_a_mutant_fails(self) -> None:
+        write_budget(self.root, 1, 0.5)
+        self.build_seconds = 1000
+        for expected in (0, 1):
+            status, output = self.step()
+            self.assertEqual(status, expected, output)
+            self.assertIn("testing for up to 1 s", output)
+            self.assertIn("0 mutants tested, build not finished after", output.splitlines()[-1])
+        self.assertIn("Run `make mutants-diff` once, or raise first_run", output)
+        self.build_seconds = 0
+        self.assertEqual(self.step()[0], 0)
+        self.assertEqual(len(self.tested), 3)
+
+    def test_the_typescript_step_mutates_kernel_files_first(self) -> None:
+        self.changes = {"demo": {"src/view.ts": [(1, 2)], "src/kernels/fee.ts": [(3, 3)]}}
+        for name in self.changes["demo"]:
+            self.write(f"typescript/packages/demo/{name}", "export {}\n")
+        self.summaries["src/kernels/fee.ts"] = "Survived"
+        status, output = self.step("ts-diff")
+        self.assertEqual(status, 1, output)
+        self.assertEqual(self.tested, ["src/kernels/fee.ts:3-3", "src/view.ts:1-2"])
+        self.assertIn("BLOCKS typescript/packages/demo/src/kernels/fee.ts:1", output)
+        self.summaries["src/kernels/fee.ts"] = "Killed"
+        self.assertEqual(self.step("ts-diff")[0], 0)
+        self.assertEqual(self.tested, ["src/kernels/fee.ts:3-3"])
+
+
+class StrykerSandboxTest(unittest.TestCase):
+    """Package tests read `../../../../fixtures` and the shared vitest and TypeScript settings."""
+
+    def test_relative_paths_out_of_a_package_also_hold_in_its_sandbox(self) -> None:
+        package = mutants.ROOT / mutants.PACKAGES / "events"
+        configuration = mutants.ROOT / mutants.TYPESCRIPT / "stryker.config.json"
+        settings = json.loads(configuration.read_text())
+        sandbox = Path(os.path.normpath(package / settings["tempDirName"] / "sandbox"))
+        outside = Path("..", "..")
+        self.assertEqual((sandbox / outside).resolve(), (package / outside).resolve())
+        self.assertTrue((sandbox / settings["vitest"]["configFile"]).resolve().is_file())
+
+
+class CleanCheckoutTest(unittest.TestCase):
+    def test_a_full_run_stores_its_timing_in_a_clean_checkout(self) -> None:
+        cargo = """#!/bin/sh
+case "$*" in
+  metadata*) echo '{"packages": []}'; exit ;;
+  *--list*) echo '[{"package": "demo"}]'; exit ;;
+esac
+[ -d "$BAUKIT_TOOLS_DIR/bin" ] || exit 4
+while [ "$1" != --output ]; do shift; done
+mkdir "$2" || exit 1
+mkdir "$2/mutants.out"
+echo '{"outcomes": [{"scenario": {"Mutant": {"name": "a", "file": "src/lib.rs"}},
+"summary": "CaughtMutant", "phase_results": [{"duration": 2}]}]}' > "$2/mutants.out/outcomes.json"
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "checkout"
+            binaries = Path(directory) / "bin"
+            binaries.mkdir()
+            (binaries / "cargo").write_text(cargo)
+            (binaries / "cargo").chmod(0o755)
+            (root / "cli").mkdir(parents=True)
+            (root / "cli" / "Cargo.toml").write_text("[workspace]\n")
+            (root / "scripts").mkdir()
+            (root / "scripts" / "install-deploy-tools.sh").write_text(
+                'mkdir -p "$BAUKIT_TOOLS_DIR/bin"\n'
+            )
+            mutants.run_process(["git", "init", "-q", str(root)], check=True)
+            path = f"{binaries}{os.pathsep}{os.environ['PATH']}"
+            with (
+                mock.patch.object(mutants, "ROOT", root),
+                mock.patch.object(mutants, "survivors", return_value=0),
+                mock.patch.dict(
+                    os.environ, {"PATH": path, "BAUKIT_TOOLS_DIR": str(root / "tools")}
+                ),
+            ):
+                status = mutants.main(["rust-full", "--workspace", "cli"])
+            self.assertEqual(status, 0)
+            timing = mutants.load_timing(root / mutants.STATE)
+        self.assertEqual(timing["rust"]["seconds_per_mutant"], 2)
+
+
+class CopyTest(unittest.TestCase):
+    def test_the_copy_keeps_links_and_modes_and_rewrites_only_what_changed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root, copy = Path(directory, "checkout"), Path(directory, "copy")
+            root.mkdir()
+            mutants.run_process(["git", "init", "-q", str(root)], check=True)
+            (root / "guide.md").write_text("text")
+            (root / "script.sh").write_text("#!/bin/sh\n")
+            (root / "script.sh").chmod(0o755)
+            (root / "link.md").symlink_to("guide.md")
+            (root / "gone.md").write_text("text")
+            with mock.patch.object(mutants, "ROOT", root):
+                mutants.sync_copy(copy)
+                self.assertEqual((copy / "link.md").readlink(), Path("guide.md"))
+                self.assertTrue(os.access(copy / "script.sh", os.X_OK))
+                kept = (copy / "guide.md").stat().st_mtime_ns
+                (root / "gone.md").unlink()
+                (root / "script.sh").write_text("#!/bin/sh\ntrue\n")
+                mutants.sync_copy(copy)
+            self.assertEqual((copy / "guide.md").stat().st_mtime_ns, kept)
+            self.assertEqual((copy / "script.sh").read_text(), "#!/bin/sh\ntrue\n")
+            self.assertFalse((copy / "gone.md").exists())
+
+
+def running(pid: str) -> bool:
+    command = ["ps", "-o", "stat=", "-p", pid]
+    listing = mutants.run_process(command, capture_output=True, text=True)
+    return listing.stdout.strip()[:1] not in ("", "Z")
+
+
+class DeadlineTest(unittest.TestCase):
+    def test_stopping_a_process_group_leaves_no_child(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            pid_file = Path(directory) / "pid"
+            script = (
+                f"trap '' INT; sleep 60 & echo $! > {pid_file}.new; "
+                f"mv {pid_file}.new {pid_file}; wait"
+            )
+            with (
+                mock.patch.object(mutants, "STOP_GRACE_SECONDS", 0.5),
+                mutants.start_process(["sh", "-c", script], start_new_session=True) as process,
+            ):
+                while not pid_file.exists():
+                    time.sleep(0.01)
+                self.assertIsNone(mutants.wait_until(process, time.monotonic()))
+            child = pid_file.read_text().strip()
+            gives_up = time.monotonic() + KILL_SECONDS
+            while (alive := running(child)) and time.monotonic() < gives_up:
+                time.sleep(0.05)
+            self.assertFalse(alive)
 
 
 class TimingTest(unittest.TestCase):

@@ -13,26 +13,105 @@ ignores:
   - "**/examples/**"
   - "**/*_test.rs"
   - "**/tests.rs"
+utils:
+  reqwest:
+    any:
+      - regex: '^(::)?reqwest$'
+        matches: rust-import-outside-group
+      - regex: '^self$'
+        inside:
+          stopBy: { kind: use_list }
+          kind: use_list
+          inside: { has: { field: path, matches: reqwest } }
+  reqwest-blocking:
+    any:
+      - regex: '^(::)?reqwest::blocking$'
+        matches: rust-import-outside-group
+      - regex: '^blocking$'
+        inside:
+          stopBy: { kind: use_list }
+          kind: use_list
+          inside: { has: { field: path, matches: reqwest } }
+      - regex: '^self$'
+        inside:
+          stopBy: { kind: use_list }
+          kind: use_list
+          inside: { has: { field: path, matches: reqwest-blocking } }
+  reqwest-client:
+    any:
+      - regex: '^(::)?reqwest::(blocking::)?(Client|ClientBuilder)$'
+        matches: rust-import-outside-group
+      - regex: '^(blocking::)?(Client|ClientBuilder)$'
+        inside:
+          stopBy: { kind: use_list }
+          kind: use_list
+          inside: { has: { field: path, matches: reqwest } }
+      - regex: '^(Client|ClientBuilder)$'
+        inside:
+          stopBy: { kind: use_list }
+          kind: use_list
+          inside: { has: { field: path, matches: reqwest-blocking } }
+  reqwest-get:
+    any:
+      - regex: '^(::)?reqwest::(blocking::)?get$'
+        matches: rust-import-outside-group
+      - regex: '^(blocking::)?get$'
+        inside:
+          stopBy: { kind: use_list }
+          kind: use_list
+          inside: { has: { field: path, matches: reqwest } }
+      - regex: '^get$'
+        inside:
+          stopBy: { kind: use_list }
+          kind: use_list
+          inside: { has: { field: path, matches: reqwest-blocking } }
+  reqwest-module:
+    any:
+      - regex: '^(::)?reqwest(::blocking)?$'
+      - matches:
+          rust-imported-name:
+            PATH:
+              matches: reqwest
+      - matches:
+          rust-imported-name:
+            PATH:
+              matches: reqwest-blocking
+      - regex: '^\w+::blocking$'
+        has:
+          field: path
+          matches:
+            rust-imported-name:
+              PATH:
+                matches: reqwest
 rule:
   any:
-    - pattern: reqwest::Client::new()
-    - pattern: reqwest::Client::builder()
-    - pattern: reqwest::ClientBuilder::new()
-    - pattern: reqwest::blocking::Client::new()
-    - pattern: reqwest::blocking::Client::builder()
-    - pattern: reqwest::get($$$)
-    - all:
-        - any:
-            - pattern: Client::new()
-            - pattern: Client::builder()
-            - pattern: ClientBuilder::new()
-            - pattern: get($URL)
-        - inside:
-            kind: source_file
-            stopBy: end
+    - kind: call_expression
+      has:
+        field: function
+        regex: '::(new|builder)$'
+        has:
+          field: path
+          any:
+            - matches:
+                rust-imported-name:
+                  PATH:
+                    matches: reqwest-client
+            - regex: '::(Client|ClientBuilder)$'
+              has:
+                field: path
+                matches: reqwest-module
+    - kind: call_expression
+      has:
+        field: function
+        any:
+          - matches:
+              rust-imported-name:
+                PATH:
+                  matches: reqwest-get
+          - regex: '::get$'
             has:
-              kind: use_declaration
-              regex: 'reqwest::(blocking::)?(\{[^}]*\b)?(Client|ClientBuilder|get)\b'
+              field: path
+              matches: reqwest-module
   not:
     inside:
       stopBy: end

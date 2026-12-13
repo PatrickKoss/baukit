@@ -366,6 +366,39 @@
         },
         "automountToken": {
           "type": "boolean"
+        },
+        "projectedToken": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "audience": {
+              "type": "string"
+            },
+            "expirationSeconds": {
+              "type": "integer",
+              "minimum": 600,
+              "maximum": 3600
+            }
+          },
+          "if": {
+            "required": ["enabled"],
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": ["audience"],
+            "properties": {
+              "audience": {
+                "pattern": "^\\S+$"
+              }
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false
@@ -467,6 +500,28 @@
               },
               "optional": {
                 "type": "boolean"
+              },
+              "items": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "path": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*$"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "key",
+                    "path"
+                  ]
+                }
               }
             },
             "additionalProperties": false,
@@ -492,6 +547,16 @@
                 "shared",
                 "dedicated"
               ]
+            },
+            "passwordSecretRef": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"
+                }
+              }
             },
             "shared": {
               "type": "object",
@@ -520,6 +585,16 @@
                     "key": {
                       "type": "string",
                       "minLength": 1
+                    }
+                  }
+                },
+                "clientCertificateSecretRef": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"
                     }
                   }
                 }
@@ -718,6 +793,9 @@
           "$ref": "#/$defs/resources"
         },
         "enabled": {
+          "type": "boolean"
+        },
+        "singleInstance": {
           "type": "boolean"
         },
         "replicas": {
@@ -1424,6 +1502,27 @@
       },
       "additionalProperties": false
     },
+    "dataKeys": {
+      "type": "object",
+      "properties": {
+        "rootKeySecretRef": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "previousKey": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
     "browserSession": {
       "type": "object",
       "properties": {
@@ -1447,9 +1546,6 @@
         },
         "publicApiOrigin": {
           "type": "string"
-        },
-        "credentialKeysSecretRef": {
-          "$ref": "#/$defs/secretKeyRef"
         }
       },
       "additionalProperties": false

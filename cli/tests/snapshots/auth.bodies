@@ -1245,6 +1245,53 @@ web/dist
 web/playwright-report
 web/test-results
 
+=== 173 .github/actionlint.yaml
+self-hosted-runner:
+  labels:
+    # GitHub-hosted label that actionlint 1.7.12 does not list:
+    # https://github.com/actions/runner-images#available-images
+    - xcode-27
+
+=== 774 .github/corepack/package-lock.json
+{
+  "name": "corepack-bootstrap",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "corepack-bootstrap",
+      "dependencies": {
+        "corepack": "0.37.0"
+      }
+    },
+    "node_modules/corepack": {
+      "version": "0.37.0",
+      "resolved": "https://registry.npmjs.org/corepack/-/corepack-0.37.0.tgz",
+      "integrity": "sha512-UUwGVbTx7z3torUdJiXulXyhbU5T1KCpXamE5ol0COoO17+brpf26jy5ehZvG0Lo4tj2KRI1/c7oQkhYGWrTiw==",
+      "license": "MIT",
+      "bin": {
+        "corepack": "dist/corepack.js",
+        "pnpm": "dist/pnpm.js",
+        "pnpx": "dist/pnpx.js",
+        "yarn": "dist/yarn.js",
+        "yarnpkg": "dist/yarnpkg.js"
+      },
+      "engines": {
+        "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+      }
+    }
+  }
+}
+
+=== 104 .github/corepack/package.json
+{
+  "name": "corepack-bootstrap",
+  "private": true,
+  "dependencies": {
+    "corepack": "0.37.0"
+  }
+}
+
 === 1477 .github/workflows/promote.yml
 name: Promote
 
@@ -1341,6 +1388,58 @@ jobs:
           REGISTRY_TOKEN: ${{ github.token }}
         run: bash scripts/release.sh
 
+=== 1857 .github/workflows/ui-explore.yml
+name: UI exploration
+
+on:
+  schedule:
+    - cron: "43 2 * * 0"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ui-explore-${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  ui-explore:
+    name: Random clicks through the web app
+    runs-on: ${{ fromJSON(vars.BAUKIT_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 30
+    permissions:
+      contents: read # checkout
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Product setup
+        if: ${{ hashFiles('.github/actions/product-setup/action.yml') != '' }}
+        uses: ./.github/actions/product-setup # zizmor: ignore[self-repository] -- `$/` is fetched before the step `if`, so a missing action fails the job
+        with:
+          key: ${{ secrets.PRODUCT_SETUP_KEY }}
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 26.10.0
+      - name: Install Corepack
+        run: sh scripts/install-corepack.sh
+      - run: corepack pnpm --dir web install --frozen-lockfile
+      - name: Install Chromium and system dependencies
+        run: corepack pnpm --dir web exec playwright install --with-deps chromium
+      - name: Allow unprivileged user namespaces for the loopback-only run
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - run: make -f make/baukit.mk ui-explore UI_EXPLORE_TIME=10m
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ failure() }}
+        with:
+          name: ui-explore-trace
+          path: web/reports/ui-explore
+          if-no-files-found: warn
+          retention-days: 14
+
 === 82 .gitignore
 /backend/target/
 /.env
@@ -1400,15 +1499,23 @@ This file is the coordinated vulnerability disclosure policy. When you publish i
 more than a year ahead, and when `Contact` is missing. Run `baukit check security-txt --update` to
 set `Expires` 364 days ahead in every `security.txt`, then commit and deploy.
 
-=== 380 backend/.cargo/mutants.toml
+=== 736 backend/.cargo/mutants.toml
 # cargo-mutants settings for the backend workspace. scripts/mutants.py runs it: `make mutants-diff`
 # and the gate's mutants step on the branch diff, `make mutants` and the nightly workflow on all of it.
 # Every exclude_re or exclude_globs entry needs a `# reason` and counts against
 # `[mutants] max-excludes` in baukit-check.toml.
 test_tool = "nextest"
 timeout_multiplier = 3.0
+# A mutant faces every test of `make test`: the ignored ones too, and those of other crates, because
+# the PostgreSQL tests of the adapter crate belong to the binary crate. `test_workspace` would leave
+# the unmutated run, which sets the timeout, with the tests of the mutated crate alone.
+additional_cargo_test_args = ["--workspace", "--run-ignored=all"]
 
-=== 101 backend/.config/nextest.toml
+=== 178 backend/.config/nextest.toml
+[[profile.default.overrides]]
+filter = 'binary(local_realm)'
+priority = 100
+
 [[profile.default.overrides]]
 filter = 'binary(postgres_outage) | binary(conformance)'
 priority = 50
@@ -1440,26 +1547,26 @@ publish = false
 axum = "0.8.9"
 jiff = { version = "1.0.0", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
-baukit-core = "0.44.0"
-baukit-config = "0.44.0"
-baukit-egress = "0.44.0"
-baukit-flags = "0.44.0"
-baukit-http = "0.44.0"
-baukit-openapi = "0.44.0"
-baukit-ops = "0.44.0"
-baukit-ratelimit = "0.44.0"
-baukit-runtime = "0.44.0"
-baukit-sim = "0.44.0"
-baukit-sync = "0.44.0"
-baukit-telemetry = "0.44.0"
-baukit-test = "0.44.0"
-baukit-trace = "0.44.0"
-baukit-audit = "0.44.0"
-baukit-auth = "0.44.0"
-baukit-credential-vault = "0.44.0"
-baukit-data-subject = "0.44.0"
-baukit-erasure = "0.44.0"
-baukit-jobs = "0.44.0"
+baukit-core = "0.45.0"
+baukit-config = "0.45.0"
+baukit-egress = "0.45.0"
+baukit-flags = "0.45.0"
+baukit-http = "0.45.0"
+baukit-openapi = "0.45.0"
+baukit-ops = "0.45.0"
+baukit-ratelimit = "0.45.0"
+baukit-runtime = "0.45.0"
+baukit-sim = "0.45.0"
+baukit-sync = "0.45.0"
+baukit-telemetry = "0.45.0"
+baukit-test = "0.45.0"
+baukit-trace = "0.45.0"
+baukit-audit = "0.45.0"
+baukit-auth = "0.45.0"
+baukit-credential-vault = "0.45.0"
+baukit-data-subject = "0.45.0"
+baukit-erasure = "0.45.0"
+baukit-jobs = "0.45.0"
 url = "2.5.8"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -1700,7 +1807,7 @@ fn export_error(error: PortableExportError) -> ApiError {
     ApiError::internal(error)
 }
 
-=== 3268 backend/crates/snapshot-app-bin/Cargo.toml
+=== 3695 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -1716,7 +1823,7 @@ baukit-core.workspace = true
 jiff.workspace = true
 axum.workspace = true
 baukit-auth = { workspace = true, features = ["browser-session"] }
-baukit-credential-vault.workspace = true
+baukit-credential-vault = { workspace = true, features = ["managed-keys"] }
 baukit-audit.workspace = true
 baukit-data-subject.workspace = true
 baukit-erasure.workspace = true
@@ -1726,7 +1833,7 @@ baukit-http.workspace = true
 baukit-ratelimit = { workspace = true, features = ["browser-session"] }
 baukit-config.workspace = true
 baukit-openapi.workspace = true
-baukit-ops = { workspace = true, features = ["sqlx-postgres", "log-level"] }
+baukit-ops = { workspace = true, features = ["sqlx-postgres", "log-level", "data-keys"] }
 baukit-runtime.workspace = true
 baukit-sync = { workspace = true, features = ["sqlx-postgres"] }
 baukit-telemetry.workspace = true
@@ -1746,8 +1853,10 @@ uuid.workspace = true
 jiff-sqlx.workspace = true
 baukit-erasure = { workspace = true, features = ["test-support"] }
 jsonschema = { version = "0.58.5", default-features = false }
+baukit-config = { workspace = true, features = ["test-support"] }
 baukit-sim.workspace = true
 baukit-test = { workspace = true, features = ["observability", "sqlx-postgres", "test-support"] }
+insta = "1.49.0"
 proptest = "1.12.0"
 serde_json.workspace = true
 tempfile = "3.27.0"
@@ -1774,6 +1883,10 @@ path = "src/bin/openapi.rs"
 [[test]]
 name = "config_loader"
 path = "../../tests/config_loader.rs"
+
+[[test]]
+name = "database_credentials"
+path = "../../tests/database_credentials.rs"
 
 [[test]]
 name = "composed"
@@ -1816,6 +1929,10 @@ name = "consent_conformance"
 path = "../../tests/consent_conformance.rs"
 
 [[test]]
+name = "data_keys"
+path = "../../tests/data_keys.rs"
+
+[[test]]
 name = "browser_session_erasure"
 path = "../../tests/browser_session_erasure.rs"
 
@@ -1828,8 +1945,16 @@ name = "identity_erasure_conformance"
 path = "../../tests/identity_erasure_conformance.rs"
 
 [[test]]
+name = "identity_readiness"
+path = "../../tests/identity_readiness.rs"
+
+[[test]]
 name = "provider_config"
 path = "../../tests/provider_config.rs"
+
+[[test]]
+name = "local_realm"
+path = "../../tests/local_realm.rs"
 
 === 1223 backend/crates/snapshot-app-bin/src/bin/migrate.rs
 use std::{
@@ -1887,15 +2012,24 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-=== 363 backend/crates/snapshot-app-bin/src/config.rs
+=== 766 backend/crates/snapshot-app-bin/src/config.rs
 use baukit_config::{ConfigLoader, Environment, LoadError};
 
 const PRODUCT: &str = "snapshot-app";
 
 pub fn config_loader(environment: Environment) -> Result<ConfigLoader, LoadError> {
-    Ok(ConfigLoader::new(PRODUCT, environment)?
+    let loader = ConfigLoader::new(PRODUCT, environment)?;
+    let loader = loader
         .environment_collection("auth.authorized_parties")
-        .environment_collection("auth.browser_session.redirect_uris"))
+        .environment_collection("auth.browser_session.redirect_uris")
+        .environment_collection("consent.purposes")
+        .environment_collection("consent.exempt_purposes")
+        .environment_collection("consent.global_privacy_control_purposes");
+    let loader = loader.allow_outside_local(
+        "auth.allow_missing_azp",
+        "the native app sends no Origin, so Clerk leaves azp out of its tokens",
+    );
+    Ok(loader)
 }
 
 === 3219 backend/crates/snapshot-app-bin/src/consent.rs
@@ -2106,6 +2240,72 @@ pub async fn auth_verifier(
             Ok(Arc::new(verifier.into()))
         }
     }
+}
+
+=== 2599 backend/crates/snapshot-app-bin/src/identity_readiness.rs
+use std::{error::Error, time::Duration};
+
+use baukit_ops::{BackgroundProbe, ReadinessError, ReadinessRegistry};
+use baukit_runtime::{LoopSpec, RestartPolicy, ShutdownToken, TaskSupervisor, supervised_loop};
+
+use crate::IdentityErasureService;
+
+/// Gating check that passes once the identity provider has accepted the deletion credential.
+pub const IDENTITY_PROVIDER_CHECK: &str = "identity_provider";
+/// Diagnostic check with the latest probe result, and the name of the loop that runs the probe.
+pub const IDENTITY_PROVIDER_PROBE: &str = "identity_provider_probe";
+/// How long one probe result is reused.
+pub const IDENTITY_PROVIDER_PROBE_INTERVAL: Duration = Duration::from_secs(15);
+
+const PROBE_RESTARTS: usize = 3;
+
+/// Probes the identity provider every `interval` with the deletion credential until shutdown.
+///
+/// The process is not ready until one probe passes, so a wrong base URL or credential stops a
+/// rollout. After that a refused credential fails only the [`IDENTITY_PROVIDER_PROBE`] diagnostic
+/// and its `readiness_check_status` gauge, because every other route still works. Local stacks skip
+/// the probe because they run with placeholder provider secrets.
+///
+/// # Errors
+///
+/// Returns an error when a check name is taken or `interval` is zero.
+pub fn register_identity_provider_readiness(
+    readiness: &ReadinessRegistry,
+    service: IdentityErasureService,
+    tasks: &mut TaskSupervisor,
+    shutdown: &ShutdownToken,
+    interval: Duration,
+) -> Result<(), Box<dyn Error>> {
+    let spec = LoopSpec::new(IDENTITY_PROVIDER_PROBE, interval)?;
+    let probe = BackgroundProbe::new();
+    readiness.register_default(IDENTITY_PROVIDER_CHECK, probe.first_success())?;
+    readiness.register_diagnostic_default(IDENTITY_PROVIDER_PROBE, probe.latest())?;
+    let shutdown = shutdown.child_token();
+    tasks.spawn(
+        IDENTITY_PROVIDER_PROBE,
+        RestartPolicy::Restart {
+            max_restarts: PROBE_RESTARTS,
+        },
+        move || {
+            let (spec, service) = (spec.clone(), service.clone());
+            let (probe, shutdown) = (probe.clone(), shutdown.clone());
+            async move {
+                supervised_loop(spec, &shutdown, || run_probe(&service, &probe)).await;
+            }
+        },
+    );
+    Ok(())
+}
+
+async fn run_probe(
+    service: &IdentityErasureService,
+    probe: &BackgroundProbe,
+) -> Result<(), std::convert::Infallible> {
+    let result = service.probe_identity_provider().await;
+    probe.record(
+        result.map_err(|_| ReadinessError::new("identity provider deletion is unavailable")),
+    );
+    Ok(())
 }
 
 === 3172 backend/crates/snapshot-app-bin/src/probe.rs
@@ -2373,7 +2573,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 
-=== 3368 backend/crates/snapshot-app-domain/src/lib.rs
+=== 3756 backend/crates/snapshot-app-domain/src/lib.rs
 use std::num::NonZeroUsize;
 
 use serde::{Deserialize, Serialize};
@@ -2493,6 +2693,19 @@ mod tests {
         assert_eq!(Item::new(id, "owner", "  first  ")?.name, "first");
         assert_eq!(Item::new(id, "owner", " "), Err(DomainError::EmptyName));
         Ok(())
+    }
+
+    #[test]
+    fn item_names_with_a_nul_character_are_invalid() {
+        for name in ["\0", "a\0b", " a\0 "] {
+            assert!(matches!(
+                Item::new(Uuid::nil(), "owner", name),
+                Err(DomainError::Limit(limits::LimitError::NulCharacter {
+                    field: "item.name",
+                    ..
+                }))
+            ));
+        }
     }
 }
 
@@ -3199,7 +3412,199 @@ WHERE operation.state = 'failed'
     AND job.status IN ('pending', 'running')
     AND lower(job.payload->>'operationId') = operation.id::text;
 
-=== 2141 backend/tests/browser_session_erasure.rs
+=== 1195 backend/migrations/0021_baukit_data_keys.sql
+-- Data keys of every ring, wrapped by the root key. See baukit-credential-vault/README.md.
+--
+-- Every table with a secret sealed by a ring references its key, so that a key in use cannot go away:
+--   FOREIGN KEY (ring, key_version) REFERENCES baukit_data_keys (ring, version) ON DELETE RESTRICT
+
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+CREATE TABLE IF NOT EXISTS baukit_key_rings (
+    ring text PRIMARY KEY CHECK (ring ~ '^[a-z][a-z0-9_]{0,47}$'),
+    rotation_requested boolean NOT NULL DEFAULT false,
+    root_key_since timestamptz NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS baukit_data_keys (
+    ring text NOT NULL REFERENCES baukit_key_rings (ring),
+    -- The associated data of every sealed field holds the version in four bytes.
+    -- squawk-ignore prefer-bigint-over-int
+    version integer NOT NULL CHECK (version >= 1),
+    state text NOT NULL CHECK (state IN ('prepared', 'active', 'retiring')),
+    wrapped_key bytea NOT NULL CHECK (octet_length(wrapped_key) = 60),
+    state_changed_at timestamptz NOT NULL,
+    PRIMARY KEY (ring, version)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS baukit_data_keys_one_active ON baukit_data_keys (ring)
+    WHERE state = 'active';
+
+=== 2250 backend/migrations/0022_baukit_auth_browser_session_data_keys.sql
+-- Copy after 0003_baukit_auth_browser_session_record_ids.sql and after
+-- 0001_baukit_data_keys.sql of baukit-credential-vault.
+--
+-- Each row names the managed data key that sealed its tokens. A rotated or revoked row drops its
+-- tokens and its key, so that it keeps no old key alive. The migration deletes the rows that the
+-- configured key ring sealed, because no managed key opens them. Their users sign in again.
+--
+-- The constraints start NOT VALID. 0005 validates them without blocking writes, and 0006 creates
+-- the index.
+
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+ALTER TABLE baukit_auth_browser_sessions ADD COLUMN IF NOT EXISTS ring text;
+-- A rotated or revoked row has no tokens and no key.
+-- squawk-ignore ban-drop-not-null
+ALTER TABLE baukit_auth_browser_sessions ALTER COLUMN key_version DROP NOT NULL;
+-- squawk-ignore ban-drop-not-null
+ALTER TABLE baukit_auth_browser_sessions ALTER COLUMN refresh_token DROP NOT NULL;
+
+DELETE FROM baukit_auth_browser_sessions WHERE ring IS NULL AND refresh_token IS NOT NULL;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'baukit_auth_browser_sessions_sealed_tokens'
+          AND conrelid = 'baukit_auth_browser_sessions'::regclass
+    ) THEN
+        ALTER TABLE baukit_auth_browser_sessions
+            ADD CONSTRAINT baukit_auth_browser_sessions_sealed_tokens CHECK (
+                (num_nulls(ring, key_version, record_id, refresh_token) = 0)
+                OR (
+                    num_nonnulls(
+                        ring, key_version, record_id, refresh_token, id_token, grace_access_token
+                    ) = 0
+                    AND (rotated_to IS NOT NULL OR revoked_at IS NOT NULL)
+                )
+            ) NOT VALID;
+    END IF;
+END
+$$;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'baukit_auth_browser_sessions_data_key'
+          AND conrelid = 'baukit_auth_browser_sessions'::regclass
+    ) THEN
+        ALTER TABLE baukit_auth_browser_sessions
+            ADD CONSTRAINT baukit_auth_browser_sessions_data_key FOREIGN KEY (ring, key_version)
+            REFERENCES baukit_data_keys (ring, version) ON DELETE RESTRICT NOT VALID;
+    END IF;
+END
+$$;
+
+=== 503 backend/migrations/0023_baukit_auth_browser_session_data_keys_validate.sql
+-- Copy after 0004_baukit_auth_browser_session_data_keys.sql.
+--
+-- Validates the constraints that 0004 added NOT VALID. It runs in its own transaction, so the
+-- scan holds only a SHARE UPDATE EXCLUSIVE lock and writes continue.
+
+SET lock_timeout = '5s';
+SET statement_timeout = '15min';
+
+ALTER TABLE baukit_auth_browser_sessions
+    VALIDATE CONSTRAINT baukit_auth_browser_sessions_sealed_tokens;
+ALTER TABLE baukit_auth_browser_sessions
+    VALIDATE CONSTRAINT baukit_auth_browser_sessions_data_key;
+
+=== 777 backend/migrations/0024_baukit_auth_browser_session_data_key_index.sql
+-- no-transaction
+--
+-- Copy after 0005_baukit_auth_browser_session_data_keys_validate.sql.
+--
+-- The rotation counts the rows of each data key and walks the rows of older keys in id order.
+-- Rows that ended name no key and stay out of the index.
+
+-- sqlx sends the file as one query, and PostgreSQL runs a query with several
+-- statements as one transaction block, where CONCURRENTLY fails. A SET in this
+-- file would break it, so the file holds only the index. Its SHARE UPDATE
+-- EXCLUSIVE lock does not queue reads or writes behind it.
+-- squawk-ignore require-lock-timeout, require-statement-timeout
+CREATE INDEX CONCURRENTLY IF NOT EXISTS baukit_auth_browser_sessions_data_key_idx
+    ON baukit_auth_browser_sessions (ring, key_version, id)
+    WHERE ring IS NOT NULL;
+
+=== 3128 backend/migrations/0025_identity_erasure_hash_keys.sql
+-- Copy after 0004_erasure_operation_requeue.sql and after 0001_baukit_data_keys.sql of
+-- baukit-credential-vault.
+--
+-- Each fence and operation names the managed key that hashed it, and no key goes while a row names
+-- it. The ring cannot recompute a hash of the configured secret, so a fence from before would stop
+-- blocking without a sign. The migration fails instead while either table holds such a row.
+--
+-- The tables hold no row when the statements below that scan or index them first run. A second run
+-- finds everything in place.
+
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+ALTER TABLE erasure_operations ADD COLUMN IF NOT EXISTS ring text;
+-- The type of baukit_data_keys.version.
+-- squawk-ignore prefer-bigint-over-int
+ALTER TABLE erasure_operations ADD COLUMN IF NOT EXISTS key_version integer;
+ALTER TABLE erasure_fences ADD COLUMN IF NOT EXISTS ring text;
+-- The type of baukit_data_keys.version.
+-- squawk-ignore prefer-bigint-over-int
+ALTER TABLE erasure_fences ADD COLUMN IF NOT EXISTS key_version integer;
+
+DO $$
+BEGIN
+    IF EXISTS (SELECT FROM erasure_fences WHERE ring IS NULL)
+        OR EXISTS (SELECT FROM erasure_operations WHERE ring IS NULL) THEN
+        RAISE EXCEPTION 'erasure fences or operations were hashed with the configured secret'
+            USING HINT = 'Recreate the database with its accounts. See docs/migrations/managed-data-keys.md.';
+    END IF;
+END
+$$;
+
+-- squawk-ignore adding-not-nullable-field
+ALTER TABLE erasure_operations ALTER COLUMN ring SET NOT NULL;
+-- squawk-ignore adding-not-nullable-field
+ALTER TABLE erasure_operations ALTER COLUMN key_version SET NOT NULL;
+-- squawk-ignore adding-not-nullable-field
+ALTER TABLE erasure_fences ALTER COLUMN ring SET NOT NULL;
+-- squawk-ignore adding-not-nullable-field
+ALTER TABLE erasure_fences ALTER COLUMN key_version SET NOT NULL;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'erasure_operations_hash_key'
+          AND conrelid = 'erasure_operations'::regclass
+    ) THEN
+        ALTER TABLE erasure_operations
+            ADD CONSTRAINT erasure_operations_hash_ring CHECK (ring = 'erasure_hashes'),
+            ADD CONSTRAINT erasure_operations_hash_key FOREIGN KEY (ring, key_version)
+                REFERENCES baukit_data_keys (ring, version) ON DELETE RESTRICT;
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'erasure_fences_hash_key'
+          AND conrelid = 'erasure_fences'::regclass
+    ) THEN
+        ALTER TABLE erasure_fences
+            ADD CONSTRAINT erasure_fences_hash_ring CHECK (ring = 'erasure_hashes'),
+            ADD CONSTRAINT erasure_fences_hash_key FOREIGN KEY (ring, key_version)
+                REFERENCES baukit_data_keys (ring, version) ON DELETE RESTRICT;
+    END IF;
+END
+$$;
+
+-- squawk-ignore require-concurrent-index-creation
+CREATE INDEX IF NOT EXISTS erasure_operations_hash_key_idx
+    ON erasure_operations (ring, key_version);
+-- squawk-ignore require-concurrent-index-creation
+CREATE INDEX IF NOT EXISTS erasure_fences_hash_key_idx
+    ON erasure_fences (ring, key_version);
+
+=== 2639 backend/tests/browser_session_erasure.rs
 use std::{error::Error, path::PathBuf};
 
 use baukit_erasure::ProductErasure as _;
@@ -3227,6 +3632,7 @@ async fn profile_erasure_deletes_only_the_erased_subjects_browser_sessions()
         .ok_or("missing owner URL")?;
     let pool = PgPool::connect(owner_url).await?;
     let expires_at = Timestamp::now() + SignedDuration::from_hours(24);
+    insert_data_key(&pool).await?;
     insert_session(&pool, ERASED, expires_at).await?;
     insert_session(&pool, ERASED, expires_at).await?;
     insert_session(&pool, KEPT, expires_at).await?;
@@ -3245,6 +3651,17 @@ async fn profile_erasure_deletes_only_the_erased_subjects_browser_sessions()
     Ok(())
 }
 
+async fn insert_data_key(pool: &PgPool) -> Result<(), sqlx::Error> {
+    sqlx::raw_sql(
+        "INSERT INTO baukit_key_rings (ring, root_key_since) VALUES ('browser_sessions', now());
+         INSERT INTO baukit_data_keys (ring, version, state, wrapped_key, state_changed_at)
+         VALUES ('browser_sessions', 1, 'active', decode(repeat('00', 60), 'hex'), now());",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 async fn insert_session(
     pool: &PgPool,
     subject: &str,
@@ -3252,9 +3669,9 @@ async fn insert_session(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO baukit_auth_browser_sessions (
-             id, secret_hash, family_id, subject, key_version, refresh_token,
+             id, secret_hash, family_id, subject, ring, key_version, record_id, refresh_token,
              created_at, last_used_at, idle_expires_at, absolute_expires_at
-         ) VALUES ($1, $2, $3, $4, 1, $5, now(), now(), $6, $6)",
+         ) VALUES ($1, $2, $3, $4, 'browser_sessions', 1, $1, $5, now(), now(), $6, $6)",
     )
     .bind(Uuid::new_v4())
     .bind(vec![0_u8; 32])
@@ -3526,17 +3943,51 @@ async fn status_from(local: &str, server: SocketAddr) -> Result<u16, Box<dyn Err
     Ok(status.parse()?)
 }
 
-=== 222 backend/tests/composed/main.rs
+=== 243 backend/tests/composed/main.rs
 mod auth_order;
 mod client_telemetry;
 mod layer_coverage;
 mod limiter_socket;
 #[path = "../support/openapi_responses.rs"]
 mod openapi_responses;
+mod operator_routes;
 #[path = "../support/ports.rs"]
 mod ports;
 mod router_proptest;
 mod support;
+
+=== 1002 backend/tests/composed/operator_routes.rs
+use std::{
+    error::Error,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+};
+
+use axum::{
+    Router,
+    http::{Method, StatusCode},
+};
+use baukit_ops::keys_admin::ROTATE_KEYS_PATH;
+use baukit_ops::log_level::LOG_LEVEL_PATH;
+
+use crate::support::{self, Quota};
+
+const PEER: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 40_000);
+
+async fn assert_absent(api: &Router, method: Method, path: &str) -> Result<(), Box<dyn Error>> {
+    let request = support::request(method, path, PEER, Some("Bearer any-token"), Vec::new())?;
+    let reply = support::send(api, request).await?;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND, "{path}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_public_api_serves_no_operator_route() -> Result<(), Box<dyn Error>> {
+    let composed = support::compose(&Quota::GENEROUS, None).await?;
+    let api = &composed.api.router;
+    assert_absent(api, Method::PUT, LOG_LEVEL_PATH).await?;
+    assert_absent(api, Method::POST, ROTATE_KEYS_PATH).await?;
+    Ok(())
+}
 
 === 3350 backend/tests/composed/router_proptest.rs
 use std::{error::Error, net::SocketAddr};
@@ -3637,6 +4088,213 @@ fn random_requests_fail_closed_without_server_errors() -> Result<(), Box<dyn Err
     Ok(())
 }
 
+=== 4093 backend/tests/database_credentials.rs
+use std::{error::Error, io, net::Ipv4Addr, path::Path, time::Duration};
+
+use baukit_config::{BaukitConfig, Environment, SecretReloader};
+use baukit_runtime::{ShutdownToken, TaskSupervisor};
+use tokio::{
+    io::{AsyncReadExt as _, AsyncWriteExt as _},
+    net::{TcpListener, TcpStream},
+    sync::mpsc,
+};
+
+use snapshot_app_bin::connect_database;
+use snapshot_app_bin::spawn_secret_reload;
+use snapshot_app_bin::{ProductConfig, config_loader};
+
+const ENV_PREFIX: &str = "SNAPSHOT_APP";
+const OLD_PASSWORD: &str = "old:p@ss/?";
+const NEW_PASSWORD: &str = "new:p@ss/?";
+const STEP_LIMIT: Duration = Duration::from_secs(60);
+const ASK_FOR_PASSWORD: &[u8] = b"R\0\0\0\x08\0\0\0\x03";
+const LOGIN_ACCEPTED: &[u8] = b"R\0\0\0\x08\0\0\0\0Z\0\0\0\x05I";
+
+fn load(directory: &Path) -> Result<(BaukitConfig<ProductConfig>, SecretReloader), Box<dyn Error>> {
+    Ok(config_loader(Environment::Local)?
+        .without_local_file()
+        .without_dotenv()
+        .secrets_dir(directory)
+        .load_reloadable::<ProductConfig>()?)
+}
+
+async fn read_frame(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
+    let length = stream.read_u32().await?;
+    let body = usize::try_from(length).map_err(io::Error::other)?;
+    let mut frame = vec![0; body.saturating_sub(size_of::<u32>())];
+    stream.read_exact(&mut frame).await?;
+    Ok(frame)
+}
+
+/// Accepts one PostgreSQL login, returns its password, and drops the session.
+async fn accept_login(listener: &TcpListener) -> io::Result<String> {
+    let (mut stream, _) = listener.accept().await?;
+    let _startup = read_frame(&mut stream).await?;
+    stream.write_all(ASK_FOR_PASSWORD).await?;
+    let _message_type = stream.read_u8().await?;
+    let password = read_frame(&mut stream).await?;
+    stream.write_all(LOGIN_ACCEPTED).await?;
+    Ok(String::from_utf8_lossy(&password)
+        .trim_end_matches('\0')
+        .to_owned())
+}
+
+async fn next_password(
+    passwords: &mut mpsc::UnboundedReceiver<String>,
+) -> Result<String, Box<dyn Error>> {
+    let password = tokio::time::timeout(STEP_LIMIT, passwords.recv()).await?;
+    password.ok_or_else(|| "the login server stopped".into())
+}
+
+#[tokio::test]
+async fn a_rotated_database_password_works_without_a_restart() -> Result<(), Box<dyn Error>> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+    let port = listener.local_addr()?.port();
+    let (sender, mut passwords) = mpsc::unbounded_channel();
+    let server = tokio::spawn(async move {
+        while let Ok(password) = accept_login(&listener).await {
+            if sender.send(password).is_err() {
+                return;
+            }
+        }
+    });
+
+    let secrets_dir = tempfile::tempdir()?;
+    let write = |key: &str, value: &str| {
+        std::fs::write(
+            secrets_dir.path().join(format!("{ENV_PREFIX}__{key}")),
+            value,
+        )
+    };
+    write(
+        "DATABASE__URL",
+        &format!("postgres://127.0.0.1:{port}/app?sslmode=disable"),
+    )?;
+    write("DATABASE__CREDENTIALS__METHOD", "password")?;
+    write("DATABASE__CREDENTIALS__USERNAME", "app")?;
+    write("DATABASE__CREDENTIALS__PASSWORD", OLD_PASSWORD)?;
+    let (config, secrets) = load(secrets_dir.path())?;
+    let database = config.database.ok_or("database section")?;
+
+    let shutdown = ShutdownToken::new(STEP_LIMIT);
+    let mut tasks = TaskSupervisor::new(shutdown.clone());
+    spawn_secret_reload(&mut tasks, secrets, &shutdown);
+    let pool = connect_database(&mut tasks, &database, STEP_LIMIT, &shutdown).await?;
+    assert_eq!(next_password(&mut passwords).await?, OLD_PASSWORD);
+
+    write("DATABASE__CREDENTIALS__PASSWORD", NEW_PASSWORD)?;
+    let rotated = async {
+        loop {
+            let _dropped_session = pool.acquire().await;
+            if next_password(&mut passwords).await? == NEW_PASSWORD {
+                return Ok::<(), Box<dyn Error>>(());
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    };
+    tokio::time::timeout(STEP_LIMIT, rotated).await??;
+
+    shutdown.trigger();
+    tasks.join().await?;
+    server.abort();
+    Ok(())
+}
+
+=== 3376 backend/tests/local_realm.rs
+use std::{error::Error, path::PathBuf};
+
+use baukit_auth::IdentityVerifier;
+use baukit_config::{BaukitConfig, ConfigLoader, Environment};
+use baukit_erasure::IdentityAccountDeleter;
+use baukit_test::{KeycloakLogin, KeycloakTestContainer};
+use serde_json::Value;
+
+use snapshot_app_bin::AuthConfig;
+use snapshot_app_bin::AuthProvider;
+use snapshot_app_bin::ProductConfig;
+use snapshot_app_bin::auth_verifier;
+use snapshot_app_bin::identity_deleter;
+
+const STARTUP_BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
+
+const PRODUCT: &str = "snapshot-app";
+
+fn product_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..")
+}
+
+fn realm_export() -> Result<Value, Box<dyn Error>> {
+    let export = std::fs::read(product_root().join("keycloak/realm.json"))?;
+    Ok(serde_json::from_slice(&export)?)
+}
+
+fn registered_redirect(client_id: &str) -> Result<String, Box<dyn Error>> {
+    let realm = realm_export()?;
+    let redirect = realm
+        .get("clients")
+        .and_then(Value::as_array)
+        .ok_or("realm has no clients")?
+        .iter()
+        .find(|client| client.get("clientId").is_some_and(|id| id == client_id))
+        .and_then(|client| client.pointer("/redirectUris/0"))
+        .and_then(Value::as_str)
+        .ok_or("the sign-in client has no redirect")?;
+    Ok(redirect.trim_end_matches('*').to_owned())
+}
+
+async fn start_product_realm() -> Result<(KeycloakTestContainer, AuthConfig), Box<dyn Error>> {
+    let mut realm = realm_export()?;
+    realm
+        .as_object_mut()
+        .ok_or("realm export is not an object")?
+        .remove("loginTheme");
+    let keycloak = KeycloakTestContainer::start(PRODUCT, serde_json::to_vec(&realm)?).await?;
+    let config: BaukitConfig<ProductConfig> =
+        ConfigLoader::new("local-realm-test", Environment::Local)?
+            .local_file(product_root().join("config/local.toml"))
+            .without_dotenv()
+            .load()?;
+    let mut auth = config.product.auth;
+    assert!(auth.issuer.ends_with(&format!("/realms/{PRODUCT}")));
+    auth.issuer = keycloak.issuer();
+    Ok((keycloak, auth))
+}
+
+#[tokio::test]
+#[ignore = "requires Docker Keycloak"]
+async fn the_backend_service_account_deletes_a_user_of_the_local_realm()
+-> Result<(), Box<dyn Error>> {
+    let (keycloak, mut auth) = start_product_realm().await?;
+    assert_eq!(auth.provider, AuthProvider::Oidc);
+    auth.identity_admin_base_url = keycloak.base_url().to_owned();
+    let client_id = format!("{PRODUCT}-web");
+    let token = keycloak
+        .access_token(&KeycloakLogin {
+            client_id: &client_id,
+            redirect_uri: &registered_redirect(&client_id)?,
+            username: "test",
+            password: "development-password",
+            scope: "openid",
+        })
+        .await?;
+    let principal = auth_verifier(&auth, STARTUP_BUDGET)
+        .await?
+        .verify(&token)
+        .await?;
+    let subject = principal.subject().to_owned();
+    assert_eq!(keycloak.user_id("test").await?, Some(subject.clone()));
+
+    let deleter = identity_deleter(&auth, Environment::Local)?;
+    assert_eq!(deleter.delete_account(&subject).await, Ok(()));
+    assert_eq!(keycloak.user_id("test").await?, None);
+    assert_eq!(
+        deleter.delete_account(&subject).await,
+        Ok(()),
+        "a retried erasure must accept that the user is gone"
+    );
+    Ok(())
+}
+
 === 546 backend/tests/openapi_drift.rs
 use snapshot_app_api::openapi_document;
 
@@ -3657,11 +4315,184 @@ fn openapi_names_are_camel_case() {
     baukit_test::assert_openapi_camel_case(&document, STANDARD_DEFINED_NAMES);
 }
 
-=== 1839 backend/tests/support/erasure.rs
+=== 1703 backend/tests/snapshots/config_loader__effective_changes.snap
+---
+source: tests/config_loader.rs
+expression: config.changes
+---
+# local
+
+## empty sections that change nothing
+
+[http]
+[ops]
+[rate_limit]
+[rate_limit.identity]
+[rate_limit.ip]
+[telemetry]
+[telemetry.resource]
+[shutdown]
+[startup]
+[flags]
+[auth]
+[auth.browser_session]
+[consent]
+[data_keys]
+
+## empty [database]
+
+- database = None
++ database = DatabaseConfig
++ database.url = [redacted]
++ database.credentials = Url
++ database.listen_url = None
++ database.max_connections = 10
++ database.min_connections = 1
++ database.acquire_timeout = 5s
++ database.statement_timeout = 29s
++ database.lock_timeout = 5s
++ database.idle_in_transaction_session_timeout = 60s
++ database.max_lifetime = 1800s
++ database.idle_timeout = 600s
+
+## empty [database.credentials]
+
+fails to load: failed to load configuration: missing configuration field "database.credentials.method"
+
+## empty [rate_limit.redis_credentials]
+
+fails to load: failed to load configuration: missing configuration field "rate_limit.redis_credentials.method"
+
+## empty [auth.identity_admin_client_auth]
+
+fails to load: failed to load configuration: missing configuration field "auth.identity_admin_client_auth.method"
+
+## empty [auth.browser_session.client_auth]
+
+fails to load: failed to load configuration: missing configuration field "auth.browser_session.client_auth.method"
+
+# staging, compared with local
+
+- environment = Local
+- http.hsts_max_age = None
++ environment = Staging
++ http.hsts_max_age = 31536000s
+
+Empty sections change the same as in local.
+
+# production, compared with local
+
+- environment = Local
+- http.hsts_max_age = None
++ environment = Production
++ http.hsts_max_age = 31536000s
+
+Empty sections change the same as in local.
+
+=== 3602 backend/tests/snapshots/config_loader__effective_settings.snap
+---
+source: tests/config_loader.rs
+expression: config.settings
+---
+environment = Local
+http = HttpConfig
+http.bind_address = 0.0.0.0
+http.port = 8080
+http.request_timeout = 30s
+http.body_size_limit = 2097152
+http.concurrency_limit = 1024
+http.cors_allowed_origins = []
+http.hsts_max_age = None
+ops = OpsConfig
+ops.bind_address = 0.0.0.0
+ops.port = 9090
+ops.admin_token = None
+database = None
+rate_limit = RateLimitConfig
+rate_limit.redis_url = [redacted]
+rate_limit.redis_credentials = Url
+rate_limit.redis_ca_file = None
+rate_limit.identity = RateLimitScopeConfig
+rate_limit.identity.enabled = true
+rate_limit.identity.requests_per_period = 60
+rate_limit.identity.period = 60s
+rate_limit.identity.burst = 10
+rate_limit.ip = RateLimitScopeConfig
+rate_limit.ip.enabled = true
+rate_limit.ip.requests_per_period = 6000
+rate_limit.ip.period = 60s
+rate_limit.ip.burst = 500
+rate_limit.fail_mode = Open
+rate_limit.trusted_proxy_hops = 0
+rate_limit.ipv6_prefix_len = 64
+rate_limit.key_prefix = "rl:"
+rate_limit.redis_key_namespace = ""
+telemetry = TelemetryConfig
+telemetry.otlp_endpoint = None
+telemetry.trace_sampling_ratio = 1.0
+telemetry.log_format = Auto
+telemetry.resource = TelemetryResourceConfig
+telemetry.resource.service_name = None
+telemetry.resource.service_version = None
+telemetry.resource.service_commit = None
+telemetry.resource.product = None
+shutdown = ShutdownConfig
+shutdown.drain_timeout = 35s
+startup = StartupConfig
+startup.budget = 60s
+product = ProductConfig
+product.flags = FlagsConfig
+product.flags.ofrep_url = None
+product.auth = AuthConfig
+product.auth.provider = Oidc
+product.auth.client_id = ""
+product.auth.publishable_key = ""
+product.auth.authorized_parties = []
+product.auth.allow_missing_azp = true
+product.auth.jwks_uri = None
+product.auth.issuer = "http://localhost:8081/realms/snapshot-app"
+product.auth.audience = "snapshot-app-backend"
+product.auth.identity_admin_base_url = "http://localhost:8081"
+product.auth.identity_admin_realm = "snapshot-app"
+product.auth.identity_admin_client_secret = None
+product.auth.identity_admin_client_auth = None
+product.auth.browser_session = BrowserSessionSettings
+product.auth.browser_session.enabled = true
+product.auth.browser_session.client_id = "snapshot-app-web"
+product.auth.browser_session.client_auth = None
+product.auth.browser_session.internal_issuer = None
+product.auth.browser_session.redirect_uris[0] = "http://localhost:5173/"
+product.auth.browser_session.post_logout_redirect_uri = "http://localhost:5173/"
+product.auth.browser_session.cookie_name = "snapshot-app-session"
+product.auth.browser_session.public_api_origin = "http://localhost:8080"
+product.auth.browser_session.idle_timeout_seconds = 2592000
+product.auth.browser_session.absolute_timeout_seconds = 7776000
+product.auth.browser_session.insecure_local_cookie = false
+product.auth.browser_session.ip_rate_per_minute = 30
+product.auth.browser_session.ip_rate_burst = 10
+product.auth.browser_session.session_rate_per_minute = 12
+product.auth.browser_session.session_rate_burst = 4
+product.consent = ConsentConfig
+product.consent.policy_version = "1"
+product.consent.purposes[0] = "necessary"
+product.consent.purposes[1] = "analytics"
+product.consent.purposes[2] = "sale"
+product.consent.purposes[3] = "share"
+product.consent.exempt_purposes[0] = "necessary"
+product.consent.global_privacy_control_purposes[0] = "analytics"
+product.consent.global_privacy_control_purposes[1] = "sale"
+product.consent.global_privacy_control_purposes[2] = "share"
+product.data_keys = DataKeySettings
+product.data_keys.root_key = None
+product.data_keys.previous_root_key = None
+
+=== 1999 backend/tests/support/erasure.rs
 use std::{error::Error, path::PathBuf, sync::Arc, time::Duration};
 
-use baukit_config::Secret;
-use baukit_erasure::{ErasureService, IdentityRetention, PostgresErasureStore};
+use baukit_erasure::{
+    ErasureHashKeys, ErasureService, IdentityRetention, PostgresErasureStore,
+    test_support::{started_hash_keys, test_root_key},
+};
 use baukit_test::{FakeIdentityAccountDeleter, PostgresTestContainer};
 use sqlx::PgPool;
 
@@ -3686,18 +4517,18 @@ pub async fn erasure_fixture() -> Result<ErasureFixture, Box<dyn Error>> {
         .owner_connection_url()
         .ok_or("missing owner URL")?;
     let pool = PgPool::connect(owner_url).await?;
+    started_hash_keys(&pool).await?;
     Ok(ErasureFixture {
         erasure: erasure_api(pool)?,
         _container: container,
     })
 }
 
-/// The erasure API over `pool`, with a fake identity deleter.
+/// The erasure API over `pool`, with a fake identity deleter. An erasure needs
+/// [`started_hash_keys`] on the same database first.
 pub fn erasure_api(pool: PgPool) -> Result<FixtureErasureApi, Box<dyn Error>> {
-    let store = PostgresErasureStore::new(
-        pool,
-        Secret::new("test-hash-key-with-at-least-32-bytes".into()),
-    )?;
+    let hash_keys = ErasureHashKeys::new(pool.clone(), test_root_key())?;
+    let store = PostgresErasureStore::new(pool, hash_keys);
     Ok(ErasureApi {
         service: ErasureService::new(
             store,
@@ -4081,6 +4912,39 @@ async fn assert_pulls_are_owner_scoped(
     Ok(())
 }
 
+=== 1284 backend/tests/support/permissions.rs
+use baukit_test::{
+    Access::{self, Allowed, NotFound, Unauthenticated},
+    Caller, PermissionTable,
+};
+
+/// Anonymous and the owner of the item.
+const CALLERS: usize = 2;
+
+const SIGNED_IN: [Access; CALLERS] = [Unauthenticated, Allowed];
+const OWNER_ONLY: [Access; CALLERS] = [Unauthenticated, Allowed];
+const UNKNOWN_ID: [Access; CALLERS] = [Unauthenticated, NotFound];
+
+/// What every caller gets from every documented operation.
+///
+/// The rows run from top to bottom: the ones that delete the item and the account come last.
+pub fn table(callers: [Caller; CALLERS]) -> PermissionTable<CALLERS> {
+    PermissionTable::new(callers)
+        .route("get", "/me", SIGNED_IN)
+        .route("get", "/me/export", SIGNED_IN)
+        .route("get", "/me/consents", SIGNED_IN)
+        .route("get", "/me/consents/history", SIGNED_IN)
+        .route("put", "/me/consents/{purpose}", SIGNED_IN)
+        .route("get", "/me/erasures/{operationId}", UNKNOWN_ID)
+        .route("get", "/items", SIGNED_IN)
+        .route("post", "/items", SIGNED_IN)
+        .route("get", "/sync/items", SIGNED_IN)
+        .route("get", "/items/{id}", OWNER_ONLY)
+        .route("put", "/items/{id}", OWNER_ONLY)
+        .route("delete", "/items/{id}", OWNER_ONLY)
+        .route("delete", "/me", SIGNED_IN)
+}
+
 === 1785 backend/tests/support/ports.rs
 use std::sync::Arc;
 
@@ -4172,7 +5036,7 @@ runbooks = "docs/runbooks"
 
 === 816 baukit.toml
 schema_version = 1
-template_version = "0.44.0"
+template_version = "0.45.0"
 
 [app]
 name = "snapshot-app"
@@ -4198,7 +5062,7 @@ auth = "oidc"
 
 [dependencies.baukit]
 source = "registry"
-version = "0.44.0"
+version = "0.45.0"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -4276,7 +5140,7 @@ spec:
   timeout: 2m
   url: https://github.com/PatrickKoss/baukit.git
   ref:
-    tag: v0.44.0
+    tag: v0.45.0
   ignore: |
     /*
     !/deploy/chart/baukit-app/
@@ -4322,7 +5186,7 @@ spec:
         - name: snapshot-app-web
           port: 80
 
-=== 2616 deploy/gitops/base/helmrelease.yaml
+=== 2742 deploy/gitops/base/helmrelease.yaml
 # Environment identity, hosts, auth and image pins come from the testing and production overlays.
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
@@ -4365,6 +5229,11 @@ spec:
       otlpEndpoint: http://otel-collector.observability.svc.cluster.local:4317
       existingSecretRefs:
         - name: snapshot-app-runtime
+    dataKeys:
+      rootKeySecretRef:
+        name: snapshot-app-data-keys
+        key: current
+        previousKey: previous
     api:
       replicas: 1
       image:
@@ -4495,7 +5364,7 @@ patches:
         value:
           name: snapshot-app-redis
 
-=== 1183 deploy/gitops/production/environment.yaml
+=== 1091 deploy/gitops/production/environment.yaml
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
@@ -4527,9 +5396,6 @@ spec:
       redirectUris: [https://snapshot-app-web.lab.example.com/]
       postLogoutRedirectUri: https://snapshot-app-web.lab.example.com/
       publicApiOrigin: https://snapshot-app.lab.example.com
-      credentialKeysSecretRef:
-        name: snapshot-app-browser-session
-        key: keys
 
 === 371 deploy/gitops/production/ghcr-pull-secret.enc.yaml
 # Replace the value with a registry pull credential, then encrypt in place:
@@ -4603,7 +5469,7 @@ spec:
       image:
         tag: "000000000000" # web image
 
-=== 755 deploy/gitops/production/runtime-secret.enc.yaml
+=== 719 deploy/gitops/production/runtime-secret.enc.yaml
 # Replace the values, then encrypt in place for the tenant's age recipient:
 #   sops --config deploy/gitops/.sops.yaml --encrypt --in-place deploy/gitops/production/runtime-secret.enc.yaml
 # scripts/gitops-pins.py check refuses to release while a .enc.yaml file is unencrypted.
@@ -4614,17 +5480,17 @@ metadata:
 type: Opaque
 stringData:
   SNAPSHOT_APP__DATABASE__URL: REPLACE_ME
-  SNAPSHOT_APP__AUTH__ERASURE_HASH_KEY: REPLACE_ME
 ---
-# Keyring that encrypts the stored refresh tokens of browser sessions, as `version:base64key`.
-# Generate a 32-byte key with: printf '1:%s' "$(openssl rand -base64 32)"
+# Root key that wraps the data keys in PostgreSQL. Generate it with: openssl rand -base64 32
+# Give both keys the same value. `baukit keys new` changes them later.
 apiVersion: v1
 kind: Secret
 metadata:
-  name: snapshot-app-browser-session
+  name: snapshot-app-data-keys
 type: Opaque
 stringData:
-  keys: REPLACE_ME
+  current: REPLACE_ME
+  previous: REPLACE_ME
 
 === 527 deploy/gitops/testing/backing/postgres-dedicated/kustomization.yaml
 # Lists in ../../kustomization.yaml `components` to move this environment to its own CNPG Cluster.
@@ -4691,7 +5557,7 @@ patches:
         value:
           name: snapshot-app-redis
 
-=== 1169 deploy/gitops/testing/environment.yaml
+=== 1077 deploy/gitops/testing/environment.yaml
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
@@ -4721,9 +5587,6 @@ spec:
       redirectUris: [https://snapshot-app-web-testing.lab.example.com/]
       postLogoutRedirectUri: https://snapshot-app-web-testing.lab.example.com/
       publicApiOrigin: https://snapshot-app-testing.lab.example.com
-      credentialKeysSecretRef:
-        name: snapshot-app-browser-session
-        key: keys
 
 === 368 deploy/gitops/testing/ghcr-pull-secret.enc.yaml
 # Replace the value with a registry pull credential, then encrypt in place:
@@ -4797,7 +5660,7 @@ spec:
       image:
         tag: "000000000000" # web image
 
-=== 752 deploy/gitops/testing/runtime-secret.enc.yaml
+=== 716 deploy/gitops/testing/runtime-secret.enc.yaml
 # Replace the values, then encrypt in place for the tenant's age recipient:
 #   sops --config deploy/gitops/.sops.yaml --encrypt --in-place deploy/gitops/testing/runtime-secret.enc.yaml
 # scripts/gitops-pins.py check refuses to release while a .enc.yaml file is unencrypted.
@@ -4808,17 +5671,17 @@ metadata:
 type: Opaque
 stringData:
   SNAPSHOT_APP__DATABASE__URL: REPLACE_ME
-  SNAPSHOT_APP__AUTH__ERASURE_HASH_KEY: REPLACE_ME
 ---
-# Keyring that encrypts the stored refresh tokens of browser sessions, as `version:base64key`.
-# Generate a 32-byte key with: printf '1:%s' "$(openssl rand -base64 32)"
+# Root key that wraps the data keys in PostgreSQL. Generate it with: openssl rand -base64 32
+# Give both keys the same value. `baukit keys new` changes them later.
 apiVersion: v1
 kind: Secret
 metadata:
-  name: snapshot-app-browser-session
+  name: snapshot-app-data-keys
 type: Opaque
 stringData:
-  keys: REPLACE_ME
+  current: REPLACE_ME
+  previous: REPLACE_ME
 
 === 655 deploy/observability/rules/api.rules.yml
 groups:
@@ -4839,7 +5702,7 @@ groups:
           description: The 5xx share of snapshot-app API requests has stayed above 5% for 10 minutes.
           runbook_url: docs/runbooks/api-high-error-ratio.md
 
-=== 1294 deploy/values.yaml
+=== 1424 deploy/values.yaml
 product: snapshot-app
 deploymentEnvironment: staging
 
@@ -4873,6 +5736,13 @@ worker:
   enabled: false
 
 
+# The root key that wraps the data keys in PostgreSQL. The API and the worker do not start without it.
+dataKeys:
+  rootKeySecretRef:
+    name: snapshot-app-data-keys
+    key: current
+    previousKey: previous
+
 # The web client signs in through /auth/session (ADR 0006). The runtime Secret
 # above may not set CORS origins; browserSession.allowedOrigins owns them.
 browserSession:
@@ -4881,9 +5751,6 @@ browserSession:
   redirectUris: [https://app.example.com/]
   postLogoutRedirectUri: https://app.example.com/
   publicApiOrigin: https://api.example.com
-  credentialKeysSecretRef:
-    name: snapshot-app-browser-session
-    key: keys
 
 serviceMonitor:
   enabled: false
@@ -4924,12 +5791,12 @@ done.
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
-- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
-- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
-- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.44.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
+- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
+- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
+- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1079 docs/adr/0001-backend-boundaries.md
 # ADR 0001: Enforce hexagonal backend boundaries with Cargo crates
@@ -5293,7 +6160,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.44.0 --depth 1 \
+git clone --branch v0.45.0 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -5425,7 +6292,7 @@ increase(db_pool_acquire_timeouts_total{product="snapshot-app", environment="<en
 
 Page the snapshot-app owner if the ratio stays above 5% for 15 minutes after a rollback.
 
-=== 2847 docs/runbooks/canary-aborted.md
+=== 3168 docs/runbooks/canary-aborted.md
 # Canary aborted
 
 No alert links this page. Use it when Flagger rolled a canary back: the Canary shows `Failed`, the
@@ -5472,6 +6339,11 @@ error-percent` or `Rolling back <release>-api failed checks threshold reached 5`
 that the release is bad. Check the ServiceMonitor before you blame the code, and whether anything
 sends requests to the canary. The chart's `canary.traffic.enabled` does, and the log of
 `<release>-loadtester` shows how the canary answered.
+
+`pre-rollout check traffic-before-rollout failed` means the canary answered at least one of the
+loadtester's requests with something other than 2xx, or refused it. Users got no request to this
+revision. The loadtester's log lists the status codes. `canary.traffic.path` must exist on the API and
+answer without a login.
 
 ## Fix
 
@@ -5812,15 +6684,19 @@ styles=css/fixture.css
   }
 }
 
-=== 374 make/baukit.mk
+=== 585 make/baukit.mk
 # Baukit's make targets. Baukit owns this file and replaces it on upgrade, so product targets
 # belong in the Makefile that includes it. Point BAUKIT at another binary to override it, for
 # example `make architecture BAUKIT="cargo run --manifest-path ../baukit/cli/Cargo.toml --bin baukit --"`.
 BAUKIT ?= baukit
 
-.PHONY: architecture
+.PHONY: architecture ui-explore
 
 architecture: ; $(BAUKIT) architecture
+
+# Clicks and types at random in the web app and checks the properties in web/e2e/explore/spec.ts.
+UI_EXPLORE_TIME ?= 60s
+ui-explore: ; node web/scripts/ui-explore.mjs --time-limit $(UI_EXPLORE_TIME)
 
 === 569 mise.toml
 # Repository lint tools. CI installs the same versions with jdx/mise-action; run `mise install` locally.
@@ -5965,7 +6841,7 @@ appId: ${APP_ID}
     clearState: true
 - runFlow: shared/sign-in.yaml
 
-=== 1453 mobile/Makefile
+=== 1568 mobile/Makefile
 .PHONY: qa-setup qa-android-setup qa-ios-setup qa-android-build qa-ios-build qa-android qa-ios e2e-mobile e2e-mobile-live e2e-android e2e-android-live e2e-ios e2e-ios-live qa-android-down qa-ios-down qa-down
 
 qa-setup: qa-android-setup
@@ -5974,6 +6850,7 @@ qa-android-setup:
 	bash scripts/qa/android-sdk.sh
 
 qa-ios-setup:
+	bash scripts/qa/ios-setup.sh
 	bash scripts/qa/ios-simulator.sh prepare
 
 qa-android-build: qa-android-setup
@@ -6007,8 +6884,10 @@ e2e-android:
 
 e2e-ios:
 	@set -eu; \
-		cleanup() { $(MAKE) --no-print-directory qa-ios-down; }; \
-		trap cleanup EXIT INT TERM; \
+		cleanup() { status=$$?; $(MAKE) --no-print-directory qa-ios-down || status=$$?; exit "$$status"; }; \
+		trap cleanup EXIT; \
+		trap 'exit 130' INT; \
+		trap 'exit 143' TERM; \
 		$(MAKE) --no-print-directory qa-ios; \
 		$(MAKE) --no-print-directory e2e-ios-live
 
@@ -6396,7 +7275,7 @@ export default function DeleteProfileRoute(): ReactElement {
   );
 }
 
-=== 3221 mobile/app.config.ts
+=== 3459 mobile/app.config.ts
 import {
   type BuildVariant,
   buildVariantFrom,
@@ -6444,6 +7323,9 @@ const baseConfig = ({ config }: ConfigContext): ExpoConfig => ({
   plugins: [
     ...(config.plugins ?? []),
     ...(isQaBuild ? ['./plugins/with-qa-local-network.cjs'] : []),
+    // iOS 27 ends an app built with its SDK at launch without scenes, and Expo 57 leaves them off:
+    // https://docs.expo.dev/versions/v57.0.0/sdk/build-properties/
+    ['expo-build-properties', { ios: { enableSceneSupport: true } }],
     ['./plugins/with-data-protection.cjs', { cleartextTraffic: isQaBuild }],
   ],
   extra: {
@@ -6637,7 +7519,7 @@ config.resolver.blockList = [
 
 export default config;
 
-=== 3285 mobile/package.json
+=== 3325 mobile/package.json
 {
   "name": "snapshot-app-mobile",
   "version": "0.1.0",
@@ -6661,26 +7543,27 @@ export default config;
     "test:coverage": "jest --ci --coverage"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.44.0",
-    "@baukit/analytics-core": "0.44.0",
-    "@baukit/api-runtime": "0.44.0",
-    "@baukit/data-contracts": "0.44.0",
-    "@baukit/navigation": "0.44.0",
-    "@baukit/ui-tokens": "0.44.0",
-    "@baukit/data-contracts-expo-sqlite": "0.44.0",
-    "@baukit/localization-core": "0.44.0",
-    "@baukit/preferences-core": "0.44.0",
-    "@baukit/analytics-posthog-native": "0.44.0",
-    "@baukit/purchases-core": "0.44.0",
-    "@baukit/purchases-revenuecat": "0.44.0",
-    "@baukit/auth-native": "0.44.0",
-    "@baukit/telemetry-native": "0.44.0",
-    "@baukit/async": "0.44.0",
-    "@baukit/type-guards": "0.44.0",
-    "@baukit/flags-core": "0.44.0",
+    "@baukit/a11y-core": "0.45.0",
+    "@baukit/analytics-core": "0.45.0",
+    "@baukit/api-runtime": "0.45.0",
+    "@baukit/data-contracts": "0.45.0",
+    "@baukit/navigation": "0.45.0",
+    "@baukit/ui-tokens": "0.45.0",
+    "@baukit/data-contracts-expo-sqlite": "0.45.0",
+    "@baukit/localization-core": "0.45.0",
+    "@baukit/preferences-core": "0.45.0",
+    "@baukit/analytics-posthog-native": "0.45.0",
+    "@baukit/purchases-core": "0.45.0",
+    "@baukit/purchases-revenuecat": "0.45.0",
+    "@baukit/auth-native": "0.45.0",
+    "@baukit/telemetry-native": "0.45.0",
+    "@baukit/async": "0.45.0",
+    "@baukit/type-guards": "0.45.0",
+    "@baukit/flags-core": "0.45.0",
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "57.0.33",
     "expo-auth-session": "57.0.17",
+    "expo-build-properties": "57.0.23",
     "expo-constants": "catalog:",
     "expo-crypto": "57.0.4",
     "expo-linking": "57.0.14",
@@ -6703,8 +7586,8 @@ export default config;
     "react-native-worklets": "0.10.1"
   },
   "devDependencies": {
-    "@baukit/csp": "0.44.0",
-    "@baukit/eslint-config": "0.44.0",
+    "@baukit/csp": "0.45.0",
+    "@baukit/eslint-config": "0.45.0",
     "@jest/globals": "29.7.0",
     "@testing-library/react-native": "14.0.1",
     "@types/node": "26.6.4",
@@ -7398,7 +8281,7 @@ if (directory) {
   }
 }
 
-=== 2987 mobile/scripts/qa/build-ios.sh
+=== 3011 mobile/scripts/qa/build-ios.sh
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -7467,6 +8350,7 @@ NODE_ENV=production xcodebuild \
   -configuration Release \
   -sdk iphonesimulator \
   -derivedDataPath "$root/mobile/ios-build" \
+  ARCHS="$(uname -m)" \
   CODE_SIGNING_ALLOWED=NO \
   build 2>&1 | tee "$state_dir/ios-build.log"
 
@@ -7481,7 +8365,7 @@ services:
     ports: !override
       - '127.0.0.1:${BAUKIT_QA_POSTGRES_PORT:-15432}:5432'
   redis:
-    image: redis:8.10.3-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3
+    image: redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
     ports: !override
       - '127.0.0.1:${BAUKIT_QA_REDIS_PORT:-16379}:6379'
     healthcheck:
@@ -7495,7 +8379,104 @@ services:
     ports: !override
       - '127.0.0.1:${BAUKIT_QA_KEYCLOAK_PORT:-18081}:8080'
 
-=== 1597 mobile/scripts/qa/ios-env.sh
+=== 1201 mobile/scripts/qa/install-maestro.sh
+#!/usr/bin/env bash
+# Installs the pinned Maestro for this user. `install-maestro.sh version` prints the pin.
+set -euo pipefail
+
+maestro_version=2.13.0
+maestro_sha256=ccc536679ed35e3a84b7e9e5c364f2371204c291fb331fec8c00e3e496dda5ff
+install_dir="${MAESTRO_DIR:-$HOME/.maestro}"
+
+case "${1:-install}" in
+  version)
+    echo "$maestro_version"
+    exit 0
+    ;;
+  install) ;;
+  *)
+    echo "usage: $0 [install|version]" >&2
+    exit 2
+    ;;
+esac
+
+download_dir="$(mktemp -d)"
+trap 'rm -rf "$download_dir"' EXIT
+curl --fail --silent --show-error --location --retry 3 --output "$download_dir/maestro.zip" \
+  "https://github.com/mobile-dev-inc/Maestro/releases/download/cli-$maestro_version/maestro.zip"
+actual_sha256="$(shasum -a 256 "$download_dir/maestro.zip" | cut -d' ' -f1)"
+[[ "$actual_sha256" == "$maestro_sha256" ]] || {
+  echo "qa: maestro.zip has sha256 $actual_sha256, expected $maestro_sha256" >&2
+  exit 1
+}
+unzip -q "$download_dir/maestro.zip" -d "$download_dir"
+mkdir -p "$install_dir"
+rm -rf "${install_dir:?}/bin" "${install_dir:?}/lib"
+mv "$download_dir/maestro/bin" "$download_dir/maestro/lib" "$install_dir/"
+echo "qa: installed Maestro $maestro_version; add $install_dir/bin to PATH"
+
+=== 1903 mobile/scripts/qa/ios-app-crashes.py
+"""Fail when macOS wrote a crash report of the app under test during the run.
+
+Usage: ios-app-crashes.py REPORTS_DIR BUNDLE_ID UDID STARTED_FILE KEEP_DIR
+
+A report counts when it names BUNDLE_ID, comes from the Simulator UDID and is newer than
+STARTED_FILE. KEEP_DIR receives a copy. A start file that is missing fails, because the run then
+proves nothing.
+"""
+
+import json
+import shutil
+import sys
+from pathlib import Path
+
+USAGE_ERROR = 2
+ARGUMENT_COUNT = 5
+
+
+def is_app_report(path: Path, bundle_id: str, udid: str) -> bool:
+    header, _, body = path.read_text(encoding="utf-8", errors="replace").partition("\n")
+    try:
+        return json.loads(header).get("bundleID") == bundle_id and udid in body
+    except json.JSONDecodeError:
+        return False
+
+
+def app_reports(directory: Path, bundle_id: str, udid: str, since: float) -> list[Path]:
+    return sorted(
+        path
+        for path in directory.glob("*.ips")
+        if path.stat().st_mtime >= since and is_app_report(path, bundle_id, udid)
+    )
+
+
+def main(arguments: list[str]) -> int:
+    if len(arguments) != ARGUMENT_COUNT:
+        print(
+            f"usage: {sys.argv[0]} REPORTS_DIR BUNDLE_ID UDID STARTED_FILE KEEP_DIR",
+            file=sys.stderr,
+        )
+        return USAGE_ERROR
+    directory, bundle_id, udid, started, keep = arguments
+    try:
+        since = Path(started).stat().st_mtime
+    except OSError as error:
+        print(f"qa: cannot tell when the run started: {error}", file=sys.stderr)
+        return 1
+    reports = app_reports(Path(directory), bundle_id, udid, since)
+    if not reports:
+        return 0
+    Path(keep).mkdir(parents=True, exist_ok=True)
+    print(f"qa: {bundle_id} crashed during the run:", file=sys.stderr)
+    for report in reports:
+        print(f"qa: kept {shutil.copy(report, keep)}", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+
+=== 2220 mobile/scripts/qa/ios-env.sh
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -7516,6 +8497,26 @@ stop_all() {
   bash "$root/mobile/scripts/qa/services.sh" stop
 }
 
+app_url_schemes() {
+  python3 - "$1/Info.plist" <<'PYTHON'
+import plistlib
+import sys
+
+with open(sys.argv[1], "rb") as file:
+    for url_type in plistlib.load(file).get("CFBundleURLTypes", []):
+        print(*url_type.get("CFBundleURLSchemes", []), sep="\n")
+PYTHON
+}
+
+approve_deep_links() {
+  local udid="$1" app="$2" schemes scheme
+  schemes="$(app_url_schemes "$app")"
+  for scheme in $schemes; do
+    xcrun simctl spawn "$udid" defaults write com.apple.launchservices.schemeapproval \
+      "com.apple.CoreSimulator.CoreSimulatorBridge-->$scheme" -string "$qa_ios_bundle_id"
+  done
+}
+
 if [[ "$action" == stop ]]; then
   stop_all
   echo "qa: iOS environment stopped"
@@ -7525,10 +8526,10 @@ fi
 
 stop_all
 bash "$root/mobile/scripts/qa/services.sh" start
-bash "$root/mobile/scripts/qa/ios-simulator.sh" boot
 if [[ "${BAUKIT_QA_SKIP_BUILD:-0}" != 1 ]]; then
   bash "$root/mobile/scripts/qa/build-ios.sh"
 fi
+bash "$root/mobile/scripts/qa/ios-simulator.sh" boot
 
 [[ -f "$state_dir/ios-udid" ]] || { echo "qa: missing iOS Simulator state" >&2; exit 1; }
 [[ -f "$state_dir/ios-app" ]] || { echo "qa: missing iOS app; run 'make qa-ios-build'" >&2; exit 1; }
@@ -7536,12 +8537,13 @@ udid="$(<"$state_dir/ios-udid")"
 app="$(<"$state_dir/ios-app")"
 [[ -d "$app" ]] || { echo "qa: iOS app no longer exists at $app" >&2; exit 1; }
 xcrun simctl install "$udid" "$app"
+approve_deep_links "$udid" "$app"
 xcrun simctl launch "$udid" "$qa_ios_bundle_id"
 
 echo "qa: iOS app ready on Simulator $udid"
 echo "qa: run 'make e2e-ios-live' or inspect Simulator, then 'make qa-ios-down'"
 
-=== 3143 mobile/scripts/qa/ios-simulator.sh
+=== 3444 mobile/scripts/qa/ios-simulator.sh
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -7568,34 +8570,52 @@ print(next((item["udid"] for values in devices.values() for item in values if it
 ' "$device_name"
 }
 
-prepare() {
-  require_macos
-  command -v xcodebuild >/dev/null || { echo "qa: Xcode is required" >&2; exit 1; }
-  command -v pod >/dev/null || { echo "qa: CocoaPods is required" >&2; exit 1; }
-  command -v corepack >/dev/null || { echo "qa: Node.js with Corepack is required" >&2; exit 1; }
+# Newest runtime that supports a numbered iPhone; some runtimes list only special models.
+select_runtime_and_device_type() {
+  xcrun simctl list runtimes available -j | python3 -c '
+import json, re, sys
 
+def version(runtime):
+    return [int(part) for part in re.findall(r"\d+", runtime.get("version", "0"))]
+
+def iphone_number(device_type):
+    match = re.fullmatch(r"iPhone (\d+)", device_type["name"])
+    return int(match[1]) if match else 0
+
+runtimes = [
+    value for value in json.load(sys.stdin)["runtimes"]
+    if ".SimRuntime.iOS-" in value["identifier"]
+]
+if not runtimes:
+    sys.exit("qa: Xcode has no available iOS Simulator runtime; run: xcodebuild -downloadPlatform iOS")
+for runtime in sorted(runtimes, key=version, reverse=True):
+    newest = max(runtime.get("supportedDeviceTypes", []), key=iphone_number, default=None)
+    if newest and iphone_number(newest):
+        print(runtime["identifier"], newest["identifier"])
+        sys.exit()
+sys.exit("qa: no iOS Simulator runtime supports a numbered iPhone")
+'
+}
+
+# The flows need no window, so a Mac without a window server still runs them.
+show_window() {
+  local developer_dir
+  developer_dir="$(xcode-select -p)"
+  if [[ -d "$developer_dir/Applications/Simulator.app" ]]; then
+    open -a "$developer_dir/Applications/Simulator.app" --args -CurrentDeviceUDID "$1"
+  else
+    open -a "$developer_dir/../Applications/DeviceHub.app"
+  fi || echo "qa: the Simulator runs without a window" >&2
+}
+
+prepare() {
+  local selection
+  require_macos
   udid="$(find_device)"
   if [[ -z "$udid" ]]; then
-    runtime_id="$(xcrun simctl list runtimes -j | python3 -c '
-import json, re, sys
-runtimes = [
-    value for value in json.load(sys.stdin).get("runtimes", [])
-    if value.get("isAvailable") and ".SimRuntime.iOS-" in value.get("identifier", "")
-]
-def version(value):
-    return tuple(int(part) for part in re.findall(r"\d+", value.get("version", "0")))
-print(max(runtimes, key=version).get("identifier", "") if runtimes else "")
-')"
-    device_type="$(xcrun simctl list devicetypes -j | python3 -c '
-import json, sys
-devices = json.load(sys.stdin).get("devicetypes", [])
-preferred = next((item for item in devices if item.get("name") == "iPhone 16"), None)
-fallback = next((item for item in reversed(devices) if item.get("name", "").startswith("iPhone")), None)
-print((preferred or fallback or {}).get("identifier", ""))
-')"
-    [[ -n "$runtime_id" ]] || { echo "qa: Xcode has no available iOS Simulator runtime" >&2; exit 1; }
-    [[ -n "$device_type" ]] || { echo "qa: Xcode has no available iPhone device type" >&2; exit 1; }
-    udid="$(xcrun simctl create "$device_name" "$device_type" "$runtime_id")"
+    selection="$(select_runtime_and_device_type)"
+    udid="$(xcrun simctl create "$device_name" "${selection#* }" "${selection%% *}")"
+    echo "qa: created Simulator '$device_name' with ${selection#* } on ${selection%% *}"
   fi
 
   mkdir -p "$state_dir"
@@ -7610,9 +8630,9 @@ case "$action" in
   boot)
     prepare
     udid="$(<"$state_dir/ios-udid")"
-    open -a Simulator --args -CurrentDeviceUDID "$udid"
     xcrun simctl boot "$udid" >/dev/null 2>&1 || true
     xcrun simctl bootstatus "$udid" -b
+    show_window "$udid"
     touch "$state_dir/ios-owned"
     echo "qa: iOS Simulator booted ($udid)"
     ;;
@@ -7774,7 +8794,7 @@ def main(arguments: list[str]) -> int:
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
 
-=== 1115 mobile/scripts/qa/maestro-lint.sh
+=== 1136 mobile/scripts/qa/maestro-lint.sh
 #!/usr/bin/env bash
 # Checks every flow below mobile/.maestro*. Needs no device.
 set -euo pipefail
@@ -7783,7 +8803,7 @@ mobile_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$mobile_dir"
 export MAESTRO_CLI_NO_ANALYTICS=1
 
-# `maestro check-syntax` takes one flow and does not print its name.
+# Before Maestro 2.13, `maestro check-syntax` takes one flow and does not print its name.
 if [[ "${1:-}" == --syntax ]]; then
   output="$(maestro check-syntax "$2" 2>&1)" || {
     echo "qa: $2: $output" >&2
@@ -8533,120 +9553,6 @@ function isItem(value: unknown): value is Item {
 function isCurrentUser(value: unknown): value is CurrentUser {
   return isRecord(value) && typeof value['id'] === 'string' && typeof value['subject'] === 'string';
 }
-
-=== 3986 mobile/src/app-config-variant.test.ts
-import type { ConfigContext, ExpoConfig } from 'expo/config';
-
-import { MOBILE_OIDC_CLIENT_ID, PRODUCT_NAME } from './product';
-
-const variables = [
-  'NODE_ENV',
-  'APP_VARIANT',
-  'BAUKIT_LAB_DOMAIN',
-  'BAUKIT_QA_BUILD',
-  'BAUKIT_VERSION_CODE',
-  'GITHUB_RUN_NUMBER',
-  'EXPO_PUBLIC_API_URL',
-  'EXPO_PUBLIC_LAB_OIDC_ISSUER',
-  'EXPO_PUBLIC_LAB_OIDC_CLIENT_ID',
-  'EXPO_PUBLIC_LOCAL_OIDC_ISSUER',
-];
-const labDomain = 'lab.example.com';
-const labRealm = `https://id.${labDomain}/realms/${PRODUCT_NAME}`;
-const androidPackage = `dev.baukit.${PRODUCT_NAME.replaceAll('-', '_')}`;
-
-type AppConfig = (context: ConfigContext) => ExpoConfig;
-
-function configFor(environment: Record<string, string>): ExpoConfig {
-  const saved = process.env;
-  process.env = {
-    ...Object.fromEntries(Object.entries(saved).filter(([name]) => !variables.includes(name))),
-    NODE_ENV: 'production',
-    ...environment,
-  };
-  try {
-    let appConfig: AppConfig | undefined;
-    jest.isolateModules(() => {
-      appConfig = jest.requireActual<{ default: AppConfig }>('../app.config').default;
-    });
-    if (appConfig === undefined) throw new Error('app.config.ts has no default export');
-    return appConfig({
-      projectRoot: process.cwd(),
-      staticConfigPath: null,
-      packageJsonPath: null,
-      config: {},
-    });
-  } finally {
-    process.env = saved;
-  }
-}
-
-describe('app config variants', () => {
-  it('keeps a plain build without a version code or badge', () => {
-    const config = configFor({});
-    expect(config.name).toBe(PRODUCT_NAME);
-    expect(config.android).toEqual({ package: androidPackage });
-    expect(config.plugins).not.toContain('./plugins/with-variant-badge.cjs');
-  });
-
-  it('protects backups and transport in every build, with cleartext only for QA', () => {
-    const plugin = './plugins/with-data-protection.cjs';
-    expect(configFor({}).plugins).toContainEqual([plugin, { cleartextTraffic: false }]);
-    expect(configFor({ APP_VARIANT: 'dev', BAUKIT_LAB_DOMAIN: labDomain }).plugins).toContainEqual([
-      plugin,
-      { cleartextTraffic: false },
-    ]);
-    expect(configFor({ BAUKIT_QA_BUILD: '1' }).plugins).toContainEqual([
-      plugin,
-      { cleartextTraffic: true },
-    ]);
-  });
-
-  it('builds dev against the testing tenant and the lab realm', () => {
-    const config = configFor({
-      APP_VARIANT: 'dev',
-      BAUKIT_LAB_DOMAIN: labDomain,
-      BAUKIT_VERSION_CODE: '31',
-      EXPO_PUBLIC_API_URL: 'http://localhost:8080',
-      EXPO_PUBLIC_LOCAL_OIDC_ISSUER: 'http://localhost:8180/realms/local',
-    });
-    expect(config.name).toBe(`${PRODUCT_NAME} Dev`);
-    expect(config.scheme).toBe(`${PRODUCT_NAME}-dev`);
-    expect(config.android).toEqual({ package: `${androidPackage}.dev`, versionCode: 31 });
-    expect(config.plugins).toContain('./plugins/with-variant-badge.cjs');
-    expect(config.extra).toMatchObject({
-      apiBaseUrl: `https://${PRODUCT_NAME}-testing.${labDomain}`,
-    });
-    expect(config.extra).toMatchObject({
-      oidcIssuer: labRealm,
-      oidcClientId: MOBILE_OIDC_CLIENT_ID,
-    });
-  });
-
-  it('builds lab under the plain identity with the API URL from the environment', () => {
-    const config = configFor({
-      APP_VARIANT: 'lab',
-      BAUKIT_LAB_DOMAIN: labDomain,
-      EXPO_PUBLIC_API_URL: 'https://api.example.test',
-    });
-    expect(config.name).toBe(PRODUCT_NAME);
-    expect(config.scheme).toBe(PRODUCT_NAME);
-    expect(config.android).toEqual({ package: androidPackage, versionCode: 1 });
-    expect(config.extra).toMatchObject({ apiBaseUrl: 'https://api.example.test' });
-  });
-
-  it('refuses a lab build without an API URL', () => {
-    expect(() => configFor({ APP_VARIANT: 'lab', BAUKIT_LAB_DOMAIN: labDomain })).toThrow(
-      'APP_VARIANT=lab needs EXPO_PUBLIC_API_URL',
-    );
-  });
-
-  it('refuses a variant build without the lab domain', () => {
-    expect(() => configFor({ APP_VARIANT: 'dev' })).toThrow(
-      'APP_VARIANT builds need BAUKIT_LAB_DOMAIN',
-    );
-  });
-});
 
 === 3309 mobile/src/app-preferences.test.ts
 import { describe, expect, it } from '@jest/globals';
@@ -9410,7 +10316,7 @@ it('erases the server profile partition while authorizing deletion with the auth
   expect(deleteProfile).toHaveBeenCalledWith(expect.objectContaining({ subject: 'subject' }));
 });
 
-=== 2142 mobile/src/erasure-marker.test.ts
+=== 2332 mobile/src/erasure-marker.test.ts
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { InMemoryScopedPersistenceRegistryStore } from '@baukit/data-contracts';
 
@@ -9425,8 +10331,10 @@ jest.mock('expo-crypto', () => {
   };
 });
 jest.mock('expo-secure-store', () => ({
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'device-only',
   getItemAsync: (key: string) => Promise.resolve(mockKeys.get(key) ?? null),
-  setItemAsync: (key: string, value: string) => {
+  setItemAsync: (key: string, value: string, options?: { keychainAccessible?: string }) => {
+    if (options?.keychainAccessible !== 'device-only') throw new Error('Item leaves the device');
     mockKeys.set(key, value);
     return Promise.resolve();
   },
@@ -9471,7 +10379,7 @@ describe('profile erasure marker', () => {
   });
 });
 
-=== 900 mobile/src/erasure-marker.ts
+=== 979 mobile/src/erasure-marker.ts
 import * as Crypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import type { ProfileErasureMarkerStore } from '@baukit/data-contracts';
@@ -9486,7 +10394,9 @@ async function markerKey(subject: string): Promise<string> {
 /** Survives a crash between the server erase and the local wipe; the lifecycle finishes the wipe. */
 export const profileErasureMarker: ProfileErasureMarkerStore = {
   mark: async (subject) => {
-    await SecureStore.setItemAsync(await markerKey(subject), '1');
+    await SecureStore.setItemAsync(await markerKey(subject), '1', {
+      keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+    });
   },
   isMarked: async (subject) => (await SecureStore.getItemAsync(await markerKey(subject))) !== null,
   clear: async (subject) => {
@@ -9549,7 +10459,7 @@ export function AppFlags({ values = NO_FLAG_VALUES, children }: AppFlagsProps): 
   return <FlagStoreProvider store={store}>{children}</FlagStoreProvider>;
 }
 
-=== 3433 mobile/src/local-data.ts
+=== 3608 mobile/src/local-data.ts
 import {
   createContext,
   createElement,
@@ -9583,7 +10493,13 @@ function digest(value: string): Promise<string> {
 }
 
 const registry = new SecureStoreScopedPersistenceRegistryStore(
-  SecureStore,
+  {
+    ...SecureStore,
+    setItemAsync: (key, value) =>
+      SecureStore.setItemAsync(key, value, {
+        keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+      }),
+  },
   `${PRODUCT_NAME}.local-data-registry.v1`,
 );
 
@@ -11456,6 +12372,18 @@ gitops_commit_and_push() {
   return 1
 }
 
+=== 365 scripts/install-corepack.sh
+#!/bin/sh
+set -eu
+
+repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+install_root=${RUNNER_TEMP:?}/corepack
+
+mkdir -p "$install_root"
+cp "$repository_root/.github/corepack/package.json" "$repository_root/.github/corepack/package-lock.json" "$install_root/"
+npm ci --prefix "$install_root"
+echo "$install_root/node_modules/.bin" >>"${GITHUB_PATH:?}"
+
 === 583 scripts/lockfiles.sh
 #!/bin/sh
 set -eu
@@ -11685,100 +12613,6 @@ if [ "$checked" -eq 0 ] && [ "$failures" -eq 0 ]; then
 fi
 
 [ "$failures" -eq 0 ]
-
-=== 3402 scripts/mutants.test.py
-#!/usr/bin/env python3
-
-import importlib.util
-import shutil
-import sys
-import tempfile
-import unittest
-from pathlib import Path
-
-sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).parent))
-SPEC = importlib.util.spec_from_file_location("mutants", Path(__file__).with_name("mutants.py"))
-mutants = importlib.util.module_from_spec(SPEC)
-sys.modules[SPEC.name] = mutants
-SPEC.loader.exec_module(mutants)
-
-
-def outcome(summary: str, file: str, line: int = 3, seconds: float = 2.0) -> dict:
-    return {
-        "summary": summary,
-        "scenario": {
-            "Mutant": {"file": file, "name": f"mutant in {file}", "span": {"start": {"line": line}}}
-        },
-        "phase_results": [{"duration": seconds}],
-    }
-
-
-class BudgetTest(unittest.TestCase):
-    def test_no_timing_defers(self) -> None:
-        self.assertEqual(
-            mutants.deferral(4, mutants.estimate_seconds(4, {}), 60),
-            "no timing from a full run yet",
-        )
-
-    def test_estimate_over_budget_defers_and_under_runs(self) -> None:
-        timing = {"seconds_per_mutant": 20.0}
-        self.assertIn("over 60 s", mutants.deferral(4, mutants.estimate_seconds(4, timing), 60))
-        self.assertIsNone(mutants.deferral(3, mutants.estimate_seconds(3, timing), 60))
-
-    def test_seconds_per_mutant_skips_the_baseline(self) -> None:
-        outcomes = {
-            "outcomes": [
-                {"scenario": "Baseline", "phase_results": [{"duration": 100}]},
-                outcome("CaughtMutant", "a.rs", seconds=4),
-                outcome("MissedMutant", "a.rs", seconds=2),
-            ]
-        }
-        self.assertEqual(mutants.seconds_per_mutant(outcomes), (3.0, 2))
-
-
-class SurvivorPolicyTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.root = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.root)
-
-    def write(self, relative: str, text: str) -> None:
-        path = self.root / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
-
-    def test_survivor_in_a_kernel_fails(self) -> None:
-        self.write("backend/crates/app-domain/src/kernels/fees.rs", "pub fn fee() {}\n")
-        found = mutants.survivors(
-            {"outcomes": [outcome("MissedMutant", "crates/app-domain/src/kernels/fees.rs")]}
-        )
-        self.assertEqual(mutants.report(found, self.root), 1)
-
-    def test_survivor_in_a_file_with_a_kani_proof_fails(self) -> None:
-        self.write("backend/crates/app-domain/src/limits.rs", "#[kani::proof]\nfn check() {}\n")
-        found = mutants.survivors(
-            {"outcomes": [outcome("MissedMutant", "crates/app-domain/src/limits.rs")]}
-        )
-        self.assertEqual(mutants.report(found, self.root), 1)
-
-    def test_other_survivors_and_timeouts_pass(self) -> None:
-        self.write("backend/crates/app-api/src/routes.rs", "pub fn route() {}\n")
-        found = mutants.survivors(
-            {
-                "outcomes": [
-                    outcome("MissedMutant", "crates/app-api/src/routes.rs"),
-                    outcome("Timeout", "crates/app-domain/src/kernels/fees.rs"),
-                ]
-            }
-        )
-        self.assertEqual(
-            [survivor.path for survivor in found], ["backend/crates/app-api/src/routes.rs"]
-        )
-        self.assertEqual(mutants.report(found, self.root), 0)
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 === 1285 scripts/openapi-client.sh
 #!/bin/sh
@@ -12105,7 +12939,7 @@ def sign_in(request: SignIn) -> str:
     )
     return module.login(opener, module.discover(opener, request.issuer), login_request)
 
-=== 3661 scripts/preflight.sh
+=== 3801 scripts/preflight.sh
 #!/bin/sh
 set -eu
 
@@ -12159,7 +12993,11 @@ if [ -f "$repository_root/web/package.json" ] && grep -Eq '"(@playwright/test|pl
 fi
 
 if [ "$has_playwright" = "true" ]; then
-  PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$repository_root/web/.playwright-browsers}"
+  PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright}"
+  case "$PLAYWRIGHT_BROWSERS_PATH" in
+    /*) ;;
+    *) PLAYWRIGHT_BROWSERS_PATH="$repository_root/$PLAYWRIGHT_BROWSERS_PATH" ;;
+  esac
   export PLAYWRIGHT_BROWSERS_PATH
   if ! command -v corepack >/dev/null 2>&1; then
     echo 'preflight: Playwright requires current Node.js LTS with corepack.' >&2
@@ -12677,6 +13515,100 @@ else
   echo "setup: local environment files are current"
 fi
 
+=== 3233 scripts/shared_postgres.py
+"""The PostgreSQL server the tests of a mutation run share."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import select
+import shutil
+import subprocess
+import time
+from pathlib import Path
+from threading import Lock
+
+from process_runner import run_process, start_process
+
+URL_VARIABLE = "BAUKIT_TEST_POSTGRES_SERVER_URL"
+TEST_LABEL = "label=dev.baukit.test=true"
+MANIFEST_LABEL = "dev.baukit.test.manifest-dir"
+STOP_SECONDS = 30
+
+
+class SharedPostgres:
+    """Starts the server when the first test run asks for its URL.
+
+    `holder` is a command that prints the URL and removes the server when its stdin closes, which
+    also happens when this process is killed.
+    """
+
+    def __init__(self, holder: list[str], cwd: Path) -> None:
+        self.command = holder
+        self.cwd = cwd
+        self.holder: subprocess.Popen | None = None
+        self.address: str | None = None
+        self.lock = Lock()
+
+    def __enter__(self) -> SharedPostgres:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        if self.holder is None:
+            return
+        with contextlib.suppress(OSError):
+            self.holder.stdin.close()
+        self.holder.terminate()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            self.holder.wait(STOP_SECONDS)
+        self.holder.stdout.close()
+
+    def url(self, deadline: float | None) -> str | None:
+        """The server's superuser URL, or None when it is not ready at the deadline."""
+        with self.lock:
+            if self.address is None:
+                self.address = self.start(deadline)
+            return self.address
+
+    def start(self, deadline: float | None) -> str | None:
+        # Its own session: a signal to this process group must not stop the removal.
+        self.holder = start_process(
+            self.command,
+            cwd=self.cwd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        timeout = None if deadline is None else max(0.0, deadline - time.monotonic())
+        if not select.select([self.holder.stdout], [], [], timeout)[0]:
+            return None
+        address = self.holder.stdout.readline().strip()
+        if not address:
+            raise SystemExit("mutants: the shared PostgreSQL server did not start")
+        return address
+
+
+def remove_leftover_containers(directory: Path) -> None:
+    """Remove the containers of tests that ran in `directory` and were killed before cleanup."""
+    if shutil.which("docker") is None:
+        return
+    listing = run_process(
+        ["docker", "ps", "--all", "--quiet", "--filter", TEST_LABEL],
+        capture_output=True,
+        text=True,
+    )
+    identities = listing.stdout.split()
+    if not identities:
+        return
+    found = run_process(["docker", "inspect", *identities], capture_output=True, text=True)
+    for container in json.loads(found.stdout or "[]"):
+        manifest = container["Config"]["Labels"].get(MANIFEST_LABEL)
+        if manifest and Path(manifest).is_relative_to(directory):
+            command = ["docker", "rm", "--force", "--volumes", container["Id"]]
+            run_process(command, capture_output=True)
+
 === 1858 scripts/test-keycloak-theme-patches.sh
 #!/bin/sh
 set -eu
@@ -13095,7 +14027,7 @@ ARG BAUKIT_WORKSPACE
 # Where the product's file: dependencies expect the local Baukit packages.
 ARG BAUKIT_TYPESCRIPT_PACKAGES=/opt/baukit-typescript/packages
 ENV CI=true
-RUN npm install --global corepack@0.36.0
+RUN npm install --global corepack@0.37.0
 WORKDIR ${BAUKIT_WORKSPACE}
 COPY --from=baukit-typescript / ${BAUKIT_TYPESCRIPT_PACKAGES}/
 COPY limits.json limits.json
@@ -13135,14 +14067,14 @@ web/test-results
 **/target
 **/.git
 
-=== 2006 web/csp/check-build.test.ts
+=== 2835 web/csp/check-build.test.ts
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { findUnhashedInlineScripts } from './check-build.ts';
+import { checkBuild, findEmbeddedFonts, findUnhashedInlineScripts } from './check-build.ts';
 import { contentSecurityPolicyTemplate, policySlot } from '@baukit/csp';
 import { POLICY_TEMPLATE_FILE, scriptHashSources } from './vite-plugin.ts';
 
@@ -13190,9 +14122,26 @@ describe('build check', () => {
 
     await expect(findUnhashedInlineScripts(outDir)).resolves.toEqual([]);
   });
+
+  it('fails and names the stylesheet when a font is in a data: URL', async () => {
+    const font = '@font-face{font-family:App;src:url(data:font/woff2;base64,d09GMg==)}';
+    const outDir = await builtApp({ 'assets/index.css': font }, "default-src 'self'");
+
+    const { findings } = await checkBuild(outDir, '{"scripts":{}}');
+
+    expect(findings).toEqual(['font in a data: URL, which the policy blocks: assets/index.css']);
+  });
+
+  it('accepts a font file next to an image in a data: URL', async () => {
+    const css =
+      '@font-face{font-family:App;src:url(/assets/app.woff2)}.icon{background:url(data:image/png;base64,iVBO)}';
+    const outDir = await builtApp({ 'assets/index.css': css }, "default-src 'self'");
+
+    await expect(findEmbeddedFonts(outDir)).resolves.toEqual([]);
+  });
 });
 
-=== 3343 web/csp/check-build.ts
+=== 4054 web/csp/check-build.ts
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 
@@ -13210,10 +14159,13 @@ import {
 } from './script-inventory.ts';
 import { POLICY_TEMPLATE_FILE, sha256Base64 } from './vite-plugin.ts';
 
-async function htmlFiles(directory: string): Promise<string[]> {
+const FONT_FACE = /@font-face\s*\{[^}]*\}/giu;
+const DATA_URL = /url\(\s*["']?data:/iu;
+
+async function builtFiles(directory: string, extension: string): Promise<string[]> {
   const entries = await readdir(directory, { recursive: true, withFileTypes: true });
   return entries
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.html'))
+    .filter((entry) => entry.isFile() && entry.name.endsWith(extension))
     .map((entry) => join(entry.parentPath, entry.name));
 }
 
@@ -13221,9 +14173,19 @@ async function htmlFiles(directory: string): Promise<string[]> {
 export async function findUnhashedInlineScripts(outDir: string): Promise<string[]> {
   const policy = await readFile(join(outDir, POLICY_TEMPLATE_FILE), 'utf8');
   const findings: string[] = [];
-  for (const file of await htmlFiles(outDir)) {
+  for (const file of await builtFiles(outDir, '.html')) {
     const missing = unhashedInlineScripts(await readFile(file, 'utf8'), policy, sha256Base64);
     findings.push(...missing.map((source) => `${relative(outDir, file)}: ${source}`));
+  }
+  return findings;
+}
+
+/** Lists every built stylesheet with a font in a `data:` URL, which `font-src 'self'` blocks. */
+export async function findEmbeddedFonts(outDir: string): Promise<string[]> {
+  const findings: string[] = [];
+  for (const file of await builtFiles(outDir, '.css')) {
+    const fontFaces = (await readFile(file, 'utf8')).match(FONT_FACE) ?? [];
+    if (fontFaces.some((rule) => DATA_URL.test(rule))) findings.push(relative(outDir, file));
   }
   return findings;
 }
@@ -13233,7 +14195,7 @@ export interface BuildCheck extends InventoryResult {
   readonly findings: readonly string[];
 }
 
-/** Checks the scripts of a build and writes `script-inventory.json` next to them. */
+/** Checks the scripts and stylesheets of a build and writes `script-inventory.json` next to them. */
 export async function checkBuild(outDir: string, committedInventory: string): Promise<BuildCheck> {
   const inventory = parseInventory(committedInventory);
   const scripts = await emittedScripts(outDir);
@@ -13246,6 +14208,9 @@ export async function checkBuild(outDir: string, committedInventory: string): Pr
         (finding) => `no ${POLICY_TEMPLATE_FILE} hash: ${finding}`,
       ),
       ...(await findScriptIntegrityProblems(outDir)),
+      ...(await findEmbeddedFonts(outDir)).map(
+        (file) => `font in a data: URL, which the policy blocks: ${file}`,
+      ),
       ...result.unlisted.map((script) => `no purpose in ${INVENTORY_FILE}: ${script}`),
     ],
   };
@@ -13277,9 +14242,7 @@ if (import.meta.main) {
     process.stdout.write(`Changed since ${INVENTORY_FILE} was generated: ${changed.join(', ')}\n`);
   }
   if (findings.length > 0) {
-    process.stderr.write(
-      `The scripts in ${outDir} fail the build check:\n${findings.join('\n')}\n`,
-    );
+    process.stderr.write(`The build in ${outDir} fails its check:\n${findings.join('\n')}\n`);
     process.exitCode = 1;
   } else {
     process.stdout.write(`Every script in ${outDir} is pinned and listed in ${INVENTORY_FILE}.\n`);
@@ -13360,6 +14323,179 @@ A device that never receives `profile_erased` keeps the old partition on disk. I
 `src/erasure-marker.ts` records a pending profile erasure before the server call. If the app dies after the server erase but before the local wipe, the lifecycle wipes the partition on the next start instead of opening it. Pass `profileId` to `deleteProfile` so the marker is set.
 
 `src/consent.ts` keeps an analytics refusal that the server does not have yet on the device, under the profile ID, until it is sent or the profile is erased. A refusal made before the profile is confirmed has no profile ID. It survives sign-out, and the next confirmed profile on this device gets it.
+
+=== 454 web/e2e/explore/spec.ts
+import { englishCatalog } from '../../src/localization/en.ts';
+import { noKeysOf } from './texts.ts';
+
+/**
+ * What `make ui-explore` checks while it clicks and types at random. This file belongs to the
+ * product, the other files of this directory to the template. Export your own properties and
+ * actions below, or list the names you want instead of `*`.
+ */
+export * from './properties.ts';
+
+export const noTranslationKeys = noKeysOf(englishCatalog);
+
+=== 1766 web/e2e/explore/stubs.test.ts
+import { describe, expect, it } from 'vitest';
+
+import { qaConfig } from '../qa.config.ts';
+import { EXPLORE_STUBS, findStub, stubsInMatchOrder } from './stubs.ts';
+
+const ORIGIN = 'http://localhost:4173';
+
+describe('findStub', () => {
+  it.each([
+    ['**/items', '/items', true],
+    ['**/items', '/v1/items', true],
+    ['**/items', '/items/7', false],
+    ['**/items', '/items?limit=2', false],
+    ['**/items*', '/items?limit=2', true],
+    ['**/items/*', '/items/7', true],
+    ['**/items/*', '/items/7/notes', false],
+    ['**/{me,items}', '/me', true],
+    ['**/{me,items}', '/you', false],
+    ['**/a.json', '/axjson', false],
+  ])('matches %s against %s like page.route does: %s', (url, path, matches) => {
+    const stub = { url, status: 200, body: {} };
+
+    expect(findStub(ORIGIN + path, [stub])).toBe(matches ? stub : undefined);
+  });
+});
+
+describe('stubsInMatchOrder', () => {
+  const answer = (url: string, body: string) => ({ url, status: 200, body });
+  const stubs = stubsInMatchOrder({
+    apiStubs: [answer('**/items', 'first'), answer('**/items', 'last')],
+    routes: [{ apiStubs: [answer('**/items', 'route')] }, {}],
+    routeStates: [{ apiStubs: [answer('**/items/missing', 'route state')] }],
+    overlays: [],
+    submits: [],
+  });
+
+  it.each([
+    ['/items', 'last'],
+    ['/items/missing', 'route state'],
+  ])('answers %s with the %s stub', (path, body) => {
+    expect(findStub(ORIGIN + path, stubs)?.body).toBe(body);
+  });
+});
+
+describe('EXPLORE_STUBS', () => {
+  it('answers every stubbed path of the browser specs', () => {
+    const paths = qaConfig.apiStubs.map(({ url }) => url.replace('**', ORIGIN).replace('*', 'x'));
+
+    expect(paths.filter((path) => findStub(path, EXPLORE_STUBS) === undefined)).toEqual([]);
+  });
+});
+
+=== 1678 web/e2e/explore/stubs.ts
+import { qaConfig, type QaApiStub, type QaConfig, type QaRoute } from '../qa.config.ts';
+
+/** Answers a call that `qa.config.ts` has no stub for. `everyApiCallHasAStub` looks for it. */
+export const MISSING_STUB_STATUS = 501;
+
+const REGEXP_SYNTAX = /[\\^$.*+?()[\]{}|]/g;
+
+function globSource(glob: string): string {
+  return glob.replace(/\{([^{}]*)\}|\*\*|[\\^$.*+?()[\]{}|]/g, (token, group?: string) => {
+    if (group !== undefined) return `(?:${group.split(',').map(globSource).join('|')})`;
+    if (token === '**') return '.*';
+    return token === '*' ? '[^/]*' : token.replace(REGEXP_SYNTAX, '\\$&');
+  });
+}
+
+/** The first stub whose glob matches the URL the way `page.route` matches it. */
+export function findStub(url: string, stubs: readonly QaApiStub[]): QaApiStub | undefined {
+  return stubs.find((stub) => new RegExp(`^${globSource(stub.url)}$`).test(url));
+}
+
+type StubSources = Pick<QaConfig, 'apiStubs' | 'authentication'> &
+  Record<'routes' | 'routeStates' | 'overlays' | 'submits', readonly Pick<QaRoute, 'apiStubs'>[]>;
+
+/**
+ * Every stub of the browser specs in the order `findStub` tries them. Like with `page.route`, the
+ * last stub of a list wins. A stub of one route answers only a path that no shared stub answers.
+ */
+export function stubsInMatchOrder(config: StubSources): QaApiStub[] {
+  const { routes, routeStates, overlays, submits } = config;
+  return [
+    ...[...routeStates, ...routes, ...overlays, ...submits].flatMap(
+      ({ apiStubs }) => apiStubs ?? [],
+    ),
+    ...config.apiStubs,
+    ...(config.authentication?.apiStubs ?? []),
+  ].reverse();
+}
+
+export const EXPLORE_STUBS: readonly QaApiStub[] = stubsInMatchOrder(qaConfig);
+
+=== 1281 web/e2e/explore/texts.ts
+import { always, type Formula } from '@antithesishq/bombadil';
+import { extract, type State } from '@antithesishq/bombadil/browser';
+
+/** The texts a user can see, one per text node. Typed input is not part of it. */
+export function visibleTexts({ document }: State): string[] {
+  const texts: string[] = [];
+  const walker = document.createTreeWalker(document, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode() !== null) {
+    const text = walker.currentNode.textContent?.trim() ?? '';
+    if (text !== '' && walker.currentNode.parentElement?.checkVisibility() === true) {
+      texts.push(text);
+    }
+  }
+  return texts;
+}
+
+function dottedKeys(catalog: object, prefix = ''): string[] {
+  return Object.entries(catalog).flatMap(([key, value]: [string, unknown]) =>
+    typeof value === 'object' && value !== null
+      ? dottedKeys(value, `${prefix}${key}.`)
+      : [`${prefix}${key}`],
+  );
+}
+
+/** No text is the key of a translation. One-word keys are left out, since they are also words. */
+export function noKeysOf(catalog: object): Formula {
+  const keys = new Set(dottedKeys(catalog).filter((key) => key.includes('.')));
+  const shownKeys = extract((state) => visibleTexts(state).filter((text) => keys.has(text)));
+  return always(() => shownKeys.current.length === 0);
+}
+
+=== 1392 web/e2e/explore/vite.config.ts
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { defineConfig, mergeConfig, type Plugin } from 'vite';
+
+import base from '../../vite.config.ts';
+import { EXPLORE_STUBS, findStub, MISSING_STUB_STATUS } from './stubs.ts';
+
+const DIST = fileURLToPath(new URL('../../dist', import.meta.url));
+
+/** Serves the API from the stubs of the browser specs, on the origin of the app. */
+const apiStubs: Plugin = {
+  name: 'explore-api-stubs',
+  enforce: 'post',
+  configurePreviewServer({ middlewares }) {
+    middlewares.use((request, response, next) => {
+      const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`);
+      const stub = findStub(url.href, EXPLORE_STUBS);
+      const isApiCall = request.headers['sec-fetch-dest'] === 'empty';
+      if (stub === undefined && (!isApiCall || existsSync(`${DIST}${url.pathname}`))) {
+        next();
+        return;
+      }
+      const title = `No stub in e2e/qa.config.ts for ${request.method ?? ''} ${url.pathname}`;
+      if (stub === undefined) process.stderr.write(`${title}\n`);
+      response.statusCode = stub?.status ?? MISSING_STUB_STATUS;
+      response.setHeader('Content-Type', 'application/json');
+      response.end(JSON.stringify(stub === undefined ? { title } : stub.body));
+    });
+  },
+};
+
+export default mergeConfig(base, defineConfig({ plugins: [apiStubs] }));
 
 === 1409 web/e2e/faults/refresh-cancel.spec.ts
 import { expect, test } from '@playwright/test';
@@ -13473,6 +14609,40 @@ export default defineConfig({
   workers: 1,
 });
 
+=== 945 web/e2e/playwright.screenshots.config.ts
+import { defineConfig } from '@playwright/test';
+
+/** Run this through `scripts/screenshots.sh`. Outside its image the fonts differ. */
+export default defineConfig({
+  testDir: './screenshots',
+  outputDir: '../test-results/screenshots',
+  snapshotPathTemplate: '{testDir}/baselines/{arg}{ext}',
+  fullyParallel: true,
+  forbidOnly: Boolean(process.env['CI']),
+  workers: 2,
+  reporter: [
+    ['line'],
+    ['html', { open: 'never', outputFolder: '../playwright-report/screenshots' }],
+  ],
+  expect: {
+    timeout: 20_000,
+    toHaveScreenshot: {
+      animations: 'disabled',
+      caret: 'hide',
+      // Every run uses the same browser, so this only absorbs rounding between CPU models.
+      threshold: 0.01,
+      stylePath: './screenshots/screenshots.css',
+    },
+  },
+  use: {
+    browserName: 'chromium',
+    locale: 'en-US',
+    timezoneId: 'UTC',
+    contextOptions: { reducedMotion: 'reduce' },
+    serviceWorkers: 'block',
+  },
+});
+
 === 1142 web/e2e/playwright.stack.config.ts
 import { defineConfig, devices } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
@@ -13506,6 +14676,104 @@ export default defineConfig({
     timeout: 120_000,
   },
 });
+
+=== 149 web/e2e/screenshots/screenshots.css
+/* The template's heading is the name of the product. Remove this rule to cover your own heading. */
+h1 {
+  visibility: hidden;
+  block-size: 1lh;
+}
+
+=== 3472 web/e2e/screenshots/screenshots.spec.ts
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+import { expect, test, type Locator, type Page } from '@playwright/test';
+
+import { RUNTIME_DEFAULTS } from '../../csp/origins.ts';
+import {
+  readRuntimeValueSpecs,
+  runtimeConfigBody,
+  runtimeValues,
+} from '../../csp/runtime-values.ts';
+import { qaConfig, type QaScreenshot } from '../qa.config';
+import { openRoute, stubApi } from '../tests/qa';
+
+const WEB_ROOT = fileURLToPath(new URL('../..', import.meta.url));
+const APP_ORIGIN = 'http://localhost';
+const NOW = new Date('2026-01-15T09:30:00Z');
+const THEMES = ['light', 'dark'] as const;
+const VIEWPORTS = {
+  desktop: { width: 1440, height: 900 },
+  mobile: { width: 390, height: 844 },
+} as const;
+
+/** Serves the built app without a server. Unknown paths get `index.html`, as in the image. */
+async function serveApp(page: Page): Promise<void> {
+  const specs = await readRuntimeValueSpecs(WEB_ROOT);
+  const runtimeConfig = runtimeConfigBody(specs, runtimeValues(specs, {}, RUNTIME_DEFAULTS));
+  await page.route(`${APP_ORIGIN}/**`, async (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === '/runtime-config.json') return route.fulfill({ json: runtimeConfig });
+    const file = `${WEB_ROOT}dist${pathname}`;
+    const isFile = !pathname.endsWith('/') && existsSync(file);
+    return route.fulfill({ path: isFile ? file : `${WEB_ROOT}dist/index.html` });
+  });
+}
+
+async function openScreen(page: Page, screen: QaScreenshot, theme: string): Promise<void> {
+  await page.clock.setFixedTime(NOW);
+  await serveApp(page);
+  await stubApi(page, qaConfig.apiStubs);
+  await stubApi(page, screen.apiStubs ?? []);
+  await openRoute(page, `${APP_ORIGIN}${screen.path}`, screen.authenticated);
+  await page.evaluate((value) => {
+    document.documentElement.dataset['theme'] = value;
+  }, theme);
+  const loading = page.getByText('Loading', { exact: false });
+  if (screen.open !== undefined) {
+    const opener = page.getByRole('button', { name: screen.open });
+    await expect(opener).toBeVisible();
+    await expect(loading).toHaveCount(0);
+    await opener.click();
+  }
+  await expect(page.getByText(screen.ready)).toBeVisible();
+  await expect(loading).toHaveCount(0);
+  await page.evaluate(() => document.fonts.ready);
+}
+
+/** Puts the component alone on gray, so that its corners show and nothing behind it does. */
+async function isolate(page: Page, selector: string): Promise<Locator> {
+  const component = page.locator(selector);
+  await component.evaluate((element) => {
+    document.documentElement.style.background = 'gray';
+    document.body.style.visibility = 'hidden';
+    if (element instanceof HTMLElement) element.style.visibility = 'visible';
+  });
+  return component;
+}
+
+for (const theme of THEMES) {
+  test.describe(theme, () => {
+    test.use({ colorScheme: theme });
+
+    for (const screen of qaConfig.screenshots ?? []) {
+      test.describe(() => {
+        test.use({ viewport: VIEWPORTS[screen.viewport ?? 'desktop'] });
+
+        test(`${screen.name} looks the same`, async ({ page }) => {
+          await openScreen(page, screen, theme);
+          const name = `${screen.name}-${theme}.png`;
+          if (screen.component === undefined) {
+            await expect(page).toHaveScreenshot(name, { fullPage: true });
+          } else {
+            await expect(await isolate(page, screen.component)).toHaveScreenshot(name);
+          }
+        });
+      });
+    }
+  });
+}
 
 === 459 web/e2e/stack/global-setup.ts
 import type { FullConfig } from '@playwright/test';
@@ -14381,6 +15649,56 @@ test.describe('scroll', () => {
   }
 });
 
+=== 969 web/e2e/tests/qa-sign-in.spec.ts
+import { expect, test } from '@playwright/test';
+
+import { qaConfig } from '../qa.config';
+import { stubApi } from './qa';
+
+const SIGN_IN_BUTTONS = [
+  { path: '/', name: /^Sign in with / },
+  { path: '/?page=delete-profile', name: 'Sign in to delete your account' },
+] as const;
+
+test.describe('sign-in provider outage @logic', () => {
+  for (const { path, name } of SIGN_IN_BUTTONS) {
+    test(`${path} says that sign-in did not open`, async ({ page }) => {
+      const uncaught: string[] = [];
+      page.on('pageerror', (error) => uncaught.push(error.message));
+      await stubApi(page, qaConfig.apiStubs);
+      await page.route('**/.well-known/openid-configuration', (route) =>
+        route.abort('connectionrefused'),
+      );
+      await page.goto(path);
+
+      await page.getByRole('button', { name }).click();
+
+      await expect(page.getByRole('alert')).toHaveText('Could not open sign-in. Try again.');
+      expect(uncaught).toEqual([]);
+    });
+  }
+});
+
+=== 650 web/e2e/tests/qa-signed-out.spec.ts
+import { expect, test } from '@playwright/test';
+
+import { qaConfig } from '../qa.config';
+import { openRoute, stubApi } from './qa';
+
+test.describe('signed-out deep link @logic', () => {
+  for (const { name, path } of qaConfig.routeStates.filter(
+    (state) => state.authenticated === true,
+  )) {
+    test(`${name} offers sign-in instead of loading forever`, async ({ page }) => {
+      await stubApi(page, qaConfig.apiStubs);
+      await openRoute(page, path);
+
+      await expect(page.getByRole('button', { name: /^Sign in with / })).toBeVisible();
+      await expect(page.getByText('Loading', { exact: false })).toHaveCount(0);
+    });
+  }
+});
+
 === 795 web/e2e/tests/qa-smoke.spec.ts
 import { expect, test } from '@playwright/test';
 
@@ -14520,7 +15838,7 @@ export default webApp({ root: import.meta.dirname });
 === 80 web/nginx/product.d/.gitkeep
 Product nginx server snippets (*.conf) and runtime values (*.values) live here.
 
-=== 905 web/nginx/runtime-values.conf
+=== 945 web/nginx/runtime-values.conf
 # Runtime values the web image reads from BAUKIT_WEB_<NAME> at start.
 # Columns: NAME KIND REQUIRED JSON_KEY
 # REQUIRED is required, optional or required-unless:<NAME>, where NAME is on an earlier line.
@@ -14531,6 +15849,7 @@ ENVIRONMENT pattern:local|testing|staging|production optional environment
 POSTHOG_HOST url optional posthogHost
 MEDIA_ORIGIN url optional mediaOrigin
 SUITE_HUB_API_URL url optional suiteHubApiUrl
+POPUP_SIGN_IN bool optional popupSignIn
 OIDC_ISSUER url required oidcIssuer
 OIDC_CLIENT_ID pattern:[A-Za-z0-9._:-]+ optional oidcClientId
 OIDC_AUDIENCE pattern:[A-Za-z0-9._:/-]+ optional oidcAudience
@@ -14538,15 +15857,15 @@ OIDC_RESOURCE url optional oidcResource
 OIDC_SCOPES scopes optional oidcScopes
 OIDC_OFFLINE_ACCESS bool optional oidcOfflineAccess
 
-=== 356 web/nginx/security-headers.conf
-# The 30-baukit-runtime.sh entrypoint writes csp.conf at start. nginx refuses to start without it.
+=== 347 web/nginx/security-headers.conf
+# The 30-baukit-runtime.sh entrypoint writes both includes at start. nginx refuses to start without them.
 include /tmp/baukit-web/csp.conf;
-add_header Cross-Origin-Opener-Policy "same-origin" always;
+include /tmp/baukit-web/opener-policy.conf;
 add_header Cross-Origin-Resource-Policy "same-origin" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "no-referrer" always;
 
-=== 2260 web/package.json
+=== 2493 web/package.json
 {
   "name": "snapshot-app-web",
   "version": "0.1.0",
@@ -14562,31 +15881,34 @@ add_header Referrer-Policy "no-referrer" always;
     "scripts:inventory": "pnpm run tokens && vite build && node csp/check-build.ts dist --write",
     "lint": "eslint . --max-warnings=0",
     "test": "vitest run && pnpm run test:scripts",
-    "test:scripts": "node --test scripts/build-sw.test.mjs scripts/generate-tokens.test.mjs",
+    "test:scripts": "node --test scripts/build-sw.test.mjs scripts/generate-tokens.test.mjs scripts/ui-explore.test.mjs",
     "test:coverage": "vitest run --coverage",
     "build:e2e": "pnpm run tokens && tsc --noEmit -p e2e/tsconfig.json && vite build --mode e2e && node csp/check-build.ts dist",
-    "test:e2e": "pnpm run build:e2e && playwright test --config e2e/playwright.config.ts"
+    "test:e2e": "pnpm run build:e2e && playwright test --config e2e/playwright.config.ts",
+    "test:screenshots": "pnpm run build:e2e && sh scripts/screenshots.sh",
+    "test:screenshots:update": "pnpm run build:e2e && sh scripts/screenshots.sh --update"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.44.0",
-    "@baukit/analytics-core": "0.44.0",
-    "@baukit/api-runtime": "0.44.0",
-    "@baukit/data-contracts": "0.44.0",
-    "@baukit/navigation": "0.44.0",
-    "@baukit/ui-tokens": "0.44.0",
-    "@baukit/auth-web": "0.44.0",
-    "@baukit/telemetry-web": "0.44.0",
-    "@baukit/type-guards": "0.44.0",
-    "@baukit/flags-core": "0.44.0",
-    "@baukit/async": "0.44.0",
+    "@baukit/a11y-core": "0.45.0",
+    "@baukit/analytics-core": "0.45.0",
+    "@baukit/api-runtime": "0.45.0",
+    "@baukit/data-contracts": "0.45.0",
+    "@baukit/navigation": "0.45.0",
+    "@baukit/ui-tokens": "0.45.0",
+    "@baukit/auth-web": "0.45.0",
+    "@baukit/telemetry-web": "0.45.0",
+    "@baukit/type-guards": "0.45.0",
+    "@baukit/flags-core": "0.45.0",
+    "@baukit/async": "0.45.0",
     "@tanstack/react-query": "5.104.1",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
   "devDependencies": {
-    "@baukit/csp": "0.44.0",
-    "@baukit/eslint-config": "0.44.0",
-    "@baukit/auth-node": "0.44.0",
+    "@baukit/csp": "0.45.0",
+    "@baukit/eslint-config": "0.45.0",
+    "@baukit/auth-node": "0.45.0",
+    "@antithesishq/bombadil": "0.8.1",
     "@axe-core/playwright": "4.13.0",
     "@playwright/test": "1.63.0",
     "@testing-library/dom": "10.4.2",
@@ -14940,6 +16262,49 @@ test('design-tokens.json that misses WCAG contrast fails without writing output'
   await assert.rejects(access(join(directory, 'tokens.css')));
 });
 
+=== 1515 web/scripts/screenshots.sh
+#!/bin/sh
+# Compares the screens in e2e/qa.config.ts with e2e/screenshots/baselines, or records them anew
+# with --update. It runs Playwright in one pinned image, so fonts and rendering are the same on
+# every machine. It reads web/dist, so build the app first.
+set -eu
+
+image=mcr.microsoft.com/playwright:v1.63.0-noble@sha256:eff16c30e6f3f4af0a03fa4b706120d5e9b0891c344a27d64559aff5900a4a27
+
+web=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+root=$(dirname -- "$web")
+
+case "${1:-}" in
+  "") mode=none ;;
+  --update) mode=all ;;
+  *) echo "usage: scripts/screenshots.sh [--update]" >&2; exit 2 ;;
+esac
+
+if [ ! -f "$web/dist/index.html" ]; then
+  echo "screenshots: $web/dist is missing; run 'pnpm run build:e2e' first" >&2
+  exit 1
+fi
+
+installed=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$web/node_modules/@playwright/test/package.json")
+case "$image" in
+  *":v$installed-"*) ;;
+  *)
+    echo "screenshots: @playwright/test is $installed, but the image is $image; change both together" >&2
+    exit 1
+    ;;
+esac
+
+if [ "$mode" = all ]; then
+  rm -f "$web"/e2e/screenshots/baselines/*.png
+fi
+
+# The container has no network: the specs serve dist/ and the API stubs through page.route.
+exec docker run --rm --init --ipc=host --network none --platform linux/amd64 \
+  --user "$(id -u):$(id -g)" --env HOME=/tmp --env CI="${CI:-}" \
+  --volume "$root:$root" --workdir "$web" "$image" \
+  node node_modules/@playwright/test/cli.js test \
+  --config e2e/playwright.screenshots.config.ts --update-snapshots="$mode"
+
 === 2027 web/src/accessibility.test.tsx
 // @vitest-environment jsdom
 
@@ -15008,7 +16373,7 @@ describe('generated accessibility scan', () => {
   });
 });
 
-=== 2651 web/src/accessible-dialog.test.tsx
+=== 3163 web/src/accessible-dialog.test.tsx
 // @vitest-environment jsdom
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -15054,6 +16419,20 @@ describe('AccessibleDialogExample', () => {
 
     await flushFocusRestore();
     expect(document.activeElement).toBe(opener);
+  });
+
+  it('closes when the address changes and leaves the page usable', async () => {
+    const result = render(<AccessibleDialogExample />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open dialog example' }));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+
+    act(() => {
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(result.container.hasAttribute('inert')).toBe(false);
+    await flushFocusRestore();
   });
 
   it('announces validation and focuses the first invalid field', () => {
@@ -15703,12 +17082,109 @@ export function useLocationSearch(): readonly [string, () => void] {
   ];
 }
 
-=== 2713 web/src/app-panels.tsx
+=== 1228 web/src/app-link.test.tsx
+// @vitest-environment jsdom
+
+import { cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import { AppLink } from './app-link';
+
+beforeEach(() => {
+  window.history.replaceState(null, '', '/');
+});
+afterEach(cleanup);
+
+it('changes the address and tells the app, without a page load', () => {
+  const routeChanged = vi.fn();
+  window.addEventListener('popstate', routeChanged, { once: true });
+  render(<AppLink href="/?item=1">Open item</AppLink>);
+
+  const link = screen.getByRole('link', { name: 'Open item' });
+  const click = createEvent.click(link, { button: 0 });
+  fireEvent(link, click);
+
+  expect(click.defaultPrevented).toBe(true);
+  expect(window.location.search).toBe('?item=1');
+  expect(routeChanged).toHaveBeenCalledTimes(1);
+});
+
+it('leaves a click with a modifier key to the browser', () => {
+  render(<AppLink href="/?item=1">Open item</AppLink>);
+  const link = screen.getByRole('link', { name: 'Open item' });
+  link.addEventListener('click', (event) => {
+    expect(event.defaultPrevented).toBe(false);
+  });
+  fireEvent.click(link, { button: 0, ctrlKey: true });
+
+  expect(window.location.search).toBe('');
+});
+
+=== 757 web/src/app-link.tsx
+import type { ReactElement, ReactNode } from 'react';
+import { isNavigationClick } from '@baukit/navigation/web';
+
+import type { AppRoute } from './routes';
+
+/** A link to a page of this app. It changes the address without loading the document again. */
+export function AppLink({
+  href,
+  className,
+  children,
+}: {
+  readonly href: AppRoute;
+  readonly className?: string;
+  readonly children: ReactNode;
+}): ReactElement {
+  return (
+    <a
+      className={className}
+      href={href}
+      onClick={(event) => {
+        if (!isNavigationClick(event)) return;
+        event.preventDefault();
+        window.history.pushState(null, '', href);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      }}
+    >
+      {children}
+    </a>
+  );
+}
+
+=== 901 web/src/app-panels.test.tsx
+// @vitest-environment jsdom
+
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+
+import { ItemsFailure } from './app-panels';
+
+afterEach(cleanup);
+
+it('shows a translated text and a retry instead of the error of the API', () => {
+  const retry = vi.fn(() => Promise.resolve());
+  render(<ItemsFailure error={new Error('HTTP 500 from pod-7')} onRetry={retry} />);
+
+  const alert = screen.getByRole('alert');
+  expect(alert.textContent).toContain('Could not load the items.');
+  expect(alert.textContent).not.toContain('pod-7');
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(retry).toHaveBeenCalledTimes(1);
+});
+
+it('shows nothing while the items are fine', () => {
+  render(<ItemsFailure error={null} onRetry={() => Promise.resolve()} />);
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+=== 3597 web/src/app-panels.tsx
 import type { ReactElement, ReactNode } from 'react';
 import type { ConsentState } from '@baukit/analytics-core';
 import { backOrReplace, browserNavigation, deriveDetailRouteState } from '@baukit/navigation';
 
 import type { Item } from './api';
+import { statusCopy } from './api-status';
 import { DetailRouteStateView } from './route-state-view';
 
 const ITEM_ID_PATTERN =
@@ -15759,6 +17235,44 @@ export function ItemDetail({
   );
 }
 
+export function LoadFailure({
+  children,
+  onRetry,
+  retryLabel,
+}: {
+  readonly children: ReactNode;
+  readonly onRetry: () => void;
+  readonly retryLabel?: string;
+}): ReactElement {
+  return (
+    <div className="load-failure" role="alert">
+      <p className="error">{children}</p>
+      <button className="action secondary" type="button" onClick={onRetry}>
+        {retryLabel ?? statusCopy().retry}
+      </button>
+    </div>
+  );
+}
+
+export function ItemsFailure({
+  error,
+  onRetry,
+}: {
+  readonly error: Error | null;
+  readonly onRetry: () => Promise<unknown>;
+}): ReactElement | null {
+  if (error === null) return null;
+  return (
+    <LoadFailure
+      onRetry={() => {
+        void onRetry();
+      }}
+    >
+      {statusCopy().itemsFailed}
+    </LoadFailure>
+  );
+}
+
 export function ItemList({ items }: { readonly items: readonly Item[] | undefined }): ReactElement {
   return (
     <ul className="items">
@@ -15774,15 +17288,18 @@ export function ItemList({ items }: { readonly items: readonly Item[] | undefine
 
 export function ConsentPanel({
   onChoose,
+  notice,
   children,
 }: {
   readonly onChoose: (next: ConsentState) => void;
+  readonly notice?: ReactNode;
   readonly children: ReactNode;
 }): ReactElement {
   return (
     <aside className="consent" aria-labelledby="privacy-title">
       <h2 id="privacy-title">Analytics privacy</h2>
       <p className="muted">{children}</p>
+      {notice}
       <div className="actions">
         <button
           className="action"
@@ -16066,6 +17583,32 @@ export function renderApp(root: Root): void {
   );
 }
 
+=== 731 web/src/consent-notice.tsx
+import type { ReactElement } from 'react';
+import type { ConsentNotice } from '@baukit/api-runtime/consent';
+
+import { LoadFailure } from './app-panels';
+import { consentNoticeText } from './consent';
+
+/** Only a choice the server has not confirmed gets a retry. The other notices ask for a new choice. */
+export function ConsentNoticeText({
+  notice,
+  onRetry,
+}: {
+  readonly notice: ConsentNotice | undefined;
+  readonly onRetry: () => void;
+}): ReactElement | null {
+  if (notice === undefined) return null;
+  const text = consentNoticeText[notice];
+  return notice === 'not_saved' ? (
+    <LoadFailure onRetry={onRetry} retryLabel="Check again">
+      {text}
+    </LoadFailure>
+  ) : (
+    <p role="status">{text}</p>
+  );
+}
+
 === 2646 web/src/consent-startup.test.tsx
 // @vitest-environment jsdom
 
@@ -16146,7 +17689,7 @@ it('keeps a refusal when the session loads after the first render', async () => 
   expect(setConsent).not.toHaveBeenCalledWith('granted');
 });
 
-=== 1876 web/src/consent.ts
+=== 2032 web/src/consent.ts
 import { useEffect, useSyncExternalStore } from 'react';
 import type { ConsentState } from '@baukit/analytics-core';
 import {
@@ -16180,6 +17723,8 @@ export const consentNoticeText: Readonly<Record<ConsentNotice, string>> = {
 
 export interface Consent extends AccountConsentSnapshot {
   readonly choose: (next: ConsentState) => void;
+  /** Reads the account's choice from the server again. */
+  readonly refresh: () => void;
 }
 
 /** The analytics choice of the signed-in account, or of this browser while signed out. */
@@ -16201,6 +17746,9 @@ export function useConsent(signedIn: boolean, accountId: string | undefined): Co
     ...snapshot,
     choose: (next) => {
       void accountConsent.choose(next);
+    },
+    refresh: () => {
+      void accountConsent.refresh();
     },
   };
 }
@@ -16420,10 +17968,12 @@ export function AppFlags({ values = NO_FLAG_VALUES, children }: AppFlagsProps): 
   return <FlagStoreProvider store={store}>{children}</FlagStoreProvider>;
 }
 
-=== 2202 web/src/identity-panel.tsx
+=== 2228 web/src/identity-panel.tsx
 import type { ReactElement } from 'react';
 
 import { DELETE_PROFILE_HREF } from './account-deletion-link';
+import { AppLink } from './app-link';
+import { LoadFailure } from './app-panels';
 import { authClient } from './auth';
 import type { AuthSession } from './auth-session';
 import { deleteProfileCopy } from './delete-profile-copy';
@@ -16448,9 +17998,9 @@ function SignedInIdentity({ session }: { readonly session: AuthSession }): React
       >
         Sign out
       </button>
-      <a className="action secondary" href={DELETE_PROFILE_HREF}>
+      <AppLink className="action secondary" href={DELETE_PROFILE_HREF}>
         {deleteProfileCopy(navigator.language).title}
-      </a>
+      </AppLink>
     </>
   );
 }
@@ -16459,14 +18009,15 @@ export function IdentityPanel({ session }: { readonly session: AuthSession }): R
   return (
     <section className="panel" aria-labelledby="identity-title">
       <h2 id="identity-title">Identity</h2>
-      {session.authError === undefined ? null : <p className="error">{session.authError}</p>}
-      {session.sessionUnavailable ? (
+      {session.authError === undefined ? null : (
         <p className="error" role="alert">
-          Could not reach sign-in. You are still signed in.{' '}
-          <button className="action secondary" type="button" onClick={session.retrySession}>
-            Retry
-          </button>
+          {session.authError}
         </p>
+      )}
+      {session.sessionUnavailable ? (
+        <LoadFailure onRetry={session.retrySession}>
+          Could not reach sign-in. You are still signed in.
+        </LoadFailure>
       ) : null}
       {session.localData.state.status === 'blocked' ? (
         <p className="error" role="alert">
@@ -16476,7 +18027,7 @@ export function IdentityPanel({ session }: { readonly session: AuthSession }): R
       {session.authenticated ? (
         <SignedInIdentity session={session} />
       ) : (
-        <button className="action" type="button" onClick={() => void authClient.signIn()}>
+        <button className="action" type="button" onClick={() => void session.signIn()}>
           Sign in with {authClient.providerLabel}
         </button>
       )}
@@ -16544,7 +18095,7 @@ export function useAuthenticatedLocalData(
   return useSessionPersistence(lifecycle, { profileId, sessionExpiredReason });
 }
 
-=== 797 web/src/localization/de.ts
+=== 892 web/src/localization/de.ts
 export const germanCatalog = {
   navigation: {
     primary: 'Hauptnavigation',
@@ -16559,6 +18110,8 @@ export const germanCatalog = {
   },
   status: {
     unavailable: 'Der Dienst ist nicht erreichbar. Neuer Versuch um {time}.',
+    itemsFailed: 'Die Einträge konnten nicht geladen werden.',
+    retry: 'Erneut versuchen',
     crashed: 'Etwas ist schiefgelaufen',
     crashedDetail:
       'Die Seite hatte einen unerwarteten Fehler. Lade sie neu, um es erneut zu versuchen.',
@@ -16569,7 +18122,7 @@ export const germanCatalog = {
   },
 } as const;
 
-=== 695 web/src/localization/en.ts
+=== 761 web/src/localization/en.ts
 export const englishCatalog = {
   navigation: {
     primary: 'Primary',
@@ -16584,6 +18137,8 @@ export const englishCatalog = {
   },
   status: {
     unavailable: 'The service is unavailable. Retrying at {time}.',
+    itemsFailed: 'Could not load the items.',
+    retry: 'Retry',
     crashed: 'Something went wrong',
     crashedDetail: 'The page hit an unexpected error. Reload to try again.',
     reload: 'Reload',
@@ -17467,12 +19022,14 @@ export function validationAccessibilityProps({
   "include": ["src", "csp", "*.config.ts"]
 }
 
-=== 502 web/vite.config.ts
+=== 743 web/vite.config.ts
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
 import { PAYMENT_PROVIDER, policyOrigins, RUNTIME_DEFAULTS } from './csp/origins.ts';
 import { contentSecurityPolicyPlugin } from './csp/vite-plugin.ts';
+
+const FONT_FILE = /\.(?:woff2?|ttf|otf)$/iu;
 
 export default defineConfig({
   plugins: [
@@ -17484,19 +19041,23 @@ export default defineConfig({
       runtimeDefaults: RUNTIME_DEFAULTS,
     }),
   ],
+  build: {
+    // The policy blocks fonts in `data:` URLs. `undefined` keeps Vite's size limit for other assets.
+    assetsInlineLimit: (file) => (FONT_FILE.test(file) ? false : undefined),
+  },
   server: {
     port: 5173,
   },
 });
 
-=== 1030 web/vitest.config.ts
+=== 1040 web/vitest.config.ts
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
     environment: 'node',
     setupFiles: ['src/test-setup.ts'],
-    include: ['src/**/*.test.{ts,tsx}', 'csp/**/*.test.ts', 'e2e/stack/*.test.ts'],
+    include: ['src/**/*.test.{ts,tsx}', 'csp/**/*.test.ts', 'e2e/{explore,stack}/*.test.ts'],
 
     coverage: {
       provider: 'v8',
@@ -17524,12 +19085,6 @@ export default defineConfig({
   },
 });
 
-=== 222 zizmor.yml
-rules:
-  # Every ad-hoc install pins an exact version (corepack@0.36.0). Global CLIs have no lockfile,
-  # so bump them together with the setup-node version.
-  adhoc-packages:
-    ignore:
-      - ci.yml
-      - native.yml
+=== 10 zizmor.yml
+rules: {}
 

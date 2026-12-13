@@ -29,6 +29,15 @@ serviceAccount:
   name: ""
   annotations: {}
   automountToken: false
+  # A token of this ServiceAccount for a service outside the API server, such as an identity
+  # provider. The API and the worker read it from /var/run/secrets/baukit/serviceaccount/token.
+  # Works with automountToken false. The kubelet replaces the file before the token expires.
+  projectedToken:
+    enabled: false
+    # The one service that accepts the token. Required when enabled.
+    audience: ""
+    # From 600 to 3600.
+    expirationSeconds: 3600
 
 # Every replicated process (more than one replica, or the API HPA with
 # maxReplicas above one) spreads across kubernetes.io/hostname; one replica
@@ -65,10 +74,11 @@ config:
   overrides:
     # Assumes one ingress hop (Traefik) in front of the API.
     RATE_LIMIT__TRUSTED_PROXY_HOPS: "1"
-  # env passes secrets as environment variables. files mounts them and sets <PREFIX>_SECRETS_DIR,
-  # which older images ignore. The README lists what to check before switching.
-  secretDelivery: env
-  # Existing Secrets whose keys are full variable names. Secret values never belong here.
+  # files mounts secrets and sets <PREFIX>_SECRETS_DIR, which older images ignore. env passes them as
+  # environment variables, which a process cannot reload. The README says who still needs env.
+  secretDelivery: files
+  # Existing Secrets whose keys are full variable names. For a Secret with other keys, such as a
+  # cert-manager certificate, items maps each key to a file name. Secret values never belong here.
   existingSecretRefs: []
 
 # Backing services per environment. An empty mode leaves the wiring to the
@@ -81,6 +91,12 @@ backing:
     # namespace, created outside this release; the URL comes from its
     # <clusterName>-app Secret.
     mode: ""
+    # Secret with the database login in its keys username and password, for
+    # shared mode or your own PostgreSQL. Every process reads both as files and
+    # follows a rotation without a restart. <PREFIX>__DATABASE__URL then
+    # carries no user and no password. Needs secretDelivery: files.
+    passwordSecretRef:
+      name: ""
     shared:
       namespace: postgres
       clusterName: postgres-cluster
@@ -95,6 +111,12 @@ backing:
       directUrlSecretRef:
         name: ""
         key: uri
+      # Secret with a client certificate in its keys username, tls.crt and tls.key. The processes
+      # that use directUrlSecretRef then log in with it instead of a password. The API keeps its
+      # password, and so does a listener inside the API, because PgBouncer cannot pass a
+      # certificate on. Needs directUrlSecretRef and secretDelivery: files.
+      clientCertificateSecretRef:
+        name: ""
     dedicated:
       # Defaults to <release>-postgres.
       clusterName: ""
@@ -178,6 +200,10 @@ api:
 worker:
   enabled: false
   replicas: 1
+  # For a worker that must not run beside itself. A rollout ends the old pod before it starts the
+  # new one, so every release has a gap. More than one replica fails the render, and strategy below
+  # does not apply. A deleted pod or a lost node can still overlap with its replacement.
+  singleInstance: false
   image:
     repository: ghcr.io/example/minimal-worker
     # Set a release tag or a sha256 digest. latest is rejected.
@@ -257,8 +283,8 @@ redis:
   replicas: 1
   image:
     repository: redis
-    tag: 8.10.3-alpine
-    digest: "sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3"
+    tag: 8.12.2-alpine
+    digest: "sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2"
     pullPolicy: IfNotPresent
   resources:
     requests:
@@ -488,7 +514,7 @@ canary:
   # own still gives the metric checks samples.
   traffic:
     enabled: false
-    # GET path on the API port. It must answer without a login.
+    # GET path on the API port. It must answer 2xx without a login.
     path: /.well-known/security.txt
     # Every answer counts in the error share, so a high rate hides the 5xx of real requests.
     requestsPerSecond: 1
@@ -559,6 +585,14 @@ mcp:
   maxRequestBodyBytes: 32768
   requestsPerMinute: 60
 
+# Root key that wraps the data keys in PostgreSQL, for the API and the worker.
+dataKeys:
+  rootKeySecretRef:
+    name: ""
+    key: current
+    # A key that holds the same value, except while a root key change is under way.
+    previousKey: ""
+
 # Browser session backend-for-frontend (ADR 0006), API only. Web and API must
 # share a registrable domain. allowedOrigins becomes the CORS allowlist.
 browserSession:
@@ -567,10 +601,6 @@ browserSession:
   redirectUris: []
   postLogoutRedirectUri: ""
   publicApiOrigin: ""
-  # Secret holding the `version:base64key,...` keyring for stored refresh tokens.
-  credentialKeysSecretRef:
-    name: ""
-    key: keys
 
 # The product web image (web/Dockerfile from `baukit generate dockerfile`). The
 # image carries its nginx config and CSP and reads its runtime values from env.

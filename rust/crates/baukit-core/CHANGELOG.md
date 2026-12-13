@@ -4,6 +4,10 @@ All notable changes to `baukit-core` are documented here.
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-13
+
+- `limits::check_no_nul` and `limits::check_json_no_nul` reject U+0000, which PostgreSQL `text` and `jsonb` cannot store. Call them where client text enters the domain, so the client gets a validation error instead of a 503.
+
 ## [0.44.0] - 2026-12-12
 
 ## [0.43.2] - 2026-12-12

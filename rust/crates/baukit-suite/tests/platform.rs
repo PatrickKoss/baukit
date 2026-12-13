@@ -4,7 +4,7 @@ use axum::{
     body::Body,
     http::{Request, StatusCode},
 };
-use baukit_config::{Secret, Validate};
+use baukit_config::{LiveSecret, Secret, Validate};
 use baukit_core::clock::Clock;
 use baukit_resilience::ManualClock;
 use baukit_suite::platform::{hub_stand_in::SignedDelivery, *};
@@ -37,6 +37,9 @@ fn decode(value: &Value) -> Result<PlatformEvent, PlatformError> {
 }
 fn event() -> PlatformEvent {
     decode(&serde_json::from_str::<Vec<Value>>(EVENTS).expect("fixture")[0]).expect("event")
+}
+fn live(value: &str) -> LiveSecret {
+    LiveSecret::fixed(Secret::new(value.into()))
 }
 #[derive(Default)]
 struct Handler {
@@ -268,8 +271,8 @@ async fn receiver_statuses_rotation_window_body_limit_and_unknown_type() {
     let handler = Arc::new(Handler::default());
     let receiver = PlatformReceiver::new(
         decoder(),
-        Secret::new("current".into()),
-        Some(Secret::new("previous".into())),
+        live("current"),
+        Some(live("previous")),
         Arc::new(InMemoryPlatformInbox::default()),
         Arc::<Handler>::clone(&handler),
     )
@@ -522,10 +525,8 @@ fn config_rejects_partial_settings_and_redacts_secrets() {
             .expect("object")
             .extend(patch.as_object().expect("patch").clone());
         assert!(
-            serde_json::from_value::<PlatformConfig>(value)
-                .expect("settings")
-                .validate()
-                .is_err()
+            !serde_json::from_value::<PlatformConfig>(value)
+                .is_ok_and(|settings| settings.validate().is_ok())
         );
     }
     baukit_test::assertions::check();
@@ -988,16 +989,12 @@ fn assert_loaded_settings(settings: &PlatformConfig) {
     assert_eq!(settings.source_app, fixture_source());
     assert_eq!(settings.event_type_prefix.as_deref(), Some("events"));
     assert_eq!(
-        settings.receiver_secret.as_ref().expect("secret").expose(),
-        "secret-test-value"
-    );
-    assert_eq!(
-        settings
-            .previous_receiver_secret
-            .as_ref()
-            .expect("secret")
-            .expose(),
-        "previous-test-value"
+        [
+            &settings.receiver_secret,
+            &settings.previous_receiver_secret
+        ]
+        .map(|s| s.as_ref().expect("secret").current().expose().to_owned()),
+        ["secret-test-value", "previous-test-value"]
     );
     assert_eq!(settings.standalone_default.tier, "premium");
     assert!(
@@ -1511,11 +1508,23 @@ fn platform_openapi_describes_signature_headers_and_delivery_responses() {
         );
     }
     assert_eq!(route["parameters"].as_array().expect("headers").len(), 4);
-    assert!(
-        route["requestBody"]["content"]
-            .get("application/json")
-            .is_some()
+    let body = &route["requestBody"]["content"]["application/json"]["schema"];
+    assert_eq!(body["properties"]["eventId"]["maxLength"], 64);
+    assert_eq!(body["properties"]["userId"]["maxLength"], 255);
+    assert_eq!(body["properties"]["payload"]["maxProperties"], 32);
+    assert_eq!(
+        body["required"],
+        json!([
+            "eventId",
+            "type",
+            "userId",
+            "occurredAt",
+            "sourceApp",
+            "schemaVersion",
+            "payload"
+        ])
     );
+    assert_eq!(body["additionalProperties"], false);
     baukit_test::assertions::check();
 }
 
@@ -1735,7 +1744,7 @@ async fn skipped_entitlement_preparation_returns_retryable_503() {
     );
     let receiver = PlatformReceiver::new(
         decoder(),
-        Secret::new("current".into()),
+        live("current"),
         None,
         Arc::new(SkipsPreparation),
         Arc::new(handler),
@@ -1769,7 +1778,7 @@ async fn receiver_clock_controls_prepared_free_snapshot_deadline() {
     );
     let receiver = PlatformReceiver::new(
         decoder(),
-        Secret::new("current".into()),
+        live("current"),
         None,
         Arc::new(InMemoryPlatformInbox::default()),
         Arc::new(handler),

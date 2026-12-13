@@ -1,16 +1,62 @@
 id: rust-sql-unscoped-by-id
 valid:
   - |
-    const Q: &str = "SELECT * FROM notes WHERE id = $1 AND owner_id = $2";
+    async fn find(&self, owner_id: Uuid, id: Uuid) -> Result<Note> {
+        query("SELECT * FROM notes WHERE id = $1 AND owner_id = $2").fetch_one(&self.pool).await
+    }
   - |
-    const Q: &str = "SELECT * FROM notes WHERE id = $10";
+    async fn find(&self, id: Uuid) -> Result<Note> {
+        query("SELECT * FROM notes WHERE id = $10").fetch_one(&self.pool).await
+    }
+  - |
+    async fn profile(&self, user_id: UserId) -> Result<User> {
+        query("SELECT * FROM users WHERE id = $1").fetch_one(&self.pool).await
+    }
+  - |
+    async fn replace(&self, principal: &Principal, id: Uuid) -> Result<Note> {
+        query("SELECT * FROM notes WHERE id = $1").fetch_one(&self.pool).await
+    }
+  - |
+    async fn reload(transaction: &mut Transaction<'_, Postgres>, id: Uuid) -> Result<Note> {
+        query("SELECT * FROM notes WHERE id = $1").fetch_one(transaction).await
+    }
+  - |
+    async fn record_success(&self, id: Uuid) -> Result<()> {
+        query("UPDATE deliveries SET failures = 0 WHERE id = $1").execute(&self.pool).await
+    }
+  - |
+    async fn claim(&self, id: Uuid) -> Result<()> {
+        query("SELECT state FROM deliveries WHERE id = $1 FOR UPDATE").execute(&self.pool).await
+    }
+  - |
+    async fn owner_of(&self, id: Uuid) -> Result<Uuid> {
+        query_scalar("SELECT owner_id FROM notes WHERE id = $1").fetch_one(&self.pool).await
+    }
+  - |
+    async fn latest(&self) -> Result<Note> {
+        query("SELECT * FROM notes WHERE id = $1").fetch_one(&self.pool).await
+    }
+  - |
+    #[cfg(test)]
+    mod tests {
+        async fn stored(id: Uuid) -> Note {
+            query("SELECT * FROM notes WHERE id = $1").fetch_one(&pool()).await
+        }
+    }
 invalid:
   - |
-    const Q: &str = "SELECT * FROM notes WHERE id = $1";
+    async fn find(&self, id: Uuid) -> Result<Note> {
+        query("SELECT * FROM notes WHERE id = $1").fetch_one(&self.pool).await
+    }
   - |
-    const Q: &str = "DELETE FROM notes WHERE id = $1 RETURNING id";
+    async fn delete(&self, id: NoteId) -> Result<()> {
+        query("DELETE FROM notes WHERE id = $1 RETURNING id").execute(&self.pool).await
+    }
   - |
-    const Q: &str = r#"
-        UPDATE notes SET body = $2
-        WHERE id = $1
-    "#;
+    async fn unregister(&self, id: Uuid, secret: String) -> Result<()> {
+        query(r#"
+            SELECT secret_hash, updated_at
+            FROM installations
+            WHERE id = $1
+        "#).fetch_one(&self.pool).await
+    }

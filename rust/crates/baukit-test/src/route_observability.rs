@@ -146,7 +146,7 @@ pub async fn check_route_observability(
     let healthy = SecurityTarget::router(case.healthy.clone());
     let failing = SecurityTarget::router(case.failing.clone());
     for (index, operation) in operations.iter().enumerate() {
-        let uri = match substitute(&operation.path, fixtures.path_values()) {
+        let uri = match substitute(&operation.path, &fixtures.path_values(&operation.path)) {
             Ok(uri) => uri,
             Err(error) => {
                 violations.push(format!("{}: {error}", operation.label()));

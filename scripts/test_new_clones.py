@@ -85,6 +85,27 @@ class NewClonesTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn("three.ts:", result.stdout)
 
+    def copy_to_generated_client_and(self, path):
+        (self.root / ".jscpd.json").write_text('{"ignore": ["**/*.test.*"]}')
+        (self.root / "baukit.toml").write_text(
+            '[openapi]\nconsumers = ["packages/client/src/openapi.ts"]\n'
+        )
+        for name in ("packages/client/src/openapi.ts", path):
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            self.write(name, "copy")
+
+    def test_a_generated_client_and_the_configured_files_are_ignored(self):
+        self.copy_to_generated_client_and("three.test.ts")
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_file_next_to_the_generated_client_is_checked(self):
+        self.copy_to_generated_client_and("packages/client/src/three.ts")
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("packages/client/src/three.ts:", result.stdout)
+        self.assertNotIn("openapi.ts", result.stdout)
+
     def test_a_reformat_in_the_blame_ignore_file_adds_no_clone(self):
         base, reformat = self.reformat_base_clones()
         self.assertEqual(self.check(base).returncode, 1)

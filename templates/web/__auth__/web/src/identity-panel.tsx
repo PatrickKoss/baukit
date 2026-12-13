@@ -1,6 +1,8 @@
 import type { ReactElement } from 'react';
 
 import { DELETE_PROFILE_HREF } from './account-deletion-link';
+import { AppLink } from './app-link';
+import { LoadFailure } from './app-panels';
 import { authClient } from './auth';
 import type { AuthSession } from './auth-session';
 import { deleteProfileCopy } from './delete-profile-copy';
@@ -25,9 +27,9 @@ function SignedInIdentity({ session }: { readonly session: AuthSession }): React
       >
         Sign out
       </button>
-      <a className="action secondary" href={DELETE_PROFILE_HREF}>
+      <AppLink className="action secondary" href={DELETE_PROFILE_HREF}>
         {deleteProfileCopy(navigator.language).title}
-      </a>
+      </AppLink>
     </>
   );
 }
@@ -36,14 +38,15 @@ export function IdentityPanel({ session }: { readonly session: AuthSession }): R
   return (
     <section className="panel" aria-labelledby="identity-title">
       <h2 id="identity-title">Identity</h2>
-      {session.authError === undefined ? null : <p className="error">{session.authError}</p>}
-      {session.sessionUnavailable ? (
+      {session.authError === undefined ? null : (
         <p className="error" role="alert">
-          Could not reach sign-in. You are still signed in.{' '}
-          <button className="action secondary" type="button" onClick={session.retrySession}>
-            Retry
-          </button>
+          {session.authError}
         </p>
+      )}
+      {session.sessionUnavailable ? (
+        <LoadFailure onRetry={session.retrySession}>
+          Could not reach sign-in. You are still signed in.
+        </LoadFailure>
       ) : null}
       {session.localData.state.status === 'blocked' ? (
         <p className="error" role="alert">
@@ -53,7 +56,7 @@ export function IdentityPanel({ session }: { readonly session: AuthSession }): R
       {session.authenticated ? (
         <SignedInIdentity session={session} />
       ) : (
-        <button className="action" type="button" onClick={() => void authClient.signIn()}>
+        <button className="action" type="button" onClick={() => void session.signIn()}>
           Sign in with {authClient.providerLabel}
         </button>
       )}

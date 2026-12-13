@@ -14,8 +14,9 @@ export {
   type CacheStrategyRequest,
 } from './cache-strategy.js';
 export {
-  createFetchHandler,
-  type FetchHandlerOptions,
-  type FetchHandlerPorts,
+  createFetchListener,
+  type FetchLikeEvent,
   type FetchLikeRequest,
+  type FetchListenerOptions,
+  type FetchListenerPorts,
 } from './fetch-handler.js';

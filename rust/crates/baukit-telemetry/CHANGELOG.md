@@ -4,6 +4,12 @@ All notable changes to `baukit-telemetry` are documented here.
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-13
+
+### Added
+
+- `record_credential_lifetime` reports when a loaded certificate or token was issued and when it expires.
+
 ## [0.44.0] - 2026-12-12
 
 ## [0.43.2] - 2026-12-12

@@ -17,6 +17,8 @@ mod model;
 mod port;
 mod postgres;
 mod store;
+#[cfg(feature = "test-support")]
+pub mod test_support;
 mod trace;
 mod worker;
 mod write_fence;
@@ -26,6 +28,7 @@ use std::{future::Future, pin::Pin, sync::Arc};
 #[cfg(feature = "api-providers")]
 pub use api::{ApiDeletionConfig, ClerkAccountDeleter, WorkOsAccountDeleter};
 pub use capture::CassetteErasure;
+pub use hash::{ERASURE_HASH_RING, ErasureHashKeys};
 #[cfg(feature = "keycloak")]
 pub use keycloak::{KeycloakAccountDeleter, KeycloakDeletionConfig};
 #[cfg(feature = "test-support")]
@@ -35,7 +38,7 @@ pub use model::{
     DynProductErasure, ErasureError, ErasureOutcome, ErasurePreflight, ErasureState, ProductErasure,
 };
 pub use port::{ErasureAudit, ErasureStore, KeyReceipt, SagaStep};
-pub use postgres::{PgUnitOfWork, PostgresErasureStore, reject_fenced_subject};
+pub use postgres::{ErasureHashRows, PgUnitOfWork, PostgresErasureStore, reject_fenced_subject};
 pub use store::{ErasureService, IdentityRetention, PostgresErasureService};
 pub use trace::{ErasureTrace, observe_deletion_status};
 pub use worker::IdentityDeletionHandler;
@@ -55,6 +58,12 @@ pub const POSTGRES_OPERATION_ID_GUARD_MIGRATION_SQL: &str =
 /// already pending or running.
 pub const POSTGRES_OPERATION_REQUEUE_MIGRATION_SQL: &str =
     include_str!("../migrations/0004_erasure_operation_requeue.sql");
+/// Reference migration to copy after 0004 and after
+/// [`DATA_KEYS_MIGRATION_SQL`](baukit_credential_vault::managed::DATA_KEYS_MIGRATION_SQL). Fences and
+/// operations name the key that hashed them. It fails while either table holds a row of the
+/// configured secret that earlier releases hashed with.
+pub const POSTGRES_HASH_KEYS_MIGRATION_SQL: &str =
+    include_str!("../migrations/0005_erasure_hash_keys.sql");
 /// Durable job identifier.
 pub const IDENTITY_DELETE_JOB_TYPE: &str = "identity.account.delete";
 

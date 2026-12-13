@@ -31,7 +31,13 @@ function digest(value: string): Promise<string> {
 }
 
 const registry = new SecureStoreScopedPersistenceRegistryStore(
-  SecureStore,
+  {
+    ...SecureStore,
+    setItemAsync: (key, value) =>
+      SecureStore.setItemAsync(key, value, {
+        keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+      }),
+  },
   `${PRODUCT_NAME}.local-data-registry.v1`,
 );
 

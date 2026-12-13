@@ -24,6 +24,18 @@ pub struct CheckConfig {
     pub mutants: MutantsConfig,
     #[serde(default)]
     pub patterns: PatternsConfig,
+    #[serde(default)]
+    pub security: SecurityConfig,
+}
+
+/// Settings for `baukit check security`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct SecurityConfig {
+    /// Repository-relative manifests that pass secrets through the environment, each with the
+    /// reason. Each must still do so.
+    #[serde(default)]
+    pub env_secrets: BTreeMap<String, String>,
 }
 
 /// Settings for `baukit check patterns`.
@@ -34,6 +46,10 @@ pub struct PatternsConfig {
     /// client. `rust-ambient-time-rng` skips them. Each must exist.
     #[serde(default)]
     pub adapter_crates: Vec<String>,
+    /// Tables whose rows have no owner, each with the reason. `rust-sql-unscoped-by-id` skips
+    /// queries on them. Each must match a query.
+    #[serde(default)]
+    pub global_tables: BTreeMap<String, String>,
 }
 
 /// The budget of `exclude_re` and `exclude_globs` entries across the cargo-mutants configs.
@@ -89,13 +105,16 @@ impl DocsFindingKind {
     }
 }
 
-/// How `baukit policy check` reads `deploy/values.yaml`.
+/// How `baukit policy check` reads `deploy/values.yaml` and the `deploy/gitops` overlays.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct PolicyConfig {
     /// Top-level `deploy/values.yaml` keys that hold values for another chart, not baukit-app.
     #[serde(default)]
     pub sibling_values: Vec<String>,
+    /// Namespaces of the overlays that are no tenants. The tenant policies skip them, with a note.
+    #[serde(default)]
+    pub non_tenant_namespaces: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -253,14 +272,15 @@ mod tests {
     }
 
     #[test]
-    fn policy_sibling_values_parse() -> Result<()> {
+    fn policy_keys_parse() -> Result<()> {
         let root = tempfile::tempdir()?;
         fs::write(
             root.path().join(CONFIG_FILE),
-            "[policy]\nsibling-values = [\"suite\"]\n",
+            "[policy]\nsibling-values = [\"suite\"]\nnon-tenant-namespaces = [\"devices\"]\n",
         )?;
         let config = CheckConfig::load(root.path())?;
         assert_eq!(config.policy.sibling_values, ["suite"]);
+        assert_eq!(config.policy.non_tenant_namespaces, ["devices"]);
         Ok(())
     }
 

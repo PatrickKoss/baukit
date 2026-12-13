@@ -1,6 +1,6 @@
 //! The `data-inventory.toml` schema and the rules a valid inventory follows.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
@@ -191,6 +191,30 @@ pub struct Destination {
     pub location: String,
     #[serde(default)]
     pub data: Vec<Category>,
+    /// The product's processes that open the connection.
+    #[serde(default)]
+    pub callers: BTreeSet<Caller>,
+}
+
+/// A process of the product that can call an egress destination.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Caller {
+    Api,
+    Worker,
+    MigrationJob,
+}
+
+impl Caller {
+    /// The value `callers` takes in `data-inventory.toml`.
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Api => "api",
+            Self::Worker => "worker",
+            Self::MigrationJob => "migration-job",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

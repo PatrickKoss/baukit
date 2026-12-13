@@ -182,6 +182,24 @@
     },
     {
       "envelope": {
+        "eventId": "0198f3a2-7c1e-7d42-9a31-2b9f0c9a1d77",
+        "occurredAt": "2026-08-24T10:00:00Z",
+        "payload": {
+          "durationMinutes": 42
+        },
+        "schemaVersion": 1,
+        "sourceApp": "hebkit",
+        "type": "hebkit.workout.completed",
+        "userId": "u\u0000u"
+      },
+      "expected": {
+        "code": null,
+        "parses": false
+      },
+      "name": "userId NUL"
+    },
+    {
+      "envelope": {
         "eventId": "﻿id",
         "occurredAt": "2026-08-24T10:00:00Z",
         "payload": {
@@ -251,6 +269,24 @@
         "parses": true
       },
       "name": "eventId inner space"
+    },
+    {
+      "envelope": {
+        "eventId": "a\u0000b",
+        "occurredAt": "2026-08-24T10:00:00Z",
+        "payload": {
+          "durationMinutes": 42
+        },
+        "schemaVersion": 1,
+        "sourceApp": "hebkit",
+        "type": "hebkit.workout.completed",
+        "userId": "oidc-subject-1"
+      },
+      "expected": {
+        "code": "event_id_invalid",
+        "parses": true
+      },
+      "name": "eventId NUL"
     },
     {
       "envelope": {

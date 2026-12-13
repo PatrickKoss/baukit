@@ -220,6 +220,36 @@ async fn assert_failed_requests_redacted() {
     }
 }
 
+#[tokio::test]
+async fn a_response_hides_its_body_and_header_values() {
+    let app = axum::Router::new().route(
+        "/token",
+        axum::routing::get(|| async { ([("set-cookie", "sid=header-secret")], "body-secret") }),
+    );
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .expect("listener should bind");
+    let port = listener.local_addr().expect("address").port();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let options = EgressOptions::default().with_policy(AddressPolicy::AllowLoopback);
+    let client = GuardedClient::new("test", options).expect("client");
+    let url = Url::parse(&format!("http://127.0.0.1:{port}/token")).expect("url");
+
+    let response = client
+        .execute(EgressRequest::get(url))
+        .await
+        .expect("the server answers");
+
+    assert_eq!(response.body(), b"body-secret");
+    let debug = format!("{response:?}");
+    assert_no_secret(&debug);
+    assert!(
+        debug.contains("200") && debug.contains("set-cookie"),
+        "{debug}"
+    );
+    server.abort();
+}
+
 async fn assert_stream_failure_redacted(oversized: bool) {
     let (port, task) = incomplete_server().await;
     let limit = if oversized { 3 } else { 100 };

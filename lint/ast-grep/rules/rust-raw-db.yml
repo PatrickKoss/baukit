@@ -1,7 +1,7 @@
 id: rust-raw-db
 language: rust
 severity: error
-message: Raw SQL outside a database adapter. Put the query in an adapter under adapters/ or in the *-postgres crate, or in a sqlite.rs module when it reads a SQLite file.
+message: Raw SQL outside a database adapter. Put the query in an adapter under adapters/ or in the *-postgres crate, or in a sqlite.rs module when it reads a SQLite file. Open the pool with baukit_ops::connect_with_backoff, or with baukit_ops::connect_for_migrations in a command.
 note: The adapter is the port boundary that traces each database call. sqlx queries or pool construction in services, routes or wiring leave database calls untraced and tie domain code to Postgres.
 ignores:
   - "**/adapters/**"
@@ -26,22 +26,94 @@ ignores:
   - "**/tests/**"
   - "**/benches/**"
   - "**/examples/**"
+  - "**/scripts/**"
   - "**/*_test.rs"
   - "**/*_tests.rs"
+  - "**/*_tests/**"
   - "**/tests.rs"
   - "**/tests_*.rs"
+utils:
+  sqlx:
+    any:
+      - regex: '^(::)?sqlx$'
+        matches: rust-import-outside-group
+      - regex: '^self$'
+        inside:
+          stopBy: { kind: use_list }
+          kind: use_list
+          inside: { has: { field: path, matches: sqlx } }
+  sqlx-query:
+    any:
+      - regex: '^(::)?sqlx::query(_as|_scalar|_with|_as_with|_scalar_with|_builder)?$'
+        matches: rust-import-outside-group
+      - regex: '^query(_as|_scalar|_with|_as_with|_scalar_with|_builder)?$'
+        inside:
+          stopBy: { kind: use_list }
+          kind: use_list
+          inside: { has: { field: path, matches: sqlx } }
 rule:
   any:
     - kind: scoped_identifier
       regex: '^(::)?sqlx::query(_as|_scalar|_with|_as_with|_scalar_with|_builder)?$'
     - kind: macro_invocation
       regex: '^(::)?(sqlx::)?query(_as|_scalar|_file|_file_as)?(_unchecked)?!'
-    - pattern: PgPool::connect($$$)
-    - pattern: PgPool::connect_with($$$)
-    - pattern: PgPool::connect_lazy($$$)
-    - pattern: PgPool::connect_lazy_with($$$)
-    - pattern: PgPoolOptions::new()
-    - pattern: sqlx::postgres::PgPoolOptions::new()
+    - kind: identifier
+      inside:
+        field: function
+        any:
+          - kind: call_expression
+          - kind: generic_function
+      matches:
+        rust-imported-name:
+          PATH:
+            matches: sqlx-query
+    - kind: scoped_identifier
+      regex: '^\w+::query(_as|_scalar|_with|_as_with|_scalar_with|_builder)?$'
+      not:
+        regex: '^sqlx::'
+      has:
+        field: path
+        matches:
+          rust-imported-name:
+            PATH:
+              matches: sqlx
+    - kind: macro_invocation
+      not:
+        regex: '^(sqlx::)?query'
+      has:
+        field: macro
+        any:
+          - matches:
+              rust-imported-name:
+                PATH:
+                  matches: sqlx-query
+          - regex: '^\w+::query(_as|_scalar|_file|_file_as)?(_unchecked)?$'
+            has:
+              field: path
+              matches:
+                rust-imported-name:
+                  PATH:
+                    matches: sqlx
+    - kind: call_expression
+      has:
+        field: function
+        any:
+          - regex: '(^|::)PgPool::connect(_with|_lazy|_lazy_with)?$'
+          - regex: '(^|::)PgPoolOptions::new$'
+          - regex: '::connect(_with|_lazy|_lazy_with)?$'
+            has:
+              field: path
+              matches:
+                rust-imported-name:
+                  PATH:
+                    regex: '(^|::)PgPool$'
+          - regex: '::new$'
+            has:
+              field: path
+              matches:
+                rust-imported-name:
+                  PATH:
+                    regex: '(^|::)PgPoolOptions$'
   not:
     inside:
       stopBy: end

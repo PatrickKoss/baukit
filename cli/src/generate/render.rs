@@ -104,7 +104,6 @@ pub(crate) struct TemplateContext {
     pub(crate) quality_strict: bool,
     pub(crate) ci_timeout_minutes: u16,
     pub(crate) ci_env: Vec<CiEnvEntry>,
-    pub(crate) ci_env_names: Vec<String>,
     pub(crate) login_theme: String,
     pub(crate) mobile_client_id: String,
     pub(crate) mobile_redirect_path: String,
@@ -193,6 +192,13 @@ impl<'a> Renderer<'a> {
     }
 }
 
+/// What the workflows install Corepack with. A backend-only product without the strict gate runs no Node.js.
+const COREPACK_BOOTSTRAP: [&str; 3] = [
+    ".github/corepack/package.json",
+    ".github/corepack/package-lock.json",
+    "scripts/install-corepack.sh",
+];
+
 pub(crate) fn render_product(
     context: &TemplateContext,
     options: &NewOptions,
@@ -222,6 +228,11 @@ pub(crate) fn render_product(
     }
     if !components.web() && !components.mobile() {
         renderer.rendered.remove(Path::new("scripts/new-clones.py"));
+        if !context.quality_strict {
+            for path in COREPACK_BOOTSTRAP {
+                renderer.rendered.remove(Path::new(path));
+            }
+        }
     }
     if context.components.mcp() {
         renderer.directory(&MCP_REMOTE_TEMPLATE)?;
@@ -443,14 +454,14 @@ pub(crate) fn render_directory(
         if is_backend_only(relative) && !context.components.backend() {
             continue;
         }
+        let mut name = without_overlay_dirs(relative);
+        if is_image(relative) {
+            rendered.insert(PathBuf::from(name), file.contents().to_vec());
+            continue;
+        }
         let source = file
             .contents_utf8()
             .ok_or_else(|| anyhow!("template {} is not UTF-8", relative.display()))?;
-        let mut name = relative
-            .to_string_lossy()
-            .replace("__auth__/", "")
-            .replace("__strict__/", "")
-            .replace("__backend__/", "");
         if name.ends_with(".jinja") {
             name.truncate(name.len() - ".jinja".len());
         }
@@ -517,16 +528,14 @@ pub(crate) fn is_client_stack_only(path: &Path) -> bool {
 }
 
 pub(crate) fn is_provider_shaped_realm_only(path: &Path) -> bool {
-    path.ends_with("backend/tests/local_realm.rs")
-        || path
-            .parent()
-            .is_some_and(|parent| parent.ends_with("src/sign-in"))
-            && path.file_name().is_some_and(|name| {
-                let name = name.to_string_lossy();
-                name.starts_with("local.")
-                    || name.starts_with("lab.")
-                    || name.starts_with("production.")
-            })
+    path.parent()
+        .is_some_and(|parent| parent.ends_with("src/sign-in"))
+        && path.file_name().is_some_and(|name| {
+            let name = name.to_string_lossy();
+            name.starts_with("local.")
+                || name.starts_with("lab.")
+                || name.starts_with("production.")
+        })
         || path.file_name().is_some_and(|name| {
             let name = name.to_string_lossy();
             name.starts_with("check-production-bundle")
@@ -553,6 +562,19 @@ pub(crate) fn is_strict_only(path: &Path) -> bool {
 pub(crate) fn is_backend_only(path: &Path) -> bool {
     path.components()
         .any(|component| component.as_os_str() == "__backend__")
+}
+
+fn without_overlay_dirs(relative: &Path) -> String {
+    relative
+        .to_string_lossy()
+        .replace("__auth__/", "")
+        .replace("__strict__/", "")
+        .replace("__backend__/", "")
+}
+
+/// Images, such as screenshot baselines, are copied byte for byte.
+fn is_image(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| extension == "png")
 }
 
 pub(crate) fn is_python_cache_artifact(path: &Path) -> bool {
@@ -631,6 +653,28 @@ mod generator_tests {
         Ok(())
     }
 
+    #[test]
+    fn images_reach_the_generated_tree_unchanged() -> anyhow::Result<()> {
+        const PNG: &[u8] = &[0x89, b'P', b'N', b'G', b'{', b'{', 0xff];
+        static ENTRIES: &[DirEntry<'_>] = &[DirEntry::File(File::new("web/home.png", PNG))];
+        static IMAGES: Dir<'_> = Dir::new("", ENTRIES);
+        let mut rendered = BTreeMap::new();
+
+        render_directory(
+            &IMAGES,
+            &Environment::new(),
+            &test_context()?,
+            &mut rendered,
+            false,
+        )?;
+
+        assert_eq!(
+            rendered,
+            BTreeMap::from([(PathBuf::from("web/home.png"), PNG.to_vec())])
+        );
+        Ok(())
+    }
+
     fn test_context() -> anyhow::Result<TemplateContext> {
         Ok(TemplateContext {
             app_name: "cache-test".to_owned(),
@@ -654,7 +698,6 @@ mod generator_tests {
             quality_strict: false,
             ci_timeout_minutes: 90,
             ci_env: Vec::new(),
-            ci_env_names: Vec::new(),
             login_theme: "baukit-accessible".to_owned(),
             mobile_client_id: "product-mobile".to_owned(),
             mobile_redirect_path: "oauth".to_owned(),

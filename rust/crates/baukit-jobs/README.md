@@ -403,8 +403,8 @@ types or statuses, and returns the ids it requeued. A failed row whose active
 dedupe key is held by a pending or running row stays failed. The `jobs`
 feature of `baukit-ops` serves it as `POST /admin/jobs/requeue` for the
 private operations listener. `requeue_failed_jobs_router(store, job_types,
-admin_token)` takes the token as a `baukit_config::Secret<String>` and requires
-`Authorization: Bearer <token>`, compared in constant time. A missing, wrong or
+admin_token)` takes the token as a `baukit_config::LiveSecret`, reads it on every
+request and requires `Authorization: Bearer <token>`, compared in constant time. A missing, wrong or
 empty token gets `401 unauthenticated` in the standard error envelope.
 
 ## Runtime and operations
@@ -425,9 +425,13 @@ therefore issues well under one query per second. For low latency anyway, pass
 a `JobWakeup` to `WorkerRunner::with_wakeup` and start
 `spawn_enqueue_listener(pool, wakeup, shutdown)`. Every enqueue and requeue
 sends `NOTIFY job_enqueued` inside its own transaction, so the listener hears
-it after commit. The listener holds one connection outside the pool; behind a
-transaction-mode pooler give it a pool that connects to PostgreSQL directly.
+it after commit. The listener keeps one connection of the pool it gets, so give it
+a pool of its own with `DatabaseConfig::listener_config`, which connects to
+PostgreSQL directly when `url` goes through a transaction-mode pooler.
 It reconnects with jittered backoff and polling continues while it is down.
+A reconnect uses the pool's current connect options. If the listener has a pool
+of its own, run `baukit_ops::refresh_credentials` for that pool too, so
+the listener follows rotated credentials.
 
 Failed attempts retry after a full-jitter delay drawn from
 `baukit_resilience::Backoff`: uniform between zero and
@@ -438,7 +442,12 @@ Store errors in the loop do not end `run`. The runner logs them and retries
 with full-jitter exponential backoff that starts at `poll_interval` and stops
 growing at 30 s. Each claim and queue sample is bounded by
 `WorkerConfig::store_call_timeout` (default 5 s), so a database that hangs
-instead of failing also turns health red, as `StoreError::Timeout`. Running
+instead of failing also turns health red, as `StoreError::Timeout`. A claim that
+times out stays in flight, and the runner starts no other claim until that one
+returns. If it commits late, its job runs as soon as the runner sees the result.
+If the lease would end before its first renewal, the runner releases the job with
+its attempt instead. A claim that commits after its whole lease has passed cannot
+be released: the job waits for another claim, and the attempt is used. Running
 attempts keep going until their lease expires. An attempt that cannot record its
 outcome because its lease is gone logs a warning and increments
 `worker_lease_expired_total{queue}`. Only invalid configuration and a panicking

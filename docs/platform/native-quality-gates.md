@@ -15,7 +15,7 @@ runner into a false pass.
 | Jest coverage thresholds | Every relevant product change                                                       | Blocking `mobile-coverage` job; floors in `mobile/jest.config.cjs`             | Raise the floors as the product grows                                         |
 | Android native compile   | Pull requests and `main` changes under `mobile/` or its workflow/config             | Blocking clean Expo prebuild plus Gradle `assembleDebug`                       | Keep native plugins and configuration compilable                              |
 | Maestro critical paths   | Locally during development; in CI when services and product journeys are configured | Generated Android and iOS emulator targets plus a configurable native workflow | Extend the baseline flow with stable, focused journeys and any extra fixtures |
-| iOS Simulator compile    | Weekly schedule or manual dispatch                                                  | Configurable `macos-15` job; not a Linux PR gate                               | Fund/enable the macOS runner and investigate failures                         |
+| iOS Simulator compile    | Weekly schedule or manual dispatch                                                  | Configurable `xcode-27` job; not a Linux PR gate                               | Fund/enable the macOS runner and investigate failures                         |
 | VoiceOver and TalkBack   | Before a release claims native accessibility                                        | Protocol and result format, not automation                                     | Record physical device, OS, build, operator, and findings                     |
 
 The generated `.github/workflows/ci.yml` keeps source checks blocking. Which
@@ -32,9 +32,45 @@ when manual input or `RUN_MAESTRO_NATIVE_GATE=true` requests it. Products with
 server-dependent flows must start their test services before enabling that CI
 step.
 
-Baukit itself additionally compiles a freshly generated mobile fixture and
-runs the Expo SQLite conformance app on an Android emulator when the adapters,
-template, CLI, or relevant dependencies change.
+Baukit itself additionally compiles a freshly generated mobile fixture for
+Android, and runs the Expo SQLite and notifications conformance apps on an
+Android emulator, when the adapters, template, CLI, or relevant dependencies
+change. [What covers iOS](#what-covers-ios) lists the iOS side.
+
+## What covers iOS
+
+Baukit's own CI runs these jobs on a hosted Mac. Three run when a relevant path
+changes, and the Maestro flows run only in the nightly run on `main`:
+
+- `generated-mobile-ios-build` compiles a generated mobile product for each auth
+  provider.
+- `generated-mobile-ios-e2e` runs the generated Maestro flows of a product
+  without sign-in in the Simulator. It reports and blocks no pull request: one of
+  ten runs of the same commit failed. XCTest did not notice that the app had
+  already ended, waited 60 seconds for it and stopped Maestro's driver.
+- `expo-sqlite-ios-build` runs the SQLite conformance app in the Simulator,
+  with the pass marker of the Android run.
+- `expo-notifications-ios-build` runs the shared vectors in Hermes and the
+  `expo-notifications` checks in the Simulator, once with the permission
+  granted and once with it denied, with the pass markers of the Android run. It
+  uses iOS 26.5 on the `macos-26` image. No test covers notifications on iOS 27,
+  because its Simulator answers no notification call for minutes after its first
+  boot. The
+  [app's README](../../examples/expo-notifications-conformance/README.md#no-run-on-ios-27)
+  has the measurement and how to try iOS 27 again.
+
+The compile and the two conformance jobs each have a gate job that fails unless
+the run succeeded. All of them exist only in `.github/workflows/ci.yml`. The
+local gate has no iOS step, so a green `scripts/ci-gate.sh` says nothing about
+iOS.
+
+A Mac is needed for everything else. `make qa-ios` and `make e2e-ios` in a
+product, and `examples/expo-*-conformance/scripts/run-ios.sh` in Baukit, stop
+with an error on Linux. A Linux run never counts as an iOS pass.
+
+No Baukit job tests sign-in or API flows on iOS. Hosted Macs cannot run the
+containers of the API, PostgreSQL and Keycloak, so `make e2e-ios` on a Mac with
+Docker is the check for those. Physical devices are not covered either.
 
 ## Skipped is not green
 
@@ -75,8 +111,11 @@ deprecation comes from a file Baukit owns. It counts lines of the generated
 `node_modules/` or inside AGP and the Kotlin Gradle plugin as third-party. Those
 third-party deprecations still block `--warning-mode fail`.
 
-iOS requires macOS, Xcode, CocoaPods as selected by Expo, and available
-Simulator runtime capacity. It is deliberately scheduled/manual because its
+iOS requires macOS, Xcode 27.2, CocoaPods as selected by Expo, and available
+Simulator runtime capacity. The QA and conformance scripts also need bash 5,
+because macOS ships 3.2; `make qa-ios-setup` names each missing tool. The
+scheduled iOS job runs on the hosted image `xcode-27`, and installs Maestro
+with `mobile/scripts/qa/install-maestro.sh`, the only place that pins it. It is deliberately scheduled/manual because its
 runner is slower and more expensive. A developer on Linux or WSL2 must record
 iOS as **blocked locally: requires macOS/Xcode**, never passed or skipped-green.
 

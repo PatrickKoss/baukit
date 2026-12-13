@@ -27,12 +27,13 @@ export interface AuthSession {
   readonly setAuthError: (message: string | undefined) => void;
   readonly user: CurrentUser | undefined;
   readonly signInSession: SignInSession | undefined;
-  /** True after a retryable failure loading the session; the account stays signed in. */
+  /** True after a failure loading the session or the user that a retry can fix; the account stays signed in. */
   readonly sessionUnavailable: boolean;
   readonly retrySession: () => void;
   readonly localData: AuthenticatedLocalData;
   /** The open local partition, once it belongs to the confirmed user. */
   readonly partition: CachePartition | undefined;
+  readonly signIn: () => Promise<void>;
   readonly signOut: () => Promise<void>;
   readonly markSignedOut: () => void;
 }
@@ -72,16 +73,15 @@ function useSessionEvents(
 interface SignedInIdentity {
   readonly signInSession: SignInSession | undefined;
   readonly sessionUnavailable: boolean;
-  readonly retrySession: () => void;
 }
 
 function useSignInSession(
   authenticated: boolean,
+  attempt: number,
   setAuthError: (message: string) => void,
 ): SignedInIdentity {
   const [signInSession, setSignInSession] = useState<SignInSession>();
   const [sessionUnavailable, setSessionUnavailable] = useState(false);
-  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!authenticated) {
       return;
@@ -107,18 +107,16 @@ function useSignInSession(
       active = false;
     };
   }, [attempt, authenticated, setAuthError]);
-  const retrySession = useCallback((): void => {
-    setSessionUnavailable(false);
-    setAttempt((current) => current + 1);
-  }, []);
-  return { signInSession, sessionUnavailable, retrySession };
+  return { signInSession, sessionUnavailable };
 }
 
+/** Loads the user and returns whether that failed. */
 function useCurrentUser(
   authenticated: boolean,
+  attempt: number,
   setUser: (user: CurrentUser) => void,
-  setAuthError: (message: string) => void,
-): void {
+): boolean {
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!authenticated) {
       return;
@@ -126,15 +124,20 @@ function useCurrentUser(
     let active = true;
     void currentUser()
       .then((nextUser) => {
-        if (active) setUser(nextUser);
+        if (!active) return;
+        setFailed(false);
+        setUser(nextUser);
       })
       .catch((cause: unknown) => {
-        if (active) setAuthError(reportedMessage(cause, 'Could not confirm account identity.'));
+        if (!active) return;
+        void telemetry.captureError(cause, { componentName: 'AuthSession' });
+        setFailed(true);
       });
     return () => {
       active = false;
     };
-  }, [authenticated, setAuthError, setUser]);
+  }, [attempt, authenticated, setUser]);
+  return failed;
 }
 
 /** Identifies the user for analytics once the server confirms the partition's subject. */
@@ -175,11 +178,16 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
     setUser(undefined);
   }, []);
   useSessionEvents(markSignedOut, setSessionExpiredReason, setAuthenticated, setAuthError);
-  const { signInSession, sessionUnavailable, retrySession } = useSignInSession(
+  const [attempt, setAttempt] = useState(0);
+  const { signInSession, sessionUnavailable } = useSignInSession(
     authenticated,
+    attempt,
     setAuthError,
   );
-  useCurrentUser(authenticated, setUser, setAuthError);
+  const userUnavailable = useCurrentUser(authenticated, attempt, setUser);
+  const retrySession = useCallback((): void => {
+    setAttempt((current) => current + 1);
+  }, []);
   const partition =
     localData.state.status === 'ready' &&
     localData.state.partition.subject === user?.id &&
@@ -194,11 +202,19 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
     setAuthError,
     user,
     signInSession,
-    sessionUnavailable,
+    sessionUnavailable: authenticated && (sessionUnavailable || userUnavailable),
     retrySession,
     localData,
     partition,
     markSignedOut,
+    signIn: async () => {
+      setAuthError(undefined);
+      try {
+        await authClient.signIn();
+      } catch (cause) {
+        setAuthError(reportedMessage(cause, 'Could not open sign-in. Try again.'));
+      }
+    },
     signOut: async () => {
       setAuthError(undefined);
       try {

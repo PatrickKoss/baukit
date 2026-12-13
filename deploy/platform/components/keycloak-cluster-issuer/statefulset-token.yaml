@@ -1,0 +1,29 @@
+# Keycloak 26.8.2 reads its token and the CA from this fixed directory.
+# https://www.keycloak.org/docs/26.8.2/server_admin/#_identity_broker_kubernetes
+- op: add
+  path: /spec/template/spec/serviceAccountName
+  value: keycloak
+- op: test
+  path: /spec/template/spec/containers/0/name
+  value: keycloak
+- op: add
+  path: /spec/template/spec/containers/0/volumeMounts/-
+  value:
+    name: cluster-identity
+    mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+    readOnly: true
+- op: add
+  path: /spec/template/spec/volumes/-
+  value:
+    name: cluster-identity
+    projected:
+      defaultMode: 0440
+      sources:
+        - serviceAccountToken:
+            path: token
+            expirationSeconds: 3600
+        - configMap:
+            name: kube-root-ca.crt
+            items:
+              - key: ca.crt
+                path: ca.crt

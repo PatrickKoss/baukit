@@ -6,8 +6,9 @@ import { AccessibleDialogExample } from './accessible-dialog';
 import { NavigationShell } from './navigation-shell';
 import { listItems, type Item } from './api';
 import { useItemsViewedEvent, useLocationSearch } from './app-hooks';
-import { ConsentPanel, ItemDetail, ItemList } from './app-panels';
-import { consentNoticeText, useConsent } from './consent';
+import { ConsentPanel, ItemDetail, ItemList, ItemsFailure } from './app-panels';
+import { useConsent } from './consent';
+import { ConsentNoticeText } from './consent-notice';
 import { useAuthSession, type AuthSession } from './auth-session';
 import { IdentityPanel } from './identity-panel';
 import {
@@ -16,7 +17,6 @@ import {
   rememberSignInReturn,
   takeSignInReturn,
 } from './account-deletion-link';
-import { authClient } from './auth';
 import { DeleteProfileRoute } from './delete-profile-route';
 import { deleteProfileCopy } from './delete-profile-copy';
 
@@ -39,7 +39,7 @@ function ItemsPanel({
         </p>
       ) : null}
       {partition !== undefined && items.isPending ? <p className="muted">Loading items…</p> : null}
-      {items.error === null ? null : <p className="error">{items.error.message}</p>}
+      <ItemsFailure error={items.error} onRetry={items.refetch} />
       {!session.authenticated ? (
         <p className="muted">Sign in to open your local data partition.</p>
       ) : null}
@@ -86,11 +86,6 @@ function AccountNavigation({
 
 const browserSessionStorage = (): Storage => window.sessionStorage;
 
-function signInToDelete(): void {
-  rememberSignInReturn(browserSessionStorage, DELETE_PROFILE_HREF);
-  void authClient.signIn();
-}
-
 function useSignInReturn(authenticated: boolean, refreshSearch: () => void): void {
   useEffect(() => {
     if (!authenticated) return;
@@ -113,7 +108,7 @@ export function App(): ReactElement {
   const session = useAuthSession(useQueryClient());
   const { partition, user } = session;
   const items = useQuery(itemsQuery(partition?.subject));
-  const { consent, notice, choose } = useConsent(session.authenticated, user?.id);
+  const { consent, notice, choose, refresh } = useConsent(session.authenticated, user?.id);
   const [search, refreshSearch] = useLocationSearch();
   const searchParams = new URLSearchParams(search);
   useSignInReturn(session.authenticated, refreshSearch);
@@ -129,7 +124,10 @@ export function App(): ReactElement {
       {searchParams.get('page') === DELETE_PROFILE_PAGE ? (
         <DeleteProfileRoute
           signedIn={session.authenticated}
-          onSignIn={signInToDelete}
+          onSignIn={() => {
+            rememberSignInReturn(browserSessionStorage, DELETE_PROFILE_HREF);
+            void session.signIn();
+          }}
           subject={user?.subject}
           profileId={user?.id}
           ready={partition !== undefined}
@@ -138,14 +136,18 @@ export function App(): ReactElement {
         />
       ) : null}
 
-      <ItemDetail detailId={searchParams.get('item')} items={items} />
+      {partition === undefined ? null : (
+        <ItemDetail detailId={searchParams.get('item')} items={items} />
+      )}
       <IdentityPanel session={session} />
       <ItemsPanel session={session} items={items} />
       <AccessibleDialogExample />
 
-      <ConsentPanel onChoose={choose}>
+      <ConsentPanel
+        onChoose={choose}
+        notice={<ConsentNoticeText notice={notice} onRetry={refresh} />}
+      >
         Consent is {consent}. No events leave the app by default.
-        {notice === undefined ? null : <span role="status"> {consentNoticeText[notice]}</span>}
       </ConsentPanel>
     </main>
   );

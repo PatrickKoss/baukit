@@ -8,7 +8,7 @@ is checked as `docker.io/library/redis:8` or `docker.io/rancher/klipper-lb`, the
 runtime resolves it.
 
 All policies use the Kyverno 1.20 CEL types (`ValidatingPolicy`, `ImageValidatingPolicy`,
-`GeneratingPolicy`). Tenant namespaces are the ones labelled `baukit.dev/tenant=true`; include
+`GeneratingPolicy`, `MutatingPolicy`). Tenant namespaces are the ones labelled `baukit.dev/tenant=true`; include
 `../components/tenant` in the namespace's kustomization to get that label and the PSA labels.
 
 | Policy | Applies to | Mode |
@@ -30,14 +30,19 @@ All policies use the Kyverno 1.20 CEL types (`ValidatingPolicy`, `ImageValidatin
 | `restrict-cluster-admin-binding` | all bindings to `cluster-admin` | Deny |
 | `require-psa-labels` | Namespaces | Deny |
 | `restrict-netpol-wildcards` | tenant NetworkPolicies | Deny |
-| `flux-tenant-alert-sources` | tenant Flux Alerts (notification-controller runs without `--no-cross-namespace-refs`) | Deny |
+| `flux-tenant-alert-sources` | tenant Flux Alerts and Receivers: event sources and resources only in the same namespace (notification-controller runs without `--no-cross-namespace-refs`) | Deny |
 | `flux-tenant-service-account` | tenant Flux Kustomizations and HelmReleases | Deny |
 | `restrict-tenant-http-routes` | tenant HTTPRoutes: parent is the product Gateway `traefik/<namespace>` with a `sectionName`, own hostnames without wildcard, backends and mirrors only to Services in the same namespace, no `backendRequest` timeout, `request` timeout above 0s and at most 60s, extensions only to a Middleware | Deny |
+| `restrict-tenant-client-certificates` | tenant Certificates and CertificateRequests: client certificates come only from ClusterIssuer `redis-ca`, with the namespace as common name, client usages, no other name and a `duration` of at most 168h; only cert-manager sends requests to it | Deny |
 | `restrict-tenant-metric-templates` | tenant MetricTemplates: only the prometheus provider at `tenant-metrics-proxy` in the same namespace | Deny |
-| `restrict-tenant-canaries` | tenant Canaries: provider `gatewayapi:v1` on the product Gateway `traefik/<namespace>`, no inline metric query, no MetricTemplate from another namespace, no webhook URL outside the Canary's namespace | Deny |
+| `restrict-tenant-canaries` | tenant Canaries: provider `gatewayapi:v1` on the product Gateway `traefik/<namespace>`, no inline metric query, no MetricTemplate from another namespace, no webhook URL and no AlertProvider outside the Canary's namespace, no single-instance Deployment as target | Deny |
 | `protect-tenant-metrics-proxy` | tenant objects named `tenant-metrics-proxy*` or labelled `app.kubernetes.io/name=tenant-metrics-proxy`, exec, attach and ephemeral containers on its pods; only platform Flux, `system:masters`, nodes and kube-system controllers | Deny |
 | `verify-baukit-images` | tenant Pods with `ghcr.io/patrickkoss/*` images: digest pin and a cosign signature from the product key | Deny |
 | `generate-tenant-defaults` | tenant Namespaces | generates, synchronized |
+| `copy-database-credentials` | `DatabaseRole`s in `postgres` with `baukit.dev/credentials-namespace`, empty `platform-db-*-owner` Secrets and the ConfigMap of `resync-database-credentials`: copies the login that expires last into the tenant's Secret | mutates existing |
+| `copy-database-certificate` | `DatabaseRole`s `*-direct` in `postgres` with `baukit.dev/credentials-namespace`, empty `platform-db-*-direct` Secrets and the ConfigMap of `resync-database-credentials`: copies a renewed client certificate into the tenant's Secret | mutates existing |
+| `protect-platform-database-credentials` | Secrets, Roles and RoleBindings named `platform-db-*` in tenants: only platform Flux, `system:masters` and kube-system controllers create or delete them, and only Kyverno writes the password | Deny |
+| `resync-database-credentials` | ConfigMaps `platform-db-*` in `postgres`: changes a value every hour, which repeats a copy that Kyverno missed | mutates existing |
 | `restrict-tenant-container-max` | Namespaces: the `baukit.dev/container-max-memory` annotation is a quantity between 256Mi and 8Gi, and a namespace's own service accounts cannot change it | Deny |
 | `require-emptydir-sizelimit` | tenant Pods: every `emptyDir` sets `sizeLimit` | Deny |
 | `require-ephemeral-storage` | tenant Pods: every container requests and limits `ephemeral-storage` | Deny |
@@ -45,12 +50,12 @@ All policies use the Kyverno 1.20 CEL types (`ValidatingPolicy`, `ImageValidatin
 | `require-pdb-for-replicated` | replicated tenant Deployments and StatefulSets: a PDB selects their pods | Audit, background off |
 | `require-topology-spread` | replicated tenant Deployments and StatefulSets: a `kubernetes.io/hostname` spread that selects their pods | Deny |
 | `validate-pdb` | all PDBs: `maxUnavailable` above zero, `minAvailable` below the replicas, `unhealthyPodEvictionPolicy: AlwaysAllow`, which a PDB from the CNPG operator may leave unset | Deny |
-| `validate-hpa` | tenant HPAs and the workloads they target: `spec.replicas` neither server-side applied nor changed outside the scale subresource except by Flagger, `minReplicas` at least 1 | Deny |
+| `validate-hpa` | tenant HPAs and the workloads they target: `spec.replicas` neither server-side applied nor changed outside the scale subresource except by Flagger, `minReplicas` at least 1, no HPA on a single-instance Deployment | Deny |
 | `require-startup-probe` | tenant Pods: a liveness probe needs a startup probe and differs from the readiness probe | Deny |
 | `require-graceful-shutdown` | tenant Deployments, StatefulSets, DaemonSets: grace period covers the `preStop` sleep plus 20 s; containers with ports behind a Service sleep in `preStop` | Deny |
 | `require-priorityclass` | all Pods: a platform class, `tenant-standard`, or a system class in `kube-system` | Audit |
 | `require-priorityclass-production` | Pods in production tenants: `tenant-standard` (`platform-standard` only for `tenant-metrics-proxy`) | Deny |
-| `validate-rollout` | tenant Deployments, StatefulSets, DaemonSets: `revisionHistoryLimit` at most 5, selector matches the template, RollingUpdate that never takes every pod down | Deny |
+| `validate-rollout` | tenant Deployments, StatefulSets, DaemonSets: `revisionHistoryLimit` at most 5, selector matches the template, RollingUpdate that never takes every pod down, or `Recreate` with at most one replica for a Deployment annotated `baukit.dev/single-instance` | Deny |
 | `validate-jobs` | tenant Jobs and CronJobs: `ttlSecondsAfterFinished`, `backoffLimit`, `startingDeadlineSeconds`, `concurrencyPolicy` Forbid or Replace | Deny |
 | `prevent-bare-pods` | tenant Pods without a controller owner (autogen off) | Deny |
 | `require-pod-antiaffinity` | replicated StatefulSets: a hostname anti-affinity term that selects their pods | Audit, background off |
@@ -60,13 +65,40 @@ All policies use the Kyverno 1.20 CEL types (`ValidatingPolicy`, `ImageValidatin
 | `require-ingress-tls` | all Ingresses: every rule has a host listed under `spec.tls`; tenant Ingresses take no wildcard host | Deny |
 | `restrict-rbac-escalation` | Roles and ClusterRoles outside system namespaces: no `escalate`, `bind` or `impersonate`, no `nodes/proxy`; Roles in tenants also no `list` or `watch` on `secrets` | Deny |
 | `restrict-secret-list-rbac` | Roles and ClusterRoles outside tenants and system namespaces that `list` or `watch` `secrets` (cert-manager, CNPG, Traefik and other operators do) | Audit |
-| `deny-legacy-sa-token-secrets` | all Secrets of type `kubernetes.io/service-account-token` | Deny |
-| `block-ephemeral-containers` | Pods and `pods/ephemeralcontainers` in tenants labelled `baukit.dev/environment=production` | Deny |
+| `deny-legacy-sa-token-secrets` | all Secrets of type `kubernetes.io/service-account-token` | Deny, background off |
+| `block-ephemeral-containers` | Pods and `pods/ephemeralcontainers` in tenants labelled `baukit.dev/environment=production` | Deny, background off |
 | `require-workload-netpol` | tenant Pods: a NetworkPolicy other than `default-deny` and `allow-dns-egress` with ingress or egress rules selects the Pod | Audit |
 | `restrict-privileged-ports` | tenant Pods: no `containerPort` below 1024 | Deny |
 
 `ValidatingPolicy` has one `validationActions` list per policy, so "Audit everywhere, Deny in
 tenants" is two policies with complementary namespace selectors.
+
+## Background scanning
+
+Kyverno's reports controller scans existing objects for every policy with background scanning on and
+writes the result to PolicyReports. It needs `get`, `list` and `watch` on each kind the policy
+matches. Without them the policy still works at admission, but shows `READY=False` with
+`RBACPermissionsGranted=False`. `../kyverno/background-scan-rbac.yaml` grants the kinds the built-in
+`view` role leaves out. A policy that matches a new kind needs it there too, and
+`../lint/test_kyverno_background_scan.py` fails until it is.
+
+The reports controller may not read Secrets, so `deny-legacy-sa-token-secrets` runs at admission only.
+It denies every new or updated token Secret and does not report the ones that already exist. List them
+with:
+
+```bash
+kubectl get secrets --all-namespaces --field-selector type=kubernetes.io/service-account-token
+```
+
+`block-ephemeral-containers` runs at admission only as well. It matches the subresource
+`pods/ephemeralcontainers`, which Kubernetes can neither list nor watch. The API server accepts
+ephemeral containers only through that subresource, so admission sees each one that is added. A Pod
+keeps the ones it got before its namespace became a production tenant, until it is replaced. List
+every Pod that has one with:
+
+```bash
+kubectl get pods --all-namespaces -o jsonpath='{range .items[?(@.spec.ephemeralContainers)]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}'
+```
 
 ## Reliability policies
 
@@ -90,6 +122,40 @@ violation, and so is an update of the main resource that changes `spec.replicas`
 subresource may. Flagger is exempt from the second check: it patches `spec.replicas` of a canary's
 target to zero and back on the main resource (`pkg/canary/deployment_controller.go`). A rendered
 manifest has no field owners, so offline the field must be absent.
+
+### Single-instance Deployments
+
+A Deployment whose process must not run beside itself declares it:
+
+```yaml
+metadata:
+  annotations:
+    baukit.dev/single-instance: "true"
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+```
+
+`validate-rollout` then requires `Recreate` and at most one replica instead of RollingUpdate. It
+reads the annotation of the Deployment, not of its pod template, and denies any value but `"true"`.
+`validate-hpa` denies an HPA and `restrict-tenant-canaries` a Canary that targets such a Deployment.
+Both check the HPA or Canary, not the Deployment, so one release can add the annotation and drop the
+HPA. An HPA that stays shows up in the background scan. In the other direction, Flux dry-runs the
+new HPA against the old Deployment, so remove the annotation one release earlier.
+
+The tenant pays with its own downtime on every release, so no platform approval is needed. No
+budget or spread rule applies to one replica. `BaukitServiceScrapeDown` fires after two minutes
+without a successful scrape, so a process that takes longer to stop or start can trigger it.
+
+On a rollout, `Recreate` waits until the old pods are gone. RollingUpdate with `maxSurge: 0` does
+not: the new pod starts once the old ReplicaSet is scaled down, while the old pod still
+terminates. `Recreate` is
+[no guarantee outside a rollout](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#recreate-deployment).
+A deleted or evicted pod is replaced while it still terminates, a pod on an unreachable node may
+keep running, and `kubectl scale` uses the `scale` subresource, which no admission policy here
+matches. A process whose correctness depends on running alone also needs a lease or a fenced write,
+such as the job leases of `baukit-jobs` (`docs/guide/jobs.md`, "Leases and side effects").
 
 `require-priorityclass-production` lets only the platform's `tenant-metrics-proxy` run at
 `platform-standard` in a tenant. A tenant cannot create objects with that name or label
@@ -149,14 +215,19 @@ count covers the exceptions declared in files under `deploy/platform/` outside `
 | `kured` | kured DaemonSet | it reboots the node through `nsenter` in the host PID namespace |
 | `alloy` | Alloy DaemonSet | it reads root-owned logs under `/var/log/pods` |
 | `node-exporter` | node-exporter DaemonSet | host metrics need the host network, PID namespace and filesystems |
-| `cnpg-tenant-pods` | CNPG instance and job pods in tenant namespaces | the instance manager uses the mounted service account token and the operator leaves `automountServiceAccountToken` unset; only pods the CNPG operator or the Job controller creates, whose service account is named after their `cnpg.io/cluster`, qualify |
-| `cnpg-tenant-jobs` | CNPG Jobs in tenant namespaces, `validate-jobs` only | CloudNativePG 1.30.2 has no Cluster field for a Job's `ttlSecondsAfterFinished` or `backoffLimit` and deletes the Jobs itself; only Jobs the operator creates, owned by the Cluster named in `cnpg.io/cluster`, qualify |
-| `cnpg-tenant-roles` | Per-Cluster Roles from the CNPG operator and plugin-barman-cloud, `restrict-rbac-escalation` only | CloudNativePG 1.30.2 (`pkg/specs/roles.go`) lets each instance manager `get` and `watch` its Cluster's Secrets to reload certificates and passwords; plugin-barman-cloud 0.16.0 (`specs/role.go`) grants `get`, `watch` and `list` on the ObjectStore credentials. Both name the Secrets in `resourceNames`; the Role must be owned by the Cluster and created by that operator's service account |
-| `cnpg-barman-plugin-volume` | CNPG pods and Jobs, `require-emptydir-sizelimit` only | plugin-barman-cloud 0.16.0 adds the socket emptyDir `plugins` without a `sizeLimit` and offers no setting; every other emptyDir must still be bounded, the Cluster's through `ephemeralVolumesSizeLimit` |
+| `cnpg-tenant-jobs` | The major-upgrade Job of a CNPG Cluster in a tenant namespace, `validate-jobs` only | CloudNativePG 1.31.0 sets no `ttlSecondsAfterFinished` on it, has no Cluster field for one and deletes the Job itself; only a Job with `cnpg.io/jobRole: major-upgrade` that the operator creates, owned by the Cluster named in `cnpg.io/cluster`, qualifies |
+| `cnpg-tenant-roles` | Per-Cluster Roles from the CNPG operator and plugin-barman-cloud, `restrict-rbac-escalation` only | CloudNativePG 1.31.0 (`pkg/specs/roles.go`) lets each instance manager `get` and `watch` its Cluster's Secrets to reload certificates and passwords; plugin-barman-cloud 0.16.0 (`specs/role.go`) grants `get`, `watch` and `list` on the ObjectStore credentials. Both name the Secrets in `resourceNames`; the Role must be owned by the Cluster and created by that operator's service account |
+| `cnpg-barman-plugin-volume` | CNPG instance pods, `require-emptydir-sizelimit` only | plugin-barman-cloud 0.16.0 adds the socket emptyDir `plugins` without a `sizeLimit` and offers no setting; every other emptyDir must still be bounded, the Cluster's through `ephemeralVolumesSizeLimit` |
 | `prometheus-operator-rbac`, `delivery-controller-rbac` (Flagger and the `flux install` ClusterRoles), `kyverno-migrate-rbac` | chart and `flux install` ClusterRoles | upstream RBAC with `*` verbs or resources; the first two also list Secrets that monitors and Canaries reference, see each reason |
 | `operator-secret-rbac` (cert-manager, CNPG and barman-cloud, Traefik), `tailscale-secret-rbac` | operator ClusterRoles and the `tailscale` Roles, `restrict-secret-list-rbac` only | each operator reconciles Secrets that user objects name at runtime (certificates and ACME keys, Cluster credentials and ObjectStore keys, route TLS, proxy state), so `resourceNames` cannot list them |
 | `posthog-env-secrets` | PostHog web, events, plugins, migrate and ClickHouse, `disallow-secrets-in-env` only | `posthog/posthog` release-1.43.1 and `clickhouse-server` 22.8 read their credentials from env alone |
 | `falcosidekick-env-config` | falcosidekick Deployment, `disallow-secrets-in-env` only | chart 0.14.1 loads its output config Secret through `envFrom` with no file option; it holds no credential |
+
+CNPG instance pods need no exception from `disallow-sa-token-automount`: since 1.31 the operator sets
+`automountServiceAccountToken: false` and mounts a projected token volume. `disallow-secrets-in-env`
+(Audit) reports the first instance pod of a Cluster with `bootstrap.initdb`, because its
+`bootstrap-instance` init container reads the owner's username from the Secret through env. The entry
+goes away when the operator next replaces the pod.
 
 `tests/policy-exceptions` proves that an exception lifts only its own workload;
 `tests/cnpg-operator-exceptions` and `tests/cnpg-operator-exceptions-tenant` do the same for the

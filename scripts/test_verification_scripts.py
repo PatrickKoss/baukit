@@ -480,8 +480,51 @@ class ModelsStepTest(unittest.TestCase):
             )
 
         self.assertNotEqual(result.returncode, 0)
-        self.assertNotIn("install-deploy-tools", result.stdout + result.stderr)
-        self.assertIn("FAIL", result.stdout)
+        self.assertIn(f"missing {jar}; run scripts/install-deploy-tools.sh", result.stderr)
+
+
+FAKE_CARGO = """#!/bin/sh
+echo "$*" >> "$(dirname "$0")/calls"
+case "$*" in *"$FAILING_CARGO_ARGUMENT"*) exit 101 ;; esac
+"""
+
+
+class RustClippyStepTest(unittest.TestCase):
+    def run_step(self, failing_argument: str) -> tuple[int, list[str]]:
+        with tempfile.TemporaryDirectory() as directory:
+            cargo = Path(directory) / "cargo"
+            cargo.write_text(FAKE_CARGO, encoding="utf-8")
+            cargo.chmod(0o755)
+            result = run_process(
+                ["sh", str(ROOT / "scripts" / "ci-gate.sh"), "--step", "rust-clippy"],
+                env={
+                    "PATH": f"{directory}:/usr/bin:/bin",
+                    "FAILING_CARGO_ARGUMENT": failing_argument,
+                    "CARGO_TARGET_DIR": directory,
+                },
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            calls = (Path(directory) / "calls").read_text(encoding="utf-8").splitlines()
+        return result.returncode, [call for call in calls if call.startswith("clippy ")]
+
+    def test_the_step_lints_default_features_and_all_features(self) -> None:
+        returncode, calls = self.run_step("no such argument")
+
+        self.assertEqual(returncode, 0)
+        self.assertEqual(["--all-features" in call for call in calls], [False, True])
+
+    def test_a_finding_behind_an_optional_feature_fails_the_step(self) -> None:
+        returncode, _ = self.run_step("--all-features")
+
+        self.assertNotEqual(returncode, 0)
+
+    def test_a_finding_with_default_features_fails_the_step(self) -> None:
+        returncode, calls = self.run_step("--all-targets -- ")
+
+        self.assertNotEqual(returncode, 0)
+        self.assertEqual(len(calls), 1)
 
 
 class VectorRegistryTest(unittest.TestCase):

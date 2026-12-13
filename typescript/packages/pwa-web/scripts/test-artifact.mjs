@@ -6,8 +6,8 @@ import vm from 'node:vm';
 const esm = await import('@baukit/pwa-web');
 const require = createRequire(import.meta.url);
 const commonjs = require('@baukit/pwa-web');
-assert.equal(typeof esm.createFetchHandler, 'function');
-assert.equal(typeof commonjs.createFetchHandler, 'function');
+assert.equal(typeof esm.createFetchListener, 'function');
+assert.equal(typeof commonjs.createFetchListener, 'function');
 
 const artifactUrl = import.meta.resolve('@baukit/pwa-web/worker');
 const source = await readFile(new URL(artifactUrl), 'utf8');
@@ -44,7 +44,7 @@ assert.equal(
 );
 
 const cache = new Map([['/offline.html', { body: 'offline' }]]);
-const handler = pwa.createFetchHandler({
+const listener = pwa.createFetchListener({
   appOrigin: 'https://app.example.test',
   navigationFallback: '/offline.html',
   ports: {
@@ -56,9 +56,24 @@ const handler = pwa.createFetchHandler({
     cloneResponse: (response) => response,
   },
 });
-assert.deepEqual(await handler({ url: 'https://app.example.test/plans', mode: 'navigate' }), {
+const responseTo = (request) => {
+  let response;
+  listener({
+    request,
+    respondWith: (value) => {
+      response = value;
+    },
+  });
+  return response;
+};
+assert.deepEqual(await responseTo({ url: 'https://app.example.test/plans', mode: 'navigate' }), {
   body: 'offline',
 });
+assert.equal(
+  responseTo({ url: 'https://app.example.test/csp-reports', method: 'POST' }),
+  undefined,
+  'the worker must leave a POST to the browser',
+);
 
 const cacheNames = [
   'notes-app-v1',

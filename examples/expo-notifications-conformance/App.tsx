@@ -8,6 +8,7 @@ import { runVectors, type SuiteResult } from './src/vectors';
 const VECTORS_PASS_MARKER = 'BAUKIT_HERMES_VECTORS_PASS';
 const GRANTED_PASS_MARKER = 'BAUKIT_NOTIFICATIONS_GRANTED_PASS';
 const DENIED_PASS_MARKER = 'BAUKIT_NOTIFICATIONS_DENIED_PASS';
+const PERMISSION_MARKER = 'BAUKIT_NOTIFICATIONS_PERMISSION';
 const MISMATCH_MARKER = 'BAUKIT_HERMES_VECTOR_MISMATCH';
 const FAIL_MARKER = 'BAUKIT_NOTIFICATIONS_CONFORMANCE_FAIL';
 
@@ -39,8 +40,13 @@ async function runConformance(lines: string[]): Promise<void> {
       deviceZone,
     })}`,
   );
+  saveResult(lines.join('\n'));
 
-  if (await isPermissionGranted()) {
+  const granted = await isPermissionGranted((status) => {
+    lines.push(`${PERMISSION_MARKER} ${status}`);
+    saveResult(lines.join('\n'));
+  });
+  if (granted) {
     lines.push(`${GRANTED_PASS_MARKER} ${JSON.stringify(await runGranted())}`);
   } else {
     lines.push(`${DENIED_PASS_MARKER} ${JSON.stringify(await runDenied())}`);

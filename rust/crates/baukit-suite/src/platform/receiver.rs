@@ -8,7 +8,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     routing::post,
 };
-use baukit_config::Secret;
+use baukit_config::{LiveSecret, LiveSecretGroup};
 use baukit_core::webhook_signature::verify_webhook_hmac_sha256;
 use baukit_http::{ApiError, ErrorEnvelope};
 use sha2::{Digest, Sha256};
@@ -20,8 +20,7 @@ const MAX_DELIVERY_ID_BYTES: usize = 256;
 
 pub struct PlatformReceiver<I, H, K = SystemClock> {
     decoder: PlatformEventDecoder,
-    current_secret: Secret<String>,
-    previous_secret: Option<Secret<String>>,
+    secrets: LiveSecretGroup<2>,
     inbox: Arc<I>,
     handler: Arc<H>,
     clock: Arc<K>,
@@ -31,8 +30,7 @@ impl<I, H, K> Clone for PlatformReceiver<I, H, K> {
     fn clone(&self) -> Self {
         Self {
             decoder: self.decoder.clone(),
-            current_secret: self.current_secret.clone(),
-            previous_secret: self.previous_secret.clone(),
+            secrets: self.secrets.clone(),
             inbox: Arc::clone(&self.inbox),
             handler: Arc::clone(&self.handler),
             clock: Arc::clone(&self.clock),
@@ -41,27 +39,28 @@ impl<I, H, K> Clone for PlatformReceiver<I, H, K> {
     }
 }
 impl<I: PlatformInbox, H: PlatformEventHandler> PlatformReceiver<I, H> {
+    /// Accepts events signed with `current` or `previous` and reads both on every request.
+    /// `previous` may equal `current`, which is its value outside a rotation.
+    ///
     /// # Errors
     ///
-    /// `PlatformError::Invalid` when the current or previous secret is empty.
+    /// `PlatformError::Invalid` when a secret is empty or the two come from separate loads.
     pub fn new(
         decoder: PlatformEventDecoder,
-        current_secret: Secret<String>,
-        previous_secret: Option<Secret<String>>,
+        current: LiveSecret,
+        previous: Option<LiveSecret>,
         inbox: Arc<I>,
         handler: Arc<H>,
     ) -> Result<Self, PlatformError> {
-        if current_secret.expose().is_empty()
-            || previous_secret
-                .as_ref()
-                .is_some_and(|s| s.expose().is_empty())
-        {
+        let previous = previous.unwrap_or_else(|| current.clone());
+        let secrets =
+            LiveSecretGroup::new([current, previous]).map_err(|_| PlatformError::Invalid)?;
+        if secrets.current().expose().contains(&"") {
             return Err(PlatformError::Invalid);
         }
         Ok(Self {
             decoder,
-            current_secret,
-            previous_secret,
+            secrets,
             inbox,
             handler,
             clock: Arc::new(SystemClock),
@@ -74,8 +73,7 @@ impl<I: PlatformInbox, H: PlatformEventHandler, K: Clock> PlatformReceiver<I, H,
     pub fn with_clock<C: Clock>(self, clock: Arc<C>) -> PlatformReceiver<I, H, C> {
         PlatformReceiver {
             decoder: self.decoder,
-            current_secret: self.current_secret,
-            previous_secret: self.previous_secret,
+            secrets: self.secrets,
             inbox: self.inbox,
             handler: self.handler,
             clock,
@@ -112,7 +110,7 @@ pub struct PlatformOpenApi;
     operation_id = "platform_inbound",
     summary = "Receive a signed hub event",
     description = "Authenticates raw JSON using the X-Suite signature headers. Duplicate and unknown events are acknowledged. Unavailable handlers or storage return 503 for retry.",
-    request_body(content = serde_json::Value, content_type = "application/json"),
+    request_body(content = inline(inbound_schema::InboundEvent), content_type = "application/json"),
     params(
         ("x-suite-source" = String, Header, description = "Configured hub source"),
         ("x-suite-timestamp" = String, Header, description = "Canonical Unix seconds within 300 seconds"),
@@ -161,13 +159,8 @@ async fn inbound<I: PlatformInbox, H: PlatformEventHandler, K: Clock>(
         || delivery_id.len() > MAX_DELIVERY_ID_BYTES
         || delivery_id.chars().any(char::is_control)
         || required("x-suite-source")? != state.decoder.source_app()
-        || !verify_webhook_hmac_sha256(
-            std::iter::once(state.current_secret.expose().as_bytes()).chain(
-                state
-                    .previous_secret
-                    .as_ref()
-                    .map(|s| s.expose().as_bytes()),
-            ),
+        || !signed_by(
+            &state.secrets,
             parsed,
             delivery_id,
             &body,
@@ -205,6 +198,17 @@ async fn inbound<I: PlatformInbox, H: PlatformEventHandler, K: Clock>(
         .await
         .map_err(api_error)?;
     Ok(StatusCode::NO_CONTENT)
+}
+fn signed_by(
+    secrets: &LiveSecretGroup<2>,
+    timestamp: i64,
+    delivery_id: &str,
+    body: &[u8],
+    signature: &str,
+) -> bool {
+    let current = secrets.current();
+    let candidates = current.expose().map(str::as_bytes);
+    verify_webhook_hmac_sha256(candidates, timestamp, delivery_id, body, signature)
 }
 fn single_header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     let mut values = headers.get_all(name).iter();

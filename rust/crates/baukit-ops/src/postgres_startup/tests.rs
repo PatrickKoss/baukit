@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use baukit_config::{DatabaseConfig, Secret};
+use baukit_config::{DatabaseConfig, LiveSecret, Secret};
 use baukit_test::start_postgres;
 use tokio::{
     io::copy_bidirectional,
@@ -65,7 +65,7 @@ fn database_error(code: &'static str) -> sqlx::Error {
 
 fn config(url: &str) -> DatabaseConfig {
     DatabaseConfig {
-        url: Secret::new(url.to_owned()),
+        url: LiveSecret::fixed(Secret::new(url.to_owned())),
         max_connections: 2,
         min_connections: 1,
         acquire_timeout: Duration::from_secs(1),
@@ -138,7 +138,11 @@ fn migration_options_drop_request_sized_timeouts() {
     let options = migration_connect_options(&config("postgres://localhost/app")).expect("valid");
     let rendered = options.get_options().expect("startup options set");
     assert!(rendered.contains("lock_timeout=5000ms"), "{rendered}");
-    assert!(!rendered.contains("statement_timeout"), "{rendered}");
+    assert!(rendered.contains("statement_timeout=0"), "{rendered}");
+    assert!(
+        rendered.contains("idle_in_transaction_session_timeout=0"),
+        "{rendered}"
+    );
 }
 
 #[tokio::test]
@@ -206,6 +210,77 @@ async fn wrong_password_fails_without_waiting_for_the_budget() {
     };
     assert_eq!(database.code().as_deref(), Some(INVALID_PASSWORD));
     assert!(started.elapsed() < SHORT_BUDGET);
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn either_login_migrates_what_the_other_one_created() {
+    let container = start_postgres().await.expect("start PostgreSQL");
+    let admin = PgPool::connect(container.connection_url())
+        .await
+        .expect("connect as superuser");
+    for statement in [
+        r#"CREATE ROLE "shop Main""#,
+        r#"CREATE ROLE shop_owner_a LOGIN PASSWORD 'a' IN ROLE "shop Main""#,
+        r#"CREATE ROLE shop_owner_b LOGIN PASSWORD 'b' IN ROLE "shop Main""#,
+        "CREATE ROLE stranger LOGIN PASSWORD 's'",
+        r#"CREATE DATABASE shop OWNER "shop Main""#,
+        "ALTER DATABASE shop SET statement_timeout = '29s'",
+        "ALTER DATABASE shop SET idle_in_transaction_session_timeout = '60s'",
+    ] {
+        sqlx::query(statement).execute(&admin).await.expect("setup");
+    }
+    let server = target_address(container.connection_url());
+    let login =
+        |user: &str, password: &str| config(&format!("postgres://{user}:{password}@{server}/shop"));
+
+    let first = connect_for_migrations(&login("shop_owner_a", "a"), TEST_BUDGET)
+        .await
+        .expect("first login");
+    sqlx::query("CREATE TABLE orders (id bigint PRIMARY KEY)")
+        .execute(&first)
+        .await
+        .expect("create as the first login");
+    for setting in ["statement_timeout", "idle_in_transaction_session_timeout"] {
+        let value: String = sqlx::query_scalar("SELECT current_setting($1)")
+            .bind(setting)
+            .fetch_one(&first)
+            .await
+            .expect("read setting");
+        assert_eq!(value, "0", "{setting}");
+    }
+    first.close().await;
+
+    let second = connect_for_migrations(&login("shop_owner_b", "b"), TEST_BUDGET)
+        .await
+        .expect("second login");
+    sqlx::query("ALTER TABLE orders ADD COLUMN note text")
+        .execute(&second)
+        .await
+        .expect("alter as the second login");
+
+    let runtime = connect_with_backoff(&login("shop_owner_a", "a"), TEST_BUDGET)
+        .await
+        .expect("runtime pool");
+    sqlx::query("INSERT INTO orders (id, note) VALUES (1, 'x')")
+        .execute(&runtime)
+        .await
+        .expect("write as the first login");
+
+    let stranger = connect_for_migrations(&login("stranger", "s"), TEST_BUDGET)
+        .await
+        .expect("a login outside the owner role");
+    let denied = sqlx::query("ALTER TABLE orders DROP COLUMN note")
+        .execute(&stranger)
+        .await
+        .expect_err("not a member of the owner");
+    assert_eq!(
+        denied
+            .as_database_error()
+            .and_then(sqlx::error::DatabaseError::code)
+            .as_deref(),
+        Some("42501")
+    );
 }
 
 struct ReservedPort(TcpSocket);

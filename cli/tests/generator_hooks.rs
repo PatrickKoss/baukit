@@ -45,7 +45,6 @@ fn ci_settings_and_login_theme_come_from_the_manifest() -> anyhow::Result<()> {
     assert!(ci.contains(
         "      PLAYWRIGHT_BROWSERS_PATH: \"${{ github.workspace }}/web/.playwright-browsers\"\n"
     ));
-    assert!(!ci.contains("PLAYWRIGHT_BROWSERS_PATH: web/node_modules"));
     assert!(!ci.contains("pnpm@"));
     let realm = fs::read_to_string(root.join("keycloak/realm.json"))?;
     assert!(realm.contains("\"loginTheme\": \"hooked\""));
@@ -60,7 +59,7 @@ fn defaults_keep_the_template_timeout_theme_and_browser_cache() -> anyhow::Resul
     let root = generate_new(&strict_auth_options(seed.path(), "plain-app"))?;
     let ci = fs::read_to_string(root.join(".github/workflows/ci.yml"))?;
     assert!(ci.contains("timeout-minutes: 90"));
-    assert!(ci.contains("PLAYWRIGHT_BROWSERS_PATH: web/node_modules/.cache/playwright-browsers"));
+    assert!(!ci.contains("PLAYWRIGHT_BROWSERS_PATH"));
     let realm = fs::read_to_string(root.join("keycloak/realm.json"))?;
     assert!(realm.contains("\"loginTheme\": \"baukit-accessible\""));
     let script = fs::read_to_string(root.join("scripts/test-keycloak-theme-patches.sh"))?;
@@ -550,14 +549,18 @@ fn generate_gitops_deploys_the_web_image_only_for_web_products() -> anyhow::Resu
                 "testing/kustomization.yaml",
                 "  - backing/redis-dedicated\n".to_owned(),
             ),
-            (
-                "production/runtime-secret.enc.yaml",
-                format!("name: {app}-browser-session\n"),
-            ),
         ];
         for (path, needle) in expectations {
             let contents = fs::read_to_string(gitops.join(path))?;
             assert_eq!(contents.contains(&needle), web, "{app} {path}: {needle}");
+        }
+        for environment in ["testing", "production"] {
+            let secrets =
+                fs::read_to_string(gitops.join(environment).join("runtime-secret.enc.yaml"))?;
+            assert!(
+                secrets.contains(&format!("name: {app}-data-keys\n")),
+                "{app} {environment}: {secrets}"
+            );
         }
         let release = fs::read_to_string(root.join("scripts/release.sh"))?;
         assert_eq!(

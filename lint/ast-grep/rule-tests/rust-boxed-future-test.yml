@@ -13,6 +13,9 @@ valid:
   - |
     #[cfg(test)]
     mod tests { type Fut = Pin<Box<dyn Future<Output = ()>>>; }
+  - |
+    use std::{pin::{Pin as Pinned}};
+    struct S { stream: Pinned<Box<dyn Stream<Item = u8> + Send>> }
 invalid:
   - |
     pub type StoreFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -24,3 +27,12 @@ invalid:
     fn load(&self) -> BoxFuture<'_, u8> { todo!() }
   - |
     impl<S> Service<Request> for Timeout<S> { type Other = Pin<Box<dyn Future<Output = Response> + Send>>; }
+  - |
+    use std::{boxed::{Box as Boxed}, future::{Future as Work}, pin::{Pin as Pinned}};
+    fn f() -> Pinned<Boxed<dyn Work<Output = u8> + Send>> { todo!() }
+  - |
+    use futures::{future::{BoxFuture as Boxed}};
+    fn f<'a>() -> Boxed<'a, u8> { todo!() }
+  - |
+    use futures::future;
+    fn f<'a>() -> future::BoxFuture<'a, u8> { todo!() }

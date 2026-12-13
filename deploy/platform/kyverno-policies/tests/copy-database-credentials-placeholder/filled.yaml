@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: platform-db-shop-owner
+  namespace: shop
+type: Opaque
+data:
+  username: c2I=
+  password: c2Iy

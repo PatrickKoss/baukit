@@ -60,6 +60,7 @@ only know the owner id, so `ApiTokenService` resolves it through `ApiTokenAuditA
 | `data_exported` | data-subject export worker | in the result transaction, once per subject |
 | `consent_changed` | `PostgresConsentStore` (baukit-data-subject) | in the transaction that appends the consent record |
 | `config_changed` | `audited_log_level_router` (baukit-ops) | before `PUT /ops/log-level` changes the filter; a failed record leaves the filter and answers 503 |
+| `config_changed` | `audited_rotate_keys_router` (baukit-ops) | before `POST /admin/keys/rotate` asks for a rotation, with the key `rotate_keys:<ring>`; a failed record requests nothing and answers 503 |
 
 Crates that already hold a PostgreSQL transaction call `TransactionalAuditEvents::record_in` (the
 `postgres` feature), so the entry commits or rolls back with the action. `PostgresAuditEvents`

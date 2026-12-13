@@ -120,7 +120,8 @@ step_secret_scan() { gitleaks git --no-banner --redact --config .gitleaks.toml -
 step_osv() {
   resolved=$(mktemp -d)
   trap 'rm -rf "$resolved"' EXIT
-  set -- -L typescript/pnpm-lock.yaml -L typescript/tools/mutation/pnpm-lock.yaml -L pnpm-lock.yaml
+  set -- -L typescript/pnpm-lock.yaml -L typescript/tools/mutation/pnpm-lock.yaml -L pnpm-lock.yaml \
+    -L templates/common/.github/corepack/package-lock.json
   for manifest in rust/Cargo.toml cli/Cargo.toml examples/*/Cargo.toml; do
     directory="$resolved/$(dirname "$manifest")"
     python3 scripts/osv-resolved-lock.py "$manifest" "$directory"
@@ -203,6 +204,7 @@ step_scripts_slow_tests() {
 
 step_rust_clippy() {
   cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+  cargo clippy --manifest-path rust/Cargo.toml --all-targets --all-features -- -D warnings
 }
 
 step_rust_tests() {
@@ -243,7 +245,7 @@ step_fuzz() {
   sh scripts/fuzz.sh all ${BAUKIT_FUZZ_SECONDS:+"$BAUKIT_FUZZ_SECONDS"}
 }
 
-# kani-full, proof-mutants-full, mutants-full, ts-mutants-full, fuzz-nightly, contract-fuzz, cli-image-matrix, skill-evals and sim-long are not in --list-steps: the nightly workflow calls them with
+# kani-full, proof-mutants-full, mutants-full, ts-mutants-full, fuzz-nightly, contract-fuzz, cli-image-matrix, skill-evals, ui-explore and sim-long are not in --list-steps: the nightly workflow calls them with
 # --step, and the full gate would otherwise spend hours on them.
 kani_crates() {
   grep -rl --include='*.rs' 'cfg(kani)' rust/crates 2>/dev/null | cut -d/ -f3 | sort -u
@@ -346,8 +348,12 @@ run_proof_mutants() {
 # estimate from the last full run fits 60 seconds; otherwise defer to the nightly full run.
 step_mutants() { python3 scripts/mutants.py rust-diff ${BAUKIT_GATE_BASE:+--base "$BAUKIT_GATE_BASE"}; }
 step_ts_mutants() { python3 scripts/mutants.py ts-diff ${BAUKIT_GATE_BASE:+--base "$BAUKIT_GATE_BASE"}; }
-# BAUKIT_MUTANTS_SHARD (1 or 2) runs one shard, as the nightly matrix does; unset runs both side by side.
-step_mutants_full() { python3 scripts/mutants.py rust-full ${BAUKIT_MUTANTS_SHARD:+--shard "$BAUKIT_MUTANTS_SHARD"}; }
+# BAUKIT_MUTANTS_NIGHTLY_JOB runs the shard that today's date gives this job of the nightly matrix, and
+# BAUKIT_MUTANTS_SHARD one shard by number. With neither, every mutant runs.
+step_mutants_full() {
+  python3 scripts/mutants.py rust-full ${BAUKIT_MUTANTS_NIGHTLY_JOB:+--nightly-job "$BAUKIT_MUTANTS_NIGHTLY_JOB"} \
+    ${BAUKIT_MUTANTS_SHARD:+--shard "$BAUKIT_MUTANTS_SHARD"}
+}
 step_ts_mutants_full() { python3 scripts/mutants.py ts-full; }
 # Prints TLA2TOOLS_JAR, or installs the deploy/tools.toml pin and prints its path.
 tla2tools_jar() {
@@ -370,7 +376,7 @@ step_models_inductive() {
 # Paired tests (crate:test, crate:test/filter, or crate:lib/filter for unit
 # tests, plus the TypeScript C-02 test) write traces under BAUKIT_TRACE_DIR/<Model>/; models/trace-check.sh checks them against models/<Model>, then checks the golden traces,
 # one TLC per core of the step's grant (BAUKIT_GATE_WORKERS), or per online core under --step.
-trace_tests="baukit-jobs:postgres_state_machine baukit-jobs:postgres_trace_two_workers baukit-sync:pull_trace baukit-suite:membership_trace baukit-suite:membership_hub_trace baukit-auth:lib/trace_tests baukit-suite:protocol/link_trace baukit-suite:link_trace baukit-suite:inbox_trace baukit-erasure:saga_trace baukit-erasure:saga_production_trace baukit-erasure:saga_model baukit-sync:sync_model baukit-sim:job_lease/job_lease_holds_on_every_seed baukit-sim:erasure_saga/erasure_saga_holds_on_every_seed baukit-suite:inbox_model baukit-auth:lib/session_family_model"
+trace_tests="baukit-jobs:postgres_state_machine baukit-jobs:postgres_trace_two_workers baukit-sync:pull_trace baukit-suite:membership_trace baukit-suite:membership_hub_trace baukit-auth:lib/trace_tests baukit-suite:protocol/link_trace baukit-suite:link_trace baukit-suite:inbox_trace baukit-erasure:saga_trace baukit-erasure:saga_production_trace baukit-erasure:saga_model baukit-sync:sync_model baukit-sim:job_lease/job_lease_holds_on_every_seed baukit-sim:erasure_saga/erasure_saga_holds_on_every_seed baukit-sim:key_rotation/key_rotation_holds_on_every_seed baukit-suite:inbox_model baukit-auth:lib/session_family_model"
 # One nextest call builds the paired test targets once into their own target dir and runs the
 # paired tests in parallel; `crate:test/filter` and `crate:lib/filter` pairs narrow it with a
 # filterset. The tests mostly wait on their PostgreSQL containers, so the thread count does not
@@ -444,7 +450,7 @@ step_twin_diff() {
 }
 step_sim_long() {
   BAUKIT_SIM_SEEDS="${BAUKIT_SIM_SEEDS:-100000}" cargo test --locked --release --manifest-path rust/Cargo.toml \
-    --target-dir rust/target/sim-long -p baukit-sim --test job_lease --test erasure_saga --test sync_pull
+    --target-dir rust/target/sim-long -p baukit-sim --test job_lease --test erasure_saga --test sync_pull --test key_rotation
 }
 step_fuzz_nightly() {
   cargo fmt --manifest-path rust/fuzz/Cargo.toml --all --check
@@ -452,6 +458,7 @@ step_fuzz_nightly() {
 }
 
 step_contract_fuzz() { sh scripts/schemathesis-nightly.sh; }
+step_ui_explore() { bash scripts/ui-explore-nightly.sh; }
 step_skill_evals() {
   cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target
   python3 scripts/skill_evals.py --baukit cli/target/debug/baukit
@@ -467,14 +474,14 @@ step_cli_clippy() {
 # The fixture lanes run this CLI. It builds once here, before they start, instead of in each lane.
 step_fixture_cli() { cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target; }
 step_cli_tests() {
-  BAUKIT_INSTA_UNREFERENCED=reject sh scripts/cli-tests.sh -E 'not test(policy_check_)' --test-threads "$workers"
+  BAUKIT_INSTA_UNREFERENCED=reject sh scripts/cli-tests.sh -E 'not (test(policy_check_) | binary(keys_sops))' --test-threads "$workers"
 }
 step_cli_image_matrix() {
   BAUKIT_FULL_IMAGE_MATRIX=1 cargo test --manifest-path cli/Cargo.toml --test dockerfile -- --include-ignored buildkit_checks_and_builds_every_binary
 }
 step_cli_policy_tests() {
-  scripts/install-deploy-tools.sh --only helm,kustomize,kyverno
-  cargo test --manifest-path cli/Cargo.toml --test policy_check -- --include-ignored --test-threads "$workers"
+  scripts/install-deploy-tools.sh --only helm,kustomize,kyverno,sops
+  cargo test --manifest-path cli/Cargo.toml --test policy_check --test keys_sops -- --include-ignored --test-threads "$workers"
 }
 step_cli_check() {
   RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path cli/Cargo.toml --no-deps
@@ -506,6 +513,7 @@ step_ts_browser() {
   corepack pnpm --dir typescript --filter @baukit/data-contracts-dexie exec playwright install chromium webkit
   scripts/with-loopback-network.sh corepack pnpm --dir typescript --filter @baukit/data-contracts-dexie run test:browser
   scripts/with-loopback-network.sh corepack pnpm --dir typescript --filter @baukit/navigation run test:browser
+  scripts/with-loopback-network.sh corepack pnpm --dir typescript --filter @baukit/csp run test:browser
 }
 
 # The fixture lanes take flavors from one queue per gate run, longest first, so the lanes

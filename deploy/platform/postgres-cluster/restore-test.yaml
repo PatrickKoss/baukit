@@ -363,12 +363,14 @@ spec:
                   PGHOST="$(cat "${WORK_DIR}/restored-host")"
                   export PGHOST
                   deadline=$(( $(date +%s) + WAIT_SECONDS ))
-                  until psql -XtAq -v ON_ERROR_STOP=1 -c 'select 1' >/dev/null; do
+                  # Once the cluster is Ready, CNPG replaces the restored pod to drop the Barman sidecar, so a
+                  # lost connection (psql exit status 2) is retried.
+                  until restored="$(psql -XtAq -v ON_ERROR_STOP=1 -c 'SELECT token FROM baukit_restore_sentinel WHERE id = 1')"; do
+                    status=$?
+                    [ "${status}" -eq 2 ] || fail "reading baukit_restore_sentinel from ${PGHOST} failed"
                     [ "$(date +%s)" -lt "${deadline}" ] || fail "database ${PGDATABASE} on ${PGHOST} not reachable as ${PGUSER} after ${WAIT_SECONDS}s"
                     sleep 2
                   done
-                  restored="$(psql -XtAq -v ON_ERROR_STOP=1 -c 'SELECT token FROM baukit_restore_sentinel WHERE id = 1')" ||
-                    fail "reading baukit_restore_sentinel from ${PGHOST} failed"
                   printf '%s\n' "${restored}" > "${WORK_DIR}/restored-sentinel.tmp"
                   mv "${WORK_DIR}/restored-sentinel.tmp" "${WORK_DIR}/restored-sentinel"
               env:

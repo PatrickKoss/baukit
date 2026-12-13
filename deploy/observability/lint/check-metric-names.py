@@ -83,8 +83,22 @@ SPEC_METRICS = (
     "audit_chain_verifications_total",
     "audit_chain_broken_tenants",
     "background_loop_last_success_timestamp_seconds",
+    "background_loop_started_timestamp_seconds",
+    "background_loop_interval_seconds",
     "baukit_assertion_failures_total",
     "baukit_feature_flag_evaluations_total",
+    "credential_issued_timestamp_seconds",
+    "credential_expiry_timestamp_seconds",
+    "secret_reloads_total",
+    "secret_reload_rejected",
+    "secret_reload_last_success_timestamp_seconds",
+    "data_key_age_seconds",
+    "data_key_root_key_age_seconds",
+    "data_key_rotation_overdue_seconds",
+    "data_key_rows",
+    "data_key_state_changes_total",
+    "data_key_unopenable_keys",
+    "data_key_unopenable_rows",
 )
 
 PROMETHEUS_BUILTINS = {"up"}
