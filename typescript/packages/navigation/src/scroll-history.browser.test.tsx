@@ -70,6 +70,22 @@ it('returns to the position when the page was reloaded before Back', async () =>
   await expect.poll(scrollY).toBe(POSITION);
 });
 
+it('keeps the position of a page that the user leaves before it scrolled back', async () => {
+  await push('/scroll/detail');
+  await scrollTo(700);
+  const before = app.window.document;
+  app.window.location.reload();
+  await expect.poll(() => app.window.document !== before).toBe(true);
+  await expectScreen(app, '/scroll/detail', '/scroll/detail');
+  expect(isLoaded()).toBe(false);
+
+  app.window.history.back();
+  await expectPage('/scroll/list');
+  app.window.history.forward();
+  await expectPage('/scroll/detail');
+  await expect.poll(scrollY).toBe(700);
+});
+
 it('keeps the position when only the hash changes or an entry is replaced', async () => {
   await scrollTo(POSITION);
   await push('/scroll/list#notes');

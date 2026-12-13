@@ -27,9 +27,10 @@ function readPositions(storage: Storage | undefined, navigation: Navigation): Po
 
 /**
  * Scrolls to `top` in every frame until the page has stayed there for a moment. The app replaces the
- * old page and loads the new one in that time, and both can move the position.
+ * old page and loads the new one in that time, and both can move the position. Calls `onEnd` when it
+ * stops on its own.
  */
-function restore(browser: Window, top: number, signal: AbortSignal): void {
+function restore(browser: Window, top: number, signal: AbortSignal, onEnd: () => void): void {
   const started = browser.performance.now();
   let lastMoved = started;
   const attempt = () => {
@@ -41,6 +42,8 @@ function restore(browser: Window, top: number, signal: AbortSignal): void {
     }
     if (now - lastMoved < SETTLED_MS && now - started < RESTORE_LIMIT_MS) {
       browser.requestAnimationFrame(attempt);
+    } else {
+      onEnd();
     }
   };
   attempt();
@@ -64,23 +67,28 @@ export function startScrollHistory(browser: Window = window): () => void {
   const positions = readPositions(storage, navigation);
   const listening = new AbortController();
   let restoring = new AbortController();
+  let unfinishedTop: number | undefined;
   let openKey = navigation.currentEntry?.key;
 
   const savePosition = () => {
-    if (openKey !== undefined) positions.set(openKey, browser.scrollY);
+    if (openKey !== undefined) positions.set(openKey, unfinishedTop ?? browser.scrollY);
   };
   const moveTo = (top: number) => {
     restoring = new AbortController();
-    restore(browser, top, restoring.signal);
+    unfinishedTop = top;
+    restore(browser, top, restoring.signal, () => {
+      unfinishedTop = undefined;
+    });
   };
   const stopRestoring = () => {
     restoring.abort();
+    unfinishedTop = undefined;
   };
   const onEntryChange = ({ navigationType, from }: NavigationCurrentEntryChangeEvent) => {
     const entry = navigation.currentEntry;
     if (navigationType !== 'push' && navigationType !== 'traverse') return;
-    stopRestoring();
     savePosition();
+    stopRestoring();
     openKey = entry?.key;
     if (navigationType === 'traverse') moveTo(positions.get(openKey ?? '') ?? 0);
     else if (pageOf(entry) !== pageOf(from)) browser.scrollTo({ top: 0, behavior: 'instant' });
