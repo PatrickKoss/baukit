@@ -107,7 +107,7 @@ expo_ios_build() {
     -sdk iphonesimulator \
     -derivedDataPath "$example_dir/ios-build" \
     ARCHS="$(uname -m)" \
-    CODE_SIGNING_ALLOWED="${PROBE_SIGNED:-NO}" \
+    CODE_SIGNING_ALLOWED=NO \
     build 2>&1 | tee "$artifacts/xcodebuild.log"
 }
 
@@ -116,10 +116,6 @@ expo_ios_install() {
   app="$(find "$example_dir/ios-build/Build/Products/Debug-iphonesimulator" -maxdepth 1 -name '*.app' -print -quit)"
   [[ -n "$app" ]] || expo_ios_require "xcodebuild did not produce a Simulator app"
   xcrun simctl install "$simulator_udid" "$app"
-  if [[ "${PROBE_RESTART:-NO}" == YES ]]; then
-    xcrun simctl shutdown "$simulator_udid"
-    xcrun simctl bootstatus "$simulator_udid" -b
-  fi
 }
 
 # iOS shows the notification prompt once per app, so a second answer needs an erased Simulator.

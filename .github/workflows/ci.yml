@@ -1591,17 +1591,10 @@ jobs:
     needs: native-changes
     if: needs.native-changes.outputs.notifications == 'true'
     runs-on: xcode-27
-    strategy:
-      fail-fast: false
-      matrix:
-        signed: ["NO", "YES"]
-        restart: ["NO", "YES"]
     timeout-minutes: 90
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       COCOAPODS_CDN_MAX_CONCURRENCY: 16
-      PROBE_SIGNED: ${{ matrix.signed }}
-      PROBE_RESTART: ${{ matrix.restart }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1623,7 +1616,7 @@ jobs:
         if: ${{ failure() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: expo-notifications-ios-failure-${{ matrix.signed }}-${{ matrix.restart }}
+          name: expo-notifications-ios-failure
           if-no-files-found: warn
           include-hidden-files: true
           retention-days: 7
