@@ -111,7 +111,9 @@ them.
 `deploy-config` renders each overlay and runs every product binary in it with `--check-config` and
 placeholder secrets. `deploy/config-check.toml` replaces a placeholder that has the wrong format.
 `model-traces` runs [`baukit models verify`](cli.md#baukit-models-verify). `images` starts the API image with
-the settings in `backend/image-smoke.env`, when that file exists.
+the settings in `backend/image-smoke.env`, when that file exists. A value with `redis://127.0.0.1:6379`
+starts a Redis beside it. `images` and `rust-tests` run the image that the `postgres` service of your
+`compose.yaml` names, so a product with database extensions changes the image there.
 
 ## Tune the gate
 

@@ -457,7 +457,6 @@ PY
   count cargo-targets backend/Cargo.toml
 }
 
-test_postgres_image="postgres:18.7-alpine@sha256:b6972e1115a4ff8eba5d7f7d19184926d1e16d7d1136ae1e1a7ebf286da0f015"
 test_postgres_ready_attempts=120
 
 # A test-container reaper keeps a container while its pid label runs the executable its binary
@@ -467,10 +466,21 @@ test_postgres_shell() {
   printf '%s\n' "${shell_path##*/}"
 }
 
+# The image of the postgres service in compose.yaml, so the tests and the image check run on the
+# database the product develops against.
+compose_postgres_image() {
+  awk '/^  [^ #]/ { service = $1 } service == "postgres:" && $1 == "image:" { print $2; exit }' compose.yaml
+}
+
 # Starts one PostgreSQL server for the test run. Each baukit-test PostgreSQL fixture creates its
 # own database on it instead of starting a container; fixtures that call with_own_container()
 # still start their own. The EXIT trap removes the server.
 start_test_postgres() {
+  test_postgres_image=$(compose_postgres_image)
+  if [ -z "$test_postgres_image" ]; then
+    echo "quality gate: compose.yaml names no image for its postgres service" >&2
+    exit 1
+  fi
   test_postgres_container="{{ context.app_name }}-test-postgres-$$"
   docker run --detach --name "$test_postgres_container" \
     --label dev.baukit.test=true \

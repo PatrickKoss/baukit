@@ -7,6 +7,8 @@
 {% endif %}{% if context.mobile %}- `mobile/scripts/variant-environment.test.mjs` takes its values from `mobile/.env.example` and `VARIANT_PUBLIC_INPUTS`, and runs beside the folders that your app config reads. Copy it and drop your own version.
 {% endif %}{% if context.mobile %}- The screens of the mobile app share their styles through `mobile/src/screen-styles.ts`, so `ts-duplicates` finds no clone in template code. Nothing looks different. Copy the file with `mobile/app/(tabs)/index.tsx`{% if context.auth_enabled %}, `mobile/app/(tabs)/profile.tsx`, `mobile/app/(auth)/sign-in.tsx`{% endif %} and `mobile/src/settings/settings-screen.tsx`.
 {% endif %}{% if context.backend and context.auth_enabled %}- `scripts/test-keycloak-theme-patches.sh` deletes its temporary file and keeps the exit status of the failed test when `docker compose down` fails, and names the compose project it left. Copy the file.
+{% endif %}{% if context.backend %}- The strict gate starts the PostgreSQL image that the `postgres` service of `compose.yaml` names, in `rust-tests` and in the image check. `test_postgres_image` in `scripts/quality-gate.sh` is gone, so change the image in `compose.yaml` only.
+{% endif %}{% if context.backend and context.auth_enabled %}- Breaking: `scripts/backend-image-smoke.sh` no longer sets the Redis URL. Add `{{ context.app_env }}__RATE_LIMIT__REDIS_URL=redis://127.0.0.1:6379/` to `backend/image-smoke.env`; the script starts Redis when a value there names that address.
 {% endif %}
 
 ## [0.47.1] - 2026-12-14
