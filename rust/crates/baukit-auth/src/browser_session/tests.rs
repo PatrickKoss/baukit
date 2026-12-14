@@ -134,12 +134,21 @@ impl SessionTransaction for MemoryTransaction {
         &mut self,
         id: Uuid,
         successor: Uuid,
-        now: Timestamp,
     ) -> impl Future<Output = Result<(), sqlx::Error>> + Send {
         if let Some(row) = self.working.get_mut(&id) {
             row.rotated_to = Some(successor);
-            row.last_used_at = now;
             clear_tokens(row);
+        }
+        std::future::ready(Ok(()))
+    }
+
+    fn mark_presented(
+        &mut self,
+        id: Uuid,
+        now: Timestamp,
+    ) -> impl Future<Output = Result<(), sqlx::Error>> + Send {
+        if let Some(row) = self.working.get_mut(&id) {
+            row.last_used_at = now.max(row.created_at + SignedDuration::from_micros(1));
         }
         std::future::ready(Ok(()))
     }
@@ -194,6 +203,7 @@ pub(super) struct FakeIdp {
     revoked: StdMutex<Vec<String>>,
     refresh_delay: Option<Duration>,
     unavailable: bool,
+    revocation_failure: Option<&'static str>,
     id_tokens: Option<IdTokenVerifier>,
     exchange_id_token: Option<String>,
 }
@@ -262,7 +272,10 @@ impl IdentityProvider for FakeIdp {
         if let Ok(mut revoked) = self.revoked.lock() {
             revoked.push(refresh_token.to_owned());
         }
-        std::future::ready(Ok(()))
+        std::future::ready(match self.revocation_failure {
+            Some(cause) => Err(IdpError::Unavailable(EgressError::Transport(cause.into()))),
+            None => Ok(()),
+        })
     }
 
     async fn subject(&self, id_token: &str) -> Result<String, IdpError> {

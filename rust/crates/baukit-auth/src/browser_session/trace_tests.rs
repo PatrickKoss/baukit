@@ -387,20 +387,27 @@ impl Browser3 {
 /// The grace lapse paths, one per seed. Seed 1: a response is lost and the
 /// old cookie comes back after the grace window, so `rotate_unused_head`
 /// recovers the head. Seed 2: it comes back after `LOST_RESPONSE_CAP`, so the
-/// family is revoked. With `BAUKIT_TRACE_DIR` set, each seed writes
+/// family is revoked. Seed 3: the response of the recovery is lost too, the old
+/// cookie gets a grace replay and then recovers the next head. With `BAUKIT_TRACE_DIR` set, each seed writes
 /// `BffSessionFamily/bff_session_lapse-<seed>.ndjson`.
 #[tokio::test]
 async fn bff_session_grace_lapse_trace_matches_the_model() -> TestResult {
-    for (seed, wait, recovered) in [
-        (1, SignedDuration::from_secs(30), true),
-        (2, SignedDuration::from_mins(6), false),
+    for (seed, wait, losses, recovered) in [
+        (1, SignedDuration::from_secs(30), 1, true),
+        (2, SignedDuration::from_mins(6), 1, false),
+        (3, SignedDuration::from_secs(30), 2, true),
     ] {
         let sink = SelectedTraceSink::from_env(TraceRun::new("bff_session_lapse", seed)?);
         let trace = SessionTrace::from_sink(sink);
         let browser = Browser3::new(seed, trace.clone()).await?;
-        let lost = refreshed_with(&browser.app, &browser.jar).await?;
-        assert!(lost.set_cookie.is_some(), "the first refresh rotates");
-        browser.clock.advance(wait);
+        for _ in 0..losses {
+            let lost = refreshed_with(&browser.app, &browser.jar).await?;
+            assert!(lost.set_cookie.is_some(), "the refresh rotates");
+            let replayed = refreshed_with(&browser.app, &browser.jar).await?;
+            assert_eq!(replayed.status, StatusCode::OK);
+            assert!(replayed.set_cookie.is_none(), "the head is in its grace");
+            browser.clock.advance(wait);
+        }
         let retried = refreshed_with(&browser.app, &browser.jar).await?;
         if recovered {
             assert_eq!(retried.status, StatusCode::OK);

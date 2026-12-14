@@ -133,7 +133,7 @@ impl SessionTrace {
         self.0.first_row(family, row);
     }
 
-    /// `replay` served the successor's grace access token: `Begin`, `Replay`.
+    /// `replay` served the head's grace access token: `Begin`, `Replay`.
     pub(crate) fn grace_replay<'a>(
         &'a self,
         turn: &'a Turn<'_>,
@@ -155,9 +155,8 @@ impl SessionTrace {
         self.0.step(turn, family, presented, Step::IdpRotated)
     }
 
-    /// `rotate_unused_head` refreshed the presented row's successor at the
-    /// IdP after the successor's grace passed: `Begin`, `GraceLapse` of the
-    /// successor, `RecoverHead`.
+    /// `rotate_unused_head` refreshed the family's head at the IdP after the
+    /// head's grace passed: `Begin`, `GraceLapse` of the head, `RecoverHead`.
     pub(crate) fn head_recovered<'a>(
         &'a self,
         turn: &'a Turn<'_>,
@@ -170,8 +169,8 @@ impl SessionTrace {
 
     /// The family was revoked and that revocation committed: `Begin`, then
     /// `IdpRefresh` when the IdP refused the token, or `Replay` when a rotated
-    /// cookie came back, preceded by `GraceLapse` when its successor's grace
-    /// had passed.
+    /// cookie came back, preceded by `GraceLapse` when the head is unused
+    /// and its grace had passed.
     pub(crate) fn revoked<'a>(
         &'a self,
         turn: &'a Turn<'_>,
@@ -217,10 +216,11 @@ impl SessionTrace {
 pub(crate) enum Left {
     /// A logout deleted the family.
     Logout,
-    /// A logout with the cookie before an unused head deleted the family.
+    /// A logout with a cookie before an unused head deleted the family.
     LogoutAfterLostResponse,
-    /// A logout with a rotated cookie past its grace window ended nothing.
-    StaleLogout,
+    /// A logout with a rotated cookie ended nothing. `lapsed` when the head is unused and its
+    /// grace had passed, so only `LOST_RESPONSE_CAP` or an expiry refused the cookie.
+    StaleLogout { lapsed: bool },
     /// A sign-in with the family's cookie revoked it.
     SignIn,
 }
@@ -230,7 +230,7 @@ pub(crate) enum Left {
 pub(crate) enum Revoke {
     /// The IdP answered `invalid_grant`.
     Idp,
-    /// A rotated row came back; `lapsed` when its successor's grace had passed.
+    /// A rotated row came back; `lapsed` when the head is unused and its grace had passed.
     Replay { lapsed: bool },
 }
 
@@ -291,8 +291,10 @@ mod protocol {
                 grace_lapse();
                 logout(true);
             }
-            Left::StaleLogout => {
-                grace_lapse();
+            Left::StaleLogout { lapsed } => {
+                if lapsed {
+                    grace_lapse();
+                }
                 logout(false);
             }
             Left::SignIn => protocol_event!(MODEL, BROWSER, "SignIn"),
@@ -535,10 +537,12 @@ mod imp {
             })
         }
 
-        /// Marks row `row`'s grace as lapsed. `false` when it already was.
-        fn lapse(&self, family: Uuid, row: i64) -> bool {
-            self.with_family(family, |family| Some(family.lapsed.insert(row)))
-                .unwrap_or(false)
+        /// Logs once that the grace of row `row` passed.
+        async fn lapse(&self, sink: &SelectedTraceSink, family: Uuid, row: i64) {
+            let first = self.with_family(family, |family| Some(family.lapsed.insert(row)));
+            if first.unwrap_or(false) {
+                lines::grace_lapse(sink, family, row).await;
+            }
         }
 
         pub(crate) async fn step(
@@ -554,22 +558,17 @@ mod imp {
             };
             let (sink, tab) = (&inner.sink, turn.tab());
             lines::begin(sink, tab, family, rows.cookie, rows.nrows).await;
-            let successor = rows.cookie + 1;
             match step {
                 Step::GraceReplay => lines::replay(sink, tab, family, true, false).await,
                 Step::RevokingReplay => lines::replay(sink, tab, family, false, true).await,
                 Step::LapsedReplay => {
-                    if self.lapse(family, successor) {
-                        lines::grace_lapse(sink, family, successor).await;
-                    }
+                    self.lapse(sink, family, rows.nrows).await;
                     lines::replay(sink, tab, family, false, true).await;
                 }
                 Step::IdpRotated => lines::idp_refresh(sink, tab, family, None, false).await,
                 Step::IdpRevoked => lines::idp_refresh(sink, tab, family, None, true).await,
                 Step::RecoverHead => {
-                    if self.lapse(family, successor) {
-                        lines::grace_lapse(sink, family, successor).await;
-                    }
+                    self.lapse(sink, family, rows.nrows).await;
                     lines::recover_head(sink, tab, family, None, false).await;
                 }
             }
@@ -601,13 +600,15 @@ mod imp {
             let (sink, tab) = (&inner.sink, turn.tab());
             match left {
                 Left::Logout => lines::logout(sink, tab, family, rows.cookie, true).await,
-                Left::LogoutAfterLostResponse | Left::StaleLogout => {
-                    let successor = rows.cookie + 1;
-                    if self.lapse(family, successor) {
-                        lines::grace_lapse(sink, family, successor).await;
+                Left::LogoutAfterLostResponse => {
+                    self.lapse(sink, family, rows.nrows).await;
+                    lines::logout(sink, tab, family, rows.cookie, true).await;
+                }
+                Left::StaleLogout { lapsed } => {
+                    if lapsed {
+                        self.lapse(sink, family, rows.nrows).await;
                     }
-                    let gone = matches!(left, Left::LogoutAfterLostResponse);
-                    lines::logout(sink, tab, family, rows.cookie, gone).await;
+                    lines::logout(sink, tab, family, rows.cookie, false).await;
                 }
                 Left::SignIn => lines::sign_in(sink, tab, family, rows.cookie, true).await,
             }

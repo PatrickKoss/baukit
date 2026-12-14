@@ -429,7 +429,7 @@ and it can drift from the code it describes. The trace tests compare the two: ea
 the code, and `models/trace-check.sh` asks TLC whether the model allows it. The `residual/` configs,
 which CI does not run, show what remains or why a simpler fix fails.
 `BffSessionFamily/residual/LostResponse.cfg` logs out a browser that comes back more than 5 minutes
-after a lost refresh response, or after two lost responses in a row.
+after its cookie was replaced, when every refresh response since got lost.
 `MembershipCache/residual/NaiveEviction.cfg` shows an eviction that a running hub read undoes.
 See [`models/README.md`](../../models/README.md).
 

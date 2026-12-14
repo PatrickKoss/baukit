@@ -101,11 +101,12 @@ The routes live under `/auth/session`:
 
 - `POST /auth/session/exchange` redeems the code.
 - `POST /auth/session/refresh` returns a new access token and rotates the cookie. A rotated cookie
-  presented after its 10 second grace window revokes the whole session family.
+  presented more than 10 seconds later revokes the whole session family once a newer cookie was used.
+  Until then the responses may have been lost, so for 5 minutes the old cookie still refreshes.
 - `POST /auth/session/logout` revokes the refresh token at the IdP and returns its end-session URL
   when it has one. A rotated cookie past its grace window ends nothing, so a stolen old cookie cannot
-  sign the user out. The exception is a new cookie that was never used: its response may have been
-  lost, so for 5 minutes the old cookie still ends the session.
+  sign the user out. The exception is the same as for a refresh: while no newer cookie was used, the
+  old one still ends the session for 5 minutes.
 
 Every route requires the `X-Baukit-Session: 1` header and an `Origin` from the CORS allowlist.
 
