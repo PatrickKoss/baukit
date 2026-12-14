@@ -4,6 +4,10 @@ All notable changes to `baukit-ratelimit` are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- The `503` of `layers` with a failed store and fail mode `closed` has `x-baukit-unavailable-scope: service`. The `503` of `authenticated_route_group` does not, because it covers only that group.
+
 ## [0.46.0] - 2026-12-14
 
 ## [0.45.0] - 2026-12-13

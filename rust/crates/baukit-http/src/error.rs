@@ -10,8 +10,11 @@ use baukit_core::pagination::PaginationError;
 use serde_json::Value;
 
 use crate::{
-    ErrorBody, ErrorEnvelope, middleware::current_request_id, options::JsonRejectionCodes,
+    ErrorBody, ErrorEnvelope, X_BAUKIT_UNAVAILABLE_SCOPE, middleware::current_request_id,
+    options::JsonRejectionCodes,
 };
+
+const SERVICE_SCOPE: &str = "service";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum JsonRejectionClass {
@@ -216,6 +219,9 @@ impl ApiError {
     /// Use it for transient outages, such as a database or upstream that is
     /// down, so clients and proxies can tell them from bugs and back off.
     /// `retry_after` is rounded up to whole seconds and is at least 1 second.
+    ///
+    /// Clients hold back only the route that answered. When the cause hits every route, add
+    /// [`Self::service_wide`].
     pub fn unavailable(retry_after: Duration) -> Self {
         Self::new(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -223,6 +229,18 @@ impl ApiError {
             "The service is temporarily unavailable",
         )
         .with_retry_after(retry_after_seconds(retry_after))
+    }
+
+    /// Marks a `503` as an outage of the whole service with [`X_BAUKIT_UNAVAILABLE_SCOPE`].
+    ///
+    /// `@baukit/api-runtime` then sends nothing to this origin until `Retry-After` has passed. Use it
+    /// only where every route fails for the same reason, such as a database that is down.
+    #[must_use]
+    pub fn service_wide(self) -> Self {
+        self.with_header(
+            X_BAUKIT_UNAVAILABLE_SCOPE,
+            HeaderValue::from_static(SERVICE_SCOPE),
+        )
     }
 
     /// Returns an opaque `500 internal` error and retains its cause for logging.

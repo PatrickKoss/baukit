@@ -174,7 +174,7 @@ impl HttpOptions {
     /// Adds response headers to the standard CORS exposed set.
     ///
     /// The built-in `x-request-id`, `traceparent`, `tracestate`, `Retry-After`,
-    /// `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset`, `ETag`, and
+    /// `x-baukit-unavailable-scope`, `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset`, `ETag`, and
     /// `Location` headers remain exposed. Duplicate header names are ignored.
     ///
     /// # Errors

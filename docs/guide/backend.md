@@ -95,7 +95,8 @@ The HTTP layers bound every wait:
   to a listener that terminates TLS itself, and its header limit also bounds the TLS handshake. An
   API behind an ingress does not need it.
 - `ApiError::unavailable(retry_after)` answers `503` with `Retry-After` when a dependency is down
-  inside a request.
+  inside a request. Clients then hold back only that route. Add `.service_wide()` when every route fails
+  for the same reason, see [who returns 503](../platform/resilience-contract.md#who-returns-503).
 
 `api.rs` builds the shutdown token with `ShutdownToken::with_budget(DrainBudget::new(drain_timeout,
 request_timeout)?)`. The budget fails at startup unless the request timeout plus a 3 s flush

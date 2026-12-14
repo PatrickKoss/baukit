@@ -212,7 +212,9 @@ the connection.
 
 Store failures are fail-open by default and can be configured fail-closed. In closed mode the
 middleware answers a store failure with `503 unavailable`, `Retry-After: 1` and the standard error
-envelope, because the quota was never checked. All
+envelope, because the quota was never checked. The answer of `layers` also has
+`x-baukit-unavailable-scope: service`, so clients hold back every route. The answer of a route group
+does not, because its fail mode covers only that group. All
 decisions record `http_rate_limit_decisions_total` with only `scope` and
 `outcome` labels.
 

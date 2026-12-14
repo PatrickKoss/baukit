@@ -149,7 +149,7 @@ async fn rate_limit_authenticated_route_group<Store: RateLimitStore>(
             );
             match state.options.fail_mode {
                 RateLimitFailMode::Open => next.run(request).await,
-                RateLimitFailMode::Closed => store_unavailable_response(),
+                RateLimitFailMode::Closed => store_unavailable().into_response(),
             }
         }
     }
@@ -245,14 +245,16 @@ async fn evaluate<Store: RateLimitStore>(
             tracing::warn!(scope, error = %error, "rate-limit store decision failed");
             match state.options.fail_mode {
                 RateLimitFailMode::Open => Evaluation::PassAfterError,
-                RateLimitFailMode::Closed => Evaluation::Rejected(store_unavailable_response()),
+                RateLimitFailMode::Closed => {
+                    Evaluation::Rejected(store_unavailable().service_wide().into_response())
+                }
             }
         }
     }
 }
 
-fn store_unavailable_response() -> Response {
-    baukit_http::ApiError::unavailable(STORE_UNAVAILABLE_RETRY_AFTER).into_response()
+fn store_unavailable() -> baukit_http::ApiError {
+    baukit_http::ApiError::unavailable(STORE_UNAVAILABLE_RETRY_AFTER)
 }
 
 fn limited_response(quota: Quota, decision: RateLimitDecision) -> Response {

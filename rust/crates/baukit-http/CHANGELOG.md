@@ -4,6 +4,10 @@ All notable changes to `baukit-http` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- `ApiError::service_wide` marks a `503` as an outage of every route with the header `x-baukit-unavailable-scope: service`, and CORS exposes it. The answer without a free concurrency permit has it. `@baukit/api-runtime` holds back the whole origin only for a marked `503`, so add it to the `503` of your database. See step 5 of "Upgrading 0.46 to 0.47" in `docs/migrations/README.md`.
+
 ## [0.46.0] - 2026-12-14
 
 - Breaking: `ApiError::rate_limited(retry_after)` takes the wait and sends it as `Retry-After`, rounded up to whole seconds and at least 1. Before, the answer had no `Retry-After` unless the caller added it. See `docs/migrations/rate-limited-retry-after.md`.
