@@ -26,7 +26,7 @@ metrics.workspace = true
 opentelemetry.workspace = true
 serde.workspace = true
 serde_html_form.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 thiserror.workspace = true
 jiff.workspace = true
 time = { workspace = true, features = ["parsing"] }
@@ -45,6 +45,7 @@ metrics-util.workspace = true
 tempfile.workspace = true
 opentelemetry_sdk.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
+tokio-stream = "0.1.19"
 tower = { workspace = true, features = ["util"] }
 tracing-subscriber.workspace = true
 utoipa.workspace = true
