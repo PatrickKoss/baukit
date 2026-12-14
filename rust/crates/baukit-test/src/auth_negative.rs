@@ -91,6 +91,8 @@ impl InvalidCredential {
 }
 
 const OAUTH_ACCESS_TOKEN: &str = "oauth access token";
+const AT_JWT_ACCESS_TOKEN: &str = "at+jwt access token";
+const ACCESS_TOKEN_TYPE: &str = "at+jwt";
 const OAUTH_CLIENT_ID: &str = "auth-negative-oauth-client";
 const OAUTH_SCOPE: &str = "profile";
 
@@ -177,10 +179,11 @@ impl<'a> AuthNegativeCase<'a> {
         }
     }
 
-    /// Also sends an OAuth access token of the issuer: the valid token plus `client_id` and `scope`.
+    /// Also sends two OAuth access tokens of the issuer: the valid token plus `client_id` and
+    /// `scope`, and the valid token with the header `typ: at+jwt`.
     ///
     /// For a product whose verifier accepts only session tokens, such as `ClerkVerifier`. OIDC
-    /// and WorkOS access tokens may carry a `client_id`, so leave it out there.
+    /// and WorkOS access tokens may look like this, so leave it out there.
     #[must_use]
     pub fn sessions_only(mut self) -> Self {
         self.sessions_only = true;
@@ -455,20 +458,38 @@ async fn credentials(case: &AuthNegativeCase<'_>) -> Result<Credentials, String>
     ];
     let mut invalid: Vec<InvalidRequest> = invalid.into_iter().map(Into::into).collect();
     if case.sessions_only {
-        let claims = valid
-            .clone()
-            .claim("client_id", OAUTH_CLIENT_ID)
-            .claim("scope", OAUTH_SCOPE);
-        invalid.push(InvalidRequest {
-            name: OAUTH_ACCESS_TOKEN,
-            needs_challenge: false,
-            authorization: bearer(&mint(&claims)?),
-        });
+        invalid.extend(oauth_access_tokens(issuer, &valid)?);
     }
     Ok(Credentials {
         invalid,
         valid: bearer(&valid_token),
     })
+}
+
+fn oauth_access_tokens(
+    issuer: &MockOidcServer,
+    valid: &JwtClaims,
+) -> Result<[InvalidRequest; 2], String> {
+    let claims = valid
+        .clone()
+        .claim("client_id", OAUTH_CLIENT_ID)
+        .claim("scope", OAUTH_SCOPE);
+    let with_client_id = issuer.mint(&claims).map_err(|error| error.to_string())?;
+    let with_type = issuer
+        .mint_with_type(valid, ACCESS_TOKEN_TYPE)
+        .map_err(|error| error.to_string())?;
+    Ok([
+        InvalidRequest {
+            name: OAUTH_ACCESS_TOKEN,
+            needs_challenge: false,
+            authorization: bearer(&with_client_id),
+        },
+        InvalidRequest {
+            name: AT_JWT_ACCESS_TOKEN,
+            needs_challenge: false,
+            authorization: bearer(&with_type),
+        },
+    ])
 }
 
 fn unknown_key_token(issuer: &MockOidcServer, claims: &JwtClaims) -> Result<String, String> {

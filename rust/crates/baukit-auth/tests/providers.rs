@@ -109,18 +109,18 @@ async fn provider_verifiers_preserve_the_exact_issuer_text() -> Result<(), Box<d
                 server.jwks_url(),
             )?),
         ];
-        let claims = server
+        let session = server
             .claims("user_123", "api", Duration::from_secs(300))?
             .issuer(issuer)
-            .claim("client_id", "client_app")
             .claim("azp", "https://app.example");
+        let access = session.clone().claim("client_id", "client_app");
         let alternate = if issuer.ends_with('/') {
             issuer.trim_end_matches('/').to_owned()
         } else {
             format!("{issuer}/")
         };
-        for verifier in verifiers {
-            let principal = verifier.verify(&server.mint(&claims)?).await?;
+        for (verifier, claims) in verifiers.iter().zip([&access, &session, &access, &access]) {
+            let principal = verifier.verify(&server.mint(claims)?).await?;
             assert_eq!(principal.issuer(), Some(issuer));
             assert!(matches!(
                 verifier

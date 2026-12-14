@@ -130,6 +130,7 @@ fn case(input: &mut Unstructured<'_>) -> ArbitraryResult<Case> {
             Some("JWT"),
             Some("at+jwt"),
             Some("application/at+jwt"),
+            Some("Application/AT+JWT"),
         ],
     )?;
     let kid = pick(input, &[Some(KID), Some(KID), Some("other"), None])?;
@@ -158,7 +159,13 @@ fn case(input: &mut Unstructured<'_>) -> ArbitraryResult<Case> {
         "sub",
         pick(
             input,
-            &[json!("user"), json!("user"), json!(""), Value::Null],
+            &[
+                json!("user"),
+                json!("user"),
+                json!("mch_1"),
+                json!(""),
+                Value::Null,
+            ],
         )?,
     );
     put(
@@ -273,7 +280,12 @@ fn scopes(value: Option<&Value>) -> Result<Vec<&str>, &'static str> {
     }
 }
 
-fn profile_rule(profile: Profile, claims: &Map<String, Value>) -> Outcome {
+fn is_at_jwt(typ: Option<&str>) -> bool {
+    let typ = typ.unwrap_or_default().to_lowercase();
+    typ == "at+jwt" || typ == "application/at+jwt"
+}
+
+fn profile_rule(profile: Profile, claims: &Map<String, Value>, typ: Option<&str>) -> Outcome {
     let audiences = audiences(claims);
     let several = audiences.len() > 1;
     let azp = claims.get("azp");
@@ -308,7 +320,11 @@ fn profile_rule(profile: Profile, claims: &Map<String, Value>) -> Outcome {
         Profile::Clerk { allow_missing } => match azp {
             None if !allow_missing => Err("WrongAuthorizedParty"),
             Some(Value::String(azp)) if azp != "https://app" => Err("WrongAuthorizedParty"),
-            None | Some(Value::String(_)) if claims.contains_key("client_id") => {
+            None | Some(Value::String(_))
+                if claims.contains_key("client_id")
+                    || is_at_jwt(typ)
+                    || is_string(claims.get("sub"), "mch_1") =>
+            {
                 Err("WrongTokenType")
             }
             None | Some(Value::String(_)) => Ok(()),
@@ -338,10 +354,7 @@ fn expected(profile: Profile, case: &Case) -> Outcome {
     if !aud_shape {
         return Err("MalformedToken");
     }
-    if access
-        && profile == Profile::OidcTyped
-        && !matches!(case.typ, Some("at+jwt" | "application/at+jwt"))
-    {
+    if access && profile == Profile::OidcTyped && !is_at_jwt(case.typ) {
         return Err("WrongTokenType");
     }
     match case.kid {
@@ -365,7 +378,7 @@ fn expected(profile: Profile, case: &Case) -> Outcome {
     if !is_string(claims.get("iss"), ISSUER) {
         return Err("WrongIssuer");
     }
-    profile_rule(profile, claims)?;
+    profile_rule(profile, claims, case.typ)?;
     let exp = claims
         .get("exp")
         .and_then(Value::as_u64)

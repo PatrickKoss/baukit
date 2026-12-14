@@ -523,7 +523,12 @@ mod signed {
         let signer = Signer::new();
         let config = OidcConfig::new(ISSUER, "api").expect("config");
         let strict = signer.verifier(config.clone().requiring_access_token_type());
-        for typ in ["at+jwt", "application/at+jwt", "AT+JWT"] {
+        for typ in [
+            "at+jwt",
+            "application/at+jwt",
+            "AT+JWT",
+            "Application/at+jwt",
+        ] {
             let token = signer.token(Some(typ), &claims("api"));
             assert!(strict.verify(&token).await.is_ok(), "{typ}");
         }

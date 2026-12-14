@@ -236,3 +236,45 @@ async fn clerk_sessions_refuse_every_token_with_a_client_id() -> Result<(), Box<
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn clerk_sessions_refuse_access_token_types_and_machine_subjects()
+-> Result<(), Box<dyn Error>> {
+    const ORIGIN: &str = "https://app.example";
+    let server = MockOidcServer::start().await?;
+    let strict = ClerkVerifier::from_jwks_uri(server.issuer(), [ORIGIN], server.jwks_url())?;
+    let native = strict.clone().allow_missing_authorized_party();
+    let session = server.claims("user_123", "api", LIFETIME)?;
+    let machine = server.claims("mch_123", "api", LIFETIME)?;
+    let web = |claims: &JwtClaims| claims.clone().claim("azp", ORIGIN);
+    native
+        .verify(&server.mint_with_type(&session, "JWT")?)
+        .await?;
+
+    let mut refused = vec![
+        ("machine", server.mint(&machine)?),
+        ("machine", server.mint(&web(&machine))?),
+    ];
+    for typ in [
+        "at+jwt",
+        "AT+JWT",
+        "application/at+jwt",
+        "APPLICATION/AT+JWT",
+    ] {
+        refused.push((typ, server.mint_with_type(&session, typ)?));
+        refused.push((typ, server.mint_with_type(&web(&session), typ)?));
+    }
+    for (case, token) in refused {
+        let result = native.verify(&token).await;
+        assert!(
+            matches!(result, Err(VerificationError::WrongTokenType)),
+            "{case}: {result:?}"
+        );
+    }
+    let result = strict.verify(&server.mint(&web(&machine))?).await;
+    assert!(
+        matches!(result, Err(VerificationError::WrongTokenType)),
+        "{result:?}"
+    );
+    Ok(())
+}

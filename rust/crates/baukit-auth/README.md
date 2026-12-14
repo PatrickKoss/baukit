@@ -29,9 +29,10 @@ No provider secret or vendor SDK is needed for request verification.
 
 Clerk session tokens use the instance Frontend API URL as their issuer and may
 omit `aud`. Pass every web origin that can obtain a session token. If the token
-contains `azp`, `ClerkVerifier` requires an exact allowlist match. It refuses a
-token with a `client_id`, because that is an OAuth access token. It also maps
-the Clerk v2 active organization from `o.id`.
+contains `azp`, `ClerkVerifier` requires an exact allowlist match. It refuses
+OAuth access tokens, which have a `client_id` claim or the header `typ: at+jwt`,
+and machine-to-machine tokens, whose subject starts with `mch_`. It also maps the
+Clerk v2 active organization from `o.id`.
 
 ```rust,no_run
 use baukit_auth::{AuthState, ClerkVerifier};

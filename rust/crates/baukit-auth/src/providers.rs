@@ -17,8 +17,9 @@ const WORKOS_JWKS_BASE: &str = "https://api.workos.com/sso/jwks/";
 /// carry an `azp` from the configured allowlist. Clerk sets `azp` from the
 /// request `Origin` and omits it when that header is empty, as it is for native
 /// apps; [`ClerkVerifier::allow_missing_authorized_party`] accepts such tokens.
-/// A token with a `client_id` claim is an OAuth access token and is refused;
-/// [`ClerkOAuthVerifier`] and [`ClerkMcpVerifier`] verify those.
+/// A token with a `client_id` claim or the header `typ: at+jwt` is an OAuth access
+/// token and is refused; [`ClerkOAuthVerifier`] and [`ClerkMcpVerifier`] verify
+/// those. A machine-to-machine token, whose subject starts with `mch_`, is refused too.
 /// Clerk's version 2 active organization claim is mapped from `o.id`.
 /// [`CLERK_SIGN_IN_TIME_CLAIM`](crate::CLERK_SIGN_IN_TIME_CLAIM) sets [`Principal::authenticated_at`].
 #[derive(Clone, Debug)]

@@ -4,7 +4,8 @@ All notable changes to `baukit-test` are documented here.
 
 ## [Unreleased]
 
-- `AuthNegativeCase::sessions_only` also sends an OAuth access token with `client_id` and `scope`, which a verifier for session tokens such as `ClerkVerifier` must refuse. It is off by default, because OIDC and WorkOS access tokens may carry a `client_id`.
+- `AuthNegativeCase::sessions_only` also sends an OAuth access token with `client_id` and `scope` and one with the header `typ: at+jwt`, which a verifier for session tokens such as `ClerkVerifier` must refuse. It is off by default, because OIDC and WorkOS access tokens may look like this.
+- `MockOidcServer::mint_with_type` mints a token with a chosen `typ` header.
 
 ## [0.46.0] - 2026-12-14
 

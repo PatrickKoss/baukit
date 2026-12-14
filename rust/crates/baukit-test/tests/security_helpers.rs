@@ -386,7 +386,7 @@ async fn auth_negative_suite_reports_every_credential_an_unguarded_route_accepts
 }
 
 #[tokio::test]
-async fn sessions_only_adds_an_oauth_access_token_to_the_auth_negative_suite()
+async fn sessions_only_adds_oauth_access_tokens_to_the_auth_negative_suite()
 -> Result<(), Box<dyn Error>> {
     let issuer = MockOidcServer::start().await?;
     let doc = document(&["/notes/{noteId}"]);
@@ -402,7 +402,7 @@ async fn sessions_only_adds_an_oauth_access_token_to_the_auth_negative_suite()
     assert!(
         report
             .to_string()
-            .contains("rejected 12 invalid credential(s) on 1 operation(s)"),
+            .contains("rejected 13 invalid credential(s) on 1 operation(s)"),
         "{report}"
     );
 
@@ -413,7 +413,10 @@ async fn sessions_only_adds_an_oauth_access_token_to_the_auth_negative_suite()
         .ok_or("an OIDC verifier accepts access tokens with a client_id")?;
     assert_eq!(
         error.violations(),
-        ["GET /notes/{noteId}: oauth access token got status 200, expected 401"]
+        [
+            "GET /notes/{noteId}: oauth access token got status 200, expected 401",
+            "GET /notes/{noteId}: at+jwt access token got status 200, expected 401",
+        ]
     );
     Ok(())
 }
