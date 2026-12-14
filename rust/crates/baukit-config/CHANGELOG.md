@@ -8,6 +8,8 @@ All notable changes to `baukit-config` are documented here.
 
 - `EnvironmentKeys::check` no longer fails at random for a configuration with a `HashMap` of two or more
   entries.
+- `EnvironmentKeys::check` no longer says at random that a registered list of objects does not reach its
+  setting.
 
 ## [0.47.1] - 2026-12-14
 
