@@ -88,6 +88,47 @@ async fn exchange_ends_the_previous_cookie_family() -> TestResult {
 }
 
 #[tokio::test]
+async fn refresh_stores_the_new_token_while_the_id_token_cannot_be_verified() -> TestResult {
+    for refresh_id_token in [UNREACHABLE_KEY_SET, UNPUBLISHED_KEY] {
+        let harness = harness(FakeIdp {
+            refresh_id_token: Some(refresh_id_token.to_owned()),
+            ..FakeIdp::default()
+        })
+        .await?;
+        let first = signed_in(&harness).await?;
+        rotated_cookie(&harness, &first).await?;
+        assert_eq!(stored_refresh_tokens(&harness).await?, ["refresh-1"]);
+        let recovered = harness.reissued(&first).await?;
+        let last = rotated_cookie(&harness, &recovered).await?;
+        assert_eq!(stored_refresh_tokens(&harness).await?, ["refresh-3"]);
+        assert!(harness.idp.revoked().is_empty());
+
+        let response = send(&harness.app, request("logout", Some(&last), None)?).await?;
+        assert_eq!(
+            json(response).await?["endSessionUrl"],
+            format!("https://idp.example/logout?hint=id:{SUBJECT}")
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn refresh_rejects_an_id_token_of_another_subject() -> TestResult {
+    let harness = harness(FakeIdp {
+        refresh_id_token: Some("id:another-user".to_owned()),
+        ..FakeIdp::default()
+    })
+    .await?;
+    let first = signed_in(&harness).await?;
+    assert_eq!(
+        refreshed(&harness, &first).await?.status,
+        StatusCode::BAD_GATEWAY
+    );
+    assert_eq!(stored_refresh_tokens(&harness).await?, ["refresh-0"]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn logout_with_a_replaced_cookie_revokes_the_live_family() -> TestResult {
     let harness = harness(FakeIdp::default()).await?;
     let first = signed_in(&harness).await?;

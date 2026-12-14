@@ -28,6 +28,8 @@ use tower::ServiceExt as _;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use crate::VerificationError;
+
 use super::{
     AUTH_SESSION_ID_LIMIT, AUTH_SESSION_IP_LIMIT, BROWSER_SESSION_HEADER, BrowserSessionConfig,
     BrowserSessionConfigError, BrowserSessionRateLimit, BrowserSessionRateLimiter,
@@ -206,7 +208,11 @@ pub(super) struct FakeIdp {
     revocation_failure: Option<&'static str>,
     id_tokens: Option<IdTokenVerifier>,
     exchange_id_token: Option<String>,
+    refresh_id_token: Option<String>,
 }
+
+const UNREACHABLE_KEY_SET: &str = "unreachable key set";
+const UNPUBLISHED_KEY: &str = "unpublished key";
 
 impl FakeIdp {
     fn tokens(&self, serial: usize) -> TokenSet {
@@ -265,7 +271,11 @@ impl IdentityProvider for FakeIdp {
             return Err(IdpError::InvalidGrant);
         }
         let serial = self.refreshes.fetch_add(1, Ordering::SeqCst) + 1;
-        Ok(self.tokens(serial))
+        let mut tokens = self.tokens(serial);
+        if let Some(id_token) = &self.refresh_id_token {
+            tokens.id_token = Some(Zeroizing::new(id_token.clone()));
+        }
+        Ok(tokens)
     }
 
     fn revoke(&self, refresh_token: &str) -> impl Future<Output = Result<(), IdpError>> + Send {
@@ -282,10 +292,14 @@ impl IdentityProvider for FakeIdp {
         if let Some(verifier) = &self.id_tokens {
             return verifier.subject(id_token).await;
         }
-        id_token
-            .strip_prefix("id:")
-            .map(str::to_owned)
-            .ok_or(IdpError::InvalidResponse("bad id token"))
+        match id_token {
+            UNREACHABLE_KEY_SET => Err(IdpError::KeysUnavailable(VerificationError::JwksTimeout)),
+            UNPUBLISHED_KEY => Err(IdpError::InvalidIdToken(VerificationError::UnknownKeyId)),
+            _ => id_token
+                .strip_prefix("id:")
+                .map(str::to_owned)
+                .ok_or(IdpError::InvalidResponse("bad id token")),
+        }
     }
 
     fn end_session_url(&self, id_token: Option<&str>) -> Option<String> {
@@ -1145,18 +1159,21 @@ const CLIENT_ID: &str = "web";
 const ID_TOKEN_LIFETIME: Duration = Duration::from_secs(300);
 const EXPIRED_SECONDS_AGO: u64 = 3_600;
 
-async fn exchange_with_id_token(
-    server: &baukit_test::MockOidcServer,
-    id_token: String,
-) -> Result<(Response, Harness), TestError> {
-    let verifier = IdTokenVerifier::new(
+fn id_token_verifier(server: &baukit_test::MockOidcServer) -> Result<IdTokenVerifier, TestError> {
+    Ok(IdTokenVerifier::new(
         server.issuer(),
         CLIENT_ID,
         server.jwks_url(),
         Duration::from_secs(5),
-    )?;
+    )?)
+}
+
+async fn exchange_with_id_token(
+    server: &baukit_test::MockOidcServer,
+    id_token: String,
+) -> Result<(Response, Harness), TestError> {
     let harness = harness(FakeIdp {
-        id_tokens: Some(verifier),
+        id_tokens: Some(id_token_verifier(server)?),
         exchange_id_token: Some(id_token),
         ..FakeIdp::default()
     })
@@ -1206,6 +1223,39 @@ async fn exchange_rejects_unverifiable_id_tokens_without_a_session() -> TestResu
             "{case}"
         );
         assert!(harness.store.snapshot().await.is_empty(), "{case}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn refresh_keeps_the_session_while_the_signing_key_is_unknown() -> TestResult {
+    let server = baukit_test::MockOidcServer::start().await?;
+    let claims = server.claims(SUBJECT, CLIENT_ID, ID_TOKEN_LIFETIME)?;
+    let signed_in_with = server.mint(&claims)?;
+    for (refreshed_with, status) in [
+        (server.mint(&claims)?, StatusCode::OK),
+        (
+            server.mint_with_key_id(&claims, "unpublished")?,
+            StatusCode::OK,
+        ),
+        (
+            forge_signature(&server.mint(&claims)?)?,
+            StatusCode::BAD_GATEWAY,
+        ),
+        (
+            server.mint(&server.claims("another-user", CLIENT_ID, ID_TOKEN_LIFETIME)?)?,
+            StatusCode::BAD_GATEWAY,
+        ),
+    ] {
+        let harness = harness(FakeIdp {
+            id_tokens: Some(id_token_verifier(&server)?),
+            exchange_id_token: Some(signed_in_with.clone()),
+            refresh_id_token: Some(refreshed_with),
+            ..FakeIdp::default()
+        })
+        .await?;
+        let cookie = signed_in(&harness).await?;
+        assert_eq!(refreshed(&harness, &cookie).await?.status, status);
     }
     Ok(())
 }

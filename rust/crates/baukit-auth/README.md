@@ -675,7 +675,9 @@ Each refresh rotates the row: it calls the IdP, inserts a successor with a new
 cookie secret and marks the old row rotated. The IdP call and the store run in
 a spawned task, so a client that disconnects mid-refresh cannot lose the
 rotated token. A failed commit retries up to 3 times with the new token. An
-IdP `invalid_grant` or an expired session revokes the family.
+IdP `invalid_grant` or an expired session revokes the family. While the key set
+is unreachable or lacks the key of the new ID token, the refresh keeps the
+previous ID token and logs a warning.
 
 A rotated cookie that comes back works while no newer cookie of the family got
 an access token, because every response since may be lost:

@@ -26,6 +26,7 @@ use super::{
     store::{SessionRow, SessionStore, SessionTransaction},
     trace::{Left, Revoke, SessionTrace, Turn},
 };
+use crate::VerificationError;
 
 /// How long a rotated secret may still fetch its successor's access token.
 pub(crate) const GRACE_WINDOW: Duration = Duration::from_secs(10);
@@ -391,15 +392,9 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         tokens: &TokenSet,
         now: Timestamp,
     ) -> Result<Issued, SessionError> {
-        if let Some(id_token) = &tokens.id_token
-            && self.idp.subject(id_token).await.map_err(idp_error)? != row.subject
-        {
-            return Err(SessionError::InvalidIdpResponse(IdpError::InvalidResponse(
-                "refreshed ID token names another subject",
-            )));
-        }
+        let verified_id_token = self.refreshed_id_token(row, tokens).await?;
         let previous_id_token = self.open_id_token(row).await?;
-        let id_token = tokens.id_token.as_ref().or(previous_id_token.as_ref());
+        let id_token = verified_id_token.or(previous_id_token.as_ref());
         let refresh_token = tokens
             .refresh_token
             .as_ref()
@@ -431,6 +426,36 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
             subject: row.subject.clone(),
             cookie: Some((credential, lifetimes.max_age)),
         })
+    }
+
+    /// The refreshed ID token, or `None` when its key cannot be looked up now. The old refresh token
+    /// is dead at the IdP by then, so failing would end the session over a key set outage.
+    async fn refreshed_id_token<'t>(
+        &self,
+        row: &SessionRow,
+        tokens: &'t TokenSet,
+    ) -> Result<Option<&'t Zeroizing<String>>, SessionError> {
+        let Some(id_token) = &tokens.id_token else {
+            return Ok(None);
+        };
+        match self.idp.subject(id_token).await {
+            Ok(subject) if subject == row.subject => Ok(Some(id_token)),
+            Ok(_) => Err(SessionError::InvalidIdpResponse(IdpError::InvalidResponse(
+                "refreshed ID token names another subject",
+            ))),
+            Err(
+                error @ (IdpError::KeysUnavailable(_)
+                | IdpError::InvalidIdToken(VerificationError::UnknownKeyId)),
+            ) => {
+                tracing::warn!(
+                    family_id = %row.family_id,
+                    error = %ErrorChain(&error),
+                    "the refreshed ID token cannot be verified yet; keeping the previous one"
+                );
+                Ok(None)
+            }
+            Err(error) => Err(idp_error(error)),
+        }
     }
 
     async fn replay(

@@ -5,6 +5,7 @@ All notable changes to `baukit-auth` are documented here.
 ## [Unreleased]
 
 - Behavior change: a logout with a replaced session cookie revokes the whole session and its refresh token at the IdP. It still answers `204` and clears the cookie. Before, it ended nothing once a newer cookie was used or 5 minutes had passed, so a user whose session was taken over could not end it. A refresh with the same old cookie already ended the session.
+- Fix: a refresh keeps the session while the new ID token cannot be verified, because the key set is unreachable or does not list the signing key yet. It stores the new refresh token, keeps the previous ID token for the end-session URL and logs a warning. Before, the new refresh token got lost and the next refresh ended the session. An ID token with a bad signature or another subject still fails.
 
 ## [0.46.0] - 2026-12-14
 
