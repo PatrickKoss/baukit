@@ -8360,7 +8360,7 @@ export function loadAnalytics(): Promise<AnalyticsClient<ProductEvent>> {
   return analyticsPromise;
 }
 
-=== 2453 mobile/src/api-availability.test.ts
+=== 2855 mobile/src/api-availability.test.ts
 import { ApiUnavailableError, NetworkError } from '@baukit/api-runtime';
 
 import { createApiAvailabilityStore, trackApiAvailability } from './api-availability';
@@ -8396,6 +8396,17 @@ describe('api availability', () => {
     jest.advanceTimersByTime(1);
     expect(store.retryAt()).toBeUndefined();
     expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it('stays closed while only one route cools down', async () => {
+    const store = createApiAvailabilityStore();
+    const fetch = trackApiAvailability(
+      () => Promise.reject(new ApiUnavailableError('req-1', NOW + COOLDOWN_MS, 'route')),
+      store,
+    );
+
+    await expect(fetch('/me/credits')).rejects.toBeInstanceOf(ApiUnavailableError);
+    expect(store.retryAt()).toBeUndefined();
   });
 
   it('closes on any response and ignores other failures', async () => {
@@ -8436,7 +8447,7 @@ describe('api availability', () => {
   });
 });
 
-=== 2371 mobile/src/api-availability.ts
+=== 2518 mobile/src/api-availability.ts
 import { isApiUnavailableError } from '@baukit/api-runtime';
 import type { FetchImplementation } from '@baukit/api-runtime';
 
@@ -8498,7 +8509,10 @@ export function createApiAvailabilityStore(now: () => number = Date.now): ApiAva
   };
 }
 
-/** Feeds every outcome of `fetch` into `store`: a cooldown rejection opens it, any response closes it. */
+/**
+ * Feeds every outcome of `fetch` into `store`. A cooldown of the whole API opens it and any response
+ * closes it. A cooldown of one route leaves it alone, because the rest of the API still answers.
+ */
 export function trackApiAvailability(
   fetch: FetchImplementation,
   store: ApiAvailabilityStore,
@@ -8509,7 +8523,9 @@ export function trackApiAvailability(
       store.markAvailable();
       return response;
     } catch (cause) {
-      if (isApiUnavailableError(cause)) store.markUnavailable(cause.retryAt);
+      if (isApiUnavailableError(cause) && cause.scope === 'origin') {
+        store.markUnavailable(cause.retryAt);
+      }
       throw cause;
     }
   };
@@ -8534,7 +8550,7 @@ export function formatRetryTime(retryAt: number, locale: string): string {
   return new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(retryAt);
 }
 
-=== 1890 mobile/src/api.ts
+=== 1888 mobile/src/api.ts
 import Constants from 'expo-constants';
 import * as Network from 'expo-network';
 import { OriginCooldown, createApiRuntime, trackNetworkConnectivity } from '@baukit/api-runtime';
@@ -8553,7 +8569,7 @@ const configuredBaseUrl: unknown = Constants.expoConfig?.extra?.['apiBaseUrl'];
 const defaultBaseUrl = __DEV__ ? 'http://localhost:8080' : '';
 const baseUrl = typeof configuredBaseUrl === 'string' ? configuredBaseUrl : defaultBaseUrl;
 
-/** One cooldown for every runtime that calls this API, so a `Retry-After` from any of them blocks all. */
+/** One cooldown for every runtime that calls this API, so a `Retry-After` seen by one holds for all. */
 export const apiCooldown = new OriginCooldown(
   { isOffline: () => connectivity.isOffline() },
   Date.now,
@@ -14669,7 +14685,7 @@ export const analytics = new AnalyticsClient<ProductEvent>({
   transport: new NoopTransport<ProductEvent>(),
 });
 
-=== 2509 web/src/api-availability.test.ts
+=== 2911 web/src/api-availability.test.ts
 import { ApiUnavailableError, NetworkError } from '@baukit/api-runtime';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -14706,6 +14722,17 @@ describe('api availability', () => {
     vi.advanceTimersByTime(1);
     expect(store.retryAt()).toBeUndefined();
     expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it('stays closed while only one route cools down', async () => {
+    const store = createApiAvailabilityStore();
+    const fetch = trackApiAvailability(
+      () => Promise.reject(new ApiUnavailableError('req-1', NOW + COOLDOWN_MS, 'route')),
+      store,
+    );
+
+    await expect(fetch('/me/credits')).rejects.toBeInstanceOf(ApiUnavailableError);
+    expect(store.retryAt()).toBeUndefined();
   });
 
   it('closes on any response and ignores other failures', async () => {
@@ -14746,7 +14773,7 @@ describe('api availability', () => {
   });
 });
 
-=== 2371 web/src/api-availability.ts
+=== 2518 web/src/api-availability.ts
 import { isApiUnavailableError } from '@baukit/api-runtime';
 import type { FetchImplementation } from '@baukit/api-runtime';
 
@@ -14808,7 +14835,10 @@ export function createApiAvailabilityStore(now: () => number = Date.now): ApiAva
   };
 }
 
-/** Feeds every outcome of `fetch` into `store`: a cooldown rejection opens it, any response closes it. */
+/**
+ * Feeds every outcome of `fetch` into `store`. A cooldown of the whole API opens it and any response
+ * closes it. A cooldown of one route leaves it alone, because the rest of the API still answers.
+ */
 export function trackApiAvailability(
   fetch: FetchImplementation,
   store: ApiAvailabilityStore,
@@ -14819,7 +14849,9 @@ export function trackApiAvailability(
       store.markAvailable();
       return response;
     } catch (cause) {
-      if (isApiUnavailableError(cause)) store.markUnavailable(cause.retryAt);
+      if (isApiUnavailableError(cause) && cause.scope === 'origin') {
+        store.markUnavailable(cause.retryAt);
+      }
       throw cause;
     }
   };
