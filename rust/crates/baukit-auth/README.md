@@ -632,6 +632,14 @@ feature has `StoreBrowserSessionRateLimiter`, which applies
 routes) and `AUTH_SESSION_ID_LIMIT` (12 per minute, burst 4, per session id,
 refresh only).
 
+A refresh holds one connection of `pool` while it waits for the IdP. So at most half of the
+pool's `max_connections` refreshes, and at least one, run at the same time in each process,
+and the other connections stay free for other requests. Change that with
+`with_max_concurrent_refreshes`. `discover` fails unless the limit is below `max_connections`.
+A refresh that gets no turn within a second answers `503 unavailable` with `Retry-After: 1` and
+keeps the session and its cookie. `@baukit/auth-web` treats that as an outage and does not sign
+the user out. A pool with one connection has none to spare, so a slow IdP still blocks it.
+
 ### Trace validation
 
 With the `trace-validation` feature, `state.with_trace(SessionTrace::from_env("api")?)`

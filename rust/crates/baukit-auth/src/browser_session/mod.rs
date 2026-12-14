@@ -55,6 +55,7 @@ mod postgres_rows;
 mod rate_limit;
 #[cfg(test)]
 mod redirect_tests;
+mod refresh_limit;
 mod router;
 mod service;
 mod store;

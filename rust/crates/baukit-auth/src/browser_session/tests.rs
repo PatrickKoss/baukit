@@ -23,7 +23,7 @@ use baukit_egress::EgressError;
 use baukit_http::HttpOptions;
 use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
-use tokio::sync::{Mutex, OwnedMutexGuard};
+use tokio::sync::{Mutex, OwnedMutexGuard, OwnedSemaphorePermit, Semaphore};
 use tower::ServiceExt as _;
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -40,6 +40,7 @@ use super::{
         self, GRACE_ACCESS_TOKEN_FIELD, REFRESH_TOKEN_FIELD, SealedTokens, SessionCredential,
     },
     idp::{IdTokenVerifier, IdentityProvider, IdpError, TokenSet},
+    refresh_limit::RefreshLimit,
     ring_tests::{memory_keys, opened},
     router,
     service::Clock,
@@ -55,11 +56,19 @@ const REDIRECT_URI: &str = "http://localhost:5173/auth/callback";
 const SUBJECT: &str = "alice";
 const ACCESS_LIFETIME: Duration = Duration::from_secs(300);
 
+/// The default `database.max_connections` of `baukit-config`.
+const CONNECTIONS: u32 = 10;
+
 struct MemoryStore {
     rows: Arc<Mutex<BTreeMap<Uuid, SessionRow>>>,
     failing_commits: Arc<AtomicUsize>,
+    connections: Arc<Semaphore>,
     ring: MemoryKeyRingStore,
     keys: ManagedKeys<MemoryKeyRingStore>,
+}
+
+fn connection_pool() -> Arc<Semaphore> {
+    Arc::new(Semaphore::new(CONNECTIONS as usize))
 }
 
 impl MemoryStore {
@@ -68,6 +77,7 @@ impl MemoryStore {
         Ok(Self {
             rows: Arc::default(),
             failing_commits: Arc::default(),
+            connections: connection_pool(),
             ring,
             keys,
         })
@@ -83,6 +93,7 @@ struct MemoryTransaction {
     working: BTreeMap<Uuid, SessionRow>,
     failing_commits: Arc<AtomicUsize>,
     data_keys: Vec<i32>,
+    _connection: OwnedSemaphorePermit,
 }
 
 impl SessionStore for MemoryStore {
@@ -93,7 +104,15 @@ impl SessionStore for MemoryStore {
         &self.keys
     }
 
+    fn connections(&self) -> u32 {
+        CONNECTIONS
+    }
+
     async fn begin(&self) -> Result<MemoryTransaction, sqlx::Error> {
+        let connection = Arc::clone(&self.connections)
+            .acquire_owned()
+            .await
+            .map_err(|_| sqlx::Error::PoolClosed)?;
         let guard = Arc::clone(&self.rows).lock_owned().await;
         let stored = self.ring.keys(self.keys.ring());
         let working = guard.clone();
@@ -102,6 +121,7 @@ impl SessionStore for MemoryStore {
             working,
             failing_commits: Arc::clone(&self.failing_commits),
             data_keys: stored.iter().map(|key| key.version).collect(),
+            _connection: connection,
         })
     }
 }

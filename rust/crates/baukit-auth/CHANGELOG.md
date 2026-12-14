@@ -11,6 +11,7 @@ All notable changes to `baukit-auth` are documented here.
 
 ### Changed
 
+- Behavior change: at most half of the pool's `max_connections` browser-session refreshes run at the same time in each process, because a refresh holds a connection while it waits for the IdP. Before, a slow IdP could take every connection. A refresh that gets no turn within a second answers `503 unavailable` with `Retry-After: 1` and keeps the session. Set another limit below `max_connections` with `BrowserSessionConfig::with_max_concurrent_refreshes`.
 - `OidcConfig::requiring_access_token_type()` compares the `application/` prefix of `typ` without case, like the rest of it.
 - Behavior change: a logout with a replaced session cookie revokes the whole session and its refresh token at the IdP. It still answers `204` and clears the cookie. Before, it ended nothing once a newer cookie was used or 5 minutes had passed, so a user whose session was taken over could not end it. A refresh with the same old cookie already ended the session.
 - Fix: a refresh keeps the session while the new ID token cannot be verified, because the key set is unreachable or does not list the signing key yet. It stores the new refresh token, keeps the previous ID token for the end-session URL and logs a warning. Before, the new refresh token got lost and the next refresh ended the session. An ID token with a bad signature or another subject still fails.

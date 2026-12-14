@@ -612,3 +612,71 @@ async fn a_failed_revocation_logs_its_cause_without_the_token() -> TestResult {
     assert!(!logs.contains("refresh-0"), "{logs}");
     Ok(())
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_hanging_idp_leaves_connections_to_other_requests() -> TestResult {
+    const HANG: Duration = Duration::from_secs(60);
+    let harness = harness(FakeIdp {
+        refresh_delay: Some(HANG),
+        ..FakeIdp::default()
+    })
+    .await?;
+    let mut cookies = Vec::new();
+    for _ in 0..=CONNECTIONS {
+        cookies.push(signed_in(&harness).await?);
+    }
+    let mut refreshes = tokio::task::JoinSet::new();
+    for cookie in &cookies {
+        let (app, request) = (harness.app.clone(), request("refresh", Some(cookie), None)?);
+        let cookie = cookie.clone();
+        refreshes.spawn(async move { Ok::<_, TestError>((cookie, send(&app, request).await?)) });
+    }
+    tokio::time::sleep(HANG / 2).await;
+
+    let connection = harness.store.connections.try_acquire();
+    assert!(connection.is_ok(), "the refreshes hold every connection");
+    drop(connection);
+
+    let mut waited = None;
+    let mut served = 0;
+    for result in refreshes.join_all().await {
+        let (cookie, response) = result?;
+        if response.status() == StatusCode::OK {
+            served += 1;
+            continue;
+        }
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()[RETRY_AFTER], "1");
+        assert!(set_cookie(&response).is_none());
+        assert_eq!(json(response).await?["error"]["code"], "unavailable");
+        waited = Some(cookie);
+    }
+    assert_eq!(served, CONNECTIONS / 2);
+    let retried = refreshed(&harness, &waited.ok_or("no refresh was refused")?).await?;
+    assert_eq!(retried.status, StatusCode::OK);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refresh_limit_must_leave_a_connection() -> TestResult {
+    assert!(matches!(
+        local_config()?.with_max_concurrent_refreshes(0),
+        Err(BrowserSessionConfigError::ZeroRefreshLimit)
+    ));
+    for (limit, accepted) in [(CONNECTIONS - 1, true), (CONNECTIONS, false)] {
+        let config = local_config()?
+            .with_insecure_local_cookie(true)
+            .with_max_concurrent_refreshes(limit)?;
+        let state = BrowserSessionState::from_parts(
+            config,
+            &http_options(&[WEB_ORIGIN])?,
+            Arc::new(MemoryStore::new().await?),
+            Arc::new(FakeIdp::default()),
+            Arc::new(FakeClock::new()),
+            Arc::new(RecordingLimiter::default()),
+        );
+        assert_eq!(state.is_ok(), accepted, "limit {limit}");
+    }
+    assert!(RefreshLimit::new(None, 1).is_ok());
+    Ok(())
+}

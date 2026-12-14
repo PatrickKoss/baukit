@@ -40,6 +40,7 @@ pub struct BrowserSessionConfig {
     pub(crate) startup_budget: Duration,
     pub(crate) egress_policy: Option<AddressPolicy>,
     pub(crate) rate_limits: BrowserSessionRateLimits,
+    pub(crate) max_concurrent_refreshes: Option<u32>,
 }
 
 impl BrowserSessionConfig {
@@ -93,6 +94,7 @@ impl BrowserSessionConfig {
             startup_budget: crate::config::DEFAULT_STARTUP_BUDGET,
             egress_policy: None,
             rate_limits: BrowserSessionRateLimits::default(),
+            max_concurrent_refreshes: None,
         })
     }
 
@@ -269,6 +271,28 @@ impl BrowserSessionConfig {
         Ok(self)
     }
 
+    /// Sets how many refreshes run at the same time in this process. Defaults to half of the
+    /// pool's `max_connections`, at least 1.
+    ///
+    /// A refresh holds one connection of the pool while it waits for the IdP, so a slow IdP
+    /// can take up to this many connections from the other requests. A refresh that gets no
+    /// turn within a second answers 503 with `Retry-After` and keeps the session. The limit
+    /// must be below `max_connections`, or building the router state fails.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BrowserSessionConfigError::ZeroRefreshLimit`] when `limit` is zero.
+    pub fn with_max_concurrent_refreshes(
+        mut self,
+        limit: u32,
+    ) -> Result<Self, BrowserSessionConfigError> {
+        if limit == 0 {
+            return Err(BrowserSessionConfigError::ZeroRefreshLimit);
+        }
+        self.max_concurrent_refreshes = Some(limit);
+        Ok(self)
+    }
+
     /// Overrides the egress address policy for IdP calls.
     ///
     /// The default allows only the issuer's exact host and port.
@@ -431,6 +455,19 @@ pub enum BrowserSessionConfigError {
     /// A rate limit bucket has zero requests per minute.
     #[error("browser session rate limit {0} must allow at least one request per minute")]
     ZeroRateLimit(&'static str),
+    /// The limit on concurrent refreshes is zero.
+    #[error("at least one browser session refresh must be able to run")]
+    ZeroRefreshLimit,
+    /// The refreshes could hold every connection of the pool.
+    #[error(
+        "the limit of {limit} concurrent browser session refreshes must be below the {connections} connections of the pool"
+    )]
+    RefreshLimitNotBelowPool {
+        /// The configured limit.
+        limit: u32,
+        /// `max_connections` of the pool.
+        connections: u32,
+    },
     /// No redirect URI is configured.
     #[error("browser session needs at least one redirect URI")]
     NoRedirectUris,
