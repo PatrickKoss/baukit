@@ -164,7 +164,9 @@ payload on time.
 
 ## Verification and the recurring job
 
-`ChainVerification::verify_all` walks every tenant from its anchor to its head and records:
+`ChainVerification::verify_all` walks every tenant from its anchor to the head it read first. It
+then checks up to 500 entries appended during the walk, so an append is never a break. If retention
+moves the anchor past the walk, the walk starts again from the new anchor. It records:
 
 | Metric | Type | Labels |
 |---|---|---|

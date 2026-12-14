@@ -1,6 +1,6 @@
 use baukit_telemetry::{metrics, tracing};
 
-use crate::{AuditError, AuditLog, ChainBreak, ChainVerifier, TenantId, VerifyError};
+use crate::{AuditError, AuditLog, ChainBreak, ChainHead, ChainVerifier, TenantId, VerifyError};
 
 /// Counter of tenant chain verifications by `outcome` (`intact`, `broken`, `error`).
 pub const VERIFICATIONS_METRIC: &str = "audit_chain_verifications_total";
@@ -71,34 +71,68 @@ impl<L: AuditLog> ChainVerification<L> {
 
     /// Walks one tenant's chain from its anchor to its head. A tenant without a head is intact.
     ///
+    /// Appends and retention may run at the same time. The walk ends at the head it read first and
+    /// then checks up to one page of the entries appended since. If retention deletes entries the
+    /// walk still needs, it starts again from the new anchor.
+    ///
     /// # Errors
     ///
     /// [`AuditError`] when the store fails; a broken chain is a result, not an error.
     pub async fn verify_tenant(&self, tenant: &TenantId) -> Result<TenantVerification, AuditError> {
-        let Some(head) = self.log.head(tenant).await? else {
+        let Some(mut head) = self.log.head(tenant).await? else {
             return Ok(TenantVerification::Intact(0));
         };
-        let mut verifier = ChainVerifier::new(tenant, &head);
         loop {
-            let after = verifier.next_seq().saturating_sub(1);
-            let page = self.log.entries(tenant, after, PAGE).await?;
-            if page.is_empty() {
-                break;
-            }
-            for entry in &page {
-                match verifier.check(entry) {
-                    Ok(()) => {}
-                    Err(VerifyError::Break(chain_break)) => {
-                        return Ok(TenantVerification::Broken(chain_break));
-                    }
-                    Err(VerifyError::Audit(error)) => return Err(error),
-                }
+            let chain_break = match self.walk(tenant, &head).await {
+                Ok(count) => return Ok(TenantVerification::Intact(count)),
+                Err(VerifyError::Audit(error)) => return Err(error),
+                Err(VerifyError::Break(chain_break)) => chain_break,
+            };
+            let latest = self.log.head(tenant).await?;
+            match (chain_break.first_missing(), latest) {
+                (Some(missing), Some(latest)) if missing < latest.anchor_seq => head = latest,
+                _ => return Ok(TenantVerification::Broken(chain_break)),
             }
         }
-        Ok(match verifier.finish(&head) {
-            Ok(count) => TenantVerification::Intact(count),
-            Err(chain_break) => TenantVerification::Broken(chain_break),
-        })
+    }
+
+    async fn walk(&self, tenant: &TenantId, head: &ChainHead) -> Result<u64, VerifyError> {
+        let mut verifier = ChainVerifier::new(tenant, head);
+        while verifier.next_seq() <= head.seq {
+            let after = verifier.next_seq().saturating_sub(1);
+            let page = self.log.entries(tenant, after, PAGE).await?;
+            let mut known = page.iter().filter(|entry| entry.seq <= head.seq).peekable();
+            if known.peek().is_none() {
+                break;
+            }
+            for entry in known {
+                verifier.check(entry)?;
+            }
+        }
+        let checked = verifier.finish(head)?;
+        Ok(checked.saturating_add(self.check_appended(tenant, head).await?))
+    }
+
+    async fn check_appended(
+        &self,
+        tenant: &TenantId,
+        head: &ChainHead,
+    ) -> Result<u64, VerifyError> {
+        let page = self.log.entries(tenant, head.seq, PAGE).await?;
+        let Some(last) = page.last() else {
+            return Ok(0);
+        };
+        let Some(latest) = self.log.head(tenant).await? else {
+            return Err(AuditError::Corrupt("the head of a tenant with entries is gone").into());
+        };
+        let mut verifier = ChainVerifier::after(tenant, head);
+        for entry in &page {
+            verifier.check(entry)?;
+        }
+        if latest.seq <= last.seq {
+            return Ok(verifier.finish(&latest)?);
+        }
+        Ok(u64::try_from(page.len()).unwrap_or(u64::MAX))
     }
 
     /// Verifies every tenant, records one `audit_chain_verifications_total` sample per tenant

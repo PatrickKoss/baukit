@@ -4,6 +4,7 @@ All notable changes to `baukit-audit` are documented here.
 
 ## [Unreleased]
 
+- Fix: an entry appended while `ChainVerification` walks its tenant is no longer reported as a broken chain, and neither is a chain whose expired start another run deletes during the walk. `BaukitAuditChainBroken` paged for both. Up to 500 entries appended during the walk are checked too, the rest in the next run.
 - `purges` returns the number of broken chains as `PurgeBatch::findings`, so a product without a worker can fail its maintenance CronJob for one.
 
 ## [0.46.0] - 2026-12-14
