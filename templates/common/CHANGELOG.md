@@ -2,7 +2,9 @@
 
 ## [Unreleased]
 
-## [0.47.0] - 2026-12-14
+{% if context.backend and context.auth_enabled %}- `backend/tests/postgres_outage.rs` calls a signed-in route while PostgreSQL is stopped and expects the `503` for the whole API. Copy it. It needs `baukit-erasure` 0.47.1, because older ones answered `500` there.
+
+{% endif %}## [0.47.0] - 2026-12-14
 
 - `scripts/repo-lint.sh secret-scan` reads the history of the checked-out commit. Before, a secret on any other local branch or worktree failed the gate. Copy it with `scripts/repo-lint.test.py`.
 {% if context.quality_strict %}- SIGTERM to a running gate lets each step finish its cleanup. Before, the gate also stopped the `docker rm` that a step ran on the way out, so containers such as the PostgreSQL server of the mutation tests stayed. Copy `scripts/gate.py` and `scripts/gate.test.py`.
