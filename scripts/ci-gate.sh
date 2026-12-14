@@ -490,7 +490,7 @@ step_model_traces() {
   corepack pnpm --dir typescript install --frozen-lockfile
   (cd typescript && corepack pnpm exec turbo run build --concurrency=2 \
     --filter '@baukit/data-contracts^...' --filter '@baukit/auth-native^...' \
-    --filter '@baukit/sync-client^...')
+    --filter @baukit/sync-client)
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/data-contracts exec \
     vitest run --config ../../vitest.config.ts src/scoped-lifecycle.property.test.ts
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/sync-client exec \
