@@ -184,3 +184,42 @@ async fn replicas_that_resume_together_store_one_row_for_a_slot() {
 
     assert_eq!(rows(&store), [tomorrow(JobStatus::Pending)]);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_cancelled_slot_does_not_end_the_chain() {
+    let clock = noon();
+    let store = Arc::new(MemoryJobStore::new());
+    let job = enqueue_today(&store, &clock).await;
+    store
+        .request_cancellation(job.id, clock.now())
+        .await
+        .expect("cancel");
+    let handler = ChainHandler::new(true);
+
+    run_for([runner(&store, &handler, clock, "a")], SAMPLE * 2).await;
+
+    assert!(lock(&handler.runs).is_empty());
+    assert_eq!(
+        rows(&store),
+        [today(JobStatus::Cancelled), tomorrow(JobStatus::Pending)]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn enqueue_initial_skips_a_cancelled_slot() {
+    let clock = noon();
+    let store = MemoryJobStore::new();
+    let job = enqueue_today(&store, &clock).await;
+    store
+        .request_cancellation(job.id, clock.now())
+        .await
+        .expect("cancel");
+
+    let next = enqueue_today(&store, &clock).await;
+
+    assert_eq!(next.status, JobStatus::Pending);
+    assert_eq!(
+        rows(&store),
+        [today(JobStatus::Cancelled), tomorrow(JobStatus::Pending)]
+    );
+}

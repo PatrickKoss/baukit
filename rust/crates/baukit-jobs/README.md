@@ -298,7 +298,8 @@ slot, because a finished row may be purged already. A chain ends only when no
 worker registers the job. Call
 `RecurringJob::enqueue_initial(&store, now)` from every replica at startup. It
 enqueues the current slot, or the next one when the current slot already
-failed.
+failed or was cancelled. To skip a single run, cancel its slot. The chain goes
+on with the slot after it.
 
 ## Per-key recurring jitter
 

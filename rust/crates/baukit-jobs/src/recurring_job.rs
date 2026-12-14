@@ -93,7 +93,7 @@ impl RecurringJob {
     }
 
     /// Enqueues the slot containing `now`, or the next slot when the current
-    /// one already failed. Safe to call from every replica at startup.
+    /// one already failed or was cancelled. Safe to call from every replica at startup.
     ///
     /// # Errors
     ///
@@ -106,7 +106,7 @@ impl RecurringJob {
     ) -> Result<EnqueueOutcome, StoreError> {
         let current = self.interval.slot_at(now).map_err(invalid_slot)?;
         let outcome = store.enqueue(self.job_for(current)).await?;
-        if outcome.job.status != JobStatus::Failed {
+        if !matches!(outcome.job.status, JobStatus::Failed | JobStatus::Cancelled) {
             return Ok(outcome);
         }
         let next = self
