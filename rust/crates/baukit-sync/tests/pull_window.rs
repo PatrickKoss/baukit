@@ -29,6 +29,7 @@ const SEEDS: u64 = 12;
 const STEPS: usize = 40;
 const OLD_ROWS: i64 = 4;
 const MAX_REBUILD_PULLS: usize = 50;
+const INTERRUPTED_PULLS: usize = 20;
 
 const PURGEABLE: [TombstoneTable; 2] = [
     TombstoneTable::new(
@@ -419,8 +420,9 @@ async fn rebuild(
 
 /// P-11: random writes with several rows per revision, tombstones, purges also between pages,
 /// paged pulls at READ COMMITTED and REPEATABLE READ with a writer committing
-/// between table reads, and owner erasure. After every full pull the replica
-/// equals the reference model.
+/// between table reads, and owner erasure. Writes and purges interrupt only the first
+/// [`INTERRUPTED_PULLS`] pages of a full pull, so a pass that restarts can finish. After every
+/// full pull the replica equals the reference model.
 /// Guards: baukit_sync::pull::merge_pull_page
 /// Mutant: crates/baukit-sync/src/pull.rs: `.min();` -> `.max();`
 #[tokio::test]
@@ -533,8 +535,9 @@ impl<'a> Machine<'a> {
         } else {
             Isolation::RepeatableRead
         };
-        loop {
-            let concurrent = (self.random.below(3) == 0).then(|| self.writes());
+        for pull_number in 0.. {
+            let interrupted = pull_number < INTERRUPTED_PULLS;
+            let concurrent = (interrupted && self.random.below(3) == 0).then(|| self.writes());
             let interleaved = concurrent.as_deref().map(|writes| (self.owner, writes));
             let limit = i64::try_from(1 + self.random.below(2))?;
             let pulled = pull(
@@ -567,13 +570,14 @@ impl<'a> Machine<'a> {
             }
             self.cursor = page.next;
             self.pass_horizon = page.pass_horizon;
-            if self.random.below(4) == 0 {
+            if interrupted && self.random.below(4) == 0 {
                 self.purge().await?;
             }
             if !page.more && concurrent.is_none() {
-                return Ok(());
+                break;
             }
         }
+        Ok(())
     }
 }
 
