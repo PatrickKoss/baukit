@@ -163,6 +163,11 @@ it: that client would never learn about the deletion. The fix in
 is a per-owner purge horizon, the greatest revision of any tombstone purged for that owner. A pull
 cursor above zero and below the horizon gets `resync_required`, and the client rebuilds from zero.
 
+One push can stamp several tombstones with one revision, and a page can end between them. A
+`(revision, id)` cursor inside the horizon's revision is therefore below the horizon too, because the
+purge may have removed a tombstone with a higher id. Only a cursor past the whole revision, as
+`PullCursor::after_revision(n)` and `window.drained_cursor()` are, is up to date at `n`.
+
 The rebuild is a resync pass, and most of its pages end below the horizon. A pull page whose next
 cursor is still below the horizon returns `horizonRevision` (`PASS_HORIZON_FIELD`), and the client
 sends that value back with the cursor. `open_pull_window` accepts a cursor below the horizon while the
@@ -359,10 +364,11 @@ fn pull_guard_error(error: PullGuardError) -> ApiError {
 ```
 
 `RESYNC_REQUIRED_STATUS` is 409, the same status as `StatusCode::CONFLICT`.
-`check_pass_cursor(cursor, horizon, pass_horizon)` is the same rule without a database, for
-products that load the horizon another way, and `check_pull_cursor(cursor, horizon)` is that rule
-outside a pass. Cursor zero is always accepted. A cursor equal to the horizon is valid,
-because that client has already seen the purged tombstone's revision.
+`check_pass_position(cursor.position(), horizon, pass_horizon)` is the same rule without a database,
+for products that load the horizon another way, and `page_pass_horizon_at` is the rule for the page's
+answer. `check_pass_cursor`, `check_pull_cursor` and `page_pass_horizon` take a bare revision and
+treat it as past the whole revision, so use them only with a revision-only cursor. Cursor zero is
+always accepted.
 
 The response carries only the code and the horizon. Owner IDs, table names, and deleted row data
 stay out of it.

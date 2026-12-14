@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Minor Changes
+
+- `checkPassCursor` and `pagePassHorizon` take a `CursorPosition` as well as a number. With
+  `withinRevision: true`, a cursor inside the horizon's revision is below the horizon, as in
+  `baukit_sync`. A product whose own server code passes the revision of a `(revision, id)` cursor must
+  pass the position. Clients need no change.
+
 ### Patch Changes
 
 - `SyncScheduler` syncs at once when `stop()` and `start()` happen while a run is active or waits for its

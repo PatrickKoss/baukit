@@ -3,6 +3,13 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
+## Upgrading 0.46 to 0.47
+
+1. Only if you call `horizon::check_pass_cursor`, `check_pull_cursor` or `page_pass_horizon` of `baukit-sync`
+   yourself with a `(revision, id)` cursor: move to `check_pass_position(cursor.position(), ..)` and
+   `page_pass_horizon_at`. The old functions see only the revision and miss a purge inside it.
+   `open_pull_window` does this for you.
+
 ## Upgrading 0.45 to 0.46
 
 Do the steps in this order. [Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to

@@ -128,8 +128,8 @@ A pull runs in one transaction:
    tables that filled their limit, drops rows above it and sets `more`. When no table fills its
    limit, the cursor is `window.drained_cursor()`.
 4. Return `window.pass_horizon(&page.next)` as `horizonRevision` with the page. It is set while a
-   rebuild from zero is still below the purge horizon, and lets the next page through the
-   horizon check. Without it an owner with more than a page of old rows never finishes a rebuild.
+   rebuild from zero is still below the purge horizon or inside its revision, and lets the next
+   page through the horizon check. Without it an owner with more than a page of old rows never finishes a rebuild.
 
 The `(revision, id)` cursor is what makes shared revisions safe. With a revision-only cursor, a
 page that ends inside a revision skips the rest of it. The `revision <= hi` filter stops a writer
@@ -156,8 +156,8 @@ rows per revision and checks that paging returns each row once.
 ## 5. Purge old tombstones
 
 Skip this step if you keep tombstones forever. Otherwise each purge raises a per-owner horizon,
-the greatest purged revision. A cursor above zero and below the horizon gets `resync_required`,
-and the client rebuilds from zero.
+the greatest purged revision. A cursor above zero and below the horizon, or inside the horizon's
+revision, gets `resync_required`, and the client rebuilds from zero.
 
 Describe each syncable table as a `baukit_sync::purge::TombstoneTable`. The selector binds the
 cutoff as `$1` and the batch limit as `$2`, returns `id`, `owner_id` and `revision`, and locks with

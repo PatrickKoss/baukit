@@ -1,5 +1,5 @@
 {
-  "description": "Pull-cursor verdicts and page pass horizons shared by baukit-sync (horizon.rs) and @baukit/sync-client (pull-pass.ts). Field names are the wire names.",
+  "description": "Pull-cursor verdicts and page pass horizons shared by baukit-sync (horizon.rs) and @baukit/sync-client (pull-pass.ts). Field names are the wire names. withinRevision marks a (revision, id) cursor with higher ids of its revision still to come; it defaults to false.",
   "cursors": [
     {
       "name": "cursor zero starts a pass at any horizon",
@@ -77,6 +77,70 @@
       "horizonRevision": 42,
       "passHorizonRevision": 42,
       "verdict": "negative"
+    },
+    {
+      "name": "cursor inside the horizon revision is stale",
+      "cursor": 42,
+      "withinRevision": true,
+      "horizonRevision": 42,
+      "passHorizonRevision": null,
+      "verdict": "resync_required"
+    },
+    {
+      "name": "cursor inside the first revision is stale at a horizon of one",
+      "cursor": 1,
+      "withinRevision": true,
+      "horizonRevision": 1,
+      "passHorizonRevision": null,
+      "verdict": "resync_required"
+    },
+    {
+      "name": "pass inside the horizon revision continues",
+      "cursor": 42,
+      "withinRevision": true,
+      "horizonRevision": 42,
+      "passHorizonRevision": 42,
+      "verdict": "accept"
+    },
+    {
+      "name": "pass at an older horizon restarts inside the horizon revision",
+      "cursor": 42,
+      "withinRevision": true,
+      "horizonRevision": 42,
+      "passHorizonRevision": 41,
+      "verdict": "resync_required"
+    },
+    {
+      "name": "cursor inside a revision above the horizon is incremental",
+      "cursor": 43,
+      "withinRevision": true,
+      "horizonRevision": 42,
+      "passHorizonRevision": null,
+      "verdict": "accept"
+    },
+    {
+      "name": "cursor inside a revision of an owner without a horizon is incremental",
+      "cursor": 7,
+      "withinRevision": true,
+      "horizonRevision": 0,
+      "passHorizonRevision": null,
+      "verdict": "accept"
+    },
+    {
+      "name": "cursor zero with an id starts a pass at any horizon",
+      "cursor": 0,
+      "withinRevision": true,
+      "horizonRevision": 42,
+      "passHorizonRevision": null,
+      "verdict": "accept"
+    },
+    {
+      "name": "negative cursor with an id is rejected",
+      "cursor": -1,
+      "withinRevision": true,
+      "horizonRevision": 42,
+      "passHorizonRevision": 42,
+      "verdict": "negative"
     }
   ],
   "pages": [
@@ -101,6 +165,27 @@
     {
       "name": "owner without a horizon has no pass",
       "nextRevision": 3,
+      "horizonRevision": 0,
+      "passHorizonRevision": null
+    },
+    {
+      "name": "next cursor inside the horizon revision keeps the pass",
+      "nextRevision": 42,
+      "withinRevision": true,
+      "horizonRevision": 42,
+      "passHorizonRevision": 42
+    },
+    {
+      "name": "next cursor inside a revision above the horizon ends the pass",
+      "nextRevision": 43,
+      "withinRevision": true,
+      "horizonRevision": 42,
+      "passHorizonRevision": null
+    },
+    {
+      "name": "next cursor inside a revision without a horizon has no pass",
+      "nextRevision": 3,
+      "withinRevision": true,
       "horizonRevision": 0,
       "passHorizonRevision": null
     }

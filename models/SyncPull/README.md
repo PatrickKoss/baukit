@@ -7,11 +7,11 @@ A paged sync pull for one owner against concurrent writers and tombstone purge. 
 | Model | Code |
 |---|---|
 | `counter`, writers commit in revision order | `sync_revisions` row, `baukit-sync/src/revision.rs` (`UPDATE ... RETURNING` holds the row lock until commit) |
-| `WriteSameRev` | one revision stamped on every row of a push (`baukit-sync/src/lib.rs` example, F-06) |
+| `WriteSameRev` | one revision stamped on every row of a push, all live or all tombstones (`baukit-sync/src/lib.rs` example, F-06) |
 | `WriteCross` | one transaction writing two tables with two revisions (F-07) |
 | `Purge` | `purge_tombstones` and `raise_horizons` (`baukit-sync/src/purge.rs`); it locks `sync_revisions` `FOR UPDATE`, so it waits for an open pull |
 | `Erase` | the product's account erasure (`PostgresProfileErasure` in the template); it locks the owner's `sync_revisions` row `FOR UPDATE`, deletes the rows and raises counter and horizon to one new revision |
-| `Begin` | `guard_pull_cursor` (`FOR KEY SHARE` plus `check_pull_cursor` in `horizon.rs`); resync on a cursor below the horizon |
+| `Begin` | `open_pull_window` (`FOR KEY SHARE` plus `check_pass_position` in `horizon.rs`); resync on a cursor below the horizon or inside its revision |
 | `ReadTable` | one `SELECT ... WHERE revision > $cursor ORDER BY revision LIMIT n` per table (`baukit-sync/README.md` pull example) |
 | `Finish` | commit, then the client stores the largest revision it saw |
 
@@ -104,7 +104,7 @@ so traces from one device and the golden traces check as before. `ReadTable` log
 | Event | Model action | Logged by | `args` | `state` |
 |---|---|---|---|---|
 | `WriteOne` | `WriteOne(row, live)` | `commit_write` (or `committed_write`) with one row, after the write transaction commits | `live`, `owner`, `row`, `table` | `counter` (the revision `next_revision` returned) |
-| `WriteSameRev` | `WriteSameRev(row1, row2)` | `committed_write` with two live rows, `row1 < row2` | `owner`, `row1`, `row2`, `table1`, `table2` | `counter` |
+| `WriteSameRev` | `WriteSameRev(row1, row2, TRUE)` | `committed_write` with two live rows, `row1 < row2` | `owner`, `row1`, `row2`, `table1`, `table2` | `counter` |
 | `Purge` | `Purge(row)` | `SyncTrace::purge_tombstones`, after each batch commits, once per removed tombstone in revision order; owners the trace never saw are skipped | `owner`, `row` | `horizon` on the owner's last line of the batch |
 | `Erase` | `Erase` | `SyncTrace::erased`, inside the account erasure's transaction after it locked the owner's `sync_revisions` row `FOR UPDATE`; owners the trace never saw are skipped | `owner` | `counter`, `horizon` (both the retired revision) |
 | `Begin` | `Begin` | `SyncTrace::open_pull_window`; `resync` is true when it returned `ResyncRequired` | `isolation` (`RC` or `RR`), `owner`, `resync` | `hi` (the window's `hi`) unless resync |
@@ -169,9 +169,23 @@ The model now has `quiet` (a `Quiesce` action stops writers and purges) and the 
 `Purge(1)` to horizon 3, `Quiesce`, then `Begin`, `ReadTable`, `Finish` from cursor `<<1, 2>>` loop back to
 the same state.
 
-The fix is the pass: a page whose next revision is below the horizon returns that horizon as
+The fix is the pass: a page whose next cursor is below the horizon returns that horizon as
 `horizonRevision` (`pass` in the model), and the client sends it back. The server accepts a cursor below the
 horizon only while that value equals the current horizon; a purge that moves the horizon still forces a
 restart. `SyncPull.cfg` passes the safety invariants and `ResyncCompletes`. `Finish` logs `pass` (-1 for
 none), and `tests/pull_window.rs` has `resync_over_several_pages_below_the_horizon_completes`, which fails
 its bound of 50 pulls without the field and matches the reference with it.
+
+### A purge inside a paged revision
+
+A tuple cursor can stop inside a revision. Until 0.46 the guard compared only the revisions, so a cursor at
+`(h, id)` counted as up to date at horizon `h`. The model could not show the fault, because `WriteSameRev`
+wrote live rows only, and its inductive invariant recorded that a tombstone never shared its revision.
+
+`WriteSameRev` now also writes two tombstones. With the old guard, `cursor[1] < horizon`, TLC violates
+`NoResurrection`: the client holds row 2 live, a push writes tombstones for rows 1 and 2 at one revision,
+a page of one row ends after the first tombstone, and the purge removes both and raises the horizon to that
+revision. The guard accepts the cursor, and the second row stays in the replica. `BelowHorizon` compares the
+whole key with `(horizon, MaxId)`, and `Finish` keeps `pass` by the same rule, so a rebuild whose page ends inside the
+horizon's revision goes on and `ResyncCompletes` holds. `tests/pull_window.rs` has
+`purge_inside_a_paged_revision_requires_a_resync` for the same run.

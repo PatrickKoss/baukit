@@ -138,15 +138,15 @@ WriteOne(r, live) ==
     /\ srv' = [srv EXCEPT ![r] = [rev |-> counter + 1, live |-> live]]
     /\ UNCHANGED horizon /\ Unchanged_puller
 
-\* The crate example: one revision stamped on every row of a push (F-06).
-WriteSameRev(r1, r2) ==
+\* One revision stamped on every row of a push (F-06): both live or both tombstones.
+WriteSameRev(r1, r2, live) ==
     /\ ~quiet
     /\ SameRevWrites
     /\ r1 < r2
     /\ counter < MaxRev
     /\ counter' = counter + 1
-    /\ srv' = [srv EXCEPT ![r1] = [rev |-> counter + 1, live |-> TRUE],
-                          ![r2] = [rev |-> counter + 1, live |-> TRUE]]
+    /\ srv' = [srv EXCEPT ![r1] = [rev |-> counter + 1, live |-> live],
+                          ![r2] = [rev |-> counter + 1, live |-> live]]
     /\ UNCHANGED horizon /\ Unchanged_puller
 
 \* One transaction writing two tables with two revisions (F-07).
@@ -191,11 +191,16 @@ Quiesce ==
     /\ quiet' = TRUE
     /\ UNCHANGED <<counter, srv, horizon, cursor, replica, pc, snap, hi, toRead, page, pass>>
 
+\* A key below the last key of the horizon's revision. Inside that revision the
+\* purge may have removed a tombstone with a higher row id.
+\* @type: (<<Int, Int>>) => Bool;
+BelowHorizon(key) == KeyLt(key, <<horizon, MaxId>>)
+
 (* A cursor above 0 and below the horizon is stale, unless it belongs to a
    resync pass that started at the current horizon (PassHorizon). A pass at an
    older horizon may have skipped a purged tombstone, so it is stale too. *)
 Stale ==
-    /\ cursor[1] > 0 /\ cursor[1] < horizon
+    /\ cursor[1] > 0 /\ BelowHorizon(cursor)
     /\ ~(PassHorizon /\ pass = horizon)
 
 (* Puller. open_pull_window runs first in the pull transaction. A stale cursor
@@ -298,14 +303,14 @@ Finish ==
                  /\ replica' = Apply(page)
             ELSE /\ replica' = Apply({p \in page : KeyLe(KeyOf(p), Cut)})
                  /\ cursor' = Cut
-    /\ pass' = IF cursor'[1] < horizon THEN pass ELSE NoPass
+    /\ pass' = IF BelowHorizon(cursor') THEN pass ELSE NoPass
     /\ pc' = "idle"
     /\ page' = {}
     /\ UNCHANGED <<counter, srv, horizon, snap, hi, toRead, quiet>>
 
 Next ==
     \/ \E r \in Rows, l \in BOOLEAN : WriteOne(r, l)
-    \/ \E r1, r2 \in Rows : WriteSameRev(r1, r2)
+    \/ \E r1, r2 \in Rows, l \in BOOLEAN : WriteSameRev(r1, r2, l)
     \/ \E r1, r2 \in Rows : WriteCross(r1, r2)
     \/ \E r \in Rows : Purge(r)
     \/ Erase
@@ -342,7 +347,7 @@ NoResurrection ==
 \* No purge raised the horizon above an open pull's start cursor, unless the
 \* pull belongs to a pass that started at the current horizon.
 HorizonSafety ==
-    pc = "reading" => (cursor[1] = 0 \/ cursor[1] >= horizon \/ (PassHorizon /\ pass = horizon))
+    pc = "reading" => (cursor[1] = 0 \/ ~BelowHorizon(cursor) \/ (PassHorizon /\ pass = horizon))
 
 
 (* Inductive invariant, checked by models/apalache.sh for any trace length at
@@ -363,7 +368,6 @@ CInit ==
 PageEntries == [row : Rows, ver : Ver, table : Tables]
 \* @type: (Int) => <<Int, Int>>;
 SrvKey(r) == <<srv[r].rev, r>>
-Tombstone(r) == srv[r].rev > 0 /\ ~srv[r].live
 
 TypeInv ==
     /\ TypeOK
@@ -389,17 +393,9 @@ ReplicaBehindCursor ==
 CursorRowsApplied ==
     \A r \in Rows : (srv[r].rev > 0 /\ KeyLe(SrvKey(r), cursor)) => replica[r] = srv[r]
 
-\* A tombstone's revision belongs to its row alone: only WriteOne writes one.
-TombstoneRevUnique ==
-    \A r, o \in Rows : (Tombstone(r) /\ o # r) => srv[o].rev # srv[r].rev
-
-\* A cursor at a tombstone's revision came from that row or from the head.
-CursorPastTombstone ==
-    \A r \in Rows : (Tombstone(r) /\ cursor[1] = srv[r].rev) => KeyLe(SrvKey(r), cursor)
-
 \* A row purged under a live client copy raised the horizon above the cursor.
 PurgedRowsRaiseHorizon ==
-    \A r \in Rows : (srv[r] = Absent /\ replica[r].live) => horizon > cursor[1]
+    \A r \in Rows : (srv[r] = Absent /\ replica[r].live) => BelowHorizon(cursor)
 
 \* In a pass at the current horizon, a live client row that the server has
 \* changed since was written after the pass began.
@@ -422,7 +418,6 @@ ReadingWindow ==
             /\ p.ver.rev > 0 /\ p.ver.rev <= hi
             /\ KeyLt(cursor, KeyOf(p))
             /\ srv[p.row] = p.ver \/ srv[p.row].rev > hi
-            /\ \A r \in Rows : (Tombstone(r) /\ srv[r].rev = p.ver.rev) => p.row = r
         /\ \A p1, p2 \in page : p1.row = p2.row => p1 = p2
         /\ \A t \in Tables : Cardinality(TableRows(t)) <= Limit
         /\ \A r \in Rows :
@@ -438,8 +433,6 @@ IndInv ==
     /\ Bounded
     /\ ReplicaBehindCursor
     /\ CursorRowsApplied
-    /\ TombstoneRevUnique
-    /\ CursorPastTombstone
     /\ PurgedRowsRaiseHorizon
     /\ PassRowsCurrent
     /\ IdleClean
@@ -455,8 +448,6 @@ IndInvWeakened ==
     /\ Bounded
     /\ ReplicaBehindCursor
     /\ CursorRowsApplied
-    /\ TombstoneRevUnique
-    /\ CursorPastTombstone
     /\ PurgedRowsRaiseHorizon
     /\ IdleClean
     /\ ReadingWindow

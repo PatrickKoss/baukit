@@ -442,9 +442,11 @@ on the next pull, and drop it on reset. The server accepts the cursor while the 
 still equals that value, so a product `TCursor` used with `fullResync` must carry it. Never copy
 the horizon of a `resync_required` answer into it: that skips the rebuild and keeps stale rows.
 
-`checkPassCursor` and `pagePassHorizon` are the same rules as `check_pass_cursor` and
-`page_pass_horizon` in `baukit_sync::horizon`; `fixtures/sync/pull-pass-v1.json` holds the vectors
-both test against.
+`checkPassCursor` and `pagePassHorizon` are the same rules as `check_pass_position` and
+`page_pass_horizon_at` in `baukit_sync::horizon`; `fixtures/sync/pull-pass-v1.json` holds the vectors
+both test against. A plain number means a cursor past every row of that revision. For a
+`(revision, id)` cursor pass `{ revision, withinRevision: true }`: at the horizon's own revision it is
+still below the horizon, because the purge may have removed a tombstone with a higher id.
 
 ### Tombstone-horizon migration
 

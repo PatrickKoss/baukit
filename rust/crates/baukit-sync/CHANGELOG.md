@@ -4,6 +4,11 @@ All notable changes to `baukit-sync` are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- A device no longer keeps rows whose deletion it missed. When a page ended between tombstones of one revision and the purge removed the rest, the cursor stood at the horizon's revision and counted as up to date. `open_pull_window` now answers it with `resync_required`, and `PullWindow::pass_horizon` carries a rebuild through such a page. The wire format is the same, and clients and servers of 0.46 and 0.47 work together.
+- New: `horizon::CursorPosition`, `check_pass_position`, `page_pass_horizon_at` and `PullCursor::position`. A product that calls `check_pass_cursor`, `check_pull_cursor` or `page_pass_horizon` itself with the revision of a `(revision, id)` cursor must move to these. With `open_pull_window` there is nothing to do.
+
 ## [0.46.0] - 2026-12-14
 
 - `purge::tombstone_purges` lists the purge of each synced table for the maintenance run.
