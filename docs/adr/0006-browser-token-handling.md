@@ -39,12 +39,12 @@ The product backend is a narrow backend-for-frontend for token issuance only. AP
   record, and a foreign key from `(ring, key_version)` keeps that key until no row uses it. Rotated and
   revoked rows drop their tokens.
 - Refresh locks the row, rotates it and runs in a detached task, so a dropped request cannot lose a
-  token the IdP already rotated. An old secret inside the successor's 10-second `GRACE_WINDOW` gets
-  the successor's grace access token and no new cookie. If the successor was never presented, the
-  old secret can rotate it once more for up to 5 minutes (`LOST_RESPONSE_CAP`). This recovers a
-  response lost after commit. Any other reuse revokes the family and the IdP refresh token. Logout
-  follows the same rule: a rotated secret past its grace ends nothing, unless it precedes a head that
-  was never presented and is at most 5 minutes old.
+  token the IdP already rotated. An old secret works while no newer secret
+  of the family got an access token. Inside the newest row's 10-second `GRACE_WINDOW` it gets that row's
+  grace access token and no new cookie. After it, the old secret rotates the newest row, for up to
+  5 minutes after its own replacement (`LOST_RESPONSE_CAP`). This recovers responses lost after commit,
+  also several in a row. Any other reuse revokes the family and the IdP refresh token. Logout follows the
+  same rule: a rotated secret that could not refresh ends nothing.
 - `exchange` and `refresh` pass two buckets behind the `BrowserSessionRateLimiter` port. They are
   `auth-session-ip` with 30 per minute and burst 10, and `auth-session-id` with 12 per minute and
   burst 4. Logout uses the IP bucket only. `StoreBrowserSessionRateLimiter` in `baukit-ratelimit`
@@ -109,3 +109,5 @@ API must share a registrable domain. A reload costs one refresh round trip.
   ciphertext per column.
 - 2026-11-27: amended to the code. The migration steps and implementation task list were removed.
 - 2026-12-13: logout also ends a family whose last refresh response was lost.
+- 2026-12-14: a replaced cookie recovers any number of lost responses in a row, until a newer cookie is
+  used or 5 minutes after its replacement.
