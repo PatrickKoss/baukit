@@ -455,6 +455,14 @@ class RunTests(RemoteGateCase):
             self.assertIn(argument, scope.split())
         self.assertEqual(list((builder / "units").glob("*.scope")), [])
 
+    def test_the_step_runs_in_the_slice_of_the_host(self):
+        self.hosts_file("builder", slice="compute.slice")
+        self.passing_run()
+        builder = self.root / "hosts/builder"
+        for scope in (builder / "units/log").read_text().splitlines():
+            self.assertIn("--slice=compute.slice", scope.split())
+        self.assertIn("rust-tests", self.ran(builder))
+
     def test_a_failure_there_fails_the_step(self):
         (self.root / "hosts/builder/fail").touch()
         output = self.failing_run()
@@ -539,6 +547,13 @@ class RunTests(RemoteGateCase):
         self.commit()
         self.assertIn("rust-tests runs here, no other host takes it", self.passing_run())
         self.assertIn("rust-tests", self.ran())
+        self.assertNotIn("rust-tests", self.ran(self.root / "hosts/builder"))
+
+    def test_the_step_runs_here_when_it_would_use_the_reserve_of_the_host(self):
+        self.hosts_file("builder", **{"reserve-gib": 1000000})
+        self.assertIn("rust-tests runs here, no other host takes it", self.passing_run())
+        log = (self.repository / "logs/web.log").read_text()
+        self.assertIn("the step may take 1 GiB and 1000000 GiB must stay free", log)
         self.assertNotIn("rust-tests", self.ran(self.root / "hosts/builder"))
 
     def test_the_step_runs_here_when_the_host_has_too_little_disk(self):
@@ -859,6 +874,28 @@ class HostFileTests(unittest.TestCase):
     def test_a_host_gets_its_defaults(self):
         (host,) = self.read('[[host]]\nssh = "gate@builder"\n')
         self.assertEqual((host.name, host.directory), ("gate@builder", remote.DEFAULT_DIRECTORY))
+        self.assertEqual((host.slice, host.reserve_gib), ("agents.slice", 0))
+
+    def test_a_host_names_its_slice_and_reserve(self):
+        (host,) = self.read('[[host]]\nssh = "a"\nslice = "big-compute.slice"\nreserve-gib = 8\n')
+        self.assertEqual((host.slice, host.reserve_gib), ("big-compute.slice", 8))
+
+    def test_a_slice_that_is_no_plain_name_is_refused(self):
+        for name in (
+            "",
+            "x",
+            "x.scope",
+            "-.slice",
+            "a--b.slice",
+            "../x.slice",
+            "a b.slice",
+            "a.slice\n",
+        ):
+            with (
+                self.subTest(name=name),
+                self.assertRaisesRegex(remote.RemoteError, "slice of a must be a plain name"),
+            ):
+                self.read(f'[[host]]\nssh = "a"\nslice = {json.dumps(name)}\n')
 
     def test_a_file_in_the_repository_is_refused(self):
         with self.assertRaisesRegex(remote.RemoteError, "lies in the repository"):
@@ -878,6 +915,10 @@ class HostFileTests(unittest.TestCase):
                 '[[host]]\nssh = "a"\nenvironment = { BAUKIT_FUZZ_SECONDS = "1" }\n',
                 "environment of a sets BAUKIT_FUZZ_SECONDS",
             ),
+            ('[[host]]\nssh = "a"\nslice = 1\n', "slice of a must be a plain name"),
+            ('[[host]]\nssh = "a"\nreserve-gib = -1\n', "reserve-gib of a must be"),
+            ('[[host]]\nssh = "a"\nreserve-gib = 1.5\n', "reserve-gib of a must be"),
+            ('[[host]]\nssh = "a"\nreserve-gib = false\n', "reserve-gib of a must be"),
             ('[[host]]\nssh = "a"\n[[host]]\nssh = "a"\n', "the same name"),
         ):
             with self.subTest(text=text), self.assertRaisesRegex(remote.RemoteError, message):
@@ -1021,7 +1062,7 @@ class LostGateTests(unittest.TestCase):
             (checkout / "step.sh").write_text("touch $HOME/started; exec sleep 20\n")
             request = {
                 "repository": "repository",
-                "host": {"path": [], "environment": {}},
+                "host": {"path": [], "environment": {}, "slice": "agents.slice"},
                 "script": ["sh", "step.sh"],
                 "memory_gib": 1,
                 "worker_memory_mb": 1024,
@@ -1078,7 +1119,7 @@ class ScopeTests(unittest.TestCase):
             checkout = root / "repository/checkout"
             checkout.mkdir(parents=True)
             (checkout / "step.sh").write_text(body)
-            host = {"path": [], "environment": {}}
+            host = {"path": [], "environment": {}, "slice": "agents.slice"}
             request = {
                 "repository": "repository",
                 "host": host,

@@ -36,7 +36,6 @@ from process_runner import run_process, start_process
 EVENT_PREFIX = "baukit-gate-remote: "
 REF_ROOT = "refs/baukit-gate"
 SHARD_VARIABLE = "BAUKIT_GATE_SHARD"
-SLICE = "agents.slice"
 KEPT_VARIABLES = ("HOME", "USER", "LOGNAME", "SHELL", "LANG", "PATH", "DBUS_SESSION_BUS_ADDRESS")
 REGULAR_FILE = "100"
 SECONDS_PER_DAY = 86_400
@@ -488,7 +487,7 @@ class StepRun:
             "--user",
             "--scope",
             "--quiet",
-            f"--slice={SLICE}",
+            f"--slice={self.request['host']['slice']}",
             f"--unit={self.unit}-{name}",
             f"--property=MemoryMax={self.request['memory_gib']}G",
             "--property=MemorySwapMax=0",
@@ -560,8 +559,10 @@ class StepRun:
 def refusal(request: dict, root: Path, env: dict[str, str], link: Link) -> str | None:
     """Why this host does not take the step although its locks are free."""
     free = available_gib()
-    if free < request["memory_gib"]:
-        return f"{free:.1f} GiB free, the step may take {request['memory_gib']}"
+    limit, reserve = request["memory_gib"], request["host"]["reserve_gib"]
+    if free < limit + reserve:
+        kept = f" and {reserve} GiB must stay free" if reserve else ""
+        return f"{free:.1f} GiB free, the step may take {limit} GiB{kept}"
     remove_abandoned_containers(root, env)
     return disk_shortage(root, request["disk_floor_gb"], env, link)
 
