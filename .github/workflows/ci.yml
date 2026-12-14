@@ -533,6 +533,8 @@ jobs:
           tool: cargo-nextest@0.9.140
       - run: scripts/ci-gate.sh --step cli-fmt
       - run: scripts/ci-gate.sh --step cli-clippy
+      - name: Allow unprivileged user namespaces for loopback network tests
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: scripts/ci-gate.sh --step cli-tests
       - run: scripts/ci-gate.sh --step cli-check
       - run: scripts/ci-gate.sh --step baukit-check
