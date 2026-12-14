@@ -223,7 +223,7 @@ or as part of each baukit upgrade.
 `scripts/repo-lint.sh` has one step per tool, and both profiles run them:
 
 - `workflow-lint`: actionlint and zizmor over `.github/workflows`, configured by `zizmor.yml`.
-- `secret-scan`: gitleaks over the git history, configured by `.gitleaks.toml`.
+- `secret-scan`: gitleaks over the history of the checked-out commit, configured by `.gitleaks.toml`.
 - `osv`: osv-scanner over the lockfiles, configured by `osv-scanner.toml`.
 - `deny`: cargo-deny with `backend/deny.toml`.
 
