@@ -75,13 +75,14 @@ async fn kill_after_commit(
             .map_err(|error| error.to_string())
     });
     let committed = loop {
+        let claim_ended = claim.is_finished();
         let held: Option<Uuid> = sqlx::query_scalar(
             "SELECT id FROM job_outbox WHERE locked_by = $1 AND status = 'running'",
         )
         .bind(worker)
         .fetch_optional(pool)
         .await?;
-        if held.is_some() || claim.is_finished() {
+        if held.is_some() || claim_ended {
             break held;
         }
         tokio::time::sleep(COMMIT_POLL).await;
