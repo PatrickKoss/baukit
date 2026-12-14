@@ -219,7 +219,20 @@ class DeployConfigTest(unittest.TestCase):
         self.assertEqual(product.check("--external-release"), (0, ""))
         status, stderr = product.check()
         self.assertEqual(status, 1)
-        self.assertIn("no overlay runs a container", stderr)
+        self.assertIn("deploy/gitops has no overlay", stderr)
+
+    def test_an_overlay_without_a_process_fails_beside_one_that_runs_some(self) -> None:
+        product = Product(self.directory)
+        production = product.root / "deploy/gitops/production"
+        production.mkdir()
+        (production / "kustomization.yaml").write_text("resources: [config.yaml]\n")
+        (production / "config.yaml").write_text(
+            "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: demo}\n"
+        )
+        status, stderr = product.check()
+        self.assertEqual(status, 1)
+        self.assertIn("deploy/gitops/production: renders no container", stderr)
+        self.assertNotIn("testing", stderr)
 
 
 if __name__ == "__main__":
