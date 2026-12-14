@@ -18,11 +18,23 @@ function storedRegistry(): string {
     .join('');
 }
 const mockAnalyticsReset = jest.fn();
-const mockOpenDatabase = jest.fn((name: string) => Promise.resolve({ name }));
+const mockDatabaseFiles = new Set<string>();
+const mockOpenDatabase = jest.fn((name: string) => {
+  mockDatabaseFiles.add(name);
+  return Promise.resolve({
+    name,
+    execAsync: () => Promise.resolve(),
+    closeAsync: () => Promise.resolve(),
+  });
+});
 const mockStoreInitialize = jest.fn(() => Promise.resolve());
 const mockStoreClose = jest.fn(() => Promise.resolve());
 const mockStoreConstructed = jest.fn();
-const mockDeleteDatabase = jest.fn<Promise<void>, [string]>().mockResolvedValue(undefined);
+const mockDeleteDatabase = jest.fn<Promise<void>, [string]>((name) =>
+  mockDatabaseFiles.delete(name)
+    ? Promise.resolve()
+    : Promise.reject(new Error(`Database ${name} not found`)),
+);
 
 jest.mock('expo-secure-store', () => ({
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'device-only',
@@ -56,6 +68,9 @@ jest.mock('expo-sqlite', () => ({
   deleteDatabaseAsync: (name: string) => mockDeleteDatabase(name),
 }));
 jest.mock('@baukit/data-contracts-expo-sqlite', () => ({
+  ...jest.requireActual<typeof import('@baukit/data-contracts-expo-sqlite')>(
+    '@baukit/data-contracts-expo-sqlite',
+  ),
   ExpoSqliteStore: class {
     public constructor(...parameters: unknown[]) {
       mockStoreConstructed(...parameters);
@@ -84,6 +99,7 @@ jest.mock('./consent', () => ({
     }),
 }));
 
+import { profileErasureMarker } from './erasure-marker';
 import {
   type AuthenticatedLocalData,
   AuthenticatedLocalDataProvider,
@@ -168,7 +184,7 @@ describe('authenticated local data', () => {
     expect(state.partition.subject).toBe('subject-open');
     expect(mockOpenDatabase).toHaveBeenCalledWith(`${state.partition.storeName}.db`);
     expect(mockStoreConstructed).toHaveBeenCalledWith(
-      { name: `${state.partition.storeName}.db` },
+      expect.objectContaining({ name: `${state.partition.storeName}.db` }),
       'product',
       { closeDatabase: true },
     );
@@ -265,6 +281,31 @@ describe('authenticated local data', () => {
     });
     const registry = storedRegistry();
     expect(registry).toContain('profile-delete-failed');
+  });
+
+  it('finishes an erasure that stopped after the database file was deleted', async () => {
+    const { result, rerender } = await renderReady('profile-repeated-delete');
+    const file = mockOpenDatabase.mock.lastCall?.[0] ?? '';
+    await rerender({ profileId: undefined, sessionExpiredReason: undefined });
+    await profileErasureMarker.mark('profile-repeated-delete');
+    mockForgetConsent.mockImplementationOnce(() => {
+      throw new Error('stopped');
+    });
+    await rerender({ profileId: 'profile-repeated-delete', sessionExpiredReason: undefined });
+    await waitFor(() => {
+      expect(result.current.state).toMatchObject({ reason: 'initialization-failed' });
+    });
+    expect(mockDatabaseFiles).not.toContain(file);
+
+    await rerender({ profileId: undefined, sessionExpiredReason: undefined });
+    await rerender({ profileId: 'profile-repeated-delete', sessionExpiredReason: undefined });
+
+    await waitFor(() => {
+      expect(result.current.state).toMatchObject({ reason: 'profile-erased', cleanup: 'complete' });
+    });
+    expect(mockDatabaseFiles).not.toContain(file);
+    expect(storedRegistry()).not.toContain('profile-repeated-delete');
+    await expect(profileErasureMarker.isMarked('profile-repeated-delete')).resolves.toBe(false);
   });
 
   it('does not repeat erasure when profile confirmation clears after the expiry reason', async () => {

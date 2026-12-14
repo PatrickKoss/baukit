@@ -16,7 +16,7 @@ import {
 } from '@baukit/data-contracts';
 import { type SessionPersistence, useSessionPersistence } from '@baukit/data-contracts/react';
 import type { SessionExpiredReason } from '@baukit/auth-native';
-import { ExpoSqliteStore } from '@baukit/data-contracts-expo-sqlite';
+import { deleteExpoSqliteDatabase, ExpoSqliteStore } from '@baukit/data-contracts-expo-sqlite';
 
 import type { Item } from './api';
 import { setApiSessionSubject } from './api-session';
@@ -42,7 +42,13 @@ const registry = new SecureStoreScopedPersistenceRegistryStore(
 );
 
 async function erasePartition({ subject, storeName }: OpenScopedPersistenceContext): Promise<void> {
-  await SQLite.deleteDatabaseAsync(`${storeName}.db`);
+  await deleteExpoSqliteDatabase(
+    {
+      openDatabase: (name) => SQLite.openDatabaseAsync(name),
+      deleteDatabase: (name) => SQLite.deleteDatabaseAsync(name),
+    },
+    `${storeName}.db`,
+  );
   (await loadAccountConsent()).forget(subject);
 }
 
