@@ -79,7 +79,9 @@ platform operators.
     connection that a person has started while you deploy must be started again.
 16. Copy `web/nginx/30-baukit-runtime.sh` and `web/nginx/default.conf` together, and remove a
     `location = /index.html` of your own, because nginx refuses two. To give `og:image` an absolute address, see
-    [Runtime values in the page](../guide/frontend.md#runtime-values-in-the-page).
+    [Runtime values in the page](../guide/frontend.md#runtime-values-in-the-page). If your sign-in popup starts
+    on a page of your app, name that page `/sign-in-popup.html`, set `POPUP_SIGN_IN` to `true` and drop your own
+    nginx location for it.
 
 ### Strict gate
 

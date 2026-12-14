@@ -24,6 +24,8 @@ describe('security headers per request', () => {
     '/callback?code=x',
     '/search?mystate=y&barcode=x',
     '/callback?next=state#state=y&code=x',
+    '/app/sign-in-popup.html',
+    '/search?q=/sign-in-popup.html',
   ])('lets %s keep the popups it opens', (requestUrl) => {
     expect(securityHeaders({ popupSignIn: true, requestUrl })).toEqual({
       ...SECURITY_HEADERS,
@@ -35,7 +37,9 @@ describe('security headers per request', () => {
     '/callback?code=x&state=y',
     '/callback?state=y&iss=z&code=x',
     '/?error=access_denied&state=y',
-  ])('sends no opener policy for the callback %s', (requestUrl) => {
+    '/sign-in-popup.html',
+    '/sign-in-popup.html?provider=x',
+  ])('sends no opener policy for the sign-in page %s', (requestUrl) => {
     expect(openerPolicy(requestUrl)).toBeUndefined();
     expect(securityHeaders({ popupSignIn: true, requestUrl })).toMatchObject({
       'Cross-Origin-Resource-Policy': 'same-origin',
