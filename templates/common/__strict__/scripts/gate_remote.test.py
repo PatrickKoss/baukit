@@ -593,6 +593,24 @@ class SecondRunTests(RemoteGateCase):
         self.passing_run("--no-cache")
         self.assertEqual((untracked.exists(), ignored.exists()), (False, True))
 
+    def test_git_locks_of_a_checkout_that_died_do_not_fail_the_next_one(self):
+        for name in ("index.lock", "HEAD.lock", "refs/remotes/origin/main.lock"):
+            lock = self.checkout / ".git" / name
+            lock.parent.mkdir(parents=True, exist_ok=True)
+            lock.touch()
+        self.assertIn("rust-tests passed on builder", self.passing_run("--no-cache"))
+
+    def test_a_run_that_died_leaves_no_damaged_file_for_the_next_one(self):
+        step = self.checkout / "rust-tests.sh"
+        before = step.stat()
+        step.write_text("#" * before.st_size)
+        os.utime(step, ns=(before.st_atime_ns, before.st_mtime_ns))
+        (self.checkout / ".git/index").write_bytes(b"")
+        (self.checkout.parent / "unfinished").touch()
+        output = self.passing_run("--no-cache")
+        self.assertRegex(output, r"rust-tests passed on builder in \d+ s; checked 9")
+        self.assertFalse((self.checkout.parent / "unfinished").exists())
+
     def test_the_containers_of_the_step_go(self):
         labels = {"com.docker.compose.project.working_dir": str(self.checkout)}
         left = {"service": {"Config": {"Labels": labels}, "Mounts": []}}

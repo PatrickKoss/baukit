@@ -48,6 +48,8 @@ KIB_PER_GIB = 1024 * 1024
 MB_PER_GIB = 1024
 LOST_EXIT = 1
 LOCK_FILE = "host.lock"
+UNFINISHED_FILE = "unfinished"
+CHECKOUT_LOCKS = ("index.lock", "HEAD.lock", "refs/remotes/origin/main.lock")
 NO_STORE_SUFFIX = ".no-store"
 TEST_LABEL = "dev.baukit.test"
 COMPOSE_PROJECT = "com.docker.compose.project"
@@ -114,6 +116,7 @@ class Repository:
     def __init__(self, directory: Path):
         self.directory = directory
         self.checkout = directory / "checkout"
+        self.unfinished = directory / UNFINISHED_FILE
 
     def git(self, *arguments: str, check: bool = True) -> str:
         command = ["git", "-C", str(self.checkout), *arguments]
@@ -123,7 +126,15 @@ class Repository:
         return result.stdout.strip()
 
     def check_out(self, run: str) -> None:
-        """Puts the gate's commit into the kept checkout; ignored files such as target/ stay."""
+        """Puts the gate's commit into the kept checkout; ignored files such as target/ stay. The
+        caller holds the lock of this host, so a lock of git is left from a program that died."""
+        git_directory = self.checkout / ".git"
+        for name in CHECKOUT_LOCKS:
+            (git_directory / name).unlink(missing_ok=True)
+        if self.unfinished.exists():
+            # Without its index git writes every file again instead of trusting sizes and times.
+            (git_directory / "index").unlink(missing_ok=True)
+        self.unfinished.touch()
         commits = f"{REF_ROOT}/{run}"
         self.git("checkout", "--quiet", "--force", "--detach", f"{commits}/head")
         self.git("clean", "--quiet", "-ffd")
@@ -132,6 +143,9 @@ class Repository:
             self.git("update-ref", "refs/remotes/origin/main", main)
         else:
             self.git("update-ref", "-d", "refs/remotes/origin/main")
+
+    def finish(self) -> None:
+        self.unfinished.unlink(missing_ok=True)
 
     def check_still_at(self, run: str) -> None:
         wanted = self.git("rev-parse", f"{REF_ROOT}/{run}/head")
@@ -431,7 +445,9 @@ def run(request: dict, root: Path, link: Link) -> int:
             return LOST_EXIT
         containers = Containers(step_run.repository.checkout, step_run.env)
         try:
-            return step_run.run(start["shard"])
+            code = step_run.run(start["shard"])
+            step_run.repository.finish()
+            return code
         finally:
             containers.remove()
 

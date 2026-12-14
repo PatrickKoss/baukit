@@ -6,6 +6,7 @@
 - `scripts/quality-gate.sh --help` prints the usage to stdout and exits 0. Copy the file.
 - Two machines whose host files name different locks no longer use one checkout on a build host at the same time. The host program always takes `host.lock` of its folder, then the `lock` of the host file. A step also fails when its checkout there moved to another commit. Copy `scripts/gate*.py`, and bump every machine that uses the host, because an older gate does not take `host.lock` when its host file sets `lock`.
 - The gate refuses a `[gate.remote.STEP]` whose `prepare` leaves out `web-install`, `web-build`, `mobile-install`, `images` or an Android step that STEP runs after, or names them in the wrong order. Before, the step read the files an earlier commit had left on the host and could pass on them. Add the named steps to `prepare`, or delete the key. Copy `scripts/gate.py`, `scripts/gate_remote.py` and `scripts/gate_remote.test.py`.
+- A build host that lost power during a checkout runs the next step again. Before, git's `index.lock` stayed and failed every later step of the product there. After a run that did not end, the host program also writes every tracked file again. Copy `scripts/gate_remote_host.py` and `scripts/gate_remote.test.py`.
 {% endif %}{% if context.web %}- `web/scripts/image-smoke.sh` removes its containers and image when it is stopped. Copy the file.
 {% endif %}
 ## [0.46.0] - 2026-12-14
