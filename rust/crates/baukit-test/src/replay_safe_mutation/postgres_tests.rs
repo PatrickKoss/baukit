@@ -276,11 +276,14 @@ impl ReplaySafeMutationAdapter for SqlReplayStore {
             .execute(&mut *transaction)
             .await?;
         let deleted = sqlx::query(
-            "DELETE FROM conformance_replays \
-             WHERE (owner_id, operation, key_digest) IN (\
+            "WITH batch AS MATERIALIZED (\
                  SELECT owner_id, operation, key_digest FROM conformance_replays \
                  WHERE expires_at < now() ORDER BY expires_at \
                  LIMIT $1 FOR UPDATE SKIP LOCKED\
+             ) \
+             DELETE FROM conformance_replays \
+             WHERE (owner_id, operation, key_digest) IN (\
+                 SELECT owner_id, operation, key_digest FROM batch\
              )",
         )
         .bind(i64::from(limit.get()))

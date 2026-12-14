@@ -719,3 +719,37 @@ async fn a_deferred_poll_invalidates_a_late_dead_token() -> Result<(), TestError
     );
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn batches_keep_their_limit_under_a_nested_loop() -> Result<(), TestError> {
+    let (container, pool) = fixture().await?;
+    let options = baukit_test::nested_loop_connect_options(container.connection_url())?;
+    let nested = PgPool::connect_with(options).await?;
+    let alice = owner(&pool).await?;
+    sqlx::query(
+        "INSERT INTO push_delivery_claims (owner_id, local_date, kind, claimed_at)
+         SELECT $1, DATE '2026-09-01' + day, 'reminder', now() FROM generate_series(0, 2) AS day",
+    )
+    .bind(alice)
+    .execute(&pool)
+    .await?;
+    for expected in [1, 1, 1, 0] {
+        assert_eq!(
+            purge_delivery_claims(&nested, date(28), PURGE_BATCH).await?,
+            expected
+        );
+    }
+
+    let store = PostgresPendingReceiptStore::new(nested);
+    let receipts = ["a", "b", "c"].map(|name| pending(alice, name, name, 0));
+    store.record(receipts.to_vec(), at(0)).await?;
+    for expected in ["a", "b", "c"] {
+        let taken = store.take_due(at(1), at(30), PURGE_BATCH).await?;
+        assert_eq!(ticket_ids(&taken), [expected]);
+    }
+    for expected in [1, 1, 1, 0] {
+        assert_eq!(store.purge(at(1), PURGE_BATCH).await?, expected);
+    }
+    Ok(())
+}

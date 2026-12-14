@@ -243,13 +243,14 @@ where
     E: PgExecutor<'e>,
 {
     let deleted = sqlx::query(
-        "DELETE FROM api_tokens WHERE id IN (
+        "WITH batch AS MATERIALIZED (
              SELECT id FROM api_tokens
              WHERE revoked_at < $1 OR expires_at < $1
              ORDER BY id
              LIMIT $2
              FOR UPDATE SKIP LOCKED
-         )",
+         )
+         DELETE FROM api_tokens WHERE id IN (SELECT id FROM batch)",
     )
     .bind(cutoff.to_sqlx())
     .bind(i64::from(limit.get()))

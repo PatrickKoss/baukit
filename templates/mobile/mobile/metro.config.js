@@ -1,8 +1,5 @@
 import path from 'node:path';
-import {
-  isolateVariantEnvironment,
-  variantCacheVersion,
-} from '@baukit/api-runtime/build-variant';
+import { isolateVariantEnvironment, variantCacheVersion } from '@baukit/api-runtime/build-variant';
 import metroConfig from 'expo/metro-config.js';
 
 import { assertQaBuildFlagFromShell } from './scripts/qa-build-flag.mjs';

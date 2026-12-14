@@ -382,12 +382,15 @@ where
     E: PgExecutor<'e>,
 {
     let deleted = sqlx::query(
-        "DELETE FROM push_delivery_claims WHERE (owner_id, local_date, kind) IN (
+        "WITH batch AS MATERIALIZED (
              SELECT owner_id, local_date, kind FROM push_delivery_claims
              WHERE local_date < $1
              ORDER BY local_date, owner_id, kind
              LIMIT $2
              FOR UPDATE SKIP LOCKED
+         )
+         DELETE FROM push_delivery_claims WHERE (owner_id, local_date, kind) IN (
+             SELECT owner_id, local_date, kind FROM batch
          )",
     )
     .bind(before.to_sqlx())
@@ -500,13 +503,15 @@ impl PostgresPendingReceiptStore {
         limit: NonZeroU32,
     ) -> Result<Vec<PendingReceipt>, PushStoreError> {
         let rows = sqlx::query(
-            "UPDATE push_pending_receipts SET due_at = $2 WHERE ticket_id IN (
+            "WITH batch AS MATERIALIZED (
                  SELECT ticket_id FROM push_pending_receipts
                  WHERE due_at <= $1
                  ORDER BY due_at, ticket_id
                  LIMIT $3
                  FOR UPDATE SKIP LOCKED
              )
+             UPDATE push_pending_receipts SET due_at = $2
+             WHERE ticket_id IN (SELECT ticket_id FROM batch)
              RETURNING ticket_id, owner_id, token, sent_at",
         )
         .bind(now.to_sqlx())
@@ -537,13 +542,14 @@ impl PostgresPendingReceiptStore {
         limit: NonZeroU32,
     ) -> Result<u64, PushStoreError> {
         let deleted = sqlx::query(
-            "DELETE FROM push_pending_receipts WHERE ticket_id IN (
+            "WITH batch AS MATERIALIZED (
                  SELECT ticket_id FROM push_pending_receipts
                  WHERE sent_at < $1
                  ORDER BY sent_at, ticket_id
                  LIMIT $2
                  FOR UPDATE SKIP LOCKED
-             )",
+             )
+             DELETE FROM push_pending_receipts WHERE ticket_id IN (SELECT ticket_id FROM batch)",
         )
         .bind(sent_before.to_sqlx())
         .bind(i64::from(limit.get()))

@@ -41,6 +41,6 @@ uuid.workspace = true
 [dev-dependencies]
 baukit-jobs = { path = "../baukit-jobs" }
 baukit-integrations = { path = ".", features = ["oauth-state", "postgres", "axum"] }
-baukit-test = { path = "../baukit-test" }
+baukit-test = { path = "../baukit-test", features = ["sqlx-postgres"] }
 proptest = "1.12.0"
 tokio = { workspace = true, features = ["test-util"] }

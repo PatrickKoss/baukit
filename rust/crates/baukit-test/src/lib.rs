@@ -226,8 +226,8 @@ pub use postgres::{
 };
 #[cfg(feature = "sqlx-postgres")]
 pub use postgres::{
-    ForeignKeyDeleteMismatch, audit_user_root_foreign_keys, start_postgres_with_migrations,
-    start_postgres_with_owner_migrations,
+    ForeignKeyDeleteMismatch, audit_user_root_foreign_keys, nested_loop_connect_options,
+    start_postgres_with_migrations, start_postgres_with_owner_migrations,
 };
 #[cfg(feature = "sqlx-postgres")]
 pub use postgres_database::{

@@ -76,5 +76,5 @@ spec:
                 exit 1
               fi
               printf '%s\n' "$answer"
-              printf '%s\n' "$answer" | grep -q 'prometheusrulevalidate.*denied the request' ||
+              printf '%s\n' "$answer" | grep -q 'rule 1, "e2e:invalid": could not parse expression' ||
                 { echo 'something other than the Prometheus operator rejected the rule' >&2; exit 1; }
