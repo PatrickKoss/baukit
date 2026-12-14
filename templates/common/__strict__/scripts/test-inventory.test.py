@@ -102,10 +102,10 @@ class InventoryTests(unittest.TestCase):
 
     def test_a_glob_that_the_runner_only_excludes_is_no_evidence(self) -> None:
         glob = "'src/**/*.test.ts'"
-        evidence = f'{{ file = "vitest.config.ts", within = "include", text = "{glob}" }}'
         self.write(
             "scripts/test-inventory.local.toml",
-            f'[[run]]\nstep = "unit"\nfiles = ["src/*.test.ts"]\nevidence = [{evidence}]\n',
+            '[[run]]\nstep = "unit"\nfiles = ["src/*.test.ts"]\n[[run.evidence]]\n'
+            f'file = "vitest.config.ts"\nwithin = "include"\ntext = "{glob}"\n',
         )
         self.write("src/a.test.ts")
         self.write("vitest.config.ts", f"include: [\n  'csp/*.ts',\n  {glob},\n],")
