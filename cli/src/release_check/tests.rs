@@ -411,3 +411,17 @@ fn a_named_overlay_is_checked_alone_and_has_to_exist() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn a_product_without_an_overlay_has_no_release_to_check() {
+    let error = Case {
+        overlays: Vec::new(),
+        ..Case::default()
+    }
+    .run(&labelled(Some(CHART_VERSION)))
+    .expect_err("no overlay");
+    assert!(
+        error.to_string().contains("there is no overlay"),
+        "{error:#}"
+    );
+}
