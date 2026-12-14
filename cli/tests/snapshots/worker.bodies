@@ -1793,7 +1793,10 @@ timeout_multiplier = 3.0
 # the unmutated run, which sets the timeout, with the tests of the mutated crate alone.
 additional_cargo_test_args = ["--workspace", "--run-ignored=all"]
 
-=== 96 backend/.config/nextest.toml
+=== 171 backend/.config/nextest.toml
+[profile.default]
+slow-timeout = { period = "60s", terminate-after = 15 }
+
 [[profile.default.overrides]]
 filter = 'test(/^(postgres_outage|conformance)::/)'
 priority = 50
@@ -2325,7 +2328,7 @@ mod tests {
     }
 }
 
-=== 1036 backend/crates/snapshot-app-bin/src/maintenance.rs
+=== 1111 backend/crates/snapshot-app-bin/src/maintenance.rs
 use baukit_core::maintenance::Purges;
 use baukit_ops::maintenance::Maintenance;
 use jiff::SignedDuration;
@@ -2355,7 +2358,10 @@ pub fn purges(pool: &PgPool) -> Purges {
             SYNCED_TABLES,
             TOMBSTONE_RETENTION,
         ))
-        .with_all(baukit_jobs::PostgresJobStore::new(pool.clone()).purges())
+        .with_all(
+            baukit_jobs::PostgresJobStore::new(pool.clone())
+                .purges(baukit_jobs::FINISHED_JOB_RETENTION),
+        )
 }
 
 === 3172 backend/crates/snapshot-app-bin/src/probe.rs
@@ -3463,13 +3469,59 @@ async fn status_from(local: &str, server: SocketAddr) -> Result<u16, Box<dyn Err
     Ok(status.parse()?)
 }
 
-=== 117 backend/tests/composed/mod.rs
+=== 136 backend/tests/composed/mod.rs
 mod client_telemetry;
 mod layer_coverage;
 mod limiter_socket;
+mod nul_character;
 mod operator_routes;
 mod router_proptest;
 mod support;
+
+=== 1458 backend/tests/composed/nul_character.rs
+use std::{error::Error, net::SocketAddr};
+
+use axum::http::{Method, StatusCode};
+
+use super::support::{self, Quota};
+
+#[tokio::test]
+async fn a_nul_character_in_the_url_is_a_documented_400() -> Result<(), Box<dyn Error>> {
+    let composed = support::compose(&Quota::GENEROUS)?;
+    let authorization = None;
+    let client: SocketAddr = "10.10.0.1:40000".parse()?;
+    for (method, url, authorization, status) in [
+        (
+            Method::GET,
+            "/items?note=a%00b",
+            authorization,
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            Method::GET,
+            "/items/a%00b",
+            authorization,
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let request = support::request(method, url, client, authorization, Vec::new())?;
+        let reply = support::send(&composed.api.router, request).await?;
+        assert_eq!(reply.status, status, "{url}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn refused_urls_count_against_the_rate_limit() -> Result<(), Box<dyn Error>> {
+    let composed = support::compose(&Quota::ONE)?;
+    let client: SocketAddr = "10.10.0.2:40000".parse()?;
+    for status in [StatusCode::BAD_REQUEST, StatusCode::TOO_MANY_REQUESTS] {
+        let request = support::request(Method::GET, "/items?note=a%00b", client, None, Vec::new())?;
+        let reply = support::send(&composed.api.router, request).await?;
+        assert_eq!(reply.status, status);
+    }
+    Ok(())
+}
 
 === 982 backend/tests/composed/operator_routes.rs
 use std::{
@@ -5965,13 +6017,14 @@ def main() -> None:
 if __name__ == "__main__":
     main()
 
-=== 2016 scripts/check-release.sh
+=== 2199 scripts/check-release.sh
 #!/usr/bin/env bash
 # Asks the registry for every image digest a deploy/gitops overlay pins, and fails when one is
 # missing or a product image was built with another Baukit version than the chart of the overlay.
 # Usage: scripts/check-release.sh [--overlay NAME] [--between-releases]
 # BAUKIT_ROOT names a Baukit checkout you reviewed. Without it the script keeps one per version in the
 # user cache, and runs it only when its commit is the one that published the crates in backend/Cargo.lock.
+# BAUKIT_REGISTRY_ADDRESS=HOST=ADDRESS looks up the images of HOST at another address, such as a tunnel.
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -6007,7 +6060,8 @@ export BAUKIT_TOOLS_DIR
 "$BAUKIT_ROOT/scripts/install-deploy-tools.sh" --only helm,kustomize >&2
 PATH="$BAUKIT_TOOLS_DIR/bin:$PATH" cargo run --quiet --locked \
   --manifest-path "$BAUKIT_ROOT/cli/Cargo.toml" --bin baukit -- \
-  release check --root "$repo_root" --baukit-root "$BAUKIT_ROOT" "$@"
+  release check --root "$repo_root" --baukit-root "$BAUKIT_ROOT" \
+  ${BAUKIT_REGISTRY_ADDRESS:+--registry-address "$BAUKIT_REGISTRY_ADDRESS"} "$@"
 
 === 3230 scripts/contract-breaking.test.py
 #!/usr/bin/env python3
