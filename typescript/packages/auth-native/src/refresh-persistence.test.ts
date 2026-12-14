@@ -91,4 +91,14 @@ describe('NativeOidcClient refresh persistence', () => {
     await expect(client.accessToken({ forceRefresh: true })).resolves.toBe('access-2');
     expect(tokenCalls).toEqual(['refresh-1', 'refresh-2']);
   });
+
+  it('stays signed out when the session is cleared while it loads', async () => {
+    const { client } = harness();
+    const loading = client.initialize();
+    await client.clearSession();
+
+    await expect(loading).resolves.toBeUndefined();
+    expect(client.session()).toBeUndefined();
+    await expect(client.accessToken()).resolves.toBeUndefined();
+  });
 });

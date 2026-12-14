@@ -168,6 +168,76 @@ it('uses WorkOS public-client PKCE, JSON exchange, refresh rotation and session 
 });
 
 describe('Clerk native local clearing', () => {
+  function heldToken() {
+    let answer: (value: string | null) => void = () => undefined;
+    const getToken = vi.fn<() => Promise<string | null>>().mockResolvedValue(token());
+    const client = new ClerkNativeClient();
+    client.bind({
+      subject: () => 'user_123',
+      getToken,
+      signIn: () => Promise.resolve(true),
+      signOut: () => Promise.resolve(),
+    });
+    const hold = () => {
+      getToken.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      );
+      return client.accessToken({ forceRefresh: true });
+    };
+    return {
+      client,
+      hold,
+      answer: (value: string | null) => {
+        answer(value);
+      },
+    };
+  }
+
+  it.each([
+    ['a sign-out', (client: ClerkNativeClient) => client.signOut()],
+    [
+      'an erasure',
+      (client: ClerkNativeClient) => client.clearSession({ reason: 'profile_erased' as const }),
+    ],
+  ])('drops a token that arrives after %s', async (_name, end) => {
+    const { client, hold, answer } = heldToken();
+    await client.initialize();
+    const late = hold();
+    await Promise.resolve();
+    await end(client);
+    const changes = vi.fn();
+    client.subscribe(changes);
+    answer(token('user_123', 600));
+
+    await expect(late).resolves.toBeUndefined();
+    expect(client.session()).toBeUndefined();
+    expect(changes).not.toHaveBeenCalled();
+  });
+
+  it.each([null, token('user_123', 600)])(
+    'keeps a new sign-in when the previous session answers late',
+    async (lateToken) => {
+      const { client, hold, answer } = heldToken();
+      await client.initialize();
+      const late = hold();
+      await Promise.resolve();
+      await client.signOut();
+      await client.signIn();
+      const signedIn = client.session();
+      const expired = vi.fn();
+      client.subscribeSessionExpired(expired);
+      answer(lateToken);
+
+      await expect(late).resolves.toBeUndefined();
+      expect(signedIn).toBeDefined();
+      expect(client.session()).toBe(signedIn);
+      expect(expired).not.toHaveBeenCalled();
+    },
+  );
+
   it.each([undefined, 'profile_erased'] as const)(
     'clears with reason %s and isolates expiry listeners',
     async (reason) => {

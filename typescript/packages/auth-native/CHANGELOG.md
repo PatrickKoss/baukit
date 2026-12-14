@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fix: `ClerkNativeClient` drops a token that arrives after a sign-out, an erasure or a new sign-in. Before, the
+  late token brought the session back. `accessToken` returns `undefined` to the caller that waited for it.
+- Fix: `NativeOidcClient` stays signed out when `clearSession` runs while the stored session loads.
+
 ## 0.46.0
 
 - `@baukit/auth-native/account` binds work to one account. `createAccountSession` returns a token only while

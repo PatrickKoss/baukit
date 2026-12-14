@@ -72,6 +72,7 @@ export class NativeOidcClient {
   private readonly listeners = new Set<SessionListener>();
   private readonly sessionExpiredListeners = new Set<SessionExpiredListener>();
   private currentSession: OidcSession | undefined;
+  private sessionChanges = 0;
   private initialized = false;
   private readonly initialization = retryableOnce(() => this.initializeOnce());
   private readonly metadata = retryableOnce(
@@ -289,11 +290,16 @@ export class NativeOidcClient {
   }
 
   private async initializeOnce(): Promise<OidcSession | undefined> {
+    const changesBefore = this.sessionChanges;
     let raw: string | null;
     try {
       raw = await this.environment.storage.get(this.sessionStorageKey);
     } catch {
       throw new OidcError('storage_failed');
+    }
+    if (this.sessionChanges !== changesBefore) {
+      this.initialized = true;
+      return this.currentSession;
     }
     const session = parseSession(raw);
     if (raw !== null && session === undefined) {
@@ -438,6 +444,7 @@ export class NativeOidcClient {
 
   private setCurrentSession(session: OidcSession | undefined): void {
     this.currentSession = session;
+    this.sessionChanges += 1;
     for (const listener of this.listeners) {
       try {
         listener(session);
