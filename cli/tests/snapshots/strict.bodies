@@ -6638,9 +6638,14 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   await main(process.argv.includes('--check'));
 }
 
-=== 2001 mobile/scripts/back-flow.test.mjs
+=== 3033 mobile/scripts/back-flow.test.mjs
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { backFlow } from './back-flow.mjs';
 
@@ -6699,6 +6704,25 @@ test('a step opens a link in the running app', () => {
 test('a table without rows and a step without an action are errors', () => {
   assert.throws(() => backFlow([]), /no rows/);
   assert.throws(() => backFlow([{ ...ROW, steps: [{ screen: '/items' }] }]), /"press" or "open"/);
+});
+
+test('the check fails until the flow matches the table', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'back-flow-'));
+  try {
+    const script = join(root, 'scripts/back-flow.mjs');
+    await mkdir(join(root, '.maestro'));
+    await cp(fileURLToPath(new URL('./back-flow.mjs', import.meta.url)), script);
+    await writeFile(join(root, '.maestro/navigation-back.json'), JSON.stringify([ROW]));
+    const run = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: 'utf8' });
+
+    const stale = run('--check');
+    assert.equal(stale.status, 1);
+    assert.match(stale.stderr, /navigation-back\.yaml does not match/);
+    assert.equal(run().status, 0);
+    assert.equal(run('--check').status, 0);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 === 3115 mobile/scripts/build-sw.mjs
@@ -11865,7 +11889,7 @@ class NoteTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 2709 scripts/test-inventory.toml
+=== 3095 scripts/test-inventory.toml
 # The template owns this file. Put entries of your own into scripts/test-inventory.local.toml.
 gate = ["scripts/quality-gate.sh", "scripts/quality-gate.local.sh"]
 
@@ -11891,7 +11915,7 @@ files = ["web/src/**/*.test.{ts,tsx}"]
 evidence = [
   "--dir web run test:coverage",
   { file = "web/package.json", text = '"test:coverage": "vitest run' },
-  { file = "web/vitest.config.ts", text = "'src/**/*.test.{ts,tsx}'" },
+  { file = "web/vitest.config.ts", within = "include", text = "'src/**/*.test.{ts,tsx}'" },
 ]
 
 [[run]]
@@ -11900,7 +11924,7 @@ files = ["web/csp/**/*.test.ts"]
 evidence = [
   "--dir web run test:coverage",
   { file = "web/package.json", text = '"test:coverage": "vitest run' },
-  { file = "web/vitest.config.ts", text = "'csp/**/*.test.ts'" },
+  { file = "web/vitest.config.ts", within = "include", text = "'csp/**/*.test.ts'" },
 ]
 
 [[run]]
@@ -11909,7 +11933,7 @@ files = ["web/e2e/explore/*.test.ts"]
 evidence = [
   "--dir web run test:coverage",
   { file = "web/package.json", text = '"test:coverage": "vitest run' },
-  { file = "web/vitest.config.ts", text = "'e2e/explore/*.test.ts'" },
+  { file = "web/vitest.config.ts", within = "include", text = "'e2e/explore/*.test.ts'" },
 ]
 
 [[run]]
@@ -11918,7 +11942,7 @@ files = ["web/e2e/stack/*.test.ts"]
 evidence = [
   "--dir web run test:coverage",
   { file = "web/package.json", text = '"test:coverage": "vitest run' },
-  { file = "web/vitest.config.ts", text = "'e2e/stack/*.test.ts'" },
+  { file = "web/vitest.config.ts", within = "include", text = "'e2e/stack/*.test.ts'" },
 ]
 
 [[run]]
@@ -11945,11 +11969,20 @@ evidence = [
 
 [[run]]
 step = "mobile-unit"
-files = ["mobile/src/**/*.test.{ts,tsx}"]
+files = ["mobile/src/**/*.test.ts"]
 evidence = [
   "--dir mobile run test:coverage",
   { file = "mobile/package.json", text = '"test:coverage": "jest' },
-  { file = "mobile/jest.config.cjs", text = "<rootDir>/src/**/*.test.ts" },
+  { file = "mobile/jest.config.cjs", within = "testMatch", text = "'<rootDir>/src/**/*.test.ts'" },
+]
+
+[[run]]
+step = "mobile-unit"
+files = ["mobile/src/**/*.test.tsx"]
+evidence = [
+  "--dir mobile run test:coverage",
+  { file = "mobile/package.json", text = '"test:coverage": "jest' },
+  { file = "mobile/jest.config.cjs", within = "testMatch", text = "'<rootDir>/src/**/*.test.tsx'" },
 ]
 
 [[run]]
