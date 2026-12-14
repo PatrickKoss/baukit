@@ -110,6 +110,7 @@ SSH_OPTIONS = (
     "ServerAliveInterval=15",
     "ServerAliveCountMax=4",
 )
+SETTING_PREFIX = "BAUKIT_"
 RUNNER_PREFIX = "BAUKIT_GATE_"
 # The gate's own variables that say what a step has to check.
 SCOPE_VARIABLES = (
@@ -320,6 +321,12 @@ def parse_host(entry: dict) -> Host:
         isinstance(slot, str) and slot.startswith(("/", "~/")) for slot in slots
     ):
         raise RemoteError(f"slots of {ssh} must be a list of absolute paths")
+    variables = {str(name): str(value) for name, value in entry.get("environment", {}).items()}
+    if unkeyed := sorted(name for name in variables if name.startswith(SETTING_PREFIX)):
+        raise RemoteError(
+            f"environment of {ssh} sets {', '.join(unkeyed)}, which can change what a step checks "
+            "without a trace in the result cache; name it in gate.remote.STEP.environment"
+        )
     return Host(
         str(entry.get("name", ssh)),
         ssh,
@@ -327,7 +334,7 @@ def parse_host(entry: dict) -> Host:
         str(entry.get("lock", "")),
         tuple(slots),
         tuple(map(str, entry.get("path", []))),
-        {str(name): str(value) for name, value in dict(entry.get("environment", {})).items()},
+        variables,
     )
 
 

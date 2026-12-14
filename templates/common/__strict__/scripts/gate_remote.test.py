@@ -874,6 +874,10 @@ class HostFileTests(unittest.TestCase):
             ('[[host]]\nssh = "a"\nuser = "b"\n', "unknown keys: user"),
             ('[[host]]\nssh = "a"\nslots = "/tmp/slot"\n', "list of absolute paths"),
             ('[[host]]\nssh = "a"\nslots = ["slot"]\n', "list of absolute paths"),
+            (
+                '[[host]]\nssh = "a"\nenvironment = { BAUKIT_FUZZ_SECONDS = "1" }\n',
+                "environment of a sets BAUKIT_FUZZ_SECONDS",
+            ),
             ('[[host]]\nssh = "a"\n[[host]]\nssh = "a"\n', "the same name"),
         ):
             with self.subTest(text=text), self.assertRaisesRegex(remote.RemoteError, message):

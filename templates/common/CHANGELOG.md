@@ -11,6 +11,7 @@
 - A Docker daemon that hangs on a build host no longer hangs the gate. Each Docker call there has 30 seconds and the cleanup 90. The lane log names a cleanup that failed, and the next step on that host tries it again, also for containers whose host program died with the machine. Copy `scripts/gate_remote.py`, `scripts/gate_remote_host.py` and `scripts/gate_remote.test.py`.
 - A build host with less free space than `[quality.disk]` asks for takes no step, and the step runs here. Before it refuses, it removes kept checkouts that no gate used for a day, the oldest first. Copy `scripts/gate.py` too.
 - `slots` in the host file names folders that programs on a build host create before a heavy run. A step takes one of them and runs here when all are taken. See `docs/gate-remote-hosts.md`.
+- The gate refuses a `BAUKIT_*` variable in the `environment` of a host and then runs every step here. It could change what a step checks, and the key of the result cache did not hold it. Move it to `environment` of `[gate.remote.STEP]` and set it on your machine.
 {% endif %}{% if context.web %}- `web/scripts/image-smoke.sh` removes its containers and image when it is stopped. Copy the file.
 {% endif %}
 ## [0.46.0] - 2026-12-14
