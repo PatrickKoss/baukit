@@ -6,7 +6,7 @@ const mockSecureStore = new Map<string, string>();
 function mockValidateSecureStoreKey(key: string): void {
   if (!/^[\w.-]+$/.test(key)) throw new Error('Invalid SecureStore key');
 }
-const REGISTRY_CHUNK = /\.local-data-registry\.v1\.(\d+)$/u;
+const REGISTRY_CHUNK = /\.local-data-registry\.v1\.[ab]\.(\d+)$/u;
 function storedRegistry(): string {
   return [...mockSecureStore.entries()]
     .flatMap(([key, value]) => {
@@ -164,7 +164,7 @@ describe('authenticated local data', () => {
     }
     const stored = storedRegistry();
     const count = [...mockSecureStore.entries()].find(([key]) => key.endsWith('.chunks'))?.[1];
-    expect(Number(count)).toBeGreaterThan(1);
+    expect(Number(count?.slice(2))).toBeGreaterThan(1);
     for (const subject of subjects) expect(stored).toContain(subject);
   });
 

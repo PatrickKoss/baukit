@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   PersistenceIdentityMismatchError,
   SecureStoreScopedPersistenceRegistryStore,
+  type SecureItemStore,
   WebStorageScopedPersistenceRegistryStore,
 } from './index.js';
 
@@ -19,8 +20,36 @@ function itemStorage() {
   };
 }
 
-function secureStorage() {
-  const items = new Map<string, string>();
+function chunkItems(prefix: string, text: string): [string, string][] {
+  return [text.slice(0, 500), text.slice(500, 1_000), text.slice(1_000)].map((chunk, index) => [
+    `${prefix}.${String(index)}`,
+    chunk,
+  ]);
+}
+
+function version046Items(text: string): Map<string, string> {
+  return new Map([...chunkItems(KEY, text), [`${KEY}.chunks`, '3']]);
+}
+
+/** Rejects the given storage call and every later one, as if the process had stopped there. */
+function crashAtCall(storage: SecureItemStore, step: number) {
+  let calls = 0;
+  const alive = <TResult>(call: () => Promise<TResult>): Promise<TResult> => {
+    calls += 1;
+    return calls >= step ? Promise.reject(new Error('crash')) : call();
+  };
+  return {
+    crashed: () => calls >= step,
+    storage: {
+      getItemAsync: (key: string) => alive(() => storage.getItemAsync(key)),
+      setItemAsync: (key: string, value: string) => alive(() => storage.setItemAsync(key, value)),
+      deleteItemAsync: (key: string) => alive(() => storage.deleteItemAsync(key)),
+    },
+  };
+}
+
+function secureStorage(stored: ReadonlyMap<string, string> = new Map()) {
+  const items = new Map(stored);
   return {
     items,
     getItemAsync: (key: string) => Promise.resolve(items.get(key) ?? null),
@@ -64,12 +93,12 @@ describe('SecureStoreScopedPersistenceRegistryStore', () => {
     await registry.write(long);
 
     await expect(registry.read()).resolves.toBe(long);
-    expect(storage.items.get(`${KEY}.0`)).toBe('a'.repeat(499));
-    expect(storage.items.get(`${KEY}.chunks`)).toBe('3');
+    expect(storage.items.get(`${KEY}.a.0`)).toBe('a'.repeat(499));
+    expect(storage.items.get(`${KEY}.chunks`)).toBe('a.3');
 
     await registry.write('short');
     await expect(registry.read()).resolves.toBe('short');
-    expect([...storage.items.keys()].sort()).toEqual([`${KEY}.0`, `${KEY}.chunks`]);
+    expect([...storage.items.keys()].sort()).toEqual([`${KEY}.b.0`, `${KEY}.chunks`]);
   });
 
   it('reads a registry stored as one item', async () => {
@@ -83,6 +112,42 @@ describe('SecureStoreScopedPersistenceRegistryStore', () => {
   it('rejects when a chunk is missing', async () => {
     const storage = secureStorage();
     storage.items.set(`${KEY}.chunks`, '1');
+    const registry = new SecureStoreScopedPersistenceRegistryStore(storage, KEY);
+
+    await expect(registry.read()).rejects.toThrow(PersistenceIdentityMismatchError);
+  });
+
+  const OLD = 'o'.repeat(1_200);
+
+  it.each([
+    ['0.46 chunks', version046Items(OLD)],
+    ['one item', new Map([[KEY, OLD]])],
+    ['a slot', new Map([...chunkItems(`${KEY}.a`, OLD), [`${KEY}.chunks`, 'a.3']])],
+  ])('survives a crash at every step of a write over %s', async (_format, stored) => {
+    for (const next of ['n'.repeat(2_200), 'short']) {
+      const outcomes = new Set<string>();
+      for (let step = 1; ; step += 1) {
+        const storage = secureStorage(stored);
+        const crashing = crashAtCall(storage, step);
+        const write = new SecureStoreScopedPersistenceRegistryStore(crashing.storage, KEY);
+        await write.write(next).catch(() => undefined);
+        const restarted = new SecureStoreScopedPersistenceRegistryStore(storage, KEY);
+
+        const read = await restarted.read();
+        expect([OLD, next]).toContain(read);
+        outcomes.add(read === OLD ? 'old' : 'new');
+
+        await restarted.write('after');
+        await expect(restarted.read()).resolves.toBe('after');
+        expect(storage.items.size).toBe(2);
+        if (!crashing.crashed()) break;
+      }
+      expect([...outcomes]).toEqual(['old', 'new']);
+    }
+  });
+
+  it('rejects a pointer it does not know', async () => {
+    const storage = secureStorage(new Map([[`${KEY}.chunks`, 'c.1']]));
     const registry = new SecureStoreScopedPersistenceRegistryStore(storage, KEY);
 
     await expect(registry.read()).rejects.toThrow(PersistenceIdentityMismatchError);
