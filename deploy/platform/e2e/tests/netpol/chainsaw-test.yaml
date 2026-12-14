@@ -200,4 +200,6 @@ spec:
               # BAUKIT_E2E_PROFILE=persistent skips rows whose namespace the cluster does not have, as SKIP lines.
               skip=""
               if [ "${BAUKIT_E2E_PROFILE:-}" = persistent ]; then skip=--skip-absent-namespaces; fi
+              # run.sh --three-nodes leaves out components without a part in this suite.
+              if [ "${BAUKIT_E2E_NODES:-1}" -gt 1 ]; then skip="--skip-absent-namespaces --across-nodes"; fi
               PYTHONDONTWRITEBYTECODE=1 python3 probe.py --matrix matrix.yaml $skip

@@ -50,16 +50,26 @@ spec:
         - script:
             content: |
               set -eu
+              dir=$(mktemp -d)
+              trap 'kill "${forward:-}" 2>/dev/null || true; rm -rf "$dir"' EXIT
               for component in admission-controller reports-controller; do
                 pod=$(kubectl -n kyverno get pods -l "app.kubernetes.io/component=$component" \
                   --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')
-                kubectl get --raw "/api/v1/namespaces/kyverno/pods/$pod:8000/proxy/metrics" |
-                  awk -v component="$component" '
+                kubectl -n kyverno port-forward "pod/$pod" :8000 >"$dir/$component.log" 2>&1 &
+                forward=$!
+                deadline=$(($(date +%s) + 30))
+                until port="$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$dir/$component.log")" && [ -n "$port" ]; do
+                  [ "$(date +%s)" -lt "$deadline" ] || { echo "port-forward to $pod never started" >&2; cat "$dir/$component.log" >&2; exit 1; }
+                  sleep 1
+                done
+                curl -fsS --max-time 30 "http://127.0.0.1:$port/metrics" >"$dir/metrics"
+                kill "$forward"
+                awk -v component="$component" '
                     $1 ~ /^go_memstats_buck_hash_sys_bytes/ { found = 1; bytes = $2 }
                     END {
                       printf "%s: heap profile table %d bytes\n", component, bytes
                       exit !(found && bytes < 1048576)
-                    }'
+                    }' "$dir/metrics"
               done
     - name: deny-and-admit
       try:

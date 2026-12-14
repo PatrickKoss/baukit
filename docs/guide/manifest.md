@@ -227,11 +227,14 @@ charged.
 | Key | Type | Default |
 | --- | --- | --- |
 | `release_only` | list of step names | `[]` |
+| `release_run_only` | list of step names from `release_only` | `[]` |
 
 Read by `scripts/gate.py`. The default full tier runs a listed step only when a path changed since
 the merge base with `origin/main` selects it through `[quality.affected]`, when a change forces the
-full gate, or when there is no merge base. `--tier release` runs it always. Doctor rejects a name the
-gate does not list, and the gate rejects a step whose mode is not `selected`.
+full gate, or when there is no merge base. `--tier release` runs it always. A step that
+`release_run_only` also lists runs in no other tier and not with `--affected`, whatever changed.
+Doctor rejects a name the gate does not list and a `release_run_only` name that `release_only` does
+not list, and the gate rejects a step whose mode is not `selected`.
 
 ### `[quality.affected]`
 

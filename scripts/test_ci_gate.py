@@ -17,6 +17,7 @@ CI_WORKFLOW = ROOT / ".github/workflows/ci.yml"
 # Deploy tool steps that run in a CI job of their own, named after the step.
 OWN_DEPLOY_JOBS = (
     "platform-e2e",
+    "platform-e2e-nodes",
     "kyverno-policies",
     "models-inductive",
     "cli-policy-tests",
@@ -380,6 +381,21 @@ class CiGateTests(unittest.TestCase):
             "steps.filter.outputs.platform }}",
             workflow_jobs()["native-changes"],
         )
+
+    def test_the_three_node_platform_test_runs_only_for_a_release(self):
+        step = {step.name: step for step in listed_steps()}["platform-e2e-nodes"]
+        self.assertEqual((step.lane, step.after, step.mode), ("platform-e2e-nodes", (), "selected"))
+        settings = tomllib.loads((ROOT / "scripts/ci-gate.toml").read_text())
+        self.assertIn("platform-e2e-nodes", settings["quality"]["tiers"]["release_run_only"])
+        body = workflow_jobs()["platform-e2e-nodes"]
+        self.assertIn("if: github.event_name == 'schedule'\n", body)
+
+    def test_the_three_node_platform_test_is_keyed_on_the_paths_platform_e2e_reads(self):
+        affected = tomllib.loads((ROOT / "scripts/ci-gate.toml").read_text())["quality"]["affected"]
+        for glob, tokens in affected.items():
+            if glob.startswith("deploy/"):
+                with self.subTest(glob=glob):
+                    self.assertEqual("platform-e2e" in tokens, "platform-e2e-nodes" in tokens)
 
     def test_platform_filter_matches_the_paths_that_select_platform_e2e(self):
         gate = load_gate()

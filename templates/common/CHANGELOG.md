@@ -12,6 +12,7 @@
 - A build host with less free space than `[quality.disk]` asks for takes no step, and the step runs here. Before it refuses, it removes kept checkouts that no gate used for a day, the oldest first. Copy `scripts/gate.py` too.
 - `slots` in the host file names folders that programs on a build host create before a heavy run. A step takes one of them and runs here when all are taken. See `docs/gate-remote-hosts.md`.
 - The gate refuses a `BAUKIT_*` variable in the `environment` of a host and then runs every step here. It could change what a step checks, and the key of the result cache did not hold it. Move it to `environment` of `[gate.remote.STEP]` and set it on your machine.
+- `[quality.tiers] release_run_only` in `baukit.toml` lists steps of `release_only` that no change brings into a full or an affected run. Copy `scripts/gate.py`, `scripts/gate.test.py` and `docs/quality-gate.md`.
 {% endif %}{% if context.web %}- `web/scripts/image-smoke.sh` removes its containers and image when it is stopped. Copy the file.
 {% endif %}{% if context.backend and not context.gitops.external_release %}- `scripts/check-release.sh` refuses a Baukit tag or a cached checkout whose commit is not the one that published the `baukit-core` crate in `backend/Cargo.lock`, so a moved tag runs nothing on the machine that releases. Copy it with the new `scripts/baukit-commit.py` and `scripts/release-dry-run.test.py`. A product with path dependencies sets `BAUKIT_ROOT` to a checkout you reviewed.
 {% endif %}

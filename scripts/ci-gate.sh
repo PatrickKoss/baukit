@@ -88,6 +88,7 @@ migrations migrations - selected -
 vectors vectors - selected -
 twin-diff vectors ts-check selected -
 platform-e2e platform-e2e - selected -
+platform-e2e-nodes platform-e2e-nodes - selected -
 release-diff release-diff - selected -
 STEPS
 }
@@ -229,6 +230,11 @@ step_platform_e2e() {
   scripts/install-deploy-tools.sh --only chainsaw,flux,helm,k3d,kubectl,kustomize,tla2tools
   ./deploy/platform/e2e/run.sh
   count junit "${BAUKIT_E2E_ARTIFACTS:-.ci-gate/platform-e2e}/chainsaw-report.xml"
+}
+step_platform_e2e_nodes() {
+  scripts/install-deploy-tools.sh --only chainsaw,flux,helm,k3d,kubectl,kustomize
+  ./deploy/platform/e2e/run.sh --three-nodes
+  count junit "${BAUKIT_E2E_ARTIFACTS:-.ci-gate/platform-e2e-nodes}/chainsaw-report.xml"
 }
 step_platform_images() {
   scripts/install-deploy-tools.sh --only kustomize,kubeconform,helm,flux,kyverno,trivy

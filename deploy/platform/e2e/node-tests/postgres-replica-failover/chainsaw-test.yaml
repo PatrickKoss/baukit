@@ -1,0 +1,182 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/kyverno/chainsaw/v0.2.15/.schemas/json/test-chainsaw-v1alpha1.json
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: postgres-replica-failover
+spec:
+  description: >-
+    A CNPG cluster in e2e-tenant runs a primary and a standby on two nodes and loses the primary pod.
+    CNPG promotes the standby on the other node, and a client Job pod that inserts a row every second
+    writes again through the same Service without restarting. A row that the standby had replayed
+    before the outage is still there, and the old primary comes back as a streaming standby.
+    Replication is asynchronous, so the suite makes no claim about rows written right before the
+    outage. tests/postgres-failover covers the cluster with one instance.
+  timeouts:
+    exec: 20m
+  steps:
+    - name: primary-delete
+      try:
+        - script:
+            timeout: 19m
+            content: |
+              set -eu
+              ns=e2e-tenant
+              name=e2e-replica-postgres
+              client=e2e-replica-client
+              as=system:serviceaccount:$ns:flux-reconciler
+              recovery_seconds=300
+              image="$(kubectl -n postgres get cluster postgres-cluster -o jsonpath='{.status.image}')"
+              [ -n "$image" ] || { printf 'postgres-cluster reports no image in its status\n' >&2; exit 1; }
+
+              ../../trace-fixture.sh database "$ns" "$name" 2
+              kubectl -n "$ns" --as="$as" apply -f - <<YAML
+              apiVersion: networking.k8s.io/v1
+              kind: NetworkPolicy
+              metadata:
+                name: $client
+              spec:
+                podSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: $client
+                policyTypes: [Egress]
+                egress:
+                  - to:
+                      - podSelector:
+                          matchLabels:
+                            cnpg.io/cluster: $name
+                    ports:
+                      - {protocol: TCP, port: 5432}
+              YAML
+
+              kubectl -n "$ns" apply -f - <<YAML
+              apiVersion: batch/v1
+              kind: Job
+              metadata:
+                name: $client
+                labels:
+                  app.kubernetes.io/name: $client
+                  app.kubernetes.io/part-of: e2e
+                  baukit.dev/process: probe
+              spec:
+                backoffLimit: 0
+                activeDeadlineSeconds: 600
+                ttlSecondsAfterFinished: 600
+                template:
+                  metadata:
+                    labels:
+                      app.kubernetes.io/name: $client
+                      baukit.dev/e2e-database: $name
+                  spec:
+                    restartPolicy: Never
+                    automountServiceAccountToken: false
+                    enableServiceLinks: false
+                    terminationGracePeriodSeconds: 0
+                    securityContext:
+                      runAsNonRoot: true
+                      runAsUser: 26
+                      runAsGroup: 26
+                      seccompProfile: {type: RuntimeDefault}
+                    containers:
+                      - name: psql
+                        image: $image
+                        command: [bash, -c]
+                        args:
+                          - |
+                            while :; do
+                              if out="\$(psql -XtAq -v ON_ERROR_STOP=1 -F ' ' -c 'set client_min_messages = warning; create table if not exists baukit_continuity_probe (id bigserial primary key, written_at timestamptz not null default clock_timestamp()); insert into baukit_continuity_probe default values returning id, extract(epoch from written_at)' 2>&1)"; then
+                                echo "\$(date +%T) ok \$out"
+                              else
+                                echo "\$(date +%T) fail: \$(printf %s "\$out" | head -c 200)"
+                              fi
+                              sleep 1
+                            done
+                        env:
+                          - {name: PGHOST, value: $name-rw}
+                          - {name: PGDATABASE, value: app}
+                          - {name: PGSSLMODE, value: require}
+                          - {name: PGCONNECT_TIMEOUT, value: "2"}
+                          - name: PGUSER
+                            valueFrom: {secretKeyRef: {name: $name-app, key: username}}
+                          - name: PGPASSWORD
+                            valueFrom: {secretKeyRef: {name: $name-app, key: password}}
+                        resources:
+                          requests: {cpu: 10m, memory: 32Mi, ephemeral-storage: 16Mi}
+                          limits: {cpu: 200m, memory: 128Mi, ephemeral-storage: 64Mi}
+                        securityContext:
+                          allowPrivilegeEscalation: false
+                          readOnlyRootFilesystem: true
+                          capabilities: {drop: [ALL]}
+              YAML
+
+              oks() { kubectl -n "$ns" logs job/"$client" 2>/dev/null | grep -c ' ok ' || true; }
+              deadline=$(($(date +%s) + 120))
+              until [ "$(oks)" -gt 0 ]; do
+                [ "$(date +%s)" -lt "$deadline" ] || { echo 'the client never reached the primary' >&2; kubectl -n "$ns" logs job/"$client" >&2 || true; exit 1; }
+                sleep 2
+              done
+
+              status() { kubectl -n "$ns" get cluster "$name" -o jsonpath="{.status.$1}"; }
+              node_of() { kubectl -n "$ns" get pod "$1" -o jsonpath='{.spec.nodeName}'; }
+              query() { kubectl -n "$ns" exec "$1" -c postgres -- psql -U postgres -d app -XtAq -c "$2"; }
+              wait_for_standby() {
+                deadline=$(($(date +%s) + recovery_seconds))
+                until [ "$(query "$1" "select count(*) from pg_stat_replication where state = 'streaming'" 2>/dev/null)" = 1 ] &&
+                  [ "$(status readyInstances)" = 2 ]; do
+                  [ "$(date +%s)" -lt "$deadline" ] || { echo "no standby streams from $1" >&2; exit 1; }
+                  sleep 2
+                done
+              }
+
+              primary="$(status currentPrimary)"
+              wait_for_standby "$primary"
+              standby="$(kubectl -n "$ns" get pods -l "cnpg.io/cluster=$name,cnpg.io/podRole=instance" -o name |
+                sed 's#^pod/##' | grep -vx "$primary")"
+              primary_node="$(node_of "$primary")"
+              standby_node="$(node_of "$standby")"
+              [ "$primary_node" != "$standby_node" ] || { echo "both instances run on $primary_node" >&2; exit 1; }
+              echo "primary $primary on $primary_node, standby $standby on $standby_node"
+
+              deadline=$(($(date +%s) + 60))
+              until replayed="$(query "$standby" 'select max(id) from baukit_continuity_probe')" && [ -n "$replayed" ]; do
+                [ "$(date +%s)" -lt "$deadline" ] || { echo "the standby $standby replayed no row of the client" >&2; exit 1; }
+                sleep 2
+              done
+
+              kubectl -n "$ns" delete pod "$primary" --wait=false
+              deadline=$(($(date +%s) + recovery_seconds))
+              until [ "$(status currentPrimary)" = "$standby" ]; do
+                [ "$(date +%s)" -lt "$deadline" ] || { echo "CNPG did not promote $standby" >&2; exit 1; }
+                sleep 2
+              done
+              [ "$(node_of "$standby")" = "$standby_node" ]
+              echo "CNPG promoted $standby on $standby_node"
+
+              settled=$(oks)
+              until [ "$(oks)" -gt "$settled" ]; do
+                [ "$(date +%s)" -lt "$deadline" ] || { echo 'the client did not write to the new primary' >&2; exit 1; }
+                sleep 2
+              done
+              [ "$(query "$standby" 'select pg_is_in_recovery()')" = f ]
+              kubectl -n "$ns" get pod -l batch.kubernetes.io/job-name="$client" -o jsonpath='{range .items[*]}{.status.phase} {.status.containerStatuses[0].restartCount}{"\n"}{end}' |
+                grep -qx 'Running 0' || { echo 'the client pod did not keep running' >&2; exit 1; }
+              [ "$(query "$standby" "select count(*) from baukit_continuity_probe where id = $replayed")" = 1 ] ||
+                { echo "row $replayed was on the standby before the outage and is gone" >&2; exit 1; }
+              echo "the client writes to $standby and row $replayed is still there"
+
+              wait_for_standby "$standby"
+              echo "$primary streams from $standby"
+      catch:
+        - script:
+            content: |
+              kubectl -n e2e-tenant get cluster,pods -o wide
+              kubectl -n e2e-tenant describe cluster e2e-replica-postgres | tail -40
+              kubectl -n e2e-tenant logs job/e2e-replica-client --tail=60
+              kubectl -n e2e-tenant logs e2e-replica-postgres-1 -c postgres --tail=60
+              kubectl -n e2e-tenant logs e2e-replica-postgres-2 -c postgres --tail=60
+      finally:
+        - script:
+            timeout: 6m
+            content: |
+              kubectl -n e2e-tenant delete job e2e-replica-client --ignore-not-found --wait=false --cascade=foreground
+              kubectl -n e2e-tenant delete networkpolicy e2e-replica-client e2e-replica-postgres --ignore-not-found
+              kubectl -n e2e-tenant delete cluster e2e-replica-postgres --ignore-not-found --wait=true --timeout=4m

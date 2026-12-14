@@ -65,11 +65,13 @@ selects only fuzz while an unmapped script still runs the full gate. A file matc
 docs_only` selects only the fast lane; keep markdown that a step reads (rustdoc, prettier,
 version coherence, Helm packaging) off that list.
 The gate has two tiers. The default full tier, run before a merge, leaves out the
-`[quality.tiers] release_only` steps of `scripts/ci-gate.toml`: platform-e2e, native-android,
+`[quality.tiers] release_only` steps of `scripts/ci-gate.toml`: platform-e2e, platform-e2e-nodes, native-android,
 expo-sqlite, expo-notifications, platform-images (the trivy scan), kani, verus and fuzz. It runs
 one of them only when a path changed since the merge base with `origin/main` selects it through
 `[quality.affected]`, when a change forces the full gate, or when there is no merge base. So a
-change under deploy/, the Android paths or the proof code already brings in its steps.
+change under deploy/, the Android paths or the proof code already brings in its steps. The
+`release_run_only` step platform-e2e-nodes is the exception: only `--tier release`, `--only` and
+`--step` run it.
 `--tier release` runs every step. Run it before a tag; passes from the result cache count, so after
 a green full run on the same commit it runs only what full skipped. `--plan` prints the tier and
 each skipped step with the reason. Hosted CI runs its jobs as before on pushes and pull requests, and
@@ -107,6 +109,7 @@ change:
 | Platform validation | `scripts/ci-gate.sh --step NAME` for `platform-validate`, `kyverno-policies`, `platform-images`, `observability-tests` and `observability-rules` (after touching deploy/; each step installs its pinned tools from `deploy/tools.toml` into `.tools/`) |
 | Release tier | `sh scripts/ci-gate.sh --tier release` (before a tag; adds the release-only steps a full run skipped) |
 | Platform e2e | `make platform-e2e` (after touching deploy/platform, deploy/chart or deploy/observability*; CI runs it when a changed path matches a `scripts/ci-gate.toml` shared path; needs Docker, with `BAUKIT_HEAVY_SLOT_DIR` set, leases a `docker-heavy` slot there, then takes a flock lock under `$XDG_CACHE_HOME/baukit`) |
+| Platform e2e on three nodes | `make platform-e2e-nodes` (after touching NetworkPolicies, admission webhooks or PostgreSQL failover; same needs as `make platform-e2e`, with its own cluster name and lock) |
 | Dexie real-browser conformance | `make ts-browser-test` |
 | Keycloak theme and device sign-in in a browser | `mise exec -- sh scripts/ci-gate.sh --step keycloak-browser` (after touching the Keycloak theme, its scripts or `auth-node`; needs Docker) |
 | Generated mobile Android compile | `make native-android-gate` (after touching mobile templates, CLI generation, or their native dependencies) |
