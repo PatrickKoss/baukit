@@ -1,5 +1,6 @@
--- Items are a syncable table (docs/syncable-tables.md). owner_id is the UUIDv5 the postgres
--- adapter derives from the owner key; sync_revisions holds each owner's revision counter.
+-- Items are a syncable table, see docs/guide/data-and-sync.md in baukit. owner_id is the
+-- UUIDv5 the postgres adapter derives from the owner key; sync_revisions holds each owner's
+-- revision counter.
 
 SET lock_timeout = '5s';
 SET statement_timeout = '1min';
