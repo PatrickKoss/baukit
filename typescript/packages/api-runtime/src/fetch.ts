@@ -201,7 +201,7 @@ async function handleResponse(
   state: AttemptState,
   response: Response,
 ): Promise<AttemptOutcome> {
-  const retryAfterMs = retryAfterDelayMs(response, context.retry, context.now());
+  const retryAfterMs = retryAfterDelayMs(response, context.now());
   if (retryAfterMs !== null) {
     const route = isServiceWide(response) ? undefined : routeOf(state);
     context.cooldown?.coolDown(originOf(state), retryAfterMs, route);

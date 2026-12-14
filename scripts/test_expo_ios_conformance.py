@@ -79,10 +79,18 @@ if ((${MAESTRO_DRIVER_STARTUP_TIMEOUT:-120000} < ${DRIVER_START_MILLISECONDS:-0}
 fi
 flow_log="$(sed -E 's/.*--debug-output ([^ ]+).*/\1/' <<< "$*")/.maestro/tests/2026-12-13_062758"
 mkdir -p "$flow_log"
-for ((tap = 0; tap < ${PROMPT_TAPS:-1}; tap++)); do
+runs="$(grep -c '^maestro ' "$EVENTS")"
+taps="${PROMPT_TAPS:-1}"
+((runs > ${DRIVER_DEATHS:-0})) || taps="${TAPS_BEFORE_DEATH:-0}"
+for ((tap = 0; tap < taps; tap++)); do
   echo "06:29:22.959 [ INFO] maestro.Maestro.screenshotBasedTap: Try tapping at (127, 529) using" \
     >> "$flow_log/maestro.log"
 done
+if ((runs <= ${DRIVER_DEATHS:-0})); then
+  echo "20:01:14.031 [ERROR] Device unreachable while processing deviceInfo command" \
+    >> "$flow_log/maestro.log"
+  exit 1
+fi
 case "$*" in
   *"ANSWER=Allow "*) start-app "$ALLOW_RESULT" ;;
   *"ANSWER=Don.t Allow "*) start-app "$DENY_RESULT" ;;
@@ -343,6 +351,35 @@ class NotificationsRunTest(ExpoIosTestCase):
 
         self.assertEqual(result.returncode, 1)
         self.assertIn("no tap on 'Allow'", result.stderr)
+        self.assert_stopped()
+
+    def maestro_runs(self, answer: str) -> int:
+        return self.events.read_text(encoding="utf-8").count(f"ANSWER={answer} ")
+
+    def test_a_driver_that_died_before_any_tap_gets_one_more_run(self) -> None:
+        result = self.run_app(DRIVER_DEATHS="1")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("driver died before a tap on 'Allow'", result.stderr)
+        self.assertEqual(self.maestro_runs("Allow"), 2)
+        self.assertEqual(self.maestro_runs("Don.t Allow"), 1)
+        self.assertRegex(
+            self.events.read_text(encoding="utf-8"),
+            r"(?s)ANSWER=Allow .*simctl erase TEST-UDID.*ANSWER=Allow ",
+        )
+
+    def test_a_driver_that_dies_again_fails_after_the_second_run(self) -> None:
+        result = self.run_app(DRIVER_DEATHS="9")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.maestro_runs("Allow"), 2)
+        self.assert_stopped()
+
+    def test_a_driver_that_died_after_a_tap_is_not_run_again(self) -> None:
+        result = self.run_app(DRIVER_DEATHS="1", TAPS_BEFORE_DEATH="1")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.maestro_runs("Allow"), 1)
         self.assert_stopped()
 
     def test_a_maestro_driver_that_starts_after_five_minutes_is_awaited(self) -> None:

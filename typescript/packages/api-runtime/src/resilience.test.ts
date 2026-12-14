@@ -294,15 +294,14 @@ describe('Retry-After', () => {
     expect(delays).toEqual([3_000]);
   });
 
-  it('accepts an HTTP date and clamps to maxRetryAfterMs', async () => {
+  it('accepts an HTTP date and holds the route for a wait above maxRetryAfterMs', async () => {
     const clock = manualClock();
     const delays: number[] = [];
     const inTwoSeconds = new Date(START + 2_000).toUTCString();
     const inAnHour = new Date(START + 3_600_000).toUTCString();
     const mock = new MockFetch()
       .enqueue(new Response(null, { status: 503, headers: { 'retry-after': inTwoSeconds } }))
-      .enqueue(new Response(null, { status: 429, headers: { 'retry-after': inAnHour } }))
-      .enqueueJson({ ok: true });
+      .enqueue(new Response(null, { status: 429, headers: { 'retry-after': inAnHour } }));
     const apiFetch = createApiFetch({
       ...baseOptions,
       fetch: mock.fetch,
@@ -310,8 +309,9 @@ describe('Retry-After', () => {
       retry: { ...clockedRetry(clock, delays), maxRetryAfterMs: 10_000 },
     });
 
-    await expect(apiFetch('/limited')).resolves.toHaveProperty('status', 200);
-    expect(delays).toEqual([2_000, 10_000]);
+    await expect(apiFetch('/limited')).rejects.toMatchObject({ status: 429 });
+    await expect(apiFetch('/limited')).rejects.toMatchObject({ retryAt: START + 3_600_000 });
+    expect(delays).toEqual([2_000]);
   });
 
   it('does not retry an unkeyed POST but still starts the route cooldown', async () => {

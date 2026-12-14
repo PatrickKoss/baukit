@@ -83,20 +83,15 @@ export function shouldRetryMethod(request: Request, retry: NormalizedRetryOption
 }
 
 /**
- * Returns the clamped `Retry-After` delay of a `429` or `503`, or null when the response has none.
+ * Returns the whole `Retry-After` delay of a `429` or `503`, or null when the response has none.
  *
  * Accepts delay-seconds and HTTP dates; a date in the past yields 0.
  */
-export function retryAfterDelayMs(
-  response: Response,
-  retry: NormalizedRetryOptions,
-  now: number,
-): number | null {
+export function retryAfterDelayMs(response: Response, now: number): number | null {
   if (!RETRY_AFTER_STATUSES.has(response.status)) {
     return null;
   }
-  const delayMs = parseRetryAfterMs(response.headers.get('retry-after'), now);
-  return delayMs === null ? null : Math.min(delayMs, retry.maxRetryAfterMs);
+  return parseRetryAfterMs(response.headers.get('retry-after'), now);
 }
 
 function parseRetryAfterMs(value: string | null, now: number): number | null {
@@ -108,7 +103,11 @@ function parseRetryAfterMs(value: string | null, now: number): number | null {
   return Number.isNaN(date) ? null : Math.max(0, date - now);
 }
 
-/** Retries a `Retry-After` response, or a 502/503/504 without one, for retryable requests. */
+/**
+ * Retries a `Retry-After` response, or a 502/503/504 without one, for retryable requests. A
+ * `Retry-After` above `maxRetryAfterMs` is never retried: the request would wait too long, and asking
+ * sooner ignores the server.
+ */
 export function shouldRetryResponse(
   request: Request,
   response: { readonly status: number; readonly retryAfterMs: number | null },
@@ -118,7 +117,9 @@ export function shouldRetryResponse(
   return (
     retries < retry.maxRetries &&
     shouldRetryMethod(request, retry) &&
-    (response.retryAfterMs !== null || RETRYABLE_STATUSES.has(response.status))
+    (response.retryAfterMs === null
+      ? RETRYABLE_STATUSES.has(response.status)
+      : response.retryAfterMs <= retry.maxRetryAfterMs)
   );
 }
 

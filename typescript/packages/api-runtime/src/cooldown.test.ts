@@ -62,12 +62,17 @@ describe('OriginCooldown', () => {
     expect(cooldown.blockedUntil(ORIGIN)).toBe(27_000);
   });
 
-  it('caps a Retry-After hold', () => {
-    const cooldown = new OriginCooldown({ maxCooldownMs: 5_000 }, () => 0);
+  it('caps a Retry-After hold with its own limit', () => {
+    const cooldown = new OriginCooldown(
+      { maxCooldownMs: 5_000, maxRetryAfterHoldMs: 60_000 },
+      () => 0,
+    );
 
-    cooldown.coolDown(ORIGIN, 60_000);
+    cooldown.coolDown(ORIGIN, 20_000);
+    expect(cooldown.blockedUntil(ORIGIN)).toBe(20_000);
 
-    expect(cooldown.blockedUntil(ORIGIN)).toBe(5_000);
+    cooldown.coolDown(ORIGIN, 90_000);
+    expect(cooldown.blockedUntil(ORIGIN)).toBe(60_000);
   });
 
   it('ignores network failures while the browser is offline', () => {

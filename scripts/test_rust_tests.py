@@ -6,6 +6,7 @@ import signal
 import subprocess
 import tempfile
 import time
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -58,6 +59,32 @@ def pinned_nextest() -> str:
     match = re.search(r'^"cargo:cargo-nextest" = "([^"]+)"$', mise, re.M)
     assert match
     return match.group(1)
+
+
+def seconds_until_a_test_ends(config: str, profile: str) -> int:
+    limit = tomllib.loads(config)["profile"][profile]["slow-timeout"]
+    return int(limit["period"].removesuffix("s")) * limit["terminate-after"]
+
+
+class NextestLimitTests(unittest.TestCase):
+    def test_a_hung_test_ends_but_a_test_that_pulls_its_image_does_not(self):
+        fixture = (ROOT / "rust/crates/baukit-test/src/container_start.rs").read_text(
+            encoding="utf-8"
+        )
+        pull, create = (
+            int(re.search(rf"{name}: Duration = Duration::from_secs\((\d+)\)", fixture)[1])
+            for name in ("IMAGE_PULL_TIMEOUT", "CONTAINER_CREATE_TIMEOUT")
+        )
+        template = ROOT / "templates/backend/backend/.config/nextest.toml.jinja"
+        product = re.sub(r"\{%.*?%\}", "", template.read_text(encoding="utf-8"))
+        configs = [
+            ((ROOT / "rust/.config/nextest.toml").read_text(encoding="utf-8"), "gate"),
+            ((ROOT / "cli/.config/nextest.toml").read_text(encoding="utf-8"), "gate"),
+            (product, "default"),
+        ]
+        for config, profile in configs:
+            with self.subTest(profile=profile, config=config):
+                self.assertGreater(seconds_until_a_test_ends(config, profile), pull + create)
 
 
 class RustTestsScriptTests(unittest.TestCase):

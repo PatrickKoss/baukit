@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+{% if context.backend %}- nextest ends a backend test after 15 minutes and reports it as a timeout. Before, a test that hung held the gate forever. The slowest test measured in a full gate took 78 seconds, and an image pull on a cold host may take 10 minutes. Copy `[profile.default]` from `backend/.config/nextest.toml`.
+{% endif %}{% if context.mobile %}- `mobile/src/navigation-shell.test.tsx` no longer loads the real `expo-router` inside its first test. That took 4.5 of Jest's 5 seconds and failed on a busy runner. Copy the file. If your own tests call `jest.requireActual` for a large package in `beforeEach` or in a test, move it into the `jest.mock` factory or a stub.
+{% if context.auth_enabled %}- `useServerProfile` in `mobile/src/server-profile.ts` reads the profile again by itself after a 429, 502, 503, 504 or network failure. The waits grow from 1 to 30 seconds and never end before the server's `Retry-After`. Before, the user had to tap "Try again". Copy the file with its test.
+{% endif %}{% endif %}
 ## [0.47.1] - 2026-12-14
 
 {% if context.backend and context.auth_enabled %}- `backend/tests/postgres_outage.rs` calls a signed-in route while PostgreSQL is stopped and expects the `503` for the whole API. Copy it. It needs `baukit-erasure` 0.47.1, because older ones answered `500` there.

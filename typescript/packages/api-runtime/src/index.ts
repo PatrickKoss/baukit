@@ -98,7 +98,10 @@ export interface RetryOptions {
   readonly baseDelayMs?: number;
   /** Maximum backoff ceiling in milliseconds. Defaults to 2,000. */
   readonly maxDelayMs?: number;
-  /** Upper bound for a honoured `Retry-After` delay in milliseconds. Defaults to 30,000. */
+  /**
+   * Longest `Retry-After` in milliseconds that one request waits for before it retries. With a longer
+   * one it fails at once, and the cooldown holds the route for the whole time. Defaults to 30,000.
+   */
   readonly maxRetryAfterMs?: number;
   /** Methods eligible for retries. Defaults to GET and HEAD. */
   readonly methods?: readonly RetryableMethod[];
