@@ -685,7 +685,16 @@ class ShardTests(RemoteGateCase):
 
 
 class SettingsTests(unittest.TestCase):
-    STEPS = ("install", "unit", "images", "lint")
+    STEPS = {
+        "install": (),
+        "unit": ("install",),
+        "images": (),
+        "lint": (),
+        "web-install": (),
+        "web-build": ("web-install", "lint"),
+        "playwright": ("web-build",),
+        "webkit-repeats": ("playwright",),
+    }
 
     def error(self, table):
         settings = {"gate": {"remote": table}}
@@ -713,6 +722,20 @@ class SettingsTests(unittest.TestCase):
         ):
             with self.subTest(table=table):
                 self.assertIn(message, self.error(table) or "accepted")
+
+    def test_prepare_names_every_step_whose_files_the_step_reads(self):
+        for step, prepare, missing in (
+            ("playwright", [], "must run web-install, web-build before playwright"),
+            ("webkit-repeats", ["web-install"], "must run web-build before webkit-repeats"),
+            ("playwright", ["web-build"], "must run web-install before web-build"),
+            ("playwright", ["web-build", "web-install"], "must run web-install before web-build"),
+        ):
+            with self.subTest(step=step, prepare=prepare):
+                error = self.error({step: {"memory-gib": 8, "prepare": prepare}})
+                self.assertIn(missing, error or "accepted")
+        for table in ({}, {"prepare": ["web-install", "web-build"]}):
+            with self.subTest(table=table):
+                self.assertIsNone(self.error({"webkit-repeats": {"memory-gib": 8, **table}}))
 
 
 class HostFileTests(unittest.TestCase):

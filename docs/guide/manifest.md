@@ -323,7 +323,7 @@ when a host file outside the repository lists a host.
 | --- | --- | --- | --- |
 | `memory-gib` | integer | required | The strict gate. Memory limit of the step on the other host. |
 | `shards` | integer | `1` | The strict gate. Hosts the step may spread over. |
-| `prepare` | list of step names | the steps STEP starts after | The strict gate. Steps that run on the host first. |
+| `prepare` | list of step names | the steps STEP starts after | The strict gate. Steps that run on the host first. A list without an install or build step that STEP starts after is refused. |
 | `environment` | list of variable names | `[]` | The strict gate. Variables that go along. Names of secrets are refused. |
 
 ### `[gate.worker-caps]`

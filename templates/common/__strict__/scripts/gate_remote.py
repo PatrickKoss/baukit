@@ -164,6 +164,16 @@ class Run:
     refs: dict[str, str]
 
 
+def earlier_steps(step: str, after: Mapping[str, tuple[str, ...]]) -> list[str]:
+    """Every step that has to end before this one starts, in an order that works."""
+    found: list[str] = []
+    for earlier in after.get(step, ()):
+        found.extend(
+            name for name in [*earlier_steps(earlier, after), earlier] if name not in found
+        )
+    return found
+
+
 @dataclass(frozen=True)
 class GateFacts:
     """What this gate run knows and a host needs. `after` maps each step to those it runs after."""
@@ -178,16 +188,7 @@ class GateFacts:
         """The steps a host runs for this one, which comes last."""
         if step.prepare is not None:
             return [*step.prepare, step.name]
-        found: list[str] = []
-
-        def visit(name: str) -> None:
-            for earlier in self.after.get(name, ()):
-                visit(earlier)
-            if name not in found:
-                found.append(name)
-
-        visit(step.name)
-        return found
+        return [*earlier_steps(step.name, self.after), step.name]
 
 
 @dataclass(frozen=True)
@@ -223,16 +224,37 @@ def environment_error(key: str, table: dict) -> str | None:
     return None
 
 
-def prepare_error(key: str, table: dict, steps: Collection[str]) -> str | None:
-    prepare = table.get("prepare", [])
-    if not isinstance(prepare, list) or not all(isinstance(step, str) for step in prepare):
-        return f"gate: {key}.prepare must be a list of step names"
-    if unknown := sorted(set(prepare) - set(steps)):
-        return f"gate: {key}.prepare names unknown steps: {', '.join(unknown)}"
+def stale_files_error(
+    key: str, step: str, prepare: list[str], after: Mapping[str, tuple[str, ...]]
+) -> str | None:
+    """The kept checkout still holds the files of an earlier commit, so a step that reads the files
+    of another one needs it to run there first."""
+    for position, name in enumerate([*prepare, step]):
+        needed = [earlier for earlier in earlier_steps(name, after) if earlier in LOCAL_STEPS]
+        if missing := [earlier for earlier in needed if earlier not in prepare[:position]]:
+            return (
+                f"gate: {key}.prepare must run {', '.join(missing)} before {name}, which reads "
+                "its files; otherwise it finds those of an earlier commit"
+            )
     return None
 
 
-def step_error(name: str, table: object, steps: Collection[str]) -> str | None:
+def prepare_error(
+    step: str, key: str, table: dict, after: Mapping[str, tuple[str, ...]]
+) -> str | None:
+    if "prepare" not in table:
+        return None
+    prepare = table["prepare"]
+    if not isinstance(prepare, list) or not all(isinstance(step, str) for step in prepare):
+        return f"gate: {key}.prepare must be a list of step names"
+    if unknown := sorted(set(prepare) - set(after)):
+        return f"gate: {key}.prepare names unknown steps: {', '.join(unknown)}"
+    return stale_files_error(key, step, prepare, after)
+
+
+def step_error(
+    name: str, table: object, after: Mapping[str, tuple[str, ...]]
+) -> str | None:
     key = f"gate.remote.{name}"
     if not isinstance(table, dict):
         return f"gate: {key} must be a table"
@@ -242,23 +264,23 @@ def step_error(name: str, table: object, steps: Collection[str]) -> str | None:
         return f"gate: {key}.memory-gib must be a positive integer, the step's memory limit"
     if not positive(table.get("shards", 1)):
         return f"gate: {key}.shards must be a positive integer"
-    return environment_error(key, table) or prepare_error(key, table, steps)
+    return environment_error(key, table) or prepare_error(name, key, table, after)
 
 
 def remote_error(
-    settings: Mapping, steps: Collection[str], light_steps: Collection[str]
+    settings: Mapping, after: Mapping[str, tuple[str, ...]], light_steps: Collection[str]
 ) -> str | None:
-    """Why `[gate.remote]` is wrong."""
+    """Why `[gate.remote]` is wrong. `after` maps each step to those it runs after."""
     table = remote_table(settings)
     if not isinstance(table, dict):
         return "gate: gate.remote must be a table of step names"
-    if unknown := sorted(set(table) - set(steps)):
+    if unknown := sorted(set(table) - set(after)):
         return f"gate: gate.remote names unknown steps: {', '.join(unknown)}"
     if local := sorted(set(table) & LOCAL_STEPS):
         return f"gate: gate.remote names steps that this host needs itself: {', '.join(local)}"
     if light := sorted(set(table) & set(light_steps)):
         return f"gate: gate.remote names light steps, which never leave: {', '.join(light)}"
-    errors = (step_error(name, entry, steps) for name, entry in table.items())
+    errors = (step_error(name, entry, after) for name, entry in table.items())
     return next(filter(None, errors), None)
 
 
