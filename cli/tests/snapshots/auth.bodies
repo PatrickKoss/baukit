@@ -8398,12 +8398,9 @@ module.exports = {
   "jest": false
 }
 
-=== 1078 mobile/metro.config.js
+=== 1073 mobile/metro.config.js
 import path from 'node:path';
-import {
-  isolateVariantEnvironment,
-  variantCacheVersion,
-} from '@baukit/api-runtime/build-variant';
+import { isolateVariantEnvironment, variantCacheVersion } from '@baukit/api-runtime/build-variant';
 import metroConfig from 'expo/metro-config.js';
 
 import { assertQaBuildFlagFromShell } from './scripts/qa-build-flag.mjs';
