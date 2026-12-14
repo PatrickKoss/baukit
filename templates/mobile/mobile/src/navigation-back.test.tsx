@@ -19,11 +19,19 @@ jest.mock('./app-shell', () => ({
 }));
 {% endif %}
 interface Step {
-  /** The control to press, or each one in order when the first opens a menu. */
-  readonly press?: string | readonly string[];
+  /**
+   * The control to press, or each one in order when the first opens a menu. A list in the list
+   * holds the labels of one control in every language.
+   */
+  readonly press?: string | readonly (string | readonly string[])[];
   readonly open?: string;
   readonly screen: string;
 }
+
+const isOneOf = (names: string | readonly string[]) => {
+  const labels = [names].flat().map((label) => label.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'));
+  return new RegExp(`^(?:${labels.join('|')})$`);
+};
 
 type BackListener = Parameters<typeof BackHandler.addEventListener>[1];
 
@@ -78,7 +86,9 @@ async function take({ press, open, screen: path }: Step): Promise<void> {
     });
   } else {
     for (const name of [press].flat()) {
-      await fireEvent.press(screen.getByRole(/^(?:link|button|menuitem)$/, { name }));
+      await fireEvent.press(
+        screen.getByRole(/^(?:link|button|menuitem)$/, { name: isOneOf(name) }),
+      );
     }
   }
   await expectScreen(path);

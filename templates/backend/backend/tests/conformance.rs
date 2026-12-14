@@ -232,12 +232,13 @@ fn parameter_bound(
     let name = "/components/schemas/SaveItemRequest/properties/name";
     let shortest = bound(&document, &format!("{name}/minLength"))?;
     let longest = bound(&document, &format!("{name}/maxLength"))?;
-    let save = |length: usize| {
-        let body = serde_json::json!({"name": "x".repeat(length)}).to_string();
+    let save_name = |name: String| {
+        let body = serde_json::json!({"name": name}).to_string();
         Request::post("/items")
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(body))
     };
+    let save = |length: usize| save_name("x".repeat(length));
     let pull =
         |limit: usize| Request::get(format!("/sync/items?limit={limit}")).body(Body::empty());
     let smallest = parameter_bound(&document, "/paths/~1sync~1items/get", "limit", "minimum")?;
@@ -255,6 +256,11 @@ fn parameter_bound(
     for (case, request, status) in [
         ("name too short", save(shortest - 1)?, rejected),
         ("name too long", save(longest + 1)?, rejected),
+        (
+            "padded name too long",
+            save_name(format!("{:<1$}", "x", longest + 1))?,
+            rejected,
+        ),
         ("shortest name", save(shortest)?, StatusCode::CREATED),
         ("longest name", save(longest)?, StatusCode::CREATED),
         ("limit too small", pull(smallest - 1)?, rejected),

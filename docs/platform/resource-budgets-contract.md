@@ -23,8 +23,10 @@ budget.
 The mobile template's `metro.config.js` watches the product root so Metro can resolve `limits.json`,
 and blocks every sibling directory except `mobile/`.
 
-Count user text as Unicode scalar values after trimming leading and trailing whitespace. Measure a
-document as the UTF-8 byte length of its compact JSON serialization. A row cap counts live rows only.
+Count user text as Unicode scalar values after trimming leading and trailing whitespace. A
+request text whose OpenAPI schema has a `maxLength` counts with its whitespace, because the schema
+counts it too. Measure a document as the UTF-8 byte length of its compact JSON serialization. A row
+cap counts live rows only.
 An update to an existing row does not consume another slot, and a soft-deleted row releases its slot.
 Define both per-owner and per-parent caps when either scope can grow independently.
 

@@ -92,12 +92,12 @@ impl Item {
         owner_id: impl Into<String>,
         name: impl Into<String>,
     ) -> Result<Self, DomainError> {
-        let name = name.into();
-        let name = name.trim();
+        let sent = name.into();
+        let name = sent.trim();
         if name.is_empty() {
             return Err(DomainError::EmptyName);
         }
-        limits::check_text("item.name", name)?;
+        limits::check_sent_text("item.name", &sent)?;
         Ok(Self {
             id,
             owner_id: owner_id.into(),
@@ -123,6 +123,18 @@ mod tests {
         let id = Uuid::nil();
         assert_eq!(Item::new(id, "owner", "  first  ")?.name, "first");
         assert_eq!(Item::new(id, "owner", " "), Err(DomainError::EmptyName));
+        Ok(())
+    }
+
+    #[test]
+    fn padding_counts_toward_the_longest_name() -> Result<(), Box<dyn std::error::Error>> {
+        let longest = limits::limits_policy()?.text.max_characters;
+        let padded = |length: usize| format!("{:<length$}", "x");
+        assert_eq!(Item::new(Uuid::nil(), "owner", padded(longest))?.name, "x");
+        assert!(matches!(
+            Item::new(Uuid::nil(), "owner", padded(longest + 1)),
+            Err(DomainError::Limit(limits::LimitError::Exceeded { .. }))
+        ));
         Ok(())
     }
 

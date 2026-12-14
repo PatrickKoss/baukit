@@ -51,7 +51,7 @@ The backend returns these stable reason codes, and client checks use the same on
 
 `check_text` and `check_json_document` also reject a NUL character, with the code `validation_failed` and the field name as the key in `details`. PostgreSQL cannot store the character, so text that skips the check fails in the database and answers 503.
 
-The OpenAPI document of the backend takes the maximum length of an item name from `limits.json`. After a change to `text.max_characters`, run `scripts/openapi.sh` and `scripts/openapi-client.sh`.
+The OpenAPI document of the backend takes the maximum length of an item name from `limits.json`. After a change to `text.max_characters`, run `scripts/openapi.sh` and `scripts/openapi-client.sh`. A reader of `maxLength` counts the padding of a text too, so the API checks the name as the client sent it, with `check_sent_text`, and then stores it trimmed. Use `check_sent_text` for every request text whose schema has a `maxLength`.
 
 Increment `limits.json`'s policy version only when its shape or interpretation changes. A value change within the current shape keeps version 1. The parsers still accept maximum-only policies with their existing schema. Maximum-only entries remain positive integers, unless a product explicitly allows zero. Range entries accept zero, require both bounds, and reject negative or fractional bounds, unknown fields, and inverted bounds. Shared range bounds must fit JavaScript's safe integer range, 0 through 9007199254740991.
 

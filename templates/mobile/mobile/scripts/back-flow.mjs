@@ -5,7 +5,9 @@ const TABLE = new URL('../.maestro/navigation-back.json', import.meta.url);
 const FLOW = new URL('../.maestro/navigation-back.yaml', import.meta.url);
 const SETTLE_MS = 30_000;
 
-const pattern = (text) => JSON.stringify(text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'));
+const escape = (text) => text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
+
+const pattern = (names) => JSON.stringify([names].flat().map(escape).join('|'));
 
 const openScreen = (path) => `- runFlow:
     file: shared/open-screen.yaml
