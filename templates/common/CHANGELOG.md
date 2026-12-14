@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+{% if context.backend %}- nextest ends a backend test after 15 minutes and reports it as a timeout. Before, a test that hung held the gate forever. The slowest test measured in a full gate took 78 seconds, and an image pull on a cold host may take 10 minutes. Copy `[profile.default]` from `backend/.config/nextest.toml`.
+{% endif %}
 ## [0.47.1] - 2026-12-14
 
 {% if context.backend and context.auth_enabled %}- `backend/tests/postgres_outage.rs` calls a signed-in route while PostgreSQL is stopped and expects the `503` for the whole API. Copy it. It needs `baukit-erasure` 0.47.1, because older ones answered `500` there.
