@@ -4,6 +4,8 @@ All notable changes to `baukit-core` are documented here.
 
 ## [Unreleased]
 
+- `maintenance::PurgeBatch::findings` counts problems a purge found and cannot repair, such as a broken audit chain. Breaking for code that builds a `PurgeBatch` literal: add `findings: 0`. `PurgeBatch::of` stays as it is.
+
 ## [0.46.0] - 2026-12-14
 
 - `maintenance::Purges` is a list of purges by table. Crates with expiring tables export one, and `baukit_ops::maintenance` runs them.

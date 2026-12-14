@@ -11,7 +11,7 @@
 //!     for table in report.tables() {
 //!         println!("{table}");
 //!     }
-//!     report.is_complete()
+//!     report.is_complete() && report.findings() == 0
 //! }
 //! ```
 
@@ -19,12 +19,13 @@ use std::{fmt, future::Future, sync::Arc, time::Duration};
 
 use baukit_core::{
     clock::{Clock, SystemClock},
-    maintenance::{DynPurge, PurgeError, Purges},
+    maintenance::{DynPurge, PurgeBatch, PurgeError, Purges},
 };
 use baukit_jobs::{
     ClaimedJob, EnqueueOutcome, FixedUtcInterval, JobCancellation, JobError, JobHandler, JobStore,
     RecurringJob, StoreError,
 };
+use baukit_resilience::startup::ErrorChain;
 use baukit_telemetry::{MetricLabel, metrics, tracing};
 use jiff::Timestamp;
 use sqlx::PgPool;
@@ -93,6 +94,8 @@ pub struct PurgedTable {
     pub table: &'static str,
     /// Rows deleted across every batch.
     pub deleted: u64,
+    /// Problems found in the table that no purge repairs, such as broken audit chains.
+    pub findings: u64,
     /// How the purge ended.
     pub outcome: PurgeOutcome,
 }
@@ -105,7 +108,11 @@ impl fmt::Display for PurgedTable {
             self.table,
             self.outcome.as_str(),
             self.deleted
-        )
+        )?;
+        if self.findings > 0 {
+            write!(formatter, ", {} findings", self.findings)?;
+        }
+        Ok(())
     }
 }
 
@@ -126,6 +133,17 @@ impl MaintenanceReport {
         self.0
             .iter()
             .all(|purged| matches!(purged.outcome, PurgeOutcome::Success | PurgeOutcome::Absent))
+    }
+
+    /// Problems found in every table together. A complete run can have some.
+    ///
+    /// [`MaintenanceJob`] succeeds with findings, because a retry finds the same ones and the
+    /// purge reports them in a metric. A binary that nothing scrapes should exit with an error.
+    #[must_use]
+    pub fn findings(&self) -> u64 {
+        self.0
+            .iter()
+            .fold(0, |total, purged| total.saturating_add(purged.findings))
     }
 }
 
@@ -176,17 +194,18 @@ impl<T: Tables> Maintenance<T> {
         is_cancelled: &(impl Fn() -> bool + Send + Sync),
     ) -> PurgedTable {
         let table = purge.table();
-        let mut deleted = 0_u64;
-        let outcome = match self.batches(purge, now, is_cancelled, &mut deleted).await {
+        let mut total = PurgeBatch::default();
+        let outcome = match self.batches(purge, now, is_cancelled, &mut total).await {
             Ok(outcome) => outcome,
             Err(error) => {
-                tracing::error!(message = "purge failed", table, error = %error);
+                tracing::error!(message = "purge failed", table, error = %ErrorChain(&*error));
                 PurgeOutcome::Failed
             }
         };
         PurgedTable {
             table,
-            deleted,
+            deleted: total.deleted,
+            findings: total.findings,
             outcome,
         }
     }
@@ -196,7 +215,7 @@ impl<T: Tables> Maintenance<T> {
         purge: &(impl DynPurge + ?Sized),
         now: Timestamp,
         is_cancelled: &(impl Fn() -> bool + Send + Sync),
-        deleted: &mut u64,
+        total: &mut PurgeBatch,
     ) -> Result<PurgeOutcome, PurgeError> {
         if is_cancelled() {
             return Ok(PurgeOutcome::Cancelled);
@@ -209,7 +228,8 @@ impl<T: Tables> Maintenance<T> {
                 return Ok(PurgeOutcome::Cancelled);
             }
             let batch = purge.batch(now).await?;
-            *deleted = deleted.saturating_add(batch.deleted);
+            total.deleted = total.deleted.saturating_add(batch.deleted);
+            total.findings = total.findings.saturating_add(batch.findings);
             if !batch.more {
                 return Ok(PurgeOutcome::Success);
             }

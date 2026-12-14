@@ -33,6 +33,8 @@ pub struct PurgeBatch {
     pub deleted: u64,
     /// Whether another batch may find more rows.
     pub more: bool,
+    /// Problems the batch found in the table and cannot repair, such as a broken audit chain.
+    pub findings: u64,
 }
 
 impl PurgeBatch {
@@ -42,6 +44,7 @@ impl PurgeBatch {
         Self {
             deleted,
             more: deleted >= u64::from(limit.get()),
+            findings: 0,
         }
     }
 }

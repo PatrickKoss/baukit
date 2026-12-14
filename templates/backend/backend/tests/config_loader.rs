@@ -164,13 +164,13 @@ fn shared_mcp_environment_reaches_database_setup_in_every_command() -> Result<()
     Ok(())
 }
 
-{% endif %}struct CommandOutput {
-    status: ExitStatus,
-    stdout: Vec<u8>,
-    stderr: Vec<u8>,
+{% endif %}pub struct CommandOutput {
+    pub status: ExitStatus,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
 }
 
-trait RunBounded {
+pub trait RunBounded {
     fn run_bounded(&mut self) -> Result<CommandOutput, Box<dyn Error>>;
 }
 
@@ -226,7 +226,7 @@ fn read_all(file: &mut File) -> Result<Vec<u8>, Box<dyn Error>> {
     Ok(bytes)
 }
 
-fn configured_command(executable: impl AsRef<OsStr>, mode: &str) -> Command {
+pub fn configured_command(executable: impl AsRef<OsStr>, mode: &str) -> Command {
     let mut command = Command::new(executable);
     let origins = if mode == "empty" { "[]" } else { ORIGINS };
     command

@@ -4,6 +4,8 @@ All notable changes to `baukit-audit` are documented here.
 
 ## [Unreleased]
 
+- `purges` returns the number of broken chains as `PurgeBatch::findings`, so a product without a worker can fail its maintenance CronJob for one.
+
 ## [0.46.0] - 2026-12-14
 
 - `purges` verifies every chain and applies retention as part of the maintenance run. Use it instead of `AuditMaintenanceJob`.

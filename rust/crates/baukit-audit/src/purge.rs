@@ -10,7 +10,8 @@ const TENANT_PAGE: u32 = 500;
 /// The purge of `baukit_audit_entries` for the maintenance run.
 ///
 /// One batch verifies every tenant chain and then applies `policy`, so retention never removes
-/// rows before a break in them is counted. Use it instead of
+/// rows before a break in them is counted. Broken chains are the batch's
+/// [`findings`](PurgeBatch::findings), and retention goes on. Use it instead of
 /// [`AuditMaintenanceJob`](crate::AuditMaintenanceJob), not next to it.
 #[must_use]
 pub fn purges<L: AuditLog + 'static>(log: L, policy: RetentionPolicy) -> Purges {
@@ -18,11 +19,12 @@ pub fn purges<L: AuditLog + 'static>(log: L, policy: RetentionPolicy) -> Purges 
     Purges::new().with("baukit_audit_entries", move |now| {
         let verification = Arc::clone(&verification);
         async move {
-            verification.verify_all().await?;
+            let summary = verification.verify_all().await?;
             let deleted = retain(verification.log(), &policy, now).await?;
             Ok::<_, AuditError>(PurgeBatch {
                 deleted,
                 more: false,
+                findings: summary.broken,
             })
         }
     })

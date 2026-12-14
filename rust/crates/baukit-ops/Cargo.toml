@@ -20,7 +20,7 @@ default = []
 sqlx-postgres = ["dep:sqlx", "dep:baukit-config", "dep:baukit-resilience", "dep:baukit-runtime", "dep:rustls", "dep:x509-parser"]
 log-level = ["dep:baukit-audit", "dep:baukit-config", "dep:baukit-http", "dep:jiff", "dep:subtle"]
 data-keys = ["dep:baukit-audit", "dep:baukit-config", "dep:baukit-credential-vault", "dep:baukit-http", "dep:subtle"]
-maintenance = ["dep:baukit-jobs", "dep:jiff", "dep:sqlx"]
+maintenance = ["dep:baukit-jobs", "dep:baukit-resilience", "dep:jiff", "dep:sqlx"]
 jobs = ["dep:baukit-config", "dep:baukit-http", "dep:baukit-jobs", "dep:subtle", "dep:uuid"]
 
 [dependencies]

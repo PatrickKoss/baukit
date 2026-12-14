@@ -2,7 +2,9 @@
 
 ## [Unreleased]
 
-## [0.46.0] - 2026-12-14
+{% if context.backend and not context.worker %}- The `purge` binary logs like the API and fails when {% if context.auth_enabled %}an audit chain is broken{% else %}a purge reports a problem it cannot repair{% endif %}. Before, it wrote no log line, so a failed purge gave no reason{% if context.auth_enabled %} and a broken audit chain gave no sign at all{% endif %}. Copy `backend/crates/<app>-bin/src/bin/purge.rs`{% if context.auth_enabled %}, `backend/tests/purge_process.rs` and its line in `backend/tests/main.rs`, and the `pub` items of `backend/tests/config_loader.rs`{% endif %}.
+
+{% endif %}## [0.46.0] - 2026-12-14
 
 {% if context.mcp and (context.auth_clerk or context.auth_workos) %}- `deploy/gitops` sets up MCP for {{ "Clerk" if context.auth_clerk else "WorkOS" }}. In production `mcp.issuer` is a `REPLACE_ME` placeholder for your {{ "Clerk Frontend API URL" if context.auth_clerk else "AuthKit domain" }} instead of the lab realm{% if context.web %}, and testing sets `mcp.jwksUri` to the realm's keys{% endif %}. {% if context.auth_clerk %}`config.overrides.MCP__REQUIRED_SCOPES` is set, because the API does not start without it or `MCP__OAUTH_CLIENT_ID`. {% endif %}Copy these values from both `environment.yaml` files.
 {% endif %}{% if context.backend %}- Rust is 1.100.1 in `mise.toml`, `backend/Dockerfile` and the workflows.

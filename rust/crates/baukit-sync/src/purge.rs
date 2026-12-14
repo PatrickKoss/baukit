@@ -262,6 +262,7 @@ pub fn tombstone_purges(
                 Ok::<_, PurgeError>(MaintenanceBatch {
                     deleted: batch.deleted,
                     more: batch.may_have_more(PURGE_BATCH),
+                    findings: 0,
                 })
             }
         })

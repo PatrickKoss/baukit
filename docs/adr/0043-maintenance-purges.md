@@ -27,6 +27,8 @@ The list of purges needs a place that every product gets with a version bump. Tw
   table that the database does not have, and counts rows and outcomes by table.
 - `MaintenanceJob` runs it as a daily job in the worker. A product without a worker runs the same list through
   its `purge` binary in a CronJob. Both call `maintenance(pool)` in the product's `maintenance.rs`.
+- A purge reports what it cannot repair, such as a broken audit chain, as `findings`. The job succeeds with them,
+  because a metric and its alert report them. The binary exits with an error, because nothing scrapes it.
 - A purge never removes unfinished work. Pending data subject operations and pending, running and failed jobs
   stay. The tables of `baukit-erasure` have no purge, because a fence keeps an erased account from returning.
 

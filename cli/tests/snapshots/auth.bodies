@@ -2491,17 +2491,22 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-=== 1506 backend/crates/snapshot-app-bin/src/bin/purge.rs
+=== 2895 backend/crates/snapshot-app-bin/src/bin/purge.rs
 use std::{
     env,
     error::Error,
     io::{self, Write as _},
 };
 
-use baukit_config::{CHECK_CONFIG_FLAG, Environment};
+use baukit_config::{BaukitConfig, CHECK_CONFIG_FLAG, Environment};
 use baukit_core::clock::SystemClock;
+use baukit_ops::maintenance::MaintenanceReport;
+use baukit_runtime::{ProcessKind, ServiceInfo, build_info};
+use baukit_telemetry::{Telemetry, TelemetryBuilder, tracing};
 
 use snapshot_app_bin::{ProductConfig, config_loader, maintenance};
+
+const PRODUCT: &str = "snapshot-app";
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -2523,6 +2528,31 @@ async fn main() -> Result<(), Box<dyn Error>> {
             config.unknown_keys
         )?;
     }
+    let telemetry = init_telemetry(&config)?;
+    let result = purge(&config).await;
+    if let Err(error) = tokio::task::spawn_blocking(move || telemetry.shutdown()).await? {
+        tracing::warn!(message = "telemetry shutdown failed", error = %error);
+    }
+    result
+}
+
+fn init_telemetry(config: &BaukitConfig<ProductConfig>) -> Result<Telemetry, Box<dyn Error>> {
+    let service_info = ServiceInfo::new(
+        PRODUCT,
+        ProcessKind::Worker,
+        build_info!(),
+        config.environment,
+    );
+    let mut builder = TelemetryBuilder::new(service_info.telemetry_identity().clone())
+        .sampling_ratio(config.telemetry.trace_sampling_ratio)
+        .log_format(config.telemetry.log_format);
+    if let Some(endpoint) = &config.telemetry.otlp_endpoint {
+        builder = builder.otlp_endpoint(endpoint);
+    }
+    Ok(builder.init()?)
+}
+
+async fn purge(config: &BaukitConfig<ProductConfig>) -> Result<(), Box<dyn Error>> {
     let mut database = config
         .database
         .clone()
@@ -2532,12 +2562,20 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let pool = baukit_ops::connect_with_backoff(&database, config.startup.budget).await?;
     let report = maintenance(&pool).run(&SystemClock, || false).await;
     pool.close().await;
+    print(&report)?;
+    if !report.is_complete() {
+        return Err("a purge failed".into());
+    }
+    if report.findings() > 0 {
+        return Err("every purge ran, but a table has problems that need a person".into());
+    }
+    Ok(())
+}
+
+fn print(report: &MaintenanceReport) -> io::Result<()> {
     let mut stdout = io::stdout().lock();
     for purged in report.tables() {
         writeln!(stdout, "{purged}")?;
-    }
-    if !report.is_complete() {
-        return Err("a purge failed".into());
     }
     Ok(())
 }
@@ -4836,7 +4874,7 @@ async fn the_backend_service_account_deletes_a_user_of_the_local_realm()
     Ok(())
 }
 
-=== 509 backend/tests/main.rs
+=== 528 backend/tests/main.rs
 //! The integration tests of this crate, linked into one program.
 
 mod adapter_vs_fake;
@@ -4857,6 +4895,7 @@ mod postgres_integration;
 mod postgres_outage;
 mod profile_erasure;
 mod provider_config;
+mod purge_process;
 mod simulation;
 mod subject_erasure;
 mod support;
@@ -4879,6 +4918,96 @@ fn committed_openapi_has_no_drift() {
 fn openapi_names_are_camel_case() {
     let document = openapi_document();
     baukit_test::assert_openapi_camel_case(&document, STANDARD_DEFINED_NAMES);
+}
+
+=== 3305 backend/tests/purge_process.rs
+use std::{error::Error, path::PathBuf};
+
+use baukit_audit::{
+    AuditEvent, AuditLog as _, LoginMethod, Outcome, PostgresAuditLog, SubjectRef, TenantId,
+};
+use sqlx::PgPool;
+
+use crate::config_loader::{CommandOutput, RunBounded as _, configured_command};
+
+const ENV_PREFIX: &str = "SNAPSHOT_APP";
+
+async fn purge_after(change: &'static str) -> Result<(CommandOutput, String), Box<dyn Error>> {
+    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
+    let fixture = baukit_test::start_postgres_with_owner_migrations(
+        &migrations,
+        baukit_test::PostgresMigrationOwner::default(),
+    )
+    .await?;
+    let database_url = fixture.owner_connection_url().ok_or("missing owner URL")?;
+    let pool = PgPool::connect(database_url).await?;
+    let login = AuditEvent::Login {
+        subject: SubjectRef::from_uuid(uuid::Uuid::new_v4()),
+        method: LoginMethod::Oidc,
+        outcome: Outcome::Succeeded,
+    };
+    PostgresAuditLog::new(pool.clone())
+        .append(&TenantId::new("tenant-a")?, &login, jiff::Timestamp::now())
+        .await?;
+    sqlx::raw_sql(change).execute(&pool).await?;
+    pool.close().await;
+
+    let workdir = tempfile::tempdir()?;
+    let output = configured_command(env!("CARGO_BIN_EXE_purge"), "populated")
+        .current_dir(workdir.path())
+        .env(format!("{ENV_PREFIX}_ENVIRONMENT"), "local")
+        .env(format!("{ENV_PREFIX}__DATABASE__URL"), database_url)
+        .run_bounded()?;
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    drop(fixture);
+    Ok((output, text))
+}
+
+#[tokio::test]
+#[ignore = "requires a reachable Docker daemon; run explicitly for PostgreSQL verification"]
+async fn the_purge_succeeds_on_an_intact_audit_chain() -> Result<(), Box<dyn Error>> {
+    let (output, text) = purge_after("SELECT 1").await?;
+
+    assert!(output.status.success(), "{text}");
+    assert!(text.contains("baukit_audit_entries: success"), "{text}");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a reachable Docker daemon; run explicitly for PostgreSQL verification"]
+async fn the_purge_fails_and_names_a_broken_audit_chain() -> Result<(), Box<dyn Error>> {
+    let (output, text) = purge_after(
+        "ALTER TABLE baukit_audit_entries DISABLE TRIGGER baukit_audit_entries_guard; \
+         UPDATE baukit_audit_entries \
+         SET payload = jsonb_set(payload, '{method}', '\"api_token\"') WHERE seq = 1; \
+         ALTER TABLE baukit_audit_entries ENABLE TRIGGER baukit_audit_entries_guard;",
+    )
+    .await?;
+
+    assert!(!output.status.success(), "{text}");
+    assert!(text.contains("audit chain broken"), "{text}");
+    assert!(
+        text.contains("payload does not match its digest"),
+        "the first broken entry: {text}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a reachable Docker daemon; run explicitly for PostgreSQL verification"]
+async fn the_purge_fails_and_names_a_missing_right() -> Result<(), Box<dyn Error>> {
+    let (output, text) = purge_after("REVOKE DELETE ON api_tokens FROM CURRENT_USER").await?;
+
+    assert!(!output.status.success(), "{text}");
+    assert!(
+        text.contains("permission denied for table api_tokens"),
+        "{text}"
+    );
+    Ok(())
 }
 
 === 2787 backend/tests/snapshots/integration__config_loader__effective_changes.snap
