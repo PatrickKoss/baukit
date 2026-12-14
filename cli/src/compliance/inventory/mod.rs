@@ -22,6 +22,8 @@ pub use product::Product;
 
 use model::{Erasure, Export};
 
+use crate::manifest::ReleaseManifest;
+
 /// Where the mobile app keeps the privacy manifest that `app.config.ts` passes to Expo.
 pub const MOBILE_PRIVACY_MANIFEST: &str = "mobile/privacy-manifest.json";
 pub const MOBILE_APP_CONFIG: &str = "mobile/app.config.ts";
@@ -143,8 +145,27 @@ pub fn problems(root: &Path) -> Result<Vec<Problem>> {
     }
     problems.extend(coverage_problems(&inventory, &product));
     problems.extend(destination_problems(&inventory, &product));
-    problems.extend(store_problems(root, &inventory));
+    problems.extend(store_problems(root, &inventory)?);
     Ok(problems)
+}
+
+/// What the inventory under `root` has to settle before the product goes live.
+///
+/// # Errors
+///
+/// Returns an error when a file exists but cannot be read or parsed.
+pub fn notes(root: &Path) -> Result<Vec<Problem>> {
+    let Some(inventory) = read(root)? else {
+        return Ok(Vec::new());
+    };
+    if !root.join(MOBILE_APP_CONFIG).is_file() {
+        return Ok(Vec::new());
+    }
+    let live = ReleaseManifest::read(root)?.live;
+    Ok(store_checks::account_deletion_notes(&inventory, live)
+        .into_iter()
+        .map(|message| Problem::new(INVENTORY_PATH, message))
+        .collect())
 }
 
 fn column_problems(inventory: &Inventory, product: &Product) -> Vec<Problem> {
@@ -239,15 +260,16 @@ fn destination_problems(inventory: &Inventory, product: &Product) -> Vec<Problem
     problems
 }
 
-fn store_problems(root: &Path, inventory: &Inventory) -> Vec<Problem> {
+fn store_problems(root: &Path, inventory: &Inventory) -> Result<Vec<Problem>> {
     let mut messages = store_checks::accessed_api_problems(inventory);
     if root.join(MOBILE_APP_CONFIG).is_file() {
-        messages.extend(store_checks::account_deletion_problems(inventory));
+        let live = ReleaseManifest::read(root)?.live;
+        messages.extend(store_checks::account_deletion_problems(inventory, live));
     }
-    messages
+    Ok(messages
         .into_iter()
         .map(|message| Problem::new(INVENTORY_PATH, message))
-        .collect()
+        .collect())
 }
 
 /// The text `app.config.ts` must contain so Expo writes the committed manifest into the iOS build.
