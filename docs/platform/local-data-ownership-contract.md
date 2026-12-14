@@ -88,6 +88,11 @@ the person. `deleteSignedOutPartition` refuses until the caller passes
 also keep a partition whose unsent changes cannot be counted and report the cause.
 The selected account is never a candidate.
 
+There is one exception. When a person deleted the account and the app stopped before the
+local data was gone, the next start deletes that partition with its unsent changes. The
+durable erasure marker tells it which one. See the
+[erasure contract](product-profile-erasure-contract.md).
+
 ## 5. Import safety
 
 Treat every import file as untrusted input, even when the product created the export. Read a bounded

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `erasePartition` in `src/local-data.ts` deletes the database with `deleteExpoSqliteDatabase`. A repeated deletion succeeds when the file is already gone, and no `-wal` file with user data stays behind. `SQLite.deleteDatabaseAsync` did neither, so an erasure that stopped halfway could never finish. Copy the function.
+- A profile deletion that stopped halfway is finished at the next start of the app, also when another account signs in. This part of the fix is in `@baukit/data-contracts`.
 
 ## [0.46.0] - 2026-12-14
 

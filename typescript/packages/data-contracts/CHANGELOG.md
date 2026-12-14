@@ -18,6 +18,11 @@
 
 ### Patch Changes
 
+- `ScopedPersistenceLifecycle` with an `erasureMarker` finishes every account deletion that stopped
+  halfway, at the next start and whoever signs in. Before, it did so only when the deleted profile was
+  selected again, which never happens, so the data stayed on the device. It deletes unsent changes of that
+  account too. A deletion that fails is tried again at the next sign-in or sign-out. **Action:** your `erase`
+  hook must succeed when the data is already gone.
 - A crash while `SecureStoreScopedPersistenceRegistryStore` writes no longer blocks every account. The new
   registry goes into unused items, and one small write switches to it. It reads the items of 0.46. An older
   app version can't read the new items, so a downgrade blocks local data. Tests that look at the raw items
