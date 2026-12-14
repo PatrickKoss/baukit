@@ -337,7 +337,8 @@ baukit check proofs --root .
 
 The strict profile's gate has the `kani` step once a crate has `cfg(kani)` code. It installs the pinned
 Kani into `.tools/` on first use and gives each harness 60 seconds. `.github/workflows/nightly.yml`
-runs longer Kani and fuzz budgets and every declared mutant. A strict backend starts with one example,
+runs longer Kani and fuzz budgets and every declared mutant. A red scheduled run opens an issue with the
+failed jobs, and the next green run closes it. A strict backend starts with one example,
 K-01 on `pull_limit` in the domain crate. A product without the strict profile runs `cargo kani` in its
 own CI, and `baukit check proofs` fails when it has harnesses and no such line.
 

@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- The nightly workflow of new strict products opens an issue when a scheduled run is red and closes it after a green one. `baukit doctor` expects `scripts/nightly-issue.py` and its test.
 ## [0.46.0] - 2026-12-14
 
 - `baukit check template-files` tells you to move a change of a skill into a skill of your own. It named `scripts/quality-gate.local.sh` for every file.

@@ -351,3 +351,41 @@ jobs:
           else
             gh issue create --title "$title" --body "$body"
           fi
+
+  report-run:
+    name: Keep the issue about red nightly runs
+    needs: [
+      kani-full,
+      proof-mutants,
+      mutants-full,
+      ts-mutants-full,
+      cli-image-matrix,
+      contract-fuzz,
+      skill-evals,
+      skill-tasks,
+      ui-explore,
+      sim-long,
+      fuzz-targets,
+      fuzz-nightly,
+      report-crash,
+    ]
+    if: ${{ always() && github.event_name == 'schedule' && !github.event.repository.fork }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read # checkout
+      issues: write # opens, comments on and closes the issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NEEDS: ${{ toJSON(needs) }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PYTHONPATH: templates/common/scripts
+        run: >-
+          python3 templates/common/__strict__/__backend__/scripts/nightly-issue.py
+          --own-issue fuzz-targets,fuzz-nightly=report-crash

@@ -124,3 +124,24 @@ jobs:
       - env:
           BAUKIT_SIM_SEEDS: 100000
         run: make sim-long
+
+  report-run:
+    name: Keep the issue about red nightly runs
+    needs: [proofs, mutants, fuzz, simulation]
+    if: {% raw %}${{ always() && github.event_name == 'schedule' && !github.event.repository.fork }}{% endraw %}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read # checkout
+      issues: write # opens, comments on and closes the issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: {% raw %}${{ github.token }}{% endraw %}
+          GH_REPO: {% raw %}${{ github.repository }}{% endraw %}
+          NEEDS: {% raw %}${{ toJSON(needs) }}{% endraw %}
+          RUN_URL: {% raw %}${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}{% endraw %}
+        run: python3 scripts/nightly-issue.py
