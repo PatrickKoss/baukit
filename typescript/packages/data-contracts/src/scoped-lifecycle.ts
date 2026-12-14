@@ -44,8 +44,8 @@ export interface ScopedPersistencePartition<
 export type ProfileErasureCleanup = 'pending' | 'complete' | 'failed';
 
 interface ErasedProfileOutcome {
-  cleanup: ProfileErasureCleanup;
-  error: Error;
+  readonly cleanup: ProfileErasureCleanup;
+  readonly error: Error;
 }
 
 export type ScopedPersistenceLifecycleState<TPersistence extends ClosableScopedPersistence> =
@@ -94,7 +94,7 @@ export interface ScopedPersistenceLifecycleOptions<
 export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersistence> {
   private activePartition: ScopedPersistencePartition<TPersistence> | undefined;
   private lastSelectedPartition: OpenScopedPersistenceContext | undefined;
-  private erasedProfile: ({ readonly subject: string } & ErasedProfileOutcome) | undefined;
+  private readonly erasedProfiles = new Map<string, ErasedProfileOutcome>();
   /** Erasures an earlier process or a failed attempt left behind. Undefined until read. */
   private unfinishedErasures: Map<string, OpenScopedPersistenceContext> | undefined;
   private transitionTail: Promise<void> = Promise.resolve();
@@ -177,7 +177,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     return this.enqueue(async () => {
       const partition =
         this.lastSelectedPartition?.subject === subject ? this.lastSelectedPartition : undefined;
-      if (partition !== undefined) this.erasedProfile = { subject, cleanup, error };
+      if (partition !== undefined) this.erasedProfiles.set(subject, { cleanup, error });
       try {
         if (partition !== undefined) await this.closeAndReset();
         if (erase === undefined) {
@@ -190,10 +190,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
         error = cause instanceof Error ? cause : new Error('Local profile erasure failed.');
         throw cause;
       } finally {
-        if (this.erasedProfile !== undefined && this.erasedProfile.subject === partition?.subject) {
-          this.erasedProfile.cleanup = cleanup;
-          this.erasedProfile.error = error;
-        }
+        if (partition !== undefined) this.erasedProfiles.set(subject, { cleanup, error });
         if (revision === this.revision) this.blockErasedProfile({ cleanup, error });
       }
     });
@@ -326,8 +323,9 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     try {
       await this.closeAndReset();
       if (revision !== this.revision) return undefined;
-      if (this.erasedProfile?.subject === subject) {
-        this.blockErasedProfile(this.erasedProfile);
+      const erased = this.erasedProfiles.get(subject);
+      if (erased !== undefined) {
+        this.blockErasedProfile(erased);
         return undefined;
       }
       if (this.lastSelectedPartition?.subject !== subject) this.lastSelectedPartition = undefined;
@@ -390,10 +388,8 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     if (erase === undefined) {
       throw missingEraseHook();
     }
-    await this.erasePartition(context, erase);
-    const error = profileErasedError();
-    this.erasedProfile = { subject: context.subject, cleanup: 'complete', error };
-    if (revision === this.revision) this.blockErasedProfile(this.erasedProfile);
+    const erased = await this.finishErasure(context, erase);
+    if (revision === this.revision) this.blockErasedProfile(erased);
     return true;
   }
 
@@ -426,15 +422,11 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
   private async finishErasure(
     context: OpenScopedPersistenceContext,
     erase: ScopedPartitionStorage['erase'],
-  ): Promise<void> {
+  ): Promise<ErasedProfileOutcome> {
     await this.erasePartition(context, erase);
-    if (this.erasedProfile === undefined || this.erasedProfile.subject === context.subject) {
-      this.erasedProfile = {
-        subject: context.subject,
-        cleanup: 'complete',
-        error: profileErasedError(),
-      };
-    }
+    const erased = { cleanup: 'complete', error: profileErasedError() } as const;
+    this.erasedProfiles.set(context.subject, erased);
+    return erased;
   }
 
   /** Every step can stop and run again. The registry entry goes last, because it names the rest. */

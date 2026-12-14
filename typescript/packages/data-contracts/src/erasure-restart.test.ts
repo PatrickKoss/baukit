@@ -146,6 +146,20 @@ describe('an account deletion that stopped halfway', () => {
     await expectOnlyAccountBLeft(device);
   });
 
+  it('reopens no partition of any account whose deletion it finished', async () => {
+    const { device } = await deviceWithTwoAccounts();
+    await markersOf(device).mark('account-a');
+    await markersOf(device).mark('account-b');
+    const restarted = startApp(device);
+    await restarted.clear();
+
+    for (const subject of ['account-a', 'account-b']) {
+      await restarted.selectSubject(subject);
+      expect(restarted.state).toMatchObject({ reason: 'profile-erased', cleanup: 'complete' });
+    }
+    expect(device.partitions.size).toBe(0);
+  });
+
   it('leaves a deletion alone that still waits for the server', async () => {
     const { device, app } = await deviceWithTwoAccounts();
     await markersOf(device).mark('account-a');
