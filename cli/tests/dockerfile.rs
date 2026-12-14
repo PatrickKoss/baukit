@@ -284,11 +284,14 @@ fn manifest_validation_precedes_generation_and_doctor() -> Result<()> {
     let parent = tempfile::tempdir()?;
     let root = product(parent.path())?;
     let original = fs::read(root.join("backend/Dockerfile"))?;
-    let mut source = fs::read_to_string(root.join("baukit.toml"))?;
-    source.push_str(
-        "\n[backend.image]\nbuild_inputs = [{ source = '../outside', destination = '/inputs' }]\n",
-    );
-    fs::write(root.join("baukit.toml"), source)?;
+    let source = fs::read_to_string(root.join("baukit.toml"))?;
+    fs::write(
+        root.join("baukit.toml"),
+        source.replace(
+            "[backend.image]\n",
+            "[backend.image]\nbuild_inputs = [{ source = '../outside', destination = '/inputs' }]\n",
+        ),
+    )?;
     for args in [vec!["generate", "dockerfile"], vec!["doctor"]] {
         let output = cli(&root, &args)?;
         assert!(!output.status.success());
