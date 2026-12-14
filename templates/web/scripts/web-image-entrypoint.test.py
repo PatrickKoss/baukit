@@ -336,9 +336,7 @@ class EntrypointTest(unittest.TestCase):
             self.served_page(page, POSTHOG_HOST="https://app.example.test/a?b&c"),
             '<meta property="og:image" content="https://app.example.test/a?b&amp;c/og.png">\n',
         )
-        self.assertEqual(
-            self.served_page(page), '<meta property="og:image" content="/og.png">\n'
-        )
+        self.assertEqual(self.served_page(page), '<meta property="og:image" content="/og.png">\n')
 
     def test_a_value_cannot_add_markup_to_the_page(self):
         (self.product / "notes.values").write_text("NOTE pattern:.+ optional note\n")
@@ -350,9 +348,7 @@ class EntrypointTest(unittest.TestCase):
         parser.handle_data = parsed.append
         parser.feed(page)
         parser.close()
-        self.assertEqual(
-            parsed, [("a", [("title", note), ("rel", note), ("id", "x")]), note, "\n"]
-        )
+        self.assertEqual(parsed, [("a", [("title", note), ("rel", note), ("id", "x")]), note, "\n"])
 
     def test_scripts_and_styles_keep_the_text_their_hash_covers(self):
         page = (
