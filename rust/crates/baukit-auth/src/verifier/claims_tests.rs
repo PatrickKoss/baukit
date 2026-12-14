@@ -47,7 +47,7 @@ fn expected(
     profile: Profile,
     aud: &Value,
     azp: &Value,
-    client_id: &Value,
+    client_id: Option<&Value>,
     nonce: bool,
 ) -> &'static str {
     if nonce {
@@ -62,6 +62,10 @@ fn expected(
         return "WrongAudience";
     }
     let several = audiences.len() > 1;
+    let session_token = match client_id {
+        None => "Ok",
+        Some(_) => "WrongTokenType",
+    };
     match (profile, azp) {
         (Profile::OidcAllowList, Value::String(azp)) if azp == "web" => "Ok",
         (Profile::OidcAllowList, _) => "WrongAuthorizedParty",
@@ -73,19 +77,19 @@ fn expected(
                 allow_missing: true,
             },
             Value::Null,
-        ) => "Ok",
+        ) => session_token,
         (Profile::Clerk { .. }, Value::Null) => "WrongAuthorizedParty",
-        (Profile::Clerk { .. }, Value::String(azp)) if azp == "https://app" => "Ok",
+        (Profile::Clerk { .. }, Value::String(azp)) if azp == "https://app" => session_token,
         (Profile::Clerk { .. }, Value::String(_)) => "WrongAuthorizedParty",
         (Profile::Clerk { .. }, _) => "InvalidPrincipalContext",
         (Profile::ClientBound, _) => match client_id {
-            Value::String(id) if id == "cli" => "Ok",
-            Value::String(_) | Value::Null => "WrongClientId",
+            Some(Value::String(id)) if id == "cli" => "Ok",
+            None | Some(Value::String(_) | Value::Null) => "WrongClientId",
             _ => "InvalidPrincipalContext",
         },
         (Profile::ScopeBound, _) => match client_id {
-            Value::String(id) if !id.is_empty() => "Ok",
-            Value::String(_) | Value::Null => "WrongClientId",
+            Some(Value::String(id)) if !id.is_empty() => "Ok",
+            None | Some(Value::String(_) | Value::Null) => "WrongClientId",
             _ => "InvalidPrincipalContext",
         },
     }
@@ -125,10 +129,15 @@ fn party() -> impl Strategy<Value = Value> {
     ]
 }
 
-type Case = (Profile, Value, Value, Value, bool);
+/// `Some(Value::Null)` is a claim that is present and null.
+fn client_id() -> impl Strategy<Value = Option<Value>> {
+    proptest::option::of(party())
+}
+
+type Case = (Profile, Value, Value, Option<Value>, bool);
 
 fn clerk_without_azp() -> impl Strategy<Value = Case> {
-    (any::<bool>(), audience(), party()).prop_map(|(allow_missing, aud, client_id)| {
+    (any::<bool>(), audience(), client_id()).prop_map(|(allow_missing, aud, client_id)| {
         (
             Profile::Clerk { allow_missing },
             aud,
@@ -139,9 +148,15 @@ fn clerk_without_azp() -> impl Strategy<Value = Case> {
     })
 }
 
+fn clerk_with_azp() -> impl Strategy<Value = Case> {
+    clerk_without_azp().prop_map(|(profile, aud, _, client_id, nonce)| {
+        (profile, aud, json!("https://app"), client_id, nonce)
+    })
+}
+
 fn case() -> impl Strategy<Value = Case> {
-    let any_case = (profile(), audience(), party(), party(), any::<bool>());
-    prop_oneof![3 => any_case, 1 => clerk_without_azp()]
+    let any_case = (profile(), audience(), party(), client_id(), any::<bool>());
+    prop_oneof![3 => any_case, 1 => clerk_without_azp(), 1 => clerk_with_azp()]
 }
 
 proptest! {
@@ -149,15 +164,19 @@ proptest! {
     /// combination of audience shape, `azp`, `client_id` and profile.
     /// Guards: baukit_auth::verifier::claims::validate_token_profile
     /// Mutant: crates/baukit-auth/src/verifier/claims.rs: `*allow_missing_azp` -> `true`
+    /// Mutant: crates/baukit-auth/src/verifier/claims.rs: `claims.extra.contains_key("client_id")` -> `claims.extra.get("client_id").is_some_and(Value::is_string)`
     #[test]
     fn profile_validation_matches_reference_table(
         (profile, aud, azp, client_id, nonce) in case(),
     ) {
         let mut claims = json!({"sub": "user", "iss": ISSUER, "exp": 1, "scope": "read"});
-        for (name, value) in [("aud", &aud), ("azp", &azp), ("client_id", &client_id)] {
+        for (name, value) in [("aud", &aud), ("azp", &azp)] {
             if !value.is_null() {
                 claims[name] = value.clone();
             }
+        }
+        if let Some(client_id) = &client_id {
+            claims["client_id"] = client_id.clone();
         }
         if nonce {
             claims["nonce"] = json!("n");
@@ -167,7 +186,7 @@ proptest! {
             Ok(()) => "Ok".to_owned(),
             Err(error) => format!("{error:?}"),
         };
-        prop_assert_eq!(actual, expected(profile, &aud, &azp, &client_id, nonce));
+        prop_assert_eq!(actual, expected(profile, &aud, &azp, client_id.as_ref(), nonce));
     }
 }
 

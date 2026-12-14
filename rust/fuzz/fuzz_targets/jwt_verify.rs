@@ -199,6 +199,9 @@ fn case(input: &mut Unstructured<'_>) -> ArbitraryResult<Case> {
     );
     put("exp", time_claim(input)?.map_or(Value::Null, Value::from));
     put("nbf", time_claim(input)?.map_or(Value::Null, Value::from));
+    if input.ratio(1, 8)? {
+        claims.insert("client_id".to_owned(), Value::Null);
+    }
     Ok(Case {
         profile_index,
         typ,
@@ -248,7 +251,7 @@ fn client_id_rule(value: Option<&Value>, expected: Option<&str>) -> Outcome {
     match (value, expected) {
         (Some(Value::String(id)), Some(expected)) if id == expected => Ok(()),
         (Some(Value::String(id)), None) if !id.is_empty() => Ok(()),
-        (Some(Value::String(_)) | None, _) => Err("WrongClientId"),
+        (Some(Value::String(_) | Value::Null) | None, _) => Err("WrongClientId"),
         (Some(_), _) => Err("InvalidPrincipalContext"),
     }
 }
@@ -303,15 +306,12 @@ fn profile_rule(profile: Profile, claims: &Map<String, Value>) -> Outcome {
             }
         }
         Profile::Clerk { allow_missing } => match azp {
-            None => {
-                if allow_missing {
-                    Ok(())
-                } else {
-                    Err("WrongAuthorizedParty")
-                }
+            None if !allow_missing => Err("WrongAuthorizedParty"),
+            Some(Value::String(azp)) if azp != "https://app" => Err("WrongAuthorizedParty"),
+            None | Some(Value::String(_)) if claims.contains_key("client_id") => {
+                Err("WrongTokenType")
             }
-            Some(Value::String(azp)) if azp == "https://app" => Ok(()),
-            Some(Value::String(_)) => Err("WrongAuthorizedParty"),
+            None | Some(Value::String(_)) => Ok(()),
             Some(_) => Err("InvalidPrincipalContext"),
         },
         Profile::ClientBound => client_id_rule(claims.get("client_id"), Some("cli")),

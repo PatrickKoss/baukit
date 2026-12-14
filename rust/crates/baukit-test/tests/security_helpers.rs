@@ -12,7 +12,9 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use baukit_auth::{OidcConfig, OidcVerifier};
+use baukit_auth::{
+    ClerkVerifier, IdentityVerifier as _, OidcConfig, OidcVerifier, ProviderVerifier,
+};
 use baukit_test::{
     AuthNegativeCase, CrossTenantCase, MockOidcServer, OperationFixtures, SecurityTarget,
     assert_cross_tenant_denied, check_auth_negative_suite, check_cross_tenant_denied,
@@ -31,7 +33,7 @@ const ALICE_SECRET: &str = "alice-private-text";
 struct Subject(String);
 
 async fn authenticate(
-    State(verifier): State<Arc<OidcVerifier>>,
+    State(verifier): State<Arc<ProviderVerifier>>,
     mut request: Request,
     next: Next,
 ) -> Response {
@@ -84,17 +86,20 @@ fn json_body(body: Value) -> Response {
 }
 
 async fn app(issuer: &MockOidcServer) -> Result<Router, Box<dyn Error>> {
-    let verifier =
-        Arc::new(OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?);
+    let verifier = OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?;
+    Ok(app_with(Arc::new(verifier.into())))
+}
+
+fn app_with(verifier: Arc<ProviderVerifier>) -> Router {
     let secured = Router::new()
         .route("/items/{itemId}", get(owned_item).delete(owned_item))
         .route("/notes/{noteId}", get(note_without_owner_check))
         .route("/exports/{exportId}", get(shared_export))
         .layer(middleware::from_fn_with_state(verifier, authenticate));
-    Ok(Router::new()
+    Router::new()
         .route("/unguarded/{itemId}", get(owned_item_without_auth))
         .route("/health", get(|| async { "ok" }))
-        .merge(secured))
+        .merge(secured)
 }
 
 async fn owned_item_without_auth(Path(id): Path<String>) -> Response {
@@ -381,6 +386,39 @@ async fn auth_negative_suite_reports_every_credential_an_unguarded_route_accepts
 }
 
 #[tokio::test]
+async fn sessions_only_adds_an_oauth_access_token_to_the_auth_negative_suite()
+-> Result<(), Box<dyn Error>> {
+    let issuer = MockOidcServer::start().await?;
+    let doc = document(&["/notes/{noteId}"]);
+    let case = AuthNegativeCase::new(&issuer, AUDIENCE).sessions_only();
+    let clerk =
+        ClerkVerifier::from_jwks_uri(issuer.issuer(), ["https://app.example"], issuer.jwks_url())?
+            .with_audiences([AUDIENCE])?
+            .allow_missing_authorized_party();
+    let target = SecurityTarget::router(app_with(Arc::new(clerk.into())));
+    let report = check_auth_negative_suite(&doc, &target, &alice_fixtures(), &case)
+        .await
+        .map_err(|error| error.to_string())?;
+    assert!(
+        report
+            .to_string()
+            .contains("rejected 12 invalid credential(s) on 1 operation(s)"),
+        "{report}"
+    );
+
+    let oidc = SecurityTarget::router(app(&issuer).await?);
+    let error = check_auth_negative_suite(&doc, &oidc, &alice_fixtures(), &case)
+        .await
+        .err()
+        .ok_or("an OIDC verifier accepts access tokens with a client_id")?;
+    assert_eq!(
+        error.violations(),
+        ["GET /notes/{noteId}: oauth access token got status 200, expected 401"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn unsecured_routes_must_be_declared_public_and_public_routes_must_be_unsecured()
 -> Result<(), Box<dyn Error>> {
     let issuer = MockOidcServer::start().await?;
@@ -442,8 +480,8 @@ async fn a_route_rejecting_every_caller_fails_the_positive_control() -> Result<(
 #[tokio::test]
 async fn a_401_without_www_authenticate_is_reported() -> Result<(), Box<dyn Error>> {
     let issuer = MockOidcServer::start().await?;
-    let verifier =
-        Arc::new(OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?);
+    let verifier = OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?;
+    let verifier = Arc::new(ProviderVerifier::from(verifier));
     let router = Router::new()
         .route("/items/{itemId}", get(owned_item).delete(owned_item))
         .layer(middleware::from_fn_with_state(verifier, bare_401));
@@ -467,7 +505,7 @@ async fn a_401_without_www_authenticate_is_reported() -> Result<(), Box<dyn Erro
 }
 
 async fn bare_401(
-    State(verifier): State<Arc<OidcVerifier>>,
+    State(verifier): State<Arc<ProviderVerifier>>,
     request: Request,
     next: Next,
 ) -> Response {
@@ -506,8 +544,8 @@ async fn shelf_listing(State(shelf): State<Shelf>) -> Response {
 async fn the_owner_rereads_after_each_denied_request_and_listings_are_checked_for_leaks()
 -> Result<(), Box<dyn Error>> {
     let issuer = MockOidcServer::start().await?;
-    let verifier =
-        Arc::new(OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?);
+    let verifier = OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?;
+    let verifier = Arc::new(ProviderVerifier::from(verifier));
     let shelf: Shelf = Arc::new(Mutex::new(Some(ALICE_SECRET.to_owned())));
     let router = Router::new()
         .route(

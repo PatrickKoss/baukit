@@ -232,9 +232,12 @@ async fn every_token_profile_exposes_authentication_time() -> Result<(), Box<dyn
     let profiles: [IssuerVerifier; 3] = [oidc.into(), clerk.into(), workos.into()];
     let base = server
         .claims("subject", "api", LIFETIME)?
-        .claim("client_id", "client_01ABC")
         .claim("azp", "https://app.example");
     for verifier in &profiles {
+        let base = match verifier {
+            IssuerVerifier::WorkOs(_) => base.clone().claim("client_id", "client_01ABC"),
+            IssuerVerifier::Oidc(_) | IssuerVerifier::Clerk(_) => base.clone(),
+        };
         assert_eq!(
             verifier
                 .verify(&server.mint(&base)?)

@@ -18,8 +18,8 @@ purge deletes it afterwards. Settles F-11 and F-27.
 | `LaterUnused` | `unused_head`: the walk from the presented row to the head finds no presented row |
 | `LateDelivery` | a response the browser had given up on sets its cookie after all. No service step |
 | `CopiedCookieRefresh` | `refresh` with a copied cookie of any row, with `CopiedCookies` on |
-| `Logout` | `logout`: `delete_family` and `revoke_at_idp` when `presented` finds the row current or before an unused head, nothing otherwise. The response clears the cookie either way |
-| `CopiedCookieLogout` | `logout` with a replaced cookie while the browser keeps its newer one: it ends nothing once a newer cookie was used |
+| `Logout` | `logout`: `delete_family` and `revoke_at_idp` when `presented` finds the row current or before an unused head. Otherwise the cookie is a reuse, and `revoke_reused` revokes the family like `replay` does. The response clears the cookie either way |
+| `CopiedCookieLogout` | `logout` with a replaced cookie while the browser keeps its newer one: it ends the family, as a refresh with that cookie can |
 | `SignIn` | `exchange` with the family's cookie: `revoke_family` of the previous family in the transaction that inserts the next one |
 | `Purge` | `purge_browser_sessions` (`store.rs`) deleting a revoked family |
 | IdP | rotates on each refresh and revokes the family when a rotated token comes back (Keycloak, Auth0, Okta reuse detection) |
@@ -46,8 +46,8 @@ model has no clock.
   liveness property; "never" makes it a safety property, so TLC checks it as an invariant.
 
 - `SignInEndsFamily`: after a second sign-in the first family is revoked or deleted.
-- `LogoutEndsFamily`: after a logout the family is revoked or deleted, and the IdP refuses its token. It needs
-  a logout within the 5 minute cap, see "Logout after a lost response".
+- `LogoutEndsFamily`: after a logout with any cookie of the family, the family is revoked or deleted, and the
+  IdP refuses its token. See "Logout after a lost response".
 - `PurgeKeepsLiveFamily`: rows go only after a revocation or a logout.
 
 ## Configs
@@ -60,7 +60,7 @@ model has no clock.
 | `BffSessionFamily_one_recovery_current.cfg` | violation of `HonestNeverLoggedOut`: a recovery that works for one lost response only |
 | `BffSessionFamily_lostresponse_fixed.cfg` | pass: every invariant with `ResponseLoss` and `GraceCanLapse` on, so `RecoverHead` runs after any number of losses in a row |
 | `BffSessionFamily_cap_fixed.cfg` | pass: the same with `CapCanLapse` on, without `HonestNeverLoggedOut` |
-| `BffSessionFamily_copied_cookie_fixed.cfg` | pass: the same with `CopiedCookies` on, so somebody refreshes with copies of any cookie. Without `HonestNeverLoggedOut` and `LogoutEndsFamily`, because a thief who takes over the head makes the browser's cookie a reuse |
+| `BffSessionFamily_copied_cookie_fixed.cfg` | pass: the same with `CopiedCookies` on, so somebody refreshes with copies of any cookie. Without `HonestNeverLoggedOut`, because a thief who takes over the head makes the browser's cookie a reuse |
 | `residual/LostResponse.cfg` | violation of `HonestNeverLoggedOut`, not run in CI (see below) |
 
 Tabs t1 to t3, up to 5 rows. `check.sh` runs every `<Name>_*_fixed.cfg` as a config that must pass.
@@ -119,16 +119,19 @@ checks this, and `logout_after_a_lost_refresh_response_ends_the_family` tests it
 
 `logout_after_two_lost_refresh_responses_ends_the_family` tests it for two losses.
 
-`Logout` and `CopiedCookieLogout` take `inCap`, which says whether the 5 minute cap has passed. After the cap
-the logout ends nothing, and the model calls it `"late_logout"`. The head stays live in the store and at the IdP
-until its idle expiry, though no browser holds its cookie. `logout_past_the_lost_response_cap_keeps_the_family`
-tests it.
+`Logout` and `CopiedCookieLogout` take `inCap`, which is false once the 5 minute cap has passed. After the cap,
+or once a newer cookie was used, the cookie is a reuse. The logout then revokes the family and its token at the
+IdP, as `Replay` does, and answers `204` without an end-session URL.
+`logout_past_the_lost_response_cap_revokes_the_family` and
+`logout_with_a_replaced_cookie_revokes_the_live_family` test the two cases.
 
-The rule has a cost. Somebody who copied the old cookie can end the session between 10 seconds and 5 minutes
-after a refresh, as long as the browser has not used its new cookie. The server cannot tell the two cases
-apart. A refresh with that copied cookie could already take over the unused head, so the copy gains no
-access it lacked before. Once the browser has used the new cookie, the old one ends nothing, which
-`logout_with_a_stale_rotated_cookie_keeps_the_live_family` tests.
+A copied old cookie can therefore end the session by a logout at any time. It gains nothing by that, because a
+refresh with the same copy already ends the family. Until 0.46.0 such a logout ended nothing. A thief who took
+over the session then kept it when the user logged out, which
+`logout_ends_a_session_that_a_copied_cookie_took_over` tests.
+
+A logout only reaches the family of its own cookie. When it arrives after a new sign-in, the new family stays,
+which `a_late_logout_of_the_previous_session_keeps_the_new_one` tests.
 
 ## Paired test
 
@@ -159,10 +162,10 @@ which the driver calls too. Lines carry the family id in `args.family`, and
 | `IdpRefresh` | `IdpRefresh(t)` | after `idp.refresh` returns, or after `invalid_grant` revoked the family | `family`, `tab` | `idpCur` (driver only), `loggedOut` |
 | `CommitStore` | `CommitStore(t, d)` | after the rotation committed | `family`, `tab` | `nrows`, and `delivered` and `cookie` from the driver |
 | `GraceLapse` | `GraceLapse(r)` | before the `Replay`, `RecoverHead` or `Logout` that found an unused head `r` past its grace, once per row | `family`, `row` | none |
-| `Logout` | `Logout(t)`, or `CopiedCookieLogout(k)` when the cookie is not the browser's | `logout`, after the commit or when a stale cookie ended nothing; `GraceLapse` comes first when the head is unused and past its grace window | `family`, `tab` | `cookie`, `gone` |
+| `Logout` | `Logout(t)`, or `CopiedCookieLogout(k)` when the cookie is not the browser's | `logout`, after the commit: `gone` when it deleted the rows, `revoked` when a reused cookie revoked them; `GraceLapse` comes first when the head is unused and past its grace window | `family`, `tab` | `cookie`, `gone`, `revoked` |
 | `SignIn` | `SignIn(t)` | `exchange`, after the commit that revoked the previous cookie's family | `family`, `tab` | `cookie`, `revoked` |
 | `Purge` | `Purge` | a test that runs `purge_browser_sessions` and reads the rows back | `family` | `gone` |
-| `RecoverHead` | `RecoverHead(t)` | `rotate_unused_head`, after the IdP rotated the head | `family`, `tab` | `loggedOut` |
+| `RecoverHead` | `RecoverHead(t)` | `rotate_unused_head`, after the IdP rotated the head, or after `invalid_grant` revoked the family (`loggedOut`) | `family`, `tab` | `loggedOut` |
 
 `Begin`, `CommitStore` and the revoking `Replay` and `IdpRefresh` follow a database commit. `revoked` and
 `committed` in `trace.rs` are the only places that log them.
@@ -187,7 +190,8 @@ nothing.
 `bff_session_grace_lapse_trace_matches_the_model` moves the `FakeClock` past the grace window after a
 lost response. Seed 1 retries after 30 s and logs `GraceLapse`, `RecoverHead` and `CommitStore`; seed 2
 retries after 6 minutes and logs `GraceLapse` and a revoking `Replay`; seed 3 loses the recovery too and
-recovers again.
+recovers again. No seed lets the IdP refuse the recovery: the model has no action for an
+IdP that ends its own session. `a_recovery_that_the_idp_refuses_ends_the_session` tests that path.
 `bff_session_concurrent_refreshes_take_two_tabs` sends two refreshes of one cookie at once, and checks that
 the trace has tabs t1 and t2. The trace config sets `GraceCanLapse = TRUE`.
 
@@ -210,8 +214,11 @@ seed 3 with a service that revokes the family at the second loss, and
 grace still open. `service_tab_overflow_rejected_at_4.ndjson` renames t2 to `overflow`.
 `second_sign_in_keeps_first_family_rejected_at_4.ndjson` and `stale_logout_deletes_live_family_rejected_at_7.ndjson`
 are the two halves of F-27 as the code before `fc8e89c7` ran them: a second sign-in that left the first family
-usable, and a logout with an old cookie that deleted a session whose new cookie was in use. `second_sign_in_then_purge.ndjson` is
-the first schedule with today's code, followed by a purge. `stale_logout_keeps_live_family.ndjson` is driver seed 5 of
-`bff_session_end`, where somebody with a copied old cookie logs out and the browser keeps its session.
+usable, and a logout with an old cookie that deleted a session whose new cookie was in use, without treating it
+as a reuse. `second_sign_in_then_purge.ndjson` is
+the first schedule with today's code, followed by a purge. `stale_logout_revokes_live_family.ndjson` is driver seed 5 of
+`bff_session_end`, where somebody with a copied old cookie logs out and the family is revoked.
+`stale_logout_keeps_live_family_rejected_at_8.ndjson` is the same seed in 0.46.0, where the logout ended nothing
+and the next cookie still refreshed.
 `logout_after_lost_response_ends_family.ndjson` is seed 3, a logout 30 s after a lost response.
 `purge_of_live_family_rejected_at_4.ndjson` is a purge that deletes a family in use.

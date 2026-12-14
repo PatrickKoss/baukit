@@ -5,7 +5,8 @@
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `THEN "detached" ELSE "rotated"` -> `THEN "rotated" ELSE "rotated"`
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `THEN \A j \in (k + 1)..nrows : ~used[j]` -> `THEN k + 1 = nrows`
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `THEN \A j \in (k + 1)..nrows : ~used[j]` -> `THEN TRUE`
-\* Synced: b213f127a15ad259d84789cbb073cafd8c364d69
+\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `ELSE famRevoked' = TRUE /\ UNCHANGED gone` -> `ELSE UNCHANGED <<famRevoked, gone>>`
+\* Synced: 81b1497655c469c73bcb4eb3236ef7064236e88f
 (* One BFF session family, the IdP's refresh-token family with reuse
    detection, and an honest browser with several tabs sharing one cookie jar.
    See README.md for the mapping to baukit-auth browser_session. *)
@@ -39,13 +40,13 @@ VARIABLES
     cookie,       \* row the cookie jar points at, 0 for none of this family
     pc,           \* tab -> "idle", "locked", "rotated", "detached"
     newTok,       \* tab -> token the IdP returned to this request
-    loggedOut,    \* set when the family is revoked
+    loggedOut,    \* set when a refresh is refused and the family ends
     accessAfterRevoke,
     newestUsed,   \* the newest row whose cookie got an access token
     staleAccess,  \* a cookie older than newestUsed got an access token
     gone,         \* the family's rows are deleted
-    left          \* how the family was left: "none", "logout", "late_logout",
-                  \* "copied_logout" or "signin"
+    left          \* how the family was left: "none", "logout", "copied_logout"
+                  \* or "signin"
 
 ending == <<gone, left>>
 grants == <<used, newestUsed, staleAccess>>
@@ -170,7 +171,7 @@ CancelAfterRotate(t) ==
 \* stores the rotation. may_recover also requires LOST_RESPONSE_CAP not to
 \* have passed since the presented row was replaced; past the cap the same
 \* state takes Replay, which revokes, so with CapCanLapse both are enabled.
-\* An IdP refusal is returned as an error without revoking the stored family.
+\* An IdP refusal revokes the family, as in IdpRefresh.
 RecoverHead(t) ==
     /\ Design # "current"
     /\ pc[t] = "locked"
@@ -180,15 +181,14 @@ RecoverHead(t) ==
     /\ nrows < MaxRows
     /\ LET tok == rowTok[nrows] IN
        IF idpRevoked \/ tok # idpCur
-       THEN /\ idpRevoked' = TRUE
-            /\ loggedOut' = TRUE
+       THEN /\ RevokeFamily
             /\ Unlock(t)
             /\ UNCHANGED <<idpCur, newTok>>
        ELSE /\ idpCur' = idpCur + 1
             /\ newTok' = [newTok EXCEPT ![t] = idpCur + 1]
             /\ pc' = [pc EXCEPT ![t] = "detached"]
-            /\ UNCHANGED <<idpRevoked, loggedOut, lock>>
-    /\ UNCHANGED <<nrows, rowTok, graceOpen, famRevoked, cookie, accessAfterRevoke, grants, ending>>
+            /\ UNCHANGED <<idpRevoked, famRevoked, loggedOut, lock>>
+    /\ UNCHANGED <<nrows, rowTok, graceOpen, cookie, accessAfterRevoke, grants, ending>>
 
 GraceLapse(k) ==
     /\ GraceCanLapse
@@ -248,10 +248,15 @@ IsCurrent(k) == ~Rotated(k) \/ (LaterUnused(k) /\ graceOpen[nrows])
 \* inCap: LOST_RESPONSE_CAP has not passed.
 BeforeUnusedHead(k, inCap) == LaterUnused(k) /\ ~graceOpen[nrows] /\ inCap
 
-\* logout: delete the family and revoke its head's token at the IdP. A rotated
-\* cookie past the grace ends nothing once a later one was used or the cap
-\* passed, so a stolen old cookie cannot end a session in use. The response
-\* clears the cookie either way. The logout is late when the cap passed.
+\* logout: every cookie of the family ends it and revokes its head's token at
+\* the IdP. The rows go, except when the cookie is a reuse (a later one was used
+\* or the cap passed): then they stay revoked, as after a Replay.
+EndByLogout(k, inCap) ==
+    /\ IF IsCurrent(k) \/ BeforeUnusedHead(k, inCap)
+       THEN gone' = TRUE /\ UNCHANGED famRevoked
+       ELSE famRevoked' = TRUE /\ UNCHANGED gone
+    /\ idpRevoked' = TRUE
+
 Logout(t, inCap) ==
     /\ inCap \/ CapCanLapse
     /\ pc[t] = "idle"
@@ -259,18 +264,14 @@ Logout(t, inCap) ==
     /\ cookie # 0
     /\ ~famRevoked
     /\ ~gone
-    /\ IF IsCurrent(cookie) \/ BeforeUnusedHead(cookie, inCap)
-       THEN gone' = TRUE /\ idpRevoked' = TRUE
-       ELSE UNCHANGED <<gone, idpRevoked>>
+    /\ EndByLogout(cookie, inCap)
     /\ cookie' = 0
-    /\ left' = IF inCap THEN "logout" ELSE "late_logout"
-    /\ UNCHANGED <<idpCur, nrows, rowTok, graceOpen, famRevoked, lock, pc,
-                   newTok, loggedOut, accessAfterRevoke, grants>>
+    /\ left' = "logout"
+    /\ UNCHANGED <<idpCur, nrows, rowTok, graceOpen, lock, pc, newTok,
+                   loggedOut, accessAfterRevoke, grants>>
 
-\* logout by somebody who copied a cookie the browser has replaced since. The
-\* server cannot tell a new cookie that got lost from one that was not used
-\* yet, so it ends the family in both cases. Once the browser used its new
-\* cookie, it ends nothing.
+\* logout by somebody who copied a cookie the browser has replaced since. It
+\* ends the family, as a refresh with that copy would.
 CopiedCookieLogout(k, inCap) ==
     /\ inCap \/ CapCanLapse
     /\ k \in Rows
@@ -278,11 +279,10 @@ CopiedCookieLogout(k, inCap) ==
     /\ Rotated(k)
     /\ ~famRevoked
     /\ ~gone
-    /\ IF IsCurrent(k) \/ BeforeUnusedHead(k, inCap)
-       THEN gone' = TRUE /\ idpRevoked' = TRUE /\ left' = "copied_logout"
-       ELSE UNCHANGED <<gone, idpRevoked, left>>
-    /\ UNCHANGED <<idpCur, nrows, rowTok, graceOpen, famRevoked, lock, cookie,
-                   pc, newTok, loggedOut, accessAfterRevoke, grants>>
+    /\ EndByLogout(k, inCap)
+    /\ left' = "copied_logout"
+    /\ UNCHANGED <<idpCur, nrows, rowTok, graceOpen, lock, cookie, pc, newTok,
+                   loggedOut, accessAfterRevoke, grants>>
 
 \* exchange with this family's cookie: the insert of the next family revokes
 \* this one in the same transaction. The token stays valid at the IdP, but no
@@ -344,12 +344,13 @@ Ended == famRevoked \/ gone
 \* A browser has one live family: signing in again ends the previous one.
 SignInEndsFamily == left = "signin" => Ended
 
-\* After a logout nobody can refresh the family, here or at the IdP, also when
-\* the responses of the last refreshes got lost. A late logout may miss it.
-LogoutEndsFamily == left = "logout" => Ended /\ idpRevoked
+\* After a logout nobody can refresh the family, here or at the IdP: not the
+\* browser whose last responses got lost, and not a thief who holds the head.
+LogoutEndsFamily ==
+    left \in {"logout", "copied_logout"} => Ended /\ idpRevoked
 
 \* The purge never deletes a family that a browser still uses.
 PurgeKeepsLiveFamily ==
-    gone => famRevoked \/ left \in {"logout", "late_logout", "copied_logout"}
+    gone => famRevoked \/ left \in {"logout", "copied_logout"}
 
 =============================================================================

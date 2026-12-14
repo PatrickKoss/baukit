@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { NativeOidcClient, type FetchPort, type SecureStoragePort } from './index.js';
 
@@ -8,18 +8,19 @@ const SESSION_KEY = 'native-test.session';
 class FlakyStorage implements SecureStoragePort {
   public readonly values = new Map<string, string>();
   public failNextSet = false;
+  public slowSet: Promise<void> | undefined;
 
   public get(key: string): Promise<string | null> {
     return Promise.resolve(this.values.get(key) ?? null);
   }
 
-  public set(key: string, value: string): Promise<void> {
+  public async set(key: string, value: string): Promise<void> {
+    await this.slowSet;
     if (this.failNextSet) {
       this.failNextSet = false;
-      return Promise.reject(new Error('keychain locked'));
+      throw new Error('keychain locked');
     }
     this.values.set(key, value);
-    return Promise.resolve();
   }
 
   public delete(key: string): Promise<void> {
@@ -32,7 +33,7 @@ function json(body: unknown): Response {
   return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
 }
 
-function harness() {
+function storageWithExpiredSession(): FlakyStorage {
   const storage = new FlakyStorage();
   storage.values.set(
     SESSION_KEY,
@@ -44,6 +45,10 @@ function harness() {
       expiresAt: 500,
     }),
   );
+  return storage;
+}
+
+function harness(storage = storageWithExpiredSession()) {
   const tokenCalls: string[] = [];
   const fetch: FetchPort = (url, init) => {
     if (url.endsWith('/.well-known/openid-configuration')) {
@@ -90,5 +95,36 @@ describe('NativeOidcClient refresh persistence', () => {
     await expect(client.accessToken()).rejects.toMatchObject({ code: 'storage_failed' });
     await expect(client.accessToken({ forceRefresh: true })).resolves.toBe('access-2');
     expect(tokenCalls).toEqual(['refresh-1', 'refresh-2']);
+  });
+
+  it('stays signed out when the session is cleared while it loads', async () => {
+    const { client } = harness();
+    const loading = client.initialize();
+    await client.clearSession();
+
+    await expect(loading).resolves.toBeUndefined();
+    expect(client.session()).toBeUndefined();
+    await expect(client.accessToken()).resolves.toBeUndefined();
+  });
+
+  it('keeps a sign-out when the write of a running refresh finishes late', async () => {
+    const { client, storage } = harness();
+    await client.initialize();
+    let finishWrite: () => void = () => undefined;
+    storage.slowSet = new Promise((resolve) => {
+      finishWrite = resolve;
+    });
+    const refreshing = client.accessToken();
+    await vi.waitFor(() => {
+      expect(client.session()?.refreshToken).toBe('refresh-2');
+    });
+    const signingOut = client.signOut();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    finishWrite();
+    await Promise.all([refreshing, signingOut]);
+
+    expect(storage.values.has(SESSION_KEY)).toBe(false);
+    const restarted = harness(storage).client;
+    await expect(restarted.initialize()).resolves.toBeUndefined();
   });
 });

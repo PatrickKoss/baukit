@@ -120,6 +120,8 @@ from a `MockOidcServer`. An operation is secured when its own `security`, or the
 top-level one, lists a requirement and no empty one. Every other operation must be declared with
 `.public(method, path, reason)`, so an accidentally public route fails. `.exclude(method, path,
 reason)` skips a secured one. An exclusion or public entry that names no operation also fails.
+`.sessions_only()` also sends an OAuth access token with `client_id` and `scope`. Use it when the
+API takes only session tokens, as with `ClerkVerifier`, and not with OIDC or WorkOS.
 
 ### Cross-tenant suite
 

@@ -4,6 +4,7 @@ use baukit_auth::{
     OidcVerifier, VerificationError, WorkOsVerifier,
 };
 use baukit_test::{JwtClaims, MockOidcServer, hs256_token, unsigned_token};
+use serde_json::{Value, json};
 use std::{
     error::Error,
     mem::{Discriminant, discriminant},
@@ -199,6 +200,37 @@ async fn every_token_profile_rejects_forged_foreign_and_stale_tokens() -> Result
                 expected,
                 "{} / {attack}: {error:?}",
                 profile.name
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn clerk_sessions_refuse_every_token_with_a_client_id() -> Result<(), Box<dyn Error>> {
+    const ORIGIN: &str = "https://app.example";
+    let server = MockOidcServer::start().await?;
+    let strict = ClerkVerifier::from_jwks_uri(server.issuer(), [ORIGIN], server.jwks_url())?;
+    let native = strict.clone().allow_missing_authorized_party();
+    let session = server.claims("user_123", "api", LIFETIME)?;
+    let web_session = session.clone().claim("azp", ORIGIN);
+    strict.verify(&server.mint(&web_session)?).await?;
+    native.verify(&server.mint(&session)?).await?;
+
+    for client_id in [json!("client_mcp"), json!(""), Value::Null, json!(7)] {
+        for (verifier, claims) in [
+            (&strict, &web_session),
+            (&native, &web_session),
+            (&native, &session),
+        ] {
+            let token = claims
+                .clone()
+                .claim("client_id", client_id.clone())
+                .claim("scope", "items:read");
+            let result = verifier.verify(&server.mint(&token)?).await;
+            assert!(
+                matches!(result, Err(VerificationError::WrongTokenType)),
+                "client_id {client_id}: {result:?}"
             );
         }
     }

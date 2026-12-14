@@ -99,7 +99,8 @@ pub enum VerificationError {
     /// The authorized party was missing when required or outside the allowed clients.
     #[error("access token authorized party is invalid")]
     WrongAuthorizedParty,
-    /// An access token lacked the required `typ: at+jwt` header or carried an ID-token `nonce`.
+    /// An access token lacked the required `typ: at+jwt` header or carried an ID-token `nonce`,
+    /// or a Clerk session token carried the `client_id` of an OAuth access token.
     #[error("token type is not an access token")]
     WrongTokenType,
     /// The ID token's nonce was missing, malformed, or did not match the login request.

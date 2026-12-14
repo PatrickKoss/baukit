@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Fix: `ClerkNativeClient` drops a token that arrives after a sign-out, an erasure or a new sign-in. Before, the
+  late token brought the session back. `accessToken` returns `undefined` to the caller that waited for it.
+- Fix: `NativeOidcClient` stays signed out when `clearSession` runs while the stored session loads.
+- Fix: `NativeOidcClient` runs its secure storage calls one at a time, in order. Before, a refresh whose write
+  finished after a sign-out stored the session again, and the next app start restored it.
+- Fix: `NativeOidcClient` and the WorkOS client give up on a discovery, token or userinfo request after 15
+  seconds. Before, a connection that hung blocked every later `accessToken` call until the app restarted. A
+  refresh that times out fails as retryable and keeps the session. `NativeTokenProtocol.exchange` gets an
+  optional `AbortSignal` as third argument.
+
 ## 0.46.0
 
 - `@baukit/auth-native/account` binds work to one account. `createAccountSession` returns a token only while

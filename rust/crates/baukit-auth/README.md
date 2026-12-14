@@ -29,7 +29,8 @@ No provider secret or vendor SDK is needed for request verification.
 
 Clerk session tokens use the instance Frontend API URL as their issuer and may
 omit `aud`. Pass every web origin that can obtain a session token. If the token
-contains `azp`, `ClerkVerifier` requires an exact allowlist match. It also maps
+contains `azp`, `ClerkVerifier` requires an exact allowlist match. It refuses a
+token with a `client_id`, because that is an OAuth access token. It also maps
 the Clerk v2 active organization from `o.id`.
 
 ```rust,no_run
@@ -576,7 +577,7 @@ in memory. Setup in a generated backend is in the
 |---|---|
 | `POST /auth/session/exchange` | Redeems `code`, `codeVerifier` and `redirectUri` at the IdP, stores the session and sets the cookie. |
 | `POST /auth/session/refresh` | Rotates the cookie and returns a new access token. |
-| `POST /auth/session/logout` | Deletes the family, revokes the refresh token at the IdP, clears the cookie, and returns `endSessionUrl` when the IdP has one, or `204` otherwise. A rotated cookie past the grace window ends nothing, unless no newer cookie was used and it was replaced at most 5 minutes ago. |
+| `POST /auth/session/logout` | Deletes the family, revokes the refresh token at the IdP, clears the cookie, and returns `endSessionUrl` when the IdP has one, or `204` otherwise. A replaced cookie that a refresh would treat as reuse revokes the family and answers `204`. |
 
 Exchange and refresh answer `accessToken`, `expiresAt`, `expiresIn` and
 `subject`. Every request must carry `X-Baukit-Session: 1`
@@ -675,14 +676,17 @@ Each refresh rotates the row: it calls the IdP, inserts a successor with a new
 cookie secret and marks the old row rotated. The IdP call and the store run in
 a spawned task, so a client that disconnects mid-refresh cannot lose the
 rotated token. A failed commit retries up to 3 times with the new token. An
-IdP `invalid_grant` or an expired session revokes the family.
+IdP `invalid_grant` or an expired session revokes the family. While the key set
+is unreachable or lacks the key of the new ID token, the refresh keeps the
+previous ID token and logs a warning.
 
 A rotated cookie that comes back works while no newer cookie of the family got
 an access token, because every response since may be lost:
 
 - Within `GRACE_WINDOW` (10 seconds) of the last rotation, it gets the newest
   row's access token and no new cookie. This covers parallel tabs that refresh
-  at once.
+  at once. `expiresAt` and `expiresIn` end at `LOST_RESPONSE_CAP` at the
+  latest, so a browser without the new cookie refreshes while it still can.
 - After the grace window and within `LOST_RESPONSE_CAP` (5 minutes) of its own
   replacement, the backend rotates the newest row and sends a new cookie. It
   does so again when that response gets lost too. A recovery doesn't restart the

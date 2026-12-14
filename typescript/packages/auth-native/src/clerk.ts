@@ -21,6 +21,8 @@ export class ClerkNativeClient {
   private port: ClerkNativePort | undefined;
   private current: OidcSession | undefined;
   private cleared = false;
+  /** Counts sign-ins and clearings, so a token requested before one is dropped. */
+  private transitions = 0;
   private readonly listeners = new Set<(session: OidcSession | undefined) => void>();
   private readonly expired = new Set<(event: SessionExpiredEvent) => void>();
   private readonly ready: Promise<void>;
@@ -70,7 +72,9 @@ export class ClerkNativeClient {
       this.setSession(undefined);
       return undefined;
     }
+    const requestedIn = this.transitions;
     const token = await port.getToken(options.forceRefresh ?? false);
+    if (this.transitions !== requestedIn) return undefined;
     const issuedAt = Date.now();
     if (token === null) {
       const hadSession = this.current !== undefined;
@@ -94,6 +98,7 @@ export class ClerkNativeClient {
     if (this.port === undefined) throw new OidcError('authorization_failed');
     if (!(await this.port.signIn())) return { status: 'cancelled', reason: 'cancel' };
     this.cleared = false;
+    this.transitions += 1;
     await this.accessToken({ forceRefresh: true });
     if (this.current === undefined) throw new OidcError('authorization_failed');
     return { status: 'success', subject: this.current.subject };
@@ -102,6 +107,7 @@ export class ClerkNativeClient {
   public clearSession(options: ClearSessionOptions = {}): Promise<void> {
     if (options.reason !== undefined) return this.expireSession(options.reason);
     this.cleared = true;
+    this.transitions += 1;
     this.setSession(undefined);
     return Promise.resolve();
   }
