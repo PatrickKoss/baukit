@@ -295,6 +295,12 @@ If your conflict rule needs ordered timestamps, `HybridLogicalClock` from
 `wall_time_ms * 1000 + counter + 1`. Rust and TypeScript compare stored values directly. The clock
 orders timestamps. Choosing the winning record is still your code.
 
+Take the timestamp of a push as `baukit_sync::hlc::ClientTimestamp`, and merge and store `HlcTimestamp`. The
+only way from one to the other is `accept`, which refuses a timestamp more than a day ahead of the server.
+Answer a refused row with a rejected outcome and the code `remote_too_far_ahead`, and accept the rest of the
+batch. The [baukit-sync README](../../rust/crates/baukit-sync/README.md#timestamps-of-a-push) has the handler
+and the [client README](../../typescript/packages/sync-client/README.md#a-refused-timestamp) the repair.
+
 ## 8. Prove the client
 
 On the server side, the `test-support` feature of `baukit-sync` adds `memory::MemorySyncStore`. It

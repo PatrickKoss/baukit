@@ -27,6 +27,14 @@ pending row for the same entity visible. Network, server, cancellation, and loca
 leave uncertain work pending. Keep accepted-revision stamping product-owned and never let an older
 stamp replace a newer local payload.
 
+## Check the timestamps of a push
+
+If the merge compares client timestamps, take them as `baukit_sync::hlc::ClientTimestamp` in the request and
+as `HlcTimestamp` in the domain model and the store. Never pass a request value to
+`HlcTimestamp::from_stored`. Answer a refused row with a rejected outcome and `HlcError::code()`, not the
+whole push with a 4xx. On the client, settle `remote_too_far_ahead` as an actionable rejection and follow
+"A refused timestamp" in the `@baukit/sync-client` README before stamping the change again.
+
 ## Guard pull progress
 
 Treat cursors as opaque product values and supply an explicit comparator. Reject a cursor that

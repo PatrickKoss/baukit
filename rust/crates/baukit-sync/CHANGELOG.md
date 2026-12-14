@@ -4,6 +4,13 @@ All notable changes to `baukit-sync` are documented here.
 
 ## [Unreleased]
 
+- **Breaking:** a push request holds its timestamp as `hlc::ClientTimestamp`. `ClientTimestamp::accept` refuses one
+  too far ahead of the server clock and is the only way from it to `hlc::HlcTimestamp`, the type that orders,
+  binds to a `BIGINT` column and serializes. `validate_client_timestamp`, `decode` and `compare` are gone, and
+  `HybridLogicalClock::now` and `observe` return `HlcTimestamp`. See `docs/migrations/client-timestamps.md`.
+- `HlcError::code` returns the wire code of an error, the same as `HybridLogicalClockError` in
+  `@baukit/sync-client`.
+
 ## [0.46.0] - 2026-12-14
 
 - `purge::tombstone_purges` lists the purge of each synced table for the maintenance run.

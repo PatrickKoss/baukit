@@ -55,12 +55,16 @@ pub fn observe_matches(state: (i64, i64), physical: i64, remote: i64, max_drift_
     )
 }
 
+fn decoded(timestamp: i64) -> Result<production::HlcStep, production::HlcError> {
+    Ok(production::HlcTimestamp::from_stored(timestamp)?.parts())
+}
+
 #[must_use]
 pub fn codec_matches(wall: i64, counter: i64, timestamp: i64) -> bool {
     same(
         production::encode(wall, counter),
         twin::encode(wall, counter),
-    ) && same(production::decode(timestamp), twin::decode(timestamp))
+    ) && same(decoded(timestamp), twin::decode(timestamp))
 }
 
 #[cfg(test)]
@@ -143,10 +147,11 @@ mod tests {
             prop_assert!(observe_matches((wall, count), physical, remote, drift));
         }
 
-        /// V-01: twin and production `encode` and `decode` agree on sampled inputs.
+        /// V-01: twin and production encode and decode alike on sampled inputs.
         /// Guards: baukit_sync::hlc::encode
-        /// Guards: baukit_sync::hlc::decode
-        /// Mutant: crates/baukit-sync/src/hlc.rs: `timestamp - 1` -> `timestamp`
+        /// Guards: baukit_sync::hlc::timestamp::HlcTimestamp::from_stored
+        /// Guards: baukit_sync::hlc::timestamp::HlcTimestamp::parts
+        /// Mutant: crates/baukit-sync/src/hlc/timestamp.rs: `self.0 - 1` -> `self.0`
         #[test]
         fn codec_matches_production(wall in component(), count in counter(), timestamp in component()) {
             prop_assert!(codec_matches(wall, count, timestamp));
@@ -182,10 +187,11 @@ mod proofs {
         kani::cover!(production::observe_step(state, physical, remote, max_drift).is_ok());
     }
 
-    /// V-01: twin and production `encode` and `decode` agree on every input.
+    /// V-01: twin and production encode and decode alike on every input.
     /// Bounds: none, straight-line code over unconstrained `i64`.
     /// Guards: baukit_sync::hlc::encode
-    /// Guards: baukit_sync::hlc::decode
+    /// Guards: baukit_sync::hlc::timestamp::HlcTimestamp::from_stored
+    /// Guards: baukit_sync::hlc::timestamp::HlcTimestamp::parts
     /// Mutant: crates/baukit-sync/src/hlc.rs: `encoded > MAX_ENCODED_TIMESTAMP` -> `encoded >= MAX_ENCODED_TIMESTAMP`
     #[kani::proof]
     #[kani::solver(kissat)]
@@ -193,6 +199,6 @@ mod proofs {
         let (wall, counter, timestamp) = (kani::any(), kani::any(), kani::any());
         assert!(codec_matches(wall, counter, timestamp));
         kani::cover!(production::encode(wall, counter).is_ok());
-        kani::cover!(production::decode(timestamp).is_ok());
+        kani::cover!(decoded(timestamp).is_ok());
     }
 }

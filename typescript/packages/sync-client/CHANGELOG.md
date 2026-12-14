@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Patch Changes
+
+- The README says what a client does with a row that the server refuses with `remote_too_far_ahead`: settle it
+  as a rejection, then reset the clock before it stamps the change again.
+
 ## 0.46.0
 
 ### Minor Changes
