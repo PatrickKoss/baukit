@@ -20,6 +20,7 @@ use baukit_suite::{
     config::SuiteConfig,
     domain::SuiteEvent,
     ports::{SuiteIdentity, SuiteIdentitySource, SuiteReplaySource, SuiteStoreError},
+    services::SuiteUser,
 };
 use sqlx::{PgConnection, PgPool};
 use tower::ServiceExt as _;
@@ -262,6 +263,34 @@ async fn authenticated_and_inbound_routes_skip_the_public_ip_bucket() -> TestRes
             .chain(&user)
             .all(|status| *status != StatusCode::TOO_MANY_REQUESTS)
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_bad_query_string_is_answered_with_the_error_envelope() -> TestResult {
+    let suite = suite()?;
+    let router = suite.router(suite.api());
+    let mut preview = Request::get("/suite/authorizations/preview").body(Body::empty())?;
+    preview.extensions_mut().insert(SuiteUser {
+        id: Uuid::nil(),
+        suite_subject: None,
+        display_name: None,
+    });
+    let mut callback = Request::get("/suite/links/callback?unknown=1").body(Body::empty())?;
+    callback
+        .extensions_mut()
+        .insert(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+            [192, 0, 2, 1],
+            4000,
+        ))));
+    for request in [preview, callback] {
+        let uri = request.uri().clone();
+        let response = router.clone().oneshot(request).await?;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{uri}");
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
+        let body: serde_json::Value = serde_json::from_slice(&body)?;
+        assert_eq!(body["error"]["code"], "validation_failed", "{uri}");
+    }
     Ok(())
 }
 
