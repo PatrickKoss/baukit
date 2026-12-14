@@ -1249,10 +1249,7 @@ async fn hub_outages_serve_the_last_snapshot_until_grace_then_fail_with_retry_af
             retry_after: Duration::from_secs(6),
         },
     ));
-    assert_eq!(
-        response.status(),
-        axum::http::StatusCode::SERVICE_UNAVAILABLE
-    );
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         response.headers().get(axum::http::header::RETRY_AFTER),
         Some(&axum::http::HeaderValue::from_static("6"))
@@ -1757,6 +1754,7 @@ async fn skipped_entitlement_preparation_returns_retryable_503() {
         .await
         .expect("response");
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response.headers()["retry-after"], "5");
     baukit_test::assertions::check();
 }
 

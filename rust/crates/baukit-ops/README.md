@@ -64,7 +64,7 @@ migrated, and add your own with `with`:
 ```rust,ignore
 let purges = Purges::new()
     .with_all(baukit_auth::purges(&pool))
-    .with_all(PostgresJobStore::new(pool.clone()).purges());
+    .with_all(PostgresJobStore::new(pool.clone()).purges(FINISHED_JOB_RETENTION));
 let maintenance = Maintenance::new(pool.clone(), purges);
 ```
 

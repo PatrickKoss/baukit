@@ -4,6 +4,8 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+- Fix: the 401 `session_expired` of the browser session routes sends `WWW-Authenticate: Bearer`, as every other 401 does.
+
 ## [0.47.1] - 2026-12-14
 
 - The browser-session routes answer `503 unavailable` with `Retry-After: 5` instead of `500 internal` when PostgreSQL cannot serve them. The cookie and the session stay.

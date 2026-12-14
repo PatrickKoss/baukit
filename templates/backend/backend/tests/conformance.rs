@@ -160,6 +160,12 @@ use {{ context.app_crate }}_services::UserService;
             StatusCode::BAD_REQUEST,
             "validation_failed",
         ),
+        (
+            Some("application/json"),
+            r#"{"name":"item","unread":"a\u0000b"}"#.to_owned(),
+            StatusCode::BAD_REQUEST,
+            "validation_failed",
+        ),
     ] {
         let request = Request::builder().method(Method::POST).uri("/items");
 {% if context.auth_enabled %}        let request = request.header(

@@ -400,3 +400,35 @@ fn settings_in_a_hash_map_load_whatever_the_order_of_its_entries() {
     );
     assert!(loaded.contains(&"retries".to_owned()), "{loaded:?}");
 }
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+struct Directory {
+    upstreams: Vec<Region>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct Region {
+    name: String,
+    address: IpAddr,
+    port: u16,
+    weights: BTreeMap<String, u32>,
+}
+
+#[test]
+fn a_list_of_objects_loads_whatever_the_order_of_their_keys() {
+    let loader = ConfigLoader::new("probe-app", Environment::Local)
+        .expect("loader builds")
+        .environment_collection("upstreams");
+    let weights: BTreeMap<String, u32> = (0..16)
+        .map(|index| (format!("zone{index}"), index))
+        .collect();
+    let region = json!({"name": "a", "address": "127.0.0.1", "port": 1, "weights": weights});
+
+    let loaded = EnvironmentKeys::new(loader)
+        .sample("upstreams", json!([region]))
+        .check::<Directory>()
+        .expect("the list loads");
+
+    assert!(loaded.contains(&"upstreams".to_owned()), "{loaded:?}");
+}

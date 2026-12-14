@@ -14,7 +14,7 @@ reasons.
    |---|---|---|
    | `api_tokens` | `baukit_auth::purges(pool)` | 30 days after the token expired or was revoked |
    | `baukit_auth_browser_sessions` | `baukit_auth::purges(pool)` | 24 hours after the session expired or was revoked |
-   | `job_outbox` | `PostgresJobStore::purges()` on a store with your retained kinds | 30 days after the job succeeded or was cancelled |
+   | `job_outbox` | `PostgresJobStore::purges(FINISHED_JOB_RETENTION)` on a store with your retained kinds | 30 days after the job succeeded or was cancelled |
    | `data_subject_operations` | `baukit_data_subject::purges(pool)` | at its `purge_after`, never while pending |
    | `data_subject_export_parts` | `baukit_data_subject::purges(pool)` | at its `expires_at` |
    | `push_delivery_claims` | `baukit_push::purges(pool)` | 30 days after its `local_date` |
@@ -42,13 +42,13 @@ baukit_push::purges(pool)
     .with("push_delivery_claims", move |now| purge_old_claims(pool.clone(), now))
 ```
 
-`PostgresJobStore::purges` deletes succeeded and cancelled jobs after 30 days. A finished recurring job keeps its
+`PostgresJobStore::purges` deletes succeeded and cancelled jobs after the retention you pass. A finished recurring job keeps its
 slot from running twice, so retain the kind of a job that recurs less often than that. Failed jobs stay. A suite
 product passes `SUITE_JOB_TYPES` to `retain_kinds`.
 
-A job that runs every few seconds leaves hundreds of thousands of rows in 30 days. Replace the entry `job_outbox` as
-shown above, with a closure that calls `PostgresJobStore::cleanup_terminal_jobs` and earlier cutoffs. Keep them longer
-than the longest interval of your recurring jobs.
+A job that runs every few seconds leaves hundreds of thousands of rows in 30 days. Pass
+a shorter retention for such a product, longer than the longest interval of your recurring jobs. Before 0.48 `purges`
+took no argument and always kept 30 days.
 
 ### Database rights
 

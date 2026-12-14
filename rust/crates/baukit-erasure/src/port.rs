@@ -76,6 +76,23 @@ pub trait ErasureStore: Send + Sync + 'static {
         key: &str,
     ) -> impl Future<Output = Result<Option<KeyReceipt>, ErasureError>> + Send;
 
+    /// Locks every one of `subjects` until `work` ends, in the one order that all units of work
+    /// share, so two that lock the same subjects never wait for each other. Take all of them in
+    /// one call, before any other subject lock of `work`.
+    fn lock_subjects(
+        &self,
+        work: &mut Self::UnitOfWork,
+        subjects: &[&str],
+    ) -> impl Future<Output = Result<(), ErasureError>> + Send;
+
+    /// Fences `subject` at the clock's now without an operation. `work` holds its lock from
+    /// [`Self::lock_subjects`].
+    fn fence_subject(
+        &self,
+        work: &mut Self::UnitOfWork,
+        subject: &str,
+    ) -> impl Future<Output = Result<(), ErasureError>> + Send;
+
     /// Locks `subject` until `work` ends and checks the session in the same unit of work.
     ///
     /// # Errors

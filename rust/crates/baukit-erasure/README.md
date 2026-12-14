@@ -84,6 +84,35 @@ impl ProductErasure for Profiles {
 }
 ```
 
+An account with more than one login has more than one subject. `ProductErasure::further_subjects`
+names the others, and the service fences them in the same unit of work, so no session of theirs
+brings the profile back:
+
+```rust
+# use baukit_erasure::{PgUnitOfWork, ProductErasure};
+# struct Profiles;
+impl ProductErasure for Profiles {
+#   async fn erase(&self, _work: &mut PgUnitOfWork, _subject: &str) -> Result<(), sqlx::Error> { Ok(()) }
+    async fn further_subjects(
+        &self,
+        work: &mut PgUnitOfWork,
+        subject: &str,
+    ) -> Result<Vec<String>, sqlx::Error> {
+        sqlx::query_scalar("SELECT linked_subject FROM linked_logins WHERE subject = $1")
+            .bind(subject)
+            .fetch_all(work.connection())
+            .await
+    }
+    // fn erase
+}
+```
+
+The service takes the locks on all subjects of an erasure in one call, in ascending order of the
+lock id, before it locks any row. Two erasures that name each other's subject then run one after
+the other and cannot deadlock. A transaction of the product's own that fences several subjects
+keeps to that order with `PostgresErasureStore::lock_subjects`, called once with all of them, and
+then calls `PostgresErasureStore::fence_subject` for each.
+
 The `test-support` feature adds `MemoryErasureStore`, which stages writes in a
 `MemoryUnitOfWork` and applies them at commit. A product's memory rows change in
 `MemoryUnitOfWork::on_commit`. `tests/adapter_vs_fake.rs` runs generated streams of
