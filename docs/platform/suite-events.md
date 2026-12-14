@@ -192,6 +192,11 @@ the replay window again. `SuiteLinkStore::find_link` gives the link's
 owner, and `consent_permits` in `baukit-data-subject` reads the decision on the
 product's connection.
 
+The cleanup deletes a link that is older than 7 days and never delivered or
+received an event. A withheld event sets `last_withheld_at` on the link, and the
+cleanup keeps the link until 365 days after that time. `replay` goes back no
+further, so a link whose newest withheld event is older has nothing left to send.
+
 Metric names are fixed. The scrape labels (`service`, `environment`) name the product.
 
 | Metric | Labels |
@@ -223,7 +228,7 @@ labels.
 3. For a product adding suite tables, copy the suite SQL files after the
    jobs migrations and `0001_baukit_data_keys.sql` of
    `baukit-credential-vault`. Constants are
-   `baukit_suite::{SUITE_MIGRATION_SQL, SUITE_RUNTIME_MIGRATION_SQL, SUITE_LOCK_ORDER_MIGRATION_SQL, SUITE_RECORD_IDS_MIGRATION_SQL, SUITE_DELIVERY_PROBES_MIGRATION_SQL, SUITE_VALIDATE_LINK_CHECKS_MIGRATION_SQL, SUITE_DATA_KEYS_MIGRATION_SQL, SUITE_DATA_KEYS_VALIDATE_MIGRATION_SQL, SUITE_LINK_DATA_KEY_INDEX_MIGRATION_SQL, SUITE_REQUEST_VERIFIER_DATA_KEY_INDEX_MIGRATION_SQL, SUITE_REQUEST_SECRET_DATA_KEY_INDEX_MIGRATION_SQL}`.
+   `baukit_suite::{SUITE_MIGRATION_SQL, SUITE_RUNTIME_MIGRATION_SQL, SUITE_LOCK_ORDER_MIGRATION_SQL, SUITE_RECORD_IDS_MIGRATION_SQL, SUITE_DELIVERY_PROBES_MIGRATION_SQL, SUITE_VALIDATE_LINK_CHECKS_MIGRATION_SQL, SUITE_DATA_KEYS_MIGRATION_SQL, SUITE_DATA_KEYS_VALIDATE_MIGRATION_SQL, SUITE_LINK_DATA_KEY_INDEX_MIGRATION_SQL, SUITE_REQUEST_VERIFIER_DATA_KEY_INDEX_MIGRATION_SQL, SUITE_REQUEST_SECRET_DATA_KEY_INDEX_MIGRATION_SQL, SUITE_LINK_WITHHELD_MIGRATION_SQL}`.
    Keep applied suite migrations in products that already have these tables.
    A product that copied the suite SQL under its own numbers keeps the files
    that correspond to `001_suite.sql` and `002_suite_runtime.sql`.

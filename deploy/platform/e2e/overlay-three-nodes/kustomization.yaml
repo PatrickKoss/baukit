@@ -1,0 +1,11 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../overlay
+patches:
+  # Every Kustomization whose base has a NetworkPolicy for webhook calls from the nodes.
+  - target:
+      group: kustomize.toolkit.fluxcd.io
+      kind: Kustomization
+      name: e2e-(cert-manager|cnpg|kyverno|observability)
+    path: node-cidr.yaml

@@ -3,6 +3,103 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
+## Upgrading 0.46 to 0.47
+
+[Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that
+the steps name. "Strict" means a product with `profile = "strict"` in `baukit.toml`. Steps 23 to 25 are for
+platform operators.
+
+### Pins and generated files
+
+1. Bump the pins and install the 0.47 CLI and skills. Copy every template-owned file that changed, as
+   [Copy the template-owned files](../guide/upgrading.md#copy-the-template-owned-files) shows. The
+   [template changelog](../../templates/common/CHANGELOG.md) names them. Copy `scripts/gate_remote.py`, `scripts/gate_remote_host.py` and
+   `scripts/gate_remote.test.py` together.
+2. Leave a first migration as it is in a database that has applied it. The template's copy has a new comment, and
+   sqlx refuses a changed checksum.
+3. Run `make architecture`, because some sentences of `docs/architecture.md` changed and
+   `baukit check architecture` compares the text.
+4. Set `account_deletion_url` to your public page before you set `[release] live = true`. `baukit check
+   data-inventory` refuses `example.com`, other reserved names, `localhost` and IP addresses.
+5. Replace the label `BAUKIT MOBILE` on each screen that `baukit doctor` names. Commit no root key for a test
+   stack, because `secret-scan` fails on it. See
+   [managed-data-keys.md](managed-data-keys.md#settings).
+
+### Backend
+
+6. Copy the suite migration `013_suite_link_withheld.sql` and apply it before the new store code. See
+   [withheld-suite-links.md](withheld-suite-links.md).
+7. Take client timestamps as `ClientTimestamp` in a product that merges with `baukit_sync::hlc`. See
+   [client-timestamps.md](client-timestamps.md).
+8. Only if you call `horizon::check_pass_cursor`, `check_pull_cursor` or `page_pass_horizon` of `baukit-sync`
+   yourself with a `(revision, id)` cursor: move to `check_pass_position(cursor.position(), ..)` and
+   `page_pass_horizon_at`. The old functions see only the revision and miss a purge inside it.
+   `open_pull_window` does this for you. A server in TypeScript passes the position to `checkPassCursor` and
+   `pagePassHorizon` of `@baukit/sync-client`.
+9. Set `with_audiences` if your Clerk or WorkOS token template writes `aud`, and rename a custom `client_id`
+   claim in a Clerk template. If a Keycloak realm stands in for Clerk or WorkOS, take `aud` out of its tokens
+   before you deploy, or every signed-in request gets a 401. Verify OAuth access tokens with
+   `ClerkOAuthVerifier` or `ClerkMcpVerifier`. See [session-token-audience.md](session-token-audience.md).
+10. Check the pool of a backend with browser sessions. At most half of `max_connections` refresh at the same time
+    in each process, and one that waits longer than a second answers `503` and keeps the session. Set another
+    limit with `BrowserSessionConfig::with_max_concurrent_refreshes`.
+11. Add `.service_wide()` to the `ApiError::unavailable` of your database error, and copy the check in
+    `postgres_outage.rs`. A `503` without it holds back only the route that answered, so a database outage would
+    no longer open the outage banner. Do not add it to a `503` of one feature. See
+    [who returns 503](../platform/resilience-contract.md#who-returns-503).
+12. Run the OpenAPI drift test. It fails on a path parameter that its path does not contain. utoipa documents
+    the fields of an `IntoParams` struct that way when the handler takes them through `ApiQuery`. Add
+    `#[into_params(parameter_in = Query)]` to the struct, then run `scripts/openapi.sh` and
+    `scripts/openapi-client.sh`. `quality.openapi_compatibility` can report the corrected parameters as breaks.
+13. Check text limits with `check_sent_text` where the schema has a `maxLength`. A name whose padding makes it
+    too long now gets `400`.
+14. Stop registering a recurring job whose handler ends its chain by not storing the next slot. The runner now
+    stores a missing slot itself.
+15. Products without a worker copy `purge.rs`, and with sign-in also `backend/tests/purge_process.rs`, its line
+    in `backend/tests/main.rs` and the `pub` items of `backend/tests/config_loader.rs`. The binary now fails on a
+    broken audit chain.
+16. Adapt your own implementations and literals:
+    - `AuditLog` implements `retain_batch` instead of `apply_retention`, and `RetentionOutcome` has `more`.
+    - `PurgeBatch` and `PurgedTable` have `findings`.
+    - `DeviceRegistry` implements `unregister_installation`.
+    - The closure of `check_credential_probe_conformance` and `assert_credential_probe_conformance` takes the
+      request timeout as its second argument. Build the adapter with it.
+17. Move every limited `SELECT ... LIMIT ... FOR UPDATE` that stands directly inside `IN (...)` of an `UPDATE`
+    or `DELETE` into a `WITH batch AS MATERIALIZED (...)` part and write `IN (SELECT id FROM batch)`. PostgreSQL
+    may otherwise run it once per row and change more rows than the limit. Test a batch statement over
+    `baukit_test::nested_loop_connect_options`.
+
+### Web and mobile
+
+18. Copy `src/api-availability.ts` and its test, and with sign-in `src/delete-profile-cooldown.test.ts`. The
+    outage banner otherwise opens for one held route.
+19. Name the `EXPO_PUBLIC_*` variables that a mobile build reads in `VARIANT_PUBLIC_INPUTS` of
+    `mobile/src/product.ts`, and copy the changes of `app.config.ts`, `metro.config.js` and `scripts/csp.mjs`. A
+    build with `APP_VARIANT` ignores `.env` files and every other such variable. Set `APP_VARIANT` in the shell,
+    not in an `.env` file.
+20. With push: mount `push_sign_off_router` outside the limiter of the signed-in API, and call
+    `PushRegistration.signOff(api)` from `subscribeSessionExpired` and at each start that finds no session. Your
+    `api.unregister` must reject when its request fails. See
+    [push and notifications](../guide/push-and-notifications.md).
+21. With a local database: pass `countUnsentChanges` to `ScopedPersistenceLifecycle`, from
+    `dexiePartitionStorage` or `expoSqlitePartitionStorage`, and call `purgeSignedOutPartitions` with an age you
+    choose. Your `erase` hook must succeed when the data is already gone. `deleteExpoSqliteDatabase` does.
+22. Add `erase(storeName)` and `remaining(storeName)` to the adapter you pass to
+    `describeScopedPersistenceContract`.
+23. Do not go back to 0.46 on a device that ran 0.47 with `SecureStoreScopedPersistenceRegistryStore`. The older
+    app cannot read the new registry items and blocks local data.
+
+### Platform
+
+24. Let a kube-state-metrics of your own export `cronjobs`, and scrape it with `honorLabels: true`. An overlay
+    that replaces `customResourceState` or `rbac.extraRules` adds the `Database` entry and the resource
+    `databases`. Otherwise the new maintenance and restore alerts never fire.
+25. Plan free storage for one more volume of the size of `postgres-cluster`. The restore test now runs every month
+    in the hetzner and baremetal overlays too. On node disks it also wants 15 percent of the disk free in the
+    baremetal overlay. Set `spec.suspend: true` to keep it off.
+26. Set `RESTORE_VOLUME_ON_NODE_DISK` to `"false"` in an overlay whose StorageClass does not keep its volumes on
+    the node.
+
 ## Upgrading 0.45 to 0.46
 
 Do the steps in this order. [Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to
@@ -46,7 +143,11 @@ to the platform of the same release, so either can go first.
 10. Replace your purge jobs with the one maintenance run, and delete queued `audit.maintenance` jobs. The
     `platform-purge` binary is now `purge`, and a product without a worker enables `maintenance` in the chart.
     `baukit check` fails for an expiring table without a purge. See
-    [maintenance-purges.md](maintenance-purges.md).
+    [maintenance-purges.md](maintenance-purges.md). Before you purge tombstones of synced tables, pull through
+    `open_pull_window` and make every client rebuild on a 409 `resync_required`. See
+    [sync-pull-window.md](sync-pull-window.md#answer-resync_required).
+    If you run `verify-observability.sh`, its known gaps need `maintenance_deleted_rows_total` and
+    `maintenance_purges_total` when it runs before the first purge.
 11. `baukit check security` requires a call of `assert_subject_erased` in a product with sign-in and a
     `data-inventory.toml`. Copy `backend/tests/subject_erasure.rs`, add it to the tests of the `-bin` crate and
     seed your own tables. See [security-check-rules.md](security-check-rules.md#add-the-access-probes).
@@ -77,11 +178,22 @@ to the platform of the same release, so either can go first.
     `{ status: 'redirecting' }` when the page leaves for the provider. It was `cancelled`. The route waits in
     `sessionStorage`, so add its key `<product>.return-route` to your own list of browser storage keys if you
     keep one.
-18. Add the new code `timeout` to each `switch` over `PurchaseErrorCode` of `@baukit/purchases-core`.
-    `identify()` and `signOut()` reject with it when the store does not answer within 30 seconds. Do not call
-    `identify()` again after it, because the flow goes on by itself when the store answers. `signOut()` resolves
-    after the store calls before it, also after an open purchase sheet, so do not make the user wait for it. The
-    state of the flow still changes at once.
+18. Search for every `signOut()` on a `PurchaseFlow` of `@baukit/purchases-core`, also inside an account switch.
+    It now rejects with the code `timeout` when the store does not answer within 30 seconds, so code after an
+    `await` never runs and the next account gets no plan. Do not wait for it. The state of the flow changes at
+    once, and the flow runs the store calls in order by itself:
+
+    ```ts
+    void ignoreFailure(flow.signOut(), 'the next sign-in replaces the store user');
+    await flow.identify(nextSubject);
+    ```
+
+    If your app switches to another purchase port at sign-out, such as one for guests, keep the old port until its
+    `reset()` has run. The flow calls it after `signOut()` returns, so a port that you replace in the same tick
+    leaves the old account in the store SDK.
+
+    `ignoreFailure` comes from `@baukit/async`. `identify()` rejects with `timeout` too. Do not call it again,
+    because the flow goes on when the store answers. Add `timeout` to each `switch` over `PurchaseErrorCode`.
 19. Adopt the settings page with a color mode and two accent colors. The web app follows the dark mode of the
     system, the mobile preference `theme` is now `mode`, and sign out is the last entry of the profile menu. See
     [settings-contract.md](settings-contract.md). Code or a test that builds an `AccountConsentSnapshot` of
@@ -119,7 +231,9 @@ to the platform of the same release, so either can go first.
 27. List the steps that are empty on purpose under `[quality.allow_empty]`, and report a count from your own
     steps. A step that checked nothing fails. See [gate-step-counts.md](gate-step-counts.md).
 28. Run the new step `test-inventory`, which fails on a test file that no step runs. See
-    [test-inventory.md](test-inventory.md).
+    [test-inventory.md](test-inventory.md). Let browser steps in `scripts/quality-gate.local.sh` take
+    `E2E_WORKERS` from the gate, which caps it at 8. See
+    [release-check-and-image-start.md](release-check-and-image-start.md).
 29. The new step `model-traces` checks traces of the code against the models. A product with a trace spec under
     `models/` declares its paired tests in `models/verify.toml`. See
     [model-traces-step.md](model-traces-step.md).
@@ -177,6 +291,8 @@ Make the changes of steps 37 to 40 in your overlay before you move the platform 
    [secrets-reload.md](secrets-reload.md).
 3. Replace the client secret settings of the browser session, Keycloak deletion, MCP introspection and
    the hub client with a client authentication method. See [oauth-client-auth.md](oauth-client-auth.md).
+   Delete every blank secret from `.env`, `.env.example`, compose files and Secrets, such as
+   `<PREFIX>__PLATFORM_CLIENT__TOKEN=""`. A blank one now stops each process at startup.
 4. Add `callers` to every `[egress.*]` entry of `data-inventory.toml`, with the processes that make the
    call: `api`, `worker` or `migration-job`. The template's `oidc`, `idp`, `keycloak-admin`,
    `mcp-introspection` and `hub` entries take `callers = ["api"]`. Until an entry has it,
@@ -295,8 +411,24 @@ Make the changes of steps 37 to 40 in your overlay before you move the platform 
 27. On a shared cluster, the chart gives a worker with `backing.postgres.shared.directUrlSecretRef` a pool of 5
     connections. A product that sets its own pool keeps it. Set `WORKER__CONCURRENCY` to at most 4, or the
     runner can lose its leases. `postgres-cluster` restarts once for `max_connections: 175`, so update it
-    before the app. Then run `deploy/platform/lint/connection_budget.py` on the rendered release, with the
-    live one as `--from-app`. See "Connection budget" in `deploy/platform/postgres-cluster/README.md`.
+    before the app. 175 covers five tenant databases at 30 connections each, plus 25 for everything else.
+    Set it higher in your overlay when the cluster has more: twelve databases need 385. Then run
+    `deploy/platform/lint/connection_budget.py` on the rendered release, with the live one as `--from-app`.
+    See "Connection budget" in `deploy/platform/postgres-cluster/README.md`.
+28. Delete the finished bootstrap Jobs that CNPG 1.30 left in tenant namespaces, once the 1.31 operator
+    runs. The exception that covered them is gone, so each one violates two Deny policies and raises
+    `BaukitKyvernoEnforcedPolicyViolations`. List them, check that each is complete, then delete it by
+    name:
+
+    ```sh
+    kubectl get jobs --all-namespaces -l 'cnpg.io/jobRole,cnpg.io/jobRole!=major-upgrade'
+    kubectl -n <namespace> delete job <cluster>-1-initdb
+    ```
+
+29. If you run `verify-observability.sh`, update your file of known gaps. Add the `credential_*_timestamp_seconds`
+    metrics when no client uses a key or certificate with a lifetime, the `data_key_*` metrics without managed
+    data keys, and the `secret_reload*` metrics in a product that does not call `reload_secrets`. A failed run
+    prints the names it found.
 
 ## Upgrading 0.34 to 0.44
 
@@ -321,6 +453,11 @@ Make the changes of steps 37 to 40 in your overlay before you move the platform 
    new binary, then change `ProductErasure::erase` to take `&mut PgUnitOfWork`. The auth template ships the
    migration as `0020_identity_erasure_operation_requeue.sql`. Look for failed erasure operations first. See
    [erasure-store-port.md](erasure-store-port.md).
+8. If you run `verify-observability.sh` or `check-observability-metrics.py`, update your file of known gaps. It
+   must list exactly the charted metrics that your product does not export, and the dashboard now charts every
+   metric of baukit. Add `baukit_assertion_failures_total`, which appears when an assertion fails, and
+   `baukit_feature_flag_evaluations_total`, which appears when a flag is read, unless the run does either. Also
+   add the metrics of baukit crates you do not use. A failed run prints the names it found.
 
 ## Upgrading 0.33 to 0.34
 
@@ -527,7 +664,7 @@ new schema.
 2. Change the code that the new Rust and TypeScript APIs break:
    - [job-lease-attempt.md](job-lease-attempt.md): `complete`, `record_failure` and `cancel` take a `&JobLease`.
    - [sync-pull-window.md](sync-pull-window.md): pull with a window, a `(revision, id)` cursor and a
-     non-zero limit.
+     non-zero limit. A cursor above the owner's counter now gets `resync_required`.
    - [suite-correctness-hardening.md](suite-correctness-hardening.md): the standalone plan takes a membership
      port, and v2 return URL signing has a deploy order.
    - [client-identity-signals.md](client-identity-signals.md): subject-scoped sign-out and erasure signals,

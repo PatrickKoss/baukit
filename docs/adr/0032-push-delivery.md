@@ -37,6 +37,13 @@ owner for the same daily reminder.
   logs a warning. `Refuse` surfaces as
   `PushStoreError::TokenHeldByAnotherOwner`, which products answer with 409.
   `DeviceInstallSecret` does not derive `Debug`.
+- A device whose session ended has no bearer. `push_sign_off_router` serves
+  `POST /push/sign-off` without a login. `unregister_installation` removes the
+  one device stored with the presented token and install secret, and compares
+  the digests in constant time. An unknown device and a wrong secret get the
+  same `204` as a removed one. The constructor takes the rate limit store, so
+  the route cannot be mounted without a limit, and it refuses requests while
+  that store is down.
 - `DeliveryClaimStore`, with `PostgresDeliveryClaimStore`, keeps a scheduled
   push at most once per owner, local date and `DeliveryKind`. `claim` returns
   `Some(ClaimToken)` to the single winner. `release(claim, token)` frees it
@@ -54,6 +61,8 @@ as [ADR 0026](0026-reference-sql-migrations.md) describes.
   `a_token_moves_to_another_owner_only_with_its_install_secret`, and
   `postgres_registry_matches_the_memory_registry`, a proptest of the PostgreSQL
   registry against the in-memory one.
+- `rust/crates/baukit-push/tests/sign_off.rs`: the equal answers, the limit,
+  and no token or secret in logs and answers.
 - `rust/crates/baukit-push/tests/postgres.rs`:
   `a_daily_claim_has_exactly_one_winner_until_released`,
   `old_claims_purge_in_bounded_batches`,
@@ -72,7 +81,9 @@ as [ADR 0026](0026-reference-sql-migrations.md) describes.
 Products can swap providers behind `PushSender` and get takeover protection
 and at-most-once scheduled pushes from the store. They must generate and keep
 the install secret in the app's secure storage. Rows registered before
-install secrets can still be taken over until their next registration. Claims
+install secrets can still be taken over until their next registration. A sign-off
+that arrives after the same device registered for another account removes the
+new registration until the app registers again. Claims
 grow one row per owner, kind and day, so products schedule `purge`.
 
 ## History
@@ -82,3 +93,4 @@ grow one row per owner, kind and day, so products schedule `purge`.
   Before that a token moved to any owner that registered it.
 - 2026-11-25, `0e19e4a2`: `claim` returned `bool` before. It now returns a
   `ClaimToken`, and `release` needs that token.
+- 2026-12-14: a device without a session can remove its own registration.

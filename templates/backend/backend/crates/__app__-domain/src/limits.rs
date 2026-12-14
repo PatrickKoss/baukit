@@ -262,6 +262,17 @@ pub fn check_text(field: &'static str, value: &str) -> Result<(), LimitError> {
     )
 }
 
+/// Checks `value` with its padding, as `maxLength` in an OpenAPI schema does.
+pub fn check_sent_text(field: &'static str, value: &str) -> Result<(), LimitError> {
+    check_no_nul(value).map_err(|source| LimitError::NulCharacter { field, source })?;
+    check_count(
+        field,
+        value.chars().count(),
+        limits_policy()?.text.max_characters,
+        LimitReason::TextTooLong,
+    )
+}
+
 pub fn check_json_document(field: &'static str, value: &Value) -> Result<(), LimitError> {
     check_json_no_nul(value).map_err(|source| LimitError::NulCharacter { field, source })?;
     match check_compact_json_utf8_bytes(value, limits_policy()?.document.max_bytes) {

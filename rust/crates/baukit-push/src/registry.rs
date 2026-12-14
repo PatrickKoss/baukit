@@ -289,6 +289,17 @@ pub trait DeviceRegistry: Send + Sync + 'static {
         token: DeviceToken,
     ) -> impl Future<Output = Result<bool, PushStoreError>> + Send;
 
+    /// Removes the one device stored with this token and this install secret, whoever owns it.
+    ///
+    /// For a device that lost its session and can no longer name its owner. Returns `false`
+    /// for an unknown token, for another secret, and for a device stored without a secret,
+    /// and leaves the device alone. Compare the secret digests in constant time.
+    fn unregister_installation(
+        &self,
+        token: DeviceToken,
+        secret: DeviceInstallSecret,
+    ) -> impl Future<Output = Result<bool, PushStoreError>> + Send;
+
     /// Lists the owner's devices, most recently registered first.
     fn list_for_owner(
         &self,

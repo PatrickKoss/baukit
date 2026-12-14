@@ -68,6 +68,9 @@ pub trait SessionStore: Send + Sync + 'static {
     /// The keys of the ring that seals the rows.
     fn keys(&self) -> &ManagedKeys<Self::Keys>;
 
+    /// The most transactions that can be open at the same time.
+    fn connections(&self) -> u32;
+
     /// Opens a transaction.
     fn begin(&self) -> impl Future<Output = Result<Self::Transaction, sqlx::Error>> + Send;
 }
@@ -78,6 +81,10 @@ impl<S: SessionStore + ?Sized> SessionStore for std::sync::Arc<S> {
 
     fn keys(&self) -> &ManagedKeys<Self::Keys> {
         S::keys(self)
+    }
+
+    fn connections(&self) -> u32 {
+        S::connections(self)
     }
 
     fn begin(&self) -> impl Future<Output = Result<Self::Transaction, sqlx::Error>> + Send {
@@ -157,6 +164,10 @@ impl SessionStore for PostgresSessionStore {
 
     fn keys(&self) -> &ManagedKeys<PostgresKeyRingStore> {
         &self.keys
+    }
+
+    fn connections(&self) -> u32 {
+        self.pool.options().get_max_connections()
     }
 
     async fn begin(&self) -> Result<PostgresSessionTransaction, sqlx::Error> {

@@ -1,5 +1,6 @@
 import contextlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -10,6 +11,7 @@ import tempfile
 import textwrap
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -295,9 +297,10 @@ class RemoteGateCase(unittest.TestCase):
         text = "".join(f'[[host]]\nssh = "{name}"\n{extra}' for name in names)
         (self.root / "gate-hosts.toml").write_text(text)
 
-    def settings(self, step="", table="[gate.remote.rust-tests]\nmemory-gib = 1\n"):
+    def settings(self, step="", table="[gate.remote.rust-tests]\nmemory-gib = 1\n", floor_gb=0):
         self.write(
             "settings.toml",
+            f"[quality.disk]\nfloor_gb = {floor_gb}\n"
             "[quality.admission]\nmax_wait_seconds = 0\nsettle_seconds = 0\njitter_seconds = 0\n"
             f'[quality.cache.probes]\ncompiler = "compiler"\n{table}{step}',
         )
@@ -452,6 +455,14 @@ class RunTests(RemoteGateCase):
             self.assertIn(argument, scope.split())
         self.assertEqual(list((builder / "units").glob("*.scope")), [])
 
+    def test_the_step_runs_in_the_slice_of_the_host(self):
+        self.hosts_file("builder", slice="compute.slice")
+        self.passing_run()
+        builder = self.root / "hosts/builder"
+        for scope in (builder / "units/log").read_text().splitlines():
+            self.assertIn("--slice=compute.slice", scope.split())
+        self.assertIn("rust-tests", self.ran(builder))
+
     def test_a_failure_there_fails_the_step(self):
         (self.root / "hosts/builder/fail").touch()
         output = self.failing_run()
@@ -477,12 +488,99 @@ class RunTests(RemoteGateCase):
         self.assertIn("rust-tests runs here, no other host takes it", output)
         self.assertIn("rust-tests", self.ran())
 
+    def test_gates_whose_host_files_name_different_locks_do_not_share_the_checkout(self):
+        builder = self.root / "hosts/builder"
+        self.hosts_file("builder", lock=str(self.root / "shared.lock"))
+        (builder / "hang").touch()
+        first = self.start()
+        until((builder / "pids").exists, "the step of the first gate started")
+        (builder / "hang").unlink()
+        self.hosts_file("builder")
+        second_cache = str(self.root / "second-cache")
+        output = self.passing_run("--log-dir", "logs/second", XDG_CACHE_HOME=second_cache)
+        self.assertIn("rust-tests runs here, no other host takes it", output)
+        log = (self.repository / "logs/second/web.log").read_text()
+        self.assertIn("builder does not take rust-tests: another step runs there", log)
+        self.assertEqual(self.ran(builder).count("rust-tests"), 1)
+        first.send_signal(signal.SIGINT)
+        first.communicate(timeout=WAIT_SECONDS)
+
+    def test_a_lock_setting_that_names_the_default_lock_does_not_block_itself(self):
+        self.hosts_file("builder", lock="~/.cache/baukit/gate-remote/host.lock")
+        self.assertIn("rust-tests passed on builder", self.passing_run())
+
+    def test_a_step_takes_a_free_slot_of_the_host_and_gives_it_back(self):
+        slots = [self.root / "slots/slot-1", self.root / "slots/slot-2"]
+        self.hosts_file("builder", slots=[str(slot) for slot in slots])
+        slots[0].mkdir(parents=True)
+        (slots[0] / "owner").write_text("another program\n")
+        listing = f"cat {slots[1]}/owner\n"
+        self.write("rust-tests.sh", TESTS + listing)
+        self.commit()
+        self.assertIn("rust-tests passed on builder", self.passing_run())
+        self.assertIn("baukit gate: remote", (self.repository / "logs/web.log").read_text())
+        self.assertEqual([slot.exists() for slot in slots], [True, False])
+
+        slots[1].mkdir()
+        output = self.passing_run("--no-cache")
+        self.assertIn("rust-tests runs here, no other host takes it", output)
+        log = (self.repository / "logs/web.log").read_text()
+        self.assertIn("builder does not take rust-tests: all its slots are taken", log)
+        self.assertEqual([slot.exists() for slot in slots], [True, True])
+
+    def test_a_step_takes_the_slot_back_that_a_run_that_died_left(self):
+        slot = self.root / "slot"
+        slot.mkdir()
+        kept = self.root / "hosts/builder/.cache/baukit/gate-remote"
+        (slot / "owner").write_text(f"baukit gate: remote steps in {kept.resolve()}\nearlier\n")
+        self.hosts_file("builder", slots=[str(slot)])
+        self.assertIn("rust-tests passed on builder", self.passing_run())
+        self.assertFalse(slot.exists())
+
+    def test_a_step_whose_checkout_moved_fails(self):
+        self.write("rust-tests.sh", TESTS + "git checkout --quiet --detach HEAD^\n")
+        self.commit()
+        self.assertRegex(self.failing_run(), "builder failed: the checkout moved from")
+
     def test_the_step_runs_here_when_the_host_has_too_little_memory(self):
         self.settings(table="[gate.remote.rust-tests]\nmemory-gib = 1000000\n")
         self.commit()
         self.assertIn("rust-tests runs here, no other host takes it", self.passing_run())
         self.assertIn("rust-tests", self.ran())
         self.assertNotIn("rust-tests", self.ran(self.root / "hosts/builder"))
+
+    def test_the_step_runs_here_when_it_would_use_the_reserve_of_the_host(self):
+        self.hosts_file("builder", **{"reserve-gib": 1000000})
+        self.assertIn("rust-tests runs here, no other host takes it", self.passing_run())
+        log = (self.repository / "logs/web.log").read_text()
+        self.assertIn("the step may take 1 GiB and 1000000 GiB must stay free", log)
+        self.assertNotIn("rust-tests", self.ran(self.root / "hosts/builder"))
+
+    def test_the_step_runs_here_when_the_host_has_too_little_disk(self):
+        self.settings(floor_gb=1000000)
+        self.commit()
+        self.assertIn("rust-tests runs here, no other host takes it", self.passing_run())
+        log = (self.repository / "logs/web.log").read_text()
+        self.assertRegex(
+            log,
+            r"builder does not take rust-tests: \S+ has [\d.]+ GB free, below the 1000000 GB floor",
+        )
+        self.assertNotIn("rust-tests", self.ran(self.root / "hosts/builder"))
+
+    def test_the_step_runs_here_when_the_host_lost_the_commit_since_the_start(self):
+        checkouts = self.root / "hosts/builder/.cache/baukit/gate-remote"
+        here = '[ ! -d "$HOME/../hosts" ] ||'
+        self.write(
+            "steps.sh",
+            (self.repository / "steps.sh")
+            .read_text()
+            .replace(
+                "*) count",
+                f"install) {here} rm -rf {checkouts}/*/checkout; count uncounted x ;;\n  *) count",
+            ),
+        )
+        self.commit()
+        self.assertIn("rust-tests runs here, no other host takes it", self.passing_run())
 
     def test_an_unreachable_host_is_named_and_left_out(self):
         self.hosts_file("gone", "builder")
@@ -567,6 +665,24 @@ class SecondRunTests(RemoteGateCase):
         self.passing_run("--no-cache")
         self.assertEqual((untracked.exists(), ignored.exists()), (False, True))
 
+    def test_git_locks_of_a_checkout_that_died_do_not_fail_the_next_one(self):
+        for name in ("index.lock", "HEAD.lock", "refs/remotes/origin/main.lock"):
+            lock = self.checkout / ".git" / name
+            lock.parent.mkdir(parents=True, exist_ok=True)
+            lock.touch()
+        self.assertIn("rust-tests passed on builder", self.passing_run("--no-cache"))
+
+    def test_a_run_that_died_leaves_no_damaged_file_for_the_next_one(self):
+        step = self.checkout / "rust-tests.sh"
+        before = step.stat()
+        step.write_text("#" * before.st_size)
+        os.utime(step, ns=(before.st_atime_ns, before.st_mtime_ns))
+        (self.checkout / ".git/index").write_bytes(b"")
+        (self.checkout.parent / "unfinished").touch()
+        output = self.passing_run("--no-cache")
+        self.assertRegex(output, r"rust-tests passed on builder in \d+ s; checked 9")
+        self.assertFalse((self.checkout.parent / "unfinished").exists())
+
     def test_the_containers_of_the_step_go(self):
         labels = {"com.docker.compose.project.working_dir": str(self.checkout)}
         left = {"service": {"Config": {"Labels": labels}, "Mounts": []}}
@@ -574,6 +690,37 @@ class SecondRunTests(RemoteGateCase):
         containers.write_text(json.dumps(left))
         self.passing_run("--no-cache")
         self.assertEqual(json.loads(containers.read_text()), {})
+
+    def test_the_containers_of_a_run_that_died_go(self):
+        now = int(time.time())
+        ended = subprocess.Popen(["true"])
+        ended.wait()
+        labels = {
+            "dev.baukit.test": "true",
+            "dev.baukit.test.host": os.uname().nodename,
+            "dev.baukit.test.pid-ns": os.readlink("/proc/self/ns/pid"),
+            "dev.baukit.test.started-at": str(now - 50),
+            "dev.baukit.test.pid": str(ended.pid),
+        }
+        containers = self.builder / "bin/containers.json"
+        containers.write_text(json.dumps({"db": {"Config": {"Labels": labels}, "Mounts": []}}))
+        claim = self.checkout.parent.parent / "other-product/containers-since"
+        claim.parent.mkdir()
+        claim.touch()
+        os.utime(claim, (now - 100, now - 100))
+        self.passing_run("--no-cache")
+        self.assertEqual(json.loads(containers.read_text()), {})
+        self.assertFalse(claim.exists())
+
+    def test_a_cleanup_that_fails_is_named_and_tried_again(self):
+        write_program(self.builder / "bin/docker", 'import sys\nsys.exit("daemon is gone")\n')
+        claim = self.checkout.parent / "containers-since"
+        claim.touch()
+        os.utime(claim, (1000, 1000))
+        self.passing_run("--no-cache")
+        log = (self.repository / "logs/web.log").read_text()
+        self.assertIn("containers may stay on this host: docker ps --all --quiet: daemon", log)
+        self.assertEqual(claim.stat().st_mtime, 1000)
 
     def test_commits_and_programs_older_than_a_day_go(self):
         old_ref = f"{host_side.REF_ROOT}/1-old/head"
@@ -659,7 +806,16 @@ class ShardTests(RemoteGateCase):
 
 
 class SettingsTests(unittest.TestCase):
-    STEPS = ("install", "unit", "images", "lint")
+    STEPS = {
+        "install": (),
+        "unit": ("install",),
+        "images": (),
+        "lint": (),
+        "web-install": (),
+        "web-build": ("web-install", "lint"),
+        "playwright": ("web-build",),
+        "webkit-repeats": ("playwright",),
+    }
 
     def error(self, table):
         settings = {"gate": {"remote": table}}
@@ -688,6 +844,20 @@ class SettingsTests(unittest.TestCase):
             with self.subTest(table=table):
                 self.assertIn(message, self.error(table) or "accepted")
 
+    def test_prepare_names_every_step_whose_files_the_step_reads(self):
+        for step, prepare, missing in (
+            ("playwright", [], "must run web-install, web-build before playwright"),
+            ("webkit-repeats", ["web-install"], "must run web-build before webkit-repeats"),
+            ("playwright", ["web-build"], "must run web-install before web-build"),
+            ("playwright", ["web-build", "web-install"], "must run web-install before web-build"),
+        ):
+            with self.subTest(step=step, prepare=prepare):
+                error = self.error({step: {"memory-gib": 8, "prepare": prepare}})
+                self.assertIn(missing, error or "accepted")
+        for table in ({}, {"prepare": ["web-install", "web-build"]}):
+            with self.subTest(table=table):
+                self.assertIsNone(self.error({"webkit-repeats": {"memory-gib": 8, **table}}))
+
 
 class HostFileTests(unittest.TestCase):
     def setUp(self):
@@ -704,6 +874,28 @@ class HostFileTests(unittest.TestCase):
     def test_a_host_gets_its_defaults(self):
         (host,) = self.read('[[host]]\nssh = "gate@builder"\n')
         self.assertEqual((host.name, host.directory), ("gate@builder", remote.DEFAULT_DIRECTORY))
+        self.assertEqual((host.slice, host.reserve_gib), ("agents.slice", 0))
+
+    def test_a_host_names_its_slice_and_reserve(self):
+        (host,) = self.read('[[host]]\nssh = "a"\nslice = "big-compute.slice"\nreserve-gib = 8\n')
+        self.assertEqual((host.slice, host.reserve_gib), ("big-compute.slice", 8))
+
+    def test_a_slice_that_is_no_plain_name_is_refused(self):
+        for name in (
+            "",
+            "x",
+            "x.scope",
+            "-.slice",
+            "a--b.slice",
+            "../x.slice",
+            "a b.slice",
+            "a.slice\n",
+        ):
+            with (
+                self.subTest(name=name),
+                self.assertRaisesRegex(remote.RemoteError, "slice of a must be a plain name"),
+            ):
+                self.read(f'[[host]]\nssh = "a"\nslice = {json.dumps(name)}\n')
 
     def test_a_file_in_the_repository_is_refused(self):
         with self.assertRaisesRegex(remote.RemoteError, "lies in the repository"):
@@ -717,6 +909,16 @@ class HostFileTests(unittest.TestCase):
             ('[[host]]\nssh = "a"\ndirectory = "../x"\n', "plain path below its home"),
             ('[[host]]\nssh = "a"\ndirectory = "x; y"\n', "plain path below its home"),
             ('[[host]]\nssh = "a"\nuser = "b"\n', "unknown keys: user"),
+            ('[[host]]\nssh = "a"\nslots = "/tmp/slot"\n', "list of absolute paths"),
+            ('[[host]]\nssh = "a"\nslots = ["slot"]\n', "list of absolute paths"),
+            (
+                '[[host]]\nssh = "a"\nenvironment = { BAUKIT_FUZZ_SECONDS = "1" }\n',
+                "environment of a sets BAUKIT_FUZZ_SECONDS",
+            ),
+            ('[[host]]\nssh = "a"\nslice = 1\n', "slice of a must be a plain name"),
+            ('[[host]]\nssh = "a"\nreserve-gib = -1\n', "reserve-gib of a must be"),
+            ('[[host]]\nssh = "a"\nreserve-gib = 1.5\n', "reserve-gib of a must be"),
+            ('[[host]]\nssh = "a"\nreserve-gib = false\n', "reserve-gib of a must be"),
             ('[[host]]\nssh = "a"\n[[host]]\nssh = "a"\n', "the same name"),
         ):
             with self.subTest(text=text), self.assertRaisesRegex(remote.RemoteError, message):
@@ -754,9 +956,152 @@ class ContainerTests(unittest.TestCase):
                 "database": self.container(),
             }
             (root / "containers.json").write_text(json.dumps(containers))
-            host_side.Containers(root / "checkout", {"PATH": f"{root}:{os.defpath}"}).remove()
+            step = host_side.Containers(root, {"PATH": f"{root}:{os.defpath}"})
+            step.claim()
+            step.remove()
             left = json.loads((root / "containers.json").read_text())
         self.assertEqual(set(left), {"live-fixture", "older-fixture", "other-service", "database"})
+
+
+class DiskTests(unittest.TestCase):
+    DAY = 86_400
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def directory(self, name, unused_days=None):
+        (self.root / name / "checkout").mkdir(parents=True)
+        if unused_days is not None:
+            used = self.root / name / "last-used"
+            used.touch()
+            then = time.time() - unused_days * self.DAY
+            os.utime(used, (then, then))
+
+    def test_only_old_checkouts_of_the_gate_go_and_only_as_many_as_needed(self):
+        self.directory("today", 0)
+        self.directory("last-week", 7)
+        self.directory("last-month", 30)
+        self.directory("last-year", 365)
+        self.directory("not-from-the-gate")
+
+        def free(_):
+            removed = {"last-year", "last-month"} - {path.name for path in self.root.iterdir()}
+            return len(removed) * host_side.BYTES_PER_GB
+
+        for floor, left in (
+            (0, {"today", "last-week", "last-month", "last-year"}),
+            (2, {"today", "last-week"}),
+            (9, {"today"}),
+        ):
+            with (
+                self.subTest(floor=floor),
+                unittest.mock.patch.object(host_side, "free_bytes", free),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                link = unittest.mock.Mock(lost=lambda: False)
+                host_side.remove_unused_checkouts(self.root, floor, link)
+                names = {path.name for path in self.root.iterdir()}
+                self.assertEqual(names, {*left, "not-from-the-gate"})
+
+    def test_a_docker_daemon_that_hangs_refuses_the_step(self):
+        write_program(self.root / "docker", "import time\ntime.sleep(20)\n")
+        env = {"PATH": f"{self.root}:{os.defpath}"}
+        with unittest.mock.patch.object(host_side, "DOCKER_TIMEOUT_SECONDS", 0.5):
+            reason = host_side.disk_shortage(self.root, 1, env, unittest.mock.Mock())
+        self.assertEqual(reason, "docker does not answer")
+
+
+class HangTests(unittest.TestCase):
+    def test_a_docker_daemon_that_hangs_ends_the_cleanup(self):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            unittest.mock.patch.object(host_side, "DOCKER_TIMEOUT_SECONDS", 0.5),
+            contextlib.redirect_stdout(io.StringIO()) as output,
+        ):
+            root = Path(directory) / "product"
+            write_program(root / "docker", "import time\ntime.sleep(20)\n")
+            step = host_side.Containers(root, {"PATH": f"{root}:{os.defpath}"})
+            step.claim()
+            started = time.monotonic()
+            step.remove()
+            self.assertLess(time.monotonic() - started, 10)
+            self.assertIn("docker ps --all --quiet: no answer within", output.getvalue())
+            with self.assertRaisesRegex(RuntimeError, "docker does not answer"):
+                host_side.remove_abandoned_containers(root.parent, step.docker.env)
+
+    def test_a_host_that_hangs_after_the_step_fails_it(self):
+        end = {"event": "end", "passed": True, "step": "unit", "exit": 0, "result": "success"}
+        line = f"{host_side.EVENT_PREFIX}{json.dumps(end)}"
+        hanging = f"import sys, time; print({line!r}, file=sys.stderr, flush=True); time.sleep(20)"
+        with (
+            unittest.mock.patch.object(remote, "END_TIMEOUT_SECONDS", 1),
+            unittest.mock.patch.object(
+                remote, "host_program", lambda *_: [sys.executable, "-c", hanging]
+            ),
+        ):
+            started = time.monotonic()
+            connection = remote.Connection(remote.Host("builder", "builder"), None, {})
+            self.assertIn("lost builder", connection.failure() or "passed")
+            self.assertLess(time.monotonic() - started, 10)
+        for stream in (connection.process.stdout, connection.process.stderr):
+            stream.close()
+
+
+class LostGateTests(unittest.TestCase):
+    """A gate that goes away before systemd knows the scope of the step."""
+
+    def run_step(self, lost):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_program(root / "bin/systemd-run", SYSTEMD_RUN)
+            write_program(root / "bin/systemctl", SYSTEMCTL)
+            checkout = root / "repository/checkout"
+            checkout.mkdir(parents=True)
+            (checkout / "step.sh").write_text("touch $HOME/started; exec sleep 20\n")
+            request = {
+                "repository": "repository",
+                "host": {"path": [], "environment": {}, "slice": "agents.slice"},
+                "script": ["sh", "step.sh"],
+                "memory_gib": 1,
+                "worker_memory_mb": 1024,
+                "workers": {},
+                "environment": {},
+            }
+            listings = []
+
+            def systemctl(*arguments):
+                if arguments[0] == "list-units":
+                    listings.append(arguments)
+                    if len(listings) == 1:
+                        return ""
+                return real_systemctl(*arguments)
+
+            real_systemctl = host_side.systemctl
+            host = {
+                "HOME": str(root),
+                "PATH": f"{root}/bin:{os.environ['PATH']}",
+                "XDG_RUNTIME_DIR": directory,
+            }
+            with (
+                unittest.mock.patch.dict(os.environ, host),
+                unittest.mock.patch.object(host_side, "systemctl", systemctl),
+            ):
+                link = unittest.mock.Mock(lost=lost)
+                started = time.monotonic()
+                outcome = host_side.StepRun(request, root, link, "unit").run_step("unit")
+            return outcome, time.monotonic() - started, (root / "started").exists()
+
+    def test_a_step_does_not_start_after_the_gate_went_away(self):
+        outcome, _, started = self.run_step(lambda: True)
+        self.assertEqual((outcome, started), ((None, "lost"), False))
+
+    def test_a_scope_that_systemd_did_not_list_yet_is_stopped_later(self):
+        answers = iter([False])
+        outcome, seconds, _ = self.run_step(lambda: next(answers, True))
+        self.assertEqual(outcome, (None, "lost"))
+        self.assertLess(seconds, 10)
 
 
 def user_manager_runs():
@@ -774,7 +1119,7 @@ class ScopeTests(unittest.TestCase):
             checkout = root / "repository/checkout"
             checkout.mkdir(parents=True)
             (checkout / "step.sh").write_text(body)
-            host = {"path": [], "environment": {}}
+            host = {"path": [], "environment": {}, "slice": "agents.slice"}
             request = {
                 "repository": "repository",
                 "host": host,

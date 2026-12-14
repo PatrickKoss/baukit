@@ -1,6 +1,7 @@
 import { retryableOnce } from '@baukit/async';
 import { OidcError } from './oidc-errors.js';
 import {
+  assertAuthorizationSucceeded,
   discoverProvider,
   fetchSubject,
   normalizeConfig,
@@ -27,6 +28,8 @@ export { OidcError, safeAuthErrorMessage, type OidcErrorCode } from './oidc-erro
 export { isTerminalRefreshError, normalizeIssuer } from './oidc-support.js';
 export { scheduleTokenRenewal, type TokenRenewalOptions } from './token-renewal.js';
 
+import { withProviderDeadline } from './provider-deadline.js';
+import { serialStorage } from './serial-storage.js';
 import type {
   NativeOidcConfig,
   OidcProviderMetadata,
@@ -39,6 +42,7 @@ import type {
   SessionExpiredEvent,
   AuthorizationResult,
   NativeOidcEnvironment,
+  SecureStoragePort,
 } from './native-oidc-types.js';
 export type {
   NativeOidcConfig,
@@ -60,6 +64,7 @@ export type {
   NativeOidcEnvironment,
 } from './native-oidc-types.js';
 
+type TokenFailureCode = 'refresh_failed' | 'token_exchange_failed';
 type SessionListener = (session: OidcSession | undefined) => void;
 type SessionExpiredListener = (event: SessionExpiredEvent) => void;
 
@@ -67,11 +72,13 @@ type SessionExpiredListener = (event: SessionExpiredEvent) => void;
 export class NativeOidcClient {
   private readonly config: NormalizedConfig;
   private readonly environment: NativeOidcEnvironment;
+  private readonly storage: SecureStoragePort;
   private readonly sessionStorageKey: string;
   private readonly forceLoginStorageKey: string;
   private readonly listeners = new Set<SessionListener>();
   private readonly sessionExpiredListeners = new Set<SessionExpiredListener>();
   private currentSession: OidcSession | undefined;
+  private sessionChanges = 0;
   private initialized = false;
   private readonly initialization = retryableOnce(() => this.initializeOnce());
   private readonly metadata = retryableOnce(
@@ -84,6 +91,7 @@ export class NativeOidcClient {
   public constructor(config: NativeOidcConfig, environment: NativeOidcEnvironment) {
     this.config = normalizeConfig(config);
     this.environment = environment;
+    this.storage = serialStorage(environment.storage);
     this.sessionStorageKey = `${this.config.storageKeyPrefix}.session`;
     this.forceLoginStorageKey = `${this.config.storageKeyPrefix}.force-login`;
   }
@@ -282,24 +290,29 @@ export class NativeOidcClient {
     }
     this.setCurrentSession(undefined);
     try {
-      await this.environment.storage.delete(this.sessionStorageKey);
+      await this.storage.delete(this.sessionStorageKey);
     } catch {
       throw new OidcError('storage_failed');
     }
   }
 
   private async initializeOnce(): Promise<OidcSession | undefined> {
+    const changesBefore = this.sessionChanges;
     let raw: string | null;
     try {
-      raw = await this.environment.storage.get(this.sessionStorageKey);
+      raw = await this.storage.get(this.sessionStorageKey);
     } catch {
       throw new OidcError('storage_failed');
+    }
+    if (this.sessionChanges !== changesBefore) {
+      this.initialized = true;
+      return this.currentSession;
     }
     const session = parseSession(raw);
     if (raw !== null && session === undefined) {
       this.setCurrentSession(undefined);
       try {
-        await this.environment.storage.delete(this.sessionStorageKey);
+        await this.storage.delete(this.sessionStorageKey);
       } catch {
         throw new OidcError('storage_failed');
       }
@@ -357,18 +370,31 @@ export class NativeOidcClient {
     return session.accessToken;
   }
 
-  private async exchange(
+  private exchange(
     endpoint: string,
     body: URLSearchParams,
-    failureCode: 'refresh_failed' | 'token_exchange_failed',
+    failureCode: TokenFailureCode,
+  ): Promise<ReceivedTokenResponse> {
+    return withProviderDeadline(
+      (signal) => this.requestTokens(endpoint, body, failureCode, signal),
+      () => new OidcError(failureCode, { retryable: failureCode === 'refresh_failed' }),
+    );
+  }
+
+  private async requestTokens(
+    endpoint: string,
+    body: URLSearchParams,
+    failureCode: TokenFailureCode,
+    signal: AbortSignal,
   ): Promise<ReceivedTokenResponse> {
     let response: Response;
     try {
-      response = await (this.environment.protocol?.exchange(endpoint, body) ??
+      response = await (this.environment.protocol?.exchange(endpoint, body, signal) ??
         this.environment.fetch(endpoint, {
           method: 'POST',
           headers: { 'content-type': 'application/x-www-form-urlencoded' },
           body,
+          signal,
         }));
     } catch {
       throw new OidcError(failureCode, { retryable: failureCode === 'refresh_failed' });
@@ -398,7 +424,7 @@ export class NativeOidcClient {
   private async writeSession(session: OidcSession): Promise<void> {
     this.setCurrentSession(session);
     try {
-      await this.environment.storage.set(this.sessionStorageKey, JSON.stringify(session));
+      await this.storage.set(this.sessionStorageKey, JSON.stringify(session));
     } catch {
       throw new OidcError('storage_failed');
     }
@@ -407,7 +433,7 @@ export class NativeOidcClient {
   private async readForceLogin(): Promise<boolean> {
     let stored: string | null;
     try {
-      stored = await this.environment.storage.get(this.forceLoginStorageKey);
+      stored = await this.storage.get(this.forceLoginStorageKey);
     } catch {
       throw new OidcError('storage_failed');
     }
@@ -422,7 +448,7 @@ export class NativeOidcClient {
 
   private async setForceLogin(): Promise<void> {
     try {
-      await this.environment.storage.set(this.forceLoginStorageKey, '1');
+      await this.storage.set(this.forceLoginStorageKey, '1');
     } catch {
       throw new OidcError('storage_failed');
     }
@@ -430,7 +456,7 @@ export class NativeOidcClient {
 
   private async deleteForceLoginBestEffort(): Promise<void> {
     try {
-      await this.environment.storage.delete(this.forceLoginStorageKey);
+      await this.storage.delete(this.forceLoginStorageKey);
     } catch {
       // Retaining prompt=login is the fail-safe outcome when storage deletion fails.
     }
@@ -438,6 +464,7 @@ export class NativeOidcClient {
 
   private setCurrentSession(session: OidcSession | undefined): void {
     this.currentSession = session;
+    this.sessionChanges += 1;
     for (const listener of this.listeners) {
       try {
         listener(session);
@@ -458,19 +485,5 @@ export class NativeOidcClient {
         // Observers cannot change the terminal unauthenticated result.
       }
     }
-  }
-}
-
-function assertAuthorizationSucceeded(
-  result: AuthorizationResult,
-): asserts result is Extract<AuthorizationResult, { readonly type: 'success' }> {
-  if (result.type !== 'success' || result.code.length === 0) {
-    throw new OidcError('authorization_failed');
-  }
-  if (result.state.length === 0 || result.state !== result.expectedState) {
-    throw new OidcError('callback_state_mismatch');
-  }
-  if (result.codeVerifier.length === 0) {
-    throw new OidcError('pkce_verifier_missing');
   }
 }

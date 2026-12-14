@@ -1,9 +1,9 @@
 """Run require-pdb-for-replicated offline against the sibling context run_cluster_policies builds.
 
-Offline, resource.List sees only the context file and errors on a kind with no object there (KY-0).
+Offline, resource.List sees only the context file and errors on a kind with no object there.
 sibling_context puts every rendered HPA, PDB, Service and workload in the context with its
 namespace, and an empty stand-in for a kind no render has. A namespaced list must then work with
-only the stand-in, and an HPA from the same render must count towards replication (D4).
+only the stand-in, and an HPA from the same render must count towards replication.
 """
 
 from __future__ import annotations

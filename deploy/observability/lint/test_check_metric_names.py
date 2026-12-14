@@ -247,6 +247,14 @@ class ProductInvocationTests(unittest.TestCase):
         status, _, stderr = self.product.lint("--no-catalog")
         self.assertEqual(status, 0, stderr)
 
+    def test_the_cronjob_state_needs_no_allowlist(self) -> None:
+        self.product.write_allowlist("")
+        self.product.write_alert("kube_cronjob_status_active == 0")
+
+        status, _, stderr = self.product.lint()
+
+        self.assertEqual(status, 0, stderr)
+
     def test_third_party_names_never_reach_the_catalog_lint(self) -> None:
         self.product.write_allowlist("")
         self.product.write_alert("kube_namespace_labels > 0")

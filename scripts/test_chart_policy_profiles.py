@@ -1,4 +1,4 @@
-"""The baukit-app render meets the KY-S and KY-R workload rules with every values profile."""
+"""The baukit-app render meets the Kyverno workload rules with every values profile."""
 
 from __future__ import annotations
 

@@ -24,6 +24,11 @@ reasons.
    | `baukit_audit_entries` | `baukit_audit::purges(log, policy)` | after 400 days, privacy entries after 3 years, with `RetentionPolicy::default()` |
    | synced tables with tombstones | `baukit_sync::purge::tombstone_purges(pool, TABLES, retention)` | after `retention`, which the template sets to 90 days |
 
+   Before you purge the tombstones of synced tables, make every client rebuild on a 409 `resync_required`, as
+   [Data and sync](../guide/data-and-sync.md) describes. A device that was offline for longer than the retention
+   gets that answer on every pull and stays stuck without it. Until all installed clients can do it,
+   [keep the tombstones](#keep-a-table).
+
 3. Add your own tables with `Purges::with("table", |now| ...)`. The closure deletes one batch and returns
    `PurgeBatch::of(deleted, limit)`, which says whether another batch may follow.
 4. Remove your own jobs for these tables.
@@ -40,6 +45,10 @@ baukit_push::purges(pool)
 `PostgresJobStore::purges` deletes succeeded and cancelled jobs after 30 days. A finished recurring job keeps its
 slot from running twice, so retain the kind of a job that recurs less often than that. Failed jobs stay. A suite
 product passes `SUITE_JOB_TYPES` to `retain_kinds`.
+
+A job that runs every few seconds leaves hundreds of thousands of rows in 30 days. Replace the entry `job_outbox` as
+shown above, with a closure that calls `PostgresJobStore::cleanup_terminal_jobs` and earlier cutoffs. Keep them longer
+than the longest interval of your recurring jobs.
 
 ### Database rights
 
@@ -63,8 +72,8 @@ Three purges use more than the table they are named after:
 
 Put the grants in a migration. The chart runs migrations before it starts the new pods.
 
-Without it the purge of that table fails on every run. The log has `permission denied for table`, and
-`maintenance_purges_total{outcome="failed"}` goes up. The test database of `baukit-test` grants its app role
+Without it the purge of that table fails on every run. The log has `permission denied for table`. In a worker
+`maintenance_purges_total{outcome="failed"}` goes up, and without one the CronJob's Job fails. The test database of `baukit-test` grants its app role
 every right by default and hides this. Create the role with `with_migration_grants_only()`.
 
 ## With a worker
@@ -104,6 +113,11 @@ Run it once by hand and read the report, which has one line per table:
 kubectl create job purge-once --from=cronjob/<release>-maintenance
 ```
 
+The binary exits with an error when a purge failed or when one has findings, such as a broken audit chain. Kubernetes
+then retries the pod up to the Job's `backoffLimit` and marks the Job as failed. The next daily run still starts. The
+other tables are purged in either case. Nothing scrapes the CronJob, so the reason is only in its log, in the lines
+`purge failed` and `audit chain broken`.
+
 ## Keep a table
 
 List a table whose rows stay in `baukit-check.toml`, with the reason:
@@ -111,6 +125,7 @@ List a table whose rows stay in `baukit-check.toml`, with the reason:
 ```toml
 [maintenance.unpurged-tables]
 api_tokens = "Support looks up revoked tokens for as long as the account exists."
+notes = "Installed clients before 2.0 cannot rebuild after a purge of tombstones."
 ```
 
 The check fails for an entry without a reason and for one that is no longer needed. The template's

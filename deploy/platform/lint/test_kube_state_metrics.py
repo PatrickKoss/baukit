@@ -12,7 +12,7 @@ RELEASES = PLATFORM / "observability-stack/kube-prometheus-stack.yaml"
 
 LABEL_METRIC = re.compile(r"\bkube_(pod|namespace)_labels\{([^}]*)\}")
 LABEL = re.compile(r"\b(label_\w+)")
-CLUSTER_SELECTOR = re.compile(r"\b(baukit_cnpg_cluster_\w+)\{(\w+)")
+CNPG_SELECTOR = re.compile(r"\b(baukit_cnpg_(?:cluster|database)_\w+)\{(\w+)")
 ALLOWED = re.compile(r"(\w+)=\[([^\]]*)\]")
 
 
@@ -61,11 +61,30 @@ class KubeStateMetricsTest(unittest.TestCase):
         self.assertNotEqual(selected, set())
         self.assertEqual(selected - exported_labels(values()["metricLabelsAllowlist"]), set())
 
-    def test_the_configuration_exports_every_cluster_label_an_alert_selects_by(self) -> None:
-        selected = set(CLUSTER_SELECTOR.findall(expressions()))
+    def test_the_configuration_exports_every_cnpg_label_an_alert_selects_by(self) -> None:
+        selected = set(CNPG_SELECTOR.findall(expressions()))
         resources = values()["customResourceState"]["config"]["spec"]["resources"]
         self.assertNotEqual(selected, set())
         self.assertEqual(selected - exported_selectors(resources), set())
+
+    def test_a_database_carries_the_labels_its_restore_proof_is_matched_by(self) -> None:
+        resources = values()["customResourceState"]["config"]["spec"]["resources"]
+        (database,) = [r for r in resources if r["groupVersionKind"]["kind"] == "Database"]
+        (metric,) = database["metrics"]
+        self.assertEqual(
+            metric["labelsFromPath"],
+            {
+                "namespace": ["metadata", "namespace"],
+                "cluster": ["spec", "cluster", "name"],
+                "database": ["spec", "name"],
+            },
+        )
+        (rule,) = [
+            rule
+            for rule in values()["rbac"]["extraRules"]
+            if rule["apiGroups"] == ["postgresql.cnpg.io"]
+        ]
+        self.assertEqual(rule["resources"], ["clusters", "databases"])
 
 
 if __name__ == "__main__":

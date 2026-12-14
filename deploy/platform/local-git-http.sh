@@ -37,10 +37,12 @@ platform_local_etcd_args() {
 
 # Local and e2e clusters share the host disk with gate runs, so k3s's percentage thresholds
 # (5% free, reclaim to 15%) tainted a 1 TB node until about 160 GB were free. Absolute ones do not.
+# Usage: platform_local_kubelet_args [K3D_NODE_FILTER]
 platform_local_kubelet_args() {
+  local nodes=${1:-server:0}
   printf '%s\n' \
-    --k3s-arg '--kubelet-arg=eviction-hard=memory.available<100Mi,nodefs.available<20Gi,imagefs.available<20Gi@server:0' \
-    --k3s-arg '--kubelet-arg=eviction-minimum-reclaim=nodefs.available=2Gi,imagefs.available=2Gi@server:0'
+    --k3s-arg "--kubelet-arg=eviction-hard=memory.available<100Mi,nodefs.available<20Gi,imagefs.available<20Gi@$nodes" \
+    --k3s-arg "--kubelet-arg=eviction-minimum-reclaim=nodefs.available=2Gi,imagefs.available=2Gi@$nodes"
 }
 
 # nodeCIDR of overlays/local/cluster-network. The node-cidr NetworkPolicies only let the API server
@@ -239,7 +241,8 @@ k3d_gateway() {
 }
 
 # Creates a single-node k3d cluster with platform_k3s_server_args. The API and
-# the load balancer ports bind 127.0.0.1 only. Arguments after the fifth go to k3d.
+# the load balancer ports bind 127.0.0.1 only. Arguments after the fifth go to k3d,
+# so a caller adds agents with --agents.
 k3d_create_local_cluster() {
   local cluster=$1
   local image=$2

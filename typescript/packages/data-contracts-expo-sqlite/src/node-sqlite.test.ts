@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -13,7 +13,7 @@ import {
 } from '@baukit/data-contracts/vitest';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { ExpoSqliteStore } from './index.js';
+import { ExpoSqliteStore, expoSqlitePartitionStorage } from './index.js';
 import { NodeSqliteDatabase } from './testing.js';
 
 interface ValueRow {
@@ -190,8 +190,22 @@ describe('ExpoSqliteStore on NodeSqliteDatabase', () => {
   describeStorageDifferentialContract(makeStore);
   describeScopedPersistenceContract(() => {
     const directory = temporaryDirectory();
+    const openFile = (name: string): NodeSqliteDatabase =>
+      new NodeSqliteDatabase(join(directory, name));
+    const storage = expoSqlitePartitionStorage({
+      openDatabase: (name) => Promise.resolve(openFile(name)),
+      deleteDatabase: (name) => {
+        rmSync(join(directory, name));
+        return Promise.resolve();
+      },
+      namespace: 'contract',
+      countUnsentChanges: () => Promise.resolve(0),
+    });
     return {
-      open: (storeName) => openStore(new NodeSqliteDatabase(join(directory, `${storeName}.db`))),
+      open: (storeName) => openStore(openFile(`${storeName}.db`)),
+      erase: (storeName) => storage.erase({ subject: 'any', storeName }),
+      remaining: (storeName) =>
+        Promise.resolve(readdirSync(directory).filter((name) => name.startsWith(storeName))),
     };
   });
 });

@@ -1,8 +1,8 @@
 #![cfg(test)]
 
-use std::{cell::Cell, cmp::Ordering, rc::Rc};
+use std::{cell::Cell, rc::Rc};
 
-use baukit_sync::hlc::{self, HybridLogicalClock, MAX_ENCODED_TIMESTAMP};
+use baukit_sync::hlc::{self, HlcTimestamp, HybridLogicalClock, MAX_ENCODED_TIMESTAMP};
 use proptest::prelude::*;
 
 const COUNTERS_PER_MILLISECOND: i64 = 1_000;
@@ -30,29 +30,26 @@ proptest! {
     #[test]
     fn decode_inverts_encode(wall in 0..=MAX_WALL_TIME_MS, counter in 0..COUNTERS_PER_MILLISECOND) {
         let encoded = hlc::encode(wall, counter).expect("encodable");
-        prop_assert_eq!(hlc::decode(encoded), Ok((wall, counter)));
+        prop_assert_eq!(HlcTimestamp::from_stored(encoded).map(HlcTimestamp::parts), Ok((wall, counter)));
     }
 
     #[test]
     fn encode_inverts_decode(value in timestamp()) {
-        let (wall, counter) = hlc::decode(value).expect("decodable");
+        let (wall, counter) = HlcTimestamp::from_stored(value).expect("decodable").parts();
         prop_assert_eq!(hlc::encode(wall, counter), Ok(value));
     }
 
     #[test]
-    fn invalid_timestamps_never_decode(value in any::<i64>()) {
+    fn invalid_timestamps_are_never_restored(value in any::<i64>()) {
         prop_assume!(!(1..=MAX_ENCODED_TIMESTAMP).contains(&value));
-        prop_assert!(hlc::decode(value).is_err());
-        prop_assert_eq!(hlc::compare(value, 1), None);
+        prop_assert!(HlcTimestamp::from_stored(value).is_err());
     }
 
     #[test]
-    fn compare_is_a_total_order_matching_components(left in timestamp(), right in timestamp()) {
-        let ordering = hlc::compare(left, right).expect("valid inputs");
-        prop_assert_eq!(hlc::compare(right, left), Some(ordering.reverse()));
-        let left_parts = hlc::decode(left).expect("left");
-        let right_parts = hlc::decode(right).expect("right");
-        prop_assert_eq!(ordering, left_parts.cmp(&right_parts));
+    fn timestamps_order_like_their_components(left in timestamp(), right in timestamp()) {
+        let left = HlcTimestamp::from_stored(left).expect("left");
+        let right = HlcTimestamp::from_stored(right).expect("right");
+        prop_assert_eq!(left.cmp(&right), left.parts().cmp(&right.parts()));
     }
 
     #[test]
@@ -60,7 +57,7 @@ proptest! {
         let physical = Rc::new(Cell::new(0));
         let reading = Rc::clone(&physical);
         let mut clock = HybridLogicalClock::open("device-a", move || reading.get(), None).expect("clock");
-        let mut last: Option<i64> = None;
+        let mut last: Option<HlcTimestamp> = None;
         for step in steps {
             let (next, remote) = match step {
                 Step::Now(now) => {
@@ -74,12 +71,12 @@ proptest! {
             };
             let Ok(next) = next else { continue };
             if let Some(previous) = last {
-                prop_assert_eq!(hlc::compare(next, previous), Some(Ordering::Greater));
+                prop_assert!(next > previous);
             }
             if let Some(remote) = remote {
-                prop_assert_eq!(hlc::compare(next, remote), Some(Ordering::Greater));
+                prop_assert!(next.get() > remote);
             }
-            let (wall, _) = hlc::decode(next).expect("valid output");
+            let (wall, _) = next.parts();
             prop_assert!(wall >= physical.get());
             last = Some(next);
         }
@@ -94,7 +91,7 @@ proptest! {
         let mut reopened = HybridLogicalClock::open("device-a", || 0, Some(clock.snapshot())).expect("reopen");
         prop_assert_eq!(reopened.snapshot(), clock.snapshot());
         if let Ok(next) = reopened.now() {
-            prop_assert_eq!(hlc::compare(next, observed), Some(Ordering::Greater));
+            prop_assert!(next > observed);
         }
         let foreign = HybridLogicalClock::open("device-b", || 0, Some(clock.snapshot())).expect("open");
         prop_assert_eq!(foreign.snapshot().wall_time_ms, 0);

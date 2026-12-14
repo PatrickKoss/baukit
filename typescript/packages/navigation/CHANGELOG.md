@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## 0.47.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.47.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/a11y-core@0.47.0
+  - @baukit/ui-tokens@0.47.0
+
 ## 0.46.0
 
 - Breaking: `browserNavigation()` goes back only to a page of the app. It reads the Navigation API of

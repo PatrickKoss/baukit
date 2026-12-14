@@ -5,9 +5,9 @@ This optional provider base installs the Hetzner Cloud Controller Manager chart
 the default `hcloud-volumes` StorageClass with expansion, delayed binding, and a
 conservative `Retain` reclaim policy, plus `hcloud-volumes-delete` with a
 `Delete` reclaim policy for throwaway volumes. The Postgres restore test uses
-it: set `RESTORE_STORAGE_CLASS=hcloud-volumes-delete` on the
-`postgres-restore-test` CronJob in the Hetzner overlay, otherwise every monthly
-run leaves a retained 10 GiB volume behind.
+it: the Hetzner overlay sets `RESTORE_STORAGE_CLASS=hcloud-volumes-delete` on the
+`postgres-restore-test` CronJob, otherwise every monthly run leaves a retained
+10 GiB volume behind.
 
 The CCM is present for provider node metadata. Its Load Balancer controller is
 off (`HCLOUD_LOAD_BALANCERS_ENABLED=false`): the Traefik `LoadBalancer` Service

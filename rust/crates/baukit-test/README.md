@@ -120,6 +120,15 @@ from a `MockOidcServer`. An operation is secured when its own `security`, or the
 top-level one, lists a requirement and no empty one. Every other operation must be declared with
 `.public(method, path, reason)`, so an accidentally public route fails. `.exclude(method, path,
 reason)` skips a secured one. An exclusion or public entry that names no operation also fails.
+`.sessions_only()` also sends two OAuth access tokens, one with `client_id` and `scope` and one
+with the header `typ: at+jwt`. Use it when the
+API takes only session tokens, as with `ClerkVerifier`, and not with OIDC or WorkOS.
+
+Clerk and WorkOS session tokens have no `aud`. Use `AuthNegativeCase::without_audience(&issuer)` for
+them and add the claim that the verifier checks:
+`.claim("azp", "https://app.example").sessions_only()` for `ClerkVerifier`, or
+`.claim("client_id", "client_app")` for `WorkOsVerifier`. The other-audience token still names a
+foreign audience.
 
 ### Cross-tenant suite
 
@@ -581,7 +590,7 @@ so the whole verification path runs in a test without a live identity provider. 
 verifier's JWKS cache. `jwks_url` feeds `OidcVerifier::from_jwks_uri` when a test skips discovery.
 `jwks_request_count` counts JWKS requests, and `set_jwks_delay` holds each response back, so a test
 can prove that concurrent refreshes share one request, that a cache TTL triggers a refetch, and that
-a timeout fires. `mint_with_key_id` signs with the active key under a `kid` the JWKS does not
+a timeout fires. `mint_with_type` sets the `typ` header. `mint_with_key_id` signs with the active key under a `kid` the JWKS does not
 publish, for unknown-key refresh and negative caching:
 
 ```rust,no_run
@@ -616,7 +625,7 @@ testing retry and failure handling without a real upstream.
 queued status, header, body, or pending responses and records only a call count. It never retains
 request headers, paths, bodies, or credentials. Pass product-authored responses to
 `CredentialProbeConformanceCases`, then use `check_credential_probe_conformance` with a closure that
-builds the product adapter against the supplied loopback origin. Baukit does not need a provider name
+builds the product adapter against the supplied loopback origin with the supplied request timeout. Baukit does not need a provider name
 or a branch for provider-specific scope and response rules. Every case also requires an
 `egress.request` span, so an adapter that calls the provider with a raw `reqwest::Client` instead of
 `baukit_egress::GuardedClient` fails.

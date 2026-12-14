@@ -64,13 +64,14 @@ function workosProtocol(
         tokenEndpoint: `${base}/user_management/authenticate`,
         userInfoEndpoint: `${base}/user_management/users`,
       }),
-    async exchange(endpoint, body) {
+    async exchange(endpoint, body, signal) {
       const payload = Object.fromEntries(body);
       delete payload['scope'];
       const response = await environment.fetch(endpoint, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(payload),
+        ...(signal === undefined ? {} : { signal }),
       });
       if (!response.ok) return response;
       const value: unknown = await response.json();

@@ -68,3 +68,77 @@ tests:
       - eval_time: 2h
         alertname: BaukitPostgresRestoreTestStale
         exp_alerts: []
+  - name: a database without a proof fires after 1h and a proven one beside it stays quiet
+    interval: 5m
+    input_series:
+      - series: 'baukit_cnpg_database_created_timestamp_seconds{namespace="postgres",cluster="postgres-cluster",database="shop"}'
+        values: '-3024300x30'
+      - series: 'baukit_cnpg_database_created_timestamp_seconds{namespace="postgres",cluster="postgres-cluster",database="wiki"}'
+        values: '-3024300x30'
+      - series: 'baukit_restore_test_database_last_success_timestamp_seconds{cluster="postgres-cluster",database="wiki",job="baukit_restore_test"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: BaukitPostgresDatabaseRestoreUnproven
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: BaukitPostgresDatabaseRestoreUnproven
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: cnpg
+              namespace: postgres
+              cluster: postgres-cluster
+              database: shop
+            exp_annotations:
+              summary: No restore test proved the backup of database shop in 35 days
+              description: >-
+                Database shop on postgres/postgres-cluster is older
+                than 35 days, and the monthly restore test has not read it from a restored backup in that
+                time. The log of the postgres-restore-test Job names the reason.
+              runbook_url: RUNBOOK_BASE_URL/postgres-database-restore-unproven
+  - name: a proof older than 35 days fires and a 34-day-old proof stays quiet for its database
+    interval: 5m
+    input_series:
+      - series: 'baukit_cnpg_database_created_timestamp_seconds{namespace="postgres",cluster="postgres-cluster",database="shop"}'
+        values: '0x10500'
+      - series: 'baukit_restore_test_database_last_success_timestamp_seconds{cluster="postgres-cluster",database="shop",job="baukit_restore_test"}'
+        values: '0x10500'
+    alert_rule_test:
+      - eval_time: 34d
+        alertname: BaukitPostgresDatabaseRestoreUnproven
+        exp_alerts: []
+      - eval_time: 36d
+        alertname: BaukitPostgresDatabaseRestoreUnproven
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: cnpg
+              namespace: postgres
+              cluster: postgres-cluster
+              database: shop
+            exp_annotations:
+              summary: No restore test proved the backup of database shop in 35 days
+              description: >-
+                Database shop on postgres/postgres-cluster is older
+                than 35 days, and the monthly restore test has not read it from a restored backup in that
+                time. The log of the postgres-restore-test Job names the reason.
+              runbook_url: RUNBOOK_BASE_URL/postgres-database-restore-unproven
+  - name: a database younger than 35 days without a proof stays quiet
+    interval: 5m
+    input_series:
+      - series: 'baukit_cnpg_database_created_timestamp_seconds{namespace="postgres",cluster="postgres-cluster",database="shop"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: BaukitPostgresDatabaseRestoreUnproven
+        exp_alerts: []
+  - name: the stale proof of a removed database stays quiet
+    interval: 5m
+    input_series:
+      - series: 'baukit_restore_test_database_last_success_timestamp_seconds{cluster="postgres-cluster",database="shop",job="baukit_restore_test"}'
+        values: '-4000000x30'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: BaukitPostgresDatabaseRestoreUnproven
+        exp_alerts: []

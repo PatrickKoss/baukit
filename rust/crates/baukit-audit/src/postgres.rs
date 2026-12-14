@@ -1,3 +1,5 @@
+use std::num::NonZeroU32;
+
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlxTimestamp, ToSqlx as _};
 use sqlx::{PgConnection, PgPool, Row as _, postgres::PgRow};
@@ -183,25 +185,61 @@ impl AuditLog for PostgresAuditLog {
         forget_in(&mut connection, tenant, external_id).await
     }
 
-    async fn apply_retention(
+    async fn retain_batch(
         &self,
         tenant: &TenantId,
         policy: &RetentionPolicy,
         now: Timestamp,
+        limit: NonZeroU32,
     ) -> Result<RetentionOutcome, AuditError> {
+        let cutoffs = DataClass::ALL.map(|class| policy.cutoff(class, now).to_sqlx());
+        let redacted = redact(&self.pool, tenant, cutoffs, limit).await?;
         let mut transaction = self.pool.begin().await?;
-        let outcome = retain(&mut transaction, tenant, policy, now).await?;
+        let deleted = delete_expired_start(&mut transaction, tenant, cutoffs, limit).await?;
         transaction.commit().await?;
-        Ok(outcome)
+        Ok(
+            deleted.map_or_else(RetentionOutcome::default, |(deleted, anchor_seq)| {
+                RetentionOutcome::of_batch(redacted, deleted, anchor_seq, limit)
+            }),
+        )
     }
 }
 
-async fn retain(
+/// Holds no lock on the head, so appends go on while it looks for expired payloads.
+async fn redact(
+    pool: &PgPool,
+    tenant: &TenantId,
+    [security, privacy, administration]: [SqlxTimestamp; 3],
+    limit: NonZeroU32,
+) -> Result<u64, AuditError> {
+    Ok(sqlx::query(
+        "WITH batch AS MATERIALIZED ( \
+           SELECT seq FROM baukit_audit_entries \
+           WHERE tenant_id = $1 AND payload IS NOT NULL AND ( \
+             (data_class = 'security' AND occurred_at < $2) OR \
+             (data_class = 'privacy' AND occurred_at < $3) OR \
+             (data_class = 'administration' AND occurred_at < $4)) \
+           ORDER BY seq LIMIT $5 FOR UPDATE) \
+         UPDATE baukit_audit_entries SET payload = NULL \
+         WHERE tenant_id = $1 AND payload IS NOT NULL AND seq IN (SELECT seq FROM batch)",
+    )
+    .bind(tenant.as_str())
+    .bind(security)
+    .bind(privacy)
+    .bind(administration)
+    .bind(i64::from(limit.get()))
+    .execute(pool)
+    .await?
+    .rows_affected())
+}
+
+/// Returns the deleted rows and the anchor, or nothing for a tenant without a chain.
+async fn delete_expired_start(
     connection: &mut PgConnection,
     tenant: &TenantId,
-    policy: &RetentionPolicy,
-    now: Timestamp,
-) -> Result<RetentionOutcome, AuditError> {
+    [security, privacy, administration]: [SqlxTimestamp; 3],
+    limit: NonZeroU32,
+) -> Result<Option<(u64, u64)>, AuditError> {
     let Some(head) = sqlx::query(
         "SELECT seq, hash, anchor_seq, anchor_prev_hash FROM baukit_audit_heads \
          WHERE tenant_id = $1 FOR UPDATE",
@@ -210,28 +248,17 @@ async fn retain(
     .fetch_optional(&mut *connection)
     .await?
     else {
-        return Ok(RetentionOutcome::default());
+        return Ok(None);
     };
     let head = head_from_row(&head)?;
-    let cutoffs = DataClass::ALL.map(|class| policy.cutoff(class, now).to_sqlx());
-    let [security, privacy, administration] = cutoffs;
-    let redacted = sqlx::query(
-        "UPDATE baukit_audit_entries SET payload = NULL \
-         WHERE tenant_id = $1 AND payload IS NOT NULL AND ( \
-           (data_class = 'security' AND occurred_at < $2) OR \
-           (data_class = 'privacy' AND occurred_at < $3) OR \
-           (data_class = 'administration' AND occurred_at < $4))",
-    )
-    .bind(tenant.as_str())
-    .bind(security)
-    .bind(privacy)
-    .bind(administration)
-    .execute(&mut *connection)
-    .await?
-    .rows_affected();
+    let limit = i64::from(limit.get());
     let first_kept = sqlx::query(
-        "SELECT seq, prev_hash FROM baukit_audit_entries \
-         WHERE tenant_id = $1 AND NOT ( \
+        "SELECT seq, prev_hash FROM ( \
+           SELECT seq, prev_hash, data_class, occurred_at, \
+                  row_number() OVER (ORDER BY seq) AS place \
+           FROM baukit_audit_entries WHERE tenant_id = $1 AND seq >= $5 \
+           ORDER BY seq LIMIT $6) AS candidates \
+         WHERE place = $6 OR NOT ( \
            (data_class = 'security' AND occurred_at < $2) OR \
            (data_class = 'privacy' AND occurred_at < $3) OR \
            (data_class = 'administration' AND occurred_at < $4)) \
@@ -241,6 +268,8 @@ async fn retain(
     .bind(security)
     .bind(privacy)
     .bind(administration)
+    .bind(to_i64(head.anchor_seq)?)
+    .bind(limit.saturating_add(1))
     .fetch_optional(&mut *connection)
     .await?;
     let (anchor_seq, anchor_prev_hash) = match first_kept {
@@ -251,11 +280,7 @@ async fn retain(
         None => (head.seq.saturating_add(1), head.hash),
     };
     if anchor_seq <= head.anchor_seq {
-        return Ok(RetentionOutcome {
-            redacted,
-            deleted: 0,
-            anchor_seq: head.anchor_seq,
-        });
+        return Ok(Some((0, head.anchor_seq)));
     }
     let anchor_sql = to_i64(anchor_seq)?;
     sqlx::query(
@@ -272,11 +297,7 @@ async fn retain(
         .execute(&mut *connection)
         .await?
         .rows_affected();
-    Ok(RetentionOutcome {
-        redacted,
-        deleted,
-        anchor_seq,
-    })
+    Ok(Some((deleted, anchor_seq)))
 }
 
 fn entry_from_row(row: &PgRow) -> Result<StoredEntry, AuditError> {

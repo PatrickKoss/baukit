@@ -128,6 +128,29 @@ class PostgresDisruptionTest(unittest.TestCase):
         verbs = {verb for rule in role["rules"] for verb in rule["verbs"]}
         self.assertTrue({"create", "get", "list", "watch", "delete", "patch"} <= verbs)
 
+    def test_every_overlay_runs_the_restore_test_on_a_class_that_deletes_its_volumes(self) -> None:
+        expected = {
+            "local": ("", "true", "5"),
+            "hetzner": ("hcloud-volumes-delete", "false", "5"),
+            "baremetal": ("", "true", "15"),
+        }
+        for overlay, settings in expected.items():
+            with self.subTest(overlay=overlay):
+                (job,) = [
+                    doc
+                    for doc in objects("CronJob", f"overlays/{overlay}/components/postgres")
+                    if doc["metadata"]["name"] == "postgres-restore-test"
+                ]
+                self.assertIs(job["spec"]["suspend"], False)
+                pod = job["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+                env = {e["name"]: e.get("value") for e in pod["containers"][0]["env"]}
+                names = ("STORAGE_CLASS", "VOLUME_ON_NODE_DISK", "DISK_RESERVE_PERCENT")
+                self.assertEqual(tuple(env[f"RESTORE_{name}"] for name in names), settings)
+
+    def test_the_base_leaves_the_restore_test_to_the_overlay(self) -> None:
+        (job,) = objects("CronJob", "postgres-cluster")
+        self.assertIs(job["spec"]["suspend"], True)
+
 
 class PruneSafetyTest(unittest.TestCase):
     def test_no_base_manages_kube_system(self) -> None:

@@ -466,6 +466,32 @@ jobs:
           retention-days: 7
           path: .ci-gate/platform-e2e/
 
+  platform-e2e-nodes:
+    name: Platform e2e on three nodes
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools
+          key: deploy-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/tools.toml') }}
+      - run: scripts/install-deploy-tools.sh
+      - name: Host sysctls for local k3s
+        run: sudo sysctl -w vm.overcommit_memory=1 vm.panic_on_oom=0 kernel.panic=10 kernel.panic_on_oops=1 fs.inotify.max_user_instances=1024 fs.inotify.max_user_watches=1048576
+      - run: scripts/ci-gate.sh --step platform-e2e-nodes
+      - name: Upload three-node platform e2e diagnostics
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: platform-e2e-nodes-failure
+          if-no-files-found: warn
+          retention-days: 7
+          path: .ci-gate/platform-e2e-nodes/
+
   openapi-compatibility:
     name: OpenAPI compatibility check
     runs-on: ubuntu-latest

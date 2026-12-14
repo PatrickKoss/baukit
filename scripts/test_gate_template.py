@@ -67,7 +67,7 @@ class BaukitCacheInputTests(unittest.TestCase):
             "typescript/packages/events/src/index.ts",
             "typescript/packages/data-contracts/src/index.ts",
             "models/sync.tla",
-            "docs/reliability-plan.md",
+            "docs/verification.md",
             "deploy/tools.toml",
             "examples/minimal-api/src/main.rs",
             "scripts/fuzz.sh",
@@ -99,7 +99,7 @@ class BaukitCacheInputTests(unittest.TestCase):
             self.assertEqual(extra, set(), path)
 
     def test_a_docs_change_leaves_the_heavy_steps_alone(self):
-        steps = self.cache_steps("docs/reliability-plan.md")
+        steps = self.cache_steps("docs/verification.md")
         self.assertNotIn("rust-tests", steps)
         self.assertNotIn("platform-e2e", steps)
         self.assertIn("rust-fmt", steps)

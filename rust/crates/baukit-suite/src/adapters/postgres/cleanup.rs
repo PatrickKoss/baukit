@@ -39,6 +39,12 @@ pub(super) async fn cleanup_in_transaction(
     })
 }
 
+/// The oldest withheld event that a replay can still send. A link whose newest withheld event is
+/// older has nothing left to replay.
+fn replayable_since(now: Timestamp) -> Timestamp {
+    now - SignedDuration::from_hours(24 * i64::from(SUITE_MAX_REPLAY_DAYS))
+}
+
 /// Locks and returns every owner with rows the cleanup pass may delete.
 async fn lock_cleanup_owners(
     tx: &mut sqlx::PgConnection,
@@ -48,7 +54,8 @@ async fn lock_cleanup_owners(
         r#"SELECT user_id FROM suite_link_requests WHERE expires_at<$1
         UNION SELECT user_id FROM suite_link_codes WHERE expires_at<$1
         UNION SELECT user_id FROM suite_links WHERE (status='revoked' AND revoked_at<$2)
-            OR (created_at<$3 AND last_delivery_at IS NULL AND last_received_at IS NULL)
+            OR (created_at<$3 AND last_delivery_at IS NULL AND last_received_at IS NULL
+                AND (last_withheld_at IS NULL OR last_withheld_at<$6))
         UNION SELECT l.user_id FROM suite_links l WHERE
             EXISTS(SELECT 1 FROM job_outbox j WHERE j.payload->>'link_id'=l.id::text
                 AND j.job_type=ANY($5)
@@ -60,6 +67,7 @@ async fn lock_cleanup_owners(
     .bind((now - SignedDuration::from_hours(24 * 7)).to_sqlx())
     .bind((now - SignedDuration::from_hours(24 * SUITE_TERMINAL_JOB_RETENTION_DAYS)).to_sqlx())
     .bind(SUITE_JOB_TYPES.as_slice())
+    .bind(replayable_since(now).to_sqlx())
     .fetch_all(&mut *tx)
     .await
     .map_err(storage)?;
@@ -102,12 +110,14 @@ async fn delete_expired_links(
 ) -> Result<(u64, u64), SuiteStoreError> {
     let expired_links: Vec<Uuid> = sqlx::query_scalar(
         r#"SELECT id FROM suite_links WHERE user_id=ANY($3) AND ((status='revoked' AND revoked_at<$1)
-         OR (created_at<$2 AND last_delivery_at IS NULL AND last_received_at IS NULL))
+         OR (created_at<$2 AND last_delivery_at IS NULL AND last_received_at IS NULL
+             AND (last_withheld_at IS NULL OR last_withheld_at<$4)))
          ORDER BY id FOR UPDATE"#,
     )
     .bind((now - SignedDuration::from_hours(24 * 30)).to_sqlx())
     .bind((now - SignedDuration::from_hours(24 * 7)).to_sqlx())
     .bind(owners)
+    .bind(replayable_since(now).to_sqlx())
     .fetch_all(&mut *tx)
     .await
     .map_err(storage)?;
@@ -130,10 +140,12 @@ async fn delete_expired_links(
     let unused_links = sqlx::query(
         r#"DELETE FROM suite_links WHERE created_at<$1
         AND last_delivery_at IS NULL
-        AND last_received_at IS NULL AND id::text=ANY($2)"#,
+        AND last_received_at IS NULL
+        AND (last_withheld_at IS NULL OR last_withheld_at<$3) AND id::text=ANY($2)"#,
     )
     .bind((now - SignedDuration::from_hours(24 * 7)).to_sqlx())
     .bind(&ids)
+    .bind(replayable_since(now).to_sqlx())
     .execute(&mut *tx)
     .await
     .map_err(storage)?

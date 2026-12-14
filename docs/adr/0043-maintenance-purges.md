@@ -27,6 +27,8 @@ The list of purges needs a place that every product gets with a version bump. Tw
   table that the database does not have, and counts rows and outcomes by table.
 - `MaintenanceJob` runs it as a daily job in the worker. A product without a worker runs the same list through
   its `purge` binary in a CronJob. Both call `maintenance(pool)` in the product's `maintenance.rs`.
+- A purge reports what it cannot repair, such as a broken audit chain, as `findings`. The job succeeds with them,
+  because a metric and its alert report them. The binary exits with an error, because nothing scrapes it.
 - A purge never removes unfinished work. Pending data subject operations and pending, running and failed jobs
   stay. The tables of `baukit-erasure` have no purge, because a fence keeps an erased account from returning.
 
@@ -36,7 +38,10 @@ The list of purges needs a place that every product gets with a version bump. Tw
 - `a_failed_purge_leaves_the_others_running` in `rust/crates/baukit-ops/src/maintenance/tests.rs`.
 - `purge_never_removes_a_pending_erasure` in `rust/crates/baukit-data-subject/tests/server.rs` and
   `the_maintenance_purge_keeps_failed_running_and_recent_jobs` in `rust/crates/baukit-jobs/tests/postgres.rs`.
-- Nothing checks that a product starts the run. The generated worker and chart values do.
+- `deploy/observability/tests/maintenance.rules.test.yml` tests the alerts for a run that does not start or whose
+  purge fails.
+- Nothing checks that a product starts the run at all. The generated worker and chart values do. Without the job
+  and without the CronJob a product looks like one that turned maintenance off, and no alert fires.
 
 ## Consequences
 A crate that adds an expiring table adds it to its `purges` and to the table list of the check. A product merges

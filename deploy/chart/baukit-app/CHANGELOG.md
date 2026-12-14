@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-14
+
 ## [0.46.0] - 2026-12-14
 
 - `maintenance.enabled` runs `/app/purge` of the API image as a daily CronJob, for a release without a worker. Runs never overlap, and a run whose purge fails ends in a failed Job. Off by default.

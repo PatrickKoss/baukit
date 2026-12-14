@@ -4,6 +4,11 @@ All notable changes to `baukit-ops` are documented here.
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-14
+
+- `MaintenanceReport::findings` sums the problems the purges found, and `PurgedTable::findings` has them by table. A `purge` binary should exit with an error when there are any, because nothing scrapes it. `MaintenanceJob` still succeeds, because a retry finds the same ones. Breaking for code that builds a `PurgedTable` literal: add `findings`.
+- Fix: the log line `purge failed` has the whole error chain. Before, a purge of the audit log without the right to delete said only `audit store failed` and not `permission denied`.
+
 ## [0.46.0] - 2026-12-14
 
 - The feature `maintenance` adds `Maintenance`, which runs every purge of a product in batches and goes on after a failed one, and `MaintenanceJob`, which runs it daily in a worker. It exports `maintenance_deleted_rows_total` and `maintenance_purges_total`.

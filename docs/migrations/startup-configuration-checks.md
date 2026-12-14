@@ -55,6 +55,8 @@ loader.allow_outside_local("database.url", "the database proxy runs in the same 
 ```
 
 A test that loads a staging or production configuration with a local address needs another host name.
+A QA stack on one machine that runs as `testing` with PostgreSQL and Redis on `127.0.0.1` no longer starts. Run
+it as `local`.
 
 The snapshot `backend/tests/snapshots/config_loader__effective_changes.snap` now shows that staging and
 production refuse an empty `[database]` section. Accept it with

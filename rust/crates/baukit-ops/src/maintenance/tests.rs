@@ -9,6 +9,7 @@ use std::{
 
 use baukit_core::maintenance::PurgeBatch;
 use baukit_jobs::{JobLease, JobStatus, MemoryJobStore};
+use baukit_telemetry::testing::TraceCapture;
 use metrics_exporter_prometheus::PrometheusBuilder;
 
 use super::*;
@@ -46,14 +47,44 @@ fn rows(table: &'static str, expired: u64) -> Purges {
             Ok::<_, std::io::Error>(PurgeBatch {
                 deleted,
                 more: deleted == BATCH,
+                findings: 0,
             })
         }
     })
 }
 
+#[derive(Debug)]
+struct StoreFailed(std::io::Error);
+
+impl std::fmt::Display for StoreFailed {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("store failed")
+    }
+}
+
+impl Error for StoreFailed {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(&self.0)
+    }
+}
+
 fn broken(table: &'static str) -> Purges {
     Purges::new().with(table, |_| async {
-        Err::<PurgeBatch, _>(std::io::Error::other("connection lost"))
+        Err::<PurgeBatch, _>(StoreFailed(std::io::Error::other("connection lost")))
+    })
+}
+
+fn one_finding_per_batch(table: &'static str, batches: u64) -> Purges {
+    let left = Arc::new(AtomicU64::new(batches));
+    Purges::new().with(table, move |_| {
+        let left = left.fetch_sub(1, Ordering::SeqCst) - 1;
+        async move {
+            Ok::<_, std::io::Error>(PurgeBatch {
+                deleted: 1,
+                more: left > 0,
+                findings: 1,
+            })
+        }
     })
 }
 
@@ -66,6 +97,7 @@ fn purged(table: &'static str, deleted: u64, outcome: PurgeOutcome) -> PurgedTab
     PurgedTable {
         table,
         deleted,
+        findings: 0,
         outcome,
     }
 }
@@ -193,5 +225,42 @@ async fn a_run_with_a_failed_purge_is_retried() -> Result<(), Box<dyn Error>> {
     let (handled, ..) = run_slot(broken("broken").with_all(rows("tokens", 1))).await?;
 
     assert!(handled.is_err_and(|error| error.is_retryable()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn findings_add_up_and_do_not_fail_the_job() -> Result<(), Box<dyn Error>> {
+    let report = maintenance(one_finding_per_batch("tokens", 2).with_all(rows("sessions", 1)))
+        .run(&SystemClock, || false)
+        .await;
+
+    assert!(report.is_complete());
+    assert_eq!(report.findings(), 2);
+    let lines: Vec<_> = report.tables().iter().map(ToString::to_string).collect();
+    assert_eq!(
+        lines,
+        [
+            "tokens: success, 2 rows deleted, 2 findings",
+            "sessions: success, 1 rows deleted",
+        ]
+    );
+    let (handled, ..) = run_slot(one_finding_per_batch("tokens", 1)).await?;
+    assert!(handled.is_ok(), "a retry would find the same problems");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_purge_logs_the_cause_below_its_error() -> Result<(), Box<dyn Error>> {
+    let capture = TraceCapture::install();
+
+    maintenance(broken("broken"))
+        .run(&SystemClock, || false)
+        .await;
+
+    let line = capture.log_line("purge failed").ok_or("no log line")?;
+    assert!(
+        line.to_string().contains("store failed: connection lost"),
+        "{line}"
+    );
     Ok(())
 }

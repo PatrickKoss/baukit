@@ -29,7 +29,15 @@ use tracing::{
 use tracing_subscriber::{Registry, layer::Context, prelude::*};
 
 const DEFAULT_RETRY_AFTER: Duration = Duration::from_secs(37);
-const CONFORMANCE_CALL_DEADLINE: Duration = Duration::from_secs(2);
+const ANSWERED_CASE_TIMEOUT: Duration = Duration::from_secs(30);
+const TIMEOUT_CASE_TIMEOUTS: [Duration; 4] = [
+    Duration::from_millis(250),
+    Duration::from_secs(1),
+    Duration::from_secs(4),
+    Duration::from_secs(16),
+];
+const ANSWERED_CASES: usize = 8;
+const DEADLINE_GRACE: Duration = Duration::from_secs(2);
 const EGRESS_SPAN: &str = "egress.request";
 const PRIVATE_PROVIDER_TEXT: &str = "private-provider-response credential-probe-secret";
 
@@ -40,6 +48,7 @@ pub struct ScriptedCredentialProbeResponse {
     outcome: ScriptedOutcome,
 }
 
+#[derive(Clone)]
 enum ScriptedOutcome {
     Reply {
         status: u16,
@@ -90,8 +99,8 @@ impl ScriptedCredentialProbeResponse {
 
     /// Creates a response that never completes.
     ///
-    /// The probe adapter must enforce its own finite timeout. The conformance
-    /// runner stops waiting after two seconds and reports a violation.
+    /// The probe adapter must enforce the timeout it was built with. The conformance
+    /// runner stops waiting two seconds after it and reports a violation.
     #[must_use]
     pub const fn pending() -> Self {
         Self {
@@ -366,8 +375,10 @@ impl std::error::Error for CredentialProbeConformanceError {}
 
 /// Checks one product adapter against the credential-probe outcome contract.
 ///
-/// `make_probe` receives the scripted server origin. Configure a fresh adapter
-/// to call any path below that origin with a timeout shorter than two seconds.
+/// `make_probe` receives the scripted server origin and the request timeout. Configure a
+/// fresh adapter to call any path below that origin with exactly that timeout. It is long
+/// for the cases that get a response, so a loaded machine does not turn one into a timeout,
+/// and short for the case that gets none.
 /// The supplied cases retain all provider headers and response parsing in the
 /// product test. Each case also requires the probe to open an
 /// `egress.request` span, which `baukit_egress::GuardedClient` does.
@@ -379,26 +390,27 @@ impl std::error::Error for CredentialProbeConformanceError {}
 /// cannot start.
 pub async fn check_credential_probe_conformance<MakeProbe, Probe>(
     cases: CredentialProbeConformanceCases,
-    make_probe: MakeProbe,
+    mut make_probe: MakeProbe,
 ) -> Result<(), CredentialProbeConformanceError>
 where
-    MakeProbe: FnOnce(&str) -> Probe,
+    MakeProbe: FnMut(&str, Duration) -> Probe,
     Probe: CredentialProbe,
 {
     let server = ScriptedCredentialProbeHttp::start()
         .await
         .map_err(|_| fixture_failure("could not start scripted HTTP server"))?;
-    let probe = make_probe(server.origin());
     let mut violations = Vec::new();
+    let timeout = cases.timeout.outcome.clone();
 
-    check_cases(&server, &probe, cases, &mut violations).await;
-
-    if server.calls() != 9 {
+    let probe = make_probe(server.origin(), ANSWERED_CASE_TIMEOUT);
+    check_answered_cases(&server, &probe, cases, &mut violations).await;
+    if server.calls() != ANSWERED_CASES {
         violations.push(format!(
-            "scripted HTTP server received {} calls; expected 9",
+            "scripted HTTP server received {} calls; expected {ANSWERED_CASES}",
             server.calls()
         ));
     }
+    check_timeout(&server, make_probe, &timeout, &mut violations).await;
     finish(violations)
 }
 
@@ -411,12 +423,47 @@ pub async fn assert_credential_probe_conformance<MakeProbe, Probe>(
     cases: CredentialProbeConformanceCases,
     make_probe: MakeProbe,
 ) where
-    MakeProbe: FnOnce(&str) -> Probe,
+    MakeProbe: FnMut(&str, Duration) -> Probe,
     Probe: CredentialProbe,
 {
     if let Err(error) = check_credential_probe_conformance(cases, make_probe).await {
         panic!("{error}");
     }
+}
+
+/// Gives the probe a longer timeout until its request reaches the server, because a short
+/// one can end before the connection stands.
+async fn check_timeout<MakeProbe, Probe>(
+    server: &ScriptedCredentialProbeHttp,
+    mut make_probe: MakeProbe,
+    outcome: &ScriptedOutcome,
+    violations: &mut Vec<String>,
+) where
+    MakeProbe: FnMut(&str, Duration) -> Probe,
+    Probe: CredentialProbe,
+{
+    let calls_before = server.calls();
+    for (attempt, timeout) in (1..).zip(TIMEOUT_CASE_TIMEOUTS) {
+        let probe = make_probe(server.origin(), timeout);
+        let response = ScriptedCredentialProbeResponse {
+            outcome: outcome.clone(),
+        };
+        let expected = CredentialProbeError::Timeout;
+        check_failure(
+            server, &probe, "timeout", timeout, response, expected, violations,
+        )
+        .await;
+        let calls = server.calls() - calls_before;
+        if calls > attempt {
+            violations.push(format!(
+                "timeout sent {calls} requests in {attempt} probe calls; expected one each"
+            ));
+        }
+        if calls > 0 || !violations.is_empty() {
+            return;
+        }
+    }
+    violations.push("timeout request never reached the scripted HTTP server".into());
 }
 
 async fn check_healthy<Probe: CredentialProbe>(
@@ -427,7 +474,7 @@ async fn check_healthy<Probe: CredentialProbe>(
     violations: &mut Vec<String>,
 ) {
     server.push_response(response);
-    let (result, traced) = invoke(probe).await;
+    let (result, traced) = invoke(probe, ANSWERED_CASE_TIMEOUT).await;
     require_egress_span("healthy response", traced, violations);
     match result {
         Some(Ok(success)) => {
@@ -446,7 +493,7 @@ async fn check_healthy<Probe: CredentialProbe>(
     }
 }
 
-async fn check_cases<Probe: CredentialProbe>(
+async fn check_answered_cases<Probe: CredentialProbe>(
     server: &ScriptedCredentialProbeHttp,
     probe: &Probe,
     cases: CredentialProbeConformanceCases,
@@ -492,10 +539,18 @@ async fn check_cases<Probe: CredentialProbe>(
             cases.oversized,
             CredentialProbeError::InvalidData,
         ),
-        ("timeout", cases.timeout, CredentialProbeError::Timeout),
     ];
     for (case, response, expected) in failures {
-        check_failure(server, probe, case, response, expected, violations).await;
+        check_failure(
+            server,
+            probe,
+            case,
+            ANSWERED_CASE_TIMEOUT,
+            response,
+            expected,
+            violations,
+        )
+        .await;
     }
 }
 
@@ -503,12 +558,13 @@ async fn check_failure<Probe: CredentialProbe>(
     server: &ScriptedCredentialProbeHttp,
     probe: &Probe,
     case: &str,
+    timeout: Duration,
     response: ScriptedCredentialProbeResponse,
     expected: CredentialProbeError,
     violations: &mut Vec<String>,
 ) {
     server.push_response(response);
-    let (result, traced) = invoke(probe).await;
+    let (result, traced) = invoke(probe, timeout).await;
     require_egress_span(case, traced, violations);
     match result {
         Some(Err(actual)) if actual == expected => {
@@ -528,12 +584,15 @@ async fn check_failure<Probe: CredentialProbe>(
     }
 }
 
-/// Runs the probe once and reports whether it opened an `egress.request` span.
-async fn invoke(probe: &impl CredentialProbe) -> (Option<CredentialProbeResult>, bool) {
+/// Runs the probe, built with `timeout`, once and reports whether it opened an `egress.request` span.
+async fn invoke(
+    probe: &impl CredentialProbe,
+    timeout: Duration,
+) -> (Option<CredentialProbeResult>, bool) {
     let spans = EgressSpans::default();
     let dispatch = crate::tracing::capture_dispatch(Registry::default().with(spans.clone()));
     let result = tokio::time::timeout(
-        CONFORMANCE_CALL_DEADLINE,
+        timeout + DEADLINE_GRACE,
         probe.probe(b"credential-probe-conformance-secret"),
     )
     .with_subscriber(dispatch)
@@ -594,11 +653,11 @@ mod tests {
     }
 
     impl HttpProbe {
-        fn new(origin: &str, required_scope: Option<&'static str>) -> Self {
+        fn new(origin: &str, timeout: Duration, required_scope: Option<&'static str>) -> Self {
             let options = EgressOptions::default()
                 .with_policy(AddressPolicy::AllowLoopback)
                 .without_circuit_breaker()
-                .with_request_timeout(Duration::from_millis(500))
+                .with_request_timeout(timeout)
                 .and_then(|options| {
                     options.with_max_response_bytes(MAX_CREDENTIAL_PROBE_RESPONSE_BYTES)
                 })
@@ -676,7 +735,7 @@ mod tests {
     }
 
     /// Sends one request with a raw client, which opens no egress span.
-    struct RawProbe(String);
+    struct RawProbe(String, Duration);
 
     impl CredentialProbe for RawProbe {
         async fn probe<'a>(&'a self, _credential: &'a [u8]) -> CredentialProbeResult {
@@ -684,6 +743,7 @@ mod tests {
                 .build()
                 .map_err(|_| CredentialProbeError::Unavailable)?
                 .get(&self.0)
+                .timeout(self.1)
                 .send()
                 .await
                 .map_err(|_| CredentialProbeError::Unavailable)?;
@@ -702,15 +762,32 @@ mod tests {
     async fn an_adapter_that_bypasses_egress_fails_every_case() {
         let healthy = ScriptedCredentialProbeResponse::ok(br#"{"id":"account-b"}"#);
         let cases = CredentialProbeConformanceCases::new(healthy, "account-b");
-        let error = check_credential_probe_conformance(cases, |origin| RawProbe(origin.to_owned()))
-            .await
-            .expect_err("a raw client opens no egress span");
+        let error = check_credential_probe_conformance(cases, |origin, timeout| {
+            RawProbe(origin.to_owned(), timeout)
+        })
+        .await
+        .expect_err("a raw client opens no egress span");
         let untraced = error
             .violations()
             .iter()
             .filter(|violation| violation.contains("opened no `egress.request` span"))
             .count();
         assert_eq!(untraced, 9, "{:?}", error.violations());
+    }
+
+    #[tokio::test]
+    async fn an_adapter_that_ignores_the_timeout_fails_the_suite() {
+        let healthy = ScriptedCredentialProbeResponse::ok(br#"{"id":"account-b"}"#);
+        let cases = CredentialProbeConformanceCases::new(healthy, "account-b");
+        let error = check_credential_probe_conformance(cases, |origin, _| {
+            HttpProbe::new(origin, ANSWERED_CASE_TIMEOUT, None)
+        })
+        .await
+        .expect_err("the adapter waits longer than it was told to");
+        assert_eq!(
+            error.violations(),
+            ["timeout response exceeded the conformance deadline"]
+        );
     }
 
     /// Opens the egress span on a thread without a subscriber before its own request, as a test
@@ -725,12 +802,15 @@ mod tests {
                     .enable_all()
                     .build()
                     .expect("runtime builds")
-                    .block_on(HttpProbe::new(REFUSED_ORIGIN, None).execute(b"other"))
+                    .block_on(
+                        HttpProbe::new(REFUSED_ORIGIN, ANSWERED_CASE_TIMEOUT, None)
+                            .execute(b"other"),
+                    )
             })
             .join()
             .expect("other test ends")
             .expect_err("nothing listens on the refused origin");
-            HttpProbe::new(REFUSED_ORIGIN, None)
+            HttpProbe::new(REFUSED_ORIGIN, ANSWERED_CASE_TIMEOUT, None)
                 .execute(credential)
                 .await
         }
@@ -738,7 +818,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_span_first_opened_by_another_test_is_still_counted() {
-        let (_, traced) = invoke(&RacedProbe).await;
+        let (_, traced) = invoke(&RacedProbe, ANSWERED_CASE_TIMEOUT).await;
         assert!(traced);
     }
 
@@ -761,8 +841,8 @@ mod tests {
                 .streamed(),
             );
 
-        check_credential_probe_conformance(cases, |origin| {
-            HttpProbe::new(origin, Some("records:read"))
+        check_credential_probe_conformance(cases, |origin, timeout| {
+            HttpProbe::new(origin, timeout, Some("records:read"))
         })
         .await
         .expect("header-scoped adapter conforms");
@@ -773,7 +853,10 @@ mod tests {
         let healthy = ScriptedCredentialProbeResponse::ok(br#"{"id":"account-b"}"#);
         let cases = CredentialProbeConformanceCases::new(healthy, "account-b");
 
-        assert_credential_probe_conformance(cases, |origin| HttpProbe::new(origin, None)).await;
+        assert_credential_probe_conformance(cases, |origin, timeout| {
+            HttpProbe::new(origin, timeout, None)
+        })
+        .await;
     }
 
     #[tokio::test]

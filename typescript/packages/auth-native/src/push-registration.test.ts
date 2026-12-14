@@ -78,12 +78,20 @@ describe('PushRegistration', () => {
     expect(tokens.value()).toBe(OLD);
   });
 
-  it('forgets the stored token even when the server cannot be reached', async () => {
+  it('keeps the stored token and does not reject when the server cannot be reached', async () => {
     const { push, tokens, api } = device(OLD, OLD);
     const unregister = vi.fn(() => Promise.reject(new Error('offline')));
     await push.unregister(account, { ...api, unregister });
 
     expect(unregister).toHaveBeenCalledExactlyOnceWith(OLD);
+    expect(tokens.value()).toBe(OLD);
+  });
+
+  it('forgets the stored token after the server removed the device', async () => {
+    const { push, tokens, unregistered, api } = device(OLD, OLD);
+    await push.unregister(account, api);
+
+    expect(unregistered).toEqual([OLD]);
     expect(tokens.value()).toBeNull();
   });
 

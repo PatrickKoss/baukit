@@ -11,6 +11,11 @@ take over the chain. After the connection the pod must still own its chain witho
 the allowing default egress chain, or the row is an error.
 A destination without a ready endpoint, a failed DNS lookup or a probe that never got that far is an
 error, never a verdict.
+
+With --across-nodes a probe pod starts on a node that has no endpoint of its destination, and
+"host: node" is the control-plane node. A destination on every node that takes pods leaves no such
+node, so its row probes from any node. The run fails unless an allow row and a deny row connected
+from one node to another.
 """
 
 from __future__ import annotations
@@ -50,6 +55,10 @@ JOB_TTL_SECONDS = 60
 JOB_UID_LABEL = "batch.kubernetes.io/controller-uid"
 RC_MARKER = "probe-rc="
 DUMP_CHARS = 2000
+HOSTNAME_LABEL = "kubernetes.io/hostname"
+CONTROL_PLANE_LABEL = "node-role.kubernetes.io/control-plane"
+MINIMUM_NODES = 2
+KEEPS_PODS_OUT = ("NoSchedule", "NoExecute")
 
 Runner = Callable[..., object]
 
@@ -67,6 +76,7 @@ class Outcome:
     row: Row
     status: str
     detail: str
+    crossed_nodes: bool = False
 
     def line(self) -> str:
         return f"{self.status} {self.row.describe()}: {self.detail}"
@@ -205,8 +215,19 @@ def probe_labels(row: Row) -> dict[str, str]:
     return {**row.labels, PROBE_LABEL: "true"}
 
 
-def job_manifest(row: Row, name: str) -> dict:
+def away_from(nodes: list[str]) -> dict:
+    expression = {"key": HOSTNAME_LABEL, "operator": "NotIn", "values": nodes}
+    terms = [{"matchExpressions": [expression]}]
+    return {
+        "nodeAffinity": {
+            "requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": terms}
+        }
+    }
+
+
+def job_manifest(row: Row, name: str, avoid_nodes: list[str] | None = None) -> dict:
     labels = probe_labels(row)
+    placement = {"affinity": away_from(avoid_nodes)} if avoid_nodes else {}
     return {
         "apiVersion": "batch/v1",
         "kind": "Job",
@@ -226,6 +247,7 @@ def job_manifest(row: Row, name: str) -> dict:
             "template": {
                 "metadata": {"labels": labels},
                 "spec": {
+                    **placement,
                     "restartPolicy": "Never",
                     "automountServiceAccountToken": False,
                     "enableServiceLinks": False,
@@ -277,18 +299,23 @@ def job_pod_name(cluster: Cluster, namespace: str, job_uid: str) -> str:
     return items[0]["metadata"]["name"] if items else ""
 
 
-def ready_pod_ip(cluster: Cluster, namespace: str, labels: dict[str, str]) -> str:
+def ready_pods(cluster: Cluster, namespace: str, labels: dict[str, str]) -> list[dict]:
     pods = cluster.json("get", "pods", "-n", namespace, "-l", netpol_matrix.selector(labels))
-    for pod in pods.get("items") or []:
-        if PROBE_LABEL in (pod["metadata"].get("labels") or {}):
-            continue
-        conditions = (pod.get("status") or {}).get("conditions") or []
-        if any(item["type"] == "Ready" and item["status"] == "True" for item in conditions):
-            return pod["status"]["podIP"]
-    raise ProbeError(f"no ready pod in {namespace} matches {netpol_matrix.selector(labels)}")
+    ready = [
+        pod
+        for pod in pods.get("items") or []
+        if PROBE_LABEL not in (pod["metadata"].get("labels") or {})
+        and any(
+            item["type"] == "Ready" and item["status"] == "True"
+            for item in (pod.get("status") or {}).get("conditions") or []
+        )
+    ]
+    if not ready:
+        raise ProbeError(f"no ready pod in {namespace} matches {netpol_matrix.selector(labels)}")
+    return ready
 
 
-def check_service_endpoints(cluster: Cluster, name: str, namespace: str, port: int) -> None:
+def ready_endpoints(cluster: Cluster, name: str, namespace: str, port: int) -> list[dict]:
     service = cluster.json("get", "service", "-n", namespace, name)
     ports = [item for item in service["spec"].get("ports") or [] if item["port"] == port]
     if not ports:
@@ -297,24 +324,67 @@ def check_service_endpoints(cluster: Cluster, name: str, namespace: str, port: i
     slices = cluster.json(
         "get", "endpointslices", "-n", namespace, "-l", f"kubernetes.io/service-name={name}"
     )
-    for item in slices.get("items") or []:
-        if not any(
+    ready = [
+        endpoint
+        for item in slices.get("items") or []
+        if any(
             (entry.get("name") or None) == (port_name or None) for entry in item.get("ports") or []
-        ):
-            continue
-        for endpoint in item.get("endpoints") or []:
-            if (endpoint.get("conditions") or {}).get("ready"):
-                return
-    raise ProbeError(f"Service {namespace}/{name} has no ready endpoint for port {port}")
+        )
+        for endpoint in item.get("endpoints") or []
+        if (endpoint.get("conditions") or {}).get("ready")
+    ]
+    if not ready:
+        raise ProbeError(f"Service {namespace}/{name} has no ready endpoint for port {port}")
+    return ready
+
+
+@dataclass(frozen=True)
+class Nodes:
+    """The nodes of a cluster with more than one."""
+
+    control_plane: str
+    control_plane_ip: str
+    take_pods: frozenset[str]
+
+
+def internal_ip(node: dict) -> str:
+    addresses = node["status"]["addresses"]
+    return next(item["address"] for item in addresses if item["type"] == "InternalIP")
+
+
+def load_nodes(cluster: Cluster) -> Nodes:
+    items = cluster.json("get", "nodes")["items"]
+    control_plane = next(
+        (item for item in items if CONTROL_PLANE_LABEL in item["metadata"]["labels"]), None
+    )
+    if control_plane is None or len(items) < MINIMUM_NODES:
+        raise ProbeError("--across-nodes needs a control-plane node and at least one other node")
+    take_pods = frozenset(
+        item["metadata"]["name"]
+        for item in items
+        if not any(taint["effect"] in KEEPS_PODS_OUT for taint in item["spec"].get("taints") or [])
+    )
+    return Nodes(control_plane["metadata"]["name"], internal_ip(control_plane), take_pods)
+
+
+def destination_nodes(cluster: Cluster, row: Row, nodes: Nodes) -> set[str]:
+    """The nodes that can answer the row's connection; empty for an address outside the nodes."""
+    if row.kind == "service":
+        name, namespace = row.target.split(".")
+        return {item["nodeName"] for item in ready_endpoints(cluster, name, namespace, row.port)}
+    if row.kind == "pod":
+        pods = ready_pods(cluster, row.pod_namespace, row.pod_labels)
+        return {pod["spec"]["nodeName"] for pod in pods}
+    return {nodes.control_plane} if row.target == netpol_matrix.NODE_HOST else set()
 
 
 def destination_address(cluster: Cluster, row: Row, node_ip: str) -> str:
     if row.kind == "service":
         name, namespace = row.target.split(".")
-        check_service_endpoints(cluster, name, namespace, row.port)
+        ready_endpoints(cluster, name, namespace, row.port)
         return f"{name}.{namespace}.svc.cluster.local"
     if row.kind == "pod":
-        return ready_pod_ip(cluster, row.pod_namespace, row.pod_labels)
+        return ready_pods(cluster, row.pod_namespace, row.pod_labels)[0]["status"]["podIP"]
     return node_ip if row.target == netpol_matrix.NODE_HOST else row.target
 
 
@@ -327,9 +397,12 @@ def wait_until(check: Callable[[], bool], timeout: float, message: str) -> None:
 
 
 class Probe:
-    def __init__(self, cluster: Cluster, row: Row, prefix: str = POD_PREFIX) -> None:
+    def __init__(
+        self, cluster: Cluster, row: Row, prefix: str = POD_PREFIX, nodes: Nodes | None = None
+    ) -> None:
         self.cluster = cluster
         self.row = row
+        self.nodes = nodes
         self.name = f"{prefix}-{row.number}"
         self.pod = ""
         self.node = ""
@@ -337,8 +410,21 @@ class Probe:
         self.policies: tuple[str, ...] = ()
         self.egress_policed = False
 
+    def avoid_nodes(self) -> list[str]:
+        if self.nodes is None:
+            return []
+        destinations = destination_nodes(self.cluster, self.row, self.nodes)
+        return sorted(destinations) if self.nodes.take_pods - destinations else []
+
+    def crossed_nodes(self) -> bool:
+        if self.nodes is None:
+            return False
+        destinations = destination_nodes(self.cluster, self.row, self.nodes)
+        return bool(destinations) and self.node not in destinations
+
     def start(self) -> tuple[str, str]:
         namespace = self.row.namespace
+        manifest = job_manifest(self.row, self.name, self.avoid_nodes())
         self.cluster.kubectl(
             "delete",
             "job",
@@ -355,7 +441,7 @@ class Probe:
             "-",
             "-o",
             "jsonpath={.metadata.uid}",
-            stdin=json.dumps(job_manifest(self.row, self.name)),
+            stdin=json.dumps(manifest),
         ).strip()
         wait_until(
             lambda: bool(self.find_pod(job_uid)),
@@ -417,8 +503,9 @@ class Probe:
         )
 
     def node_ip(self, node: str) -> str:
-        addresses = self.cluster.json("get", "node", node)["status"]["addresses"]
-        return next(item["address"] for item in addresses if item["type"] == "InternalIP")
+        if self.nodes is not None:
+            return self.nodes.control_plane_ip
+        return internal_ip(self.cluster.json("get", "node", node))
 
     def resolve(self, address: str) -> None:
         if self.row.kind != "service":
@@ -458,24 +545,27 @@ class Probe:
         )
 
 
-def run_row(cluster: Cluster, row: Row, prefix: str = POD_PREFIX) -> Outcome:
+def run_row(
+    cluster: Cluster, row: Row, prefix: str = POD_PREFIX, nodes: Nodes | None = None
+) -> Outcome:
     dropped = ChainDropped("no attempt ran")
     for _ in range(CHAIN_DROP_ATTEMPTS):
         try:
-            return probe_row(cluster, row, prefix)
+            return probe_row(cluster, row, prefix, nodes)
         except ChainDropped as error:
             dropped = error
     return Outcome(row, "ERROR", f"{dropped} ({CHAIN_DROP_ATTEMPTS} probe pods)")
 
 
-def probe_row(cluster: Cluster, row: Row, prefix: str) -> Outcome:
-    probe = Probe(cluster, row, prefix)
+def probe_row(cluster: Cluster, row: Row, prefix: str, nodes: Nodes | None) -> Outcome:
+    probe = Probe(cluster, row, prefix, nodes)
     try:
         _, node_ip = probe.start()
         address = destination_address(cluster, row, node_ip)
         probe.resolve(address)
         verdict, reason, attempts = probe.connect(address)
         probe.check_still_fenced()
+        crossed = probe.crossed_nodes()
     except ChainDropped:
         raise
     except ProbeError as error:
@@ -483,10 +573,14 @@ def probe_row(cluster: Cluster, row: Row, prefix: str) -> Outcome:
     finally:
         probe.stop()
     tries = f", {attempts} attempts" if attempts > 1 else ""
+    route = f", from {probe.node} to another node" if crossed else ""
     if verdict == row.expect:
-        return Outcome(row, "PASS", f"{verdict} ({reason}{tries})")
+        return Outcome(row, "PASS", f"{verdict} ({reason}{tries}{route})", crossed)
     return Outcome(
-        row, "FAIL", f"expected {row.expect}, got {verdict} ({reason}{tries}) to {address}"
+        row,
+        "FAIL",
+        f"expected {row.expect}, got {verdict} ({reason}{tries}{route}) to {address}",
+        crossed,
     )
 
 
@@ -513,10 +607,18 @@ def skipped_outcomes(rows: list[Row], absent: set[str]) -> list[Outcome]:
     ]
 
 
-def run_matrix(cluster: Cluster, rows: list[Row], workers: int, prefix: str) -> list[Outcome]:
+def uncrossed_verdicts(outcomes: list[Outcome]) -> list[str]:
+    """The expectations that no passing row proved between two nodes."""
+    proved = {item.row.expect for item in outcomes if item.status == "PASS" and item.crossed_nodes}
+    return [expect for expect in ("allow", "deny") if expect not in proved]
+
+
+def run_matrix(
+    cluster: Cluster, rows: list[Row], workers: int, prefix: str, nodes: Nodes | None = None
+) -> list[Outcome]:
     outcomes = []
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = [pool.submit(run_row, cluster, row, prefix) for row in rows]
+        futures = [pool.submit(run_row, cluster, row, prefix, nodes) for row in rows]
         for future in as_completed(futures):
             outcome = future.result()
             outcomes.append(outcome)
@@ -551,6 +653,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="report rows whose namespace does not exist as SKIP instead of probing them",
     )
+    parser.add_argument(
+        "--across-nodes",
+        action="store_true",
+        help="probe from a node without an endpoint of the destination",
+    )
     args = parser.parse_args(argv)
     rows = netpol_matrix.load(args.matrix)
     if args.rows:
@@ -564,14 +671,18 @@ def main(argv: list[str] | None = None) -> int:
             print(item.line(), flush=True)
         skipped_numbers = {item.row.number for item in skipped}
         rows = [row for row in rows if row.number not in skipped_numbers]
-    outcomes = run_matrix(cluster, rows, args.workers, args.pod_prefix) + skipped
+    nodes = load_nodes(cluster) if args.across_nodes else None
+    outcomes = run_matrix(cluster, rows, args.workers, args.pod_prefix, nodes) + skipped
     bad = [item for item in outcomes if item.status not in ("PASS", "SKIP")]
     if bad:
         print("Rows that did not pass:", file=sys.stderr)
         for item in bad:
             print(f"  {item.line()}", file=sys.stderr)
     print(summary(outcomes, time.monotonic() - started), flush=True)
-    return 1 if bad or len(skipped) == len(outcomes) else 0
+    uncrossed = uncrossed_verdicts(outcomes) if args.across_nodes else []
+    if uncrossed:
+        print(f"No passing {' and no passing '.join(uncrossed)} row crossed nodes", file=sys.stderr)
+    return 1 if bad or uncrossed or len(skipped) == len(outcomes) else 0
 
 
 if __name__ == "__main__":

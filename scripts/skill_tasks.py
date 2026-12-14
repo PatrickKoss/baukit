@@ -208,7 +208,12 @@ def tail(result: subprocess.CompletedProcess) -> str:
 
 def commit(product: Path, message: str, env: dict[str, str]) -> None:
     must_run(["git", "add", "-A", "-f", "--", "."], product, env)
-    must_run(["git", "commit", "-q", "--no-verify", "--allow-empty", "-m", message], product, env)
+    without_background_work = ["git", "-c", "maintenance.auto=false"]
+    must_run(
+        [*without_background_work, "commit", "-q", "--no-verify", "--allow-empty", "-m", message],
+        product,
+        env,
+    )
 
 
 def render(task: Task, setup: Setup) -> Path:

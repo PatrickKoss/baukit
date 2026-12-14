@@ -185,6 +185,8 @@ With `lab_registry` set, the release also copies each image and its signature to
 
 `scripts/check-release.sh` runs [`baukit release check`](cli.md#baukit-release-check). It asks the registry for every digest the overlay pins and compares the Baukit version each product image was built with to the version of the chart. When it fails, or cannot reach the registry, the script puts the old pins back and commits nothing. The `release-digests` job of `ci.yml` runs the same check with `--between-releases`, which prints an unreachable registry instead of failing on it.
 
+The script clones the Baukit tag and runs it only when its commit is the one that published the `baukit-core` crate in `backend/Cargo.lock`. A moved tag fails with both commits in the message. A product with path dependencies has no published crate to compare with. It uses the published crates or sets `BAUKIT_ROOT` to a checkout you reviewed, which skips the comparison.
+
 `promote.yml` is manual. It verifies the signatures with `deploy/cosign.pub`, copies the pins to `deploy/gitops/production/release.yaml` and runs the same check for `production` before it commits. Try either script locally first:
 
 ```sh

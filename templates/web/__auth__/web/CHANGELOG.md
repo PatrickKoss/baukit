@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## [0.47.0] - 2026-12-14
+
+- A profile deletion that stopped halfway is finished at the next start of the app, also when another account signs in. The fix is in `@baukit/data-contracts`, so there is nothing to copy.
+
 ## [0.46.0] - 2026-12-14
 
 ## [0.45.0] - 2026-12-13

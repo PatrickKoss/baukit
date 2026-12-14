@@ -363,6 +363,7 @@ fn validate_mobile(
         doctor_layout::validate_mobile_auth_wiring(root, manifest, failures)?;
     }
     crate::doctor_mobile_notes::suite_scheme_notes(root, &manifest.app.name, successes)?;
+    crate::doctor_mobile_notes::template_label_notes(root, successes)?;
     if let Ok(ports) = crate::ports::PortConfiguration::from_manifest(manifest)
         && let Ok(qa_ports) = ports.qa_ports()
     {

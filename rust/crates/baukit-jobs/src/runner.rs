@@ -274,7 +274,12 @@ impl<H: JobHandler, S: JobStore, C: Clock + Clone> WorkerRunner<H, S, C> {
         self
     }
 
-    /// Enqueues the next slot of `job` whenever one of its slots fails for good.
+    /// Keeps the chain of `job` going whatever ends one of its slots.
+    ///
+    /// The runner enqueues the next slot when one fails for good. At every
+    /// [`WorkerConfig::queue_sample_interval`] it also enqueues the next slot if no row of the
+    /// type is pending or running, for example after a lease expired on the last attempt. To end
+    /// a chain, stop registering the job.
     ///
     /// # Errors
     ///
@@ -444,7 +449,24 @@ impl<H: JobHandler, S: JobStore, C: Clock + Clone> WorkerRunner<H, S, C> {
         metrics::set_queue_age(self.config.queue, age);
         metrics::set_queue_depth(self.config.queue, depth);
         *next_sample = Instant::now() + self.config.queue_sample_interval;
+        self.resume_recurring().await;
         Ok(())
+    }
+
+    async fn resume_recurring(&self) {
+        for recurring in &self.recurring {
+            let job_kind = recurring.job_type();
+            let resumed = recurring.resume(self.store.as_ref(), self.clock.now());
+            match bounded(self.config.store_call_timeout, resumed).await {
+                Ok(Some(outcome)) if outcome.created => {
+                    tracing::warn!(job_id = %outcome.job.id, job_kind, "recurring chain had no waiting slot; enqueued the next one");
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::error!(job_kind, %error, "recurring chain was not checked; the runner tries again at the next queue sample");
+                }
+            }
+        }
     }
 
     async fn claim_available(

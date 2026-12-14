@@ -41,12 +41,32 @@ moves the wall component forward by one millisecond and resets the counter to ze
 The device ID and physical clock are caller inputs. The module does not generate device IDs or
 choose a storage system. Pass no store for an in-memory clock, or implement `HlcStorage` for product
 persistence. A stored state is restored only when its device ID matches and its components form a
-valid encoded timestamp. Missing, corrupt, and foreign state reset to zero. Storage read and write
-failures reject unchanged.
+valid encoded timestamp. Without state the clock starts at zero, and with corrupt or foreign state at
+the current physical time. Storage read and write failures reject
+unchanged.
 
 When storage is present, `now` and `observe` run in call order. A later call waits for the prior
 write to finish. Failed writes do not update the snapshot and do not stop the queue. `snapshot`
 therefore reports the last state committed to storage.
+
+### A refused timestamp
+
+The server refuses a row whose timestamp is more than a day ahead of its clock, with the code
+`remote_too_far_ahead` in the rejected outcome of that row. Settle it like every actionable rejection:
+move the pending change into the rejection log in one transaction, so no later run sends it again. Keep the
+payload there until the user repairs or discards it. If the
+server answers the whole push with a 4xx instead, `SyncTransport` throws a `SyncServerError` with
+`retryable: false`. The scheduler then does not retry with a backoff, but the rows stay pending and the next
+trigger or interval sends them again.
+
+Repairing the row takes a new timestamp, and `now` alone does not give a lower one. The clock never goes
+back, so after the device clock is right again it still continues from the wrong time in `hlc-state`:
+
+1. Ask the user to correct the device clock, and wait until it is right.
+2. Delete the `hlc-state` record and open the clock again. Other tabs keep their clock in memory, so
+   reload them.
+3. Call `observe` with the timestamp of the server's row, if the rejection carries one.
+4. Stamp the change with `now` and queue it as a new change.
 
 ### Clock migration
 
@@ -69,7 +89,8 @@ scheduler.start();
 `trigger()` starts a run or joins the active one. `requestFollowUp()` is what a local write calls:
 if a run is already active it queues exactly one replay after that run settles, so a write made
 while the engine was mid-push is never left unsent. Repeated follow-up requests still collapse
-into one replay. `stop()` drops the queued replay along with the interval and subscriptions.
+into one replay. `stop()` drops the queued replay along with the interval and subscriptions. A `start()`
+while the run from before the `stop()` is still active syncs once more as soon as that run settles.
 
 The environment reports foreground state and connectivity. The scheduler runs on start, when the
 app returns to the foreground, when connectivity returns, and on the interval. It installs no
@@ -441,9 +462,11 @@ on the next pull, and drop it on reset. The server accepts the cursor while the 
 still equals that value, so a product `TCursor` used with `fullResync` must carry it. Never copy
 the horizon of a `resync_required` answer into it: that skips the rebuild and keeps stale rows.
 
-`checkPassCursor` and `pagePassHorizon` are the same rules as `check_pass_cursor` and
-`page_pass_horizon` in `baukit_sync::horizon`; `fixtures/sync/pull-pass-v1.json` holds the vectors
-both test against.
+`checkPassCursor` and `pagePassHorizon` are the same rules as `check_pass_position` and
+`page_pass_horizon_at` in `baukit_sync::horizon`; `fixtures/sync/pull-pass-v1.json` holds the vectors
+both test against. A plain number means a cursor past every row of that revision. For a
+`(revision, id)` cursor pass `{ revision, withinRevision: true }`: at the horizon's own revision it is
+still below the horizon, because the purge may have removed a tombstone with a higher id.
 
 ### Tombstone-horizon migration
 

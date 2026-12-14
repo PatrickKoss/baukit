@@ -1840,7 +1840,7 @@ nolint = 0
 
 === 554 baukit.toml
 schema_version = 1
-template_version = "0.46.0"
+template_version = "0.47.0"
 
 [app]
 name = "snapshot-app"
@@ -1866,7 +1866,7 @@ pwa = false
 
 [dependencies.baukit]
 source = "registry"
-version = "0.46.0"
+version = "0.47.0"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -1939,9 +1939,9 @@ needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, wit
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.46.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.46.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.46.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.47.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.47.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.47.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1671 docs/adr/README.md
 # Architecture decision records
@@ -2166,7 +2166,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.46.0 --depth 1 \
+git clone --branch v0.47.0 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -2658,13 +2658,24 @@ function RootNavigator() {
   );
 }
 
-=== 2483 mobile/app.config.ts
-import { buildVariantFrom, withBuildVariant } from '@baukit/api-runtime/build-variant';
+=== 2631 mobile/app.config.ts
+import {
+  buildVariantFrom,
+  isolateVariantEnvironment,
+  withBuildVariant,
+} from '@baukit/api-runtime/build-variant';
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 
 import packageJson from './package.json';
 import privacyManifest from './privacy-manifest.json';
-import { LAB_REALM, MOBILE_OIDC_CLIENT_ID, PRODUCT_NAME } from './src/product.ts';
+import {
+  LAB_REALM,
+  MOBILE_OIDC_CLIENT_ID,
+  PRODUCT_NAME,
+  VARIANT_PUBLIC_INPUTS,
+} from './src/product.ts';
+
+isolateVariantEnvironment(process.env, { publicInputs: VARIANT_PUBLIC_INPUTS });
 
 const configuredApiUrl: unknown = process.env['EXPO_PUBLIC_API_URL'];
 const isQaBuild = process.env['BAUKIT_QA_BUILD'] === '1';
@@ -2841,17 +2852,21 @@ module.exports = {
   "jest": false
 }
 
-=== 755 mobile/metro.config.js
+=== 1073 mobile/metro.config.js
 import path from 'node:path';
+import { isolateVariantEnvironment, variantCacheVersion } from '@baukit/api-runtime/build-variant';
 import metroConfig from 'expo/metro-config.js';
 
 import { assertQaBuildFlagFromShell } from './scripts/qa-build-flag.mjs';
+import { VARIANT_PUBLIC_INPUTS } from './src/product.ts';
 
 const { getDefaultConfig } = metroConfig;
 
 assertQaBuildFlagFromShell(import.meta.dirname);
+isolateVariantEnvironment(process.env, { publicInputs: VARIANT_PUBLIC_INPUTS });
 const repositoryRoot = path.resolve(import.meta.dirname, '..');
 const config = getDefaultConfig(import.meta.dirname);
+config.cacheVersion = variantCacheVersion(process.env) ?? config.cacheVersion;
 const existingBlockList = config.resolver.blockList;
 const ignoredSiblings = new RegExp(
   `^${repositoryRoot.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/(?!mobile/)[^/]+/`,
@@ -2865,7 +2880,7 @@ config.resolver.blockList = [
 
 export default config;
 
-=== 3295 mobile/package.json
+=== 3332 mobile/package.json
 {
   "name": "snapshot-app-mobile",
   "version": "0.1.0",
@@ -2886,26 +2901,26 @@ export default config;
     "typecheck": "pnpm run routes && node scripts/screens-flow.mjs --check && node scripts/back-flow.mjs --check && tsc --noEmit",
     "lint": "eslint . --max-warnings=0",
     "test": "jest --ci && pnpm run test:scripts",
-    "test:scripts": "node --test scripts/build-sw.test.mjs scripts/qa-build-flag.test.mjs scripts/variant-badge.test.mjs scripts/csp.test.mjs scripts/data-protection.test.mjs scripts/eslint-sensitive-data.test.mjs scripts/screens-flow.test.mjs scripts/back-flow.test.mjs",
+    "test:scripts": "node --test scripts/build-sw.test.mjs scripts/qa-build-flag.test.mjs scripts/variant-badge.test.mjs scripts/variant-environment.test.mjs scripts/csp.test.mjs scripts/data-protection.test.mjs scripts/eslint-sensitive-data.test.mjs scripts/screens-flow.test.mjs scripts/back-flow.test.mjs",
     "test:coverage": "jest --ci --coverage"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.46.0",
-    "@baukit/analytics-core": "0.46.0",
-    "@baukit/api-runtime": "0.46.0",
-    "@baukit/data-contracts": "0.46.0",
-    "@baukit/navigation": "0.46.0",
-    "@baukit/ui-tokens": "0.46.0",
-    "@baukit/data-contracts-expo-sqlite": "0.46.0",
-    "@baukit/localization-core": "0.46.0",
-    "@baukit/preferences-core": "0.46.0",
-    "@baukit/analytics-posthog-native": "0.46.0",
-    "@baukit/purchases-core": "0.46.0",
-    "@baukit/purchases-revenuecat": "0.46.0",
-    "@baukit/telemetry-native": "0.46.0",
-    "@baukit/async": "0.46.0",
-    "@baukit/type-guards": "0.46.0",
-    "@baukit/flags-core": "0.46.0",
+    "@baukit/a11y-core": "0.47.0",
+    "@baukit/analytics-core": "0.47.0",
+    "@baukit/api-runtime": "0.47.0",
+    "@baukit/data-contracts": "0.47.0",
+    "@baukit/navigation": "0.47.0",
+    "@baukit/ui-tokens": "0.47.0",
+    "@baukit/data-contracts-expo-sqlite": "0.47.0",
+    "@baukit/localization-core": "0.47.0",
+    "@baukit/preferences-core": "0.47.0",
+    "@baukit/analytics-posthog-native": "0.47.0",
+    "@baukit/purchases-core": "0.47.0",
+    "@baukit/purchases-revenuecat": "0.47.0",
+    "@baukit/telemetry-native": "0.47.0",
+    "@baukit/async": "0.47.0",
+    "@baukit/type-guards": "0.47.0",
+    "@baukit/flags-core": "0.47.0",
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "57.0.33",
     "expo-build-properties": "57.0.23",
@@ -2929,8 +2944,8 @@ export default config;
     "react-native-worklets": "0.10.1"
   },
   "devDependencies": {
-    "@baukit/csp": "0.46.0",
-    "@baukit/eslint-config": "0.46.0",
+    "@baukit/csp": "0.47.0",
+    "@baukit/eslint-config": "0.47.0",
     "@jest/globals": "29.7.0",
     "@testing-library/react-native": "14.0.1",
     "@types/node": "26.6.4",
@@ -3118,7 +3133,7 @@ set -euo pipefail
 export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }--enable-native-access=ALL-UNNAMED"
 exec "$@"
 
-=== 2641 mobile/scripts/back-flow.mjs
+=== 2706 mobile/scripts/back-flow.mjs
 import { readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
@@ -3126,7 +3141,9 @@ const TABLE = new URL('../.maestro/navigation-back.json', import.meta.url);
 const FLOW = new URL('../.maestro/navigation-back.yaml', import.meta.url);
 const SETTLE_MS = 30_000;
 
-const pattern = (text) => JSON.stringify(text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'));
+const escape = (text) => text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
+
+const pattern = (names) => JSON.stringify([names].flat().map(escape).join('|'));
 
 const openScreen = (path) => `- runFlow:
     file: shared/open-screen.yaml
@@ -3207,7 +3224,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   await main(process.argv.includes('--check'));
 }
 
-=== 3033 mobile/scripts/back-flow.test.mjs
+=== 3440 mobile/scripts/back-flow.test.mjs
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -3263,6 +3280,15 @@ test('a step presses each control on the way to its screen', () => {
     backFlow([{ ...ROW, steps }]),
     /- tapOn: "Profile"\n\s+- tapOn: "App settings"\n\s+- extendedWaitUntil:\n\s+visible:\n\s+id: screen<\/settings>/,
   );
+});
+
+test('a control with a label per language matches each label and no other text', () => {
+  const steps = [{ press: ['Menu', ['Items (2)', 'Einträge|alle']], screen: '/items' }];
+  const taps = linesOf(backFlow([{ ...ROW, steps }])).filter((line) => line.startsWith('- tapOn'));
+  assert.deepEqual(taps.slice(0, 2), [
+    '- tapOn: "Menu"',
+    '- tapOn: "Items \\\\(2\\\\)|Einträge\\\\|alle"',
+  ]);
 });
 
 test('a step opens a link in the running app', () => {
@@ -3530,13 +3556,14 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   process.exitCode = problems.length === 0 ? 0 : 1;
 }
 
-=== 2488 mobile/scripts/csp.mjs
+=== 2747 mobile/scripts/csp.mjs
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 
+import { isolateVariantEnvironment } from '@baukit/api-runtime/build-variant';
 import {
   contentSecurityPolicy,
   hashSource,
@@ -3545,6 +3572,7 @@ import {
 } from '@baukit/csp';
 
 import { policyOrigins } from '../src/csp/origins.ts';
+import { VARIANT_PUBLIC_INPUTS } from '../src/product.ts';
 
 export const POLICY_FILE = 'csp.txt';
 
@@ -3592,7 +3620,8 @@ export async function findUnhashedInlineScripts(outDir) {
 
 if (import.meta.main) {
   const outDir = process.argv[2] ?? 'dist';
-  if (existsSync('.env')) {
+  isolateVariantEnvironment(process.env, { publicInputs: VARIANT_PUBLIC_INPUTS });
+  if (process.env.EXPO_NO_DOTENV !== '1' && existsSync('.env')) {
     process.loadEnvFile('.env');
   }
   await writePolicy(outDir, process.env);
@@ -3605,12 +3634,14 @@ if (import.meta.main) {
   }
 }
 
-=== 2322 mobile/scripts/csp.test.mjs
+=== 3314 mobile/scripts/csp.test.mjs
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { promisify } from 'node:util';
 
 import { findUnhashedInlineScripts, POLICY_FILE, sha256Base64, writePolicy } from './csp.mjs';
 
@@ -3670,6 +3701,29 @@ test('the check fails on an inline script without a matching hash', async () => 
     assert.deepEqual(await findUnhashedInlineScripts(directory), [
       `index.html: 'sha256-${sha256Base64('window.boot = true;')}'`,
     ]);
+  });
+});
+
+test('the policy of a variant ignores .env, the one of a plain build reads it', async () => {
+  await withExport('<main></main>', async (directory) => {
+    await writeFile(join(directory, '.env'), 'EXPO_PUBLIC_API_URL=https://local.example.test\n');
+    const apiOrigin = async (shell) => {
+      await promisify(execFile)(process.execPath, [join(import.meta.dirname, 'csp.mjs'), '.'], {
+        cwd: directory,
+        env: {
+          ...process.env,
+          EXPO_PUBLIC_API_URL: undefined,
+          EXPO_NO_DOTENV: undefined,
+          APP_VARIANT: '',
+          ...shell,
+        },
+      });
+      const policy = await readFile(join(directory, POLICY_FILE), 'utf8');
+      return directive(policy, 'connect-src')[1];
+    };
+
+    assert.equal(await apiOrigin({}), 'https://local.example.test');
+    assert.notEqual(await apiOrigin({ APP_VARIANT: 'lab' }), 'https://local.example.test');
   });
 });
 
@@ -4262,7 +4316,7 @@ case "$action" in
     ;;
 esac
 
-=== 2150 mobile/scripts/qa/local.sh.example
+=== 2367 mobile/scripts/qa/local.sh.example
 # shellcheck shell=bash
 # Copy to local.sh. android-env.sh, ios-env.sh, services.sh, build-android.sh, build-ios.sh and
 # run-maestro.sh source it after their own defaults, so assignments here win.
@@ -4284,12 +4338,14 @@ esac
 # qa_emulator_args, qa_backend_bin_dir (default backend/target/debug, holds the migrate and api binaries),
 # qa_reverse_ports, qa_maestro_args, qa_maestro_shards, qa_gradle_args.
 # Environment: BAUKIT_QA_ANDROID_ACCEL (emulator -accel mode), BAUKIT_QA_ANDROID_MAX_LOAD_PER_CORE (default 2.0)
-# and BAUKIT_QA_ANDROID_LOAD_WAIT_SECONDS (default 600) hold emulator starts while the host is loaded, BAUKIT_QA_DEVICE_BROKER (lease emulators from
+# and BAUKIT_QA_ANDROID_LOAD_WAIT_SECONDS (default 600) hold emulator starts while the host is loaded, BAUKIT_QA_KEYBOARD_TIMEOUT_SECONDS
+# (default 120) bounds the first start of the keyboard before the flows, BAUKIT_QA_DEVICE_BROKER (lease emulators from
 # this pruefstand URL), BAUKIT_QA_DEVICE_BROKER_ARGS (extra pruefstand lease flags), BAUKIT_QA_DEVICE_PORT_FORWARD
 # (lease through kubectl port-forward in this kube context), BAUKIT_QA_IOS_SCHEME (default: app.json expo.name,
 # else the Xcode workspace name). Builds keep a Metro cache per EXPO_PUBLIC_* value set under state_dir.
 # Functions: qa_build_apk, qa_prepare_device, qa_build_env, qa_install_dependencies,
 # qa_maestro_env INDEX, qa_maestro_flows INDEX COUNT (prints the flow files for device INDEX of COUNT, one per line)
+# qa_warm_keyboard DEVICE (opens the keyboard once before the first flow, by default in the settings search)
 # and qa_services_start, qa_services_stop.
 
 qa_app_id=com.example.app
@@ -4943,7 +4999,7 @@ export function loadAnalytics(): Promise<AnalyticsClient<ProductEvent>> {
   return analyticsPromise;
 }
 
-=== 2453 mobile/src/api-availability.test.ts
+=== 2855 mobile/src/api-availability.test.ts
 import { ApiUnavailableError, NetworkError } from '@baukit/api-runtime';
 
 import { createApiAvailabilityStore, trackApiAvailability } from './api-availability';
@@ -4979,6 +5035,17 @@ describe('api availability', () => {
     jest.advanceTimersByTime(1);
     expect(store.retryAt()).toBeUndefined();
     expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it('stays closed while only one route cools down', async () => {
+    const store = createApiAvailabilityStore();
+    const fetch = trackApiAvailability(
+      () => Promise.reject(new ApiUnavailableError('req-1', NOW + COOLDOWN_MS, 'route')),
+      store,
+    );
+
+    await expect(fetch('/me/credits')).rejects.toBeInstanceOf(ApiUnavailableError);
+    expect(store.retryAt()).toBeUndefined();
   });
 
   it('closes on any response and ignores other failures', async () => {
@@ -5019,7 +5086,7 @@ describe('api availability', () => {
   });
 });
 
-=== 2371 mobile/src/api-availability.ts
+=== 2518 mobile/src/api-availability.ts
 import { isApiUnavailableError } from '@baukit/api-runtime';
 import type { FetchImplementation } from '@baukit/api-runtime';
 
@@ -5081,7 +5148,10 @@ export function createApiAvailabilityStore(now: () => number = Date.now): ApiAva
   };
 }
 
-/** Feeds every outcome of `fetch` into `store`: a cooldown rejection opens it, any response closes it. */
+/**
+ * Feeds every outcome of `fetch` into `store`. A cooldown of the whole API opens it and any response
+ * closes it. A cooldown of one route leaves it alone, because the rest of the API still answers.
+ */
 export function trackApiAvailability(
   fetch: FetchImplementation,
   store: ApiAvailabilityStore,
@@ -5092,7 +5162,9 @@ export function trackApiAvailability(
       store.markAvailable();
       return response;
     } catch (cause) {
-      if (isApiUnavailableError(cause)) store.markUnavailable(cause.retryAt);
+      if (isApiUnavailableError(cause) && cause.scope === 'origin') {
+        store.markUnavailable(cause.retryAt);
+      }
       throw cause;
     }
   };
@@ -5117,7 +5189,7 @@ export function formatRetryTime(retryAt: number, locale: string): string {
   return new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(retryAt);
 }
 
-=== 1890 mobile/src/api.ts
+=== 1888 mobile/src/api.ts
 import Constants from 'expo-constants';
 import * as Network from 'expo-network';
 import { OriginCooldown, createApiRuntime, trackNetworkConnectivity } from '@baukit/api-runtime';
@@ -5136,7 +5208,7 @@ const configuredBaseUrl: unknown = Constants.expoConfig?.extra?.['apiBaseUrl'];
 const defaultBaseUrl = __DEV__ ? 'http://localhost:8080' : '';
 const baseUrl = typeof configuredBaseUrl === 'string' ? configuredBaseUrl : defaultBaseUrl;
 
-/** One cooldown for every runtime that calls this API, so a `Retry-After` from any of them blocks all. */
+/** One cooldown for every runtime that calls this API, so a `Retry-After` seen by one holds for all. */
 export const apiCooldown = new OriginCooldown(
   { isOffline: () => connectivity.isOffline() },
   Date.now,
@@ -5616,7 +5688,7 @@ export async function initializeI18n(rawPreference: unknown = 'system'): Promise
   }
 }
 
-=== 3392 mobile/src/navigation-back.test.tsx
+=== 3734 mobile/src/navigation-back.test.tsx
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { BackHandler, Platform, Text } from 'react-native';
 import { ExpoRoot, Stack, router, usePathname, type Href } from 'expo-router';
@@ -5634,11 +5706,19 @@ jest.mock('./theme', () => {
 });
 
 interface Step {
-  /** The control to press, or each one in order when the first opens a menu. */
-  readonly press?: string | readonly string[];
+  /**
+   * The control to press, or each one in order when the first opens a menu. A list in the list
+   * holds the labels of one control in every language.
+   */
+  readonly press?: string | readonly (string | readonly string[])[];
   readonly open?: string;
   readonly screen: string;
 }
+
+const isOneOf = (names: string | readonly string[]) => {
+  const labels = [names].flat().map((label) => label.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'));
+  return new RegExp(`^(?:${labels.join('|')})$`);
+};
 
 type BackListener = Parameters<typeof BackHandler.addEventListener>[1];
 
@@ -5678,7 +5758,9 @@ async function take({ press, open, screen: path }: Step): Promise<void> {
     });
   } else {
     for (const name of [press].flat()) {
-      await fireEvent.press(screen.getByRole(/^(?:link|button|menuitem)$/, { name }));
+      await fireEvent.press(
+        screen.getByRole(/^(?:link|button|menuitem)$/, { name: isOneOf(name) }),
+      );
     }
   }
   await expectScreen(path);
@@ -5773,12 +5855,25 @@ it('reads categories and reasons in either key order', () => {
   }
 });
 
-=== 325 mobile/src/product.ts
+=== 813 mobile/src/product.ts
 export const PRODUCT_NAME = 'snapshot-app';
 /** The realm's mobile client, `[auth] mobile_client_id` in `baukit.toml`. */
 export const MOBILE_OIDC_CLIENT_ID = 'snapshot-app-mobile';
 /** The Keycloak realm the lab API trusts. Name the shared realm here when products share sign-in. */
 export const LAB_REALM = 'snapshot-app';
+/**
+ * The `EXPO_PUBLIC_*` variables that a build with `APP_VARIANT` takes from the shell, besides the
+ * API URL and the lab sign-in. It drops all others and every value from a `.env` file.
+ */
+export const VARIANT_PUBLIC_INPUTS = [
+  'EXPO_PUBLIC_REVENUECAT_IOS_API_KEY',
+  'EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY',
+  'EXPO_PUBLIC_REVENUECAT_OFFERING_ID',
+  'EXPO_PUBLIC_IMPRINT_URL',
+  'EXPO_PUBLIC_PRIVACY_POLICY_URL',
+  'EXPO_PUBLIC_TERMS_URL',
+  'EXPO_PUBLIC_ACCESSIBILITY_URL',
+];
 
 === 918 mobile/src/purchases.ts
 import Constants from 'expo-constants';

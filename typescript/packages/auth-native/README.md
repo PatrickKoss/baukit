@@ -128,7 +128,16 @@ await account.signOut();
 - `account.accessToken()` rejects with the code `account_changed` when the account is not signed in, also when that happens during a refresh. Check it with `isAccountChanged(error)`. Use it as the token source of the account's API runtime, so a profile deletion can't reach the next account.
 - `account.signOut()` and `account.clearSession()` do nothing when another account is signed in. The same account can sign back in and use its old `AccountSession` again.
 - Create one `PushRegistration` and one `AccountAnalytics` per app and pass the same `account` object to all calls of one sign-in. They run one call at a time. A registration that another account or a sign-out replaced is skipped, and a late `unregister` or `reset` of the old account does nothing.
-- Call `unregister` before `signOut`, because the request needs the account's token. When a session ends without it, the push server keeps the device on the old account until the next registration.
+- Call `unregister` before `signOut`, because the request needs the account's token. A failed request does not reject and keeps the stored token, so `signOff` can remove the device later.
+- When a session ends and `unregister` failed or never ran, call `push.signOff(api)`. `api.signOff({ token, installSecret })` posts both values to the route of `push_sign_off_router` in the `baukit-push` crate, without an access token, and must reject when the request fails. Call it when the session expires and at each start that finds no session:
+
+  ```ts
+  auth.subscribeSessionExpired(() => void push.signOff(signOffApi));
+  if ((await auth.initialize()) === undefined) await push.signOff(signOffApi);
+  ```
+
+  A failed request does not reject and keeps the stored token, so the next call tries again. The call does nothing while the account that registered last is signed in, and the next account registers only after it finished.
+
 - The store's part is `PurchaseSession` in `@baukit/purchases-core`.
 
 ## Boundaries

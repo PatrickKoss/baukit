@@ -153,19 +153,22 @@ probes to an existing product.
 runs a `SELECT` or `DELETE` with `WHERE id = $1` as its only filter. Take the owner and write
 `WHERE owner_id = $1 AND id = $2`.
 
-Some tables have no owner: a catalog that every account reads, or a queue that only the worker reads.
+Some tables have no owner, such as a catalog that every account reads.
 List them in `baukit-check.toml` with the reason:
 
 ```toml
 [patterns.global-tables]
 countries = "Reference data that every account reads."
-revocation_queue = "Only the worker reads it, with the id from the job it runs."
 ```
 
 The reason says why no caller can reach the row of another owner. The check fails on an entry without a
 reason and on an entry that no query needs. The entry exempts every query on the table, so do not list a
 table with an owner column because one query is safe. Put `// ast-grep-ignore: rust-sql-unscoped-by-id --
 <reason>` on that query instead.
+
+A queue that only the worker reads has an owner column when an erasure has to find its rows. A job that gets
+only the id looks up the owner first, with `SELECT owner_id FROM revocation_queue WHERE id = $1`, and filters
+every later query by both. The rule accepts that lookup.
 
 The rule does not see an `UPDATE`, a `FOR UPDATE` lock, SQL in a constant or a function that takes the
 owner and leaves it out of the query. The cross-tenant suite covers those.
@@ -220,7 +223,7 @@ or as part of each baukit upgrade.
 `scripts/repo-lint.sh` has one step per tool, and both profiles run them:
 
 - `workflow-lint`: actionlint and zizmor over `.github/workflows`, configured by `zizmor.yml`.
-- `secret-scan`: gitleaks over the git history, configured by `.gitleaks.toml`.
+- `secret-scan`: gitleaks over the history of the checked-out commit, configured by `.gitleaks.toml`.
 - `osv`: osv-scanner over the lockfiles, configured by `osv-scanner.toml`.
 - `deny`: cargo-deny with `backend/deny.toml`.
 
@@ -337,7 +340,8 @@ baukit check proofs --root .
 
 The strict profile's gate has the `kani` step once a crate has `cfg(kani)` code. It installs the pinned
 Kani into `.tools/` on first use and gives each harness 60 seconds. `.github/workflows/nightly.yml`
-runs longer Kani and fuzz budgets and every declared mutant. A strict backend starts with one example,
+runs longer Kani and fuzz budgets and every declared mutant. A red scheduled run opens an issue with the
+failed jobs, and the next green run closes it. A strict backend starts with one example,
 K-01 on `pull_limit` in the domain crate. A product without the strict profile runs `cargo kani` in its
 own CI, and `baukit check proofs` fails when it has harnesses and no such line.
 

@@ -73,9 +73,9 @@ Use `runtime` with a product-owned `SuitePeerClient` to omit the supplied delive
 
 ```toml
 # Domain and ports crates:
-baukit-suite = { version = "0.46", default-features = false }
+baukit-suite = { version = "0.47", default-features = false }
 # Product adapter crate:
-baukit-suite = { version = "0.46", features = ["http", "jobs", "delivery"] }
+baukit-suite = { version = "0.47", features = ["http", "jobs", "delivery"] }
 ```
 
 ## Product composition
@@ -93,7 +93,7 @@ port implementations and catalog constants:
 # use baukit_jobs::PostgresJobStore;
 # use baukit_ratelimit::SharedRateLimitStore;
 # use baukit_suite::{
-#     adapters::postgres::SuiteErasureOwnerLookup,
+#     adapters::postgres::{SUITE_SECRET_RING, SuiteErasureOwnerLookup},
 #     compose::{PostgresSuite, SuiteSettings},
 #     config::SuiteConfig,
 #     domain::SuiteEvent,
@@ -181,7 +181,7 @@ port implementations and catalog constants:
 #     job_store: PostgresJobStore,
 # ) -> Result<(), Box<dyn std::error::Error>> {
 let root = RootKey::with_previous(config.root_key, config.previous_root_key)?;
-let keys = ManagedKeys::new(PostgresKeyRingStore::new(pool.clone()), RingName::new("suite")?, root);
+let keys = ManagedKeys::new(PostgresKeyRingStore::new(pool.clone()), RingName::new(SUITE_SECRET_RING)?, root);
 let settings = SuiteSettings::new(APP_ID, PEERS_JSON, CATALOG_JSON, &config.suite, Some(keys))?;
 let suite = PostgresSuite::builder(pool.clone(), settings, limiter)
     .identity(Arc::new(ProductSuiteIdentitySource::new(pool.clone())))
@@ -290,8 +290,8 @@ Copy `SUITE_MIGRATION_SQL`, `SUITE_RUNTIME_MIGRATION_SQL`,
 after the jobs migrations for products adding suite tables. Then copy `DATA_KEYS_MIGRATION_SQL`
 of `baukit-credential-vault`, unless the product has it already, `SUITE_DATA_KEYS_MIGRATION_SQL`,
 `SUITE_DATA_KEYS_VALIDATE_MIGRATION_SQL`, `SUITE_LINK_DATA_KEY_INDEX_MIGRATION_SQL`,
-`SUITE_REQUEST_VERIFIER_DATA_KEY_INDEX_MIGRATION_SQL` and
-`SUITE_REQUEST_SECRET_DATA_KEY_INDEX_MIGRATION_SQL`. Products that already
+`SUITE_REQUEST_VERIFIER_DATA_KEY_INDEX_MIGRATION_SQL`,
+`SUITE_REQUEST_SECRET_DATA_KEY_INDEX_MIGRATION_SQL` and `SUITE_LINK_WITHHELD_MIGRATION_SQL`. Products that already
 applied `003` add `006_suite_delivery_probes.sql` and `007_suite_validate_link_checks.sql`
 as new migrations. It drops the failed-job trigger and `suite_failed_delivery_jobs`,
 and schedules a probe one hour out for links that are already disabled. Keep applied
@@ -317,6 +317,9 @@ may both notify for the current profile being erased. Implement
 `SuiteErasureOwnerLookup::lock_owner_in_transaction` with a product owner row
 lock. The adapter takes the suite advisory lock first, so domain writes that
 use the outbox owner lock finish before cleanup.
+
+The cleanup deletes links older than 7 days that never delivered or received an event. A link
+whose events the product withheld stays until 365 days after the last one, as far back as `replay` goes.
 
 Hourly cleanup logs storage errors and increments `suite_cleanup_failures_total`.
 It waits for the next UTC hour boundary after a failure. A database advisory

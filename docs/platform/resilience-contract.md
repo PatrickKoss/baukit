@@ -12,7 +12,8 @@ holds it. When the code changes, the code wins and this page is wrong; fix the p
 ## The short version
 
 1. A request that cannot succeed right now answers `503` with `Retry-After`. A `500` means a bug.
-2. Whoever receives a `Retry-After` waits at least that long before calling the same origin again.
+2. Whoever receives a `Retry-After` waits at least that long before calling the same route again, or the
+   same origin when the `503` says that it applies to the whole service.
 3. A call path has exactly one retry layer. Everything below it fails fast and reports why.
 4. Every retry is bounded and uses full jitter.
 5. Outbound calls go through `baukit_egress::GuardedClient`, which holds a circuit breaker per
@@ -24,22 +25,31 @@ holds it. When the code changes, the code wins and this page is wrong; fix the p
 
 ## Who returns 503
 
-| Condition | Answer | Where |
-|---|---|---|
-| No concurrency permit within the queue timeout | `503`, `Retry-After: 1`, `http_requests_shed_total{reason="concurrency"}` | `baukit-http/src/shedding.rs` `SHED_RETRY_AFTER`; queue timeout `baukit-http/src/options.rs` `DEFAULT_QUEUE_TIMEOUT` (1 s); permits `DEFAULT_CONCURRENCY_LIMIT` (1024) |
-| Rate-limit store down, fail mode `closed` | `503`, `Retry-After: 1` | `baukit-ratelimit/src/axum_layer.rs` and `src/browser_session.rs` `STORE_UNAVAILABLE_RETRY_AFTER` |
-| Identity verification unavailable (JWKS gone past the stale window, issuer down) | `503`, `Retry-After: 5` | `baukit-auth/src/axum_integration.rs` `UNAVAILABLE_RETRY_AFTER_SECONDS` |
-| MCP token introspection unavailable or its circuit open | `503`, `Retry-After: 5` | `baukit-mcp/src/security.rs` `IDENTITY_UNAVAILABLE_RETRY_AFTER_SECONDS` |
-| Browser-session IdP unavailable or its circuit open | `503 idp_unavailable`, `Retry-After` from the open circuit or full bulkhead, else 5; session kept | `baukit-auth/src/browser_session/router.rs` `IDP_UNAVAILABLE_RETRY_AFTER` |
-| Entitlements past `grace_until` while the hub fails | `503`, `Retry-After` from the open breaker or the remaining cooldown (10 s) | `baukit-suite/src/platform/cache.rs` `ENTITLEMENT_FAILURE_COOLDOWN` |
-| Plan entitlements or credits unavailable | `503`, `Retry-After: 5` | `baukit-suite/src/platform/plan.rs` `PLAN_RETRY_AFTER_SECONDS` |
-| Suite service unavailable | `503`, `Retry-After: 300` | `baukit-suite/src/domain/mod.rs` `SUITE_UNAVAILABLE_RETRY_SECONDS` |
-| Failed-job requeue store error on the ops port | `503`, `Retry-After: 5` | `baukit-ops/src/jobs_admin.rs` `STORE_RETRY_AFTER` |
-| Key rotation request store error on the ops port | `503`, `Retry-After: 5` | `baukit-ops/src/keys_admin.rs` `STORE_RETRY_AFTER` |
-| Generated API: database or pool cannot serve | `503`, `Retry-After: 5` | `templates/backend/backend/crates/__app__-api/src/lib.rs` `REPOSITORY_RETRY_AFTER` |
+| Condition | Answer | Holds | Where |
+|---|---|---|---|
+| No concurrency permit within the queue timeout | `503`, `Retry-After: 1`, `http_requests_shed_total{reason="concurrency"}` | service | `baukit-http/src/shedding.rs` `SHED_RETRY_AFTER`; queue timeout `baukit-http/src/options.rs` `DEFAULT_QUEUE_TIMEOUT` (1 s); permits `DEFAULT_CONCURRENCY_LIMIT` (1024) |
+| Rate-limit store down, fail mode `closed`, in `baukit_ratelimit::layers` | `503`, `Retry-After: 1` | service | `baukit-ratelimit/src/axum_layer.rs` `STORE_UNAVAILABLE_RETRY_AFTER` |
+| The same in an `authenticated_route_group`, which has its own fail mode, or in the browser-session limiter | `503`, `Retry-After: 1` | route | `baukit-ratelimit/src/axum_layer.rs` and `src/browser_session.rs` `STORE_UNAVAILABLE_RETRY_AFTER` |
+| Identity verification unavailable (JWKS gone past the stale window, issuer down) | `503`, `Retry-After: 5` | service | `baukit-auth/src/axum_integration.rs` `UNAVAILABLE_RETRY_AFTER_SECONDS` |
+| MCP token introspection unavailable or its circuit open | `503`, `Retry-After: 5` | route | `baukit-mcp/src/security.rs` `IDENTITY_UNAVAILABLE_RETRY_AFTER_SECONDS` |
+| Browser-session IdP unavailable or its circuit open | `503 idp_unavailable`, `Retry-After` from the open circuit or full bulkhead, else 5; session kept | route | `baukit-auth/src/browser_session/router.rs` `IDP_UNAVAILABLE_RETRY_AFTER` |
+| Browser-session refresh without a turn within 1 s, because the limit on refreshes is reached | `503`, `Retry-After: 1`; session kept | route | `baukit-auth/src/browser_session/router.rs` `REFRESH_LIMIT_RETRY_AFTER`; wait `refresh_limit.rs` `QUEUE_TIMEOUT` |
+| Entitlements past `grace_until` while the hub fails | `503`, `Retry-After` from the open breaker or the remaining cooldown (10 s) | route | `baukit-suite/src/platform/cache.rs` `ENTITLEMENT_FAILURE_COOLDOWN` |
+| Plan entitlements or credits unavailable | `503`, `Retry-After: 5` | route | `baukit-suite/src/platform/plan.rs` `PLAN_RETRY_AFTER_SECONDS` |
+| Suite service unavailable | `503`, `Retry-After: 300` | route | `baukit-suite/src/domain/mod.rs` `SUITE_UNAVAILABLE_RETRY_SECONDS` |
+| Failed-job requeue store error on the ops port | `503`, `Retry-After: 5` | route | `baukit-ops/src/jobs_admin.rs` `STORE_RETRY_AFTER` |
+| Key rotation request store error on the ops port | `503`, `Retry-After: 5` | route | `baukit-ops/src/keys_admin.rs` `STORE_RETRY_AFTER` |
+| Generated API: database or pool cannot serve | `503`, `Retry-After: 5` | service | `templates/backend/backend/crates/__app__-api/src/lib.rs` `REPOSITORY_RETRY_AFTER` |
+
+"Holds" says what a client holds back until `Retry-After` has passed. A `service` answer also sends
+`x-baukit-unavailable-scope: service` (`baukit-http/src/middleware.rs` `X_BAUKIT_UNAVAILABLE_SCOPE`),
+because every route fails for the same reason. A `503` without that header holds only the method and path
+that answered, so an optional read that is down does not stop the rest of the app. A server from before
+0.47 never sends the header.
 
 Build every other transient outage answer with `ApiError::unavailable(retry_after)`
 (`baukit-http/src/error.rs`). It rounds the delay up to whole seconds, with a floor of 1 second.
+Add `.service_wide()` only when the cause hits every route.
 
 A request that runs out of time answers `504 request_timeout` without `Retry-After`. The global limit is
 `baukit-http/src/options.rs` `DEFAULT_REQUEST_TIMEOUT` (30 s), and `baukit_http::route_timeout` can
@@ -49,11 +59,11 @@ only tighten it for one route. A real rate limit still answers `429` with the li
 
 | Caller | What it does | Bound |
 |---|---|---|
-| `GuardedClient` (Rust, outbound) | Classifies `429` and `5xx` with `Retry-After` as `RetryClass::RetryAfter`. The breaker then holds the circuit open for exactly that delay, without counting a failure (D4). | Clamped to `baukit-egress/src/options.rs` `DEFAULT_MAX_RETRY_AFTER` (300 s) |
+| `GuardedClient` (Rust, outbound) | Classifies `429` and `5xx` with `Retry-After` as `RetryClass::RetryAfter`. The breaker then holds the circuit open for exactly that delay, without counting a failure. | Clamped to `baukit-egress/src/options.rs` `DEFAULT_MAX_RETRY_AFTER` (300 s) |
 | `WorkerRunner` (Rust, jobs) | `JobError::retryable_after` sets `run_after` to the hint. An open circuit becomes `JobError::deferred` through `egress_job_error`. | `max_attempts`, and `WorkerConfig::max_deferrals` (100) for deferrals |
-| `@baukit/api-runtime` | Retries a `GET` or `HEAD` answered `429` or `503` with `Retry-After` after the delay, and blocks the origin in the cooldown until then. | `api-runtime/src/retry.ts` `DEFAULT_MAX_RETRY_AFTER_MS` (30 s) for a retry; `api-runtime/src/cooldown.ts` `DEFAULT_MAX_COOLDOWN_MS` (300 s) for the cooldown |
+| `@baukit/api-runtime` | Retries a `GET` or `HEAD` answered `429` or `503` with `Retry-After` after the delay, and blocks the route in the cooldown until then, or the origin for a service-wide `503`. | `api-runtime/src/retry.ts` `DEFAULT_MAX_RETRY_AFTER_MS` (30 s) for a retry; `api-runtime/src/cooldown.ts` `DEFAULT_MAX_COOLDOWN_MS` (300 s) for the cooldown |
 | `@baukit/sync-client` | The default retry policy waits until `SyncRateLimitError.retryAt`. | `sync-client/src/scheduler-policy.ts` `DEFAULT_SYNC_MAX_RETRIES` (5) |
-| Generated web and mobile apps | `ApiUnavailableError.retryAt` drives the "unavailable, retrying at HH:MM" banner. | `templates/web/web/src/api-availability.ts` |
+| Generated web and mobile apps | An `ApiUnavailableError` with `scope: "origin"` drives the "unavailable, retrying at HH:MM" banner with its `retryAt`. A held route shows its own failure. | `templates/web/web/src/api-availability.ts` |
 
 ## One retry layer per call path
 
@@ -73,7 +83,7 @@ call path picks one layer that retries, and every layer below it fails fast with
 caller decides. Inside an inbound request, that decision is almost always to return `503`.
 
 The platform's Traefik retries every HTTPS route (`default-retry`, 2 attempts, 100 ms initial interval).
-It retries only when no pod accepted the connection, so it does not add a layer on top of the app. There is no edge circuit breaker (D8).
+It retries only when no pod accepted the connection, so it does not add a layer on top of the app. There is no edge circuit breaker.
 
 ## Default policies
 
@@ -116,7 +126,7 @@ Half-open admits one probe. A success closes the breaker and a failure re-opens 
 tied to the permit it was admitted with, so a late answer from before the circuit opened cannot change
 its state.
 
-What counts (D4, `baukit-egress/src/breaker.rs` `status_outcome` and `error_outcome`): transport and DNS
+What counts (`baukit-egress/src/breaker.rs` `status_outcome` and `error_outcome`): transport and DNS
 failures and `5xx` without `Retry-After` are failures, timeouts are timeouts, and `429` or `5xx` with
 `Retry-After` hold the circuit for that delay. `4xx`, revoked credentials and refused destinations never
 count.
@@ -128,7 +138,7 @@ client's request timeout (`FAIR_BUDGET_DIVISOR`). A caller with less than 50 ms 
 Each `GuardedClient` also caps requests in flight per `(scheme, host, port)` at 32
 (`baukit-egress/src/options.rs` `DEFAULT_MAX_IN_FLIGHT`). A full bulkhead returns
 `EgressError::Saturated`, whose retry class asks for 1 s (`baukit-egress/src/breaker.rs`
-`SATURATED_RETRY_AFTER`). Breaker and bulkhead state is per process and never shared through Redis (D6).
+`SATURATED_RETRY_AFTER`). Breaker and bulkhead state is per process and never shared through Redis.
 
 ### Outbound timeouts
 
@@ -142,17 +152,20 @@ Keycloak admin, `baukit-mcp/src/introspection.rs` `DEFAULT_TIMEOUT` 2 s, `baukit
 
 ### Browser cooldown (TypeScript)
 
-`@baukit/api-runtime` keeps a cooldown per origin instead of a full breaker (D9). Constants in
+`@baukit/api-runtime` keeps a cooldown per origin and per route instead of a full breaker. Constants in
 `api-runtime/src/cooldown.ts`:
 
-- A `429` or `503` with `Retry-After` blocks the origin for that delay.
-- `DEFAULT_NETWORK_FAILURE_THRESHOLD` (5) network failures or timeouts in a row block it for
+- A `503` with `Retry-After` and `x-baukit-unavailable-scope` blocks the origin for that delay.
+- Any other `429` or `503` with `Retry-After` blocks the route that answered, as method and path without
+  the query.
+- `DEFAULT_NETWORK_FAILURE_THRESHOLD` (5) network failures or timeouts in a row block the origin for
   `DEFAULT_NETWORK_FAILURE_COOLDOWN_MS` (30 s) minus up to `DEFAULT_JITTER_PERCENT` (20%).
 - Each further run of failures doubles the block, up to `DEFAULT_MAX_COOLDOWN_MS` (300 s).
 - Any HTTP response resets the count.
 
-While an origin is blocked, calls reject with `ApiUnavailableError` and its `retryAt` without sending a
-request. The cooldown lives in one runtime instance, so an app shares one runtime for all API calls.
+While an origin or a route is blocked, its calls reject with `ApiUnavailableError` without sending a
+request. The error has `retryAt`, and `scope` says whether the origin or only the route is held.
+The cooldown lives in one runtime instance, so an app shares one runtime for all API calls.
 
 Each attempt has a timeout of `DEFAULT_REQUEST_TIMEOUT_MS` (30 s) in `api-runtime/src/fetch.ts`. Other
 client timeouts: the browser-session refresh POST aborts after `REFRESH_TIMEOUT_MS` (10 s,
@@ -214,7 +227,7 @@ let response = payments
 
 A deferral puts the job back to `pending` without consuming an attempt. Past `WorkerConfig::max_deferrals`
 (100) a deferral consumes an attempt like `retryable_after`, so a destination that never comes back
-still ends in `failed` (D7). Deferrals are counted in `worker_job_deferrals_total{job_kind}`.
+still ends in `failed`. Deferrals are counted in `worker_job_deferrals_total{job_kind}`.
 
 ## Stale data
 
@@ -300,4 +313,5 @@ config validation enforces; `DEFAULT_LOCK_TIMEOUT` 5 s; `DEFAULT_IDLE_IN_TRANSAC
 
 Change the constant, then this page in the same commit. A new outbound client needs a destination name
 from the rules above. A new `503` needs `ApiError::unavailable` with a delay that says when to come
-back. A new retry loop needs a reason why the layer above cannot do the retrying.
+back, `.service_wide()` when every route fails with it, and a row in the table above. A
+new retry loop needs a reason why the layer above cannot do the retrying.

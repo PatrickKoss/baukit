@@ -11,14 +11,18 @@ use baukit_jobs::{
 use baukit_suite::adapters::jobs::SuiteJobHandler;
 use baukit_suite::adapters::postgres::PostgresSuiteLinkStore;
 use baukit_suite::domain::{
-    DeliveryAction, SUITE_DELIVERY_WITHHELD, SUITE_EVENTS_DELIVER_JOB_TYPE, SuiteDeliverJobV1,
-    SuiteEvent, SuiteRevokeJobV1,
+    DeliveryAction, SUITE_DELIVERY_WITHHELD, SUITE_EVENTS_DELIVER_JOB_TYPE, SUITE_MAX_REPLAY_DAYS,
+    SuiteDeliverJobV1, SuiteEvent, SuiteRevokeJobV1,
 };
 use baukit_suite::ports::{DeliveryLease, SuiteCleanupOutcome, SuiteLinkStore, SuiteStoreError};
 use baukit_suite::services::{SuiteDeliveryRunner, SuiteServiceError};
 use jiff::{SignedDuration, Timestamp};
+use jiff_sqlx::ToSqlx;
 use sqlx::PgPool;
 use uuid::Uuid;
+
+#[path = "support/ring.rs"]
+mod ring;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -100,10 +104,10 @@ impl SuiteDeliveryRunner for NoConsent {
     }
 }
 
-fn delivery_job() -> Result<NewJob, serde_json::Error> {
+fn delivery_job(link_id: Uuid) -> Result<NewJob, serde_json::Error> {
     let event = SuiteEvent::connection_test(Uuid::now_v7(), Timestamp::now());
     let job = SuiteDeliverJobV1::new(
-        Uuid::now_v7(),
+        link_id,
         event.envelope(&Uuid::now_v7().to_string(), "alpha"),
         false,
     );
@@ -142,7 +146,7 @@ async fn work_until_withheld<S: JobStore>(store: S, runner: &Arc<NoConsent>) -> 
 #[tokio::test]
 async fn the_worker_records_a_withheld_event_once_and_ends_its_job() -> TestResult {
     let jobs = MemoryJobStore::new();
-    let id = jobs.enqueue(delivery_job()?).await?.job.id;
+    let id = jobs.enqueue(delivery_job(Uuid::now_v7())?).await?.job.id;
     let runner = NoConsent::new(Outbox::Memory(jobs.clone()));
 
     work_until_withheld(jobs.clone(), &runner).await?;
@@ -171,9 +175,16 @@ async fn outbox() -> Result<(baukit_test::PostgresTestContainer, PgPool), Box<dy
         baukit_jobs::POSTGRES_MIGRATION_0008_SQL,
         baukit_jobs::POSTGRES_MIGRATION_0009_SQL,
         baukit_jobs::POSTGRES_MIGRATION_0010_SQL,
+        baukit_suite::SUITE_MIGRATION_SQL,
+        baukit_suite::SUITE_RUNTIME_MIGRATION_SQL,
+        baukit_suite::SUITE_LOCK_ORDER_MIGRATION_SQL,
+        baukit_suite::SUITE_RECORD_IDS_MIGRATION_SQL,
+        baukit_suite::SUITE_DELIVERY_PROBES_MIGRATION_SQL,
+        baukit_suite::SUITE_VALIDATE_LINK_CHECKS_MIGRATION_SQL,
     ] {
         sqlx::raw_sql(migration).execute(&pool).await?;
     }
+    ring::migrate(&pool).await?;
     Ok((container, pool))
 }
 
@@ -189,7 +200,7 @@ async fn row(pool: &PgPool, id: Uuid) -> Result<(String, Option<String>), sqlx::
 async fn the_outbox_row_says_withheld() -> TestResult {
     let (_container, pool) = outbox().await?;
     let jobs = PostgresJobStore::new(pool.clone());
-    let id = jobs.enqueue(delivery_job()?).await?.job.id;
+    let id = jobs.enqueue(delivery_job(Uuid::now_v7())?).await?.job.id;
     let store = PostgresSuiteLinkStore::new(pool.clone());
     let runner = NoConsent::new(Outbox::Postgres(store));
 
@@ -208,7 +219,7 @@ async fn the_outbox_row_says_withheld() -> TestResult {
 async fn a_stale_attempt_cannot_withhold() -> TestResult {
     let (_container, pool) = outbox().await?;
     let jobs = PostgresJobStore::new(pool.clone());
-    let id = jobs.enqueue(delivery_job()?).await?.job.id;
+    let id = jobs.enqueue(delivery_job(Uuid::now_v7())?).await?.job.id;
     let lease_for = Duration::from_secs(30);
     let types = [SUITE_EVENTS_DELIVER_JOB_TYPE];
     let start = Timestamp::now();
@@ -225,5 +236,86 @@ async fn a_stale_attempt_cannot_withhold() -> TestResult {
     assert!(store.withhold_delivery(&stale, later).await.is_err());
 
     assert_eq!(row(&pool, id).await?, ("running".to_owned(), None));
+    Ok(())
+}
+
+/// A link made eight days ago that never delivered or received an event.
+async fn idle_link(pool: &PgPool, now: Timestamp) -> Result<Uuid, sqlx::Error> {
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO suite_links(id,user_id,peer_app,role,remote_link_id,remote_subject,
+         secret_ciphertext,secret_nonce,secret_ring,secret_key_version,secret_record_id,
+         sends,receives,created_at)
+         VALUES($1,$2,'beta','authorizer',$3,'remote','\\x01','\\x02','suite',1,$4,'{}','{}',$5)",
+    )
+    .bind(id)
+    .bind(Uuid::now_v7())
+    .bind(Uuid::now_v7())
+    .bind(Uuid::now_v7())
+    .bind((now - SignedDuration::from_hours(24 * 8)).to_sqlx())
+    .execute(pool)
+    .await?;
+    Ok(id)
+}
+
+async fn links(pool: &PgPool) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar("SELECT id FROM suite_links ORDER BY id")
+        .fetch_all(pool)
+        .await
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_link_with_a_withheld_event_stays_until_no_replay_can_send_it() -> TestResult {
+    let (_container, pool) = outbox().await?;
+    let now = Timestamp::now();
+    let (withheld, unused) = (idle_link(&pool, now).await?, idle_link(&pool, now).await?);
+    let jobs = PostgresJobStore::new(pool.clone());
+    let job = jobs.enqueue(delivery_job(withheld)?).await?.job.id;
+    let store = PostgresSuiteLinkStore::new(pool.clone());
+    let runner = NoConsent::new(Outbox::Postgres(PostgresSuiteLinkStore::new(pool.clone())));
+    work_until_withheld(jobs, &runner).await?;
+
+    assert_eq!(store.cleanup(now).await?.unused_links, 1);
+    assert_eq!(links(&pool).await?, [withheld], "{unused} was never used");
+
+    let after_the_jobs = now + SignedDuration::from_hours(24 * 31);
+    assert_eq!(store.cleanup(after_the_jobs).await?.terminal_jobs, 1);
+    assert!(matches!(
+        row(&pool, job).await,
+        Err(sqlx::Error::RowNotFound)
+    ));
+    let replay_days = i64::from(SUITE_MAX_REPLAY_DAYS);
+    let last_day = now + SignedDuration::from_hours(24 * (replay_days - 1));
+    assert_eq!(store.cleanup(last_day).await?.unused_links, 0);
+    assert_eq!(links(&pool).await?, [withheld]);
+
+    let nothing_to_replay = now + SignedDuration::from_hours(24 * (replay_days + 1));
+    assert_eq!(store.cleanup(nothing_to_replay).await?.unused_links, 1);
+    assert!(links(&pool).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn the_migration_keeps_links_whose_events_were_withheld_before_it() -> TestResult {
+    let (_container, pool) = outbox().await?;
+    let now = Timestamp::now();
+    let (withheld, unused) = (idle_link(&pool, now).await?, idle_link(&pool, now).await?);
+    let jobs = PostgresJobStore::new(pool.clone());
+    let job = jobs.enqueue(delivery_job(withheld)?).await?.job.id;
+    sqlx::query("UPDATE job_outbox SET status='succeeded', last_error=$2 WHERE id=$1")
+        .bind(job)
+        .bind(SUITE_DELIVERY_WITHHELD)
+        .execute(&pool)
+        .await?;
+
+    sqlx::raw_sql(baukit_suite::SUITE_LINK_WITHHELD_MIGRATION_SQL)
+        .execute(&pool)
+        .await?;
+
+    let store = PostgresSuiteLinkStore::new(pool.clone());
+    assert_eq!(store.cleanup(now).await?.unused_links, 1);
+    assert_eq!(links(&pool).await?, [withheld], "{unused} was never used");
     Ok(())
 }

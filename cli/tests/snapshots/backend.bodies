@@ -1821,20 +1821,20 @@ publish = false
 [workspace.dependencies]
 axum = "0.8.9"
 jiff = { version = "1.0.0", features = ["serde"] }
-baukit-core = "0.46.0"
-baukit-config = "0.46.0"
-baukit-egress = "0.46.0"
-baukit-flags = "0.46.0"
-baukit-http = "0.46.0"
-baukit-openapi = "0.46.0"
-baukit-ops = "0.46.0"
-baukit-ratelimit = "0.46.0"
-baukit-runtime = "0.46.0"
-baukit-sim = "0.46.0"
-baukit-sync = "0.46.0"
-baukit-telemetry = "0.46.0"
-baukit-test = "0.46.0"
-baukit-trace = "0.46.0"
+baukit-core = "0.47.0"
+baukit-config = "0.47.0"
+baukit-egress = "0.47.0"
+baukit-flags = "0.47.0"
+baukit-http = "0.47.0"
+baukit-openapi = "0.47.0"
+baukit-ops = "0.47.0"
+baukit-ratelimit = "0.47.0"
+baukit-runtime = "0.47.0"
+baukit-sim = "0.47.0"
+baukit-sync = "0.47.0"
+baukit-telemetry = "0.47.0"
+baukit-test = "0.47.0"
+baukit-trace = "0.47.0"
 url = "2.5.8"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -1950,7 +1950,7 @@ RUN --mount=type=cache,id=snapshot-app-cargo-registry,target=/usr/local/cargo/re
 FROM ${RUNTIME_IMAGE} AS api
 WORKDIR /app
 COPY --from=builder /out/api /app/api
-LABEL dev.baukit.version="0.46.0"
+LABEL dev.baukit.version="0.47.0"
 ENTRYPOINT ["/app/api"]
 
 FROM ${RUNTIME_IMAGE} AS migrate
@@ -1959,7 +1959,7 @@ COPY --from=builder /out/migrate /app/migrate
 # Preserve the migrator's compile-time crate and migrations paths.
 COPY --from=builder /workspace/migrations /workspace/migrations
 COPY --from=builder /workspace/crates/snapshot-app-bin/Cargo.toml /workspace/crates/snapshot-app-bin/Cargo.toml
-LABEL dev.baukit.version="0.46.0"
+LABEL dev.baukit.version="0.47.0"
 ENTRYPOINT ["/app/migrate"]
 
 === 918 backend/clippy.toml
@@ -2142,17 +2142,22 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-=== 1506 backend/crates/snapshot-app-bin/src/bin/purge.rs
+=== 2895 backend/crates/snapshot-app-bin/src/bin/purge.rs
 use std::{
     env,
     error::Error,
     io::{self, Write as _},
 };
 
-use baukit_config::{CHECK_CONFIG_FLAG, Environment};
+use baukit_config::{BaukitConfig, CHECK_CONFIG_FLAG, Environment};
 use baukit_core::clock::SystemClock;
+use baukit_ops::maintenance::MaintenanceReport;
+use baukit_runtime::{ProcessKind, ServiceInfo, build_info};
+use baukit_telemetry::{Telemetry, TelemetryBuilder, tracing};
 
 use snapshot_app_bin::{ProductConfig, config_loader, maintenance};
+
+const PRODUCT: &str = "snapshot-app";
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -2174,6 +2179,31 @@ async fn main() -> Result<(), Box<dyn Error>> {
             config.unknown_keys
         )?;
     }
+    let telemetry = init_telemetry(&config)?;
+    let result = purge(&config).await;
+    if let Err(error) = tokio::task::spawn_blocking(move || telemetry.shutdown()).await? {
+        tracing::warn!(message = "telemetry shutdown failed", error = %error);
+    }
+    result
+}
+
+fn init_telemetry(config: &BaukitConfig<ProductConfig>) -> Result<Telemetry, Box<dyn Error>> {
+    let service_info = ServiceInfo::new(
+        PRODUCT,
+        ProcessKind::Worker,
+        build_info!(),
+        config.environment,
+    );
+    let mut builder = TelemetryBuilder::new(service_info.telemetry_identity().clone())
+        .sampling_ratio(config.telemetry.trace_sampling_ratio)
+        .log_format(config.telemetry.log_format);
+    if let Some(endpoint) = &config.telemetry.otlp_endpoint {
+        builder = builder.otlp_endpoint(endpoint);
+    }
+    Ok(builder.init()?)
+}
+
+async fn purge(config: &BaukitConfig<ProductConfig>) -> Result<(), Box<dyn Error>> {
     let mut database = config
         .database
         .clone()
@@ -2183,12 +2213,20 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let pool = baukit_ops::connect_with_backoff(&database, config.startup.budget).await?;
     let report = maintenance(&pool).run(&SystemClock, || false).await;
     pool.close().await;
+    print(&report)?;
+    if !report.is_complete() {
+        return Err("a purge failed".into());
+    }
+    if report.findings() > 0 {
+        return Err("every purge ran, but a table has problems that need a person".into());
+    }
+    Ok(())
+}
+
+fn print(report: &MaintenanceReport) -> io::Result<()> {
     let mut stdout = io::stdout().lock();
     for purged in report.tables() {
         writeln!(stdout, "{purged}")?;
-    }
-    if !report.is_complete() {
-        return Err("a purge failed".into());
     }
     Ok(())
 }
@@ -2564,7 +2602,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 
-=== 3546 backend/crates/snapshot-app-domain/src/lib.rs
+=== 4070 backend/crates/snapshot-app-domain/src/lib.rs
 use std::num::NonZeroUsize;
 
 use serde::{Deserialize, Serialize};
@@ -2645,12 +2683,12 @@ impl Item {
         owner_id: impl Into<String>,
         name: impl Into<String>,
     ) -> Result<Self, DomainError> {
-        let name = name.into();
-        let name = name.trim();
+        let sent = name.into();
+        let name = sent.trim();
         if name.is_empty() {
             return Err(DomainError::EmptyName);
         }
-        limits::check_text("item.name", name)?;
+        limits::check_sent_text("item.name", &sent)?;
         Ok(Self {
             id,
             owner_id: owner_id.into(),
@@ -2676,6 +2714,18 @@ mod tests {
         let id = Uuid::nil();
         assert_eq!(Item::new(id, "owner", "  first  ")?.name, "first");
         assert_eq!(Item::new(id, "owner", " "), Err(DomainError::EmptyName));
+        Ok(())
+    }
+
+    #[test]
+    fn padding_counts_toward_the_longest_name() -> Result<(), Box<dyn std::error::Error>> {
+        let longest = limits::limits_policy()?.text.max_characters;
+        let padded = |length: usize| format!("{:<length$}", "x");
+        assert_eq!(Item::new(Uuid::nil(), "owner", padded(longest))?.name, "x");
+        assert!(matches!(
+            Item::new(Uuid::nil(), "owner", padded(longest + 1)),
+            Err(DomainError::Limit(limits::LimitError::Exceeded { .. }))
+        ));
         Ok(())
     }
 
@@ -3057,9 +3107,10 @@ fuzz_target!(|data: &[u8]| {
     }
 });
 
-=== 1161 backend/migrations/0001_create_items.sql
--- Items are a syncable table (docs/syncable-tables.md). owner_id is the UUIDv5 the postgres
--- adapter derives from the owner key; sync_revisions holds each owner's revision counter.
+=== 1181 backend/migrations/0001_create_items.sql
+-- Items are a syncable table, see docs/guide/data-and-sync.md in baukit. owner_id is the
+-- UUIDv5 the postgres adapter derives from the owner key; sync_revisions holds each owner's
+-- revision counter.
 
 SET lock_timeout = '5s';
 SET statement_timeout = '1min';
@@ -4164,7 +4215,7 @@ runbooks = "docs/runbooks"
 
 === 777 baukit.toml
 schema_version = 1
-template_version = "0.46.0"
+template_version = "0.47.0"
 
 [app]
 name = "snapshot-app"
@@ -4188,7 +4239,7 @@ pwa = false
 
 [dependencies.baukit]
 source = "registry"
-version = "0.46.0"
+version = "0.47.0"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -4296,7 +4347,7 @@ spec:
   timeout: 2m
   url: https://github.com/PatrickKoss/baukit.git
   ref:
-    tag: v0.46.0
+    tag: v0.47.0
   ignore: |
     /*
     !/deploy/chart/baukit-app/
@@ -4817,11 +4868,11 @@ needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, wit
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.46.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.46.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
-- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.46.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
-- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.46.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.46.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.47.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.47.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
+- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.47.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
+- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.47.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.47.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1079 docs/adr/0001-backend-boundaries.md
 # ADR 0001: Enforce hexagonal backend boundaries with Cargo crates
@@ -5159,7 +5210,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.46.0 --depth 1 \
+git clone --branch v0.47.0 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -5167,7 +5218,7 @@ python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --rules deploy/observability/rules/api.rules.yml
 ```
 
-=== 2684 docs/openapi-drift.md
+=== 2923 docs/openapi-drift.md
 # OpenAPI drift
 
 `backend/openapi.json` is the contract. The Rust code is the only thing allowed
@@ -5202,6 +5253,11 @@ each offending name with its JSON pointer into the document. Enum values, error
 codes, and header names are values or HTTP names and stay as they are. When a
 standard fixes a name, such as the OAuth 2.0 `access_token`, add it to
 `STANDARD_DEFINED_NAMES` in the test instead of renaming it.
+
+The test fails as well when a route documents a path parameter that its path
+does not contain. The usual cause is a query struct behind `ApiQuery` without
+`#[into_params(parameter_in = Query)]`, which utoipa documents as path
+parameters.
 
 ## Multiple consumers
 
@@ -5544,28 +5600,151 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "S", "PL"]
 "**/scripts/pkce-login.py" = ["S310"]
 "**/scripts/reconcile_keycloak.py" = ["S310"]
 
-=== 1378 scripts/check-release.sh
+=== 3942 scripts/baukit-commit.py
+#!/usr/bin/env python3
+"""Print the Git commit that published the Baukit crates of this product.
+
+A Git tag can move. A published crate cannot change, backend/Cargo.lock pins its checksum, and
+cargo writes the commit it was packaged from into the crate.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import http
+import http.client
+import io
+import json
+import os
+import re
+import tarfile
+import tomllib
+from pathlib import Path
+
+CRATE = "baukit-core"
+LOCK = Path(__file__).resolve().parents[1] / "backend/Cargo.lock"
+DOWNLOAD_HOST = "static.crates.io"
+DOWNLOAD_TIMEOUT_SECONDS = 60
+COMMIT = re.compile(r"[0-9a-f]{40}")
+REVIEWED = "or set BAUKIT_ROOT to a Baukit checkout you reviewed"
+
+
+def locked_crate(version: str) -> dict[str, str]:
+    try:
+        packages = tomllib.loads(LOCK.read_text(encoding="utf-8")).get("package", [])
+    except OSError as error:
+        raise SystemExit(f"cannot read {LOCK}: {error.strerror}") from error
+    crates = [package for package in packages if package["name"] == CRATE]
+    for crate in crates:
+        if crate["version"] == version:
+            return crate
+    found = ", ".join(crate["version"] for crate in crates) or "none"
+    raise SystemExit(
+        f"{LOCK} must lock {CRATE} {version}, the version of scripts/check-release.sh, but has "
+        f"{found}. Bump the Baukit crates and copy the template scripts of the same version, "
+        f"{REVIEWED}."
+    )
+
+
+def crate_archive(version: str) -> bytes:
+    cargo_home = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
+    for cached in cargo_home.glob(f"registry/cache/*/{CRATE}-{version}.crate"):
+        return cached.read_bytes()
+    path = f"/crates/{CRATE}/{CRATE}-{version}.crate"
+    connection = http.client.HTTPSConnection(DOWNLOAD_HOST, timeout=DOWNLOAD_TIMEOUT_SECONDS)
+    try:
+        connection.request("GET", path, headers={"User-Agent": "baukit-release-check"})
+        response = connection.getresponse()
+        if response.status != http.HTTPStatus.OK:
+            raise SystemExit(f"https://{DOWNLOAD_HOST}{path} answered {response.status}")
+        return response.read()
+    except (OSError, http.client.HTTPException) as error:
+        raise SystemExit(f"cannot download https://{DOWNLOAD_HOST}{path}: {error}") from error
+    finally:
+        connection.close()
+
+
+def packaged_commit(archive: bytes, version: str) -> str:
+    member = f"{CRATE}-{version}/.cargo_vcs_info.json"
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as crate:
+        try:
+            info = crate.extractfile(member)
+        except KeyError:
+            info = None
+        if info is None:
+            raise SystemExit(f"{CRATE} {version} names no commit. Use a release of Baukit.")
+        return json.load(info)["git"]["sha1"]
+
+
+def published_commit(version: str) -> str:
+    crate = locked_crate(version)
+    source = crate.get("source", "")
+    if source.startswith("git+"):
+        return source.rpartition("#")[2]
+    if "checksum" not in crate:
+        raise SystemExit(
+            f"{LOCK} has no checksum for {CRATE}, so nothing says which commit Baukit "
+            f"{version} is. Use the published Baukit crates, as `baukit new` writes them, "
+            f"{REVIEWED}."
+        )
+    archive = crate_archive(version)
+    checksum = hashlib.sha256(archive).hexdigest()
+    if checksum != crate["checksum"]:
+        raise SystemExit(
+            f"{CRATE} {version} has the checksum {checksum}, but {LOCK} pins {crate['checksum']}"
+        )
+    return packaged_commit(archive, version)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("version")
+    version = parser.parse_args().version
+    commit = published_commit(version)
+    if not COMMIT.fullmatch(commit):
+        raise SystemExit(f"{CRATE} {version} names {commit!r}, which is no Git commit")
+    print(commit)
+
+
+if __name__ == "__main__":
+    main()
+
+=== 2016 scripts/check-release.sh
 #!/usr/bin/env bash
 # Asks the registry for every image digest a deploy/gitops overlay pins, and fails when one is
 # missing or a product image was built with another Baukit version than the chart of the overlay.
 # Usage: scripts/check-release.sh [--overlay NAME] [--between-releases]
-# BAUKIT_ROOT names a Baukit checkout. Without it the script keeps one per version in the user cache.
+# BAUKIT_ROOT names a Baukit checkout you reviewed. Without it the script keeps one per version in the
+# user cache, and runs it only when its commit is the one that published the crates in backend/Cargo.lock.
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-version=v0.46.0
+version=v0.47.0
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/baukit
 
+require_commit() {
+  local actual
+  actual=$(git -C "$1" rev-parse HEAD)
+  if [[ $actual != "$2" ]]; then
+    echo "check-release: $3 is the commit $actual, but the Baukit crates in backend/Cargo.lock were published from $2. Somebody may have moved the tag. Nothing of it ran." >&2
+    return 1
+  fi
+}
+
 if [[ -z ${BAUKIT_ROOT:-} ]]; then
+  published=$(python3 "$repo_root/scripts/baukit-commit.py" "${version#v}")
   BAUKIT_ROOT=$cache/checkouts/$version
   if [[ ! -d $BAUKIT_ROOT ]]; then
     mkdir -p "$cache/checkouts"
     staging=$(mktemp -d "$BAUKIT_ROOT.tmp.XXXXXX")
     trap 'rm -rf "$staging"' EXIT
     git clone --quiet --branch "$version" --depth 1 https://github.com/PatrickKoss/baukit.git "$staging/checkout"
+    require_commit "$staging/checkout" "$published" "the Baukit tag $version"
     python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$staging/checkout" "$BAUKIT_ROOT" 2>/dev/null ||
       [[ -d $BAUKIT_ROOT ]]
   fi
+  require_commit "$BAUKIT_ROOT" "$published" "the checkout $BAUKIT_ROOT"
 fi
 
 BAUKIT_TOOLS_DIR=${BAUKIT_TOOLS_DIR:-$cache/tools}

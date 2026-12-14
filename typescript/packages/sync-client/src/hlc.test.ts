@@ -7,6 +7,7 @@ import {
   compareHybridLogicalTimestamps,
   decodeHybridLogicalTimestamp,
   encodeHybridLogicalTimestamp,
+  HLC_STORAGE_KEY,
   HybridLogicalClock,
   HybridLogicalClockError,
   MAX_HLC_TIMESTAMP,
@@ -171,6 +172,32 @@ describe('HybridLogicalClock', () => {
     await expect(
       HybridLogicalClock.open('device-a', undefined, () => 0, { maxDriftMs: -1 }),
     ).rejects.toMatchObject({ code: 'invalid_max_drift' });
+  });
+
+  it('stamps acceptable timestamps after a wrong device clock only once its state is deleted', async () => {
+    const serverNowMs = 1_700_000_000_000;
+    const yearAheadMs = serverNowMs + 365 * 24 * 60 * 60 * 1_000;
+    let deviceNowMs = yearAheadMs;
+    const physicalClock = (): number => deviceNowMs;
+    const storage = new MemoryStorage();
+    await (await HybridLogicalClock.open('device-a', storage, physicalClock)).now();
+
+    deviceNowMs = serverNowMs;
+    const kept = await HybridLogicalClock.open('device-a', storage, physicalClock);
+    const stillAhead = await kept.now();
+    expect(() => {
+      validateClientTimestamp(stillAhead, serverNowMs);
+    }).toThrow(expect.objectContaining({ code: 'remote_too_far_ahead' }));
+
+    storage.values.delete(HLC_STORAGE_KEY);
+    const reset = await HybridLogicalClock.open('device-a', storage, physicalClock);
+    const serverRow = encodeHybridLogicalTimestamp(serverNowMs + 5, 0);
+    await reset.observe(serverRow);
+    const repaired = await reset.now();
+    expect(repaired).toBeGreaterThan(serverRow);
+    expect(() => {
+      validateClientTimestamp(repaired, serverNowMs);
+    }).not.toThrow();
   });
 
   it('validates client timestamps against the server clock', () => {

@@ -51,7 +51,7 @@ folder needs an entry there, and so does a template test that the fixture gate o
 | Twin | Rust | TypeScript | Fixture format |
 |---|---|---|---|
 | `hlc` | `baukit_sync::hlc` `now_step`, `observe_step` | `@baukit/sync-client` `nowStep`, `observeStep` | `fixtures/sync/hlc-generated-v1.json` |
-| `pull` | `baukit_sync::horizon` `check_pass_cursor`, `page_pass_horizon` | `@baukit/sync-client` `checkPassCursor`, `pagePassHorizon` | `fixtures/sync/pull-pass-v1.json` |
+| `pull` | `baukit_sync::horizon` `check_pass_position`, `page_pass_horizon_at` | `@baukit/sync-client` `checkPassCursor`, `pagePassHorizon` | `fixtures/sync/pull-pass-v1.json` |
 | `erasure` | `baukit_erasure::ErasureOutcome` and its status code | `@baukit/api-runtime/erasure` `erase()` | `fixtures/erasure/receipts-v1.json` |
 
 The binary generates cases from a fixed seed, computes the Rust output, and pipes the inputs to
@@ -219,6 +219,13 @@ shard with survivors is covered, and fails the job when the [policy](#survivor-p
 
 `BAUKIT_MUTANTS_SHARD=N make mutants` runs one shard. `make mutants` without it runs every mutant.
 
+### A red night
+
+The job `report-run` of `nightly.yml` keeps one issue, "The nightly run is red". A scheduled run with
+a failed, cancelled or timed-out job opens it or comments on the open one with the job ids and a link
+to the run. The next green run closes it. A fuzz crash has its own issue, "Nightly fuzzing found a
+crash", and opens no second one. Manual runs and forks never write the red-run issue.
+
 ### Survivor policy
 
 `scripts/mutant-survivors.py` reads the cargo-mutants `outcomes.json` and Stryker `mutation.json`
@@ -307,7 +314,7 @@ the matching one.
 | K-20 | baukit-suite | `an_organization_subject_is_always_the_token_organization` | every optional token organization and named `u128` UUID, no loops. |
 | K-09 | baukit-sync | `now_step_advances_within_bound` | components within 4 of zero or their maximum, no loops. |
 | K-09 | baukit-sync | `observe_step_respects_drift_bound` | components within 4 of zero or their maximum, drift below 4, no loops. |
-| K-10 | baukit-sync | `encode_round_trips_and_compare_is_lexicographic` | components within 4 of zero or their maximum, no loops. |
+| K-10 | baukit-sync | `encode_round_trips_and_order_is_lexicographic` | components within 4 of zero or their maximum, no loops. |
 | V-02 | verus | `admit_equivalent_rate_zero` | rate 0; tokens, elapsed time, capacity and cost each `<= 15` or `u64::MAX`. |
 | V-02 | verus | `admit_equivalent_rate_one` | rate 1; tokens, elapsed time, capacity and cost each `<= 15` or `u64::MAX`. |
 | V-02 | verus | `admit_equivalent_rate_seven` | rate 7; tokens, elapsed time, capacity and cost each `<= 15` or `u64::MAX`. |

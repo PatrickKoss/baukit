@@ -20,7 +20,7 @@ should. The clock orders timestamps. It does not choose which record wins.
 A backend that allocates revisions or purges tombstones enables the feature:
 
 ```toml
-baukit-sync = { version = "0.46", features = ["sqlx-postgres"] }
+baukit-sync = { version = "0.47", features = ["sqlx-postgres"] }
 ```
 
 A crate that only needs the clock uses the plain dependency and pulls in no database driver.
@@ -38,7 +38,7 @@ use baukit_sync::hlc::{HybridLogicalClock, HybridLogicalClockState};
 let restored: Option<HybridLogicalClockState> = None;
 let mut clock = HybridLogicalClock::open("device-a", || 1_700_000_000_123, restored)?;
 let local_timestamp = clock.now()?;
-let after_remote = clock.observe(local_timestamp)?;
+let after_remote = clock.observe(local_timestamp.get())?;
 let state_to_persist = clock.snapshot();
 # assert!(after_remote > local_timestamp);
 # let _ = state_to_persist;
@@ -46,17 +46,63 @@ let state_to_persist = clock.snapshot();
 ```
 
 The encoding is `wall_time_ms * 1000 + counter + 1`. `@baukit/sync-client/hlc` uses the same
-encoding. The added one reserves zero as invalid. `compare` returns `None` if either input
-is invalid. A counter that reaches 1,000 moves the wall component forward by one millisecond and
-resets the counter to zero.
+encoding. The added one reserves zero as invalid. `HlcTimestamp` holds a valid value, and its order is the
+order of the timestamps. A counter that reaches 1,000 moves the wall component forward by one
+millisecond and resets the counter to zero.
 
 Encoded values cannot exceed JavaScript's maximum safe integer, `9_007_199_254_740_991`. The last
 valid value decodes to wall time `9_007_199_254_740` and counter `990`. A later `now` or `observe`
 call returns `HlcError::ExceedsSafeInteger` without changing state.
 
 `open` accepts only state whose device ID matches and whose components encode successfully. It
-resets missing, corrupt, or foreign state to `{ wall_time_ms: 0, counter: 0 }`. Persistence read and
-write failures remain the caller's errors because persistence stays outside this module.
+starts at wall time zero without state, and at the current physical time when the state is corrupt or
+foreign. Persistence read and write failures remain the caller's errors because persistence stays outside this module.
+
+### Timestamps of a push
+
+A client whose clock is a year ahead would win every later last-writer-wins comparison. The field of a
+push request is therefore a `ClientTimestamp`, which deserializes from the integer and has no accessor.
+`accept` checks it against the server clock and returns the `HlcTimestamp` that the merge and the store
+take. Keep `HlcTimestamp` as the type in the domain model and in the port of the store, so an unchecked
+value does not compile there.
+
+```rust
+use baukit_sync::hlc::{ClientTimestamp, DEFAULT_MAX_DRIFT_MS, HlcError, HlcTimestamp, encode};
+
+#[derive(Debug, PartialEq)]
+enum Outcome {
+    Accepted(HlcTimestamp),
+    Rejected { code: &'static str },
+}
+
+fn check_row(hlc: ClientTimestamp, server_now_ms: i64) -> Result<Outcome, HlcError> {
+    match hlc.accept(server_now_ms, DEFAULT_MAX_DRIFT_MS) {
+        Ok(hlc) => Ok(Outcome::Accepted(hlc)),
+        Err(error @ (HlcError::RemoteTooFarAhead | HlcError::InvalidTimestamp)) => {
+            Ok(Outcome::Rejected { code: error.code() })
+        }
+        Err(server_fault) => Err(server_fault),
+    }
+}
+
+let now_ms = 1_700_000_000_000;
+let in_two_days = encode(now_ms + 2 * DEFAULT_MAX_DRIFT_MS, 0)?;
+assert_eq!(
+    check_row(in_two_days.into(), now_ms)?,
+    Outcome::Rejected { code: "remote_too_far_ahead" }
+);
+# Ok::<(), HlcError>(())
+```
+
+Refuse the row, not the request. The client keeps every row of a push that answers 4xx and sends it again on
+its next run, so one bad row would block the whole batch. A rejected outcome settles the row on the client.
+The [`@baukit/sync-client` README](../../../typescript/packages/sync-client/README.md#a-refused-timestamp)
+says how the client repairs it.
+
+`HlcTimestamp::from_stored` reads a value the server stored earlier and checks only its range. Never call it on
+a value from a request. With the `sqlx-postgres` feature, `HlcTimestamp` binds to and reads from a `BIGINT`
+column, so an adapter rarely needs the call. A utoipa schema names the integer with
+`#[schema(value_type = i64)]` on the field.
 
 ### Clock migration
 
@@ -162,6 +208,11 @@ it: that client would never learn about the deletion. The fix in
 [section 4 of the offline readiness contract](../../../docs/platform/offline-readiness-contract.md)
 is a per-owner purge horizon, the greatest revision of any tombstone purged for that owner. A pull
 cursor above zero and below the horizon gets `resync_required`, and the client rebuilds from zero.
+
+One push can stamp several tombstones with one revision, and a page can end between them. A
+`(revision, id)` cursor inside the horizon's revision is therefore below the horizon too, because the
+purge may have removed a tombstone with a higher id. Only a cursor past the whole revision, as
+`PullCursor::after_revision(n)` and `window.drained_cursor()` are, is up to date at `n`.
 
 The rebuild is a resync pass, and most of its pages end below the horizon. A pull page whose next
 cursor is still below the horizon returns `horizonRevision` (`PASS_HORIZON_FIELD`), and the client
@@ -359,10 +410,11 @@ fn pull_guard_error(error: PullGuardError) -> ApiError {
 ```
 
 `RESYNC_REQUIRED_STATUS` is 409, the same status as `StatusCode::CONFLICT`.
-`check_pass_cursor(cursor, horizon, pass_horizon)` is the same rule without a database, for
-products that load the horizon another way, and `check_pull_cursor(cursor, horizon)` is that rule
-outside a pass. Cursor zero is always accepted. A cursor equal to the horizon is valid,
-because that client has already seen the purged tombstone's revision.
+`check_pass_position(cursor.position(), horizon, pass_horizon)` is the same rule without a database,
+for products that load the horizon another way, and `page_pass_horizon_at` is the rule for the page's
+answer. `check_pass_cursor`, `check_pull_cursor` and `page_pass_horizon` take a bare revision and
+treat it as past the whole revision, so use them only with a revision-only cursor. Cursor zero is
+always accepted.
 
 The response carries only the code and the horizon. Owner IDs, table names, and deleted row data
 stay out of it.

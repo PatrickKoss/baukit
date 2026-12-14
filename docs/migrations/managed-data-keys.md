@@ -56,6 +56,29 @@ The root key is the output of `openssl rand -base64 32`, without a version in fr
 same value as `current`, so that a later change needs no restart. Use a different root key in each
 environment.
 
+Do not commit a root key, also not one for tests. gitleaks reports it as `generic-api-key` in `.env.example`,
+compose files and scripts, and the step `secret-scan` fails. The one exception is the constant `LOCAL_ROOT_KEY` in
+the generated `data_keys.rs`. It is public, and the generated code falls back
+to it only as `local`.
+
+- A stack that runs as `local` needs no root key. Leave the setting out.
+- A stack that runs as `testing` gets a new key when a script starts it:
+  `<PREFIX>__DATA_KEYS__ROOT_KEY=$(openssl rand -base64 32)`. When its database outlives the run, keep the key
+  in a file that git ignores. Without it, nobody can open the rows.
+- When a public test key is already in the history, remove it and allow that commit and file in
+  `.gitleaks.toml`:
+
+  ```toml
+  [[allowlists]]
+  description = "Public root key of the test stack, since removed"
+  condition = "AND"
+  commits = ["<full commit SHA>"]
+  paths = ['''^\.env\.example$''']
+  ```
+
+  gitleaks refuses a file with both `[allowlist]` and `[[allowlists]]`. Change the template's `[allowlist]`
+  to `[[allowlists]]` first.
+
 Every process that owns a database pool needs the root key. In a generated product with sign-in these are
 the API and the worker, also without a web app. They do not start without it, except in local
 development.
@@ -100,8 +123,16 @@ migration as `0025`. The index migrations of sessions and suite links run outsid
    | `PostgresErasureStore::with_retired_keys`, `rehash_subjects` | rotation by hand | gone, see [rotate early](#rotate-early) |
    | `SuiteSettings::new`, `SuiteSettings::with_catalog`, `SuiteConfig::validate_for` | `Option<CredentialCipher>` | `Option<ManagedKeys<_>>` |
 
+   `subject_hashes` sorts by key version and does not say which hash is under the active key. The last one is
+   not always it, because a rotation adds the next key before that key is active. Search with
+   `subject_hash = ANY($1)`.
+
+   When a subject erases again after a rotation, baukit deletes its fence under the old key and writes one under
+   the active key. Do not reference `erasure_fences (subject_hash)` with a foreign key of your own.
+
 4. A product with suite links or credentials runs one `KeyRotation` per ring, with `SuiteSecretRows` or
-   the vault as its rows. Give each ring its own name and reuse the root key.
+   the vault as its rows. Give each ring its own name and reuse the root key. `SUITE_SECRET_RING` of
+   `baukit-suite` is the name for the suite ring. Keep another name that your rows already use.
 5. Remove calls of `SuiteDeliveryService::reseal_legacy_secrets` and reads of `resealed_secrets` and
    `unreadable_secrets`. The rotation seals the rows of every older key again.
 

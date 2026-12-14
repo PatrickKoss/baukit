@@ -413,9 +413,13 @@ def release_only_steps(settings: dict) -> frozenset[str]:
     return frozenset(settings.get("quality", {}).get("tiers", {}).get("release_only", []))
 
 
+def release_run_only_steps(settings: dict) -> frozenset[str]:
+    return frozenset(settings.get("quality", {}).get("tiers", {}).get("release_run_only", []))
+
+
 def tiers_error(settings: dict, steps: list[Step]) -> str | None:
     tiers = settings.get("quality", {}).get("tiers", {})
-    unknown_keys = sorted(set(tiers) - {"release_only"})
+    unknown_keys = sorted(set(tiers) - {"release_only", "release_run_only"})
     if unknown_keys:
         return f"gate: quality.tiers has unknown keys: {', '.join(unknown_keys)}"
     modes = {step.name: step.mode for step in steps}
@@ -427,6 +431,12 @@ def tiers_error(settings: dict, steps: list[Step]) -> str | None:
         return (
             "gate: quality.tiers.release_only names steps that are not of mode selected: "
             + ", ".join(unselected)
+        )
+    unlisted = sorted(release_run_only_steps(settings) - release_only_steps(settings))
+    if unlisted:
+        return (
+            "gate: quality.tiers.release_run_only names steps that release_only does not list: "
+            + ", ".join(unlisted)
         )
     return None
 
@@ -473,6 +483,18 @@ def apply_tier(
             kept.append(PlannedStep(step, f"release-only, selected by {', '.join(hits)}"))
         else:
             skipped.append(f"{step.lane}/{step.name} (release-only, no changed path maps to it)")
+    return kept, skipped
+
+
+def leave_out_release_run_steps(
+    planned: list[PlannedStep], release_run_only: frozenset[str]
+) -> tuple[list[PlannedStep], list[str]]:
+    kept = [item for item in planned if item.step.name not in release_run_only]
+    skipped = [
+        f"{item.step.lane}/{item.step.name} (runs only with --tier release)"
+        for item in planned
+        if item.step.name in release_run_only
+    ]
     return kept, skipped
 
 
@@ -1679,16 +1701,18 @@ def signal_all(pids: set[int], signum: int) -> None:
 
 
 def end_process_trees(roots: list[int], grace: float) -> None:
-    """SIGTERM every process under the roots, then SIGKILL what outlives the grace."""
+    """SIGTERM every process under the roots, then SIGKILL what outlives the grace.
+
+    A process that appears after the SIGTERM is the cleanup of a step, such as the `docker rm` of a
+    trap, so it gets the whole grace.
+    """
     tree = tree_of(roots, live_parents())
     signal_all(tree, signal.SIGTERM)
-    late = tree_of(list(tree), live_parents()) - tree
-    signal_all(late, signal.SIGTERM)
-    tree |= late
     deadline = time.monotonic() + grace
+    tree = tree_of(list(tree), live_parents())
     while tree and time.monotonic() < deadline:
         time.sleep(CANCEL_POLL_SECONDS)
-        tree &= set(live_parents())
+        tree = tree_of(list(tree), live_parents())
     signal_all(tree, signal.SIGKILL)
 
 
@@ -2052,6 +2076,7 @@ def remote_request(
             {step.name: step.after for step in steps},
             remote_workers(settings),
             worker_memory_mb(),
+            settings,
         ),
         Admission.from_environment(environment, limits, Path(arguments.log_dir)) is not None,
         arguments.plan,
@@ -2194,15 +2219,18 @@ def tier_plan(
     arguments: argparse.Namespace, settings: dict, steps: list[Step], selection: Selection
 ) -> tuple[list[PlannedStep], list[str]]:
     """Plan the run; a full tier without --affected or --only leaves out unreached release-only
-    steps."""
+    steps. No changed path brings a release_run_only step into any run but the release tier."""
     planned = plan(steps, selection)
     release_only = release_only_steps(settings)
-    named = arguments.only is not None
-    if named or arguments.affected or arguments.tier == "release" or not release_only:
+    if arguments.only is not None or arguments.tier == "release" or not release_only:
         return planned, []
+    planned, left_out = leave_out_release_run_steps(planned, release_run_only_steps(settings))
+    if arguments.affected:
+        return planned, left_out
     reached = tier_selection(merge_base_changes(TIER_BASE), settings, TIER_BASE)
     selection.reasons.extend(reached.reasons)
-    return apply_tier(planned, release_only, reached)
+    kept, skipped = apply_tier(planned, release_only, reached)
+    return kept, left_out + skipped
 
 
 def parse_only(value: str) -> tuple[str, ...]:
@@ -2329,7 +2357,7 @@ def run_command(arguments: argparse.Namespace) -> int:
         or worker_caps_error(settings)
         or remote_error(
             settings,
-            [step.name for step in steps],
+            {step.name: step.after for step in steps},
             [step.name for step in steps if is_light(step, light)],
         )
         or compiler_settings_error(settings)

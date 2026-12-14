@@ -74,7 +74,14 @@ fn a_purge_list_that_lost_the_synced_tables_fails() -> Result<()> {
     let original = fs::read_to_string(&path)?;
     ensure!(original.contains("tombstone_purges("));
     fs::write(&path, original.replace("tombstone_purges(", "skipped("))?;
-    fails_once(&root, "baukit_sync::purge::tombstone_purges")?;
+    for part in [
+        "baukit_sync::purge::tombstone_purges",
+        "first make every client rebuild on a 409 `resync_required`",
+        "docs/guide/data-and-sync.md",
+        "keep its rows and list the table in [maintenance.unpurged-tables]",
+    ] {
+        fails_once(&root, part)?;
+    }
     fs::write(&path, original)?;
     passes(&root)
 }

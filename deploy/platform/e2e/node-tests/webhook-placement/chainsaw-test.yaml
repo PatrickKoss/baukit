@@ -1,0 +1,80 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/kyverno/chainsaw/v0.2.15/.schemas/json/test-chainsaw-v1alpha1.json
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: webhook-placement
+spec:
+  description: >-
+    Every admission webhook that the API server calls through a Service runs on a node other than the
+    control-plane node, so each call crosses nodes. One server-side dry run per operator shows that the
+    call arrives. cert-manager and CNPG fail closed, so an update they do not answer is an error. The
+    Prometheus operator may fail open, so it has to deny an invalid rule. tests/admission covers Kyverno.
+  timeouts:
+    exec: 5m
+  steps:
+    - name: webhooks-run-on-other-nodes
+      try:
+        - script:
+            content: |
+              set -eu
+              control_plane="$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')"
+              services="$(kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o json |
+                jq -r '.items[].webhooks[]?.clientConfig.service // empty | "\(.namespace) \(.name)"' | sort -u)"
+              printf '%s\n' "$services"
+              for namespace in cert-manager cnpg-system kyverno observability; do
+                printf '%s\n' "$services" | grep -q "^$namespace " || { echo "no webhook in $namespace" >&2; exit 1; }
+              done
+              printf '%s\n' "$services" | while read -r namespace service; do
+                nodes="$(kubectl -n "$namespace" get endpointslices -l "kubernetes.io/service-name=$service" -o json |
+                  jq -r '[.items[].endpoints[]? | select(.conditions.ready) | .nodeName] | unique | join(" ")')"
+                echo "$namespace/$service: $nodes"
+                case " $nodes " in
+                  "  ") echo "$namespace/$service has no ready endpoint" >&2; exit 1 ;;
+                  *" $control_plane "*) echo "$namespace/$service also runs on $control_plane" >&2; exit 1 ;;
+                esac
+              done
+    - name: calls-arrive
+      try:
+        - script:
+            content: |
+              set -eu
+              # Usage: fails_closed NAMESPACE. Every validating webhook with a Service there rejects when it is unreachable.
+              fails_closed() {
+                kubectl get validatingwebhookconfigurations -o json | jq -e --arg namespace "$1" '
+                  [.items[].webhooks[]? | select(.clientConfig.service.namespace == $namespace) | .failurePolicy]
+                  | length > 0 and all(. == "Fail")' >/dev/null || { echo "a webhook in $1 does not fail closed" >&2; exit 1; }
+              }
+              fails_closed cert-manager
+              kubectl create --dry-run=server -f - <<'YAML'
+              apiVersion: cert-manager.io/v1
+              kind: Certificate
+              metadata:
+                name: e2e-webhook
+                namespace: e2e-tenant
+              spec:
+                secretName: e2e-webhook
+                dnsNames: [e2e-webhook.e2e-tenant.svc]
+                issuerRef: {group: cert-manager.io, kind: ClusterIssuer, name: e2e-no-issuer}
+              YAML
+              fails_closed cnpg-system
+              kubectl -n postgres annotate cluster postgres-cluster baukit.dev/e2e-webhook=called --dry-run=server
+
+              if answer="$(kubectl create --dry-run=server -f - 2>&1 <<'YAML'
+              apiVersion: monitoring.coreos.com/v1
+              kind: PrometheusRule
+              metadata:
+                name: e2e-invalid-expression
+                namespace: observability
+              spec:
+                groups:
+                  - name: invalid
+                    rules:
+                      - {record: "e2e:invalid", expr: "up =="}
+              YAML
+              )"; then
+                echo 'the Prometheus operator admitted an invalid expression' >&2
+                exit 1
+              fi
+              printf '%s\n' "$answer"
+              printf '%s\n' "$answer" | grep -q 'rule 1, "e2e:invalid": could not parse expression' ||
+                { echo 'something other than the Prometheus operator rejected the rule' >&2; exit 1; }

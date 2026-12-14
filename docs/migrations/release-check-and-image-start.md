@@ -16,7 +16,10 @@ This guide is for products with a backend. It covers three changes of the genera
   changed since the base.
 
 The gate also gives Playwright at most 8 workers. Set `E2E_WORKERS` under `[gate.worker-caps]` in
-`baukit.toml` for another number.
+`baukit.toml` for another number. A browser step of your own that passes the gate's whole share gets past the
+cap. Search `scripts/quality-gate.local.sh` for `E2E_WORKERS=` and `--workers=`, and use
+`${E2E_WORKERS:-$workers}` there. With 13 and more workers, browser tests of a product ran into their 30-second
+limit.
 
 ## What to do
 
@@ -37,3 +40,8 @@ The gate also gives Playwright at most 8 workers. Set `E2E_WORKERS` under `[gate
 The machine that runs `scripts/release.sh` needs `cargo` and `git`, and Docker with a login to the
 registry. The first run of the check clones Baukit at the pinned version into
 `~/.cache/baukit/checkouts`. Set `BAUKIT_ROOT` to use a checkout you already have.
+
+From 0.47 the script refuses a checkout whose commit differs from the one that published the `baukit-core` crate
+in `backend/Cargo.lock`. Copy `scripts/check-release.sh`, `scripts/baukit-commit.py` and
+`scripts/release-dry-run.test.py` together. There is no commit hash to add. The crates in `backend/Cargo.lock`
+and the script need the same Baukit version, and the crates must come from crates.io or a Git tag.

@@ -33,8 +33,8 @@ use uuid::Uuid;
 
 use crate::{
     horizon::{
-        FULL_RESYNC_CURSOR, PullCursorError, check_pass_cursor, check_pull_cursor,
-        page_pass_horizon,
+        CursorPosition, FULL_RESYNC_CURSOR, PullCursorError, check_pass_position,
+        check_pull_cursor, page_pass_horizon_at,
     },
     purge::{PullGuardError, purge_horizon},
 };
@@ -68,6 +68,16 @@ impl PullCursor {
     pub const fn after_row(revision: i64, id: Uuid) -> Self {
         Self { revision, id }
     }
+
+    /// Where the cursor stands for the checks in [`crate::horizon`].
+    #[must_use]
+    pub const fn position(&self) -> CursorPosition {
+        if self.id.as_u128() == u128::MAX {
+            CursorPosition::AfterRevision(self.revision)
+        } else {
+            CursorPosition::WithinRevision(self.revision)
+        }
+    }
 }
 
 /// Bounds of one pull, returned by [`open_pull_window`].
@@ -94,7 +104,7 @@ impl PullWindow {
     /// horizon. See [`crate::horizon`].
     #[must_use]
     pub const fn pass_horizon(&self, next: &PullCursor) -> Option<i64> {
-        page_pass_horizon(next.revision, self.horizon)
+        page_pass_horizon_at(next.position(), self.horizon)
     }
 }
 
@@ -161,7 +171,7 @@ pub fn merge_pull_page<T>(
 ///
 /// `pass_horizon` is the `horizonRevision` the client sent with `after`, the
 /// value [`PullWindow::pass_horizon`] returned with the previous page of its
-/// resync pass, or `None`. See [`check_pass_cursor`].
+/// resync pass, or `None`. See [`check_pass_position`].
 ///
 /// Call it first in the pull transaction and read every table in that same
 /// transaction with the predicate from the [module docs](self). It takes
@@ -236,7 +246,7 @@ pub(crate) fn pull_window(
     hi: Option<i64>,
     horizon: i64,
 ) -> Result<PullWindow, PullGuardError> {
-    check_pass_cursor(after.revision, horizon, pass_horizon)?;
+    check_pass_position(after.position(), horizon, pass_horizon)?;
     let hi = hi.unwrap_or(FULL_RESYNC_CURSOR);
     if after.revision > hi {
         return Err(PullCursorError::ResyncRequired {
@@ -327,6 +337,96 @@ mod tests {
             window.pass_horizon(&PullCursor::after_row(5, Uuid::nil())),
             Some(6)
         );
+        assert_eq!(
+            window.pass_horizon(&PullCursor::after_row(6, Uuid::nil())),
+            Some(6)
+        );
+        assert_eq!(window.pass_horizon(&PullCursor::after_revision(6)), None);
         assert_eq!(window.pass_horizon(&window.drained_cursor()), None);
+    }
+
+    /// One row version as `(revision, id, deleted)`.
+    type Version = (i64, u128, bool);
+
+    struct Server {
+        rows: Vec<Version>,
+        hi: i64,
+        horizon: i64,
+    }
+
+    impl Server {
+        fn pull(
+            &self,
+            after: PullCursor,
+            pass_horizon: Option<i64>,
+        ) -> Result<(MergedPullPage<Version>, Option<i64>), PullGuardError> {
+            let window = pull_window(after, pass_horizon, Some(self.hi), self.horizon)?;
+            let rows = self
+                .rows
+                .iter()
+                .copied()
+                .filter(|row| at(row) > after)
+                .take(1)
+                .collect();
+            let page = merge_pull_page(&window, vec![rows], NonZeroUsize::MIN, at);
+            let pass = window.pass_horizon(&page.next);
+            Ok((page, pass))
+        }
+    }
+
+    fn at(&(revision, id, _): &Version) -> PullCursor {
+        PullCursor::after_row(revision, Uuid::from_u128(id))
+    }
+
+    /// Pulls from `START` until drained and returns the live ids.
+    fn rebuild(server: &Server) -> Vec<u128> {
+        const MAX_PULLS: usize = 10;
+        let (mut after, mut pass) = (PullCursor::START, None);
+        let mut live = Vec::new();
+        for _ in 0..MAX_PULLS {
+            let (page, next_pass) = server.pull(after, pass).expect("the pass goes on");
+            live.extend(page.rows.iter().filter(|row| !row.2).map(|row| row.1));
+            if !page.more {
+                return live;
+            }
+            (after, pass) = (page.next, next_pass);
+        }
+        panic!("the rebuild did not finish in {MAX_PULLS} pulls");
+    }
+
+    #[test]
+    fn a_purge_inside_a_paged_revision_requires_a_resync_that_finishes() {
+        let mut server = Server {
+            rows: vec![(2, 1, true), (2, 2, true), (2, 3, true)],
+            hi: 2,
+            horizon: 0,
+        };
+        let (page, pass) = server
+            .pull(PullCursor::after_revision(1), None)
+            .expect("nothing is purged yet");
+        assert_eq!(page.next, PullCursor::after_row(2, Uuid::from_u128(1)));
+        server.rows.clear();
+        server.horizon = 2;
+
+        assert!(matches!(
+            server.pull(page.next, pass),
+            Err(PullGuardError::Cursor(PullCursorError::ResyncRequired {
+                horizon_revision: 2
+            }))
+        ));
+        assert_eq!(rebuild(&server), Vec::<u128>::new());
+        assert!(server.pull(PullCursor::after_revision(2), None).is_ok());
+        baukit_test::assertions::check();
+    }
+
+    #[test]
+    fn a_rebuild_whose_pages_end_at_the_horizon_finishes() {
+        let server = Server {
+            rows: vec![(1, 4, false), (2, 1, false), (2, 2, false), (3, 5, false)],
+            hi: 3,
+            horizon: 2,
+        };
+        assert_eq!(rebuild(&server), vec![4, 1, 2, 5]);
+        baukit_test::assertions::check();
     }
 }

@@ -12,9 +12,14 @@
 //! second page with `resync_required` again. A pass therefore carries the
 //! horizon it started at: a page whose next cursor is still below the horizon
 //! returns it as `horizonRevision`, the client sends it back with that cursor,
-//! and [`check_pass_cursor`] accepts the cursor while the owner's horizon still
+//! and [`check_pass_position`] accepts the cursor while the owner's horizon still
 //! equals it. A purge that raised the horizon during the pass may have removed
 //! a tombstone the pass had not reached, so the pass restarts from zero.
+//!
+//! One revision can stamp several rows, so a `(revision, id)` cursor can stand
+//! inside a revision with more rows to come. At the horizon's own revision such
+//! a cursor is still below the horizon: the purge may have removed a tombstone
+//! with a higher id. [`CursorPosition`] tells the two cases apart.
 
 use thiserror::Error;
 
@@ -33,6 +38,33 @@ pub const PASS_HORIZON_FIELD: &str = "horizonRevision";
 /// Cursor that requests a full rebuild. It is valid at every horizon.
 pub const FULL_RESYNC_CURSOR: i64 = 0;
 
+/// Where a pull cursor stands in the revision order.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CursorPosition {
+    /// Past every row stamped at or below this revision, as a revision-only
+    /// cursor is.
+    AfterRevision(i64),
+    /// After some row of this revision, with higher ids of it possibly to come.
+    WithinRevision(i64),
+}
+
+impl CursorPosition {
+    /// The cursor's revision.
+    #[must_use]
+    pub const fn revision(self) -> i64 {
+        match self {
+            Self::AfterRevision(revision) | Self::WithinRevision(revision) => revision,
+        }
+    }
+
+    const fn is_below(self, horizon_revision: i64) -> bool {
+        match self {
+            Self::AfterRevision(revision) => revision < horizon_revision,
+            Self::WithinRevision(revision) => revision <= horizon_revision,
+        }
+    }
+}
+
 /// Reason a pull cursor cannot be served incrementally.
 #[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
 #[non_exhaustive]
@@ -48,7 +80,9 @@ pub enum PullCursorError {
     },
 }
 
-/// Checks a pull cursor against the owner's purge horizon.
+/// Checks a revision-only pull cursor against the owner's purge horizon.
+///
+/// For a `(revision, id)` cursor use [`check_pass_position`].
 ///
 /// Cursor zero is always accepted. A cursor equal to or above the horizon is a
 /// valid incremental request. A cursor between zero and the horizon returns
@@ -71,16 +105,13 @@ pub enum PullCursorError {
 /// Returns [`PullCursorError::Negative`] for a negative cursor and
 /// [`PullCursorError::ResyncRequired`] for a stale one.
 pub const fn check_pull_cursor(cursor: i64, horizon_revision: i64) -> Result<(), PullCursorError> {
-    if cursor < FULL_RESYNC_CURSOR {
-        return Err(PullCursorError::Negative);
-    }
-    if cursor > FULL_RESYNC_CURSOR && cursor < horizon_revision {
-        return Err(PullCursorError::ResyncRequired { horizon_revision });
-    }
-    Ok(())
+    check_pass_cursor(cursor, horizon_revision, None)
 }
 
-/// Checks a pull cursor that may belong to a resync pass.
+/// Checks a revision-only pull cursor that may belong to a resync pass.
+///
+/// For a `(revision, id)` cursor use [`check_pass_position`]: its revision
+/// alone does not say whether rows of that revision are still to come.
 ///
 /// `pass_horizon` is the `horizonRevision` the previous page of the pass
 /// returned, or `None` outside a pass. A cursor below the horizon is accepted
@@ -108,22 +139,71 @@ pub const fn check_pass_cursor(
     horizon_revision: i64,
     pass_horizon: Option<i64>,
 ) -> Result<(), PullCursorError> {
+    check_pass_position(
+        CursorPosition::AfterRevision(cursor),
+        horizon_revision,
+        pass_horizon,
+    )
+}
+
+/// Checks the position of a pull cursor that may belong to a resync pass.
+///
+/// Like [`check_pass_cursor`], but a cursor inside the horizon's revision is
+/// below the horizon.
+///
+/// ```
+/// use baukit_sync::horizon::{CursorPosition, PullCursorError, check_pass_position};
+///
+/// assert_eq!(check_pass_position(CursorPosition::AfterRevision(42), 42, None), Ok(()));
+/// assert_eq!(
+///     check_pass_position(CursorPosition::WithinRevision(42), 42, None),
+///     Err(PullCursorError::ResyncRequired { horizon_revision: 42 })
+/// );
+/// assert_eq!(check_pass_position(CursorPosition::WithinRevision(42), 42, Some(42)), Ok(()));
+/// ```
+///
+/// # Errors
+///
+/// Returns [`PullCursorError::Negative`] for a negative cursor and
+/// [`PullCursorError::ResyncRequired`] for a stale one.
+pub const fn check_pass_position(
+    cursor: CursorPosition,
+    horizon_revision: i64,
+    pass_horizon: Option<i64>,
+) -> Result<(), PullCursorError> {
+    if cursor.revision() < FULL_RESYNC_CURSOR {
+        return Err(PullCursorError::Negative);
+    }
     if let Some(pass) = pass_horizon
         && pass == horizon_revision
-        && cursor >= FULL_RESYNC_CURSOR
     {
         return Ok(());
     }
-    check_pull_cursor(cursor, horizon_revision)
+    if cursor.revision() > FULL_RESYNC_CURSOR && cursor.is_below(horizon_revision) {
+        return Err(PullCursorError::ResyncRequired { horizon_revision });
+    }
+    Ok(())
 }
 
-/// The `horizonRevision` a pull page returns for its next cursor.
+/// The `horizonRevision` a pull page returns for its revision-only next cursor.
 ///
 /// It is the horizon while `next_revision` is still below it, and `None` once
 /// the cursor reached it and the pass is over.
 #[must_use]
 pub const fn page_pass_horizon(next_revision: i64, horizon_revision: i64) -> Option<i64> {
-    if next_revision < horizon_revision {
+    page_pass_horizon_at(
+        CursorPosition::AfterRevision(next_revision),
+        horizon_revision,
+    )
+}
+
+/// The `horizonRevision` a pull page returns for the position of its next cursor.
+///
+/// Like [`page_pass_horizon`], but the pass goes on while the cursor is inside
+/// the horizon's revision.
+#[must_use]
+pub const fn page_pass_horizon_at(next: CursorPosition, horizon_revision: i64) -> Option<i64> {
+    if next.is_below(horizon_revision) {
         Some(horizon_revision)
     } else {
         None
@@ -148,6 +228,8 @@ mod tests {
     struct CursorVector {
         name: String,
         cursor: i64,
+        #[serde(default)]
+        within_revision: bool,
         horizon_revision: i64,
         pass_horizon_revision: Option<i64>,
         verdict: String,
@@ -158,8 +240,18 @@ mod tests {
     struct PageVector {
         name: String,
         next_revision: i64,
+        #[serde(default)]
+        within_revision: bool,
         horizon_revision: i64,
         pass_horizon_revision: Option<i64>,
+    }
+
+    const fn position(revision: i64, within_revision: bool) -> CursorPosition {
+        if within_revision {
+            CursorPosition::WithinRevision(revision)
+        } else {
+            CursorPosition::AfterRevision(revision)
+        }
     }
 
     fn verdict(result: Result<(), PullCursorError>) -> &'static str {
@@ -178,8 +270,8 @@ mod tests {
     #[test]
     fn cursor_vectors_match_the_shared_fixture() {
         for vector in fixture().cursors {
-            let result = check_pass_cursor(
-                vector.cursor,
+            let result = check_pass_position(
+                position(vector.cursor, vector.within_revision),
                 vector.horizon_revision,
                 vector.pass_horizon_revision,
             );
@@ -191,7 +283,10 @@ mod tests {
     fn page_vectors_match_the_shared_fixture() {
         for vector in fixture().pages {
             assert_eq!(
-                page_pass_horizon(vector.next_revision, vector.horizon_revision),
+                page_pass_horizon_at(
+                    position(vector.next_revision, vector.within_revision),
+                    vector.horizon_revision
+                ),
                 vector.pass_horizon_revision,
                 "{}",
                 vector.name

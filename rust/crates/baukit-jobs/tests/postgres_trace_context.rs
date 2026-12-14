@@ -1,5 +1,5 @@
 #![cfg(test)]
-//! OB-1: a job keeps the trace of the request that enqueued it.
+//! A job keeps the trace of the request that enqueued it.
 
 use std::{error::Error, path::PathBuf, sync::Arc, time::Duration};
 

@@ -3,8 +3,8 @@ use crate::ports::*;
 pub use crate::{
     SUITE_DATA_KEYS_MIGRATION_SQL, SUITE_DATA_KEYS_VALIDATE_MIGRATION_SQL,
     SUITE_DELIVERY_PROBES_MIGRATION_SQL, SUITE_LINK_DATA_KEY_INDEX_MIGRATION_SQL,
-    SUITE_LOCK_ORDER_MIGRATION_SQL, SUITE_MIGRATION_SQL, SUITE_RECORD_IDS_MIGRATION_SQL,
-    SUITE_REQUEST_SECRET_DATA_KEY_INDEX_MIGRATION_SQL,
+    SUITE_LINK_WITHHELD_MIGRATION_SQL, SUITE_LOCK_ORDER_MIGRATION_SQL, SUITE_MIGRATION_SQL,
+    SUITE_RECORD_IDS_MIGRATION_SQL, SUITE_REQUEST_SECRET_DATA_KEY_INDEX_MIGRATION_SQL,
     SUITE_REQUEST_VERIFIER_DATA_KEY_INDEX_MIGRATION_SQL, SUITE_RUNTIME_MIGRATION_SQL,
     SUITE_VALIDATE_LINK_CHECKS_MIGRATION_SQL,
 };
@@ -23,7 +23,7 @@ mod probe;
 mod secret_rows;
 pub use erasure::{PostgresSuiteErasure, SuiteErasureOwnerLookup};
 #[cfg(feature = "runtime")]
-pub use secret_rows::{SuiteSecretKind, SuiteSecretRows};
+pub use secret_rows::{SUITE_SECRET_RING, SuiteSecretKind, SuiteSecretRows};
 mod rows;
 pub use outbox::PostgresSuiteEventOutbox;
 use rows::{CodeRow, DeliveryRow, InboxRow, LinkRow, RequestRow, same_microsecond};

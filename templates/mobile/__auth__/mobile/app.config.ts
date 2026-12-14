@@ -1,18 +1,22 @@
 import {
   type BuildVariant,
   buildVariantFrom,
+  isolateVariantEnvironment,
   withBuildVariant,
 } from '@baukit/api-runtime/build-variant';
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 
 import packageJson from './package.json';
 import privacyManifest from './privacy-manifest.json';
-{% if context.auth_workos %}import {
+import {
   LAB_REALM,
   MOBILE_OIDC_CLIENT_ID,
-  OIDC_REDIRECT_PATH,
-  PRODUCT_NAME,
-} from './src/product.ts';{% else %}import { LAB_REALM, MOBILE_OIDC_CLIENT_ID, PRODUCT_NAME } from './src/product.ts';{% endif %}
+{% if context.auth_workos %}  OIDC_REDIRECT_PATH,
+{% endif %}  PRODUCT_NAME,
+  VARIANT_PUBLIC_INPUTS,
+} from './src/product.ts';
+
+isolateVariantEnvironment(process.env, { publicInputs: VARIANT_PUBLIC_INPUTS });
 
 const configuredApiUrl: unknown = process.env['EXPO_PUBLIC_API_URL'];
 const configuredKey: unknown = process.env['EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY'];

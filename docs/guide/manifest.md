@@ -227,11 +227,14 @@ charged.
 | Key | Type | Default |
 | --- | --- | --- |
 | `release_only` | list of step names | `[]` |
+| `release_run_only` | list of step names from `release_only` | `[]` |
 
 Read by `scripts/gate.py`. The default full tier runs a listed step only when a path changed since
 the merge base with `origin/main` selects it through `[quality.affected]`, when a change forces the
-full gate, or when there is no merge base. `--tier release` runs it always. Doctor rejects a name the
-gate does not list, and the gate rejects a step whose mode is not `selected`.
+full gate, or when there is no merge base. `--tier release` runs it always. A step that
+`release_run_only` also lists runs in no other tier and not with `--affected`, whatever changed.
+Doctor rejects a name the gate does not list and a `release_run_only` name that `release_only` does
+not list, and the gate rejects a step whose mode is not `selected`.
 
 ### `[quality.affected]`
 
@@ -323,7 +326,7 @@ when a host file outside the repository lists a host.
 | --- | --- | --- | --- |
 | `memory-gib` | integer | required | The strict gate. Memory limit of the step on the other host. |
 | `shards` | integer | `1` | The strict gate. Hosts the step may spread over. |
-| `prepare` | list of step names | the steps STEP starts after | The strict gate. Steps that run on the host first. |
+| `prepare` | list of step names | the steps STEP starts after | The strict gate. Steps that run on the host first. A list without an install or build step that STEP starts after is refused. |
 | `environment` | list of variable names | `[]` | The strict gate. Variables that go along. Names of secrets are refused. |
 
 ### `[gate.worker-caps]`
@@ -438,7 +441,7 @@ overlay uses dedicated Postgres.
 
 | Key | Type | Default | Read by |
 | --- | --- | --- | --- |
-| `live` | bool | `false` | `baukit check docs`. Set it when real users depend on the product. From then on a `TODO(owner)` row in `docs/threat-model.md` fails the check. Also read by `make contract-breaking`, which then fails on unwaived breaking API changes. |
+| `live` | bool | `false` | `baukit check docs`. Set it when real users depend on the product. From then on a `TODO(owner)` row in `docs/threat-model.md` fails the check. Also read by `baukit check data-inventory`, which then fails on the generated `account_deletion_url`, and by `make contract-breaking`, which then fails on unwaived breaking API changes. |
 
 `baukit new` does not write the table. Add it by hand before the first release.
 

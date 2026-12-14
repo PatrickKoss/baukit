@@ -52,6 +52,12 @@
 //! `Debug`, so [`PushMessage`] and [`PushOutcome`] are safe to log, and no
 //! error carries a token.
 //!
+//! # Sign-off without a session
+//!
+//! A device whose session the provider rejected cannot name its owner any more.
+//! [`push_sign_off_router`] serves `POST` [`PUSH_SIGN_OFF_ROUTE`], which takes the
+//! device token and its [`DeviceInstallSecret`] and removes that one device.
+//!
 //! # Daily delivery claims
 //!
 //! A scheduled sender claims a [`DeliveryClaim`] keyed by owner, local date,
@@ -92,6 +98,7 @@ mod port;
 #[cfg(feature = "sqlx-postgres")]
 mod postgres;
 mod registry;
+mod sign_off;
 
 pub use config::{
     DEFAULT_EXPO_ENDPOINT, MAX_BATCH_SIZE, MAX_RECEIPT_BATCH_SIZE, PushConfig, PushOptions,
@@ -129,6 +136,7 @@ pub use registry::{
     DeviceToken, MAX_DEVICE_TIME_ZONE_LENGTH, MAX_DEVICE_TOKEN_LENGTH, PushStoreError,
     PushValidationError, RegisteredDevice, RegistrationOutcome, dead_tokens,
 };
+pub use sign_off::{PUSH_SIGN_OFF_ROUTE, push_sign_off_router};
 
 /// Reference PostgreSQL schema for the `sqlx-postgres` feature's `PostgresDeviceRegistry`.
 ///

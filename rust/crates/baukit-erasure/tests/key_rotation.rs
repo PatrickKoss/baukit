@@ -447,3 +447,23 @@ async fn an_old_key_that_a_fence_keeps_reports_no_delay() -> TestResult {
     assert!(store.is_fenced("alice", None).await?);
     Ok(())
 }
+
+#[tokio::test]
+async fn the_last_subject_hash_can_belong_to_a_key_that_is_not_active_yet() -> TestResult {
+    let store = started_memory_store(MemoryJobStore::new()).await?;
+    let active = store.subject_hashes("alice")?;
+    assert_eq!(active.len(), 1);
+
+    store.hash_keys().managed().request_rotation().await?;
+    let pass = store
+        .hash_key_rotation()?
+        .pass(PassTime::At(Timestamp::now()))
+        .await?;
+    let changes: Vec<_> = pass.changes.iter().map(|change| change.kind).collect();
+    assert_eq!(changes, [KeyChangeKind::Prepared]);
+
+    let hashes = store.subject_hashes("alice")?;
+    assert_eq!(hashes.len(), 2);
+    assert!(hashes.starts_with(&active));
+    Ok(())
+}

@@ -247,7 +247,7 @@ one, is older than three intervals plus five minutes. A failed iteration logs `b
 | `audit_chain_broken_tenants` | gauge | none |
 
 `ChainVerification::verify_all` adds one sample per tenant and then sets the gauge to the number of
-broken chains. A break logs `audit chain broken` at `error` with the reason and the first failing
+broken chains. If it could not read a chain, it returns an error and does not set the gauge to zero. A break logs `audit chain broken` at `error` with the reason and the first failing
 `seq`; the tenant id goes to `debug`. Tenant ids are never labels.
 
 ### 2.19 Runtime assertions (owned by `baukit-trace`)
@@ -325,6 +325,12 @@ The `maintenance` feature counts each purge of the daily run once. `table` comes
 code, so the label stays small. `absent` means that the database has no such table. A product without a
 worker runs the purges in a CronJob, which nothing scrapes. Its counts are in the log of the Job, and a
 failed purge fails the Job.
+
+The alerts and the dashboard read the state of that CronJob from kube-state-metrics:
+`kube_cronjob_created`, `kube_cronjob_next_schedule_time`, `kube_cronjob_spec_suspend`,
+`kube_cronjob_status_active`, `kube_cronjob_status_last_schedule_time` and
+`kube_cronjob_status_last_successful_time`. Baukit does not export them. The linter allows these names and no
+other `kube_*` metric.
 
 ## 3. Logs
 

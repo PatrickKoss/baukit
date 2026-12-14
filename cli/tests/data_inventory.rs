@@ -272,6 +272,25 @@ fn an_app_config_without_the_privacy_manifest_fails() -> anyhow::Result<()> {
 }
 
 #[test]
+fn the_deletion_link_of_the_template_fails_once_the_product_is_live() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = auth_product(parent.path())?;
+    assert!(messages(&root)?.is_empty());
+    let notes = inventory::notes(&root)?;
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].message.contains("account_deletion_url"));
+
+    let manifest = root.join("baukit.toml");
+    let text = fs::read_to_string(&manifest)?;
+    fs::write(&manifest, format!("{text}\n[release]\nlive = true\n"))?;
+    let problems = messages(&root)?;
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("account_deletion_url names `example.com`"));
+    assert!(inventory::notes(&root)?.is_empty());
+    Ok(())
+}
+
+#[test]
 fn a_mobile_account_product_without_a_deletion_link_fails() -> anyhow::Result<()> {
     let parent = tempfile::tempdir()?;
     let root = auth_product(parent.path())?;

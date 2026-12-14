@@ -63,7 +63,7 @@ revert_joblease_attempt() {
 
 revert_bff_inline_refresh() {
   local service=$1/crates/baukit-auth/src/browser_session/service.rs
-  perl -0pi -e 's/let service = Arc::clone\(self\);\n\s*let credential = credential\.clone\(\);\n\s*tokio::spawn\(async move \{ service\.refresh_detached\(&credential\)\.await \}\.in_current_span\(\)\)\n\s*\.await\n\s*\.map_err\(\|_\| SessionError::Interrupted\)\?/self.refresh_detached(credential).await/' \
+  perl -0pi -e 's/let turn = (self\.refresh_limit\.enter\(\)\.await\?;\n\s*)let service = Arc::clone\(self\);\n\s*let credential = credential\.clone\(\);\n\s*let refresh = async move \{\n\s*let _turn = turn;\n\s*service\.refresh_detached\(&credential\)\.await\n\s*\};\n\s*tokio::spawn\(refresh\.in_current_span\(\)\)\n\s*\.await\n\s*\.map_err\(\|_\| SessionError::Interrupted\)\?/let _turn = $1self.refresh_detached(credential).await/' \
     "$service"
   grep -q 'self.refresh_detached(credential).await' "$service"
 }

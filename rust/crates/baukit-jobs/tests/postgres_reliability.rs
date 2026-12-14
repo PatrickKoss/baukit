@@ -13,7 +13,7 @@ use std::{
 use baukit_jobs::{
     CLAIM_CANDIDATE_SQL, ClaimedJob, FixedUtcInterval, JobCancellation, JobError, JobHandler,
     JobStatus, JobStore as _, JobWakeup, MAX_REQUEUE_BATCH_SIZE, NewJob, PostgresJobStore,
-    RecurringJob, StoreError, WorkerConfig, WorkerRunner, spawn_enqueue_listener,
+    RecurringJob, RunnerError, StoreError, WorkerConfig, WorkerRunner, spawn_enqueue_listener,
 };
 use baukit_runtime::ShutdownToken;
 use jiff::Timestamp;
@@ -361,6 +361,59 @@ async fn a_slot_that_fails_every_attempt_still_schedules_the_next_slot()
     );
     assert_eq!(restarted.job.status, JobStatus::Pending);
     baukit_test::assertions::check();
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_worker_that_dies_on_the_last_attempt_does_not_end_the_chain()
+-> Result<(), Box<dyn Error>> {
+    const DEAD_LEASE: Duration = Duration::from_secs(1);
+    let (_fixture, pool, store) = fixture().await?;
+    let interval = FixedUtcInterval::new(Duration::from_secs(24 * 60 * 60))?;
+    let recurring = RecurringJob::new("retention.purge", interval, 1);
+    let current = recurring
+        .enqueue_initial(&store, Timestamp::now())
+        .await?
+        .job;
+    store
+        .claim("dead", &["retention.purge"], Timestamp::now(), DEAD_LEASE)
+        .await?
+        .ok_or("the current slot is due")?;
+    let restarted = recurring.enqueue_initial(&store, Timestamp::now()).await?;
+    assert_eq!(restarted.job.status, JobStatus::Running);
+
+    let shutdown = ShutdownToken::new(Duration::from_secs(5));
+    let replicas = ["first", "second"]
+        .into_iter()
+        .map(|name| {
+            let config = WorkerConfig {
+                queue_sample_interval: Duration::from_millis(100),
+                ..worker(name)
+            };
+            let runner = WorkerRunner::new(Arc::new(store.clone()), Arc::new(AlwaysFails), config)?
+                .with_recurring(recurring)?;
+            Ok(tokio::spawn(runner.run(shutdown.clone())))
+        })
+        .collect::<Result<Vec<_>, RunnerError>>()?;
+    let deadline = Instant::now() + WAIT_LIMIT;
+    let pending = loop {
+        let pending: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM job_outbox WHERE job_type = 'retention.purge' AND status = 'pending'",
+        )
+        .fetch_all(&pool)
+        .await?;
+        if !pending.is_empty() || Instant::now() > deadline {
+            break pending;
+        }
+        tokio::time::sleep(POLL).await;
+    };
+    shutdown.trigger();
+    for replica in replicas {
+        replica.await??;
+    }
+    assert_eq!(pending.len(), 1, "one row for the next slot");
+    assert_eq!(status(&pool, current.id).await?, "failed");
     Ok(())
 }
 

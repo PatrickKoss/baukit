@@ -17,8 +17,9 @@ baukit new my-product --backend --web --mobile --auth oidc
 
 - `oidc` works with any standards-compliant issuer: Keycloak, Auth0, Entra ID, Zitadel, Cognito or
   Authentik. The verifier is `OidcVerifier`, configured from `OidcConfig`.
-- `clerk` verifies Clerk session tokens with `ClerkVerifier`. Clerk tokens may omit `aud`, so the
-  verifier binds them to an allowlist of authorized parties.
+- `clerk` verifies Clerk session tokens with `ClerkVerifier`. Clerk tokens carry no `aud` by
+  default, so the verifier binds them to an allowlist of authorized parties. It refuses a token with
+  an `aud` that `with_audiences` does not name, and so does the WorkOS verifier.
 - `workos` verifies AuthKit session tokens with `WorkOsVerifier`, bound to one Application through the
   signed `client_id` claim.
 
@@ -102,11 +103,13 @@ The routes live under `/auth/session`:
 - `POST /auth/session/exchange` redeems the code.
 - `POST /auth/session/refresh` returns a new access token and rotates the cookie. A rotated cookie
   presented more than 10 seconds later revokes the whole session family once a newer cookie was used.
-  Until then the responses may have been lost, so for 5 minutes the old cookie still refreshes.
+  Until then the responses may have been lost, so for 5 minutes the old cookie still refreshes. An
+  access token served to the old cookie reports an expiry inside those 5 minutes, so an open tab
+  refreshes in time. A laptop that sleeps or stays offline longer right after a lost response has to
+  sign in again.
 - `POST /auth/session/logout` revokes the refresh token at the IdP and returns its end-session URL
-  when it has one. A rotated cookie past its grace window ends nothing, so a stolen old cookie cannot
-  sign the user out. The exception is the same as for a refresh: while no newer cookie was used, the
-  old one still ends the session for 5 minutes.
+  when it has one. Every cookie of the session ends it, also one that a newer cookie replaced. If that
+  old cookie could not refresh any more, the answer is `204` without the URL.
 
 Every route requires the `X-Baukit-Session: 1` header and an `Origin` from the CORS allowlist.
 

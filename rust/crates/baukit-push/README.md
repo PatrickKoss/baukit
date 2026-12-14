@@ -100,6 +100,7 @@ registration. Outcomes without a dead token cost no store round trip.
 | `register` | Inserts or refreshes the token for `registration.owner_id`. A token another owner holds moves to this owner. |
 | `rotate` | Removes the owner's previous token and registers the new one in one step. A previous token the owner does not hold is ignored, so a retry is safe. |
 | `unregister` | Removes one of the owner's tokens and returns whether it existed. |
+| `unregister_installation` | Removes the one device stored with this token and this install secret, without naming its owner. Returns `false` for an unknown token, another secret or a device stored without a secret. |
 | `list_for_owner` | Returns the owner's devices, most recently registered first. |
 | `invalidate` | Removes the given tokens if they were last registered at or before `sent_at`. |
 | `erase_owner` | Removes every device of the owner. |
@@ -118,6 +119,41 @@ the provider or the store. `PushValidationError` and `PushStoreError` never
 contain a token. `DeviceTimeZone` checks the shape of an IANA name only, so
 resolve it with a time zone database before registering if the product
 schedules by it. `DevicePlatform` is `Ios` or `Android`.
+
+### Sign-off without a session
+
+When the identity provider rejects a session, the app has no token left to call
+the product's `unregister` route, and the phone keeps the old account's
+notifications. `push_sign_off_router` serves `POST /push/sign-off`
+(`PUSH_SIGN_OFF_ROUTE`) without a login:
+
+```rust
+use axum::Router;
+use baukit_push::{DeviceRegistry, push_sign_off_router};
+use baukit_ratelimit::{RateLimitOptions, SharedRateLimitStore};
+
+fn with_push_sign_off(
+    api: Router,
+    registry: impl DeviceRegistry,
+    store: SharedRateLimitStore,
+    limits: RateLimitOptions,
+) -> Router {
+    api.merge(push_sign_off_router(registry, store, limits))
+}
+```
+
+The body is `{"token": "...", "installSecret": "..."}`. The answer is `204` for
+a removed device, an unknown device and a wrong secret, `400` for a malformed
+body, `429` over the limit and `503` while the limiter's store is down. The
+router brings its own limiter, so merge it after you wrapped the API in yours.
+Serve it with `into_make_service_with_connect_info::<SocketAddr>()`, as the IP
+limiter needs the peer address. A device registered without an install secret
+cannot use the route.
+
+The server cannot tell a late sign-off from a new one. If the answer to a
+sign-off is lost and the request reaches the server after the same device
+registered for another account, it removes that registration too. The next
+registration, normally at the next app start, brings it back.
 
 ### PostgreSQL store
 

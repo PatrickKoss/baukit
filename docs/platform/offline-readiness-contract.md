@@ -63,7 +63,9 @@ For a pull cursor `c` and owner horizon `h`:
 
 - `c = 0` is an explicit full-rebuild request and the server must accept it;
 - `0 < c < h` is stale because at least one deletion can no longer be replayed;
-- `c = h` and `c > h` remain valid incremental requests; and
+- `c = h` is valid when the cursor is past every row of revision `h`. A `(revision, id)` cursor inside
+  revision `h` is stale, because the purge may have removed a tombstone of `h` with a higher id;
+- `c > h` remains a valid incremental request; and
 - deletion that is not part of sync history, such as age-based removal of pull-only telemetry, does
   not move the horizon.
 

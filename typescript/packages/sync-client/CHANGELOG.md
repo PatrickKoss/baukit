@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+## 0.47.0
+
+### Minor Changes
+
+- Breaking: if you serve a sync pull pass with your own server code, `checkPassCursor` and `pagePassHorizon`
+  take a `CursorPosition` as well as a number. With `withinRevision: true`, a cursor inside the horizon's
+  revision is below the horizon, as in `baukit_sync`. Pass the position of a `(revision, id)` cursor, not only
+  its revision. Clients need no change.
+
+### Patch Changes
+
+- The conformance case `a page pulled before an accepted push does not bring the old row back` lets the client
+  read the row before it edits it. Before, a server that checks revisions failed the case, because it refuses a
+  change to a row the client has not read.
+- The README says what a client does with a row that the server refuses with `remote_too_far_ahead`: settle it
+  as a rejection, then reset the clock before it stamps the change again.
+- `SyncScheduler` syncs at once when `stop()` and `start()` happen while a run is active or waits for its
+  retry. Before, the `start()` joined the old run, and when that run failed nothing synced until the next
+  trigger. A run that ends after `stop()` no longer schedules a retry.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.47.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.47.0
+
 ## 0.46.0
 
 ### Minor Changes

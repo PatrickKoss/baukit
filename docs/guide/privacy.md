@@ -238,7 +238,8 @@ that deletes the profile.
 Retention runs per data class (security and administration 400 days, privacy 3 years by default).
 Expired payloads are redacted, and the expired start of the chain is deleted behind an anchor, so
 what remains still verifies. The daily [maintenance run](jobs.md#one-run-for-every-purge) verifies every
-chain first and applies retention second. A break raises `BaukitAuditChainBroken`; follow the
+chain first and applies retention second. A break raises `BaukitAuditChainBroken`, or
+fails the maintenance CronJob of a product without a worker. Follow the
 [audit chain runbook](../runbooks/app/audit-chain-broken.md).
 
 `data-inventory.toml` in a product with sign-in classifies the three audit tables.

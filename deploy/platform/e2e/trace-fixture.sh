@@ -4,7 +4,7 @@
 #
 #   trace-fixture.sh build STATE_DIR
 #   trace-fixture.sh import CLUSTER
-#   trace-fixture.sh database NAMESPACE NAME
+#   trace-fixture.sh database NAMESPACE NAME [INSTANCES]
 #   trace-fixture.sh values RELEASE DATABASE
 #   trace-fixture.sh install NAMESPACE RELEASE DATABASE
 #   trace-fixture.sh traffic NAMESPACE RELEASE ROUNDS
@@ -17,7 +17,7 @@
 #
 # build generates the product with --backend --worker under STATE_DIR and builds its api, worker and
 # migrate images with BAUKIT_TRACE_VALIDATION=1. import loads them into the k3d cluster and removes
-# them from Docker. database creates a one-instance CNPG cluster that admits pods labelled
+# them from Docker. database creates a CNPG cluster, with one instance unless INSTANCES says otherwise and each on its own node, that admits pods labelled
 # baukit.dev/e2e-database=NAME. install deploys the product with the baukit-app chart against that
 # cluster, with a PVC at BAUKIT_TRACE_DIR, and starts the workload Job (trace_workload.py). traffic
 # waits for ROUNDS more finished workload rounds. evict sends the API and worker pods through the
@@ -68,10 +68,12 @@ import_images() {
 }
 
 database() {
-  local namespace=$1 name=$2 image node_ip
+  local namespace=$1 name=$2 instances=${3:-1} image node_ip spread='{}'
+  ((instances == 1)) ||
+    spread='{enablePodAntiAffinity: true, podAntiAffinityType: required, topologyKey: kubernetes.io/hostname}'
   image=$(kubectl -n postgres get cluster postgres-cluster -o jsonpath='{.status.image}')
   [[ -n $image ]] || { printf 'postgres-cluster reports no image in its status\n' >&2; return 1; }
-  node_ip=$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+  node_ip=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
   kubectl -n "$namespace" --as="system:serviceaccount:$namespace:flux-reconciler" apply -f - <<YAML
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
@@ -79,7 +81,8 @@ metadata:
   name: $name
 spec:
   smartShutdownTimeout: 0
-  instances: 1
+  instances: $instances
+  affinity: $spread
   enablePDB: false
   imageName: $image
   enableSuperuserAccess: false
@@ -519,7 +522,7 @@ main() {
   case "$command:$#" in
     build:1) build "$@" ;;
     import:1) import_images "$@" ;;
-    database:2) database "$@" ;;
+    database:2 | database:3) database "$@" ;;
     values:2) values "$@" ;;
     install:3) install "$@" ;;
     traffic:3) traffic "$@" ;;

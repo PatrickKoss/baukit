@@ -1,5 +1,6 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
+import { rmSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -20,6 +21,17 @@ const run = promisify(execFile);
 const containerName = `baukit-auth-node-keycloak-${String(process.pid)}`;
 const temporaryDirectory = await mkdtemp(join(tmpdir(), 'baukit-auth-node-keycloak-'));
 let browser;
+
+for (const [signal, status] of [
+  ['SIGINT', 130],
+  ['SIGTERM', 143],
+]) {
+  process.once(signal, () => {
+    spawnSync('docker', ['rm', '--force', containerName]);
+    rmSync(temporaryDirectory, { recursive: true, force: true });
+    process.exit(status);
+  });
+}
 
 try {
   await run('docker', [

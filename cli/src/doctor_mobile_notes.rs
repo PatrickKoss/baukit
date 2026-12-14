@@ -5,7 +5,7 @@ use anyhow::Result;
 use crate::{doctor_layout, ports::QaPorts};
 
 const APP_SCHEME_HELPER: &str = "mobile/src/app-scheme.ts";
-const SUITE_SOURCE_DIRECTORIES: [&str; 2] = ["mobile/src", "mobile/app"];
+const SOURCE_DIRECTORIES: [&str; 2] = ["mobile/src", "mobile/app"];
 
 /// Warns about suite links built on the plain scheme: the dev variant registers
 /// `<scheme>-dev`, so a hardcoded `<scheme>://suite/...` return opens the plain app.
@@ -23,7 +23,7 @@ pub(crate) fn suite_scheme_notes(
         format!("createSuiteNativeIntentValidator('{app}')"),
         format!("createSuiteNativeIntentValidator(\"{app}\")"),
     ];
-    for directory in SUITE_SOURCE_DIRECTORIES {
+    for directory in SOURCE_DIRECTORIES {
         doctor_layout::walk_product_tree(&root.join(directory), &mut |path| {
             if !is_production_script(path) {
                 return Ok(());
@@ -35,6 +35,30 @@ pub(crate) fn suite_scheme_notes(
             if let Some(literal) = literals.iter().find(|literal| source.contains(*literal)) {
                 successes.push(format!(
                     "note: warning: `{}` builds a suite link from the fixed scheme (`{literal}`); take the scheme from `appScheme()` in `{APP_SCHEME_HELPER}`, or the dev variant's suite returns on `{app}-dev://suite/...` open the plain app",
+                    path.strip_prefix(root)?.display()
+                ));
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+const TEMPLATE_LABEL: &str = "BAUKIT MOBILE";
+
+/// Warns about screens that still show the label of the template instead of the product's name.
+pub(crate) fn template_label_notes(root: &Path, successes: &mut Vec<String>) -> Result<()> {
+    for directory in SOURCE_DIRECTORIES {
+        doctor_layout::walk_product_tree(&root.join(directory), &mut |path| {
+            if !is_production_script(path) {
+                return Ok(());
+            }
+            let Some(bytes) = doctor_layout::read_walked(path)? else {
+                return Ok(());
+            };
+            if String::from_utf8_lossy(&bytes).contains(TEMPLATE_LABEL) {
+                successes.push(format!(
+                    "note: warning: `{}` still shows the template label `{TEMPLATE_LABEL}`; put the name of the product there",
                     path.strip_prefix(root)?.display()
                 ));
             }
@@ -173,6 +197,23 @@ mod tests {
         let mut notes = Vec::new();
         suite_scheme_notes(root.path(), "demo", &mut notes)?;
         assert!(notes.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn screens_with_the_template_label_are_reported() -> Result<()> {
+        let root = product(&[
+            (
+                "mobile/app/(auth)/sign-in.tsx",
+                "<Text>BAUKIT MOBILE</Text>",
+            ),
+            ("mobile/app/(tabs)/index.tsx", "<Text>ACME</Text>"),
+            ("mobile/src/header.test.tsx", "'BAUKIT MOBILE'"),
+        ])?;
+        let mut notes = Vec::new();
+        template_label_notes(root.path(), &mut notes)?;
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].starts_with("note: warning: `mobile/app/(auth)/sign-in.tsx`"));
         Ok(())
     }
 

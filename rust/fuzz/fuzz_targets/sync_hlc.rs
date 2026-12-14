@@ -1,8 +1,8 @@
 #![no_main]
 
-use std::{cell::Cell, cmp::Ordering, rc::Rc};
+use std::{cell::Cell, rc::Rc};
 
-use baukit_sync::hlc::{self, HybridLogicalClock, HybridLogicalClockState};
+use baukit_sync::hlc::{self, HlcTimestamp, HybridLogicalClock, HybridLogicalClockState};
 use libfuzzer_sys::fuzz_target;
 
 const WORD_BYTES: usize = 8;
@@ -36,7 +36,10 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     if let Ok(encoded) = hlc::encode(wall, counter) {
-        assert_eq!(hlc::decode(encoded), Ok((wall, counter)));
+        assert_eq!(
+            HlcTimestamp::from_stored(encoded).map(HlcTimestamp::parts),
+            Ok((wall, counter))
+        );
     }
     let physical = Rc::new(Cell::new(start));
     let persisted = HybridLogicalClockState {
@@ -47,14 +50,15 @@ fuzz_target!(|data: &[u8]| {
     let Some(mut clock) = open(&physical, Some(persisted)) else {
         return;
     };
-    let mut last: Option<i64> = None;
+    let mut last: Option<HlcTimestamp> = None;
     while let (Some(operation), Some(argument)) = (values.next(), values.next()) {
         let issued = match operation.rem_euclid(OPERATIONS) {
             0 => clock.now(),
             1 => {
                 let result = clock.observe(argument);
-                if let (Ok(next), Ok((remote_wall, _))) = (result, hlc::decode(argument)) {
-                    assert_eq!(hlc::compare(next, argument), Some(Ordering::Greater));
+                if let (Ok(next), Ok(remote)) = (result, HlcTimestamp::from_stored(argument)) {
+                    let (remote_wall, _) = remote.parts();
+                    assert!(next > remote);
                     assert!(remote_wall <= physical.get().saturating_add(MAX_DRIFT_MS));
                 }
                 result
@@ -73,7 +77,7 @@ fuzz_target!(|data: &[u8]| {
         };
         let Ok(next) = issued else { continue };
         if let Some(previous) = last {
-            assert_eq!(hlc::compare(next, previous), Some(Ordering::Greater));
+            assert!(next > previous);
         }
         last = Some(next);
     }

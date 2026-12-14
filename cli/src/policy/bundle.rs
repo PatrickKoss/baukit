@@ -1,6 +1,6 @@
 //! Turns one render into the inputs of `kyverno apply`. Offline, CEL `resource.List` sees only a
 //! `--context-file`, errors on a kind with no object there, and a list over all namespaces (`""`)
-//! returns only objects without a namespace (KY-0). The context therefore carries the whole render
+//! returns only objects without a namespace. The context therefore carries the whole render
 //! plus an empty stand-in in namespace `""` for every listed kind the render lacks, so a list in
 //! the release namespace never returns a stand-in.
 

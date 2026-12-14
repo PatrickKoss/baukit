@@ -20,7 +20,8 @@ The host needs:
 - an SSH login with a key, and its host key in your `known_hosts`. Connect once by hand.
 - systemd 253 or newer with a user session that runs without a login: `loginctl enable-linger`.
 - Python 3.11.4 or newer, git and the tools of the step. `rust-tests` needs cargo-nextest and Docker,
-  `playwright` needs the browsers and their system packages.
+  `playwright` needs the browsers and their system packages, which Playwright installs on Ubuntu and Debian
+  only. `docs/gate-remote-hosts.md` in your product has the details.
 
 ## Turn it on
 
@@ -54,3 +55,20 @@ contacts no host.
 A step that needs a secret can't leave. Neither can Android builds, emulators, `images`, the installs and
 the web build. A step of your own in `scripts/quality-gate.local.sh` can be split when it runs only the
 shard that `BAUKIT_GATE_SHARD` names and writes `count shard RAN of TOTAL tests`.
+
+## Upgrade from 0.46.0
+
+Do nothing when you have no `[gate.remote]` table. Otherwise copy `scripts/gate*.py` and
+`docs/gate-remote-hosts.md`, and then:
+
+1. Upgrade every machine and branch that uses the same host. The gate of 0.46.0 skips `host.lock` when its
+   host file sets `lock`, so it can still use the checkout while a newer gate does.
+2. Add the steps the gate names to `prepare`. It refuses a list without an install or build step that the
+   step starts after. For `webkit-repeats` that is `["web-install", "web-build"]`.
+3. Move `BAUKIT_*` variables from `environment` in the host file to `environment` of `[gate.remote.STEP]`, and
+   set them on your machine.
+4. Check the free disk space of each host. It takes no step below the floor of `[quality.disk]`, 40 GB by
+   default.
+5. Set `slots` in the host file when programs on that host create a folder before a heavy run.
+6. Set `slice` when `agents.slice` on that host holds your own sessions, and `reserve-gib` to keep memory free
+   beside the step. Both are optional.

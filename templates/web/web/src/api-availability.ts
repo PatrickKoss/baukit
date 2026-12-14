@@ -59,7 +59,10 @@ export function createApiAvailabilityStore(now: () => number = Date.now): ApiAva
   };
 }
 
-/** Feeds every outcome of `fetch` into `store`: a cooldown rejection opens it, any response closes it. */
+/**
+ * Feeds every outcome of `fetch` into `store`. A cooldown of the whole API opens it and any response
+ * closes it. A cooldown of one route leaves it alone, because the rest of the API still answers.
+ */
 export function trackApiAvailability(
   fetch: FetchImplementation,
   store: ApiAvailabilityStore,
@@ -70,7 +73,9 @@ export function trackApiAvailability(
       store.markAvailable();
       return response;
     } catch (cause) {
-      if (isApiUnavailableError(cause)) store.markUnavailable(cause.retryAt);
+      if (isApiUnavailableError(cause) && cause.scope === 'origin') {
+        store.markUnavailable(cause.retryAt);
+      }
       throw cause;
     }
   };

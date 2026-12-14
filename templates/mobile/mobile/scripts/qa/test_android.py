@@ -1148,6 +1148,7 @@ case "$*" in
     exec sleep 60
     ;;
   *"dumpsys package com.android.chrome"*) echo "    versionName=130.0.6723.102" ;;
+  *'dumpsys input_method') echo '  mIsInputViewShown=true' ;;
 esac
 """,
         )

@@ -4,8 +4,9 @@ import {
   ScopedPersistenceLifecycle,
   recheckServerSubjectBeforeSyncAdoption,
 } from '@baukit/data-contracts';
-import { ExpoSqliteStore } from '@baukit/data-contracts-expo-sqlite';
+import { ExpoSqliteStore, expoSqlitePartitionStorage } from '@baukit/data-contracts-expo-sqlite';
 import * as Crypto from 'expo-crypto';
+import { Directory, Paths } from 'expo-file-system';
 import * as SQLite from 'expo-sqlite';
 
 import {
@@ -54,7 +55,78 @@ async function deleteIdentityDatabases(names: ReadonlySet<string>): Promise<void
   );
 }
 
+function partitionFiles(storeName: string): string[] {
+  return new Directory(Paths.document, 'SQLite')
+    .list()
+    .map(({ name }) => name)
+    .filter((name) => name.startsWith(storeName));
+}
+
+const partitionStorage = expoSqlitePartitionStorage<ContractRecord>({
+  openDatabase: (name) => SQLite.openDatabaseAsync(name),
+  deleteDatabase: (name) => SQLite.deleteDatabaseAsync(name),
+  namespace: 'identity',
+  countUnsentChanges: async (store) =>
+    (await store.keyValues.get('outbox:pending')) === undefined ? 0 : 1,
+});
+
 export const identityCases: readonly Case[] = [
+  {
+    name: 'real SQLite deletes a signed-out account and keeps the other one',
+    run: async (): Promise<void> => {
+      const databaseNames = new Set<string>();
+      const lifecycle = new ScopedPersistenceLifecycle<ExpoSqliteStore<ContractRecord>>({
+        ...partitionStorage,
+        namespace: 'expo-deletion-conformance',
+        registry: new InMemoryScopedPersistenceRegistryStore(),
+        digest: identityDigest,
+        open: async ({ storeName }) => {
+          databaseNames.add(storeName);
+          return openIdentityStore(storeName);
+        },
+        resetUserScopedState: () => undefined,
+      });
+      try {
+        const accountE = await lifecycle.selectSubject('account-e');
+        assert(accountE !== undefined, 'account E partition was not ready');
+        await writeAccountE(accountE.persistence);
+        const accountF = await lifecycle.selectSubject('account-f');
+        assert(accountF !== undefined, 'account F partition was not ready');
+        await accountF.persistence.records.put({
+          id: 'shared',
+          label: 'account F',
+          payload: 2,
+        });
+
+        assertDeep(
+          await lifecycle.deleteSignedOutPartition('account-e'),
+          { status: 'unsent-changes', count: 1 },
+          'account E was deleted with unsent changes',
+        );
+        assert(partitionFiles(accountE.storeName).length > 0, 'account E lost its files');
+        assertDeep(
+          await lifecycle.deleteSignedOutPartition('account-e', {
+            discardUnsentChanges: true,
+          }),
+          { status: 'deleted' },
+          'the confirmed deletion failed',
+        );
+        assertDeep(partitionFiles(accountE.storeName), [], 'account E left files on the device');
+        await partitionStorage.erase({
+          subject: 'account-e',
+          storeName: accountE.storeName,
+        });
+        assertDeep(
+          await accountF.persistence.records.get('shared'),
+          { id: 'shared', label: 'account F', payload: 2 },
+          'deleting account E changed account F',
+        );
+        await lifecycle.clear();
+      } finally {
+        await deleteIdentityDatabases(databaseNames);
+      }
+    },
+  },
   {
     name: 'real SQLite offline E to F to E identity isolation',
     run: async (): Promise<void> => {

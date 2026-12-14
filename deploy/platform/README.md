@@ -518,7 +518,8 @@ without a wrapper in both `overlays/local` and `overlays/hetzner`.
   The consumer creates the Secret `kube-system/hcloud` with key `token` (see
   `hcloud/README.md`).
 - The postgres restore test sets `RESTORE_STORAGE_CLASS=hcloud-volumes-delete`,
-  so a monthly run leaves no retained volume behind.
+  so a monthly run leaves no retained volume behind, and
+  `RESTORE_VOLUME_ON_NODE_DISK=false`, because its volumes are network volumes.
 - kured runs, since cloud servers have no host playbook. The bases keep their
   sizes and replica counts, and the consumer brings the source, issuers, the
   Traefik default certificate and the `alertmanager-routing` Secret.
@@ -639,14 +640,14 @@ belongs in the client. The local RustFS limit is 768 MiB, sized for at most
 RustFS must set `"multipartcopymaxconcurrency": 16` (or lower) in its S3
 `storageDriver`, and keep `multipartcopychunksize` at the 32 MiB default.
 
-The monthly restore CronJob is enabled locally so it can be exercised
-immediately with:
+The monthly restore CronJob reads every database from one restored backup. Run it
+by hand with:
 
 ```sh
 kubectl create job --from=cronjob/postgres-restore-test \
   postgres-restore-test-manual -n postgres
 kubectl wait job/postgres-restore-test-manual -n postgres \
-  --for=condition=complete --timeout=35m
+  --for=condition=complete --timeout=60m
 ```
 
 `overlays/local/fixture-values.yaml` contains only non-secret values for the

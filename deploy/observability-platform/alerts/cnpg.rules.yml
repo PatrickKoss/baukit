@@ -395,7 +395,7 @@ groups:
           runbook_url: RUNBOOK_BASE_URL/cnpg-pooler-clients-waiting
       - alert: BaukitCnpgExporterAbsent
         expr: |
-          max by (namespace, pod) (kube_pod_info{created_by_kind="Cluster"})
+          max by (namespace, pod) (kube_pod_info{created_by_kind="Cluster", created_by_name!="postgres-cluster-restore-test"})
           unless on (namespace, pod)
           cnpg_collector_up
         for: 10m
@@ -428,3 +428,27 @@ groups:
             exists for longer than that. Check
             the postgres-restore-test CronJob and the CNPG backup object store.
           runbook_url: RUNBOOK_BASE_URL/postgres-restore-test-stale
+      - alert: BaukitPostgresDatabaseRestoreUnproven
+        expr: |
+          (
+            time() - max by (namespace, cluster, database) (
+              baukit_cnpg_database_created_timestamp_seconds{namespace="postgres"}
+            )
+          ) > 3024000
+          unless on (cluster, database)
+          (
+            time() - max by (cluster, database) (
+              baukit_restore_test_database_last_success_timestamp_seconds
+            )
+          ) <= 3024000
+        for: 1h
+        labels:
+          severity: critical
+          component: cnpg
+        annotations:
+          summary: No restore test proved the backup of database {{ $labels.database }} in 35 days
+          description: >-
+            Database {{ $labels.database }} on {{ $labels.namespace }}/{{ $labels.cluster }} is older
+            than 35 days, and the monthly restore test has not read it from a restored backup in that
+            time. The log of the postgres-restore-test Job names the reason.
+          runbook_url: RUNBOOK_BASE_URL/postgres-database-restore-unproven

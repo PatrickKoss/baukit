@@ -1395,6 +1395,30 @@ class ProcessTreeTests(unittest.TestCase):
             self.assertLess(time.monotonic() - started, 5)
             assert_all_gone(self, [shell.pid, *(int(pid) for pid in pids.read_text().split())])
 
+    def test_end_process_trees_lets_the_cleanup_of_a_step_finish(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ready, cleaned = Path(directory) / "ready", Path(directory) / "cleaned"
+            script = f"trap 'sleep 1 && touch {cleaned}; exit 143' TERM; touch {ready}; sleep 60"
+            shell = subprocess.Popen(["sh", "-c", script])
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline and not ready.exists():
+                time.sleep(0.05)
+            gate.end_process_trees([shell.pid], 10)
+            self.assertEqual(shell.wait(timeout=5), 143)
+            self.assertTrue(cleaned.exists())
+
+    def test_end_process_trees_kills_a_cleanup_that_outlives_the_grace(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ready, pid = Path(directory) / "ready", Path(directory) / "pid"
+            script = f"trap 'sleep 60 & echo $! > {pid}; wait' TERM; touch {ready}; sleep 60"
+            shell = subprocess.Popen(["sh", "-c", script])
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline and not ready.exists():
+                time.sleep(0.05)
+            gate.end_process_trees([shell.pid], 1)
+            shell.wait(timeout=5)
+            assert_all_gone(self, [shell.pid, int(pid.read_text())])
+
 
 class RunnerTests(unittest.TestCase):
     def run_gate(self, steps, failing, *extra, settings_text="", script_body="", env=None):
@@ -1942,6 +1966,7 @@ class TierTests(unittest.TestCase):
             "unknown keys: full": {"full": []},
             "unknown steps: nope": {"release_only": ["nope"]},
             "not of mode selected: lint": {"release_only": ["lint"]},
+            "release_only does not list: e2e": {"release_run_only": ["e2e"]},
         }
         for message, tiers in cases.items():
             with self.subTest(tiers=tiers):
@@ -2055,6 +2080,26 @@ class TierPlanTests(unittest.TestCase):
             (root / "ran").unlink()
             output = self.gate_output(root, "--tier", "release", cache="on")
             self.assertEqual((root / "ran").read_text().split(), ["ran", "e2e"], output)
+
+    def test_no_change_brings_a_release_run_step_into_another_run(self):
+        settings = self.SETTINGS.replace(
+            'release_only = ["e2e"]', 'release_only = ["e2e"]\nrelease_run_only = ["e2e"]'
+        )
+        with unittest.mock.patch.object(type(self), "SETTINGS", settings):
+            for extra, change in (
+                ((), "deploy/x.yaml"),
+                ((), "unmapped.txt"),
+                (("--affected", "HEAD"), "deploy/x.yaml"),
+                (("--affected", "HEAD"), "unmapped.txt"),
+            ):
+                with self.subTest(extra=extra, change=change):
+                    output = self.plan_output(*extra, change=change)
+                    self.assertNotIn("gate:   cluster/e2e", output)
+                    self.assertIn(
+                        "gate: skipped cluster/e2e (runs only with --tier release)", output
+                    )
+            self.assertIn("gate:   cluster/e2e", self.plan_output("--tier", "release"))
+            self.assertIn("gate:   cluster/e2e", self.plan_output("--only", "e2e"))
 
     def test_release_tier_runs_everything(self):
         output = self.plan_output("--tier", "release")

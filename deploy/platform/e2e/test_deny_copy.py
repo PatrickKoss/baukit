@@ -10,7 +10,7 @@ E2E = Path(__file__).resolve().parent
 CASES = E2E / "tests/tenant-policies/cases"
 CASE_FILES = {"deny.yaml", "admit.yaml"}
 OPTIONAL_FILES = {"setup.yaml"}
-# Audit policies that predate the assurance plan's KY-S and KY-R rules and have no Deny copy case.
+# Audit policies that are no tenant workload rules and have no Deny copy case.
 NOT_TENANT_RULES = {
     "disallow-latest-image-tag",
     "protect-operations-ports",

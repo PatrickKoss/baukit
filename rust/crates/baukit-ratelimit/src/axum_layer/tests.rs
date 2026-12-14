@@ -355,6 +355,11 @@ async fn route_group_store_errors_follow_the_configured_fail_mode() {
         assert_eq!(response.status(), expected);
         if fail_mode == RateLimitFailMode::Closed {
             assert_eq!(response.headers()[RETRY_AFTER], "1");
+            assert!(
+                !response
+                    .headers()
+                    .contains_key(baukit_http::X_BAUKIT_UNAVAILABLE_SCOPE)
+            );
             assert_unavailable_envelope(response).await;
         }
     }
@@ -631,6 +636,10 @@ async fn store_errors_fail_open_or_closed() {
     let response = app.oneshot(request_with_peer()).await.expect("response");
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(response.headers()[RETRY_AFTER], "1");
+    assert_eq!(
+        response.headers()[baukit_http::X_BAUKIT_UNAVAILABLE_SCOPE],
+        "service"
+    );
     assert!(!response.headers().contains_key(RATE_LIMIT_LIMIT));
     assert_unavailable_envelope(response).await;
 }

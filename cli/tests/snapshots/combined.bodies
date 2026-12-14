@@ -2060,20 +2060,20 @@ publish = false
 [workspace.dependencies]
 axum = "0.8.9"
 jiff = { version = "1.0.0", features = ["serde"] }
-baukit-core = "0.46.0"
-baukit-config = "0.46.0"
-baukit-egress = "0.46.0"
-baukit-flags = "0.46.0"
-baukit-http = "0.46.0"
-baukit-openapi = "0.46.0"
-baukit-ops = "0.46.0"
-baukit-ratelimit = "0.46.0"
-baukit-runtime = "0.46.0"
-baukit-sim = "0.46.0"
-baukit-sync = "0.46.0"
-baukit-telemetry = "0.46.0"
-baukit-test = "0.46.0"
-baukit-trace = "0.46.0"
+baukit-core = "0.47.0"
+baukit-config = "0.47.0"
+baukit-egress = "0.47.0"
+baukit-flags = "0.47.0"
+baukit-http = "0.47.0"
+baukit-openapi = "0.47.0"
+baukit-ops = "0.47.0"
+baukit-ratelimit = "0.47.0"
+baukit-runtime = "0.47.0"
+baukit-sim = "0.47.0"
+baukit-sync = "0.47.0"
+baukit-telemetry = "0.47.0"
+baukit-test = "0.47.0"
+baukit-trace = "0.47.0"
 url = "2.5.8"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -2189,7 +2189,7 @@ RUN --mount=type=cache,id=snapshot-app-cargo-registry,target=/usr/local/cargo/re
 FROM ${RUNTIME_IMAGE} AS api
 WORKDIR /app
 COPY --from=builder /out/api /app/api
-LABEL dev.baukit.version="0.46.0"
+LABEL dev.baukit.version="0.47.0"
 ENTRYPOINT ["/app/api"]
 
 FROM ${RUNTIME_IMAGE} AS migrate
@@ -2198,7 +2198,7 @@ COPY --from=builder /out/migrate /app/migrate
 # Preserve the migrator's compile-time crate and migrations paths.
 COPY --from=builder /workspace/migrations /workspace/migrations
 COPY --from=builder /workspace/crates/snapshot-app-bin/Cargo.toml /workspace/crates/snapshot-app-bin/Cargo.toml
-LABEL dev.baukit.version="0.46.0"
+LABEL dev.baukit.version="0.47.0"
 ENTRYPOINT ["/app/migrate"]
 
 === 918 backend/clippy.toml
@@ -2381,17 +2381,22 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-=== 1506 backend/crates/snapshot-app-bin/src/bin/purge.rs
+=== 2895 backend/crates/snapshot-app-bin/src/bin/purge.rs
 use std::{
     env,
     error::Error,
     io::{self, Write as _},
 };
 
-use baukit_config::{CHECK_CONFIG_FLAG, Environment};
+use baukit_config::{BaukitConfig, CHECK_CONFIG_FLAG, Environment};
 use baukit_core::clock::SystemClock;
+use baukit_ops::maintenance::MaintenanceReport;
+use baukit_runtime::{ProcessKind, ServiceInfo, build_info};
+use baukit_telemetry::{Telemetry, TelemetryBuilder, tracing};
 
 use snapshot_app_bin::{ProductConfig, config_loader, maintenance};
+
+const PRODUCT: &str = "snapshot-app";
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -2413,6 +2418,31 @@ async fn main() -> Result<(), Box<dyn Error>> {
             config.unknown_keys
         )?;
     }
+    let telemetry = init_telemetry(&config)?;
+    let result = purge(&config).await;
+    if let Err(error) = tokio::task::spawn_blocking(move || telemetry.shutdown()).await? {
+        tracing::warn!(message = "telemetry shutdown failed", error = %error);
+    }
+    result
+}
+
+fn init_telemetry(config: &BaukitConfig<ProductConfig>) -> Result<Telemetry, Box<dyn Error>> {
+    let service_info = ServiceInfo::new(
+        PRODUCT,
+        ProcessKind::Worker,
+        build_info!(),
+        config.environment,
+    );
+    let mut builder = TelemetryBuilder::new(service_info.telemetry_identity().clone())
+        .sampling_ratio(config.telemetry.trace_sampling_ratio)
+        .log_format(config.telemetry.log_format);
+    if let Some(endpoint) = &config.telemetry.otlp_endpoint {
+        builder = builder.otlp_endpoint(endpoint);
+    }
+    Ok(builder.init()?)
+}
+
+async fn purge(config: &BaukitConfig<ProductConfig>) -> Result<(), Box<dyn Error>> {
     let mut database = config
         .database
         .clone()
@@ -2422,12 +2452,20 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let pool = baukit_ops::connect_with_backoff(&database, config.startup.budget).await?;
     let report = maintenance(&pool).run(&SystemClock, || false).await;
     pool.close().await;
+    print(&report)?;
+    if !report.is_complete() {
+        return Err("a purge failed".into());
+    }
+    if report.findings() > 0 {
+        return Err("every purge ran, but a table has problems that need a person".into());
+    }
+    Ok(())
+}
+
+fn print(report: &MaintenanceReport) -> io::Result<()> {
     let mut stdout = io::stdout().lock();
     for purged in report.tables() {
         writeln!(stdout, "{purged}")?;
-    }
-    if !report.is_complete() {
-        return Err("a purge failed".into());
     }
     Ok(())
 }
@@ -2803,7 +2841,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 
-=== 3546 backend/crates/snapshot-app-domain/src/lib.rs
+=== 4070 backend/crates/snapshot-app-domain/src/lib.rs
 use std::num::NonZeroUsize;
 
 use serde::{Deserialize, Serialize};
@@ -2884,12 +2922,12 @@ impl Item {
         owner_id: impl Into<String>,
         name: impl Into<String>,
     ) -> Result<Self, DomainError> {
-        let name = name.into();
-        let name = name.trim();
+        let sent = name.into();
+        let name = sent.trim();
         if name.is_empty() {
             return Err(DomainError::EmptyName);
         }
-        limits::check_text("item.name", name)?;
+        limits::check_sent_text("item.name", &sent)?;
         Ok(Self {
             id,
             owner_id: owner_id.into(),
@@ -2915,6 +2953,18 @@ mod tests {
         let id = Uuid::nil();
         assert_eq!(Item::new(id, "owner", "  first  ")?.name, "first");
         assert_eq!(Item::new(id, "owner", " "), Err(DomainError::EmptyName));
+        Ok(())
+    }
+
+    #[test]
+    fn padding_counts_toward_the_longest_name() -> Result<(), Box<dyn std::error::Error>> {
+        let longest = limits::limits_policy()?.text.max_characters;
+        let padded = |length: usize| format!("{:<length$}", "x");
+        assert_eq!(Item::new(Uuid::nil(), "owner", padded(longest))?.name, "x");
+        assert!(matches!(
+            Item::new(Uuid::nil(), "owner", padded(longest + 1)),
+            Err(DomainError::Limit(limits::LimitError::Exceeded { .. }))
+        ));
         Ok(())
     }
 
@@ -3296,9 +3346,10 @@ fuzz_target!(|data: &[u8]| {
     }
 });
 
-=== 1161 backend/migrations/0001_create_items.sql
--- Items are a syncable table (docs/syncable-tables.md). owner_id is the UUIDv5 the postgres
--- adapter derives from the owner key; sync_revisions holds each owner's revision counter.
+=== 1181 backend/migrations/0001_create_items.sql
+-- Items are a syncable table, see docs/guide/data-and-sync.md in baukit. owner_id is the
+-- UUIDv5 the postgres adapter derives from the owner key; sync_revisions holds each owner's
+-- revision counter.
 
 SET lock_timeout = '5s';
 SET statement_timeout = '1min';
@@ -4403,7 +4454,7 @@ runbooks = "docs/runbooks"
 
 === 826 baukit.toml
 schema_version = 1
-template_version = "0.46.0"
+template_version = "0.47.0"
 
 [app]
 name = "snapshot-app"
@@ -4429,7 +4480,7 @@ pwa = false
 
 [dependencies.baukit]
 source = "registry"
-version = "0.46.0"
+version = "0.47.0"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -4547,7 +4598,7 @@ spec:
   timeout: 2m
   url: https://github.com/PatrickKoss/baukit.git
   ref:
-    tag: v0.46.0
+    tag: v0.47.0
   ignore: |
     /*
     !/deploy/chart/baukit-app/
@@ -5131,12 +5182,12 @@ needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, wit
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.46.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.46.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
-- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.46.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
-- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.46.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
-- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.46.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.46.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.47.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.47.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
+- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.47.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
+- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.47.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
+- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.47.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.47.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1079 docs/adr/0001-backend-boundaries.md
 # ADR 0001: Enforce hexagonal backend boundaries with Cargo crates
@@ -5484,7 +5535,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.46.0 --depth 1 \
+git clone --branch v0.47.0 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -5492,7 +5543,7 @@ python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --rules deploy/observability/rules/api.rules.yml
 ```
 
-=== 2684 docs/openapi-drift.md
+=== 2923 docs/openapi-drift.md
 # OpenAPI drift
 
 `backend/openapi.json` is the contract. The Rust code is the only thing allowed
@@ -5527,6 +5578,11 @@ each offending name with its JSON pointer into the document. Enum values, error
 codes, and header names are values or HTTP names and stay as they are. When a
 standard fixes a name, such as the OAuth 2.0 `access_token`, add it to
 `STANDARD_DEFINED_NAMES` in the test instead of renaming it.
+
+The test fails as well when a route documents a path parameter that its path
+does not contain. The usual cause is a query struct behind `ApiQuery` without
+`#[into_params(parameter_in = Query)]`, which utoipa documents as path
+parameters.
 
 ## Multiple consumers
 
@@ -6131,13 +6187,24 @@ function RootNavigator() {
   );
 }
 
-=== 2483 mobile/app.config.ts
-import { buildVariantFrom, withBuildVariant } from '@baukit/api-runtime/build-variant';
+=== 2631 mobile/app.config.ts
+import {
+  buildVariantFrom,
+  isolateVariantEnvironment,
+  withBuildVariant,
+} from '@baukit/api-runtime/build-variant';
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 
 import packageJson from './package.json';
 import privacyManifest from './privacy-manifest.json';
-import { LAB_REALM, MOBILE_OIDC_CLIENT_ID, PRODUCT_NAME } from './src/product.ts';
+import {
+  LAB_REALM,
+  MOBILE_OIDC_CLIENT_ID,
+  PRODUCT_NAME,
+  VARIANT_PUBLIC_INPUTS,
+} from './src/product.ts';
+
+isolateVariantEnvironment(process.env, { publicInputs: VARIANT_PUBLIC_INPUTS });
 
 const configuredApiUrl: unknown = process.env['EXPO_PUBLIC_API_URL'];
 const isQaBuild = process.env['BAUKIT_QA_BUILD'] === '1';
@@ -6314,17 +6381,21 @@ module.exports = {
   "jest": false
 }
 
-=== 755 mobile/metro.config.js
+=== 1073 mobile/metro.config.js
 import path from 'node:path';
+import { isolateVariantEnvironment, variantCacheVersion } from '@baukit/api-runtime/build-variant';
 import metroConfig from 'expo/metro-config.js';
 
 import { assertQaBuildFlagFromShell } from './scripts/qa-build-flag.mjs';
+import { VARIANT_PUBLIC_INPUTS } from './src/product.ts';
 
 const { getDefaultConfig } = metroConfig;
 
 assertQaBuildFlagFromShell(import.meta.dirname);
+isolateVariantEnvironment(process.env, { publicInputs: VARIANT_PUBLIC_INPUTS });
 const repositoryRoot = path.resolve(import.meta.dirname, '..');
 const config = getDefaultConfig(import.meta.dirname);
+config.cacheVersion = variantCacheVersion(process.env) ?? config.cacheVersion;
 const existingBlockList = config.resolver.blockList;
 const ignoredSiblings = new RegExp(
   `^${repositoryRoot.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/(?!mobile/)[^/]+/`,
@@ -6338,7 +6409,7 @@ config.resolver.blockList = [
 
 export default config;
 
-=== 3295 mobile/package.json
+=== 3332 mobile/package.json
 {
   "name": "snapshot-app-mobile",
   "version": "0.1.0",
@@ -6359,26 +6430,26 @@ export default config;
     "typecheck": "pnpm run routes && node scripts/screens-flow.mjs --check && node scripts/back-flow.mjs --check && tsc --noEmit",
     "lint": "eslint . --max-warnings=0",
     "test": "jest --ci && pnpm run test:scripts",
-    "test:scripts": "node --test scripts/build-sw.test.mjs scripts/qa-build-flag.test.mjs scripts/variant-badge.test.mjs scripts/csp.test.mjs scripts/data-protection.test.mjs scripts/eslint-sensitive-data.test.mjs scripts/screens-flow.test.mjs scripts/back-flow.test.mjs",
+    "test:scripts": "node --test scripts/build-sw.test.mjs scripts/qa-build-flag.test.mjs scripts/variant-badge.test.mjs scripts/variant-environment.test.mjs scripts/csp.test.mjs scripts/data-protection.test.mjs scripts/eslint-sensitive-data.test.mjs scripts/screens-flow.test.mjs scripts/back-flow.test.mjs",
     "test:coverage": "jest --ci --coverage"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.46.0",
-    "@baukit/analytics-core": "0.46.0",
-    "@baukit/api-runtime": "0.46.0",
-    "@baukit/data-contracts": "0.46.0",
-    "@baukit/navigation": "0.46.0",
-    "@baukit/ui-tokens": "0.46.0",
-    "@baukit/data-contracts-expo-sqlite": "0.46.0",
-    "@baukit/localization-core": "0.46.0",
-    "@baukit/preferences-core": "0.46.0",
-    "@baukit/analytics-posthog-native": "0.46.0",
-    "@baukit/purchases-core": "0.46.0",
-    "@baukit/purchases-revenuecat": "0.46.0",
-    "@baukit/telemetry-native": "0.46.0",
-    "@baukit/async": "0.46.0",
-    "@baukit/type-guards": "0.46.0",
-    "@baukit/flags-core": "0.46.0",
+    "@baukit/a11y-core": "0.47.0",
+    "@baukit/analytics-core": "0.47.0",
+    "@baukit/api-runtime": "0.47.0",
+    "@baukit/data-contracts": "0.47.0",
+    "@baukit/navigation": "0.47.0",
+    "@baukit/ui-tokens": "0.47.0",
+    "@baukit/data-contracts-expo-sqlite": "0.47.0",
+    "@baukit/localization-core": "0.47.0",
+    "@baukit/preferences-core": "0.47.0",
+    "@baukit/analytics-posthog-native": "0.47.0",
+    "@baukit/purchases-core": "0.47.0",
+    "@baukit/purchases-revenuecat": "0.47.0",
+    "@baukit/telemetry-native": "0.47.0",
+    "@baukit/async": "0.47.0",
+    "@baukit/type-guards": "0.47.0",
+    "@baukit/flags-core": "0.47.0",
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "57.0.33",
     "expo-build-properties": "57.0.23",
@@ -6402,8 +6473,8 @@ export default config;
     "react-native-worklets": "0.10.1"
   },
   "devDependencies": {
-    "@baukit/csp": "0.46.0",
-    "@baukit/eslint-config": "0.46.0",
+    "@baukit/csp": "0.47.0",
+    "@baukit/eslint-config": "0.47.0",
     "@jest/globals": "29.7.0",
     "@testing-library/react-native": "14.0.1",
     "@types/node": "26.6.4",
@@ -6600,7 +6671,7 @@ set -euo pipefail
 export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }--enable-native-access=ALL-UNNAMED"
 exec "$@"
 
-=== 2641 mobile/scripts/back-flow.mjs
+=== 2706 mobile/scripts/back-flow.mjs
 import { readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
@@ -6608,7 +6679,9 @@ const TABLE = new URL('../.maestro/navigation-back.json', import.meta.url);
 const FLOW = new URL('../.maestro/navigation-back.yaml', import.meta.url);
 const SETTLE_MS = 30_000;
 
-const pattern = (text) => JSON.stringify(text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'));
+const escape = (text) => text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
+
+const pattern = (names) => JSON.stringify([names].flat().map(escape).join('|'));
 
 const openScreen = (path) => `- runFlow:
     file: shared/open-screen.yaml
@@ -6689,7 +6762,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   await main(process.argv.includes('--check'));
 }
 
-=== 3033 mobile/scripts/back-flow.test.mjs
+=== 3440 mobile/scripts/back-flow.test.mjs
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -6745,6 +6818,15 @@ test('a step presses each control on the way to its screen', () => {
     backFlow([{ ...ROW, steps }]),
     /- tapOn: "Profile"\n\s+- tapOn: "App settings"\n\s+- extendedWaitUntil:\n\s+visible:\n\s+id: screen<\/settings>/,
   );
+});
+
+test('a control with a label per language matches each label and no other text', () => {
+  const steps = [{ press: ['Menu', ['Items (2)', 'Einträge|alle']], screen: '/items' }];
+  const taps = linesOf(backFlow([{ ...ROW, steps }])).filter((line) => line.startsWith('- tapOn'));
+  assert.deepEqual(taps.slice(0, 2), [
+    '- tapOn: "Menu"',
+    '- tapOn: "Items \\\\(2\\\\)|Einträge\\\\|alle"',
+  ]);
 });
 
 test('a step opens a link in the running app', () => {
@@ -7012,13 +7094,14 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   process.exitCode = problems.length === 0 ? 0 : 1;
 }
 
-=== 2488 mobile/scripts/csp.mjs
+=== 2747 mobile/scripts/csp.mjs
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 
+import { isolateVariantEnvironment } from '@baukit/api-runtime/build-variant';
 import {
   contentSecurityPolicy,
   hashSource,
@@ -7027,6 +7110,7 @@ import {
 } from '@baukit/csp';
 
 import { policyOrigins } from '../src/csp/origins.ts';
+import { VARIANT_PUBLIC_INPUTS } from '../src/product.ts';
 
 export const POLICY_FILE = 'csp.txt';
 
@@ -7074,7 +7158,8 @@ export async function findUnhashedInlineScripts(outDir) {
 
 if (import.meta.main) {
   const outDir = process.argv[2] ?? 'dist';
-  if (existsSync('.env')) {
+  isolateVariantEnvironment(process.env, { publicInputs: VARIANT_PUBLIC_INPUTS });
+  if (process.env.EXPO_NO_DOTENV !== '1' && existsSync('.env')) {
     process.loadEnvFile('.env');
   }
   await writePolicy(outDir, process.env);
@@ -7087,12 +7172,14 @@ if (import.meta.main) {
   }
 }
 
-=== 2322 mobile/scripts/csp.test.mjs
+=== 3314 mobile/scripts/csp.test.mjs
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { promisify } from 'node:util';
 
 import { findUnhashedInlineScripts, POLICY_FILE, sha256Base64, writePolicy } from './csp.mjs';
 
@@ -7152,6 +7239,29 @@ test('the check fails on an inline script without a matching hash', async () => 
     assert.deepEqual(await findUnhashedInlineScripts(directory), [
       `index.html: 'sha256-${sha256Base64('window.boot = true;')}'`,
     ]);
+  });
+});
+
+test('the policy of a variant ignores .env, the one of a plain build reads it', async () => {
+  await withExport('<main></main>', async (directory) => {
+    await writeFile(join(directory, '.env'), 'EXPO_PUBLIC_API_URL=https://local.example.test\n');
+    const apiOrigin = async (shell) => {
+      await promisify(execFile)(process.execPath, [join(import.meta.dirname, 'csp.mjs'), '.'], {
+        cwd: directory,
+        env: {
+          ...process.env,
+          EXPO_PUBLIC_API_URL: undefined,
+          EXPO_NO_DOTENV: undefined,
+          APP_VARIANT: '',
+          ...shell,
+        },
+      });
+      const policy = await readFile(join(directory, POLICY_FILE), 'utf8');
+      return directive(policy, 'connect-src')[1];
+    };
+
+    assert.equal(await apiOrigin({}), 'https://local.example.test');
+    assert.notEqual(await apiOrigin({ APP_VARIANT: 'lab' }), 'https://local.example.test');
   });
 });
 
@@ -7744,7 +7854,7 @@ case "$action" in
     ;;
 esac
 
-=== 2150 mobile/scripts/qa/local.sh.example
+=== 2367 mobile/scripts/qa/local.sh.example
 # shellcheck shell=bash
 # Copy to local.sh. android-env.sh, ios-env.sh, services.sh, build-android.sh, build-ios.sh and
 # run-maestro.sh source it after their own defaults, so assignments here win.
@@ -7766,12 +7876,14 @@ esac
 # qa_emulator_args, qa_backend_bin_dir (default backend/target/debug, holds the migrate and api binaries),
 # qa_reverse_ports, qa_maestro_args, qa_maestro_shards, qa_gradle_args.
 # Environment: BAUKIT_QA_ANDROID_ACCEL (emulator -accel mode), BAUKIT_QA_ANDROID_MAX_LOAD_PER_CORE (default 2.0)
-# and BAUKIT_QA_ANDROID_LOAD_WAIT_SECONDS (default 600) hold emulator starts while the host is loaded, BAUKIT_QA_DEVICE_BROKER (lease emulators from
+# and BAUKIT_QA_ANDROID_LOAD_WAIT_SECONDS (default 600) hold emulator starts while the host is loaded, BAUKIT_QA_KEYBOARD_TIMEOUT_SECONDS
+# (default 120) bounds the first start of the keyboard before the flows, BAUKIT_QA_DEVICE_BROKER (lease emulators from
 # this pruefstand URL), BAUKIT_QA_DEVICE_BROKER_ARGS (extra pruefstand lease flags), BAUKIT_QA_DEVICE_PORT_FORWARD
 # (lease through kubectl port-forward in this kube context), BAUKIT_QA_IOS_SCHEME (default: app.json expo.name,
 # else the Xcode workspace name). Builds keep a Metro cache per EXPO_PUBLIC_* value set under state_dir.
 # Functions: qa_build_apk, qa_prepare_device, qa_build_env, qa_install_dependencies,
 # qa_maestro_env INDEX, qa_maestro_flows INDEX COUNT (prints the flow files for device INDEX of COUNT, one per line)
+# qa_warm_keyboard DEVICE (opens the keyboard once before the first flow, by default in the settings search)
 # and qa_services_start, qa_services_stop.
 
 qa_app_id=com.example.app
@@ -8341,7 +8453,7 @@ export function loadAnalytics(): Promise<AnalyticsClient<ProductEvent>> {
   return analyticsPromise;
 }
 
-=== 2453 mobile/src/api-availability.test.ts
+=== 2855 mobile/src/api-availability.test.ts
 import { ApiUnavailableError, NetworkError } from '@baukit/api-runtime';
 
 import { createApiAvailabilityStore, trackApiAvailability } from './api-availability';
@@ -8377,6 +8489,17 @@ describe('api availability', () => {
     jest.advanceTimersByTime(1);
     expect(store.retryAt()).toBeUndefined();
     expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it('stays closed while only one route cools down', async () => {
+    const store = createApiAvailabilityStore();
+    const fetch = trackApiAvailability(
+      () => Promise.reject(new ApiUnavailableError('req-1', NOW + COOLDOWN_MS, 'route')),
+      store,
+    );
+
+    await expect(fetch('/me/credits')).rejects.toBeInstanceOf(ApiUnavailableError);
+    expect(store.retryAt()).toBeUndefined();
   });
 
   it('closes on any response and ignores other failures', async () => {
@@ -8417,7 +8540,7 @@ describe('api availability', () => {
   });
 });
 
-=== 2371 mobile/src/api-availability.ts
+=== 2518 mobile/src/api-availability.ts
 import { isApiUnavailableError } from '@baukit/api-runtime';
 import type { FetchImplementation } from '@baukit/api-runtime';
 
@@ -8479,7 +8602,10 @@ export function createApiAvailabilityStore(now: () => number = Date.now): ApiAva
   };
 }
 
-/** Feeds every outcome of `fetch` into `store`: a cooldown rejection opens it, any response closes it. */
+/**
+ * Feeds every outcome of `fetch` into `store`. A cooldown of the whole API opens it and any response
+ * closes it. A cooldown of one route leaves it alone, because the rest of the API still answers.
+ */
 export function trackApiAvailability(
   fetch: FetchImplementation,
   store: ApiAvailabilityStore,
@@ -8490,7 +8616,9 @@ export function trackApiAvailability(
       store.markAvailable();
       return response;
     } catch (cause) {
-      if (isApiUnavailableError(cause)) store.markUnavailable(cause.retryAt);
+      if (isApiUnavailableError(cause) && cause.scope === 'origin') {
+        store.markUnavailable(cause.retryAt);
+      }
       throw cause;
     }
   };
@@ -8515,7 +8643,7 @@ export function formatRetryTime(retryAt: number, locale: string): string {
   return new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(retryAt);
 }
 
-=== 1890 mobile/src/api.ts
+=== 1888 mobile/src/api.ts
 import Constants from 'expo-constants';
 import * as Network from 'expo-network';
 import { OriginCooldown, createApiRuntime, trackNetworkConnectivity } from '@baukit/api-runtime';
@@ -8534,7 +8662,7 @@ const configuredBaseUrl: unknown = Constants.expoConfig?.extra?.['apiBaseUrl'];
 const defaultBaseUrl = __DEV__ ? 'http://localhost:8080' : '';
 const baseUrl = typeof configuredBaseUrl === 'string' ? configuredBaseUrl : defaultBaseUrl;
 
-/** One cooldown for every runtime that calls this API, so a `Retry-After` from any of them blocks all. */
+/** One cooldown for every runtime that calls this API, so a `Retry-After` seen by one holds for all. */
 export const apiCooldown = new OriginCooldown(
   { isOffline: () => connectivity.isOffline() },
   Date.now,
@@ -9014,7 +9142,7 @@ export async function initializeI18n(rawPreference: unknown = 'system'): Promise
   }
 }
 
-=== 3392 mobile/src/navigation-back.test.tsx
+=== 3734 mobile/src/navigation-back.test.tsx
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { BackHandler, Platform, Text } from 'react-native';
 import { ExpoRoot, Stack, router, usePathname, type Href } from 'expo-router';
@@ -9032,11 +9160,19 @@ jest.mock('./theme', () => {
 });
 
 interface Step {
-  /** The control to press, or each one in order when the first opens a menu. */
-  readonly press?: string | readonly string[];
+  /**
+   * The control to press, or each one in order when the first opens a menu. A list in the list
+   * holds the labels of one control in every language.
+   */
+  readonly press?: string | readonly (string | readonly string[])[];
   readonly open?: string;
   readonly screen: string;
 }
+
+const isOneOf = (names: string | readonly string[]) => {
+  const labels = [names].flat().map((label) => label.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'));
+  return new RegExp(`^(?:${labels.join('|')})$`);
+};
 
 type BackListener = Parameters<typeof BackHandler.addEventListener>[1];
 
@@ -9076,7 +9212,9 @@ async function take({ press, open, screen: path }: Step): Promise<void> {
     });
   } else {
     for (const name of [press].flat()) {
-      await fireEvent.press(screen.getByRole(/^(?:link|button|menuitem)$/, { name }));
+      await fireEvent.press(
+        screen.getByRole(/^(?:link|button|menuitem)$/, { name: isOneOf(name) }),
+      );
     }
   }
   await expectScreen(path);
@@ -9171,12 +9309,25 @@ it('reads categories and reasons in either key order', () => {
   }
 });
 
-=== 325 mobile/src/product.ts
+=== 813 mobile/src/product.ts
 export const PRODUCT_NAME = 'snapshot-app';
 /** The realm's mobile client, `[auth] mobile_client_id` in `baukit.toml`. */
 export const MOBILE_OIDC_CLIENT_ID = 'snapshot-app-mobile';
 /** The Keycloak realm the lab API trusts. Name the shared realm here when products share sign-in. */
 export const LAB_REALM = 'snapshot-app';
+/**
+ * The `EXPO_PUBLIC_*` variables that a build with `APP_VARIANT` takes from the shell, besides the
+ * API URL and the lab sign-in. It drops all others and every value from a `.env` file.
+ */
+export const VARIANT_PUBLIC_INPUTS = [
+  'EXPO_PUBLIC_REVENUECAT_IOS_API_KEY',
+  'EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY',
+  'EXPO_PUBLIC_REVENUECAT_OFFERING_ID',
+  'EXPO_PUBLIC_IMPRINT_URL',
+  'EXPO_PUBLIC_PRIVACY_POLICY_URL',
+  'EXPO_PUBLIC_TERMS_URL',
+  'EXPO_PUBLIC_ACCESSIBILITY_URL',
+];
 
 === 918 mobile/src/purchases.ts
 import Constants from 'expo-constants';
@@ -10272,28 +10423,151 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "S", "PL"]
 "**/scripts/pkce-login.py" = ["S310"]
 "**/scripts/reconcile_keycloak.py" = ["S310"]
 
-=== 1378 scripts/check-release.sh
+=== 3942 scripts/baukit-commit.py
+#!/usr/bin/env python3
+"""Print the Git commit that published the Baukit crates of this product.
+
+A Git tag can move. A published crate cannot change, backend/Cargo.lock pins its checksum, and
+cargo writes the commit it was packaged from into the crate.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import http
+import http.client
+import io
+import json
+import os
+import re
+import tarfile
+import tomllib
+from pathlib import Path
+
+CRATE = "baukit-core"
+LOCK = Path(__file__).resolve().parents[1] / "backend/Cargo.lock"
+DOWNLOAD_HOST = "static.crates.io"
+DOWNLOAD_TIMEOUT_SECONDS = 60
+COMMIT = re.compile(r"[0-9a-f]{40}")
+REVIEWED = "or set BAUKIT_ROOT to a Baukit checkout you reviewed"
+
+
+def locked_crate(version: str) -> dict[str, str]:
+    try:
+        packages = tomllib.loads(LOCK.read_text(encoding="utf-8")).get("package", [])
+    except OSError as error:
+        raise SystemExit(f"cannot read {LOCK}: {error.strerror}") from error
+    crates = [package for package in packages if package["name"] == CRATE]
+    for crate in crates:
+        if crate["version"] == version:
+            return crate
+    found = ", ".join(crate["version"] for crate in crates) or "none"
+    raise SystemExit(
+        f"{LOCK} must lock {CRATE} {version}, the version of scripts/check-release.sh, but has "
+        f"{found}. Bump the Baukit crates and copy the template scripts of the same version, "
+        f"{REVIEWED}."
+    )
+
+
+def crate_archive(version: str) -> bytes:
+    cargo_home = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
+    for cached in cargo_home.glob(f"registry/cache/*/{CRATE}-{version}.crate"):
+        return cached.read_bytes()
+    path = f"/crates/{CRATE}/{CRATE}-{version}.crate"
+    connection = http.client.HTTPSConnection(DOWNLOAD_HOST, timeout=DOWNLOAD_TIMEOUT_SECONDS)
+    try:
+        connection.request("GET", path, headers={"User-Agent": "baukit-release-check"})
+        response = connection.getresponse()
+        if response.status != http.HTTPStatus.OK:
+            raise SystemExit(f"https://{DOWNLOAD_HOST}{path} answered {response.status}")
+        return response.read()
+    except (OSError, http.client.HTTPException) as error:
+        raise SystemExit(f"cannot download https://{DOWNLOAD_HOST}{path}: {error}") from error
+    finally:
+        connection.close()
+
+
+def packaged_commit(archive: bytes, version: str) -> str:
+    member = f"{CRATE}-{version}/.cargo_vcs_info.json"
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as crate:
+        try:
+            info = crate.extractfile(member)
+        except KeyError:
+            info = None
+        if info is None:
+            raise SystemExit(f"{CRATE} {version} names no commit. Use a release of Baukit.")
+        return json.load(info)["git"]["sha1"]
+
+
+def published_commit(version: str) -> str:
+    crate = locked_crate(version)
+    source = crate.get("source", "")
+    if source.startswith("git+"):
+        return source.rpartition("#")[2]
+    if "checksum" not in crate:
+        raise SystemExit(
+            f"{LOCK} has no checksum for {CRATE}, so nothing says which commit Baukit "
+            f"{version} is. Use the published Baukit crates, as `baukit new` writes them, "
+            f"{REVIEWED}."
+        )
+    archive = crate_archive(version)
+    checksum = hashlib.sha256(archive).hexdigest()
+    if checksum != crate["checksum"]:
+        raise SystemExit(
+            f"{CRATE} {version} has the checksum {checksum}, but {LOCK} pins {crate['checksum']}"
+        )
+    return packaged_commit(archive, version)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("version")
+    version = parser.parse_args().version
+    commit = published_commit(version)
+    if not COMMIT.fullmatch(commit):
+        raise SystemExit(f"{CRATE} {version} names {commit!r}, which is no Git commit")
+    print(commit)
+
+
+if __name__ == "__main__":
+    main()
+
+=== 2016 scripts/check-release.sh
 #!/usr/bin/env bash
 # Asks the registry for every image digest a deploy/gitops overlay pins, and fails when one is
 # missing or a product image was built with another Baukit version than the chart of the overlay.
 # Usage: scripts/check-release.sh [--overlay NAME] [--between-releases]
-# BAUKIT_ROOT names a Baukit checkout. Without it the script keeps one per version in the user cache.
+# BAUKIT_ROOT names a Baukit checkout you reviewed. Without it the script keeps one per version in the
+# user cache, and runs it only when its commit is the one that published the crates in backend/Cargo.lock.
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-version=v0.46.0
+version=v0.47.0
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/baukit
 
+require_commit() {
+  local actual
+  actual=$(git -C "$1" rev-parse HEAD)
+  if [[ $actual != "$2" ]]; then
+    echo "check-release: $3 is the commit $actual, but the Baukit crates in backend/Cargo.lock were published from $2. Somebody may have moved the tag. Nothing of it ran." >&2
+    return 1
+  fi
+}
+
 if [[ -z ${BAUKIT_ROOT:-} ]]; then
+  published=$(python3 "$repo_root/scripts/baukit-commit.py" "${version#v}")
   BAUKIT_ROOT=$cache/checkouts/$version
   if [[ ! -d $BAUKIT_ROOT ]]; then
     mkdir -p "$cache/checkouts"
     staging=$(mktemp -d "$BAUKIT_ROOT.tmp.XXXXXX")
     trap 'rm -rf "$staging"' EXIT
     git clone --quiet --branch "$version" --depth 1 https://github.com/PatrickKoss/baukit.git "$staging/checkout"
+    require_commit "$staging/checkout" "$published" "the Baukit tag $version"
     python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$staging/checkout" "$BAUKIT_ROOT" 2>/dev/null ||
       [[ -d $BAUKIT_ROOT ]]
   fi
+  require_commit "$BAUKIT_ROOT" "$published" "the checkout $BAUKIT_ROOT"
 fi
 
 BAUKIT_TOOLS_DIR=${BAUKIT_TOOLS_DIR:-$cache/tools}
@@ -11912,7 +12186,7 @@ COPY --from=build ${BAUKIT_WORKSPACE}/web/dist/ /usr/share/nginx/html/
 RUN mv /usr/share/nginx/html/csp-template.txt /etc/nginx/baukit-web/csp-template.txt
 USER 101
 EXPOSE 8080
-LABEL dev.baukit.version="0.46.0"
+LABEL dev.baukit.version="0.47.0"
 
 === 272 web/Dockerfile.dockerignore
 # Generated by Baukit with web/Dockerfile. The image build reads only these paths.
@@ -13399,23 +13673,23 @@ add_header Referrer-Policy "no-referrer" always;
     "test:screenshots:update": "pnpm run build:e2e && sh scripts/screenshots.sh --update"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.46.0",
-    "@baukit/analytics-core": "0.46.0",
-    "@baukit/api-runtime": "0.46.0",
-    "@baukit/data-contracts": "0.46.0",
-    "@baukit/navigation": "0.46.0",
-    "@baukit/ui-tokens": "0.46.0",
-    "@baukit/preferences-core": "0.46.0",
-    "@baukit/telemetry-web": "0.46.0",
-    "@baukit/type-guards": "0.46.0",
-    "@baukit/flags-core": "0.46.0",
+    "@baukit/a11y-core": "0.47.0",
+    "@baukit/analytics-core": "0.47.0",
+    "@baukit/api-runtime": "0.47.0",
+    "@baukit/data-contracts": "0.47.0",
+    "@baukit/navigation": "0.47.0",
+    "@baukit/ui-tokens": "0.47.0",
+    "@baukit/preferences-core": "0.47.0",
+    "@baukit/telemetry-web": "0.47.0",
+    "@baukit/type-guards": "0.47.0",
+    "@baukit/flags-core": "0.47.0",
     "@tanstack/react-query": "5.104.1",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
   "devDependencies": {
-    "@baukit/csp": "0.46.0",
-    "@baukit/eslint-config": "0.46.0",
+    "@baukit/csp": "0.47.0",
+    "@baukit/eslint-config": "0.47.0",
     "@antithesishq/bombadil": "0.8.1",
     "@axe-core/playwright": "4.13.0",
     "@playwright/test": "1.63.0",
@@ -14088,7 +14362,7 @@ export const analytics = new AnalyticsClient<ProductEvent>({
   transport: new NoopTransport<ProductEvent>(),
 });
 
-=== 2509 web/src/api-availability.test.ts
+=== 2911 web/src/api-availability.test.ts
 import { ApiUnavailableError, NetworkError } from '@baukit/api-runtime';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -14125,6 +14399,17 @@ describe('api availability', () => {
     vi.advanceTimersByTime(1);
     expect(store.retryAt()).toBeUndefined();
     expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it('stays closed while only one route cools down', async () => {
+    const store = createApiAvailabilityStore();
+    const fetch = trackApiAvailability(
+      () => Promise.reject(new ApiUnavailableError('req-1', NOW + COOLDOWN_MS, 'route')),
+      store,
+    );
+
+    await expect(fetch('/me/credits')).rejects.toBeInstanceOf(ApiUnavailableError);
+    expect(store.retryAt()).toBeUndefined();
   });
 
   it('closes on any response and ignores other failures', async () => {
@@ -14165,7 +14450,7 @@ describe('api availability', () => {
   });
 });
 
-=== 2371 web/src/api-availability.ts
+=== 2518 web/src/api-availability.ts
 import { isApiUnavailableError } from '@baukit/api-runtime';
 import type { FetchImplementation } from '@baukit/api-runtime';
 
@@ -14227,7 +14512,10 @@ export function createApiAvailabilityStore(now: () => number = Date.now): ApiAva
   };
 }
 
-/** Feeds every outcome of `fetch` into `store`: a cooldown rejection opens it, any response closes it. */
+/**
+ * Feeds every outcome of `fetch` into `store`. A cooldown of the whole API opens it and any response
+ * closes it. A cooldown of one route leaves it alone, because the rest of the API still answers.
+ */
 export function trackApiAvailability(
   fetch: FetchImplementation,
   store: ApiAvailabilityStore,
@@ -14238,7 +14526,9 @@ export function trackApiAvailability(
       store.markAvailable();
       return response;
     } catch (cause) {
-      if (isApiUnavailableError(cause)) store.markUnavailable(cause.retryAt);
+      if (isApiUnavailableError(cause) && cause.scope === 'origin') {
+        store.markUnavailable(cause.retryAt);
+      }
       throw cause;
     }
   };

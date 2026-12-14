@@ -931,6 +931,7 @@ async fn cors_exposes_request_identity_rate_limit_and_revision_headers_by_defaul
             "traceparent",
             "tracestate",
             "retry-after",
+            "x-baukit-unavailable-scope",
             "ratelimit-limit",
             "ratelimit-remaining",
             "ratelimit-reset",

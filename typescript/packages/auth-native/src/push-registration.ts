@@ -33,6 +33,17 @@ export interface PushDeviceApi {
   unregister(token: string): Promise<void>;
 }
 
+export interface PushDeviceSignOff {
+  readonly token: string;
+  /** Proves to the server that the request comes from the install that registered the token. */
+  readonly installSecret: string;
+}
+
+/** The server's sign-off route. It takes no access token and must reject when the request fails. */
+export interface PushSignOffApi {
+  signOff(device: PushDeviceSignOff): Promise<void>;
+}
+
 export interface PushRegistrationOptions {
   /** Absent on platforms without push. */
   readonly source?: PushDeviceSource;
@@ -61,11 +72,24 @@ export class PushRegistration {
 
   /**
    * Call it before the account signs out, because the request needs its token. Waits for a running
-   * registration but not for the permission prompt. A failed request does not reject. Does nothing
-   * when another account has registered since.
+   * registration but not for the permission prompt. A failed request does not reject and keeps
+   * the stored token, so `signOff` can remove the device later. Does nothing when another account
+   * has registered since.
    */
   public unregister(account: AccountSession, api: PushDeviceApi): Promise<void> {
     return this.#calls.release(account, () => this.#unregister(api));
+  }
+
+  /**
+   * Removes this device after its session ended and `unregister` failed or never ran. Call it when
+   * the session expires, and at each app start that finds no session. A failed request does not
+   * reject and keeps the stored token, so the next call tries again. Does nothing while the account
+   * that registered last is signed in.
+   */
+  public signOff(api: PushSignOffApi): Promise<void> {
+    return this.#calls.releaseEnded(async () => {
+      await ignoreFailure(this.#signOff(api), 'the next app start signs the device off');
+    });
   }
 
   async #register(api: PushDeviceApi, token: string, platform: PushPlatform): Promise<void> {
@@ -80,12 +104,22 @@ export class PushRegistration {
     await tokens.write(token);
   }
 
+  async #signOff(api: PushSignOffApi): Promise<void> {
+    const { tokens, installSecret } = this.#options;
+    const token = await tokens.read();
+    if (token === null) return;
+    await api.signOff({ token, installSecret: await installSecret() });
+    await tokens.clear();
+  }
+
   async #unregister(api: PushDeviceApi): Promise<void> {
     const { tokens } = this.#options;
     const token = await tokens.read();
     if (token === null) return;
-    await ignoreFailure(api.unregister(token), 'sign-out must not depend on the network');
-    await tokens.clear();
+    await ignoreFailure(
+      api.unregister(token).then(() => tokens.clear()),
+      'sign-out must not depend on the network, and signOff tries again',
+    );
   }
 }
 

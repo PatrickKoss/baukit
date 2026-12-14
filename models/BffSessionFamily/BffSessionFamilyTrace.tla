@@ -16,7 +16,7 @@ TraceSchema ==
      CommitStore |-> [args |-> {"tab"}, state |-> {"nrows", "cookie", "delivered"}],
      RecoverHead |-> [args |-> {"tab"}, state |-> {"idpCur", "loggedOut"}],
      GraceLapse |-> [args |-> {"row"}, state |-> {}],
-     Logout |-> [args |-> {"tab"}, state |-> {"cookie", "gone"}],
+     Logout |-> [args |-> {"tab"}, state |-> {"cookie", "gone", "revoked"}],
      SignIn |-> [args |-> {"tab"}, state |-> {"cookie", "revoked"}],
      Purge |-> [args |-> {}, state |-> {"gone"}]]
 
@@ -80,6 +80,7 @@ IsLogout ==
        \/ /\ "cookie" \in DOMAIN logline.state
           /\ CopiedCookieLogout(logline.state.cookie, inCap)
     /\ Logged(logline.state, "gone", gone')
+    /\ Logged(logline.state, "revoked", famRevoked')
 
 IsSignIn ==
     /\ IsEvent("SignIn")

@@ -126,7 +126,7 @@ No template generates suite links. You add them to an existing backend with the 
 Step 5 looks like this in the [baukit-suite README](../../rust/crates/baukit-suite/README.md#product-composition). The block is not compiled, so treat it as a shape:
 
 ```rust,ignore
-let keys = ManagedKeys::new(PostgresKeyRingStore::new(pool.clone()), RingName::new("suite")?, root);
+let keys = ManagedKeys::new(PostgresKeyRingStore::new(pool.clone()), RingName::new(SUITE_SECRET_RING)?, root);
 let settings = SuiteSettings::new(APP_ID, PEERS_JSON, CATALOG_JSON, &config.suite, Some(keys))?;
 let suite = PostgresSuite::builder(pool.clone(), settings, limiter)
     .identity(Arc::new(ProductSuiteIdentitySource::new(pool.clone())))

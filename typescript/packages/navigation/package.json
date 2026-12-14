@@ -1,6 +1,6 @@
 {
   "name": "@baukit/navigation",
-  "version": "0.46.0",
+  "version": "0.47.0",
   "description": "Shared collapsible navigation for React web and React Native products.",
   "license": "MIT",
   "homepage": "https://github.com/PatrickKoss/baukit#readme",
@@ -96,8 +96,8 @@
     "react": "^19.2.0",
     "react-native": "^0.86.3",
     "react-dom": "^19.2.0",
-    "@baukit/a11y-core": "^0.46.0",
-    "@baukit/ui-tokens": "^0.46.0",
+    "@baukit/a11y-core": "^0.47.0",
+    "@baukit/ui-tokens": "^0.47.0",
     "expo-router": "~57.0.31"
   },
   "peerDependenciesMeta": {

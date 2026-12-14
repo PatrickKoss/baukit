@@ -44,6 +44,7 @@ use utoipa::openapi::{Components, OpenApi, Server};
 mod error_responses;
 mod idempotency;
 mod naming;
+mod path_parameters;
 mod precondition;
 mod response_descriptions;
 
@@ -54,6 +55,7 @@ pub use error_responses::{
 };
 pub use idempotency::{IDEMPOTENCY_KEY_HEADER, idempotency_key_parameter};
 pub use naming::{NameKind, NamingViolation, find_naming_violations, is_camel_case};
+use path_parameters::{UnknownPathParameter, find_unknown_path_parameters};
 pub use precondition::{
     ETAG_HEADER, IF_MATCH_HEADER, INVALID_IF_MATCH_CODE, IfMatchRequirement,
     PRECONDITION_FAILED_CODE, PRECONDITION_REQUIRED_CODE, document_etag, document_if_match,
@@ -275,6 +277,7 @@ enum SchemaErrorKind {
         generated_line_count: usize,
     },
     Naming(Vec<NamingViolation>),
+    UnknownPathParameters(Vec<UnknownPathParameter>),
 }
 
 impl SchemaError {
@@ -370,6 +373,14 @@ impl fmt::Display for SchemaError {
                     .iter()
                     .try_for_each(|violation| write!(formatter, "\n - {violation}"))
             }
+            SchemaErrorKind::UnknownPathParameters(parameters) => {
+                formatter.write_str(
+                    "the path of a route has no placeholder for a documented path parameter; document a query field with #[into_params(parameter_in = Query)] on its IntoParams struct",
+                )?;
+                parameters
+                    .iter()
+                    .try_for_each(|parameter| write!(formatter, "\n - {parameter}"))
+            }
         }
     }
 }
@@ -379,7 +390,9 @@ impl StdError for SchemaError {
         match &self.kind {
             SchemaErrorKind::Serialize(error) => Some(error),
             SchemaErrorKind::Io { source, .. } => Some(source),
-            SchemaErrorKind::Drift { .. } | SchemaErrorKind::Naming(_) => None,
+            SchemaErrorKind::Drift { .. }
+            | SchemaErrorKind::Naming(_)
+            | SchemaErrorKind::UnknownPathParameters(_) => None,
         }
     }
 }
@@ -515,16 +528,26 @@ fn create_temporary_file(path: &Path, parent: &Path) -> Result<(File, PathBuf), 
 /// A missing committed file is reported as schema drift, while other read failures are reported as
 /// I/O errors.
 ///
+/// The check also fails on a path parameter that its path has no `{placeholder}` for. utoipa
+/// documents the fields of an `IntoParams` struct that way when nothing says they are query
+/// parameters, and a regenerated file would then match.
+///
 /// # Errors
 ///
-/// Returns a [`SchemaError`] when the document cannot be serialized, when the
-/// committed file exists but cannot be read, or, as drift, when the file is
+/// Returns a [`SchemaError`] when the document cannot be serialized, when it has such a path
+/// parameter, when the committed file exists but cannot be read, or, as drift, when the file is
 /// missing or differs from the generated schema.
 pub fn check_no_drift(
     openapi: &OpenApi,
     committed_path: impl AsRef<Path>,
 ) -> Result<(), SchemaError> {
     let committed_path = committed_path.as_ref();
+    let unknown = find_unknown_path_parameters(&serde_json::to_value(openapi)?);
+    if !unknown.is_empty() {
+        return Err(SchemaError {
+            kind: SchemaErrorKind::UnknownPathParameters(unknown),
+        });
+    }
     let generated = serialize_schema(openapi)?;
     let committed = match fs::read_to_string(committed_path) {
         Ok(committed) => committed,

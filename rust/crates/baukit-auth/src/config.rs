@@ -13,10 +13,26 @@ pub(crate) enum TokenProfile {
     },
     ClientBound {
         client_id: String,
+        allow_unchecked_audience: bool,
     },
     ScopeBound {
         required_scopes: BTreeSet<String>,
     },
+}
+
+impl TokenProfile {
+    /// Whether a token with an `aud` claim fails when no audience is configured, as RFC 7519
+    /// section 4.1.3 requires of a recipient that the claim does not name.
+    pub(crate) fn refuses_audience(&self) -> bool {
+        match self {
+            Self::Oidc | Self::Clerk { .. } => true,
+            Self::ClientBound {
+                allow_unchecked_audience,
+                ..
+            } => !*allow_unchecked_audience,
+            Self::ScopeBound { .. } => false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -339,9 +355,23 @@ impl OidcConfig {
             request_timeout: Duration::from_secs(5),
             clock_skew: Duration::from_secs(60),
             claim_mapping: PrincipalClaimMapping::client_bound(),
-            token_profile: TokenProfile::ClientBound { client_id },
+            token_profile: TokenProfile::ClientBound {
+                client_id,
+                allow_unchecked_audience: false,
+            },
             egress_policy: None,
         })
+    }
+
+    pub(crate) fn allowing_unchecked_audience(mut self) -> Self {
+        if let TokenProfile::ClientBound {
+            allow_unchecked_audience,
+            ..
+        } = &mut self.token_profile
+        {
+            *allow_unchecked_audience = true;
+        }
+        self
     }
 
     pub(crate) fn scope_bound<I, T>(
@@ -709,6 +739,10 @@ impl OidcConfig {
 
     pub fn fuzz_client_bound(issuer: &str, client_id: &str) -> Result<Self, OidcConfigError> {
         Self::client_bound(issuer, client_id)
+    }
+
+    pub fn fuzz_clerk_oauth(issuer: &str, client_id: &str) -> Result<Self, OidcConfigError> {
+        Ok(Self::client_bound(issuer, client_id)?.allowing_unchecked_audience())
     }
 
     pub fn fuzz_scope_bound(issuer: &str, scopes: &[&str]) -> Result<Self, OidcConfigError> {

@@ -821,6 +821,15 @@ tests:
                 has had no cnpg_collector_up from it for 10 minutes. Every other PostgreSQL alert for
                 this instance is blind until the scrape works again.
               runbook_url: RUNBOOK_BASE_URL/cnpg-exporter-absent
+  - name: the restore test pod, which nothing scrapes, stays quiet
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_info{namespace="postgres",pod="postgres-cluster-restore-test-1",created_by_kind="Cluster",created_by_name="postgres-cluster-restore-test"}'
+        values: '1x60'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: BaukitCnpgExporterAbsent
+        exp_alerts: []
   - name: scraped CNPG pods and pods of other owners stay quiet
     interval: 1m
     input_series:

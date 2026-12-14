@@ -96,6 +96,14 @@ pub const CATALOG_HISTOGRAMS: &[&str] = &[
 ];
 
 pub const PROMETHEUS_BUILTINS: &[&str] = &["up"];
+pub const KUBE_STATE_METRICS: &[&str] = &[
+    "kube_cronjob_created",
+    "kube_cronjob_next_schedule_time",
+    "kube_cronjob_spec_suspend",
+    "kube_cronjob_status_active",
+    "kube_cronjob_status_last_schedule_time",
+    "kube_cronjob_status_last_successful_time",
+];
 pub const HISTOGRAM_SUFFIXES: &[&str] = &["_bucket", "_count", "_sum"];
 
 const PROMQL_KEYWORDS: &[&str] = &[
@@ -351,20 +359,22 @@ fn unquote(value: &str) -> &str {
     value
 }
 
-/// Every series name a pack may query: the catalog when enabled, `up`, listed metrics and recording rules.
+/// Every series name a pack may query: the catalog and the CronJob state when enabled, `up`, listed metrics
+/// and recording rules.
 pub fn allowed_metric_names<'a>(
     catalog: bool,
     product_metrics: impl IntoIterator<Item = &'a str>,
     product_histograms: impl IntoIterator<Item = &'a str>,
     recordings: impl IntoIterator<Item = &'a str>,
 ) -> BTreeSet<String> {
-    let (catalog_metrics, catalog_histograms) = if catalog {
-        (CATALOG_METRICS, CATALOG_HISTOGRAMS)
+    let (catalog_metrics, catalog_histograms, kube_state_metrics) = if catalog {
+        (CATALOG_METRICS, CATALOG_HISTOGRAMS, KUBE_STATE_METRICS)
     } else {
-        (&[][..], &[][..])
+        (&[][..], &[][..], &[][..])
     };
     let mut allowed: BTreeSet<String> = catalog_metrics
         .iter()
+        .chain(kube_state_metrics)
         .chain(PROMETHEUS_BUILTINS)
         .map(|name| (*name).to_owned())
         .collect();
@@ -426,6 +436,10 @@ mod tests {
         assert_eq!(
             python_names("PROMETHEUS_BUILTINS = {", '}'),
             PROMETHEUS_BUILTINS
+        );
+        assert_eq!(
+            python_names("KUBE_STATE_METRICS = (", ')'),
+            KUBE_STATE_METRICS
         );
     }
 

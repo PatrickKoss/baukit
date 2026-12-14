@@ -4,6 +4,25 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-14
+
+### Security
+
+- `ClerkVerifier` refuses every token with a `client_id` claim with `WrongTokenType`, with or without `azp`. Before, a Clerk OAuth access token without `azp` counted as a full session when `allow_missing_authorized_party()` was set, whatever its `scope`. A product that sends OAuth access tokens to its API verifies them with `ClerkOAuthVerifier` or `ClerkMcpVerifier`. A product whose Clerk session token template adds a `client_id` claim must rename that claim.
+- `ClerkVerifier` also refuses a token with the header `typ: at+jwt` or `application/at+jwt`, which Clerk documents for OAuth access tokens, and a machine-to-machine token, whose subject starts with `mch_`. Both answer `WrongTokenType`. Before, a machine token without `azp` counted as a user session when `allow_missing_authorized_party()` was set.
+- Breaking: `ClerkVerifier` and `WorkOsVerifier` refuse a token that carries an `aud` claim with `WrongAudience` unless `with_audiences` names one of its audiences. Default session tokens have no `aud` and keep working. Before, a token from a JWT template made for another service passed as a session. If your Clerk or WorkOS token template writes `aud`, call `with_audiences` at the bump. See `docs/migrations/session-token-audience.md`.
+
+### Changed
+
+- The `503` for an unavailable identity verification has `x-baukit-unavailable-scope: service`, because it stops every signed-in route. The answers of the browser-session routes do not.
+- Behavior change: at most half of the pool's `max_connections` browser-session refreshes run at the same time in each process, because a refresh holds a connection while it waits for the IdP. Before, a slow IdP could take every connection. A refresh that gets no turn within a second answers `503 unavailable` with `Retry-After: 1` and keeps the session. Set another limit below `max_connections` with `BrowserSessionConfig::with_max_concurrent_refreshes`.
+- `OidcConfig::requiring_access_token_type()` compares the `application/` prefix of `typ` without case, like the rest of it.
+- Behavior change: a logout with a replaced session cookie revokes the whole session and its refresh token at the IdP. It still answers `204` and clears the cookie. Before, it ended nothing once a newer cookie was used or 5 minutes had passed, so a user whose session was taken over could not end it. A refresh with the same old cookie already ended the session.
+- Fix: a refresh keeps the session while the new ID token cannot be verified, because the key set is unreachable or does not list the signing key yet. It stores the new refresh token, keeps the previous ID token for the end-session URL and logs a warning. Before, the new refresh token got lost and the next refresh ended the session. An ID token with a bad signature or another subject still fails.
+- Fix: when the IdP refuses the refresh token while an old cookie recovers a lost response, the backend revokes the session, clears the cookie and answers `401 session_expired`, as any other refused refresh does. Before, it answered `400` and kept the dead session.
+- Fix: an access token served to an old cookie reports an expiry of at most 5 minutes after the cookie was replaced. Before, a browser that missed the new cookie and got a longer access token refreshed too late and was signed out.
+- Fix: `purge_inactive_api_tokens` deletes at most `limit` tokens. PostgreSQL could run the limited `SELECT` inside `IN (...)` once per row, and one batch then deleted every inactive token.
+
 ## [0.46.0] - 2026-12-14
 
 - Fix: lost refresh responses in a row no longer end the session. Until a newer cookie is used, the old one keeps working for 5 minutes after it was replaced. Before, the second recovery revoked the family as reuse. A copied old cookie can refresh for as long, where its second use more than 10 seconds later used to revoke the family.

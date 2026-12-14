@@ -1,7 +1,14 @@
 import { isRecord } from '@baukit/type-guards';
 
-import type { FetchPort, NativeOidcConfig, OidcProviderMetadata, OidcSession } from './index.js';
+import type {
+  AuthorizationResult,
+  FetchPort,
+  NativeOidcConfig,
+  OidcProviderMetadata,
+  OidcSession,
+} from './index.js';
 import { OidcError } from './oidc-errors.js';
+import { withProviderDeadline } from './provider-deadline.js';
 
 export interface NormalizedConfig {
   readonly issuer: string;
@@ -48,13 +55,24 @@ export function normalizeIssuer(issuer: string): string {
   return url.toString().replace(/\/+$/u, '');
 }
 
-export async function discoverProvider(
+export function discoverProvider(
   issuer: string,
   fetchImplementation: FetchPort,
 ): Promise<OidcProviderMetadata> {
+  return withProviderDeadline(
+    (signal) => requestProviderMetadata(issuer, fetchImplementation, signal),
+    () => new OidcError('discovery_failed'),
+  );
+}
+
+async function requestProviderMetadata(
+  issuer: string,
+  fetchImplementation: FetchPort,
+  signal: AbortSignal,
+): Promise<OidcProviderMetadata> {
   let response: Response;
   try {
-    response = await fetchImplementation(`${issuer}/.well-known/openid-configuration`);
+    response = await fetchImplementation(`${issuer}/.well-known/openid-configuration`, { signal });
   } catch {
     throw new OidcError('discovery_failed');
   }
@@ -84,15 +102,28 @@ export async function discoverProvider(
   });
 }
 
-export async function fetchSubject(
+export function fetchSubject(
   endpoint: string,
   accessToken: string,
   fetchImplementation: FetchPort,
+): Promise<string> {
+  return withProviderDeadline(
+    (signal) => requestSubject(endpoint, accessToken, fetchImplementation, signal),
+    () => new OidcError('userinfo_failed'),
+  );
+}
+
+async function requestSubject(
+  endpoint: string,
+  accessToken: string,
+  fetchImplementation: FetchPort,
+  signal: AbortSignal,
 ): Promise<string> {
   let response: Response;
   try {
     response = await fetchImplementation(endpoint, {
       headers: { authorization: `Bearer ${accessToken}` },
+      signal,
     });
   } catch {
     throw new OidcError('userinfo_failed');
@@ -325,5 +356,19 @@ export function isProviderMetadata(value: unknown): value is RawProviderMetadata
     return true;
   } catch {
     return false;
+  }
+}
+
+export function assertAuthorizationSucceeded(
+  result: AuthorizationResult,
+): asserts result is Extract<AuthorizationResult, { readonly type: 'success' }> {
+  if (result.type !== 'success' || result.code.length === 0) {
+    throw new OidcError('authorization_failed');
+  }
+  if (result.state.length === 0 || result.state !== result.expectedState) {
+    throw new OidcError('callback_state_mismatch');
+  }
+  if (result.codeVerifier.length === 0) {
+    throw new OidcError('pkce_verifier_missing');
   }
 }

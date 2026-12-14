@@ -90,6 +90,12 @@ impl InvalidCredential {
     }
 }
 
+const OAUTH_ACCESS_TOKEN: &str = "oauth access token";
+const AT_JWT_ACCESS_TOKEN: &str = "at+jwt access token";
+const ACCESS_TOKEN_TYPE: &str = "at+jwt";
+const OAUTH_CLIENT_ID: &str = "auth-negative-oauth-client";
+const OAUTH_SCOPE: &str = "profile";
+
 /// Operations a secured route answered with something other than 401.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AuthNegativeError {
@@ -125,6 +131,7 @@ pub struct AuthNegativeReport {
     pub excluded: Vec<RouteExclusion>,
     /// Unsecured operations declared public, with their reasons.
     pub public: Vec<RouteExclusion>,
+    credentials: usize,
 }
 
 impl fmt::Display for AuthNegativeReport {
@@ -132,7 +139,7 @@ impl fmt::Display for AuthNegativeReport {
         writeln!(
             formatter,
             "auth negative suite rejected {} invalid credential(s) on {} operation(s)",
-            InvalidCredential::ALL.len(),
+            self.credentials,
             self.probed.len()
         )?;
         for exclusion in &self.excluded {
@@ -153,21 +160,57 @@ impl fmt::Display for AuthNegativeReport {
 /// The issuer and audience the product trusts, plus explicit exclusions.
 pub struct AuthNegativeCase<'a> {
     issuer: &'a MockOidcServer,
-    audience: String,
+    audience: Option<String>,
+    claims: Vec<(String, Value)>,
     exclusions: Vec<RouteExclusion>,
     public: Vec<RouteExclusion>,
+    sessions_only: bool,
 }
 
 impl<'a> AuthNegativeCase<'a> {
     /// Mints tokens from `issuer`. `audience` is the one the product accepts.
     #[must_use]
     pub fn new(issuer: &'a MockOidcServer, audience: impl Into<String>) -> Self {
+        Self::with_audience(issuer, Some(audience.into()))
+    }
+
+    /// Mints tokens without `aud` from `issuer`, as Clerk and WorkOS do for sessions. The
+    /// [`InvalidCredential::OtherAudience`] token still names a foreign audience.
+    ///
+    /// Add the claim that the verifier needs with [`Self::claim`].
+    #[must_use]
+    pub fn without_audience(issuer: &'a MockOidcServer) -> Self {
+        Self::with_audience(issuer, None)
+    }
+
+    fn with_audience(issuer: &'a MockOidcServer, audience: Option<String>) -> Self {
         Self {
             issuer,
-            audience: audience.into(),
+            audience,
+            claims: Vec::new(),
             exclusions: Vec::new(),
             public: Vec::new(),
+            sessions_only: false,
         }
+    }
+
+    /// Adds a custom claim to every token, such as `azp` for `ClerkVerifier` or `client_id`
+    /// for `WorkOsVerifier`. The suite sets `sub`, `iss`, `aud`, `exp` and `nbf` itself.
+    #[must_use]
+    pub fn claim(mut self, name: impl Into<String>, value: impl Into<Value>) -> Self {
+        self.claims.push((name.into(), value.into()));
+        self
+    }
+
+    /// Also sends two OAuth access tokens of the issuer: the valid token plus `client_id` and
+    /// `scope`, and the valid token with the header `typ: at+jwt`.
+    ///
+    /// For a product whose verifier accepts only session tokens, such as `ClerkVerifier`. OIDC
+    /// and WorkOS access tokens may look like this, so leave it out there.
+    #[must_use]
+    pub fn sessions_only(mut self) -> Self {
+        self.sessions_only = true;
+        self
     }
 
     /// Leaves the secured operation `method path` out of the suite. The reason is printed on every run.
@@ -264,6 +307,7 @@ pub async fn check_auth_negative_suite(
         probed,
         excluded: case.exclusions.clone(),
         public: case.public.clone(),
+        credentials: tokens.invalid.len(),
     })
 }
 
@@ -301,8 +345,24 @@ fn is_secured(document: &Value, operation: &Operation) -> bool {
     })
 }
 
+struct InvalidRequest {
+    name: &'static str,
+    needs_challenge: bool,
+    authorization: Vec<String>,
+}
+
+impl From<(InvalidCredential, Vec<String>)> for InvalidRequest {
+    fn from((credential, authorization): (InvalidCredential, Vec<String>)) -> Self {
+        Self {
+            name: credential.name(),
+            needs_challenge: credential == InvalidCredential::Missing,
+            authorization,
+        }
+    }
+}
+
 struct Credentials {
-    invalid: Vec<(InvalidCredential, Vec<String>)>,
+    invalid: Vec<InvalidRequest>,
     valid: Vec<String>,
 }
 
@@ -327,26 +387,23 @@ async fn probe(
             return;
         }
     };
-    for (credential, authorization) in &credentials.invalid {
-        let request = fixtures.request(operation, &uri, authorization);
+    for invalid in &credentials.invalid {
+        let request = fixtures.request(operation, &uri, &invalid.authorization);
         match target.send(request).await {
             Ok(response) if response.status != UNAUTHORIZED => violations.push(format!(
                 "{label}: {} got status {}, expected 401",
-                credential.name(),
-                response.status
+                invalid.name, response.status
             )),
-            Ok(response)
-                if *credential == InvalidCredential::Missing && !response.www_authenticate =>
-            {
+            Ok(response) if invalid.needs_challenge && !response.www_authenticate => {
                 violations.push(format!(
                     "{label}: {} got 401 without WWW-Authenticate",
-                    credential.name()
+                    invalid.name
                 ));
             }
             Ok(_) => {}
             Err(message) => violations.push(format!(
                 "{label}: {} request failed: {message}",
-                credential.name()
+                invalid.name
             )),
         }
     }
@@ -360,11 +417,19 @@ async fn probe(
     }
 }
 
+fn valid_claims(case: &AuthNegativeCase<'_>) -> Result<JwtClaims, String> {
+    let mut claims = case
+        .issuer
+        .claims("auth-negative-subject", "", TOKEN_LIFETIME)
+        .map_err(|error| format!("could not build claims: {error}"))?;
+    claims.aud.clone_from(&case.audience);
+    claims.extra.extend(case.claims.iter().cloned());
+    Ok(claims)
+}
+
 async fn credentials(case: &AuthNegativeCase<'_>) -> Result<Credentials, String> {
     let issuer = case.issuer;
-    let valid = issuer
-        .claims("auth-negative-subject", &case.audience, TOKEN_LIFETIME)
-        .map_err(|error| format!("could not build claims: {error}"))?;
+    let valid = valid_claims(case)?;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|error| error.to_string())?
@@ -422,10 +487,40 @@ async fn credentials(case: &AuthNegativeCase<'_>) -> Result<Credentials, String>
             vec![MALFORMED_AUTHORIZATION.to_owned()],
         ),
     ];
+    let mut invalid: Vec<InvalidRequest> = invalid.into_iter().map(Into::into).collect();
+    if case.sessions_only {
+        invalid.extend(oauth_access_tokens(issuer, &valid)?);
+    }
     Ok(Credentials {
         invalid,
         valid: bearer(&valid_token),
     })
+}
+
+fn oauth_access_tokens(
+    issuer: &MockOidcServer,
+    valid: &JwtClaims,
+) -> Result<[InvalidRequest; 2], String> {
+    let claims = valid
+        .clone()
+        .claim("client_id", OAUTH_CLIENT_ID)
+        .claim("scope", OAUTH_SCOPE);
+    let with_client_id = issuer.mint(&claims).map_err(|error| error.to_string())?;
+    let with_type = issuer
+        .mint_with_type(valid, ACCESS_TOKEN_TYPE)
+        .map_err(|error| error.to_string())?;
+    Ok([
+        InvalidRequest {
+            name: OAUTH_ACCESS_TOKEN,
+            needs_challenge: false,
+            authorization: bearer(&with_client_id),
+        },
+        InvalidRequest {
+            name: AT_JWT_ACCESS_TOKEN,
+            needs_challenge: false,
+            authorization: bearer(&with_type),
+        },
+    ])
 }
 
 fn unknown_key_token(issuer: &MockOidcServer, claims: &JwtClaims) -> Result<String, String> {

@@ -1,9 +1,20 @@
-import { buildVariantFrom, withBuildVariant } from '@baukit/api-runtime/build-variant';
+import {
+  buildVariantFrom,
+  isolateVariantEnvironment,
+  withBuildVariant,
+} from '@baukit/api-runtime/build-variant';
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 
 import packageJson from './package.json';
 import privacyManifest from './privacy-manifest.json';
-import { LAB_REALM, MOBILE_OIDC_CLIENT_ID, PRODUCT_NAME } from './src/product.ts';
+import {
+  LAB_REALM,
+  MOBILE_OIDC_CLIENT_ID,
+  PRODUCT_NAME,
+  VARIANT_PUBLIC_INPUTS,
+} from './src/product.ts';
+
+isolateVariantEnvironment(process.env, { publicInputs: VARIANT_PUBLIC_INPUTS });
 
 const configuredApiUrl: unknown = process.env['EXPO_PUBLIC_API_URL'];
 const isQaBuild = process.env['BAUKIT_QA_BUILD'] === '1';

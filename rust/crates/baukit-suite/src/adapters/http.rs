@@ -6,11 +6,11 @@ use crate::services::{AuthorizationDeny, AuthorizationRequest, SignedHeaders, Su
 use axum::{
     Json,
     body::Bytes,
-    extract::{DefaultBodyLimit, Query, State, rejection::BytesRejection},
+    extract::{DefaultBodyLimit, State, rejection::BytesRejection},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use baukit_http::ApiPath;
+use baukit_http::{ApiPath, Query};
 use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;

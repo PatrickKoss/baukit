@@ -79,6 +79,8 @@ Before claiming native accessibility, follow the VoiceOver and TalkBack release 
 
 A variant cannot be combined with `BAUKIT_QA_BUILD=1`.
 
+A variant takes its settings from the shell only. It ignores `.env` files, as if `EXPO_NO_DOTENV=1` were set, and drops every `EXPO_PUBLIC_*` variable except `EXPO_PUBLIC_API_URL`, the two `EXPO_PUBLIC_LAB_OIDC_*` overrides and the names in `VARIANT_PUBLIC_INPUTS` in `src/product.ts`. Add a name there when your app reads its own variable. The build fails when an env file sets `APP_VARIANT`. Plain builds and `pnpm start` read `.env` as before.
+
 ## Purchases
 
 `src/purchases.ts` builds one `PurchaseFlow` from `@baukit/purchases-core`. With `EXPO_PUBLIC_REVENUECAT_IOS_API_KEY` or `EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY` set it uses RevenueCat. Without them it uses the no-op port and the app behaves as before. `AppShell` provides the flow and resets it on sign-out. Call `purchaseFlow().identify(suiteSubject)` after sign-in and replace the standalone entitlement backend when the product joins the suite. The `@baukit/purchases-core` README has the full order.
@@ -106,6 +108,8 @@ make qa-ios-down
 Android setup supports Linux and Intel or Apple silicon macOS. It installs Android API 36 command-line tools, chooses the host's emulator architecture, and creates the persistent `{{ context.app_name }}-qa` AVD. Android needs Maestro for the `e2e-*` targets. The first build downloads dependencies and takes longer than later runs.
 
 `make qa-ios-setup` checks the Mac and prints every missing item with the command that installs it: Xcode with an iOS Simulator runtime, bash 5, CocoaPods, Node.js with Corepack, Java, Maestro, free disk space and, for a product with a backend, Rust and a running Docker. Xcode 27 needs macOS 26.6 or newer. macOS ships bash 3.2, so install bash with Homebrew. `bash mobile/scripts/qa/install-maestro.sh` installs the pinned Maestro version after checking its checksum. The check passes before the target creates the `{{ context.app_name }}-qa` Simulator, the newest numbered iPhone that the newest iOS runtime supports.
+
+Before the first flow, `e2e-android` opens the keyboard once on every emulator, in the settings search. Its first start takes seconds on a busy host, and Android then delivers typed characters twice. The run fails when the keyboard is not open after 120 seconds. `BAUKIT_QA_KEYBOARD_TIMEOUT_SECONDS` changes the limit, and `qa_warm_keyboard` in `scripts/qa/local.sh` replaces the step.
 
 After the flows, `e2e-ios` also fails when the app crashed during the run, even if every flow passed. It waits 45 seconds for macOS to write the crash report. `BAUKIT_QA_IOS_CRASH_REPORT_SECONDS` changes that.
 

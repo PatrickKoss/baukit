@@ -21,6 +21,7 @@ mod clock;
 mod future_size;
 mod late_claim;
 mod lifecycle;
+mod recurring;
 mod reliability;
 mod stop_worker;
 
@@ -679,7 +680,12 @@ impl JobStore for FakeStore {
         &'a self,
         _job_types: &'a [&'a str],
     ) -> impl Future<Output = Result<QueueDepth, StoreError>> + Send {
-        Box::pin(async { Ok(QueueDepth::default()) })
+        Box::pin(async {
+            Ok(QueueDepth {
+                pending: u64::try_from(self.remaining()).unwrap_or(u64::MAX),
+                ..QueueDepth::default()
+            })
+        })
     }
 
     fn ready(&self) -> impl Future<Output = Result<(), StoreError>> + Send {

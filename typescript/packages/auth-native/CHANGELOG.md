@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+## 0.47.0
+
+- Fix: `ClerkNativeClient` drops a token that arrives after a sign-out, an erasure or a new sign-in. Before, the
+  late token brought the session back. `accessToken` returns `undefined` to the caller that waited for it.
+- Fix: `NativeOidcClient` stays signed out when `clearSession` runs while the stored session loads.
+- Fix: `NativeOidcClient` runs its secure storage calls one at a time, in order. Before, a refresh whose write
+  finished after a sign-out stored the session again, and the next app start restored it.
+- Fix: `NativeOidcClient` and the WorkOS client give up on a discovery, token or userinfo request after 15
+  seconds. Before, a connection that hung blocked every later `accessToken` call until the app restarted. A
+  refresh that times out fails as retryable and keeps the session. `NativeTokenProtocol.exchange` gets an
+  optional `AbortSignal` as third argument.
+- `PushRegistration.signOff(api)` removes the device after its session ended without `unregister`, for example
+  when the provider rejected the refresh. It sends the token and the install secret to the server's sign-off
+  route, which takes no access token. A failed request keeps the stored token for the next call. Products with
+  push call it from `subscribeSessionExpired` and at each start that finds no session.
+- `PushRegistration.unregister` keeps the stored token when its request fails, so `signOff` removes the device
+  after an offline sign-out. Before, it forgot the token and the old account's notifications kept coming.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.47.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.47.0
+  - @baukit/type-guards@0.47.0
+
 ## 0.46.0
 
 - `@baukit/auth-native/account` binds work to one account. `createAccountSession` returns a token only while

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-14
+
+- Fix: the purge of expired export parts keeps its batch size. PostgreSQL could run the limited `SELECT` inside `IN (...)` once per row, and one batch then deleted every expired part.
+
 ## [0.46.0] - 2026-12-14
 
 - A failed query logs the database error as `data subject storage failed` at `warn`, and a failed job query as `data subject job storage failed`. The cause was dropped before. The text has the SQLSTATE and the constraint, never a value of a row.

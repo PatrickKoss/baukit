@@ -45,6 +45,7 @@ from pathlib import Path
 
 import gate_counts
 from gate_counts import COUNTS_DIRECTORY, COUNTS_VARIABLE, CountError, Record, parse_record
+from gate_disk import required_floor_gb
 from gate_remote_host import EVENT_PREFIX, NO_STORE_SUFFIX, REF_ROOT
 from gate_results import (
     Git,
@@ -72,7 +73,21 @@ READY_TIMEOUT_SECONDS = 60
 END_TIMEOUT_SECONDS = 120
 RUN_ID_LENGTH = 12
 STEP_KEYS = frozenset({"memory-gib", "shards", "prepare", "environment"})
-HOST_KEYS = frozenset({"name", "ssh", "directory", "lock", "path", "environment"})
+HOST_KEYS = frozenset(
+    {
+        "name",
+        "ssh",
+        "directory",
+        "lock",
+        "slots",
+        "path",
+        "environment",
+        "slice",
+        "reserve-gib",
+    }
+)
+DEFAULT_SLICE = "agents.slice"
+SAFE_SLICE = re.compile(r"[A-Za-z0-9_]+(-[A-Za-z0-9_]+)*\.slice")
 # These need an emulator or this host's Docker images, or they leave files that later steps read.
 LOCAL_STEPS = frozenset(
     {
@@ -109,6 +124,7 @@ SSH_OPTIONS = (
     "ServerAliveInterval=15",
     "ServerAliveCountMax=4",
 )
+SETTING_PREFIX = "BAUKIT_"
 RUNNER_PREFIX = "BAUKIT_GATE_"
 # The gate's own variables that say what a step has to check.
 SCOPE_VARIABLES = (
@@ -122,7 +138,7 @@ RUSTC_WRAPPER_COMMAND = (
     'if [ -z "${RUSTC_WRAPPER:-}" ]; then echo none; else '
     'echo "$(basename "$RUSTC_WRAPPER") $("$RUSTC_WRAPPER" --version)"; fi'
 )
-PROGRAM_FILES = ("gate_remote_host.py",)
+PROGRAM_FILES = ("gate_remote_host.py", "gate_disk.py")
 
 
 class RemoteError(Exception):
@@ -144,14 +160,20 @@ class Host:
     ssh: str
     directory: str = DEFAULT_DIRECTORY
     lock: str = ""
+    slots: tuple[str, ...] = ()
     path: tuple[str, ...] = ()
     environment: dict[str, str] = field(default_factory=dict, hash=False)
+    slice: str = DEFAULT_SLICE
+    reserve_gib: int = 0
 
     def request(self) -> dict:
         return {
             "lock": self.lock,
+            "slots": list(self.slots),
             "path": list(self.path),
             "environment": self.environment,
+            "slice": self.slice,
+            "reserve_gib": self.reserve_gib,
         }
 
 
@@ -164,6 +186,16 @@ class Run:
     refs: dict[str, str]
 
 
+def earlier_steps(step: str, after: Mapping[str, tuple[str, ...]]) -> list[str]:
+    """Every step that has to end before this one starts, in an order that works."""
+    found: list[str] = []
+    for earlier in after.get(step, ()):
+        found.extend(
+            name for name in [*earlier_steps(earlier, after), earlier] if name not in found
+        )
+    return found
+
+
 @dataclass(frozen=True)
 class GateFacts:
     """What this gate run knows and a host needs. `after` maps each step to those it runs after."""
@@ -173,21 +205,13 @@ class GateFacts:
     after: Mapping[str, tuple[str, ...]]
     workers: dict[str, int | None]
     worker_memory_mb: int
+    manifest: dict
 
     def steps_for(self, step: RemoteStep) -> list[str]:
         """The steps a host runs for this one, which comes last."""
         if step.prepare is not None:
             return [*step.prepare, step.name]
-        found: list[str] = []
-
-        def visit(name: str) -> None:
-            for earlier in self.after.get(name, ()):
-                visit(earlier)
-            if name not in found:
-                found.append(name)
-
-        visit(step.name)
-        return found
+        return [*earlier_steps(step.name, self.after), step.name]
 
 
 @dataclass(frozen=True)
@@ -223,16 +247,35 @@ def environment_error(key: str, table: dict) -> str | None:
     return None
 
 
-def prepare_error(key: str, table: dict, steps: Collection[str]) -> str | None:
-    prepare = table.get("prepare", [])
-    if not isinstance(prepare, list) or not all(isinstance(step, str) for step in prepare):
-        return f"gate: {key}.prepare must be a list of step names"
-    if unknown := sorted(set(prepare) - set(steps)):
-        return f"gate: {key}.prepare names unknown steps: {', '.join(unknown)}"
+def stale_files_error(
+    key: str, step: str, prepare: list[str], after: Mapping[str, tuple[str, ...]]
+) -> str | None:
+    """The kept checkout still holds the files of an earlier commit, so a step that reads the files
+    of another one needs it to run there first."""
+    for position, name in enumerate([*prepare, step]):
+        needed = [earlier for earlier in earlier_steps(name, after) if earlier in LOCAL_STEPS]
+        if missing := [earlier for earlier in needed if earlier not in prepare[:position]]:
+            return (
+                f"gate: {key}.prepare must run {', '.join(missing)} before {name}, which reads "
+                "its files; otherwise it finds those of an earlier commit"
+            )
     return None
 
 
-def step_error(name: str, table: object, steps: Collection[str]) -> str | None:
+def prepare_error(
+    step: str, key: str, table: dict, after: Mapping[str, tuple[str, ...]]
+) -> str | None:
+    if "prepare" not in table:
+        return None
+    prepare = table["prepare"]
+    if not isinstance(prepare, list) or not all(isinstance(step, str) for step in prepare):
+        return f"gate: {key}.prepare must be a list of step names"
+    if unknown := sorted(set(prepare) - set(after)):
+        return f"gate: {key}.prepare names unknown steps: {', '.join(unknown)}"
+    return stale_files_error(key, step, prepare, after)
+
+
+def step_error(name: str, table: object, after: Mapping[str, tuple[str, ...]]) -> str | None:
     key = f"gate.remote.{name}"
     if not isinstance(table, dict):
         return f"gate: {key} must be a table"
@@ -242,23 +285,23 @@ def step_error(name: str, table: object, steps: Collection[str]) -> str | None:
         return f"gate: {key}.memory-gib must be a positive integer, the step's memory limit"
     if not positive(table.get("shards", 1)):
         return f"gate: {key}.shards must be a positive integer"
-    return environment_error(key, table) or prepare_error(key, table, steps)
+    return environment_error(key, table) or prepare_error(name, key, table, after)
 
 
 def remote_error(
-    settings: Mapping, steps: Collection[str], light_steps: Collection[str]
+    settings: Mapping, after: Mapping[str, tuple[str, ...]], light_steps: Collection[str]
 ) -> str | None:
-    """Why `[gate.remote]` is wrong."""
+    """Why `[gate.remote]` is wrong. `after` maps each step to those it runs after."""
     table = remote_table(settings)
     if not isinstance(table, dict):
         return "gate: gate.remote must be a table of step names"
-    if unknown := sorted(set(table) - set(steps)):
+    if unknown := sorted(set(table) - set(after)):
         return f"gate: gate.remote names unknown steps: {', '.join(unknown)}"
     if local := sorted(set(table) & LOCAL_STEPS):
         return f"gate: gate.remote names steps that this host needs itself: {', '.join(local)}"
     if light := sorted(set(table) & set(light_steps)):
         return f"gate: gate.remote names light steps, which never leave: {', '.join(light)}"
-    errors = (step_error(name, entry, steps) for name, entry in table.items())
+    errors = (step_error(name, entry, after) for name, entry in table.items())
     return next(filter(None, errors), None)
 
 
@@ -291,13 +334,33 @@ def parse_host(entry: dict) -> Host:
         raise RemoteError(f"a host needs an ssh destination of letters, digits and _.@-: {ssh!r}")
     if not SAFE_DIRECTORY.fullmatch(directory) or ".." in directory.split("/"):
         raise RemoteError(f"directory of {ssh} must be a plain path below its home: {directory!r}")
+    slots = entry.get("slots", [])
+    if not isinstance(slots, list) or not all(
+        isinstance(slot, str) and slot.startswith(("/", "~/")) for slot in slots
+    ):
+        raise RemoteError(f"slots of {ssh} must be a list of absolute paths")
+    slice_name = entry.get("slice", DEFAULT_SLICE)
+    if not isinstance(slice_name, str) or not SAFE_SLICE.fullmatch(slice_name):
+        raise RemoteError(f"slice of {ssh} must be a plain name ending in .slice: {slice_name!r}")
+    reserve = entry.get("reserve-gib", 0)
+    if not isinstance(reserve, int) or isinstance(reserve, bool) or reserve < 0:
+        raise RemoteError(f"reserve-gib of {ssh} must be an integer of 0 or more")
+    variables = {str(name): str(value) for name, value in entry.get("environment", {}).items()}
+    if unkeyed := sorted(name for name in variables if name.startswith(SETTING_PREFIX)):
+        raise RemoteError(
+            f"environment of {ssh} sets {', '.join(unkeyed)}, which can change what a step checks "
+            "without a trace in the result cache; name it in gate.remote.STEP.environment"
+        )
     return Host(
         str(entry.get("name", ssh)),
         ssh,
         directory,
         str(entry.get("lock", "")),
+        tuple(slots),
         tuple(map(str, entry.get("path", []))),
-        {str(name): str(value) for name, value in dict(entry.get("environment", {})).items()},
+        variables,
+        slice_name,
+        reserve,
     )
 
 
@@ -337,7 +400,7 @@ def last_line(text: str) -> str:
 
 
 def program_archive() -> bytes:
-    """The host program and the module it imports, as a tar file."""
+    """The host program and the modules it imports, as a tar file."""
     runner = sys.modules[run_process.__module__].__file__ or ""
     paths = [*(Path(__file__).with_name(name) for name in PROGRAM_FILES), Path(runner)]
     archive = io.BytesIO()
@@ -468,6 +531,8 @@ def write_request(
             "script": list(gate.script),
             "steps": steps,
             "memory_gib": settings.memory_gib,
+            # BAUKIT_GATE_DISK_FLOOR_GB is about this host, so it does not go along.
+            "disk_floor_gb": required_floor_gb(gate.manifest, steps, {}),
             "worker_memory_mb": gate.worker_memory_mb,
             "workers": gate.workers,
             "environment": {
@@ -565,11 +630,21 @@ class Connection:
             self.process.wait(END_TIMEOUT_SECONDS)
         except subprocess.TimeoutExpired:
             self.process.kill()
+            self.process.wait()
+
+    def next_event(self) -> dict | None:
+        """The next event, or None once the host program ended. After the last step it only has to
+        clean up, so a host that then stays silent is cut off."""
+        try:
+            return self.events.get(timeout=None if self.end is None else END_TIMEOUT_SECONDS)
+        except queue.Empty:
+            self.process.kill()
+            return None
 
     def failure(self) -> str | None:
         """Waits for the end of the run. None when every step passed there."""
         error = None
-        while (event := self.events.get()) is not None:
+        while (event := self.next_event()) is not None:
             if event["event"] == "step":
                 self.write(f"==> {event['name']} on {self.host.name}\n".encode())
             elif event["event"] == "end":
@@ -658,7 +733,7 @@ def watched(connections: list[Connection], silence: float, parent: int) -> None:
 
 
 def host_from(entry: dict) -> Host:
-    return Host(**{**entry, "path": tuple(entry["path"])})
+    return Host(**{**entry, "path": tuple(entry["path"]), "slots": tuple(entry["slots"])})
 
 
 def run_request(path: Path, parent: int) -> int:

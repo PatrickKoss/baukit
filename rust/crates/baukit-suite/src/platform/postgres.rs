@@ -9,8 +9,8 @@ use sqlx::{PgConnection, PgPool};
 pub const PLATFORM_MIGRATION_SQL: &str = include_str!("../../migrations/004_platform.sql");
 
 const RECEIPT_HASH_SQL: &str = "SELECT body_hash FROM platform_inbound_receipts WHERE event_id=$1";
-const PURGE_SQL: &str = "DELETE FROM platform_inbound_receipts WHERE event_id IN (SELECT event_id FROM platform_inbound_receipts WHERE received_at < $1 ORDER BY received_at,event_id LIMIT $2 FOR UPDATE SKIP LOCKED)";
-const PURGE_RETURNING_SQL: &str = "DELETE FROM platform_inbound_receipts WHERE event_id IN (SELECT event_id FROM platform_inbound_receipts WHERE received_at < $1 ORDER BY received_at,event_id LIMIT $2 FOR UPDATE SKIP LOCKED) RETURNING event_id";
+const PURGE_SQL: &str = "WITH batch AS MATERIALIZED (SELECT event_id FROM platform_inbound_receipts WHERE received_at < $1 ORDER BY received_at,event_id LIMIT $2 FOR UPDATE SKIP LOCKED) DELETE FROM platform_inbound_receipts WHERE event_id IN (SELECT event_id FROM batch)";
+const PURGE_RETURNING_SQL: &str = "WITH batch AS MATERIALIZED (SELECT event_id FROM platform_inbound_receipts WHERE received_at < $1 ORDER BY received_at,event_id LIMIT $2 FOR UPDATE SKIP LOCKED) DELETE FROM platform_inbound_receipts WHERE event_id IN (SELECT event_id FROM batch) RETURNING event_id";
 
 /// The sender may redeliver an event for up to 30 days.
 const RECEIPT_RETENTION: jiff::SignedDuration = jiff::SignedDuration::from_hours(30 * 24);

@@ -23,10 +23,12 @@ use baukit_egress::EgressError;
 use baukit_http::HttpOptions;
 use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
-use tokio::sync::{Mutex, OwnedMutexGuard};
+use tokio::sync::{Mutex, OwnedMutexGuard, OwnedSemaphorePermit, Semaphore};
 use tower::ServiceExt as _;
 use uuid::Uuid;
 use zeroize::Zeroizing;
+
+use crate::VerificationError;
 
 use super::{
     AUTH_SESSION_ID_LIMIT, AUTH_SESSION_IP_LIMIT, BROWSER_SESSION_HEADER, BrowserSessionConfig,
@@ -38,6 +40,7 @@ use super::{
         self, GRACE_ACCESS_TOKEN_FIELD, REFRESH_TOKEN_FIELD, SealedTokens, SessionCredential,
     },
     idp::{IdTokenVerifier, IdentityProvider, IdpError, TokenSet},
+    refresh_limit::RefreshLimit,
     ring_tests::{memory_keys, opened},
     router,
     service::Clock,
@@ -53,11 +56,19 @@ const REDIRECT_URI: &str = "http://localhost:5173/auth/callback";
 const SUBJECT: &str = "alice";
 const ACCESS_LIFETIME: Duration = Duration::from_secs(300);
 
+/// The default `database.max_connections` of `baukit-config`.
+const CONNECTIONS: u32 = 10;
+
 struct MemoryStore {
     rows: Arc<Mutex<BTreeMap<Uuid, SessionRow>>>,
     failing_commits: Arc<AtomicUsize>,
+    connections: Arc<Semaphore>,
     ring: MemoryKeyRingStore,
     keys: ManagedKeys<MemoryKeyRingStore>,
+}
+
+fn connection_pool() -> Arc<Semaphore> {
+    Arc::new(Semaphore::new(CONNECTIONS as usize))
 }
 
 impl MemoryStore {
@@ -66,6 +77,7 @@ impl MemoryStore {
         Ok(Self {
             rows: Arc::default(),
             failing_commits: Arc::default(),
+            connections: connection_pool(),
             ring,
             keys,
         })
@@ -81,6 +93,7 @@ struct MemoryTransaction {
     working: BTreeMap<Uuid, SessionRow>,
     failing_commits: Arc<AtomicUsize>,
     data_keys: Vec<i32>,
+    _connection: OwnedSemaphorePermit,
 }
 
 impl SessionStore for MemoryStore {
@@ -91,7 +104,15 @@ impl SessionStore for MemoryStore {
         &self.keys
     }
 
+    fn connections(&self) -> u32 {
+        CONNECTIONS
+    }
+
     async fn begin(&self) -> Result<MemoryTransaction, sqlx::Error> {
+        let connection = Arc::clone(&self.connections)
+            .acquire_owned()
+            .await
+            .map_err(|_| sqlx::Error::PoolClosed)?;
         let guard = Arc::clone(&self.rows).lock_owned().await;
         let stored = self.ring.keys(self.keys.ring());
         let working = guard.clone();
@@ -100,6 +121,7 @@ impl SessionStore for MemoryStore {
             working,
             failing_commits: Arc::clone(&self.failing_commits),
             data_keys: stored.iter().map(|key| key.version).collect(),
+            _connection: connection,
         })
     }
 }
@@ -206,7 +228,12 @@ pub(super) struct FakeIdp {
     revocation_failure: Option<&'static str>,
     id_tokens: Option<IdTokenVerifier>,
     exchange_id_token: Option<String>,
+    refresh_id_token: Option<String>,
+    access_lifetime: Option<Duration>,
 }
+
+const UNREACHABLE_KEY_SET: &str = "unreachable key set";
+const UNPUBLISHED_KEY: &str = "unpublished key";
 
 impl FakeIdp {
     fn tokens(&self, serial: usize) -> TokenSet {
@@ -216,7 +243,7 @@ impl FakeIdp {
             .unwrap_or_else(|| format!("id:{SUBJECT}"));
         TokenSet {
             access_token: Zeroizing::new(format!("access-{serial}")),
-            expires_in: ACCESS_LIFETIME,
+            expires_in: self.access_lifetime.unwrap_or(ACCESS_LIFETIME),
             refresh_token: Some(Zeroizing::new(format!("refresh-{serial}"))),
             refresh_expires_in: None,
             id_token: Some(Zeroizing::new(id_token)),
@@ -265,7 +292,11 @@ impl IdentityProvider for FakeIdp {
             return Err(IdpError::InvalidGrant);
         }
         let serial = self.refreshes.fetch_add(1, Ordering::SeqCst) + 1;
-        Ok(self.tokens(serial))
+        let mut tokens = self.tokens(serial);
+        if let Some(id_token) = &self.refresh_id_token {
+            tokens.id_token = Some(Zeroizing::new(id_token.clone()));
+        }
+        Ok(tokens)
     }
 
     fn revoke(&self, refresh_token: &str) -> impl Future<Output = Result<(), IdpError>> + Send {
@@ -282,10 +313,14 @@ impl IdentityProvider for FakeIdp {
         if let Some(verifier) = &self.id_tokens {
             return verifier.subject(id_token).await;
         }
-        id_token
-            .strip_prefix("id:")
-            .map(str::to_owned)
-            .ok_or(IdpError::InvalidResponse("bad id token"))
+        match id_token {
+            UNREACHABLE_KEY_SET => Err(IdpError::KeysUnavailable(VerificationError::JwksTimeout)),
+            UNPUBLISHED_KEY => Err(IdpError::InvalidIdToken(VerificationError::UnknownKeyId)),
+            _ => id_token
+                .strip_prefix("id:")
+                .map(str::to_owned)
+                .ok_or(IdpError::InvalidResponse("bad id token")),
+        }
     }
 
     fn end_session_url(&self, id_token: Option<&str>) -> Option<String> {
@@ -427,7 +462,7 @@ fn http_options(origins: &[&str]) -> Result<HttpOptions, TestError> {
 }
 
 pub(super) struct Harness {
-    app: Router,
+    pub(super) app: Router,
     store: Arc<MemoryStore>,
     idp: Arc<FakeIdp>,
     pub(super) clock: Arc<FakeClock>,
@@ -471,7 +506,7 @@ pub(super) async fn harness(idp: FakeIdp) -> Result<Harness, TestError> {
     .await
 }
 
-fn request(
+pub(super) fn request(
     path: &str,
     cookie: Option<&str>,
     body: Option<&Value>,
@@ -521,7 +556,7 @@ async fn json(response: Response) -> Result<Value, TestError> {
     Ok(serde_json::from_slice(&bytes)?)
 }
 
-async fn send(app: &Router, request: Request<Body>) -> Result<Response, TestError> {
+pub(super) async fn send(app: &Router, request: Request<Body>) -> Result<Response, TestError> {
     Ok(app.clone().oneshot(request).await?)
 }
 
@@ -1145,18 +1180,21 @@ const CLIENT_ID: &str = "web";
 const ID_TOKEN_LIFETIME: Duration = Duration::from_secs(300);
 const EXPIRED_SECONDS_AGO: u64 = 3_600;
 
-async fn exchange_with_id_token(
-    server: &baukit_test::MockOidcServer,
-    id_token: String,
-) -> Result<(Response, Harness), TestError> {
-    let verifier = IdTokenVerifier::new(
+fn id_token_verifier(server: &baukit_test::MockOidcServer) -> Result<IdTokenVerifier, TestError> {
+    Ok(IdTokenVerifier::new(
         server.issuer(),
         CLIENT_ID,
         server.jwks_url(),
         Duration::from_secs(5),
-    )?;
+    )?)
+}
+
+async fn exchange_with_id_token(
+    server: &baukit_test::MockOidcServer,
+    id_token: String,
+) -> Result<(Response, Harness), TestError> {
     let harness = harness(FakeIdp {
-        id_tokens: Some(verifier),
+        id_tokens: Some(id_token_verifier(server)?),
         exchange_id_token: Some(id_token),
         ..FakeIdp::default()
     })
@@ -1206,6 +1244,39 @@ async fn exchange_rejects_unverifiable_id_tokens_without_a_session() -> TestResu
             "{case}"
         );
         assert!(harness.store.snapshot().await.is_empty(), "{case}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn refresh_keeps_the_session_while_the_signing_key_is_unknown() -> TestResult {
+    let server = baukit_test::MockOidcServer::start().await?;
+    let claims = server.claims(SUBJECT, CLIENT_ID, ID_TOKEN_LIFETIME)?;
+    let signed_in_with = server.mint(&claims)?;
+    for (refreshed_with, status) in [
+        (server.mint(&claims)?, StatusCode::OK),
+        (
+            server.mint_with_key_id(&claims, "unpublished")?,
+            StatusCode::OK,
+        ),
+        (
+            forge_signature(&server.mint(&claims)?)?,
+            StatusCode::BAD_GATEWAY,
+        ),
+        (
+            server.mint(&server.claims("another-user", CLIENT_ID, ID_TOKEN_LIFETIME)?)?,
+            StatusCode::BAD_GATEWAY,
+        ),
+    ] {
+        let harness = harness(FakeIdp {
+            id_tokens: Some(id_token_verifier(&server)?),
+            exchange_id_token: Some(signed_in_with.clone()),
+            refresh_id_token: Some(refreshed_with),
+            ..FakeIdp::default()
+        })
+        .await?;
+        let cookie = signed_in(&harness).await?;
+        assert_eq!(refreshed(&harness, &cookie).await?.status, status);
     }
     Ok(())
 }

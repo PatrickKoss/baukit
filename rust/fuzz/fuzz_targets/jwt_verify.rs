@@ -33,11 +33,12 @@ enum Profile {
     OidcAllowList,
     Clerk { allow_missing: bool },
     ClientBound,
+    ClerkOAuth,
     ScopeBound,
     IdToken,
 }
 
-const PROFILES: [Profile; 9] = [
+const PROFILES: [Profile; 10] = [
     Profile::Oidc,
     Profile::OidcTyped,
     Profile::OidcWithClient,
@@ -49,6 +50,7 @@ const PROFILES: [Profile; 9] = [
         allow_missing: true,
     },
     Profile::ClientBound,
+    Profile::ClerkOAuth,
     Profile::ScopeBound,
     Profile::IdToken,
 ];
@@ -70,6 +72,7 @@ fn config(profile: Profile) -> OidcConfig {
             OidcConfig::fuzz_clerk(ISSUER, &["https://app"], allow_missing).expect("clerk")
         }
         Profile::ClientBound => OidcConfig::fuzz_client_bound(ISSUER, "cli").expect("client bound"),
+        Profile::ClerkOAuth => OidcConfig::fuzz_clerk_oauth(ISSUER, "cli").expect("Clerk OAuth"),
         Profile::ScopeBound => {
             OidcConfig::fuzz_scope_bound(ISSUER, &["read"]).expect("scope bound")
         }
@@ -130,6 +133,7 @@ fn case(input: &mut Unstructured<'_>) -> ArbitraryResult<Case> {
             Some("JWT"),
             Some("at+jwt"),
             Some("application/at+jwt"),
+            Some("Application/AT+JWT"),
         ],
     )?;
     let kid = pick(input, &[Some(KID), Some(KID), Some("other"), None])?;
@@ -158,7 +162,13 @@ fn case(input: &mut Unstructured<'_>) -> ArbitraryResult<Case> {
         "sub",
         pick(
             input,
-            &[json!("user"), json!("user"), json!(""), Value::Null],
+            &[
+                json!("user"),
+                json!("user"),
+                json!("mch_1"),
+                json!(""),
+                Value::Null,
+            ],
         )?,
     );
     put(
@@ -199,6 +209,9 @@ fn case(input: &mut Unstructured<'_>) -> ArbitraryResult<Case> {
     );
     put("exp", time_claim(input)?.map_or(Value::Null, Value::from));
     put("nbf", time_claim(input)?.map_or(Value::Null, Value::from));
+    if input.ratio(1, 8)? {
+        claims.insert("client_id".to_owned(), Value::Null);
+    }
     Ok(Case {
         profile_index,
         typ,
@@ -248,7 +261,7 @@ fn client_id_rule(value: Option<&Value>, expected: Option<&str>) -> Outcome {
     match (value, expected) {
         (Some(Value::String(id)), Some(expected)) if id == expected => Ok(()),
         (Some(Value::String(id)), None) if !id.is_empty() => Ok(()),
-        (Some(Value::String(_)) | None, _) => Err("WrongClientId"),
+        (Some(Value::String(_) | Value::Null) | None, _) => Err("WrongClientId"),
         (Some(_), _) => Err("InvalidPrincipalContext"),
     }
 }
@@ -270,7 +283,12 @@ fn scopes(value: Option<&Value>) -> Result<Vec<&str>, &'static str> {
     }
 }
 
-fn profile_rule(profile: Profile, claims: &Map<String, Value>) -> Outcome {
+fn is_at_jwt(typ: Option<&str>) -> bool {
+    let typ = typ.unwrap_or_default().to_lowercase();
+    typ == "at+jwt" || typ == "application/at+jwt"
+}
+
+fn profile_rule(profile: Profile, claims: &Map<String, Value>, typ: Option<&str>) -> Outcome {
     let audiences = audiences(claims);
     let several = audiences.len() > 1;
     let azp = claims.get("azp");
@@ -286,6 +304,10 @@ fn profile_rule(profile: Profile, claims: &Map<String, Value>) -> Outcome {
     }
     if claims.contains_key("nonce") {
         return Err("WrongTokenType");
+    }
+    let session = matches!(profile, Profile::Clerk { .. } | Profile::ClientBound);
+    if session && claims.contains_key("aud") {
+        return Err("WrongAudience");
     }
     match profile {
         Profile::Oidc | Profile::OidcTyped | Profile::OidcWithClient | Profile::OidcAllowList => {
@@ -303,18 +325,21 @@ fn profile_rule(profile: Profile, claims: &Map<String, Value>) -> Outcome {
             }
         }
         Profile::Clerk { allow_missing } => match azp {
-            None => {
-                if allow_missing {
-                    Ok(())
-                } else {
-                    Err("WrongAuthorizedParty")
-                }
+            None if !allow_missing => Err("WrongAuthorizedParty"),
+            Some(Value::String(azp)) if azp != "https://app" => Err("WrongAuthorizedParty"),
+            None | Some(Value::String(_))
+                if claims.contains_key("client_id")
+                    || is_at_jwt(typ)
+                    || is_string(claims.get("sub"), "mch_1") =>
+            {
+                Err("WrongTokenType")
             }
-            Some(Value::String(azp)) if azp == "https://app" => Ok(()),
-            Some(Value::String(_)) => Err("WrongAuthorizedParty"),
+            None | Some(Value::String(_)) => Ok(()),
             Some(_) => Err("InvalidPrincipalContext"),
         },
-        Profile::ClientBound => client_id_rule(claims.get("client_id"), Some("cli")),
+        Profile::ClientBound | Profile::ClerkOAuth => {
+            client_id_rule(claims.get("client_id"), Some("cli"))
+        }
         Profile::ScopeBound => {
             client_id_rule(claims.get("client_id"), None)?;
             if scopes(claims.get("scope"))?.contains(&"read") {
@@ -338,10 +363,7 @@ fn expected(profile: Profile, case: &Case) -> Outcome {
     if !aud_shape {
         return Err("MalformedToken");
     }
-    if access
-        && profile == Profile::OidcTyped
-        && !matches!(case.typ, Some("at+jwt" | "application/at+jwt"))
-    {
+    if access && profile == Profile::OidcTyped && !is_at_jwt(case.typ) {
         return Err("WrongTokenType");
     }
     match case.kid {
@@ -365,7 +387,7 @@ fn expected(profile: Profile, case: &Case) -> Outcome {
     if !is_string(claims.get("iss"), ISSUER) {
         return Err("WrongIssuer");
     }
-    profile_rule(profile, claims)?;
+    profile_rule(profile, claims, case.typ)?;
     let exp = claims
         .get("exp")
         .and_then(Value::as_u64)
@@ -380,7 +402,10 @@ fn expected(profile: Profile, case: &Case) -> Outcome {
     {
         return Err("NotYetValid");
     }
-    if matches!(profile, Profile::ClientBound | Profile::ScopeBound) {
+    if matches!(
+        profile,
+        Profile::ClientBound | Profile::ClerkOAuth | Profile::ScopeBound
+    ) {
         client_id_rule(claims.get("client_id"), None).map_err(|_| "InvalidPrincipalContext")?;
     }
     scopes(claims.get("scope"))?;

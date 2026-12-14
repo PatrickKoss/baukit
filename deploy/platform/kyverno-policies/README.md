@@ -297,7 +297,7 @@ fails `platform-validate`.
 
 The bundle checks in `../lint/ci-policies/bundle/` build on that. They enforce the cross-resource
 rules over one whole render, where Flux apply order cannot get in the way: a PodDisruptionBudget for
-every replicated Deployment or StatefulSet (D4: `replicas > 1`, or an HPA with `maxReplicas > 1`),
+every replicated Deployment or StatefulSet (`replicas > 1`, or an HPA with `maxReplicas > 1`),
 a NetworkPolicy with an ingress or egress rule for every workload besides the default deny, and
 Service and HPA selectors that match a workload. `make policies` runs them over every `baukit-app`
 profile, and `baukit policy check` runs them over a product's values and overlays. The

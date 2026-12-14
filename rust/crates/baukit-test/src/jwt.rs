@@ -159,6 +159,18 @@ pub fn rs256_token_with_key_id(
     key_id: Option<&str>,
     claims: &JwtClaims,
 ) -> Result<String, JwtFixtureError> {
+    let mut header = json!({"alg": "RS256", "typ": "JWT"});
+    if let Some(key_id) = key_id {
+        header["kid"] = Value::String(key_id.to_owned());
+    }
+    rs256_token_with_header(private_key_pem, &header, claims)
+}
+
+fn rs256_token_with_header(
+    private_key_pem: &[u8],
+    header: &Value,
+    claims: &JwtClaims,
+) -> Result<String, JwtFixtureError> {
     let pem = pem::parse(private_key_pem)?;
     let key_pair = match pem.tag() {
         "PRIVATE KEY" => signature::RsaKeyPair::from_pkcs8(pem.contents()),
@@ -166,11 +178,7 @@ pub fn rs256_token_with_key_id(
         _ => return Err(JwtFixtureError::UnsupportedPemTag(pem.tag().to_owned())),
     }
     .map_err(|error| JwtFixtureError::InvalidRsaKey(error.to_string()))?;
-    let mut header = json!({"alg": "RS256", "typ": "JWT"});
-    if let Some(key_id) = key_id {
-        header["kid"] = Value::String(key_id.to_owned());
-    }
-    encode_token(&header, claims, |message| {
+    encode_token(header, claims, |message| {
         let mut output = vec![0; key_pair.public_modulus_len()];
         key_pair
             .sign(
@@ -324,6 +332,18 @@ impl MockOidcServer {
         key_id: &str,
     ) -> Result<String, JwtFixtureError> {
         rs256_token_with_key_id(active_key_pem(&self.state)?, Some(key_id), claims)
+    }
+
+    /// Mints an RS256 token with the active signing key and a caller-chosen `typ` header,
+    /// such as `at+jwt` for an OAuth access token.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`JwtFixtureError::InvalidActiveKey`] when the active key index is
+    /// invalid, or the signing errors of [`rs256_token_with_key_id`].
+    pub fn mint_with_type(&self, claims: &JwtClaims, typ: &str) -> Result<String, JwtFixtureError> {
+        let header = json!({"alg": "RS256", "typ": typ, "kid": active_key_id(&self.state)?});
+        rs256_token_with_header(active_key_pem(&self.state)?, &header, claims)
     }
 
     /// Creates an access/refresh token pair whose access token has the requested lifetime.

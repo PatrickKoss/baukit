@@ -133,8 +133,11 @@ Clients must stop reusing a key before the server horizon, which is why the clie
 `ttlMs`.
 
 Cleanup deletes expired rows in bounded batches, for example
-`DELETE ... WHERE pk IN (SELECT pk ... WHERE expires_at < now() ORDER BY expires_at LIMIT $1 FOR
-UPDATE SKIP LOCKED)`, looped until a batch comes back short or a per-run cap is hit.
+`WITH batch AS MATERIALIZED (SELECT pk ... WHERE expires_at < now() ORDER BY expires_at LIMIT $1 FOR
+UPDATE SKIP LOCKED) DELETE ... WHERE pk IN (SELECT pk FROM batch)`, looped until a batch comes back
+short or a per-run cap is hit. Keep the limited `SELECT` in the `WITH` part. Written directly inside
+`IN (...)`, PostgreSQL may run it again for each row, and one statement then deletes more than the
+limit.
 
 On a table with `FORCE ROW LEVEL SECURITY`, a cleanup job with no owner setting sees no rows and
 deletes nothing. Give cleanup its own role and a policy for it, such as

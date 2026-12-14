@@ -211,7 +211,10 @@ async fn a_terminally_failed_recurring_slot_enqueues_the_next_slot() {
     let runner = WorkerRunner::new(
         Arc::<FakeStore>::clone(&store),
         Arc::new(FailingRecurringHandler),
-        test_config(),
+        WorkerConfig {
+            queue_sample_interval: DAY,
+            ..test_config()
+        },
     )
     .expect("valid runner")
     .with_recurring(recurring())

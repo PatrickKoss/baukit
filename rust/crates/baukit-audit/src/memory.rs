@@ -1,5 +1,6 @@
 use std::{
     collections::{BTreeMap, HashMap},
+    num::NonZeroU32,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
@@ -109,6 +110,7 @@ impl MemoryAuditLog {
         tenant: &TenantId,
         policy: &RetentionPolicy,
         now: Timestamp,
+        limit: NonZeroU32,
     ) -> RetentionOutcome {
         let mut state = self.state();
         let State { heads, entries, .. } = &mut *state;
@@ -117,34 +119,33 @@ impl MemoryAuditLog {
         };
         let expired =
             |entry: &StoredEntry| entry.occurred_at < policy.cutoff(entry.data_class, now);
+        let rows = usize::try_from(limit.get()).unwrap_or(usize::MAX);
         let mut redacted = 0_u64;
-        let mut first_kept = None;
-        for entry in entries.values_mut().filter(|entry| entry.tenant == *tenant) {
-            if !expired(entry) {
-                first_kept = first_kept.or(Some((entry.seq, entry.prev_hash)));
-            } else if entry.payload.take().is_some() {
-                redacted = redacted.saturating_add(1);
-            }
+        for entry in entries
+            .values_mut()
+            .filter(|entry| entry.tenant == *tenant && entry.payload.is_some() && expired(entry))
+            .take(rows)
+        {
+            entry.payload = None;
+            redacted = redacted.saturating_add(1);
         }
+        let first_kept = entries
+            .values()
+            .filter(|entry| entry.tenant == *tenant && entry.seq >= head.anchor_seq)
+            .enumerate()
+            .find(|(position, entry)| *position == rows || !expired(entry))
+            .map(|(_, entry)| (entry.seq, entry.prev_hash));
         let (anchor_seq, anchor_prev_hash) =
             first_kept.unwrap_or((head.seq.saturating_add(1), head.hash));
         if anchor_seq <= head.anchor_seq {
-            return RetentionOutcome {
-                redacted,
-                deleted: 0,
-                anchor_seq: head.anchor_seq,
-            };
+            return RetentionOutcome::of_batch(redacted, 0, head.anchor_seq, limit);
         }
         head.anchor_seq = anchor_seq;
         head.anchor_prev_hash = anchor_prev_hash;
         let before = entries.len();
         entries.retain(|_, entry| entry.tenant != *tenant || entry.seq >= anchor_seq);
         let deleted = u64::try_from(before.saturating_sub(entries.len())).unwrap_or(u64::MAX);
-        RetentionOutcome {
-            redacted,
-            deleted,
-            anchor_seq,
-        }
+        RetentionOutcome::of_batch(redacted, deleted, anchor_seq, limit)
     }
 }
 
@@ -218,12 +219,13 @@ impl AuditLog for MemoryAuditLog {
             .is_some())
     }
 
-    async fn apply_retention(
+    async fn retain_batch(
         &self,
         tenant: &TenantId,
         policy: &RetentionPolicy,
         now: Timestamp,
+        limit: NonZeroU32,
     ) -> Result<RetentionOutcome, AuditError> {
-        Ok(self.retain_now(tenant, policy, now))
+        Ok(self.retain_now(tenant, policy, now, limit))
     }
 }

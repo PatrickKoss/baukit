@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## 0.47.0
+
+### Minor Changes
+
+- `dexiePartitionStorage` returns the lifecycle hooks that count unsent changes in a closed database and
+  delete it.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.47.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/data-contracts@0.47.0
+
 ## 0.46.0
 
 ### Minor Changes

@@ -842,9 +842,11 @@ async fn clerk_sessions_pass_the_fence_only_with_a_sign_in_time_after_it()
         ["https://app.example"],
         oidc.jwks_url(),
     )?;
-    let claims = oidc
-        .claims("alice", "api", Duration::from_secs(300))?
-        .claim("azp", "https://app.example");
+    let claims = baukit_test::JwtClaims {
+        aud: None,
+        ..oidc.claims("alice", "api", Duration::from_secs(300))?
+    }
+    .claim("azp", "https://app.example");
     let fence_seconds = erased_at.as_second();
     for (signed_in, rejected) in [(fence_seconds + 1, false), (fence_seconds - 1, true)] {
         let token = oidc.mint(

@@ -27,10 +27,12 @@ The provider adapters apply the token rules that a generic OIDC verifier cannot
 infer. They still use the same local JWKS cache and return the same `Principal`.
 No provider secret or vendor SDK is needed for request verification.
 
-Clerk session tokens use the instance Frontend API URL as their issuer and may
-omit `aud`. Pass every web origin that can obtain a session token. If the token
-contains `azp`, `ClerkVerifier` requires an exact allowlist match. It also maps
-the Clerk v2 active organization from `o.id`.
+Clerk session tokens use the instance Frontend API URL as their issuer and carry
+no `aud` by default. Pass every web origin that can obtain a session token. If the token
+contains `azp`, `ClerkVerifier` requires an exact allowlist match. It refuses
+OAuth access tokens, which have a `client_id` claim or the header `typ: at+jwt`,
+and machine-to-machine tokens, whose subject starts with `mch_`. It also maps the
+Clerk v2 active organization from `o.id`.
 
 ```rust,no_run
 use baukit_auth::{AuthState, ClerkVerifier};
@@ -63,11 +65,12 @@ also have `from_jwks_uri` constructors for WorkOS Emulate, private JWKS
 proxies, and deterministic tests. Keycloak and other standard OIDC issuers
 continue to use `OidcVerifier::discover`.
 
-Neither adapter checks `aud` by default, because neither provider puts one in
-its session tokens. When a Clerk JWT template or a WorkOS configuration adds an
-audience the product relies on, say so with `with_audiences`. The adapter then
-rejects a token whose `aud` is missing or names none of them with
-`WrongAudience`. `with_profile_claims` copies named profile claims, described
+Neither provider puts `aud` in its session tokens by default, so both adapters
+refuse a token that has one with `WrongAudience`. It was made for another
+service. When your Clerk or WorkOS JWT template writes `aud`, name the audience
+with `with_audiences`. The adapter then rejects a token whose `aud` is missing or
+names none of them. `ClerkOAuthVerifier` and `ClerkMcpVerifier` do not check
+`aud`, because Clerk can put the requested resource there. `with_profile_claims` copies named profile claims, described
 below.
 
 ```rust,no_run
@@ -576,7 +579,7 @@ in memory. Setup in a generated backend is in the
 |---|---|
 | `POST /auth/session/exchange` | Redeems `code`, `codeVerifier` and `redirectUri` at the IdP, stores the session and sets the cookie. |
 | `POST /auth/session/refresh` | Rotates the cookie and returns a new access token. |
-| `POST /auth/session/logout` | Deletes the family, revokes the refresh token at the IdP, clears the cookie, and returns `endSessionUrl` when the IdP has one, or `204` otherwise. A rotated cookie past the grace window ends nothing, unless no newer cookie was used and it was replaced at most 5 minutes ago. |
+| `POST /auth/session/logout` | Deletes the family, revokes the refresh token at the IdP, clears the cookie, and returns `endSessionUrl` when the IdP has one, or `204` otherwise. A replaced cookie that a refresh would treat as reuse revokes the family and answers `204`. |
 
 Exchange and refresh answer `accessToken`, `expiresAt`, `expiresIn` and
 `subject`. Every request must carry `X-Baukit-Session: 1`
@@ -630,6 +633,14 @@ feature has `StoreBrowserSessionRateLimiter`, which applies
 routes) and `AUTH_SESSION_ID_LIMIT` (12 per minute, burst 4, per session id,
 refresh only).
 
+A refresh holds one connection of `pool` while it waits for the IdP. So at most half of the
+pool's `max_connections` refreshes, and at least one, run at the same time in each process,
+and the other connections stay free for other requests. Change that with
+`with_max_concurrent_refreshes`. `discover` fails unless the limit is below `max_connections`.
+A refresh that gets no turn within a second answers `503 unavailable` with `Retry-After: 1` and
+keeps the session and its cookie. `@baukit/auth-web` treats that as an outage and does not sign
+the user out. A pool with one connection has none to spare, so a slow IdP still blocks it.
+
 ### Trace validation
 
 With the `trace-validation` feature, `state.with_trace(SessionTrace::from_env("api")?)`
@@ -675,14 +686,17 @@ Each refresh rotates the row: it calls the IdP, inserts a successor with a new
 cookie secret and marks the old row rotated. The IdP call and the store run in
 a spawned task, so a client that disconnects mid-refresh cannot lose the
 rotated token. A failed commit retries up to 3 times with the new token. An
-IdP `invalid_grant` or an expired session revokes the family.
+IdP `invalid_grant` or an expired session revokes the family. While the key set
+is unreachable or lacks the key of the new ID token, the refresh keeps the
+previous ID token and logs a warning.
 
 A rotated cookie that comes back works while no newer cookie of the family got
 an access token, because every response since may be lost:
 
 - Within `GRACE_WINDOW` (10 seconds) of the last rotation, it gets the newest
   row's access token and no new cookie. This covers parallel tabs that refresh
-  at once.
+  at once. `expiresAt` and `expiresIn` end at `LOST_RESPONSE_CAP` at the
+  latest, so a browser without the new cookie refreshes while it still can.
 - After the grace window and within `LOST_RESPONSE_CAP` (5 minutes) of its own
   replacement, the backend rotates the newest row and sends a new cookie. It
   does so again when that response gets lost too. A recovery doesn't restart the

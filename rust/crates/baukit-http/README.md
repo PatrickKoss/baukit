@@ -28,7 +28,8 @@ start empty and have to be named; there is no permissive default to forget to ti
 
 A request waits at most `queue_timeout` (default 1 second, `HttpOptions::with_queue_timeout`) for
 one of the concurrency permits. If none frees up, it gets `503 unavailable` with `Retry-After: 1`
-and counts in `http_requests_shed_total{reason="concurrency"}`. Before this, excess requests sat in
+and `x-baukit-unavailable-scope: service`, and counts in
+`http_requests_shed_total{reason="concurrency"}`. Before this, excess requests sat in
 the queue until the 30 second timeout and came back as a `504` with nothing telling the client when
 to retry.
 
@@ -51,7 +52,8 @@ An override longer than the global timeout does nothing, because the global time
 
 Browsers hide response headers from cross-origin scripts unless `Access-Control-Expose-Headers`
 names them. The default exposed set is `x-request-id`, `traceparent`, `tracestate`,
-`Retry-After`, `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset`, `ETag`, and `Location`.
+`Retry-After`, `x-baukit-unavailable-scope`, `RateLimit-Limit`, `RateLimit-Remaining`,
+`RateLimit-Reset`, `ETag`, and `Location`.
 That covers the request identity, every header `baukit-ratelimit` emits, the revision validator,
 and the address of a created resource. The default allowed request headers are `Authorization`,
 `Content-Type`, `If-Match`, `Idempotency-Key`, `x-request-id`, `x-organization-id`, `traceparent`, and `tracestate`, so
@@ -96,8 +98,12 @@ listener without these layers, so the policy does not touch them.
 Constructors cover the usual cases: `bad_request`, `validation_field`, `unauthenticated`,
 `permission_denied`, `not_found`, `conflict`, `rate_limited(retry_after)` for `429`, and
 `unavailable(retry_after)` for outages. The last two send `Retry-After` rounded up to whole seconds,
-never below 1. `unavailable` returns `503`, so a client can tell a database outage from a bug and
-back off. The interesting one is `internal`:
+never below 1. `unavailable` returns `503`, so a client can tell an outage from a bug and back off.
+`@baukit/api-runtime` then holds back only the route that answered. When every route fails for the
+same reason, such as a database that is down, write `ApiError::unavailable(delay).service_wide()`. It
+adds `x-baukit-unavailable-scope: service`, and the client holds back the whole origin.
+
+The interesting one is `internal`:
 
 ```rust
 use baukit_http::ApiError;

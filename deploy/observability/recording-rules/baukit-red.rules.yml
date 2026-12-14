@@ -239,3 +239,21 @@ groups:
               rate(egress_request_duration_seconds_bucket[5m])
             )
           )
+
+  - name: baukit-maintenance
+    rules:
+      - record: baukit:maintenance_purges:last_timestamp_seconds
+        expr: |
+          max by (product, service, environment, namespace, table, outcome) (
+            timestamp(maintenance_purges_total{service!=""})
+            and
+            (
+              increase(maintenance_purges_total{service!=""}[10m]) > 0
+              or
+              (
+                maintenance_purges_total{service!=""}
+                unless
+                maintenance_purges_total{service!=""} offset 10m
+              )
+            )
+          )

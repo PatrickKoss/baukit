@@ -1,13 +1,16 @@
 import {
   type KeyValueStore,
+  type OpenScopedPersistenceContext,
   type RecordStore,
   type ReentrantStorageTransaction,
   type SchemaMetadataStore,
+  type ScopedPartitionStorage,
   type StoredRecord,
   type TransactionalStorageStore,
   normalizeStorageError,
 } from '@baukit/data-contracts';
 
+import { deleteExpoSqliteDatabase, type ExpoSqliteFiles } from './database-files.js';
 import {
   type ExpoSqliteDatabase,
   QueuedDatabase,
@@ -26,6 +29,7 @@ import {
 } from './statements.js';
 
 export type { ExpoSqliteDatabase } from './queued-database.js';
+export { deleteExpoSqliteDatabase, type ExpoSqliteFiles } from './database-files.js';
 export {
   ExpoSqliteConnection,
   type ExpoSqliteConnectionOptions,
@@ -161,4 +165,35 @@ export class ExpoSqliteStore<T extends StoredRecord> implements TransactionalSto
     }
     return outcome.value;
   }
+}
+
+export interface ExpoSqlitePartitionStorageOptions<
+  T extends StoredRecord,
+> extends ExpoSqliteFiles<ExpoSqliteDatabase> {
+  /** The namespace the lifecycle's `open` hook passes to `ExpoSqliteStore`. */
+  readonly namespace: string;
+  /** Defaults to `storeName` with the suffix `.db`. Must match the lifecycle's `open` hook. */
+  readonly databaseName?: (context: OpenScopedPersistenceContext) => string;
+  /** Counts the changes the server has not accepted, for example the entries of the outbox. */
+  readonly countUnsentChanges: (store: ExpoSqliteStore<T>) => Promise<number>;
+}
+
+/** Lifecycle hooks that count unsent changes in closed `ExpoSqliteStore` files and delete them. */
+export function expoSqlitePartitionStorage<T extends StoredRecord>(
+  options: ExpoSqlitePartitionStorageOptions<T>,
+): ScopedPartitionStorage {
+  const databaseName = options.databaseName ?? (({ storeName }) => `${storeName}.db`);
+  return {
+    countUnsentChanges: async (context) => {
+      const database = await options.openDatabase(databaseName(context));
+      const store = new ExpoSqliteStore<T>(database, options.namespace, { closeDatabase: true });
+      try {
+        await store.initialize();
+        return await options.countUnsentChanges(store);
+      } finally {
+        await store.close();
+      }
+    },
+    erase: (context) => deleteExpoSqliteDatabase(options, databaseName(context)),
+  };
 }

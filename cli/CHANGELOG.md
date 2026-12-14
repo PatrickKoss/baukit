@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-14
+
+- `baukit check security` accepts `api.merge(push_sign_off_router(..))` of `baukit-push` in a bin crate, because that router brings its own rate limiter.
+- `baukit check maintenance` says for a synced table that every client must rebuild on a 409 `resync_required` before you purge tombstones, and that the rows can stay instead.
+- The gaps section of `docs/architecture.md` has plainer sentences. Run `make architecture` after the CLI bump, because `baukit check architecture` compares the text.
+- `baukit check observability` and `check-metric-names.py` accept the six `kube_cronjob_*` metrics that the maintenance alerts read, without an allowlist entry.
+- New backends get `scripts/baukit-commit.py`, which `scripts/check-release.sh` calls.
+- `baukit.toml` takes `[quality.tiers] release_run_only`, and doctor rejects a name in it that `release_only` does not list.
+- The nightly workflow of new strict products opens an issue when a scheduled run is red and closes it after a green one. `baukit doctor` expects `scripts/nightly-issue.py` and its test.
+- Breaking: `baukit check data-inventory` fails when `account_deletion_url` names `example.com` or another reserved name, `localhost` or an IP address. The value `baukit new` wrote gives a note and fails once `baukit.toml` sets `[release] live = true`. Set the public page where a user deletes the account.
+- `baukit doctor` warns, and does not fail, about each mobile screen that still shows the template label `BAUKIT MOBILE`. Put the name of your product there.
+
 ## [0.46.0] - 2026-12-14
 
 - `baukit check template-files` tells you to move a change of a skill into a skill of your own. It named `scripts/quality-gate.local.sh` for every file.

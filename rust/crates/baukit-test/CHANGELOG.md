@@ -4,6 +4,14 @@ All notable changes to `baukit-test` are documented here.
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-14
+
+- `AuthNegativeCase::sessions_only` also sends an OAuth access token with `client_id` and `scope` and one with the header `typ: at+jwt`, which a verifier for session tokens such as `ClerkVerifier` must refuse. It is off by default, because OIDC and WorkOS access tokens may look like this.
+- `AuthNegativeCase::without_audience` mints session tokens without `aud`, and `AuthNegativeCase::claim` adds a claim such as `azp` to every token. A product with `ClerkVerifier` or `WorkOsVerifier` and no configured audience can now pass the auth negative suite.
+- Breaking: the closure of `check_credential_probe_conformance` and `assert_credential_probe_conformance` takes the request timeout as its second argument, and the suite calls it more than once. Pass it to the adapter: `|origin, timeout| adapter(origin, timeout)`. Before, the one short timeout of the adapter applied to every case, so on a loaded machine a case with a response could fail with `timeout`.
+- `MockOidcServer::mint_with_type` mints a token with a chosen `typ` header.
+- `nested_loop_connect_options` returns connect options under which PostgreSQL joins with nested loops. A batch statement whose limited `SELECT` stands inside `IN (...)` breaks its limit under them, so a product can test its own purges.
+
 ## [0.46.0] - 2026-12-14
 
 - `PostgresAppRole::with_migration_grants_only` leaves out the fixture's grants on every table, so a test fails when a migration forgets a grant of the runtime role.

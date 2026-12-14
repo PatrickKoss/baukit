@@ -260,7 +260,8 @@ parser and no scheduler. Each run enqueues the next slot before it reports succe
 - Put the product write, the next enqueue and the lease completion in one transaction.
 - Register the job with `WorkerRunner::with_recurring(RecurringJob::new(job_type, interval,
   max_attempts))` and call `enqueue_initial(store, now)` at startup. The runner then enqueues the
-  next slot after a slot fails for good, so one failed run does not end the chain.
+  next slot after a slot fails for good, so one failed run does not end the chain. It also checks
+  every `queue_sample_interval` that a slot is waiting or running, and enqueues the next one if not.
 
 The full handler body is in `templates/worker/docs/durable-jobs.md`, under "Enqueue a fixed
 recurring slot". `FixedUtcJitter` spreads per-key jobs inside a slot without changing the slot
@@ -312,6 +313,12 @@ job retry. Without a worker, the chart's `maintenance` CronJob runs the `purge` 
 per table and exits with an error after a failed purge. The run counts
 `maintenance_deleted_rows_total` and `maintenance_purges_total` by table. Prometheus does not scrape the
 CronJob, so read its counts in the log.
+
+`BaukitMaintenanceStale` fires when no run of the worker succeeded for 50 hours, and
+`BaukitMaintenancePurgeFailed` names a table whose last purge failed. For the CronJob,
+`BaukitMaintenanceCronJobStale` and `BaukitMaintenanceCronJobFailed` read kube-state-metrics. They match a
+CronJob whose name ends in `-maintenance`, as the chart names it. All four stay silent for a product without
+the job and without the CronJob, and before a new installation has missed its first runs.
 
 `without("table")` drops an entry, for example to add one with another retention. `baukit check
 maintenance` fails for a table that expires and has no purge. To keep such a table, write the reason in

@@ -247,6 +247,26 @@ describe('SyncScheduler', () => {
     expect(calls()).toBe(1);
   });
 
+  it('runs again after a restart during a run that succeeds', async () => {
+    const { run, finish, calls } = deferredRun();
+    const scheduler = new SyncScheduler(run, fakeEnvironment());
+    scheduler.start();
+    await Promise.resolve();
+
+    scheduler.stop();
+    scheduler.start();
+    const joined = scheduler.trigger();
+    finish();
+    await vi.waitFor(() => {
+      expect(calls()).toBe(2);
+    });
+    finish();
+    await joined;
+
+    expect(calls()).toBe(2);
+    scheduler.stop();
+  });
+
   it('reports a failing run to onError and keeps scheduling', async () => {
     const onError = vi.fn();
     const failure = new Error('offline');

@@ -23,8 +23,9 @@ server erases. The public page depends on the clients a product has:
 - With only native apps, host a page yourself that says how to request deletion.
 
 Put the URL into `[store].account_deletion_url` in `data-inventory.toml`. The check requires an
-`https://` value but cannot tell whether the page exists, and the generated `example.com` value
-passes it. Replace that value before you submit.
+`https://` URL and refuses `example.com` and other reserved names, `localhost` and IP addresses. It
+cannot tell whether the page exists. The generated value gives a note, and fails once `baukit.toml`
+sets `[release] live = true`. Replace it before you submit.
 
 ## iOS privacy manifest
 

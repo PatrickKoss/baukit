@@ -75,8 +75,8 @@ workflow_lint() {
 
 secret_scan() {
   if in_git_repository && git rev-parse --verify HEAD >/dev/null 2>&1; then
-    gitleaks git --no-banner --redact .
-    note "checked $(git rev-list --count --all) commits"
+    gitleaks git --no-banner --redact --log-opts=HEAD .
+    note "checked $(git rev-list --count HEAD) commits"
   else
     gitleaks dir --no-banner --redact .
     note "checked $(count_files '*') files"
