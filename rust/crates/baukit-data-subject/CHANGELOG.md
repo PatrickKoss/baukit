@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Breaking: `DataSubjectError::Unavailable` is new. When PostgreSQL is down, has no free connection or refuses writes after a failover, the routes answer `503 unavailable` with `Retry-After: 5` and `x-baukit-unavailable-scope: service`. They answered `500 internal` before.
+
 ## [0.47.1] - 2026-12-14
 
 ## [0.47.0] - 2026-12-14

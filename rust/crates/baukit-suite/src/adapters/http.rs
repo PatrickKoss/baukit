@@ -1022,7 +1022,7 @@ pub fn user_router<A: SuiteApi>(state: SuiteHttpState<A>) -> axum::Router {
 }
 
 #[derive(utoipa::OpenApi)]
-#[openapi(paths(
+#[openapi(modifiers(&DocumentedOutage), paths(
     peers, start, complete, list, get, reenable, update, disconnect, test, replay, deliveries,
     preview, authorize, deny, exchange, callback, revoke, inbound
 ))]

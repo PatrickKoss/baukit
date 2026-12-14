@@ -107,6 +107,7 @@ pub(crate) fn storage(e: impl std::fmt::Display + std::any::Any) -> SuiteStoreEr
             _ => None,
         }
     });
+    let outage = database.filter(|error| baukit_jobs::is_database_outage(error));
     let database = database.and_then(sqlx::Error::as_database_error);
     if database.is_some_and(|error| {
         error.is_foreign_key_violation()
@@ -121,6 +122,9 @@ pub(crate) fn storage(e: impl std::fmt::Display + std::any::Any) -> SuiteStoreEr
         .is_some_and(|code| matches!(code.as_ref(), "57014" | "55P03"))
     {
         return SuiteStoreError::Timeout;
+    }
+    if let Some(error) = outage {
+        return SuiteStoreError::Unavailable(baukit_jobs::database_error_without_values(error));
     }
     if matches!(
         error.downcast_ref::<sqlx::Error>(),

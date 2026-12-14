@@ -4,6 +4,8 @@ All notable changes to `baukit-jobs` are documented here.
 
 ## [Unreleased]
 
+- `is_database_outage` and `StoreError::is_database_outage` tell a PostgreSQL that serves nobody from a refused statement. `baukit-erasure`, `baukit-data-subject` and `baukit-suite` share this one list of error codes.
+
 ## [0.47.1] - 2026-12-14
 
 ## [0.47.0] - 2026-12-14

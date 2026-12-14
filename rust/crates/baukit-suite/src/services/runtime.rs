@@ -88,19 +88,34 @@ impl SuiteServiceError {
                 SuiteErrorCode::SuiteQuotaExceeded
             }
             Self::Store(SuiteStoreError::InvalidData(_)) => SuiteErrorCode::InternalError,
-            Self::Unavailable => SuiteErrorCode::SuiteUnavailable,
+            Self::Unavailable
+            | Self::RateLimiter
+            | Self::Store(SuiteStoreError::Unavailable(_) | SuiteStoreError::Timeout) => {
+                SuiteErrorCode::SuiteUnavailable
+            }
+            Self::Keys(_) if self.is_database_outage() => SuiteErrorCode::SuiteUnavailable,
             Self::LinkInactive | Self::Store(SuiteStoreError::LinkInactive) => {
                 SuiteErrorCode::SuiteLinkInactive
             }
             Self::Store(SuiteStoreError::LinkRevoked) => SuiteErrorCode::SuiteLinkRevoked,
             Self::Cipher
-            | Self::RateLimiter
             | Self::Keys(_)
-            | Self::Store(
-                SuiteStoreError::Storage(_)
-                | SuiteStoreError::Timeout
-                | SuiteStoreError::DataKeyGone,
-            ) => SuiteErrorCode::InternalError,
+            | Self::Store(SuiteStoreError::Storage(_) | SuiteStoreError::DataKeyGone) => {
+                SuiteErrorCode::InternalError
+            }
+        }
+    }
+    /// Whether the database serves nobody right now, so every route of the service fails.
+    pub(crate) fn is_database_outage(&self) -> bool {
+        match self {
+            Self::Store(SuiteStoreError::Unavailable(_)) => true,
+            Self::Keys(ManagedKeyError::Storage(source)) => {
+                source
+                    .downcast_ref()
+                    .is_some_and(baukit_jobs::is_database_outage)
+                    || matches!(source.downcast_ref(), Some(SuiteStoreError::Unavailable(_)))
+            }
+            _ => false,
         }
     }
 }

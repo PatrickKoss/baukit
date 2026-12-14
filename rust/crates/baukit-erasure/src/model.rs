@@ -9,7 +9,7 @@ use axum::{
 use baukit_audit::AuditError;
 use baukit_credential_vault::managed::ManagedKeyError;
 use baukit_http::ApiError;
-use baukit_jobs::{StoreError, database_error_without_values};
+use baukit_jobs::{StoreError, database_error_without_values, is_database_outage};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -123,32 +123,13 @@ impl ErasureError {
             | Self::Audit(AuditError::Store(source)) => source.downcast_ref()?,
             _ => return None,
         };
-        is_outage(error).then_some(error)
+        is_database_outage(error).then_some(error)
     }
 }
 
 /// Retry hint for a 503 while PostgreSQL or its pool cannot serve the request.
 const DATABASE_RETRY_AFTER: Duration = Duration::from_secs(5);
 
-/// SQLSTATE classes of a server that refuses every statement: connection exceptions, insufficient
-/// resources and operator intervention.
-const OUTAGE_CLASSES: [&str; 3] = ["08", "53", "57"];
-/// `read_only_sql_transaction`, the answer of a former primary after a failover.
-const READ_ONLY: &str = "25006";
-
-fn is_outage(error: &sqlx::Error) -> bool {
-    match error {
-        sqlx::Error::Io(_)
-        | sqlx::Error::Tls(_)
-        | sqlx::Error::PoolTimedOut
-        | sqlx::Error::PoolClosed
-        | sqlx::Error::WorkerCrashed => true,
-        sqlx::Error::Database(error) => error.code().is_some_and(|code| {
-            code == READ_ONLY || OUTAGE_CLASSES.iter().any(|class| code.starts_with(class))
-        }),
-        _ => false,
-    }
-}
 impl IntoResponse for ErasureError {
     fn into_response(self) -> Response {
         if let Some(error) = self.outage() {

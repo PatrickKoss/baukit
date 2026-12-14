@@ -295,6 +295,33 @@ async fn a_bad_query_string_is_answered_with_the_error_envelope() -> TestResult 
 }
 
 #[tokio::test]
+async fn a_database_outage_asks_the_client_to_retry() -> TestResult {
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .acquire_timeout(Duration::from_millis(50))
+        .connect_lazy("postgres://suite:suite@127.0.0.1:1/suite")?;
+    let settings = SuiteSettings::new(APP_ID, PEERS, CATALOG, &SuiteConfig::default(), None)?;
+    let limiter = Arc::new(InMemoryRateLimitStore::default());
+    let suite = PostgresSuite::builder(pool, settings, limiter)
+        .identity(Arc::new(NoIdentity))
+        .replay(Arc::new(NoReplay))
+        .build()?;
+    let mut request = Request::get("/suite/links").body(Body::empty())?;
+    request.extensions_mut().insert(SuiteUser {
+        id: Uuid::nil(),
+        suite_subject: None,
+        display_name: None,
+    });
+    let response = suite.router(suite.api()).oneshot(request).await?;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response.headers()[header::RETRY_AFTER], "5");
+    assert_eq!(response.headers()["x-baukit-unavailable-scope"], "service");
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
+    let body: serde_json::Value = serde_json::from_slice(&body)?;
+    assert_eq!(body["error"]["code"], "suite_unavailable");
+    Ok(())
+}
+
+#[tokio::test]
 async fn build_requires_identity_and_replay() -> TestResult {
     let missing = builder()?.replay(Arc::new(NoReplay)).build();
     assert!(matches!(
