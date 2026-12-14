@@ -4,6 +4,8 @@ All notable changes to `baukit-http` are documented here.
 
 ## [Unreleased]
 
+- A response from `ApiError::unavailable` logs `request answered as unavailable` at `warn`, with the source location of the caller and the retry delay. Before, such a 503 left no log line. Shed requests stay at `debug` and in their metric.
+
 ## [0.47.1] - 2026-12-14
 
 ## [0.47.0] - 2026-12-14
