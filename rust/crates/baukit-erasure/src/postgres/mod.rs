@@ -126,7 +126,11 @@ impl<C: Clock> PostgresErasureStore<C> {
     pub const fn hash_keys(&self) -> &ErasureHashKeys {
         &self.keys
     }
-    /// The hash of `subject` under every key of the ring. A row of the subject has one of them.
+    /// The hash of `subject` under every key of the ring, in ascending order of the key version.
+    ///
+    /// Compare a row with all of them. The result does not say which one is under the active key,
+    /// and the last one is not always it, because a rotation adds the next key before that key is
+    /// active.
     ///
     /// # Errors
     ///

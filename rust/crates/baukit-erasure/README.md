@@ -184,7 +184,9 @@ refuses any other delete. Fences do not expire, so expect an old key to stay for
 crate deletes no fence and no operation. A product that purges them frees their key.
 
 `PostgresErasureStore::subject_hashes` returns the hash of a subject under every key, for SQL of
-your own. Compare with `subject_hash = ANY($1)`.
+your own. Compare with `subject_hash = ANY($1)`. The hashes are in the order of the key versions, and
+nothing marks the one under the active key. The last one is not always it, because a rotation adds
+the next key before that key is active.
 
 ## Identity deletion worker
 
