@@ -66,6 +66,7 @@ export type ScopedPersistenceResolver = (subject: string) => MaybePromise<Resolv
 interface RegistryEntry {
   readonly subject: string;
   readonly storeName: string;
+  lastUsedAt?: unknown;
 }
 
 interface RegistryNamespace {
@@ -384,6 +385,43 @@ export function removeScopedPersistenceRegistryEntry(
 ): Promise<boolean> {
   return withRegistryLock(options.registry, () =>
     removeScopedPersistenceRegistryEntryLocked(options),
+  );
+}
+
+export interface ScopedPersistenceRegistryEntry extends ResolvedScopedStore {
+  readonly subject: string;
+  /** Milliseconds since the epoch. Missing when no lifecycle recorded a use yet. */
+  readonly lastUsedAt?: number;
+}
+
+/** Lists every account of `namespace` that has a local partition on this device. */
+export function listScopedPersistenceRegistryEntries(
+  options: Pick<ResolveScopedStoreOptions, 'namespace' | 'registry'>,
+): Promise<readonly ScopedPersistenceRegistryEntry[]> {
+  return withRegistryLock(options.registry, async () => {
+    const registry = parseRegistry(await options.registry.read());
+    const subjects = findNamespace(registry, options.namespace)?.subjects ?? [];
+    return subjects.map(({ subject, storeName, lastUsedAt }) => ({
+      subject,
+      storeName,
+      ...(typeof lastUsedAt === 'number' ? { lastUsedAt } : {}),
+    }));
+  });
+}
+
+/** Records that `subject`'s partition was in use at `usedAt`. Never adds an account. */
+export function recordScopedPersistenceUse(
+  options: RemoveScopedPersistenceRegistryEntryOptions & { readonly usedAt: number },
+): Promise<void> {
+  const { namespace, subject, usedAt } = options;
+  return withRegistryLock(options.registry, () =>
+    updateRegistry(options.registry, (registry) => {
+      const entry = findNamespace(registry, namespace)?.subjects.find(
+        (candidate) => candidate.subject === subject,
+      );
+      if (entry !== undefined) entry.lastUsedAt = usedAt;
+      return { result: undefined, changed: entry !== undefined };
+    }),
   );
 }
 

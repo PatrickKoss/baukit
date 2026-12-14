@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Minor Changes
+
+- `ScopedPersistenceLifecycle` lists and deletes the data of signed-out accounts with
+  `listSignedOutPartitions`, `deleteSignedOutPartition` and `purgeSignedOutPartitions`. It never deletes
+  unsent changes without `discardUnsentChanges: true`, and the purge keeps a partition it can't read.
+  **Action:** pass the new `countUnsentChanges` hook and call the purge with an age you choose. Without the
+  hook the purge deletes nothing.
+- The partition registry records when an account's data was last used. Registries of older versions stay
+  valid.
+
 ## 0.46.0
 
 ### Minor Changes

@@ -1,13 +1,29 @@
+import { ignoreFailure } from '@baukit/async';
+
 import type { MaybePromise } from './contracts.js';
 import type { ProfileErasureMarkerStore } from './erasure.js';
 import type { PersistenceIdentityMismatchError } from './identity-error.js';
 import { isPersistenceIdentityMismatchError, requiredIdentityPart } from './identity-error.js';
 import {
+  listScopedPersistenceRegistryEntries,
+  recordScopedPersistenceUse,
   removeScopedPersistenceRegistryEntry,
   resolveScopedStore,
   type ResolveScopedStoreOptions,
   type ScopedPersistenceResolver,
 } from './identity.js';
+import {
+  deleteSignedOut,
+  listSignedOut,
+  purgeSignedOut,
+  type DeleteSignedOutPartitionOptions,
+  type DeleteSignedOutPartitionResult,
+  type PurgeSignedOutPartitionsOptions,
+  type PurgeSignedOutPartitionsResult,
+  type ScopedPartitionStorage,
+  type SignedOutPartition,
+  type SignedOutPartitionAccess,
+} from './signed-out-partitions.js';
 
 export interface ClosableScopedPersistence {
   close(): Promise<void>;
@@ -51,11 +67,15 @@ export interface ScopedPersistenceLifecycleOptions<
   /** Overrides registry resolution while retaining lifecycle transition guarantees. */
   readonly resolveStore?: ScopedPersistenceResolver;
   readonly open: (context: OpenScopedPersistenceContext) => Promise<TPersistence>;
-  /** Deletes a closed partition. Required by eraseActivePartition and handleProfileErased(subject). */
-  readonly erase?: (context: OpenScopedPersistenceContext) => Promise<void>;
+  /** Deletes a closed partition. Every method that erases local data requires it. */
+  readonly erase?: ScopedPartitionStorage['erase'];
+  /** Without it every signed-out partition counts as unreadable, so a purge keeps them all. */
+  readonly countUnsentChanges?: ScopedPartitionStorage['countUnsentChanges'];
   readonly resetUserScopedState: () => MaybePromise<void>;
   /** A marked subject's partition is erased instead of reopened after a crash mid-erasure. */
   readonly erasureMarker?: ProfileErasureMarkerStore;
+  /** Milliseconds since the epoch. Defaults to `Date.now`. */
+  readonly now?: () => number;
 }
 
 /**
@@ -118,9 +138,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     if (partition === undefined) return Promise.resolve(false);
     const erase = this.options.erase;
     if (erase === undefined) {
-      return Promise.reject(
-        new Error('Active partition erasure requires a configured persistence erase hook.'),
-      );
+      return Promise.reject(missingEraseHook());
     }
 
     const revision = ++this.revision;
@@ -153,7 +171,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
       try {
         if (partition !== undefined) await this.closeAndReset();
         if (erase === undefined) {
-          throw new Error('Active partition erasure requires a configured persistence erase hook.');
+          throw missingEraseHook();
         }
         if (partition !== undefined) await this.erasePartition(partition, erase);
         cleanup = 'complete';
@@ -171,6 +189,33 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
         }
       }
     });
+  }
+
+  /**
+   * Lists the registered partitions of accounts that are not selected. Partitions named by
+   * `resolveStore` are not registered, so they never appear here.
+   */
+  public listSignedOutPartitions(): Promise<readonly SignedOutPartition[]> {
+    return this.enqueue(() => listSignedOut(this.signedOutAccess()));
+  }
+
+  /** Deletes one signed-out account's partition, but refuses while it may hold unsent changes. */
+  public deleteSignedOutPartition(
+    subject: string,
+    options: DeleteSignedOutPartitionOptions = {},
+  ): Promise<DeleteSignedOutPartitionResult> {
+    requiredIdentityPart(subject, 'Signed-out subject');
+    return this.enqueue(() => deleteSignedOut(this.signedOutAccess(), subject, options));
+  }
+
+  /**
+   * Deletes signed-out partitions that nobody used for the given time and that hold no unsent
+   * changes. Reports every partition it kept. A partition of unknown age starts its time now.
+   */
+  public purgeSignedOutPartitions(
+    options: PurgeSignedOutPartitionsOptions,
+  ): Promise<PurgeSignedOutPartitionsResult> {
+    return this.enqueue(() => purgeSignedOut(this.signedOutAccess(), options));
   }
 
   /** Terminal auth expiry for `subject` closes its partition and remains blocked. */
@@ -199,6 +244,41 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
   private set lifecycleState(next: ScopedPersistenceLifecycleState<TPersistence>) {
     this.currentState = next;
     for (const listener of this.listeners) listener();
+  }
+
+  private signedOutAccess(): SignedOutPartitionAccess {
+    const { namespace, registry, countUnsentChanges, erase } = this.options;
+    return {
+      entries: () => listScopedPersistenceRegistryEntries({ namespace, registry }),
+      isSelected: (subject) => this.isSelected(subject),
+      countUnsentChanges,
+      erase: (context) => {
+        if (erase === undefined) return Promise.reject(missingEraseHook());
+        return this.erasePartition(context, erase);
+      },
+      recordUse: (subject) => this.recordUse(subject),
+      now: () => this.now(),
+    };
+  }
+
+  private isSelected(subject: string): boolean {
+    const state = this.lifecycleState;
+    return (
+      this.activePartition?.subject === subject ||
+      (state.status === 'initializing' && state.subject === subject)
+    );
+  }
+
+  private now(): number {
+    return this.options.now?.() ?? Date.now();
+  }
+
+  private recordUse(subject: string): Promise<void> {
+    const { namespace, registry } = this.options;
+    return ignoreFailure(
+      recordScopedPersistenceUse({ namespace, registry, subject, usedAt: this.now() }),
+      'an old or missing time only delays the purge',
+    );
   }
 
   private anotherSubjectSelected(subject: string): boolean {
@@ -260,6 +340,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
       };
       this.lastSelectedPartition = context;
       if (await this.finishMarkedErasure(context, revision)) return undefined;
+      await this.recordUse(subject);
       if (revision !== this.revision) return undefined;
       const persistence = await this.options.open(context);
       if (revision !== this.revision) {
@@ -295,7 +376,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     if (marker === undefined || !(await marker.isMarked(context.subject))) return false;
     const erase = this.options.erase;
     if (erase === undefined) {
-      throw new Error('Active partition erasure requires a configured persistence erase hook.');
+      throw missingEraseHook();
     }
     await this.erasePartition(context, erase);
     await marker.clear(context.subject);
@@ -331,6 +412,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     const partition = this.activePartition;
     this.activePartition = undefined;
     await this.closePartitionAndReset(partition);
+    if (partition !== undefined) await this.recordUse(partition.subject);
   }
 
   private async closePartitionAndReset(
@@ -350,4 +432,8 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
         : new Error('Closing the active local-data partition failed.');
     }
   }
+}
+
+function missingEraseHook(): Error {
+  return new Error('Active partition erasure requires a configured persistence erase hook.');
 }

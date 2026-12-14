@@ -456,6 +456,44 @@ metadata and fails closed. Use
 `recheckServerSubjectBeforeSyncAdoption` immediately before server identity
 adoption or an outbox push.
 
+### Data of signed-out accounts
+
+The lifecycle lists, deletes and purges the partitions of accounts that are not selected. Give it two
+hooks, `countUnsentChanges` and `erase`. `dexiePartitionStorage` and `expoSqlitePartitionStorage` in the
+adapter packages build both, so you can spread the result into the lifecycle options.
+
+```ts
+const lifecycle = new ScopedPersistenceLifecycle({
+  ...dexiePartitionStorage<Item>({ countUnsentChanges: (store) => countOutbox(store) }),
+  namespace: 'product',
+  registry,
+  open: openItems,
+  resetUserScopedState,
+});
+
+await lifecycle.purgeSignedOutPartitions({ unusedForMs: 90 * DAY_MS });
+
+const result = await lifecycle.deleteSignedOutPartition(profileId);
+if (result.status === 'unsent-changes' && (await personAgrees(result.count))) {
+  await lifecycle.deleteSignedOutPartition(profileId, { discardUnsentChanges: true });
+}
+```
+
+- `listSignedOutPartitions()` returns each account's `subject`, `storeName`, `lastUsedAt` and
+  `unsentChanges`. `unsentChanges` is a count, or `unreadable` with the cause.
+- `deleteSignedOutPartition(subject)` refuses with `unsent-changes` or `unreadable`. Pass
+  `discardUnsentChanges: true` only after the person agreed to lose those changes.
+- `purgeSignedOutPartitions({ unusedForMs })` deletes partitions without unsent changes that nobody used
+  for that long. `kept` names every other one with the reason `recent`, `unsent-changes`, `unreadable` or
+  `delete-failed`. The purge never deletes an unreadable partition.
+- The lifecycle records the time when a partition opens and when it closes. A partition from an older
+  version has no time yet, so the first purge starts it.
+- Without `countUnsentChanges` every partition is `unreadable`. Don't return 0 from the hook unless the
+  product has no outbox and no drafts.
+- The selected account is never listed or deleted. Another browser tab can still use an account that
+  this tab signed out of, so keep `unusedForMs` at days, not minutes.
+- Partitions named by a custom `resolveStore` are not in the registry. The product cleans them up.
+
 `RecordStore.list` orders immutable string IDs ascending using JavaScript string comparison. Page sizes are limited to `1..MAX_PAGE_SIZE`, and continuation cursors must be opaque to callers. Adapters should implement keyset cursors based on the last returned ID, not numeric offsets, so insertion before a cursor cannot shift later pages.
 
 ## Proving an adapter
