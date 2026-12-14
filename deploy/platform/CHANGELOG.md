@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- The kubelet job no longer stores the metrics of the API server, etcd and the scheduler, which K3s serves on that endpoint too and the `apiserver` job stores already. Upgrade note: a query of your own for `aggregator_*`, `apiextensions_*`, `apiserver_*`, `etcd_*`, `scheduler_*`, `watch_cache_*` or `workqueue_*` with `job="kubelet"` needs `job="apiserver"`. A query for `workqueue_*` of another job stays as it is.
 - `tests/redis-tls` no longer fails when the kubelet replaced a working container after a starved health check. A crash, a container that hangs, a new pod and a failover still fail it. A red run prints the events of its namespaces.
 - The admission suite fails when the API server's answer names another policy than the one of the case, and `validate.sh` checks offline that each deny manifest breaks one policy only.
 

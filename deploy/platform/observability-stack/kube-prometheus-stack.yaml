@@ -38,18 +38,20 @@ spec:
           - action: drop
             regex: (etcd_request|apiserver_request_slo|apiserver_request_sli|apiserver_request)_duration_seconds_bucket;(0\.15|0\.2|0\.3|0\.35|0\.4|0\.45|0\.6|0\.7|0\.8|0\.9|1\.25|1\.5|1\.75|2|3|3\.5|4|4\.5|6|7|8|9|15|20|40|45|50)(\.0)?
             sourceLabels: [__name__, le]
-          - &unread-histograms
-            action: drop
+          - action: drop
             regex: (apiserver_(request_body_size|response_sizes|storage_list|watch_cache_initialization|watch_cache_read_wait|watch_events_dispatch|watch_list)|etcd_request_duration)(_[a-z]+)*_bucket
             sourceLabels: [__name__]
     kubelet:
       serviceMonitor:
-        # The first entry is the chart's default, which this list replaces.
+        # The first entry is the chart's default, which this list replaces. The second drops what the
+        # apiserver job stores already.
         metricRelabelings:
           - action: drop
             sourceLabels: [__name__, le]
             regex: (csi_operations|storage_operation_duration)_seconds_bucket;(0.25|2.5|15|25|120|600)(\.0)?
-          - *unread-histograms
+          - action: drop
+            regex: (aggregator|apiextensions|apiserver|etcd|scheduler|watch_cache|workqueue)_.*
+            sourceLabels: [__name__]
     kubeControllerManager:
       enabled: false
     kubeEtcd:
