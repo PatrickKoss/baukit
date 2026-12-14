@@ -568,13 +568,13 @@ def write_userinfo(username: str, work: Path) -> Path:
 
 
 def apply_command(
-    paths: dict[str, Path], ci_policies: Path, resources: Path, userinfo: Path | None = None
+    paths: dict[str, Path], ci_policies: Path | None, resources: Path, userinfo: Path | None = None
 ) -> list[str]:
     command = [
         "kyverno",
         "apply",
         str(paths["policies"]),
-        str(ci_policies),
+        *([str(ci_policies)] if ci_policies else []),
         "--resource",
         str(resources),
         "--crd-paths",

@@ -148,6 +148,39 @@ class SecretFilesTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "redis-client has items"):
             pods(*self.CLIENT_CERTIFICATE, "config.secretDelivery=env")
 
+    OWN_SECRET = (
+        "config.existingSecretRefs[0].name=shared",
+        *(
+            f"{section}.existingSecretRefs[0].name=only-{process}"
+            for process, section in {
+                "api": "api",
+                "worker": "worker",
+                "migrate": "migration",
+                "seed": "seed",
+                "maintenance": "maintenance",
+            }.items()
+        ),
+    )
+
+    def test_a_process_gets_its_own_secret_and_no_other_process_does(self) -> None:
+        for delivery in ("files", "env"):
+            found = pods(*self.OWN_SECRET, f"config.secretDelivery={delivery}")
+            self.assertEqual(set(found), {"api", "worker", "migrate", "seed", "maintenance"})
+            for process, spec in found.items():
+                with self.subTest(process=process, delivery=delivery):
+                    want = [{"name": "shared"}, {"name": f"only-{process}"}]
+                    refs = [e["secretRef"] for e in own(spec, process).get("envFrom", [])]
+                    self.assertEqual(secret_sources(spec) or refs, want)
+                    for other in set(found) - {process}:
+                        self.assertNotIn(f"only-{other}", yaml.safe_dump(spec))
+
+    def test_one_process_alone_gets_a_secret(self) -> None:
+        for process, spec in pods("worker.existingSecretRefs[0].name=mail").items():
+            with self.subTest(process=process):
+                worker = process == "worker"
+                self.assertEqual(secret_sources(spec), [{"name": "mail"}] if worker else [])
+                self.assertEqual("MINIMAL_API_SECRETS_DIR" in env(own(spec, process)), worker)
+
     def test_the_schema_refuses_incomplete_items_and_paths_outside_the_directory(self) -> None:
         entry = "config.existingSecretRefs[0]"
         for item in (

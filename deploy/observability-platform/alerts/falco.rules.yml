@@ -33,15 +33,16 @@ groups:
           runbook_url: RUNBOOK_BASE_URL/falco-k8saudit-down
       - alert: BaukitFalcoEventsDropped
         expr: |
-          sum by (namespace, pod) (increase(falcosecurity_scap_n_drops_total[10m])) > 0
-        for: 10m
+          sum by (namespace, pod) (increase(falcosecurity_scap_n_drops_total[10m]))
+            / sum by (namespace, pod) (increase(falcosecurity_scap_n_evts_total[10m])) > 0.001
+        for: 5m
         labels:
           severity: warning
           component: falco
         annotations:
           summary: Falco pod {{ $labels.pod }} drops kernel events
           description: >-
-            Falco pod {{ $labels.pod }} dropped {{ $value }} kernel events in the last 10 minutes.
+            Falco pod {{ $labels.pod }} dropped {{ $value | humanizePercentage }} of its kernel events in the last 10 minutes.
             Rules do not see dropped events.
           runbook_url: RUNBOOK_BASE_URL/falco-events-dropped
       - alert: BaukitFalcoCriticalEvent

@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- `BaukitFalcoEventsDropped` compares lost with seen kernel events. It fires when a Falco pod lost more than 0.1 percent within 10 minutes, after 5 minutes instead of 10, so one short flood still raises it. Before, one lost event was enough.
+- The kubelet job no longer stores the metrics of the API server, etcd and the scheduler, which K3s serves on that endpoint too and the `apiserver` job stores already. Upgrade note: a query of your own for `aggregator_*`, `apiextensions_*`, `apiserver_*`, `etcd_*`, `scheduler_*`, `watch_cache_*` or `workqueue_*` with `job="kubelet"` needs `job="apiserver"`. A query for `workqueue_*` of another job stays as it is.
+- `tests/redis-tls` no longer fails when the kubelet replaced a working container after a starved health check. A crash, a container that hangs, a new pod and a failover still fail it. A red run prints the events of its namespaces.
+- The admission suite fails when the API server's answer names another policy than the one of the case, and `validate.sh` checks offline that each deny manifest breaks one policy only.
+- Prometheus collects garbage at a heap growth of 50 percent instead of 75 (`prometheusSpec.runtime.goGC`), which leaves more room below its memory limit for a little more CPU time. Upgrade note: the new value only lowers the memory after a restart of the Prometheus pod. A reload of the configuration is not enough, so delete the pod once after the upgrade.
+- Kyverno's background controller has 192Mi of memory instead of 128Mi, which it nearly filled.
+
 ## [0.47.1] - 2026-12-14
 
 ## [0.47.0] - 2026-12-14

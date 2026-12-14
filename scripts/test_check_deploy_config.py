@@ -234,6 +234,23 @@ class DeployConfigTest(unittest.TestCase):
         self.assertIn("deploy/gitops/production: renders no container", stderr)
         self.assertNotIn("testing", stderr)
 
+    def test_a_release_with_a_chart_ref_is_checked_also_with_an_external_release(self) -> None:
+        environment = fixtures.ENVIRONMENT.replace(
+            "    worker:\n", "    worker:\n      env: [{name: DEMO__TYPO, value: hidden}]\n"
+        )
+        product = Product(self.directory, environment)
+        fixtures.use_chart_ref(product.root)
+        status, stderr = product.check("--external-release")
+        self.assertEqual(status, 1)
+        self.assertIn("DEMO__TYPO", stderr)
+
+    def test_a_release_without_a_process_fails_also_with_an_external_release(self) -> None:
+        product = Product(self.directory)
+        fixtures.use_chart_ref(product.root, "oci://registry.example/umbrella")
+        status, stderr = product.check("--external-release")
+        self.assertEqual(status, 1)
+        self.assertIn("HelmRelease demo installs oci://registry.example/umbrella", stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

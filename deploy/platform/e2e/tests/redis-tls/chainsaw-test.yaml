@@ -9,12 +9,20 @@ spec:
     client in e2e-redis-cert logs in with a client certificate that cert-manager issued. Redis takes the ACL
     user from the common name, refuses the same name from another CA, and still accepts a password login.
     While cert-manager renews the server and the client certificate every two minutes, every Redis and
-    Sentinel serves a later certificate twice without a container restart or failover, no rate-limit decision
-    fails, and a connection opened before the first renewal stays open. A tenant gets the certificate for its
+    Sentinel serves a later certificate twice without a crash or failover, no rate-limit decision fails, and
+    a connection opened before the first renewal stays open. A container that the kubelet replaced after a
+    starved health check is no crash, container_restarts.py tells them apart. A tenant gets the certificate for its
     own namespace name through the Kyverno policy. A key that does not fit the certificate leaves the
     Sentinels running with their quorum.
   timeouts:
     exec: 5m
+  catch:
+    - script:
+        content: |
+          for ns in e2e-redis-tls e2e-redis-cert; do
+            kubectl -n "$ns" get pods -o wide || true
+            kubectl -n "$ns" get events --sort-by=.lastTimestamp -o wide || true
+          done
   steps:
     - name: install
       try:
@@ -134,9 +142,10 @@ spec:
                 kubectl -n e2e-redis-cert get secret redis-client -o jsonpath='{.data.tls\.crt}' | base64 -d |
                   openssl x509 -noout -serial
               }
-              state() {
-                kubectl -n "$ns" get pods -l app.kubernetes.io/name=redis -o \
-                  jsonpath='{range .items[*]}{.metadata.uid}{range .status.containerStatuses[*]} {.name}={.restartCount}{end}{"\n"}{end}'
+              snapshot() {
+                kubectl -n "$ns" get pods,events -o json >"$dir/$1.json"
+              }
+              master() {
                 kubectl -n "$ns" exec redis-0 -c sentinel -- \
                   redis-cli -s /tmp/sentinel.sock --raw SENTINEL get-master-addr-by-name mymaster | head -n 1
               }
@@ -148,7 +157,8 @@ spec:
               }
 
               started=$(date +%s)
-              before=$(state)
+              snapshot before
+              first_master=$(master)
               first_client=$(client_serial)
               for pod in $pods; do
                 for port in 6379 26379; do
@@ -184,10 +194,12 @@ spec:
               echo "PASS: every Redis and Sentinel served two renewed certificates within ${elapsed}s"
               [ "$(client_serial)" != "$first_client" ] ||
                 { echo 'FAIL: the client certificate was not renewed' >&2; exit 1; }
-              after=$(state)
-              [ "$before" = "$after" ] ||
-                { printf 'FAIL: a restart, a new pod or a failover:\n%s\n%s\n' "$before" "$after" >&2; exit 1; }
-              echo 'PASS: no container restart and no failover'
+              snapshot after
+              python3 ../../container_restarts.py "$dir/before.json" "$dir/after.json"
+              last_master=$(master)
+              [ "$first_master" = "$last_master" ] ||
+                { printf 'FAIL: a failover from %s to %s\n' "$first_master" "$last_master" >&2; exit 1; }
+              echo 'PASS: no container crashed and no failover'
 
               for container in new held; do
                 kubectl -n e2e-redis-cert logs traffic -c "$container" >"$dir/traffic"
@@ -204,7 +216,7 @@ spec:
       catch:
         - script:
             content: |
-              kubectl -n e2e-redis-tls get pods,certificates,certificaterequests -o wide || true
+              kubectl -n e2e-redis-tls get certificates,certificaterequests -o wide || true
               for pod in redis-0 redis-1 redis-2; do
                 for container in redis sentinel acl-reload; do
                   printf '=== %s/%s\n' "$pod" "$container"

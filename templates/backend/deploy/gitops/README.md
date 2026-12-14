@@ -254,6 +254,8 @@ A check without requests to the canary fails. When the service has little traffi
 `canary.traffic.enabled: true` next to `canary.enabled`: the chart then runs a loadtester that sends
 requests to the canary pods during the analysis. Users reach the new image only after it answered a first
 round of these requests with 2xx.
+A kustomize patch on an API HTTPRoute matches nothing here, because Flagger writes `{{ context.app_name }}-api`
+itself and resets edits to it. Add a path to `route.hosts[].paths` instead.
 {% endif %}
 ## Releases
 

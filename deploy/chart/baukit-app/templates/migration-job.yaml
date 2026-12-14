@@ -52,7 +52,7 @@ spec:
             {{- with .Values.migration.env }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-          {{- with include "baukit-app.envFrom" . }}
+          {{- with include "baukit-app.envFrom" (dict "root" . "process" "migrate") }}
           {{- . | nindent 10 }}
           {{- end }}
           resources:

@@ -110,6 +110,9 @@ them.
 
 `deploy-config` renders each overlay and runs every product binary in it with `--check-config` and
 placeholder secrets. `deploy/config-check.toml` replaces a placeholder that has the wrong format.
+Like `deploy-values`, it follows `spec.chartRef` of a HelmRelease to its OCIRepository. Both steps fail for
+an overlay whose HelmRelease installs another chart than `baukit-app`. With `released_by = "external"`
+under `[gitops]`, an overlay without a HelmRelease passes.
 `model-traces` runs [`baukit models verify`](cli.md#baukit-models-verify). `images` starts the API image with
 the settings in `backend/image-smoke.env`, when that file exists.
 
