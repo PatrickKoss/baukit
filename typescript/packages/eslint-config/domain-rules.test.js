@@ -115,18 +115,37 @@ for (const kind of ['webApp', 'mobileApp']) {
   });
 }
 
-describe('no-reloading-link in the app presets', () => {
-  const severity = async (kind, file) => {
+describe('severity in the app presets', () => {
+  const severity = async (kind, rule, file) => {
     const config = await linters[kind].calculateConfigForFile(join(root, file));
-    return config.rules['baukit/no-reloading-link']?.[0];
+    return config.rules[`baukit/${rule}`]?.[0];
   };
 
-  it('is an error in the source of a web app', async () => {
-    assert.equal(await severity('webApp', 'src/App.tsx'), 2);
+  it('reports a reloading link in the source of a web app', async () => {
+    assert.equal(await severity('webApp', 'no-reloading-link', 'src/App.tsx'), 2);
   });
 
-  it('stays off in web tests and in mobile apps', async () => {
-    assert.equal(await severity('webApp', 'src/App.test.tsx'), undefined);
-    assert.equal(await severity('mobileApp', 'src/App.tsx'), undefined);
+  it('keeps no-reloading-link off in web tests and in mobile apps', async () => {
+    assert.equal(await severity('webApp', 'no-reloading-link', 'src/App.test.tsx'), undefined);
+    assert.equal(await severity('mobileApp', 'no-reloading-link', 'src/App.tsx'), undefined);
+  });
+
+  for (const rule of ['no-missing-hermes-api', 'secure-store-key']) {
+    it(`reports ${rule} in code that runs on a device only`, async () => {
+      assert.equal(await severity('mobileApp', rule, 'src/App.tsx'), 2);
+      assert.equal(await severity('mobileApp', rule, 'src/storage.ts'), 2);
+      assert.equal(await severity('mobileApp', rule, 'src/storage.web.ts'), undefined);
+      assert.equal(await severity('webApp', rule, 'src/storage.ts'), undefined);
+    });
+  }
+
+  it('reports a SecureStore write without keychainAccessible in a mobile app', async () => {
+    assert.equal(await severity('mobileApp', 'secure-store-accessible', 'src/storage.ts'), 2);
+  });
+
+  it('reports timestamps ordered as text in both apps', async () => {
+    for (const kind of ['webApp', 'mobileApp']) {
+      assert.equal(await severity(kind, 'no-text-instant-order', 'src/entries.ts'), 2, kind);
+    }
   });
 });

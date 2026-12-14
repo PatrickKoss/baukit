@@ -5,9 +5,12 @@ import re
 import unittest
 from pathlib import Path
 
+import yaml
+
 PLATFORM = Path(__file__).resolve().parent.parent
 LINT = Path(__file__).resolve().parent
 RELEASE = PLATFORM / "kyverno" / "helm-release.yaml"
+POLICY_BASE = PLATFORM / "kyverno-policies"
 DURATION = re.compile(r"^(\d+)m$")
 SECONDS_PER_MINUTE = 60
 SLOW_PULL_SECONDS = 300
@@ -26,6 +29,12 @@ def load_release() -> dict:
 class KyvernoInstallTest(unittest.TestCase):
     def setUp(self) -> None:
         self.spec = load_release()["spec"]
+
+    def test_the_base_installs_every_policy_file(self) -> None:
+        listed = yaml.safe_load((POLICY_BASE / "kustomization.yaml").read_text())["resources"]
+        policies = {f"policies/{path.name}" for path in POLICY_BASE.glob("policies/*.yaml")}
+        self.assertNotEqual(policies, set())
+        self.assertEqual(policies - set(listed), set())
 
     def test_failed_install_is_retried_without_uninstall(self) -> None:
         self.assertEqual(self.spec["install"]["strategy"]["name"], "RetryOnFailure")

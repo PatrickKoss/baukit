@@ -149,7 +149,7 @@ class ReleaseDryRunTest(unittest.TestCase):
         path.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
         path.chmod(0o755)
 
-    def test_a_failed_release_check_restores_the_testing_pins(self) -> None:
+    def refuse_in_the_release_check(self) -> None:
         for path in (self.root / "deploy/gitops").rglob("*.enc.yaml"):
             text = path.read_text(encoding="utf-8")
             path.write_text(f"{text}sops:\n  mac: ENC[stub]\n", encoding="utf-8")
@@ -157,15 +157,16 @@ class ReleaseDryRunTest(unittest.TestCase):
         checker = self.root / "scripts/check-release.sh"
         checker.write_text('echo "refused $*" >&2\nexit 1\n', encoding="utf-8")
         self.commit("a release check that refuses")
-        before = git(self.root, "rev-parse", "HEAD")
+
+    def script_with_stubbed_tools(self, name: str) -> subprocess.CompletedProcess[str]:
         with tempfile.TemporaryDirectory() as temporary:
             commands = Path(temporary)
-            for name in ("cargo", "cosign", "trivy"):
-                self.stub(commands, name, "exit 0")
+            for command in ("cargo", "cosign", "trivy"):
+                self.stub(commands, command, "exit 0")
             digest = "sha256:" + "a" * 64
             self.stub(commands, "docker", f'[ "$2" != imagetools ] || echo {digest}')
-            release = subprocess.run(
-                ["bash", str(self.root / "scripts/release.sh")],
+            return subprocess.run(
+                ["bash", str(self.root / "scripts" / name)],
                 cwd=self.root,
                 env={
                     **os.environ,
@@ -179,10 +180,18 @@ class ReleaseDryRunTest(unittest.TestCase):
                 text=True,
                 check=False,
             )
-        self.assertEqual(release.returncode, 1, release.stderr)
-        self.assertIn("refused --overlay testing", release.stderr)
-        self.assertEqual(git(self.root, "rev-parse", "HEAD"), before)
-        self.assertEqual(git(self.root, "status", "--porcelain"), "")
+
+    def test_a_failed_release_check_restores_the_pins(self) -> None:
+        self.assertEqual(self.script("release.sh").returncode, 0)
+        self.refuse_in_the_release_check()
+        before = git(self.root, "rev-parse", "HEAD")
+        for name, overlay in (("release.sh", "testing"), ("promote.sh", "production")):
+            with self.subTest(script=name):
+                result = self.script_with_stubbed_tools(name)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(f"refused --overlay {overlay}", result.stderr)
+                self.assertEqual(git(self.root, "rev-parse", "HEAD"), before)
+                self.assertEqual(git(self.root, "status", "--porcelain"), "")
 
     def assert_provenance(self, stderr: str) -> None:
         builds = len([line for line in stderr.splitlines() if " buildx build " in line])

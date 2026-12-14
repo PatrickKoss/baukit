@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { backFlow } from './back-flow.mjs';
 
@@ -58,4 +63,23 @@ test('a step opens a link in the running app', () => {
 test('a table without rows and a step without an action are errors', () => {
   assert.throws(() => backFlow([]), /no rows/);
   assert.throws(() => backFlow([{ ...ROW, steps: [{ screen: '/items' }] }]), /"press" or "open"/);
+});
+
+test('the check fails until the flow matches the table', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'back-flow-'));
+  try {
+    const script = join(root, 'scripts/back-flow.mjs');
+    await mkdir(join(root, '.maestro'));
+    await cp(fileURLToPath(new URL('./back-flow.mjs', import.meta.url)), script);
+    await writeFile(join(root, '.maestro/navigation-back.json'), JSON.stringify([ROW]));
+    const run = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: 'utf8' });
+
+    const stale = run('--check');
+    assert.equal(stale.status, 1);
+    assert.match(stale.stderr, /navigation-back\.yaml does not match/);
+    assert.equal(run().status, 0);
+    assert.equal(run('--check').status, 0);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

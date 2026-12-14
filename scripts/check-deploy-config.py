@@ -45,6 +45,10 @@ ENVIRONMENT_NAME = re.compile(r"(?P<prefix>[A-Z][A-Z0-9_]*)_ENVIRONMENT")
 WEB_PREFIX = "BAUKIT_WEB"
 UNFILLED = "REPLACE_ME"
 ARGUMENT_COUNT = 3
+NO_PROCESS = (
+    "renders no container with <PREFIX>_ENVIRONMENT; "
+    "its HelmRelease has to install the baukit-app chart"
+)
 USAGE_EXIT = 2
 TIMEOUT_SECONDS = 30
 PLACEHOLDERS = (
@@ -326,12 +330,15 @@ def product_placeholders(root: Path) -> dict[str, str]:
 def check(root: Path, chart: Path, binaries: Path, external_release: bool) -> tuple[int, list[str]]:
     total, errors = 0, []
     placeholders = product_placeholders(root)
-    for overlay in deploy_values.overlays(root):
+    overlays = deploy_values.overlays(root)
+    for overlay in overlays:
         checked, failures = check_overlay(chart, overlay, binaries, placeholders)
+        if checked == 0 and not failures and not external_release:
+            failures = [NO_PROCESS]
         total += checked
         errors += [f"{overlay.relative_to(root)}: {failure}" for failure in failures]
-    if total == 0 and not errors and not external_release:
-        errors.append("no overlay runs a container with <PREFIX>_ENVIRONMENT")
+    if not overlays and not external_release:
+        errors.append("deploy/gitops has no overlay")
     return total, errors
 
 

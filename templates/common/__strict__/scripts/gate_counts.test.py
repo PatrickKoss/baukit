@@ -175,6 +175,8 @@ class ReportTests(StepTest):
     def test_a_missing_or_broken_report_fails(self):
         self.assertEqual(self.run_command("junit", str(self.work / "none.xml"))[0], 1)
         self.assertEqual(self.run_command("junit", self.write("bad.xml", "<testsuite"))[0], 1)
+        typed = self.write("typed.xml", "<!DOCTYPE testsuite><testsuite><testcase/></testsuite>")
+        self.assertEqual(self.run_command("junit", typed)[0], 1)
         self.assertFalse(self.file.exists())
 
     def test_a_run_limited_to_the_change_may_find_nothing(self):
@@ -224,6 +226,12 @@ class TestFileTests(StepTest):
             status = self.run_command("discover", str(self.work), "test_discovered*.py")[0]
             self.assertEqual((status, os.environ["SEEN"]), (0, "none"))
         self.assertIn("checked 1 tests", self.file.read_text())
+
+    def test_a_failing_discovered_test_fails(self):
+        failing = PASSING_TEST.replace("        pass\n", "        self.fail()\n", 1)
+        self.write("test_failing_discovered_by_gate_counts.py", failing)
+        self.assertEqual(self.run_command("discover", str(self.work), "test_failing_*.py")[0], 1)
+        self.assertFalse(self.file.exists())
 
 
 if __name__ == "__main__":

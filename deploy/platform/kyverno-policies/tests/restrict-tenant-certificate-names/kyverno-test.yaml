@@ -33,6 +33,8 @@ results:
       - ip-address-as-name
       - literal-subject
       - uri
+      - email-address
+      - other-name
       - ca-of-cluster-issuer
       - host-of-wildcard-listener
       - no-gateway

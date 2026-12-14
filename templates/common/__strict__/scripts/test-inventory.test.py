@@ -100,6 +100,19 @@ class InventoryTests(unittest.TestCase):
             "scripts/commented.test.py", "step `unit` does not contain `scripts/commented.test.py`"
         )
 
+    def test_a_glob_that_the_runner_only_excludes_is_no_evidence(self) -> None:
+        glob = "'src/**/*.test.ts'"
+        self.write(
+            "scripts/test-inventory.local.toml",
+            '[[run]]\nstep = "unit"\nfiles = ["src/*.test.ts"]\n[[run.evidence]]\n'
+            f'file = "vitest.config.ts"\nwithin = "include"\ntext = "{glob}"\n',
+        )
+        self.write("src/a.test.ts")
+        self.write("vitest.config.ts", f"include: [\n  'csp/*.ts',\n  {glob},\n],")
+        self.assert_clean()
+        self.write("vitest.config.ts", f"include: ['csp/*.ts'],\nexclude: [{glob}],")
+        self.assert_orphan("src/a.test.ts", "`include` in vitest.config.ts does not contain")
+
     def test_a_test_file_without_an_entry_is_an_orphan(self) -> None:
         for name in (
             "web/a.spec.ts",

@@ -559,7 +559,7 @@ step_cli_tests() {
 }
 step_cli_image_matrix() {
   BAUKIT_FULL_IMAGE_MATRIX=1 cargo test --manifest-path cli/Cargo.toml --test dockerfile -- --include-ignored buildkit_checks_and_builds_every_binary
-  count checked 1 image matrix tests
+  count cargo-tests cli/Cargo.toml --test dockerfile buildkit_checks_and_builds_every_binary
 }
 step_cli_policy_tests() {
   scripts/install-deploy-tools.sh --only helm,kustomize,kyverno,sops

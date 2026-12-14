@@ -1790,6 +1790,27 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("quality.waits_for.b names unknown lanes or steps: nope", result.stderr)
         self.assertEqual(ran, [])
 
+    def test_settings_of_each_table_are_checked_before_a_step_runs(self):
+        cases = {
+            "[gate]\ncompiler-cache = 1\n": "gate.compiler-cache must be true or false",
+            "[gate.remote.nope]\nmemory-gib = 1\n": "gate.remote names unknown steps: nope",
+            '[quality.allow_empty]\nnope = "none yet"\n': "allow_empty names unknown steps: nope",
+        }
+        for settings, problem in cases.items():
+            with self.subTest(settings=settings):
+                result, ran, _, _ = self.run_gate(["a fast - always -"], [], settings_text=settings)
+                self.assertEqual((result.returncode, ran), (2, []))
+                self.assertIn(problem, result.stderr)
+
+    def test_a_shard_of_the_caller_does_not_narrow_the_steps(self):
+        _, ran, _, _ = self.run_gate(
+            ["a fast - always -"],
+            [],
+            script_body='echo "shard ${BAUKIT_GATE_SHARD:-none}" >> "$(dirname "$0")/ran"\n',
+            env={"BAUKIT_GATE_SHARD": "1/2"},
+        )
+        self.assertEqual(ran, ["ran a", "shard none", ""])
+
     def test_worker_caps_reach_every_step(self):
         body = 'echo "env $2 $E2E_WORKERS" >> "$(dirname "$0")/ran"\n'
         result, ran, _, _ = self.run_gate(

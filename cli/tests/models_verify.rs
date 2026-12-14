@@ -320,3 +320,48 @@ fn a_mutant_whose_text_moved_on_is_an_error() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn a_mutant_that_stops_the_paired_test_before_its_first_event_is_an_error() -> Result<()> {
+    let product = Product::with_lease()?;
+    product.write(
+        PAIRED_TEST,
+        &format!("grep -q 'CHECKS_HOLDER: bool = true' {SOURCE} || exit 1\n{PAIRED}"),
+    )?;
+    assert_outcome(
+        &product.verify(&["--mutants"])?,
+        FINDINGS_EXIT,
+        "the paired test wrote no trace",
+    );
+    Ok(())
+}
+
+#[test]
+fn a_trace_check_that_breaks_down_is_no_rejection_of_the_mutant() -> Result<()> {
+    let product = Product::with_lease()?;
+    product.write(
+        "models/trace-check.sh",
+        "#!/bin/sh\necho 'java: not found'\nexit 1\n",
+    )?;
+    assert_outcome(
+        &product.verify(&["--mutants"])?,
+        USAGE_EXIT,
+        "Lease: no verdict on the mutant's traces",
+    );
+    Ok(())
+}
+
+#[test]
+fn a_paired_test_without_a_command_is_an_error() -> Result<()> {
+    let product = Product::with_lease()?;
+    product.write(
+        DECLARATION_PATH,
+        "[[paired]]\nmodel = \"Lease\"\ncommand = []\n",
+    )?;
+    assert_outcome(
+        &product.verify(&[])?,
+        USAGE_EXIT,
+        "models/verify.toml: the paired test of Lease has no command",
+    );
+    Ok(())
+}

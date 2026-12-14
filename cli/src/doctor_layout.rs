@@ -968,4 +968,26 @@ mod tests {
         );
         Ok(())
     }
+
+    #[test]
+    fn the_modules_beside_a_shared_test_target_count_as_tests_of_the_crate() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let krate = root.path().join("crates/api");
+        fs::create_dir_all(&krate)?;
+        fs::create_dir(root.path().join("tests"))?;
+        fs::write(root.path().join("tests/main.rs"), "mod auth;\n")?;
+        fs::write(root.path().join("tests/auth.rs"), "")?;
+        let manifest = krate.join("Cargo.toml");
+        fs::write(
+            &manifest,
+            "[package]\nname = \"api\"\n\n[[test]]\nname = \"it\"\npath = \"../../tests/main.rs\"\n",
+        )?;
+        let names: Vec<_> = rust_crate(root.path(), manifest)?
+            .tests
+            .iter()
+            .filter_map(|path| path.file_name().map(ToOwned::to_owned))
+            .collect();
+        assert_eq!(names, ["auth.rs", "main.rs"]);
+        Ok(())
+    }
 }

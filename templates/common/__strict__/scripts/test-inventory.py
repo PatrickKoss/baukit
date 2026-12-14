@@ -131,11 +131,13 @@ def cfg_holds(expression: str, has_feature: Callable[[str], bool]) -> bool | Non
 
 @dataclass(frozen=True)
 class Evidence:
-    """Text that shows that a step runs a test file; without `file` the step itself holds it."""
+    """Text that shows that a step runs a test file; without `file` the step itself holds it.
+    `within` names the list of that file that holds the text."""
 
     text: str
     file: str | None = None
     nearest: str | None = None
+    within: str | None = None
 
     @classmethod
     def parse(cls, value: object) -> Evidence:
@@ -252,6 +254,11 @@ def file_code(path: str) -> str:
     return joined_code(Path(path).read_text(encoding="utf-8")) if Path(path).is_file() else ""
 
 
+def list_items(code: str, key: str) -> str:
+    """What every list called `key` holds."""
+    return " ".join(re.findall(rf"\b{re.escape(key)}\b[\"']?\s*[:=]\s*\[([^\]]*)\]", code))
+
+
 def nearest(path: str, name: str) -> str | None:
     """The file `name` in the closest directory above `path`."""
     for directory in PurePosixPath(path).parents:
@@ -295,6 +302,8 @@ def missing_evidence(
             place, code = f"step `{step}`", gate.code(step)
         else:
             place, code = source, file_code(source)
+        if proof.within is not None:
+            place, code = f"`{proof.within}` in {place}", list_items(code, proof.within)
         if " ".join(text.split()) not in code:
             return f"{place} does not contain `{text}`"
     return None

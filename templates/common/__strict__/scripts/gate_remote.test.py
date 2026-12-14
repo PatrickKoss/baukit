@@ -235,6 +235,8 @@ class RemoteGateCase(unittest.TestCase):
     """Real gate runs against hosts behind the fake ssh."""
 
     def setUp(self):
+        self.addCleanup(signal.signal, signal.SIGINT, signal.getsignal(signal.SIGINT))
+        signal.signal(signal.SIGINT, signal.default_int_handler)
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
@@ -419,6 +421,21 @@ class RunTests(RemoteGateCase):
         self.assertNotIn("hidden", seen)
         self.assertNotIn("DOCKER_CONFIG", seen)
 
+    def test_an_affected_run_compares_with_the_same_base_there(self):
+        self.git("tag", "compared")
+        self.write("notes.txt", "new")
+        self.commit()
+        self.passing_run("--affected", "compared")
+        base = subprocess.run(
+            ["git", "rev-parse", "compared"],
+            cwd=self.repository,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        seen = (self.root / "hosts/builder/environment").read_text()
+        self.assertIn(f"BAUKIT_GATE_BASE={base}", seen)
+
     def test_a_setting_the_host_would_not_get_keeps_the_step_here(self):
         output = self.passing_run(BAUKIT_EXTRA_CHECKS="1")
         self.assertIn("environment does not name BAUKIT_EXTRA_CHECKS", output)
@@ -459,6 +476,13 @@ class RunTests(RemoteGateCase):
         holder.communicate("\n")
         self.assertIn("rust-tests runs here, no other host takes it", output)
         self.assertIn("rust-tests", self.ran())
+
+    def test_the_step_runs_here_when_the_host_has_too_little_memory(self):
+        self.settings(table="[gate.remote.rust-tests]\nmemory-gib = 1000000\n")
+        self.commit()
+        self.assertIn("rust-tests runs here, no other host takes it", self.passing_run())
+        self.assertIn("rust-tests", self.ran())
+        self.assertNotIn("rust-tests", self.ran(self.root / "hosts/builder"))
 
     def test_an_unreachable_host_is_named_and_left_out(self):
         self.hosts_file("gone", "builder")
@@ -526,6 +550,44 @@ class StopTests(RemoteGateCase):
         self.assert_gone(pids)
 
 
+class SecondRunTests(RemoteGateCase):
+    """What an earlier run left on the host."""
+
+    def setUp(self):
+        super().setUp()
+        self.passing_run()
+        self.builder = self.root / "hosts/builder"
+        (self.checkout,) = self.builder.glob(".cache/baukit/gate-remote/*/checkout")
+
+    def test_an_untracked_file_goes_and_an_ignored_one_stays(self):
+        untracked, ignored = self.checkout / "leftover.txt", self.checkout / "logs/kept.txt"
+        ignored.parent.mkdir(exist_ok=True)
+        for file in (untracked, ignored):
+            file.write_text("from an earlier run")
+        self.passing_run("--no-cache")
+        self.assertEqual((untracked.exists(), ignored.exists()), (False, True))
+
+    def test_the_containers_of_the_step_go(self):
+        labels = {"com.docker.compose.project.working_dir": str(self.checkout)}
+        left = {"service": {"Config": {"Labels": labels}, "Mounts": []}}
+        containers = self.builder / "bin/containers.json"
+        containers.write_text(json.dumps(left))
+        self.passing_run("--no-cache")
+        self.assertEqual(json.loads(containers.read_text()), {})
+
+    def test_commits_and_programs_older_than_a_day_go(self):
+        old_ref = f"{host_side.REF_ROOT}/1-old/head"
+        git = ["git", "-C", str(self.checkout)]
+        subprocess.run([*git, "update-ref", old_ref, "HEAD"], check=True)
+        old_program = self.checkout.parent.parent / "programs/1-old"
+        old_program.mkdir()
+        self.passing_run("--no-cache")
+        refs = subprocess.run([*git, "for-each-ref"], check=True, capture_output=True, text=True)
+        self.assertNotIn(old_ref, refs.stdout)
+        self.assertIn(host_side.REF_ROOT, refs.stdout)
+        self.assertFalse(old_program.exists())
+
+
 class CacheTests(RemoteGateCase):
     def test_a_pass_counts_while_the_host_keeps_its_tools(self):
         self.passing_run()
@@ -534,6 +596,12 @@ class CacheTests(RemoteGateCase):
         self.host("builder", version="2.0")
         changed = self.passing_run()
         self.assertIn("rust-tests passed on builder", changed)
+
+    def test_a_pass_there_that_checked_nothing_is_not_stored(self):
+        self.write("rust-tests.sh", TESTS + 'touch "$BAUKIT_GATE_LOG_DIR/rust-tests.no-store"\n')
+        self.commit()
+        for _ in range(2):
+            self.assertIn("rust-tests passed on builder", self.passing_run())
 
     def test_hosts_with_different_tools_leave_no_common_pass(self):
         self.host("second", version="2.0")
@@ -569,6 +637,10 @@ class ShardTests(RemoteGateCase):
     def test_shards_that_miss_a_test_fail_the_step(self):
         (self.second / "second.sh").write_text("count checked 3 tests; count shard 3 of 9 tests\n")
         self.assertIn("the shards of rust-tests ran 8 of 9 tests", self.failing_run())
+
+    def test_shards_that_list_different_tests_fail_the_step(self):
+        (self.second / "second.sh").write_text("count checked 4 tests; count shard 4 of 8 tests\n")
+        self.assertIn("the shards of rust-tests listed different tests", self.failing_run())
 
     def test_a_step_that_ignores_its_shard_fails(self):
         (self.second / "second.sh").write_text("count checked 9 tests\n")

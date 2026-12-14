@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -10,6 +12,9 @@ import unittest
 from collections import Counter
 from datetime import date, timedelta
 from itertools import product
+from pathlib import Path
+from threading import Event
+from unittest import mock
 
 from test_mutants import mutants
 from test_mutants_postgres import MutationRun, mutant
@@ -109,6 +114,18 @@ class NightlyRunTest(MutationRun):
         self.assertNotEqual(process.returncode, 0)
         self.assertEqual((len(self.runs()), self.servers()), (1, []))
         self.assertIn("was cut off and does not count as covered", output)
+
+
+class StoppedShardTest(unittest.TestCase):
+    def test_a_shard_stopped_before_its_next_package_is_not_covered(self) -> None:
+        stopped = Event()
+        stopped.set()
+        tested = mutants.CargoRun("rust", "store", "shard-1", Path("store"), [])
+        shard = mutants.ShardRun(mutants.Shard(1, mutants.NIGHT_SHARDS), [tested], statuses=[0])
+        shard.test(mock.Mock(spec=mutants.SharedPostgres), None, stopped)
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            shard.report()
+        self.assertIn("was cut off and does not count as covered", output.getvalue())
 
 
 KERNEL = "src/kernels/store.rs"

@@ -3,9 +3,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use include_dir::Dir;
-use minijinja::{Environment, context};
+use minijinja::{Environment, UndefinedBehavior, context};
 use serde::{Serialize, Serializer, ser::SerializeMap};
 
 use crate::{
@@ -156,6 +156,7 @@ struct Renderer<'a> {
 impl<'a> Renderer<'a> {
     fn new(context: &'a TemplateContext) -> Self {
         let mut environment = Environment::new();
+        environment.set_undefined_behavior(UndefinedBehavior::SemiStrict);
         environment.set_keep_trailing_newline(true);
         Self {
             environment,
@@ -463,7 +464,9 @@ pub(crate) fn render_directory(
         if name.ends_with(".jinja") {
             name.truncate(name.len() - ".jinja".len());
         }
-        let mut output = environment.render_str(source, context!(context))?;
+        let mut output = environment
+            .render_str(source, context!(context))
+            .with_context(|| format!("could not render template {}", relative.display()))?;
         if !source.is_empty() && output.trim().is_empty() {
             continue;
         }
@@ -588,7 +591,7 @@ mod generator_tests {
     use include_dir::{Dir, DirEntry, File};
     use minijinja::Environment;
 
-    use super::{AuthContext, DeclaredPorts, TemplateContext, render_directory};
+    use super::{AuthContext, DeclaredPorts, Renderer, TemplateContext, render_directory};
     use crate::REMOTE_MCP_CLIENT_SCOPES;
     use crate::{Component, Components};
 
@@ -610,6 +613,11 @@ mod generator_tests {
         DirEntry::File(File::new(".gitkeep", b"")),
     ];
     static CONDITIONAL_TEMPLATE: Dir<'_> = Dir::new("", CONDITIONAL_ENTRIES);
+    static UNKNOWN_NAME_ENTRIES: &[DirEntry<'_>] = &[DirEntry::File(File::new(
+        "base.py",
+        b"revision = f\"{base}^{{commit}}\"\n",
+    ))];
+    static UNKNOWN_NAME_TEMPLATE: Dir<'_> = Dir::new("", UNKNOWN_NAME_ENTRIES);
 
     #[test]
     fn templates_rendering_to_whitespace_are_skipped_but_empty_sources_are_kept()
@@ -627,6 +635,19 @@ mod generator_tests {
         assert_eq!(
             rendered,
             BTreeMap::from([(PathBuf::from(".gitkeep"), Vec::new())])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_template_that_prints_an_unknown_name_fails_and_is_named() -> anyhow::Result<()> {
+        let context = test_context()?;
+
+        let rendered = Renderer::new(&context).directory(&UNKNOWN_NAME_TEMPLATE);
+
+        assert_eq!(
+            rendered.map_err(|error| error.to_string()),
+            Err("could not render template base.py".to_owned())
         );
         Ok(())
     }

@@ -135,7 +135,7 @@ tests:
               description: 'More than 10% of suite event deliveries from fixture-api in fixture failed, were refused by the peer or hit a disabled link for fifteen minutes.'
               runbook_url: RUNBOOK_BASE_URL/suite-delivery-failing
 
-  - name: deferred and revoked deliveries keep BaukitSuiteDeliveryFailing quiet
+  - name: deferred, revoked and withheld deliveries keep BaukitSuiteDeliveryFailing quiet
     interval: 1m
     input_series:
       - series: 'suite_deliveries_total{product="fixture",service="fixture-api",environment="test",namespace="fixture",instance="10.0.0.1:9000",job="fixture-api",outcome="delivered"}'
@@ -146,6 +146,8 @@ tests:
         values: '0+3x40'
       - series: 'suite_deliveries_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",instance="10.0.0.2:9000",job="fixture-worker",outcome="rejected"}'
         values: '0+0.3x40'
+      - series: 'suite_deliveries_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",instance="10.0.0.2:9000",job="fixture-worker",outcome="withheld"}'
+        values: '0+60x40'
     alert_rule_test:
       - eval_time: 35m
         alertname: BaukitSuiteDeliveryFailing

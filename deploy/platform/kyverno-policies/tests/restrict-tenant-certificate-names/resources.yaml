@@ -264,6 +264,37 @@ spec:
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
+  name: email-address
+  namespace: shop
+spec:
+  secretName: c
+  dnsNames:
+    - shop.example.com
+  emailAddresses:
+    - admin@example.com
+  issuerRef:
+    kind: ClusterIssuer
+    name: public
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: other-name
+  namespace: shop
+spec:
+  secretName: c
+  dnsNames:
+    - shop.example.com
+  otherNames:
+    - oid: 1.3.6.1.4.1.311.20.2.3
+      utf8Value: admin@example.com
+  issuerRef:
+    kind: ClusterIssuer
+    name: public
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
   name: ca-of-cluster-issuer
   namespace: shop
 spec:

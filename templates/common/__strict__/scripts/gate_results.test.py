@@ -420,6 +420,7 @@ class StoreTests(unittest.TestCase):
         here = self.cache.entry_path("rust-tests", self.cache.keys["rust-tests"])
         self.assertFalse(here.exists())
         self.assertFalse(self.cache.store("rust-tests", 1, Path("log"), hosts=("builder", "old")))
+        self.assertIn("its hosts have different tool versions", self.cache.notes[-1])
 
     def test_a_tree_that_changed_during_the_run_is_not_stored(self):
         self.repository.write("backend/lib.rs", "edited")

@@ -143,6 +143,18 @@ class SkillTasksTest(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("README.txt matches 'keep'", output)
 
+    def test_a_file_check_without_a_file_fails_even_for_unwanted_text(self) -> None:
+        self.write_task(checks=[{"run": CHECK}, {"files": "renamed/*.txt", "lacks": ["bye"]}])
+        status, output = self.call("verify")
+        self.assertEqual(status, 1)
+        self.assertIn("no file matches renamed/*.txt", output)
+
+    def test_verify_without_a_task_fails(self) -> None:
+        (self.root / "tasks").mkdir()
+        status, output = self.call("verify")
+        self.assertEqual(status, 1)
+        self.assertIn("no tasks in", output)
+
     def test_a_check_takes_a_value_from_the_answer(self) -> None:
         check = {
             "run": ["sh", "-c", 'test "$SEED" = 7'],

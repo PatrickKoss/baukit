@@ -28,7 +28,7 @@ files = ["web/src/**/*.test.{ts,tsx}"]
 evidence = [
   "--dir web run test:coverage",
   { file = "web/package.json", text = '"test:coverage": "vitest run' },
-  { file = "web/vitest.config.ts", text = "'src/**/*.test.{ts,tsx}'" },
+  { file = "web/vitest.config.ts", within = "include", text = "'src/**/*.test.{ts,tsx}'" },
 ]
 
 [[run]]
@@ -37,7 +37,7 @@ files = ["web/csp/**/*.test.ts"]
 evidence = [
   "--dir web run test:coverage",
   { file = "web/package.json", text = '"test:coverage": "vitest run' },
-  { file = "web/vitest.config.ts", text = "'csp/**/*.test.ts'" },
+  { file = "web/vitest.config.ts", within = "include", text = "'csp/**/*.test.ts'" },
 ]
 
 [[run]]
@@ -46,7 +46,7 @@ files = ["web/e2e/explore/*.test.ts"]
 evidence = [
   "--dir web run test:coverage",
   { file = "web/package.json", text = '"test:coverage": "vitest run' },
-  { file = "web/vitest.config.ts", text = "'e2e/explore/*.test.ts'" },
+  { file = "web/vitest.config.ts", within = "include", text = "'e2e/explore/*.test.ts'" },
 ]
 
 [[run]]
@@ -55,7 +55,7 @@ files = ["web/e2e/stack/*.test.ts"]
 evidence = [
   "--dir web run test:coverage",
   { file = "web/package.json", text = '"test:coverage": "vitest run' },
-  { file = "web/vitest.config.ts", text = "'e2e/stack/*.test.ts'" },
+  { file = "web/vitest.config.ts", within = "include", text = "'e2e/stack/*.test.ts'" },
 ]
 
 [[run]]
@@ -82,11 +82,20 @@ evidence = [
 {% endif %}{% if context.mobile %}
 [[run]]
 step = "mobile-unit"
-files = ["mobile/src/**/*.test.{ts,tsx}"]
+files = ["mobile/src/**/*.test.ts"]
 evidence = [
   "--dir mobile run test:coverage",
   { file = "mobile/package.json", text = '"test:coverage": "jest' },
-  { file = "mobile/jest.config.cjs", text = "<rootDir>/src/**/*.test.ts" },
+  { file = "mobile/jest.config.cjs", within = "testMatch", text = "'<rootDir>/src/**/*.test.ts'" },
+]
+
+[[run]]
+step = "mobile-unit"
+files = ["mobile/src/**/*.test.tsx"]
+evidence = [
+  "--dir mobile run test:coverage",
+  { file = "mobile/package.json", text = '"test:coverage": "jest' },
+  { file = "mobile/jest.config.cjs", within = "testMatch", text = "'<rootDir>/src/**/*.test.tsx'" },
 ]
 
 [[run]]
