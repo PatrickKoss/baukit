@@ -295,8 +295,19 @@ Make the changes of steps 37 to 40 in your overlay before you move the platform 
 27. On a shared cluster, the chart gives a worker with `backing.postgres.shared.directUrlSecretRef` a pool of 5
     connections. A product that sets its own pool keeps it. Set `WORKER__CONCURRENCY` to at most 4, or the
     runner can lose its leases. `postgres-cluster` restarts once for `max_connections: 175`, so update it
-    before the app. Then run `deploy/platform/lint/connection_budget.py` on the rendered release, with the
-    live one as `--from-app`. See "Connection budget" in `deploy/platform/postgres-cluster/README.md`.
+    before the app. 175 covers five tenant databases at 30 connections each, plus 25 for everything else.
+    Set it higher in your overlay when the cluster has more: twelve databases need 385. Then run
+    `deploy/platform/lint/connection_budget.py` on the rendered release, with the live one as `--from-app`.
+    See "Connection budget" in `deploy/platform/postgres-cluster/README.md`.
+28. Delete the finished bootstrap Jobs that CNPG 1.30 left in tenant namespaces, once the 1.31 operator
+    runs. The exception that covered them is gone, so each one violates two Deny policies and raises
+    `BaukitKyvernoEnforcedPolicyViolations`. List them, check that each is complete, then delete it by
+    name:
+
+    ```sh
+    kubectl get jobs --all-namespaces -l 'cnpg.io/jobRole,cnpg.io/jobRole!=major-upgrade'
+    kubectl -n <namespace> delete job <cluster>-1-initdb
+    ```
 
 ## Upgrading 0.34 to 0.44
 
