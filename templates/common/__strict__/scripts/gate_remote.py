@@ -73,7 +73,21 @@ READY_TIMEOUT_SECONDS = 60
 END_TIMEOUT_SECONDS = 120
 RUN_ID_LENGTH = 12
 STEP_KEYS = frozenset({"memory-gib", "shards", "prepare", "environment"})
-HOST_KEYS = frozenset({"name", "ssh", "directory", "lock", "slots", "path", "environment"})
+HOST_KEYS = frozenset(
+    {
+        "name",
+        "ssh",
+        "directory",
+        "lock",
+        "slots",
+        "path",
+        "environment",
+        "slice",
+        "reserve-gib",
+    }
+)
+DEFAULT_SLICE = "agents.slice"
+SAFE_SLICE = re.compile(r"[A-Za-z0-9_]+(-[A-Za-z0-9_]+)*\.slice")
 # These need an emulator or this host's Docker images, or they leave files that later steps read.
 LOCAL_STEPS = frozenset(
     {
@@ -149,6 +163,8 @@ class Host:
     slots: tuple[str, ...] = ()
     path: tuple[str, ...] = ()
     environment: dict[str, str] = field(default_factory=dict, hash=False)
+    slice: str = DEFAULT_SLICE
+    reserve_gib: int = 0
 
     def request(self) -> dict:
         return {
@@ -156,6 +172,8 @@ class Host:
             "slots": list(self.slots),
             "path": list(self.path),
             "environment": self.environment,
+            "slice": self.slice,
+            "reserve_gib": self.reserve_gib,
         }
 
 
@@ -321,6 +339,12 @@ def parse_host(entry: dict) -> Host:
         isinstance(slot, str) and slot.startswith(("/", "~/")) for slot in slots
     ):
         raise RemoteError(f"slots of {ssh} must be a list of absolute paths")
+    slice_name = entry.get("slice", DEFAULT_SLICE)
+    if not isinstance(slice_name, str) or not SAFE_SLICE.fullmatch(slice_name):
+        raise RemoteError(f"slice of {ssh} must be a plain name ending in .slice: {slice_name!r}")
+    reserve = entry.get("reserve-gib", 0)
+    if not isinstance(reserve, int) or isinstance(reserve, bool) or reserve < 0:
+        raise RemoteError(f"reserve-gib of {ssh} must be an integer of 0 or more")
     variables = {str(name): str(value) for name, value in entry.get("environment", {}).items()}
     if unkeyed := sorted(name for name in variables if name.startswith(SETTING_PREFIX)):
         raise RemoteError(
@@ -335,6 +359,8 @@ def parse_host(entry: dict) -> Host:
         tuple(slots),
         tuple(map(str, entry.get("path", []))),
         variables,
+        slice_name,
+        reserve,
     )
 
 

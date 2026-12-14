@@ -20,7 +20,8 @@ The host needs:
 - an SSH login with a key, and its host key in your `known_hosts`. Connect once by hand.
 - systemd 253 or newer with a user session that runs without a login: `loginctl enable-linger`.
 - Python 3.11.4 or newer, git and the tools of the step. `rust-tests` needs cargo-nextest and Docker,
-  `playwright` needs the browsers and their system packages.
+  `playwright` needs the browsers and their system packages, which Playwright installs on Ubuntu and Debian
+  only. `docs/gate-remote-hosts.md` in your product has the details.
 
 ## Turn it on
 
@@ -69,3 +70,5 @@ Do nothing when you have no `[gate.remote]` table. Otherwise copy `scripts/gate*
 4. Check the free disk space of each host. It takes no step below the floor of `[quality.disk]`, 40 GB by
    default.
 5. Set `slots` in the host file when programs on that host create a folder before a heavy run.
+6. Set `slice` when `agents.slice` on that host holds your own sessions, and `reserve-gib` to keep memory free
+   beside the step. Both are optional.
