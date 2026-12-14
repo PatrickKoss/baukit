@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 {% if context.quality_strict and context.backend %}- `scripts/test-inventory.py` accepts a Rust test file when any `[[rust]]` entry runs it, also when several entries name the same `Cargo.toml`. Before, it read only the first entry. Copy it with `scripts/test-inventory.test.py`.
+{% endif %}{% if context.quality_strict %}- A `[[not_run]]` entry in `scripts/test-inventory.toml` takes `optional = true`. It then passes when your product has no such file or runs it in a step of its own. The entries for the stack specs, the fault specs and the Keycloak theme set it. Copy `scripts/test-inventory.py`, `scripts/test-inventory.test.py`, `scripts/test-inventory.toml` and `docs/quality-gate.md`.
+{% endif %}{% if context.mobile %}- `mobile/scripts/variant-environment.test.mjs` takes its values from `mobile/.env.example` and `VARIANT_PUBLIC_INPUTS`, and runs beside the folders that your app config reads. Copy it and drop your own version.
 {% endif %}
 
 ## [0.47.1] - 2026-12-14

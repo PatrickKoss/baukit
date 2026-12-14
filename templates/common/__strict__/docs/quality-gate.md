@@ -270,7 +270,7 @@ files = ["e2e/flows/*.spec.ts"]
 evidence = ["playwright test --config e2e/flows.config.ts"]
 ```
 
-`evidence` is text that the code of the step has to contain, so the entry fails once the step stops running the files. `{ file = "web/vitest.config.ts", within = "include", text = "..." }` looks for the text in the `include` lists of another file. `[[rust]]` covers a Cargo workspace, and `[[not_run]]` names `files` and a `reason`. `python3 scripts/test-inventory.py --list` prints each file with its step.
+`evidence` is text that the code of the step has to contain, so the entry fails once the step stops running the files. `{ file = "web/vitest.config.ts", within = "include", text = "..." }` looks for the text in the `include` lists of another file. `[[rust]]` covers a Cargo workspace, and `[[not_run]]` names `files` and a `reason`. A `[[not_run]]` entry that matches no file left out by the steps fails, unless it sets `optional = true`. `python3 scripts/test-inventory.py --list` prints each file with its step.
 
 ## Extension points
 

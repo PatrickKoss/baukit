@@ -172,10 +172,12 @@ class RustRun:
 
 @dataclass(frozen=True)
 class NotRun:
-    """Test files that no step runs, with the reason."""
+    """Test files that no step runs, with the reason. A product may lack the files of an `optional`
+    entry, or run them in a step of its own."""
 
     files: tuple[str, ...]
     reason: str
+    optional: bool = False
 
 
 @dataclass
@@ -574,7 +576,7 @@ def take_inventory(config: Config, gate: Gate, files: list[str]) -> Inventory:
     workspaces = [Workspace(run, files) for run in config.rust if Path(run.manifest).is_file()]
     rust_inventory = RustInventory(workspaces, rust)
     result = Inventory()
-    unused = {id(entry): entry for entry in config.not_run}
+    unused = {id(entry): entry for entry in config.not_run if not entry.optional}
     for path in (path for path in files if is_test(path, rust)):
         verdicts = list(rust_verdicts(gate, rust_inventory, path)) if path in rust.texts else []
         for run in config.runs:

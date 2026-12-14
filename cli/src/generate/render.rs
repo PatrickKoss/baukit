@@ -524,8 +524,14 @@ pub(crate) fn product_description(options: &NewOptions) -> String {
 }
 
 pub(crate) fn is_client_stack_only(path: &Path) -> bool {
+    const STACK_PATHS: [&str; 4] = [
+        "web/e2e/playwright.stack.config.ts",
+        "web/e2e/playwright.faults.config.ts",
+        "web/e2e/stack",
+        "web/e2e/faults",
+    ];
     let value = path.to_string_lossy();
-    value.contains("web/e2e/playwright.stack.config.ts") || value.contains("web/e2e/stack")
+    STACK_PATHS.iter().any(|stack| value.contains(stack))
 }
 
 pub(crate) fn is_provider_shaped_realm_only(path: &Path) -> bool {

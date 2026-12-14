@@ -84,7 +84,7 @@ fn script_tests_of_a_generated_product_pass_in_its_gate_step() -> anyhow::Result
 #[test]
 fn every_test_file_of_a_generated_product_runs_in_a_gate_step() -> anyhow::Result<()> {
     let parent = tempfile::tempdir()?;
-    let products: [(&str, &[Component], Option<AuthProvider>); 8] = [
+    let products: [(&str, &[Component], Option<AuthProvider>); 10] = [
         ("backend", &[Component::Backend], None),
         ("web", &[Component::Web], None),
         ("mobile", &[Component::Mobile], None),
@@ -93,6 +93,8 @@ fn every_test_file_of_a_generated_product_runs_in_a_gate_step() -> anyhow::Resul
         ("oidc", &EVERYTHING, Some(AuthProvider::Oidc)),
         ("clerk", &EVERYTHING, Some(AuthProvider::Clerk)),
         ("workos", &EVERYTHING, Some(AuthProvider::Workos)),
+        ("web-oidc", &[Component::Web], Some(AuthProvider::Oidc)),
+        ("web-clerk", &[Component::Web], Some(AuthProvider::Clerk)),
     ];
     for (name, components, auth) in products {
         let root = strict_product(parent.path(), name, components, auth)?;

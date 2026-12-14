@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- A new web product without a backend that signs in with Clerk or WorkOS no longer gets `web/e2e/faults` and `web/e2e/playwright.faults.config.ts`, which imported a config the product does not have. Delete both there.
+
 ## [0.47.1] - 2026-12-14
 
 ## [0.47.0] - 2026-12-14

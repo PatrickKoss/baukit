@@ -141,6 +141,15 @@ class InventoryTests(unittest.TestCase):
         self.assert_clean()
         self.assertIn("skipped 1 needs a device", (self.root / "counts").read_text())
 
+    def test_an_optional_not_run_entry_passes_without_its_files_and_when_a_step_runs_them(
+        self,
+    ) -> None:
+        entry = '[[not_run]]\nfiles = ["scripts/a.test.py"]\nreason = "old"\noptional = true\n'
+        self.write("scripts/test-inventory.local.toml", entry)
+        self.assert_clean()
+        self.write("scripts/a.test.py")
+        self.assert_clean()
+
     def test_a_not_run_entry_for_a_test_that_runs_or_is_gone_fails(self) -> None:
         self.write("scripts/a.test.py")
         for files in ("scripts/a.test.py", "scripts/gone.test.py"):
