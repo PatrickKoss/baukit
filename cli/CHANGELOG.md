@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- `baukit check maintenance` compares the columns of a table with the crate's migration, so a product's own `oauth_states` or `data_subject_export_parts` needs no entry. Remove entries under `[maintenance.unpurged-tables]` that the check now reports as unneeded.
+- `baukit check maintenance` finds `purges()` on a job store that a function in another file builds.
+
 ## [0.47.1] - 2026-12-14
 
 ## [0.47.0] - 2026-12-14
