@@ -165,31 +165,30 @@ async fn unknown_key_refresh_is_single_flight_and_negatively_cached()
 #[tokio::test]
 async fn jwks_url_serves_verifiers_without_discovery_and_refreshes_after_ttl()
 -> Result<(), Box<dyn std::error::Error>> {
+    const NEVER_EXPIRES: Duration = Duration::MAX;
+    const EXPIRES_AT_ONCE: Duration = Duration::from_nanos(1);
     let server = MockOidcServer::start().await?;
     assert!(server.jwks_url().starts_with(server.issuer()));
-    let cache_ttl = Duration::from_millis(100);
-    let config = OidcConfig::new(server.issuer(), "api")?.with_jwks_cache_ttl(cache_ttl)?;
-    let verifier = OidcVerifier::from_jwks_uri(config, server.jwks_url())?;
-    let token = server.mint(&server.claims("user-123", "api", Duration::from_secs(60))?)?;
+    let token = server.mint(&server.claims("user-123", "api", Duration::from_secs(3600))?)?;
 
-    verifier.verify(&token).await?;
-    verifier.verify(&token).await?;
-    assert_eq!(server.jwks_request_count(), 1);
-
-    sleep(cache_ttl * 2).await;
-    verifier.verify(&token).await?;
-    let refreshed = tokio::time::timeout(Duration::from_secs(2), async {
-        while server.jwks_request_count() < 2 {
-            sleep(Duration::from_millis(10)).await;
+    for (cache_ttl, requests_per_verification) in
+        [(NEVER_EXPIRES, [1, 0, 0]), (EXPIRES_AT_ONCE, [1, 1, 1])]
+    {
+        let config = OidcConfig::new(server.issuer(), "api")?
+            .with_jwks_cache_ttl(cache_ttl)?
+            .with_jwks_refresh_cooldown(Duration::from_nanos(1))?
+            .with_jwks_stale_window(Duration::MAX)?;
+        let verifier = OidcVerifier::from_jwks_uri(config, server.jwks_url())?;
+        for expected in requests_per_verification {
+            let before = server.jwks_request_count();
+            verifier.verify(&token).await?;
+            assert_eq!(
+                server.jwks_request_count() - before,
+                expected,
+                "{cache_ttl:?}"
+            );
         }
-    })
-    .await;
-    assert!(
-        refreshed.is_ok(),
-        "stale JWKS was not refreshed in the background within 2 s; requests: {}",
-        server.jwks_request_count()
-    );
-    assert_eq!(server.jwks_request_count(), 2);
+    }
     Ok(())
 }
 
