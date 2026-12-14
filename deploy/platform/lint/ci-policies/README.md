@@ -80,7 +80,7 @@ reports, one per applied universe, land next to them as `platform-kyverno-policy
 
 ## Bundle checks
 
-`bundle/` holds Deny policies that pair objects of one render (KL-3):
+`bundle/` holds Deny policies that pair objects of one render:
 
 | Policy | Rule |
 |---|---|

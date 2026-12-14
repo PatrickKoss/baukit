@@ -2,7 +2,7 @@ id: ob-log-debug-field
 language: rust
 severity: error
 message: "Debug-only field at info level or above. Log it with debug! or trace! (or a level = \"debug\" span), or log a non-personal id or error code instead."
-note: "OB-L12. Production runs at info, and error text, owner ids, stacks, table names and provider details may carry personal data (decision D2). The names come from lint/log-fields.toml [debug]."
+note: "OB-L12. Production runs at info, and error text, owner ids, stacks, table names and provider details may carry personal data. The names come from lint/log-fields.toml [debug]."
 ignores:
   - "**/baukit-test/**"
   - "**/*-test-support/**"

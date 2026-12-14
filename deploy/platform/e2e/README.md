@@ -133,7 +133,7 @@ image's digest-pinned nginx base; k3d imports it, so it has no registry digest o
 
 ## Disruption suites
 
-These cases back the reliability claims in the hardening plan (R1, R2) and the reliability plan (FX3).
+These cases show that requests and jobs survive disruptions of the pods and nodes that serve them.
 
 - `tests/api-disruption` installs two echo API replicas behind Traefik. `edge-load.sh` starts a loader
   pod (the echo image, with the Traefik ClusterIP as `EDGE_IP`) that requests the host over HTTPS about
@@ -236,7 +236,7 @@ container. `test_client_assertion.py` runs the checks against a fake Keycloak in
 ## Tenant policies in Deny
 
 `tests/admission` covers every policy that already denies. `tests/tenant-policies` covers the tenant
-rules from the assurance plan (KY-S, KY-R) that still run in Audit: `disallow-secrets-in-env`,
+rules that still run in Audit: `disallow-secrets-in-env`,
 `require-workload-netpol`, `require-memory-limit-equals-request`, `require-pdb-for-replicated`,
 `require-priorityclass`, `require-pod-antiaffinity` and `restrict-secret-list-rbac`. The platform keeps
 them in Audit. The suite reads each live policy, and `deny_copy.py` turns it into `e2e-deny-<policy>`

@@ -79,9 +79,9 @@ reported 310m CPU and 6,005 MiB in the same minute.
 
 ## PostgreSQL connection budget
 
-PL4 put a PgBouncer `Pooler` (transaction mode, one pod requesting 10m CPU and
-32 MiB, limited to 200m and 128 MiB) in front of the shared cluster and set
-`max_connections`, now 175. Only the API goes through it. The worker, the
+A PgBouncer `Pooler` (transaction mode, one pod requesting 10m CPU and 32 MiB,
+limited to 200m and 128 MiB) runs in front of the shared cluster, whose
+`max_connections` is 175. Only the API goes through it. The worker, the
 migration Job and the seed Job connect to `postgres-cluster-rw` directly,
 because transaction pooling drops their startup `statement_timeout` (the worker
 derives it from the job timeout) and the pooler's `query_timeout` of 35 s would

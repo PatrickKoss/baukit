@@ -2,7 +2,7 @@ id: ob-ts-debug-field
 language: tsx
 severity: error
 message: "Debug-only field in a client telemetry payload. Build it in buildDebugAttributes from @baukit/telemetry-web or -native, which only runs in a support session the user starts."
-note: "OB-L12. The default client level is error and carries only allowlisted attributes; error text, stacks, owner ids and navigation steps may carry personal data (decision D2). The names come from lint/log-fields.toml [debug]."
+note: "OB-L12. The default client level is error and carries only allowlisted attributes; error text, stacks, owner ids and navigation steps may carry personal data. The names come from lint/log-fields.toml [debug]."
 ignores:
   - "**/*.test.ts"
   - "**/*.test.tsx"

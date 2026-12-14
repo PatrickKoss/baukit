@@ -49,7 +49,7 @@ function assertNonNegative(value: number, name: string): void {
 }
 
 /**
- * Tracks when each origin may be called again (plan D9).
+ * Tracks when each origin may be called again.
  *
  * A `503` with `Retry-After`, or a run of network failures, blocks the origin until `retryAt`. A
  * `429` with `Retry-After` blocks only the route it answered. Failures while the browser is offline

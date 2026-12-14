@@ -1,9 +1,9 @@
-"""Cross-resource bundle checks (KL-3) over one rendered baukit-app release.
+"""Cross-resource bundle checks over one rendered baukit-app release.
 
 The policies in bundle/ pair objects of one render: a PDB for every replicated workload, an allow
 NetworkPolicy for every workload, Service and HPA selectors that hit a workload, and a backup for
 stored data. They list the siblings with CEL resource.List, which kyverno apply resolves only
-against a --context-file (KY-0). The context therefore carries every object of a listed kind from
+against a --context-file. The context therefore carries every object of a listed kind from
 the render, plus an empty stand-in for each listed kind the render lacks, because resource.List
 errors on a kind with no object. Stand-ins sit in namespace "", so a list in the release namespace
 never returns them. Other kinds stay out of the context: the in-memory client fails on a custom

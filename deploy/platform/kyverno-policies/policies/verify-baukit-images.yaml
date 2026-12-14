@@ -11,8 +11,8 @@ metadata:
       Product images under ghcr.io/patrickkoss must be referenced by digest and carry a cosign
       signature made with the product signing key. The overlay supplies the public key in
       ConfigMap kyverno/baukit-image-signing-key and the registry pull credential in
-      Secret kyverno/baukit-image-verify-registry (plan D6). Each image also needs an in-toto SLSA
-      provenance v1 attestation signed with the same key (plan CP-6, KY-S9).
+      Secret kyverno/baukit-image-verify-registry. Each image also needs an in-toto SLSA
+      provenance v1 attestation signed with the same key.
 spec:
   validationActions:
     - Deny

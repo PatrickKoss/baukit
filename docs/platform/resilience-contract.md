@@ -49,7 +49,7 @@ only tighten it for one route. A real rate limit still answers `429` with the li
 
 | Caller | What it does | Bound |
 |---|---|---|
-| `GuardedClient` (Rust, outbound) | Classifies `429` and `5xx` with `Retry-After` as `RetryClass::RetryAfter`. The breaker then holds the circuit open for exactly that delay, without counting a failure (D4). | Clamped to `baukit-egress/src/options.rs` `DEFAULT_MAX_RETRY_AFTER` (300 s) |
+| `GuardedClient` (Rust, outbound) | Classifies `429` and `5xx` with `Retry-After` as `RetryClass::RetryAfter`. The breaker then holds the circuit open for exactly that delay, without counting a failure. | Clamped to `baukit-egress/src/options.rs` `DEFAULT_MAX_RETRY_AFTER` (300 s) |
 | `WorkerRunner` (Rust, jobs) | `JobError::retryable_after` sets `run_after` to the hint. An open circuit becomes `JobError::deferred` through `egress_job_error`. | `max_attempts`, and `WorkerConfig::max_deferrals` (100) for deferrals |
 | `@baukit/api-runtime` | Retries a `GET` or `HEAD` answered `429` or `503` with `Retry-After` after the delay, and blocks the origin in the cooldown until then. | `api-runtime/src/retry.ts` `DEFAULT_MAX_RETRY_AFTER_MS` (30 s) for a retry; `api-runtime/src/cooldown.ts` `DEFAULT_MAX_COOLDOWN_MS` (300 s) for the cooldown |
 | `@baukit/sync-client` | The default retry policy waits until `SyncRateLimitError.retryAt`. | `sync-client/src/scheduler-policy.ts` `DEFAULT_SYNC_MAX_RETRIES` (5) |
@@ -73,7 +73,7 @@ call path picks one layer that retries, and every layer below it fails fast with
 caller decides. Inside an inbound request, that decision is almost always to return `503`.
 
 The platform's Traefik retries every HTTPS route (`default-retry`, 2 attempts, 100 ms initial interval).
-It retries only when no pod accepted the connection, so it does not add a layer on top of the app. There is no edge circuit breaker (D8).
+It retries only when no pod accepted the connection, so it does not add a layer on top of the app. There is no edge circuit breaker.
 
 ## Default policies
 
@@ -116,7 +116,7 @@ Half-open admits one probe. A success closes the breaker and a failure re-opens 
 tied to the permit it was admitted with, so a late answer from before the circuit opened cannot change
 its state.
 
-What counts (D4, `baukit-egress/src/breaker.rs` `status_outcome` and `error_outcome`): transport and DNS
+What counts (`baukit-egress/src/breaker.rs` `status_outcome` and `error_outcome`): transport and DNS
 failures and `5xx` without `Retry-After` are failures, timeouts are timeouts, and `429` or `5xx` with
 `Retry-After` hold the circuit for that delay. `4xx`, revoked credentials and refused destinations never
 count.
@@ -128,7 +128,7 @@ client's request timeout (`FAIR_BUDGET_DIVISOR`). A caller with less than 50 ms 
 Each `GuardedClient` also caps requests in flight per `(scheme, host, port)` at 32
 (`baukit-egress/src/options.rs` `DEFAULT_MAX_IN_FLIGHT`). A full bulkhead returns
 `EgressError::Saturated`, whose retry class asks for 1 s (`baukit-egress/src/breaker.rs`
-`SATURATED_RETRY_AFTER`). Breaker and bulkhead state is per process and never shared through Redis (D6).
+`SATURATED_RETRY_AFTER`). Breaker and bulkhead state is per process and never shared through Redis.
 
 ### Outbound timeouts
 
@@ -142,7 +142,7 @@ Keycloak admin, `baukit-mcp/src/introspection.rs` `DEFAULT_TIMEOUT` 2 s, `baukit
 
 ### Browser cooldown (TypeScript)
 
-`@baukit/api-runtime` keeps a cooldown per origin instead of a full breaker (D9). Constants in
+`@baukit/api-runtime` keeps a cooldown per origin instead of a full breaker. Constants in
 `api-runtime/src/cooldown.ts`:
 
 - A `429` or `503` with `Retry-After` blocks the origin for that delay.
@@ -214,7 +214,7 @@ let response = payments
 
 A deferral puts the job back to `pending` without consuming an attempt. Past `WorkerConfig::max_deferrals`
 (100) a deferral consumes an attempt like `retryable_after`, so a destination that never comes back
-still ends in `failed` (D7). Deferrals are counted in `worker_job_deferrals_total{job_kind}`.
+still ends in `failed`. Deferrals are counted in `worker_job_deferrals_total{job_kind}`.
 
 ## Stale data
 
