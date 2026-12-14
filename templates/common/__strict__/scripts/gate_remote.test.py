@@ -1,5 +1,6 @@
 import contextlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -620,6 +621,37 @@ class SecondRunTests(RemoteGateCase):
         self.passing_run("--no-cache")
         self.assertEqual(json.loads(containers.read_text()), {})
 
+    def test_the_containers_of_a_run_that_died_go(self):
+        now = int(time.time())
+        ended = subprocess.Popen(["true"])
+        ended.wait()
+        labels = {
+            "dev.baukit.test": "true",
+            "dev.baukit.test.host": os.uname().nodename,
+            "dev.baukit.test.pid-ns": os.readlink("/proc/self/ns/pid"),
+            "dev.baukit.test.started-at": str(now - 50),
+            "dev.baukit.test.pid": str(ended.pid),
+        }
+        containers = self.builder / "bin/containers.json"
+        containers.write_text(json.dumps({"db": {"Config": {"Labels": labels}, "Mounts": []}}))
+        claim = self.checkout.parent.parent / "other-product/containers-since"
+        claim.parent.mkdir()
+        claim.touch()
+        os.utime(claim, (now - 100, now - 100))
+        self.passing_run("--no-cache")
+        self.assertEqual(json.loads(containers.read_text()), {})
+        self.assertFalse(claim.exists())
+
+    def test_a_cleanup_that_fails_is_named_and_tried_again(self):
+        write_program(self.builder / "bin/docker", 'import sys\nsys.exit("daemon is gone")\n')
+        claim = self.checkout.parent / "containers-since"
+        claim.touch()
+        os.utime(claim, (1000, 1000))
+        self.passing_run("--no-cache")
+        log = (self.repository / "logs/web.log").read_text()
+        self.assertIn("containers may stay on this host: docker ps --all --quiet: daemon", log)
+        self.assertEqual(claim.stat().st_mtime, 1000)
+
     def test_commits_and_programs_older_than_a_day_go(self):
         old_ref = f"{host_side.REF_ROOT}/1-old/head"
         git = ["git", "-C", str(self.checkout)]
@@ -822,9 +854,47 @@ class ContainerTests(unittest.TestCase):
                 "database": self.container(),
             }
             (root / "containers.json").write_text(json.dumps(containers))
-            host_side.Containers(root / "checkout", {"PATH": f"{root}:{os.defpath}"}).remove()
+            step = host_side.Containers(root, {"PATH": f"{root}:{os.defpath}"})
+            step.claim()
+            step.remove()
             left = json.loads((root / "containers.json").read_text())
         self.assertEqual(set(left), {"live-fixture", "older-fixture", "other-service", "database"})
+
+
+class HangTests(unittest.TestCase):
+    def test_a_docker_daemon_that_hangs_ends_the_cleanup(self):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            unittest.mock.patch.object(host_side, "DOCKER_TIMEOUT_SECONDS", 0.5),
+            contextlib.redirect_stdout(io.StringIO()) as output,
+        ):
+            root = Path(directory) / "product"
+            write_program(root / "docker", "import time\ntime.sleep(20)\n")
+            step = host_side.Containers(root, {"PATH": f"{root}:{os.defpath}"})
+            step.claim()
+            started = time.monotonic()
+            step.remove()
+            self.assertLess(time.monotonic() - started, 10)
+            self.assertIn("docker ps --all --quiet: no answer within", output.getvalue())
+            with self.assertRaisesRegex(RuntimeError, "docker does not answer"):
+                host_side.remove_abandoned_containers(root.parent, step.docker.env)
+
+    def test_a_host_that_hangs_after_the_step_fails_it(self):
+        end = {"event": "end", "passed": True, "step": "unit", "exit": 0, "result": "success"}
+        line = f"{host_side.EVENT_PREFIX}{json.dumps(end)}"
+        hanging = f"import sys, time; print({line!r}, file=sys.stderr, flush=True); time.sleep(20)"
+        with (
+            unittest.mock.patch.object(remote, "END_TIMEOUT_SECONDS", 1),
+            unittest.mock.patch.object(
+                remote, "host_program", lambda *_: [sys.executable, "-c", hanging]
+            ),
+        ):
+            started = time.monotonic()
+            connection = remote.Connection(remote.Host("builder", "builder"), None, {})
+            self.assertIn("lost builder", connection.failure() or "passed")
+            self.assertLess(time.monotonic() - started, 10)
+        for stream in (connection.process.stdout, connection.process.stderr):
+            stream.close()
 
 
 class LostGateTests(unittest.TestCase):

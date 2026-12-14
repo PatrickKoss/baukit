@@ -587,11 +587,21 @@ class Connection:
             self.process.wait(END_TIMEOUT_SECONDS)
         except subprocess.TimeoutExpired:
             self.process.kill()
+            self.process.wait()
+
+    def next_event(self) -> dict | None:
+        """The next event, or None once the host program ended. After the last step it only has to
+        clean up, so a host that then stays silent is cut off."""
+        try:
+            return self.events.get(timeout=None if self.end is None else END_TIMEOUT_SECONDS)
+        except queue.Empty:
+            self.process.kill()
+            return None
 
     def failure(self) -> str | None:
         """Waits for the end of the run. None when every step passed there."""
         error = None
-        while (event := self.events.get()) is not None:
+        while (event := self.next_event()) is not None:
             if event["event"] == "step":
                 self.write(f"==> {event['name']} on {self.host.name}\n".encode())
             elif event["event"] == "end":

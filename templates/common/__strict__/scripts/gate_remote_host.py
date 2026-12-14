@@ -44,11 +44,14 @@ STOP_SECONDS = 20
 SETTLE_SECONDS = 5
 MAX_RUN_SECONDS = 4 * 3600
 PROBE_TIMEOUT_SECONDS = 30
+DOCKER_TIMEOUT_SECONDS = 30
+CLEANUP_SECONDS = 90
 KIB_PER_GIB = 1024 * 1024
 MB_PER_GIB = 1024
 LOST_EXIT = 1
 LOCK_FILE = "host.lock"
 UNFINISHED_FILE = "unfinished"
+CLAIM_FILE = "containers-since"
 CHECKOUT_LOCKS = ("index.lock", "HEAD.lock", "refs/remotes/origin/main.lock")
 NO_STORE_SUFFIX = ".no-store"
 TEST_LABEL = "dev.baukit.test"
@@ -271,26 +274,55 @@ def unit_result(unit: str) -> str:
         time.sleep(POLL_SECONDS)
 
 
-class Containers:
-    """Removes the containers a step left behind. They run outside its scope."""
+class Docker:
+    """The docker command of this host. A call that fails leaves a line in `failures`. Once a call
+    got no answer in time, `hangs` is true and no other call starts."""
 
-    def __init__(self, checkout: Path, env: dict[str, str]):
-        self.checkout = checkout
+    def __init__(self, env: dict[str, str]):
         self.env = env
         self.program = shutil.which("docker", path=env["PATH"])
-        self.since = int(time.time())
+        self.deadline = float("inf")
+        self.failures: list[str] = []
+        self.hangs = False
 
-    def docker(self, *arguments: str) -> str:
-        if self.program is None:
+    def __call__(self, *arguments: str) -> str:
+        if self.program is None or self.hangs:
             return ""
-        result = run_process(
-            [self.program, *arguments],
-            env=self.env,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-        )
-        return result.stdout if result.returncode == 0 else ""
+        command = f"docker {' '.join(arguments)}"
+        seconds = max(0.0, min(DOCKER_TIMEOUT_SECONDS, self.deadline - time.monotonic()))
+        try:
+            result = run_process(
+                [self.program, *arguments],
+                env=self.env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=seconds,
+            )
+        except subprocess.TimeoutExpired:
+            self.hangs = True
+            self.failures.append(f"{command}: no answer within {seconds:.0f} s")
+            return ""
+        if result.returncode == 0:
+            return result.stdout
+        if "no such" not in result.stderr.lower():
+            self.failures.append(f"{command}: {result.stderr.strip()}")
+        return ""
+
+
+class Containers:
+    """Removes the containers a step left behind. They run outside its scope. A file holds the time
+    of the claim until that worked, so a later run finds what a host program that died left."""
+
+    def __init__(self, directory: Path, env: dict[str, str]):
+        self.checkout = directory / "checkout"
+        self.claimed = directory / CLAIM_FILE
+        self.docker = Docker(env)
+        self.since = 0
+
+    def claim(self) -> None:
+        if not self.claimed.exists():
+            self.claimed.touch()
 
     def inside(self, path: str) -> bool:
         return Path(path).is_relative_to(self.checkout)
@@ -317,6 +349,16 @@ class Containers:
         )
 
     def remove(self) -> None:
+        self.since = int(self.claimed.stat().st_mtime)
+        self.docker.deadline = time.monotonic() + CLEANUP_SECONDS
+        self.remove_left()
+        if not self.docker.failures:
+            self.claimed.unlink()
+        with contextlib.suppress(OSError):
+            for failure in self.docker.failures:
+                print(f"gate: containers may stay on this host: {failure}", flush=True)
+
+    def remove_left(self) -> None:
         ids = self.docker("ps", "--all", "--quiet").split()
         found = [json.loads(self.docker("inspect", one) or "[]") for one in ids]
         left = [container for group in found for container in group if self.left_behind(container)]
@@ -328,6 +370,15 @@ class Containers:
                 label = f"label={COMPOSE_PROJECT}={project}"
                 for one in self.docker(kind, "ls", "--quiet", "--filter", label).split():
                     self.docker(kind, "rm", one)
+
+
+def remove_abandoned_containers(root: Path, env: dict[str, str]) -> None:
+    """Removes what the runs of every product left whose host program died."""
+    for claimed in root.glob(f"*/{CLAIM_FILE}"):
+        containers = Containers(claimed.parent, env)
+        containers.remove()
+        if containers.docker.hangs:
+            raise RuntimeError("docker does not answer")
 
 
 def worker_variables(request: dict) -> dict[str, str]:
@@ -345,8 +396,9 @@ class StepRun:
         self.request = request
         self.link = link
         self.unit = unit
-        self.repository = Repository(root / request["repository"])
-        self.log_directory = root / request["repository"] / "gate"
+        self.directory = root / request["repository"]
+        self.repository = Repository(self.directory)
+        self.log_directory = self.directory / "gate"
         self.env = {
             **environment(request["host"], self.repository.checkout),
             **worker_variables(request),
@@ -441,11 +493,13 @@ def run(request: dict, root: Path, link: Link) -> int:
         unit = f"baukit-gate-{hashlib.sha256(str(root).encode()).hexdigest()[:8]}"
         stop_units(f"{unit}-*.scope")
         step_run = StepRun(request, root, link, unit)
+        remove_abandoned_containers(root, step_run.env)
         emit("ready")
         start = link.receive()
         if start is None:
             return LOST_EXIT
-        containers = Containers(step_run.repository.checkout, step_run.env)
+        containers = Containers(step_run.directory, step_run.env)
+        containers.claim()
         try:
             code = step_run.run(start["shard"])
             step_run.repository.finish()
