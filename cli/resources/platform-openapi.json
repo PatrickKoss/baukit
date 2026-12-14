@@ -128,12 +128,6 @@
         },
         "description": "Invalid signature headers",
         "headers": {
-          "WWW-Authenticate": {
-            "description": "Bearer authentication challenge.",
-            "schema": {
-              "type": "string"
-            }
-          },
           "X-Request-Id": {
             "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
             "schema": {
