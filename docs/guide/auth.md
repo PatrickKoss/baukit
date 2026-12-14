@@ -102,7 +102,10 @@ The routes live under `/auth/session`:
 - `POST /auth/session/exchange` redeems the code.
 - `POST /auth/session/refresh` returns a new access token and rotates the cookie. A rotated cookie
   presented more than 10 seconds later revokes the whole session family once a newer cookie was used.
-  Until then the responses may have been lost, so for 5 minutes the old cookie still refreshes.
+  Until then the responses may have been lost, so for 5 minutes the old cookie still refreshes. An
+  access token served to the old cookie reports an expiry inside those 5 minutes, so an open tab
+  refreshes in time. A laptop that sleeps or stays offline longer right after a lost response has to
+  sign in again.
 - `POST /auth/session/logout` revokes the refresh token at the IdP and returns its end-session URL
   when it has one. Every cookie of the session ends it, also one that a newer cookie replaced. If that
   old cookie could not refresh any more, the answer is `204` without the URL.

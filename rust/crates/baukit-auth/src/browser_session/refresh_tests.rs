@@ -66,6 +66,30 @@ async fn refresh_response_carries_relative_expiry() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_browser_without_the_new_cookie_refreshes_before_the_cap() -> TestResult {
+    let harness = harness(FakeIdp {
+        access_lifetime: Some(Duration::from_secs(900)),
+        ..FakeIdp::default()
+    })
+    .await?;
+    let first = signed_in(&harness).await?;
+    let lost = refreshed(&harness, &first).await?;
+    assert_eq!(lost.body["expiresIn"], 900);
+    harness.clock.advance(SignedDuration::from_secs(4));
+
+    let in_grace = refreshed(&harness, &first).await?;
+
+    assert_eq!(in_grace.body["expiresIn"], 296);
+    assert_eq!(
+        in_grace.body["expiresAt"],
+        harness.clock.now().as_millisecond() + 296_000
+    );
+    harness.clock.advance(SignedDuration::from_secs(296));
+    rotated_cookie(&harness, &first).await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn exchange_ends_the_previous_cookie_family() -> TestResult {
     let harness = harness(FakeIdp::default()).await?;
     let first = signed_in(&harness).await?;

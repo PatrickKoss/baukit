@@ -57,17 +57,23 @@ struct UnusedHead {
 }
 
 impl UnusedHead {
-    /// When the head's access token expires, while the grace window is open.
+    /// When the browser has to refresh again, while the grace window is open: before the head's
+    /// access token expires, and before the cap turns the presented cookie into a reuse.
     fn grace(&self, now: Timestamp) -> Option<Timestamp> {
         let until = self.row.grace_until?;
-        self.row.grace_expires_at.filter(|_| now <= until)
+        let expires_at = self.row.grace_expires_at.filter(|_| now <= until)?;
+        Some(expires_at.min(self.recoverable_until()))
+    }
+
+    fn recoverable_until(&self) -> Timestamp {
+        after(self.replaced_at, LOST_RESPONSE_CAP)
     }
 
     /// Past the grace window and within the cap, the presented row may rotate the head. The cap
     /// counts from the first lost response, so recoveries do not extend it.
     fn may_recover(&self, now: Timestamp) -> bool {
         self.row.grace_until.is_some_and(|until| now > until)
-            && now <= after(self.replaced_at, LOST_RESPONSE_CAP)
+            && now <= self.recoverable_until()
             && now < self.row.idle_expires_at
             && now < self.row.absolute_expires_at
     }

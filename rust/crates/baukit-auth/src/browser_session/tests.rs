@@ -209,6 +209,7 @@ pub(super) struct FakeIdp {
     id_tokens: Option<IdTokenVerifier>,
     exchange_id_token: Option<String>,
     refresh_id_token: Option<String>,
+    access_lifetime: Option<Duration>,
 }
 
 const UNREACHABLE_KEY_SET: &str = "unreachable key set";
@@ -222,7 +223,7 @@ impl FakeIdp {
             .unwrap_or_else(|| format!("id:{SUBJECT}"));
         TokenSet {
             access_token: Zeroizing::new(format!("access-{serial}")),
-            expires_in: ACCESS_LIFETIME,
+            expires_in: self.access_lifetime.unwrap_or(ACCESS_LIFETIME),
             refresh_token: Some(Zeroizing::new(format!("refresh-{serial}"))),
             refresh_expires_in: None,
             id_token: Some(Zeroizing::new(id_token)),

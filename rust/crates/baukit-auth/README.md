@@ -684,7 +684,8 @@ an access token, because every response since may be lost:
 
 - Within `GRACE_WINDOW` (10 seconds) of the last rotation, it gets the newest
   row's access token and no new cookie. This covers parallel tabs that refresh
-  at once.
+  at once. `expiresAt` and `expiresIn` end at `LOST_RESPONSE_CAP` at the
+  latest, so a browser without the new cookie refreshes while it still can.
 - After the grace window and within `LOST_RESPONSE_CAP` (5 minutes) of its own
   replacement, the backend rotates the newest row and sends a new cookie. It
   does so again when that response gets lost too. A recovery doesn't restart the
