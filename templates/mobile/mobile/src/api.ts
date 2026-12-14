@@ -16,7 +16,7 @@ const configuredBaseUrl: unknown = Constants.expoConfig?.extra?.['apiBaseUrl'];
 const defaultBaseUrl = __DEV__ ? 'http://localhost:{{ context.api_host_port }}' : '';
 const baseUrl = typeof configuredBaseUrl === 'string' ? configuredBaseUrl : defaultBaseUrl;
 
-/** One cooldown for every runtime that calls this API, so a `Retry-After` from any of them blocks all. */
+/** One cooldown for every runtime that calls this API, so a `Retry-After` seen by one holds for all. */
 export const apiCooldown = new OriginCooldown(
   { isOffline: () => connectivity.isOffline() },
   Date.now,

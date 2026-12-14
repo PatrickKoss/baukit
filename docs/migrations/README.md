@@ -15,6 +15,11 @@ crates and packages your product uses.
    `open_pull_window` does this for you.
 4. Set `with_audiences` if your Clerk or WorkOS token template writes `aud`, and rename a custom `client_id`
    claim in a Clerk template. See [session-token-audience.md](session-token-audience.md).
+5. A `503` with `Retry-After` now holds back only the route that answered, unless the server marks it as
+   service-wide. Copy `src/api-availability.ts` in web and mobile, or the outage banner opens for one held
+   route. In the backend, add `.service_wide()` to the `ApiError::unavailable` of your database error, or a
+   database outage no longer opens the banner. Do not add it to a `503` of one feature. See
+   [who returns 503](../platform/resilience-contract.md#who-returns-503).
 
 ## Upgrading 0.45 to 0.46
 
