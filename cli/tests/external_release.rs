@@ -12,7 +12,7 @@ use baukit_cli::{
     read_manifest,
 };
 
-const RELEASE_SET: [&str; 14] = [
+const RELEASE_SET: [&str; 15] = [
     "deploy/gitops/testing/release.yaml",
     "deploy/gitops/production/release.yaml",
     "deploy/cosign-signing-config.json",
@@ -21,6 +21,7 @@ const RELEASE_SET: [&str; 14] = [
     "scripts/release.sh",
     "scripts/promote.sh",
     "scripts/check-release.sh",
+    "scripts/baukit-commit.py",
     "scripts/image-signing.sh",
     "scripts/gitops-git.sh",
     "scripts/gitops-pins.py",

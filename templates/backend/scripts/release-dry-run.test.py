@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
-"""Runs release.sh and promote.sh with --dry-run in a scratch clone of the GitOps files."""
+"""Runs release.sh and promote.sh with --dry-run in a scratch clone of the GitOps files, and
+check-release.sh against a local Baukit repository."""
 
+import hashlib
+import io
+import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -28,6 +34,13 @@ def git(root: Path, *arguments: str) -> str:
     return subprocess.run(
         ["git", "-C", str(root), *arguments], check=True, capture_output=True, text=True
     ).stdout.strip()
+
+
+def commit_all(root: Path, message: str) -> str:
+    git(root, "add", ".")
+    identity = ["-c", "user.name=test", "-c", "user.email=test@example.invalid"]
+    git(root, *identity, "commit", "--quiet", "-m", message)
+    return git(root, "rev-parse", "HEAD")
 
 
 def tag(root: Path, release_file: str) -> str:
@@ -67,18 +80,7 @@ class ReleaseDryRunTest(unittest.TestCase):
         self.commit("fixture")
 
     def commit(self, message: str) -> None:
-        git(self.root, "add", ".")
-        git(
-            self.root,
-            "-c",
-            "user.name=test",
-            "-c",
-            "user.email=test@example.invalid",
-            "commit",
-            "--quiet",
-            "-m",
-            message,
-        )
+        commit_all(self.root, message)
 
     def tearDown(self) -> None:
         self.directory.cleanup()
@@ -235,6 +237,125 @@ class ReleaseDryRunTest(unittest.TestCase):
     def test_release_refuses_a_dirty_tree(self) -> None:
         (self.root / "untracked").write_text("x\n", encoding="utf-8")
         self.assertEqual(self.script("release.sh").returncode, 2)
+
+
+class CheckReleaseTest(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        base = Path(directory.name)
+        self.product, self.baukit = base / "product", base / "baukit"
+        self.cargo_home, self.cache = base / "cargo", base / "cache"
+        self.commands = base / "commands"
+        shutil.copytree(ROOT / "scripts", self.product / "scripts")
+        (self.product / "backend").mkdir()
+        script = (self.product / "scripts/check-release.sh").read_text(encoding="utf-8")
+        match = re.search(r"(?m)^version=v(.+)$", script)
+        assert match is not None
+        self.version = match.group(1)
+        self.executable(self.commands / "cargo", "echo release check ran")
+        self.executable(self.baukit / "scripts/install-deploy-tools.sh", "echo checkout ran")
+        git(self.baukit, "init", "--quiet", "--initial-branch=main")
+        self.released = commit_all(self.baukit, "release")
+        git(self.baukit, "tag", f"v{self.version}")
+        self.lock_published_crate()
+
+    def executable(self, path: Path, body: str) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+        path.chmod(0o755)
+
+    def lock(self, *lines: str) -> None:
+        package = ["[[package]]", 'name = "baukit-core"', f'version = "{self.version}"', *lines]
+        (self.product / "backend/Cargo.lock").write_text("\n".join(package), encoding="utf-8")
+
+    def lock_published_crate(self) -> None:
+        info = json.dumps({"git": {"sha1": self.released}}).encode()
+        member = tarfile.TarInfo(f"baukit-core-{self.version}/.cargo_vcs_info.json")
+        member.size = len(info)
+        self.crate = self.cargo_home / f"registry/cache/index/baukit-core-{self.version}.crate"
+        self.crate.parent.mkdir(parents=True)
+        with tarfile.open(self.crate, "w:gz") as archive:
+            archive.addfile(member, io.BytesIO(info))
+        checksum = hashlib.sha256(self.crate.read_bytes()).hexdigest()
+        self.lock(
+            'source = "registry+https://github.com/rust-lang/crates.io-index"',
+            f'checksum = "{checksum}"',
+        )
+
+    def move_tag(self) -> str:
+        (self.baukit / "other").write_text("other code\n", encoding="utf-8")
+        moved = commit_all(self.baukit, "other code")
+        git(self.baukit, "tag", "--force", f"v{self.version}")
+        return moved
+
+    def check(self, **environment: str) -> subprocess.CompletedProcess[str]:
+        inherited = {name: value for name, value in os.environ.items() if name != "BAUKIT_ROOT"}
+        return subprocess.run(
+            ["bash", str(self.product / "scripts/check-release.sh"), "--overlay", "testing"],
+            env={
+                **inherited,
+                "PATH": f"{self.commands}{os.pathsep}{os.environ['PATH']}",
+                "CARGO_HOME": str(self.cargo_home),
+                "XDG_CACHE_HOME": str(self.cache),
+                "GIT_CONFIG_COUNT": "1",
+                "GIT_CONFIG_KEY_0": f"url.{self.baukit.as_uri()}.insteadOf",
+                "GIT_CONFIG_VALUE_0": "https://github.com/PatrickKoss/baukit.git",
+                **environment,
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def assert_ran(self, result: subprocess.CompletedProcess[str]) -> None:
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("checkout ran", result.stderr)
+        self.assertIn("release check ran", result.stdout)
+
+    def assert_refused(self, result: subprocess.CompletedProcess[str], *reasons: str) -> None:
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn(" ran\n", result.stdout + result.stderr.replace("Nothing of it ran", ""))
+        for reason in reasons:
+            self.assertIn(reason, result.stderr)
+
+    def test_the_tag_that_published_the_crates_runs(self) -> None:
+        self.assert_ran(self.check())
+
+    def test_a_moved_tag_is_refused_before_anything_of_it_runs(self) -> None:
+        moved = self.move_tag()
+        for _ in range(2):
+            self.assert_refused(self.check(), moved, self.released)
+
+    def test_a_cached_checkout_of_another_commit_is_refused(self) -> None:
+        self.assert_ran(self.check())
+        checkout = self.cache / "baukit/checkouts" / f"v{self.version}"
+        (checkout / "other").write_text("other code\n", encoding="utf-8")
+        changed = commit_all(checkout, "other code")
+        self.assert_refused(self.check(), str(checkout), changed, self.released)
+
+    def test_a_crate_that_the_lock_does_not_pin_is_refused(self) -> None:
+        self.crate.write_bytes(self.crate.read_bytes() + b"changed")
+        self.assert_refused(self.check(), "checksum")
+
+    def test_a_git_dependency_names_the_commit(self) -> None:
+        source = f"git+https://github.com/PatrickKoss/baukit.git?tag=v{self.version}"
+        self.lock(f'source = "{source}#{self.released}"')
+        self.assert_ran(self.check())
+        shutil.rmtree(self.cache)
+        self.move_tag()
+        self.assert_refused(self.check(), self.released)
+
+    def test_without_a_published_crate_only_a_reviewed_checkout_runs(self) -> None:
+        self.lock()
+        self.assert_refused(self.check(), "BAUKIT_ROOT", "published Baukit crates")
+        self.assert_ran(self.check(BAUKIT_ROOT=str(self.baukit)))
+
+    def test_a_lock_of_another_version_is_refused(self) -> None:
+        path = self.product / "backend/Cargo.lock"
+        text = path.read_text(encoding="utf-8")
+        path.write_text(text.replace(f'"{self.version}"', '"0.0.1"'), encoding="utf-8")
+        self.assert_refused(self.check(), "0.0.1", self.version)
 
 
 if __name__ == "__main__":

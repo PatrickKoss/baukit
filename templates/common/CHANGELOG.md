@@ -1,7 +1,9 @@
 # Changelog
 
 ## [Unreleased]
-
+{% if context.backend and not context.gitops.external_release %}
+- `scripts/check-release.sh` refuses a Baukit tag or a cached checkout whose commit is not the one that published the `baukit-core` crate in `backend/Cargo.lock`, so a moved tag runs nothing on the machine that releases. Copy it with the new `scripts/baukit-commit.py` and `scripts/release-dry-run.test.py`. A product with path dependencies sets `BAUKIT_ROOT` to a checkout you reviewed.
+{% endif %}
 ## [0.46.0] - 2026-12-14
 
 {% if context.mcp and (context.auth_clerk or context.auth_workos) %}- `deploy/gitops` sets up MCP for {{ "Clerk" if context.auth_clerk else "WorkOS" }}. In production `mcp.issuer` is a `REPLACE_ME` placeholder for your {{ "Clerk Frontend API URL" if context.auth_clerk else "AuthKit domain" }} instead of the lab realm{% if context.web %}, and testing sets `mcp.jwksUri` to the realm's keys{% endif %}. {% if context.auth_clerk %}`config.overrides.MCP__REQUIRED_SCOPES` is set, because the API does not start without it or `MCP__OAUTH_CLIENT_ID`. {% endif %}Copy these values from both `environment.yaml` files.

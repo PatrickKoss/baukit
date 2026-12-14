@@ -17,6 +17,7 @@ const RELEASE_FILES: &[&str] = &[
     "scripts/release.sh",
     "scripts/promote.sh",
     "scripts/check-release.sh",
+    "scripts/baukit-commit.py",
     "scripts/image-signing.sh",
     "scripts/gitops-git.sh",
     "scripts/gitops-pins.py",
