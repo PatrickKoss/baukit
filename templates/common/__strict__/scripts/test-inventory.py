@@ -451,32 +451,40 @@ def target_of(package: str, manifest: dict, file: str) -> dict | None:
     return None
 
 
+Owner = tuple[Workspace, str]
+
+
 class RustInventory:
     def __init__(self, workspaces: list[Workspace], rust: RustFiles) -> None:
         self.workspaces = workspaces
         self.rust = rust
 
-    def owner(self, file: str, seen: frozenset[str] = frozenset()) -> tuple[Workspace, str] | None:
-        for workspace in self.workspaces:
-            if file in workspace.named_targets:
-                return workspace, workspace.named_targets[file]
+    def owners(self, file: str, seen: frozenset[str] = frozenset()) -> list[Owner]:
+        """Every workspace entry that can compile the file, with the file's package there."""
+        owners = [
+            (workspace, workspace.named_targets[file])
+            for workspace in self.workspaces
+            if file in workspace.named_targets
+        ]
         manifest = nearest(file, "Cargo.toml")
-        package = PurePosixPath(manifest).parent.as_posix() if manifest else None
-        for workspace in self.workspaces:
-            if package in workspace.packages:
-                return workspace, package
+        package = PurePosixPath(manifest).parent.as_posix() if manifest else ""
+        owners += [
+            (workspace, package)
+            for workspace in self.workspaces
+            if package in workspace.packages and file not in workspace.named_targets
+        ]
         for module in self.rust.declarations(file):
-            if module.declared_in not in seen | {file}:
-                owner = self.owner(module.declared_in, seen | {file})
-                if owner is not None:
-                    return owner
-        return None
+            if module.declared_in in seen | {file} or (owners and module.path is None):
+                continue
+            known = [workspace for workspace, _ in owners]
+            found = self.owners(module.declared_in, seen | {file})
+            owners += [owner for owner in found if owner[0] not in known]
+        return owners
 
-    def not_compiled(self, file: str, seen: frozenset[str] = frozenset()) -> str | None:
-        """Why the test run of the file's workspace leaves it out, or None."""
-        owner = self.owner(file)
-        if owner is None:
-            return "no [[rust]] workspace contains its package"
+    def not_compiled(
+        self, file: str, owner: Owner, seen: frozenset[str] = frozenset()
+    ) -> str | None:
+        """Why the test run of `owner` leaves the file out, or None."""
         workspace, package = owner
         for expression in CFG.findall(self.rust.texts[file].partition("\nuse ")[0]):
             if f"#![cfg({expression})]" in self.rust.texts[file]:
@@ -506,11 +514,19 @@ class RustInventory:
                     ),
                 ),
                 None,
-            ) or self.not_compiled(module.declared_in, seen | {file})
+            ) or self.declaring_file_not_compiled(module.declared_in, workspace, seen | {file})
             if reason is None:
                 return None
             reasons.append(reason)
         return reasons[0] if reasons else "no Cargo target and no `mod` line includes it"
+
+    def declaring_file_not_compiled(
+        self, file: str, workspace: Workspace, seen: frozenset[str]
+    ) -> str | None:
+        owner = next((owner for owner in self.owners(file) if owner[0] is workspace), None)
+        if owner is None:
+            return "another [[rust]] workspace compiles the file that declares it"
+        return self.not_compiled(file, owner, seen)
 
     def disabled(self, workspace: Workspace, package: str, expression: str) -> str | None:
         holds = cfg_holds(expression, lambda feature: workspace.has_feature(package, feature))
@@ -540,18 +556,17 @@ def no_entry(path: str) -> str:
 def rust_verdicts(
     gate: Gate, inventory: RustInventory, path: str
 ) -> Iterator[tuple[str, str | None]]:
-    reason = inventory.not_compiled(path)
-    owner = inventory.owner(path)
-    if owner is None:
-        return
-    run = owner[0].run
-    reason = reason or missing_evidence(gate, run.step, run.evidence, path, run.manifest)
-    if reason is None and RUST_IGNORED.search(inventory.rust.texts[path]):
-        if run.ignored:
-            reason = missing_evidence(gate, run.step, run.ignored, path, run.manifest)
-        else:
-            reason = f"step `{run.step}` does not run its `#[ignore]` tests"
-    yield run.step, reason
+    for owner in inventory.owners(path):
+        run = owner[0].run
+        reason = inventory.not_compiled(path, owner) or missing_evidence(
+            gate, run.step, run.evidence, path, run.manifest
+        )
+        if reason is None and RUST_IGNORED.search(inventory.rust.texts[path]):
+            if run.ignored:
+                reason = missing_evidence(gate, run.step, run.ignored, path, run.manifest)
+            else:
+                reason = f"step `{run.step}` does not run its `#[ignore]` tests"
+        yield run.step, reason
 
 
 def take_inventory(config: Config, gate: Gate, files: list[str]) -> Inventory:

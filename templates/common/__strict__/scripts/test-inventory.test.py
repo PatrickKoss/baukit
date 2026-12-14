@@ -199,6 +199,27 @@ class InventoryTests(unittest.TestCase):
         )
         self.assert_orphan("backend/crates/one/tests/trace.rs", "the run leaves `cfg(all(test")
 
+    def test_a_second_run_of_the_same_workspace_counts(self) -> None:
+        path = "backend/crates/one/tests/trace.rs"
+        self.write_rust("[features]\ntrace = []\n")
+        self.write(path, f'#![cfg(feature = "trace")]\n{TEST}')
+        self.assert_orphan(path, 'the run leaves `cfg(feature = "trace")` off')
+        self.write_rust("[features]\ntrace = []\n", config=f'{RUST_CONFIG}features = "all"\n')
+        self.assert_clean()
+
+    def test_a_module_of_another_workspace_runs_where_a_target_includes_it(self) -> None:
+        tools = RUST_CONFIG.replace("backend/Cargo.toml", "tools/Cargo.toml").replace(
+            "--manifest-path {manifest} --workspace", "cargo nextest run"
+        )
+        self.write_rust(config=tools)
+        self.write("tools/Cargo.toml", '[package]\nname = "tools"\n')
+        self.write(
+            "tools/tests/api.rs",
+            '#[path = "../../backend/crates/one/fixtures/rows.rs"]\nmod rows;\n',
+        )
+        self.write("backend/crates/one/fixtures/rows.rs", TEST)
+        self.assert_clean()
+
     def test_a_run_with_all_features_leaves_off_the_undeclared_ones(self) -> None:
         self.write_rust("[features]\ntrace = []\n", config='features = "all"\n')
         path = "backend/crates/one/tests/trace.rs"

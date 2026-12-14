@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+{% if context.quality_strict and context.backend %}- `scripts/test-inventory.py` accepts a Rust test file when any `[[rust]]` entry runs it, also when several entries name the same `Cargo.toml`. Before, it read only the first entry. Copy it with `scripts/test-inventory.test.py`.
+{% endif %}
+
 ## [0.47.1] - 2026-12-14
 
 {% if context.backend and context.auth_enabled %}- `backend/tests/postgres_outage.rs` calls a signed-in route while PostgreSQL is stopped and expects the `503` for the whole API. Copy it. It needs `baukit-erasure` 0.47.1, because older ones answered `500` there.
