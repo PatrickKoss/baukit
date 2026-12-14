@@ -297,9 +297,10 @@ class RemoteGateCase(unittest.TestCase):
         text = "".join(f'[[host]]\nssh = "{name}"\n{extra}' for name in names)
         (self.root / "gate-hosts.toml").write_text(text)
 
-    def settings(self, step="", table="[gate.remote.rust-tests]\nmemory-gib = 1\n"):
+    def settings(self, step="", table="[gate.remote.rust-tests]\nmemory-gib = 1\n", floor_gb=0):
         self.write(
             "settings.toml",
+            f"[quality.disk]\nfloor_gb = {floor_gb}\n"
             "[quality.admission]\nmax_wait_seconds = 0\nsettle_seconds = 0\njitter_seconds = 0\n"
             f'[quality.cache.probes]\ncompiler = "compiler"\n{table}{step}',
         )
@@ -511,6 +512,32 @@ class RunTests(RemoteGateCase):
         self.assertIn("rust-tests runs here, no other host takes it", self.passing_run())
         self.assertIn("rust-tests", self.ran())
         self.assertNotIn("rust-tests", self.ran(self.root / "hosts/builder"))
+
+    def test_the_step_runs_here_when_the_host_has_too_little_disk(self):
+        self.settings(floor_gb=1000000)
+        self.commit()
+        self.assertIn("rust-tests runs here, no other host takes it", self.passing_run())
+        log = (self.repository / "logs/web.log").read_text()
+        self.assertRegex(
+            log,
+            r"builder does not take rust-tests: \S+ has [\d.]+ GB free, below the 1000000 GB floor",
+        )
+        self.assertNotIn("rust-tests", self.ran(self.root / "hosts/builder"))
+
+    def test_the_step_runs_here_when_the_host_lost_the_commit_since_the_start(self):
+        checkouts = self.root / "hosts/builder/.cache/baukit/gate-remote"
+        here = '[ ! -d "$HOME/../hosts" ] ||'
+        self.write(
+            "steps.sh",
+            (self.repository / "steps.sh")
+            .read_text()
+            .replace(
+                "*) count",
+                f"install) {here} rm -rf {checkouts}/*/checkout; count uncounted x ;;\n  *) count",
+            ),
+        )
+        self.commit()
+        self.assertIn("rust-tests runs here, no other host takes it", self.passing_run())
 
     def test_an_unreachable_host_is_named_and_left_out(self):
         self.hosts_file("gone", "builder")
@@ -859,6 +886,56 @@ class ContainerTests(unittest.TestCase):
             step.remove()
             left = json.loads((root / "containers.json").read_text())
         self.assertEqual(set(left), {"live-fixture", "older-fixture", "other-service", "database"})
+
+
+class DiskTests(unittest.TestCase):
+    DAY = 86_400
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def directory(self, name, unused_days=None):
+        (self.root / name / "checkout").mkdir(parents=True)
+        if unused_days is not None:
+            used = self.root / name / "last-used"
+            used.touch()
+            then = time.time() - unused_days * self.DAY
+            os.utime(used, (then, then))
+
+    def test_only_old_checkouts_of_the_gate_go_and_only_as_many_as_needed(self):
+        self.directory("today", 0)
+        self.directory("last-week", 7)
+        self.directory("last-month", 30)
+        self.directory("last-year", 365)
+        self.directory("not-from-the-gate")
+
+        def free(_):
+            removed = {"last-year", "last-month"} - {path.name for path in self.root.iterdir()}
+            return len(removed) * host_side.BYTES_PER_GB
+
+        for floor, left in (
+            (0, {"today", "last-week", "last-month", "last-year"}),
+            (2, {"today", "last-week"}),
+            (9, {"today"}),
+        ):
+            with (
+                self.subTest(floor=floor),
+                unittest.mock.patch.object(host_side, "free_bytes", free),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                link = unittest.mock.Mock(lost=lambda: False)
+                host_side.remove_unused_checkouts(self.root, floor, link)
+                names = {path.name for path in self.root.iterdir()}
+                self.assertEqual(names, {*left, "not-from-the-gate"})
+
+    def test_a_docker_daemon_that_hangs_refuses_the_step(self):
+        write_program(self.root / "docker", "import time\ntime.sleep(20)\n")
+        env = {"PATH": f"{self.root}:{os.defpath}"}
+        with unittest.mock.patch.object(host_side, "DOCKER_TIMEOUT_SECONDS", 0.5):
+            reason = host_side.disk_shortage(self.root, 1, env, unittest.mock.Mock())
+        self.assertEqual(reason, "docker does not answer")
 
 
 class HangTests(unittest.TestCase):

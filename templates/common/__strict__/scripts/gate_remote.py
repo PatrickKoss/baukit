@@ -45,6 +45,7 @@ from pathlib import Path
 
 import gate_counts
 from gate_counts import COUNTS_DIRECTORY, COUNTS_VARIABLE, CountError, Record, parse_record
+from gate_disk import required_floor_gb
 from gate_remote_host import EVENT_PREFIX, NO_STORE_SUFFIX, REF_ROOT
 from gate_results import (
     Git,
@@ -122,7 +123,7 @@ RUSTC_WRAPPER_COMMAND = (
     'if [ -z "${RUSTC_WRAPPER:-}" ]; then echo none; else '
     'echo "$(basename "$RUSTC_WRAPPER") $("$RUSTC_WRAPPER" --version)"; fi'
 )
-PROGRAM_FILES = ("gate_remote_host.py",)
+PROGRAM_FILES = ("gate_remote_host.py", "gate_disk.py")
 
 
 class RemoteError(Exception):
@@ -183,6 +184,7 @@ class GateFacts:
     after: Mapping[str, tuple[str, ...]]
     workers: dict[str, int | None]
     worker_memory_mb: int
+    manifest: dict
 
     def steps_for(self, step: RemoteStep) -> list[str]:
         """The steps a host runs for this one, which comes last."""
@@ -252,9 +254,7 @@ def prepare_error(
     return stale_files_error(key, step, prepare, after)
 
 
-def step_error(
-    name: str, table: object, after: Mapping[str, tuple[str, ...]]
-) -> str | None:
+def step_error(name: str, table: object, after: Mapping[str, tuple[str, ...]]) -> str | None:
     key = f"gate.remote.{name}"
     if not isinstance(table, dict):
         return f"gate: {key} must be a table"
@@ -359,7 +359,7 @@ def last_line(text: str) -> str:
 
 
 def program_archive() -> bytes:
-    """The host program and the module it imports, as a tar file."""
+    """The host program and the modules it imports, as a tar file."""
     runner = sys.modules[run_process.__module__].__file__ or ""
     paths = [*(Path(__file__).with_name(name) for name in PROGRAM_FILES), Path(runner)]
     archive = io.BytesIO()
@@ -490,6 +490,8 @@ def write_request(
             "script": list(gate.script),
             "steps": steps,
             "memory_gib": settings.memory_gib,
+            # BAUKIT_GATE_DISK_FLOOR_GB is about this host, so it does not go along.
+            "disk_floor_gb": required_floor_gb(gate.manifest, steps, {}),
             "worker_memory_mb": gate.worker_memory_mb,
             "workers": gate.workers,
             "environment": {

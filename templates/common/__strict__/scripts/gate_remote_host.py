@@ -30,6 +30,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from gate_disk import BYTES_PER_GB, checked_paths, docker_root, free_bytes, short_mounts
 from process_runner import run_process, start_process
 
 EVENT_PREFIX = "baukit-gate-remote: "
@@ -52,6 +53,8 @@ LOST_EXIT = 1
 LOCK_FILE = "host.lock"
 UNFINISHED_FILE = "unfinished"
 CLAIM_FILE = "containers-since"
+USED_FILE = "last-used"
+REMOVED_PREFIX = ".removed-"
 CHECKOUT_LOCKS = ("index.lock", "HEAD.lock", "refs/remotes/origin/main.lock")
 NO_STORE_SUFFIX = ".no-store"
 TEST_LABEL = "dev.baukit.test"
@@ -128,6 +131,10 @@ class Repository:
             raise RuntimeError(f"{' '.join(command)}: {result.stderr.strip()}")
         return result.stdout.strip()
 
+    def require_commit(self, run: str) -> None:
+        """Raises when the checkout went away or forgot the run since the gate sent its commit."""
+        self.git("rev-parse", "--verify", f"{REF_ROOT}/{run}/head" + "^{commit}")
+
     def check_out(self, run: str) -> None:
         """Puts the gate's commit into the kept checkout; ignored files such as target/ stay. The
         caller holds the lock of this host, so a lock of git is left from a program that died."""
@@ -193,6 +200,7 @@ def probe(request: dict, root: Path) -> int:
     now = time.time()
     forget_old_programs(root, now)
     repository.forget_old_runs(now)
+    (repository.directory / USED_FILE).touch()
     with repository.root_files(request["run"]) as files:
         env = environment(host, files)
 
@@ -381,6 +389,38 @@ def remove_abandoned_containers(root: Path, env: dict[str, str]) -> None:
             raise RuntimeError("docker does not answer")
 
 
+def remove_unused_checkouts(root: Path, floor_gb: int, link: Link) -> None:
+    """Removes kept checkouts until `root` has enough space, the one unused for the longest time
+    first. One that a gate used within a day stays."""
+    for left in root.glob(f"{REMOVED_PREFIX}*"):
+        shutil.rmtree(left, ignore_errors=True)
+    used = sorted((file.stat().st_mtime, file.parent) for file in root.glob(f"*/{USED_FILE}"))
+    for last, directory in used:
+        recent = time.time() - last < SECONDS_PER_DAY
+        if recent or link.lost() or not short_mounts([root], floor_gb, free_bytes):
+            return
+        removed = Path(tempfile.mkdtemp(prefix=REMOVED_PREFIX, dir=root))
+        directory.rename(removed / directory.name)
+        print(f"gate: removing the unused checkout {directory} on this host", flush=True)
+        shutil.rmtree(removed, ignore_errors=True)
+
+
+def disk_shortage(root: Path, floor_gb: int, env: dict[str, str], link: Link) -> str | None:
+    """Why the step would run out of disk here. The floor is the one the gate has for its host."""
+    if floor_gb <= 0:
+        return None
+    docker = Docker(env)
+    paths = checked_paths(root, docker_root(lambda command: docker(*command[1:])))
+    if docker.hangs:
+        return "docker does not answer"
+    remove_unused_checkouts(root, floor_gb, link)
+    short = [
+        f"{mount.path} has {mount.free_bytes / BYTES_PER_GB:.1f} GB free"
+        for mount in short_mounts(paths, floor_gb, free_bytes)
+    ]
+    return f"{', '.join(short)}, below the {floor_gb} GB floor" if short else None
+
+
 def worker_variables(request: dict) -> dict[str, str]:
     """The gate's worker variables for this host's cores and the memory limit of the step."""
     by_memory = request["memory_gib"] * MB_PER_GIB // max(1, request["worker_memory_mb"])
@@ -494,6 +534,10 @@ def run(request: dict, root: Path, link: Link) -> int:
         stop_units(f"{unit}-*.scope")
         step_run = StepRun(request, root, link, unit)
         remove_abandoned_containers(root, step_run.env)
+        if shortage := disk_shortage(root, request["disk_floor_gb"], step_run.env, link):
+            emit("busy", reason=shortage)
+            return 0
+        step_run.repository.require_commit(request["run"])
         emit("ready")
         start = link.receive()
         if start is None:

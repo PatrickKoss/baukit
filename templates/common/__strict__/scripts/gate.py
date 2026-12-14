@@ -2054,6 +2054,7 @@ def remote_request(
             {step.name: step.after for step in steps},
             remote_workers(settings),
             worker_memory_mb(),
+            settings,
         ),
         Admission.from_environment(environment, limits, Path(arguments.log_dir)) is not None,
         arguments.plan,
