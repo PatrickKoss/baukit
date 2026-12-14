@@ -52,7 +52,7 @@ function durableKeys(): IdempotencyKeyStorage {
   };
 }
 
-/** Opens the outage banner as soon as this runtime's own `Retry-After` starts the shared cooldown. */
+/** Opens the outage banner as soon as a `503` of this runtime holds back the whole API. */
 function trackCooldown(fetch: FetchImplementation, origin: string): FetchImplementation {
   const tracked = trackApiAvailability(fetch, apiAvailability);
   return async (input, init) => {

@@ -136,15 +136,19 @@ Each attempt gets `requestTimeoutMs` (default 30,000 ms, `false` disables it). T
 the caller's `AbortSignal`: a timeout rejects with a `NetworkError` whose `aborted` is `false` and whose
 message is `API request timed out`, so it is retried like any network error.
 
-The runtime keeps a cooldown per origin. A `429` or `503` with `Retry-After` blocks the origin for that
-delay (clamped to `maxRetryAfterMs`). Five consecutive network failures or timeouts block it for
-30,000 ms minus up to 20% random jitter. Each further run of failures without a response in between
+The runtime keeps a cooldown per origin and per route. A `429` or `503` with `Retry-After` blocks the
+route that answered, as method and path without the query, for that delay (clamped to
+`maxRetryAfterMs`). Other routes keep working. A `503` that also has the header
+`x-baukit-unavailable-scope` (`UNAVAILABLE_SCOPE_HEADER`) applies to the whole service and blocks the
+origin. `baukit-http` sends it for `ApiError::service_wide`. Five consecutive network failures or
+timeouts block the origin for 30,000 ms minus up to 20% random jitter. Each further run of failures without a response in between
 doubles that time, capped at `maxCooldownMs` (300,000 ms), which also caps `Retry-After` holds. Any
 HTTP response resets the failure count and the doubling, and caller aborts do not count. The open time
-and the backoff match the shared vectors in `fixtures/resilience`. While an
-origin is blocked, every call rejects with `ApiUnavailableError` and its `retryAt` (epoch milliseconds)
-without sending a request. A UI can show "unavailable, retrying at HH:MM" from it; use
-`isApiUnavailableError` to narrow.
+and the backoff match the shared vectors in `fixtures/resilience`. A blocked
+call rejects with `ApiUnavailableError` and its `retryAt` (epoch milliseconds) without sending a
+request. `scope` is `origin` when every route is blocked and `route` when only this one is. Show an
+app-wide "unavailable, retrying at HH:MM" for `origin` only, and the normal failure of the action for
+`route`. Use `isApiUnavailableError` to narrow.
 
 ```ts
 createApiFetch({
@@ -163,7 +167,7 @@ Pass `cooldown: false` to turn it off. `now` is the clock for cooldowns and `Ret
 
 Each runtime keeps its own cooldown. To share one between runtimes that call the same API, for
 example an app runtime and a separate erasure runtime with different auth handling, create one
-`OriginCooldown` and pass it to both. A `Retry-After` seen by either then blocks both. A shared
+`OriginCooldown` and pass it to both. A `Retry-After` seen by either then holds for both. A shared
 instance uses its own clock, not the runtime's `now`.
 
 ```ts

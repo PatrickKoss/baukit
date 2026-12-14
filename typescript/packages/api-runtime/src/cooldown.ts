@@ -51,8 +51,9 @@ function assertNonNegative(value: number, name: string): void {
 /**
  * Tracks when each origin may be called again.
  *
- * A `503` with `Retry-After`, or a run of network failures, blocks the origin until `retryAt`. A
- * `429` with `Retry-After` blocks only the route it answered. Failures while the browser is offline
+ * A `503` with `Retry-After` and the service-wide header, or a run of network failures, blocks the
+ * origin until `retryAt`. Any other `429` or `503` with `Retry-After` blocks only the route it
+ * answered. Failures while the browser is offline
  * do not count. The first `blockedUntil` or `recordNetworkFailure` that sees the browser online again
  * after it was seen offline calls {@link OriginCooldown.reconnected}. Each run of network failures
  * without a response in between doubles the cooldown up to `maxCooldownMs`, minus jitter, matching

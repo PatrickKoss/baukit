@@ -46,6 +46,10 @@ use crate::{
 pub const X_REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 /// The request header that names the organization a request acts for.
 pub const X_ORGANIZATION_ID: HeaderName = HeaderName::from_static("x-organization-id");
+/// The response header of a `503` that applies to every route of the service, not only to the one
+/// that answered. [`ApiError::service_wide`] sends it.
+pub const X_BAUKIT_UNAVAILABLE_SCOPE: HeaderName =
+    HeaderName::from_static("x-baukit-unavailable-scope");
 
 const TRACEPARENT: HeaderName = HeaderName::from_static("traceparent");
 const TRACESTATE: HeaderName = HeaderName::from_static("tracestate");
@@ -225,6 +229,7 @@ fn cors_layer(options: &HttpOptions) -> CorsLayer {
             TRACEPARENT,
             TRACESTATE,
             RETRY_AFTER,
+            X_BAUKIT_UNAVAILABLE_SCOPE,
             RATE_LIMIT_LIMIT,
             RATE_LIMIT_REMAINING,
             RATE_LIMIT_RESET,

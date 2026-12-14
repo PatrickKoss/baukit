@@ -8,7 +8,7 @@ import {
   NetworkError,
   normalizeResponseError,
 } from './errors.js';
-import { REQUEST_ID_HEADER } from './headers.js';
+import { REQUEST_ID_HEADER, UNAVAILABLE_SCOPE_HEADER } from './headers.js';
 import type {
   ApiRuntimeOptions,
   FetchImplementation,
@@ -31,7 +31,7 @@ import {
 import { attemptSignal } from './timeout.js';
 
 const UNAUTHORIZED_STATUS = 401;
-const TOO_MANY_REQUESTS_STATUS = 429;
+const SERVICE_UNAVAILABLE_STATUS = 503;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const RETRY = Symbol('retry');
 type AttemptOutcome = Response | typeof RETRY;
@@ -160,11 +160,19 @@ function routeOf(state: AttemptState): string {
   return `${state.request.method} ${new URL(state.request.url).pathname}`;
 }
 
-function throwIfCoolingDown(context: FetchContext, state: AttemptState): void {
-  const retryAt = context.cooldown?.blockedUntil(originOf(state), routeOf(state)) ?? null;
-  if (retryAt !== null) {
-    throw new ApiUnavailableError(context.requestId, retryAt);
-  }
+function isServiceWide(response: Response): boolean {
+  return (
+    response.status === SERVICE_UNAVAILABLE_STATUS && response.headers.has(UNAVAILABLE_SCOPE_HEADER)
+  );
+}
+
+/** Rejects when the origin or the route is held, or only when the hold lasts past `until`. */
+function throwIfCoolingDown(context: FetchContext, state: AttemptState, until = 0): void {
+  const origin = originOf(state);
+  const retryAt = context.cooldown?.blockedUntil(origin, routeOf(state)) ?? null;
+  if (retryAt === null || retryAt <= until) return;
+  const scope = context.cooldown?.blockedUntil(origin) === retryAt ? 'origin' : 'route';
+  throw new ApiUnavailableError(context.requestId, retryAt, scope);
 }
 
 async function sendAttempt(context: FetchContext, state: AttemptState): Promise<Response> {
@@ -195,7 +203,7 @@ async function handleResponse(
 ): Promise<AttemptOutcome> {
   const retryAfterMs = retryAfterDelayMs(response, context.retry, context.now());
   if (retryAfterMs !== null) {
-    const route = response.status === TOO_MANY_REQUESTS_STATUS ? routeOf(state) : undefined;
+    const route = isServiceWide(response) ? undefined : routeOf(state);
     context.cooldown?.coolDown(originOf(state), retryAfterMs, route);
   }
   if (
@@ -358,10 +366,7 @@ async function backOff(
   retryAfterMs: number | null,
 ): Promise<void> {
   const delayMs = nextRetryDelayMs(state.retries, context.retry, retryAfterMs);
-  const retryAt = context.cooldown?.blockedUntil(originOf(state), routeOf(state)) ?? null;
-  if (retryAt !== null && retryAt > context.now() + delayMs) {
-    throw new ApiUnavailableError(context.requestId, retryAt);
-  }
+  throwIfCoolingDown(context, state, context.now() + delayMs);
   await retryDelay(delayMs, context.retry, state.request.signal, context.requestId);
   state.retries += 1;
 }

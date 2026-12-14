@@ -12,6 +12,7 @@ All notable changes to `baukit-auth` are documented here.
 
 ### Changed
 
+- The `503` for an unavailable identity verification has `x-baukit-unavailable-scope: service`, because it stops every signed-in route. The answers of the browser-session routes do not.
 - Behavior change: at most half of the pool's `max_connections` browser-session refreshes run at the same time in each process, because a refresh holds a connection while it waits for the IdP. Before, a slow IdP could take every connection. A refresh that gets no turn within a second answers `503 unavailable` with `Retry-After: 1` and keeps the session. Set another limit below `max_connections` with `BrowserSessionConfig::with_max_concurrent_refreshes`.
 - `OidcConfig::requiring_access_token_type()` compares the `application/` prefix of `typ` without case, like the rest of it.
 - Behavior change: a logout with a replaced session cookie revokes the whole session and its refresh token at the IdP. It still answers `204` and clears the cookie. Before, it ended nothing once a newer cookie was used or 5 minutes had passed, so a user whose session was taken over could not end it. A refresh with the same old cookie already ended the session.

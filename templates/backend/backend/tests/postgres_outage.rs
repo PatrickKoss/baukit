@@ -135,6 +135,12 @@ async fn a_postgres_outage_fails_readiness_and_recovers_without_a_restart()
             .contains_key(axum::http::header::RETRY_AFTER),
         "a 503 must name Retry-After"
     );
+    assert!(
+        response
+            .headers()
+            .contains_key(baukit_http::X_BAUKIT_UNAVAILABLE_SCOPE),
+        "clients must hold back every route while the database is down"
+    );
 {% endif %}
     postgres.fault()?.start().await?;
     wait_for_ready(&ops).await?;

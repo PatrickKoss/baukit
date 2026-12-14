@@ -23,6 +23,11 @@ crates and packages your product uses.
    `baukit check architecture` compares the text.
 7. Take the request timeout as the second argument of the closure you pass to
    `check_credential_probe_conformance` or `assert_credential_probe_conformance`, and build the adapter with it.
+8. A `503` with `Retry-After` now holds back only the route that answered, unless the server marks it as
+   service-wide. Copy `src/api-availability.ts` in web and mobile, or the outage banner opens for one held
+   route. In the backend, add `.service_wide()` to the `ApiError::unavailable` of your database error, or a
+   database outage no longer opens the banner. Do not add it to a `503` of one feature. See
+   [who returns 503](../platform/resilience-contract.md#who-returns-503).
 
 ## Upgrading 0.45 to 0.46
 

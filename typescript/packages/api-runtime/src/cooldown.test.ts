@@ -1,7 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { OriginCooldown } from './cooldown.js';
-import { ApiUnavailableError, HttpError, MockFetch, createApiFetch } from './index.js';
+import {
+  ApiUnavailableError,
+  HttpError,
+  MockFetch,
+  UNAVAILABLE_SCOPE_HEADER,
+  createApiFetch,
+} from './index.js';
+import type { FetchImplementation } from './index.js';
 
 const ORIGIN = 'https://api.example.test';
 
@@ -12,6 +19,7 @@ function failRun(cooldown: OriginCooldown, count: number): void {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -157,7 +165,10 @@ describe('shared cooldown', () => {
   const options = { baseUrl: `${ORIGIN}/v1`, environment: 'test', retry: false } as const;
   const START = Date.UTC(2026, 0, 1);
   const unavailable = (): Response =>
-    new Response(null, { status: 503, headers: { 'retry-after': '5' } });
+    new Response(null, {
+      status: 503,
+      headers: { 'retry-after': '5', [UNAVAILABLE_SCOPE_HEADER]: 'service' },
+    });
 
   it('makes a Retry-After seen by one runtime fail fast on another', async () => {
     const cooldown = new OriginCooldown({}, () => START);
@@ -170,7 +181,7 @@ describe('shared cooldown', () => {
     const caught = await app('/items').catch((error: unknown) => error);
 
     expect(caught).toBeInstanceOf(ApiUnavailableError);
-    expect(caught).toMatchObject({ retryAt: START + 5_000 });
+    expect(caught).toMatchObject({ retryAt: START + 5_000, scope: 'origin' });
     expect(second.requests).toHaveLength(0);
   });
 
@@ -183,11 +194,39 @@ describe('shared cooldown', () => {
 
     await expect(app('/items?page=1')).rejects.toBeInstanceOf(HttpError);
     const sameRoute = await app('/items?page=2').catch((error: unknown) => error);
-    expect(sameRoute).toMatchObject({ retryAt: START + 5_000 });
+    expect(sameRoute).toMatchObject({ retryAt: START + 5_000, scope: 'route' });
     expect(sameRoute).toBeInstanceOf(ApiUnavailableError);
 
     await expect(app('/items', { method: 'POST' })).resolves.toHaveProperty('status', 200);
     expect(mock.requests).toHaveLength(2);
+  });
+
+  it('sends a write to another route while a read retries its 503 with Retry-After', async () => {
+    vi.useFakeTimers({ now: START });
+    const statuses: number[] = [];
+    const fetch: FetchImplementation = (input) => {
+      const request = input as Request;
+      const failing = request.method === 'GET';
+      statuses.push(failing ? 503 : 200);
+      return Promise.resolve(
+        failing
+          ? new Response(null, { status: 503, headers: { 'retry-after': '5' } })
+          : new Response('{}'),
+      );
+    };
+    const app = createApiFetch({ baseUrl: options.baseUrl, environment: 'test', fetch });
+    const agree = (): Promise<Response> => app('/me/consents/terms', { method: 'PUT', body: '{}' });
+
+    const credits = app('/me/credits').catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(0);
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      await expect(agree()).resolves.toHaveProperty('status', 200);
+      if (attempt < 3) await vi.advanceTimersByTimeAsync(5_000);
+    }
+
+    expect(await credits).toBeInstanceOf(HttpError);
+    expect(statuses).toEqual([503, 200, 503, 200, 503, 200]);
+    await expect(app('/me/credits')).rejects.toMatchObject({ scope: 'route' });
   });
 
   it('keeps a cooldown per runtime by default', async () => {

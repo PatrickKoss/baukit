@@ -36,6 +36,17 @@ describe('api availability', () => {
     expect(listener).toHaveBeenCalledTimes(2);
   });
 
+  it('stays closed while only one route cools down', async () => {
+    const store = createApiAvailabilityStore();
+    const fetch = trackApiAvailability(
+      () => Promise.reject(new ApiUnavailableError('req-1', NOW + COOLDOWN_MS, 'route')),
+      store,
+    );
+
+    await expect(fetch('/me/credits')).rejects.toBeInstanceOf(ApiUnavailableError);
+    expect(store.retryAt()).toBeUndefined();
+  });
+
   it('closes on any response and ignores other failures', async () => {
     const store = createApiAvailabilityStore();
     store.markUnavailable(NOW + COOLDOWN_MS);

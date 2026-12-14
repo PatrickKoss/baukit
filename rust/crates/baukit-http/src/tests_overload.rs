@@ -99,6 +99,7 @@ async fn excess_requests_are_shed_with_503_and_retry_after_within_the_queue_time
             StatusCode::SERVICE_UNAVAILABLE => {
                 assert_eq!(elapsed, QUEUE_TIMEOUT);
                 assert_eq!(response.headers()[RETRY_AFTER], "1");
+                assert_eq!(response.headers()[X_BAUKIT_UNAVAILABLE_SCOPE], "service");
                 assert!(response.headers().contains_key(X_REQUEST_ID));
                 let body = body_json(response).await;
                 assert_eq!(body["error"]["code"], "unavailable");
@@ -169,6 +170,7 @@ async fn retry_after_rounds_up_to_whole_seconds_of_at_least_one() {
     for (retry_after, expected) in cases {
         let response = ApiError::unavailable(retry_after).into_response();
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(!response.headers().contains_key(X_BAUKIT_UNAVAILABLE_SCOPE));
         assert_eq!(response.headers()[RETRY_AFTER], expected);
         let body = body_json(response).await;
         assert_eq!(body["error"]["code"], "unavailable");

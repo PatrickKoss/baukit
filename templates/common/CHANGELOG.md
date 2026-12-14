@@ -25,6 +25,8 @@
 {% endif %}{% if context.backend %}- The API refuses an item name that is longer than `maxLength` of the schema before trimming. It accepted one whose padding made it longer, so schema and API disagreed. Copy `check_sent_text` from `limits.rs` of the domain crate and use it for each text whose schema has a `maxLength`.
 - `openapi_drift.rs` fails on a path parameter that its path does not contain. Add `#[into_params(parameter_in = Query)]` to a query struct behind `ApiQuery`, then run `scripts/openapi.sh` and `scripts/openapi-client.sh`.
 {% endif %}{% if context.mobile %}- `press` in `mobile/.maestro/navigation-back.json` takes the labels of one control in several languages as a list in the list: `[["Inbox", "Eingang"]]`. Copy `mobile/scripts/back-flow{,.test}.mjs` and `mobile/src/navigation-back.test.tsx`.
+{% endif %}{% if context.backend %}- The `503` for a database that is down tells clients that every route is affected, through `ApiError::service_wide`. Without it, `@baukit/api-runtime` 0.47 holds back only the route that answered and the outage banner stays closed. Copy the call in `map_service_error` in `backend/crates/{{ context.app_name }}-api/src/lib.rs`, and the check in `backend/tests/postgres_outage.rs`.
+{% endif %}{% if context.web or context.mobile %}- The outage banner opens only when the whole API is held back. Before, a `503` with `Retry-After` from one route, such as an optional read, opened it and stopped every other call. Copy `src/api-availability.ts` and its test{% if context.auth_enabled %}, and `src/delete-profile-cooldown.test.ts`{% endif %} in each client.
 {% endif %}
 ## [0.46.0] - 2026-12-14
 

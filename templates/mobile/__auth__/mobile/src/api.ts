@@ -23,7 +23,7 @@ export interface CurrentUser {
   readonly subject: string;
 }
 
-/** One cooldown for every runtime that calls this API, so a `Retry-After` from any of them blocks all. */
+/** One cooldown for every runtime that calls this API, so a `Retry-After` seen by one holds for all. */
 export const apiCooldown = new OriginCooldown(
   { isOffline: () => connectivity.isOffline() },
   Date.now,

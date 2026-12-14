@@ -145,6 +145,7 @@ impl IntoResponse for AuthRejection {
                 "Identity verification is temporarily unavailable",
             )
             .with_retry_after(UNAVAILABLE_RETRY_AFTER_SECONDS)
+            .service_wide()
             .with_header(
                 header::CACHE_CONTROL,
                 header::HeaderValue::from_static("no-store"),
@@ -412,6 +413,10 @@ mod tests {
                 .expect("response");
             assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
             assert_eq!(response.headers()[header::RETRY_AFTER], "5");
+            assert_eq!(
+                response.headers()[baukit_http::X_BAUKIT_UNAVAILABLE_SCOPE],
+                "service"
+            );
             assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
             assert!(!response.headers().contains_key(header::WWW_AUTHENTICATE));
             let body: Value = serde_json::from_slice(
