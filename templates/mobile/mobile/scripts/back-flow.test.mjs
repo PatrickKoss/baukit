@@ -79,7 +79,9 @@ test('the check fails until the flow matches the table', async () => {
   try {
     const script = join(root, 'scripts/back-flow.mjs');
     await mkdir(join(root, '.maestro'));
-    await cp(fileURLToPath(new URL('./back-flow.mjs', import.meta.url)), script);
+    for (const name of ['back-flow.mjs', 'generated-flow.mjs']) {
+      await cp(fileURLToPath(new URL(name, import.meta.url)), join(root, 'scripts', name));
+    }
     await writeFile(join(root, '.maestro/navigation-back.json'), JSON.stringify([ROW]));
     const run = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: 'utf8' });
 

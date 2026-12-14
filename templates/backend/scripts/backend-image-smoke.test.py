@@ -135,6 +135,10 @@ class BackendImageSmokeTest(unittest.TestCase):
         self.assertIn("__DATABASE__URL=postgres://image_smoke_", self.recorded("env"))
         self.assertIn("PRODUCT_SETTING=1\n", self.recorded("env"))
 
+    def test_sign_in_settings_come_from_the_product_only(self) -> None:
+        self.assertEqual(self.smoke().returncode, 0)
+        self.assertNotIn("__AUTH__", self.recorded("env"))
+
     def test_builds_share_the_cargo_cache_of_this_checkout_only(self) -> None:
         self.assertEqual(self.smoke().returncode, 0)
         with (self.root / "baukit.toml").open("rb") as source:

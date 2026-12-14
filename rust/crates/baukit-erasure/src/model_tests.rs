@@ -69,3 +69,45 @@ fn outcomes_use_contract_status_codes_and_camel_case() {
     assert_eq!(outcome.status_code(), StatusCode::OK);
     assert!(serde_json::to_value(outcome).expect("serialize")["completedAt"].is_string());
 }
+
+#[test]
+fn a_database_outage_holds_back_every_route() {
+    let key_store = ManagedKeyError::from(sqlx::Error::PoolTimedOut);
+    let job_store = StoreError::Database(sqlx::Error::PoolClosed);
+    for error in [
+        ErasureError::Database(sqlx::Error::PoolTimedOut),
+        ErasureError::Database(sqlx::Error::Io(
+            std::io::ErrorKind::ConnectionRefused.into(),
+        )),
+        ErasureError::Jobs(job_store),
+        ErasureError::HashKeys(key_store),
+        ErasureError::Audit(sqlx::Error::PoolTimedOut.into()),
+    ] {
+        let name = format!("{error:?}");
+        let response = error.into_response();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE, "{name}");
+        let header = |name| response.headers().get(name).map(|value| value.as_bytes());
+        assert_eq!(header(axum::http::header::RETRY_AFTER), Some(&b"5"[..]));
+        assert_eq!(
+            header(baukit_http::X_BAUKIT_UNAVAILABLE_SCOPE),
+            Some(&b"service"[..])
+        );
+    }
+}
+
+#[test]
+fn a_failure_that_waiting_does_not_repair_is_internal() {
+    for error in [
+        ErasureError::Database(sqlx::Error::RowNotFound),
+        ErasureError::HashKeys(ManagedKeyError::InvalidRootKey),
+        ErasureError::Configuration,
+        ErasureError::OperationFailed,
+    ] {
+        let name = format!("{error:?}");
+        assert_eq!(
+            error.into_response().status(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{name}"
+        );
+    }
+}

@@ -1,5 +1,7 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
+
+import { writeOrCheckFlow } from './generated-flow.mjs';
 
 const ROUTE_TYPES = new URL('../.expo/types/router.d.ts', import.meta.url);
 const FLOW = new URL('../.maestro/screens.yaml', import.meta.url);
@@ -62,15 +64,12 @@ ${steps(false)}`;
 
 async function main(check) {
   const skipped = skippedPaths(await readFile(SKIPPED, 'utf8').catch(() => ''));
-  const flow = screensFlow(staticScreens(await readFile(ROUTE_TYPES, 'utf8'), skipped));
-  if (!check) {
-    await writeFile(FLOW, flow, 'utf8');
-    return;
-  }
-  const committed = await readFile(FLOW, 'utf8').catch(() => '');
-  if (committed === flow) return;
-  console.error('.maestro/screens.yaml does not match app/. Run `pnpm run screens`.');
-  process.exitCode = 1;
+  await writeOrCheckFlow({
+    file: FLOW,
+    flow: screensFlow(staticScreens(await readFile(ROUTE_TYPES, 'utf8'), skipped)),
+    check,
+    stale: '.maestro/screens.yaml does not match app/. Run `pnpm run screens`.',
+  });
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.47.1] - 2026-12-14
+
 ## [0.47.0] - 2026-12-14
 
 - `erasePartition` in `src/local-data.ts` deletes the database with `deleteExpoSqliteDatabase`. A repeated deletion succeeds when the file is already gone, and no `-wal` file with user data stays behind. `SQLite.deleteDatabaseAsync` did neither, so an erasure that stopped halfway could never finish. Copy the function.

@@ -4,6 +4,8 @@ All notable changes to `baukit-push` are documented here.
 
 ## [Unreleased]
 
+## [0.47.1] - 2026-12-14
+
 ## [0.47.0] - 2026-12-14
 
 - `push_sign_off_router` serves `POST /push/sign-off`. A device without a session sends its token and install secret there and removes its own registration. Every well-formed request gets the same `204`. The route has its own rate limit for each client IP and refuses requests while the limiter's store is down.

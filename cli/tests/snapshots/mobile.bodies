@@ -1840,7 +1840,7 @@ nolint = 0
 
 === 554 baukit.toml
 schema_version = 1
-template_version = "0.47.0"
+template_version = "0.47.1"
 
 [app]
 name = "snapshot-app"
@@ -1866,7 +1866,7 @@ pwa = false
 
 [dependencies.baukit]
 source = "registry"
-version = "0.47.0"
+version = "0.47.1"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -1939,9 +1939,9 @@ needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, wit
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.47.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.47.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.47.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.47.1/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.47.1/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.47.1/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1671 docs/adr/README.md
 # Architecture decision records
@@ -2166,7 +2166,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.47.0 --depth 1 \
+git clone --branch v0.47.1 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -2905,22 +2905,22 @@ export default config;
     "test:coverage": "jest --ci --coverage"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.47.0",
-    "@baukit/analytics-core": "0.47.0",
-    "@baukit/api-runtime": "0.47.0",
-    "@baukit/data-contracts": "0.47.0",
-    "@baukit/navigation": "0.47.0",
-    "@baukit/ui-tokens": "0.47.0",
-    "@baukit/data-contracts-expo-sqlite": "0.47.0",
-    "@baukit/localization-core": "0.47.0",
-    "@baukit/preferences-core": "0.47.0",
-    "@baukit/analytics-posthog-native": "0.47.0",
-    "@baukit/purchases-core": "0.47.0",
-    "@baukit/purchases-revenuecat": "0.47.0",
-    "@baukit/telemetry-native": "0.47.0",
-    "@baukit/async": "0.47.0",
-    "@baukit/type-guards": "0.47.0",
-    "@baukit/flags-core": "0.47.0",
+    "@baukit/a11y-core": "0.47.1",
+    "@baukit/analytics-core": "0.47.1",
+    "@baukit/api-runtime": "0.47.1",
+    "@baukit/data-contracts": "0.47.1",
+    "@baukit/navigation": "0.47.1",
+    "@baukit/ui-tokens": "0.47.1",
+    "@baukit/data-contracts-expo-sqlite": "0.47.1",
+    "@baukit/localization-core": "0.47.1",
+    "@baukit/preferences-core": "0.47.1",
+    "@baukit/analytics-posthog-native": "0.47.1",
+    "@baukit/purchases-core": "0.47.1",
+    "@baukit/purchases-revenuecat": "0.47.1",
+    "@baukit/telemetry-native": "0.47.1",
+    "@baukit/async": "0.47.1",
+    "@baukit/type-guards": "0.47.1",
+    "@baukit/flags-core": "0.47.1",
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "57.0.33",
     "expo-build-properties": "57.0.23",
@@ -2944,8 +2944,8 @@ export default config;
     "react-native-worklets": "0.10.1"
   },
   "devDependencies": {
-    "@baukit/csp": "0.47.0",
-    "@baukit/eslint-config": "0.47.0",
+    "@baukit/csp": "0.47.1",
+    "@baukit/eslint-config": "0.47.1",
     "@jest/globals": "29.7.0",
     "@testing-library/react-native": "14.0.1",
     "@types/node": "26.6.4",
@@ -3133,9 +3133,11 @@ set -euo pipefail
 export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }--enable-native-access=ALL-UNNAMED"
 exec "$@"
 
-=== 2706 mobile/scripts/back-flow.mjs
-import { readFile, writeFile } from 'node:fs/promises';
+=== 2602 mobile/scripts/back-flow.mjs
+import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
+
+import { writeOrCheckFlow } from './generated-flow.mjs';
 
 const TABLE = new URL('../.maestro/navigation-back.json', import.meta.url);
 const FLOW = new URL('../.maestro/navigation-back.yaml', import.meta.url);
@@ -3207,24 +3209,20 @@ ${indent(rows.map(rowSteps).join(''))}`;
 }
 
 async function main(check) {
-  const flow = backFlow(JSON.parse(await readFile(TABLE, 'utf8')));
-  if (!check) {
-    await writeFile(FLOW, flow, 'utf8');
-    return;
-  }
-  const committed = await readFile(FLOW, 'utf8').catch(() => '');
-  if (committed === flow) return;
-  console.error(
-    '.maestro/navigation-back.yaml does not match navigation-back.json. Run `pnpm run back-flow`.',
-  );
-  process.exitCode = 1;
+  await writeOrCheckFlow({
+    file: FLOW,
+    flow: backFlow(JSON.parse(await readFile(TABLE, 'utf8'))),
+    check,
+    stale:
+      '.maestro/navigation-back.yaml does not match navigation-back.json. Run `pnpm run back-flow`.',
+  });
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   await main(process.argv.includes('--check'));
 }
 
-=== 3440 mobile/scripts/back-flow.test.mjs
+=== 3522 mobile/scripts/back-flow.test.mjs
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -3306,7 +3304,9 @@ test('the check fails until the flow matches the table', async () => {
   try {
     const script = join(root, 'scripts/back-flow.mjs');
     await mkdir(join(root, '.maestro'));
-    await cp(fileURLToPath(new URL('./back-flow.mjs', import.meta.url)), script);
+    for (const name of ['back-flow.mjs', 'generated-flow.mjs']) {
+      await cp(fileURLToPath(new URL(name, import.meta.url)), join(root, 'scripts', name));
+    }
     await writeFile(join(root, '.maestro/navigation-back.json'), JSON.stringify([ROW]));
     const run = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: 'utf8' });
 
@@ -3734,6 +3734,21 @@ import { exampleTokens, toReactNative } from '@baukit/ui-tokens';
 
 const output = new URL('../src/tokens.ts', import.meta.url);
 await writeFile(output, toReactNative(exampleTokens), 'utf8');
+
+=== 453 mobile/scripts/generated-flow.mjs
+import { readFile, writeFile } from 'node:fs/promises';
+
+/** Writes the generated Maestro flow to `file`. With `check`, fails with `stale` when it differs. */
+export async function writeOrCheckFlow({ file, flow, check, stale }) {
+  if (!check) {
+    await writeFile(file, flow, 'utf8');
+    return;
+  }
+  const committed = await readFile(file, 'utf8').catch(() => '');
+  if (committed === flow) return;
+  console.error(stale);
+  process.exitCode = 1;
+}
 
 === 2747 mobile/scripts/qa/android-app-log.py
 """Fail when a saved logcat holds a crash or a JavaScript error of the app under test.
@@ -4671,9 +4686,11 @@ test('a QA flag in any env file Expo loads is refused', () =>
     },
   ));
 
-=== 2672 mobile/scripts/screens-flow.mjs
-import { readFile, writeFile } from 'node:fs/promises';
+=== 2571 mobile/scripts/screens-flow.mjs
+import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
+
+import { writeOrCheckFlow } from './generated-flow.mjs';
 
 const ROUTE_TYPES = new URL('../.expo/types/router.d.ts', import.meta.url);
 const FLOW = new URL('../.maestro/screens.yaml', import.meta.url);
@@ -4736,15 +4753,12 @@ ${steps(false)}`;
 
 async function main(check) {
   const skipped = skippedPaths(await readFile(SKIPPED, 'utf8').catch(() => ''));
-  const flow = screensFlow(staticScreens(await readFile(ROUTE_TYPES, 'utf8'), skipped));
-  if (!check) {
-    await writeFile(FLOW, flow, 'utf8');
-    return;
-  }
-  const committed = await readFile(FLOW, 'utf8').catch(() => '');
-  if (committed === flow) return;
-  console.error('.maestro/screens.yaml does not match app/. Run `pnpm run screens`.');
-  process.exitCode = 1;
+  await writeOrCheckFlow({
+    file: FLOW,
+    flow: screensFlow(staticScreens(await readFile(ROUTE_TYPES, 'utf8'), skipped)),
+    check,
+    stale: '.maestro/screens.yaml does not match app/. Run `pnpm run screens`.',
+  });
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {

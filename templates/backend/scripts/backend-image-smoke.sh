@@ -123,11 +123,6 @@ ${env_prefix}__HTTP__BIND_ADDRESS=127.0.0.1
 ${env_prefix}__OPS__BIND_ADDRESS=127.0.0.1
 ${env_prefix}__OPS__PORT=$ops_port
 {% if context.auth_enabled %}${env_prefix}__RATE_LIMIT__REDIS_URL=redis://127.0.0.1:6379/
-${env_prefix}__AUTH__ISSUER=http://127.0.0.1:8081/realms/$app
-${env_prefix}__AUTH__JWKS_URI=http://127.0.0.1:8081/realms/$app/certs
-{% if context.auth_oidc %}${env_prefix}__AUTH__AUDIENCE=$app-backend
-{% else %}${env_prefix}__AUTH__IDENTITY_ADMIN_CLIENT_SECRET=image-smoke-placeholder
-{% endif %}{% endif %}{% if context.auth_enabled and (context.web or context.pwa) %}${env_prefix}__AUTH__BROWSER_SESSION__ENABLED=false
 {% endif %}ENV
   [ ! -f backend/image-smoke.env ] || cat backend/image-smoke.env >>"$work/env"
 }

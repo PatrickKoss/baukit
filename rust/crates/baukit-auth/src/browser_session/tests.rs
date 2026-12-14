@@ -1040,6 +1040,20 @@ async fn refresh_without_a_valid_cookie_is_expired() -> TestResult {
 }
 
 #[tokio::test]
+async fn database_outage_is_retryable_and_keeps_the_session() -> TestResult {
+    let harness = harness(FakeIdp::default()).await?;
+    let first = signed_in(&harness).await?;
+    harness.store.connections.close();
+    let refreshed = refreshed(&harness, &first).await?;
+    assert_eq!(refreshed.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(refreshed.body["error"]["code"], "unavailable");
+    assert_eq!(refreshed.retry_after.as_deref(), Some("5"));
+    assert!(refreshed.set_cookie.is_none());
+    assert_eq!(harness.idp.refresh_count(), 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn idp_outage_is_retryable_and_keeps_the_session() -> TestResult {
     let harness = harness(FakeIdp {
         unavailable: true,

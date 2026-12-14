@@ -6,7 +6,7 @@ crates and packages your product uses.
 ## Upgrading 0.46 to 0.47
 
 [Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that
-the steps name. "Strict" means a product with `profile = "strict"` in `baukit.toml`. Steps 23 to 25 are for
+the steps name. "Strict" means a product with `profile = "strict"` in `baukit.toml`. Steps 24 to 26 are for
 platform operators.
 
 ### Pins and generated files
@@ -14,7 +14,8 @@ platform operators.
 1. Bump the pins and install the 0.47 CLI and skills. Copy every template-owned file that changed, as
    [Copy the template-owned files](../guide/upgrading.md#copy-the-template-owned-files) shows. The
    [template changelog](../../templates/common/CHANGELOG.md) names them. Copy `scripts/gate_remote.py`, `scripts/gate_remote_host.py` and
-   `scripts/gate_remote.test.py` together.
+   `scripts/gate_remote.test.py` together. With sign-in, also take `backend/image-smoke.env` from the fresh
+   copy, or add its lines to yours, and delete the settings your API does not have.
 2. Leave a first migration as it is in a database that has applied it. The template's copy has a new comment, and
    sqlx refuses a changed checksum.
 3. Run `make architecture`, because some sentences of `docs/architecture.md` changed and
@@ -45,7 +46,8 @@ platform operators.
     limit with `BrowserSessionConfig::with_max_concurrent_refreshes`.
 11. Add `.service_wide()` to the `ApiError::unavailable` of your database error, and copy the check in
     `postgres_outage.rs`. A `503` without it holds back only the route that answered, so a database outage would
-    no longer open the outage banner. Do not add it to a `503` of one feature. See
+    no longer open the outage banner. Do not add it to a `503` of one feature. With sign-in, go to 0.47.1:
+    the check for an erased profile in 0.47.0 answers `500` in a database outage. See
     [who returns 503](../platform/resilience-contract.md#who-returns-503).
 12. Run the OpenAPI drift test. It fails on a path parameter that its path does not contain. utoipa documents
     the fields of an `IntoParams` struct that way when the handler takes them through `ApiQuery`. Add
@@ -340,8 +342,8 @@ Make the changes of steps 37 to 40 in your overlay before you move the platform 
     `backend/tests/conformance.rs`. With `--platform`, also take `tests/support/organization_hub.rs` and
     the shorter `organization_membership.rs`. Then add a row per operation of yours. Until each
     operation has a row, the test fails and names the missing ones.
-15. A product setting whose name starts with `allow_` stops the process when it is true in staging or
-    production. Search the configuration of these environments for `ALLOW_` before you deploy. Turn the
+15. A product setting whose name starts with `allow_` stops the process when it is true in testing,
+    staging or production. Search the configuration of these environments for `ALLOW_` before you deploy. Turn the
     setting off, or register it in `config_loader` with
     `.allow_outside_local("auth.allow_missing_azp", "<reason>")`. A product with a mobile app needs this
     line for `auth.allow_missing_azp` if the setting is true there.

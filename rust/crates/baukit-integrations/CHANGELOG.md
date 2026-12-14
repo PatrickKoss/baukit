@@ -4,6 +4,8 @@ All notable changes to `baukit-integrations` are documented here.
 
 ## [Unreleased]
 
+## [0.47.1] - 2026-12-14
+
 ## [0.47.0] - 2026-12-14
 
 - Fix: the purges of `oauth_states` and `oauth_states_used` keep their batch size. PostgreSQL could run the limited `SELECT` inside `IN (...)` once per row, and one batch then deleted every expired row.
