@@ -15,7 +15,7 @@ A product with `[capabilities] auth` needs tests that call these suites of `bauk
 |---|---|---|
 | no test calls `assert_cross_tenant_denied` | calls each route with an id as a second user | a signed-in route has an id in its path |
 | no test calls `assert_auth_negative_suite` | sends invalid tokens to each signed-in route | a route needs sign-in |
-| no test calls `assert_subject_erased` | erases an account and searches every table for it | a route needs sign-in |
+| no test calls `assert_subject_erased` | erases an account and searches every table for it | the product has a `data-inventory.toml` |
 
 Hand-written tests for single routes do not satisfy the rule, because a new route has no such test. The
 suites read the OpenAPI document, so they fail for a route that nobody thought of. Delete a hand-written

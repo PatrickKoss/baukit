@@ -80,8 +80,10 @@ Then compare the number of tests that `cargo nextest list --run-ignored all` pri
 compiler-cache = true
 ```
 
-The strict gate then builds Rust through kache when it is installed, with `CARGO_INCREMENTAL=0`. Use kache 1.1.0 or newer, because older versions can return the output of
-another build. Run `rm -rf backend/target` once when you turn the cache on or off.
+The strict gate then builds Rust through kache when it is installed, with `CARGO_INCREMENTAL=0`. Use kache 1.1.0
+or newer, because older versions can return the output of another build. Run `rm -rf backend/target` once when
+you turn the cache on or off. A `RUSTC_WRAPPER` in the environment wins over the setting, also an empty one, so
+remove it from the scripts that start your gate.
 
 Run the gate once a night with `sh scripts/quality-gate.sh --no-compiler-cache`. A pass with the cache
 does not count for that run, because the wrapper and its version are part of the result key.

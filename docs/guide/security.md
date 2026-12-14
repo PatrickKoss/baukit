@@ -139,8 +139,8 @@ when:
 
 - a signed-in route has an id in its path, and no Rust code calls `assert_cross_tenant_denied`
 - a route needs sign-in, and no Rust code calls `assert_auth_negative_suite`
-- a route needs sign-in, and no Rust code calls `assert_subject_erased`, which erases an account and then
-  searches every table for it. The [privacy guide](privacy.md) describes it.
+- the product has a `data-inventory.toml`, and no Rust code calls `assert_subject_erased`, which erases an
+  account and then searches every table for it. The [privacy guide](privacy.md) describes it.
 
 The `check_` variants count as well. `assert_permission_table` is optional and replaces none of them.
 [ADR 0013](../adr/0013-code-rules-enforced-by-baukit-check.md#which-access-probes-the-check-requires)
