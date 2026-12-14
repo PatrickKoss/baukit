@@ -57,6 +57,8 @@ Every burn-rate alert needs at least 100 requests in its long window (`baukit:ht
 
 The default HTTP latency thresholds are p95 > 0.5s and p99 > 1s for ten minutes. Database saturation defaults to 90%, database acquire p95 to 100ms, MCP 5xx to 5%, worker failures to 10%, retries to one per second, and oldest queue age to five minutes. Rate-limit store errors alert at critical severity when `outcome="error"` remains non-zero for ten minutes, because a default fail-open limiter may no longer enforce quotas. A rejected secret reload alerts after 15 minutes, and a loaded credential with less than 5% of its lifetime left after five. The share fits a certificate of months and a token of one hour, which a fixed number of days does not. A data key alerts at an age of 100 days, a step of its rotation 24 hours past its due time, and a row or data key that does not open after 15 minutes at critical severity. A root key alerts at an age of 365 days, and a failing `identity_provider_probe` after ten minutes. A background loop alerts when its last success is older than three of its intervals plus five minutes. The five minutes cover the time between two scrapes for loops that run every few seconds. Treat these as product templates and test changes with `promtool check rules`.
 
+The worker's maintenance run alerts after 50 hours without a success, and the maintenance CronJob after two schedules plus two hours. Both wait another hour. A failed purge alerts after 15 minutes when no retry succeeded. The CronJob alerts need kube-state-metrics with `honorLabels: true`, so that `namespace` is the namespace of the CronJob. They look only at namespaces where Prometheus scrapes a Baukit product, at CronJobs whose name ends in `-maintenance`.
+
 Every alert's `runbook_url` is written as `RUNBOOK_BASE_URL/<slug>` in the rule file. The chart requires `runbookBaseUrl` and replaces the token in both the `PrometheusRule` and the alert-rule ConfigMap, so a render without it fails. Baukit's runbooks live in [`docs/runbooks/app/`](../../docs/runbooks/app/), one `<slug>.md` per alert; point `runbookBaseUrl` at that directory in the Baukit release you deploy, or at a copy you maintain. Heartbeat monitoring is kube-prometheus-stack's `Watchdog` alert; this pack ships no heartbeat of its own.
 
 ## Lint contract
@@ -67,7 +69,7 @@ Run:
 python3 deploy/observability/lint/check-metric-names.py
 ```
 
-The standard-library-only linter reads dashboard expressions and Prometheus rule files. It rejects metric names outside telemetry spec section 2 (apart from Prometheus's `up` and locally defined recording rules), the forbidden plural HTTP duration name, Loki selectors using `service_name`, and stored status-class matchers such as `status=~"2xx"`. CI runs the same command; adding a metric requires updating the telemetry specification first and then its single `SPEC_METRICS` list in the linter.
+The standard-library-only linter reads dashboard expressions and Prometheus rule files. It rejects metric names outside telemetry spec section 2 (apart from Prometheus's `up`, the six `kube_cronjob_*` metrics of section 2.24 and locally defined recording rules), the forbidden plural HTTP duration name, Loki selectors using `service_name`, and stored status-class matchers such as `status=~"2xx"`. CI runs the same command; adding a metric requires updating the telemetry specification first and then its single `SPEC_METRICS` list in the linter.
 
 Products run the same file from a Baukit checkout and pass their own layout and metric names:
 

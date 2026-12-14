@@ -430,6 +430,89 @@ groups:
           description: 'Loop {{ $labels.loop }} in {{ $labels.service }} in {{ $labels.namespace }} last succeeded {{ $value | humanizeDuration }} ago, or has run that long without a success.'
           runbook_url: RUNBOOK_BASE_URL/background-loop-stale
 
+  - name: baukit-maintenance-alerts
+    interval: 5m
+    rules:
+      - alert: BaukitMaintenanceStale
+        expr: |
+          (
+            count by (product, service, environment, namespace) (worker_job_runs_total{job_kind="retention.purge", outcome="success", service!=""})
+            and
+            count by (product, service, environment, namespace) (worker_job_runs_total{job_kind="retention.purge", outcome="success", service!=""} offset 50h)
+          )
+          unless
+          count by (product, service, environment, namespace) (
+            increase(worker_job_runs_total{job_kind="retention.purge", outcome="success", service!=""}[50h]) > 0
+            or
+            (
+              max_over_time(worker_job_runs_total{job_kind="retention.purge", outcome="success", service!=""}[50h]) > 0
+              unless
+              worker_job_runs_total{job_kind="retention.purge", outcome="success", service!=""} offset 50h
+            )
+          )
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: The daily maintenance run has not succeeded for two days
+          description: '{{ $labels.service }} in {{ $labels.namespace }} has the maintenance job, and no run succeeded in the last 50 hours. Expired rows stay in the database.'
+          runbook_url: RUNBOOK_BASE_URL/maintenance-stale
+
+      - alert: BaukitMaintenancePurgeFailed
+        expr: |
+          max by (product, service, environment, namespace, table) (max_over_time(baukit:maintenance_purges:last_timestamp_seconds{outcome="failed"}[26h]))
+          unless
+          (
+            max by (product, service, environment, namespace, table) (max_over_time(baukit:maintenance_purges:last_timestamp_seconds{outcome="success"}[26h])) + 600
+            >=
+            max by (product, service, environment, namespace, table) (max_over_time(baukit:maintenance_purges:last_timestamp_seconds{outcome="failed"}[26h]))
+          )
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: A maintenance purge fails
+          description: 'The purge of {{ $labels.table }} in {{ $labels.service }} in {{ $labels.namespace }} failed, and no retry succeeded. Its expired rows stay in the database.'
+          runbook_url: RUNBOOK_BASE_URL/maintenance-purge-failed
+
+      - alert: BaukitMaintenanceCronJobStale
+        expr: |
+          max by (namespace, cronjob) (
+            time()
+            - (kube_cronjob_status_last_successful_time{cronjob=~".+-maintenance"} or kube_cronjob_created{cronjob=~".+-maintenance"})
+            >
+            2 * (
+              kube_cronjob_next_schedule_time{cronjob=~".+-maintenance"}
+              - (kube_cronjob_status_last_schedule_time{cronjob=~".+-maintenance"} or kube_cronjob_created{cronjob=~".+-maintenance"})
+            ) + 7200
+          )
+          and on (namespace) up{product!="", service!=""}
+          unless on (namespace, cronjob) kube_cronjob_spec_suspend{cronjob=~".+-maintenance"} == 1
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: The maintenance CronJob has not succeeded for two schedules
+          description: 'CronJob {{ $labels.cronjob }} in {{ $labels.namespace }} last succeeded {{ $value | humanizeDuration }} ago, or has existed that long without a success. Expired rows stay in the database.'
+          runbook_url: RUNBOOK_BASE_URL/maintenance-stale
+
+      - alert: BaukitMaintenanceCronJobFailed
+        expr: |
+          max by (namespace, cronjob) (
+            kube_cronjob_status_last_schedule_time{cronjob=~".+-maintenance"}
+            > (kube_cronjob_status_last_successful_time{cronjob=~".+-maintenance"} or 0 * kube_cronjob_created{cronjob=~".+-maintenance"})
+          )
+          and on (namespace, cronjob) kube_cronjob_status_active{cronjob=~".+-maintenance"} == 0
+          and on (namespace) up{product!="", service!=""}
+          unless on (namespace, cronjob) kube_cronjob_spec_suspend{cronjob=~".+-maintenance"} == 1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: The last maintenance run failed
+          description: 'The last run of CronJob {{ $labels.cronjob }} in {{ $labels.namespace }} ended without a success. A purge failed or the run did not finish.'
+          runbook_url: RUNBOOK_BASE_URL/maintenance-purge-failed
+
   - name: baukit-egress-alerts
     rules:
       - alert: BaukitEgressErrorRatioHigh

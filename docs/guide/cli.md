@@ -447,7 +447,7 @@ chart are printed too, because a Baukit upgrade changes the chart version before
 builds the images. A digest that the registry does not have still fails.
 
 Products call it through `scripts/check-release.sh`, which fetches the pinned Baukit version and its
-tools. See [Release and promote](deploying.md#release-and-promote).
+tools, and refuses a tag that moved. See [Release and promote](deploying.md#release-and-promote).
 
 ## `baukit policy check`
 

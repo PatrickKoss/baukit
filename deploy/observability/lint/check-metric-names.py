@@ -105,6 +105,14 @@ SPEC_METRICS = (
 )
 
 PROMETHEUS_BUILTINS = {"up"}
+KUBE_STATE_METRICS = (
+    "kube_cronjob_created",
+    "kube_cronjob_next_schedule_time",
+    "kube_cronjob_spec_suspend",
+    "kube_cronjob_status_active",
+    "kube_cronjob_status_last_schedule_time",
+    "kube_cronjob_status_last_successful_time",
+)
 HISTOGRAM_SUFFIXES = ("_bucket", "_count", "_sum")
 HISTOGRAM_MARKER = "histogram"
 METRIC_NAME = re.compile(r"^[A-Za-z_:][A-Za-z0-9_:]*$")
@@ -485,7 +493,7 @@ def allowed_metric_names(
     local_recordings: set[str],
     catalog: bool = True,
 ) -> set[str]:
-    catalog_metrics = set(SPEC_METRICS) if catalog else set()
+    catalog_metrics = {*SPEC_METRICS, *KUBE_STATE_METRICS} if catalog else set()
     catalog_histograms = HISTOGRAM_METRICS if catalog else set()
     exposed_metrics = catalog_metrics | product_metrics
     for histogram in catalog_histograms | product_histograms:

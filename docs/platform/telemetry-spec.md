@@ -326,6 +326,12 @@ code, so the label stays small. `absent` means that the database has no such tab
 worker runs the purges in a CronJob, which nothing scrapes. Its counts are in the log of the Job, and a
 failed purge fails the Job.
 
+The alerts and the dashboard read the state of that CronJob from kube-state-metrics:
+`kube_cronjob_created`, `kube_cronjob_next_schedule_time`, `kube_cronjob_spec_suspend`,
+`kube_cronjob_status_active`, `kube_cronjob_status_last_schedule_time` and
+`kube_cronjob_status_last_successful_time`. Baukit does not export them. The linter allows these names and no
+other `kube_*` metric.
+
 ## 3. Logs
 
 - JSON to stdout in deployed environments; human-readable format in local development. The switch follows `deployment.environment.name`.

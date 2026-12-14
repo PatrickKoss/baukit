@@ -313,6 +313,12 @@ per table and exits with an error after a failed purge. The run counts
 `maintenance_deleted_rows_total` and `maintenance_purges_total` by table. Prometheus does not scrape the
 CronJob, so read its counts in the log.
 
+`BaukitMaintenanceStale` fires when no run of the worker succeeded for 50 hours, and
+`BaukitMaintenancePurgeFailed` names a table whose last purge failed. For the CronJob,
+`BaukitMaintenanceCronJobStale` and `BaukitMaintenanceCronJobFailed` read kube-state-metrics. They match a
+CronJob whose name ends in `-maintenance`, as the chart names it. All four stay silent for a product without
+the job and without the CronJob, and before a new installation has missed its first runs.
+
 `without("table")` drops an entry, for example to add one with another retention. `baukit check
 maintenance` fails for a table that expires and has no purge. To keep such a table, write the reason in
 `baukit-check.toml`:

@@ -3010,7 +3010,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "description": "Rows that the daily maintenance run deleted, and purges that did not succeed. A product without a worker purges in a CronJob, which nothing scrapes.",
+          "description": "Rows that the daily maintenance run deleted, and purges that did not succeed. A product without a worker purges in a CronJob, which exports no counts. The next panel shows its last success.",
           "fieldConfig": {
             "defaults": {
               "color": {
@@ -3059,6 +3059,55 @@
             }
           ],
           "title": "Maintenance purges (24h)",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "description": "Hours since the last successful run of the chart's maintenance CronJob. Empty for a product whose worker purges.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "unit": "h",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 157
+          },
+          "id": 73,
+          "options": {
+            "legend": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "targets": [
+            {
+              "editorMode": "code",
+              "expr": "max by (namespace, cronjob) ((time() - kube_cronjob_status_last_successful_time{cronjob=~\".+-maintenance\"}) and on (namespace) up{product=~\"$product\", environment=~\"$environment\"}) / 3600",
+              "legendFormat": "{{namespace}} {{cronjob}}",
+              "range": true,
+              "refId": "A"
+            }
+          ],
+          "title": "Maintenance CronJob",
           "type": "timeseries"
         }
       ],

@@ -1,0 +1,544 @@
+rule_files:
+  - ../alerts/baukit.rules.yml
+  - ../recording-rules/baukit-red.rules.yml
+evaluation_interval: 5m
+tests:
+  - name: a worker whose runs stopped succeeding fires after two days
+    interval: 5m
+    input_series:
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a",job_kind="retention.purge",outcome="success"}'
+        values: '0x10 1x900'
+    alert_rule_test:
+      - eval_time: 51h
+        alertname: BaukitMaintenanceStale
+        exp_alerts: []
+      - eval_time: 53h
+        alertname: BaukitMaintenanceStale
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: warning
+            exp_annotations:
+              summary: The daily maintenance run has not succeeded for two days
+              description: 'fixture-worker in fixture has the maintenance job, and no run succeeded in the last 50 hours. Expired rows stay in the database.'
+              runbook_url: RUNBOOK_BASE_URL/maintenance-stale
+  - name: a worker that registered the job and never ran it fires, and not in its first two days
+    interval: 5m
+    input_series:
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a",job_kind="retention.purge",outcome="success"}'
+        values: '0x900'
+    alert_rule_test:
+      - eval_time: 50h
+        alertname: BaukitMaintenanceStale
+        exp_alerts: []
+      - eval_time: 52h
+        alertname: BaukitMaintenanceStale
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: warning
+            exp_annotations:
+              summary: The daily maintenance run has not succeeded for two days
+              description: 'fixture-worker in fixture has the maintenance job, and no run succeeded in the last 50 hours. Expired rows stay in the database.'
+              runbook_url: RUNBOOK_BASE_URL/maintenance-stale
+  - name: a worker that runs daily stays silent
+    interval: 5m
+    input_series:
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a",job_kind="retention.purge",outcome="success"}'
+        values: '0x5 1x287 2x287 3x287 4x100'
+    alert_rule_test:
+      - eval_time: 52h
+        alertname: BaukitMaintenanceStale
+        exp_alerts: []
+      - eval_time: 74h
+        alertname: BaukitMaintenanceStale
+        exp_alerts: []
+  - name: a worker whose pods are replaced daily stays silent, also when the first scrape has the success
+    interval: 5m
+    input_series:
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a",job_kind="retention.purge",outcome="success"}'
+        values: '1x280 stale'
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="b",job_kind="retention.purge",outcome="success"}'
+        values: '_x281 1x280 stale'
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="c",job_kind="retention.purge",outcome="success"}'
+        values: '_x562 1x400'
+    alert_rule_test:
+      - eval_time: 52h
+        alertname: BaukitMaintenanceStale
+        exp_alerts: []
+      - eval_time: 74h
+        alertname: BaukitMaintenanceStale
+        exp_alerts: []
+  - name: a worker without the maintenance job stays silent
+    interval: 5m
+    input_series:
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a",job_kind="mail.send",outcome="success"}'
+        values: '0x900'
+    alert_rule_test:
+      - eval_time: 74h
+        alertname: BaukitMaintenanceStale
+        exp_alerts: []
+  - name: a worker that turned maintenance off stays silent
+    interval: 5m
+    input_series:
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a",job_kind="retention.purge",outcome="success"}'
+        values: '0x300 stale'
+    alert_rule_test:
+      - eval_time: 51h
+        alertname: BaukitMaintenanceStale
+        exp_alerts: []
+      - eval_time: 60h
+        alertname: BaukitMaintenanceStale
+        exp_alerts: []
+  - name: a purge that keeps failing fires until it succeeds
+    interval: 5m
+    input_series:
+      - series: 'maintenance_purges_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a",table="sessions",outcome="success"}'
+        values: '1x575 2x300'
+      - series: 'maintenance_purges_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a",table="sessions",outcome="failed"}'
+        values: '_x288 1x500'
+    alert_rule_test:
+      - eval_time: 24h
+        alertname: BaukitMaintenancePurgeFailed
+        exp_alerts: []
+      - eval_time: 25h
+        alertname: BaukitMaintenancePurgeFailed
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: warning
+              table: sessions
+            exp_annotations:
+              summary: A maintenance purge fails
+              description: 'The purge of sessions in fixture-worker in fixture failed, and no retry succeeded. Its expired rows stay in the database.'
+              runbook_url: RUNBOOK_BASE_URL/maintenance-purge-failed
+      - eval_time: 46h
+        alertname: BaukitMaintenancePurgeFailed
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: warning
+              table: sessions
+            exp_annotations:
+              summary: A maintenance purge fails
+              description: 'The purge of sessions in fixture-worker in fixture failed, and no retry succeeded. Its expired rows stay in the database.'
+              runbook_url: RUNBOOK_BASE_URL/maintenance-purge-failed
+      - eval_time: 48h30m
+        alertname: BaukitMaintenancePurgeFailed
+        exp_alerts: []
+  - name: a purge that fails on every day fires without a gap
+    interval: 5m
+    input_series:
+      - series: 'maintenance_purges_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a",table="sessions",outcome="failed"}'
+        values: '_x2 5x287 10x287 15x200'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: BaukitMaintenancePurgeFailed
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: warning
+              table: sessions
+            exp_annotations:
+              summary: A maintenance purge fails
+              description: 'The purge of sessions in fixture-worker in fixture failed, and no retry succeeded. Its expired rows stay in the database.'
+              runbook_url: RUNBOOK_BASE_URL/maintenance-purge-failed
+      - eval_time: 24h30m
+        alertname: BaukitMaintenancePurgeFailed
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: warning
+              table: sessions
+            exp_annotations:
+              summary: A maintenance purge fails
+              description: 'The purge of sessions in fixture-worker in fixture failed, and no retry succeeded. Its expired rows stay in the database.'
+              runbook_url: RUNBOOK_BASE_URL/maintenance-purge-failed
+      - eval_time: 50h
+        alertname: BaukitMaintenancePurgeFailed
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: warning
+              table: sessions
+            exp_annotations:
+              summary: A maintenance purge fails
+              description: 'The purge of sessions in fixture-worker in fixture failed, and no retry succeeded. Its expired rows stay in the database.'
+              runbook_url: RUNBOOK_BASE_URL/maintenance-purge-failed
+  - name: a purge whose pod is new and whose retry succeeds in the same scrape stays silent
+    interval: 5m
+    input_series:
+      - series: 'maintenance_purges_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a",table="sessions",outcome="success"}'
+        values: '_x2 1x400'
+      - series: 'maintenance_purges_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a",table="sessions",outcome="failed"}'
+        values: '_x2 1x400'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BaukitMaintenancePurgeFailed
+        exp_alerts: []
+      - eval_time: 1h
+        alertname: BaukitMaintenancePurgeFailed
+        exp_alerts: []
+      - eval_time: 20h
+        alertname: BaukitMaintenancePurgeFailed
+        exp_alerts: []
+      - eval_time: 26h
+        alertname: BaukitMaintenancePurgeFailed
+        exp_alerts: []
+      - eval_time: 27h
+        alertname: BaukitMaintenancePurgeFailed
+        exp_alerts: []
+  - name: a purge whose retry succeeds stays silent
+    interval: 5m
+    input_series:
+      - series: 'maintenance_purges_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a",table="sessions",outcome="success"}'
+        values: '1x289 2x300'
+      - series: 'maintenance_purges_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a",table="sessions",outcome="failed"}'
+        values: '0x287 1x300'
+    alert_rule_test:
+      - eval_time: 24h30m
+        alertname: BaukitMaintenancePurgeFailed
+        exp_alerts: []
+      - eval_time: 40h
+        alertname: BaukitMaintenancePurgeFailed
+        exp_alerts: []
+      - eval_time: 48h
+        alertname: BaukitMaintenancePurgeFailed
+        exp_alerts: []
+  - name: a purge of a missing table stays silent
+    interval: 5m
+    input_series:
+      - series: 'maintenance_purges_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a",table="sessions",outcome="absent"}'
+        values: '_x2 1x300'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: BaukitMaintenancePurgeFailed
+        exp_alerts: []
+      - eval_time: 20h
+        alertname: BaukitMaintenancePurgeFailed
+        exp_alerts: []
+  - name: a CronJob that never starts fires, and not before its first run is due
+    interval: 5m
+    input_series:
+      - series: 'up{product="fixture",service="fixture-api",environment="test",namespace="fixture",job="fixture-api",instance="b"}'
+        values: '1x1200'
+      - series: 'kube_cronjob_created{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '0x1200'
+      - series: 'kube_cronjob_spec_suspend{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '0x1200'
+      - series: 'kube_cronjob_status_active{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '0x1200'
+      - series: 'kube_cronjob_next_schedule_time{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '11820x1200'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: BaukitMaintenanceCronJobStale
+        exp_alerts: []
+      - eval_time: 8h
+        alertname: BaukitMaintenanceCronJobStale
+        exp_alerts: []
+      - eval_time: 10h
+        alertname: BaukitMaintenanceCronJobStale
+        exp_alerts:
+          - exp_labels:
+              namespace: fixture
+              cronjob: fixture-maintenance
+              severity: warning
+            exp_annotations:
+              summary: The maintenance CronJob has not succeeded for two schedules
+              description: 'CronJob fixture-maintenance in fixture last succeeded 10h 0m 0s ago, or has existed that long without a success. Expired rows stay in the database.'
+              runbook_url: RUNBOOK_BASE_URL/maintenance-stale
+      - eval_time: 10h
+        alertname: BaukitMaintenanceCronJobFailed
+        exp_alerts: []
+  - name: a CronJob that stopped starting fires after two schedules
+    interval: 5m
+    input_series:
+      - series: 'up{product="fixture",service="fixture-api",environment="test",namespace="fixture",job="fixture-api",instance="b"}'
+        values: '1x1200'
+      - series: 'kube_cronjob_created{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '0x1200'
+      - series: 'kube_cronjob_spec_suspend{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '0x1200'
+      - series: 'kube_cronjob_status_active{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '0x1200'
+      - series: 'kube_cronjob_next_schedule_time{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '11820x39 98220x1000'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '_x40 11820x1000'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '_x40 11850x1000'
+    alert_rule_test:
+      - eval_time: 53h
+        alertname: BaukitMaintenanceCronJobStale
+        exp_alerts: []
+      - eval_time: 55h
+        alertname: BaukitMaintenanceCronJobStale
+        exp_alerts:
+          - exp_labels:
+              namespace: fixture
+              cronjob: fixture-maintenance
+              severity: warning
+            exp_annotations:
+              summary: The maintenance CronJob has not succeeded for two schedules
+              description: 'CronJob fixture-maintenance in fixture last succeeded 2d 3h 42m 30s ago, or has existed that long without a success. Expired rows stay in the database.'
+              runbook_url: RUNBOOK_BASE_URL/maintenance-stale
+      - eval_time: 55h
+        alertname: BaukitMaintenanceCronJobFailed
+        exp_alerts: []
+  - name: a CronJob that succeeds daily stays silent
+    interval: 5m
+    input_series:
+      - series: 'up{product="fixture",service="fixture-api",environment="test",namespace="fixture",job="fixture-api",instance="b"}'
+        values: '1x1200'
+      - series: 'kube_cronjob_created{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '0x1200'
+      - series: 'kube_cronjob_spec_suspend{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '0x1200'
+      - series: 'kube_cronjob_status_active{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '0x1200'
+      - series: 'kube_cronjob_next_schedule_time{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '11820x39 98220x287 184620x287 271020x287'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '_x40 11820x287 98220x287 184620x287'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '_x40 11850x287 98250x287 184650x287'
+    alert_rule_test:
+      - eval_time: 4h
+        alertname: BaukitMaintenanceCronJobStale
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: BaukitMaintenanceCronJobFailed
+        exp_alerts: []
+      - eval_time: 28h
+        alertname: BaukitMaintenanceCronJobStale
+        exp_alerts: []
+      - eval_time: 28h
+        alertname: BaukitMaintenanceCronJobFailed
+        exp_alerts: []
+      - eval_time: 74h
+        alertname: BaukitMaintenanceCronJobStale
+        exp_alerts: []
+      - eval_time: 74h
+        alertname: BaukitMaintenanceCronJobFailed
+        exp_alerts: []
+  - name: a suspended CronJob stays silent
+    interval: 5m
+    input_series:
+      - series: 'up{product="fixture",service="fixture-api",environment="test",namespace="fixture",job="fixture-api",instance="b"}'
+        values: '1x1200'
+      - series: 'kube_cronjob_created{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '0x1200'
+      - series: 'kube_cronjob_spec_suspend{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '1x1200'
+      - series: 'kube_cronjob_status_active{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '0x1200'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '_x40 11820x1000'
+    alert_rule_test:
+      - eval_time: 60h
+        alertname: BaukitMaintenanceCronJobStale
+        exp_alerts: []
+      - eval_time: 60h
+        alertname: BaukitMaintenanceCronJobFailed
+        exp_alerts: []
+  - name: a CronJob that maintenance.enabled removed stays silent
+    interval: 5m
+    input_series:
+      - series: 'up{product="fixture",service="fixture-api",environment="test",namespace="fixture",job="fixture-api",instance="b"}'
+        values: '1x1200'
+      - series: 'kube_cronjob_created{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '0x50 stale'
+      - series: 'kube_cronjob_spec_suspend{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '0x50 stale'
+      - series: 'kube_cronjob_status_active{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '0x50 stale'
+      - series: 'kube_cronjob_next_schedule_time{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '11820x50 stale'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '_x40 11820x9 stale'
+    alert_rule_test:
+      - eval_time: 6h
+        alertname: BaukitMaintenanceCronJobStale
+        exp_alerts: []
+      - eval_time: 6h
+        alertname: BaukitMaintenanceCronJobFailed
+        exp_alerts: []
+      - eval_time: 60h
+        alertname: BaukitMaintenanceCronJobStale
+        exp_alerts: []
+      - eval_time: 60h
+        alertname: BaukitMaintenanceCronJobFailed
+        exp_alerts: []
+  - name: a failed run fires after its last pod ended, until a later run succeeds
+    interval: 5m
+    input_series:
+      - series: 'up{product="fixture",service="fixture-api",environment="test",namespace="fixture",job="fixture-api",instance="b"}'
+        values: '1x1200'
+      - series: 'kube_cronjob_created{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '0x1200'
+      - series: 'kube_cronjob_spec_suspend{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '0x1200'
+      - series: 'kube_cronjob_status_active{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '0x327 1x5 0x800'
+      - series: 'kube_cronjob_next_schedule_time{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '11820x39 98220x287 184620x287 271020x287'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '_x40 11820x287 98220x287 184620x287'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '_x40 11850x575 184650x287'
+    alert_rule_test:
+      - eval_time: 27h
+        alertname: BaukitMaintenanceCronJobFailed
+        exp_alerts: []
+      - eval_time: 27h40m
+        alertname: BaukitMaintenanceCronJobFailed
+        exp_alerts: []
+      - eval_time: 28h20m
+        alertname: BaukitMaintenanceCronJobFailed
+        exp_alerts:
+          - exp_labels:
+              namespace: fixture
+              cronjob: fixture-maintenance
+              severity: warning
+            exp_annotations:
+              summary: The last maintenance run failed
+              description: 'The last run of CronJob fixture-maintenance in fixture ended without a success. A purge failed or the run did not finish.'
+              runbook_url: RUNBOOK_BASE_URL/maintenance-purge-failed
+      - eval_time: 50h
+        alertname: BaukitMaintenanceCronJobFailed
+        exp_alerts:
+          - exp_labels:
+              namespace: fixture
+              cronjob: fixture-maintenance
+              severity: warning
+            exp_annotations:
+              summary: The last maintenance run failed
+              description: 'The last run of CronJob fixture-maintenance in fixture ended without a success. A purge failed or the run did not finish.'
+              runbook_url: RUNBOOK_BASE_URL/maintenance-purge-failed
+      - eval_time: 52h
+        alertname: BaukitMaintenanceCronJobFailed
+        exp_alerts: []
+      - eval_time: 50h
+        alertname: BaukitMaintenanceCronJobStale
+        exp_alerts: []
+  - name: a first run that fails fires
+    interval: 5m
+    input_series:
+      - series: 'up{product="fixture",service="fixture-api",environment="test",namespace="fixture",job="fixture-api",instance="b"}'
+        values: '1x1200'
+      - series: 'kube_cronjob_created{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '0x1200'
+      - series: 'kube_cronjob_spec_suspend{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '0x1200'
+      - series: 'kube_cronjob_status_active{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '0x1200'
+      - series: 'kube_cronjob_next_schedule_time{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '11820x39 98220x300'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '_x40 11820x300'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: BaukitMaintenanceCronJobFailed
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: BaukitMaintenanceCronJobFailed
+        exp_alerts:
+          - exp_labels:
+              namespace: fixture
+              cronjob: fixture-maintenance
+              severity: warning
+            exp_annotations:
+              summary: The last maintenance run failed
+              description: 'The last run of CronJob fixture-maintenance in fixture ended without a success. A purge failed or the run did not finish.'
+              runbook_url: RUNBOOK_BASE_URL/maintenance-purge-failed
+  - name: a run whose second pod succeeds stays silent
+    interval: 5m
+    input_series:
+      - series: 'up{product="fixture",service="fixture-api",environment="test",namespace="fixture",job="fixture-api",instance="b"}'
+        values: '1x1200'
+      - series: 'kube_cronjob_created{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '0x1200'
+      - series: 'kube_cronjob_spec_suspend{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '0x1200'
+      - series: 'kube_cronjob_status_active{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '0x39 1x6 0x300'
+      - series: 'kube_cronjob_next_schedule_time{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '11820x39 98220x300'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '_x40 11820x300'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '_x46 13620x300'
+    alert_rule_test:
+      - eval_time: 3h40m
+        alertname: BaukitMaintenanceCronJobFailed
+        exp_alerts: []
+      - eval_time: 3h55m
+        alertname: BaukitMaintenanceCronJobFailed
+        exp_alerts: []
+      - eval_time: 5h
+        alertname: BaukitMaintenanceCronJobFailed
+        exp_alerts: []
+  - name: a CronJob of another name stays silent
+    interval: 5m
+    input_series:
+      - series: 'up{product="fixture",service="fixture-api",environment="test",namespace="fixture",job="fixture-api",instance="b"}'
+        values: '1x1200'
+      - series: 'kube_cronjob_created{namespace="fixture",cronjob="backup"}'
+        values: '0x1200'
+      - series: 'kube_cronjob_spec_suspend{namespace="fixture",cronjob="backup"}'
+        values: '0x1200'
+      - series: 'kube_cronjob_status_active{namespace="fixture",cronjob="backup"}'
+        values: '0x1200'
+      - series: 'kube_cronjob_next_schedule_time{namespace="fixture",cronjob="backup"}'
+        values: '11820x1200'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="fixture",cronjob="backup"}'
+        values: '_x40 11820x1000'
+    alert_rule_test:
+      - eval_time: 60h
+        alertname: BaukitMaintenanceCronJobStale
+        exp_alerts: []
+      - eval_time: 60h
+        alertname: BaukitMaintenanceCronJobFailed
+        exp_alerts: []
+  - name: a maintenance CronJob in a namespace without a product stays silent
+    interval: 5m
+    input_series:
+      - series: 'kube_cronjob_created{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '0x1200'
+      - series: 'kube_cronjob_spec_suspend{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '0x1200'
+      - series: 'kube_cronjob_status_active{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '0x1200'
+      - series: 'kube_cronjob_next_schedule_time{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '11820x1200'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="fixture",cronjob="fixture-maintenance"}'
+        values: '_x40 11820x1000'
+    alert_rule_test:
+      - eval_time: 60h
+        alertname: BaukitMaintenanceCronJobStale
+        exp_alerts: []
+      - eval_time: 60h
+        alertname: BaukitMaintenanceCronJobFailed
+        exp_alerts: []
