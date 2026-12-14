@@ -9,6 +9,7 @@
 {% endif %}{% if context.backend and context.auth_enabled %}- `scripts/test-keycloak-theme-patches.sh` deletes its temporary file and keeps the exit status of the failed test when `docker compose down` fails, and names the compose project it left. Copy the file.
 {% endif %}{% if context.backend %}- The strict gate starts the PostgreSQL image that the `postgres` service of `compose.yaml` names, in `rust-tests` and in the image check. `test_postgres_image` in `scripts/quality-gate.sh` is gone, so change the image in `compose.yaml` only.
 {% endif %}{% if context.backend and context.auth_enabled %}- Breaking: `scripts/backend-image-smoke.sh` no longer sets the Redis URL. Add `{{ context.app_env }}__RATE_LIMIT__REDIS_URL=redis://127.0.0.1:6379/` to `backend/image-smoke.env`; the script starts Redis when a value there names that address.
+{% endif %}{% if context.web %}- The web image fills `@NAME@` in `index.html` with the runtime value `BAUKIT_WEB_NAME` at start, escaped for HTML, for example in `og:image`. Declare the value in `web/nginx/product.d/*.values`. Copy `web/nginx/30-baukit-runtime.sh` and `web/nginx/default.conf` together, and remove a `location = /index.html` of your own.
 {% endif %}
 
 ## [0.47.1] - 2026-12-14

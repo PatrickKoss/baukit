@@ -154,6 +154,16 @@ At start, `web/nginx/30-baukit-runtime.sh` in the image reads each `BAUKIT_WEB_<
 
 A value in `runtime-values.conf` is `required`, `optional` or `required-unless:<NAME>`. The last form lets a value stay unset when the named one is set. The Clerk key and the WorkOS client ID use it with `LOCAL_OIDC_ISSUER`, so one Clerk or WorkOS image can sign in against a Keycloak realm on a lab or testing cluster. The image refuses to start with `BAUKIT_WEB_LOCAL_OIDC_ISSUER` unless `BAUKIT_WEB_ENVIRONMENT` is `local` or `testing`, and the app shows its config error screen on the same condition. The chart sets `BAUKIT_WEB_ENVIRONMENT` from `deploymentEnvironment`. The [deploying guide](deploying.md) describes the testing overlay.
 
+### Runtime values in the page
+
+Link previews read the HTML and run no script, so `og:image` needs an absolute address before the app starts. Write `@NAME@` in `index.html`, where `NAME` is a line in `runtime-values.conf` or `product.d/*.values`:
+
+```html
+<meta property="og:image" content="@PUBLIC_URL@/og.png" />
+```
+
+At start the script writes the page to `/tmp/baukit-web/index.html` with the whole value in each slot, escaped for HTML, and nginx serves that copy. An unset optional value leaves nothing in its place. A slot that no runtime value declares stops the start. Text inside `<script>` and `<style>` stays as it is, because the policy allows it by its hash. `pnpm dev` and `vite preview` show the slot unfilled.
+
 ### Sign in through a popup
 
 `Cross-Origin-Opener-Policy: same-origin` cuts a popup on another origin from the page that opened it, so a sign-in popup can never hand its result back. If your app signs in through a popup, set `POPUP_SIGN_IN` to `true`. It is a runtime value like the others, so it is `web.runtime.POPUP_SIGN_IN` in the chart and `BAUKIT_WEB_POPUP_SIGN_IN` for the image and `vite preview`. It is off by default.
