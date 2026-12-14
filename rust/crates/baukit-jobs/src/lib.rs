@@ -80,7 +80,7 @@ pub use store::MemoryJobStore;
 #[cfg(feature = "trace-validation")]
 pub use store::database_trace_lines;
 pub use store::{
-    JOB_ENQUEUED_CHANNEL, JobStore, JobTrace, MAX_REQUEUE_BATCH_SIZE,
+    FINISHED_JOB_RETENTION, JOB_ENQUEUED_CHANNEL, JobStore, JobTrace, MAX_REQUEUE_BATCH_SIZE,
     MAX_TERMINAL_JOB_CLEANUP_BATCH_SIZE, PostgresJobStore, spawn_enqueue_listener,
 };
 pub use wakeup::JobWakeup;
