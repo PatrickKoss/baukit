@@ -4861,11 +4861,11 @@ async fn the_purge_fails_and_names_a_broken_audit_chain() -> Result<(), Box<dyn 
 #[tokio::test]
 #[ignore = "requires a reachable Docker daemon; run explicitly for PostgreSQL verification"]
 async fn the_purge_fails_and_names_a_missing_right() -> Result<(), Box<dyn Error>> {
-    let (output, text) = purge_after("REVOKE DELETE ON api_tokens FROM CURRENT_USER").await?;
+    let (output, text) = purge_after("REVOKE DELETE ON job_outbox FROM CURRENT_USER").await?;
 
     assert!(!output.status.success(), "{text}");
     assert!(
-        text.contains("permission denied for table api_tokens"),
+        text.contains("permission denied for table job_outbox"),
         "{text}"
     );
     Ok(())
