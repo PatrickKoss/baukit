@@ -60,7 +60,7 @@ IsWriteSameRev ==
     /\ IsEvent("WriteSameRev")
     /\ TableOf[logline.args.row1] = logline.args.table1
     /\ TableOf[logline.args.row2] = logline.args.table2
-    /\ WriteSameRev(logline.args.row1, logline.args.row2)
+    /\ WriteSameRev(logline.args.row1, logline.args.row2, TRUE)
     /\ Logged(logline.state, "counter", counter')
     /\ UNCHANGED <<iso, lim>>
 

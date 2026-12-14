@@ -89,7 +89,8 @@ scheduler.start();
 `trigger()` starts a run or joins the active one. `requestFollowUp()` is what a local write calls:
 if a run is already active it queues exactly one replay after that run settles, so a write made
 while the engine was mid-push is never left unsent. Repeated follow-up requests still collapse
-into one replay. `stop()` drops the queued replay along with the interval and subscriptions.
+into one replay. `stop()` drops the queued replay along with the interval and subscriptions. A `start()`
+while the run from before the `stop()` is still active syncs once more as soon as that run settles.
 
 The environment reports foreground state and connectivity. The scheduler runs on start, when the
 app returns to the foreground, when connectivity returns, and on the interval. It installs no
@@ -461,9 +462,11 @@ on the next pull, and drop it on reset. The server accepts the cursor while the 
 still equals that value, so a product `TCursor` used with `fullResync` must carry it. Never copy
 the horizon of a `resync_required` answer into it: that skips the rebuild and keeps stale rows.
 
-`checkPassCursor` and `pagePassHorizon` are the same rules as `check_pass_cursor` and
-`page_pass_horizon` in `baukit_sync::horizon`; `fixtures/sync/pull-pass-v1.json` holds the vectors
-both test against.
+`checkPassCursor` and `pagePassHorizon` are the same rules as `check_pass_position` and
+`page_pass_horizon_at` in `baukit_sync::horizon`; `fixtures/sync/pull-pass-v1.json` holds the vectors
+both test against. A plain number means a cursor past every row of that revision. For a
+`(revision, id)` cursor pass `{ revision, withinRevision: true }`: at the horizon's own revision it is
+still below the horizon, because the purge may have removed a tombstone with a higher id.
 
 ### Tombstone-horizon migration
 

@@ -91,7 +91,7 @@ impl<P: SuitePorts> SuiteDeliveryService<P> {
     }
     /// Finishes the job of an event the product held back: the outbox row records
     /// [`crate::domain::SUITE_DELIVERY_WITHHELD`], the `withheld` outcome is counted and the link
-    /// stays as it is.
+    /// stays active and healthy. The cleanup does not take it for unused.
     ///
     /// # Errors
     ///

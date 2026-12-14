@@ -107,6 +107,11 @@ pub const SUITE_REQUEST_VERIFIER_DATA_KEY_INDEX_MIGRATION_SQL: &str =
 #[cfg(feature = "postgres")]
 pub const SUITE_REQUEST_SECRET_DATA_KEY_INDEX_MIGRATION_SQL: &str =
     include_str!("../migrations/012_suite_request_secret_data_key_index.sql");
+/// Copy after `SUITE_REQUEST_SECRET_DATA_KEY_INDEX_MIGRATION_SQL`. It records when an event was last
+/// withheld from a link, so the cleanup does not take the link for unused.
+#[cfg(feature = "postgres")]
+pub const SUITE_LINK_WITHHELD_MIGRATION_SQL: &str =
+    include_str!("../migrations/013_suite_link_withheld.sql");
 
 // Compiles the README's examples so they cannot drift from the API.
 #[doc = include_str!("../README.md")]

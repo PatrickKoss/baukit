@@ -105,6 +105,9 @@ function resolveRetry(
  * ends it and restarts the retry count. Foreground and online triggers wait a
  * random 0-5 s, and the periodic interval varies by 10%, so clients that
  * recover together do not sync together.
+ *
+ * `stop` ends the retries of the active run. A `start` before that run settles
+ * syncs again as soon as it does, whether it failed or not.
  */
 export class SyncScheduler {
   private readonly intervalMs: number;
@@ -121,6 +124,8 @@ export class SyncScheduler {
   private subscriptions: (() => void)[] = [];
   private wakeRetry: ((reason: RetryWake) => void) | null = null;
   private stops = 0;
+  private stopsAtRun = 0;
+  private restartRequested = false;
 
   constructor(
     private readonly run: () => Promise<unknown>,
@@ -166,6 +171,7 @@ export class SyncScheduler {
     this.started = false;
     this.stops += 1;
     this.rerunRequested = false;
+    this.restartRequested = false;
     this.wakeRetry?.('stopped');
     this.stopInterval();
     this.cancelRecovery();
@@ -175,18 +181,23 @@ export class SyncScheduler {
     this.subscriptions = [];
   }
 
-  /** Starts a run, or joins the active one and ends its retry delay. */
+  /**
+   * Starts a run, or joins the active one and ends its retry delay. After a restart
+   * it also queues the run that follows the one from before the stop.
+   */
   trigger(): Promise<void> {
     if (this.inFlight) {
+      if (this.started && this.stoppedSinceRun()) {
+        this.restartRequested = true;
+      }
       this.wakeRetry?.('triggered');
       return this.inFlight;
     }
     const task: Promise<void> = Promise.resolve()
       .then(() => this.runUntilSettled())
       .finally(() => {
-        if (this.inFlight === task) {
-          this.inFlight = null;
-        }
+        this.inFlight = null;
+        return this.restartRequested ? this.trigger() : undefined;
       });
     this.inFlight = task;
     return task;
@@ -226,29 +237,33 @@ export class SyncScheduler {
   }
 
   private async runUntilSettled(): Promise<void> {
-    const stopsAtStart = this.stops;
     let retryIndex = 0;
     for (;;) {
       this.rerunRequested = false;
+      this.restartRequested = false;
+      this.stopsAtRun = this.stops;
       const failure = await this.runOnce();
       if (failure === null) {
         retryIndex = 0;
         if (!this.followUpRequested()) return;
         continue;
       }
-      const delayMs = this.retryDelay(failure.error, retryIndex);
+      const delayMs = this.stoppedSinceRun() ? null : this.retryDelay(failure.error, retryIndex);
       if (delayMs === null) {
         if (!this.followUpRequested()) return;
         continue;
       }
       this.retry?.onRetryScheduled?.({ error: failure.error, retryIndex, delayMs });
       const wake = await this.waitForRetry(delayMs);
-      const stopped = this.stops !== stopsAtStart;
-      if (stopped || (wake === 'elapsed' && this.started && !this.active)) {
+      if (this.stoppedSinceRun() || (wake === 'elapsed' && this.started && !this.active)) {
         return;
       }
       retryIndex = wake === 'triggered' ? 0 : retryIndex + 1;
     }
+  }
+
+  private stoppedSinceRun(): boolean {
+    return this.stops !== this.stopsAtRun;
   }
 
   /** Read through a method: a follow-up can arrive while `run` is awaited. */

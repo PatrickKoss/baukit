@@ -2,10 +2,20 @@
 
 ## Unreleased
 
+### Minor Changes
+
+- `checkPassCursor` and `pagePassHorizon` take a `CursorPosition` as well as a number. With
+  `withinRevision: true`, a cursor inside the horizon's revision is below the horizon, as in
+  `baukit_sync`. A product whose own server code passes the revision of a `(revision, id)` cursor must
+  pass the position. Clients need no change.
+
 ### Patch Changes
 
 - The README says what a client does with a row that the server refuses with `remote_too_far_ahead`: settle it
   as a rejection, then reset the clock before it stamps the change again.
+- `SyncScheduler` syncs at once when `stop()` and `start()` happen while a run is active or waits for its
+  retry. Before, the `start()` joined the old run, and when that run failed nothing synced until the next
+  trigger. A run that ends after `stop()` no longer schedules a retry.
 
 ## 0.46.0
 

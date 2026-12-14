@@ -45,7 +45,7 @@ export {
   pagePassHorizon,
   PASS_HORIZON_FIELD,
 } from './pull-pass.js';
-export type { PullCursorVerdict } from './pull-pass.js';
+export type { CursorPosition, PullCursorVerdict } from './pull-pass.js';
 export { SyncScheduler } from './scheduler.js';
 export { defaultSyncRetryDelayMs, type RandomSource } from './scheduler-policy.js';
 export type {

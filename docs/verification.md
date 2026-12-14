@@ -51,7 +51,7 @@ folder needs an entry there, and so does a template test that the fixture gate o
 | Twin | Rust | TypeScript | Fixture format |
 |---|---|---|---|
 | `hlc` | `baukit_sync::hlc` `now_step`, `observe_step` | `@baukit/sync-client` `nowStep`, `observeStep` | `fixtures/sync/hlc-generated-v1.json` |
-| `pull` | `baukit_sync::horizon` `check_pass_cursor`, `page_pass_horizon` | `@baukit/sync-client` `checkPassCursor`, `pagePassHorizon` | `fixtures/sync/pull-pass-v1.json` |
+| `pull` | `baukit_sync::horizon` `check_pass_position`, `page_pass_horizon_at` | `@baukit/sync-client` `checkPassCursor`, `pagePassHorizon` | `fixtures/sync/pull-pass-v1.json` |
 | `erasure` | `baukit_erasure::ErasureOutcome` and its status code | `@baukit/api-runtime/erasure` `erase()` | `fixtures/erasure/receipts-v1.json` |
 
 The binary generates cases from a fixed seed, computes the Rust output, and pipes the inputs to

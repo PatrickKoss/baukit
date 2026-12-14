@@ -83,7 +83,7 @@ function failingRun(failures: number) {
 }
 
 const settle = async () => {
-  for (let tick = 0; tick < 5; tick += 1) {
+  for (let tick = 0; tick < 10; tick += 1) {
     await Promise.resolve();
   }
 };
@@ -254,6 +254,75 @@ describe('SyncScheduler retry', () => {
 
     expect(run).toHaveBeenCalledTimes(1);
     expect(environment.retryDelays()).toEqual([]);
+  });
+
+  it('syncs at once when scheduling restarts during a run that fails', async () => {
+    const environment = retryEnvironment();
+    const rejections: ((error: Error) => void)[] = [];
+    const run = vi.fn(() => new Promise<void>((_resolve, reject) => rejections.push(reject)));
+    const { options, scheduled } = retryOptions();
+    const scheduler = new SyncScheduler(run, environment, {
+      intervalMs: INTERVAL_MS,
+      retry: options,
+    });
+
+    scheduler.start();
+    await settle();
+    scheduler.stop();
+    scheduler.start();
+    rejections[0]?.(new Error('aborted by the stop'));
+    await settle();
+
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(scheduled).toEqual([]);
+
+    rejections[1]?.(new Error('offline'));
+    await settle();
+    expect(scheduled.map((retry) => retry.delayMs)).toEqual([100]);
+    environment.elapseRetryDelay();
+    await settle();
+    expect(run).toHaveBeenCalledTimes(3);
+    scheduler.stop();
+  });
+
+  it('syncs at once when scheduling restarts during a retry delay', async () => {
+    const environment = retryEnvironment();
+    const { run } = failingRun(1);
+    const { options } = retryOptions();
+    const scheduler = new SyncScheduler(run, environment, {
+      intervalMs: INTERVAL_MS,
+      retry: options,
+    });
+
+    scheduler.start();
+    await settle();
+    expect(environment.retryDelays()).toEqual([100]);
+    scheduler.stop();
+    scheduler.start();
+    await settle();
+
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(environment.retryDelays()).toEqual([]);
+    scheduler.stop();
+  });
+
+  it('neither runs nor waits after a stop during a run that fails', async () => {
+    const environment = retryEnvironment();
+    let reject: ((error: Error) => void) | undefined;
+    const run = vi.fn(() => new Promise<void>((_resolve, fail) => (reject = fail)));
+    const { options, scheduled } = retryOptions();
+    const scheduler = new SyncScheduler(run, environment, { retry: options });
+
+    scheduler.start();
+    await settle();
+    scheduler.stop();
+    scheduler.start();
+    scheduler.stop();
+    reject?.(new Error('aborted by the stop'));
+    await settle();
+
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(scheduled).toEqual([]);
   });
 
   it('covers a follow-up with the retry instead of an immediate rerun', async () => {

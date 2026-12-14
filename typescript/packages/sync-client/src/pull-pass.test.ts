@@ -8,6 +8,7 @@ import { checkPassCursor, pagePassHorizon, type PullCursorVerdict } from './pull
 interface CursorVector {
   name: string;
   cursor: number;
+  withinRevision?: boolean;
   horizonRevision: number;
   passHorizonRevision: number | null;
   verdict: PullCursorVerdict;
@@ -16,6 +17,7 @@ interface CursorVector {
 interface PageVector {
   name: string;
   nextRevision: number;
+  withinRevision?: boolean;
   horizonRevision: number;
   passHorizonRevision: number | null;
 }
@@ -50,14 +52,21 @@ const fixture = {
 
 describe('resync pass vectors shared with baukit-sync', () => {
   it.each(fixture.cursors)('$name', (vector) => {
-    expect(checkPassCursor(vector.cursor, vector.horizonRevision, vector.passHorizonRevision)).toBe(
+    const cursor = { revision: vector.cursor, withinRevision: vector.withinRevision ?? false };
+    expect(checkPassCursor(cursor, vector.horizonRevision, vector.passHorizonRevision)).toBe(
       vector.verdict,
     );
   });
 
   it.each(fixture.pages)('$name', (vector) => {
-    expect(pagePassHorizon(vector.nextRevision, vector.horizonRevision)).toBe(
-      vector.passHorizonRevision,
-    );
+    const next = { revision: vector.nextRevision, withinRevision: vector.withinRevision ?? false };
+    expect(pagePassHorizon(next, vector.horizonRevision)).toBe(vector.passHorizonRevision);
+  });
+
+  it('reads a plain number as past every row of its revision', () => {
+    expect(checkPassCursor(42, 42, null)).toBe('accept');
+    expect(checkPassCursor(41, 42, null)).toBe('resync_required');
+    expect(pagePassHorizon(42, 42)).toBeNull();
+    expect(pagePassHorizon(41, 42)).toBe(42);
   });
 });

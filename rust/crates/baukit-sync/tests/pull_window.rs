@@ -320,6 +320,57 @@ async fn resync_over_several_pages_below_the_horizon_completes() -> Result<(), T
     Ok(())
 }
 
+/// Three tombstones share one revision and the page ends after the first. The
+/// purge removes all three, so the next page cannot tell the client about the rest.
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn purge_inside_a_paged_revision_requires_a_resync() -> Result<(), TestError> {
+    let (_fixture, pool) = fixture().await?;
+    let owner = create_owner(&pool).await?;
+    let mut writes: Vec<Write> = (0..3).map(|value| new_write("notes", value)).collect();
+    write(&pool, owner, &writes).await?;
+    for deletion in &mut writes {
+        deletion.deleted = true;
+        deletion.old = true;
+    }
+    write(&pool, owner, &writes).await?;
+    let synced = Position::incremental(PullCursor::after_revision(1));
+    let Pulled::Page(page) = pull_one(&pool, owner, synced).await? else {
+        return Err("nothing is purged yet".into());
+    };
+    assert_eq!((page.rows.len(), page.more), (1, true));
+
+    let cutoff = Timestamp::now() - SignedDuration::from_hours(24);
+    purge_tombstones(&pool, &PURGEABLE, cutoff, PURGE_LIMIT).await?;
+
+    let next = Position {
+        after: page.next,
+        pass_horizon: page.pass_horizon,
+    };
+    assert!(matches!(
+        pull_one(&pool, owner, next).await?,
+        Pulled::Resync
+    ));
+    assert_eq!(
+        rebuild(&pool, owner, PassHorizon::Returned).await?,
+        Some(BTreeMap::new())
+    );
+    Ok(())
+}
+
+async fn pull_one(pool: &PgPool, owner: Uuid, from: Position) -> Result<Pulled, TestError> {
+    pull(
+        pool,
+        owner,
+        from,
+        1,
+        Isolation::ReadCommitted,
+        Cursor::Window,
+        None,
+    )
+    .await
+}
+
 #[derive(Clone, Copy)]
 enum PassHorizon {
     Ignored,
@@ -337,19 +388,11 @@ async fn rebuild(
     let mut cursor = PullCursor::START;
     let mut pass_horizon = None;
     for _ in 0..MAX_REBUILD_PULLS {
-        let pulled = pull(
-            pool,
-            owner,
-            Position {
-                after: cursor,
-                pass_horizon,
-            },
-            1,
-            Isolation::ReadCommitted,
-            Cursor::Window,
-            None,
-        )
-        .await?;
+        let from = Position {
+            after: cursor,
+            pass_horizon,
+        };
+        let pulled = pull_one(pool, owner, from).await?;
         let page = match pulled {
             Pulled::Resync => {
                 replica.clear();
@@ -374,7 +417,7 @@ async fn rebuild(
     Ok(None)
 }
 
-/// P-11: random writes with several rows per revision, tombstones, purges,
+/// P-11: random writes with several rows per revision, tombstones, purges also between pages,
 /// paged pulls at READ COMMITTED and REPEATABLE READ with a writer committing
 /// between table reads, and owner erasure. After every full pull the replica
 /// equals the reference model.
@@ -524,6 +567,9 @@ impl<'a> Machine<'a> {
             }
             self.cursor = page.next;
             self.pass_horizon = page.pass_horizon;
+            if self.random.below(4) == 0 {
+                self.purge().await?;
+            }
             if !page.more && concurrent.is_none() {
                 return Ok(());
             }

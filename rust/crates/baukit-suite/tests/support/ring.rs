@@ -11,13 +11,14 @@ use baukit_credential_vault::managed::{
 };
 use sqlx::PgPool;
 
-const MIGRATIONS: [&str; 6] = [
+const MIGRATIONS: [&str; 7] = [
     DATA_KEYS_MIGRATION_SQL,
     include_str!("../../migrations/008_suite_data_keys.sql"),
     include_str!("../../migrations/009_suite_data_keys_validate.sql"),
     include_str!("../../migrations/010_suite_link_data_key_index.sql"),
     include_str!("../../migrations/011_suite_request_verifier_data_key_index.sql"),
     include_str!("../../migrations/012_suite_request_secret_data_key_index.sql"),
+    include_str!("../../migrations/013_suite_link_withheld.sql"),
 ];
 
 pub struct NoLog;
@@ -65,7 +66,7 @@ pub fn postgres_keys(pool: &PgPool) -> Result<ManagedKeys<PostgresKeyRingStore>,
     keys(PostgresKeyRingStore::new(pool.clone()))
 }
 
-/// Applies the data key migrations after 007 and makes the first key of the ring.
+/// Applies the migrations after 007 and makes the first key of the ring.
 pub async fn migrate(pool: &PgPool) -> Result<(), ManagedKeyError> {
     for migration in MIGRATIONS {
         sqlx::raw_sql(migration)

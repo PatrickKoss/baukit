@@ -43,12 +43,12 @@ function hlc(trace) {
 function pull(window) {
   if ("nextRevision" in window) {
     return syncClient.pagePassHorizon(
-      window.nextRevision,
+      { revision: window.nextRevision, withinRevision: window.withinRevision },
       window.horizonRevision,
     );
   }
   return syncClient.checkPassCursor(
-    window.cursor,
+    { revision: window.cursor, withinRevision: window.withinRevision },
     window.horizonRevision,
     window.passHorizonRevision,
   );

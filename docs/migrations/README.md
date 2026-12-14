@@ -7,6 +7,12 @@ crates and packages your product uses.
 
 1. Take client timestamps as `ClientTimestamp` in a product that merges with `baukit_sync::hlc`. See
    [client-timestamps.md](client-timestamps.md).
+2. Copy the suite migration `013_suite_link_withheld.sql` and apply it before the new store code. See
+   [withheld-suite-links.md](withheld-suite-links.md).
+3. Only if you call `horizon::check_pass_cursor`, `check_pull_cursor` or `page_pass_horizon` of `baukit-sync`
+   yourself with a `(revision, id)` cursor: move to `check_pass_position(cursor.position(), ..)` and
+   `page_pass_horizon_at`. The old functions see only the revision and miss a purge inside it.
+   `open_pull_window` does this for you.
 
 ## Upgrading 0.45 to 0.46
 
