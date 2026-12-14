@@ -8177,7 +8177,7 @@ export default (context: ConfigContext): ExpoConfig =>
     ? baseConfig(context)
     : withBuildVariant(baseConfig(context), buildVariant, labSignIn(buildVariant));
 
-=== 3553 mobile/docs/local-data-retention.md
+=== 3947 mobile/docs/local-data-retention.md
 # Local data retention
 
 This generated product uses **retain** as its logout policy. Logout unmounts user-scoped work, closes SQLite, resets in-memory state and analytics identity, then keeps the partition for the same server profile to reopen later.
@@ -8190,11 +8190,11 @@ Before sync adoption or pushing an outbox, compare the server profile ID with th
 
 A `session-expired` event with reason `profile_erased` closes and deletes the active database, removes its registry entry, and blocks local data. Other expiry reasons only close and block. `ScopedPersistenceLifecycle.handleProfileErased(subject)` keeps the last selected partition context after token clearing closes storage. It serializes erasure with other transitions and blocks with reason `profile-erased`. The `cleanup` field is `pending` while queued or running, `complete` after erasure or when there is no partition to erase, and `failed` if closing or erasing fails or no erase hook is configured. Only `cleanup === 'failed'` warrants a cleanup-failure alert. Failed cleanup preserves the registry entry and puts the cause in `error`; otherwise `error` holds a sign-in reminder. Selecting the erased profile again preserves the cleanup outcome and error.
 
-A device that never receives `profile_erased` keeps the old database on disk. It cannot reopen it under the new profile ID. The product must clean up partitions of unknown profiles to remove that data. `LocalDataRetention` names logout policies; it does not implement cleanup. Data-contracts can erase an active partition and remove a known registry entry, but has no public API to enumerate entries or purge unknown profiles. Products need their own partition inventory and cleanup policy.
+A device that never receives `profile_erased` keeps the old database on disk. It cannot reopen it under the new profile ID. To remove it, add a `countUnsentChanges` hook to the lifecycle in `src/local-data.ts` and call `purgeSignedOutPartitions({ unusedForMs })` with an age you choose. The generated lifecycle has no such hook, because only the product knows its outbox and drafts. Until you add it, the purge keeps every partition. `listSignedOutPartitions` and `deleteSignedOutPartition` let a person delete one account's data, and refuse to drop unsent changes without `discardUnsentChanges: true`. `LocalDataRetention` names logout policies; it does not implement cleanup.
 
 If logout changes to `delete`, close first, delete the database and active registry entry, and report deletion failures. For `quarantine`, keep the partition out of normal mounting until an explicit recovery or deletion flow exists. Add product tests for the selected policy.
 
-`src/erasure-marker.ts` records a pending profile erasure before the server call. If the app dies after the server erase but before the local wipe, the lifecycle wipes the partition on the next start instead of opening it. Pass `profileId` to `deleteProfile` so the marker is set.
+`src/erasure-marker.ts` records a pending profile erasure before the server call. If the app dies after the server erase but before the local wipe, the lifecycle finishes the wipe on the next start, whoever signs in or nobody. It wipes unsent changes too, because the person deleted the account. A crash after the marker but before the server call has the same effect on this device, while the account still exists on the server. Pass `profileId` to `deleteProfile` so the marker is set.
 
 `src/consent.ts` keeps an analytics refusal that the server does not have yet on the device, under the profile ID, until it is sent or the profile is erased. A refusal made before the profile is confirmed has no profile ID. It survives sign-out, and the next confirmed profile on this device gets it.
 
@@ -11572,7 +11572,7 @@ export function AppFlags({ values = NO_FLAG_VALUES, children }: AppFlagsProps): 
   return <FlagStoreProvider store={store}>{children}</FlagStoreProvider>;
 }
 
-=== 3608 mobile/src/local-data.ts
+=== 3782 mobile/src/local-data.ts
 import {
   createContext,
   createElement,
@@ -11591,7 +11591,7 @@ import {
 } from '@baukit/data-contracts';
 import { type SessionPersistence, useSessionPersistence } from '@baukit/data-contracts/react';
 import type { SessionExpiredReason } from '@baukit/auth-native';
-import { ExpoSqliteStore } from '@baukit/data-contracts-expo-sqlite';
+import { deleteExpoSqliteDatabase, ExpoSqliteStore } from '@baukit/data-contracts-expo-sqlite';
 
 import type { Item } from './api';
 import { setApiSessionSubject } from './api-session';
@@ -11617,7 +11617,13 @@ const registry = new SecureStoreScopedPersistenceRegistryStore(
 );
 
 async function erasePartition({ subject, storeName }: OpenScopedPersistenceContext): Promise<void> {
-  await SQLite.deleteDatabaseAsync(`${storeName}.db`);
+  await deleteExpoSqliteDatabase(
+    {
+      openDatabase: (name) => SQLite.openDatabaseAsync(name),
+      deleteDatabase: (name) => SQLite.deleteDatabaseAsync(name),
+    },
+    `${storeName}.db`,
+  );
   (await loadAccountConsent()).forget(subject);
 }
 
@@ -16177,7 +16183,7 @@ export const PAYMENT_PROVIDER: PaymentProvider | undefined = undefined;
   }
 }
 
-=== 3362 web/docs/local-data-retention.md
+=== 3756 web/docs/local-data-retention.md
 # Local data retention
 
 This generated product uses **retain** as its logout policy. Logout disables user-scoped queries, resets the query cache and analytics identity, and keeps the partition for the same server profile to reopen later.
@@ -16190,9 +16196,9 @@ The starter has only an in-memory TanStack Query cache. If you add Dexie, open t
 
 A `session-expired` event with reason `profile_erased` blocks local access, erases the active partition, and removes its registry entry. Other expiry reasons only close and block. `ScopedPersistenceLifecycle.handleProfileErased(subject)` keeps the last selected partition context after token clearing closes storage. It serializes erasure with other transitions and blocks with reason `profile-erased`. The `cleanup` field is `pending` while queued or running, `complete` after erasure or when there is no partition to erase, and `failed` if closing or erasing fails or no erase hook is configured. Only `cleanup === 'failed'` warrants a cleanup-failure alert. Failed cleanup preserves the registry entry and puts the cause in `error`; otherwise `error` holds a sign-in reminder. Selecting the erased profile again preserves the cleanup outcome and error.
 
-A device that never receives `profile_erased` keeps the old partition on disk. It cannot reopen it under the new profile ID. The product must clean up partitions of unknown profiles to remove that data. `LocalDataRetention` names logout policies; it does not implement cleanup. Data-contracts can erase an active partition and remove a known registry entry, but has no public API to enumerate entries or purge unknown profiles. Products need their own partition inventory and cleanup policy.
+A device that never receives `profile_erased` keeps the old partition on disk. It cannot reopen it under the new profile ID. To remove it, add a `countUnsentChanges` hook to the lifecycle in `src/local-data.ts` and call `purgeSignedOutPartitions({ unusedForMs })` with an age you choose. The generated lifecycle has no such hook, because only the product knows its outbox and drafts. Until you add it, the purge keeps every partition. `listSignedOutPartitions` and `deleteSignedOutPartition` let a person delete one account's data, and refuse to drop unsent changes without `discardUnsentChanges: true`. `LocalDataRetention` names logout policies; it does not implement cleanup.
 
-`src/erasure-marker.ts` records a pending profile erasure before the server call. If the app dies after the server erase but before the local wipe, the lifecycle wipes the partition on the next start instead of opening it. Pass `profileId` to `deleteProfile` so the marker is set.
+`src/erasure-marker.ts` records a pending profile erasure before the server call. If the app dies after the server erase but before the local wipe, the lifecycle finishes the wipe on the next start, whoever signs in or nobody. It wipes unsent changes too, because the person deleted the account. A crash after the marker but before the server call has the same effect on this device, while the account still exists on the server. Pass `profileId` to `deleteProfile` so the marker is set.
 
 `src/consent.ts` keeps an analytics refusal that the server does not have yet on the device, under the profile ID, until it is sent or the profile is erased. A refusal made before the profile is confirmed has no profile ID. It survives sign-out, and the next confirmed profile on this device gets it.
 
