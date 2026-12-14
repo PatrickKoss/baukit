@@ -73,13 +73,16 @@ tests:
         alertname: BaukitFalcoK8sAuditDown
         exp_alerts: []
 
-  - name: rising kernel drops fire BaukitFalcoEventsDropped
+  - name: a short flood that overflows the buffers fires BaukitFalcoEventsDropped
     interval: 1m
     input_series:
+      # A quiet node with 2,000 events per second. One minute adds a million and loses 200,000 of them.
       - series: 'falcosecurity_scap_n_drops_total{namespace="falco",pod="falco-abcde"}'
-        values: '0+5x30'
+        values: '0x10 200000x20'
+      - series: 'falcosecurity_scap_n_evts_total{namespace="falco",pod="falco-abcde"}'
+        values: '0+120000x10 2320000+120000x19'
     alert_rule_test:
-      - eval_time: 25m
+      - eval_time: 18m
         alertname: BaukitFalcoEventsDropped
         exp_alerts:
           - exp_labels:
@@ -90,14 +93,17 @@ tests:
             exp_annotations:
               summary: Falco pod falco-abcde drops kernel events
               description: >-
-                Falco pod falco-abcde dropped 50 kernel events in the last 10 minutes.
+                Falco pod falco-abcde dropped 8.654% of its kernel events in the last 10 minutes.
                 Rules do not see dropped events.
               runbook_url: RUNBOOK_BASE_URL/falco-events-dropped
-  - name: a flat drop counter stays quiet
+  - name: a busy node that loses a few of many events stays quiet
     interval: 1m
     input_series:
+      # A build host with 180,000 events per second that loses 40 of them every minute.
       - series: 'falcosecurity_scap_n_drops_total{namespace="falco",pod="falco-abcde"}'
-        values: '7x30'
+        values: '0+40x30'
+      - series: 'falcosecurity_scap_n_evts_total{namespace="falco",pod="falco-abcde"}'
+        values: '0+10800000x30'
     alert_rule_test:
       - eval_time: 25m
         alertname: BaukitFalcoEventsDropped
