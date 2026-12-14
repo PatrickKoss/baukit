@@ -5,29 +5,93 @@ crates and packages your product uses.
 
 ## Upgrading 0.46 to 0.47
 
-1. Take client timestamps as `ClientTimestamp` in a product that merges with `baukit_sync::hlc`. See
-   [client-timestamps.md](client-timestamps.md).
-2. Copy the suite migration `013_suite_link_withheld.sql` and apply it before the new store code. See
+[Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that
+the steps name. "Strict" means a product with `profile = "strict"` in `baukit.toml`. Steps 23 to 25 are for
+platform operators.
+
+### Pins and generated files
+
+1. Bump the pins and install the 0.47 CLI and skills. Copy every template-owned file that changed, as
+   [Copy the template-owned files](../guide/upgrading.md#copy-the-template-owned-files) shows. The
+   [template changelog](../../templates/common/CHANGELOG.md) names them. Copy `scripts/gate_remote.py`, `scripts/gate_remote_host.py` and
+   `scripts/gate_remote.test.py` together.
+2. Leave a first migration as it is in a database that has applied it. The template's copy has a new comment, and
+   sqlx refuses a changed checksum.
+3. Run `make architecture`, because some sentences of `docs/architecture.md` changed and
+   `baukit check architecture` compares the text.
+4. Set `account_deletion_url` to your public page before you set `[release] live = true`. `baukit check
+   data-inventory` refuses `example.com`, other reserved names, `localhost` and IP addresses.
+5. Replace the label `BAUKIT MOBILE` on each screen that `baukit doctor` names.
+
+### Backend
+
+6. Copy the suite migration `013_suite_link_withheld.sql` and apply it before the new store code. See
    [withheld-suite-links.md](withheld-suite-links.md).
-3. Only if you call `horizon::check_pass_cursor`, `check_pull_cursor` or `page_pass_horizon` of `baukit-sync`
+7. Take client timestamps as `ClientTimestamp` in a product that merges with `baukit_sync::hlc`. See
+   [client-timestamps.md](client-timestamps.md).
+8. Only if you call `horizon::check_pass_cursor`, `check_pull_cursor` or `page_pass_horizon` of `baukit-sync`
    yourself with a `(revision, id)` cursor: move to `check_pass_position(cursor.position(), ..)` and
    `page_pass_horizon_at`. The old functions see only the revision and miss a purge inside it.
-   `open_pull_window` does this for you.
-4. Set `with_audiences` if your Clerk or WorkOS token template writes `aud`, and rename a custom `client_id`
-   claim in a Clerk template. See [session-token-audience.md](session-token-audience.md).
-5. Run the OpenAPI drift test. It fails on a path parameter that its path does not contain. utoipa documents
-   the fields of an `IntoParams` struct that way when the handler takes them through `ApiQuery`. Add
-   `#[into_params(parameter_in = Query)]` to the struct, then run `scripts/openapi.sh` and
-   `scripts/openapi-client.sh`. `quality.openapi_compatibility` can report the corrected parameters as breaks.
-6. Run `make architecture` after the CLI bump, because some sentences of `docs/architecture.md` changed and
-   `baukit check architecture` compares the text.
-7. Take the request timeout as the second argument of the closure you pass to
-   `check_credential_probe_conformance` or `assert_credential_probe_conformance`, and build the adapter with it.
-8. A `503` with `Retry-After` now holds back only the route that answered, unless the server marks it as
-   service-wide. Copy `src/api-availability.ts` in web and mobile, or the outage banner opens for one held
-   route. In the backend, add `.service_wide()` to the `ApiError::unavailable` of your database error, or a
-   database outage no longer opens the banner. Do not add it to a `503` of one feature. See
-   [who returns 503](../platform/resilience-contract.md#who-returns-503).
+   `open_pull_window` does this for you. A server in TypeScript passes the position to `checkPassCursor` and
+   `pagePassHorizon` of `@baukit/sync-client`.
+9. Set `with_audiences` if your Clerk or WorkOS token template writes `aud`, and rename a custom `client_id`
+   claim in a Clerk template. Verify OAuth access tokens with `ClerkOAuthVerifier` or `ClerkMcpVerifier`. See
+   [session-token-audience.md](session-token-audience.md).
+10. Check the pool of a backend with browser sessions. At most half of `max_connections` refresh at the same time
+    in each process, and one that waits longer than a second answers `503` and keeps the session. Set another
+    limit with `BrowserSessionConfig::with_max_concurrent_refreshes`.
+11. Add `.service_wide()` to the `ApiError::unavailable` of your database error, and copy the check in
+    `postgres_outage.rs`. A `503` without it holds back only the route that answered, so a database outage would
+    no longer open the outage banner. Do not add it to a `503` of one feature. See
+    [who returns 503](../platform/resilience-contract.md#who-returns-503).
+12. Run the OpenAPI drift test. It fails on a path parameter that its path does not contain. utoipa documents
+    the fields of an `IntoParams` struct that way when the handler takes them through `ApiQuery`. Add
+    `#[into_params(parameter_in = Query)]` to the struct, then run `scripts/openapi.sh` and
+    `scripts/openapi-client.sh`. `quality.openapi_compatibility` can report the corrected parameters as breaks.
+13. Check text limits with `check_sent_text` where the schema has a `maxLength`. A name whose padding makes it
+    too long now gets `400`.
+14. Stop registering a recurring job whose handler ends its chain by not storing the next slot. The runner now
+    stores a missing slot itself.
+15. Products without a worker copy `purge.rs`, and with sign-in also `backend/tests/purge_process.rs`, its line
+    in `backend/tests/main.rs` and the `pub` items of `backend/tests/config_loader.rs`. The binary now fails on a
+    broken audit chain.
+16. Adapt your own implementations and literals:
+    - `AuditLog` implements `retain_batch` instead of `apply_retention`, and `RetentionOutcome` has `more`.
+    - `PurgeBatch` and `PurgedTable` have `findings`.
+    - `DeviceRegistry` implements `unregister_installation`.
+    - The closure of `check_credential_probe_conformance` and `assert_credential_probe_conformance` takes the
+      request timeout as its second argument. Build the adapter with it.
+
+### Web and mobile
+
+17. Copy `src/api-availability.ts` and its test, and with sign-in `src/delete-profile-cooldown.test.ts`. The
+    outage banner otherwise opens for one held route.
+18. Name the `EXPO_PUBLIC_*` variables that a mobile build reads in `VARIANT_PUBLIC_INPUTS` of
+    `mobile/src/product.ts`, and copy the changes of `app.config.ts`, `metro.config.js` and `scripts/csp.mjs`. A
+    build with `APP_VARIANT` ignores `.env` files and every other such variable. Set `APP_VARIANT` in the shell,
+    not in an `.env` file.
+19. With push: mount `push_sign_off_router` outside the limiter of the signed-in API, and call
+    `PushRegistration.signOff(api)` from `subscribeSessionExpired` and at each start that finds no session. Your
+    `api.unregister` must reject when its request fails. See
+    [push and notifications](../guide/push-and-notifications.md).
+20. With a local database: pass `countUnsentChanges` to `ScopedPersistenceLifecycle`, from
+    `dexiePartitionStorage` or `expoSqlitePartitionStorage`, and call `purgeSignedOutPartitions` with an age you
+    choose. Your `erase` hook must succeed when the data is already gone. `deleteExpoSqliteDatabase` does.
+21. Add `erase(storeName)` and `remaining(storeName)` to the adapter you pass to
+    `describeScopedPersistenceContract`.
+22. Do not go back to 0.46 on a device that ran 0.47 with `SecureStoreScopedPersistenceRegistryStore`. The older
+    app cannot read the new registry items and blocks local data.
+
+### Platform
+
+23. Let a kube-state-metrics of your own export `cronjobs`, and scrape it with `honorLabels: true`. An overlay
+    that replaces `customResourceState` or `rbac.extraRules` adds the `Database` entry and the resource
+    `databases`. Otherwise the new maintenance and restore alerts never fire.
+24. Plan free storage for one more volume of the size of `postgres-cluster`. The restore test now runs every month
+    in the hetzner and baremetal overlays too. On node disks it also wants 15 percent of the disk free in the
+    baremetal overlay. Set `spec.suspend: true` to keep it off.
+25. Set `RESTORE_VOLUME_ON_NODE_DISK` to `"false"` in an overlay whose StorageClass does not keep its volumes on
+    the node.
 
 ## Upgrading 0.45 to 0.46
 

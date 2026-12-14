@@ -6,7 +6,7 @@ All notable changes to `baukit-http` are documented here.
 
 ### Added
 
-- `ApiError::service_wide` marks a `503` as an outage of every route with the header `x-baukit-unavailable-scope: service`, and CORS exposes it. The answer without a free concurrency permit has it. `@baukit/api-runtime` holds back the whole origin only for a marked `503`, so add it to the `503` of your database. See step 8 of "Upgrading 0.46 to 0.47" in `docs/migrations/README.md`.
+- `ApiError::service_wide` marks a `503` as an outage of every route with the header `x-baukit-unavailable-scope: service`, and CORS exposes it. The answer without a free concurrency permit has it. `@baukit/api-runtime` holds back the whole origin only for a marked `503`, so add it to the `503` of your database. See "Upgrading 0.46 to 0.47" in `docs/migrations/README.md`.
 
 ## [0.46.0] - 2026-12-14
 
