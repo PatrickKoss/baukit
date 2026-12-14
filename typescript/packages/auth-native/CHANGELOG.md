@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Minor Changes
+
+- `PushRegistration.signOff(api)` removes the device after its session ended without `unregister`, for example
+  when the provider rejected the refresh. It sends the token and the install secret to the server's sign-off
+  route, which takes no access token. A failed request keeps the stored token for the next call. Products with
+  push call it from `subscribeSessionExpired` and at each start that finds no session.
+
 ## 0.46.0
 
 - `@baukit/auth-native/account` binds work to one account. `createAccountSession` returns a token only while

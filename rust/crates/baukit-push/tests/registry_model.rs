@@ -109,6 +109,44 @@ async fn a_token_moves_to_another_owner_only_with_its_install_secret() -> Result
     Ok(())
 }
 
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_installation_removes_only_its_own_device() -> Result<(), TestError> {
+    let (_container, pool, owners) = fixture().await?;
+    let registry = PostgresDeviceRegistry::new(pool);
+    registry
+        .register(registration(owners[0], 0, 0).with_install_secret(secret(0)))
+        .await?;
+    registry
+        .register(registration(owners[0], 1, 0).with_install_secret(secret(1)))
+        .await?;
+    registry.register(registration(owners[0], 2, 0)).await?;
+
+    for (token_index, secret_index) in [(0, 1), (2, 0), (3, 0)] {
+        assert!(
+            !registry
+                .unregister_installation(token(token_index), secret(secret_index))
+                .await?
+        );
+    }
+    assert_eq!(registry.list_for_owner(owners[0]).await?.len(), 3);
+
+    assert!(
+        registry
+            .unregister_installation(token(0), secret(0))
+            .await?
+    );
+    assert!(
+        !registry
+            .unregister_installation(token(0), secret(0))
+            .await?
+    );
+    let left = registry.list_for_owner(owners[0]).await?;
+    assert_eq!(left.len(), 2);
+    assert!(left.iter().all(|device| device.token != token(0)));
+    Ok(())
+}
+
 #[derive(Clone, Debug)]
 enum Action {
     Register {
@@ -125,6 +163,10 @@ enum Action {
     Unregister {
         owner: usize,
         token: usize,
+    },
+    UnregisterInstallation {
+        token: usize,
+        secret: usize,
     },
     Invalidate {
         tokens: Vec<usize>,
@@ -165,6 +207,8 @@ fn action() -> impl Strategy<Value = Action> {
             |(owner, previous, token, secret)| Action::Rotate { owner, previous, token, secret }
         ),
         1 => (owner.clone(), token.clone()).prop_map(|(owner, token)| Action::Unregister { owner, token }),
+        1 => (token.clone(), 0..SECRETS)
+            .prop_map(|(token, secret)| Action::UnregisterInstallation { token, secret }),
         1 => (prop::collection::vec(token, 0..3), 0_i64..3)
             .prop_map(|(tokens, lag)| Action::Invalidate { tokens, lag }),
         1 => owner.prop_map(|owner| Action::EraseOwner { owner }),
@@ -230,6 +274,13 @@ impl Registries {
                 token: index,
             } => registry
                 .unregister(self.owners[*owner], token(*index))
+                .await
+                .map(|removed| removed.to_string()),
+            Action::UnregisterInstallation {
+                token: index,
+                secret: presented,
+            } => registry
+                .unregister_installation(token(*index), secret(*presented))
                 .await
                 .map(|removed| removed.to_string()),
             Action::Invalidate { tokens, lag } => registry

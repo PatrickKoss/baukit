@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use aws_lc_rs::digest;
+use aws_lc_rs::{constant_time, digest};
 use uuid::Uuid;
 
 use crate::PushValidationError;
@@ -76,9 +76,18 @@ pub fn takeover_decision(
         None => TakeoverDecision::Keep,
         Some((stored_owner, _)) if stored_owner == owner_id => TakeoverDecision::Keep,
         Some((_, None)) => TakeoverDecision::MoveLegacy,
-        Some((_, Some(digest))) if presented == Some(digest) => TakeoverDecision::Move,
+        Some((_, Some(digest)))
+            if presented.is_some_and(|presented| digests_match(digest, presented)) =>
+        {
+            TakeoverDecision::Move
+        }
         Some(_) => TakeoverDecision::Refuse,
     }
+}
+
+/// Compares two secret digests in constant time.
+pub(crate) fn digests_match(stored: &[u8], presented: &[u8]) -> bool {
+    constant_time::verify_slices_are_equal(stored, presented).is_ok()
 }
 
 #[cfg(test)]

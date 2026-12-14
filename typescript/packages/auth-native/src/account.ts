@@ -11,8 +11,10 @@ export {
   type InstallSecretStorage,
   type PushDeviceApi,
   type PushDeviceRegistration,
+  type PushDeviceSignOff,
   type PushDeviceSource,
   type PushPlatform,
   type PushRegistrationOptions,
+  type PushSignOffApi,
   type PushTokenStore,
 } from './push-registration.js';

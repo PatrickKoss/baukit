@@ -33,6 +33,17 @@ export interface PushDeviceApi {
   unregister(token: string): Promise<void>;
 }
 
+export interface PushDeviceSignOff {
+  readonly token: string;
+  /** Proves to the server that the request comes from the install that registered the token. */
+  readonly installSecret: string;
+}
+
+/** The server's sign-off route. It takes no access token and must reject when the request fails. */
+export interface PushSignOffApi {
+  signOff(device: PushDeviceSignOff): Promise<void>;
+}
+
 export interface PushRegistrationOptions {
   /** Absent on platforms without push. */
   readonly source?: PushDeviceSource;
@@ -68,6 +79,18 @@ export class PushRegistration {
     return this.#calls.release(account, () => this.#unregister(api));
   }
 
+  /**
+   * Removes this device after its session ended without `unregister`. Call it when the session
+   * expires, and at each app start that finds no session. A failed request does not reject and
+   * keeps the stored token, so the next call tries again. Does nothing while the account that
+   * registered last is signed in.
+   */
+  public signOff(api: PushSignOffApi): Promise<void> {
+    return this.#calls.releaseEnded(async () => {
+      await ignoreFailure(this.#signOff(api), 'the next app start signs the device off');
+    });
+  }
+
   async #register(api: PushDeviceApi, token: string, platform: PushPlatform): Promise<void> {
     const { tokens, installSecret } = this.#options;
     const previousToken = await tokens.read();
@@ -78,6 +101,14 @@ export class PushRegistration {
       ...(previousToken === null || previousToken === token ? {} : { previousToken }),
     });
     await tokens.write(token);
+  }
+
+  async #signOff(api: PushSignOffApi): Promise<void> {
+    const { tokens, installSecret } = this.#options;
+    const token = await tokens.read();
+    if (token === null) return;
+    await api.signOff({ token, installSecret: await installSecret() });
+    await tokens.clear();
   }
 
   async #unregister(api: PushDeviceApi): Promise<void> {
