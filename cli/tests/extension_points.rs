@@ -15,11 +15,12 @@ use serde_yaml_ng::Value;
 const STACK_CONFIG: &str = "e2e/playwright.stack.config.ts";
 const ARTIFACTS_HOOK: &str = "./.github/actions/product-artifacts";
 const SETUP_HOOK: &str = "./.github/actions/product-setup";
-const JOBS_WITHOUT_PRODUCT_BUILDS: [&str; 4] = [
+const JOBS_WITHOUT_PRODUCT_BUILDS: [&str; 5] = [
     "generated-scripts",
     "release-digests",
     "baukit-doctor",
     "observability-lint",
+    "report-run",
 ];
 
 fn render(

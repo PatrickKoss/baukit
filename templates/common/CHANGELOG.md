@@ -15,6 +15,7 @@
 - `[quality.tiers] release_run_only` in `baukit.toml` lists steps of `release_only` that no change brings into a full or an affected run. Copy `scripts/gate.py`, `scripts/gate.test.py` and `docs/quality-gate.md`.
 {% endif %}{% if context.web %}- `web/scripts/image-smoke.sh` removes its containers and image when it is stopped. Copy the file.
 {% endif %}{% if context.backend and not context.gitops.external_release %}- `scripts/check-release.sh` refuses a Baukit tag or a cached checkout whose commit is not the one that published the `baukit-core` crate in `backend/Cargo.lock`, so a moved tag runs nothing on the machine that releases. Copy it with the new `scripts/baukit-commit.py` and `scripts/release-dry-run.test.py`. A product with path dependencies sets `BAUKIT_ROOT` to a checkout you reviewed.
+{% endif %}{% if context.quality_strict and context.backend %}- A scheduled run of `.github/workflows/nightly.yml` with a failed, cancelled or timed-out job opens the issue "The nightly run is red" or comments on the open one, and the next green run closes it. Copy the workflow, `scripts/nightly-issue.py`, its test and `scripts/quality-gate.sh`. The repository needs issues turned on.
 {% endif %}
 ## [0.46.0] - 2026-12-14
 

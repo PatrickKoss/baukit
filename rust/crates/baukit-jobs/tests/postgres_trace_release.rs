@@ -1,5 +1,5 @@
 #![cfg(all(test, not(feature = "trace-validation")))]
-//! D5: a release build never creates or writes `baukit_trace_events`. The
+//! A release build never creates or writes `baukit_trace_events`. The
 //! table has no migration; only trace builds create it.
 
 use std::{error::Error, path::PathBuf, time::Duration};

@@ -270,6 +270,7 @@ step_scripts_tests() {
     scripts/step_count.test.py \
     scripts/test-inventory.test.py
 {% if context.backend %}  set -- "$@" scripts/mutants.test.py \
+    scripts/nightly-issue.test.py \
     scripts/contract-breaking.test.py \
     scripts/backend-image-inputs.test.py \
     scripts/rust-builder.test.py \

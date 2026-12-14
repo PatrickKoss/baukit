@@ -1,6 +1,6 @@
 """Pin how kyverno apply resolves CEL resource.List against objects from the same render.
 
-The answer decides how cross-resource rules run offline (KY-0). Resources passed with --resource
+The answer decides how cross-resource rules run offline. Resources passed with --resource
 are invisible to resource.List: the call errors with "resource not found". The same objects passed
 in a --context-file are listed, so the policy passes the Deployment with a PDB and fails the one
 without. A Kyverno CLI upgrade that changes either answer fails this test.

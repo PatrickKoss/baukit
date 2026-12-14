@@ -1,5 +1,5 @@
 # Every workload is selected by a NetworkPolicy that allows traffic, besides the default deny the
-# platform generates for each tenant namespace (KY-S8). Runs offline over a whole render.
+# platform generates for each tenant namespace. Runs offline over a whole render.
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy
 metadata:

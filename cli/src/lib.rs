@@ -162,6 +162,8 @@ const MARKDOWN_LINK_CHECK_FILES: &[&str] = &[
 const EXPECTED_STRICT_BACKEND_FILES: &[&str] = &[
     "scripts/check-migrations-immutable.sh",
     "scripts/check-migrations-immutable.test.sh",
+    "scripts/nightly-issue.py",
+    "scripts/nightly-issue.test.py",
 ];
 
 const EXPECTED_MOBILE_FILES: &[&str] = &[

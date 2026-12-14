@@ -1,4 +1,4 @@
-# Three pods per process: every one gets a PDB and a hostname spread (D4).
+# Three pods per process: every one gets a PDB and a hostname spread.
 product: ci-replicas-3
 api:
   replicas: 3

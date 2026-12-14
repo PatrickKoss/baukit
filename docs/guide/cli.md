@@ -145,6 +145,12 @@ Doctor looks for wiring by content, so files can move. Point a check at a specif
 `[doctor] waive`. A waived file prints `note: waived missing expected ... file`. Both are
 described in the [`[doctor]` section of the manifest reference](manifest.md#doctor).
 
+### Notes
+
+A line that starts with `note: warning:` never fails doctor. One of them names each file under
+`mobile/app` and `mobile/src` that still shows the template label `BAUKIT MOBILE`. Put the name of
+your product there.
+
 ## `baukit generate`
 
 All four run from the product root.
@@ -316,7 +322,7 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `security-txt` | A `security.txt` lacks `Contact` or `Expires`, `Expires` has passed, is within 30 days or is more than a year ahead, a product with a backend, web app or PWA has none, or the API copy misses a `Canonical` for an API host. `--update` renews `Expires`. See [secure a product](security.md#vulnerability-disclosure). |
 | `policy` | `baukit policy check` reports a `FAIL` or `ERROR` line, each one a finding. Without `deploy/values.yaml` and without an overlay under `deploy/gitops/` it prints a note and passes. Whatever the check leaves out is a note too (see `baukit policy check` below). It uses the Baukit checkout in `$BAUKIT_ROOT`, or else the one the CLI was built from, and exits 2 when `helm`, `kustomize` or `kyverno` is not on `PATH`. |
 | `compliance` | `compliance/controls.toml` is malformed, maps a control to an undeclared framework, or has an `enforced_by` entry that does not resolve: a `step` that neither `scripts/ci-gate.sh` nor `scripts/quality-gate.sh` defines as `step_<name>()`, a `file` that does not exist, or a `test` file that defines no `fn`, `def` or quoted test with that `name`. It also fails when the committed OSCAL file is missing or stale. Without a catalog it passes. See [the control catalog](#the-control-catalog). |
-| `data-inventory` | `data-inventory.toml` misses a migrated column, names one no migration creates, leaves a personal table without erasure or export, gives a column an unknown `class`, leaves a `confidential-prototype` column without `read_audit`, names a delete text or route the product lacks, or misses an egress destination; a migration uses a statement the reader does not follow; or `mobile/privacy-manifest.json` is stale. See [Compliance](compliance.md). |
+| `data-inventory` | `data-inventory.toml` misses a migrated column, names one no migration creates, leaves a personal table without erasure or export, gives a column an unknown `class`, leaves a `confidential-prototype` column without `read_audit`, names a delete text or route the product lacks, misses an egress destination, or sets an `account_deletion_url` that no user reaches; a migration uses a statement the reader does not follow; or `mobile/privacy-manifest.json` is stale. See [Compliance](compliance.md). |
 | `maintenance` | A migration creates a table whose rows expire, and no code under `backend/` purges it. It covers the tables of baukit crates and synced tables with `owner_id`, `revision` and `deleted_at`. The finding names the missing call. `[maintenance.unpurged-tables]` in `baukit-check.toml` keeps a table, with a reason; an entry without a reason or for a table that needs none is an error. See [One run for every purge](jobs.md#one-run-for-every-purge). |
 | `replay-redaction` | A `config/*.toml` file sets up `[replay]` capture, and its `redact_fields` list misses a column that `data-inventory.toml` classifies as personal or as a credential. Names compare without case, `_` or `-`, so `display_name` also covers `displayName`. |
 | `continuity` | `baukit.toml` has `capabilities.backend = true` but no `[continuity]` table, or `[continuity]` lacks `rto` or `rpo`, has an unknown key, a duration without a unit of `s`, `m`, `h` or `d`, or an `rto` of zero. See [`[continuity]`](manifest.md#continuity). Without `baukit.toml` it passes. |

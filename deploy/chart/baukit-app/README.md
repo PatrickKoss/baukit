@@ -547,8 +547,7 @@ on one registrable domain (ADR 0006 section 8).
 
 ## Workload rules
 
-Every render meets the workload rules the Kyverno security and reliability policies check (KY-S
-and KY-R in `docs/assurance-plan.md`):
+Every render meets the workload rules the Kyverno security and reliability policies check:
 
 - Each container has a read-only root filesystem, repeats `runAsNonRoot` and the seccomp profile
   from the pod, drops all capabilities, listens on ports from 1024 up, requests and limits

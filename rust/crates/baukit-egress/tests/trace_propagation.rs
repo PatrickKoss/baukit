@@ -1,5 +1,5 @@
 #![cfg(test)]
-//! OB-1: every outbound request carries the active span's W3C trace context.
+//! Every outbound request carries the active span's W3C trace context.
 
 use std::{
     net::{IpAddr, Ipv4Addr},

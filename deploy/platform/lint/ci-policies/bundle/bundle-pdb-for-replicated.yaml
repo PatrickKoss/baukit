@@ -1,5 +1,5 @@
 # A replicated workload (replicas > 1, or targeted by an HPA with maxReplicas > 1) is selected by a
-# PodDisruptionBudget (D4, KY-R4). Runs offline over a whole render, which the context file carries.
+# PodDisruptionBudget. Runs offline over a whole render, which the context file carries.
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy
 metadata:

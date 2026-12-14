@@ -16,9 +16,13 @@ impl Rule for DataInventory {
     }
 
     fn run(&self, context: &CheckContext<'_>) -> Result<Vec<Finding>> {
+        let notes = inventory::notes(context.root)?
+            .into_iter()
+            .map(|note| Finding::note(NAME, &note.path, note.message));
         Ok(inventory::problems(context.root)?
             .into_iter()
             .map(|problem| Finding::error(NAME, &problem.path, problem.message))
+            .chain(notes)
             .collect())
     }
 }

@@ -219,6 +219,13 @@ shard with survivors is covered, and fails the job when the [policy](#survivor-p
 
 `BAUKIT_MUTANTS_SHARD=N make mutants` runs one shard. `make mutants` without it runs every mutant.
 
+### A red night
+
+The job `report-run` of `nightly.yml` keeps one issue, "The nightly run is red". A scheduled run with
+a failed, cancelled or timed-out job opens it or comments on the open one with the job ids and a link
+to the run. The next green run closes it. A fuzz crash has its own issue, "Nightly fuzzing found a
+crash", and opens no second one. Manual runs and forks never write the red-run issue.
+
 ### Survivor policy
 
 `scripts/mutant-survivors.py` reads the cargo-mutants `outcomes.json` and Stryker `mutation.json`

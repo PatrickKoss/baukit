@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{collections::BTreeMap, fs, io, path::Path};
 
 use anyhow::{Context, Result, bail};
 use clap::ValueEnum;
@@ -134,12 +134,41 @@ impl Default for ProofCaps {
 #[serde(deny_unknown_fields)]
 pub struct ReleaseManifest {
     /// Real users depend on the product, so `baukit check docs` fails on a `TODO(owner)` row
-    /// left in the threat model.
+    /// left in the threat model and `baukit check data-inventory` on the account deletion link of
+    /// the template.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub live: bool,
 }
 
 impl ReleaseManifest {
+    /// Reads `[release]` from `baukit.toml` under `root` without the rest of the manifest. A
+    /// product without the file or the section is not live.
+    pub(crate) fn read(root: &Path) -> Result<Self> {
+        let path = root.join("baukit.toml");
+        let source = match fs::read_to_string(&path) {
+            Ok(source) => source,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(error) => {
+                return Err(error).with_context(|| format!("failed to read {}", path.display()));
+            }
+        };
+        let manifest =
+            toml::from_str(&source).with_context(|| format!("invalid {}", path.display()))?;
+        Self::from_table(&manifest)
+    }
+
+    pub(crate) fn from_table(manifest: &toml::Table) -> Result<Self> {
+        manifest.get("release").map_or_else(
+            || Ok(Self::default()),
+            |section| {
+                section
+                    .clone()
+                    .try_into()
+                    .context("invalid `[release]` in baukit.toml")
+            },
+        )
+    }
+
     fn is_default(&self) -> bool {
         self == &Self::default()
     }

@@ -441,7 +441,7 @@ overlay uses dedicated Postgres.
 
 | Key | Type | Default | Read by |
 | --- | --- | --- | --- |
-| `live` | bool | `false` | `baukit check docs`. Set it when real users depend on the product. From then on a `TODO(owner)` row in `docs/threat-model.md` fails the check. Also read by `make contract-breaking`, which then fails on unwaived breaking API changes. |
+| `live` | bool | `false` | `baukit check docs`. Set it when real users depend on the product. From then on a `TODO(owner)` row in `docs/threat-model.md` fails the check. Also read by `baukit check data-inventory`, which then fails on the generated `account_deletion_url`, and by `make contract-breaking`, which then fails on unwaived breaking API changes. |
 
 `baukit new` does not write the table. Add it by hand before the first release.
 

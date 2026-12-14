@@ -1,4 +1,4 @@
-# One pod per process, the local and dev default (D4): no PDB and no topology spread.
+# One pod per process, the local and dev default: no PDB and no topology spread.
 product: ci-replicas-1
 api:
   replicas: 1

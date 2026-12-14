@@ -5,6 +5,9 @@
 - `baukit check observability` and `check-metric-names.py` accept the six `kube_cronjob_*` metrics that the maintenance alerts read, without an allowlist entry.
 - New backends get `scripts/baukit-commit.py`, which `scripts/check-release.sh` calls.
 - `baukit.toml` takes `[quality.tiers] release_run_only`, and doctor rejects a name in it that `release_only` does not list.
+- The nightly workflow of new strict products opens an issue when a scheduled run is red and closes it after a green one. `baukit doctor` expects `scripts/nightly-issue.py` and its test.
+- Breaking: `baukit check data-inventory` fails when `account_deletion_url` names `example.com` or another reserved name, `localhost` or an IP address. The value `baukit new` wrote gives a note and fails once `baukit.toml` sets `[release] live = true`. Set the public page where a user deletes the account.
+- `baukit doctor` warns, and does not fail, about each mobile screen that still shows the template label `BAUKIT MOBILE`. Put the name of your product there.
 
 ## [0.46.0] - 2026-12-14
 

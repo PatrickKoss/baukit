@@ -89,13 +89,7 @@ impl Product {
         };
         let manifest: toml::Table =
             toml::from_str(&source).with_context(|| format!("invalid {}", path.display()))?;
-        let release = match manifest.get("release") {
-            Some(section) => section
-                .clone()
-                .try_into::<ReleaseManifest>()
-                .with_context(|| format!("invalid `[release]` in {}", path.display()))?,
-            None => ReleaseManifest::default(),
-        };
+        let release = ReleaseManifest::from_table(&manifest)?;
         let template_version = manifest
             .get("template_version")
             .and_then(toml::Value::as_str)

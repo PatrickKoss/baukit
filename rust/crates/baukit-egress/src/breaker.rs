@@ -149,7 +149,7 @@ impl Guard {
     }
 }
 
-/// How a status the client turned into [`EgressError::Status`] counts (D4).
+/// How a status the client turned into [`EgressError::Status`] counts.
 pub(crate) const fn status_outcome(class: RetryClass) -> Outcome {
     match class {
         RetryClass::RetryAfter(delay) if delay.is_zero() => Outcome::Failure,
@@ -173,7 +173,7 @@ pub(crate) fn judges_destination(budget: Duration, timeout: Duration) -> bool {
     budget >= timeout / FAIR_BUDGET_DIVISOR
 }
 
-/// How a call that ended without a status counts (D4).
+/// How a call that ended without a status counts.
 ///
 /// `judged` is false when the caller's deadline cut the budget below
 /// [`judges_destination`]; such a timeout is ignored.

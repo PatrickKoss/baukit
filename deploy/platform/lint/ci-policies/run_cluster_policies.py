@@ -62,7 +62,7 @@ GATEWAY_CRDS = HERE / "gateway-api-crds.yaml"
 CNPG_CRDS = bundle_checks.CNPG_CRDS
 ROUTE_KINDS = frozenset({"HTTPRoute", "Ingress", "IngressRoute", "IngressRouteTCP"})
 # Offline, resource.List errors on a kind with no object in the context file, and a list over all
-# namespaces ("") returns only objects without a namespace (KY-0). route_context adds a route
+# namespaces ("") returns only objects without a namespace. route_context adds a route
 # without routes for each missing kind, and copies HTTPRoutes and Traefik routes from namespaces
 # that are not tenants with an empty namespace, so the tenant route policies see them as foreign.
 # Tenant routes keep their namespace: an emptied copy would clash with its own original.
@@ -74,7 +74,7 @@ LISTED_ROUTE_KINDS = {
     "HTTPRoute": ("gateway.networking.k8s.io/v1", "httproutes.gateway.networking.k8s.io"),
 }
 COPIED_ROUTE_KINDS = ROUTE_KINDS - {"Ingress"}
-# Kinds the reliability policies list next to a workload (KY-3): its HPA, PDB and Services, and
+# Kinds the reliability policies list next to a workload: its HPA, PDB and Services, and
 # the workloads a PDB selects. Every rendered object of these kinds goes into the context with its
 # namespace, plus an empty stand-in for a kind no render has, so a list never errors.
 SIBLING_KINDS = {

@@ -93,12 +93,12 @@ rule off or weakens it for any domain file.
 
 ### Operability rules
 
-The `ob-` rules carry the operability contract (OB-L1 to OB-L12 in `docs/assurance-plan.md`).
+The `ob-` rules carry the operability contract, numbered OB-L1 to OB-L12.
 `baukit check operability` runs them; `baukit check patterns` runs only the `rust-` and `ts-` rules.
 The Rust rules skip tests the same way: `tests/`, `benches/`, `examples/`, `tests.rs`, `*_tests.rs`,
 `tests_*.rs`, `*_test.rs`, `baukit-test`, `*-test-support` and `#[cfg(test)]` modules.
 
-| Rule | Plan | Flags |
+| Rule | ID | Flags |
 |---|---|---|
 | `ob-log-format` | OB-L1 | a `{...}` placeholder in the message of `trace!`, `debug!`, `info!`, `warn!`, `error!` or `event!` (`info!("user {id}")`, `info!("user {}", id)`); field values and `target:` are not messages, and `{{` is a literal brace |
 | `ob-adapter-span` | OB-L2 | an `async fn`, or a `fn` returning `impl Future`, in an `impl Trait for Type` in an adapter path, without `#[tracing::instrument(skip_all, err(level = "warn"))]` (`skip_all` alone when the return type has no `Result`; the level may be `"warn"`, `"WARN"` or `Level::WARN`). Bare `err` and `err(level = "error")` fail, because the HTTP boundary already logs the one ERROR line per failed request; axum `FromRequestParts` and `FromRequest` impls are exempt because they run inside the request span |
@@ -144,7 +144,7 @@ logs. Domain code returns errors, and the HTTP or job boundary logs them once.
 
 OB-L9 lives in `@baukit/eslint-config`: `base` sets `no-console` to `error`, `consoleSinkFiles`
 (`**/packages/telemetry-*/**`) turns it off for the telemetry packages, and `scripts` leaves it off
-for command-line scripts. OB-L11 lives in `deploy/observability/lint/check-metric-names.py`; see
+for command-line scripts. OB-L11, which wants a runbook for every alert and a use for every metric, lives in `deploy/observability/lint/check-metric-names.py`; see
 [`deploy/observability/README.md`](../deploy/observability/README.md).
 
 Adapter paths (OB-L2) are a directory named `adapters`, a file named `adapters.rs`, and the sources

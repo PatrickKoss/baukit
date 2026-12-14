@@ -91,7 +91,9 @@ fails when:
 - `mobile/privacy-manifest.json` differs from what the inventory produces, or
   `mobile/app.config.ts` does not pass it to Expo;
 - `[store].accessed_apis` names a category or reason code Apple does not define;
-- a mobile app with an `account-management` purpose has no `https://` `account_deletion_url`.
+- a mobile app with an `account-management` purpose has no `https://` `account_deletion_url`, or one on a
+  reserved name such as `example.com`, `localhost` or an IP address. The generated value is a note
+  until `[release] live = true`.
 
 [Store readiness](store-readiness.md) covers the rest of an app store submission.
 
