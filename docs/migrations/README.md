@@ -21,6 +21,8 @@ crates and packages your product uses.
    `scripts/openapi-client.sh`. `quality.openapi_compatibility` can report the corrected parameters as breaks.
 6. Run `make architecture` after the CLI bump, because some sentences of `docs/architecture.md` changed and
    `baukit check architecture` compares the text.
+7. Take the request timeout as the second argument of the closure you pass to
+   `check_credential_probe_conformance` or `assert_credential_probe_conformance`, and build the adapter with it.
 
 ## Upgrading 0.45 to 0.46
 
