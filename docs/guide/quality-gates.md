@@ -122,7 +122,8 @@ defaults.
   lists paths that force the full gate.
 - `[quality.tiers] release_only` lists slow steps the default full run skips unless a path changed
   since the merge base with `origin/main` selects them. `--tier release` runs them, and `--plan`
-  prints each skipped step with the reason. Run the release tier before a tag.
+  prints each skipped step with the reason. Run the release tier before a tag. `release_run_only`
+  lists those of them that no change brings into another run.
 - `[quality.gate_budget_minutes]` sets the `full` and `affected` budgets. Going over prints a
   warning.
 - `[gate] compiler-cache = true` builds Rust through kache when it is installed.

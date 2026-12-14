@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+{% if context.quality_strict %}- `[quality.tiers] release_run_only` in `baukit.toml` lists steps of `release_only` that no change brings into a full or an affected run. Copy `scripts/gate.py`, `scripts/gate.test.py` and `docs/quality-gate.md`.
+{% endif %}
 ## [0.46.0] - 2026-12-14
 
 {% if context.mcp and (context.auth_clerk or context.auth_workos) %}- `deploy/gitops` sets up MCP for {{ "Clerk" if context.auth_clerk else "WorkOS" }}. In production `mcp.issuer` is a `REPLACE_ME` placeholder for your {{ "Clerk Frontend API URL" if context.auth_clerk else "AuthKit domain" }} instead of the lab realm{% if context.web %}, and testing sets `mcp.jwksUri` to the realm's keys{% endif %}. {% if context.auth_clerk %}`config.overrides.MCP__REQUIRED_SCOPES` is set, because the API does not start without it or `MCP__OAUTH_CLIENT_ID`. {% endif %}Copy these values from both `environment.yaml` files.

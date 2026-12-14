@@ -67,6 +67,14 @@ evidence = [
 ]
 
 [[run]]
+step = "platform-e2e-nodes"
+files = ["deploy/platform/e2e/node-tests/*/chainsaw-test.yaml"]
+evidence = [
+  "./deploy/platform/e2e/run.sh --three-nodes",
+  { file = "deploy/platform/e2e/run.sh", text = '"$e2e_dir/node-tests/{dir:deploy/platform/e2e/node-tests/}"' },
+]
+
+[[run]]
 step = "media-grants"
 files = ["deploy/media-grants/njs/*.test.mjs"]
 evidence = ["make media-grants-test", { file = "Makefile", text = "node --test $(MEDIA_GRANTS_NJS)/{name}" }]

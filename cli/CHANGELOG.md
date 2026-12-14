@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `baukit.toml` takes `[quality.tiers] release_run_only`, and doctor rejects a name in it that `release_only` does not list.
+
 ## [0.46.0] - 2026-12-14
 
 - `baukit check template-files` tells you to move a change of a skill into a skill of your own. It named `scripts/quality-gate.local.sh` for every file.

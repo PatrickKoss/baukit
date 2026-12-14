@@ -1,0 +1,24 @@
+# The API server reaches a pod on another node from the flannel address of its own node, which lies
+# outside nodeCIDR. The bare metal and Hetzner overlays admit the same three addresses.
+- op: add
+  path: /spec/patches
+  value:
+    - target:
+        kind: NetworkPolicy
+        labelSelector: baukit.dev/node-cidr-peer=ingress
+      patch: |-
+        - op: add
+          path: /spec/ingress/0/from/-
+          value:
+            ipBlock:
+              cidr: 10.42.0.0/32
+        - op: add
+          path: /spec/ingress/0/from/-
+          value:
+            ipBlock:
+              cidr: 10.42.1.0/32
+        - op: add
+          path: /spec/ingress/0/from/-
+          value:
+            ipBlock:
+              cidr: 10.42.2.0/32

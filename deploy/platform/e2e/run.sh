@@ -33,8 +33,11 @@ e2e_subnet_last=199
 subnet_attempts=5
 tried_subnets=()
 
-cluster_name=baukit-platform-e2e
+three_nodes=false
+node_count=1
+cluster_name=
 keep_cluster=false
+overlay_dir=$e2e_dir/overlay
 test_dirs=("$e2e_dir/tests")
 suites_given=false
 without=()
@@ -44,15 +47,33 @@ dependency_requeue=5s
 node_registration_attempts=60
 # A hosted CI runner's 16 GB, so a platform that outgrows it also fails on larger hosts. k3d reports
 # the limit to kubelet about 2% high.
-node_memory=15600m
+server_memory=15600m
+# With three nodes the platform runs on the two agents. The three limits add up to the one above.
+three_node_server_memory=3200m
+three_node_agent_memory=6200m
+three_node_agents=2
+# No suite of the three-node run needs these, and their requests would not fit on two agents.
+three_node_without=(falco keycloak kured redis redis-ca)
+# Every workload without a toleration runs on an agent, so the API server calls each webhook across nodes.
+three_node_server_taint='--node-taint=node-role.kubernetes.io/control-plane:NoSchedule@server:0'
+three_node_suites=(
+  "$e2e_dir/tests/netpol"
+  "$e2e_dir/tests/admission"
+  "$e2e_dir/node-tests/webhook-placement"
+  "$e2e_dir/node-tests/postgres-replica-failover"
+)
 # The suites import the echo image long before a pod uses it. On a host disk above kubelet's 85%
 # default, image GC would delete it and the tenant pod fails with ErrImageNeverPull.
 kubelet_image_gc_arg='--kubelet-arg=image-gc-high-threshold=100@server:0'
 node_registration_poll_seconds=${BAUKIT_E2E_NODE_POLL_SECONDS:-2}
 failed_poll_limit=3
 gate_locks=$repo_root/templates/common/__strict__/scripts/gate_locks.py
-cluster_lock=${BAUKIT_E2E_CLUSTER_LOCK:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/platform-e2e.lock}
-artifacts_dir=${BAUKIT_E2E_ARTIFACTS:-$repo_root/.ci-gate/platform-e2e}
+# Usage: set_run_paths RUN_NAME
+set_run_paths() {
+  cluster_lock=${BAUKIT_E2E_CLUSTER_LOCK:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/$1.lock}
+  artifacts_dir=${BAUKIT_E2E_ARTIFACTS:-$repo_root/.ci-gate/$1}
+}
+set_run_paths platform-e2e
 state_parent=${BAUKIT_E2E_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/baukit-platform-e2e}
 flux_version=
 # Suites that run the trace-enabled generated backend (trace-fixture.sh).
@@ -61,14 +82,17 @@ tla2tools_jar=${TLA2TOOLS_JAR:-${BAUKIT_TOOLS_DIR:-$repo_root/.tools}/bin/tla2to
 
 usage() {
   cat >&2 <<EOF
-usage: ${0##*/} [--keep] [--suite DIR] [--cluster-name NAME] [--without NAME]...
+usage: ${0##*/} [--three-nodes] [--keep] [--suite DIR] [--cluster-name NAME] [--without NAME]...
 
 Creates a disposable k3d cluster with the composed platform, runs the chainsaw
 suites under deploy/platform/e2e/tests and deletes the cluster again.
 
+  --three-nodes        one server and two agents instead of one server, and only the
+                       suites in which a connection between nodes matters
   --keep               keep the cluster and snapshot server after the run
   --suite DIR          run this test directory, for example tests/smoke; repeatable
-  --cluster-name NAME  k3d cluster name (default: baukit-platform-e2e)
+  --cluster-name NAME  k3d cluster name (default: baukit-platform-e2e, or
+                       baukit-platform-e2e-nodes with --three-nodes)
   --without NAME       leave out the Flux Kustomization e2e-NAME and drop it from
                        every dependsOn list; repeatable
 EOF
@@ -78,6 +102,7 @@ EOF
 parse_args() {
   while (($#)); do
     case $1 in
+      --three-nodes) three_nodes=true ;;
       --keep) keep_cluster=true ;;
       --suite)
         (($# >= 2)) || usage
@@ -100,15 +125,54 @@ parse_args() {
     esac
     shift
   done
+  apply_topology
   if [[ ! $cluster_name =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
     printf 'ERROR: --cluster-name must contain only lowercase letters, digits or hyphens\n' >&2
     exit 2
   fi
 }
 
+# Sets what differs between the two clusters. Each has its own name, lock and artifacts, so one run
+# never waits for, deletes or overwrites the other.
+apply_topology() {
+  local run=platform-e2e name
+  if [[ $three_nodes == true ]]; then
+    run=platform-e2e-nodes
+    node_count=$((three_node_agents + 1))
+    server_memory=$three_node_server_memory
+    overlay_dir=$e2e_dir/overlay-three-nodes
+    [[ $suites_given == true ]] || test_dirs=("${three_node_suites[@]}")
+    for name in "${three_node_without[@]}"; do
+      without+=("e2e-$name")
+    done
+  fi
+  cluster_name=${cluster_name:-baukit-$run}
+  set_run_paths "$run"
+}
+
+# Usage: leaves_out NAME. True when the run has no Flux Kustomization e2e-NAME.
+leaves_out() {
+  local name
+  for name in "${without[@]}"; do
+    [[ $name == "e2e-$1" ]] && return 0
+  done
+  return 1
+}
+
+# Extra k3d arguments of the three-node cluster, one per line.
+three_node_args() {
+  printf '%s\n' \
+    --agents "$three_node_agents" \
+    --agents-memory "$three_node_agent_memory" \
+    --k3s-arg "$three_node_server_taint" \
+    --k3s-arg '--protect-kernel-defaults@agent:*' \
+    --k3s-arg "${kubelet_image_gc_arg%@*}@agent:*"
+  platform_local_kubelet_args 'agent:*'
+}
+
 suite_path() {
   local candidate
-  for candidate in "$1" "$e2e_dir/$1" "$e2e_dir/tests/$1"; do
+  for candidate in "$1" "$e2e_dir/$1" "$e2e_dir/tests/$1" "$e2e_dir/node-tests/$1"; do
     if [[ -f $candidate/chainsaw-test.yaml ]]; then
       (cd -- "$candidate" && pwd)
       return
@@ -287,13 +351,15 @@ create_cluster() {
   registry_mirrors_k3s_config >"$state_dir/registries.yaml"
   local mirror_args=()
   mapfile -t mirror_args < <(registry_mirrors_cluster_args)
-  local etcd_args=() kubelet_args=()
+  local etcd_args=() kubelet_args=() node_args=()
   mapfile -t etcd_args < <(platform_local_etcd_args)
   mapfile -t kubelet_args < <(platform_local_kubelet_args)
+  [[ $three_nodes == false ]] || mapfile -t node_args < <(three_node_args)
   create_k3d_cluster "$image" "$(free_port)" "$(free_port)" "$(free_port)" \
     --registry-config "$state_dir/registries.yaml" \
     --k3s-arg "$kubelet_image_gc_arg" \
-    --servers-memory "$node_memory" \
+    --servers-memory "$server_memory" \
+    "${node_args[@]}" \
     "${etcd_args[@]}" \
     "${kubelet_args[@]}" \
     "${mirror_args[@]}"
@@ -304,14 +370,19 @@ create_cluster() {
   platform_label_system_namespaces
 }
 
-# kubectl wait --all exits at once when no node has registered yet.
+# kubectl wait --all exits at once when no node has registered yet, and skips a node that comes later.
 wait_for_node_registration() {
-  local attempt
+  local attempt registered=0
   for ((attempt = 0; attempt < node_registration_attempts; attempt++)); do
-    [[ -n $(kubectl get nodes -o name 2>/dev/null) ]] && return 0
+    registered=$(kubectl get nodes -o name 2>/dev/null | grep -c . || true)
+    ((registered >= node_count)) && return 0
     sleep "$node_registration_poll_seconds"
   done
-  printf 'ERROR: no node registered in cluster %s\n' "$1" >&2
+  if ((registered == 0)); then
+    printf 'ERROR: no node registered in cluster %s\n' "$1" >&2
+  else
+    printf 'ERROR: %s of %s nodes registered in cluster %s\n' "$registered" "$node_count" "$1" >&2
+  fi
   docker logs --tail 30 "k3d-$1-server-0" >&2 || true
   return 1
 }
@@ -358,15 +429,20 @@ apply_runtime_identity() {
     "$(openssl rand -hex 18)" admin "$(openssl rand -hex 18)"
 }
 
-# The keycloak base reads these overlay-owned Secrets; the DatabaseRole reads the postgres copy.
+# The keycloak base reads these overlay-owned Secrets; the DatabaseRole of the postgres base reads the
+# postgres copy, also in a run without keycloak.
 apply_keycloak_identity() {
-  local db_password namespace
+  local db_password namespace namespaces=(postgres)
   db_password=$(openssl rand -hex 18)
-  platform_ensure_namespace keycloak
-  for namespace in keycloak postgres; do
+  if ! leaves_out keycloak; then
+    platform_ensure_namespace keycloak
+    namespaces+=(keycloak)
+  fi
+  for namespace in "${namespaces[@]}"; do
     platform_apply_secret "$namespace" keycloak-db-credentials --type=kubernetes.io/basic-auth \
       --from-literal=username=keycloak_owner --from-literal=password="$db_password"
   done
+  ! leaves_out keycloak || return 0
   platform_apply_secret keycloak keycloak-bootstrap-admin \
     --from-literal=username=e2e-admin --from-literal=password="$(openssl rand -hex 18)"
   platform_apply_secret keycloak keycloak-realm-secrets \
@@ -409,7 +485,7 @@ sample_stats() {
 
 validate_without() {
   local rendered name
-  rendered=$(kubectl kustomize "$e2e_dir/overlay")
+  rendered=$(kubectl kustomize "$overlay_dir")
   for name in "${without[@]}"; do
     if ! grep -Fqx "  name: $name" <<<"$rendered"; then
       printf 'ERROR: --without names no Kustomization in the overlay: %s\n' "$name" >&2
@@ -421,7 +497,7 @@ validate_without() {
 # Needs the cluster: kubectl converts the YAML to JSON with the server's type mapping.
 # Renders the overlay as a JSON List without the Kustomizations named in $without.
 render_overlay() {
-  kubectl kustomize "$e2e_dir/overlay" |
+  kubectl kustomize "$overlay_dir" |
     kubectl create --dry-run=client --validate=false -o json -f - |
     python3 "$e2e_dir/without.py" "${without[@]}"
 }
@@ -567,9 +643,13 @@ collect_artifacts() {
   kubectl get nodes,pods -A -o json >"$artifacts_dir/pods.json" 2>&1 || true
   memory_peaks >"$artifacts_dir/memory-peaks.txt" 2>&1 || true
   mkdir -p "$artifacts_dir/logs"
-  local server=k3d-$cluster_name-server-0 namespace pod
+  local server=k3d-$cluster_name-server-0 namespace pod node
   docker logs --timestamps "$server" >"$artifacts_dir/logs/$server.log" 2>&1 || true
   docker exec "$server" ipset save >"$artifacts_dir/ipsets.txt" 2>&1 || true
+  while read -r node; do
+    docker logs --timestamps "$node" >"$artifacts_dir/logs/$node.log" 2>&1 || true
+    docker exec "$node" ipset save >"$artifacts_dir/ipsets-$node.txt" 2>&1 || true
+  done < <(docker ps --filter "label=k3d.cluster=$cluster_name" --filter label=k3d.role=agent --format '{{.Names}}')
   flux_goroutines >"$artifacts_dir/kustomize-controller-goroutines.txt" 2>&1 || true
   docker inspect --format '{{.RestartCount}}' "$server" >"$artifacts_dir/logs/$server.restart-count" 2>&1 || true
   while read -r namespace pod; do
@@ -609,6 +689,7 @@ main() {
   export KUBECONFIG=$kubeconfig
   export BAUKIT_E2E_CLUSTER=$cluster_name
   export BAUKIT_E2E_ARTIFACTS=$artifacts_dir
+  export BAUKIT_E2E_NODES=$node_count
   trap cleanup EXIT
   trap interrupted INT TERM
 
@@ -633,7 +714,7 @@ main() {
   printf 'Platform Ready after %ss\n' "$((SECONDS - started))"
   run_tests
   sign_continuity_records
-  kube_bench_report "$artifacts_dir" "k3d-$cluster_name-server-0"
+  [[ $three_nodes == true ]] || kube_bench_report "$artifacts_dir" "k3d-$cluster_name-server-0"
   printf 'platform-e2e passed in %ss\n' "$((SECONDS - started))"
 }
 

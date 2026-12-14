@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import importlib.util
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -320,12 +319,13 @@ class SmokeOrderTest(unittest.TestCase):
         self.assertIn(f"printf '%s\\n' {image}\n", PLATFORM_HELPERS.read_text())
 
     def test_cluster_uses_the_platform_kubelet_eviction_args(self) -> None:
-        body = (
-            PLATFORM_HELPERS.read_text()
-            .split("platform_local_kubelet_args() {", 1)[1]
-            .split("\n}", 1)[0]
-        )
-        values = re.findall(r"--k3s-arg '([^']+)'", body)
+        printed = process_runner.run_process(
+            ["bash", "-c", '. "$1" && platform_local_kubelet_args', "bash", str(PLATFORM_HELPERS)],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.splitlines()
+        values = [value for value in printed if value != "--k3s-arg"]
         with tempfile.TemporaryDirectory() as tmp:
             args = self.cluster_create(self.run_smoke(Path(tmp)))
         self.assertEqual(len(values), 2)

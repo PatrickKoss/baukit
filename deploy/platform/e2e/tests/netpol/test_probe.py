@@ -258,6 +258,103 @@ class RunRowTests(unittest.TestCase):
         self.assertIn("--wait=false", runner.commands[-1])
 
 
+def node(name, address, *taints, control_plane=False):
+    labels = {probe.CONTROL_PLANE_LABEL: "true"} if control_plane else {}
+    return {
+        "metadata": {"name": name, "labels": labels},
+        "spec": {"taints": [{"key": "k", "effect": effect} for effect in taints]},
+        "status": {"addresses": [{"type": "InternalIP", "address": address}]},
+    }
+
+
+class ThreeNodeRunner(FakeRunner):
+    """A tainted server and two agents. The probe pod gets an agent its Job does not avoid."""
+
+    AGENTS = ("agent-0", "agent-1")
+
+    def __init__(self, endpoint_nodes=("agent-0",), **options):
+        super().__init__(**options)
+        self.endpoint_nodes = endpoint_nodes
+        self.avoided = []
+
+    def job(self, args, options):
+        if args[0] == "create":
+            spec = json.loads(options["input"])["spec"]["template"]["spec"]
+            self.avoided = []
+            if "affinity" in spec:
+                required = spec["affinity"]["nodeAffinity"][
+                    "requiredDuringSchedulingIgnoredDuringExecution"
+                ]
+                self.avoided = required["nodeSelectorTerms"][0]["matchExpressions"][0]["values"]
+        return super().job(args, options)
+
+    def objects(self):
+        objects = super().objects()
+        pod_node = next(name for name in self.AGENTS if name not in self.avoided)
+        objects["get", "pod"]["spec"]["nodeName"] = pod_node
+        objects["get", "endpointslices"]["items"][0]["endpoints"] = [
+            {"conditions": {"ready": True}, "nodeName": name} for name in self.endpoint_nodes
+        ]
+        objects["get", "nodes"] = {
+            "items": [
+                node("agent-0", "10.89.100.3"),
+                node("server-0", "10.89.100.2", "NoSchedule", control_plane=True),
+                node("agent-1", "10.89.100.4"),
+            ]
+        }
+        return objects
+
+
+@mock.patch.object(probe.time, "sleep", lambda _: None)
+class AcrossNodesTests(unittest.TestCase):
+    def run_row(self, runner, test_row):
+        cluster = probe.Cluster(runner)
+        return probe.run_row(cluster, test_row, nodes=probe.load_nodes(cluster))
+
+    def test_the_probe_starts_away_from_the_endpoint(self):
+        for expect, code in (("allow", 0), ("deny", 1)):
+            with self.subTest(expect=expect):
+                outcome = self.run_row(ThreeNodeRunner(connects=[code]), row(expect))
+                self.assertEqual((outcome.status, outcome.crossed_nodes), ("PASS", True))
+                self.assertIn("from agent-1 to another node", outcome.detail)
+
+    def test_a_destination_on_every_node_that_takes_pods_is_probed_but_crosses_nothing(self):
+        runner = ThreeNodeRunner(endpoint_nodes=("agent-0", "agent-1"))
+        outcome = self.run_row(runner, row("allow"))
+        self.assertEqual((outcome.status, outcome.crossed_nodes), ("PASS", False))
+        self.assertEqual(runner.avoided, [])
+
+    def test_node_host_is_the_control_plane(self):
+        runner = ThreeNodeRunner()
+        outcome = self.run_row(runner, row("allow", "  to: {host: node, port: 6443}\n"))
+        self.assertEqual((outcome.status, outcome.crossed_nodes), ("PASS", True))
+        self.assertTrue(runner.ran("10.89.100.2 6443"))
+
+    def test_an_address_outside_the_nodes_crosses_nothing(self):
+        outcome = self.run_row(
+            ThreeNodeRunner(), row("allow", "  to: {host: 1.1.1.1, port: 443}\n")
+        )
+        self.assertEqual((outcome.status, outcome.crossed_nodes), ("PASS", False))
+
+    def test_both_verdicts_need_a_passing_row_that_crossed_nodes(self):
+        allow = probe.Outcome(row("allow"), "PASS", "", True)
+        deny = probe.Outcome(row("deny"), "PASS", "", True)
+        self.assertEqual(probe.uncrossed_verdicts([allow, deny]), [])
+        self.assertEqual(probe.uncrossed_verdicts([allow]), ["deny"])
+        failed = dataclasses.replace(deny, status="FAIL")
+        same_node = dataclasses.replace(allow, crossed_nodes=False)
+        self.assertEqual(probe.uncrossed_verdicts([same_node, failed]), ["allow", "deny"])
+
+    def test_one_node_is_refused(self):
+        runner = ThreeNodeRunner()
+        only = {"items": [node("server-0", "10.89.100.2", control_plane=True)]}
+        with (
+            mock.patch.object(runner, "objects", return_value={("get", "nodes"): only}),
+            self.assertRaisesRegex(probe.ProbeError, "at least one other node"),
+        ):
+            probe.load_nodes(probe.Cluster(runner))
+
+
 class SkipTests(unittest.TestCase):
     def test_a_row_is_skipped_when_any_of_its_namespaces_is_absent(self):
         rows = [

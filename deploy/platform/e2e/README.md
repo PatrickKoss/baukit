@@ -11,6 +11,7 @@ deploy/platform/e2e/run.sh --suite netpol --suite ingress # several suites
 deploy/platform/e2e/run.sh --keep              # keep the cluster; the KUBECONFIG path is printed
 deploy/platform/e2e/run.sh --cluster-name ph-x # another cluster name
 deploy/platform/e2e/run.sh --without kyverno-policies # leave out Flux Kustomization e2e-kyverno-policies
+deploy/platform/e2e/run.sh --three-nodes       # one server and two agents, see "Three nodes"
 ```
 
 The cluster comes from `k3d_create_local_cluster` in `../local-git-http.sh`, the helper the lifecycle uses. The API
@@ -69,6 +70,34 @@ memory of a hosted CI runner, and as there, four suites run at once.
 `redis` is left out because it and `redis-ha` own the same objects in `platform-redis`; the overlay
 composes `redis-ha`. `emulator-slots` is left out because it mounts `/dev/kvm` from the node, which
 CI runners do not promise; `emulator-slots/test_emulator_slots.py` covers its render.
+
+## Three nodes
+
+`run.sh --three-nodes` (or `make platform-e2e-nodes`) builds one server and two agents and runs the suites
+in which a connection between nodes matters: `tests/netpol`, `tests/admission` and everything in
+`node-tests/`. The gate step `platform-e2e-nodes` runs it in the release tier only.
+
+It has its own cluster name (`baukit-platform-e2e-nodes`), lock file and artifacts directory
+(`.ci-gate/platform-e2e-nodes/`). The ports, the subnet and the state directory are new for each run, and
+the cleanup deletes only its own cluster.
+
+- The server has the taint `node-role.kubernetes.io/control-plane:NoSchedule`, so every webhook runs on an
+  agent and the API server calls it from another node. Flannel sends such a call from the first address
+  of the server's pod CIDR, which lies outside `nodeCIDR`. `overlay-three-nodes/` adds these addresses to
+  the NetworkPolicies, as the bare metal and Hetzner overlays do.
+- The server may use 3200m of memory and each agent 6200m. Together that is the 15600m of the one-node
+  cluster. To fit, the run leaves out `falco`, `keycloak`, `redis`, `redis-ca` and `kured`, which no suite
+  here needs. The netpol suite prints a SKIP line for each row of a namespace that is absent.
+- `tests/netpol` runs with `--across-nodes`. A probe pod starts on a node without an endpoint of its
+  destination, and `host: node` is the server. The suite fails unless at least one allowed and one denied
+  connection went from one node to another.
+- A suite that runs here reads a pod's port with `kubectl port-forward`, which ends on the pod's own node.
+  `kubectl get --raw .../proxy/...` connects from the server, and the NetworkPolicies deny that.
+- `node-tests/webhook-placement` checks that no admission webhook runs on the server and that the calls to
+  cert-manager, CNPG and the Prometheus operator arrive.
+- `node-tests/postgres-replica-failover` deletes the primary of a cluster with two instances and waits
+  until the client writes to the instance on the other node. `tests/postgres-failover` has one instance,
+  whose volume ties it to its node, so it stays in the one-node run.
 
 ## k3s hardening checks
 

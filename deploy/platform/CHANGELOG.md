@@ -6,6 +6,8 @@
 - The restore test deletes its scratch cluster also when its pod was killed: the cluster belongs to the pod, a killed pod gets one second attempt, and each run first deletes a leftover. The job fails before the backup when the node lacks the free disk and logs both numbers. The scratch volume has the size of the one of `postgres-cluster` instead of a fixed 10 GiB.
 - The hetzner and baremetal overlays run the restore test every month. Before, only the local overlay did. Upgrade note: plan free storage for one more volume of the size of `postgres-cluster`. On node disks the job also wants the eviction reserve, 15 percent of the disk in the baremetal overlay. To keep it off, patch `spec.suspend` to `true`. An overlay with another StorageClass sets `RESTORE_VOLUME_ON_NODE_DISK` to `"false"` when its volumes do not lie on the node.
 - `BaukitCnpgExporterAbsent` no longer watches the restore test's scratch cluster, which nothing scrapes.
+- `e2e/run.sh --three-nodes` runs the NetworkPolicy matrix, the admission suite and the new suites in `e2e/node-tests/` on one server and two agents. They check allowed and denied connections between nodes, webhook calls from the API server to another node, and a PostgreSQL failover to a standby on another node.
+- `platform_local_kubelet_args` takes a k3d node filter and prints the arguments for `server:0` without one.
 
 ## [0.46.0] - 2026-12-14
 

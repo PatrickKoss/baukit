@@ -1942,6 +1942,7 @@ class TierTests(unittest.TestCase):
             "unknown keys: full": {"full": []},
             "unknown steps: nope": {"release_only": ["nope"]},
             "not of mode selected: lint": {"release_only": ["lint"]},
+            "release_only does not list: e2e": {"release_run_only": ["e2e"]},
         }
         for message, tiers in cases.items():
             with self.subTest(tiers=tiers):
@@ -2055,6 +2056,26 @@ class TierPlanTests(unittest.TestCase):
             (root / "ran").unlink()
             output = self.gate_output(root, "--tier", "release", cache="on")
             self.assertEqual((root / "ran").read_text().split(), ["ran", "e2e"], output)
+
+    def test_no_change_brings_a_release_run_step_into_another_run(self):
+        settings = self.SETTINGS.replace(
+            'release_only = ["e2e"]', 'release_only = ["e2e"]\nrelease_run_only = ["e2e"]'
+        )
+        with unittest.mock.patch.object(type(self), "SETTINGS", settings):
+            for extra, change in (
+                ((), "deploy/x.yaml"),
+                ((), "unmapped.txt"),
+                (("--affected", "HEAD"), "deploy/x.yaml"),
+                (("--affected", "HEAD"), "unmapped.txt"),
+            ):
+                with self.subTest(extra=extra, change=change):
+                    output = self.plan_output(*extra, change=change)
+                    self.assertNotIn("gate:   cluster/e2e", output)
+                    self.assertIn(
+                        "gate: skipped cluster/e2e (runs only with --tier release)", output
+                    )
+            self.assertIn("gate:   cluster/e2e", self.plan_output("--tier", "release"))
+            self.assertIn("gate:   cluster/e2e", self.plan_output("--only", "e2e"))
 
     def test_release_tier_runs_everything(self):
         output = self.plan_output("--tier", "release")

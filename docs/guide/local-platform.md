@@ -107,6 +107,8 @@ Traefik, the API server and the snapshot server bind to loopback or the k3d netw
 
 `make platform-e2e` runs `deploy/platform/e2e/run.sh`. It builds a throwaway k3d cluster from a snapshot of your working tree, runs the chainsaw suites in `deploy/platform/e2e/tests/`, and deletes the cluster on exit. It does not touch your lifecycle cluster or your default kubeconfig. Pick suites with `--suite NAME` and keep the cluster with `--keep`. The [e2e README](../../deploy/platform/e2e/README.md) has the flags and the locks it takes.
 
+`make platform-e2e-nodes` runs the suites in which a connection between nodes matters on a cluster with one server and two agents.
+
 ## Upgrade notes
 
 The [platform CHANGELOG](../../deploy/platform/CHANGELOG.md) lists every upgrade step. Two of them catch products and clusters that move ahead of each other:
