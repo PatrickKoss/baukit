@@ -200,6 +200,8 @@ async fn two_lost_refresh_responses_in_a_row_keep_the_session() -> TestResult {
     let harness = harness(FakeIdp::default()).await?;
     let first = signed_in(&harness).await?;
     rotated_cookie(&harness, &first).await?;
+    harness.clock.advance(SignedDuration::from_secs(6));
+    assert_eq!(refreshed(&harness, &first).await?.set_cookie, None);
     harness.reissued(&first).await?;
 
     harness.clock.advance(SignedDuration::from_secs(7));

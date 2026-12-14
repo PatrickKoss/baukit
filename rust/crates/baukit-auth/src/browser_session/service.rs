@@ -483,6 +483,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         expires_at: Timestamp,
         now: Timestamp,
     ) -> Result<Issued, SessionError> {
+        tracing::info!(family_id = %presented.family_id, "serving the session head's access token to an older cookie");
         let access_token = self.open(&head.row, GRACE_ACCESS_TOKEN_FIELD).await?;
         if !presented.was_presented() {
             transaction.mark_presented(presented.id, now).await?;
