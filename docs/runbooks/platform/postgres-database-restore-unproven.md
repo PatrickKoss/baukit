@@ -16,9 +16,10 @@ Nothing is broken for users today. Nobody knows whether this database comes back
 
 ## First checks
 
-Days since the last proof per database:
+Days since the last proof per database. A database without a series was never proven, or the
+Pushgateway lost its value:
 
-```promql triage id=days-since-database-proof expect="> 35, or no series for the database"
+```promql triage id=days-since-database-proof expect="> 35"
 (time() - max by (cluster, database) (baukit_restore_test_database_last_success_timestamp_seconds)) / 86400
 ```
 
