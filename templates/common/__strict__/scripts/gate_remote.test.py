@@ -501,6 +501,34 @@ class RunTests(RemoteGateCase):
         self.hosts_file("builder", lock="~/.cache/baukit/gate-remote/host.lock")
         self.assertIn("rust-tests passed on builder", self.passing_run())
 
+    def test_a_step_takes_a_free_slot_of_the_host_and_gives_it_back(self):
+        slots = [self.root / "slots/slot-1", self.root / "slots/slot-2"]
+        self.hosts_file("builder", slots=[str(slot) for slot in slots])
+        slots[0].mkdir(parents=True)
+        (slots[0] / "owner").write_text("another program\n")
+        listing = f"cat {slots[1]}/owner\n"
+        self.write("rust-tests.sh", TESTS + listing)
+        self.commit()
+        self.assertIn("rust-tests passed on builder", self.passing_run())
+        self.assertIn("baukit gate: remote", (self.repository / "logs/web.log").read_text())
+        self.assertEqual([slot.exists() for slot in slots], [True, False])
+
+        slots[1].mkdir()
+        output = self.passing_run("--no-cache")
+        self.assertIn("rust-tests runs here, no other host takes it", output)
+        log = (self.repository / "logs/web.log").read_text()
+        self.assertIn("builder does not take rust-tests: all its slots are taken", log)
+        self.assertEqual([slot.exists() for slot in slots], [True, True])
+
+    def test_a_step_takes_the_slot_back_that_a_run_that_died_left(self):
+        slot = self.root / "slot"
+        slot.mkdir()
+        kept = self.root / "hosts/builder/.cache/baukit/gate-remote"
+        (slot / "owner").write_text(f"baukit gate: remote steps in {kept.resolve()}\nearlier\n")
+        self.hosts_file("builder", slots=[str(slot)])
+        self.assertIn("rust-tests passed on builder", self.passing_run())
+        self.assertFalse(slot.exists())
+
     def test_a_step_whose_checkout_moved_fails(self):
         self.write("rust-tests.sh", TESTS + "git checkout --quiet --detach HEAD^\n")
         self.commit()
@@ -844,6 +872,8 @@ class HostFileTests(unittest.TestCase):
             ('[[host]]\nssh = "a"\ndirectory = "../x"\n', "plain path below its home"),
             ('[[host]]\nssh = "a"\ndirectory = "x; y"\n', "plain path below its home"),
             ('[[host]]\nssh = "a"\nuser = "b"\n', "unknown keys: user"),
+            ('[[host]]\nssh = "a"\nslots = "/tmp/slot"\n', "list of absolute paths"),
+            ('[[host]]\nssh = "a"\nslots = ["slot"]\n', "list of absolute paths"),
             ('[[host]]\nssh = "a"\n[[host]]\nssh = "a"\n', "the same name"),
         ):
             with self.subTest(text=text), self.assertRaisesRegex(remote.RemoteError, message):

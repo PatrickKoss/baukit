@@ -73,7 +73,7 @@ READY_TIMEOUT_SECONDS = 60
 END_TIMEOUT_SECONDS = 120
 RUN_ID_LENGTH = 12
 STEP_KEYS = frozenset({"memory-gib", "shards", "prepare", "environment"})
-HOST_KEYS = frozenset({"name", "ssh", "directory", "lock", "path", "environment"})
+HOST_KEYS = frozenset({"name", "ssh", "directory", "lock", "slots", "path", "environment"})
 # These need an emulator or this host's Docker images, or they leave files that later steps read.
 LOCAL_STEPS = frozenset(
     {
@@ -145,12 +145,14 @@ class Host:
     ssh: str
     directory: str = DEFAULT_DIRECTORY
     lock: str = ""
+    slots: tuple[str, ...] = ()
     path: tuple[str, ...] = ()
     environment: dict[str, str] = field(default_factory=dict, hash=False)
 
     def request(self) -> dict:
         return {
             "lock": self.lock,
+            "slots": list(self.slots),
             "path": list(self.path),
             "environment": self.environment,
         }
@@ -313,11 +315,17 @@ def parse_host(entry: dict) -> Host:
         raise RemoteError(f"a host needs an ssh destination of letters, digits and _.@-: {ssh!r}")
     if not SAFE_DIRECTORY.fullmatch(directory) or ".." in directory.split("/"):
         raise RemoteError(f"directory of {ssh} must be a plain path below its home: {directory!r}")
+    slots = entry.get("slots", [])
+    if not isinstance(slots, list) or not all(
+        isinstance(slot, str) and slot.startswith(("/", "~/")) for slot in slots
+    ):
+        raise RemoteError(f"slots of {ssh} must be a list of absolute paths")
     return Host(
         str(entry.get("name", ssh)),
         ssh,
         directory,
         str(entry.get("lock", "")),
+        tuple(slots),
         tuple(map(str, entry.get("path", []))),
         {str(name): str(value) for name, value in dict(entry.get("environment", {})).items()},
     )
@@ -692,7 +700,7 @@ def watched(connections: list[Connection], silence: float, parent: int) -> None:
 
 
 def host_from(entry: dict) -> Host:
-    return Host(**{**entry, "path": tuple(entry["path"])})
+    return Host(**{**entry, "path": tuple(entry["path"]), "slots": tuple(entry["slots"])})
 
 
 def run_request(path: Path, parent: int) -> int:

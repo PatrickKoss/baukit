@@ -51,6 +51,7 @@ KIB_PER_GIB = 1024 * 1024
 MB_PER_GIB = 1024
 LOST_EXIT = 1
 LOCK_FILE = "host.lock"
+SLOT_OWNER_FILE = "owner"
 UNFINISHED_FILE = "unfinished"
 CLAIM_FILE = "containers-since"
 USED_FILE = "last-used"
@@ -249,6 +250,41 @@ def host_locks(root: Path, shared: str) -> Iterator[bool]:
             held.enter_context(host_lock(path))
             for path in dict.fromkeys(path.resolve() for path in paths)
         )
+
+
+def take_slot(slot: Path, owner: str) -> bool:
+    slot.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        slot.mkdir()
+    except FileExistsError:
+        if not owns_slot(slot, owner):
+            return False
+    started = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    (slot / SLOT_OWNER_FILE).write_text(f"{owner}\n{started}\n", encoding="utf-8")
+    return True
+
+
+def owns_slot(slot: Path, owner: str) -> bool:
+    try:
+        return (slot / SLOT_OWNER_FILE).read_text(encoding="utf-8").startswith(f"{owner}\n")
+    except OSError:
+        return False
+
+
+@contextlib.contextmanager
+def host_slot(slots: list[str], root: Path) -> Iterator[bool]:
+    """One of the folders that programs on this host create before a heavy run. The caller holds
+    the lock of `root`, so a slot with its name is left from a host program that died."""
+    owner = f"baukit gate: remote steps in {root}"
+    paths = [Path(expanded(slot)) for slot in slots]
+    taken = next((path for path in paths if take_slot(path, owner)), None)
+    try:
+        yield taken is not None or not slots
+    finally:
+        if taken is not None and owns_slot(taken, owner):
+            (taken / SLOT_OWNER_FILE).unlink()
+            with contextlib.suppress(OSError):
+                taken.rmdir()
 
 
 def available_gib() -> float:
@@ -521,35 +557,48 @@ class StepRun:
         return 0
 
 
+def refusal(request: dict, root: Path, env: dict[str, str], link: Link) -> str | None:
+    """Why this host does not take the step although its locks are free."""
+    free = available_gib()
+    if free < request["memory_gib"]:
+        return f"{free:.1f} GiB free, the step may take {request['memory_gib']}"
+    remove_abandoned_containers(root, env)
+    return disk_shortage(root, request["disk_floor_gb"], env, link)
+
+
 def run(request: dict, root: Path, link: Link) -> int:
-    with host_locks(root, request["host"]["lock"]) as held:
+    host = request["host"]
+    with host_locks(root, host["lock"]) as held:
         if not held:
             emit("busy", reason="another step runs there")
             return 0
-        free = available_gib()
-        if free < request["memory_gib"]:
-            emit("busy", reason=f"{free:.1f} GiB free, the step may take {request['memory_gib']}")
-            return 0
-        unit = f"baukit-gate-{hashlib.sha256(str(root).encode()).hexdigest()[:8]}"
-        stop_units(f"{unit}-*.scope")
-        step_run = StepRun(request, root, link, unit)
-        remove_abandoned_containers(root, step_run.env)
-        if shortage := disk_shortage(root, request["disk_floor_gb"], step_run.env, link):
-            emit("busy", reason=shortage)
-            return 0
-        step_run.repository.require_commit(request["run"])
-        emit("ready")
-        start = link.receive()
-        if start is None:
-            return LOST_EXIT
-        containers = Containers(step_run.directory, step_run.env)
-        containers.claim()
-        try:
-            code = step_run.run(start["shard"])
-            step_run.repository.finish()
-            return code
-        finally:
-            containers.remove()
+        with host_slot(host["slots"], root) as free:
+            if not free:
+                emit("busy", reason="all its slots are taken")
+                return 0
+            return run_claimed(request, root, link)
+
+
+def run_claimed(request: dict, root: Path, link: Link) -> int:
+    unit = f"baukit-gate-{hashlib.sha256(str(root).encode()).hexdigest()[:8]}"
+    stop_units(f"{unit}-*.scope")
+    step_run = StepRun(request, root, link, unit)
+    if reason := refusal(request, root, step_run.env, link):
+        emit("busy", reason=reason)
+        return 0
+    step_run.repository.require_commit(request["run"])
+    emit("ready")
+    start = link.receive()
+    if start is None:
+        return LOST_EXIT
+    containers = Containers(step_run.directory, step_run.env)
+    containers.claim()
+    try:
+        code = step_run.run(start["shard"])
+        step_run.repository.finish()
+        return code
+    finally:
+        containers.remove()
 
 
 def main(argv: list[str]) -> int:
