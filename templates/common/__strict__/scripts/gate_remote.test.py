@@ -235,6 +235,8 @@ class RemoteGateCase(unittest.TestCase):
     """Real gate runs against hosts behind the fake ssh."""
 
     def setUp(self):
+        self.addCleanup(signal.signal, signal.SIGINT, signal.getsignal(signal.SIGINT))
+        signal.signal(signal.SIGINT, signal.default_int_handler)
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
