@@ -199,7 +199,7 @@ pub type FixtureConfig<X> = DataSubjectConfig<Deleter, X, Audit>;
 
 pub struct Fixture<X = NoExport> {
     pub hash_keys: ErasureHashKeys,
-    pub _container: PostgresTestContainer,
+    pub container: PostgresTestContainer,
     pub pool: PgPool,
     pub store: PostgresDataSubjectStore<Deleter, X, Audit>,
     pub erasure: FixtureErasure,
@@ -304,7 +304,7 @@ impl<X: DataSubjectExportProduct> Fixture<X> {
         let (router, api_token) = fixture_router(&issuer, &store, &product, &erasure).await?;
         Ok(Self {
             hash_keys,
-            _container: container,
+            container,
             pool,
             store,
             erasure,

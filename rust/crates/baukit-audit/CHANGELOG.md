@@ -11,6 +11,7 @@ All notable changes to `baukit-audit` are documented here.
 - Fix: retention works in batches of 1000 rows, each in short transactions, and the chain verifies after every batch. Before, one transaction redacted and deleted every expired row of a tenant while each audited action of that tenant waited, and a backlog that ran into `statement_timeout` failed every day. `purges` and `AuditMaintenanceJob` stop between tenants and batches when the run is cancelled. A tenant whose chain could not be read keeps its rows until a run reads it.
 - Breaking for an `AuditLog` of your own: implement `retain_batch` instead of `apply_retention`, which now calls it until nothing expired is left. `RetentionOutcome` has the new field `more`.
 - `purges` returns the number of broken chains as `PurgeBatch::findings`, so a product without a worker can fail its maintenance CronJob for one.
+- Fix: a retention batch redacts at most 1000 payloads. PostgreSQL could run the limited `SELECT` inside `IN (...)` once per row, and one batch then redacted every expired payload of the tenant.
 
 ## [0.46.0] - 2026-12-14
 

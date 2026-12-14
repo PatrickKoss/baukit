@@ -218,8 +218,9 @@ async fn retention_deletes_the_expired_prefix_and_keeps_the_chain() -> Result<()
 async fn retention_in_batches_keeps_the_chain_after_each() -> Result<(), Box<dyn Error>> {
     const LIMIT: NonZeroU32 = NonZeroU32::new(2).unwrap();
 
-    let (_container, pool) = fixture().await?;
-    let log = PostgresAuditLog::new(pool.clone());
+    let (container, _pool) = fixture().await?;
+    let options = baukit_test::nested_loop_connect_options(container.connection_url())?;
+    let log = PostgresAuditLog::new(PgPool::connect_with(options).await?);
     let tenant = tenant("tenant-a")?;
     let now = Timestamp::now();
     let old = now - SignedDuration::from_hours(24 * 500);

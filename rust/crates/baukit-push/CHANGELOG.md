@@ -9,6 +9,7 @@ All notable changes to `baukit-push` are documented here.
 - `push_sign_off_router` serves `POST /push/sign-off`. A device without a session sends its token and install secret there and removes its own registration. Every well-formed request gets the same `204`. The route has its own rate limit for each client IP and refuses requests while the limiter's store is down.
 - `DeviceRegistry` has a new required method, `unregister_installation`. A custom registry must add it. The registries in this crate have it.
 - The install secret digest is compared in constant time, also when a token moves to another owner.
+- Fix: `take_due` and the purges of delivery claims and pending receipts keep their limit. PostgreSQL could run the limited `SELECT` inside `IN (...)` once per row, and one batch then took every matching row.
 
 ## [0.46.0] - 2026-12-14
 

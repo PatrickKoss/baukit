@@ -362,7 +362,7 @@ async fn purge_export_parts(
     now: Timestamp,
     batch_size: u32,
 ) -> Result<u64, sqlx::Error> {
-    let deleted = sqlx::query("DELETE FROM data_subject_export_parts WHERE (operation_id, part_number) IN (SELECT operation_id, part_number FROM data_subject_export_parts WHERE expires_at <= $1 ORDER BY expires_at, operation_id, part_number LIMIT $2 FOR UPDATE SKIP LOCKED)")
+    let deleted = sqlx::query("WITH batch AS MATERIALIZED (SELECT operation_id, part_number FROM data_subject_export_parts WHERE expires_at <= $1 ORDER BY expires_at, operation_id, part_number LIMIT $2 FOR UPDATE SKIP LOCKED) DELETE FROM data_subject_export_parts WHERE (operation_id, part_number) IN (SELECT operation_id, part_number FROM batch)")
         .bind(now.to_sqlx()).bind(i64::from(batch_size)).execute(connection).await?.rows_affected();
     Ok(deleted)
 }

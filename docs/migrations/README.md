@@ -64,36 +64,40 @@ platform operators.
     - `DeviceRegistry` implements `unregister_installation`.
     - The closure of `check_credential_probe_conformance` and `assert_credential_probe_conformance` takes the
       request timeout as its second argument. Build the adapter with it.
+17. Move every limited `SELECT ... LIMIT ... FOR UPDATE` that stands directly inside `IN (...)` of an `UPDATE`
+    or `DELETE` into a `WITH batch AS MATERIALIZED (...)` part and write `IN (SELECT id FROM batch)`. PostgreSQL
+    may otherwise run it once per row and change more rows than the limit. Test a batch statement over
+    `baukit_test::nested_loop_connect_options`.
 
 ### Web and mobile
 
-17. Copy `src/api-availability.ts` and its test, and with sign-in `src/delete-profile-cooldown.test.ts`. The
+18. Copy `src/api-availability.ts` and its test, and with sign-in `src/delete-profile-cooldown.test.ts`. The
     outage banner otherwise opens for one held route.
-18. Name the `EXPO_PUBLIC_*` variables that a mobile build reads in `VARIANT_PUBLIC_INPUTS` of
+19. Name the `EXPO_PUBLIC_*` variables that a mobile build reads in `VARIANT_PUBLIC_INPUTS` of
     `mobile/src/product.ts`, and copy the changes of `app.config.ts`, `metro.config.js` and `scripts/csp.mjs`. A
     build with `APP_VARIANT` ignores `.env` files and every other such variable. Set `APP_VARIANT` in the shell,
     not in an `.env` file.
-19. With push: mount `push_sign_off_router` outside the limiter of the signed-in API, and call
+20. With push: mount `push_sign_off_router` outside the limiter of the signed-in API, and call
     `PushRegistration.signOff(api)` from `subscribeSessionExpired` and at each start that finds no session. Your
     `api.unregister` must reject when its request fails. See
     [push and notifications](../guide/push-and-notifications.md).
-20. With a local database: pass `countUnsentChanges` to `ScopedPersistenceLifecycle`, from
+21. With a local database: pass `countUnsentChanges` to `ScopedPersistenceLifecycle`, from
     `dexiePartitionStorage` or `expoSqlitePartitionStorage`, and call `purgeSignedOutPartitions` with an age you
     choose. Your `erase` hook must succeed when the data is already gone. `deleteExpoSqliteDatabase` does.
-21. Add `erase(storeName)` and `remaining(storeName)` to the adapter you pass to
+22. Add `erase(storeName)` and `remaining(storeName)` to the adapter you pass to
     `describeScopedPersistenceContract`.
-22. Do not go back to 0.46 on a device that ran 0.47 with `SecureStoreScopedPersistenceRegistryStore`. The older
+23. Do not go back to 0.46 on a device that ran 0.47 with `SecureStoreScopedPersistenceRegistryStore`. The older
     app cannot read the new registry items and blocks local data.
 
 ### Platform
 
-23. Let a kube-state-metrics of your own export `cronjobs`, and scrape it with `honorLabels: true`. An overlay
+24. Let a kube-state-metrics of your own export `cronjobs`, and scrape it with `honorLabels: true`. An overlay
     that replaces `customResourceState` or `rbac.extraRules` adds the `Database` entry and the resource
     `databases`. Otherwise the new maintenance and restore alerts never fire.
-24. Plan free storage for one more volume of the size of `postgres-cluster`. The restore test now runs every month
+25. Plan free storage for one more volume of the size of `postgres-cluster`. The restore test now runs every month
     in the hetzner and baremetal overlays too. On node disks it also wants 15 percent of the disk free in the
     baremetal overlay. Set `spec.suspend: true` to keep it off.
-25. Set `RESTORE_VOLUME_ON_NODE_DISK` to `"false"` in an overlay whose StorageClass does not keep its volumes on
+26. Set `RESTORE_VOLUME_ON_NODE_DISK` to `"false"` in an overlay whose StorageClass does not keep its volumes on
     the node.
 
 ## Upgrading 0.45 to 0.46
