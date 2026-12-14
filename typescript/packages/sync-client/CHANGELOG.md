@@ -6,10 +6,10 @@
 
 ### Minor Changes
 
-- `checkPassCursor` and `pagePassHorizon` take a `CursorPosition` as well as a number. With
-  `withinRevision: true`, a cursor inside the horizon's revision is below the horizon, as in
-  `baukit_sync`. A product whose own server code passes the revision of a `(revision, id)` cursor must
-  pass the position. Clients need no change.
+- Breaking: if you serve a sync pull pass with your own server code, `checkPassCursor` and `pagePassHorizon`
+  take a `CursorPosition` as well as a number. With `withinRevision: true`, a cursor inside the horizon's
+  revision is below the horizon, as in `baukit_sync`. Pass the position of a `(revision, id)` cursor, not only
+  its revision. Clients need no change.
 
 ### Patch Changes
 
