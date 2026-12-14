@@ -1679,16 +1679,18 @@ def signal_all(pids: set[int], signum: int) -> None:
 
 
 def end_process_trees(roots: list[int], grace: float) -> None:
-    """SIGTERM every process under the roots, then SIGKILL what outlives the grace."""
+    """SIGTERM every process under the roots, then SIGKILL what outlives the grace.
+
+    A process that appears after the SIGTERM is the cleanup of a step, such as the `docker rm` of a
+    trap, so it gets the whole grace.
+    """
     tree = tree_of(roots, live_parents())
     signal_all(tree, signal.SIGTERM)
-    late = tree_of(list(tree), live_parents()) - tree
-    signal_all(late, signal.SIGTERM)
-    tree |= late
     deadline = time.monotonic() + grace
+    tree = tree_of(list(tree), live_parents())
     while tree and time.monotonic() < deadline:
         time.sleep(CANCEL_POLL_SECONDS)
-        tree &= set(live_parents())
+        tree = tree_of(list(tree), live_parents())
     signal_all(tree, signal.SIGKILL)
 
 

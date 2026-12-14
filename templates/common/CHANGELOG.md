@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+{% if context.quality_strict %}- SIGTERM to a running gate lets each step finish its cleanup. Before, the gate also stopped the `docker rm` that a step ran on the way out, so containers such as the PostgreSQL server of the mutation tests stayed. Copy `scripts/gate.py` and `scripts/gate.test.py`.
+- `scripts/quality-gate.sh --help` prints the usage to stdout and exits 0. Copy the file.
+{% endif %}{% if context.web %}- `web/scripts/image-smoke.sh` removes its containers and image when it is stopped. Copy the file.
+{% endif %}
 ## [0.46.0] - 2026-12-14
 
 {% if context.mcp and (context.auth_clerk or context.auth_workos) %}- `deploy/gitops` sets up MCP for {{ "Clerk" if context.auth_clerk else "WorkOS" }}. In production `mcp.issuer` is a `REPLACE_ME` placeholder for your {{ "Clerk Frontend API URL" if context.auth_clerk else "AuthKit domain" }} instead of the lab realm{% if context.web %}, and testing sets `mcp.jwksUri` to the realm's keys{% endif %}. {% if context.auth_clerk %}`config.overrides.MCP__REQUIRED_SCOPES` is set, because the API does not start without it or `MCP__OAUTH_CLIENT_ID`. {% endif %}Copy these values from both `environment.yaml` files.
