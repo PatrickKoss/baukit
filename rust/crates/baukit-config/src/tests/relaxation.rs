@@ -45,7 +45,11 @@ fn load(
 #[test]
 fn a_true_allow_setting_starts_only_in_local() {
     assert!(load(Environment::Local, |loader| loader).is_ok());
-    for environment in [Environment::Staging, Environment::Production] {
+    for environment in [
+        Environment::Testing,
+        Environment::Staging,
+        Environment::Production,
+    ] {
         let error = load(environment, |loader| loader).expect_err("refused");
         assert!(matches!(error, LoadError::Validation(_)));
         let message = error.to_string();

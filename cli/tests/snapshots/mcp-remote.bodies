@@ -3214,6 +3214,11 @@ fuzz_target!(|data: &[u8]| {
     }
 });
 
+=== 196 backend/image-smoke.env
+SNAPSHOT_APP__AUTH__ISSUER=http://127.0.0.1:8081/realms/snapshot-app
+SNAPSHOT_APP__AUTH__JWKS_URI=http://127.0.0.1:8081/realms/snapshot-app/certs
+SNAPSHOT_APP__AUTH__AUDIENCE=snapshot-app-backend
+
 === 2057 backend/mcp-tools.json
 {
   "tools": {

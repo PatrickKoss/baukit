@@ -3786,6 +3786,12 @@ fuzz_target!(|data: &[u8]| {
     }
 });
 
+=== 247 backend/image-smoke.env
+SNAPSHOT_APP__AUTH__ISSUER=http://127.0.0.1:8081/realms/snapshot-app
+SNAPSHOT_APP__AUTH__JWKS_URI=http://127.0.0.1:8081/realms/snapshot-app/certs
+SNAPSHOT_APP__AUTH__AUDIENCE=snapshot-app-backend
+SNAPSHOT_APP__AUTH__BROWSER_SESSION__ENABLED=false
+
 === 1181 backend/migrations/0001_create_items.sql
 -- Items are a syncable table, see docs/guide/data-and-sync.md in baukit. owner_id is the
 -- UUIDv5 the postgres adapter derives from the owner key; sync_revisions holds each owner's

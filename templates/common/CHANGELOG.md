@@ -5,8 +5,11 @@
 ## [0.47.1] - 2026-12-14
 
 {% if context.backend and context.auth_enabled %}- `backend/tests/postgres_outage.rs` calls a signed-in route while PostgreSQL is stopped and expects the `503` for the whole API. Copy it. It needs `baukit-erasure` 0.47.1, because older ones answered `500` there.
-
-{% endif %}## [0.47.0] - 2026-12-14
+{% endif %}{% if context.backend %}- The notes on settings whose name starts with `allow_` now say that they stop the process in `testing` too, not only in staging and production. The behavior is the one of 0.45.
+{% if context.auth_enabled %}- Breaking: `scripts/backend-image-smoke.sh` no longer sets the `AUTH` settings, because an API that does not know one of them refused to start. They are in `backend/image-smoke.env`, which is yours. Copy the script with its test, and the file. If you have the file already, add the lines. Then delete the settings your API does not have.
+{% endif %}{% endif %}{% if context.mobile %}- `mobile/scripts/back-flow.mjs` and `screens-flow.mjs` share `mobile/scripts/generated-flow.mjs`. Before, the gate step `ts-duplicates` failed in a product that took `back-flow.mjs`. Copy the three files and `back-flow.test.mjs`.
+{% endif %}
+## [0.47.0] - 2026-12-14
 
 - `scripts/repo-lint.sh secret-scan` reads the history of the checked-out commit. Before, a secret on any other local branch or worktree failed the gate. Copy it with `scripts/repo-lint.test.py`.
 {% if context.quality_strict %}- SIGTERM to a running gate lets each step finish its cleanup. Before, the gate also stopped the `docker rm` that a step ran on the way out, so containers such as the PostgreSQL server of the mutation tests stayed. Copy `scripts/gate.py` and `scripts/gate.test.py`.
@@ -125,7 +128,7 @@
 - A profile deletion retries for about 3.8 hours on average instead of 9 minutes, so it survives a credential rotation or a provider outage. Set `max_attempts: 100` in `identity_erasure` in `src/lib.rs`.{% if context.web and (context.auth_clerk or context.auth_workos) %}
 - Run the stack e2e specs with `E2E_ERASURE_STATE=pending`. The provider refuses the placeholder credential, and the erasure now keeps retrying instead of ending `failed`.{% endif %}
 {% endif %}{% if context.backend and context.auth_enabled %}- `backend/tests/support/permissions.rs` says what each caller gets from each operation, and the test `item_routes_deny_other_tenants_and_invalid_tokens` in `backend/tests/conformance.rs` compares it with the running routes. Copy both{% if context.platform %} with `backend/tests/support/organization_hub.rs` and `backend/tests/organization_membership.rs`{% endif %}, then add a row for each operation of yours. An operation without a row fails the test.
-{% endif %}{% if context.backend %}- The process refuses to start in staging and production while a setting whose name starts with `allow_` is true, unless `config_loader` in `backend/crates/<app>-bin/src/config.rs` registers it with `allow_outside_local` and a reason.{% if context.auth_enabled and context.mobile %} Copy the registration of `auth.allow_missing_azp`.{% endif %}
+{% endif %}{% if context.backend %}- The process refuses to start in testing, staging and production while a setting whose name starts with `allow_` is true, unless `config_loader` in `backend/crates/<app>-bin/src/config.rs` registers it with `allow_outside_local` and a reason.{% if context.auth_enabled and context.mobile %} Copy the registration of `auth.allow_missing_azp`.{% endif %}
 - `effective_configuration` in `backend/tests/config_loader.rs` compares the settings of each environment with two snapshots, and `every_setting_loads_from_its_environment_variable` sets each key through its variable. Copy both tests and the `baukit-config` and `insta` dev-dependencies of the `-bin` crate, then create the snapshots once with `INSTA_UPDATE=always` and read them.
 {% endif %}{% if context.backend and context.auth_enabled %}- The variables of `consent.purposes`, `consent.exempt_purposes`{% if context.mcp %}, `consent.global_privacy_control_purposes` and `mcp.required_scopes`{% else %} and `consent.global_privacy_control_purposes`{% endif %} take a JSON list. Before, they failed the load. Copy `backend/crates/<app>-bin/src/config.rs`.
 {% endif %}{% if context.backend and context.auth_enabled %}- `compose.yaml` runs Redis 8.12.2.

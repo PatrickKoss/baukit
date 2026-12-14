@@ -33,7 +33,8 @@ limit.
    `[quality.affected]`. The step runs always and looks at the changed files itself.
 5. Run the image once with `BAUKIT_BASE_REVISION=HEAD sh scripts/quality-gate.sh --step images`. If the
    API needs more settings to start, write them as `NAME=VALUE` lines to `backend/image-smoke.env`. The
-   file is committed, so use placeholders for secrets.
+   file is committed, so use placeholders for secrets. From 0.47.1 the `AUTH` settings of a product with
+   sign-in are in this file too. Delete the ones your API does not have.
 6. Release to testing before you promote. Images from before this change have no label, so a promotion
    of them fails the check.
 

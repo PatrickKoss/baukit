@@ -46,7 +46,7 @@ All notable changes to `baukit-config` are documented here.
 ### Changed
 
 - Breaking: a product setting whose name starts with `allow_` stops the process when it is true in
-  staging or production. Register it with `ConfigLoader::allow_outside_local(path, reason)` where the
+  testing, staging or production. Register it with `ConfigLoader::allow_outside_local(path, reason)` where the
   product needs it there.
 - Breaking: `DatabaseConfig::url` and `listen_url` are `LiveSecret`, so they can reload. Validation
   also refuses a value that is not a URL. See

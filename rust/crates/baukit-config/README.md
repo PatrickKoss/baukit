@@ -101,8 +101,8 @@ Durations in the standard sections deserialize from integer seconds.
 
 ## Settings that relax a check
 
-Name a setting that turns a check off `allow_...`. The loader refuses to start in staging and
-production while such a product setting is true, at any nesting level, and names it in the error:
+Name a setting that turns a check off `allow_...`. The loader refuses to start in every
+environment but `local` while such a product setting is true, at any nesting level, and names it in the error:
 
 ```text
 product.suite.allow_loopback: must not be true outside local, unless `allow_outside_local` gives a reason

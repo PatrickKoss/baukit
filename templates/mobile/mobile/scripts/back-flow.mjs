@@ -1,5 +1,7 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
+
+import { writeOrCheckFlow } from './generated-flow.mjs';
 
 const TABLE = new URL('../.maestro/navigation-back.json', import.meta.url);
 const FLOW = new URL('../.maestro/navigation-back.yaml', import.meta.url);
@@ -71,17 +73,13 @@ ${indent(rows.map(rowSteps).join(''))}`;
 }
 
 async function main(check) {
-  const flow = backFlow(JSON.parse(await readFile(TABLE, 'utf8')));
-  if (!check) {
-    await writeFile(FLOW, flow, 'utf8');
-    return;
-  }
-  const committed = await readFile(FLOW, 'utf8').catch(() => '');
-  if (committed === flow) return;
-  console.error(
-    '.maestro/navigation-back.yaml does not match navigation-back.json. Run `pnpm run back-flow`.',
-  );
-  process.exitCode = 1;
+  await writeOrCheckFlow({
+    file: FLOW,
+    flow: backFlow(JSON.parse(await readFile(TABLE, 'utf8'))),
+    check,
+    stale:
+      '.maestro/navigation-back.yaml does not match navigation-back.json. Run `pnpm run back-flow`.',
+  });
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {

@@ -37,7 +37,7 @@ The [`baukit-test` README](../../rust/crates/baukit-test/README.md) documents al
 
 ### Settings that turn a check off
 
-`ConfigLoader` refuses to start in staging and production while a product setting whose name starts
+`ConfigLoader` refuses to start in every environment but `local`, so also in `testing`, while a product setting whose name starts
 with `allow_` is true, such as `suite.allow_loopback`, `suite.allow_dev_scheme` or
 `platform_hub.allow_local_http`. Outside local it also refuses a URL of PostgreSQL or Redis on
 localhost. `config_loader` in `crates/<product>-bin/src/config.rs` lists the
