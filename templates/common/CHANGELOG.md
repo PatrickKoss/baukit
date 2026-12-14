@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 {% if context.mobile %}- Breaking: a mobile build with `APP_VARIANT` ignores `.env` files and takes only the `EXPO_PUBLIC_*` variables named in `VARIANT_PUBLIC_INPUTS` in `mobile/src/product.ts`, besides the API URL and the lab sign-in. Before, a local address or switch could end up in a published app. Copy the list, the first statement of `mobile/app.config.ts`, the changes of `mobile/metro.config.js` and `mobile/scripts/csp.mjs`, and `mobile/scripts/variant-environment.test.mjs` with its entry in `mobile/package.json`. Add the variables your app reads itself to the list, and pass `BAUKIT_LAB_DOMAIN` and the others in the shell.
+- `mobile/scripts/qa/run-maestro.sh` opens the Android keyboard once on every device before the first flow, and fails when it does not open in 120 seconds. Maestro's text arrived with doubled characters when the keyboard started slowly. Copy it with `android-adb.py` and `test_android.py`.
 
 {% endif %}## [0.46.0] - 2026-12-14
 

@@ -311,6 +311,16 @@ class AndroidQaHookTests(unittest.TestCase):
                 )
                 self.assertNotIn(".maestro/a.yaml gets", result.stderr)
 
+    def test_a_hook_can_open_the_keyboard_another_way(self):
+        result = self.sharded_maestro("""qa_warm_keyboard() { echo "warm $1" >> "$EVENTS"; }\n""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        events = self.events_list()
+        self.assertEqual(
+            [event for event in events if event.startswith("warm")],
+            ["warm emulator-5556", "warm emulator-5558"],
+        )
+        self.assertEqual(self.starts(), [])
+
     def test_more_declared_shards_than_devices_fail_before_running_maestro(self):
         result = self.sharded_maestro(
             "qa_maestro_shards=(.maestro/a.yaml .maestro/b.yaml .maestro/c.yaml)\n"

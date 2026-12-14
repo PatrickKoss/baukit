@@ -519,6 +519,84 @@ class AndroidIdleTests(unittest.TestCase):
                 )
 
 
+class AndroidKeyboardTests(unittest.TestCase):
+    def warm(self, dumps, *, start="Starting: Intent", code=0, timeout=10):
+        clock = FakeClock()
+        commands = []
+        dumps = list(dumps)
+
+        def run(command, **options):
+            commands.append(" ".join(command[4:]))
+            if "start" in command:
+                if start == "timeout":
+                    clock.now += options["timeout"]
+                    raise subprocess.TimeoutExpired(command, options["timeout"])
+                return subprocess.CompletedProcess(command, code, stdout=start, stderr="")
+            if "dumpsys" not in command:
+                return subprocess.CompletedProcess(command, 0, stdout="")
+            dump = dumps.pop(0) if len(dumps) > 1 else dumps[0]
+            return subprocess.CompletedProcess(command, int(dump is None), stdout=dump or "")
+
+        error = io.StringIO()
+        with (
+            patch.object(android_adb, "run_command", side_effect=run),
+            patch.dict(os.environ, {"BAUKIT_QA_POLL_SECONDS": "2"}),
+            contextlib.redirect_stderr(error),
+        ):
+            status = android_adb.warm_keyboard(
+                "adb",
+                "emulator-5556",
+                3,
+                timeout,
+                timing=android_adb.Timing(clock=clock, sleep=clock.sleep),
+            )
+        return status, error.getvalue(), commands
+
+    def test_it_waits_until_the_keyboard_itself_is_shown_and_goes_home(self):
+        requested = "  mInputShown=true\n  mIsInputViewShown=false mStatusIcon=0"
+        shown = "  mInputShown=true\n  mIsInputViewShown=true mStatusIcon=0"
+        status, error, commands = self.warm([None, requested, shown])
+        self.assertEqual((status, error), (0, "qa: keyboard on emulator-5556 opened after 4 s\n"))
+        self.assertEqual(
+            commands,
+            [
+                "am start -a android.settings.APP_SEARCH_SETTINGS",
+                *["dumpsys input_method"] * 3,
+                "input keyevent KEYCODE_HOME",
+            ],
+        )
+
+    def test_a_keyboard_without_its_own_state_counts_by_the_system_server(self):
+        self.assertEqual(self.warm(["  mInputShown=false", "  mInputShown=true"])[0], 0)
+
+    def test_a_keyboard_that_stays_closed_fails_after_the_timeout(self):
+        for dump, state in (
+            ("  mInputShown=false", "mInputShown=false"),
+            ("", "dumpsys input_method names no keyboard state"),
+            (None, "dumpsys input_method failed"),
+        ):
+            with self.subTest(state=state):
+                status, error, commands = self.warm([dump])
+                self.assertEqual(status, 124)
+                self.assertIn(
+                    f"the keyboard did not open on emulator-5556 within 10 s ({state})", error
+                )
+                self.assertEqual(commands[-1], "input keyevent KEYCODE_HOME")
+
+    def test_a_search_that_android_does_not_know_fails_at_once(self):
+        unknown = "Starting: Intent\nError: Activity not started, unable to resolve Intent"
+        status, error, commands = self.warm(["  mInputShown=true"], start=unknown)
+        self.assertEqual(status, 1)
+        self.assertIn("emulator-5556: Error: Activity not started", error)
+        self.assertEqual(len(commands), 1)
+        status, error, _ = self.warm([""], start="", code=7)
+        self.assertEqual(status, 1)
+        self.assertIn("am start ended with 7", error)
+
+    def test_a_slow_start_of_the_search_still_waits_for_the_keyboard(self):
+        self.assertEqual(self.warm(["  mInputShown=true"], start="timeout")[0], 0)
+
+
 class AndroidSettleTests(unittest.TestCase):
     def settle(self, samples, attached=0, timeout=60):
         clock = FakeClock()

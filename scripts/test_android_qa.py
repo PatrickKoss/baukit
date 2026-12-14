@@ -183,6 +183,9 @@ case "$*" in
       anr-after-settle) ! grep -q 'cat /proc/stat' "$EVENTS" || focus="$anr" ;;
     esac
     echo "  mCurrentFocus=$focus" ;;
+  *'dumpsys input_method')
+    if [[ "$FAILURE" == keyboard ]]; then echo '  mIsInputViewShown=false mStatusIcon=0'
+    else echo '  mIsInputViewShown=true mStatusIcon=0'; fi ;;
   *'cat /proc/stat') printf 'cpu  10 0 10 80 0 0 0 0 0 0\ncpu0 10 0 10 80 0 0 0 0 0 0\n' ;;
   *'ip -4 route get 10.0.2.2')
     if [[ "$FAILURE" != wifi ]]; then
@@ -372,6 +375,28 @@ RENDERER
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assert_health_evidence(result)
         self.assertNotIn("maestro", self.events.read_text())
+
+    def test_the_keyboard_opens_on_every_device_before_the_first_flow(self):
+        result = self.sharded('echo maestro >> "$EVENTS"\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        events = self.events.read_text().splitlines()
+        first_flow = events.index("maestro")
+        for serial in ("emulator-5556", "emulator-5558"):
+            search = f"adb -s {serial} shell am start -a android.settings.APP_SEARCH_SETTINGS"
+            home = f"adb -s {serial} shell input keyevent KEYCODE_HOME"
+            self.assertLess(events.index(search), events.index(home))
+            self.assertLess(events.index(home), first_flow)
+
+    def test_a_keyboard_that_never_opens_fails_the_run_before_maestro(self):
+        result = self.sharded(
+            'echo maestro >> "$EVENTS"\n',
+            FAILURE="keyboard",
+            BAUKIT_QA_KEYBOARD_TIMEOUT_SECONDS="0.2",
+        )
+        self.assertEqual(result.returncode, 124, result.stderr)
+        self.assertIn("the keyboard did not open on emulator-5556 within 0.2 s", result.stderr)
+        self.assertNotIn("maestro", self.events.read_text().splitlines())
+        self.assertTrue((self.mobile / "maestro-debug/logcat-emulator-5556.txt").is_file())
 
     def test_first_boot_is_cold_and_saves_a_snapshot_later_boots_load(self):
         self.prepare_start()

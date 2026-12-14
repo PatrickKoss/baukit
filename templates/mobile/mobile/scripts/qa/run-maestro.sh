@@ -17,6 +17,7 @@ qa_maestro_args=()
 qa_maestro_shards=()
 qa_maestro_env() { :; }
 qa_maestro_flows() { :; }
+qa_warm_keyboard() { python3 "$mobile_dir/scripts/qa/android-adb.py" --warm-keyboard "$adb" "$1"; }
 qa_ios_bundle_id="${BAUKIT_QA_IOS_BUNDLE_ID:-dev.baukit.{{ context.app_name }}}"
 qa_app_id="${BAUKIT_QA_APP_ID:-dev.baukit.{{ context.app_crate }}}"
 local_hooks="$mobile_dir/scripts/qa/local.sh"
@@ -181,10 +182,19 @@ finish_run() {
   exit "$status"
 }
 
+warm_keyboards() {
+  local device
+  [[ "$platform" == android ]] || return 0
+  for device in "${devices[@]}"; do
+    qa_warm_keyboard "$device" || fail_device "$device" "$?" || return
+  done
+}
+
 trap finish_run EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 start_device_evidence
+warm_keyboards
 
 detached_since=()
 
