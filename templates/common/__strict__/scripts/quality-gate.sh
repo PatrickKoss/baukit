@@ -6,8 +6,12 @@ cd "$repository_root"
 PYTHONDONTWRITEBYTECODE=1
 export PYTHONDONTWRITEBYTECODE
 
+print_usage() {
+  echo "usage: sh scripts/quality-gate.sh [--affected BASE | --tier full|release] [--only STEP[,STEP...]] [--plan] [--no-cache] [--no-compiler-cache] | --list-steps | --step NAME{% if context.backend %} | --test-postgres{% endif %}"
+}
+
 usage() {
-  echo "usage: sh scripts/quality-gate.sh [--affected BASE | --tier full|release] [--only STEP[,STEP...]] [--plan] [--no-cache] [--no-compiler-cache] | --list-steps | --step NAME{% if context.backend %} | --test-postgres{% endif %}" >&2
+  print_usage >&2
   exit 2
 }
 
@@ -1141,6 +1145,9 @@ uncached_step_note() {
 }
 
 case "${1:-}" in
+  --help | -h)
+    print_usage
+    ;;
   --list-steps)
     list_steps
     ;;
