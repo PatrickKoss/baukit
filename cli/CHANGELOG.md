@@ -5,6 +5,7 @@
 - Breaking: the gate steps `deploy-values` and `deploy-config` fail for an overlay whose HelmRelease installs no `baukit-app` chart, also with `released_by = "external"`. They now follow `spec.chartRef` to the OCIRepository, so they check values that they skipped before without a message.
 - Breaking: `deploy-values` fails when the target of a kustomize patch matches no resource. kustomize ignores such a patch. Delete it or correct its target.
 - The overlays of a new platform product without a web app no longer patch an HTTPRoute that the chart does not render.
+- The gitops README of a platform product says that a patch on the API HTTPRoute matches nothing under a canary.
 
 ## [0.47.1] - 2026-12-14
 

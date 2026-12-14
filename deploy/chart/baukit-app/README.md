@@ -435,9 +435,8 @@ Deployment to zero, and runs each new pod template as the canary. Flagger writes
 `<fullname>-api` from the Canary's `gatewayRefs`, `hosts` and `match`, which the chart fills from
 `route` and the MCP paths, so the chart renders no API route.
 
-Turning `canary.enabled` on for a running release makes Helm delete the chart's route at once, while
-Flagger creates its own only after the primary is ready. The API answers 404 in between. Enable the
-canary with the first install or in a maintenance window.
+On a running release this replaces the live route. Read "Turn the canary on for a running release" and
+"Patches on the API route" first.
 
 If the first revision never gets ready, the Canary stays in `Initializing`. Flagger copied that
 revision's pod template to the primary and does not update the primary before the Canary is
@@ -459,6 +458,40 @@ replica count, 1 when the field is absent, and runs the canary at the primary's 
 (`pkg/canary/deployment_controller.go`). Without `autoscaling.enabled` the primary therefore runs
 one pod and `api.replicas` has no effect; enable autoscaling to run more, and Flagger copies the
 HPA to `<fullname>-api-primary`.
+
+### Turn the canary on for a running release
+
+Helm deletes the chart's route `<fullname>` in the upgrade that sets `canary.enabled`, and Flagger
+writes `<fullname>-api` only after the primary is ready. Without the copy below the API answers 404 in
+between. The chart cannot keep its route for that time. A template sees the live Canary only through
+Helm's `lookup`, which finds nothing in `helm template` and GitOps diffs. A route that stays in the
+release also loses its pods when Flagger scales the chart's Deployment to zero.
+
+Flagger takes over an existing HTTPRoute that has the name it would use. So give the route a copy under
+that name before the upgrade. It leads to the same Service and serves until Flagger points it to the
+primary.
+
+1. Copy the route:
+
+   ```sh
+   kubectl -n <namespace> get httproute <fullname> -o json |
+     jq '{apiVersion, kind, metadata: {name: "<fullname>-api", namespace: .metadata.namespace}, spec}' |
+     kubectl create -f -
+   ```
+
+2. Release `canary.enabled: true`.
+3. Wait for `kubectl -n <namespace> wait canary/<fullname>-api --for=jsonpath='{.status.phase}'=Initialized --timeout=15m`.
+
+Flagger sets no owner on a route it did not create. When you turn the canary off or delete the Canary for
+good, run `kubectl -n <namespace> delete httproute <fullname>-api` too, or the old route keeps sending
+requests to Services that are gone.
+
+### Patches on the API route
+
+A kustomize patch on the HTTPRoute `<fullname>` matches nothing once the canary is on. The chart renders
+no such object any more, Flagger writes `<fullname>-api` from the Canary, and it resets edits to that
+route. The paths a patch added then answer 404. List them in `route.hosts[].paths` before you turn the
+canary on, and delete the patch. `check-deploy-values` fails on a patch whose target matches nothing.
 
 ### Traffic for the analysis
 
