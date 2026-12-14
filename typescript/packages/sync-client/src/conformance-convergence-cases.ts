@@ -76,6 +76,7 @@ function lateAnswerCases<T extends SyncConformanceTypes>(
         inScenario(async ({ clientA, server }) => {
           await adapter.server.seed(server, change('seed-old-page', 'old-page', 10, 'server'));
           const page = await fetchPage(clientA, server);
+          await adapter.local.applyPullPage(clientA, page);
           await adapter.outbox.enqueue(clientA, change('change-old-page', 'old-page', 20, 'local'));
           await push(clientA, server);
 

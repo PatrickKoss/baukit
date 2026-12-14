@@ -20,6 +20,9 @@ For the second case, do one of these:
 - Let the server answer a repeated push with a rejection and its current row when that row is newer than the
   edit. `applySubmittedBatchOutcome` then applies the row.
 
+In 0.46.0 the first case also fails for a server that checks revisions, because the client edits a row it has
+not read. 0.47.0 corrects the case. Change nothing in the server for it.
+
 ## Write traces, optional
 
 `traceSyncConformance(adapter, openSink)` returns an adapter that writes a trace of every case for the model

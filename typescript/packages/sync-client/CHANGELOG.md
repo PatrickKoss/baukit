@@ -13,6 +13,9 @@
 
 ### Patch Changes
 
+- The conformance case `a page pulled before an accepted push does not bring the old row back` lets the client
+  read the row before it edits it. Before, a server that checks revisions failed the case, because it refuses a
+  change to a row the client has not read.
 - The README says what a client does with a row that the server refuses with `remote_too_far_ahead`: settle it
   as a rejection, then reset the clock before it stamps the change again.
 - `SyncScheduler` syncs at once when `stop()` and `start()` happen while a run is active or waits for its
