@@ -334,6 +334,17 @@ export interface operations {
                     "application/json": components["schemas"]["ItemDto"][];
                 };
             };
+            /** @description The URL holds a NUL character. */
+            400: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Authentication required */
             401: {
                 headers: {
@@ -941,6 +952,17 @@ export interface operations {
                     "application/json": components["schemas"]["CurrentUserDto"];
                 };
             };
+            /** @description The URL holds a NUL character. */
+            400: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Authentication required */
             401: {
                 headers: {
@@ -1166,6 +1188,17 @@ export interface operations {
                     "application/json": components["schemas"]["ConsentStateDto"];
                 };
             };
+            /** @description The URL holds a NUL character. */
+            400: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description unauthenticated */
             401: {
                 headers: {
@@ -1256,6 +1289,17 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConsentHistoryDto"];
+                };
+            };
+            /** @description The URL holds a NUL character. */
+            400: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description unauthenticated */
@@ -1621,6 +1665,17 @@ export interface operations {
                 };
                 content: {
                     "application/json": Record<string, never>;
+                };
+            };
+            /** @description The URL holds a NUL character. */
+            400: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Authentication required */

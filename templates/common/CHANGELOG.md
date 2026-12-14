@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+{% if context.backend %}- The API answers `400 validation_failed` to a NUL character in the path, the query or a JSON body, through `baukit_http::refuse_nul()` in `routes` of `backend/crates/{{ context.app_name }}-api/src/lib.rs`. PostgreSQL cannot store the character, so before, a field without its own check failed in the database and answered 503. Copy the layer, the `When::Always, 400` rule in `error_response_rules` and `backend/tests/composed/nul_character.rs` with its line in `mod.rs`, then run `scripts/openapi.sh` and `scripts/openapi-client.sh`. Delete your own layer or extractor for it. A route that judges each change of a batch on its own, such as a sync push, adds `.layer(axum::Extension(NulInJson::Allowed))`.
+{% endif %}
 ## [0.47.1] - 2026-12-14
 
 {% if context.backend and context.auth_enabled %}- `backend/tests/postgres_outage.rs` calls a signed-in route while PostgreSQL is stopped and expects the `503` for the whole API. Copy it. It needs `baukit-erasure` 0.47.1, because older ones answered `500` there.
