@@ -101,7 +101,7 @@ fn each_caller_gets_its_own_edge() -> anyhow::Result<()> {
 fn an_entry_without_callers_is_a_gap_and_not_an_edge() -> anyhow::Result<()> {
     for inventory in [LEDGER.to_owned(), format!("{LEDGER}callers = []\n")] {
         let document = rendered("worker = true\n", &inventory)?;
-        assert!(document.contains("- `[egress.ledger]` in data-inventory.toml has no `callers`"));
+        assert!(document.contains("- `[egress.ledger]` in data-inventory.toml has no `callers`, so this page does not show which process calls Ledger."));
         assert!(called_from(&document, "Ledger").is_empty());
         assert!(!document.contains("| c_ledger"));
         assert!(document.contains("c_ledger[\"Ledger\"]"));
@@ -114,7 +114,7 @@ fn a_caller_the_product_does_not_run_is_a_gap_and_not_an_edge() -> anyhow::Resul
     let inventory = format!("{LEDGER}callers = [\"api\", \"worker\"]\n");
     let document = rendered("", &inventory)?;
     assert!(document.contains(
-        "- `[egress.ledger]` in data-inventory.toml names the caller `worker`, which this product does not run"
+        "- `[egress.ledger]` in data-inventory.toml names the caller `worker`, which this product does not run, so this page leaves out that call to Ledger."
     ));
     assert_eq!(called_from(&document, "Ledger"), ["API"]);
     Ok(())

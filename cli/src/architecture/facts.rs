@@ -284,7 +284,7 @@ fn drawn_callers(
     let recipient = &egress.recipient;
     if egress.callers.is_empty() {
         gaps.push(format!(
-            "`[egress.{name}]` in {DATA_INVENTORY} has no `callers`, so no edge shows which process calls {recipient} for it."
+            "`[egress.{name}]` in {DATA_INVENTORY} has no `callers`, so this page does not show which process calls {recipient}."
         ));
     }
     let (drawn, absent): (BTreeSet<Caller>, BTreeSet<Caller>) = egress
@@ -293,7 +293,7 @@ fn drawn_callers(
         .partition(|caller| runs(components, **caller));
     for caller in absent {
         gaps.push(format!(
-            "`[egress.{name}]` in {DATA_INVENTORY} names the caller `{}`, which this product does not run, so that call to {recipient} has no edge.",
+            "`[egress.{name}]` in {DATA_INVENTORY} names the caller `{}`, which this product does not run, so this page leaves out that call to {recipient}.",
             caller.key()
         ));
     }

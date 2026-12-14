@@ -24,6 +24,11 @@ reasons.
    | `baukit_audit_entries` | `baukit_audit::purges(log, policy)` | after 400 days, privacy entries after 3 years, with `RetentionPolicy::default()` |
    | synced tables with tombstones | `baukit_sync::purge::tombstone_purges(pool, TABLES, retention)` | after `retention`, which the template sets to 90 days |
 
+   Before you purge the tombstones of synced tables, make every client rebuild on a 409 `resync_required`, as
+   [Data and sync](../guide/data-and-sync.md) describes. A device that was offline for longer than the retention
+   gets that answer on every pull and stays stuck without it. Until all installed clients can do it,
+   [keep the tombstones](#keep-a-table).
+
 3. Add your own tables with `Purges::with("table", |now| ...)`. The closure deletes one batch and returns
    `PurgeBatch::of(deleted, limit)`, which says whether another batch may follow.
 4. Remove your own jobs for these tables.
@@ -111,6 +116,7 @@ List a table whose rows stay in `baukit-check.toml`, with the reason:
 ```toml
 [maintenance.unpurged-tables]
 api_tokens = "Support looks up revoked tokens for as long as the account exists."
+notes = "Installed clients before 2.0 cannot rebuild after a purge of tombstones."
 ```
 
 The check fails for an entry without a reason and for one that is no longer needed. The template's

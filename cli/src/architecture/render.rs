@@ -77,7 +77,7 @@ the product uses.\n"
 fn gaps(facts: &Facts, out: &mut String) {
     out.push_str("\n## Gaps\n\n");
     if facts.gaps.is_empty() {
-        out.push_str("None. Every input is present.\n");
+        out.push_str("None. No input of this page is missing.\n");
         return;
     }
     for gap in &facts.gaps {

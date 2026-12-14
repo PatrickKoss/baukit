@@ -45,8 +45,8 @@ impl Rule for Maintenance {
         let unpurged: BTreeMap<&str, String> = expiring_tables(&product.schema)
             .into_iter()
             .filter_map(|(table, purge)| {
-                let call = purge.missing_call(table, &code)?;
-                Some((table, call))
+                let advice = purge.missing_purge(table, &code)?;
+                Some((table, advice))
             })
             .collect();
         Ok(findings(
@@ -170,19 +170,20 @@ enum Purge {
 }
 
 impl Purge {
-    /// What the product has to call, or `None` when it already purges `table`.
-    fn missing_call(&self, table: &str, code: &Purging) -> Option<String> {
+    /// What the product has to do, or `None` when it already purges `table`.
+    fn missing_purge(&self, table: &str, code: &Purging) -> Option<String> {
         if code.own.contains(table) {
             return None;
         }
         match self {
             Self::Crate(shipped) => {
                 let called = shipped.calls.iter().any(|call| code.makes(call));
-                (!called || code.dropped.contains(table)).then(|| format!("`{}`", shipped.purge))
+                (!called || code.dropped.contains(table))
+                    .then(|| format!("add `{}` to the product's purges", shipped.purge))
             }
             Self::Tombstones if code.synced.contains(table) && code.purges_tombstones() => None,
             Self::Tombstones => Some(format!(
-                "`baukit_sync::purge::tombstone_purges` with a `TombstoneTable::new(\"{table}\", ...)`"
+                "first make every client rebuild on a 409 `resync_required`, or a device that was offline for longer than the retention stays stuck (docs/guide/data-and-sync.md in baukit), then add `baukit_sync::purge::tombstone_purges` with a `TombstoneTable::new(\"{table}\", ...)` to the product's purges"
             )),
         }
     }
@@ -288,12 +289,12 @@ fn findings(
     let missing = unpurged
         .iter()
         .filter(|(table, _)| !kept.contains_key(**table))
-        .map(|(table, call)| {
+        .map(|(table, purge)| {
             Finding::error(
                 NAME,
                 migrations,
                 format!(
-                    "creates `{table}`, whose rows expire, and nothing purges it; add {call} to the product's purges, or list the table in [maintenance.unpurged-tables] of {CONFIG_FILE} with a reason"
+                    "creates `{table}`, whose rows expire, and nothing purges it; {purge}, or keep its rows and list the table in [maintenance.unpurged-tables] of {CONFIG_FILE} with a reason"
                 ),
             )
         });
@@ -326,7 +327,7 @@ mod tests {
         let [(name, purge)] = expiring_tables(&schema)
             .try_into()
             .map_err(|_| anyhow::anyhow!("one table"))?;
-        Ok(purge.missing_call(name, &code).is_none())
+        Ok(purge.missing_purge(name, &code).is_none())
     }
 
     #[test]
