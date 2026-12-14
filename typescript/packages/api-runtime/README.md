@@ -118,7 +118,7 @@ Retries use exponential backoff with full jitter, capped by `maxDelayMs`. The sa
 | ------------------------------------------ | --------------------------- | -------------------------------------------- |
 | `GET`, `HEAD` + network error              | Retry                       | `maxRetries`, delays, or disable             |
 | `GET`, `HEAD` + 502/503/504                | Retry                       | `maxRetries`, delays, or disable             |
-| `GET`, `HEAD` + 429/503 with `Retry-After` | Retry after the given delay | `maxRetryAfterMs` (default 30 s)             |
+| `GET`, `HEAD` + 429/503 with `Retry-After` | Retry after the given delay | No retry above `maxRetryAfterMs` (30 s)      |
 | `GET`, `HEAD` + timeout                    | Retry                       | `requestTimeoutMs`                           |
 | `OPTIONS`, `PUT`, `DELETE`                 | No retry                    | May be explicitly opted in through `methods` |
 | Keyed `POST`, `PATCH`                      | No retry                    | May be explicitly opted in through `methods` |
@@ -137,12 +137,13 @@ the caller's `AbortSignal`: a timeout rejects with a `NetworkError` whose `abort
 message is `API request timed out`, so it is retried like any network error.
 
 The runtime keeps a cooldown per origin and per route. A `429` or `503` with `Retry-After` blocks the
-route that answered, as method and path without the query, for that delay (clamped to
-`maxRetryAfterMs`). Other routes keep working. A `503` that also has the header
+route that answered, as method and path without the query, for that delay, at most
+`maxRetryAfterHoldMs` (3,600,000 ms). `maxRetryAfterMs` limits only how long one request waits: with a
+longer `Retry-After` it fails at once instead of asking before the server's time. Other routes keep working. A `503` that also has the header
 `x-baukit-unavailable-scope` (`UNAVAILABLE_SCOPE_HEADER`) applies to the whole service and blocks the
 origin. `baukit-http` sends it for `ApiError::service_wide`. Five consecutive network failures or
 timeouts block the origin for 30,000 ms minus up to 20% random jitter. Each further run of failures without a response in between
-doubles that time, capped at `maxCooldownMs` (300,000 ms), which also caps `Retry-After` holds. Any
+doubles that time, capped at `maxCooldownMs` (300,000 ms). Any
 HTTP response resets the failure count and the doubling, and caller aborts do not count. The open time
 and the backoff match the shared vectors in `fixtures/resilience`. A blocked
 call rejects with `ApiUnavailableError` and its `retryAt` (epoch milliseconds) without sending a
@@ -157,6 +158,7 @@ createApiFetch({
     networkFailureThreshold: 5,
     networkFailureCooldownMs: 30_000,
     maxCooldownMs: 300_000,
+    maxRetryAfterHoldMs: 3_600_000,
     jitterPercent: 20,
   },
   now: Date.now,
