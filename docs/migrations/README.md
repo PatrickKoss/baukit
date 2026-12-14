@@ -9,6 +9,10 @@ Do the steps in this order. [Upgrade a product](../guide/upgrading.md) explains 
 render the fresh copy that the steps name. "Strict" means a product with `profile = "strict"` in `baukit.toml`.
 Steps 37 to 40 are for platform operators.
 
+Finish step 31 in every tenant before the operator applies the policy of step 38. Nothing else ties a product
+to the platform of the same release, so either can go first.
+[Roll out the upgrade](../guide/upgrading.md#roll-out-the-upgrade) has the order on the cluster.
+
 ### Pins and generated files
 
 1. Install the 0.46 CLI and run `baukit generate release-age-excludes`. It prints the excludes of its own
@@ -43,10 +47,12 @@ Steps 37 to 40 are for platform operators.
     `platform-purge` binary is now `purge`, and a product without a worker enables `maintenance` in the chart.
     `baukit check` fails for an expiring table without a purge. See
     [maintenance-purges.md](maintenance-purges.md).
-11. `baukit check security` requires a call of `assert_subject_erased` in a product with sign-in. Copy
-    `backend/tests/subject_erasure.rs`, add it to the tests of the `-bin` crate and seed your own tables.
+11. `baukit check security` requires a call of `assert_subject_erased` in a product with sign-in and a
+    `data-inventory.toml`. Copy `backend/tests/subject_erasure.rs`, add it to the tests of the `-bin` crate and
+    seed your own tables. See [security-check-rules.md](security-check-rules.md#add-the-access-probes).
 12. `replay::ReplaySetup::clock` is a `ReplayClock`. Build the captured app with `CapturedClock(SystemClock)`,
-    and a replay answers with the recorded timestamps. Code that names the old type `SimClock` changes.
+    and a replay answers with the recorded timestamps. Code that names the old type `SimClock` changes,
+    and code that builds a `CassetteHeader` adds the field `clock`.
     Cassettes recorded before still load and keep their old limit. See [record and replay](../guide/replay.md).
 13. Copy `assert_finalized` from `backend/tests/composed/support.rs` and its call in `layer_coverage.rs`. The
     test fails on a route that the composition root merges after `finalize`, because such a route has no request
@@ -78,10 +84,11 @@ Steps 37 to 40 are for platform operators.
     state of the flow still changes at once.
 19. Adopt the settings page with a color mode and two accent colors. The web app follows the dark mode of the
     system, the mobile preference `theme` is now `mode`, and sign out is the last entry of the profile menu. See
-    [settings-contract.md](settings-contract.md).
+    [settings-contract.md](settings-contract.md). Code or a test that builds an `AccountConsentSnapshot` of
+    `@baukit/api-runtime` itself adds the new field `loading`, `false` once the choice is known.
 20. Back in the browser stays in the app, tabs keep their history, and three lint rules check it.
     `browserNavigation()` takes a window with `navigation` instead of `history.length`. See
-    [back-navigation.md](back-navigation.md).
+    [back-navigation.md](back-navigation.md). The mobile part needs `expo-router` 57.0.31 or a later 57.0 patch.
 21. Run the conformance suite of `@baukit/sync-client`. It has two new cases that a product's adapter can fail.
     See [sync-conformance-cases.md](sync-conformance-cases.md).
 22. Fix the findings of `baukit/no-text-instant-order`. It fails on `<`, `>` and `localeCompare` between two
@@ -140,6 +147,8 @@ Steps 37 to 40 are for platform operators.
     [gate-remote-steps.md](gate-remote-steps.md).
 
 ### Platform operators
+
+Make the changes of steps 37 to 40 in your overlay before you move the platform to 0.46, or in the same commit.
 
 37. Read the upgrade notes under the release in the
     [platform changelog](../../deploy/platform/CHANGELOG.md). They cover overlays that replace

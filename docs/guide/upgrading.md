@@ -316,6 +316,24 @@ BAUKIT_BASE_REVISION=<pre-upgrade-commit> sh scripts/quality-gate.sh
 
 The guard then fails if the upgrade rewrote an applied migration instead of adding one.
 
+## Roll out the upgrade
+
+The platform and the products upgrade on their own. Look in the [migration guides](../migrations/README.md) of
+the release for a step that has to happen on one side first. Then roll out the product:
+
+1. Merge the upgrade as one change. Both overlays share `deploy/gitops/base`, so Flux applies the new chart and
+   the values in `base` to testing and production at once, while both still run the old images. Put a value that
+   needs the new image, such as a process that the old image does not have, into the overlay of an environment
+   after that environment runs the new image.
+2. Let `release.yml` pin the new images in testing. The chart runs the `migrate` image as a Job before it changes
+   the pods, so new tables, triggers and grants are there when the new code starts. The old pods still run during
+   the Job, so a migration may not remove what they read.
+3. Run the cleanup statements of the migration guides, such as deleting a queued job without a handler, after the
+   last old pod has stopped. An old worker can queue the job again.
+4. Check testing, then run `promote.yml`. Do step 3 again in production.
+
+A product released by another repository follows the same order there.
+
 ## Reference
 
 - `templates/common/CHANGELOG.md`
