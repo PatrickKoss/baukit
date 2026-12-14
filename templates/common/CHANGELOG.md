@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 {% if context.backend %}- nextest ends a backend test after 15 minutes and reports it as a timeout. Before, a test that hung held the gate forever. The slowest test measured in a full gate took 78 seconds, and an image pull on a cold host may take 10 minutes. Copy `[profile.default]` from `backend/.config/nextest.toml`.
+{% endif %}{% if context.mobile %}- `mobile/src/navigation-shell.test.tsx` no longer loads the real `expo-router` inside its first test. That took 4.5 of Jest's 5 seconds and failed on a busy runner. Copy the file. If your own tests call `jest.requireActual` for a large package in `beforeEach` or in a test, move it into the `jest.mock` factory or a stub.
 {% endif %}
 ## [0.47.1] - 2026-12-14
 
