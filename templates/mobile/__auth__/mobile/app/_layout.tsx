@@ -43,6 +43,7 @@ function AuthGate() {
     >
       <AppNavigator
         signedIn={signedIn}
+        authReady={auth.ready}
         sessionExpiredReason={auth.sessionExpiredReason}
         profileId={profile?.id}
         profileError={error}
@@ -54,19 +55,21 @@ function AuthGate() {
 
 function AppNavigator({
   signedIn,
+  authReady,
   sessionExpiredReason,
   profileId,
   profileError,
   onRetryProfile,
 }: {
   readonly signedIn: boolean;
+  readonly authReady: boolean;
   readonly sessionExpiredReason: SessionExpiredReason | undefined;
   readonly profileId: string | undefined;
   readonly profileError: Error | undefined;
   readonly onRetryProfile: () => void;
 }) {
   const { theme } = useTheme();
-  useSignInReturn(signedIn);
+  useSignInReturn(signedIn, authReady);
   useWebHistorySnapshot();
   const screenOptions = {
     contentStyle: { backgroundColor: theme.color.background },
