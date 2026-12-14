@@ -198,7 +198,7 @@ three parameters against it:
 |---|---|---|---|
 | `checkpoint_timeout` | `5min` | `30min` | A page that changes all the time is logged in full twice an hour instead of twelve times |
 | `max_wal_size` | `1GB` | `2GB` | With `checkpoint_completion_target` 0.9 a checkpoint starts after about 1 GiB of WAL, so the timeout decides up to 2 GiB per hour |
-| `wal_compression` | `off` | `zstd` | Shrinks the full page images in `pg_wal`, on the way to a standby and in the archive |
+| `wal_compression` | `off` | `zstd` | Shrinks the full page images in `pg_wal` and on the way to a standby |
 
 The price is crash recovery. PostgreSQL replays the WAL since the last checkpoint, at most about 1 GiB
 here instead of half of that, and decompresses the images. A failover to a standby does not wait for it.
@@ -214,6 +214,19 @@ catalog's image, over an idle phase, a light write load and a crash recovery. It
 ```bash
 python3 scripts/measure-postgres-wal.py
 ```
+
+One run on a workstation, with 5 `pgbench` transactions per second as the light load, gave per hour:
+
+| Phase | Settings | WAL | Archive |
+|---|---|---|---|
+| idle, 30 minutes | PostgreSQL defaults | 0.8 MiB | 0.3 MiB |
+| idle, 30 minutes | `cluster.yaml` | 0.4 MiB | 0.3 MiB |
+| light writes, 60 minutes | PostgreSQL defaults | 173 MiB | 19 MiB |
+| light writes, 60 minutes | `cluster.yaml` without `wal_compression` | 109 MiB | 11 MiB |
+| light writes, 60 minutes | `cluster.yaml` | 19 MiB | 11 MiB |
+
+`wal_compression` shrinks `pg_wal` and the stream to a standby. It saves nothing in the bucket, because
+the archive is compressed anyway. The longer checkpoint interval is what saves there.
 
 `BaukitCnpgWalRateHigh` fires when an instance writes more than 512 MiB of WAL per hour over 6 hours.
 
