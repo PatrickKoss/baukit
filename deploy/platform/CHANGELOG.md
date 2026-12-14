@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- The admission suite fails when the API server's answer names another policy than the one of the case, and `validate.sh` checks offline that each deny manifest breaks one policy only.
+
 ## [0.47.1] - 2026-12-14
 
 ## [0.47.0] - 2026-12-14
