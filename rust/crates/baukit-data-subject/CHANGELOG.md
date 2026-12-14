@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-14
+
 ## [0.46.0] - 2026-12-14
 
 - A failed query logs the database error as `data subject storage failed` at `warn`, and a failed job query as `data subject job storage failed`. The cause was dropped before. The text has the SQLSTATE and the constraint, never a value of a row.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.47.0
+
 - Fix: `ClerkNativeClient` drops a token that arrives after a sign-out, an erasure or a new sign-in. Before, the
   late token brought the session back. `accessToken` returns `undefined` to the caller that waited for it.
 - Fix: `NativeOidcClient` stays signed out when `clearSession` runs while the stored session loads.
@@ -17,6 +19,16 @@
   push call it from `subscribeSessionExpired` and at each start that finds no session.
 - `PushRegistration.unregister` keeps the stored token when its request fails, so `signOff` removes the device
   after an offline sign-out. Before, it forgot the token and the old account's notifications kept coming.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.47.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.47.0
+  - @baukit/type-guards@0.47.0
 
 ## 0.46.0
 

@@ -4,6 +4,8 @@ All notable changes to `baukit-jobs` are documented here.
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-14
+
 - Fix: a recurring chain goes on after a worker dies on the last attempt of a slot, or after the next slot could not be stored. Every `WorkerConfig::queue_sample_interval` the runner checks each job passed to `with_recurring` and enqueues the next slot when no row of the type is pending or running. No restart is needed, and the current slot never runs a second time. Products change nothing. A handler that used to end a registered chain by not enqueuing the next slot must stop registering the job instead.
 - Fix: cancelling a slot of a recurring job skips that one run. The chain goes on with the next slot without a restart, and `RecurringJob::enqueue_initial` steps over a cancelled slot as it does over a failed one.
 

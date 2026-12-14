@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.47.0
+
 ### Minor Changes
 
 - `checkPassCursor` and `pagePassHorizon` take a `CursorPosition` as well as a number. With
@@ -16,6 +18,15 @@
 - `SyncScheduler` syncs at once when `stop()` and `start()` happen while a run is active or waits for its
   retry. Before, the `start()` joined the old run, and when that run failed nothing synced until the next
   trigger. A run that ends after `stop()` no longer schedules a retry.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.47.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.47.0
 
 ## 0.46.0
 

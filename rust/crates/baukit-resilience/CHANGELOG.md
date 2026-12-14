@@ -4,6 +4,8 @@ All notable changes to `baukit-resilience` are documented here.
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-14
+
 ## [0.46.0] - 2026-12-14
 
 ## [0.45.0] - 2026-12-13

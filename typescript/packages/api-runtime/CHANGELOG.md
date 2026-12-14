@@ -2,8 +2,20 @@
 
 ## [Unreleased]
 
+## 0.47.0
+
 - Breaking: a `503` with `Retry-After` blocks only the method and path that answered, as a `429` does. It blocks the origin only with the header `x-baukit-unavailable-scope`, which `baukit-http` 0.47 sends when every route is down. Before, one optional read that answered `503` made every other call fail with `ApiUnavailableError`, and its retries extended that. `ApiUnavailableError.scope` is `origin` or `route`. An app that shows an outage banner opens it only for `origin`: copy `src/api-availability.ts` from the template.
 - `@baukit/api-runtime/build-variant` has `isolateVariantEnvironment` and `variantCacheVersion`. A build with `APP_VARIANT` that calls the first one ignores `.env` files and inherited `EXPO_PUBLIC_*` variables that are no input of the variant. The second one names the Metro cache of the build, because Metro reuses files with the public values of an earlier build in them. Call both in your `app.config.ts` and `metro.config.js` as the template does. A bump alone changes nothing.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.47.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.47.0
+  - @baukit/type-guards@0.47.0
 
 ## 0.46.0
 

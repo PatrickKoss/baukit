@@ -1847,27 +1847,27 @@ publish = false
 axum = "0.8.9"
 jiff = { version = "1.0.0", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
-baukit-core = "0.46.0"
-baukit-config = "0.46.0"
-baukit-egress = "0.46.0"
-baukit-flags = "0.46.0"
-baukit-http = "0.46.0"
-baukit-openapi = "0.46.0"
-baukit-ops = "0.46.0"
-baukit-ratelimit = "0.46.0"
-baukit-runtime = "0.46.0"
-baukit-sim = "0.46.0"
-baukit-sync = "0.46.0"
-baukit-telemetry = "0.46.0"
-baukit-test = "0.46.0"
-baukit-trace = "0.46.0"
-baukit-audit = "0.46.0"
-baukit-auth = "0.46.0"
-baukit-credential-vault = "0.46.0"
-baukit-data-subject = "0.46.0"
-baukit-erasure = "0.46.0"
-baukit-jobs = "0.46.0"
-baukit-mcp = "0.46.0"
+baukit-core = "0.47.0"
+baukit-config = "0.47.0"
+baukit-egress = "0.47.0"
+baukit-flags = "0.47.0"
+baukit-http = "0.47.0"
+baukit-openapi = "0.47.0"
+baukit-ops = "0.47.0"
+baukit-ratelimit = "0.47.0"
+baukit-runtime = "0.47.0"
+baukit-sim = "0.47.0"
+baukit-sync = "0.47.0"
+baukit-telemetry = "0.47.0"
+baukit-test = "0.47.0"
+baukit-trace = "0.47.0"
+baukit-audit = "0.47.0"
+baukit-auth = "0.47.0"
+baukit-credential-vault = "0.47.0"
+baukit-data-subject = "0.47.0"
+baukit-erasure = "0.47.0"
+baukit-jobs = "0.47.0"
+baukit-mcp = "0.47.0"
 url = "2.5.8"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -1984,7 +1984,7 @@ RUN --mount=type=cache,id=snapshot-app-cargo-registry,target=/usr/local/cargo/re
 FROM ${RUNTIME_IMAGE} AS api
 WORKDIR /app
 COPY --from=builder /out/api /app/api
-LABEL dev.baukit.version="0.46.0"
+LABEL dev.baukit.version="0.47.0"
 ENTRYPOINT ["/app/api"]
 
 FROM ${RUNTIME_IMAGE} AS migrate
@@ -1993,7 +1993,7 @@ COPY --from=builder /out/migrate /app/migrate
 # Preserve the migrator's compile-time crate and migrations paths.
 COPY --from=builder /workspace/migrations /workspace/migrations
 COPY --from=builder /workspace/crates/snapshot-app-bin/Cargo.toml /workspace/crates/snapshot-app-bin/Cargo.toml
-LABEL dev.baukit.version="0.46.0"
+LABEL dev.baukit.version="0.47.0"
 ENTRYPOINT ["/app/migrate"]
 
 === 918 backend/clippy.toml
@@ -5689,7 +5689,7 @@ runbooks = "docs/runbooks"
 
 === 802 baukit.toml
 schema_version = 1
-template_version = "0.46.0"
+template_version = "0.47.0"
 
 [app]
 name = "snapshot-app"
@@ -5715,7 +5715,7 @@ auth = "oidc"
 
 [dependencies.baukit]
 source = "registry"
-version = "0.46.0"
+version = "0.47.0"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -5782,7 +5782,7 @@ spec:
   timeout: 2m
   url: https://github.com/PatrickKoss/baukit.git
   ref:
-    tag: v0.46.0
+    tag: v0.47.0
   ignore: |
     /*
     !/deploy/chart/baukit-app/
@@ -6372,11 +6372,11 @@ needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, wit
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.46.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.46.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
-- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.46.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
-- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.46.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.46.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.47.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.47.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
+- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.47.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
+- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.47.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.47.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1079 docs/adr/0001-backend-boundaries.md
 # ADR 0001: Enforce hexagonal backend boundaries with Cargo crates
@@ -6734,7 +6734,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.46.0 --depth 1 \
+git clone --branch v0.47.0 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -6814,7 +6814,7 @@ whole reason the gate exists.
 
 This product's MCP crate lives in the backend. The generated template starts
 with MCP disabled, and the backend mounts `/mcp` when `mcp.enabled` is true.
-Baukit's [MCP guide](https://github.com/PatrickKoss/baukit/blob/v0.46.0/docs/guide/mcp.md) covers the configuration keys, the Helm `mcp` values,
+Baukit's [MCP guide](https://github.com/PatrickKoss/baukit/blob/v0.47.0/docs/guide/mcp.md) covers the configuration keys, the Helm `mcp` values,
 the OAuth flow, client setup, personal access tokens and authentication
 policies. This page covers the steps inside this product.
 
@@ -7474,7 +7474,7 @@ if __name__ == "__main__":
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-version=v0.46.0
+version=v0.47.0
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/baukit
 
 require_commit() {

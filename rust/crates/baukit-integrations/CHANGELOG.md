@@ -4,6 +4,8 @@ All notable changes to `baukit-integrations` are documented here.
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-14
+
 ## [0.46.0] - 2026-12-14
 
 - `oauth_state::postgres::purges` lists the purges of `oauth_states` and `oauth_states_used` for the maintenance run.

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-14
+
 - New alerts for the daily maintenance run. `BaukitMaintenanceStale` and `BaukitMaintenanceCronJobStale` fire when no run succeeded for about two days, `BaukitMaintenancePurgeFailed` and `BaukitMaintenanceCronJobFailed` when a purge failed and no retry succeeded. The CronJob alerts read kube-state-metrics, and the service dashboard shows the last success. Upgrade note: a kube-state-metrics of your own must export `cronjobs` and be scraped with `honorLabels: true`.
 - The monthly PostgreSQL restore test restores `postgres-cluster` once and then reads every database on it completely, not only a row in `product`. It pushes `baukit_restore_test_database_last_success_timestamp_seconds{database}` per proven database, and the cluster-wide metric only when all are proven. The new alert `BaukitPostgresDatabaseRestoreUnproven` fires when a CNPG `Database` older than 35 days has no proof from the last 35 days. It reads `baukit_cnpg_database_created_timestamp_seconds`, which kube-state-metrics exports through `customResourceState`. Upgrade note: an overlay that replaces `customResourceState` or `rbac.extraRules` of kube-state-metrics must add the `Database` entry and the resource `databases`, or the alert never fires. A database name may hold letters, digits, `_`, `.` and `-`.
 - The restore test deletes its scratch cluster also when its pod was killed: the cluster belongs to the pod, a killed pod gets one second attempt, and each run first deletes a leftover. The job fails before the backup when the node lacks the free disk and logs both numbers. The scratch volume has the size of the one of `postgres-cluster` instead of a fixed 10 GiB.

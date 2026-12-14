@@ -4,6 +4,8 @@ All notable changes to `baukit-config` are documented here.
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-14
+
 ## [0.46.0] - 2026-12-14
 
 - Breaking for code that builds a `BaukitConfig` literal: it has `unknown_keys`, which names the environment

@@ -4,6 +4,8 @@ All notable changes to `baukit-sync` are documented here.
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-14
+
 - **Breaking:** a push request holds its timestamp as `hlc::ClientTimestamp`. `ClientTimestamp::accept` refuses one
   too far ahead of the server clock and is the only way from it to `hlc::HlcTimestamp`, the type that orders,
   binds to a `BIGINT` column and serializes. `validate_client_timestamp`, `decode` and `compare` are gone, and

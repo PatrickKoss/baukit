@@ -4,6 +4,8 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-14
+
 ### Security
 
 - `ClerkVerifier` refuses every token with a `client_id` claim with `WrongTokenType`, with or without `azp`. Before, a Clerk OAuth access token without `azp` counted as a full session when `allow_missing_authorized_party()` was set, whatever its `scope`. A product that sends OAuth access tokens to its API verifies them with `ClerkOAuthVerifier` or `ClerkMcpVerifier`. A product whose Clerk session token template adds a `client_id` claim must rename that claim.

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-14
+
 - `SUITE_SECRET_RING` is the name of the key ring of the suite secrets, `suite`. A product whose rows already name another ring keeps its name.
 - Fixed: the cleanup no longer deletes a link as unused when the product withheld its events, so `replay` still works after the account consents. The link stays until 365 days after its last withheld event, which is as far back as `replay` goes. `withhold_delivery` writes the time to the new column `suite_links.last_withheld_at`. Products must copy `013_suite_link_withheld.sql` (`SUITE_LINK_WITHHELD_MIGRATION_SQL`) and apply it before they deploy the new store code. See `docs/migrations/withheld-suite-links.md`.
 

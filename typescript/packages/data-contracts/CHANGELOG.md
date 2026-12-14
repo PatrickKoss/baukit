@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.47.0
+
 ### Minor Changes
 
 - `ScopedPersistenceLifecycle` lists and deletes the data of signed-out accounts with
@@ -27,6 +29,15 @@
   registry goes into unused items, and one small write switches to it. It reads the items of 0.46. An older
   app version can't read the new items, so a downgrade blocks local data. Tests that look at the raw items
   find them at `<key>.a.<n>` or `<key>.b.<n>`.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.47.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.47.0
 
 ## 0.46.0
 
