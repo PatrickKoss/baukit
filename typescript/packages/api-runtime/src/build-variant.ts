@@ -1,3 +1,9 @@
+export {
+  isolateVariantEnvironment,
+  variantCacheVersion,
+  type VariantEnvironmentOptions,
+} from './variant-environment.js';
+
 export const DEFAULT_VERSION_CODE = 1;
 const MAX_VERSION_CODE = 2_100_000_000;
 const VARIANTS = ['dev', 'lab'] as const;

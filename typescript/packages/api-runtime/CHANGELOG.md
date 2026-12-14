@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `@baukit/api-runtime/build-variant` has `isolateVariantEnvironment` and `variantCacheVersion`. A build with `APP_VARIANT` that calls the first one ignores `.env` files and inherited `EXPO_PUBLIC_*` variables that are no input of the variant. The second one names the Metro cache of the build, because Metro reuses files with the public values of an earlier build in them. Call both in your `app.config.ts` and `metro.config.js` as the template does. A bump alone changes nothing.
+
 ## 0.46.0
 
 - Breaking for code that builds an `AccountConsentSnapshot` itself: it has `loading`, which is true until the first read of a signed-in account's choice ends. Before, a page could not tell an unread choice from one nobody made.

@@ -19,6 +19,7 @@ DEFAULT_IDLE_TIMEOUT = 180
 DEFAULT_SETTLE_TIMEOUT = 600
 DEFAULT_STOP_TIMEOUT = 120
 DEFAULT_WIFI_TIMEOUT = 90
+DEFAULT_KEYBOARD_TIMEOUT = 120
 DEFAULT_LOAD_WAIT_TIMEOUT = 600
 DEFAULT_MAX_LOAD_PER_CORE = 2.0
 LOAD_POLL_INTERVAL = 15
@@ -44,6 +45,7 @@ MAESTRO_LISTING = (
 SYSTEMUI = "com.android.systemui"
 ANR_DIALOG = "Not Responding"
 CLOSE_SYSTEM_DIALOGS = "android.intent.action.CLOSE_SYSTEM_DIALOGS"
+SETTINGS_SEARCH = "android.settings.APP_SEARCH_SETTINGS"
 CRITICAL_PACKAGES = {
     SYSTEMUI,
     "com.android.inputmethod.latin",
@@ -209,6 +211,70 @@ def wait_for_idle(
     print("qa: systemui did not settle before the idle deadline", file=sys.stderr)
     print(f"qa: last idle probe: {probe.describe()}", file=sys.stderr)
     return 124
+
+
+def dump_field(dump: str, name: str) -> str | None:
+    match = re.search(rf"\b{name}=(\S+)", dump)
+    return match.group(1) if match else None
+
+
+def keyboard_state(dump: str) -> tuple[bool, str]:
+    """The keyboard's own field decides; the system server sets mInputShown before it draws."""
+    for name in ("mIsInputViewShown", "mInputShown"):
+        value = dump_field(dump, name)
+        if value is not None:
+            return value == "true", f"{name}={value}"
+    return False, "dumpsys input_method names no keyboard state"
+
+
+def open_settings_search(adb: str, serial: str, timeout: float) -> str | None:
+    """Returns why the search did not open. A start that runs into the timeout may still open it."""
+    command = [adb, "-s", serial, "shell", "am", "start", "-a", SETTINGS_SEARCH]
+    try:
+        result = run_command(command, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return None
+    output = f"{result.stdout}\n{result.stderr}"
+    error = next((line.strip() for line in output.splitlines() if line.startswith("Error")), None)
+    return error or (f"am start ended with {result.returncode}" if result.returncode else None)
+
+
+def warm_keyboard(
+    adb: str,
+    serial: str,
+    probe_timeout: float,
+    keyboard_timeout: float,
+    *,
+    timing: Timing = SYSTEM_TIMING,
+) -> int:
+    """Opens the keyboard once, so its first start does not hit Android's 2.5 s limit per key."""
+    started = timing.clock()
+    deadline = started + keyboard_timeout
+    failure = open_settings_search(adb, serial, probe_timeout)
+    if failure is not None:
+        print(f"qa: could not open the settings search on {serial}: {failure}", file=sys.stderr)
+        return 1
+    shown, state = False, "never probed"
+    while not shown and (remaining := deadline - timing.clock()) > 0:
+        timeout = min(probe_timeout, remaining)
+        dump = shell(adb, serial, timeout, "dumpsys", "input_method")
+        shown, state = (
+            (False, "dumpsys input_method failed") if dump is None else keyboard_state(dump)
+        )
+        if not shown:
+            timing.sleep(min(poll_interval(), max(0, deadline - timing.clock())))
+    shell(adb, serial, probe_timeout, "input", "keyevent", "KEYCODE_HOME")
+    if not shown:
+        print(
+            f"qa: the keyboard did not open on {serial} within {keyboard_timeout:g} s ({state});"
+            " Maestro's text would arrive with doubled characters",
+            file=sys.stderr,
+        )
+        return 124
+    print(
+        f"qa: keyboard on {serial} opened after {timing.clock() - started:.0f} s", file=sys.stderr
+    )
+    return 0
 
 
 def cpu_counters(stat: str) -> tuple[int, int, int] | None:
@@ -849,6 +915,12 @@ MODES = dict(
             "BAUKIT_QA_WIFI_TIMEOUT_SECONDS",
             DEFAULT_WIFI_TIMEOUT,
             wait_for_wifi_route,
+        ),
+        timed_mode(
+            "--warm-keyboard",
+            "BAUKIT_QA_KEYBOARD_TIMEOUT_SECONDS",
+            DEFAULT_KEYBOARD_TIMEOUT,
+            warm_keyboard,
         ),
         ("--attached", attached_mode),
         ("--await-devices", await_devices_mode),
