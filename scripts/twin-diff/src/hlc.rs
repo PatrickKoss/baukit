@@ -3,8 +3,8 @@
 //! Fixtures use the trace format of `fixtures/sync/hlc-generated-v1.json`.
 
 use baukit_sync::hlc::{
-    COUNTERS_PER_MILLISECOND, DEFAULT_MAX_DRIFT_MS, HlcError, HlcStep, MAX_ENCODED_TIMESTAMP,
-    encode, now_step, observe_step,
+    COUNTERS_PER_MILLISECOND, DEFAULT_MAX_DRIFT_MS, HlcStep, MAX_ENCODED_TIMESTAMP, encode,
+    now_step, observe_step,
 };
 use baukit_test::DifferentialRng;
 use serde_json::{Value, json};
@@ -55,19 +55,6 @@ pub struct Trace {
 /// The HLC twin.
 pub struct Hlc;
 
-const fn code(error: HlcError) -> &'static str {
-    match error {
-        HlcError::InvalidComponent => "invalid_component",
-        HlcError::InvalidTimestamp => "invalid_timestamp",
-        HlcError::ExceedsSafeInteger => "exceeds_safe_integer",
-        HlcError::InvalidPhysicalClock => "invalid_physical_clock",
-        HlcError::EmptyDeviceId => "empty_device_id",
-        HlcError::RemoteTooFarAhead => "remote_too_far_ahead",
-        HlcError::InvalidMaxDrift => "invalid_max_drift",
-        _ => "unknown",
-    }
-}
-
 fn outcomes(trace: &Trace) -> Vec<Value> {
     let mut state = trace.start;
     trace
@@ -85,7 +72,7 @@ fn outcomes(trace: &Trace) -> Vec<Value> {
                     state = next;
                     json!({ "state": [next.0, next.1], "timestamp": timestamp })
                 }
-                Err(error) => json!({ "error": code(error) }),
+                Err(error) => json!({ "error": error.code() }),
             }
         })
         .collect()

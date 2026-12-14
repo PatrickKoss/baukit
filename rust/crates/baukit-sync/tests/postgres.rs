@@ -1,9 +1,12 @@
 #![cfg(test)]
 use std::{error::Error, path::PathBuf, sync::Arc};
 
+use baukit_sync::hlc::{ClientTimestamp, DEFAULT_MAX_DRIFT_MS, HlcTimestamp, encode};
 use sqlx::PgPool;
 use tokio::sync::Barrier;
 use uuid::Uuid;
+
+const SERVER_NOW_MS: i64 = 1_700_000_000_000;
 
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
@@ -382,6 +385,29 @@ async fn a_stamped_row_pulls_back_in_revision_order() -> Result<(), Box<dyn Erro
         since_revision_2[1].1.is_some(),
         "a deletion pulls as a tombstone, not as a missing row"
     );
+
+    pool.close().await;
+    drop(fixture);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn accepted_timestamps_round_trip_through_a_bigint_column() -> Result<(), Box<dyn Error>> {
+    let (fixture, pool) = fixture().await?;
+    let sent = ClientTimestamp::from(encode(SERVER_NOW_MS, 7)?);
+    let accepted = sent.accept(SERVER_NOW_MS, DEFAULT_MAX_DRIFT_MS)?;
+
+    let stored: HlcTimestamp = sqlx::query_scalar("SELECT $1::BIGINT")
+        .bind(accepted)
+        .fetch_one(&pool)
+        .await?;
+    let invalid: Result<HlcTimestamp, sqlx::Error> = sqlx::query_scalar("SELECT 0::BIGINT")
+        .fetch_one(&pool)
+        .await;
+
+    assert_eq!(stored, accepted);
+    assert!(matches!(invalid, Err(sqlx::Error::ColumnDecode { .. })));
 
     pool.close().await;
     drop(fixture);

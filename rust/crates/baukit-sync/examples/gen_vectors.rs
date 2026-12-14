@@ -4,8 +4,8 @@
 use std::{error::Error, fs, path::PathBuf};
 
 use baukit_sync::hlc::{
-    COUNTERS_PER_MILLISECOND, DEFAULT_MAX_DRIFT_MS, HlcError, HlcStep, MAX_ENCODED_TIMESTAMP,
-    encode, now_step, observe_step,
+    COUNTERS_PER_MILLISECOND, DEFAULT_MAX_DRIFT_MS, HlcStep, MAX_ENCODED_TIMESTAMP, encode,
+    now_step, observe_step,
 };
 use serde_json::{Value, json};
 
@@ -23,18 +23,6 @@ impl Random {
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         i64::try_from(self.0 % bound).unwrap_or(0)
-    }
-}
-
-const fn code(error: HlcError) -> &'static str {
-    match error {
-        HlcError::InvalidComponent => "invalid_component",
-        HlcError::InvalidTimestamp => "invalid_timestamp",
-        HlcError::ExceedsSafeInteger => "exceeds_safe_integer",
-        HlcError::InvalidPhysicalClock => "invalid_physical_clock",
-        HlcError::EmptyDeviceId => "empty_device_id",
-        HlcError::RemoteTooFarAhead => "remote_too_far_ahead",
-        _ => "invalid_max_drift",
     }
 }
 
@@ -63,7 +51,7 @@ fn trace(name: &str, start: HlcStep, operations: &[Operation]) -> Value {
                     state = next;
                     json!({ "state": [next.0, next.1], "timestamp": timestamp })
                 }
-                Err(error) => json!({ "error": code(error) }),
+                Err(error) => json!({ "error": error.code() }),
             };
             json!({ "op": op, "physical": physical, "remote": remote, "expect": expect })
         })

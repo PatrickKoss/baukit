@@ -7,8 +7,9 @@ Before, one bad timestamp pushed every later timestamp forward with no limit.
 Change the bound with `with_max_drift_ms` (Rust) or the `maxDriftMs` option of
 `open` (TypeScript).
 
-Servers should check client HLC values with `validate_client_timestamp` /
-`validateClientTimestamp` and answer 422 on rejection.
+Servers check client HLC values with `ClientTimestamp::accept` (Rust) or
+`validateClientTimestamp` (TypeScript) and answer a rejected outcome for that
+row. See [client-timestamps.md](client-timestamps.md).
 
 Persisted state that fails to parse, or belongs to another device, now
 restarts at physical time instead of zero. A clock that restarted at zero could

@@ -4,12 +4,18 @@
 //! reserves zero as invalid. [`HybridLogicalClock`] combines an injected
 //! physical clock with a logical counter, so local timestamps keep increasing
 //! when physical time stalls or moves backward.
-
-use std::cmp::Ordering;
+//!
+//! A push request holds a [`ClientTimestamp`]. Merging and storing take an
+//! [`HlcTimestamp`], which a request only yields through
+//! [`ClientTimestamp::accept`].
 
 use baukit_trace::{always, sometimes};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+
+mod timestamp;
+
+pub use timestamp::{ClientTimestamp, HlcTimestamp};
 
 /// Number of logical counter values available in one physical millisecond.
 pub const COUNTERS_PER_MILLISECOND: i64 = 1_000;
@@ -62,6 +68,23 @@ pub enum HlcError {
     InvalidMaxDrift,
 }
 
+impl HlcError {
+    /// Stable code for the wire, equal to the `code` of
+    /// `HybridLogicalClockError` in `@baukit/sync-client`.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::InvalidComponent => "invalid_component",
+            Self::InvalidTimestamp => "invalid_timestamp",
+            Self::ExceedsSafeInteger => "exceeds_safe_integer",
+            Self::InvalidPhysicalClock => "invalid_physical_clock",
+            Self::EmptyDeviceId => "empty_device_id",
+            Self::RemoteTooFarAhead => "remote_too_far_ahead",
+            Self::InvalidMaxDrift => "invalid_max_drift",
+        }
+    }
+}
+
 /// Computes the state after a local event, without side effects.
 ///
 /// # Errors
@@ -91,7 +114,7 @@ pub fn observe_step(
     remote: i64,
     max_drift_ms: i64,
 ) -> Result<HlcStep, HlcError> {
-    let (remote_wall, remote_counter) = decode(remote)?;
+    let (remote_wall, remote_counter) = HlcTimestamp::from_stored(remote)?.parts();
     check_physical(physical)?;
     encode(state.0, state.1)?;
     check_drift(remote_wall, physical, max_drift_ms)?;
@@ -106,25 +129,6 @@ pub fn observe_step(
         0
     };
     roll_over(wall, counter)
-}
-
-/// Rejects a client timestamp whose wall time leads the server clock by more
-/// than `max_drift_ms`. Push handlers call this before accepting a change.
-///
-/// # Errors
-///
-/// [`HlcError::InvalidTimestamp`] for an invalid timestamp,
-/// [`HlcError::InvalidPhysicalClock`] for an invalid server time,
-/// [`HlcError::InvalidMaxDrift`] for a negative bound, and
-/// [`HlcError::RemoteTooFarAhead`] when the timestamp is too far ahead.
-pub fn validate_client_timestamp(
-    timestamp: i64,
-    server_now_ms: i64,
-    max_drift_ms: i64,
-) -> Result<(), HlcError> {
-    let (wall, _) = decode(timestamp)?;
-    check_physical(server_now_ms)?;
-    check_drift(wall, server_now_ms, max_drift_ms)
 }
 
 fn check_physical(physical: i64) -> Result<(), HlcError> {
@@ -176,33 +180,6 @@ pub fn encode(wall_time_ms: i64, counter: i64) -> Result<i64, HlcError> {
         return Err(HlcError::ExceedsSafeInteger);
     }
     Ok(encoded)
-}
-
-/// Decodes a positive JavaScript-safe timestamp into physical and logical parts.
-///
-/// # Errors
-///
-/// Returns [`HlcError::InvalidTimestamp`] for zero, negative values, or values
-/// above [`MAX_ENCODED_TIMESTAMP`].
-pub fn decode(timestamp: i64) -> Result<(i64, i64), HlcError> {
-    if !(1..=MAX_ENCODED_TIMESTAMP).contains(&timestamp) {
-        return Err(HlcError::InvalidTimestamp);
-    }
-
-    let zero_based = timestamp - 1;
-    Ok((
-        zero_based / COUNTERS_PER_MILLISECOND,
-        zero_based % COUNTERS_PER_MILLISECOND,
-    ))
-}
-
-/// Compares two valid encoded timestamps.
-///
-/// Returns `None` when either input is not a positive JavaScript-safe encoded
-/// timestamp.
-#[must_use]
-pub fn compare(left: i64, right: i64) -> Option<Ordering> {
-    (decode(left).is_ok() && decode(right).is_ok()).then(|| left.cmp(&right))
 }
 
 /// Stateful hybrid logical clock backed by a caller-supplied physical clock.
@@ -296,7 +273,7 @@ where
     /// Returns [`HlcError::InvalidPhysicalClock`] for an invalid clock reading.
     /// Returns [`HlcError::ExceedsSafeInteger`] when no later safe timestamp is
     /// available. State remains unchanged on error.
-    pub fn now(&mut self) -> Result<i64, HlcError> {
+    pub fn now(&mut self) -> Result<HlcTimestamp, HlcError> {
         let physical = (self.physical_clock)();
         let step = now_step(self.step(), physical)?;
         self.commit(step)
@@ -311,7 +288,7 @@ where
     /// by more than the drift bound, [`HlcError::InvalidPhysicalClock`] for an
     /// invalid local clock reading, or [`HlcError::ExceedsSafeInteger`] when
     /// no later timestamp is available. State remains unchanged on error.
-    pub fn observe(&mut self, remote_timestamp: i64) -> Result<i64, HlcError> {
+    pub fn observe(&mut self, remote_timestamp: i64) -> Result<HlcTimestamp, HlcError> {
         let physical = (self.physical_clock)();
         let step = observe_step(self.step(), physical, remote_timestamp, self.max_drift_ms)?;
         self.commit(step)
@@ -327,8 +304,8 @@ where
         (self.state.wall_time_ms, self.state.counter)
     }
 
-    fn commit(&mut self, (wall_time_ms, counter): HlcStep) -> Result<i64, HlcError> {
-        let timestamp = encode(wall_time_ms, counter)?;
+    fn commit(&mut self, (wall_time_ms, counter): HlcStep) -> Result<HlcTimestamp, HlcError> {
+        let timestamp = HlcTimestamp::from_stored(encode(wall_time_ms, counter)?)?;
         let previous = self.step();
         always!((wall_time_ms, counter) > previous, "sync.hlc.never_back", {
             previous_wall_ms: previous.0,
@@ -407,7 +384,7 @@ mod proofs {
         let remote = encoded(any_valid_step());
         let max_drift = i64::from(kani::any::<u8>() % SPAN);
         let result = observe_step(state, physical, remote, max_drift);
-        if let Ok((remote_wall, _)) = decode(remote)
+        if let Ok((remote_wall, _)) = HlcTimestamp::from_stored(remote).map(HlcTimestamp::parts)
             && max_drift >= 0
             && check_physical(physical).is_ok()
             && remote_wall > physical.saturating_add(max_drift)
@@ -424,19 +401,21 @@ mod proofs {
     }
 
     /// K-10: encode and decode round trip over all valid components, and
-    /// `compare` orders valid timestamps exactly like their components.
+    /// timestamps order exactly like their components.
     /// Bounds: components within 4 of zero or their maximum, no loops.
     /// Guards: baukit_sync::hlc::encode
-    /// Guards: baukit_sync::hlc::decode
-    /// Guards: baukit_sync::hlc::compare
-    /// Mutant: crates/baukit-sync/src/hlc.rs: `left.cmp(&right)` -> `right.cmp(&left)`
+    /// Guards: baukit_sync::hlc::timestamp::HlcTimestamp::from_stored
+    /// Guards: baukit_sync::hlc::timestamp::HlcTimestamp::parts
+    /// Mutant: crates/baukit-sync/src/hlc/timestamp.rs: `self.0 - 1` -> `self.0`
     #[kani::proof]
-    fn encode_round_trips_and_compare_is_lexicographic() {
+    fn encode_round_trips_and_order_is_lexicographic() {
         let left = any_valid_step();
         let right = any_valid_step();
         let (left_encoded, right_encoded) = (encoded(left), encoded(right));
-        assert!(decode(left_encoded) == Ok(left));
-        assert!(compare(left_encoded, right_encoded) == Some(left.cmp(&right)));
+        let left_stored = HlcTimestamp::from_stored(left_encoded);
+        let right_stored = HlcTimestamp::from_stored(right_encoded);
+        assert!(left_stored.is_ok_and(|stored| stored.parts() == left));
+        assert!(left_stored.ok().cmp(&right_stored.ok()) == left.cmp(&right));
         kani::cover!(left < right);
     }
 }
@@ -448,8 +427,8 @@ mod tests {
     use serde::Deserialize;
 
     use super::{
-        HlcError, HybridLogicalClock, HybridLogicalClockState, MAX_ENCODED_TIMESTAMP, compare,
-        decode, encode,
+        HlcError, HlcTimestamp, HybridLogicalClock, HybridLogicalClockState, MAX_ENCODED_TIMESTAMP,
+        encode,
     };
 
     #[derive(Deserialize)]
@@ -498,7 +477,7 @@ mod tests {
         let backward = clock.now().expect("backward timestamp");
 
         assert!(first < stalled && stalled < backward);
-        assert_eq!(decode(backward), Ok((1_000, 2)));
+        assert_eq!(backward.parts(), (1_000, 2));
         baukit_test::assertions::check();
     }
 
@@ -512,7 +491,7 @@ mod tests {
         let mut clock =
             HybridLogicalClock::open("device-a", || 1_000, Some(state)).expect("clock should open");
 
-        assert_eq!(clock.now(), Ok(1_001_001));
+        assert_eq!(clock.now().map(HlcTimestamp::get), Ok(1_001_001));
         assert_eq!(
             clock.snapshot(),
             HybridLogicalClockState {
@@ -532,7 +511,7 @@ mod tests {
         };
         let mut clock = HybridLogicalClock::open("device-a", || 1_000, Some(restored))
             .expect("clock should open");
-        assert_eq!(clock.now(), Ok(2_000_009));
+        assert_eq!(clock.now().map(HlcTimestamp::get), Ok(2_000_009));
 
         let corrupt = HybridLogicalClockState {
             wall_time_ms: MAX_ENCODED_TIMESTAMP,
@@ -546,7 +525,7 @@ mod tests {
             10,
             "corrupt state starts at physical time, not zero"
         );
-        assert_eq!(reset.now(), Ok(10_002));
+        assert_eq!(reset.now().map(HlcTimestamp::get), Ok(10_002));
     }
 
     #[test]
@@ -560,7 +539,9 @@ mod tests {
         assert_eq!(clock.observe(too_far), Err(HlcError::RemoteTooFarAhead));
         assert_eq!(clock.snapshot(), before);
         assert_eq!(
-            clock.observe(encode(1_500, 3).expect("encode")),
+            clock
+                .observe(encode(1_500, 3).expect("encode"))
+                .map(HlcTimestamp::get),
             Ok(1_500_005)
         );
         assert_eq!(
@@ -591,29 +572,17 @@ mod tests {
     }
 
     #[test]
-    fn server_validates_client_timestamps_against_its_clock() {
-        let ok = encode(2_000, 0).expect("encode");
-        assert_eq!(super::validate_client_timestamp(ok, 1_000, 1_000), Ok(()));
-        assert_eq!(
-            super::validate_client_timestamp(ok, 999, 1_000),
-            Err(HlcError::RemoteTooFarAhead)
-        );
-        assert_eq!(
-            super::validate_client_timestamp(0, 1_000, 1_000),
-            Err(HlcError::InvalidTimestamp)
-        );
-    }
-
-    #[test]
     fn observes_remote_time_and_preserves_state_on_invalid_input() {
         let mut clock =
             HybridLogicalClock::open("device-a", || 900, None).expect("clock should open");
 
-        assert_eq!(clock.observe(1_000_006), Ok(1_000_007));
+        assert_eq!(
+            clock.observe(1_000_006).map(HlcTimestamp::get),
+            Ok(1_000_007)
+        );
         let snapshot = clock.snapshot();
         assert_eq!(clock.observe(0), Err(HlcError::InvalidTimestamp));
         assert_eq!(clock.snapshot(), snapshot);
-        assert_eq!(compare(0, 1), None);
     }
 
     #[test]
@@ -639,7 +608,10 @@ mod tests {
     #[test]
     fn supports_the_maximum_encoded_value_and_reports_exhaustion() {
         assert_eq!(encode(9_007_199_254_740, 990), Ok(MAX_ENCODED_TIMESTAMP));
-        assert_eq!(decode(MAX_ENCODED_TIMESTAMP), Ok((9_007_199_254_740, 990)));
+        assert_eq!(
+            HlcTimestamp::from_stored(MAX_ENCODED_TIMESTAMP).map(HlcTimestamp::parts),
+            Ok((9_007_199_254_740, 990))
+        );
         assert_eq!(
             encode(9_007_199_254_740, 991),
             Err(HlcError::ExceedsSafeInteger)
@@ -671,7 +643,7 @@ mod tests {
                 Ok(vector.timestamp)
             );
             assert_eq!(
-                decode(vector.timestamp),
+                HlcTimestamp::from_stored(vector.timestamp).map(HlcTimestamp::parts),
                 Ok((vector.wall_time_ms, vector.counter))
             );
         }
@@ -682,7 +654,9 @@ mod tests {
                 1 => Ordering::Greater,
                 value => panic!("invalid vector ordering {value}"),
             };
-            assert_eq!(compare(vector.left, vector.right), Some(expected));
+            let left = HlcTimestamp::from_stored(vector.left).expect("left");
+            let right = HlcTimestamp::from_stored(vector.right).expect("right");
+            assert_eq!(left.cmp(&right), expected);
         }
         for vector in vectors.merge {
             let physical_time_ms = vector.physical_time_ms;
@@ -693,7 +667,9 @@ mod tests {
             )
             .expect("vector clock state should open");
             assert_eq!(
-                clock.observe(vector.remote_timestamp),
+                clock
+                    .observe(vector.remote_timestamp)
+                    .map(HlcTimestamp::get),
                 Ok(vector.expected_timestamp)
             );
             assert_eq!(clock.snapshot(), vector.expected_state);

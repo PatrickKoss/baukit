@@ -307,7 +307,7 @@ the matching one.
 | K-20 | baukit-suite | `an_organization_subject_is_always_the_token_organization` | every optional token organization and named `u128` UUID, no loops. |
 | K-09 | baukit-sync | `now_step_advances_within_bound` | components within 4 of zero or their maximum, no loops. |
 | K-09 | baukit-sync | `observe_step_respects_drift_bound` | components within 4 of zero or their maximum, drift below 4, no loops. |
-| K-10 | baukit-sync | `encode_round_trips_and_compare_is_lexicographic` | components within 4 of zero or their maximum, no loops. |
+| K-10 | baukit-sync | `encode_round_trips_and_order_is_lexicographic` | components within 4 of zero or their maximum, no loops. |
 | V-02 | verus | `admit_equivalent_rate_zero` | rate 0; tokens, elapsed time, capacity and cost each `<= 15` or `u64::MAX`. |
 | V-02 | verus | `admit_equivalent_rate_one` | rate 1; tokens, elapsed time, capacity and cost each `<= 15` or `u64::MAX`. |
 | V-02 | verus | `admit_equivalent_rate_seven` | rate 7; tokens, elapsed time, capacity and cost each `<= 15` or `u64::MAX`. |

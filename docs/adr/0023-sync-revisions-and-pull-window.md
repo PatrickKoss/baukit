@@ -11,7 +11,7 @@ A revision alone was not enough either. One push stamps one revision on several 
 ## Decision
 `baukit-sync` keeps one counter per owner in `sync_revisions`. `next_revision` allocates a revision inside the writing transaction. A pull calls `pull::open_pull_window` first, which fixes an upper bound `hi` and returns `resync_required` for a cursor above the owner's counter. Each table reads `WHERE owner_id = $1 AND revision <= $2 AND (revision, id) > ($3, $4) ORDER BY revision, id LIMIT $5`, and `merge_pull_page` cuts the merged rows at the lowest full table and returns a `(revision, id)` cursor. The limit is a `NonZeroUsize`.
 
-`hlc::HybridLogicalClock` orders concurrent writes for merge decisions. It never drives the pull cursor. `observe` rejects remote timestamps more than 24 hours ahead. See the [crate README](../../rust/crates/baukit-sync/README.md).
+`hlc::HybridLogicalClock` orders concurrent writes for merge decisions. It never drives the pull cursor. `observe` rejects remote timestamps more than 24 hours ahead, and so does `ClientTimestamp::accept`, the only way from a pushed timestamp to the `HlcTimestamp` that is merged and stored. See the [crate README](../../rust/crates/baukit-sync/README.md).
 
 ## Enforced by
 - Verus V-01, `replay` in `rust/verus/src/hlc.rs`: outputs strictly increase and drift stays bounded. Kani equivalence harnesses `now_step_equivalent`, `observe_step_equivalent` and `codec_equivalent` in `rust/verus/equivalence/src/hlc.rs` tie the twin to production.
