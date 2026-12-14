@@ -3,7 +3,7 @@
 use std::{future::Future, pin::Pin, time::Duration};
 
 use axum::{
-    http::StatusCode,
+    http::{HeaderValue, StatusCode, header::WWW_AUTHENTICATE},
     response::{IntoResponse, Response},
 };
 use baukit_audit::AuditError;
@@ -130,6 +130,11 @@ impl ErasureError {
 /// Retry hint for a 503 while PostgreSQL or its pool cannot serve the request.
 const DATABASE_RETRY_AFTER: Duration = Duration::from_secs(5);
 
+/// The token is genuine, so the challenge says why no token of this session works.
+const ERASED_CHALLENGE: HeaderValue = HeaderValue::from_static(
+    "Bearer error=\"invalid_token\", error_description=\"profile erased\"",
+);
+
 impl IntoResponse for ErasureError {
     fn into_response(self) -> Response {
         if let Some(error) = self.outage() {
@@ -160,6 +165,7 @@ impl IntoResponse for ErasureError {
                 "profile_erased",
                 "The profile has been erased",
             )
+            .with_header(WWW_AUTHENTICATE, ERASED_CHALLENGE)
             .into_response(),
             error => ApiError::internal(error).into_response(),
         }

@@ -1869,8 +1869,6 @@ export interface operations {
             /** @description Invalid signature headers */
             401: {
                 headers: {
-                    /** @description Bearer authentication challenge. */
-                    "WWW-Authenticate"?: string;
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
                     "X-Request-Id"?: string;
                     [name: string]: unknown;
