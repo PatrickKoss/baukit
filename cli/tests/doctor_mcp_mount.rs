@@ -1,5 +1,6 @@
 use std::{fs, path::Path};
 
+use anyhow::Context;
 use baukit_cli::{
     AuthProvider, Component, Components, NewOptions, QualityProfile, doctor, generate_new,
     security_txt::CivilDate,
@@ -180,6 +181,42 @@ fn doctor_follows_use_items_to_the_mcp_router_and_the_rate_limiter() -> anyhow::
         "mcp::router",
         limited,
     )?;
+    let error = doctor(root(&product.src))
+        .err()
+        .map(|error| error.to_string())
+        .unwrap_or_default();
+    assert!(error.contains("router merge"), "{error}");
+    Ok(())
+}
+
+#[test]
+fn doctor_follows_an_mcp_router_passed_to_a_helper_that_merges_a_list() -> anyhow::Result<()> {
+    let product = product()?;
+    let (before, mounted) = product
+        .compose
+        .split_once(MOUNT)
+        .context("no MCP router in compose.rs")?;
+    let (arguments, after) = mounted
+        .split_once(';')
+        .context("the MCP router call has no end")?;
+    let after = after.replace(MERGE, "let api = api.merge(late);");
+    let helper = |routers: &str| {
+        format!(
+            "fn limited_routes(platform: Router, mcp: Router, limits: Option<&RateLimits>) -> Router {{\n    [{routers}].into_iter().fold(Router::new(), |routes, router| {{\n        routes.merge(rate_limited(router, limits))\n    }})\n}}"
+        )
+    };
+    let compose = |routers: &str| {
+        fs::write(
+            product.src.join("compose.rs"),
+            format!(
+                "{before}let late = limited_routes(Router::new(), mcp::router({arguments}, limits.as_ref());{after}\nmod mcp;\n{}",
+                helper(routers)
+            ),
+        )
+    };
+    compose("platform, mcp")?;
+    doctor(root(&product.src)).context("doctor did not follow the helper")?;
+    compose("platform")?;
     let error = doctor(root(&product.src))
         .err()
         .map(|error| error.to_string())

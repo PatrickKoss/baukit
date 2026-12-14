@@ -6,6 +6,9 @@
 {% endif %}{% if context.mobile %}- `mobile/src/navigation-shell.test.tsx` no longer loads the real `expo-router` inside its first test. That took 4.5 of Jest's 5 seconds and failed on a busy runner. Copy the file. If your own tests call `jest.requireActual` for a large package in `beforeEach` or in a test, move it into the `jest.mock` factory or a stub.
 {% if context.auth_enabled %}- `useServerProfile` in `mobile/src/server-profile.ts` reads the profile again by itself after a 429, 502, 503, 504 or network failure. The waits grow from 1 to 30 seconds and never end before the server's `Retry-After`. Before, the user had to tap "Try again". Copy the file with its test.
 {% endif %}{% endif %}
+{% if context.backend and not context.worker %}- The API image holds `/app/purge`, the program of the chart's `maintenance` CronJob. Before, every run failed, because the image did not have it. Add `[backend.image]` with `binaries = ["api", "purge", "migrate"]` and `runtime_binaries = [{ stage = "api", binary = "purge" }]` to `baukit.toml`, then run `baukit generate dockerfile`. With other binaries in the list already, add only `purge`.
+{% endif %}{% if context.mobile %}- Breaking: `[store].account_deletion_url` in `data-inventory.toml` has a `testing` and a `production` link. Write `{ testing = "...", production = "..." }` in place of the one string, then run `baukit compliance render`.
+{% endif %}
 ## [0.47.1] - 2026-12-14
 
 {% if context.backend and context.auth_enabled %}- `backend/tests/postgres_outage.rs` calls a signed-in route while PostgreSQL is stopped and expects the `503` for the whole API. Copy it. It needs `baukit-erasure` 0.47.1, because older ones answered `500` there.

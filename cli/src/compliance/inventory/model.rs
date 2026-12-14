@@ -233,11 +233,22 @@ pub enum RecipientRole {
 #[serde(deny_unknown_fields)]
 pub struct Store {
     #[serde(default)]
-    pub account_deletion_url: String,
+    pub account_deletion_url: AccountDeletionUrl,
     #[serde(default)]
     pub tracking: bool,
     #[serde(default)]
     pub accessed_apis: Vec<AccessedApi>,
+}
+
+/// The page where a user deletes the account without the app, per environment.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccountDeletionUrl {
+    #[serde(default)]
+    pub testing: String,
+    /// The link that the store forms carry.
+    #[serde(default)]
+    pub production: String,
 }
 
 /// An iOS required-reason API the app calls, with Apple's reason codes.

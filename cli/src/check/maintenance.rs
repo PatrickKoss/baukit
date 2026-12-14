@@ -14,6 +14,11 @@ use crate::{
     rust_paths::{Imports, calls},
 };
 
+mod crate_tables;
+mod image;
+
+use crate_tables::{CRATE_TABLES, CrateTable, PurgeCall};
+
 const NAME: &str = "maintenance";
 const BACKEND: &str = "backend";
 const TEST_MODULE: &str = "#[cfg(test)]";
@@ -25,10 +30,13 @@ static TABLE_LITERAL: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
         r#"(?:\.(?P<method>with|without)|TombstoneTable\s*::\s*new)\s*\(\s*"(?P<table>\w+)""#,
     )
 });
+static METHOD: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
+    Regex::new(r"\bfn\s+(\w+)\s*(?:<[^()]*>)?\s*\(\s*(?:&\s*(?:'\w+\s+)?)?(?:mut\s+)?self\b")
+});
 
 /// Every table whose rows expire has a purge: the tables baukit crates ship, and synced tables with
 /// tombstones. `[maintenance.unpurged-tables]` in `baukit-check.toml` keeps the rows of a table and
-/// says why.
+/// says why. The API image holds the program that `maintenance.enabled` of the chart runs.
 pub struct Maintenance;
 
 impl Rule for Maintenance {
@@ -49,120 +57,15 @@ impl Rule for Maintenance {
                 Some((table, advice))
             })
             .collect();
-        Ok(findings(
+        let mut findings = findings(
             &product.migrations_dir,
             &unpurged,
             &context.config.maintenance.unpurged_tables,
-        ))
+        );
+        findings.extend(image::findings(context.root)?);
+        Ok(findings)
     }
 }
-
-/// A call that purges a table, by itself or as part of a list of purges.
-enum PurgeCall {
-    /// A path that starts with the crate and contains the name.
-    Function(&'static str, &'static str),
-    /// A method call in a file that names the crate or the port.
-    Method(&'static str, &'static str),
-}
-
-struct CrateTable {
-    table: &'static str,
-    /// The call a finding asks for.
-    purge: &'static str,
-    calls: &'static [PurgeCall],
-}
-
-const CRATE_TABLES: [CrateTable; 11] = [
-    CrateTable {
-        table: "baukit_auth_browser_sessions",
-        purge: "baukit_auth::purges",
-        calls: &[
-            PurgeCall::Function("baukit_auth", "purges"),
-            PurgeCall::Function("baukit_auth", "purge_browser_sessions"),
-        ],
-    },
-    CrateTable {
-        table: "api_tokens",
-        purge: "baukit_auth::purges",
-        calls: &[
-            PurgeCall::Function("baukit_auth", "purges"),
-            PurgeCall::Function("baukit_auth", "purge_inactive_api_tokens"),
-        ],
-    },
-    CrateTable {
-        table: "job_outbox",
-        purge: "baukit_jobs::PostgresJobStore::purges",
-        calls: &[
-            PurgeCall::Method("baukit_jobs", "purges"),
-            PurgeCall::Method("baukit_jobs", "cleanup_terminal_jobs"),
-        ],
-    },
-    CrateTable {
-        table: "push_delivery_claims",
-        purge: "baukit_push::purges",
-        calls: &[
-            PurgeCall::Function("baukit_push", "purges"),
-            PurgeCall::Function("baukit_push", "purge_delivery_claims"),
-            PurgeCall::Method("DeliveryClaimStore", "purge"),
-        ],
-    },
-    CrateTable {
-        table: "push_pending_receipts",
-        purge: "baukit_push::purges",
-        calls: &[
-            PurgeCall::Function("baukit_push", "purges"),
-            PurgeCall::Method("PendingReceiptStore", "purge"),
-        ],
-    },
-    CrateTable {
-        table: "oauth_states",
-        purge: "baukit_integrations::oauth_state::postgres::purges",
-        calls: &[
-            PurgeCall::Function("baukit_integrations", "purges"),
-            PurgeCall::Method("OAuthStateStore", "purge_expired"),
-        ],
-    },
-    CrateTable {
-        table: "oauth_states_used",
-        purge: "baukit_integrations::oauth_state::postgres::purges",
-        calls: &[
-            PurgeCall::Function("baukit_integrations", "purges"),
-            PurgeCall::Method("OAuthStateStore", "purge_expired"),
-        ],
-    },
-    CrateTable {
-        table: "platform_inbound_receipts",
-        purge: "baukit_suite::platform::purges",
-        calls: &[
-            PurgeCall::Function("baukit_suite", "purges"),
-            PurgeCall::Method("baukit_suite", "purge_received_before"),
-        ],
-    },
-    CrateTable {
-        table: "data_subject_operations",
-        purge: "baukit_data_subject::purges",
-        calls: &[
-            PurgeCall::Function("baukit_data_subject", "purges"),
-            PurgeCall::Method("baukit_data_subject", "purge_expired"),
-        ],
-    },
-    CrateTable {
-        table: "data_subject_export_parts",
-        purge: "baukit_data_subject::purges",
-        calls: &[
-            PurgeCall::Function("baukit_data_subject", "purges"),
-            PurgeCall::Method("baukit_data_subject", "purge_expired"),
-        ],
-    },
-    CrateTable {
-        table: "baukit_audit_entries",
-        purge: "baukit_audit::purges",
-        calls: &[
-            PurgeCall::Function("baukit_audit", "purges"),
-            PurgeCall::Function("baukit_audit", "AuditMaintenanceJob"),
-        ],
-    },
-];
 
 enum Purge {
     Crate(&'static CrateTable),
@@ -195,7 +98,14 @@ fn expiring_tables(schema: &Schema) -> Vec<(&str, Purge)> {
         .iter()
         .filter_map(|(table, columns)| {
             let name = table.strip_prefix("public.").unwrap_or(table);
-            if let Some(shipped) = CRATE_TABLES.iter().find(|shipped| shipped.table == name) {
+            let shipped = CRATE_TABLES.iter().find(|shipped| {
+                shipped.table == name
+                    && shipped
+                        .columns
+                        .iter()
+                        .all(|column| columns.contains(*column))
+            });
+            if let Some(shipped) = shipped {
                 return Some((name, Purge::Crate(shipped)));
             }
             TOMBSTONE_COLUMNS
@@ -211,6 +121,7 @@ fn expiring_tables(schema: &Schema) -> Vec<(&str, Purge)> {
 struct Purging {
     paths: Vec<Vec<String>>,
     methods: BTreeSet<(String, String)>,
+    store_methods: StoreMethods,
     /// Tables named in `Purges::with`.
     own: BTreeSet<String>,
     /// Tables named in `TombstoneTable::new`.
@@ -224,13 +135,18 @@ impl Purging {
         let text = production_code(text)?;
         let code = symbols(&text, true);
         let imports = Imports::parse(&code);
+        self.store_methods.read(&code)?;
         for call in calls(&code, &imports)? {
             if !call.method {
                 self.paths.push(call.path);
                 continue;
             }
+            if let [name] = call.path.as_slice() {
+                self.store_methods.called.insert(name.clone());
+            }
             for shipped in CRATE_TABLES.iter().flat_map(|table| table.calls) {
-                if let PurgeCall::Method(krate, name) = shipped
+                if let PurgeCall::Method(krate, name) | PurgeCall::StoreMethod(krate, name) =
+                    shipped
                     && call.path == [*name]
                     && code.contains(krate)
                 {
@@ -269,7 +185,42 @@ impl Purging {
             PurgeCall::Method(krate, name) => self
                 .methods
                 .contains(&((*krate).to_owned(), (*name).to_owned())),
+            PurgeCall::StoreMethod(krate, name) => {
+                self.makes(&PurgeCall::Method(krate, name)) || self.store_methods.calls(krate, name)
+            }
         }
+    }
+}
+
+/// The method calls of the whole backend, for a store that one file builds and another one purges.
+#[derive(Debug, Default)]
+struct StoreMethods {
+    called: BTreeSet<String>,
+    /// Methods of the product itself, whose calls say nothing about a crate's store.
+    defined: BTreeSet<String>,
+    crates: BTreeSet<&'static str>,
+}
+
+impl StoreMethods {
+    fn read(&mut self, code: &str) -> Result<()> {
+        let method = METHOD.as_ref().map_err(Clone::clone)?;
+        self.defined.extend(
+            method
+                .captures_iter(code)
+                .filter_map(|found| Some(found.get(1)?.as_str().to_owned())),
+        );
+        for shipped in CRATE_TABLES.iter().flat_map(|table| table.calls) {
+            if let PurgeCall::StoreMethod(krate, _) = shipped
+                && code.contains(krate)
+            {
+                self.crates.insert(krate);
+            }
+        }
+        Ok(())
+    }
+
+    fn calls(&self, krate: &str, name: &str) -> bool {
+        self.crates.contains(krate) && self.called.contains(name) && !self.defined.contains(name)
     }
 }
 
@@ -318,12 +269,21 @@ fn findings(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::compliance::inventory::sql;
 
     fn purges(table: &str, source: &str) -> Result<bool> {
-        let columns = TOMBSTONE_COLUMNS.map(str::to_owned).into();
+        purges_in(table, &[source])
+    }
+
+    fn purges_in(table: &str, sources: &[&str]) -> Result<bool> {
+        let shipped = CRATE_TABLES.iter().find(|shipped| shipped.table == table);
+        let columns = shipped.map_or(&TOMBSTONE_COLUMNS[..], |shipped| shipped.columns);
+        let columns = columns.iter().map(|column| (*column).to_owned()).collect();
         let schema = Schema::from([(table.to_owned(), columns)]);
         let mut code = Purging::default();
-        code.read(source)?;
+        for source in sources {
+            code.read(source)?;
+        }
         let [(name, purge)] = expiring_tables(&schema)
             .try_into()
             .map_err(|_| anyhow::anyhow!("one table"))?;
@@ -409,6 +369,49 @@ mod tests {
             assert!(!purges(table, source)?, "{table}: {source}");
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_job_store_built_in_another_file_purges_the_outbox() -> Result<()> {
+        let built = "pub fn job_store(pool: PgPool) -> baukit_jobs::PostgresJobStore { x }";
+        let purged =
+            "fn p() { let jobs = job_store(pool); Purges::new().with_all(jobs.purges()); }";
+        let own = "impl Cache { pub fn purges(&self) -> Purges { x } }";
+        assert!(purges_in("job_outbox", &[purged, built])?);
+        assert!(!purges_in("job_outbox", &[purged])?);
+        assert!(!purges_in("job_outbox", &[built])?);
+        assert!(!purges_in("job_outbox", &[purged, built, own])?);
+        Ok(())
+    }
+
+    #[test]
+    fn the_migrations_of_the_crates_create_every_listed_table() -> Result<()> {
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../rust/crates");
+        let mut files = super::super::walk::files(&crates, |path| {
+            path.extension().is_some_and(|extension| extension == "sql")
+                && path
+                    .parent()
+                    .is_some_and(|parent| parent.ends_with("migrations"))
+        })?;
+        files.sort();
+        let mut schema = Schema::new();
+        for file in files {
+            sql::apply(&mut schema, &std::fs::read_to_string(&file)?)
+                .map_err(|error| anyhow::anyhow!("{}: {error}", file.display()))?;
+        }
+        let expiring = expiring_tables(&schema);
+        let found: BTreeSet<&str> = expiring.iter().map(|(table, _)| *table).collect();
+        for shipped in &CRATE_TABLES {
+            assert!(found.contains(shipped.table), "{}", shipped.table);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_table_of_the_product_with_the_name_of_a_crate_table_needs_no_purge() {
+        let columns = ["id", "tenant_id", "state_hash", "provider", "expires_at"];
+        let schema = Schema::from([("oauth_states".to_owned(), columns.map(str::to_owned).into())]);
+        assert!(expiring_tables(&schema).is_empty());
     }
 
     #[test]

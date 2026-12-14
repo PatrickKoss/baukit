@@ -201,6 +201,7 @@ fn release_check(command: ReleaseCheckCommand) -> ExitCode {
         } else {
             Moment::Release
         },
+        registry_addresses: command.registry_addresses,
     };
     findings_report(check_release(&request, &ProcessTools))
 }

@@ -14,8 +14,7 @@ use snapshot_flavors::snapshot_flavors;
 
 const FINDINGS_EXIT: i32 = 1;
 const PUSH_CLAIMS: &str = "backend/migrations/9001_push_claims.sql";
-const PUSH_CLAIMS_SQL: &str =
-    "CREATE TABLE push_delivery_claims (owner_id text NOT NULL, local_date date NOT NULL);\n";
+const PUSH_CLAIMS_SQL: &str = "CREATE TABLE push_delivery_claims (owner_id text, local_date date, kind text, claimed_at timestamptz);\n";
 
 fn check(root: &Path) -> Result<(i32, String)> {
     let output = Command::new(env!("CARGO_BIN_EXE_baukit"))
@@ -111,4 +110,57 @@ fn a_new_expiring_table_needs_a_purge_or_a_reason() -> Result<()> {
     keep("The monthly report counts them.")?;
     fs::remove_file(root.join(PUSH_CLAIMS))?;
     fails_once(&root, "remove the entry")
+}
+
+#[test]
+fn a_table_of_the_product_with_the_name_of_a_crate_table_passes() -> Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = generated("backend", parent.path())?;
+    fs::write(
+        root.join("backend/migrations/9001_oauth.sql"),
+        "CREATE TABLE oauth_states (id uuid, tenant_id uuid, state_hash text, expires_at timestamptz);\n",
+    )?;
+    passes(&root)
+}
+
+#[test]
+fn an_enabled_maintenance_run_needs_its_program_in_the_api_image() -> Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = generated("backend", parent.path())?;
+    let path = root.join("backend/Dockerfile");
+    let dockerfile = fs::read_to_string(&path)?;
+    let copy = "COPY --from=builder /out/purge /app/purge\n";
+    ensure!(dockerfile.contains(copy));
+    fs::write(&path, dockerfile.replacen(copy, "", 1))?;
+    let (code, output) = check(&root)?;
+    ensure!(code == FINDINGS_EXIT, "{output}");
+    for file in ["deploy/values.yaml", "deploy/gitops/base/helmrelease.yaml"] {
+        ensure!(
+            output.contains(&format!(
+                "{file}: sets `maintenance.enabled`, and the `api` image of backend/Dockerfile has no `/app/purge`"
+            )),
+            "{output}"
+        );
+    }
+    fs::write(
+        &path,
+        dockerfile.replacen(copy, "COPY out/tidy /app/tidy\n", 1),
+    )?;
+    for file in ["deploy/values.yaml", "deploy/gitops/base/helmrelease.yaml"] {
+        let values = fs::read_to_string(root.join(file))?;
+        let values = values.replace("maintenance:\n", "maintenance: &run\n");
+        let indent = if file.ends_with("values.yaml") {
+            "  "
+        } else {
+            "      "
+        };
+        fs::write(
+            root.join(file),
+            values.replace(
+                "maintenance: &run\n",
+                &format!("maintenance:\n{indent}command: [/app/tidy]\n"),
+            ),
+        )?;
+    }
+    passes(&root)
 }

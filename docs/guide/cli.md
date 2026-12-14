@@ -132,7 +132,8 @@ The checks run in this order, from `doctor_with_host` in `cli/src/doctor.rs`:
 17. Mobile. Expo dependencies, router configuration, the QA build flag and auth wiring. Prints
     notes for hardcoded suite schemes and pinned QA ports.
 18. Web. Vite, TanStack Query, analytics and auth dependencies.
-19. PWA. The service worker build of the app that serves it.
+19. PWA. The service worker build of the app that serves it, and that `public/sw.js` or `src/sw.ts` does
+    not call the removed `createFetchHandler`.
 20. Baukit dependency. A path dependency resolves, a git tag is reachable over SSH, or every
     registry pin equals `[dependencies.baukit] version`.
 21. Docker. Docker and BuildKit are available when the product builds images, with SSH forwarding
@@ -305,7 +306,7 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `lints` | A Cargo workspace lacks the `lint/rust/lints.toml` baseline or the `clippy.toml` from `lint/rust/`, a member skips `[lints] workspace = true`, or an eslint config does not import `@baukit/eslint-config`. |
 | `file-size` | A Rust file passes 1000 lines or a TS or TSX file passes 500. Tests and generated files are exempt. |
 | `suppressions` | A suppression has no reason, `@ts-ignore` appears, a count passes its `[suppressions.max]`, or a bulk suppression exists. Needs `ruff` for `# noqa` in Python files. |
-| `patterns` | An error-level ast-grep rule from `lint/ast-grep/` matches, or `[patterns] adapter-crates` in `baukit-check.toml` names a directory that does not exist under `backend/crates/`. Crates listed there hold adapters, such as a bank or protocol client, and `rust-ambient-time-rng` skips them. `[patterns.global-tables]` maps a table without an owner to the reason, and `rust-sql-unscoped-by-id` skips it; an entry without a reason or without a query that needs it is an error. `rust-ambient-time-rng` covers only the crates under `backend/crates/`, so fakes and test servers elsewhere stay outside it. The CLI embeds ast-grep 0.51.1. |
+| `patterns` | An error-level ast-grep rule from `lint/ast-grep/` matches, or `[patterns] adapter-crates` in `baukit-check.toml` names a directory that does not exist under `backend/crates/`. Crates listed there hold adapters, such as a bank or protocol client, and `rust-ambient-time-rng` skips them. `[patterns.global-tables]` maps a table without an owner to the reason, and `rust-sql-unscoped-by-id` skips it; an entry without a reason or without a query that needs it is an error. `rust-ambient-time-rng` covers only the crates under `backend/crates/`, so fakes and test servers elsewhere stay outside it. The CLI embeds ast-grep 0.51.1. `rust-sql-limited-lock-in-subquery` also reads `.sql` files. It rejects an `UPDATE` or `DELETE` that picks its batch with a limited, locking `SELECT` inside `IN (...)`, because PostgreSQL may run that once per row. |
 | `operability` | An `ob-` ast-grep rule matches (log format, adapter and service spans, spawn spans, sleep loops, metric labels, secret log fields), or a product metric is missing from the `[observability]` metrics lists. See `lint/README.md`. |
 | `agent-docs` | `CLAUDE.md` lacks exactly one managed block equal to `lint/agent-rules.md`; `AGENTS.md` is not a symlink to `CLAUDE.md`; `CLAUDE.md` names a skill that `.claude/skills` or `.agents/skills` lacks; a link in `CLAUDE.md`, or a symlink under `.claude/` or `.agents/`, leaves the repository. A name counts as a skill when it stands in backticks and is a `baukit-*` skill or has the word `skill` after it. |
 | `docs` | A product doc breaks a rule of [product docs](#product-docs). Without `baukit.toml` it prints a note and passes, so it checks products and not the baukit repository. |
@@ -322,8 +323,8 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `security-txt` | A `security.txt` lacks `Contact` or `Expires`, `Expires` has passed, is within 30 days or is more than a year ahead, a product with a backend, web app or PWA has none, or the API copy misses a `Canonical` for an API host. `--update` renews `Expires`. See [secure a product](security.md#vulnerability-disclosure). |
 | `policy` | `baukit policy check` reports a `FAIL` or `ERROR` line, each one a finding. Without `deploy/values.yaml` and without an overlay under `deploy/gitops/` it prints a note and passes. Whatever the check leaves out is a note too (see `baukit policy check` below). It uses the Baukit checkout in `$BAUKIT_ROOT`, or else the one the CLI was built from, and exits 2 when `helm`, `kustomize` or `kyverno` is not on `PATH`. |
 | `compliance` | `compliance/controls.toml` is malformed, maps a control to an undeclared framework, or has an `enforced_by` entry that does not resolve: a `step` that neither `scripts/ci-gate.sh` nor `scripts/quality-gate.sh` defines as `step_<name>()`, a `file` that does not exist, or a `test` file that defines no `fn`, `def` or quoted test with that `name`. It also fails when the committed OSCAL file is missing or stale. Without a catalog it passes. See [the control catalog](#the-control-catalog). |
-| `data-inventory` | `data-inventory.toml` misses a migrated column, names one no migration creates, leaves a personal table without erasure or export, gives a column an unknown `class`, leaves a `confidential-prototype` column without `read_audit`, names a delete text or route the product lacks, misses an egress destination, or sets an `account_deletion_url` that no user reaches; a migration uses a statement the reader does not follow; or `mobile/privacy-manifest.json` is stale. See [Compliance](compliance.md). |
-| `maintenance` | A migration creates a table whose rows expire, and no code under `backend/` purges it. It covers the tables of baukit crates and synced tables with `owner_id`, `revision` and `deleted_at`. The finding names the missing call. `[maintenance.unpurged-tables]` in `baukit-check.toml` keeps a table, with a reason; an entry without a reason or for a table that needs none is an error. See [One run for every purge](jobs.md#one-run-for-every-purge). |
+| `data-inventory` | `data-inventory.toml` misses a migrated column, names one no migration creates, leaves a personal table without erasure or export, gives a column an unknown `class`, leaves a `confidential-prototype` column without `read_audit`, names a delete text or route the product lacks, misses an egress destination, sets an `account_deletion_url` that no user reaches, or is `live` without a production link of its own; a migration uses a statement the reader does not follow; or `mobile/privacy-manifest.json` is stale. See [Compliance](compliance.md). |
+| `maintenance` | A migration creates a table whose rows expire, and no code under `backend/` purges it. It covers the tables of baukit crates, by name and columns, and synced tables with `owner_id`, `revision` and `deleted_at`. The finding names the missing call. `[maintenance.unpurged-tables]` in `baukit-check.toml` keeps a table, with a reason; an entry without a reason or for a table that needs none is an error. It also fails when values under `deploy/` set `maintenance.enabled: true` and the `api` stage of the backend Dockerfile does not hold the program of `maintenance.command`, `/app/purge` by default. See [One run for every purge](jobs.md#one-run-for-every-purge). |
 | `replay-redaction` | A `config/*.toml` file sets up `[replay]` capture, and its `redact_fields` list misses a column that `data-inventory.toml` classifies as personal or as a credential. Names compare without case, `_` or `-`, so `display_name` also covers `displayName`. |
 | `continuity` | `baukit.toml` has `capabilities.backend = true` but no `[continuity]` table, or `[continuity]` lacks `rto` or `rpo`, has an unknown key, a duration without a unit of `s`, `m`, `h` or `d`, or an `rto` of zero. See [`[continuity]`](manifest.md#continuity). Without `baukit.toml` it passes. |
 | `architecture` | `docs/architecture.md` is missing or differs from what `baukit architecture` renders. The message names the command to run. Without `baukit.toml` it passes. |
@@ -432,6 +433,7 @@ forms. The [quality gates guide](quality-gates.md) shows where the gate runs the
 
 ```sh
 baukit release check [--root DIR] [--baukit-root DIR] [--overlay NAME] [--between-releases]
+                     [--registry-address HOST=ADDRESS]...
 ```
 
 It renders the overlays under `deploy/gitops/`, or only the one `--overlay` names, and looks up every
@@ -451,6 +453,13 @@ from an older Dockerfile. Generate the file again and release.
 cannot reach skips the check and prints that it did. A missing pin and an image that is older than the
 chart are printed too, because a Baukit upgrade changes the chart version before the next release
 builds the images. A digest that the registry does not have still fails.
+
+`--registry-address registry.example.com=registry.example.com:8443` looks up the images of
+`registry.example.com` at another address, for example when a tunnel publishes the registry on another
+port. The pins and the output keep the pinned name. The certificate has to fit the address, so it is a
+name that resolves to the tunnel. `localhost` and loopback addresses are refused, because Docker talks to
+them without TLS. Run `docker login` for the address when the registry needs credentials.
+`scripts/check-release.sh` passes the option on.
 
 Products call it through `scripts/check-release.sh`, which fetches the pinned Baukit version and its
 tools, and refuses a tag that moved. See [Release and promote](deploying.md#release-and-promote).

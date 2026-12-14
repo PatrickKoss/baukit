@@ -1,6 +1,6 @@
-use std::{collections::BTreeSet, time::Duration};
+use std::{collections::BTreeSet, net::IpAddr, str::FromStr, time::Duration};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Error, Result, bail, ensure};
 use serde_json::Value;
 
 use crate::{
@@ -34,20 +34,69 @@ pub trait Registry {
     fn look_up(&self, reference: &str) -> Result<Lookup>;
 }
 
+/// Another address for the registry that the pins name, such as the port a tunnel publishes it on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RegistryAddress {
+    host: String,
+    address: String,
+}
+
+impl FromStr for RegistryAddress {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<Self> {
+        let is_address = |text: &str| {
+            !text.is_empty()
+                && text
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b".-:".contains(&byte))
+        };
+        let (host, address) = text
+            .split_once('=')
+            .filter(|(host, address)| is_address(host) && is_address(address))
+            .context(
+                "write HOST=ADDRESS, such as registry.example.com=registry.example.com:8443",
+            )?;
+        let name = address.split(':').next().unwrap_or(address);
+        ensure!(
+            !name.eq_ignore_ascii_case("localhost")
+                && !name.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback()),
+            "docker talks to {name} without TLS; use a name from the certificate of the registry, and let it resolve to the tunnel"
+        );
+        Ok(Self {
+            host: host.to_owned(),
+            address: address.to_owned(),
+        })
+    }
+}
+
+/// `reference` with the registry host replaced by its other address.
+fn addressed(reference: &str, addresses: &[RegistryAddress]) -> String {
+    reference
+        .split_once('/')
+        .and_then(|(host, image)| {
+            let found = addresses.iter().find(|entry| entry.host == host)?;
+            Some(format!("{}/{image}", found.address))
+        })
+        .unwrap_or_else(|| reference.to_owned())
+}
+
 /// Asks with `docker buildx imagetools`, which reads the credentials of `docker login` and
 /// `cosign login` and pulls no layer.
 #[derive(Debug)]
 pub struct BuildxRegistry<'a, T> {
     pub tools: &'a T,
+    pub addresses: &'a [RegistryAddress],
 }
 
 impl<T: TimeLimitedTools> Registry for BuildxRegistry<'_, T> {
     fn look_up(&self, reference: &str) -> Result<Lookup> {
+        let asked = addressed(reference, self.addresses);
         let args = [
             "buildx",
             "imagetools",
             "inspect",
-            reference,
+            &asked,
             "--format",
             "{{json .Image}}",
         ]
@@ -154,7 +203,11 @@ mod tests {
             answers: true,
             calls: RefCell::default(),
         };
-        let found = BuildxRegistry { tools: &docker }.look_up(REFERENCE)?;
+        let found = BuildxRegistry {
+            tools: &docker,
+            addresses: &[],
+        }
+        .look_up(REFERENCE)?;
         Ok((found, docker.calls.into_inner()))
     }
 
@@ -209,7 +262,11 @@ mod tests {
             answers: false,
             calls: RefCell::default(),
         };
-        let found = BuildxRegistry { tools: &docker }.look_up(REFERENCE)?;
+        let found = BuildxRegistry {
+            tools: &docker,
+            addresses: &[],
+        }
+        .look_up(REFERENCE)?;
         assert_eq!(found, Lookup::Silent);
         Ok(())
     }
@@ -225,6 +282,50 @@ mod tests {
     fn output_without_an_image_is_an_error() {
         for output in ["", "{}", "null"] {
             look_up(true, output).expect_err(output);
+        }
+    }
+
+    #[test]
+    fn another_address_replaces_only_the_host_of_its_registry() -> Result<()> {
+        let docker = Docker {
+            success: false,
+            output: "ERROR: not found".to_owned(),
+            answers: true,
+            calls: RefCell::default(),
+        };
+        let registry = BuildxRegistry {
+            tools: &docker,
+            addresses: &["registry.example.com=registry.example.com:8443".parse()?],
+        };
+        for image in [
+            "registry.example.com/shop/api",
+            "ghcr.io/registry.example.com/api",
+        ] {
+            registry.look_up(&format!("{image}:abc@sha256:ab"))?;
+        }
+        assert_eq!(
+            docker.calls.into_inner(),
+            [
+                "registry.example.com:8443/shop/api",
+                "ghcr.io/registry.example.com/api"
+            ]
+            .map(|image| format!(
+                "docker buildx imagetools inspect {image}:abc@sha256:ab --format {{{{json .Image}}}}"
+            ))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_address_that_docker_reads_without_tls_is_refused() {
+        for address in ["localhost:8443", "127.0.0.1:8443"] {
+            let error = format!("registry.example.com={address}")
+                .parse::<RegistryAddress>()
+                .expect_err(address);
+            assert!(error.to_string().contains("without TLS"), "{error}");
+        }
+        for text in ["registry.example.com", "=a", "a=", "a=https://b"] {
+            text.parse::<RegistryAddress>().expect_err(text);
         }
     }
 }

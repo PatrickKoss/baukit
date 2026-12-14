@@ -18,7 +18,7 @@ use crate::{
     },
     read_manifest,
 };
-pub use registry::{BuildxRegistry, Lookup, Registry};
+pub use registry::{BuildxRegistry, Lookup, Registry, RegistryAddress};
 
 const DIGEST_MARK: &str = "@sha256:";
 const DIGEST_LENGTH: usize = 64;
@@ -31,6 +31,7 @@ pub struct ReleaseCheckRequest {
     /// One directory under `deploy/gitops`. Default: all of them.
     pub overlay: Option<String>,
     pub moment: Moment,
+    pub registry_addresses: Vec<RegistryAddress>,
 }
 
 /// When the check runs, which decides what may stay open.
@@ -280,8 +281,11 @@ pub fn check_release(
     request: &ReleaseCheckRequest,
     tools: &(impl Tools + TimeLimitedTools),
 ) -> Result<(Vec<String>, bool)> {
-    run_release_check(request, tools, &BuildxRegistry { tools })
-        .map(|report| (report.lines, report.failed))
+    let registry = BuildxRegistry {
+        tools,
+        addresses: &request.registry_addresses,
+    };
+    run_release_check(request, tools, &registry).map(|report| (report.lines, report.failed))
 }
 
 #[cfg(test)]

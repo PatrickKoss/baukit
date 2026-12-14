@@ -19,6 +19,7 @@ injection. baukit ships the same rules to every product.
 | `rust-sql-assert-safe` | error | `AssertSqlSafe(...)` outside tests |
 | `rust-sql-format-const` | error | `format!` with a captured `{IDENT}` and an uppercase `SELECT`, `FROM` or `WHERE` |
 | `rust-sql-unscoped-by-id` | error | a `SELECT` or `DELETE` literal that filters by `WHERE id = $1` alone, in a function that takes an id and neither an owner nor a transaction or connection. It skips updates, `FOR UPDATE` locks, a query that only returns the owner column, tests and the tables under `[patterns.global-tables]` in `baukit-check.toml` |
+| `rust-sql-limited-lock-in-subquery` | error | an `UPDATE` or `DELETE` whose `IN (SELECT ...)` or `ANY (SELECT ...)` has both a `LIMIT` and a lock such as `FOR UPDATE`. `baukit check patterns` also reads `.sql` files for it |
 | `rust-email-claim-unverified` | error | `profile_claim("email")`, `profile_claims().get("email")` or a local `claim("email")` in a function that never names `email_verified`, outside tests |
 | `rust-egress-error-catch-all` | error | a `match` with an `EgressError::` arm whose `_` or `Err(_)` arm returns another error, in a function that never names `CircuitOpen`. It skips arms that pass the error on or answer `None`, `true`, `false` or a `ReadinessError`, and tests. It misses `let ... else` on `EgressError` and a `match` on a product's own error |
 | `rust-async-trait` | error | `#[async_trait]` outside tests; declare `fn op(&self) -> impl Future<Output = T> + Send` |
