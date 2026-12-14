@@ -160,6 +160,11 @@ fn openapi_scripts_run_from_any_directory_with_the_declared_paths_and_pnpm() -> 
         .find_map(|line| line.trim().strip_prefix("\"packageManager\": \""))
         .and_then(|value| value.split(['+', '"']).next())
         .context("the web template pins pnpm")?;
+    let rust_pin = include_str!("../../templates/common/mise.toml")
+        .lines()
+        .find_map(|line| line.strip_prefix("rust = { version = \""))
+        .and_then(|value| value.split('"').next())
+        .context("the template pins Rust")?;
     for (components, pin, package) in [
         (vec![Component::Backend], web_pin, None),
         (
@@ -188,9 +193,12 @@ fn openapi_scripts_run_from_any_directory_with_the_declared_paths_and_pnpm() -> 
         let log = parent.path().join("calls.log");
         let path = fake_tools(
             &parent.path().join("bin"),
-            &["cargo", "corepack"],
-            "echo \"$(basename \"$0\") $(pwd -P) $*\" >> \"$CALLS\"\n\
-             if [ \"$(basename \"$0\")\" = corepack ]; then touch generated/openapi.d.ts; fi\n",
+            &["cargo", "corepack", "rustc"],
+            &format!(
+                "if [ \"$(basename \"$0\")\" = rustc ]; then echo \"rustc {rust_pin} (fake)\"; exit; fi\n\
+                 echo \"$(basename \"$0\") $(pwd -P) $*\" >> \"$CALLS\"\n\
+                 if [ \"$(basename \"$0\")\" = corepack ]; then touch generated/openapi.d.ts; fi\n"
+            ),
         )?;
         for script in ["openapi.sh", "openapi-client.sh"] {
             succeeded(
