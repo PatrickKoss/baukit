@@ -4,7 +4,7 @@
 `gate_remote_host.py probe` and `gate_remote_host.py run` read one JSON request from stdin. Events
 leave on stderr, one line each, behind EVENT_PREFIX. The output of a step goes to stdout.
 
-`run` takes the lock of this host, reports `ready`, waits for a second line that names the shard,
+`run` takes the locks of this host, reports `ready`, waits for a second line that names the shard,
 checks the commit out and runs the steps in one systemd scope each. The gate sends a line every few
 seconds. When they stop, or stdin closes, the gate, its host or the connection is gone, so this
 program stops the scope, removes the containers the step started and ends.
@@ -30,6 +30,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from gate_disk import BYTES_PER_GB, checked_paths, docker_root, free_bytes, short_mounts
 from process_runner import run_process, start_process
 
 EVENT_PREFIX = "baukit-gate-remote: "
@@ -44,9 +45,18 @@ STOP_SECONDS = 20
 SETTLE_SECONDS = 5
 MAX_RUN_SECONDS = 4 * 3600
 PROBE_TIMEOUT_SECONDS = 30
+DOCKER_TIMEOUT_SECONDS = 30
+CLEANUP_SECONDS = 90
 KIB_PER_GIB = 1024 * 1024
 MB_PER_GIB = 1024
 LOST_EXIT = 1
+LOCK_FILE = "host.lock"
+SLOT_OWNER_FILE = "owner"
+UNFINISHED_FILE = "unfinished"
+CLAIM_FILE = "containers-since"
+USED_FILE = "last-used"
+REMOVED_PREFIX = ".removed-"
+CHECKOUT_LOCKS = ("index.lock", "HEAD.lock", "refs/remotes/origin/main.lock")
 NO_STORE_SUFFIX = ".no-store"
 TEST_LABEL = "dev.baukit.test"
 COMPOSE_PROJECT = "com.docker.compose.project"
@@ -113,6 +123,7 @@ class Repository:
     def __init__(self, directory: Path):
         self.directory = directory
         self.checkout = directory / "checkout"
+        self.unfinished = directory / UNFINISHED_FILE
 
     def git(self, *arguments: str, check: bool = True) -> str:
         command = ["git", "-C", str(self.checkout), *arguments]
@@ -121,8 +132,20 @@ class Repository:
             raise RuntimeError(f"{' '.join(command)}: {result.stderr.strip()}")
         return result.stdout.strip()
 
+    def require_commit(self, run: str) -> None:
+        """Raises when the checkout went away or forgot the run since the gate sent its commit."""
+        self.git("rev-parse", "--verify", f"{REF_ROOT}/{run}/head" + "^{commit}")
+
     def check_out(self, run: str) -> None:
-        """Puts the gate's commit into the kept checkout; ignored files such as target/ stay."""
+        """Puts the gate's commit into the kept checkout; ignored files such as target/ stay. The
+        caller holds the lock of this host, so a lock of git is left from a program that died."""
+        git_directory = self.checkout / ".git"
+        for name in CHECKOUT_LOCKS:
+            (git_directory / name).unlink(missing_ok=True)
+        if self.unfinished.exists():
+            # Without its index git writes every file again instead of trusting sizes and times.
+            (git_directory / "index").unlink(missing_ok=True)
+        self.unfinished.touch()
         commits = f"{REF_ROOT}/{run}"
         self.git("checkout", "--quiet", "--force", "--detach", f"{commits}/head")
         self.git("clean", "--quiet", "-ffd")
@@ -131,6 +154,14 @@ class Repository:
             self.git("update-ref", "refs/remotes/origin/main", main)
         else:
             self.git("update-ref", "-d", "refs/remotes/origin/main")
+
+    def finish(self) -> None:
+        self.unfinished.unlink(missing_ok=True)
+
+    def check_still_at(self, run: str) -> None:
+        wanted = self.git("rev-parse", f"{REF_ROOT}/{run}/head")
+        if (found := self.git("rev-parse", "HEAD")) != wanted:
+            raise RuntimeError(f"the checkout moved from {wanted} to {found} during the step")
 
     def forget_old_runs(self, now: float) -> None:
         refs = self.git("for-each-ref", "--format=%(refname)", f"{REF_ROOT}/").splitlines()
@@ -170,6 +201,7 @@ def probe(request: dict, root: Path) -> int:
     now = time.time()
     forget_old_programs(root, now)
     repository.forget_old_runs(now)
+    (repository.directory / USED_FILE).touch()
     with repository.root_files(request["run"]) as files:
         env = environment(host, files)
 
@@ -209,6 +241,52 @@ def host_lock(path: Path) -> Iterator[bool]:
         yield True
 
 
+@contextlib.contextmanager
+def host_locks(root: Path, shared: str) -> Iterator[bool]:
+    """The lock of the kept checkouts below `root`, then the one this host shares with others."""
+    paths = [root / LOCK_FILE, *([Path(expanded(shared))] if shared else [])]
+    with contextlib.ExitStack() as held:
+        yield all(
+            held.enter_context(host_lock(path))
+            for path in dict.fromkeys(path.resolve() for path in paths)
+        )
+
+
+def take_slot(slot: Path, owner: str) -> bool:
+    slot.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        slot.mkdir()
+    except FileExistsError:
+        if not owns_slot(slot, owner):
+            return False
+    started = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    (slot / SLOT_OWNER_FILE).write_text(f"{owner}\n{started}\n", encoding="utf-8")
+    return True
+
+
+def owns_slot(slot: Path, owner: str) -> bool:
+    try:
+        return (slot / SLOT_OWNER_FILE).read_text(encoding="utf-8").startswith(f"{owner}\n")
+    except OSError:
+        return False
+
+
+@contextlib.contextmanager
+def host_slot(slots: list[str], root: Path) -> Iterator[bool]:
+    """One of the folders that programs on this host create before a heavy run. The caller holds
+    the lock of `root`, so a slot with its name is left from a host program that died."""
+    owner = f"baukit gate: remote steps in {root}"
+    paths = [Path(expanded(slot)) for slot in slots]
+    taken = next((path for path in paths if take_slot(path, owner)), None)
+    try:
+        yield taken is not None or not slots
+    finally:
+        if taken is not None and owns_slot(taken, owner):
+            (taken / SLOT_OWNER_FILE).unlink()
+            with contextlib.suppress(OSError):
+                taken.rmdir()
+
+
 def available_gib() -> float:
     for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
         if line.startswith("MemAvailable:"):
@@ -240,26 +318,55 @@ def unit_result(unit: str) -> str:
         time.sleep(POLL_SECONDS)
 
 
-class Containers:
-    """Removes the containers a step left behind. They run outside its scope."""
+class Docker:
+    """The docker command of this host. A call that fails leaves a line in `failures`. Once a call
+    got no answer in time, `hangs` is true and no other call starts."""
 
-    def __init__(self, checkout: Path, env: dict[str, str]):
-        self.checkout = checkout
+    def __init__(self, env: dict[str, str]):
         self.env = env
         self.program = shutil.which("docker", path=env["PATH"])
-        self.since = int(time.time())
+        self.deadline = float("inf")
+        self.failures: list[str] = []
+        self.hangs = False
 
-    def docker(self, *arguments: str) -> str:
-        if self.program is None:
+    def __call__(self, *arguments: str) -> str:
+        if self.program is None or self.hangs:
             return ""
-        result = run_process(
-            [self.program, *arguments],
-            env=self.env,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-        )
-        return result.stdout if result.returncode == 0 else ""
+        command = f"docker {' '.join(arguments)}"
+        seconds = max(0.0, min(DOCKER_TIMEOUT_SECONDS, self.deadline - time.monotonic()))
+        try:
+            result = run_process(
+                [self.program, *arguments],
+                env=self.env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=seconds,
+            )
+        except subprocess.TimeoutExpired:
+            self.hangs = True
+            self.failures.append(f"{command}: no answer within {seconds:.0f} s")
+            return ""
+        if result.returncode == 0:
+            return result.stdout
+        if "no such" not in result.stderr.lower():
+            self.failures.append(f"{command}: {result.stderr.strip()}")
+        return ""
+
+
+class Containers:
+    """Removes the containers a step left behind. They run outside its scope. A file holds the time
+    of the claim until that worked, so a later run finds what a host program that died left."""
+
+    def __init__(self, directory: Path, env: dict[str, str]):
+        self.checkout = directory / "checkout"
+        self.claimed = directory / CLAIM_FILE
+        self.docker = Docker(env)
+        self.since = 0
+
+    def claim(self) -> None:
+        if not self.claimed.exists():
+            self.claimed.touch()
 
     def inside(self, path: str) -> bool:
         return Path(path).is_relative_to(self.checkout)
@@ -286,6 +393,16 @@ class Containers:
         )
 
     def remove(self) -> None:
+        self.since = int(self.claimed.stat().st_mtime)
+        self.docker.deadline = time.monotonic() + CLEANUP_SECONDS
+        self.remove_left()
+        if not self.docker.failures:
+            self.claimed.unlink()
+        with contextlib.suppress(OSError):
+            for failure in self.docker.failures:
+                print(f"gate: containers may stay on this host: {failure}", flush=True)
+
+    def remove_left(self) -> None:
         ids = self.docker("ps", "--all", "--quiet").split()
         found = [json.loads(self.docker("inspect", one) or "[]") for one in ids]
         left = [container for group in found for container in group if self.left_behind(container)]
@@ -297,6 +414,47 @@ class Containers:
                 label = f"label={COMPOSE_PROJECT}={project}"
                 for one in self.docker(kind, "ls", "--quiet", "--filter", label).split():
                     self.docker(kind, "rm", one)
+
+
+def remove_abandoned_containers(root: Path, env: dict[str, str]) -> None:
+    """Removes what the runs of every product left whose host program died."""
+    for claimed in root.glob(f"*/{CLAIM_FILE}"):
+        containers = Containers(claimed.parent, env)
+        containers.remove()
+        if containers.docker.hangs:
+            raise RuntimeError("docker does not answer")
+
+
+def remove_unused_checkouts(root: Path, floor_gb: int, link: Link) -> None:
+    """Removes kept checkouts until `root` has enough space, the one unused for the longest time
+    first. One that a gate used within a day stays."""
+    for left in root.glob(f"{REMOVED_PREFIX}*"):
+        shutil.rmtree(left, ignore_errors=True)
+    used = sorted((file.stat().st_mtime, file.parent) for file in root.glob(f"*/{USED_FILE}"))
+    for last, directory in used:
+        recent = time.time() - last < SECONDS_PER_DAY
+        if recent or link.lost() or not short_mounts([root], floor_gb, free_bytes):
+            return
+        removed = Path(tempfile.mkdtemp(prefix=REMOVED_PREFIX, dir=root))
+        directory.rename(removed / directory.name)
+        print(f"gate: removing the unused checkout {directory} on this host", flush=True)
+        shutil.rmtree(removed, ignore_errors=True)
+
+
+def disk_shortage(root: Path, floor_gb: int, env: dict[str, str], link: Link) -> str | None:
+    """Why the step would run out of disk here. The floor is the one the gate has for its host."""
+    if floor_gb <= 0:
+        return None
+    docker = Docker(env)
+    paths = checked_paths(root, docker_root(lambda command: docker(*command[1:])))
+    if docker.hangs:
+        return "docker does not answer"
+    remove_unused_checkouts(root, floor_gb, link)
+    short = [
+        f"{mount.path} has {mount.free_bytes / BYTES_PER_GB:.1f} GB free"
+        for mount in short_mounts(paths, floor_gb, free_bytes)
+    ]
+    return f"{', '.join(short)}, below the {floor_gb} GB floor" if short else None
 
 
 def worker_variables(request: dict) -> dict[str, str]:
@@ -314,8 +472,9 @@ class StepRun:
         self.request = request
         self.link = link
         self.unit = unit
-        self.repository = Repository(root / request["repository"])
-        self.log_directory = root / request["repository"] / "gate"
+        self.directory = root / request["repository"]
+        self.repository = Repository(self.directory)
+        self.log_directory = self.directory / "gate"
         self.env = {
             **environment(request["host"], self.repository.checkout),
             **worker_variables(request),
@@ -341,6 +500,9 @@ class StepRun:
 
     def run_step(self, name: str) -> tuple[int | None, str]:
         """The exit code of one step, None when the gate went away, and systemd's result."""
+        if self.link.lost():
+            return None, "lost"
+        unit = f"{self.unit}-{name}.scope"
         process = start_process(
             [*self.scope(name), *self.request["script"], "--step", name],
             cwd=self.repository.checkout,
@@ -352,12 +514,11 @@ class StepRun:
         while process.poll() is None:
             if self.link.lost():
                 lost = True
-                break
+                # systemd lists a new scope a moment after its start, so one stop may miss it.
+                stop_units(unit)
             time.sleep(POLL_SECONDS)
-        unit = f"{self.unit}-{name}.scope"
         result = "lost" if lost else unit_result(unit)
         stop_units(unit)
-        process.wait()
         return None if lost else process.returncode, result
 
     def records(self, name: str) -> list[str]:
@@ -382,6 +543,7 @@ class StepRun:
             if code or result != "success":
                 emit("end", passed=False, step=name, exit=code, result=result)
                 return 0
+        self.repository.check_still_at(self.request["run"])
         last = steps[-1]
         emit(
             "end",
@@ -395,28 +557,48 @@ class StepRun:
         return 0
 
 
+def refusal(request: dict, root: Path, env: dict[str, str], link: Link) -> str | None:
+    """Why this host does not take the step although its locks are free."""
+    free = available_gib()
+    if free < request["memory_gib"]:
+        return f"{free:.1f} GiB free, the step may take {request['memory_gib']}"
+    remove_abandoned_containers(root, env)
+    return disk_shortage(root, request["disk_floor_gb"], env, link)
+
+
 def run(request: dict, root: Path, link: Link) -> int:
-    lock = Path(expanded(request["host"]["lock"] or str(root / "host.lock")))
-    with host_lock(lock) as held:
+    host = request["host"]
+    with host_locks(root, host["lock"]) as held:
         if not held:
             emit("busy", reason="another step runs there")
             return 0
-        free = available_gib()
-        if free < request["memory_gib"]:
-            emit("busy", reason=f"{free:.1f} GiB free, the step may take {request['memory_gib']}")
-            return 0
-        unit = f"baukit-gate-{hashlib.sha256(str(lock).encode()).hexdigest()[:8]}"
-        stop_units(f"{unit}-*.scope")
-        step_run = StepRun(request, root, link, unit)
-        emit("ready")
-        start = link.receive()
-        if start is None:
-            return LOST_EXIT
-        containers = Containers(step_run.repository.checkout, step_run.env)
-        try:
-            return step_run.run(start["shard"])
-        finally:
-            containers.remove()
+        with host_slot(host["slots"], root) as free:
+            if not free:
+                emit("busy", reason="all its slots are taken")
+                return 0
+            return run_claimed(request, root, link)
+
+
+def run_claimed(request: dict, root: Path, link: Link) -> int:
+    unit = f"baukit-gate-{hashlib.sha256(str(root).encode()).hexdigest()[:8]}"
+    stop_units(f"{unit}-*.scope")
+    step_run = StepRun(request, root, link, unit)
+    if reason := refusal(request, root, step_run.env, link):
+        emit("busy", reason=reason)
+        return 0
+    step_run.repository.require_commit(request["run"])
+    emit("ready")
+    start = link.receive()
+    if start is None:
+        return LOST_EXIT
+    containers = Containers(step_run.directory, step_run.env)
+    containers.claim()
+    try:
+        code = step_run.run(start["shard"])
+        step_run.repository.finish()
+        return code
+    finally:
+        containers.remove()
 
 
 def main(argv: list[str]) -> int:

@@ -2054,6 +2054,7 @@ def remote_request(
             {step.name: step.after for step in steps},
             remote_workers(settings),
             worker_memory_mb(),
+            settings,
         ),
         Admission.from_environment(environment, limits, Path(arguments.log_dir)) is not None,
         arguments.plan,
@@ -2331,7 +2332,7 @@ def run_command(arguments: argparse.Namespace) -> int:
         or worker_caps_error(settings)
         or remote_error(
             settings,
-            [step.name for step in steps],
+            {step.name: step.after for step in steps},
             [step.name for step in steps if is_light(step, light)],
         )
         or compiler_settings_error(settings)
