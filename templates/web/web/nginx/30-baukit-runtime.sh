@@ -227,7 +227,8 @@ case $policy in
   *'"'* | *'$'* | *\\* | *'{'* | *'}'*) fail "the rendered CSP contains a character nginx would interpret" ;;
 esac
 
-# The CSP allows inline scripts by their hash, so <script> and <style> keep their text.
+# The CSP allows inline scripts by their hash, so <script> and <style> keep their text. A comment
+# keeps its text too, because a tag named in it starts no script.
 LC_ALL=C awk '
   function filled(text,    result, slot) {
     result = ""
@@ -247,11 +248,12 @@ LC_ALL=C awk '
   { page = page $0 "\n" }
   END {
     if (failed) exit 1
-    while (match(tolower(page), /<(script|style)[ \t\r\n>]/)) {
-      tag = substr(tolower(page), RSTART + 1, RLENGTH - 2)
+    while (match(tolower(page), /<!--|<(script|style)[ \t\r\n>]/)) {
+      opening = substr(tolower(page), RSTART, RLENGTH)
+      closing = opening == "<!--" ? "-->" : "</" substr(opening, 2, RLENGTH - 2)
       before = substr(page, 1, RSTART - 1)
       page = substr(page, RSTART)
-      raw_end = index(tolower(page), "</" tag)
+      raw_end = index(tolower(page), closing)
       if (raw_end == 0) raw_end = length(page) + 1
       printf "%s%s", filled(before), substr(page, 1, raw_end - 1)
       page = substr(page, raw_end)

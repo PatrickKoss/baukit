@@ -357,6 +357,10 @@ class EntrypointTest(unittest.TestCase):
         )
         self.assertEqual(self.served_page(page), page.replace("<p>@API_URL@", f"<p>{API}"))
 
+    def test_a_tag_named_in_a_comment_starts_no_script(self):
+        page = "<!-- before <script> @OTHER@ --><title>@API_URL@</title><script>'@API_URL@'</script>\n"
+        self.assertEqual(self.served_page(page), page.replace("<title>@API_URL@", f"<title>{API}"))
+
     def test_a_page_slot_without_a_runtime_value_is_refused(self):
         self.page.write_text("<p>@UNKNOWN@</p>\n")
         self.assert_refused(
