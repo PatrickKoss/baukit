@@ -5,6 +5,8 @@
 - Fix: `ClerkNativeClient` drops a token that arrives after a sign-out, an erasure or a new sign-in. Before, the
   late token brought the session back. `accessToken` returns `undefined` to the caller that waited for it.
 - Fix: `NativeOidcClient` stays signed out when `clearSession` runs while the stored session loads.
+- Fix: `NativeOidcClient` runs its secure storage calls one at a time, in order. Before, a refresh whose write
+  finished after a sign-out stored the session again, and the next app start restored it.
 
 ## 0.46.0
 

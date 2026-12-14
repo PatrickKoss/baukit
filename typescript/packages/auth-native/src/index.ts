@@ -27,6 +27,7 @@ export { OidcError, safeAuthErrorMessage, type OidcErrorCode } from './oidc-erro
 export { isTerminalRefreshError, normalizeIssuer } from './oidc-support.js';
 export { scheduleTokenRenewal, type TokenRenewalOptions } from './token-renewal.js';
 
+import { serialStorage } from './serial-storage.js';
 import type {
   NativeOidcConfig,
   OidcProviderMetadata,
@@ -39,6 +40,7 @@ import type {
   SessionExpiredEvent,
   AuthorizationResult,
   NativeOidcEnvironment,
+  SecureStoragePort,
 } from './native-oidc-types.js';
 export type {
   NativeOidcConfig,
@@ -67,6 +69,7 @@ type SessionExpiredListener = (event: SessionExpiredEvent) => void;
 export class NativeOidcClient {
   private readonly config: NormalizedConfig;
   private readonly environment: NativeOidcEnvironment;
+  private readonly storage: SecureStoragePort;
   private readonly sessionStorageKey: string;
   private readonly forceLoginStorageKey: string;
   private readonly listeners = new Set<SessionListener>();
@@ -85,6 +88,7 @@ export class NativeOidcClient {
   public constructor(config: NativeOidcConfig, environment: NativeOidcEnvironment) {
     this.config = normalizeConfig(config);
     this.environment = environment;
+    this.storage = serialStorage(environment.storage);
     this.sessionStorageKey = `${this.config.storageKeyPrefix}.session`;
     this.forceLoginStorageKey = `${this.config.storageKeyPrefix}.force-login`;
   }
@@ -283,7 +287,7 @@ export class NativeOidcClient {
     }
     this.setCurrentSession(undefined);
     try {
-      await this.environment.storage.delete(this.sessionStorageKey);
+      await this.storage.delete(this.sessionStorageKey);
     } catch {
       throw new OidcError('storage_failed');
     }
@@ -293,7 +297,7 @@ export class NativeOidcClient {
     const changesBefore = this.sessionChanges;
     let raw: string | null;
     try {
-      raw = await this.environment.storage.get(this.sessionStorageKey);
+      raw = await this.storage.get(this.sessionStorageKey);
     } catch {
       throw new OidcError('storage_failed');
     }
@@ -305,7 +309,7 @@ export class NativeOidcClient {
     if (raw !== null && session === undefined) {
       this.setCurrentSession(undefined);
       try {
-        await this.environment.storage.delete(this.sessionStorageKey);
+        await this.storage.delete(this.sessionStorageKey);
       } catch {
         throw new OidcError('storage_failed');
       }
@@ -404,7 +408,7 @@ export class NativeOidcClient {
   private async writeSession(session: OidcSession): Promise<void> {
     this.setCurrentSession(session);
     try {
-      await this.environment.storage.set(this.sessionStorageKey, JSON.stringify(session));
+      await this.storage.set(this.sessionStorageKey, JSON.stringify(session));
     } catch {
       throw new OidcError('storage_failed');
     }
@@ -413,7 +417,7 @@ export class NativeOidcClient {
   private async readForceLogin(): Promise<boolean> {
     let stored: string | null;
     try {
-      stored = await this.environment.storage.get(this.forceLoginStorageKey);
+      stored = await this.storage.get(this.forceLoginStorageKey);
     } catch {
       throw new OidcError('storage_failed');
     }
@@ -428,7 +432,7 @@ export class NativeOidcClient {
 
   private async setForceLogin(): Promise<void> {
     try {
-      await this.environment.storage.set(this.forceLoginStorageKey, '1');
+      await this.storage.set(this.forceLoginStorageKey, '1');
     } catch {
       throw new OidcError('storage_failed');
     }
@@ -436,7 +440,7 @@ export class NativeOidcClient {
 
   private async deleteForceLoginBestEffort(): Promise<void> {
     try {
-      await this.environment.storage.delete(this.forceLoginStorageKey);
+      await this.storage.delete(this.forceLoginStorageKey);
     } catch {
       // Retaining prompt=login is the fail-safe outcome when storage deletion fails.
     }
