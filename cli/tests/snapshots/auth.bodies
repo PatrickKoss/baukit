@@ -8062,7 +8062,7 @@ export function redirectSystemPath({
     : path;
 }
 
-=== 2907 mobile/app/_layout.tsx
+=== 2993 mobile/app/_layout.tsx
 import type { ReactElement } from 'react';
 import { Stack } from 'expo-router';
 import type { SessionExpiredReason } from '@baukit/auth-native';
@@ -8108,6 +8108,7 @@ function AuthGate() {
     >
       <AppNavigator
         signedIn={signedIn}
+        authReady={auth.ready}
         sessionExpiredReason={auth.sessionExpiredReason}
         profileId={profile?.id}
         profileError={error}
@@ -8119,19 +8120,21 @@ function AuthGate() {
 
 function AppNavigator({
   signedIn,
+  authReady,
   sessionExpiredReason,
   profileId,
   profileError,
   onRetryProfile,
 }: {
   readonly signedIn: boolean;
+  readonly authReady: boolean;
   readonly sessionExpiredReason: SessionExpiredReason | undefined;
   readonly profileId: string | undefined;
   readonly profileError: Error | undefined;
   readonly onRetryProfile: () => void;
 }) {
   const { theme } = useTheme();
-  useSignInReturn(signedIn);
+  useSignInReturn(signedIn, authReady);
   useWebHistorySnapshot();
   const screenOptions = {
     contentStyle: { backgroundColor: theme.color.background },
@@ -12654,6 +12657,98 @@ export function useServerProfile(
     : { ...state, retry };
 }
 
+=== 3094 mobile/src/session-restore.test.tsx
+import { useEffect, useState, type ReactElement } from 'react';
+import { Text } from 'react-native';
+import { act, screen } from '@testing-library/react-native';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { renderRouter } from 'expo-router/testing-library';
+
+import { useSignInReturn } from './sign-in-return';
+
+interface RestoredSession {
+  readonly signedIn: boolean;
+  readonly ready: boolean;
+}
+
+const screenOptions = { headerShown: false };
+
+function LinkedScreen(): ReactElement {
+  const { code } = useLocalSearchParams();
+  return <Text>{`Linked with ${String(code)}`}</Text>;
+}
+
+async function openApp(initialUrl: string) {
+  let restore: (next: RestoredSession) => void = () => undefined;
+  function Layout(): ReactElement {
+    const [session, setSession] = useState<RestoredSession>({ signedIn: false, ready: false });
+    useEffect(() => {
+      restore = setSession;
+    }, []);
+    useSignInReturn(session.signedIn, session.ready);
+    return (
+      <Stack screenOptions={screenOptions}>
+        <Stack.Protected guard={!session.signedIn}>
+          <Stack.Screen name="sign-in" />
+        </Stack.Protected>
+        <Stack.Protected guard={session.signedIn}>
+          <Stack.Screen name="index" />
+          <Stack.Screen name="delete-profile" />
+          <Stack.Screen name="profile" />
+        </Stack.Protected>
+        <Stack.Screen name="linked" />
+      </Stack>
+    );
+  }
+  await renderRouter(
+    {
+      _layout: Layout,
+      index: () => <Text>Start screen</Text>,
+      'sign-in': () => <Text>Sign-in screen</Text>,
+      'delete-profile': () => <Text>Delete profile screen</Text>,
+      profile: () => <Text>Profile screen</Text>,
+      linked: LinkedScreen,
+    },
+    { initialUrl },
+  );
+  return {
+    restore: (next: RestoredSession) =>
+      act(() => {
+        restore(next);
+      }),
+    restoreAndOpenProfile: () =>
+      act(() => {
+        restore({ signedIn: true, ready: true });
+        router.push('/profile');
+      }),
+  };
+}
+
+it('stays on the opened screen when the app restores the session', async () => {
+  const app = await openApp('/delete-profile');
+  await app.restore({ signedIn: true, ready: true });
+  expect(await screen.findByText('Delete profile screen')).toBeOnTheScreen();
+});
+
+it('keeps the query of a screen that needs no session while the session comes back', async () => {
+  const app = await openApp('/linked?code=one');
+  await app.restore({ signedIn: true, ready: true });
+  expect(await screen.findByText('Linked with one')).toBeOnTheScreen();
+});
+
+it('opens the start screen for a later sign-in when there was no session', async () => {
+  const app = await openApp('/delete-profile');
+  await app.restore({ signedIn: false, ready: true });
+  await app.restore({ signedIn: true, ready: true });
+  expect(await screen.findByText('Start screen')).toBeOnTheScreen();
+});
+
+it('leaves a screen that opened together with the session', async () => {
+  const app = await openApp('/');
+  await app.restoreAndOpenProfile();
+  expect(await screen.findByText('Profile screen')).toBeOnTheScreen();
+});
+
 === 1205 mobile/src/settings/accent-presets.ts
 import type { AccentPreset } from '@baukit/ui-tokens';
 
@@ -13124,26 +13219,41 @@ it.each([0, 36])('places the sign-in header below the %s dp top inset', async (t
   });
 });
 
-=== 695 mobile/src/sign-in-return.ts
+=== 1305 mobile/src/sign-in-return.ts
 import { useEffect, useRef } from 'react';
-import { useGlobalSearchParams, useRouter } from 'expo-router';
+import { useGlobalSearchParams, usePathname, useRouter } from 'expo-router';
 
 import { parseAppRoute, type AppRoute } from './routes';
 
-/** Opens the `returnTo` route of the sign-in screen once the user has signed in. */
-export function useSignInReturn(signedIn: boolean): void {
+const START_ROUTE = '/';
+
+function restoredRoute(opened: string | null, current: string): AppRoute | null {
+  return opened === START_ROUTE || opened === current ? null : parseAppRoute(opened);
+}
+
+/**
+ * Opens the `returnTo` route of the sign-in screen once the user has signed in. When the app
+ * restores the session at its start, it opens the route of that start, which the route guard left
+ * meanwhile.
+ */
+export function useSignInReturn(signedIn: boolean, authReady: boolean): void {
   const router = useRouter();
   const { returnTo } = useGlobalSearchParams();
+  const pathname = usePathname();
   const pending = useRef<AppRoute | null>(null);
+  const opened = useRef<string | null>(pathname);
   useEffect(() => {
     if (!signedIn) {
       pending.current = parseAppRoute(returnTo);
+      if (authReady) opened.current = null;
       return;
     }
-    const route = pending.current;
+    const restored = restoredRoute(opened.current, pathname);
+    const route = pending.current ?? restored;
     pending.current = null;
+    opened.current = null;
     if (route !== null) router.replace(route);
-  }, [returnTo, router, signedIn]);
+  }, [authReady, pathname, returnTo, router, signedIn]);
 }
 
 === 1219 mobile/src/tab-layout.test.tsx
