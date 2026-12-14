@@ -79,6 +79,8 @@ Before claiming native accessibility, follow the VoiceOver and TalkBack release 
 
 A variant cannot be combined with `BAUKIT_QA_BUILD=1`.
 
+A variant takes its settings from the shell only. It ignores `.env` files, as if `EXPO_NO_DOTENV=1` were set, and drops every `EXPO_PUBLIC_*` variable except `EXPO_PUBLIC_API_URL`, the two `EXPO_PUBLIC_LAB_OIDC_*` overrides and the names in `VARIANT_PUBLIC_INPUTS` in `src/product.ts`. Add a name there when your app reads its own variable. The build fails when an env file sets `APP_VARIANT`. Plain builds and `pnpm start` read `.env` as before.
+
 ## Purchases
 
 `src/purchases.ts` builds one `PurchaseFlow` from `@baukit/purchases-core`. With `EXPO_PUBLIC_REVENUECAT_IOS_API_KEY` or `EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY` set it uses RevenueCat. Without them it uses the no-op port and the app behaves as before. `AppShell` provides the flow and resets it on sign-out. Call `purchaseFlow().identify(suiteSubject)` after sign-in and replace the standalone entitlement backend when the product joins the suite. The `@baukit/purchases-core` README has the full order.

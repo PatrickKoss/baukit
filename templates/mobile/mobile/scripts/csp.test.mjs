@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { promisify } from 'node:util';
 
 import { findUnhashedInlineScripts, POLICY_FILE, sha256Base64, writePolicy } from './csp.mjs';
 
@@ -62,5 +64,28 @@ test('the check fails on an inline script without a matching hash', async () => 
     assert.deepEqual(await findUnhashedInlineScripts(directory), [
       `index.html: 'sha256-${sha256Base64('window.boot = true;')}'`,
     ]);
+  });
+});
+
+test('the policy of a variant ignores .env, the one of a plain build reads it', async () => {
+  await withExport('<main></main>', async (directory) => {
+    await writeFile(join(directory, '.env'), 'EXPO_PUBLIC_API_URL=https://local.example.test\n');
+    const apiOrigin = async (shell) => {
+      await promisify(execFile)(process.execPath, [join(import.meta.dirname, 'csp.mjs'), '.'], {
+        cwd: directory,
+        env: {
+          ...process.env,
+          EXPO_PUBLIC_API_URL: undefined,
+          EXPO_NO_DOTENV: undefined,
+          APP_VARIANT: '',
+          ...shell,
+        },
+      });
+      const policy = await readFile(join(directory, POLICY_FILE), 'utf8');
+      return directive(policy, 'connect-src')[1];
+    };
+
+    assert.equal(await apiOrigin({}), 'https://local.example.test');
+    assert.notEqual(await apiOrigin({ APP_VARIANT: 'lab' }), 'https://local.example.test');
   });
 });

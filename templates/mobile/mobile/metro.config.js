@@ -1,13 +1,20 @@
 import path from 'node:path';
+import {
+  isolateVariantEnvironment,
+  variantCacheVersion,
+} from '@baukit/api-runtime/build-variant';
 import metroConfig from 'expo/metro-config.js';
 
 import { assertQaBuildFlagFromShell } from './scripts/qa-build-flag.mjs';
+import { VARIANT_PUBLIC_INPUTS } from './src/product.ts';
 
 const { getDefaultConfig } = metroConfig;
 
 assertQaBuildFlagFromShell(import.meta.dirname);
+isolateVariantEnvironment(process.env, { publicInputs: VARIANT_PUBLIC_INPUTS });
 const repositoryRoot = path.resolve(import.meta.dirname, '..');
 const config = getDefaultConfig(import.meta.dirname);
+config.cacheVersion = variantCacheVersion(process.env) ?? config.cacheVersion;
 {% if context.pwa and not context.web %}config.resolver.assetExts.push('wasm');
 {% endif %}const existingBlockList = config.resolver.blockList;
 const ignoredSiblings = new RegExp(

@@ -2,7 +2,9 @@
 
 ## [Unreleased]
 
-## [0.46.0] - 2026-12-14
+{% if context.mobile %}- Breaking: a mobile build with `APP_VARIANT` ignores `.env` files and takes only the `EXPO_PUBLIC_*` variables named in `VARIANT_PUBLIC_INPUTS` in `mobile/src/product.ts`, besides the API URL and the lab sign-in. Before, a local address or switch could end up in a published app. Copy the list, the first statement of `mobile/app.config.ts`, the changes of `mobile/metro.config.js` and `mobile/scripts/csp.mjs`, and `mobile/scripts/variant-environment.test.mjs` with its entry in `mobile/package.json`. Add the variables your app reads itself to the list, and pass `BAUKIT_LAB_DOMAIN` and the others in the shell.
+
+{% endif %}## [0.46.0] - 2026-12-14
 
 {% if context.mcp and (context.auth_clerk or context.auth_workos) %}- `deploy/gitops` sets up MCP for {{ "Clerk" if context.auth_clerk else "WorkOS" }}. In production `mcp.issuer` is a `REPLACE_ME` placeholder for your {{ "Clerk Frontend API URL" if context.auth_clerk else "AuthKit domain" }} instead of the lab realm{% if context.web %}, and testing sets `mcp.jwksUri` to the realm's keys{% endif %}. {% if context.auth_clerk %}`config.overrides.MCP__REQUIRED_SCOPES` is set, because the API does not start without it or `MCP__OAUTH_CLIENT_ID`. {% endif %}Copy these values from both `environment.yaml` files.
 {% endif %}{% if context.backend %}- Rust is 1.100.1 in `mise.toml`, `backend/Dockerfile` and the workflows.

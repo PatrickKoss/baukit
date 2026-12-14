@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 
+import { isolateVariantEnvironment } from '@baukit/api-runtime/build-variant';
 import {
   contentSecurityPolicy,
   hashSource,
@@ -12,6 +13,7 @@ import {
 } from '@baukit/csp';
 
 import { policyOrigins } from '../src/csp/origins.ts';
+import { VARIANT_PUBLIC_INPUTS } from '../src/product.ts';
 
 export const POLICY_FILE = 'csp.txt';
 
@@ -59,7 +61,8 @@ export async function findUnhashedInlineScripts(outDir) {
 
 if (import.meta.main) {
   const outDir = process.argv[2] ?? 'dist';
-  if (existsSync('.env')) {
+  isolateVariantEnvironment(process.env, { publicInputs: VARIANT_PUBLIC_INPUTS });
+  if (process.env.EXPO_NO_DOTENV !== '1' && existsSync('.env')) {
     process.loadEnvFile('.env');
   }
   await writePolicy(outDir, process.env);

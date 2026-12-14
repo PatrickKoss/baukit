@@ -75,6 +75,8 @@ The Baukit packages come from {{ context.baukit_typescript_dependency_descriptio
 
 A variant cannot be combined with `BAUKIT_QA_BUILD=1`.
 
+A variant takes its settings from the shell only. It ignores `.env` files, as if `EXPO_NO_DOTENV=1` were set, and drops every `EXPO_PUBLIC_*` variable except `EXPO_PUBLIC_API_URL`, the two `EXPO_PUBLIC_LAB_OIDC_*` overrides and the names in `VARIANT_PUBLIC_INPUTS` in `src/product.ts`. Add a name there when your app reads its own variable. The build fails when an env file sets `APP_VARIANT`. Plain builds and `pnpm start` read `.env` as before.
+
 ## Purchases
 
 `src/purchases.ts` builds one `PurchaseFlow` from `@baukit/purchases-core`. With `EXPO_PUBLIC_REVENUECAT_IOS_API_KEY` or `EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY` set it uses RevenueCat. Without them it uses the no-op port and the app behaves as before. `AppShell` provides the flow and resets it on sign-out. When the product joins the suite, replace the flow and its standalone entitlement backend with a `PurchaseSession` from the same package. Call `start(backend)` after sign-in and `end(backend)` on sign-out, with one backend per sign-in that reads its token from `createAccountSession` in `@baukit/auth-native/account`. The `@baukit/purchases-core` README has the full order.
