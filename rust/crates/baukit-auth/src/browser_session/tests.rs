@@ -134,12 +134,21 @@ impl SessionTransaction for MemoryTransaction {
         &mut self,
         id: Uuid,
         successor: Uuid,
-        now: Timestamp,
     ) -> impl Future<Output = Result<(), sqlx::Error>> + Send {
         if let Some(row) = self.working.get_mut(&id) {
             row.rotated_to = Some(successor);
-            row.last_used_at = now;
             clear_tokens(row);
+        }
+        std::future::ready(Ok(()))
+    }
+
+    fn mark_presented(
+        &mut self,
+        id: Uuid,
+        now: Timestamp,
+    ) -> impl Future<Output = Result<(), sqlx::Error>> + Send {
+        if let Some(row) = self.working.get_mut(&id) {
+            row.last_used_at = now.max(row.created_at + SignedDuration::from_micros(1));
         }
         std::future::ready(Ok(()))
     }

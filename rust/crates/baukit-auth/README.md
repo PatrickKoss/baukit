@@ -576,7 +576,7 @@ in memory. Setup in a generated backend is in the
 |---|---|
 | `POST /auth/session/exchange` | Redeems `code`, `codeVerifier` and `redirectUri` at the IdP, stores the session and sets the cookie. |
 | `POST /auth/session/refresh` | Rotates the cookie and returns a new access token. |
-| `POST /auth/session/logout` | Deletes the family, revokes the refresh token at the IdP, clears the cookie, and returns `endSessionUrl` when the IdP has one, or `204` otherwise. A rotated cookie past its grace window ends nothing, unless its successor was never used and is at most 5 minutes old. |
+| `POST /auth/session/logout` | Deletes the family, revokes the refresh token at the IdP, clears the cookie, and returns `endSessionUrl` when the IdP has one, or `204` otherwise. A rotated cookie past the grace window ends nothing, unless no newer cookie was used and it was replaced at most 5 minutes ago. |
 
 Exchange and refresh answer `accessToken`, `expiresAt`, `expiresIn` and
 `subject`. Every request must carry `X-Baukit-Session: 1`
@@ -677,14 +677,16 @@ a spawned task, so a client that disconnects mid-refresh cannot lose the
 rotated token. A failed commit retries up to 3 times with the new token. An
 IdP `invalid_grant` or an expired session revokes the family.
 
-A rotated cookie that comes back is handled by time since the rotation:
+A rotated cookie that comes back works while no newer cookie of the family got
+an access token, because every response since may be lost:
 
-- Within `GRACE_WINDOW` (10 seconds), it gets the successor's access token and
-  no new cookie. This covers parallel tabs that refresh at once.
-- After the grace window and within `LOST_RESPONSE_CAP` (5 minutes) of the
-  successor's creation, if the browser never used the successor, the backend
-  assumes the refresh response was lost. It rotates the successor and sends a
-  new cookie.
+- Within `GRACE_WINDOW` (10 seconds) of the last rotation, it gets the newest
+  row's access token and no new cookie. This covers parallel tabs that refresh
+  at once.
+- After the grace window and within `LOST_RESPONSE_CAP` (5 minutes) of its own
+  replacement, the backend rotates the newest row and sends a new cookie. It
+  does so again when that response gets lost too. A recovery doesn't restart the
+  5 minutes.
 - Otherwise it is reuse. The backend revokes the family, locally and at the
   IdP, and answers `401`.
 

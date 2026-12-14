@@ -6,9 +6,9 @@
 //! lost refresh (the browser drops the response once the IdP rotated, so the
 //! jar keeps its cookie) and a clock step. A reference model of the family's
 //! rows predicts each response and the rows after it: one live head while the
-//! family lives, a grace replay within ten seconds of a rotation, a recovered
-//! head past the grace window and within the lost-response cap, and a revoked
-//! family after that. A failure shrinks to the shortest diverging sequence.
+//! family lives, a grace replay within ten seconds of the last rotation, a recovered
+//! head past the grace window and within the lost-response cap, however many
+//! responses got lost in a row, and a revoked family after that. A failure shrinks to the shortest diverging sequence.
 //!
 //! The store and the IdP port are crate-private, so the model lives beside the
 //! unit tests. With `--features trace-validation` and `BAUKIT_TRACE_DIR` set,
@@ -34,7 +34,7 @@ const STEPS: usize = 24;
 const CASES: u32 = 12;
 const GRACE_SECONDS: i64 = 10;
 const LOST_RESPONSE_CAP_SECONDS: i64 = 300;
-const WAITS: [i64; 3] = [5, 30, 400];
+const WAITS: [i64; 4] = [5, 30, 150, 400];
 const POLL: Duration = Duration::from_millis(5);
 const SETTLE_POLLS: u32 = 400;
 const IN_FLIGHT: Duration = Duration::from_millis(30);
@@ -157,21 +157,12 @@ impl Model {
         if self.cookie == self.head() {
             return Answer::Rotate;
         }
-        let successor = self.rows.get(self.cookie + 1).copied();
-        let Some(Row {
-            created,
-            grace_until: Some(until),
-        }) = successor
-        else {
-            return Answer::Revoke;
-        };
-        let unused_head = self.cookie + 1 == self.head()
-            && self.now > until
-            && self.now <= created + LOST_RESPONSE_CAP_SECONDS;
-        if unused_head {
-            Answer::Rotate
-        } else if self.now <= until {
+        let grace_until = self.rows.last().and_then(|head| head.grace_until);
+        let replaced_at = self.rows.get(self.cookie + 1).map(|row| row.created);
+        if grace_until.is_some_and(|until| self.now <= until) {
             Answer::Grace
+        } else if replaced_at.is_some_and(|at| self.now <= at + LOST_RESPONSE_CAP_SECONDS) {
+            Answer::Rotate
         } else {
             Answer::Revoke
         }
