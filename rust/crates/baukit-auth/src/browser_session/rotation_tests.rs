@@ -143,6 +143,7 @@ impl Database for InMemory {
         Ok(MemoryStore {
             rows: Arc::clone(&self.rows),
             failing_commits: Arc::default(),
+            connections: connection_pool(),
             ring: self.keys.clone(),
             keys: ring_tests::keys(self.keys.clone())?,
         })

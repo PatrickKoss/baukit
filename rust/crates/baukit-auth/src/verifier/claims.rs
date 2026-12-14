@@ -4,17 +4,24 @@ use jiff::Timestamp;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{JwtClaims, Principal, ProfileClaim, TokenVerification, VerificationError};
+use super::{
+    JwtClaims, Principal, ProfileClaim, TokenVerification, VerificationError, is_access_token_type,
+};
 use crate::OidcConfig;
 use crate::authorized_party::{validate_clerk_authorized_party, validate_client_id};
 use crate::config::{ClaimPath, TokenProfile};
 use crate::kernels::{TimeError, claims_time_valid};
+
+/// Clerk machine ids, the subject of machine-to-machine tokens. Source:
+/// <https://github.com/clerk/javascript/blob/main/packages/backend/src/tokens/machine.ts>
+const CLERK_MACHINE_PREFIX: &str = "mch_";
 
 impl JwtClaims {
     pub(super) fn validate(
         mut self,
         config: &OidcConfig,
         verification: TokenVerification<'_>,
+        typ: Option<&str>,
         now: u64,
     ) -> Result<Principal, VerificationError> {
         let subject = self
@@ -26,7 +33,7 @@ impl JwtClaims {
         if self.iss.as_deref() != Some(config.issuer.as_str()) {
             return Err(VerificationError::WrongIssuer);
         }
-        validate_token_profile(&self, config, verification)?;
+        validate_token_profile(&self, config, verification, typ)?;
         let skew = config.clock_skew.as_secs();
         let expiry = self.exp.ok_or(VerificationError::MissingExpiry)?;
         claims_time_valid(
@@ -90,6 +97,7 @@ pub(super) fn validate_token_profile(
     claims: &JwtClaims,
     config: &OidcConfig,
     verification: TokenVerification<'_>,
+    typ: Option<&str>,
 ) -> Result<(), VerificationError> {
     if let TokenVerification::Id { client_id, .. } = verification {
         return validate_id_token_client(claims, client_id);
@@ -99,6 +107,8 @@ pub(super) fn validate_token_profile(
     }
     if !config.audiences.is_empty() {
         validate_audience(claims, config)?;
+    } else if config.token_profile.refuses_audience() && claims.aud.is_some() {
+        return Err(VerificationError::WrongAudience);
     }
     match &config.token_profile {
         TokenProfile::Oidc => validate_oidc_authorized_party(claims, config),
@@ -111,12 +121,14 @@ pub(super) fn validate_token_profile(
                 authorized_parties,
                 *allow_missing_azp,
             )?;
-            if claims.extra.contains_key("client_id") {
+            let oauth_token =
+                claims.extra.contains_key("client_id") || typ.is_some_and(is_access_token_type);
+            if oauth_token || is_clerk_machine_token(claims) {
                 return Err(VerificationError::WrongTokenType);
             }
             Ok(())
         }
-        TokenProfile::ClientBound { client_id } => {
+        TokenProfile::ClientBound { client_id, .. } => {
             validate_client_id(claims.extra.get("client_id"), Some(client_id.as_str()))
         }
         TokenProfile::ScopeBound { required_scopes } => {
@@ -129,6 +141,13 @@ pub(super) fn validate_token_profile(
             }
         }
     }
+}
+
+fn is_clerk_machine_token(claims: &JwtClaims) -> bool {
+    claims
+        .sub
+        .as_deref()
+        .is_some_and(|subject| subject.starts_with(CLERK_MACHINE_PREFIX))
 }
 
 fn validate_oidc_authorized_party(

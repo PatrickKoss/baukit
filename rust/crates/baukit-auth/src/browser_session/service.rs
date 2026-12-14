@@ -23,6 +23,7 @@ use super::{
         SessionCredential, Tokens,
     },
     idp::{IdentityProvider, IdpError, TokenSet},
+    refresh_limit::RefreshLimit,
     store::{SessionRow, SessionStore, SessionTransaction},
     trace::{Left, Revoke, SessionTrace, Turn},
 };
@@ -104,6 +105,8 @@ pub(crate) enum SessionError {
     Keys(#[from] ManagedKeyError),
     #[error("the IdP response is invalid")]
     InvalidIdpResponse(#[source] IdpError),
+    #[error("too many session refreshes are waiting for the IdP")]
+    TooManyRefreshes,
     #[error("the detached session refresh did not complete")]
     Interrupted,
 }
@@ -137,6 +140,7 @@ pub(crate) struct SessionService<S, P, C = SystemClock> {
     store: S,
     idp: P,
     clock: C,
+    refresh_limit: RefreshLimit,
     random: SystemRandom,
     checked_refresh_lifetime: AtomicBool,
     trace: SessionTrace,
@@ -191,12 +195,19 @@ impl<S, P, C> SessionService<S, P, C> {
 }
 
 impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
-    pub(crate) fn new(settings: SessionSettings, store: S, idp: P, clock: C) -> Self {
+    pub(crate) fn new(
+        settings: SessionSettings,
+        store: S,
+        idp: P,
+        clock: C,
+        refresh_limit: RefreshLimit,
+    ) -> Self {
         Self {
             settings,
             store,
             idp,
             clock,
+            refresh_limit,
             random: SystemRandom::new(),
             checked_refresh_lifetime: AtomicBool::new(false),
             trace: SessionTrace::disabled(),
@@ -278,14 +289,20 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         })
     }
 
-    /// Refreshes in a detached task, so a dropped request cannot lose a rotated token.
+    /// Refreshes in a detached task, so a dropped request cannot lose a rotated token. The
+    /// task holds its turn until it ends, because its transaction stays open during the IdP call.
     pub(crate) async fn refresh(
         self: &Arc<Self>,
         credential: &SessionCredential,
     ) -> Result<Issued, SessionError> {
+        let turn = self.refresh_limit.enter().await?;
         let service = Arc::clone(self);
         let credential = credential.clone();
-        tokio::spawn(async move { service.refresh_detached(&credential).await }.in_current_span())
+        let refresh = async move {
+            let _turn = turn;
+            service.refresh_detached(&credential).await
+        };
+        tokio::spawn(refresh.in_current_span())
             .await
             .map_err(|_| SessionError::Interrupted)?
     }

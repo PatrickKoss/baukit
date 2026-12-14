@@ -3,7 +3,7 @@ use baukit_auth::{
     CLERK_SIGN_IN_TIME_CLAIM, ClerkVerifier, DynIdentityVerifier, IdentityVerifier,
     VerificationError, WorkOsVerifier,
 };
-use baukit_test::MockOidcServer;
+use baukit_test::{JwtClaims, MockOidcServer};
 use std::{error::Error, time::Duration};
 
 #[tokio::test]
@@ -109,18 +109,21 @@ async fn provider_verifiers_preserve_the_exact_issuer_text() -> Result<(), Box<d
                 server.jwks_url(),
             )?),
         ];
-        let claims = server
-            .claims("user_123", "api", Duration::from_secs(300))?
-            .issuer(issuer)
-            .claim("client_id", "client_app")
-            .claim("azp", "https://app.example");
+        let session = JwtClaims {
+            aud: None,
+            ..server.claims("user_123", "api", Duration::from_secs(300))?
+        }
+        .issuer(issuer)
+        .claim("azp", "https://app.example");
+        let api = session.clone().audience("api");
+        let access = session.clone().claim("client_id", "client_app");
         let alternate = if issuer.ends_with('/') {
             issuer.trim_end_matches('/').to_owned()
         } else {
             format!("{issuer}/")
         };
-        for verifier in verifiers {
-            let principal = verifier.verify(&server.mint(&claims)?).await?;
+        for (verifier, claims) in verifiers.iter().zip([&api, &session, &access, &access]) {
+            let principal = verifier.verify(&server.mint(claims)?).await?;
             assert_eq!(principal.issuer(), Some(issuer));
             assert!(matches!(
                 verifier
@@ -274,9 +277,11 @@ async fn clerk_sessions_take_authenticated_at_from_the_sign_in_time_claim()
     let server = MockOidcServer::start().await?;
     let clerk =
         ClerkVerifier::from_jwks_uri(server.issuer(), ["https://app.example"], server.jwks_url())?;
-    let base = server
-        .claims("user_123", "api", Duration::from_secs(300))?
-        .claim("azp", "https://app.example");
+    let base = JwtClaims {
+        aud: None,
+        ..server.claims("user_123", "api", Duration::from_secs(300))?
+    }
+    .claim("azp", "https://app.example");
     let signed_in = 1_700_000_000_i64;
 
     let present = clerk

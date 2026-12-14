@@ -42,6 +42,23 @@ fn every_client_auth_method_is_configurable() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn provider_claims(
+    server: &baukit_test::MockOidcServer,
+    provider: &str,
+) -> Result<baukit_test::JwtClaims, Box<dyn Error>> {
+    let mut claims = server
+        .claims("user_123", "api", Duration::from_secs(300))?
+        .claim("azp", "https://app.example");
+    if provider != "oidc" {
+        claims.aud = None;
+    }
+    Ok(if provider == "clerk" {
+        claims
+    } else {
+        claims.claim("client_id", "client_app")
+    })
+}
+
 #[tokio::test]
 async fn external_issuer_configuration_selects_the_verifier_end_to_end()
 -> Result<(), Box<dyn Error>> {
@@ -66,10 +83,7 @@ async fn external_issuer_configuration_selects_the_verifier_end_to_end()
                 .without_dotenv()
                 .load()?;
         let verifier = auth_verifier(&config.product.auth, STARTUP_BUDGET).await?;
-        let claims = server
-            .claims("user_123", "api", Duration::from_secs(300))?
-            .claim("azp", "https://app.example")
-            .claim("client_id", "client_app");
+        let claims = provider_claims(&server, provider)?;
         assert_eq!(
             verifier.verify(&server.mint(&claims)?).await?.subject(),
             "user_123"
@@ -80,14 +94,12 @@ async fn external_issuer_configuration_selects_the_verifier_end_to_end()
                 .await
                 .is_err()
         );
-        if config.product.auth.provider == AuthProvider::Oidc {
-            assert!(
-                verifier
-                    .verify(&server.mint(&claims.audience("wrong"))?)
-                    .await
-                    .is_err()
-            );
-        }
+        assert!(
+            verifier
+                .verify(&server.mint(&claims.audience("wrong"))?)
+                .await
+                .is_err()
+        );
     }
     Ok(())
 }
@@ -156,7 +168,8 @@ async fn clerk_accepts_tokens_without_azp_only_when_opted_in() -> Result<(), Box
                 .without_dotenv()
                 .load()?;
         let verifier = auth_verifier(&loaded.product.auth, STARTUP_BUDGET).await?;
-        let claims = server.claims("user_123", "api", Duration::from_secs(300))?;
+        let mut claims = server.claims("user_123", "api", Duration::from_secs(300))?;
+        claims.aud = None;
         assert_eq!(
             verifier.verify(&server.mint(&claims)?).await.is_ok(),
             allow_missing,
@@ -383,11 +396,7 @@ async fn configured_provider_authenticates_the_product_route_with_the_same_ident
             &baukit_config::HttpConfig::default(),
             baukit_config::Environment::Local,
         )?;
-        let claims = server
-            .claims("user_123", "api", Duration::from_secs(300))?
-            .issuer(issuer)
-            .claim("azp", "https://app.example")
-            .claim("client_id", "client_app");
+        let claims = provider_claims(&server, provider)?.issuer(issuer);
         let response = app
             .clone()
             .oneshot(

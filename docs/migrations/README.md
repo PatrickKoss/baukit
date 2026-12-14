@@ -13,6 +13,8 @@ crates and packages your product uses.
    yourself with a `(revision, id)` cursor: move to `check_pass_position(cursor.position(), ..)` and
    `page_pass_horizon_at`. The old functions see only the revision and miss a purge inside it.
    `open_pull_window` does this for you.
+4. Set `with_audiences` if your Clerk or WorkOS token template writes `aud`, and rename a custom `client_id`
+   claim in a Clerk template. See [session-token-audience.md](session-token-audience.md).
 
 ## Upgrading 0.45 to 0.46
 

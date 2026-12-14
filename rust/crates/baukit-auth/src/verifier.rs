@@ -813,7 +813,7 @@ impl OidcVerifier {
                 _ => return Err(VerificationError::WrongNonce),
             }
         }
-        claims.validate(&self.inner.config, verification, now)
+        claims.validate(&self.inner.config, verification, header.typ.as_deref(), now)
     }
 
     async fn key_for(&self, key_id: &str) -> Result<Jwk, VerificationError> {
@@ -832,8 +832,9 @@ impl OidcVerifier {
 
 /// RFC 9068 media type, compared case-insensitively with or without `application/`.
 fn is_access_token_type(typ: &str) -> bool {
-    let typ = typ.strip_prefix("application/").unwrap_or(typ);
-    typ.eq_ignore_ascii_case("at+jwt")
+    ["at+jwt", "application/at+jwt"]
+        .iter()
+        .any(|access| typ.eq_ignore_ascii_case(access))
 }
 
 impl IdentityVerifier for OidcVerifier {

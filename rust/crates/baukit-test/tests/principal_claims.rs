@@ -92,7 +92,7 @@ async fn a_configured_scope_claim_accepts_a_string_array() -> Result<(), Box<dyn
 }
 
 #[tokio::test]
-async fn clerk_checks_an_audience_only_when_one_is_configured() -> Result<(), Box<dyn Error>> {
+async fn clerk_accepts_an_audience_only_when_it_is_configured() -> Result<(), Box<dyn Error>> {
     let server = MockOidcServer::start().await?;
     let default = ClerkVerifier::from_jwks_uri(
         server.issuer(),
@@ -106,6 +106,12 @@ async fn clerk_checks_an_audience_only_when_one_is_configured() -> Result<(), Bo
     let principal = default.verify(&server.mint(&claims)?).await?;
     assert_eq!(principal.scopes(), &scopes(["records:read"]));
     assert!(principal.profile_claims().is_empty());
+    assert!(matches!(
+        default
+            .verify(&server.mint(&claims.clone().audience("orders-api"))?)
+            .await,
+        Err(VerificationError::WrongAudience)
+    ));
 
     let strict = default
         .with_audiences(["orders-api"])?
@@ -131,7 +137,7 @@ async fn clerk_checks_an_audience_only_when_one_is_configured() -> Result<(), Bo
 }
 
 #[tokio::test]
-async fn workos_checks_an_audience_only_when_one_is_configured() -> Result<(), Box<dyn Error>> {
+async fn workos_accepts_an_audience_only_when_it_is_configured() -> Result<(), Box<dyn Error>> {
     let server = MockOidcServer::start().await?;
     let default =
         WorkOsVerifier::from_jwks_uri(server.issuer(), "client_01ABC", server.jwks_url())?;
@@ -139,6 +145,12 @@ async fn workos_checks_an_audience_only_when_one_is_configured() -> Result<(), B
         .claim("client_id", "client_01ABC")
         .claim("email_verified", false);
     default.verify(&server.mint(&claims)?).await?;
+    assert!(matches!(
+        default
+            .verify(&server.mint(&claims.clone().audience("orders-api"))?)
+            .await,
+        Err(VerificationError::WrongAudience)
+    ));
 
     let strict = default
         .with_audiences(["orders-api"])?
@@ -230,13 +242,12 @@ async fn every_token_profile_exposes_authentication_time() -> Result<(), Box<dyn
         ClerkVerifier::from_jwks_uri(server.issuer(), ["https://app.example"], server.jwks_url())?;
     let workos = WorkOsVerifier::from_jwks_uri(server.issuer(), "client_01ABC", server.jwks_url())?;
     let profiles: [IssuerVerifier; 3] = [oidc.into(), clerk.into(), workos.into()];
-    let base = server
-        .claims("subject", "api", LIFETIME)?
-        .claim("azp", "https://app.example");
+    let base = session_claims(&server, "subject")?.claim("azp", "https://app.example");
     for verifier in &profiles {
         let base = match verifier {
             IssuerVerifier::WorkOs(_) => base.clone().claim("client_id", "client_01ABC"),
-            IssuerVerifier::Oidc(_) | IssuerVerifier::Clerk(_) => base.clone(),
+            IssuerVerifier::Oidc(_) => base.clone().audience("api"),
+            IssuerVerifier::Clerk(_) => base.clone(),
         };
         assert_eq!(
             verifier

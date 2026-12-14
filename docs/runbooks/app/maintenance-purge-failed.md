@@ -47,6 +47,8 @@ kubectl -n <namespace> describe job <job>
 - A timeout or `DeadlineExceeded`: the backlog is larger than one run can delete. Each batch is committed,
   so the next run continues. Start more runs until one succeeds, and look for a missing index on the expiry
   column.
+- The log says `audit chain broken`: audit entries changed after they were written. Follow
+  [the audit chain runbook](audit-chain-broken.md) before anything else. Every run fails until the chain verifies.
 - The database was down: the next run repeats the purge.
 
 The alert resolves after the next success. A worker runs the job at the next UTC midnight. Start a run of

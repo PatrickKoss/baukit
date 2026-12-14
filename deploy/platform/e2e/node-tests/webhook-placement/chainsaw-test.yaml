@@ -45,7 +45,17 @@ spec:
                   | length > 0 and all(. == "Fail")' >/dev/null || { echo "a webhook in $1 does not fail closed" >&2; exit 1; }
               }
               fails_closed cert-manager
-              kubectl apply --dry-run=server -f ../../tests/admission/cases/restrict-tenant-certificate-names/admit.yaml
+              kubectl create --dry-run=server -f - <<'YAML'
+              apiVersion: cert-manager.io/v1
+              kind: Certificate
+              metadata:
+                name: e2e-webhook
+                namespace: e2e-tenant
+              spec:
+                secretName: e2e-webhook
+                dnsNames: [e2e-webhook.e2e-tenant.svc]
+                issuerRef: {group: cert-manager.io, kind: ClusterIssuer, name: e2e-no-issuer}
+              YAML
               fails_closed cnpg-system
               kubectl -n postgres annotate cluster postgres-cluster baukit.dev/e2e-webhook=called --dry-run=server
 

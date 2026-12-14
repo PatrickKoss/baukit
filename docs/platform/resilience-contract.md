@@ -31,6 +31,7 @@ holds it. When the code changes, the code wins and this page is wrong; fix the p
 | Identity verification unavailable (JWKS gone past the stale window, issuer down) | `503`, `Retry-After: 5` | `baukit-auth/src/axum_integration.rs` `UNAVAILABLE_RETRY_AFTER_SECONDS` |
 | MCP token introspection unavailable or its circuit open | `503`, `Retry-After: 5` | `baukit-mcp/src/security.rs` `IDENTITY_UNAVAILABLE_RETRY_AFTER_SECONDS` |
 | Browser-session IdP unavailable or its circuit open | `503 idp_unavailable`, `Retry-After` from the open circuit or full bulkhead, else 5; session kept | `baukit-auth/src/browser_session/router.rs` `IDP_UNAVAILABLE_RETRY_AFTER` |
+| Browser-session refresh without a turn within 1 s, because the limit on refreshes is reached | `503`, `Retry-After: 1`; session kept | `baukit-auth/src/browser_session/router.rs` `REFRESH_LIMIT_RETRY_AFTER`; wait `refresh_limit.rs` `QUEUE_TIMEOUT` |
 | Entitlements past `grace_until` while the hub fails | `503`, `Retry-After` from the open breaker or the remaining cooldown (10 s) | `baukit-suite/src/platform/cache.rs` `ENTITLEMENT_FAILURE_COOLDOWN` |
 | Plan entitlements or credits unavailable | `503`, `Retry-After: 5` | `baukit-suite/src/platform/plan.rs` `PLAN_RETRY_AFTER_SECONDS` |
 | Suite service unavailable | `503`, `Retry-After: 300` | `baukit-suite/src/domain/mod.rs` `SUITE_UNAVAILABLE_RETRY_SECONDS` |
