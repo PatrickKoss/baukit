@@ -163,6 +163,24 @@ where
     Ok(())
 }
 
+async fn check_only_the_named_accounts_wait<S: ErasureStore>(
+    store: S,
+) -> Result<(), Box<dyn Error>> {
+    let mut holder = store.begin().await?;
+    store
+        .lock_subjects(&mut holder, &["login-a", "login-b"])
+        .await?;
+    let mut other = store.begin().await?;
+    in_time(store.lock_subjects(&mut other, &["another-account"])).await??;
+    for held in ["login-a", "login-b"] {
+        let mut waiting = store.begin().await?;
+        let wanted = [held];
+        let lock = store.lock_subjects(&mut waiting, &wanted);
+        assert!(tokio::time::timeout(BLOCKED, lock).await.is_err(), "{held}");
+    }
+    Ok(())
+}
+
 fn outcome_name(result: Result<ErasureOutcome, ErasureError>) -> String {
     match result {
         Ok(outcome) => format!("{:?}", outcome.status),
@@ -189,6 +207,11 @@ async fn a_login_linked_before_the_locks_rolls_the_erasure_back_in_memory()
 }
 
 #[tokio::test]
+async fn locked_accounts_hold_back_no_other_account_in_memory() -> Result<(), Box<dyn Error>> {
+    check_only_the_named_accounts_wait(started_memory_store(MemoryJobStore::new()).await?).await
+}
+
+#[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
 async fn erasures_that_fence_each_other_run_one_after_the_other() -> Result<(), Box<dyn Error>> {
     let (_container, _pool, store) = postgres_database::database().await?;
@@ -207,6 +230,13 @@ async fn every_erasure_takes_the_locks_of_two_logins_in_one_order() -> Result<()
 async fn a_login_linked_before_the_locks_rolls_the_erasure_back() -> Result<(), Box<dyn Error>> {
     let (_container, _pool, store) = postgres_database::database().await?;
     check_a_late_link(store).await
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn locked_accounts_hold_back_no_other_account() -> Result<(), Box<dyn Error>> {
+    let (_container, _pool, store) = postgres_database::database().await?;
+    check_only_the_named_accounts_wait(store).await
 }
 
 /// The product runs the transaction itself, as an operator erasure does.
