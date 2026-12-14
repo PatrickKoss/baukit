@@ -122,3 +122,45 @@ fn a_table_of_the_product_with_the_name_of_a_crate_table_passes() -> Result<()> 
     )?;
     passes(&root)
 }
+
+#[test]
+fn an_enabled_maintenance_run_needs_its_program_in_the_api_image() -> Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = generated("backend", parent.path())?;
+    let path = root.join("backend/Dockerfile");
+    let dockerfile = fs::read_to_string(&path)?;
+    let copy = "COPY --from=builder /out/purge /app/purge\n";
+    ensure!(dockerfile.contains(copy));
+    fs::write(&path, dockerfile.replacen(copy, "", 1))?;
+    let (code, output) = check(&root)?;
+    ensure!(code == FINDINGS_EXIT, "{output}");
+    for file in ["deploy/values.yaml", "deploy/gitops/base/helmrelease.yaml"] {
+        ensure!(
+            output.contains(&format!(
+                "{file}: sets `maintenance.enabled`, and the `api` image of backend/Dockerfile has no `/app/purge`"
+            )),
+            "{output}"
+        );
+    }
+    fs::write(
+        &path,
+        dockerfile.replacen(copy, "COPY out/tidy /app/tidy\n", 1),
+    )?;
+    for file in ["deploy/values.yaml", "deploy/gitops/base/helmrelease.yaml"] {
+        let values = fs::read_to_string(root.join(file))?;
+        let values = values.replace("maintenance:\n", "maintenance: &run\n");
+        let indent = if file.ends_with("values.yaml") {
+            "  "
+        } else {
+            "      "
+        };
+        fs::write(
+            root.join(file),
+            values.replace(
+                "maintenance: &run\n",
+                &format!("maintenance:\n{indent}command: [/app/tidy]\n"),
+            ),
+        )?;
+    }
+    passes(&root)
+}

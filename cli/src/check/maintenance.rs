@@ -15,6 +15,7 @@ use crate::{
 };
 
 mod crate_tables;
+mod image;
 
 use crate_tables::{CRATE_TABLES, CrateTable, PurgeCall};
 
@@ -35,7 +36,7 @@ static METHOD: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
 
 /// Every table whose rows expire has a purge: the tables baukit crates ship, and synced tables with
 /// tombstones. `[maintenance.unpurged-tables]` in `baukit-check.toml` keeps the rows of a table and
-/// says why.
+/// says why. The API image holds the program that `maintenance.enabled` of the chart runs.
 pub struct Maintenance;
 
 impl Rule for Maintenance {
@@ -56,11 +57,13 @@ impl Rule for Maintenance {
                 Some((table, advice))
             })
             .collect();
-        Ok(findings(
+        let mut findings = findings(
             &product.migrations_dir,
             &unpurged,
             &context.config.maintenance.unpurged_tables,
-        ))
+        );
+        findings.extend(image::findings(context.root)?);
+        Ok(findings)
     }
 }
 

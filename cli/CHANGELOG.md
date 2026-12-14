@@ -4,6 +4,8 @@
 
 - `baukit check maintenance` compares the columns of a table with the crate's migration, so a product's own `oauth_states` or `data_subject_export_parts` needs no entry. Remove entries under `[maintenance.unpurged-tables]` that the check now reports as unneeded.
 - `baukit check maintenance` finds `purges()` on a job store that a function in another file builds.
+- `baukit check maintenance` fails when values under `deploy/` set `maintenance.enabled: true` and the API image does not hold `/app/purge`, or the program `maintenance.command` names.
+- A new backend without a worker builds `purge` into its API image. Its `baukit.toml` had no `[backend.image]`, so the maintenance `CronJob` failed on every run.
 
 ## [0.47.1] - 2026-12-14
 

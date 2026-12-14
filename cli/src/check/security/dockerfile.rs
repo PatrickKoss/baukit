@@ -4,14 +4,14 @@ use std::{collections::BTreeMap, sync::LazyLock};
 
 use regex::Regex;
 
-pub(super) const COPY_INSTRUCTIONS: [&str; 2] = ["COPY", "ADD"];
+pub(in crate::check) const COPY_INSTRUCTIONS: [&str; 2] = ["COPY", "ADD"];
 static REFERENCE: LazyLock<Result<Regex, regex::Error>> =
     LazyLock::new(|| Regex::new(r"\$(?:(\w+)|\{(\w+)(?::?-([^}]*))?\})"));
 static HEREDOC: LazyLock<Result<Regex, regex::Error>> =
     LazyLock::new(|| Regex::new(r#"<<-?\s*["']?(\w+)["']?"#));
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Instruction {
+pub(in crate::check) struct Instruction {
     /// The instruction's name in capitals.
     pub name: String,
     /// The joined lines after the name, without comments. The lines of a heredoc stay apart.
@@ -22,7 +22,7 @@ pub(super) struct Instruction {
 
 impl Instruction {
     /// The first line of the instruction or after it that holds `needle`.
-    pub(super) fn line_with(&self, text: &str, needle: &str) -> usize {
+    pub(in crate::check) fn line_with(&self, text: &str, needle: &str) -> usize {
         text.lines()
             .zip(1..)
             .skip(self.line.saturating_sub(1))
@@ -31,7 +31,7 @@ impl Instruction {
     }
 }
 
-pub(super) fn instructions(text: &str) -> Vec<Instruction> {
+pub(in crate::check) fn instructions(text: &str) -> Vec<Instruction> {
     let mut found = Vec::new();
     let mut lines = text.lines().zip(1..);
     while let Some((first, number)) = lines.next() {
@@ -87,11 +87,11 @@ fn heredoc_ends(line: &str) -> Vec<String> {
 
 /// The `ARG` and `ENV` values of a stage.
 #[derive(Debug, Default, Clone)]
-pub(super) struct Variables(BTreeMap<String, String>);
+pub(in crate::check) struct Variables(BTreeMap<String, String>);
 
 impl Variables {
     /// Reads `NAME=value` pairs. A bare `NAME` takes its value from `defaults`.
-    pub(super) fn define(&mut self, arguments: &str, defaults: &Self) {
+    pub(in crate::check) fn define(&mut self, arguments: &str, defaults: &Self) {
         for word in words(&self.expand(arguments)) {
             match word.split_once('=') {
                 Some((name, value)) => self.0.insert(name.to_owned(), value.to_owned()),
@@ -104,7 +104,7 @@ impl Variables {
     }
 
     /// Replaces each reference to a known variable and leaves the others as they are.
-    pub(super) fn expand(&self, text: &str) -> String {
+    pub(in crate::check) fn expand(&self, text: &str) -> String {
         let Ok(reference) = REFERENCE.as_ref() else {
             return text.to_owned();
         };
@@ -124,12 +124,12 @@ impl Variables {
 }
 
 /// The words of an instruction in its JSON or its shell form.
-pub(super) fn words(arguments: &str) -> Vec<String> {
+pub(in crate::check) fn words(arguments: &str) -> Vec<String> {
     commands(arguments).into_iter().flatten().collect()
 }
 
 /// The commands of a `RUN` instruction, each as its words without quotes.
-pub(super) fn commands(arguments: &str) -> Vec<Vec<String>> {
+pub(in crate::check) fn commands(arguments: &str) -> Vec<Vec<String>> {
     if let Ok(words) = serde_json::from_str::<Vec<String>>(arguments) {
         return vec![words];
     }
