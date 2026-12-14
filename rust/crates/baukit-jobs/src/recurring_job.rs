@@ -16,7 +16,7 @@ const SLOT_FIELD: &str = "slot";
 /// key, so every replica can enqueue the same slot safely. The handler
 /// enqueues [`Self::next_job`] when a slot succeeds. Register the job with
 /// [`WorkerRunner::with_recurring`](crate::WorkerRunner::with_recurring) so
-/// the runner enqueues the next slot when one fails for good.
+/// the runner enqueues the next slot when no later one is waiting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RecurringJob {
     job_type: &'static str,
@@ -114,6 +114,27 @@ impl RecurringJob {
             .next_slot(current, now)
             .map_err(invalid_slot)?;
         store.enqueue(self.job_for(next)).await
+    }
+
+    /// Enqueues the first slot after `now` when no row of this type is pending or running.
+    ///
+    /// The slot containing `now` stays out: its row may have finished and been purged, and the
+    /// idempotency key of a purged row no longer stops a second run.
+    pub(crate) async fn resume(
+        &self,
+        store: &impl JobStore,
+        now: Timestamp,
+    ) -> Result<Option<EnqueueOutcome>, StoreError> {
+        let depth = store.queue_depth(&[self.job_type]).await?;
+        if depth.pending > 0 || depth.running > 0 {
+            return Ok(None);
+        }
+        let next = self
+            .interval
+            .slot_at(now)
+            .and_then(|current| self.interval.next_slot(current, now))
+            .map_err(invalid_slot)?;
+        store.enqueue(self.job_for(next)).await.map(Some)
     }
 }
 

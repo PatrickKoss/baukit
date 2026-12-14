@@ -260,7 +260,8 @@ parser and no scheduler. Each run enqueues the next slot before it reports succe
 - Put the product write, the next enqueue and the lease completion in one transaction.
 - Register the job with `WorkerRunner::with_recurring(RecurringJob::new(job_type, interval,
   max_attempts))` and call `enqueue_initial(store, now)` at startup. The runner then enqueues the
-  next slot after a slot fails for good, so one failed run does not end the chain.
+  next slot after a slot fails for good, so one failed run does not end the chain. It also checks
+  every `queue_sample_interval` that a slot is waiting or running, and enqueues the next one if not.
 
 The full handler body is in `templates/worker/docs/durable-jobs.md`, under "Enqueue a fixed
 recurring slot". `FixedUtcJitter` spreads per-key jobs inside a slot without changing the slot

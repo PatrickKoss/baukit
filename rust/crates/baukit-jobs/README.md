@@ -290,7 +290,12 @@ payload `{"slot": <slot start>}`, `run_after` at the slot start and the slot
 identifier as idempotency key. `job_for(slot)` builds a slot's row and
 `next_job(job, now)` the row the handler enqueues on success. Register it with
 `WorkerRunner::with_recurring`: when a slot fails for good, the runner enqueues
-the next slot itself, so one bad day does not stop the chain. Call
+the next slot itself, so one bad day does not stop the chain. Every
+`queue_sample_interval` it also checks each registered type, and enqueues the
+next slot when no row is pending or running. That brings the chain back after a
+worker died on the last attempt, with no restart. It never enqueues the current
+slot, because a finished row may be purged already. A chain ends only when no
+worker registers the job. Call
 `RecurringJob::enqueue_initial(&store, now)` from every replica at startup. It
 enqueues the current slot, or the next one when the current slot already
 failed.
