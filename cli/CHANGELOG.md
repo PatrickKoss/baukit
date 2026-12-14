@@ -6,6 +6,7 @@
 - Breaking: `deploy-values` fails when the target of a kustomize patch matches no resource. kustomize ignores such a patch. Delete it or correct its target.
 - The overlays of a new platform product without a web app no longer patch an HTTPRoute that the chart does not render.
 - The gitops README of a platform product says that a patch on the API HTTPRoute matches nothing under a canary.
+- `deploy-values` also finds the shared Redis URL in a Secret that only `api.existingSecretRefs` names.
 
 ## [0.47.1] - 2026-12-14
 

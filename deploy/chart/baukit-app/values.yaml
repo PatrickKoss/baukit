@@ -142,6 +142,9 @@ api:
   args: []
   # Raw container env entries appended after the chart-managed environment.
   env: []
+  # Existing Secrets only this process gets, in addition to config.existingSecretRefs.
+  # The worker, migration, maintenance and seed have the same key.
+  existingSecretRefs: []
   # Pod volumes and matching API container mounts.
   volumes: []
   volumeMounts: []
@@ -213,6 +216,7 @@ worker:
   command: []
   args: []
   env: []
+  existingSecretRefs: []
   volumes: []
   volumeMounts: []
   ops:
@@ -356,6 +360,7 @@ migration:
     - /app/migrate
   args: []
   env: []
+  existingSecretRefs: []
   volumes: []
   volumeMounts: []
   backoffLimit: 2
@@ -381,6 +386,7 @@ maintenance:
   command:
     - /app/purge
   env: []
+  existingSecretRefs: []
   backoffLimit: 1
   activeDeadlineSeconds: 1800
   ttlSecondsAfterFinished: 86400
@@ -408,6 +414,7 @@ seed:
     - /app/seed
   args: []
   env: []
+  existingSecretRefs: []
   volumes: []
   volumeMounts: []
   backoffLimit: 1

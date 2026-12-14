@@ -54,7 +54,7 @@ spec:
             {{- with .Values.seed.env }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-          {{- with include "baukit-app.envFrom" . }}
+          {{- with include "baukit-app.envFrom" (dict "root" . "process" "seed") }}
           {{- . | nindent 10 }}
           {{- end }}
           resources:

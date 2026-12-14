@@ -208,6 +208,20 @@ class DeployValuesTest(unittest.TestCase):
         )
         self.assertIn("['demo-app', 'demo-testing-extra']", stderr)
 
+    def test_shared_redis_url_may_come_from_a_secret_of_the_api_alone(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = shared_redis_product(Path(directory), SHARED_REDIS_ENVIRONMENT)
+            write(
+                root / "deploy/gitops/backing/redis-shared/kustomization.yaml",
+                REDIS_SHARED_COMPONENT.replace(
+                    "path: /spec/values/config/existingSecretRefs/-\n"
+                    "        value:\n          name",
+                    "path: /spec/values/api\n        value:\n"
+                    "          existingSecretRefs:\n            - name",
+                ),
+            )
+            self.assertEqual(run_main(root), (0, ""))
+
     def test_shared_redis_url_may_come_from_a_mapped_key(self) -> None:
         for key, status in (("url", 0), ("other", 1)):
             with self.subTest(key=key), tempfile.TemporaryDirectory() as directory:

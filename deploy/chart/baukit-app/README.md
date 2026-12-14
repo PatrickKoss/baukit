@@ -77,6 +77,16 @@ config:
 
 A `path` that is a full variable name becomes that setting. The loader ignores any other file, and a setting that takes a file name can point at it, such as `config.overrides.RATE_LIMIT__REDIS_CA_FILE: /etc/baukit/secrets/redis-ca.crt`. The kubelet updates mapped files after a renewal like the others. Kubernetes rejects a Deployment that maps two keys to one `path`. Every process of the release that gets secrets mounts the files.
 
+`config.existingSecretRefs` goes to every process. A Secret that only one process needs goes into `existingSecretRefs` of that process, with the same fields. `api`, `worker`, `migration`, `maintenance` and `seed` have the key, and no other process mounts the Secret. MCP runs inside the API process, so its Secrets go to `api`.
+
+```yaml
+worker:
+  existingSecretRefs:
+    - name: shop-mail-provider
+```
+
+When a process gets the same file name from both lists, its own list wins.
+
 Set `config.secretDelivery: env` while one of these is true:
 
 - An image the environment pins was built with a `baukit-config` that does not read `<PREFIX>_SECRETS_DIR`. It would start without its secrets. Set `env` in the overlay of that environment until it runs the new image.
@@ -84,7 +94,7 @@ Set `config.secretDelivery: env` while one of these is true:
 
 `baukit check security` fails on `secretDelivery: env` until `[security.env-secrets]` in `baukit-check.toml` names the values file and the reason.
 
-Before you drop `env`, also move `secretKeyRef` entries from `api.env`, `worker.env`, `migration.env` and `seed.env` into a Secret that `config.existingSecretRefs` lists.
+Before you drop `env`, also move `secretKeyRef` entries from `api.env`, `worker.env`, `migration.env` and `seed.env` into a Secret that `config.existingSecretRefs` or the `existingSecretRefs` of that process lists.
 
 `serviceAccount.projectedToken` gives the API and the worker a token of the release's ServiceAccount for one service outside the API server, such as an identity provider that accepts it as a client assertion. The token is in `/var/run/secrets/baukit/serviceaccount/token`. `audience` names the service that accepts it and has no default. The kubelet replaces the file before `expirationSeconds` pass, so read it on each use. It needs no `automountToken`, which stays `false`, and the platform policy `disallow-sa-token-automount` admits it. Anyone who copies a token can use it until it expires.
 
@@ -207,7 +217,7 @@ Most CNIs can apply the pod-selected CoreDNS rule. K3s installations may enforce
 | `config.tracesSamplerArg` | `""` | Value for `OTEL_TRACES_SAMPLER_ARG`, the ratio from 0 to 1 for the ratio samplers; omitted when empty. |
 | `config.overrides` | `{}` | Non-secret config suffix/value map rendered with the `<APP>__` prefix. |
 | `config.secretDelivery` | `files` | `files` mounts secrets and sets `<PREFIX>_SECRETS_DIR`. `env` passes them as environment variables, which a process cannot reload. |
-| `config.existingSecretRefs` | `[]` | Existing Secrets whose keys are full variable names, with required `name` and optional `optional`. |
+| `config.existingSecretRefs` | `[]` | Existing Secrets for every process, whose keys are full variable names, with required `name` and optional `optional`. |
 | `config.existingSecretRefs[].items` | unset | Maps Secret keys to file names in `/etc/baukit/secrets`, as `key` and `path`. Only the listed keys are mounted. Needs `config.secretDelivery: files`. |
 | `dataKeys.rootKeySecretRef.name` | `""` | Existing Secret with the root key that wraps the data keys in PostgreSQL. Only the API and the worker receive it. Empty disables injection. |
 | `dataKeys.rootKeySecretRef.key` | `current` | Secret key injected as `<APP>__DATA_KEYS__ROOT_KEY`. |
@@ -230,6 +240,7 @@ The pod and container security-context maps can be replaced when an image needs 
 | `api.image.pullPolicy` | `IfNotPresent` | API image pull policy. |
 | `api.command` / `api.args` | `[]` / `[]` | Optional container entrypoint and arguments. |
 | `api.env` | `[]` | Raw API container environment entries; put secrets in `config.existingSecretRefs`, never inline. |
+| `api.existingSecretRefs` | `[]` | Existing Secrets that only the API, MCP included gets, with the fields of `config.existingSecretRefs`. |
 | `api.volumes` / `api.volumeMounts` | `[]` / `[]` | API-only pod volumes and matching container mounts. |
 | `api.networkPolicy.additionalIngress` | `[]` | Ingress rules admitted only to API pods. |
 | `api.networkPolicy.additionalEgress` | `[]` | Egress rules added only for API pods. |
@@ -257,6 +268,7 @@ The pod and container security-context maps can be replaced when an image needs 
 | `worker.image.repository` / `tag` / `digest` / `pullPolicy` | `ghcr.io/example/minimal-worker` / `""` / `""` / `IfNotPresent` | Worker-only image settings. |
 | `worker.command` / `worker.args` | `[]` / `[]` | Optional worker entrypoint and arguments. |
 | `worker.env` | `[]` | Raw worker container environment entries. |
+| `worker.existingSecretRefs` | `[]` | Existing Secrets that only the worker gets, with the fields of `config.existingSecretRefs`. |
 | `worker.volumes` / `worker.volumeMounts` | `[]` / `[]` | Worker-only pod volumes and matching mounts, such as an `emptyDir` scratch workspace. |
 | `worker.networkPolicy.additionalIngress` | `[]` | Ingress rules admitted only to worker pods. |
 | `worker.networkPolicy.additionalEgress` | `[]` | Egress rules added only for worker pods. |
@@ -278,6 +290,7 @@ The pod and container security-context maps can be replaced when an image needs 
 | `migration.image.repository` / `tag` / `digest` / `pullPolicy` | `ghcr.io/example/minimal-migrate` / `""` / `""` / `IfNotPresent` | Migrator-only image settings. |
 | `migration.command` / `migration.args` | `[/app/migrate]` / `[]` | Migrator entrypoint and arguments. |
 | `migration.env` | `[]` | Raw migration container environment entries. |
+| `migration.existingSecretRefs` | `[]` | Existing Secrets that only the migration Job gets, with the fields of `config.existingSecretRefs`. |
 | `migration.volumes` / `migration.volumeMounts` | `[]` / `[]` | Migration Job pod volumes and matching mounts. |
 | `migration.networkPolicy.additionalEgress` | `[]` | Egress rules selecting migration pods. On an initial Helm install, hook ordering may require namespace-level policy to already admit migration dependencies. |
 | `migration.backoffLimit` / `migration.activeDeadlineSeconds` | `2` / `600` | Migration retry and deadline bounds. |
@@ -288,6 +301,7 @@ The pod and container security-context maps can be replaced when an image needs 
 | `maintenance.schedule` | `17 3 * * *` | Cron expression in UTC. Runs never overlap. |
 | `maintenance.command` | `[/app/purge]` | Purge entrypoint. The image comes from `api.image`. |
 | `maintenance.env` | `[]` | Raw container environment entries. |
+| `maintenance.existingSecretRefs` | `[]` | Existing Secrets that only the maintenance CronJob gets, with the fields of `config.existingSecretRefs`. |
 | `maintenance.networkPolicy.additionalEgress` | `[]` | Egress rules added only for maintenance pods. |
 | `maintenance.backoffLimit` / `maintenance.activeDeadlineSeconds` | `1` / `1800` | Retry and deadline bounds of one run. |
 | `maintenance.ttlSecondsAfterFinished` | `86400` | Delete a finished run after a day. |
@@ -297,6 +311,7 @@ The pod and container security-context maps can be replaced when an image needs 
 | `seed.image.repository` / `tag` / `digest` / `pullPolicy` | `ghcr.io/example/minimal-seed` / `""` / `""` / `IfNotPresent` | Seed-only image settings. |
 | `seed.command` / `seed.args` | `[/app/seed]` / `[]` | Seed entrypoint and arguments. |
 | `seed.env` | `[]` | Raw seed container environment entries. |
+| `seed.existingSecretRefs` | `[]` | Existing Secrets that only the seed Job gets, with the fields of `config.existingSecretRefs`. |
 | `seed.volumes` / `seed.volumeMounts` | `[]` / `[]` | Seed Job pod volumes and matching mounts. |
 | `seed.networkPolicy.additionalEgress` | `[]` | Egress rules added only for seed pods. |
 | `seed.backoffLimit` / `seed.activeDeadlineSeconds` | `1` / `600` | Seed retry and deadline bounds. |

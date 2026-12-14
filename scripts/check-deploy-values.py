@@ -138,7 +138,7 @@ def secret_keys(documents: list[dict]) -> dict[str, set[str]]:
 
 
 def provided_names(ref: dict, secrets: dict[str, set[str]]) -> set[str]:
-    """The variable names one entry of config.existingSecretRefs gives the process."""
+    """The variable names one existingSecretRefs entry gives the process."""
     keys = secrets.get(ref.get("name", ""), set())
     if "items" not in ref:
         return keys
@@ -149,7 +149,11 @@ def missing_shared_redis_url(release: dict, secrets: dict[str, set[str]]) -> lis
     values = release.get("spec", {}).get("values", {})
     if values.get("backing", {}).get("redis", {}).get("mode") != "shared":
         return []
-    entries = values.get("config", {}).get("existingSecretRefs", [])
+    entries = [
+        entry
+        for section in ("config", "api")
+        for entry in values.get(section, {}).get("existingSecretRefs", [])
+    ]
     if any(
         name.endswith(SHARED_REDIS_URL_SUFFIX)
         for entry in entries
@@ -158,9 +162,10 @@ def missing_shared_redis_url(release: dict, secrets: dict[str, set[str]]) -> lis
         return []
     refs = [entry.get("name") for entry in entries]
     return [
-        f"backing.redis.mode is shared, but no Secret in config.existingSecretRefs {refs} "
-        f"renders a *{SHARED_REDIS_URL_SUFFIX} key; an overlay patch that lists "
-        "existingSecretRefs in full drops the ref the redis-shared component appends"
+        "backing.redis.mode is shared, but no Secret in config.existingSecretRefs "
+        f"or api.existingSecretRefs {refs} renders a *{SHARED_REDIS_URL_SUFFIX} key; "
+        "an overlay patch that lists existingSecretRefs in full drops the ref the "
+        "redis-shared component appends"
     ]
 
 
