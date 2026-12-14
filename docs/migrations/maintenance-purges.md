@@ -10,23 +10,26 @@ reasons.
    crate's `lib.rs`. Enable the feature `maintenance` of `baukit-ops`.
 2. Merge the list of every crate whose tables you migrated:
 
-   | Tables | Purges |
-   |---|---|
-   | `api_tokens`, `baukit_auth_browser_sessions` | `baukit_auth::purges(pool)` |
-   | `job_outbox` | `PostgresJobStore::purges()` on a store with your retained kinds |
-   | `data_subject_operations`, `data_subject_export_parts` | `baukit_data_subject::purges(pool)` |
-   | `push_delivery_claims`, `push_pending_receipts` | `baukit_push::purges(pool)` |
-   | `oauth_states`, `oauth_states_used` | `baukit_integrations::oauth_state::postgres::purges(pool)` |
-   | `platform_inbound_receipts` | `baukit_suite::platform::purges(pool)` |
-   | `baukit_audit_entries` | `baukit_audit::purges(log, policy)` |
-   | synced tables with tombstones | `baukit_sync::purge::tombstone_purges(pool, TABLES, retention)` |
+   | Table | Purges | A row goes |
+   |---|---|---|
+   | `api_tokens` | `baukit_auth::purges(pool)` | 30 days after the token expired or was revoked |
+   | `baukit_auth_browser_sessions` | `baukit_auth::purges(pool)` | 24 hours after the session expired or was revoked |
+   | `job_outbox` | `PostgresJobStore::purges()` on a store with your retained kinds | 30 days after the job succeeded or was cancelled |
+   | `data_subject_operations` | `baukit_data_subject::purges(pool)` | at its `purge_after`, never while pending |
+   | `data_subject_export_parts` | `baukit_data_subject::purges(pool)` | at its `expires_at` |
+   | `push_delivery_claims` | `baukit_push::purges(pool)` | 30 days after its `local_date` |
+   | `push_pending_receipts` | `baukit_push::purges(pool)` | 24 hours after the push was sent |
+   | `oauth_states`, `oauth_states_used` | `baukit_integrations::oauth_state::postgres::purges(pool)` | at its `expires_at` |
+   | `platform_inbound_receipts` | `baukit_suite::platform::purges(pool)` | 30 days after it was received |
+   | `baukit_audit_entries` | `baukit_audit::purges(log, policy)` | after 400 days, privacy entries after 3 years, with `RetentionPolicy::default()` |
+   | synced tables with tombstones | `baukit_sync::purge::tombstone_purges(pool, TABLES, retention)` | after `retention`, which the template sets to 90 days |
 
 3. Add your own tables with `Purges::with("table", |now| ...)`. The closure deletes one batch and returns
    `PurgeBatch::of(deleted, limit)`, which says whether another batch may follow.
 4. Remove your own jobs for these tables.
 
 The first run deletes the rows that piled up, in batches of 1000. The deleted rows do not come back, so compare
-the retention periods with your privacy notice first. To change one, drop the entry and add your own:
+the last column with your privacy notice first. To change one, drop the entry and add your own:
 
 ```rust,ignore
 baukit_push::purges(pool)
@@ -49,6 +52,17 @@ restricted runtime role grants the column:
 GRANT UPDATE (received_at) ON platform_inbound_receipts TO app_runtime;
 ```
 
+Three purges use more than the table they are named after:
+
+- `data_subject_operations` also locks and deletes the jobs of the operation, so the role needs SELECT, DELETE
+  and UPDATE on one column of `job_outbox`.
+- `baukit_audit_entries` clears old payloads and moves the start of the chain. The role needs `UPDATE (payload)`
+  on `baukit_audit_entries`, and SELECT and `UPDATE (anchor_seq, anchor_prev_hash)` on `baukit_audit_heads`.
+- The tombstones of synced tables need SELECT and UPDATE on one column of `sync_revisions`, and SELECT, INSERT
+  and UPDATE on `sync_purge_horizons`.
+
+Put the grants in a migration. The chart runs migrations before it starts the new pods.
+
 Without it the purge of that table fails on every run. The log has `permission denied for table`, and
 `maintenance_purges_total{outcome="failed"}` goes up. The test database of `baukit-test` grants its app role
 every right by default and hides this. Create the role with `with_migration_grants_only()`.
@@ -58,8 +72,9 @@ every right by default and hides this. Create the role with `with_migration_gran
 Replace `RetentionJobHandler` with `WorkerJobHandler` from the generated worker crate and register
 `handler.maintenance().recurring()`. The job type stays `retention.purge`, so a queued job runs with the new code.
 
-The run includes the audit log. Remove `AuditMaintenanceJob` from the worker, and delete its queued job, which no
-handler claims any more:
+The run includes the audit log. Remove `AuditMaintenanceJob` from the worker. Its queued job stays, because no
+handler claims it any more. Delete it in each environment after the last old worker has stopped, because an old
+worker queues the job again:
 
 ```sql
 DELETE FROM job_outbox WHERE job_type = 'audit.maintenance' AND status = 'pending';
@@ -76,8 +91,9 @@ DELETE FROM job_outbox WHERE job_type = 'audit.maintenance' AND status = 'pendin
    runtime_binaries = [{ stage = "api", binary = "purge" }]
    ```
 
-3. Set `maintenance.enabled: true` in the chart values, after the image with the binary is released. The CronJob
-   uses the API image and the database settings of the release.
+3. Set `maintenance.enabled: true` in the chart values. The CronJob uses the API image and the database settings
+   of the release. An older image has no `/app/purge`, and its run ends in a failed Job. So set the value in the
+   overlay of an environment once that environment runs the new image.
    Its pod needs the egress rules that the migration job has for the database. Copy them to
    `maintenance.networkPolicy.additionalEgress`, unless `backing.postgres` sets them.
 4. Remove your own CronJob for `platform-purge`.

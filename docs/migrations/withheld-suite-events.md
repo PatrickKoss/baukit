@@ -20,6 +20,14 @@ the product needs no SQL on `consent_records`.
    }
    ```
 
+   A product with its own `SuiteLinkStore`, for example a fake in its tests, also implements the new
+   required method `withhold_delivery`. It ends the job of the lease, stores the code
+   `SUITE_DELIVERY_WITHHELD` on its row in the same transaction and leaves the link as it is:
+
+   ```rust
+   async fn withhold_delivery(&self, lease: &DeliveryLease, now: Timestamp) -> Result<(), SuiteStoreError>
+   ```
+
 3. Add an arm for `Withheld` to every `match` on `DeliveryAction`.
 4. Replace the product's `SELECT` on `suite_links` with `SuiteLinkStore::find_link(link_id)`. It returns
    the link with its `user_id`.
@@ -35,6 +43,8 @@ the product needs no SQL on `consent_records`.
 6. Change tests that expect `LinkRevoked` or `Deferred` for a withheld event. The outbox row now ends
    `succeeded` with `last_error = 'suite_delivery_withheld'`, and `suite_deliveries_total` counts
    `outcome="withheld"`.
+7. Add `outcome!="withheld"` to your own queries that divide by all deliveries. The alert
+   `BaukitSuiteDeliveryFailing` does so, or withheld events would hide failed ones.
 
 A withheld event is not sent later on its own, also not by a product that returned `Deferred` before.
 Call `replay` when the account consents, if the peer should get the events of the replay window.
