@@ -28,6 +28,17 @@ COPIED = (
 )
 PORT = 54321
 WAIT_SECONDS = 20
+GATE_SCRIPTS = SCRIPTS.parent / "templates/common/__strict__/scripts"
+END_PROCESS_TREE = """
+import sys
+from pathlib import Path
+
+gate_scripts = Path(sys.argv[1])
+sys.path[:0] = [str(gate_scripts), str(gate_scripts.parents[1] / "scripts")]
+import gate
+
+gate.end_process_trees([int(sys.argv[2])], 15)
+"""
 FAKE_DOCKER = f"""#!/bin/sh
 cd "$FAKE_STATE"
 case $1 in
@@ -42,6 +53,7 @@ case $1 in
   ps) if [ -f leftovers.json ]; then echo ids; fi ;;
   inspect) cat leftovers.json ;;
   rm)
+    if [ -f slow-removal ]; then sleep 1; fi
     for container in "$@"; do :; done
     echo "rm $container" >> docker-calls
     rm -f "server-$container" ;;
@@ -303,6 +315,19 @@ class SharedServerTest(MutationRun):
                     process.send_signal(stop)
                     process.wait(WAIT_SECONDS)
                 self.wait_for(lambda: not self.servers())
+
+    def test_a_gate_that_stops_the_step_lets_it_remove_the_server(self) -> None:
+        (self.state / "hangs").touch()
+        (self.state / "slow-removal").touch()
+        with self.start("rust-diff", "--base", "HEAD") as process:
+            self.wait_for(self.runs)
+            self.assertEqual(len(self.servers()), 1)
+            run_process(
+                [sys.executable, "-c", END_PROCESS_TREE, str(GATE_SCRIPTS), str(process.pid)],
+                check=True,
+            )
+            process.wait(WAIT_SECONDS)
+        self.assertEqual(self.servers(), [])
 
     def test_only_containers_of_the_mutated_copy_are_removed(self) -> None:
         mine = self.root / "rust/target/mutants/diff/copy/rust/crates/store"

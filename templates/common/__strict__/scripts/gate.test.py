@@ -1395,6 +1395,30 @@ class ProcessTreeTests(unittest.TestCase):
             self.assertLess(time.monotonic() - started, 5)
             assert_all_gone(self, [shell.pid, *(int(pid) for pid in pids.read_text().split())])
 
+    def test_end_process_trees_lets_the_cleanup_of_a_step_finish(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ready, cleaned = Path(directory) / "ready", Path(directory) / "cleaned"
+            script = f"trap 'sleep 1 && touch {cleaned}; exit 143' TERM; touch {ready}; sleep 60"
+            shell = subprocess.Popen(["sh", "-c", script])
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline and not ready.exists():
+                time.sleep(0.05)
+            gate.end_process_trees([shell.pid], 10)
+            self.assertEqual(shell.wait(timeout=5), 143)
+            self.assertTrue(cleaned.exists())
+
+    def test_end_process_trees_kills_a_cleanup_that_outlives_the_grace(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ready, pid = Path(directory) / "ready", Path(directory) / "pid"
+            script = f"trap 'sleep 60 & echo $! > {pid}; wait' TERM; touch {ready}; sleep 60"
+            shell = subprocess.Popen(["sh", "-c", script])
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline and not ready.exists():
+                time.sleep(0.05)
+            gate.end_process_trees([shell.pid], 1)
+            shell.wait(timeout=5)
+            assert_all_gone(self, [shell.pid, int(pid.read_text())])
+
 
 class RunnerTests(unittest.TestCase):
     def run_gate(self, steps, failing, *extra, settings_text="", script_body="", env=None):
