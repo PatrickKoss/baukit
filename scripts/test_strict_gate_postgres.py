@@ -22,9 +22,7 @@ COMPOSE = """services:
 SCRIPT = (
     "set -eu\ntest_postgres_ready_attempts=1\n"
     + "".join(
-        map(
-            gate_function, ("compose_postgres_image", "test_postgres_shell", "start_test_postgres")
-        )
+        map(gate_function, ("compose_postgres_image", "test_postgres_shell", "start_test_postgres"))
     )
     + "start_test_postgres"
 )

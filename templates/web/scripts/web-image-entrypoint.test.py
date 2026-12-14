@@ -347,7 +347,7 @@ class EntrypointTest(unittest.TestCase):
         parsed = []
         parser = HTMLParser()
         parser.handle_starttag = lambda tag, attributes: parsed.append((tag, attributes))
-        parser.handle_data = lambda data: parsed.append(data)
+        parser.handle_data = parsed.append
         parser.feed(page)
         parser.close()
         self.assertEqual(
