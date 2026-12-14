@@ -253,7 +253,7 @@ class CheckReleaseTest(unittest.TestCase):
         match = re.search(r"(?m)^version=v(.+)$", script)
         assert match is not None
         self.version = match.group(1)
-        self.executable(self.commands / "cargo", "echo release check ran")
+        self.executable(self.commands / "cargo", 'echo "$*"; echo release check ran')
         self.executable(self.baukit / "scripts/install-deploy-tools.sh", "echo checkout ran")
         git(self.baukit, "init", "--quiet", "--initial-branch=main")
         self.released = commit_all(self.baukit, "release")
@@ -290,7 +290,8 @@ class CheckReleaseTest(unittest.TestCase):
         return moved
 
     def check(self, **environment: str) -> subprocess.CompletedProcess[str]:
-        inherited = {name: value for name, value in os.environ.items() if name != "BAUKIT_ROOT"}
+        own = {"BAUKIT_ROOT", "BAUKIT_REGISTRY_ADDRESS"}
+        inherited = {name: value for name, value in os.environ.items() if name not in own}
         return subprocess.run(
             ["bash", str(self.product / "scripts/check-release.sh"), "--overlay", "testing"],
             env={
@@ -320,7 +321,15 @@ class CheckReleaseTest(unittest.TestCase):
             self.assertIn(reason, result.stderr)
 
     def test_the_tag_that_published_the_crates_runs(self) -> None:
-        self.assert_ran(self.check())
+        result = self.check()
+        self.assert_ran(result)
+        self.assertNotIn("--registry-address", result.stdout)
+
+    def test_the_environment_names_another_registry_address(self) -> None:
+        address = "registry.example.com=registry.example.com:8443"
+        result = self.check(BAUKIT_REGISTRY_ADDRESS=address)
+        self.assert_ran(result)
+        self.assertIn(f"--registry-address {address} --overlay testing", result.stdout)
 
     def test_a_moved_tag_is_refused_before_anything_of_it_runs(self) -> None:
         moved = self.move_tag()

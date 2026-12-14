@@ -8,6 +8,7 @@
 {% endif %}{% endif %}
 {% if context.backend and not context.worker %}- The API image holds `/app/purge`, the program of the chart's `maintenance` CronJob. Before, every run failed, because the image did not have it. Add `[backend.image]` with `binaries = ["api", "purge", "migrate"]` and `runtime_binaries = [{ stage = "api", binary = "purge" }]` to `baukit.toml`, then run `baukit generate dockerfile`. With other binaries in the list already, add only `purge`.
 {% endif %}{% if context.mobile %}- Breaking: `[store].account_deletion_url` in `data-inventory.toml` has a `testing` and a `production` link. Write `{ testing = "...", production = "..." }` in place of the one string, then run `baukit compliance render`.
+{% endif %}{% if context.backend and not context.gitops.external_release %}- `BAUKIT_REGISTRY_ADDRESS=HOST=ADDRESS` lets `scripts/check-release.sh`, `scripts/release.sh` and `scripts/promote.sh` look up pinned images at another address, such as a tunnel. Copy `scripts/check-release.sh` and `scripts/release-dry-run.test.py`.
 {% endif %}
 ## [0.47.1] - 2026-12-14
 

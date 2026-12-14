@@ -459,7 +459,8 @@ builds the images. A digest that the registry does not have still fails.
 port. The pins and the output keep the pinned name. The certificate has to fit the address, so it is a
 name that resolves to the tunnel. `localhost` and loopback addresses are refused, because Docker talks to
 them without TLS. Run `docker login` for the address when the registry needs credentials.
-`scripts/check-release.sh` passes the option on.
+In a product, set `BAUKIT_REGISTRY_ADDRESS=HOST=ADDRESS` for `scripts/check-release.sh`, `scripts/release.sh`
+and `scripts/promote.sh`.
 
 Products call it through `scripts/check-release.sh`, which fetches the pinned Baukit version and its
 tools, and refuses a tag that moved. See [Release and promote](deploying.md#release-and-promote).

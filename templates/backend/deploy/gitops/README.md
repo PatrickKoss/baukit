@@ -237,6 +237,10 @@ restore the old pins. Run it by hand with:
 ```sh
 scripts/check-release.sh --overlay testing
 ```
+
+When a tunnel publishes the registry on another port, set
+`BAUKIT_REGISTRY_ADDRESS=registry.example.com=registry.example.com:8443`. All three scripts then look up
+the digests at that address. The certificate has to fit it, so `localhost` is refused.
 {% if context.platform %}
 ## Canary releases
 
