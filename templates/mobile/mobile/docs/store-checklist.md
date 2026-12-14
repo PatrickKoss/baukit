@@ -17,7 +17,7 @@ Work through this list before the first App Store or Google Play submission and 
 ## Google Play
 
 - [ ] The Data safety form holds the answers from `compliance/generated/play-data-safety.md`.
-{% if context.auth_enabled %}- [ ] `[store].account_deletion_url` in `data-inventory.toml` holds the public deletion page, and the
+{% if context.auth_enabled %}- [ ] `[store].account_deletion_url.production` in `data-inventory.toml` holds the public deletion page, and the
       Play Console holds the same URL. {% if context.web %}The web app serves it at `/?page=delete-profile`.{% elif context.pwa %}The PWA serves it at `/delete-profile`.{% else %}This product has no web client, so host a page
       that says how to request deletion.{% endif %}
 - [ ] The URL opens in a private browser window and leads to a deleted test account.

@@ -9,6 +9,7 @@
 - Breaking: `baukit check patterns` has the new rule `rust-sql-limited-lock-in-subquery`. It fails for an `UPDATE` or `DELETE` with `IN (SELECT ... LIMIT ... FOR UPDATE)`, in Rust strings and `.sql` files. PostgreSQL may run that `SELECT` once per row and change more rows than the limit. Select the batch in `WITH batch AS MATERIALIZED (...)` and filter by `IN (SELECT id FROM batch)`.
 - `baukit doctor` follows an MCP router that you pass straight to a helper, as in `limited(platform, mcp_router(config).await?)`, and a helper that lists its routers in an array and merges each one. It reported a missing router merge for both.
 - `baukit release check --registry-address HOST=ADDRESS` looks up the images of a registry at another address, for example when a tunnel publishes it on another port. TLS and the digests are checked as before.
+- Breaking: `[store].account_deletion_url` in `data-inventory.toml` is a table with `testing` and `production`, and a plain string no longer loads. The Play Data safety answers carry the production link. With `[release] live = true` `baukit check data-inventory` fails when the production link is missing or equals the testing one, before that it prints a note.
 
 ## [0.47.1] - 2026-12-14
 
