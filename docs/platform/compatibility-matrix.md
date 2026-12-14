@@ -107,7 +107,7 @@ releases.
 
 | Dependency | Available stable release | Reason for the current line |
 |---|---|---|
-| TypeScript | 7.0.2 | typescript-eslint 8.71.0 accepts TypeScript below 6.1. |
+| TypeScript | 7.0.2 | typescript-eslint 8.71.2 accepts TypeScript below 6.1. |
 | Expo SDK | 57.0.33 | SDK 57 is the latest stable SDK. Its native package versions remain together. |
 | React Native | 0.87.1 | Expo SDK 57 uses 0.86.3, including the Babel and Jest presets. |
 | React on mobile | 19.3.0 | Expo SDK 57 uses 19.2.3. Web uses 19.3.0. |

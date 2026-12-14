@@ -72,12 +72,15 @@ platform operators.
 13. If `baukit doctor` names `createFetchHandler` in your service worker, do step 30 of
     [Upgrading 0.44 to 0.45](#upgrading-044-to-045).
 14. Copy `mobile/src/screen-styles.ts` with the screens that import it.
-15. Products with connected apps can replace their own runtime, storage and page code with `createSuiteRuntime`
+15. Pass `auth.ready` as the second argument of `useSignInReturn` in `mobile/app/_layout.tsx`, and list each
+    screen that a reload or a link may open in `LINKABLE_ROUTES` of `mobile/src/routes.ts`. A reload of any other
+    signed-in screen ends on the start screen.
+16. Products with connected apps can replace their own runtime, storage and page code with `createSuiteRuntime`
     and the hooks of `@baukit/suite-client/react`. Show a "Continue" button that calls `approve` in state
     `redirect` and one that calls `retry` in state `login`, because a person can return to those states with the
     Back button. The [package README](../../typescript/packages/suite-client/README.md) shows the wiring. A
     connection that a person has started while you deploy must be started again.
-16. Copy `web/nginx/30-baukit-runtime.sh` and `web/nginx/default.conf` together, and remove a
+17. Copy `web/nginx/30-baukit-runtime.sh` and `web/nginx/default.conf` together, and remove a
     `location = /index.html` of your own, because nginx refuses two. To give `og:image` an absolute address, see
     [Runtime values in the page](../guide/frontend.md#runtime-values-in-the-page). If your sign-in popup starts
     on a page of your app, name that page `/sign-in-popup.html`, set `POPUP_SIGN_IN` to `true` and drop your own
@@ -85,32 +88,35 @@ platform operators.
 
 ### Strict gate
 
-17. Add `<PREFIX>__RATE_LIMIT__REDIS_URL=redis://127.0.0.1:6379/` to `backend/image-smoke.env` if your API needs
+18. Add `<PREFIX>__RATE_LIMIT__REDIS_URL=redis://127.0.0.1:6379/` to `backend/image-smoke.env` if your API needs
     Redis to start. If you changed `test_postgres_image` in `scripts/quality-gate.sh`, name that image at the
     `postgres` service of `compose.yaml` instead.
-18. Copy `backend/.config/nextest.toml`. It ends a test after 15 minutes, so give a test of yours that runs
+19. Copy `backend/.config/nextest.toml`. It ends a test after 15 minutes, so give a test of yours that runs
     longer a `slow-timeout` override.
-19. Copy `scripts/test-inventory.py`, its test and `mobile/scripts/variant-environment.test.mjs`, and drop your own
+20. Copy `scripts/test-inventory.py`, its test and `mobile/scripts/variant-environment.test.mjs`, and drop your own
     versions.
+21. Lint each package with one `eslint . --max-warnings=0` again if you split that run because Node ran out of
+    memory, and remove an override of `typescript-eslint`. `@baukit/eslint-config` now brings 8.71.2, which needs
+    less memory for zod schemas.
 
 ### Deployment
 
-20. Fix what `deploy-values` and `deploy-config` now report. Both fail for an overlay whose HelmRelease installs no
+22. Fix what `deploy-values` and `deploy-config` now report. Both fail for an overlay whose HelmRelease installs no
     `baukit-app` chart. Both now follow `spec.chartRef`, so they check values that they skipped before.
     `deploy-values` also fails on a kustomize patch whose
     target matches no resource. Delete such a patch or correct its target.
-21. Before you set `canary.enabled` on a running release, follow "Turn the canary on for a running release" in the
+23. Before you set `canary.enabled` on a running release, follow "Turn the canary on for a running release" in the
     [chart README](../../deploy/chart/baukit-app/README.md#turn-the-canary-on-for-a-running-release). The API
     answers 404 for a while otherwise. A Secret that only one process needs can move to `existingSecretRefs` of
     that process.
 
 ### Platform operators
 
-22. Write `job="apiserver"` in your own queries on `aggregator_*`, `apiextensions_*`, `apiserver_*`, `etcd_*`,
+24. Write `job="apiserver"` in your own queries on `aggregator_*`, `apiextensions_*`, `apiserver_*`, `etcd_*`,
     `scheduler_*`, `watch_cache_*` and `workqueue_*` that name `job="kubelet"`.
-23. Restart Prometheus once after the upgrade, because a reload does not lower its memory:
+25. Restart Prometheus once after the upgrade, because a reload does not lower its memory:
     `kubectl -n observability delete pod -l app.kubernetes.io/name=prometheus`.
-24. Expect `BaukitFalcoEventsDropped` when a Falco pod lost more than 0.1 percent of its events within 10 minutes,
+26. Expect `BaukitFalcoEventsDropped` when a Falco pod lost more than 0.1 percent of its events within 10 minutes,
     no longer after one lost event.
 
 ## Upgrading 0.46 to 0.47
