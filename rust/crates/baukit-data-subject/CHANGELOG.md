@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.47.1] - 2026-12-14
+
 ## [0.47.0] - 2026-12-14
 
 - Fix: the purge of expired export parts keeps its batch size. PostgreSQL could run the limited `SELECT` inside `IN (...)` once per row, and one batch then deleted every expired part.

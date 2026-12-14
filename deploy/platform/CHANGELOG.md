@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.47.1] - 2026-12-14
+
 ## [0.47.0] - 2026-12-14
 
 - New alerts for the daily maintenance run. `BaukitMaintenanceStale` and `BaukitMaintenanceCronJobStale` fire when no run succeeded for about two days, `BaukitMaintenancePurgeFailed` and `BaukitMaintenanceCronJobFailed` when a purge failed and no retry succeeded. The CronJob alerts read kube-state-metrics, and the service dashboard shows the last success. Upgrade note: a kube-state-metrics of your own must export `cronjobs` and be scraped with `honorLabels: true`.

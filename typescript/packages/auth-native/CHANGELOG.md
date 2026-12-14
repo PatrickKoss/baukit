@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.47.1
+
+### Patch Changes
+
+- Release the coordinated baukit 0.47.1 train.
+- Updated dependencies
+  - @baukit/async@0.47.1
+  - @baukit/type-guards@0.47.1
+
 ## 0.47.0
 
 - Fix: `ClerkNativeClient` drops a token that arrives after a sign-out, an erasure or a new sign-in. Before, the

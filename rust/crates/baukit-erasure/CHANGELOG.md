@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.47.1] - 2026-12-14
+
 - `ErasureError` answers `503 unavailable` with `Retry-After: 5` and `x-baukit-unavailable-scope: service` when PostgreSQL is down, has no free connection or refuses writes after a failover. Before, the check for an erased profile answered `500 internal`, so in an outage every signed-in route looked like a bug and the outage banner stayed closed. Other failures, such as a constraint that refuses the product's own deletion, stay `500`.
 
 ## [0.47.0] - 2026-12-14

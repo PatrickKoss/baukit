@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.47.1] - 2026-12-14
+
 ## [0.47.0] - 2026-12-14
 
 - `SUITE_SECRET_RING` is the name of the key ring of the suite secrets, `suite`. A product whose rows already name another ring keeps its name.

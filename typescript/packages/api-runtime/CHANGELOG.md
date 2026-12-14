@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## 0.47.1
+
+### Patch Changes
+
+- Release the coordinated baukit 0.47.1 train.
+- Updated dependencies
+  - @baukit/async@0.47.1
+  - @baukit/type-guards@0.47.1
+
 ## 0.47.0
 
 - Breaking: a `503` with `Retry-After` blocks only the method and path that answered, as a `429` does. It blocks the origin only with the header `x-baukit-unavailable-scope`, which `baukit-http` 0.47 sends when every route is down. Before, one optional read that answered `503` made every other call fail with `ApiUnavailableError`, and its retries extended that. `ApiUnavailableError.scope` is `origin` or `route`. An app that shows an outage banner opens it only for `origin`: copy `src/api-availability.ts` from the template.

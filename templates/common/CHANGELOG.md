@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.47.1] - 2026-12-14
+
 {% if context.backend and context.auth_enabled %}- `backend/tests/postgres_outage.rs` calls a signed-in route while PostgreSQL is stopped and expects the `503` for the whole API. Copy it. It needs `baukit-erasure` 0.47.1, because older ones answered `500` there.
 
 {% endif %}## [0.47.0] - 2026-12-14

@@ -4,6 +4,8 @@ All notable changes to `baukit-sync` are documented here.
 
 ## [Unreleased]
 
+## [0.47.1] - 2026-12-14
+
 ## [0.47.0] - 2026-12-14
 
 - **Breaking:** a push request holds its timestamp as `hlc::ClientTimestamp`. `ClientTimestamp::accept` refuses one

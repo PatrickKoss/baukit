@@ -4,6 +4,8 @@ All notable changes to `baukit-ops` are documented here.
 
 ## [Unreleased]
 
+## [0.47.1] - 2026-12-14
+
 ## [0.47.0] - 2026-12-14
 
 - `MaintenanceReport::findings` sums the problems the purges found, and `PurgedTable::findings` has them by table. A `purge` binary should exit with an error when there are any, because nothing scrapes it. `MaintenanceJob` still succeeds, because a retry finds the same ones. Breaking for code that builds a `PurgedTable` literal: add `findings`.

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.47.1] - 2026-12-14
+
 ## [0.47.0] - 2026-12-14
 
 - `baukit check security` accepts `api.merge(push_sign_off_router(..))` of `baukit-push` in a bin crate, because that router brings its own rate limiter.
