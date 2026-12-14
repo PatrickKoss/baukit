@@ -92,25 +92,28 @@ platform operators.
     longer a `slow-timeout` override.
 19. Copy `scripts/test-inventory.py`, its test and `mobile/scripts/variant-environment.test.mjs`, and drop your own
     versions.
+20. Lint each package with one `eslint . --max-warnings=0` again if you split that run because Node ran out of
+    memory, and remove an override of `typescript-eslint`. `@baukit/eslint-config` now brings 8.71.2, which needs
+    less memory for zod schemas.
 
 ### Deployment
 
-20. Fix what `deploy-values` and `deploy-config` now report. Both fail for an overlay whose HelmRelease installs no
+21. Fix what `deploy-values` and `deploy-config` now report. Both fail for an overlay whose HelmRelease installs no
     `baukit-app` chart. Both now follow `spec.chartRef`, so they check values that they skipped before.
     `deploy-values` also fails on a kustomize patch whose
     target matches no resource. Delete such a patch or correct its target.
-21. Before you set `canary.enabled` on a running release, follow "Turn the canary on for a running release" in the
+22. Before you set `canary.enabled` on a running release, follow "Turn the canary on for a running release" in the
     [chart README](../../deploy/chart/baukit-app/README.md#turn-the-canary-on-for-a-running-release). The API
     answers 404 for a while otherwise. A Secret that only one process needs can move to `existingSecretRefs` of
     that process.
 
 ### Platform operators
 
-22. Write `job="apiserver"` in your own queries on `aggregator_*`, `apiextensions_*`, `apiserver_*`, `etcd_*`,
+23. Write `job="apiserver"` in your own queries on `aggregator_*`, `apiextensions_*`, `apiserver_*`, `etcd_*`,
     `scheduler_*`, `watch_cache_*` and `workqueue_*` that name `job="kubelet"`.
-23. Restart Prometheus once after the upgrade, because a reload does not lower its memory:
+24. Restart Prometheus once after the upgrade, because a reload does not lower its memory:
     `kubectl -n observability delete pod -l app.kubernetes.io/name=prometheus`.
-24. Expect `BaukitFalcoEventsDropped` when a Falco pod lost more than 0.1 percent of its events within 10 minutes,
+25. Expect `BaukitFalcoEventsDropped` when a Falco pod lost more than 0.1 percent of its events within 10 minutes,
     no longer after one lost event.
 
 ## Upgrading 0.46 to 0.47
