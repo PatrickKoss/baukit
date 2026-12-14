@@ -121,6 +121,41 @@ fn a_caller_the_product_does_not_run_is_a_gap_and_not_an_edge() -> anyhow::Resul
 }
 
 #[test]
+fn a_process_outside_the_chart_gets_a_zone_and_claims_no_egress_control() -> anyhow::Result<()> {
+    let inventory = format!("{LEDGER}callers = [\"api\", \"outside-chart\"]\n");
+    let document = rendered("", &inventory)?;
+    assert_eq!(
+        called_from(&document, "Ledger"),
+        ["API", "Process outside the chart"]
+    );
+    assert!(document.contains("[\"Outside the app chart\"]"));
+    assert!(document.lines().any(|line| {
+        line.starts_with("| Process outside the chart → Ledger (not stated) |")
+            && line.ends_with("| not stated | none |")
+    }));
+    assert!(!document.contains("[egress.ledger]"));
+
+    let without = rendered("", &format!("{LEDGER}callers = [\"api\"]\n"))?;
+    assert!(!without.contains("Outside the app chart"));
+    Ok(())
+}
+
+#[test]
+fn a_product_without_a_backend_shows_a_process_outside_the_chart() -> anyhow::Result<()> {
+    let inventory = format!("{LEDGER}callers = [\"outside-chart\"]\n");
+    let files = tree(&[
+        ("baukit.toml", WEB_ONLY),
+        ("data-inventory.toml", &inventory),
+    ]);
+    let document = render(&RenderedTree::new(&files))?;
+    assert_eq!(
+        called_from(&document, "Ledger"),
+        ["Process outside the chart"]
+    );
+    Ok(())
+}
+
+#[test]
 fn an_unknown_caller_is_an_error_that_lists_the_valid_ones() {
     let inventory = format!("{LEDGER}callers = [\"cron\"]\n");
     let error = rendered("", &inventory)
@@ -133,6 +168,7 @@ fn an_unknown_caller_is_an_error_that_lists_the_valid_ones() {
         "`api`",
         "`worker`",
         "`migration-job`",
+        "`outside-chart`",
     ] {
         assert!(error.contains(part), "missing {part} in: {error}");
     }

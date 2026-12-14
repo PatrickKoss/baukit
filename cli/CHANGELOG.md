@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - A new web product without a backend that signs in with Clerk or WorkOS no longer gets `web/e2e/faults` and `web/e2e/playwright.faults.config.ts`, which imported a config the product does not have. Delete both there.
+- `callers` in `data-inventory.toml` takes `outside-chart` for a process that the chart of the product does not deploy, such as a backup job. `docs/architecture.md` draws it in its own zone.
 
 ## [0.47.1] - 2026-12-14
 

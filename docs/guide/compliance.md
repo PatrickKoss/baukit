@@ -59,7 +59,8 @@ record of processing for a reviewer to judge.
 
 `[egress.<name>]` lists every outbound destination with its recipient, role (`subprocessor`,
 `own-infrastructure` or `third-party`), purpose, location and the data categories it receives.
-`callers` names the processes that open the connection, any of `api`, `worker` and `migration-job`:
+`callers` names the processes that open the connection, any of `api`, `worker` and `migration-job`, or
+`outside-chart` for a process that your chart does not deploy:
 
 ```toml
 [egress.bookkeeping]
