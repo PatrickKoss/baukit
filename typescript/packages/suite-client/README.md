@@ -96,6 +96,8 @@ await run('beta', 'disconnected', (client) => client.disconnect(linkId));
   when the user presses Back, and the button then follows the same URL again.
 - `useSuiteLinked({ url, restoring, signedIn, auth, onConnectedApps })` completes the
   callback. On native, build `url` with `suiteLinkedUrl(runtime, params)`.
+- Both page hooks have `retry`. Offer it in the `login` state too, for a user who presses Back
+  at the identity provider.
 
 Only `signedIn: false` starts a sign-in. An `unauthenticated` failure does not.
 `suiteIntentRoute(scheme, intent)` maps a native intent to a route, and
