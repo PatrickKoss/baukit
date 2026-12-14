@@ -347,7 +347,7 @@ def run_discovered(directory: str, pattern: str) -> list[Record]:
     """Runs `unittest discover` here and reports what ran; CountError when a test fails."""
     output = os.environ.pop(COUNTS_VARIABLE, None)
     try:
-        suite = unittest.defaultTestLoader.discover(directory, pattern)
+        suite = unittest.TestLoader().discover(directory, pattern)
         result = unittest.TextTestRunner().run(suite)
     finally:
         if output is not None:
