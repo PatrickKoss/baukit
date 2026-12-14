@@ -17,7 +17,8 @@ const APP_PAGE = `<!doctype html><title>app</title><button>Sign in</button><scri
   });
 </script>`;
 
-const START_PATH = '/sign-in-start';
+const START_PATH = '/sign-in-popup.html';
+const OTHER_START_PATH = '/sign-in-start';
 
 const servers: Server[] = [];
 let browser: Browser;
@@ -27,7 +28,7 @@ let provider: string;
 
 function pageAt(url: string): string {
   if (url.startsWith('/callback')) return CALLBACK_PAGE;
-  if (url !== START_PATH) return APP_PAGE;
+  if (url !== START_PATH && url !== OTHER_START_PATH) return APP_PAGE;
   return `<!doctype html><title>start</title><script>location.href = '${provider}'</script>`;
 }
 
@@ -96,21 +97,17 @@ describe.each([
     await page.waitForFunction(() => document.title === 'received ?code=x&state=y');
   });
 
-  it('returns the sign-in result when the popup starts on a page of the app', async () => {
+  it('returns the sign-in result when the popup starts on the sign-in page of the app', async () => {
     const { page, popup } = await signIn(`${app}${START_PATH}`);
 
     expect(await popup.title()).toBe('connected');
     await page.waitForFunction(() => document.title === 'received ?code=x&state=y');
   });
 
-  it('returns the sign-in result when the start page of the app sends no opener policy', async () => {
-    headersFor = (requestUrl) =>
-      requestUrl === START_PATH ? {} : securityHeaders({ popupSignIn: true, requestUrl });
+  it('is cut off when the popup starts on another page of the app', async () => {
+    const { popup } = await signIn(`${app}${OTHER_START_PATH}`);
 
-    const { page, popup } = await signIn(`${app}${START_PATH}`);
-
-    expect(await popup.title()).toBe('connected');
-    await page.waitForFunction(() => document.title === 'received ?code=x&state=y');
+    expect(await popup.title()).toBe('cut off');
   });
 
   it('is cut off by the headers of a product without popup sign-in', async () => {

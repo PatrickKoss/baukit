@@ -275,7 +275,7 @@ if declared POPUP_SIGN_IN; then
         [ "$(fetch "$path")" = 200 ] || fail "$path is not 200 with popup sign-in"
         check_headers "$path" "$work/headers" same-origin-allow-popups
     done
-    for path in "$callback" "/?state=y&iss=z&error=access_denied"; do
+    for path in "$callback" "/?state=y&iss=z&error=access_denied" /sign-in-popup.html; do
         [ "$(fetch "$path")" = 200 ] || fail "$path is not 200 with popup sign-in"
         check_headers "$path" "$work/headers" ''
     done

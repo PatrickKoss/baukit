@@ -170,6 +170,8 @@ At start the script writes the page to `/tmp/baukit-web/index.html` with the who
 
 With it, every page sends `same-origin-allow-popups`. The callback sends no opener policy at all, because the popup arrives there from the identity provider and even `same-origin-allow-popups` would cut it off. A request counts as the callback when its query has `state` with `code` or `error`, on any path. The provider must therefore answer in the query, not in the fragment.
 
+If you open the popup before you know the provider's address, start it on `/sign-in-popup.html`. Put an empty page with that name into `web/public/` and set `popup.location.href` afterwards. This page sends no opener policy either. The browser cuts off a popup that starts on any other page of your app. WebKit also cuts off one that starts on the empty page of `window.open('')`.
+
 You give up part of the isolation:
 
 - A page your app opens in a popup keeps a `window.opener` reference. It can navigate your app's window to another address and send it messages. Check `event.origin` on every message, and keep `rel="noopener"` on links to other sites.
