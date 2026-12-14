@@ -14,6 +14,7 @@ use axum::{
 };
 use baukit_auth::{
     ClerkVerifier, IdentityVerifier as _, OidcConfig, OidcVerifier, ProviderVerifier,
+    WorkOsVerifier,
 };
 use baukit_test::{
     AuthNegativeCase, CrossTenantCase, MockOidcServer, OperationFixtures, SecurityTarget,
@@ -418,6 +419,33 @@ async fn sessions_only_adds_oauth_access_tokens_to_the_auth_negative_suite()
             "GET /notes/{noteId}: at+jwt access token got status 200, expected 401",
         ]
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn session_verifiers_without_audiences_pass_the_auth_negative_suite()
+-> Result<(), Box<dyn Error>> {
+    const ORIGIN: &str = "https://app.example";
+    const CLIENT: &str = "client_app";
+    let issuer = MockOidcServer::start().await?;
+    let doc = document(&["/notes/{noteId}"]);
+    let clerk = ClerkVerifier::from_jwks_uri(issuer.issuer(), [ORIGIN], issuer.jwks_url())?;
+    let native = clerk.clone().allow_missing_authorized_party();
+    let workos = WorkOsVerifier::from_jwks_uri(issuer.issuer(), CLIENT, issuer.jwks_url())?;
+    let session = || AuthNegativeCase::without_audience(&issuer);
+    let cases: [(ProviderVerifier, AuthNegativeCase<'_>); 5] = [
+        (clerk.clone().into(), session().claim("azp", ORIGIN)),
+        (clerk.into(), session().claim("azp", ORIGIN).sessions_only()),
+        (native.clone().into(), session()),
+        (native.into(), session().sessions_only()),
+        (workos.into(), session().claim("client_id", CLIENT)),
+    ];
+    for (verifier, case) in cases {
+        let target = SecurityTarget::router(app_with(Arc::new(verifier)));
+        check_auth_negative_suite(&doc, &target, &alice_fixtures(), &case)
+            .await
+            .map_err(|error| error.to_string())?;
+    }
     Ok(())
 }
 

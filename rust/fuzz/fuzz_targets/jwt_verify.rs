@@ -33,11 +33,12 @@ enum Profile {
     OidcAllowList,
     Clerk { allow_missing: bool },
     ClientBound,
+    ClerkOAuth,
     ScopeBound,
     IdToken,
 }
 
-const PROFILES: [Profile; 9] = [
+const PROFILES: [Profile; 10] = [
     Profile::Oidc,
     Profile::OidcTyped,
     Profile::OidcWithClient,
@@ -49,6 +50,7 @@ const PROFILES: [Profile; 9] = [
         allow_missing: true,
     },
     Profile::ClientBound,
+    Profile::ClerkOAuth,
     Profile::ScopeBound,
     Profile::IdToken,
 ];
@@ -70,6 +72,7 @@ fn config(profile: Profile) -> OidcConfig {
             OidcConfig::fuzz_clerk(ISSUER, &["https://app"], allow_missing).expect("clerk")
         }
         Profile::ClientBound => OidcConfig::fuzz_client_bound(ISSUER, "cli").expect("client bound"),
+        Profile::ClerkOAuth => OidcConfig::fuzz_clerk_oauth(ISSUER, "cli").expect("Clerk OAuth"),
         Profile::ScopeBound => {
             OidcConfig::fuzz_scope_bound(ISSUER, &["read"]).expect("scope bound")
         }
@@ -302,6 +305,10 @@ fn profile_rule(profile: Profile, claims: &Map<String, Value>, typ: Option<&str>
     if claims.contains_key("nonce") {
         return Err("WrongTokenType");
     }
+    let session = matches!(profile, Profile::Clerk { .. } | Profile::ClientBound);
+    if session && claims.contains_key("aud") {
+        return Err("WrongAudience");
+    }
     match profile {
         Profile::Oidc | Profile::OidcTyped | Profile::OidcWithClient | Profile::OidcAllowList => {
             if !audiences.contains(&"api") {
@@ -330,7 +337,9 @@ fn profile_rule(profile: Profile, claims: &Map<String, Value>, typ: Option<&str>
             None | Some(Value::String(_)) => Ok(()),
             Some(_) => Err("InvalidPrincipalContext"),
         },
-        Profile::ClientBound => client_id_rule(claims.get("client_id"), Some("cli")),
+        Profile::ClientBound | Profile::ClerkOAuth => {
+            client_id_rule(claims.get("client_id"), Some("cli"))
+        }
         Profile::ScopeBound => {
             client_id_rule(claims.get("client_id"), None)?;
             if scopes(claims.get("scope"))?.contains(&"read") {
@@ -393,7 +402,10 @@ fn expected(profile: Profile, case: &Case) -> Outcome {
     {
         return Err("NotYetValid");
     }
-    if matches!(profile, Profile::ClientBound | Profile::ScopeBound) {
+    if matches!(
+        profile,
+        Profile::ClientBound | Profile::ClerkOAuth | Profile::ScopeBound
+    ) {
         client_id_rule(claims.get("client_id"), None).map_err(|_| "InvalidPrincipalContext")?;
     }
     scopes(claims.get("scope"))?;

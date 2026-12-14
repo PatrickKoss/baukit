@@ -107,6 +107,8 @@ pub(super) fn validate_token_profile(
     }
     if !config.audiences.is_empty() {
         validate_audience(claims, config)?;
+    } else if config.token_profile.refuses_audience() && claims.aud.is_some() {
+        return Err(VerificationError::WrongAudience);
     }
     match &config.token_profile {
         TokenProfile::Oidc => validate_oidc_authorized_party(claims, config),
@@ -126,7 +128,7 @@ pub(super) fn validate_token_profile(
             }
             Ok(())
         }
-        TokenProfile::ClientBound { client_id } => {
+        TokenProfile::ClientBound { client_id, .. } => {
             validate_client_id(claims.extra.get("client_id"), Some(client_id.as_str()))
         }
         TokenProfile::ScopeBound { required_scopes } => {

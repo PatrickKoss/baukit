@@ -5,6 +5,7 @@ All notable changes to `baukit-test` are documented here.
 ## [Unreleased]
 
 - `AuthNegativeCase::sessions_only` also sends an OAuth access token with `client_id` and `scope` and one with the header `typ: at+jwt`, which a verifier for session tokens such as `ClerkVerifier` must refuse. It is off by default, because OIDC and WorkOS access tokens may look like this.
+- `AuthNegativeCase::without_audience` mints session tokens without `aud`, and `AuthNegativeCase::claim` adds a claim such as `azp` to every token. A product with `ClerkVerifier` or `WorkOsVerifier` and no configured audience can now pass the auth negative suite.
 - `MockOidcServer::mint_with_type` mints a token with a chosen `typ` header.
 
 ## [0.46.0] - 2026-12-14

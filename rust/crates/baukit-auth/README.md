@@ -27,8 +27,8 @@ The provider adapters apply the token rules that a generic OIDC verifier cannot
 infer. They still use the same local JWKS cache and return the same `Principal`.
 No provider secret or vendor SDK is needed for request verification.
 
-Clerk session tokens use the instance Frontend API URL as their issuer and may
-omit `aud`. Pass every web origin that can obtain a session token. If the token
+Clerk session tokens use the instance Frontend API URL as their issuer and carry
+no `aud` by default. Pass every web origin that can obtain a session token. If the token
 contains `azp`, `ClerkVerifier` requires an exact allowlist match. It refuses
 OAuth access tokens, which have a `client_id` claim or the header `typ: at+jwt`,
 and machine-to-machine tokens, whose subject starts with `mch_`. It also maps the
@@ -65,11 +65,12 @@ also have `from_jwks_uri` constructors for WorkOS Emulate, private JWKS
 proxies, and deterministic tests. Keycloak and other standard OIDC issuers
 continue to use `OidcVerifier::discover`.
 
-Neither adapter checks `aud` by default, because neither provider puts one in
-its session tokens. When a Clerk JWT template or a WorkOS configuration adds an
-audience the product relies on, say so with `with_audiences`. The adapter then
-rejects a token whose `aud` is missing or names none of them with
-`WrongAudience`. `with_profile_claims` copies named profile claims, described
+Neither provider puts `aud` in its session tokens by default, so both adapters
+refuse a token that has one with `WrongAudience`. It was made for another
+service. When your Clerk or WorkOS JWT template writes `aud`, name the audience
+with `with_audiences`. The adapter then rejects a token whose `aud` is missing or
+names none of them. `ClerkOAuthVerifier` and `ClerkMcpVerifier` do not check
+`aud`, because Clerk can put the requested resource there. `with_profile_claims` copies named profile claims, described
 below.
 
 ```rust,no_run

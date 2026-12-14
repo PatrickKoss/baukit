@@ -12,16 +12,18 @@ const WORKOS_JWKS_BASE: &str = "https://api.workos.com/sso/jwks/";
 
 /// Clerk session-token verification with authorized-party checks.
 ///
-/// Clerk session tokens do not require an `aud` claim, so this adapter checks
-/// none unless [`ClerkVerifier::with_audiences`] configures one. Tokens must
-/// carry an `azp` from the configured allowlist. Clerk sets `azp` from the
-/// request `Origin` and omits it when that header is empty, as it is for native
-/// apps; [`ClerkVerifier::allow_missing_authorized_party`] accepts such tokens.
-/// A token with a `client_id` claim or the header `typ: at+jwt` is an OAuth access
-/// token and is refused; [`ClerkOAuthVerifier`] and [`ClerkMcpVerifier`] verify
-/// those. A machine-to-machine token, whose subject starts with `mch_`, is refused too.
+/// Clerk session tokens carry no `aud` claim by default. A token with one, from a
+/// Clerk token template, is refused unless [`ClerkVerifier::with_audiences`] names
+/// one of its audiences. Tokens must carry an `azp` from the configured allowlist.
+/// Clerk sets `azp` from the request `Origin` and omits it when that header is
+/// empty, as it is for native apps;
+/// [`ClerkVerifier::allow_missing_authorized_party`] accepts such tokens. A token
+/// with a `client_id` claim or the header `typ: at+jwt` is an OAuth access token
+/// and is refused; [`ClerkOAuthVerifier`] and [`ClerkMcpVerifier`] verify those. A
+/// machine-to-machine token, whose subject starts with `mch_`, is refused too.
 /// Clerk's version 2 active organization claim is mapped from `o.id`.
-/// [`CLERK_SIGN_IN_TIME_CLAIM`](crate::CLERK_SIGN_IN_TIME_CLAIM) sets [`Principal::authenticated_at`].
+/// [`CLERK_SIGN_IN_TIME_CLAIM`](crate::CLERK_SIGN_IN_TIME_CLAIM) sets
+/// [`Principal::authenticated_at`].
 #[derive(Clone, Debug)]
 pub struct ClerkVerifier {
     inner: OidcVerifier,
@@ -81,9 +83,10 @@ impl ClerkVerifier {
         })
     }
 
-    /// Also requires the token's `aud` claim to contain one of `audiences`.
+    /// Requires the token's `aud` claim to contain one of `audiences`. Without this call a
+    /// token with an `aud` claim is refused.
     ///
-    /// Use this when Clerk JWT templates add an audience the product must check.
+    /// Call this when the Clerk token template writes `aud`.
     ///
     /// # Errors
     ///
@@ -161,9 +164,10 @@ impl IdentityVerifier for ClerkVerifier {
 
 /// Clerk OAuth JWT verification restricted to one pre-registered OAuth client.
 ///
-/// Clerk does not document resource-indicator audiences for OAuth access tokens.
-/// This verifier requires the signed `client_id` instead. Dedicate that OAuth
-/// client to one MCP resource and enforce resource-specific scopes separately.
+/// Clerk writes `aud` only when the instance includes it and the client asks for a
+/// resource. This verifier does not check it and requires the signed `client_id`.
+/// Dedicate that OAuth client to one MCP resource and enforce resource-specific
+/// scopes separately.
 #[derive(Clone, Debug)]
 pub struct ClerkOAuthVerifier {
     inner: OidcVerifier,
@@ -199,8 +203,9 @@ impl ClerkOAuthVerifier {
         client_id: impl Into<String>,
         jwks_uri: impl AsRef<str>,
     ) -> Result<Self, ProviderVerifierError> {
-        let config =
-            OidcConfig::client_bound(issuer, client_id)?.with_clock_skew(std::time::Duration::ZERO);
+        let config = OidcConfig::client_bound(issuer, client_id)?
+            .allowing_unchecked_audience()
+            .with_clock_skew(std::time::Duration::ZERO);
         Ok(Self {
             inner: OidcVerifier::from_jwks_uri(config, jwks_uri)?,
         })
@@ -286,10 +291,11 @@ impl IdentityVerifier for ClerkMcpVerifier {
 
 /// WorkOS AuthKit session-token verification bound to one application client.
 ///
-/// AuthKit session tokens do not require an `aud` claim, so this adapter checks
-/// none unless [`WorkOsVerifier::with_audiences`] configures one. It requires
-/// the token's `client_id` claim to match the configured application and maps
-/// `org_id` into [`Principal::organization`].
+/// AuthKit session tokens carry no `aud` claim by default. A token with one, from a
+/// WorkOS JWT template, is refused unless [`WorkOsVerifier::with_audiences`] names
+/// one of its audiences. This adapter requires the token's `client_id` claim to
+/// match the configured application and maps `org_id` into
+/// [`Principal::organization`].
 #[derive(Clone, Debug)]
 pub struct WorkOsVerifier {
     inner: OidcVerifier,
@@ -341,7 +347,8 @@ impl WorkOsVerifier {
         })
     }
 
-    /// Also requires the token's `aud` claim to contain one of `audiences`.
+    /// Requires the token's `aud` claim to contain one of `audiences`. Without this call a
+    /// token with an `aud` claim is refused.
     ///
     /// # Errors
     ///

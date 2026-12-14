@@ -181,8 +181,10 @@ application on the same instance can mint a token without `azp`, so leave it
 off when no native app calls the API.{% if not context.mobile %} In staging and production the
 process refuses to start with it on, until `config_loader` registers it with
 `allow_outside_local` and a reason.{% endif %}
-Clerk session tokens do not require an audience. They authenticate REST,
-while MCP uses separate OAuth access tokens. Set `mcp.oauth_client_id` for a
+Clerk session tokens carry no `aud` by default, and the verifier refuses one that
+does. If your session token template writes `aud`, call `with_audiences` on the
+`ClerkVerifier` in `backend/crates/{{ context.app_name }}-bin/src/identity.rs`.
+Session tokens authenticate REST, while MCP uses separate OAuth access tokens. Set `mcp.oauth_client_id` for a
 dedicated OAuth client, or `mcp.required_scopes` for clients that register
 dynamically; see the remote MCP docs.
 
@@ -220,7 +222,8 @@ remain pending and retry through the durable erasure worker.
 Set `auth.issuer` to `https://api.workos.com/` (or your configured issuer) and
 `auth.client_id` to the AuthKit application client ID. The verifier requires the
 signed `client_id` and uses WorkOS's client-specific JWKS endpoint. Session
-access tokens need no audience. Set `BAUKIT_WEB_WORKOS_CLIENT_ID` and the mobile
+access tokens carry no `aud` by default, and the verifier refuses one that does
+unless `with_audiences` names it. Set `BAUKIT_WEB_WORKOS_CLIENT_ID` and the mobile
 `EXPO_PUBLIC_WORKOS_CLIENT_ID`. Enable public-client authentication, configure
 redirect URIs and permit the web origin in WorkOS's CORS settings.
 

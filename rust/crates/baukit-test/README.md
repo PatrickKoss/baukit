@@ -124,6 +124,12 @@ reason)` skips a secured one. An exclusion or public entry that names no operati
 with the header `typ: at+jwt`. Use it when the
 API takes only session tokens, as with `ClerkVerifier`, and not with OIDC or WorkOS.
 
+Clerk and WorkOS session tokens have no `aud`. Use `AuthNegativeCase::without_audience(&issuer)` for
+them and add the claim that the verifier checks:
+`.claim("azp", "https://app.example").sessions_only()` for `ClerkVerifier`, or
+`.claim("client_id", "client_app")` for `WorkOsVerifier`. The other-audience token still names a
+foreign audience.
+
 ### Cross-tenant suite
 
 `check_cross_tenant_denied(document, target, fixtures, case)` calls every operation as principal

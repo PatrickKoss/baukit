@@ -160,7 +160,8 @@ impl fmt::Display for AuthNegativeReport {
 /// The issuer and audience the product trusts, plus explicit exclusions.
 pub struct AuthNegativeCase<'a> {
     issuer: &'a MockOidcServer,
-    audience: String,
+    audience: Option<String>,
+    claims: Vec<(String, Value)>,
     exclusions: Vec<RouteExclusion>,
     public: Vec<RouteExclusion>,
     sessions_only: bool,
@@ -170,13 +171,35 @@ impl<'a> AuthNegativeCase<'a> {
     /// Mints tokens from `issuer`. `audience` is the one the product accepts.
     #[must_use]
     pub fn new(issuer: &'a MockOidcServer, audience: impl Into<String>) -> Self {
+        Self::with_audience(issuer, Some(audience.into()))
+    }
+
+    /// Mints tokens without `aud` from `issuer`, as Clerk and WorkOS do for sessions. The
+    /// [`InvalidCredential::OtherAudience`] token still names a foreign audience.
+    ///
+    /// Add the claim that the verifier needs with [`Self::claim`].
+    #[must_use]
+    pub fn without_audience(issuer: &'a MockOidcServer) -> Self {
+        Self::with_audience(issuer, None)
+    }
+
+    fn with_audience(issuer: &'a MockOidcServer, audience: Option<String>) -> Self {
         Self {
             issuer,
-            audience: audience.into(),
+            audience,
+            claims: Vec::new(),
             exclusions: Vec::new(),
             public: Vec::new(),
             sessions_only: false,
         }
+    }
+
+    /// Adds a custom claim to every token, such as `azp` for `ClerkVerifier` or `client_id`
+    /// for `WorkOsVerifier`. The suite sets `sub`, `iss`, `aud`, `exp` and `nbf` itself.
+    #[must_use]
+    pub fn claim(mut self, name: impl Into<String>, value: impl Into<Value>) -> Self {
+        self.claims.push((name.into(), value.into()));
+        self
     }
 
     /// Also sends two OAuth access tokens of the issuer: the valid token plus `client_id` and
@@ -394,11 +417,19 @@ async fn probe(
     }
 }
 
+fn valid_claims(case: &AuthNegativeCase<'_>) -> Result<JwtClaims, String> {
+    let mut claims = case
+        .issuer
+        .claims("auth-negative-subject", "", TOKEN_LIFETIME)
+        .map_err(|error| format!("could not build claims: {error}"))?;
+    claims.aud.clone_from(&case.audience);
+    claims.extra.extend(case.claims.iter().cloned());
+    Ok(claims)
+}
+
 async fn credentials(case: &AuthNegativeCase<'_>) -> Result<Credentials, String> {
     let issuer = case.issuer;
-    let valid = issuer
-        .claims("auth-negative-subject", &case.audience, TOKEN_LIFETIME)
-        .map_err(|error| format!("could not build claims: {error}"))?;
+    let valid = valid_claims(case)?;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|error| error.to_string())?

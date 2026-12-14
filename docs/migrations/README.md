@@ -3,6 +3,11 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
+## Upgrading 0.46 to 0.47
+
+1. Set `with_audiences` if your Clerk or WorkOS token template writes `aud`, and rename a custom `client_id`
+   claim in a Clerk template. See [session-token-audience.md](session-token-audience.md).
+
 ## Upgrading 0.45 to 0.46
 
 Do the steps in this order. [Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to

@@ -8,6 +8,7 @@ All notable changes to `baukit-auth` are documented here.
 
 - `ClerkVerifier` refuses every token with a `client_id` claim with `WrongTokenType`, with or without `azp`. Before, a Clerk OAuth access token without `azp` counted as a full session when `allow_missing_authorized_party()` was set, whatever its `scope`. A product that sends OAuth access tokens to its API verifies them with `ClerkOAuthVerifier` or `ClerkMcpVerifier`. A product whose Clerk session token template adds a `client_id` claim must rename that claim.
 - `ClerkVerifier` also refuses a token with the header `typ: at+jwt` or `application/at+jwt`, which Clerk documents for OAuth access tokens, and a machine-to-machine token, whose subject starts with `mch_`. Both answer `WrongTokenType`. Before, a machine token without `azp` counted as a user session when `allow_missing_authorized_party()` was set.
+- Breaking: `ClerkVerifier` and `WorkOsVerifier` refuse a token that carries an `aud` claim with `WrongAudience` unless `with_audiences` names one of its audiences. Default session tokens have no `aud` and keep working. Before, a token from a JWT template made for another service passed as a session. If your Clerk or WorkOS token template writes `aud`, call `with_audiences` at the bump. See `docs/migrations/session-token-audience.md`.
 
 ### Changed
 

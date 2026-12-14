@@ -12,6 +12,7 @@ enum Profile {
     OidcAllowList,
     Clerk { allow_missing: bool },
     ClientBound,
+    ClerkOAuth,
     ScopeBound,
 }
 
@@ -30,6 +31,9 @@ fn config(profile: Profile) -> OidcConfig {
             }
         }
         Profile::ClientBound => OidcConfig::client_bound(ISSUER, "cli").expect("client bound"),
+        Profile::ClerkOAuth => OidcConfig::client_bound(ISSUER, "cli")
+            .expect("client bound")
+            .allowing_unchecked_audience(),
         Profile::ScopeBound => OidcConfig::scope_bound(ISSUER, ["read"]).expect("scope bound"),
     }
 }
@@ -57,9 +61,12 @@ fn expected(
     let audiences = audience_values(aud);
     let has_audience_rule = !matches!(
         profile,
-        Profile::Clerk { .. } | Profile::ClientBound | Profile::ScopeBound
+        Profile::Clerk { .. } | Profile::ClientBound | Profile::ClerkOAuth | Profile::ScopeBound
     );
     if has_audience_rule && !audiences.contains(&"api") {
+        return "WrongAudience";
+    }
+    if matches!(profile, Profile::Clerk { .. } | Profile::ClientBound) && !aud.is_null() {
         return "WrongAudience";
     }
     let several = audiences.len() > 1;
@@ -83,7 +90,7 @@ fn expected(
         (Profile::Clerk { .. }, Value::String(azp)) if azp == "https://app" => session_token,
         (Profile::Clerk { .. }, Value::String(_)) => "WrongAuthorizedParty",
         (Profile::Clerk { .. }, _) => "InvalidPrincipalContext",
-        (Profile::ClientBound, _) => match client_id {
+        (Profile::ClientBound | Profile::ClerkOAuth, _) => match client_id {
             Some(Value::String(id)) if id == "cli" => "Ok",
             None | Some(Value::String(_) | Value::Null) => "WrongClientId",
             _ => "InvalidPrincipalContext",
@@ -103,6 +110,7 @@ fn profile() -> impl Strategy<Value = Profile> {
         Just(Profile::OidcAllowList),
         any::<bool>().prop_map(|allow_missing| Profile::Clerk { allow_missing }),
         Just(Profile::ClientBound),
+        Just(Profile::ClerkOAuth),
         Just(Profile::ScopeBound),
     ]
 }
@@ -152,7 +160,8 @@ fn token_kind() -> impl Strategy<Value = (Option<&'static str>, &'static str)> {
 type Case = (Profile, Value, Value, Option<Value>, bool);
 
 fn clerk_without_azp() -> impl Strategy<Value = Case> {
-    (any::<bool>(), audience(), client_id()).prop_map(|(allow_missing, aud, client_id)| {
+    let aud = prop_oneof![3 => Just(Value::Null), 1 => audience()];
+    (any::<bool>(), aud, client_id()).prop_map(|(allow_missing, aud, client_id)| {
         (
             Profile::Clerk { allow_missing },
             aud,
@@ -182,6 +191,8 @@ proptest! {
     /// Mutant: crates/baukit-auth/src/verifier/claims.rs: `claims.extra.contains_key("client_id")` -> `claims.extra.get("client_id").is_some_and(Value::is_string)`
     /// Mutant: crates/baukit-auth/src/verifier/claims.rs: `|| typ.is_some_and(is_access_token_type)` -> ``
     /// Mutant: crates/baukit-auth/src/verifier/claims.rs: `|| is_clerk_machine_token(claims)` -> ``
+    /// Mutant: crates/baukit-auth/src/verifier/claims.rs: `config.token_profile.refuses_audience() && claims.aud.is_some()` -> `false`
+    /// Mutant: crates/baukit-auth/src/verifier/claims.rs: `config.token_profile.refuses_audience() &&` -> ``
     #[test]
     fn profile_validation_matches_reference_table(
         (profile, aud, azp, client_id, nonce) in case(),

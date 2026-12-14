@@ -1,7 +1,7 @@
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use baukit_auth::{
     ClerkMcpVerifier, ClerkVerifier, DynIdentityVerifier, IdentityVerifier, OidcConfig,
-    OidcVerifier, VerificationError, WorkOsVerifier,
+    OidcVerifier, ProviderVerifier, VerificationError, WorkOsVerifier,
 };
 use baukit_test::{JwtClaims, MockOidcServer, hs256_token, unsigned_token};
 use serde_json::{Value, json};
@@ -206,13 +206,53 @@ async fn every_token_profile_rejects_forged_foreign_and_stale_tokens() -> Result
     Ok(())
 }
 
+fn session_claims(server: &MockOidcServer, subject: &str) -> Result<JwtClaims, Box<dyn Error>> {
+    Ok(JwtClaims {
+        aud: None,
+        ..server.claims(subject, "", LIFETIME)?
+    })
+}
+
+#[tokio::test]
+async fn sessions_with_an_audience_need_a_configured_one() -> Result<(), Box<dyn Error>> {
+    const ORIGIN: &str = "https://app.example";
+    const CLIENT: &str = "client_app";
+    let server = MockOidcServer::start().await?;
+    let clerk = ClerkVerifier::from_jwks_uri(server.issuer(), [ORIGIN], server.jwks_url())?;
+    let workos = WorkOsVerifier::from_jwks_uri(server.issuer(), CLIENT, server.jwks_url())?;
+    let clerk_session = session_claims(&server, "user_123")?.claim("azp", ORIGIN);
+    let workos_session = session_claims(&server, "user_123")?.claim("client_id", CLIENT);
+    let cases: [(ProviderVerifier, ProviderVerifier, JwtClaims); 2] = [
+        (
+            clerk.clone().into(),
+            clerk.with_audiences(["api"])?.into(),
+            clerk_session,
+        ),
+        (
+            workos.clone().into(),
+            workos.with_audiences(["api"])?.into(),
+            workos_session,
+        ),
+    ];
+    for (default, configured, session) in cases {
+        default.verify(&server.mint(&session)?).await?;
+        let templated = server.mint(&session.audience("api"))?;
+        assert!(matches!(
+            default.verify(&templated).await,
+            Err(VerificationError::WrongAudience)
+        ));
+        configured.verify(&templated).await?;
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn clerk_sessions_refuse_every_token_with_a_client_id() -> Result<(), Box<dyn Error>> {
     const ORIGIN: &str = "https://app.example";
     let server = MockOidcServer::start().await?;
     let strict = ClerkVerifier::from_jwks_uri(server.issuer(), [ORIGIN], server.jwks_url())?;
     let native = strict.clone().allow_missing_authorized_party();
-    let session = server.claims("user_123", "api", LIFETIME)?;
+    let session = session_claims(&server, "user_123")?;
     let web_session = session.clone().claim("azp", ORIGIN);
     strict.verify(&server.mint(&web_session)?).await?;
     native.verify(&server.mint(&session)?).await?;
@@ -244,8 +284,8 @@ async fn clerk_sessions_refuse_access_token_types_and_machine_subjects()
     let server = MockOidcServer::start().await?;
     let strict = ClerkVerifier::from_jwks_uri(server.issuer(), [ORIGIN], server.jwks_url())?;
     let native = strict.clone().allow_missing_authorized_party();
-    let session = server.claims("user_123", "api", LIFETIME)?;
-    let machine = server.claims("mch_123", "api", LIFETIME)?;
+    let session = session_claims(&server, "user_123")?;
+    let machine = session_claims(&server, "mch_123")?;
     let web = |claims: &JwtClaims| claims.clone().claim("azp", ORIGIN);
     native
         .verify(&server.mint_with_type(&session, "JWT")?)

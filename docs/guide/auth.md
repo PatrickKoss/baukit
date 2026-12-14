@@ -17,8 +17,9 @@ baukit new my-product --backend --web --mobile --auth oidc
 
 - `oidc` works with any standards-compliant issuer: Keycloak, Auth0, Entra ID, Zitadel, Cognito or
   Authentik. The verifier is `OidcVerifier`, configured from `OidcConfig`.
-- `clerk` verifies Clerk session tokens with `ClerkVerifier`. Clerk tokens may omit `aud`, so the
-  verifier binds them to an allowlist of authorized parties.
+- `clerk` verifies Clerk session tokens with `ClerkVerifier`. Clerk tokens carry no `aud` by
+  default, so the verifier binds them to an allowlist of authorized parties. It refuses a token with
+  an `aud` that `with_audiences` does not name, and so does the WorkOS verifier.
 - `workos` verifies AuthKit session tokens with `WorkOsVerifier`, bound to one Application through the
   signed `client_id` claim.
 
