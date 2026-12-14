@@ -70,6 +70,7 @@ export class FakeSuiteServer {
   public readonly requests: string[] = [];
   public readonly held: Held[] = [];
   public holdNext = 0;
+  public onRequest: (request: string) => void = () => undefined;
   readonly #failures = new Map<string, SuiteFlowError>();
 
   public failNext(request: string, code: string, details?: unknown): void {
@@ -79,6 +80,7 @@ export class FakeSuiteServer {
   public readonly request = async (method: string, path: string): Promise<unknown> => {
     const request = `${method} ${path.split('?')[0] ?? path}`;
     this.requests.push(request);
+    this.onRequest(request);
     const failure = this.#failures.get(request);
     this.#failures.delete(request);
     const answer = failure === undefined ? this.#answer(request) : undefined;

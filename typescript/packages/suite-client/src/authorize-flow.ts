@@ -78,6 +78,17 @@ export class SuiteAuthorizeFlow {
     };
   }
 
+  /**
+   * Whether the page keeps this flow when its session ends. An erased profile ends the session
+   * before the page gets the answer, and only the user may start the next sign-in.
+   */
+  public outlivesSession(): boolean {
+    if (!this.options.signedIn) return false;
+    const { state } = this.#snapshot.get();
+    if (state.type === 'failed') return state.code === 'profile_erased';
+    return state.type === 'loading' || state.type === 'submitting';
+  }
+
   /** In the `redirect` state this follows the same URL again. */
   public readonly approve = (): Promise<void> => this.#submit(() => this.#machine.approve());
 

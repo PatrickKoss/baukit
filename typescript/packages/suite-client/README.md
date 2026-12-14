@@ -80,26 +80,35 @@ Put the runtime into `SuiteRuntimeProvider`, then use one hook per screen:
 ```tsx
 import { useConnectedApps } from '@baukit/suite-client/react';
 
-const { peers, links, busyPeer, error, notice, connect, run } = useConnectedApps({
+const { peers, links, busyPeer, busyAction, error, notice, connect, run } = useConnectedApps({
   noticeToken,
   onAnnounce: announceNotice,
 });
-await run('beta', 'disconnected', (client) => client.disconnect(linkId));
+const result = await run('beta', 'disconnected', (client) => client.disconnect(linkId));
+if (result === 'done') closeDialog();
 ```
 
 - `useConnectedApps` loads on mount. `connect` and `run` never reject: read `error` and
-  `notice`. Map `notice.kind` to your own text.
-- `useSuiteRefreshOnResume(subscribe)` reloads when the user comes back to the app.
+  `notice`. Map `notice.kind` to your own text. Both resolve with `done`, `failed` or
+  `skipped`, and a connect that the user cancelled is `done`. `notice` and the error of an
+  operation are cleared when the screen unmounts.
+- `useSuiteRefreshOnResume(subscribe)` reloads when the user comes back to the app. A
+  navigation library that keeps a screen mounted reports its focus separately. Call `load`
+  there, and skip the first focus, because the hook loads on mount already.
 - `useSuiteAuthorize({ query, restoring, signedIn, auth })` runs the consent page. `auth` has
   `signIn`, `signOut` and `displayName`. Reject from `signIn` when the sign-in fails.
-  Show a button that calls `approve` in the `redirect` state. A browser can restore this page
-  when the user presses Back, and the button then follows the same URL again.
+  The `failed` state has the `code` of that error, so reject with a `CodedError` of your own to
+  tell a failed sign-in from a failed account switch. An error without a code becomes
+  `suite_unavailable`. Show a button that calls `approve` in the `redirect` state. A browser can
+  restore this page when the user presses Back, and the button then follows the same URL again.
 - `useSuiteLinked({ url, restoring, signedIn, auth, onConnectedApps })` completes the
   callback. On native, build `url` with `suiteLinkedUrl(runtime, params)`.
 - Both page hooks have `retry`. Offer it in the `login` state too, for a user who presses Back
   at the identity provider.
 
-Only `signedIn: false` starts a sign-in. An `unauthenticated` failure does not.
+Only `signedIn: false` starts a sign-in. An `unauthenticated` failure does not. After
+`profile_erased` the consent page waits for the user, also when your 401 handler signed out.
+Offer `switchAccount` there.
 `suiteIntentRoute(scheme, intent)` maps a native intent to a route, and
 `defaultSuiteReplayDate`, `clampSuiteReplayDate` and `isSuiteReplayDate` cover the replay
 date picker.

@@ -1,264 +1,21 @@
 // @vitest-environment jsdom
-import { act, cleanup, renderHook } from '@testing-library/react';
-import { StrictMode, type ReactNode } from 'react';
+import { act, cleanup, render, renderHook } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SuiteAppsNotice, SuiteRuntime } from './index.js';
+import type { SuiteAppsNotice } from './index.js';
 import {
   SuiteRuntimeProvider,
   useConnectedApps,
-  useSuiteAuthorize,
   useSuiteLinked,
   useSuiteRefreshOnResume,
 } from './react.js';
-import {
-  AUTHORIZE_PATH,
-  AUTHORIZE_QUERY,
-  FakeSuiteServer,
-  link,
-  memoryOAuthStorage,
-  ORIGIN,
-  preview,
-  runtimeFixture,
-  settle,
-} from './test-support/fixture.js';
+import { FakeSuiteServer, link, ORIGIN, runtimeFixture } from './test-support/fixture.js';
+import { renderPage, settled } from './test-support/page.js';
 
 beforeEach(() => {
   globalThis.sessionStorage.clear();
 });
 afterEach(cleanup);
-
-async function settled(): Promise<void> {
-  await act(settle);
-}
-
-/** A product page with one account at a time, as a provider under an auth context renders it. */
-function renderPage<T>(useHook: (signedIn: boolean, restoring: boolean) => T, strict = false) {
-  const server = new FakeSuiteServer();
-  const navigate = vi.fn<(url: string) => void>();
-  const storage = memoryOAuthStorage();
-  let subject: string | null = null;
-  let runtime: SuiteRuntime;
-  let restoring = false;
-  function signInAs(next: string | null): void {
-    subject = next;
-    runtime = runtimeFixture(server, {
-      isCurrentIdentity: () => next !== null && subject === next,
-      navigate,
-      storage,
-    });
-  }
-  signInAs(null);
-  const wrapper = ({ children }: { readonly children: ReactNode }): ReactNode => {
-    const page = <SuiteRuntimeProvider runtime={runtime}>{children}</SuiteRuntimeProvider>;
-    return strict ? <StrictMode>{page}</StrictMode> : page;
-  };
-  return {
-    server,
-    navigate,
-    storage,
-    signInAs,
-    runtime: () => runtime,
-    setRestoring: (value: boolean) => {
-      restoring = value;
-    },
-    mount: () => renderHook(() => useHook(subject !== null, restoring), { wrapper }),
-  };
-}
-
-function authorizePage(strict = false) {
-  const auth = {
-    signIn: vi.fn((_returnPath: string) => Promise.resolve()),
-    signOut: vi.fn((_returnPath: string) => Promise.resolve()),
-    displayName: vi.fn((): Promise<string | null> => Promise.resolve('Ada')),
-  };
-  const page = renderPage(
-    (signedIn, restoring) =>
-      useSuiteAuthorize({ query: AUTHORIZE_QUERY, restoring, signedIn, auth: { ...auth } }),
-    strict,
-  );
-  return { ...page, auth };
-}
-
-describe('useSuiteAuthorize', () => {
-  it.each([false, true])(
-    'signs in once and comes back to the request, strict %s',
-    async (strict) => {
-      const { mount, auth } = authorizePage(strict);
-      const { rerender } = mount();
-      await settled();
-      rerender();
-      await settled();
-      expect(auth.signIn.mock.calls).toEqual([[AUTHORIZE_PATH]]);
-    },
-  );
-
-  it('stops after a sign-in that came back without a session, until the user retries', async () => {
-    const { mount, auth } = authorizePage();
-    mount();
-    await settled();
-    cleanup();
-    const { result } = mount();
-    await settled();
-    expect(auth.signIn).toHaveBeenCalledTimes(1);
-    expect(result.current.state).toEqual({ type: 'failed', code: 'unauthenticated' });
-
-    act(() => {
-      result.current.retry();
-    });
-    await settled();
-    expect(auth.signIn).toHaveBeenCalledTimes(2);
-  });
-
-  it('allows the next sign-in for the same request after one succeeded', async () => {
-    const { mount, auth, signInAs } = authorizePage();
-    mount();
-    await settled();
-    cleanup();
-    signInAs('a');
-    mount();
-    await settled();
-    cleanup();
-    signInAs(null);
-    mount();
-    await settled();
-    expect(auth.signIn).toHaveBeenCalledTimes(2);
-  });
-
-  it('waits for the session and shows a failed sign-in', async () => {
-    const { mount, auth, setRestoring } = authorizePage();
-    auth.signIn.mockRejectedValueOnce(Object.assign(new Error(), { code: 'sign_in_cancelled' }));
-    setRestoring(true);
-    const { result, rerender } = mount();
-    await settled();
-    expect(auth.signIn).not.toHaveBeenCalled();
-    setRestoring(false);
-    rerender();
-    await settled();
-    expect(result.current.state).toEqual({ type: 'failed', code: 'sign_in_cancelled' });
-  });
-
-  it('asks for consent without a name when the identity cannot be loaded', async () => {
-    const { mount, auth, signInAs, navigate } = authorizePage();
-    auth.displayName.mockRejectedValue(new Error('offline'));
-    signInAs('a');
-    const { result } = mount();
-    await settled();
-    expect(result.current).toMatchObject({ state: { type: 'consent' }, displayName: null });
-
-    await act(() => result.current.approve());
-    expect(navigate.mock.calls).toEqual([['https://beta.example/approved']]);
-    expect(result.current.preview).toEqual(preview);
-  });
-
-  it('keeps the new account when the answer for the old one arrives', async () => {
-    const { mount, auth, server, signInAs, navigate } = authorizePage();
-    server.preview = { ...preview, autoApprove: true };
-    signInAs('a');
-    server.holdNext = 1;
-    const { result, rerender } = mount();
-    await settled();
-
-    server.preview = preview;
-    signInAs('b');
-    rerender();
-    await settled();
-    server.held[0]?.release();
-    await settled();
-
-    expect(result.current).toMatchObject({ state: { type: 'consent' }, displayName: 'Ada' });
-    expect(auth.signIn).not.toHaveBeenCalled();
-    expect(navigate).not.toHaveBeenCalled();
-    expect(server.requests).not.toContain('POST /suite/authorizations');
-  });
-
-  it('does not redirect the new account with the consent of the old one', async () => {
-    const { mount, auth, server, signInAs, navigate } = authorizePage();
-    signInAs('a');
-    const { result, rerender } = mount();
-    await settled();
-    server.holdNext = 1;
-    let approval = Promise.resolve();
-    act(() => {
-      approval = result.current.approve();
-    });
-    expect(result.current).toMatchObject({ state: { type: 'submitting' }, preview });
-    await settled();
-    signInAs('b');
-    rerender();
-    server.held[0]?.release();
-    await act(() => approval);
-    await settled();
-
-    expect(navigate).not.toHaveBeenCalled();
-    expect(auth.signIn).not.toHaveBeenCalled();
-    expect(result.current.state.type).toBe('consent');
-  });
-
-  it('switches the account with one sign-in, then asks the new account', async () => {
-    const { mount, auth, server, signInAs } = authorizePage();
-    server.preview = { ...preview, hintMismatch: true };
-    signInAs('a');
-    const { result, rerender } = mount();
-    await settled();
-    expect(result.current.state.type).toBe('hint_mismatch');
-
-    let finishSignIn = (): void => undefined;
-    auth.signIn.mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          finishSignIn = resolve;
-        }),
-    );
-    auth.signOut.mockImplementationOnce(() => {
-      signInAs(null);
-      return Promise.resolve();
-    });
-    let switched = Promise.resolve();
-    act(() => {
-      switched = result.current.switchAccount();
-    });
-    await settled();
-    rerender();
-    await settled();
-    expect(result.current.switching).toBe(true);
-    expect(auth.signOut.mock.calls).toEqual([[AUTHORIZE_PATH]]);
-    expect(auth.signIn.mock.calls).toEqual([[AUTHORIZE_PATH]]);
-
-    server.preview = preview;
-    signInAs('b');
-    finishSignIn();
-    rerender();
-    await act(() => switched);
-    await settled();
-    expect(result.current).toMatchObject({ state: { type: 'consent' }, switching: false });
-    expect(auth.signIn).toHaveBeenCalledTimes(1);
-
-    signInAs(null);
-    rerender();
-    await settled();
-    expect(result.current.state.type).toBe('login');
-    expect(auth.signIn).toHaveBeenCalledTimes(2);
-  });
-
-  it('shows a failed account switch and starts over on retry', async () => {
-    const { mount, auth, signInAs } = authorizePage();
-    signInAs('a');
-    const { result } = mount();
-    await settled();
-    auth.signOut.mockRejectedValueOnce(new Error('offline'));
-    await act(() => result.current.switchAccount());
-    expect(result.current).toMatchObject({
-      state: { type: 'failed', code: 'suite_unavailable' },
-      switching: false,
-    });
-    expect(auth.signIn).not.toHaveBeenCalled();
-    act(() => {
-      result.current.retry();
-    });
-    await settled();
-    expect(result.current.state.type).toBe('consent');
-  });
-});
 
 describe('useSuiteLinked', () => {
   const CALLBACK = `${ORIGIN}/suite/linked?state=uuid-1&request=request&code=code`;
@@ -396,6 +153,60 @@ describe('useConnectedApps', () => {
     rerender();
     await expect(first.client.peers()).rejects.toMatchObject({ code: 'unauthenticated' });
     await settled();
+  });
+
+  it('does not show the last result again on a return to the screen', async () => {
+    const { mount, server, signInAs } = renderPage(() => useConnectedApps());
+    signInAs('a');
+    const first = mount();
+    await settled();
+    await act(() => first.result.current.run('beta', 'tested', () => Promise.resolve()));
+    expect(first.result.current.notice).toEqual({ kind: 'tested', peerApp: 'beta' });
+    first.unmount();
+    await settled();
+
+    const second = mount();
+    await settled();
+    expect(second.result.current.notice).toBeNull();
+    server.failNext('DELETE /suite/links/link', 'rate_limited');
+    await act(() =>
+      second.result.current.run('beta', 'disconnected', (client) => client.disconnect(link.id)),
+    );
+    expect(second.result.current.error).toMatchObject({ code: 'rate_limited' });
+    second.unmount();
+    await settled();
+
+    const third = mount();
+    await settled();
+    expect(third.result.current).toMatchObject({ error: null, peers: [{ id: 'beta' }] });
+  });
+
+  it('shows the result of an operation that ended while the screen was away', async () => {
+    const runtime = runtimeFixture(new FakeSuiteServer());
+    function Screen(): ReactNode {
+      return useConnectedApps().notice?.kind;
+    }
+    const page = (open: boolean) => (
+      <SuiteRuntimeProvider runtime={runtime}>{open ? <Screen /> : null}</SuiteRuntimeProvider>
+    );
+    const { container, rerender } = render(page(true));
+    let finish = (): void => undefined;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    act(() => void runtime.store.run('beta', 'tested', () => pending));
+    rerender(page(false));
+    await settled();
+    finish();
+    await settled();
+    rerender(page(true));
+    await settled();
+    expect(container.textContent).toBe('tested');
+    rerender(page(false));
+    await settled();
+    rerender(page(true));
+    await settled();
+    expect(container.textContent).toBe('');
   });
 
   it('reloads when the user comes back', async () => {

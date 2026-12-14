@@ -27,9 +27,17 @@ export interface SuiteConnectedAppsSnapshot {
   readonly loading: boolean;
   /** The app of the running operation. It stays until the list behind it is fresh. */
   readonly busyPeer: string | null;
+  /** What runs on `busyPeer`. */
+  readonly busyAction: 'connect' | SuiteLinkAction | null;
   readonly error: SuiteAppsError | null;
   readonly notice: SuiteAppsNotice | null;
 }
+
+/**
+ * How an operation ended. `done` also covers a connect that the user cancelled or denied: read
+ * `notice`. `skipped` means that another operation was running or that the account changed.
+ */
+export type SuiteOperationResult = 'done' | 'failed' | 'skipped';
 
 interface SuiteLists {
   readonly peers: readonly SuitePeer[];
@@ -47,6 +55,7 @@ const INITIAL: StoreState = {
   standalone: false,
   loading: false,
   busyPeer: null,
+  busyAction: null,
   notice: null,
   loadFailure: null,
   actionFailure: null,
@@ -81,6 +90,7 @@ export class SuiteConnectedAppsStore {
   #active = true;
   #newestLoad = 0;
   #activation = 0;
+  #screens = 0;
   #announcement: SuiteAppsNotice | null = null;
 
   public constructor(
@@ -101,7 +111,7 @@ export class SuiteConnectedAppsStore {
     this.#active = false;
     this.#activation += 1;
     this.#newestLoad += 1;
-    this.#publish({ loading: false, busyPeer: null });
+    this.#publish({ loading: false, busyPeer: null, busyAction: null });
   }
 
   public readonly load = async (): Promise<void> => {
@@ -126,8 +136,8 @@ export class SuiteConnectedAppsStore {
   };
 
   /** Connects or reconnects an app. Does nothing while another operation runs. */
-  public readonly connect = (peerApp: string): Promise<void> =>
-    this.#perform(peerApp, async () => {
+  public readonly connect = (peerApp: string): Promise<SuiteOperationResult> =>
+    this.#perform(peerApp, 'connect', async () => {
       const result = await this.session.connect(peerApp);
       if (result.type !== 'connected') return { kind: result.type, announce: false };
       const announce = this.navigation.claimSuiteConnectionAnnouncement(result.requestId);
@@ -139,8 +149,8 @@ export class SuiteConnectedAppsStore {
     peerApp: string,
     action: SuiteLinkAction,
     operation: (client: SuiteClient) => Promise<unknown>,
-  ): Promise<void> =>
-    this.#perform(peerApp, async () => {
+  ): Promise<SuiteOperationResult> =>
+    this.#perform(peerApp, action, async () => {
       await operation(this.client);
       return { kind: action, announce: true };
     });
@@ -172,29 +182,48 @@ export class SuiteConnectedAppsStore {
     this.#publish({ loadFailure: null, actionFailure: null });
   };
 
+  /**
+   * Call it when a screen shows the result of the last operation, and the returned function when the
+   * screen goes away. The result is cleared once no screen shows it, so it does not come back. A
+   * screen that leaves and returns at once, as in React's strict mode, keeps it.
+   */
+  public readonly showResult = (): (() => void) => {
+    this.#screens += 1;
+    return () => {
+      this.#screens -= 1;
+      queueMicrotask(() => {
+        if (this.#screens === 0) this.#publish({ notice: null, actionFailure: null });
+      });
+    };
+  };
+
   async #perform(
     peerApp: string,
+    busyAction: 'connect' | SuiteLinkAction,
     work: () => Promise<{
       readonly kind: SuiteAppsNotice['kind'];
       readonly announce: boolean;
     }>,
-  ): Promise<void> {
-    if (!this.#active || this.#state.busyPeer !== null) return;
+  ): Promise<SuiteOperationResult> {
+    if (!this.#active || this.#state.busyPeer !== null) return 'skipped';
     const activation = this.#activation;
     this.#newestLoad += 1;
-    this.#publish({ busyPeer: peerApp, notice: null, actionFailure: null });
+    this.#publish({ busyPeer: peerApp, busyAction, notice: null, actionFailure: null });
+    let result: SuiteOperationResult = 'done';
     try {
       const { kind, announce } = await work();
-      if (activation !== this.#activation) return;
+      if (activation !== this.#activation) return 'skipped';
       const notice = { kind, peerApp };
       if (announce) this.#announcement = notice;
       this.#publish({ notice });
     } catch (error) {
-      if (activation !== this.#activation) return;
+      if (activation !== this.#activation) return 'skipped';
       this.#publish({ actionFailure: suiteFailure(error) });
+      result = 'failed';
     }
     await this.load();
-    if (activation === this.#activation) this.#publish({ busyPeer: null });
+    if (activation === this.#activation) this.#publish({ busyPeer: null, busyAction: null });
+    return result;
   }
 
   #publish(change: Partial<StoreState>): void {

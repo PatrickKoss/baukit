@@ -1,3 +1,4 @@
+import { hasErrorCode } from '@baukit/type-guards';
 import type {
   NativeAuthSessionRunner,
   OAuthSessionResult,
@@ -37,7 +38,10 @@ export interface SuiteRuntime extends SuiteReturnPolicy {
   readonly loginClaims: SuiteLoginClaims;
   readonly navigate: (url: string) => void;
   readonly activate: () => void;
-  /** Call it when the account changes. Requests in flight then fail with `unauthenticated`. */
+  /**
+   * Call it when the account changes. Requests in flight then fail with `unauthenticated`, or with
+   * `profile_erased` when the server answered that.
+   */
   readonly deactivate: () => void;
 }
 
@@ -52,9 +56,12 @@ function identityBoundTransport(
     async request(method, path, body): Promise<unknown> {
       await assertCurrent();
       try {
-        return await transport.request(method, path, body);
-      } finally {
+        const answer = await transport.request(method, path, body);
         await assertCurrent();
+        return answer;
+      } catch (error) {
+        if (!hasErrorCode(error, 'profile_erased')) await assertCurrent();
+        throw error;
       }
     },
   };

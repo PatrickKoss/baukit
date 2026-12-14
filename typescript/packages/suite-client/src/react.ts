@@ -64,7 +64,10 @@ export interface ConnectedAppsModel
     SuiteConnectedAppsSnapshot,
     Pick<SuiteConnectedAppsStore, 'load' | 'connect' | 'run' | 'clearError'> {}
 
-/** Loads the connected apps on mount. The actions never reject: read `error` and `notice`. */
+/**
+ * Loads the connected apps on mount. The actions never reject: read `error` and `notice`, which are
+ * cleared when the screen unmounts.
+ */
 export function useConnectedApps(
   options: {
     /** The token from the URL that `useSuiteLinked` handed over. */
@@ -85,6 +88,7 @@ export function useConnectedApps(
     const announcement = store.takeAnnouncement();
     if (announcement !== null) onAnnounce(announcement);
   }, [store, snapshot.notice, onAnnounce]);
+  useEffect(() => store.showResult(), [store]);
   const { load, connect, run, clearError } = store;
   return { ...snapshot, load, connect, run, clearError };
 }
@@ -134,9 +138,10 @@ export function useSuiteAuthorize(
     readonly runtime: SuiteRuntime;
   }>();
 
-  const { flow: nextFlow } = useMemo(
+  const next = useMemo(
     () => ({
       attempt,
+      query,
       flow: new SuiteAuthorizeFlow({
         runtime,
         input: parseSuiteAuthorizeQuery(new URLSearchParams(query)),
@@ -155,7 +160,11 @@ export function useSuiteAuthorize(
   if (switched && switching !== undefined) {
     setSwitching(undefined);
   }
-  const flow = switching === undefined || switched ? nextFlow : switching.flow;
+  const [shown, setShown] = useState(next);
+  const sessionEnded = !signedIn && shown.query === query && shown.attempt === attempt;
+  const current = sessionEnded && shown.flow.outlivesSession() ? shown : next;
+  if (shown !== current) setShown(current);
+  const flow = switching === undefined || switched ? current.flow : switching.flow;
 
   useEffect(() => (restoring ? undefined : flow.start()), [flow, restoring]);
   const snapshot = useSyncExternalStore(flow.subscribe, flow.getSnapshot, flow.getSnapshot);

@@ -49,6 +49,32 @@ describe('SuiteConnectedAppsStore', () => {
     expect(read()).toMatchObject({ links: [], loading: false, busyPeer: null });
   });
 
+  it('tells the caller how an operation ended and names the running one', async () => {
+    const { server, runtime, store, read } = fixture();
+    await store.load();
+    let finish = (): void => undefined;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const first = store.run('beta', 'tested', () => pending);
+    expect(read()).toMatchObject({ busyPeer: 'beta', busyAction: 'tested' });
+    await expect(store.connect('beta')).resolves.toBe('skipped');
+    finish();
+    await expect(first).resolves.toBe('done');
+    expect(read()).toMatchObject({ busyPeer: null, busyAction: null });
+
+    server.failNext('DELETE /suite/links/link', 'rate_limited');
+    const disconnect = () =>
+      store.run('beta', 'disconnected', (client) => client.disconnect(link.id));
+    await expect(disconnect()).resolves.toBe('failed');
+    server.holdNext = 1;
+    const dropped = disconnect();
+    await settle();
+    runtime.deactivate();
+    server.held[0]?.release();
+    await expect(dropped).resolves.toBe('skipped');
+  });
+
   it('does not take the list of an older load while an operation runs', async () => {
     const { server, store, read } = fixture();
     await store.load();
@@ -258,6 +284,17 @@ describe('a replaced account', () => {
     const sent = server.requests.length;
     await expect(client.peers()).rejects.toMatchObject({ code: 'unauthenticated' });
     expect(server.requests).toHaveLength(sent);
+  });
+
+  it('reports an erased profile also when the request ended the session', async () => {
+    const server = new FakeSuiteServer();
+    let current = true;
+    const { client } = runtimeFixture(server, { isCurrentIdentity: () => current });
+    server.onRequest = () => {
+      current = false;
+    };
+    server.failNext('GET /suite/peers', 'profile_erased');
+    await expect(client.peers()).rejects.toMatchObject({ code: 'profile_erased' });
   });
 
   it('works again when the same runtime is activated again', async () => {

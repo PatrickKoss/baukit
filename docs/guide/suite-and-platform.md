@@ -205,8 +205,8 @@ createSuiteRuntime({
     async run({ authorizationUrl, returnUrl }) {
       const result = await WebBrowser.openAuthSessionAsync(authorizationUrl, returnUrl);
       if (result.type === 'success') return { type: 'success', returnUrl: result.url };
-      if (result.type === 'locked') throw new SuiteFlowError('suite_unavailable');
-      return { type: 'cancelled' };
+      if (result.type === 'cancel' || result.type === 'dismiss') return { type: 'cancelled' };
+      throw new SuiteFlowError('suite_unavailable');
     },
     cancel: () => WebBrowser.dismissAuthSession(),
   },
