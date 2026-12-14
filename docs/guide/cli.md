@@ -132,7 +132,8 @@ The checks run in this order, from `doctor_with_host` in `cli/src/doctor.rs`:
 17. Mobile. Expo dependencies, router configuration, the QA build flag and auth wiring. Prints
     notes for hardcoded suite schemes and pinned QA ports.
 18. Web. Vite, TanStack Query, analytics and auth dependencies.
-19. PWA. The service worker build of the app that serves it.
+19. PWA. The service worker build of the app that serves it, and that `public/sw.js` or `src/sw.ts` does
+    not call the removed `createFetchHandler`.
 20. Baukit dependency. A path dependency resolves, a git tag is reachable over SSH, or every
     registry pin equals `[dependencies.baukit] version`.
 21. Docker. Docker and BuildKit are available when the product builds images, with SSH forwarding

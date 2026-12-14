@@ -167,6 +167,18 @@ pub(crate) fn validate_pwa_worker_build(
         ));
     }
 
+    for worker in ["public/sw.js", "src/sw.ts"].map(|file| format!("{app_directory}/{file}")) {
+        let path = root.join(&worker);
+        if path.is_file() {
+            let source = crate::doctor_layout::read_text(&path)?;
+            if source.contains("BaukitPwa") && source.contains("createFetchHandler") {
+                failures.push(format!(
+                    "{worker} calls `createFetchHandler`, which `@baukit/pwa-web` no longer exports, so the worker does not start; register `BaukitPwa.createFetchListener({{...}})` as its `fetch` listener"
+                ));
+            }
+        }
+    }
+
     if failures.len() == initial_failure_count {
         successes.push(format!(
             "{app_directory} PWA worker build uses the supported Baukit artifact"

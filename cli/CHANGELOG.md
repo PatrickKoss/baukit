@@ -10,6 +10,7 @@
 - `baukit doctor` follows an MCP router that you pass straight to a helper, as in `limited(platform, mcp_router(config).await?)`, and a helper that lists its routers in an array and merges each one. It reported a missing router merge for both.
 - `baukit release check --registry-address HOST=ADDRESS` looks up the images of a registry at another address, for example when a tunnel publishes it on another port. TLS and the digests are checked as before.
 - Breaking: `[store].account_deletion_url` in `data-inventory.toml` is a table with `testing` and `production`, and a plain string no longer loads. The Play Data safety answers carry the production link. With `[release] live = true` `baukit check data-inventory` fails when the production link is missing or equals the testing one, before that it prints a note.
+- `baukit doctor` fails on a `public/sw.js` or `src/sw.ts` that calls `createFetchHandler`, which `@baukit/pwa-web` 0.45 removed. Before, the worker threw in the browser and nothing in the product named the cause.
 
 ## [0.47.1] - 2026-12-14
 
