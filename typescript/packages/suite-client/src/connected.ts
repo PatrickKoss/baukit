@@ -1,5 +1,6 @@
 import type { SuiteClient } from './api.js';
-import { suiteErrorCode, type SuiteLink, type SuitePeer } from './api.js';
+import type { SuiteErrorDetails, SuiteLink, SuitePeer } from './api.js';
+import { suiteFailure } from './failure.js';
 import type { SuiteSession } from './session.js';
 export type ConnectedAppsState =
   | { readonly type: 'loading' }
@@ -14,6 +15,7 @@ export type ConnectedAppsState =
   | {
       readonly type: 'failed';
       readonly code: string;
+      readonly details?: SuiteErrorDetails;
       readonly completed?: { readonly peerApp: string; readonly requestId: string };
     };
 export function suiteConnectionState(
@@ -40,7 +42,7 @@ export class ConnectedApps {
       const [peers, links] = await Promise.all([this.client.peers(), this.client.list()]);
       this.#state = { type: 'ready', peers, links };
     } catch (error) {
-      this.#state = { type: 'failed', code: suiteErrorCode(error) };
+      this.#state = { type: 'failed', ...suiteFailure(error) };
     }
     return this.#state;
   }
@@ -62,7 +64,7 @@ export class ConnectedApps {
       }
       this.#state = { type: result.type };
     } catch (error) {
-      this.#state = { type: 'failed', code: suiteErrorCode(error) };
+      this.#state = { type: 'failed', ...suiteFailure(error) };
     }
     return this.#state;
   }

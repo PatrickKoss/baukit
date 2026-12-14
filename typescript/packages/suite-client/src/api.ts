@@ -80,8 +80,13 @@ export interface SuiteTransport {
   ): Promise<unknown>;
 }
 export class SuiteFlowError extends Error {
-  public constructor(public readonly code: string) {
-    super(code);
+  public readonly details: unknown;
+  public constructor(
+    public readonly code: string,
+    options: ErrorOptions & { readonly details?: unknown } = {},
+  ) {
+    super(code, options);
+    this.details = options.details;
   }
 }
 export type SuiteJsonValue =

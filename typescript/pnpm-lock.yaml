@@ -889,18 +889,42 @@ importers:
         specifier: 1.9.7
         version: 1.9.7
     devDependencies:
+      '@baukit/auth-native':
+        specifier: workspace:*
+        version: link:../auth-native
+      '@baukit/data-contracts':
+        specifier: workspace:*
+        version: link:../data-contracts
       '@baukit/integrations-client':
         specifier: workspace:*
         version: link:../integrations-client
       '@baukit/localization-core':
         specifier: workspace:*
         version: link:../localization-core
+      '@testing-library/react':
+        specifier: 16.3.3
+        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@types/node':
         specifier: 26.6.4
         version: 26.6.4
+      '@types/react':
+        specifier: 19.3.0
+        version: 19.3.0
+      '@types/react-dom':
+        specifier: 19.3.0
+        version: 19.3.0(@types/react@19.3.0)
       fast-check:
         specifier: 'catalog:'
         version: 4.11.0
+      jsdom:
+        specifier: 30.1.1
+        version: 30.1.1(@noble/hashes@1.8.0)
+      react:
+        specifier: 19.3.0
+        version: 19.3.0
+      react-dom:
+        specifier: 19.3.0
+        version: 19.3.0(react@19.3.0)
       typescript:
         specifier: 6.0.3
         version: 6.0.3
