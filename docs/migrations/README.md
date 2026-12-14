@@ -5,7 +5,9 @@ crates and packages your product uses.
 
 ## Upgrading 0.46 to 0.47
 
-1. Only if you call `horizon::check_pass_cursor`, `check_pull_cursor` or `page_pass_horizon` of `baukit-sync`
+1. Copy the suite migration `013_suite_link_withheld.sql` and apply it before the new store code. See
+   [withheld-suite-links.md](withheld-suite-links.md).
+2. Only if you call `horizon::check_pass_cursor`, `check_pull_cursor` or `page_pass_horizon` of `baukit-sync`
    yourself with a `(revision, id)` cursor: move to `check_pass_position(cursor.position(), ..)` and
    `page_pass_horizon_at`. The old functions see only the revision and miss a purge inside it.
    `open_pull_window` does this for you.

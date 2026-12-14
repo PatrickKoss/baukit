@@ -287,8 +287,9 @@ pub trait SuiteLinkStore: Send + Sync + 'static {
         now: Timestamp,
     ) -> impl Future<Output = Result<(), SuiteStoreError>> + Send;
     /// Finishes the leased job without a delivery and stores
-    /// [`crate::domain::SUITE_DELIVERY_WITHHELD`] on its row, in one transaction. The link stays
-    /// unchanged.
+    /// [`crate::domain::SUITE_DELIVERY_WITHHELD`] on its row, in one transaction. The link's status
+    /// and health stay unchanged. A store whose `cleanup` deletes unused links also records on the
+    /// link that an event was withheld, because such a link is not unused.
     fn withhold_delivery(
         &self,
         lease: &DeliveryLease,

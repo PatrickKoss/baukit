@@ -1,7 +1,9 @@
 use baukit_jobs::{JobLease, PostgresJobStore};
 use jiff::Timestamp;
+use jiff_sqlx::ToSqlx;
+use uuid::Uuid;
 
-use super::{PostgresSuiteLinkStore, SuiteTransaction, changed, storage};
+use super::{PostgresSuiteLinkStore, SuiteTransaction, changed, invalid, lock_owner, storage};
 use crate::domain::SUITE_DELIVERY_WITHHELD;
 use crate::ports::{DeliveryLease, SuiteLinkStore, SuiteStoreError};
 
@@ -27,13 +29,51 @@ pub(super) async fn complete(
     }
 }
 
-/// Finishes the leased delivery job and marks its row as withheld.
+/// Stamps the link of a withheld event, under the owner and link locks. A link the cleanup or a
+/// user deleted meanwhile leaves nothing to stamp.
+async fn stamp_link(
+    tx: &mut SuiteTransaction,
+    job_id: Uuid,
+    now: Timestamp,
+) -> Result<(), SuiteStoreError> {
+    let link_id: Option<String> =
+        sqlx::query_scalar("SELECT payload->>'link_id' FROM job_outbox WHERE id=$1")
+            .bind(job_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(storage)?
+            .flatten();
+    let Some(link_id) = link_id else {
+        return Ok(());
+    };
+    let link_id: Uuid = link_id.parse().map_err(invalid)?;
+    let owner: Option<Uuid> = sqlx::query_scalar("SELECT user_id FROM suite_links WHERE id=$1")
+        .bind(link_id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(storage)?;
+    let Some(owner) = owner else {
+        return Ok(());
+    };
+    lock_owner(tx, owner).await?;
+    sqlx::query("UPDATE suite_links SET last_withheld_at=$3 WHERE id=$1 AND user_id=$2")
+        .bind(link_id)
+        .bind(owner)
+        .bind(now.to_sqlx())
+        .execute(&mut **tx)
+        .await
+        .map_err(storage)?;
+    Ok(())
+}
+
+/// Finishes the leased delivery job, marks its row as withheld and stamps the link.
 pub(super) async fn withhold(
     store: &PostgresSuiteLinkStore,
     lease: &DeliveryLease,
     now: Timestamp,
 ) -> Result<(), SuiteStoreError> {
     let mut tx = store.begin_transaction().await?;
+    stamp_link(&mut tx, lease.job_id, now).await?;
     complete(store, &mut tx, lease, now).await?;
     changed(
         sqlx::query("UPDATE job_outbox SET last_error=$2 WHERE id=$1")
