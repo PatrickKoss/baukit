@@ -63,8 +63,8 @@ Three purges use more than the table they are named after:
 
 Put the grants in a migration. The chart runs migrations before it starts the new pods.
 
-Without it the purge of that table fails on every run. The log has `permission denied for table`, and
-`maintenance_purges_total{outcome="failed"}` goes up. The test database of `baukit-test` grants its app role
+Without it the purge of that table fails on every run. The log has `permission denied for table`. In a worker
+`maintenance_purges_total{outcome="failed"}` goes up, and without one the CronJob's Job fails. The test database of `baukit-test` grants its app role
 every right by default and hides this. Create the role with `with_migration_grants_only()`.
 
 ## With a worker
@@ -103,6 +103,11 @@ Run it once by hand and read the report, which has one line per table:
 ```sh
 kubectl create job purge-once --from=cronjob/<release>-maintenance
 ```
+
+The binary exits with an error when a purge failed or when one has findings, such as a broken audit chain. Kubernetes
+then retries the pod up to the Job's `backoffLimit` and marks the Job as failed. The next daily run still starts. The
+other tables are purged in either case. Nothing scrapes the CronJob, so the reason is only in its log, in the lines
+`purge failed` and `audit chain broken`.
 
 ## Keep a table
 

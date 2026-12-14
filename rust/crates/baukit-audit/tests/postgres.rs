@@ -1,10 +1,10 @@
 //! Docker-gated tests of the PostgreSQL adapter and its database-level guards.
-use std::{error::Error, path::PathBuf, sync::Arc};
+use std::{error::Error, num::NonZeroU32, path::PathBuf, sync::Arc};
 
 use baukit_audit::{
     Actor, AuditEvent, AuditLog as _, BROKEN_TENANTS_METRIC, ChainBreak, ChainVerification, Code,
-    LoginMethod, Outcome, PostgresAuditLog, RetentionPolicy, SubjectRef, TenantId,
-    TenantVerification, VERIFICATIONS_METRIC,
+    LoginMethod, Outcome, PostgresAuditLog, RetentionOutcome, RetentionPolicy, SubjectRef,
+    TenantId, TenantVerification, VERIFICATIONS_METRIC,
 };
 use baukit_telemetry::metrics;
 use jiff::{SignedDuration, Timestamp};
@@ -210,6 +210,39 @@ async fn retention_deletes_the_expired_prefix_and_keeps_the_chain() -> Result<()
     let next = log.append(&tenant, &login(who), now).await?;
     assert_eq!(next.seq, 6);
     assert_eq!(intact_count(&log, &tenant).await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn retention_in_batches_keeps_the_chain_after_each() -> Result<(), Box<dyn Error>> {
+    const LIMIT: NonZeroU32 = NonZeroU32::new(2).unwrap();
+
+    let (_container, pool) = fixture().await?;
+    let log = PostgresAuditLog::new(pool.clone());
+    let tenant = tenant("tenant-a")?;
+    let now = Timestamp::now();
+    let old = now - SignedDuration::from_hours(24 * 500);
+    for _ in 0..5 {
+        log.append(&tenant, &login(subject()), old).await?;
+    }
+    log.append(&tenant, &login(subject()), now).await?;
+
+    for (deleted, anchor_seq, more) in [(2, 3, true), (2, 5, true), (1, 6, false)] {
+        let outcome = log
+            .retain_batch(&tenant, &RetentionPolicy::default(), now, LIMIT)
+            .await?;
+        assert_eq!(
+            outcome,
+            RetentionOutcome {
+                redacted: deleted,
+                deleted,
+                anchor_seq,
+                more
+            }
+        );
+        assert_eq!(intact_count(&log, &tenant).await?, 7 - anchor_seq);
+    }
     Ok(())
 }
 

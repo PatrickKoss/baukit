@@ -13,12 +13,13 @@ const FOREVER: Duration = Duration::MAX;
 /// Claims commit in the order they were sent, so a later one never overtakes a stalled one, and
 /// the lease counts from the time the caller sent.
 #[derive(Default)]
-struct SlowClaimStore {
-    rows: MemoryJobStore,
+pub(super) struct SlowClaimStore {
+    pub(super) rows: MemoryJobStore,
     claim_delays: tokio::sync::Mutex<VecDeque<Duration>>,
     commits: Mutex<Vec<(Uuid, Instant)>>,
     claims_sent: AtomicUsize,
     stall_samples: AtomicBool,
+    pub(super) failing_enqueues: AtomicUsize,
 }
 
 impl SlowClaimStore {
@@ -45,6 +46,10 @@ impl SlowClaimStore {
 
 impl JobStore for SlowClaimStore {
     async fn enqueue(&self, job: NewJob) -> Result<EnqueueOutcome, StoreError> {
+        if self.failing_enqueues.load(Ordering::SeqCst) > 0 {
+            self.failing_enqueues.fetch_sub(1, Ordering::SeqCst);
+            return Err(StoreError::Timeout(CALL_TIMEOUT));
+        }
         self.rows.enqueue(job).await
     }
 

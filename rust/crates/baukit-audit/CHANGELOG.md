@@ -4,6 +4,12 @@ All notable changes to `baukit-audit` are documented here.
 
 ## [Unreleased]
 
+- Fix: an entry appended while `ChainVerification` walks its tenant is no longer reported as a broken chain, and neither is a chain whose expired start another run deletes during the walk. `BaukitAuditChainBroken` paged for both. Up to 500 entries appended during the walk are checked too, the rest in the next run.
+- Fix: `ChainVerification::verify_all` returns an error when it could not read a chain, after it verified the others, so the maintenance run fails and tries again. Before, it reported success and could set `audit_chain_broken_tenants` to 0 while a broken chain was unreadable. The gauge now keeps its value in that case.
+- Fix: retention works in batches of 1000 rows, each in short transactions, and the chain verifies after every batch. Before, one transaction redacted and deleted every expired row of a tenant while each audited action of that tenant waited, and a backlog that ran into `statement_timeout` failed every day. `purges` and `AuditMaintenanceJob` stop between tenants and batches when the run is cancelled. A tenant whose chain could not be read keeps its rows until a run reads it.
+- Breaking for an `AuditLog` of your own: implement `retain_batch` instead of `apply_retention`, which now calls it until nothing expired is left. `RetentionOutcome` has the new field `more`.
+- `purges` returns the number of broken chains as `PurgeBatch::findings`, so a product without a worker can fail its maintenance CronJob for one.
+
 ## [0.46.0] - 2026-12-14
 
 - `purges` verifies every chain and applies retention as part of the maintenance run. Use it instead of `AuditMaintenanceJob`.

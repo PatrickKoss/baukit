@@ -1,49 +1,63 @@
-use std::sync::Arc;
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
 
 use baukit_core::maintenance::{PurgeBatch, Purges};
 use jiff::Timestamp;
 
-use crate::{AuditError, AuditLog, ChainVerification, RetentionPolicy, TenantId};
-
-const TENANT_PAGE: u32 = 500;
+use crate::{AuditError, AuditLog, ChainVerification, RetentionPolicy, pass::Pass};
 
 /// The purge of `baukit_audit_entries` for the maintenance run.
 ///
-/// One batch verifies every tenant chain and then applies `policy`, so retention never removes
-/// rows before a break in them is counted. Use it instead of
+/// It verifies every tenant chain and then applies `policy`, so retention never removes rows
+/// before a break in them is counted. Broken chains are its
+/// [`findings`](PurgeBatch::findings), and retention goes on. A batch verifies one chain or
+/// retains one bounded part of one, so a cancelled run stops between tenants. Use it instead of
 /// [`AuditMaintenanceJob`](crate::AuditMaintenanceJob), not next to it.
 #[must_use]
 pub fn purges<L: AuditLog + 'static>(log: L, policy: RetentionPolicy) -> Purges {
     let verification = Arc::new(ChainVerification::new(log));
+    let passes = Arc::new(Passes::default());
     Purges::new().with("baukit_audit_entries", move |now| {
         let verification = Arc::clone(&verification);
+        let passes = Arc::clone(&passes);
         async move {
-            verification.verify_all().await?;
-            let deleted = retain(verification.log(), &policy, now).await?;
+            let mut pass = passes.take(now);
+            let step = pass.step(&verification, &policy, now).await?;
+            if step.more {
+                passes.put_back(now, pass);
+            }
             Ok::<_, AuditError>(PurgeBatch {
-                deleted,
-                more: false,
+                deleted: step.deleted,
+                more: step.more,
+                findings: step.broken,
             })
         }
     })
 }
 
-async fn retain(
-    log: &impl AuditLog,
-    policy: &RetentionPolicy,
-    now: Timestamp,
-) -> Result<u64, AuditError> {
-    let mut deleted = 0_u64;
-    let mut after: Option<TenantId> = None;
-    loop {
-        let tenants = log.tenants(after.as_ref(), TENANT_PAGE).await?;
-        let Some(last) = tenants.last().cloned() else {
-            return Ok(deleted);
-        };
-        for tenant in &tenants {
-            let outcome = log.apply_retention(tenant, policy, now).await?;
-            deleted = deleted.saturating_add(outcome.deleted);
-        }
-        after = Some(last);
+/// The unfinished pass of each maintenance run, by the time of the run.
+///
+/// A batch takes its pass out, so a failed or dropped batch leaves nothing behind. A cancelled run
+/// leaves its pass, and the next run drops it.
+#[derive(Debug, Default)]
+struct Passes(Mutex<BTreeMap<Timestamp, Pass>>);
+
+impl Passes {
+    fn take(&self, now: Timestamp) -> Pass {
+        let mut passes = self.lock();
+        passes.remove(&now).unwrap_or_else(|| {
+            *passes = passes.split_off(&now);
+            Pass::default()
+        })
+    }
+
+    fn put_back(&self, now: Timestamp, pass: Pass) {
+        self.lock().insert(now, pass);
+    }
+
+    fn lock(&self) -> MutexGuard<'_, BTreeMap<Timestamp, Pass>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

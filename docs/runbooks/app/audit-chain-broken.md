@@ -29,9 +29,12 @@ CREATE TABLE audit_incident_entries AS SELECT * FROM baukit_audit_entries;
 CREATE TABLE audit_incident_heads AS SELECT * FROM baukit_audit_heads;
 ```
 
-The worker log line `audit chain broken` names the first entry that fails and why (`expected
+A product without a worker has no metric. Its maintenance Job fails instead, with the same log line in the
+output of the `purge` pod, and it fails every day until the chain verifies.
+
+The log line `audit chain broken` of the worker or the `purge` pod names the first entry that fails and why (`expected
 seq`, `prev_hash`, `hash`, `payload`, `head`). The tenant id is logged at `debug` only. To find the
-tenant, rerun verification with `debug` logging for the worker, or check each tenant's sequence
+tenant, rerun verification with `debug` logging, or check each tenant's sequence
 for gaps:
 
 ```sql

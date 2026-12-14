@@ -393,7 +393,7 @@ async fn schedule_next_slot<H: JobHandler, S: JobStore, C: Clock>(
         }
     };
     if let Err(error) = context.store.enqueue(next).await {
-        tracing::error!(job_id = %job.id, job_kind = %job.job_type, %error, "next recurring slot was not enqueued; enqueue_initial recovers it at the next start");
+        tracing::error!(job_id = %job.id, job_kind = %job.job_type, %error, "next recurring slot was not enqueued; the runner tries again at the next queue sample");
     }
 }
 

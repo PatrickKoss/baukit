@@ -1,7 +1,7 @@
 //! Holds `MemoryAuditLog` equal to `PostgresAuditLog` on generated command streams.
 //!
 //! The entry table refuses `TRUNCATE`, so every replay writes under fresh tenant ids.
-use std::{collections::HashMap, error::Error, path::PathBuf};
+use std::{collections::HashMap, error::Error, num::NonZeroU32, path::PathBuf};
 
 use baukit_audit::{
     Actor, AuditError, AuditEvent, AuditLog, Code, DataClass, LoginMethod, MemoryAuditLog, Outcome,
@@ -50,6 +50,7 @@ enum Command {
     Retain {
         tenant: usize,
         days: [i64; 3],
+        limit: Option<NonZeroU32>,
     },
 }
 
@@ -86,6 +87,7 @@ fn generate(rng: &mut DifferentialRng) -> Command {
         _ => Command::Retain {
             tenant,
             days: [0, 1, 2].map(|_| i64::try_from(rng.below(4)).unwrap_or(0) + 1),
+            limit: NonZeroU32::new(limit(rng)),
         },
     }
 }
@@ -232,16 +234,24 @@ impl<L: AuditLog> Driver<L> {
                 }
                 shown(forgotten)
             }
-            Command::Retain { tenant, days } => {
+            Command::Retain {
+                tenant,
+                days,
+                limit,
+            } => {
                 let mut policy = RetentionPolicy::default();
                 for (class, days) in DataClass::ALL.into_iter().zip(days) {
                     policy = policy.with_days(class, days)?;
                 }
-                shown(
-                    self.log
-                        .apply_retention(&self.tenant(tenant)?, &policy, self.now)
-                        .await,
-                )
+                let tenant = self.tenant(tenant)?;
+                shown(match limit {
+                    Some(limit) => {
+                        self.log
+                            .retain_batch(&tenant, &policy, self.now, limit)
+                            .await
+                    }
+                    None => self.log.apply_retention(&tenant, &policy, self.now).await,
+                })
             }
         })
     }

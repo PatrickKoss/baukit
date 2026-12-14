@@ -1,3 +1,6 @@
+#[cfg(any(feature = "postgres", feature = "test-support"))]
+use std::num::NonZeroU32;
+
 use jiff::{SignedDuration, Timestamp};
 
 use crate::{AuditError, DataClass};
@@ -67,10 +70,30 @@ impl RetentionPolicy {
     }
 }
 
-/// What one retention pass changed for a tenant.
+/// What retention changed for a tenant.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RetentionOutcome {
     pub redacted: u64,
     pub deleted: u64,
     pub anchor_seq: u64,
+    /// Whether another batch may find more expired rows.
+    pub more: bool,
+}
+
+#[cfg(any(feature = "postgres", feature = "test-support"))]
+impl RetentionOutcome {
+    pub(crate) fn of_batch(
+        redacted: u64,
+        deleted: u64,
+        anchor_seq: u64,
+        limit: NonZeroU32,
+    ) -> Self {
+        let limit = u64::from(limit.get());
+        Self {
+            redacted,
+            deleted,
+            anchor_seq,
+            more: redacted >= limit || deleted >= limit,
+        }
+    }
 }

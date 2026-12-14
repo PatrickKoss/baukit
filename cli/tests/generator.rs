@@ -3264,7 +3264,12 @@ fn assert_review_identity_layout(name: &str, slug: &str) -> anyhow::Result<()> {
     local.baukit_path = Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../rust"));
     let root = generate_new(&local)?;
     if name == "sl" {
-        for path in ["src/bin/api.rs", "src/bin/migrate.rs", "src/config.rs"] {
+        for path in [
+            "src/bin/api.rs",
+            "src/bin/migrate.rs",
+            "src/bin/purge.rs",
+            "src/config.rs",
+        ] {
             let path = root.join("backend/crates/sl-bin").join(path);
             fs::write(
                 &path,

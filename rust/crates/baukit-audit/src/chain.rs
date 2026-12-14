@@ -74,6 +74,24 @@ pub enum ChainBreak {
     Head { head_seq: u64, last_seq: u64 },
 }
 
+#[cfg(feature = "maintenance")]
+impl ChainBreak {
+    /// The first entry the walk did not find, when an absent entry is the reason.
+    pub(crate) const fn first_missing(&self) -> Option<u64> {
+        match self {
+            Self::Gap { expected, .. } => Some(*expected),
+            Self::Head { head_seq, last_seq } if *last_seq < *head_seq => {
+                Some(last_seq.saturating_add(1))
+            }
+            Self::Head { .. }
+            | Self::PrevHash { .. }
+            | Self::Hash { .. }
+            | Self::Payload { .. }
+            | Self::Tenant { .. } => None,
+        }
+    }
+}
+
 /// Walks one tenant's entries in `seq` order from the anchor.
 #[derive(Debug)]
 pub struct ChainVerifier<'a> {
@@ -90,6 +108,17 @@ impl<'a> ChainVerifier<'a> {
             tenant,
             next_seq: head.anchor_seq,
             prev_hash: head.anchor_prev_hash,
+            checked: 0,
+        }
+    }
+
+    #[cfg(feature = "maintenance")]
+    /// Starts behind `head` instead of at its anchor.
+    pub(crate) const fn after(tenant: &'a TenantId, head: &ChainHead) -> Self {
+        Self {
+            tenant,
+            next_seq: head.seq.saturating_add(1),
+            prev_hash: head.hash,
             checked: 0,
         }
     }
