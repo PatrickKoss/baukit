@@ -69,7 +69,8 @@ scheduler.start();
 `trigger()` starts a run or joins the active one. `requestFollowUp()` is what a local write calls:
 if a run is already active it queues exactly one replay after that run settles, so a write made
 while the engine was mid-push is never left unsent. Repeated follow-up requests still collapse
-into one replay. `stop()` drops the queued replay along with the interval and subscriptions.
+into one replay. `stop()` drops the queued replay along with the interval and subscriptions. A `start()`
+while the run from before the `stop()` is still active syncs once more as soon as that run settles.
 
 The environment reports foreground state and connectivity. The scheduler runs on start, when the
 app returns to the foreground, when connectivity returns, and on the interval. It installs no

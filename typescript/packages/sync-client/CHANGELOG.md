@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Patch Changes
+
+- `SyncScheduler` syncs at once when `stop()` and `start()` happen while a run is active or waits for its
+  retry. Before, the `start()` joined the old run, and when that run failed nothing synced until the next
+  trigger. A run that ends after `stop()` no longer schedules a retry.
+
 ## 0.46.0
 
 ### Minor Changes
