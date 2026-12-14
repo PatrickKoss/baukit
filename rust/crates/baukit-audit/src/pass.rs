@@ -1,0 +1,120 @@
+use std::collections::BTreeSet;
+
+use jiff::Timestamp;
+
+use crate::{
+    AuditError, AuditLog, ChainVerification, RetentionPolicy, TenantId, VerificationSummary,
+    port::RETENTION_BATCH,
+};
+
+const ONE: u32 = 1;
+
+/// What one step of a [`Pass`] did.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Step {
+    pub deleted: u64,
+    /// Broken chains, reported once when every chain is verified.
+    pub broken: u64,
+    pub more: bool,
+}
+
+impl Step {
+    const MORE: Self = Self {
+        deleted: 0,
+        broken: 0,
+        more: true,
+    };
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+enum Phase {
+    #[default]
+    Verify,
+    Retain,
+}
+
+/// One verify-then-retain pass in steps a caller can stop between.
+///
+/// A step verifies one tenant or applies retention to one batch of one tenant. Every chain is
+/// verified before the first row goes. A tenant whose chain could not be read keeps its rows, and
+/// the pass ends with the error after the other tenants are done.
+#[derive(Debug, Default)]
+pub struct Pass {
+    phase: Phase,
+    after: Option<TenantId>,
+    summary: VerificationSummary,
+    unread: BTreeSet<TenantId>,
+    failed: Option<AuditError>,
+}
+
+impl Pass {
+    pub async fn step<L: AuditLog>(
+        &mut self,
+        verification: &ChainVerification<L>,
+        policy: &RetentionPolicy,
+        now: Timestamp,
+    ) -> Result<Step, AuditError> {
+        let log = verification.log();
+        let tenant = log
+            .tenants(self.after.as_ref(), ONE)
+            .await?
+            .into_iter()
+            .next();
+        match (self.phase, tenant) {
+            (Phase::Verify, Some(tenant)) => {
+                if let Err(error) = verification.record(&tenant, &mut self.summary).await {
+                    self.unread.insert(tenant.clone());
+                    self.failed.get_or_insert(error);
+                }
+                self.after = Some(tenant);
+                Ok(Step::MORE)
+            }
+            (Phase::Verify, None) => {
+                self.summary.publish(self.unread.is_empty());
+                self.phase = Phase::Retain;
+                self.after = None;
+                Ok(Step {
+                    broken: self.summary.broken,
+                    ..Step::MORE
+                })
+            }
+            (Phase::Retain, Some(tenant)) if self.unread.contains(&tenant) => {
+                self.after = Some(tenant);
+                Ok(Step::MORE)
+            }
+            (Phase::Retain, Some(tenant)) => {
+                let deleted = self.retain(log, tenant, policy, now).await;
+                Ok(Step {
+                    deleted,
+                    ..Step::MORE
+                })
+            }
+            (Phase::Retain, None) => self.failed.take().map_or(Ok(Step::default()), Err),
+        }
+    }
+
+    async fn retain(
+        &mut self,
+        log: &impl AuditLog,
+        tenant: TenantId,
+        policy: &RetentionPolicy,
+        now: Timestamp,
+    ) -> u64 {
+        match log
+            .retain_batch(&tenant, policy, now, RETENTION_BATCH)
+            .await
+        {
+            Ok(outcome) => {
+                if !outcome.more {
+                    self.after = Some(tenant);
+                }
+                outcome.deleted
+            }
+            Err(error) => {
+                self.failed.get_or_insert(error);
+                self.after = Some(tenant);
+                0
+            }
+        }
+    }
+}

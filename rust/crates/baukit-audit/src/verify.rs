@@ -25,7 +25,7 @@ pub struct VerificationSummary {
 }
 
 impl VerificationSummary {
-    fn publish(&self, every_chain_read: bool) {
+    pub(crate) fn publish(&self, every_chain_read: bool) {
         if every_chain_read || self.broken > 0 {
             let broken = u32::try_from(self.broken).unwrap_or(u32::MAX);
             metrics::gauge!(BROKEN_TENANTS_METRIC).set(f64::from(broken));
@@ -172,7 +172,7 @@ impl<L: AuditLog> ChainVerification<L> {
         unread.map_or(Ok(summary), Err)
     }
 
-    async fn record(
+    pub(crate) async fn record(
         &self,
         tenant: &TenantId,
         summary: &mut VerificationSummary,

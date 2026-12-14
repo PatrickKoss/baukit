@@ -152,11 +152,15 @@ that kind of change afterwards.
 ## Retention
 
 `RetentionPolicy` sets a period per data class (defaults: security 400 days, privacy 3 years,
-administration 400 days). `AuditLog::apply_retention` does two things in one transaction:
+administration 400 days). `AuditLog::retain_batch` does two things, each in its own transaction and
+for at most `limit` rows:
 
-1. It redacts the payload of every expired entry. The row and its digest stay.
-2. It moves the tenant's anchor to the first entry that has not expired, records that entry's
-   `prev_hash` as `anchor_prev_hash`, and deletes every row below the anchor.
+1. It redacts the payload of expired entries. The row and its digest stay. Appends go on meanwhile.
+2. It moves the tenant's anchor towards the first entry that has not expired, records the
+   `prev_hash` of the entry at the new anchor as `anchor_prev_hash`, and deletes every row below it.
+   Appends of the tenant wait for this transaction.
+
+`AuditLog::apply_retention` repeats this until nothing expired is left.
 
 The verifier starts at the anchor with `anchor_prev_hash`, so the rest of the chain still verifies.
 An entry of a longer-lived class holds back deletion of the rows after it, but those rows lose their
@@ -178,7 +182,8 @@ not fall to zero in that case.
 
 `AuditMaintenanceJob` is a `baukit-jobs` handler for the daily `audit.maintenance` job. It verifies
 first and applies retention second, so retention never deletes rows before a break in them is
-counted. Register it with `WorkerRunner::with_recurring(job.recurring())` and call
+counted. A tenant whose chain could not be read keeps its rows, and the job fails and tries again.
+Register it with `WorkerRunner::with_recurring(job.recurring())` and call
 `enqueue_initial` at worker start. A product with a `baukit_ops::maintenance::Maintenance` run merges
 `baukit_audit::purges(log, policy)` into it instead, which does the same work. The `BaukitAuditChainBroken` alert fires on the gauge. Its runbook
 is `docs/runbooks/app/audit-chain-broken.md`.

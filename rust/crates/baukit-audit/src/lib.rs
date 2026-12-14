@@ -11,6 +11,8 @@ mod event;
 mod job;
 #[cfg(feature = "test-support")]
 mod memory;
+#[cfg(feature = "maintenance")]
+mod pass;
 mod port;
 #[cfg(feature = "postgres")]
 mod postgres;

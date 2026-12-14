@@ -7,14 +7,13 @@ use baukit_jobs::{
 };
 use jiff::Timestamp;
 
-use crate::{AuditLog, ChainVerification, RetentionPolicy, TenantId};
+use crate::{AuditLog, ChainVerification, RetentionPolicy, pass::Pass};
 
 /// The job type of the daily verify-then-retain pass.
 pub const MAINTENANCE_JOB_TYPE: &str = "audit.maintenance";
 
 const DAILY: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_ATTEMPTS: u32 = 5;
-const TENANT_PAGE: u32 = 500;
 
 /// A recurring job that verifies every tenant chain, then applies retention.
 ///
@@ -77,27 +76,20 @@ impl<L: AuditLog + 'static, S: JobStore, C: Clock> AuditMaintenanceJob<L, S, C> 
             .map_err(|_| JobError::retryable("could not enqueue audit maintenance"))
     }
 
-    async fn apply_retention(&self, cancellation: &JobCancellation) -> Result<(), JobError> {
-        let log = self.verification.log();
+    async fn verify_and_retain(&self, cancellation: &JobCancellation) -> Result<(), JobError> {
         let now = self.clock.now();
-        let mut after: Option<TenantId> = None;
+        let mut pass = Pass::default();
         loop {
-            let tenants = log
-                .tenants(after.as_ref(), TENANT_PAGE)
-                .await
-                .map_err(|_| JobError::retryable("could not list audit tenants"))?;
-            let Some(last) = tenants.last().cloned() else {
-                return Ok(());
-            };
-            for tenant in &tenants {
-                if cancellation.is_cancelled() {
-                    return Err(JobError::retryable("audit maintenance was cancelled"));
-                }
-                log.apply_retention(tenant, &self.policy, now)
-                    .await
-                    .map_err(|_| JobError::retryable("could not apply audit retention"))?;
+            if cancellation.is_cancelled() {
+                return Err(JobError::retryable("audit maintenance was cancelled"));
             }
-            after = Some(last);
+            let step = pass
+                .step(&self.verification, &self.policy, now)
+                .await
+                .map_err(|_| JobError::retryable("could not verify or retain audit chains"))?;
+            if !step.more {
+                return Ok(());
+            }
         }
     }
 }
@@ -115,11 +107,7 @@ impl<L: AuditLog + 'static, S: JobStore, C: Clock> JobHandler for AuditMaintenan
         self.recurring
             .slot_of(job)
             .map_err(|_| JobError::permanent("invalid audit maintenance payload"))?;
-        self.verification
-            .verify_all()
-            .await
-            .map_err(|_| JobError::retryable("could not verify audit chains"))?;
-        self.apply_retention(&cancellation).await?;
+        self.verify_and_retain(&cancellation).await?;
         let next = self
             .recurring
             .next_job(job, self.clock.now())

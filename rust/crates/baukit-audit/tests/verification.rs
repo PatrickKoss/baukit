@@ -2,6 +2,7 @@
 use std::{
     error::Error,
     future::Future,
+    num::NonZeroU32,
     pin::Pin,
     sync::{
         Arc, Mutex,
@@ -10,10 +11,11 @@ use std::{
 };
 
 use baukit_audit::{
-    AuditError, AuditEvent, AuditLog, BROKEN_TENANTS_METRIC, ChainBreak, ChainHead,
+    Actor, AuditError, AuditEvent, AuditLog, BROKEN_TENANTS_METRIC, ChainBreak, ChainHead,
     ChainVerification, LoginMethod, MemoryAuditLog, Outcome, RetentionOutcome, RetentionPolicy,
-    StoredEntry, SubjectRef, TenantId, TenantVerification,
+    StoredEntry, SubjectRef, TenantId, TenantVerification, purges,
 };
+use baukit_core::maintenance::{PURGE_BATCH, PurgeBatch, PurgeError, Purges};
 use baukit_telemetry::metrics;
 use jiff::{SignedDuration, Timestamp};
 use metrics_util::debugging::{DebugValue, DebuggingRecorder};
@@ -140,13 +142,14 @@ impl AuditLog for BusyLog {
         self.log.forget_subject(tenant, external_id).await
     }
 
-    async fn apply_retention(
+    async fn retain_batch(
         &self,
         tenant: &TenantId,
         policy: &RetentionPolicy,
         now: Timestamp,
+        limit: NonZeroU32,
     ) -> Result<RetentionOutcome, AuditError> {
-        self.log.apply_retention(tenant, policy, now).await
+        self.log.retain_batch(tenant, policy, now, limit).await
     }
 }
 
@@ -193,6 +196,27 @@ async fn append_to(
         log.append(&tenant, &event, written(seq)?).await?;
     }
     Ok(())
+}
+
+async fn append_export(log: &MemoryAuditLog, seq: u64) -> Result<(), TestError> {
+    let subject = SubjectRef::from_uuid(Uuid::from_u128(1));
+    let event = AuditEvent::DataExported {
+        actor: Actor::Subject(subject),
+        subject,
+        request_id: Uuid::from_u128(7),
+    };
+    log.append(&tenant()?, &event, written(seq)?).await?;
+    Ok(())
+}
+
+async fn rows(log: &MemoryAuditLog, tenant: &str) -> Result<usize, AuditError> {
+    let all = log.entries(&TenantId::new(tenant)?, 0, u32::MAX).await?;
+    Ok(all.len())
+}
+
+async fn one_batch(purges: &Purges, now: Timestamp) -> Result<PurgeBatch, PurgeError> {
+    let purge = purges.as_slice().first().ok_or("no purge")?;
+    purge.batch(now).await
 }
 
 async fn log_of(entries: u64) -> Result<MemoryAuditLog, TestError> {
@@ -399,5 +423,115 @@ async fn an_unreadable_chain_fails_the_pass_and_keeps_the_alert() -> Result<(), 
 
     ChainVerification::new(log).verify_all().await?;
     assert_eq!(broken_tenants(&recorder), Some(0.0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_chain_verifies_after_every_retention_batch() -> Result<(), TestError> {
+    const EXPIRED: u64 = 25;
+    const LIMIT: NonZeroU32 = NonZeroU32::new(10).unwrap();
+    const KEPT_LONGER: u64 = 22;
+
+    let log = log_of(KEPT_LONGER - 1).await?;
+    append_export(&log, KEPT_LONGER).await?;
+    append(&log, KEPT_LONGER + 1, EXPIRED + 5).await?;
+    let now = expiring(EXPIRED)?;
+    let verification = ChainVerification::new(log.clone());
+    let mut batches = Vec::new();
+    loop {
+        let batch = log
+            .retain_batch(&tenant()?, &RetentionPolicy::default(), now, LIMIT)
+            .await?;
+        assert!(matches!(
+            verification.verify_tenant(&tenant()?).await?,
+            TenantVerification::Intact(_)
+        ));
+        batches.push((batch.redacted, batch.deleted, batch.anchor_seq));
+        if !batch.more {
+            break;
+        }
+    }
+    assert_eq!(
+        batches,
+        [(10, 10, 11), (10, 10, 21), (4, 1, 22)],
+        "the export holds the anchor and the logins behind it lose their payload"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cancelled_purge_leaves_the_next_tenant_alone() -> Result<(), TestError> {
+    const ROWS: u64 = 1_500;
+
+    let log = log_of(ROWS).await?;
+    append_to(&log, OTHER_TENANT, 1, ROWS).await?;
+    let purges = purges(log.clone(), RetentionPolicy::default());
+    let now = expiring(ROWS)?;
+    while rows(&log, TENANT).await? > 0 {
+        let batch = one_batch(&purges, now).await?;
+        assert!(batch.deleted <= u64::from(PURGE_BATCH.get()));
+        assert!(batch.more, "the other tenant is left");
+    }
+    assert_eq!(rows(&log, OTHER_TENANT).await?, 1_500);
+
+    let next_run = now.checked_add(SignedDuration::from_hours(24))?;
+    let mut deleted = 0;
+    loop {
+        let batch = one_batch(&purges, next_run).await?;
+        deleted += batch.deleted;
+        if !batch.more {
+            break;
+        }
+    }
+    assert_eq!(deleted, ROWS);
+    assert_eq!(rows(&log, OTHER_TENANT).await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_purge_verifies_every_chain_before_it_deletes() -> Result<(), TestError> {
+    let log = log_of(3).await?;
+    append_to(&log, OTHER_TENANT, 1, 3).await?;
+    let purges = purges(
+        BusyLog::new(&log, tampered::<2>),
+        RetentionPolicy::default(),
+    );
+    let now = expiring(3)?;
+    let mut findings = 0;
+    loop {
+        let batch = one_batch(&purges, now).await?;
+        findings += batch.findings;
+        if batch.deleted > 0 {
+            assert_eq!(
+                findings, 2,
+                "both breaks are counted before the first delete"
+            );
+        }
+        if !batch.more {
+            break;
+        }
+    }
+    assert_eq!(findings, 2, "counted once");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_purge_keeps_the_rows_of_an_unreadable_chain_and_fails() -> Result<(), TestError> {
+    let log = log_of(3).await?;
+    append_to(&log, OTHER_TENANT, 1, 3).await?;
+    let purges = purges(
+        BusyLog::new(&log, unedited).unreadable(TENANT),
+        RetentionPolicy::default(),
+    );
+    let now = expiring(3)?;
+    let error = loop {
+        match one_batch(&purges, now).await {
+            Ok(batch) => assert!(batch.more, "the purge must not succeed"),
+            Err(error) => break error,
+        }
+    };
+    assert!(error.to_string().contains("unreadable row"), "{error}");
+    assert_eq!(rows(&log, TENANT).await?, 3);
+    assert_eq!(rows(&log, OTHER_TENANT).await?, 0);
     Ok(())
 }
