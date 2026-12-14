@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { TransactionalStorageStore } from './contracts.js';
 import {
   InMemoryScopedPersistenceRegistryStore,
+  listScopedPersistenceRegistryEntries,
   recheckServerSubjectBeforeSyncAdoption,
 } from './identity.js';
 import { ScopedPersistenceLifecycle } from './scoped-lifecycle.js';
@@ -11,6 +12,13 @@ import type { ContractStoreFactory, ContractTestRecord } from './vitest.js';
 /** Adapter seam for identity-transition tests that must reopen named stores. */
 export interface ScopedPersistenceContractAdapter {
   open(storeName: string): Promise<TransactionalStorageStore<ContractTestRecord>>;
+  /** Deletes a closed store the way the product's lifecycle `erase` hook does. */
+  erase(storeName: string): Promise<void>;
+  /**
+   * Names every database or file on the device that belongs to the store, including SQLite's
+   * `-wal` and `-shm` files. Read the disk or `indexedDB.databases()`, not your own bookkeeping.
+   */
+  remaining(storeName: string): Promise<readonly string[]>;
 }
 
 interface ContractPersistence {
@@ -33,6 +41,9 @@ export function describeScopedPersistenceContract(
     describeCorruptRegistryBlocking(makeAdapter);
     describeAdoptionRecheck(makeAdapter);
     describeSessionExpiryBlocking(makeAdapter);
+    describeSignedOutDeletion(makeAdapter);
+    describeSignedOutPurge(makeAdapter);
+    describeActiveErasure(makeAdapter);
   });
 }
 
@@ -217,5 +228,163 @@ function describeSessionExpiryBlocking(
     expect(opens).toBe(1);
     expect(lifecycle.current()).toBeUndefined();
     expect(lifecycle.state).toMatchObject({ status: 'blocked', reason: 'session-expired' });
+  });
+}
+
+const CONTRACT_NAMESPACE = 'contract-app';
+const UNUSED_FOR_MS = 1_000;
+
+interface SharedDevice {
+  readonly lifecycle: ScopedPersistenceLifecycle<ContractPersistence>;
+  /** Signs in, writes a record and, with `operation`, an outbox entry. Returns the store name. */
+  readonly use: (subject: string, operation?: string) => Promise<string>;
+  readonly registered: () => Promise<readonly string[]>;
+  readonly waitLongerThanThePurgeAge: () => void;
+}
+
+function sharedDevice(adapter: ScopedPersistenceContractAdapter): SharedDevice {
+  const registry = new InMemoryScopedPersistenceRegistryStore();
+  let now = Date.now();
+  const lifecycle = new ScopedPersistenceLifecycle<ContractPersistence>({
+    namespace: CONTRACT_NAMESPACE,
+    registry,
+    digest: identityDigest,
+    now: () => now,
+    open: async ({ storeName }) => {
+      const store = await adapter.open(storeName);
+      return { store, close: () => store.close() };
+    },
+    countUnsentChanges: async ({ storeName }) => {
+      const store = await adapter.open(storeName);
+      try {
+        return (await store.keyValues.get('outbox:pending')) === undefined ? 0 : 1;
+      } finally {
+        await store.close();
+      }
+    },
+    erase: ({ storeName }) => adapter.erase(storeName),
+    resetUserScopedState: () => undefined,
+  });
+  return {
+    lifecycle,
+    use: async (subject, operation) => {
+      const partition = await lifecycle.selectSubject(subject);
+      if (partition === undefined) throw new Error(`The partition of ${subject} did not open.`);
+      const { store } = partition.persistence;
+      await store.records.put({ id: 'shared', label: subject, payload: 1 });
+      await store.schemaMetadata.setSchemaMeta({ name: subject, version: 1 });
+      if (operation !== undefined) {
+        await store.keyValues.set('outbox:pending', { entityId: 'shared', operation });
+      }
+      return partition.storeName;
+    },
+    registered: async () => {
+      const entries = await listScopedPersistenceRegistryEntries({
+        namespace: CONTRACT_NAMESPACE,
+        registry,
+      });
+      return entries.map(({ subject }) => subject);
+    },
+    waitLongerThanThePurgeAge: () => {
+      now += UNUSED_FOR_MS;
+    },
+  };
+}
+
+async function expectUntouched(
+  store: TransactionalStorageStore<ContractTestRecord> | undefined,
+  subject: string,
+  operation?: string,
+): Promise<void> {
+  expect(await store?.records.get('shared')).toMatchObject({ label: subject });
+  expect(await store?.schemaMetadata.getSchemaMeta()).toEqual({ name: subject, version: 1 });
+  expect(await store?.keyValues.get('outbox:pending')).toEqual(
+    operation === undefined ? undefined : { entityId: 'shared', operation },
+  );
+}
+
+async function expectNothingLeft(
+  adapter: ScopedPersistenceContractAdapter,
+  storeName: string,
+): Promise<void> {
+  expect(await adapter.remaining(storeName)).toEqual([]);
+  const reopened = await adapter.open(storeName);
+  expect((await reopened.records.list()).items).toEqual([]);
+  expect(await reopened.keyValues.get('outbox:pending')).toBeUndefined();
+  expect(await reopened.schemaMetadata.getSchemaMeta()).toBeUndefined();
+  await reopened.close();
+}
+
+function describeSignedOutDeletion(
+  makeAdapter: ContractStoreFactory<ScopedPersistenceContractAdapter>,
+): void {
+  it('deletes a signed-out account completely and only after the person confirmed', async () => {
+    const adapter = await makeAdapter();
+    const device = sharedDevice(adapter);
+    const storeOfE = await device.use('account-e', 'put-e');
+    const storeOfF = await device.use('account-f', 'put-f');
+    expect(await adapter.remaining(storeOfE)).not.toEqual([]);
+
+    expect(await device.lifecycle.listSignedOutPartitions()).toMatchObject([
+      { subject: 'account-e', unsentChanges: { status: 'counted', count: 1 } },
+    ]);
+    expect(await device.lifecycle.deleteSignedOutPartition('account-e')).toEqual({
+      status: 'unsent-changes',
+      count: 1,
+    });
+    expect(await adapter.remaining(storeOfE)).not.toEqual([]);
+    expect(
+      await device.lifecycle.deleteSignedOutPartition('account-e', { discardUnsentChanges: true }),
+    ).toEqual({ status: 'deleted' });
+
+    expect(await device.registered()).toEqual(['account-f']);
+    await expectNothingLeft(adapter, storeOfE);
+    expect(await adapter.remaining(storeOfF)).not.toEqual([]);
+    await expectUntouched(device.lifecycle.current()?.persistence.store, 'account-f', 'put-f');
+    await device.lifecycle.clear();
+  });
+}
+
+function describeSignedOutPurge(
+  makeAdapter: ContractStoreFactory<ScopedPersistenceContractAdapter>,
+): void {
+  it('purges an old account without unsent changes and keeps one that has some', async () => {
+    const adapter = await makeAdapter();
+    const device = sharedDevice(adapter);
+    const storeOfE = await device.use('account-e');
+    await device.use('account-f', 'put-f');
+    await device.lifecycle.clear();
+
+    const early = await device.lifecycle.purgeSignedOutPartitions({ unusedForMs: UNUSED_FOR_MS });
+    expect(early.deleted).toEqual([]);
+    device.waitLongerThanThePurgeAge();
+    const result = await device.lifecycle.purgeSignedOutPartitions({ unusedForMs: UNUSED_FOR_MS });
+
+    expect(result.deleted).toEqual([{ subject: 'account-e', storeName: storeOfE }]);
+    expect(result.kept).toMatchObject([{ subject: 'account-f', reason: 'unsent-changes' }]);
+    expect(await device.registered()).toEqual(['account-f']);
+    await expectNothingLeft(adapter, storeOfE);
+    const accountF = await device.lifecycle.selectSubject('account-f');
+    await expectUntouched(accountF?.persistence.store, 'account-f', 'put-f');
+    await device.lifecycle.clear();
+  });
+}
+
+function describeActiveErasure(
+  makeAdapter: ContractStoreFactory<ScopedPersistenceContractAdapter>,
+): void {
+  it('leaves nothing of an erased active account and keeps the signed-out one', async () => {
+    const adapter = await makeAdapter();
+    const device = sharedDevice(adapter);
+    await device.use('account-e', 'put-e');
+    const storeOfF = await device.use('account-f', 'put-f');
+
+    expect(await device.lifecycle.eraseActivePartition()).toBe(true);
+
+    expect(await device.registered()).toEqual(['account-e']);
+    await expectNothingLeft(adapter, storeOfF);
+    const accountE = await device.lifecycle.selectSubject('account-e');
+    await expectUntouched(accountE?.persistence.store, 'account-e', 'put-e');
+    await device.lifecycle.clear();
   });
 }

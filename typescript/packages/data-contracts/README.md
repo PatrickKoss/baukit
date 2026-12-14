@@ -530,8 +530,13 @@ also proves callback results, compound and write-plus-outbox-shaped atomicity,
 joined reentrancy, quota normalization, close behavior, and concurrent
 transaction serialization. The scoped suite proves offline E→F→E record and
 outbox isolation, close-before-open ordering, memory reset,
-corrupt-registry blocking, server-subject checks, and terminal expiry. Its
-adapter factory must reopen the same durable data for the same name. The
+corrupt-registry blocking, server-subject checks, and terminal expiry. It also
+proves that a deleted account leaves nothing in the store and that other
+accounts keep their records and outbox. Its adapter factory must reopen the
+same durable data for the same name. `erase(storeName)` runs the product's own
+erase hook, and `remaining(storeName)` returns the names of the files or
+databases that still exist, for example from `readdirSync` or
+`indexedDB.databases()`. The
 included `InMemoryStore` exposes `keyValues`,
 `records`, and `schemaMetadata` namespaces and is itself tested by every suite.
 The import-envelope suite uses caller-supplied fixtures and a fresh harness. It checks malformed

@@ -7,7 +7,7 @@ import {
 } from '@baukit/data-contracts/vitest';
 import { afterEach } from 'vitest';
 
-import { type DexieStore, openDexieStore } from './index.js';
+import { type DexieStore, dexiePartitionStorage, openDexieStore } from './index.js';
 
 const stores: DexieStore<ContractTestRecord>[] = [];
 let nextDatabase = 0;
@@ -28,11 +28,20 @@ describeTransactionalStorageContract(makeStore);
 describeStorageDifferentialContract(makeStore);
 describeScopedPersistenceContract(() => {
   const prefix = `baukit-browser-identity-${crypto.randomUUID()}`;
+  const storage = dexiePartitionStorage({
+    databaseName: ({ storeName }) => `${prefix}-${storeName}`,
+    countUnsentChanges: () => Promise.resolve(0),
+  });
   return {
     open: async (storeName) => {
       const store = await openDexieStore<ContractTestRecord>(`${prefix}-${storeName}`);
       stores.push(store);
       return store;
     },
+    erase: (storeName) => storage.erase({ subject: 'any', storeName }),
+    remaining: async (storeName) =>
+      (await indexedDB.databases()).flatMap(({ name }) =>
+        name === `${prefix}-${storeName}` ? [name] : [],
+      ),
   };
 });

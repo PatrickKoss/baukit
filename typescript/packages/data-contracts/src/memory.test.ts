@@ -25,7 +25,15 @@ describeTransactionalStorageContract(makeStore);
 describeSchemaMetadataContract(() => makeStore().schemaMetadata);
 describeScopedPersistenceContract(() => {
   const pool = new InMemoryStorePool<TestRecord>();
-  return { open: (storeName: string) => Promise.resolve(pool.open(storeName)) };
+  return {
+    open: (storeName: string) => Promise.resolve(pool.open(storeName)),
+    erase: (storeName: string) => {
+      pool.delete(storeName);
+      return Promise.resolve();
+    },
+    remaining: (storeName: string) =>
+      Promise.resolve(pool.names().filter((name) => name === storeName)),
+  };
 });
 
 describe('InMemoryStore schema migration hook', () => {

@@ -45,6 +45,16 @@ describeScopedPersistenceContract(() => {
       stores.push(store);
       return store;
     },
+    erase: (storeName) => {
+      const storage = dexiePartitionStorage({
+        indexedDB,
+        IDBKeyRange,
+        countUnsentChanges: () => Promise.resolve(0),
+      });
+      return storage.erase({ subject: 'any', storeName });
+    },
+    remaining: async (storeName) =>
+      (await indexedDB.databases()).flatMap(({ name }) => (name === storeName ? [name] : [])),
   };
 });
 

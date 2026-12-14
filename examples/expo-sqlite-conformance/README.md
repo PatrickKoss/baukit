@@ -19,7 +19,9 @@ each other in both arrival orders.
 The native runner also opens distinct SHA-256-derived database files for an
 offline E→F→E switch and proves record/outbox isolation, close-before-open,
 memory reset, corrupt-registry blocking, terminal
-session expiry, and server-subject mismatch behavior. Expo Crypto is injected
+session expiry, and server-subject mismatch behavior. It deletes a signed-out
+account, checks that no file of it stays in the SQLite directory, and deletes it
+again. Expo Crypto is injected
 as the React Native SHA-256 implementation.
 
 On Linux with Temurin 25.0.4.1+1 and KVM available:

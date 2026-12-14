@@ -170,7 +170,9 @@ erase retained data.
 
 The adapter-parameterized `describeScopedPersistenceContract` Vitest suite is
 exported from the test-only `@baukit/data-contracts/vitest` subpath, not the
-production entry point.
+production entry point. Its adapter passes `open`, `erase` and `remaining`, so the suite
+also proves that a deleted account leaves nothing on the device and that other accounts
+keep their data.
 
 Browser and Node runtimes use `globalThis.crypto.subtle` for SHA-256. React
 Native must install a compatible Web Crypto polyfill before using the default

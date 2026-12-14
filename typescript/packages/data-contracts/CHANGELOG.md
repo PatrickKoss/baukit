@@ -9,6 +9,10 @@
   unsent changes without `discardUnsentChanges: true`, and the purge keeps a partition it can't read.
   **Action:** pass the new `countUnsentChanges` hook and call the purge with an age you choose. Without the
   hook the purge deletes nothing.
+- `describeScopedPersistenceContract` proves that a deleted account leaves nothing in the store and that
+  other accounts keep theirs. **Breaking:** the adapter needs two more functions. `erase(storeName)` runs
+  your erase hook. `remaining(storeName)` returns the names of the files or databases still on the device.
+- `InMemoryStorePool` has `delete(storeName)` and `names()`.
 - The partition registry records when an account's data was last used. Registries of older versions stay
   valid.
 
