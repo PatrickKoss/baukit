@@ -3,7 +3,7 @@
 This base is a reusable starting point for one CloudNativePG cluster. It creates
 the `postgres` namespace, one deliberately non-HA PostgreSQL instance, a 10 GiB
 PVC on the cluster's default StorageClass, plugin-based WAL/base backups, a
-daily base-backup schedule, and a suspended monthly restore proof. It is a
+daily base-backup schedule, and a monthly restore proof that overlays switch on. It is a
 template: consumers should patch names and instantiate it once per desired
 cluster rather than treating it as a platform singleton.
 
@@ -45,11 +45,11 @@ Before reconciliation, an overlay must:
 - ensure the Prometheus Operator CRDs exist before applying the included
   `PodMonitor`, `ServiceMonitor` and `PrometheusRule`, and configure Prometheus selectors to
   admit resources labeled `app.kubernetes.io/part-of: baukit-platform`;
-- review the restore schedule, then explicitly set the CronJob to
-  `spec.suspend: false`;
-- on a cluster whose default StorageClass retains volumes (Hetzner
-  `hcloud-volumes`), set the CronJob's `RESTORE_STORAGE_CLASS` env to a
-  Delete-policy class such as `hcloud-volumes-delete`.
+- set the restore CronJob to `spec.suspend: false`, as the local, hetzner and
+  baremetal overlays do, once its StorageClass fits: one with Delete policy in
+  the `RESTORE_STORAGE_CLASS` env if the default class retains volumes (Hetzner
+  `hcloud-volumes`), and `RESTORE_VOLUME_ON_NODE_DISK: "false"` if its volumes
+  do not lie on the disk of the node.
 
 ## Connection pooling
 
@@ -357,7 +357,7 @@ connections fail in between.
 `ScheduledBackup` sets `immediate: true`, so a fresh cluster gets its first base
 backup when the schedule object is created instead of at the next 02:00.
 
-The suspended CronJob proves that a backup restores with data in it, not only
+The `postgres-restore-test` CronJob proves that a backup restores with data in it, not only
 that a restored cluster turns `Ready`:
 
 1. The `write-sentinel` init container connects to `postgres-cluster-rw` as the
@@ -384,11 +384,24 @@ that a restored cluster turns `Ready`:
    failed read, a timeout, a missing row or a different token (an old backup)
    fails the job. Nothing execs into the restored pod, so the Falco rule
    `Baukit exec into protected platform namespace` stays quiet.
-5. Only then it pushes `baukit_restore_test_last_success_timestamp_seconds` and
-   deletes the restored cluster. On any failure its exit trap deletes the
-   restored cluster too and marks the `emptyDir`, so `read-sentinel` stops
-   waiting.
-6. Each Backup it creates carries `baukit.dev/restore-test: "true"` and a
+5. Then it proves every other database of the restored cluster, from the one
+   restore. `write-sentinel` listed the databases, and `read-sentinel` reads each
+   one completely with `pg_dump` into `/dev/null`, with up to three attempts.
+   `restore-test` gives the product owner's login on the restored cluster
+   membership in every role that is not a superuser, because a tenant database
+   admits only its own logins. The source cluster keeps its grants, and `pg_hba`
+   of the restored one admits only the IP of the job's pod.
+6. For each database it read, it pushes
+   `baukit_restore_test_database_last_success_timestamp_seconds{cluster,database}`.
+   A database it could not read keeps its older value and fails the job. Only when
+   every database is proven it pushes
+   `baukit_restore_test_last_success_timestamp_seconds`.
+7. The restored cluster goes at the end of every run. An exit trap deletes it
+   after a success, a failure and a `SIGTERM`. It belongs to the job's pod, so
+   garbage collection removes it when the pod goes. A killed pod gets one second
+   attempt, and each run first deletes what an earlier one left behind.
+   `read-sentinel` stops 60 seconds after `restore-test` was killed.
+8. Each Backup it creates carries `baukit.dev/restore-test: "true"` and a
    non-controller ownerReference to the Job, whose name and uid come from the
    pod labels `batch.kubernetes.io/job-name` and
    `batch.kubernetes.io/controller-uid` through the downward API. Garbage
@@ -398,12 +411,28 @@ that a restored cluster turns `Ready`:
    delete its data in the object store; the ObjectStore `retentionPolicy`
    removes that.
 
+The base leaves the CronJob suspended, because it cannot know the StorageClass. On
+one that retains volumes, every run would leave a volume behind.
+
+Each run needs free storage for one volume of the size of `postgres-cluster`, 10 GiB
+unless you patched it. On node disks the job wants that much plus the free space
+below which the kubelet evicts pods, `RESTORE_DISK_RESERVE_PERCENT` of the disk (5,
+and 15 in the baremetal overlay). With less it fails before the backup and logs both
+numbers. The restored cluster then stays on the node that the job checked. For
+network volumes set `RESTORE_VOLUME_ON_NODE_DISK` to `"false"`. Nothing checks the
+quota of the provider, and the log names the volume size when the restored cluster
+does not turn `Ready` within 30 minutes. A run also takes 512 MiB of memory for the
+restored cluster and 512 MiB for the job, and reading every database may take up to
+`CHECK_TIMEOUT_SECONDS` (3000).
+
 A small Pushgateway retains the metric in an `emptyDir` across container
 restarts; losing the pod intentionally makes the metric absent and therefore
 alerts until the proof runs again. The `ServiceMonitor` exposes it to the
 kube-prometheus-stack base, and `BaukitPostgresRestoreTestStale` in the platform
 pack (`deploy/observability-platform/alerts/cnpg.rules.yml`) fires when the
-metric is older than 35 days, or absent once the CronJob itself is older than 35 days. The platform e2e suite
+metric is older than 35 days, or absent once the CronJob itself is older than 35 days.
+`BaukitPostgresDatabaseRestoreUnproven` does the same per CNPG `Database` in namespace
+`postgres`, with the age of the `Database` object from kube-state-metrics. The platform e2e suite
 `deploy/platform/e2e/tests/backup-restore` runs the same round trip on a
 throwaway cluster, deletes it and restores it. `restore-test-cronjob` runs this
 CronJob once, in parallel with it.

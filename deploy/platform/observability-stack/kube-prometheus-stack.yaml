@@ -276,7 +276,7 @@ spec:
               - helmrepositories
             verbs: ["list", "watch"]
           - apiGroups: [postgresql.cnpg.io]
-            resources: [clusters]
+            resources: [clusters, databases]
             verbs: ["list", "watch"]
       customResourceState:
         enabled: true
@@ -301,6 +301,23 @@ spec:
                       namespace: [metadata, namespace]
                       cluster: [metadata, name]
                       backup: [metadata, annotations, baukit.dev/backup]
+              # BaukitPostgresDatabaseRestoreUnproven compares every tenant database with its last proof.
+              - groupVersionKind:
+                  group: postgresql.cnpg.io
+                  version: v1
+                  kind: Database
+                metricNamePrefix: baukit_cnpg_database
+                metrics:
+                  - name: created_timestamp_seconds
+                    help: Creation time of a CNPG Database, labelled with its cluster and its name in PostgreSQL.
+                    each:
+                      type: Gauge
+                      gauge:
+                        path: [metadata, creationTimestamp]
+                    labelsFromPath:
+                      namespace: [metadata, namespace]
+                      cluster: [spec, cluster, name]
+                      database: [spec, name]
               - groupVersionKind:
                   group: kustomize.toolkit.fluxcd.io
                   version: v1

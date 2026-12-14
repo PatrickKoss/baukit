@@ -2,7 +2,8 @@
 # synchronous replication with dataDurability preferred acknowledges a commit only once the standby
 # has it, and keeps accepting writes when the standby is gone. Two pooler pods on different nodes
 # with a PDB keep the pooler up through a drain. The consumer replaces the ObjectStore
-# destinationPath and adds its endpoint, as overlays/local does.
+# destinationPath and adds its endpoint, as overlays/local does. The monthly restore test runs, since
+# the local-path class deletes a released volume.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -54,3 +55,25 @@ patches:
                 labelSelector:
                   matchLabels:
                     cnpg.io/poolerName: postgres-cluster-pooler-rw
+  - target:
+      group: batch
+      version: v1
+      kind: CronJob
+      name: postgres-restore-test
+    patch: |-
+      apiVersion: batch/v1
+      kind: CronJob
+      metadata:
+        name: postgres-restore-test
+      spec:
+        suspend: false
+        jobTemplate:
+          spec:
+            template:
+              spec:
+                containers:
+                  - name: restore-test
+                    env:
+                      # The highest eviction threshold of k3s/baremetal/config.yaml.
+                      - name: RESTORE_DISK_RESERVE_PERCENT
+                        value: "15"

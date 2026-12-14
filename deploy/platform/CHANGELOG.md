@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- The monthly PostgreSQL restore test restores `postgres-cluster` once and then reads every database on it completely, not only a row in `product`. It pushes `baukit_restore_test_database_last_success_timestamp_seconds{database}` per proven database, and the cluster-wide metric only when all are proven. The new alert `BaukitPostgresDatabaseRestoreUnproven` fires when a CNPG `Database` older than 35 days has no proof from the last 35 days. It reads `baukit_cnpg_database_created_timestamp_seconds`, which kube-state-metrics exports through `customResourceState`. Upgrade note: an overlay that replaces `customResourceState` or `rbac.extraRules` of kube-state-metrics must add the `Database` entry and the resource `databases`, or the alert never fires. A database name may hold letters, digits, `_`, `.` and `-`.
+- The restore test deletes its scratch cluster also when its pod was killed: the cluster belongs to the pod, a killed pod gets one second attempt, and each run first deletes a leftover. The job fails before the backup when the node lacks the free disk and logs both numbers. The scratch volume has the size of the one of `postgres-cluster` instead of a fixed 10 GiB.
+- The hetzner and baremetal overlays run the restore test every month. Before, only the local overlay did. Upgrade note: plan free storage for one more volume of the size of `postgres-cluster`. On node disks the job also wants the eviction reserve, 15 percent of the disk in the baremetal overlay. To keep it off, patch `spec.suspend` to `true`. An overlay with another StorageClass sets `RESTORE_VOLUME_ON_NODE_DISK` to `"false"` when its volumes do not lie on the node.
+- `BaukitCnpgExporterAbsent` no longer watches the restore test's scratch cluster, which nothing scrapes.
+
 ## [0.46.0] - 2026-12-14
 
 - The Kyverno policies no longer keep an object in `Terminating`. They skip the UPDATE of an object in deletion when only its `status` or metadata other than labels and annotations changed, so a controller can remove its finalizer. An edit to such an object is still checked. Upgrade note: a Deny policy of your own needs the same match condition, "Objects in deletion" in `kyverno-policies/README.md` explains it.

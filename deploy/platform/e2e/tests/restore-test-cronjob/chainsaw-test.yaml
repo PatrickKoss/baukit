@@ -6,7 +6,8 @@ metadata:
 spec:
   description: >-
     The postgres-restore-test CronJob backs up postgres-cluster, restores it into a scratch Cluster and
-    finds its sentinel row. The job logs when the restore started, when it verified the sentinel and when
+    finds its sentinel row. It reads every database from that one restore and leaves no scratch
+    Cluster behind. The job logs when the restore started, when it verified the sentinel and when
     the sentinel was written; continuity.py turns them into continuity/restore-test-cronjob.json. It
     shares no objects with backup-restore, so the two run in parallel.
   timeouts:
@@ -40,6 +41,10 @@ spec:
               done
               log="$(kubectl -n "$ns" logs job/"$job" -c restore-test)"
               printf '%s\n' "$log" | grep 'restored sentinel .* matches'
+              for database in product keycloak; do
+                printf '%s\n' "$log" | grep -Fx "database $database restored and read"
+              done
+              kubectl -n "$ns" wait --for=delete cluster.postgresql.cnpg.io/postgres-cluster-restore-test --timeout=5m
               timing="$(printf '%s\n' "$log" | sed -n 's/^restore drill timing: //p')"
               restore_started="$(printf '%s\n' "$timing" | sed -n 's/.*restore-started=\([0-9]*\).*/\1/p')"
               verified="$(printf '%s\n' "$timing" | sed -n 's/.*verified=\([0-9]*\).*/\1/p')"

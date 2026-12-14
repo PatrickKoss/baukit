@@ -54,7 +54,8 @@ metadata:
     app.kubernetes.io/name: postgres-restore-test
     app.kubernetes.io/part-of: baukit-platform
 spec:
-  # The overlay must review the schedule and explicitly set suspend: false.
+  # Opt-in: the base can't know whether the StorageClass deletes a released volume. An overlay that
+  # does sets suspend: false.
   schedule: "0 3 1 * *"
   suspend: true
   concurrencyPolicy: Forbid
@@ -62,8 +63,16 @@ spec:
   failedJobsHistoryLimit: 2
   jobTemplate:
     spec:
-      backoffLimit: 0
-      activeDeadlineSeconds: 2400
+      # Only a killed pod (137, 143 or an eviction) gets a second attempt, which first deletes the
+      # restored cluster that the killed one left behind.
+      backoffLimit: 1
+      podFailurePolicy:
+        rules:
+          - action: FailJob
+            onExitCodes:
+              operator: NotIn
+              values: [137, 143]
+      activeDeadlineSeconds: 7200
       ttlSecondsAfterFinished: 86400
       template:
         metadata:
@@ -108,6 +117,8 @@ spec:
                   INSERT INTO baukit_restore_sentinel (id, token) VALUES (1, :'token')
                     ON CONFLICT (id) DO UPDATE SET token = EXCLUDED.token, written_at = now();
                   SQL
+                  psql -XtAq -v ON_ERROR_STOP=1 -c "SELECT datname FROM pg_database
+                    WHERE datallowconn AND NOT datistemplate AND datname <> 'postgres' ORDER BY datname" > "${WORK_DIR}/databases"
                   date +%s > "${SENTINEL_FILE}.written-at"
                   printf '%s\n' "${token}" > "${SENTINEL_FILE}"
               env:
@@ -118,9 +129,11 @@ spec:
                 - name: WAIT_SECONDS
                   value: "300"
                 - name: PGCONNECT_TIMEOUT
-                  value: "3"
+                  value: "15"
                 - name: SENTINEL_FILE
                   value: /work/sentinel
+                - name: WORK_DIR
+                  value: /work
                 - name: PGHOST
                   value: postgres-cluster-rw
                 - name: PGDATABASE
@@ -161,12 +174,27 @@ spec:
               args:
                 - |
                   restore_cluster="postgres-cluster-restore-test"
+                  heartbeat=""
                   cleanup() {
+                    [ -z "${heartbeat}" ] || kill "${heartbeat}" 2>/dev/null || true
                     : > "${WORK_DIR}/restore-done" || true
                     kubectl -n "${POD_NAMESPACE}" delete cluster "${restore_cluster}" \
                       --ignore-not-found=true --wait=false >/dev/null 2>&1 || true
                   }
                   trap cleanup EXIT
+                  trap 'exit 143' TERM INT
+                  # A shell runs a trap only after its foreground command, but at once during wait.
+                  interruptible() {
+                    "$@" &
+                    wait "$!"
+                  }
+                  # read-sentinel stops when this file gets old, so a killed restore-test ends the pod.
+                  while :; do
+                    date +%s > "${WORK_DIR}/alive.tmp"
+                    mv "${WORK_DIR}/alive.tmp" "${WORK_DIR}/alive"
+                    sleep 5
+                  done &
+                  heartbeat="$!"
                   storage_class=""
                   if [ -n "${RESTORE_STORAGE_CLASS}" ]; then
                     storage_class="storageClass: ${RESTORE_STORAGE_CLASS}"
@@ -176,6 +204,41 @@ spec:
                     printf 'no sentinel was written\n' >&2
                     exit 1
                   fi
+
+                  interruptible kubectl -n "${POD_NAMESPACE}" delete cluster "${restore_cluster}" \
+                    --ignore-not-found=true --wait=true --timeout=5m
+
+                  size="$(kubectl -n "${POD_NAMESPACE}" get cluster postgres-cluster -o jsonpath='{.spec.storage.size}')"
+                  affinity=""
+                  if [ "${RESTORE_VOLUME_ON_NODE_DISK}" = "true" ]; then
+                    number="${size%%[!0-9]*}"
+                    case "${size#"${number}"}" in
+                      Ti) needed_mib=$((number * 1048576)) ;;
+                      T) needed_mib=$((number * 953675)) ;;
+                      Gi) needed_mib=$((number * 1024)) ;;
+                      G) needed_mib=$((number * 954)) ;;
+                      Mi | M) needed_mib="${number}" ;;
+                      *)
+                        printf 'cannot read the volume size "%s" of postgres-cluster\n' "${size}" >&2
+                        exit 1
+                        ;;
+                    esac
+                    # The pod's emptyDir lies on the disk that local-path volumes use.
+                    df -Pk "${WORK_DIR}" | tail -n 1 > "${WORK_DIR}/disk"
+                    read -r _ disk_kib _ free_kib _ < "${WORK_DIR}/disk"
+                    disk_mib=$((disk_kib / 1024))
+                    free_mib=$((free_kib / 1024))
+                    needed_mib=$((needed_mib + disk_mib * RESTORE_DISK_RESERVE_PERCENT / 100))
+                    if [ "${free_mib}" -lt "${needed_mib}" ]; then
+                      printf 'not enough free storage: node %s has %s MiB free, the restore needs %s MiB (a volume of %s like postgres-cluster, and %s%% of the disk). Free space, or set RESTORE_VOLUME_ON_NODE_DISK to "false" if the StorageClass does not use the disk of the node\n' \
+                        "${NODE_NAME}" "${free_mib}" "${needed_mib}" "${size}" \
+                        "${RESTORE_DISK_RESERVE_PERCENT}" >&2
+                      exit 1
+                    fi
+                    affinity="affinity: {nodeSelector: {kubernetes.io/hostname: \"${NODE_NAME}\"}}"
+                  fi
+                  pod_cidr="${POD_IP}/32"
+                  case "${POD_IP}" in *:*) pod_cidr="${POD_IP}/128" ;; esac
 
                   backup="postgres-restore-test-$(date -u +%Y%m%d%H%M%S)"
                   kubectl apply -f - <<EOF
@@ -217,9 +280,6 @@ spec:
                     sleep "${POLL_SECONDS}"
                   done
 
-                  kubectl -n "${POD_NAMESPACE}" delete cluster "${restore_cluster}" \
-                    --ignore-not-found=true --wait=true --timeout=5m
-
                   restore_started="$(date +%s)"
                   kubectl apply -f - <<EOF
                   apiVersion: postgresql.cnpg.io/v1
@@ -227,6 +287,13 @@ spec:
                   metadata:
                     name: ${restore_cluster}
                     namespace: ${POD_NAMESPACE}
+                    ownerReferences:
+                      - apiVersion: v1
+                        kind: Pod
+                        name: ${POD_NAME}
+                        uid: ${POD_UID}
+                        controller: false
+                        blockOwnerDeletion: false
                   spec:
                     smartShutdownTimeout: 0
                     instances: 1
@@ -237,6 +304,11 @@ spec:
                       kind: ImageCatalog
                       name: postgresql
                       major: 18
+                    ${affinity}
+                    postgresql:
+                      pg_hba:
+                        - hostssl all all ${pod_cidr} scram-sha-256
+                        - host all all all reject
                     bootstrap:
                       recovery:
                         source: source
@@ -254,12 +326,16 @@ spec:
                       limits:
                         memory: 512Mi
                     storage:
-                      size: 10Gi
+                      size: ${size}
                       ${storage_class}
                   EOF
 
-                  kubectl -n "${POD_NAMESPACE}" wait cluster/"${restore_cluster}" \
-                    --for=condition=Ready --timeout=30m
+                  if ! interruptible kubectl -n "${POD_NAMESPACE}" wait cluster/"${restore_cluster}" \
+                    --for=condition=Ready --timeout=30m; then
+                    printf 'the restored cluster is not Ready after 30m, phase "%s". Its volume of %s may not fit the StorageClass\n' \
+                      "$(kubectl -n "${POD_NAMESPACE}" get cluster "${restore_cluster}" -o jsonpath='{.status.phase}')" "${size}" >&2
+                    exit 1
+                  fi
 
                   printf '%s-rw\n' "${restore_cluster}" > "${WORK_DIR}/restored-host.tmp"
                   mv "${WORK_DIR}/restored-host.tmp" "${WORK_DIR}/restored-host"
@@ -289,14 +365,46 @@ spec:
                   printf 'restore drill timing: restore-started=%s verified=%s sentinel-written=%s\n' \
                     "${restore_started}" "$(date +%s)" "$(cat "${SENTINEL_FILE}.written-at")"
 
-                  now="$(date +%s)"
-                  printf '%s\n' \
-                    '# TYPE baukit_restore_test_last_success_timestamp_seconds gauge' \
-                    "baukit_restore_test_last_success_timestamp_seconds{cluster=\"postgres-cluster\"} ${now}" | \
-                    wget -q -O /dev/null \
-                      --header="Content-Type: text/plain; version=0.0.4" \
-                      --post-file=- \
-                      "http://restore-test-pushgateway:9091/metrics/job/baukit_restore_test"
+                  # Only in the restored cluster, and pg_hba there admits nothing but this pod.
+                  kubectl -n "${POD_NAMESPACE}" patch cluster "${restore_cluster}" --type merge \
+                    -p "{\"spec\":{\"managed\":{\"roles\":[$(cat "${WORK_DIR}/reader-role.json")]}}}"
+                  deadline=$(($(date +%s) + CHECK_TIMEOUT_SECONDS))
+                  until [ -e "${WORK_DIR}/databases-checked" ]; do
+                    if [ -e "${WORK_DIR}/read-failed" ]; then
+                      printf 'read-sentinel failed: %s\n' "$(cat "${WORK_DIR}/read-failed")" >&2
+                      break
+                    fi
+                    if [ "$(date +%s)" -ge "${deadline}" ]; then
+                      printf 'read-sentinel did not read every database within %ss\n' "${CHECK_TIMEOUT_SECONDS}" >&2
+                      break
+                    fi
+                    sleep "${POLL_SECONDS}"
+                  done
+
+                  # push METRIC GROUP: a group per database keeps the last proof of one that fails today.
+                  push() {
+                    printf '# TYPE %s gauge\n%s{cluster="postgres-cluster"} %s\n' "$1" "$1" "$(date +%s)" | \
+                      wget -q -O /dev/null \
+                        --header="Content-Type: text/plain; version=0.0.4" \
+                        --post-file=- \
+                        "http://restore-test-pushgateway:9091/metrics/job/baukit_restore_test$2"
+                  }
+                  unproven=""
+                  while IFS= read -r database; do
+                    if grep -Fqx -- "${database}" "${WORK_DIR}/proven" 2>/dev/null; then
+                      push baukit_restore_test_database_last_success_timestamp_seconds "/database/${database}"
+                      printf 'database %s restored and read\n' "${database}"
+                    elif grep -Fqx -- "${database}" "${WORK_DIR}/dropped" 2>/dev/null; then
+                      printf 'database %s was dropped during this run\n' "${database}"
+                    else
+                      unproven="${unproven} ${database}"
+                    fi
+                  done < "${WORK_DIR}/databases"
+                  if [ -n "${unproven}" ]; then
+                    printf 'databases without a proof, see the log of read-sentinel:%s\n' "${unproven}" >&2
+                    exit 1
+                  fi
+                  push baukit_restore_test_last_success_timestamp_seconds ""
               env:
                 - name: POD_NAMESPACE
                   valueFrom:
@@ -324,6 +432,31 @@ spec:
                   value: "420"
                 - name: POLL_SECONDS
                   value: "10"
+                - name: CHECK_TIMEOUT_SECONDS
+                  value: "3000"
+                # "true" checks the node's free disk and keeps the volume on this node. Set "false"
+                # for a StorageClass whose volumes lie elsewhere.
+                - name: RESTORE_VOLUME_ON_NODE_DISK
+                  value: "true"
+                # k3s evicts pods below this much free disk. The bare-metal overlay sets its own value.
+                - name: RESTORE_DISK_RESERVE_PERCENT
+                  value: "5"
+                - name: NODE_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: spec.nodeName
+                - name: POD_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.name
+                - name: POD_UID
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.uid
+                - name: POD_IP
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: status.podIP
               resources:
                 requests:
                   cpu: 25m
@@ -355,24 +488,86 @@ spec:
                     printf '%s\n' "$1" >&2
                     exit 1
                   }
-                  # restore-test names the host once the restored cluster is Ready and marks restore-done on exit.
-                  until [ -e "${WORK_DIR}/restored-host" ]; do
+                  started="$(date +%s)"
+                  # restore-test marks restore-done on exit. Killed, it only stops writing alive.
+                  stop_without_restorer() {
                     [ ! -e "${WORK_DIR}/restore-done" ] || exit 0
+                    beat="$(cat "${WORK_DIR}/alive" 2>/dev/null || printf '%s' "${started}")"
+                    if [ $(( $(date +%s) - beat )) -gt "${ALIVE_SECONDS}" ]; then
+                      printf 'restore-test was killed\n' >&2
+                      exit 143
+                    fi
+                  }
+                  # restore-test names the host once the restored cluster is Ready.
+                  until [ -e "${WORK_DIR}/restored-host" ]; do
+                    stop_without_restorer
                     sleep "${POLL_SECONDS}"
                   done
                   PGHOST="$(cat "${WORK_DIR}/restored-host")"
                   export PGHOST
-                  deadline=$(( $(date +%s) + WAIT_SECONDS ))
-                  # Once the cluster is Ready, CNPG replaces the restored pod to drop the Barman sidecar, so a
-                  # lost connection (psql exit status 2) is retried.
-                  until restored="$(psql -XtAq -v ON_ERROR_STOP=1 -c 'SELECT token FROM baukit_restore_sentinel WHERE id = 1')"; do
-                    status=$?
-                    [ "${status}" -eq 2 ] || fail "reading baukit_restore_sentinel from ${PGHOST} failed"
-                    [ "$(date +%s)" -lt "${deadline}" ] || fail "database ${PGDATABASE} on ${PGHOST} not reachable as ${PGUSER} after ${WAIT_SECONDS}s"
-                    sleep 2
-                  done
-                  printf '%s\n' "${restored}" > "${WORK_DIR}/restored-sentinel.tmp"
+                  # query HOST WHAT SQL
+                  query() {
+                    deadline=$(( $(date +%s) + WAIT_SECONDS ))
+                    # Once the cluster is Ready, CNPG replaces the restored pod to drop the Barman sidecar, so a
+                    # lost connection (psql exit status 2) is retried.
+                    until answer="$(psql -h "$1" -XtAq -v ON_ERROR_STOP=1 -c "$3")"; do
+                      status=$?
+                      [ "${status}" -eq 2 ] || fail "reading $2 from $1 failed"
+                      [ "$(date +%s)" -lt "${deadline}" ] || fail "database ${PGDATABASE} on $1 not reachable as ${PGUSER} after ${WAIT_SECONDS}s"
+                      sleep 2
+                    done
+                  }
+                  query "${PGHOST}" "the roles" "SELECT json_build_object(
+                    'name', current_user, 'ensure', 'present', 'login', true, 'bypassrls', true,
+                    'inRoles', (SELECT json_agg(rolname ORDER BY rolname) FROM pg_roles
+                      WHERE rolname = 'pg_read_all_data'
+                        OR (rolname !~ '^pg_' AND NOT pg_has_role(oid, current_user, 'MEMBER'))))"
+                  printf '%s\n' "${answer}" > "${WORK_DIR}/reader-role.json"
+                  query "${PGHOST}" baukit_restore_sentinel 'SELECT token FROM baukit_restore_sentinel WHERE id = 1'
+                  printf '%s\n' "${answer}" > "${WORK_DIR}/restored-sentinel.tmp"
                   mv "${WORK_DIR}/restored-sentinel.tmp" "${WORK_DIR}/restored-sentinel"
+
+                  # The login becomes a member of the other roles shortly after the cluster is Ready.
+                  connects_to() {
+                    deadline=$(( $(date +%s) + WAIT_SECONDS ))
+                    until psql -XtAq -d "$1" -c 'select 1' >/dev/null; do
+                      [ "$(date +%s)" -lt "${deadline}" ] || return 1
+                      stop_without_restorer
+                      sleep 2
+                    done
+                  }
+                  reads_completely() {
+                    attempt=1
+                    until connects_to "$1" && pg_dump -d "$1" > /dev/null; do
+                      [ "${attempt}" -lt "${READ_ATTEMPTS}" ] || return 1
+                      attempt=$((attempt + 1))
+                      stop_without_restorer
+                    done
+                  }
+                  while IFS= read -r database; do
+                    stop_without_restorer
+                    case "${database}" in
+                      *[!A-Za-z0-9_.-]*)
+                        printf 'database "%s": its name does not fit into the metric, use letters, digits, _, . and -\n' "${database}" >&2
+                        continue
+                        ;;
+                    esac
+                    exists="SELECT count(*) FROM pg_database WHERE datname = '${database}'"
+                    query "${PGHOST}" "the databases" "${exists}"
+                    if [ "${answer}" = 0 ]; then
+                      query "${SOURCE_HOST}" "the databases" "${exists}"
+                      if [ "${answer}" = 0 ]; then
+                        printf '%s\n' "${database}" >> "${WORK_DIR}/dropped"
+                      else
+                        printf 'database %s is missing on %s\n' "${database}" "${PGHOST}" >&2
+                      fi
+                    elif reads_completely "${database}" < /dev/null; then
+                      printf '%s\n' "${database}" >> "${WORK_DIR}/proven"
+                    else
+                      printf 'database %s could not be read from %s\n' "${database}" "${PGHOST}" >&2
+                    fi
+                  done < "${WORK_DIR}/databases"
+                  : > "${WORK_DIR}/databases-checked"
               env:
                 - name: WORK_DIR
                   value: /work
@@ -380,6 +575,12 @@ spec:
                   value: "300"
                 - name: POLL_SECONDS
                   value: "10"
+                - name: SOURCE_HOST
+                  value: postgres-cluster-rw
+                - name: ALIVE_SECONDS
+                  value: "60"
+                - name: READ_ATTEMPTS
+                  value: "3"
                 - name: PGCONNECT_TIMEOUT
                   value: "3"
                 - name: PGDATABASE
@@ -394,9 +595,9 @@ spec:
               resources:
                 requests:
                   cpu: 25m
-                  memory: 64Mi
+                  memory: 256Mi
                 limits:
-                  memory: 64Mi
+                  memory: 256Mi
               securityContext:
                 allowPrivilegeEscalation: false
                 capabilities:
