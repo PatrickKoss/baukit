@@ -4,7 +4,7 @@
 `gate_remote_host.py probe` and `gate_remote_host.py run` read one JSON request from stdin. Events
 leave on stderr, one line each, behind EVENT_PREFIX. The output of a step goes to stdout.
 
-`run` takes the lock of this host, reports `ready`, waits for a second line that names the shard,
+`run` takes the locks of this host, reports `ready`, waits for a second line that names the shard,
 checks the commit out and runs the steps in one systemd scope each. The gate sends a line every few
 seconds. When they stop, or stdin closes, the gate, its host or the connection is gone, so this
 program stops the scope, removes the containers the step started and ends.
@@ -47,6 +47,7 @@ PROBE_TIMEOUT_SECONDS = 30
 KIB_PER_GIB = 1024 * 1024
 MB_PER_GIB = 1024
 LOST_EXIT = 1
+LOCK_FILE = "host.lock"
 NO_STORE_SUFFIX = ".no-store"
 TEST_LABEL = "dev.baukit.test"
 COMPOSE_PROJECT = "com.docker.compose.project"
@@ -132,6 +133,11 @@ class Repository:
         else:
             self.git("update-ref", "-d", "refs/remotes/origin/main")
 
+    def check_still_at(self, run: str) -> None:
+        wanted = self.git("rev-parse", f"{REF_ROOT}/{run}/head")
+        if (found := self.git("rev-parse", "HEAD")) != wanted:
+            raise RuntimeError(f"the checkout moved from {wanted} to {found} during the step")
+
     def forget_old_runs(self, now: float) -> None:
         refs = self.git("for-each-ref", "--format=%(refname)", f"{REF_ROOT}/").splitlines()
         for ref in refs:
@@ -207,6 +213,17 @@ def host_lock(path: Path) -> Iterator[bool]:
             yield False
             return
         yield True
+
+
+@contextlib.contextmanager
+def host_locks(root: Path, shared: str) -> Iterator[bool]:
+    """The lock of the kept checkouts below `root`, then the one this host shares with others."""
+    paths = [root / LOCK_FILE, *([Path(expanded(shared))] if shared else [])]
+    with contextlib.ExitStack() as held:
+        yield all(
+            held.enter_context(host_lock(path))
+            for path in dict.fromkeys(path.resolve() for path in paths)
+        )
 
 
 def available_gib() -> float:
@@ -382,6 +399,7 @@ class StepRun:
             if code or result != "success":
                 emit("end", passed=False, step=name, exit=code, result=result)
                 return 0
+        self.repository.check_still_at(self.request["run"])
         last = steps[-1]
         emit(
             "end",
@@ -396,8 +414,7 @@ class StepRun:
 
 
 def run(request: dict, root: Path, link: Link) -> int:
-    lock = Path(expanded(request["host"]["lock"] or str(root / "host.lock")))
-    with host_lock(lock) as held:
+    with host_locks(root, request["host"]["lock"]) as held:
         if not held:
             emit("busy", reason="another step runs there")
             return 0
@@ -405,7 +422,7 @@ def run(request: dict, root: Path, link: Link) -> int:
         if free < request["memory_gib"]:
             emit("busy", reason=f"{free:.1f} GiB free, the step may take {request['memory_gib']}")
             return 0
-        unit = f"baukit-gate-{hashlib.sha256(str(lock).encode()).hexdigest()[:8]}"
+        unit = f"baukit-gate-{hashlib.sha256(str(root).encode()).hexdigest()[:8]}"
         stop_units(f"{unit}-*.scope")
         step_run = StepRun(request, root, link, unit)
         emit("ready")

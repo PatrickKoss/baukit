@@ -477,6 +477,32 @@ class RunTests(RemoteGateCase):
         self.assertIn("rust-tests runs here, no other host takes it", output)
         self.assertIn("rust-tests", self.ran())
 
+    def test_gates_whose_host_files_name_different_locks_do_not_share_the_checkout(self):
+        builder = self.root / "hosts/builder"
+        self.hosts_file("builder", lock=str(self.root / "shared.lock"))
+        (builder / "hang").touch()
+        first = self.start()
+        until((builder / "pids").exists, "the step of the first gate started")
+        (builder / "hang").unlink()
+        self.hosts_file("builder")
+        second_cache = str(self.root / "second-cache")
+        output = self.passing_run("--log-dir", "logs/second", XDG_CACHE_HOME=second_cache)
+        self.assertIn("rust-tests runs here, no other host takes it", output)
+        log = (self.repository / "logs/second/web.log").read_text()
+        self.assertIn("builder does not take rust-tests: another step runs there", log)
+        self.assertEqual(self.ran(builder).count("rust-tests"), 1)
+        first.send_signal(signal.SIGINT)
+        first.communicate(timeout=WAIT_SECONDS)
+
+    def test_a_lock_setting_that_names_the_default_lock_does_not_block_itself(self):
+        self.hosts_file("builder", lock="~/.cache/baukit/gate-remote/host.lock")
+        self.assertIn("rust-tests passed on builder", self.passing_run())
+
+    def test_a_step_whose_checkout_moved_fails(self):
+        self.write("rust-tests.sh", TESTS + "git checkout --quiet --detach HEAD^\n")
+        self.commit()
+        self.assertRegex(self.failing_run(), "builder failed: the checkout moved from")
+
     def test_the_step_runs_here_when_the_host_has_too_little_memory(self):
         self.settings(table="[gate.remote.rust-tests]\nmemory-gib = 1000000\n")
         self.commit()

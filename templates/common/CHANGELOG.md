@@ -4,6 +4,7 @@
 
 {% if context.quality_strict %}- SIGTERM to a running gate lets each step finish its cleanup. Before, the gate also stopped the `docker rm` that a step ran on the way out, so containers such as the PostgreSQL server of the mutation tests stayed. Copy `scripts/gate.py` and `scripts/gate.test.py`.
 - `scripts/quality-gate.sh --help` prints the usage to stdout and exits 0. Copy the file.
+- Two machines whose host files name different locks no longer use one checkout on a build host at the same time. The host program always takes `host.lock` of its folder, then the `lock` of the host file. A step also fails when its checkout there moved to another commit. Copy `scripts/gate*.py`, and bump every machine that uses the host, because an older gate does not take `host.lock` when its host file sets `lock`.
 {% endif %}{% if context.web %}- `web/scripts/image-smoke.sh` removes its containers and image when it is stopped. Copy the file.
 {% endif %}
 ## [0.46.0] - 2026-12-14
