@@ -1,6 +1,7 @@
 import { retryableOnce } from '@baukit/async';
 import { OidcError } from './oidc-errors.js';
 import {
+  assertAuthorizationSucceeded,
   discoverProvider,
   fetchSubject,
   normalizeConfig,
@@ -27,6 +28,7 @@ export { OidcError, safeAuthErrorMessage, type OidcErrorCode } from './oidc-erro
 export { isTerminalRefreshError, normalizeIssuer } from './oidc-support.js';
 export { scheduleTokenRenewal, type TokenRenewalOptions } from './token-renewal.js';
 
+import { withProviderDeadline } from './provider-deadline.js';
 import { serialStorage } from './serial-storage.js';
 import type {
   NativeOidcConfig,
@@ -62,6 +64,7 @@ export type {
   NativeOidcEnvironment,
 } from './native-oidc-types.js';
 
+type TokenFailureCode = 'refresh_failed' | 'token_exchange_failed';
 type SessionListener = (session: OidcSession | undefined) => void;
 type SessionExpiredListener = (event: SessionExpiredEvent) => void;
 
@@ -367,18 +370,31 @@ export class NativeOidcClient {
     return session.accessToken;
   }
 
-  private async exchange(
+  private exchange(
     endpoint: string,
     body: URLSearchParams,
-    failureCode: 'refresh_failed' | 'token_exchange_failed',
+    failureCode: TokenFailureCode,
+  ): Promise<ReceivedTokenResponse> {
+    return withProviderDeadline(
+      (signal) => this.requestTokens(endpoint, body, failureCode, signal),
+      () => new OidcError(failureCode, { retryable: failureCode === 'refresh_failed' }),
+    );
+  }
+
+  private async requestTokens(
+    endpoint: string,
+    body: URLSearchParams,
+    failureCode: TokenFailureCode,
+    signal: AbortSignal,
   ): Promise<ReceivedTokenResponse> {
     let response: Response;
     try {
-      response = await (this.environment.protocol?.exchange(endpoint, body) ??
+      response = await (this.environment.protocol?.exchange(endpoint, body, signal) ??
         this.environment.fetch(endpoint, {
           method: 'POST',
           headers: { 'content-type': 'application/x-www-form-urlencoded' },
           body,
+          signal,
         }));
     } catch {
       throw new OidcError(failureCode, { retryable: failureCode === 'refresh_failed' });
@@ -469,19 +485,5 @@ export class NativeOidcClient {
         // Observers cannot change the terminal unauthenticated result.
       }
     }
-  }
-}
-
-function assertAuthorizationSucceeded(
-  result: AuthorizationResult,
-): asserts result is Extract<AuthorizationResult, { readonly type: 'success' }> {
-  if (result.type !== 'success' || result.code.length === 0) {
-    throw new OidcError('authorization_failed');
-  }
-  if (result.state.length === 0 || result.state !== result.expectedState) {
-    throw new OidcError('callback_state_mismatch');
-  }
-  if (result.codeVerifier.length === 0) {
-    throw new OidcError('pkce_verifier_missing');
   }
 }

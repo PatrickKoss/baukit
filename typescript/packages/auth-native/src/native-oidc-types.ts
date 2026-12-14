@@ -106,7 +106,8 @@ export type FetchPort = (input: string, init?: RequestInit) => Promise<Response>
 
 export interface NativeTokenProtocol {
   discover(): Promise<OidcProviderMetadata>;
-  exchange(endpoint: string, body: URLSearchParams): Promise<Response>;
+  /** `signal` aborts when the client stops waiting for the provider. */
+  exchange(endpoint: string, body: URLSearchParams, signal?: AbortSignal): Promise<Response>;
   subject(accessToken: string): Promise<string>;
   logout?(session: OidcSession, redirectUri: string): Promise<boolean>;
 }
