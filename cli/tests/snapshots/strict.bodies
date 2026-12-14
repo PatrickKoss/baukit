@@ -5447,7 +5447,7 @@ python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --rules deploy/observability/rules/api.rules.yml
 ```
 
-=== 2684 docs/openapi-drift.md
+=== 2923 docs/openapi-drift.md
 # OpenAPI drift
 
 `backend/openapi.json` is the contract. The Rust code is the only thing allowed
@@ -5482,6 +5482,11 @@ each offending name with its JSON pointer into the document. Enum values, error
 codes, and header names are values or HTTP names and stay as they are. When a
 standard fixes a name, such as the OAuth 2.0 `access_token`, add it to
 `STANDARD_DEFINED_NAMES` in the test instead of renaming it.
+
+The test fails as well when a route documents a path parameter that its path
+does not contain. The usual cause is a query struct behind `ApiQuery` without
+`#[into_params(parameter_in = Query)]`, which utoipa documents as path
+parameters.
 
 ## Multiple consumers
 
@@ -6573,7 +6578,7 @@ set -euo pipefail
 export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }--enable-native-access=ALL-UNNAMED"
 exec "$@"
 
-=== 2641 mobile/scripts/back-flow.mjs
+=== 2706 mobile/scripts/back-flow.mjs
 import { readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
@@ -6581,7 +6586,9 @@ const TABLE = new URL('../.maestro/navigation-back.json', import.meta.url);
 const FLOW = new URL('../.maestro/navigation-back.yaml', import.meta.url);
 const SETTLE_MS = 30_000;
 
-const pattern = (text) => JSON.stringify(text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'));
+const escape = (text) => text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
+
+const pattern = (names) => JSON.stringify([names].flat().map(escape).join('|'));
 
 const openScreen = (path) => `- runFlow:
     file: shared/open-screen.yaml
@@ -6662,7 +6669,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   await main(process.argv.includes('--check'));
 }
 
-=== 3033 mobile/scripts/back-flow.test.mjs
+=== 3440 mobile/scripts/back-flow.test.mjs
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -6718,6 +6725,15 @@ test('a step presses each control on the way to its screen', () => {
     backFlow([{ ...ROW, steps }]),
     /- tapOn: "Profile"\n\s+- tapOn: "App settings"\n\s+- extendedWaitUntil:\n\s+visible:\n\s+id: screen<\/settings>/,
   );
+});
+
+test('a control with a label per language matches each label and no other text', () => {
+  const steps = [{ press: ['Menu', ['Items (2)', 'Einträge|alle']], screen: '/items' }];
+  const taps = linesOf(backFlow([{ ...ROW, steps }])).filter((line) => line.startsWith('- tapOn'));
+  assert.deepEqual(taps.slice(0, 2), [
+    '- tapOn: "Menu"',
+    '- tapOn: "Items \\\\(2\\\\)|Einträge\\\\|alle"',
+  ]);
 });
 
 test('a step opens a link in the running app', () => {
@@ -9017,7 +9033,7 @@ export async function initializeI18n(rawPreference: unknown = 'system'): Promise
   }
 }
 
-=== 3392 mobile/src/navigation-back.test.tsx
+=== 3734 mobile/src/navigation-back.test.tsx
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { BackHandler, Platform, Text } from 'react-native';
 import { ExpoRoot, Stack, router, usePathname, type Href } from 'expo-router';
@@ -9035,11 +9051,19 @@ jest.mock('./theme', () => {
 });
 
 interface Step {
-  /** The control to press, or each one in order when the first opens a menu. */
-  readonly press?: string | readonly string[];
+  /**
+   * The control to press, or each one in order when the first opens a menu. A list in the list
+   * holds the labels of one control in every language.
+   */
+  readonly press?: string | readonly (string | readonly string[])[];
   readonly open?: string;
   readonly screen: string;
 }
+
+const isOneOf = (names: string | readonly string[]) => {
+  const labels = [names].flat().map((label) => label.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'));
+  return new RegExp(`^(?:${labels.join('|')})$`);
+};
 
 type BackListener = Parameters<typeof BackHandler.addEventListener>[1];
 
@@ -9079,7 +9103,9 @@ async function take({ press, open, screen: path }: Step): Promise<void> {
     });
   } else {
     for (const name of [press].flat()) {
-      await fireEvent.press(screen.getByRole(/^(?:link|button|menuitem)$/, { name }));
+      await fireEvent.press(
+        screen.getByRole(/^(?:link|button|menuitem)$/, { name: isOneOf(name) }),
+      );
     }
   }
   await expectScreen(path);

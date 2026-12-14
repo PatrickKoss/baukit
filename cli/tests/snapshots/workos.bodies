@@ -3146,142 +3146,6 @@ serde_json.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 
-=== 3756 backend/crates/snapshot-app-domain/src/lib.rs
-use std::num::NonZeroUsize;
-
-use serde::{Deserialize, Serialize};
-use thiserror::Error;
-use uuid::Uuid;
-
-pub mod limits;
-
-/// Rows a sync pull returns when the client names no page size.
-pub const DEFAULT_PULL_LIMIT: NonZeroUsize = NonZeroUsize::MIN.saturating_add(99);
-/// The largest page a client may ask for.
-pub const MAX_PULL_LIMIT: NonZeroUsize = NonZeroUsize::MIN.saturating_add(499);
-
-/// The page size of a sync pull, or `None` when the client asks for no rows or too many.
-#[must_use]
-pub fn pull_limit(requested: Option<usize>) -> Option<NonZeroUsize> {
-    let Some(requested) = requested else {
-        return Some(DEFAULT_PULL_LIMIT);
-    };
-    NonZeroUsize::new(requested).filter(|limit| *limit <= MAX_PULL_LIMIT)
-}
-
-/// The `(revision, id)` position a sync pull resumes after.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct SyncCursor {
-    pub revision: i64,
-    pub id: Uuid,
-}
-
-impl SyncCursor {
-    /// A cursor that skips every row of `revision`, as a client that stored only a revision sends.
-    #[must_use]
-    pub const fn after_revision(revision: i64) -> Self {
-        Self {
-            revision,
-            id: Uuid::max(),
-        }
-    }
-}
-
-/// One sync pull: resume after `after`, carry the resync pass horizon, return at most `limit` rows.
-/// `device` names the pulling device; the cursor belongs to it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ItemPull {
-    pub after: SyncCursor,
-    pub horizon_revision: Option<i64>,
-    pub limit: NonZeroUsize,
-    pub device: Option<Uuid>,
-}
-
-/// An item's state at `revision`. `name` is `None` for a deleted item.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ItemChange {
-    pub id: Uuid,
-    pub revision: i64,
-    pub name: Option<String>,
-}
-
-/// One page of changes, in `(revision, id)` order.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ItemPullPage {
-    pub changes: Vec<ItemChange>,
-    pub next: SyncCursor,
-    pub more: bool,
-    pub horizon_revision: Option<i64>,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct Item {
-    pub id: Uuid,
-    pub owner_id: String,
-    pub name: String,
-}
-
-/// Internal application user mapped from a provider-neutral OIDC subject.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct InternalUser {
-    pub id: Uuid,
-    pub subject: String,
-}
-
-impl Item {
-    pub fn new(
-        id: Uuid,
-        owner_id: impl Into<String>,
-        name: impl Into<String>,
-    ) -> Result<Self, DomainError> {
-        let name = name.into();
-        let name = name.trim();
-        if name.is_empty() {
-            return Err(DomainError::EmptyName);
-        }
-        limits::check_text("item.name", name)?;
-        Ok(Self {
-            id,
-            owner_id: owner_id.into(),
-            name: name.to_owned(),
-        })
-    }
-}
-
-#[derive(Clone, Debug, Error, Eq, PartialEq)]
-pub enum DomainError {
-    #[error("item name must not be empty")]
-    EmptyName,
-    #[error(transparent)]
-    Limit(#[from] limits::LimitError),
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn item_normalizes_its_name() -> Result<(), DomainError> {
-        let id = Uuid::nil();
-        assert_eq!(Item::new(id, "owner", "  first  ")?.name, "first");
-        assert_eq!(Item::new(id, "owner", " "), Err(DomainError::EmptyName));
-        Ok(())
-    }
-
-    #[test]
-    fn item_names_with_a_nul_character_are_invalid() {
-        for name in ["\0", "a\0b", " a\0 "] {
-            assert!(matches!(
-                Item::new(Uuid::nil(), "owner", name),
-                Err(DomainError::Limit(limits::LimitError::NulCharacter {
-                    field: "item.name",
-                    ..
-                }))
-            ));
-        }
-    }
-}
-
 === 459 backend/crates/snapshot-app-mcp/Cargo.toml
 [package]
 name = "snapshot-app-mcp"
@@ -7014,7 +6878,7 @@ python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --rules deploy/observability/rules/api.rules.yml
 ```
 
-=== 2684 docs/openapi-drift.md
+=== 2923 docs/openapi-drift.md
 # OpenAPI drift
 
 `backend/openapi.json` is the contract. The Rust code is the only thing allowed
@@ -7049,6 +6913,11 @@ each offending name with its JSON pointer into the document. Enum values, error
 codes, and header names are values or HTTP names and stay as they are. When a
 standard fixes a name, such as the OAuth 2.0 `access_token`, add it to
 `STANDARD_DEFINED_NAMES` in the test instead of renaming it.
+
+The test fails as well when a route documents a path parameter that its path
+does not contain. The usual cause is a query struct behind `ApiQuery` without
+`#[into_params(parameter_in = Query)]`, which utoipa documents as path
+parameters.
 
 ## Multiple consumers
 
@@ -8780,7 +8649,7 @@ set -euo pipefail
 export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }--enable-native-access=ALL-UNNAMED"
 exec "$@"
 
-=== 2641 mobile/scripts/back-flow.mjs
+=== 2706 mobile/scripts/back-flow.mjs
 import { readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
@@ -8788,7 +8657,9 @@ const TABLE = new URL('../.maestro/navigation-back.json', import.meta.url);
 const FLOW = new URL('../.maestro/navigation-back.yaml', import.meta.url);
 const SETTLE_MS = 30_000;
 
-const pattern = (text) => JSON.stringify(text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'));
+const escape = (text) => text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
+
+const pattern = (names) => JSON.stringify([names].flat().map(escape).join('|'));
 
 const openScreen = (path) => `- runFlow:
     file: shared/open-screen.yaml
@@ -8869,7 +8740,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   await main(process.argv.includes('--check'));
 }
 
-=== 3033 mobile/scripts/back-flow.test.mjs
+=== 3440 mobile/scripts/back-flow.test.mjs
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -8925,6 +8796,15 @@ test('a step presses each control on the way to its screen', () => {
     backFlow([{ ...ROW, steps }]),
     /- tapOn: "Profile"\n\s+- tapOn: "App settings"\n\s+- extendedWaitUntil:\n\s+visible:\n\s+id: screen<\/settings>/,
   );
+});
+
+test('a control with a label per language matches each label and no other text', () => {
+  const steps = [{ press: ['Menu', ['Items (2)', 'Einträge|alle']], screen: '/items' }];
+  const taps = linesOf(backFlow([{ ...ROW, steps }])).filter((line) => line.startsWith('- tapOn'));
+  assert.deepEqual(taps.slice(0, 2), [
+    '- tapOn: "Menu"',
+    '- tapOn: "Items \\\\(2\\\\)|Einträge\\\\|alle"',
+  ]);
 });
 
 test('a step opens a link in the running app', () => {
@@ -12028,127 +11908,6 @@ describe('OIDC native callback routing', () => {
   ])('preserves other links: %s', (path) => {
     expect(redirectSystemPath({ path, initial: false })).toBe(path);
   });
-});
-
-=== 3874 mobile/src/navigation-back.test.tsx
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import { BackHandler, Platform, Text } from 'react-native';
-import { ExpoRoot, Stack, router, usePathname, type Href } from 'expo-router';
-import type { ComponentType } from 'react';
-
-import rows from '../.maestro/navigation-back.json';
-import TabLayout from '../app/(tabs)/_layout';
-import * as workspace from '../app/(tabs)/workspace/_layout';
-import { initializeI18n } from './localization/i18n';
-import { WorkspacePicker } from './navigation-shell';
-
-jest.mock('./theme', () => {
-  const theme = jest.requireActual<typeof import('./theme')>('./theme');
-  return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
-});
-jest.mock('./auth', () => ({ useAuth: () => ({ signOut: jest.fn() }) }));
-jest.mock('./app-shell', () => ({
-  useAppPreferences: () => ({ resetPreferenceIdentity: jest.fn() }),
-}));
-
-interface Step {
-  /** The control to press, or each one in order when the first opens a menu. */
-  readonly press?: string | readonly string[];
-  readonly open?: string;
-  readonly screen: string;
-}
-
-type BackListener = Parameters<typeof BackHandler.addEventListener>[1];
-
-const Path = () => <Text testID="path">{usePathname()}</Text>;
-const WorkspaceScreen = () => (
-  <>
-    <WorkspacePicker />
-    <Path />
-  </>
-);
-const Profile = () => (
-  <>
-    <Path />
-    <Text
-      accessibilityRole="link"
-      onPress={() => {
-        router.navigate('/delete-profile');
-      }}
-    >
-      Delete profile
-    </Text>
-  </>
-);
-
-const modules: Record<string, object & { readonly default: ComponentType }> = {
-  './_layout.tsx': { default: () => <Stack /> },
-  './(tabs)/_layout.tsx': { default: TabLayout },
-  './(tabs)/index.tsx': { default: Path },
-  './(tabs)/workspace/_layout.tsx': workspace,
-  './(tabs)/workspace/items.tsx': { default: WorkspaceScreen },
-  './(tabs)/workspace/privacy.tsx': { default: WorkspaceScreen },
-  './(tabs)/settings.tsx': { default: Path },
-  './(tabs)/profile.tsx': { default: Profile },
-  './delete-profile.tsx': { default: Path },
-};
-const context = Object.assign((id: string) => modules[id], {
-  keys: () => Object.keys(modules),
-  resolve: (id: string) => id,
-  id: 'app',
-});
-
-async function expectScreen(path: string): Promise<void> {
-  await waitFor(() => {
-    expect(screen.getByTestId('path')).toHaveTextContent(path);
-  });
-}
-
-async function take({ press, open, screen: path }: Step): Promise<void> {
-  if (press === undefined) {
-    await act(() => {
-      router.navigate((open ?? path) as Href);
-    });
-  } else {
-    for (const name of [press].flat()) {
-      await fireEvent.press(screen.getByRole(/^(?:link|button|menuitem)$/, { name }));
-    }
-  }
-  await expectScreen(path);
-}
-
-/** Stands in for the Back button of Android. The newest listener decides first. */
-function installBackButton(): () => Promise<boolean> {
-  const event = { type: 'hardwareBackPress', timeStamp: 0 };
-  const listeners = new Set<BackListener>();
-  jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_event, listener) => {
-    listeners.add(listener);
-    return { remove: () => listeners.delete(listener) };
-  });
-  return async () => {
-    let handled = false;
-    await act(() => {
-      handled = [...listeners].reverse().some((listener) => listener(event) === true);
-    });
-    return handled;
-  };
-}
-
-beforeEach(async () => {
-  jest.replaceProperty(Platform, 'OS', 'android');
-  await initializeI18n('en');
-});
-
-it.each(rows)('goes back $name', async ({ start, steps, back }) => {
-  const pressBack = installBackButton();
-  await render(<ExpoRoot context={context} location={start} />);
-  await expectScreen(start);
-  for (const step of steps) await take(step);
-  for (const path of back) {
-    expect(await pressBack()).toBe(true);
-    await expectScreen(path);
-  }
-  expect(await pressBack()).toBe(false);
 });
 
 === 1962 mobile/src/persistence-lifecycle.test.ts

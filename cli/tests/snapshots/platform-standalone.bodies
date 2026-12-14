@@ -2991,7 +2991,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 
-=== 3546 backend/crates/snapshot-app-domain/src/lib.rs
+=== 4070 backend/crates/snapshot-app-domain/src/lib.rs
 use std::num::NonZeroUsize;
 
 use serde::{Deserialize, Serialize};
@@ -3072,12 +3072,12 @@ impl Item {
         owner_id: impl Into<String>,
         name: impl Into<String>,
     ) -> Result<Self, DomainError> {
-        let name = name.into();
-        let name = name.trim();
+        let sent = name.into();
+        let name = sent.trim();
         if name.is_empty() {
             return Err(DomainError::EmptyName);
         }
-        limits::check_text("item.name", name)?;
+        limits::check_sent_text("item.name", &sent)?;
         Ok(Self {
             id,
             owner_id: owner_id.into(),
@@ -3103,6 +3103,18 @@ mod tests {
         let id = Uuid::nil();
         assert_eq!(Item::new(id, "owner", "  first  ")?.name, "first");
         assert_eq!(Item::new(id, "owner", " "), Err(DomainError::EmptyName));
+        Ok(())
+    }
+
+    #[test]
+    fn padding_counts_toward_the_longest_name() -> Result<(), Box<dyn std::error::Error>> {
+        let longest = limits::limits_policy()?.text.max_characters;
+        let padded = |length: usize| format!("{:<length$}", "x");
+        assert_eq!(Item::new(Uuid::nil(), "owner", padded(longest))?.name, "x");
+        assert!(matches!(
+            Item::new(Uuid::nil(), "owner", padded(longest + 1)),
+            Err(DomainError::Limit(limits::LimitError::Exceeded { .. }))
+        ));
         Ok(())
     }
 
@@ -5783,7 +5795,7 @@ python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --rules deploy/observability/rules/api.rules.yml
 ```
 
-=== 2684 docs/openapi-drift.md
+=== 2923 docs/openapi-drift.md
 # OpenAPI drift
 
 `backend/openapi.json` is the contract. The Rust code is the only thing allowed
@@ -5818,6 +5830,11 @@ each offending name with its JSON pointer into the document. Enum values, error
 codes, and header names are values or HTTP names and stay as they are. When a
 standard fixes a name, such as the OAuth 2.0 `access_token`, add it to
 `STANDARD_DEFINED_NAMES` in the test instead of renaming it.
+
+The test fails as well when a route documents a path parameter that its path
+does not contain. The usual cause is a query struct behind `ApiQuery` without
+`#[into_params(parameter_in = Query)]`, which utoipa documents as path
+parameters.
 
 ## Multiple consumers
 
