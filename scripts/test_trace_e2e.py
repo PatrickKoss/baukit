@@ -135,10 +135,11 @@ class TraceE2eRevertTest(unittest.TestCase):
         self.assertEqual(code, 0, output)
         reverted = (self.rust / SESSION).read_text()
         self.assertIn(
-            "tokio::spawn(async move { service.refresh_detached",
+            "tokio::spawn(refresh.in_current_span())",
             (ROOT / "rust" / SESSION).read_text(),
         )
         self.assertNotIn("service.refresh_detached(&credential)", reverted)
+        self.assertNotIn("tokio::spawn(refresh", reverted)
         self.assertIn("self.refresh_detached(credential).await", reverted)
 
     def test_membership_revert_ignores_the_eviction_epoch(self) -> None:
