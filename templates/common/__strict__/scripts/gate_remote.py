@@ -700,7 +700,7 @@ def commits(git: Git, base: str) -> dict[str, str]:
     found = {
         "head": git("rev-parse", "HEAD"),
         "main": git("rev-parse", "--verify", "--quiet", "origin/main"),
-        "base": git("rev-parse", "--verify", "--quiet", f"{base}^{{commit}}") if base else None,
+        "base": git("rev-parse", "--verify", "--quiet", base + "^{commit}") if base else None,
     }
     return {name: commit for name, commit in found.items() if commit}
 

@@ -421,6 +421,21 @@ class RunTests(RemoteGateCase):
         self.assertNotIn("hidden", seen)
         self.assertNotIn("DOCKER_CONFIG", seen)
 
+    def test_an_affected_run_compares_with_the_same_base_there(self):
+        self.git("tag", "compared")
+        self.write("notes.txt", "new")
+        self.commit()
+        self.passing_run("--affected", "compared")
+        base = subprocess.run(
+            ["git", "rev-parse", "compared"],
+            cwd=self.repository,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        seen = (self.root / "hosts/builder/environment").read_text()
+        self.assertIn(f"BAUKIT_GATE_BASE={base}", seen)
+
     def test_a_setting_the_host_would_not_get_keeps_the_step_here(self):
         output = self.passing_run(BAUKIT_EXTRA_CHECKS="1")
         self.assertIn("environment does not name BAUKIT_EXTRA_CHECKS", output)
