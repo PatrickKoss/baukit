@@ -168,7 +168,7 @@ impl SessionTrace {
     }
 
     /// The family was revoked and that revocation committed: `Begin`, then
-    /// `IdpRefresh` when the IdP refused the token, or `Replay` when a rotated
+    /// `IdpRefresh` or `RecoverHead` when the IdP refused the token, or `Replay` when a rotated
     /// cookie came back, preceded by `GraceLapse` when the head is unused
     /// and its grace had passed.
     pub(crate) fn revoked<'a>(
@@ -180,6 +180,7 @@ impl SessionTrace {
     ) -> impl Future<Output = ()> + Send + 'a {
         let step = match revoke {
             Revoke::Idp => Step::IdpRevoked,
+            Revoke::UnusedHead => Step::HeadRefused,
             Revoke::Replay { lapsed: false } => Step::RevokingReplay,
             Revoke::Replay { lapsed: true } => Step::LapsedReplay,
         };
@@ -230,6 +231,8 @@ pub(crate) enum Left {
 pub(crate) enum Revoke {
     /// The IdP answered `invalid_grant`.
     Idp,
+    /// The IdP answered `invalid_grant` for the token of an unused head past its grace.
+    UnusedHead,
     /// A rotated row came back; `lapsed` when the head is unused and its grace had passed.
     Replay { lapsed: bool },
 }
@@ -243,6 +246,7 @@ enum Step {
     IdpRotated,
     IdpRevoked,
     RecoverHead,
+    HeadRefused,
 }
 
 /// The always-on half of every BffSessionFamily step: one `baukit::protocol`
@@ -271,6 +275,10 @@ mod protocol {
             Step::RecoverHead => {
                 grace_lapse();
                 idp_refresh("RecoverHead", false);
+            }
+            Step::HeadRefused => {
+                grace_lapse();
+                idp_refresh("RecoverHead", true);
             }
         }
     }
@@ -570,6 +578,10 @@ mod imp {
                 Step::RecoverHead => {
                     self.lapse(sink, family, rows.nrows).await;
                     lines::recover_head(sink, tab, family, None, false).await;
+                }
+                Step::HeadRefused => {
+                    self.lapse(sink, family, rows.nrows).await;
+                    lines::recover_head(sink, tab, family, None, true).await;
                 }
             }
         }

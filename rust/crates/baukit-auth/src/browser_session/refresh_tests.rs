@@ -203,6 +203,28 @@ async fn lost_refresh_response_is_recovered_by_the_previous_cookie() -> TestResu
 }
 
 #[tokio::test]
+async fn a_recovery_that_the_idp_refuses_ends_the_session() -> TestResult {
+    let harness = harness(FakeIdp::default()).await?;
+    let first = signed_in(&harness).await?;
+    let lost = rotated_cookie(&harness, &first).await?;
+    harness.clock.advance(PAST_GRACE);
+    harness.idp.revoke("refresh-1").await?;
+
+    let refused = refreshed(&harness, &first).await?;
+
+    assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(refused.body["error"]["code"], "session_expired");
+    let cleared = refused.set_cookie.ok_or("the refusal cleared no cookie")?;
+    assert!(cleared.contains("Max-Age=0"), "{cleared}");
+    harness.assert_family_revoked().await;
+    assert_eq!(
+        refreshed(&harness, &lost).await?.status,
+        StatusCode::UNAUTHORIZED
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn previous_cookie_after_the_head_was_used_still_revokes_the_family() -> TestResult {
     let harness = harness(FakeIdp::default()).await?;
     let first = signed_in(&harness).await?;

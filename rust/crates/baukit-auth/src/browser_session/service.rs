@@ -305,12 +305,9 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         let tokens = match self.idp.refresh(&refresh_token).await {
             Ok(tokens) => tokens,
             Err(IdpError::InvalidGrant) => {
-                transaction.revoke_family(row.family_id, now).await?;
-                transaction.commit().await?;
-                self.trace
-                    .revoked(&turn, row.family_id, row.id, Revoke::Idp)
-                    .await;
-                return Err(SessionError::SessionExpired);
+                return Err(self
+                    .end_refused(&turn, transaction, &row, now, Revoke::Idp)
+                    .await);
             }
             Err(error) => return Err(idp_error(error)),
         };
@@ -336,6 +333,26 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
                 .await;
         }
         outcome
+    }
+
+    /// Ends the family of the `presented` row after the IdP refused its refresh token.
+    async fn end_refused(
+        &self,
+        turn: &Turn<'_>,
+        mut transaction: S::Transaction,
+        presented: &SessionRow,
+        now: Timestamp,
+        revoke: Revoke,
+    ) -> SessionError {
+        let family = presented.family_id;
+        if let Err(error) = transaction.revoke_family(family, now).await {
+            return error.into();
+        }
+        if let Err(error) = transaction.commit().await {
+            return error.into();
+        }
+        self.trace.revoked(turn, family, presented.id, revoke).await;
+        SessionError::SessionExpired
     }
 
     /// Stores the IdP's new tokens after a failed commit. The old token is dead
@@ -548,7 +565,15 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
     ) -> Result<Issued, SessionError> {
         tracing::info!(family_id = %head.family_id, "re-issuing an unused session head");
         let refresh_token = self.open(head, REFRESH_TOKEN_FIELD).await?;
-        let tokens = self.idp.refresh(&refresh_token).await.map_err(idp_error)?;
+        let tokens = match self.idp.refresh(&refresh_token).await {
+            Ok(tokens) => tokens,
+            Err(IdpError::InvalidGrant) => {
+                return Err(self
+                    .end_refused(turn, transaction, presented, now, Revoke::UnusedHead)
+                    .await);
+            }
+            Err(error) => return Err(idp_error(error)),
+        };
         self.trace
             .head_recovered(turn, head.family_id, presented.id)
             .await;

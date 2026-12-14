@@ -165,7 +165,7 @@ which the driver calls too. Lines carry the family id in `args.family`, and
 | `Logout` | `Logout(t)`, or `CopiedCookieLogout(k)` when the cookie is not the browser's | `logout`, after the commit: `gone` when it deleted the rows, `revoked` when a reused cookie revoked them; `GraceLapse` comes first when the head is unused and past its grace window | `family`, `tab` | `cookie`, `gone`, `revoked` |
 | `SignIn` | `SignIn(t)` | `exchange`, after the commit that revoked the previous cookie's family | `family`, `tab` | `cookie`, `revoked` |
 | `Purge` | `Purge` | a test that runs `purge_browser_sessions` and reads the rows back | `family` | `gone` |
-| `RecoverHead` | `RecoverHead(t)` | `rotate_unused_head`, after the IdP rotated the head | `family`, `tab` | `loggedOut` |
+| `RecoverHead` | `RecoverHead(t)` | `rotate_unused_head`, after the IdP rotated the head, or after `invalid_grant` revoked the family (`loggedOut`) | `family`, `tab` | `loggedOut` |
 
 `Begin`, `CommitStore` and the revoking `Replay` and `IdpRefresh` follow a database commit. `revoked` and
 `committed` in `trace.rs` are the only places that log them.
@@ -190,7 +190,8 @@ nothing.
 `bff_session_grace_lapse_trace_matches_the_model` moves the `FakeClock` past the grace window after a
 lost response. Seed 1 retries after 30 s and logs `GraceLapse`, `RecoverHead` and `CommitStore`; seed 2
 retries after 6 minutes and logs `GraceLapse` and a revoking `Replay`; seed 3 loses the recovery too and
-recovers again.
+recovers again. No seed lets the IdP refuse the recovery: the model has no action for an
+IdP that ends its own session. `a_recovery_that_the_idp_refuses_ends_the_session` tests that path.
 `bff_session_concurrent_refreshes_take_two_tabs` sends two refreshes of one cookie at once, and checks that
 the trace has tabs t1 and t2. The trace config sets `GraceCanLapse = TRUE`.
 

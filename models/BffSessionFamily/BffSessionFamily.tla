@@ -171,7 +171,7 @@ CancelAfterRotate(t) ==
 \* stores the rotation. may_recover also requires LOST_RESPONSE_CAP not to
 \* have passed since the presented row was replaced; past the cap the same
 \* state takes Replay, which revokes, so with CapCanLapse both are enabled.
-\* An IdP refusal is returned as an error without revoking the stored family.
+\* An IdP refusal revokes the family, as in IdpRefresh.
 RecoverHead(t) ==
     /\ Design # "current"
     /\ pc[t] = "locked"
@@ -181,15 +181,14 @@ RecoverHead(t) ==
     /\ nrows < MaxRows
     /\ LET tok == rowTok[nrows] IN
        IF idpRevoked \/ tok # idpCur
-       THEN /\ idpRevoked' = TRUE
-            /\ loggedOut' = TRUE
+       THEN /\ RevokeFamily
             /\ Unlock(t)
             /\ UNCHANGED <<idpCur, newTok>>
        ELSE /\ idpCur' = idpCur + 1
             /\ newTok' = [newTok EXCEPT ![t] = idpCur + 1]
             /\ pc' = [pc EXCEPT ![t] = "detached"]
-            /\ UNCHANGED <<idpRevoked, loggedOut, lock>>
-    /\ UNCHANGED <<nrows, rowTok, graceOpen, famRevoked, cookie, accessAfterRevoke, grants, ending>>
+            /\ UNCHANGED <<idpRevoked, famRevoked, loggedOut, lock>>
+    /\ UNCHANGED <<nrows, rowTok, graceOpen, cookie, accessAfterRevoke, grants, ending>>
 
 GraceLapse(k) ==
     /\ GraceCanLapse
