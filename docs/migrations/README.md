@@ -21,7 +21,9 @@ platform operators.
    `baukit check architecture` compares the text.
 4. Set `account_deletion_url` to your public page before you set `[release] live = true`. `baukit check
    data-inventory` refuses `example.com`, other reserved names, `localhost` and IP addresses.
-5. Replace the label `BAUKIT MOBILE` on each screen that `baukit doctor` names.
+5. Replace the label `BAUKIT MOBILE` on each screen that `baukit doctor` names. Commit no root key for a test
+   stack, because `secret-scan` fails on it. See
+   [managed-data-keys.md](managed-data-keys.md#settings).
 
 ### Backend
 

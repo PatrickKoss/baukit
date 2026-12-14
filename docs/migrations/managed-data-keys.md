@@ -56,6 +56,27 @@ The root key is the output of `openssl rand -base64 32`, without a version in fr
 same value as `current`, so that a later change needs no restart. Use a different root key in each
 environment.
 
+Do not commit a root key, also not one for tests. gitleaks reports it as `generic-api-key` in `.env.example`,
+compose files and scripts, and the step `secret-scan` fails.
+
+- A stack that runs as `local` needs no root key. Leave the setting out.
+- A stack that runs as `testing` gets a new key when a script starts it:
+  `<PREFIX>__DATA_KEYS__ROOT_KEY=$(openssl rand -base64 32)`. When its database outlives the run, keep the key
+  in a file that git ignores. Without it, nobody can open the rows.
+- When a public test key is already in the history, remove it and allow that commit and file in
+  `.gitleaks.toml`:
+
+  ```toml
+  [[allowlists]]
+  description = "Public root key of the test stack, since removed"
+  condition = "AND"
+  commits = ["<full commit SHA>"]
+  paths = ['''^\.env\.example$''']
+  ```
+
+  gitleaks refuses a file with both `[allowlist]` and `[[allowlists]]`. Change the template's `[allowlist]`
+  to `[[allowlists]]` first.
+
 Every process that owns a database pool needs the root key. In a generated product with sign-in these are
 the API and the worker, also without a web app. They do not start without it, except in local
 development.

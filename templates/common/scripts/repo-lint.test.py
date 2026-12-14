@@ -59,7 +59,7 @@ class RepoLintTest(unittest.TestCase):
         self.temporary.mkdir()
         bin_directory = tools / "bin"
         bin_directory.mkdir()
-        for tool in ("cargo", "osv-scanner", "shellcheck"):
+        for tool in ("cargo", "gitleaks", "osv-scanner", "shellcheck"):
             path = bin_directory / tool
             path.write_text(FAKE_TOOL)
             path.chmod(path.stat().st_mode | stat.S_IEXEC)
@@ -187,6 +187,23 @@ class RepoLintTest(unittest.TestCase):
             self.shell_lint('[quality]\nshell_lint_exclude = ["backend/**/tests/fixtures/**"]\n'),
             kept,
         )
+
+    def test_secret_scan_leaves_out_commits_of_other_branches(self) -> None:
+        identity = ("-c", "user.name=test", "-c", "user.email=test@example.invalid")
+        commit = ("git", *identity, "commit", "--quiet", "--no-verify", "--allow-empty", "-m", "x")
+        subprocess.run(commit, cwd=self.root, check=True)
+        subprocess.run(["git", "branch", "candidate"], cwd=self.root, check=True)
+        subprocess.run(["git", "switch", "--quiet", "candidate"], cwd=self.root, check=True)
+        subprocess.run(commit, cwd=self.root, check=True)
+        subprocess.run(["git", "switch", "--quiet", "-"], cwd=self.root, check=True)
+
+        counts = self.temporary / "counts"
+        result = self.run_step("secret-scan", BAUKIT_GATE_COUNTS=str(counts))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        [call] = self.calls()
+        self.assertIn("--log-opts=HEAD", call.split())
+        self.assertEqual(counts.read_text(), "checked 1 commits\n")
 
     def test_steps_without_rust_workspaces_pass_without_running_tools(self) -> None:
         for step, message in (
