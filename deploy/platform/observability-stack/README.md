@@ -139,6 +139,20 @@ below 1.07 GiB per day (about 12.7 KiB/s). On the 2 Gi local PVC it leaves
 9 KiB/s). `local-footprint.md` records no log or trace ingest rates, so these
 are budgets, not measurements.
 
+## Prometheus memory
+
+`prometheusSpec.runtime.goGC` is 50, where Prometheus defaults to 75. The garbage
+collector then runs when the heap has grown by half, so the peak is lower and the
+CPU time a little higher. The operator writes the value into the configuration and
+Prometheus reloads it, but the memory in use stays where it was until the pod
+restarts. After a change of `goGC`, restart it once and read the memory after that:
+
+```sh
+kubectl -n observability delete pod -l app.kubernetes.io/name=prometheus
+```
+
+Prometheus replays its WAL before it is ready, and scrapes nothing until then.
+
 ## Agent access
 
 `make observe-forward` (`deploy/platform/observe-forward.sh`) port-forwards Prometheus, Alertmanager,

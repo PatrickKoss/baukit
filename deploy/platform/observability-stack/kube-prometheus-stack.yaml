@@ -538,6 +538,8 @@ spec:
         retention: 30d
         # About 85% of the 30Gi PVC, in Prometheus base-2 units. Change both together.
         retentionSize: 25GB
+        runtime:
+          goGC: 50
         # The local peak was 549Mi; a production series count and a WAL replay need the old limit.
         resources:
           requests:
