@@ -4,7 +4,6 @@
 
 {% if context.backend and not context.worker %}- The API image holds `/app/purge`, the program of the chart's `maintenance` CronJob. Before, every run failed, because the image did not have it. Add `[backend.image]` with `binaries = ["api", "purge", "migrate"]` and `runtime_binaries = [{ stage = "api", binary = "purge" }]` to `baukit.toml`, then run `baukit generate dockerfile`. With other binaries in the list already, add only `purge`.
 {% endif %}
-
 ## [0.47.1] - 2026-12-14
 
 {% if context.backend and context.auth_enabled %}- `backend/tests/postgres_outage.rs` calls a signed-in route while PostgreSQL is stopped and expects the `503` for the whole API. Copy it. It needs `baukit-erasure` 0.47.1, because older ones answered `500` there.

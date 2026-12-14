@@ -13,6 +13,7 @@ use super::{
 };
 
 mod global_tables;
+mod sql_files;
 
 const NAME: &str = "patterns";
 const AST_GREP: &str = "ast-grep";
@@ -40,6 +41,7 @@ impl Rule for Patterns {
             global_tables::exempt(matches, &context.config.patterns.global_tables);
         findings.extend(table_findings);
         findings.extend(report(context, NAME, matches));
+        findings.extend(sql_files::findings(context.root)?);
         findings.extend(
             scan_tree(context.root)?
                 .iter()

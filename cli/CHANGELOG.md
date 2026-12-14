@@ -6,6 +6,7 @@
 - `baukit check maintenance` finds `purges()` on a job store that a function in another file builds.
 - `baukit check maintenance` fails when values under `deploy/` set `maintenance.enabled: true` and the API image does not hold `/app/purge`, or the program `maintenance.command` names.
 - A new backend without a worker builds `purge` into its API image. Its `baukit.toml` had no `[backend.image]`, so the maintenance `CronJob` failed on every run.
+- Breaking: `baukit check patterns` has the new rule `rust-sql-limited-lock-in-subquery`. It fails for an `UPDATE` or `DELETE` with `IN (SELECT ... LIMIT ... FOR UPDATE)`, in Rust strings and `.sql` files. PostgreSQL may run that `SELECT` once per row and change more rows than the limit. Select the batch in `WITH batch AS MATERIALIZED (...)` and filter by `IN (SELECT id FROM batch)`.
 
 ## [0.47.1] - 2026-12-14
 

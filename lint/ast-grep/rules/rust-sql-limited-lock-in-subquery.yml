@@ -1,0 +1,10 @@
+id: rust-sql-limited-lock-in-subquery
+language: rust
+severity: error
+message: PostgreSQL may run this limited, locking SELECT once per row, and then the statement changes more rows than the limit. Select the batch in WITH batch AS MATERIALIZED (SELECT id ... LIMIT $1 FOR UPDATE SKIP LOCKED) and filter by id IN (SELECT id FROM batch), or write id = ANY(ARRAY(SELECT ...)).
+note: "With a nested loop, PostgreSQL scans the subquery again for each outer row. Rows that the statement already changed or that are locked no longer match, so the limit moves along. A materialized CTE and ARRAY(...) run once under every plan."
+rule:
+  any:
+    - kind: string_literal
+    - kind: raw_string_literal
+  regex: '(?is)\b(?:UPDATE|DELETE)\b[^;]*\b(?:IN|ANY|SOME)(?:\s|\\n|\\)*\((?:\s|\\n|\\)*SELECT\b(?:[^()]|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))*(?:\b(?:LIMIT|FETCH)\b(?:[^()]|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))*\bFOR(?:\s|\\n|\\)+(?:NO(?:\s|\\n|\\)+KEY(?:\s|\\n|\\)+UPDATE|UPDATE|KEY(?:\s|\\n|\\)+SHARE|SHARE)\b|\bFOR(?:\s|\\n|\\)+(?:NO(?:\s|\\n|\\)+KEY(?:\s|\\n|\\)+UPDATE|UPDATE|KEY(?:\s|\\n|\\)+SHARE|SHARE)\b(?:[^()]|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))*\b(?:LIMIT|FETCH)\b)'

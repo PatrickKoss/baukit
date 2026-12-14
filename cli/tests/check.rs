@@ -163,6 +163,46 @@ fn patterns_fail_on_errors_and_unexplained_suppressions() -> Result<()> {
 }
 
 #[test]
+fn patterns_find_a_limited_lock_in_a_subquery_of_rust_and_sql_files() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let batch = "SELECT id FROM notes ORDER BY id LIMIT 100 FOR UPDATE SKIP LOCKED";
+    write(
+        root.path(),
+        "backend/crates/app-postgres/src/notes.rs",
+        &format!(
+            "pub const PURGE: &str = \"DELETE FROM notes WHERE id IN ({batch})\";\n\
+             pub const RIGHT: &str = \"DELETE FROM notes WHERE id = ANY(ARRAY({batch}))\";\n"
+        ),
+    )?;
+    write(
+        root.path(),
+        "backend/sql/purge.sql",
+        &format!(
+            "-- DELETE FROM notes WHERE id IN ({batch})\n\
+             /* two\nlines */\n\
+             WITH batch AS MATERIALIZED ({batch}) DELETE FROM notes WHERE id IN (SELECT id FROM batch);\n\
+             DELETE FROM notes\nWHERE id IN (\n  -- oldest first\n  {batch}\n);\n"
+        ),
+    )?;
+    let (code, output) = baukit_check(root.path(), &["patterns"])?;
+    ensure!(code == FINDINGS_EXIT, "{output}");
+    for place in [
+        "backend/crates/app-postgres/src/notes.rs:1",
+        "backend/sql/purge.sql:5",
+    ] {
+        assert!(
+            output.contains(&format!(
+                "patterns: {place}: rust-sql-limited-lock-in-subquery: "
+            )),
+            "{output}"
+        );
+    }
+    assert!(output.contains("AS MATERIALIZED"), "{output}");
+    assert!(output.ends_with("patterns: 2 findings\n"), "{output}");
+    Ok(())
+}
+
+#[test]
 fn suppressions_update_rewrites_the_max_downward() -> Result<()> {
     let root = tempfile::tempdir()?;
     write(
