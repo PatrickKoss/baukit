@@ -1,10 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { PushRegistration, createAccountSession, type PushDeviceSignOff } from './account.js';
+import {
+  PushRegistration,
+  createAccountSession,
+  type PushDeviceApi,
+  type PushDeviceSignOff,
+} from './account.js';
 import { NativeOidcClient } from './index.js';
 import { FakePushServer, held, memoryTokens, settle, signedIn } from './test-support/accounts.js';
 
 const TOKEN = 'ExpoPushToken[device]';
+const REPLACED_TOKEN = 'ExpoPushToken[replaced]';
 const INSTALL_SECRET = 'install-secret-0123456789abcdef';
 
 function setup(stored: string | null = null) {
@@ -20,6 +26,29 @@ function setup(stored: string | null = null) {
     return Promise.resolve();
   });
   return { push, tokens, server, api: { signOff }, signOff };
+}
+
+/** Signs alice in, registers the device for her and signs her out while the server is unreachable. */
+async function signedOutOffline() {
+  const { client, account: alice, switchTo } = signedIn('alice');
+  const { push, tokens, server, api, signOff } = setup();
+  await push.register(alice, server.api(alice));
+  await push.unregister(alice, {
+    ...server.api(alice),
+    unregister: () => Promise.reject(new Error('offline')),
+  });
+  await alice.signOut();
+  expect(client.session()).toBeUndefined();
+  expect(server.owner).toBe('alice');
+  return { tokens, server, api, signOff, switchTo };
+}
+
+function restartedApp(tokens: ReturnType<typeof memoryTokens>, currentToken = TOKEN) {
+  return new PushRegistration({
+    source: { platform: 'android', currentToken: () => Promise.resolve(currentToken) },
+    tokens,
+    installSecret: () => Promise.resolve(INSTALL_SECRET),
+  });
 }
 
 function expiredClient() {
@@ -90,6 +119,42 @@ describe('PushRegistration.signOff', () => {
     await push.signOff(api);
     expect(signOff).toHaveBeenCalledOnce();
     expect(tokens.value()).toBeNull();
+  });
+
+  it('removes the device at the next start after an offline sign-out', async () => {
+    const { tokens, server, api, signOff } = await signedOutOffline();
+
+    await restartedApp(tokens).signOff(api);
+
+    expect(signOff).toHaveBeenCalledExactlyOnceWith({
+      token: TOKEN,
+      installSecret: INSTALL_SECRET,
+    });
+    expect(server.owner).toBeUndefined();
+    expect(tokens.value()).toBeNull();
+  });
+
+  it.each([
+    ['the same token', TOKEN, {}],
+    ['a changed token', REPLACED_TOKEN, { previousToken: TOKEN }],
+  ])('registers the next account with %s after an offline sign-out', async (_name, token, sent) => {
+    const { tokens, server, api, signOff, switchTo } = await signedOutOffline();
+    const bob = switchTo('bob');
+    const bobApi = server.api(bob);
+    const register = vi.fn<PushDeviceApi['register']>((device) => bobApi.register(device));
+    const push = restartedApp(tokens, token);
+    await push.register(bob, { ...bobApi, register });
+    await push.signOff(api);
+
+    expect(register).toHaveBeenCalledExactlyOnceWith({
+      token,
+      platform: 'android',
+      installSecret: INSTALL_SECRET,
+      ...sent,
+    });
+    expect(signOff).not.toHaveBeenCalled();
+    expect(server.owner).toBe('bob');
+    expect(tokens.value()).toBe(token);
   });
 
   it('leaves the registration of the next account alone', async () => {

@@ -94,7 +94,7 @@ the authenticated principal, so it follows the usual rules: the rate limiter wra
 test shows a second principal cannot touch the first principal's devices.
 
 `unregister` needs the account's access token. When the provider rejects the session, the app has
-none left. Mount `push_sign_off_router` next to the API and call `PushRegistration.signOff` from
+none left, and after an offline sign-out the device is still registered. Mount `push_sign_off_router` next to the API and call `PushRegistration.signOff` from
 `subscribeSessionExpired` and at each start without a session. The route takes the device token and
 the install secret instead of a login, and removes only that device.
 [The crate README](../../rust/crates/baukit-push/README.md#sign-off-without-a-session) has the
