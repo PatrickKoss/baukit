@@ -179,7 +179,7 @@ spec:
                         env:
                           - {name: PGHOST, value: postgres-cluster-rw.postgres}
                           - {name: PGSSLMODE, value: require}
-                          - {name: PGCONNECT_TIMEOUT, value: "3"}
+                          - {name: PGCONNECT_TIMEOUT, value: "15"}
                           - name: PGUSER
                             valueFrom: {secretKeyRef: {name: e2e-iso-a-db, key: username}}
                           - name: PGPASSWORD
