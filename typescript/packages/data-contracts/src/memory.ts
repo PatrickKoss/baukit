@@ -373,4 +373,13 @@ export class InMemoryStorePool<T extends StoredRecord> {
     }
     return new InMemoryStore(state);
   }
+
+  /** Deletes a named store. Does nothing when it does not exist. */
+  public delete(storeName: string): void {
+    this.databases.delete(storeName);
+  }
+
+  public names(): readonly string[] {
+    return [...this.databases.keys()];
+  }
 }

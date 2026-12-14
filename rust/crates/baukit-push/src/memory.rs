@@ -11,9 +11,10 @@ use jiff::{Timestamp, civil::Date};
 use uuid::Uuid;
 
 use crate::{
-    ClaimToken, DEFAULT_DEVICES_PER_OWNER, DeliveryClaim, DeliveryClaimStore, DeviceRegistration,
-    DeviceRegistry, DeviceToken, PendingReceipt, PendingReceiptStore, PushStoreError, PushTicketId,
-    RegisteredDevice, RegistrationOutcome, TakeoverDecision, takeover_decision,
+    ClaimToken, DEFAULT_DEVICES_PER_OWNER, DeliveryClaim, DeliveryClaimStore, DeviceInstallSecret,
+    DeviceRegistration, DeviceRegistry, DeviceToken, PendingReceipt, PendingReceiptStore,
+    PushStoreError, PushTicketId, RegisteredDevice, RegistrationOutcome, TakeoverDecision,
+    install_secret::digests_match, takeover_decision,
 };
 
 /// [`DeviceRegistry`] held in memory with the same cap, move, install secret, and
@@ -178,6 +179,20 @@ impl DeviceRegistry for MemoryDeviceRegistry {
             devices.remove(&token);
         }
         std::future::ready(Ok(owned))
+    }
+
+    fn unregister_installation(
+        &self,
+        token: DeviceToken,
+        secret: DeviceInstallSecret,
+    ) -> impl Future<Output = Result<bool, PushStoreError>> + Send {
+        let mut devices = self.devices();
+        let secrets = self.secrets.lock().unwrap_or_else(PoisonError::into_inner);
+        let proven = secrets
+            .get(&token)
+            .is_some_and(|stored| digests_match(stored, &secret.digest()));
+        let removed = proven && devices.remove(&token).is_some();
+        std::future::ready(Ok(removed))
     }
 
     fn list_for_owner(

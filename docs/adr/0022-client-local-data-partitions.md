@@ -9,7 +9,7 @@ Authenticated apps keep user data on the device. If two accounts share a store, 
 Apps also need to tell "nothing synced yet" from "you have no data". An empty query during hydration looked like an empty account.
 
 ## Decision
-`@baukit/data-contracts` derives each store name with `deriveScopedStoreName(namespace, subject)`, a SHA-256 of a length-prefixed canonical encoding, so the name does not disclose the profile ID. The partition key is the server profile ID from `/me`, passed as `subject`. `ScopedPersistenceLifecycle` holds one open partition with states `signed-out`, `initializing`, `ready` and `blocked`. `handleProfileErased(subject)`, `handleSessionExpired(subject)` and `blockIdentityMismatch(subject, error)` act only on the named subject. `recheckServerSubjectBeforeSyncAdoption` rechecks the server subject before pushing and aborts if the lifecycle moved. `WebStorageKeyValueStore` separates namespace and key with U+001F.
+`@baukit/data-contracts` derives each store name with `deriveScopedStoreName(namespace, subject)`, a SHA-256 of a length-prefixed canonical encoding, so the name does not disclose the profile ID. The partition key is the server profile ID from `/me`, passed as `subject`. `ScopedPersistenceLifecycle` holds one open partition with states `signed-out`, `initializing`, `ready` and `blocked`. `handleProfileErased(subject)`, `handleSessionExpired(subject)` and `blockIdentityMismatch(subject, error)` act only on the named subject. `recheckServerSubjectBeforeSyncAdoption` rechecks the server subject before pushing and aborts if the lifecycle moved. The lifecycle also lists and deletes the partitions of signed-out accounts. It refuses to delete unsent changes unless the caller confirms, and the age-based purge keeps a partition it cannot read. `WebStorageKeyValueStore` separates namespace and key with U+001F.
 
 `@baukit/sync-client` exposes `InitialSyncState` (`unknown`, `syncing`, `offline-cached`, `sync-error-cached`, `settled`) from `deriveInitialSyncState`, and `LocalStoreReadiness`.
 
@@ -26,3 +26,4 @@ Products get account isolation on the device and honest empty states. They must 
 ## History
 - 2026-11-25, `86f2ee8a`: profile-erased and expiry signals scoped to a subject. Before, they erased the last selected partition.
 - 2026-11-25, `034edf19`: web storage keys moved from `namespace + key` to a U+001F delimiter.
+- 2026-12-14: the lifecycle lists and purges signed-out partitions. Before, data of an account that never signed in again stayed on the device.

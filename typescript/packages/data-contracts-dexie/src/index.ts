@@ -3,12 +3,14 @@ import {
   MAX_PAGE_SIZE,
   type JsonValue,
   type KeyValueStore,
+  type OpenScopedPersistenceContext,
   type Page,
   type PageOptions,
   type RecordStore,
   type ReentrantStorageTransaction,
   type SchemaMeta,
   type SchemaMetadataStore,
+  type ScopedPartitionStorage,
   StorageError,
   type StoredRecord,
   type TransactionalStorageStore,
@@ -230,6 +232,13 @@ export interface OpenDexieStoreOptions {
   readonly IDBKeyRange?: DexieOptions['IDBKeyRange'];
 }
 
+function dexieOptions(options: OpenDexieStoreOptions): DexieOptions {
+  return {
+    ...(options.indexedDB === undefined ? {} : { indexedDB: options.indexedDB }),
+    ...(options.IDBKeyRange === undefined ? {} : { IDBKeyRange: options.IDBKeyRange }),
+  };
+}
+
 /** Complete Dexie 4.x adapter for Baukit's base storage contracts. */
 export class DexieStore<T extends StoredRecord> implements TransactionalStorageStore<T> {
   public readonly keyValues: DexieKeyValueStore;
@@ -254,11 +263,7 @@ export class DexieStore<T extends StoredRecord> implements TransactionalStorageS
     if (databaseName.length === 0) {
       throw new TypeError('Database name must not be empty.');
     }
-    const dexieOptions: DexieOptions = {
-      ...(options.indexedDB === undefined ? {} : { indexedDB: options.indexedDB }),
-      ...(options.IDBKeyRange === undefined ? {} : { IDBKeyRange: options.IDBKeyRange }),
-    };
-    const database = new BaukitDexieDatabase(databaseName, dexieOptions);
+    const database = new BaukitDexieDatabase(databaseName, dexieOptions(options));
     try {
       await database.open();
       return new DexieStore<TRecord>(database);
@@ -315,6 +320,33 @@ export async function openDexieStore<T extends StoredRecord>(
   options: OpenDexieStoreOptions = {},
 ): Promise<DexieStore<T>> {
   return DexieStore.open<T>(databaseName, options);
+}
+
+export interface DexiePartitionStorageOptions<
+  T extends StoredRecord,
+> extends OpenDexieStoreOptions {
+  /** Defaults to `storeName`. Must return the name the lifecycle's `open` hook uses. */
+  readonly databaseName?: (context: OpenScopedPersistenceContext) => string;
+  /** Counts the changes the server has not accepted, for example the entries of the outbox. */
+  readonly countUnsentChanges: (store: DexieStore<T>) => Promise<number>;
+}
+
+/** Lifecycle hooks that count unsent changes in closed `DexieStore` databases and delete them. */
+export function dexiePartitionStorage<T extends StoredRecord>(
+  options: DexiePartitionStorageOptions<T>,
+): ScopedPartitionStorage {
+  const databaseName = options.databaseName ?? (({ storeName }) => storeName);
+  return {
+    countUnsentChanges: async (context) => {
+      const store = await openDexieStore<T>(databaseName(context), options);
+      try {
+        return await options.countUnsentChanges(store);
+      } finally {
+        await store.close();
+      }
+    },
+    erase: (context) => new Dexie(databaseName(context), dexieOptions(options)).delete(),
+  };
 }
 
 function pageLimit(requested: number | undefined): number {

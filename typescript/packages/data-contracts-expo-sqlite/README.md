@@ -38,6 +38,26 @@ transaction. `close()` closes the logical adapter; pass
 
 Namespaces share one fixed `baukit_records` table without colliding. Call `initialize()` before using a store. Records are serialized as JSON, pagination is bounded and keyset-based, and malformed persisted payloads produce a content-free error.
 
+## Deleting a partition
+
+`expoSqlitePartitionStorage` returns the `countUnsentChanges` and `erase` hooks of
+`ScopedPersistenceLifecycle` for `ExpoSqliteStore` files. The lifecycle uses them to list and delete the
+data of [signed-out accounts](../data-contracts/README.md#data-of-signed-out-accounts).
+
+```ts
+const storage = expoSqlitePartitionStorage<CachedRecord>({
+  openDatabase: (name) => SQLite.openDatabaseAsync(name),
+  deleteDatabase: (name) => SQLite.deleteDatabaseAsync(name),
+  namespace: 'product',
+  countUnsentChanges: (store) => countOutbox(store),
+});
+```
+
+The file is `<storeName>.db` unless you pass `databaseName`. A product with its own schema uses
+`deleteExpoSqliteDatabase({ openDatabase, deleteDatabase }, name)` in its `erase` hook.
+`SQLite.deleteDatabaseAsync` alone rejects when the file is missing, and after a crash it leaves the `-wal`
+file with user data on the device. `deleteExpoSqliteDatabase` handles both.
+
 ## Operation ordering
 
 Expo SQLite runs `withExclusiveTransactionAsync` on a second connection to the

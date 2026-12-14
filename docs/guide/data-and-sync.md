@@ -203,6 +203,8 @@ boundary. The wrong account must not read another account's local data before sy
 - `ScopedPersistenceLifecycle` closes the old store before it opens another, resets user-scoped
   memory, and publishes only a hydrated partition. `handleSessionExpired` and
   `handleProfileErased` handle the terminal cases.
+- `listSignedOutPartitions`, `deleteSignedOutPartition` and `purgeSignedOutPartitions` on the lifecycle
+  clean up after signed-out accounts. They never drop unsent changes without an explicit confirmation.
 - `recheckServerSubjectBeforeSyncAdoption` runs right before an outbox push.
 
 Storage adapters implement `TransactionalStorageStore`. Baukit ships

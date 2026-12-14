@@ -18,6 +18,13 @@ export class AccountCalls {
     });
   }
 
+  /** Runs `call` after the earlier calls of an account whose session ended. Does nothing while the owner is signed in. */
+  public async releaseEnded(call: () => Promise<void>): Promise<void> {
+    if (this.#owner?.isCurrent() === true) return;
+    this.#owner = undefined;
+    await this.#enqueue(call);
+  }
+
   /** Runs `call` after the account's earlier calls. Does nothing when another account owns the service. */
   public async release(account: AccountSession, call: () => Promise<void>): Promise<void> {
     if (this.#owner !== undefined && this.#owner !== account) return;

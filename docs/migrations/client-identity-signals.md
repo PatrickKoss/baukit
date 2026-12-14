@@ -40,7 +40,7 @@ adding a warning and calling the server. The shared fixture case
 `warnings-only` is now `before-server-failure`. Pass `erasureMarker` to
 `eraseProductProfile` and the same store to `ScopedPersistenceLifecycle` so a
 crash between the server erase and the local delete finishes the delete on the
-next start.
+next start, whoever signs in or nobody.
 
 ## WebStorageKeyValueStore
 

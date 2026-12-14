@@ -336,6 +336,12 @@ describeScopedPersistenceContract(() => {
       }
       return openCompositeStore(new FakeSQLiteDatabase(file, `/fake/${storeName}.db`));
     },
+    erase: (storeName) => {
+      files.delete(storeName);
+      return Promise.resolve();
+    },
+    remaining: (storeName) =>
+      Promise.resolve([...files.keys()].filter((name) => name === storeName)),
   };
 });
 

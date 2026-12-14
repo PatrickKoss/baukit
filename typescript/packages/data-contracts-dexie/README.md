@@ -32,6 +32,12 @@ Authenticated products should resolve an opaque name with
 Chromium/WebKit suites run the shared offline E→F→E identity-transition cases
 in addition to the transaction contract.
 
+`dexiePartitionStorage({ countUnsentChanges })` returns the `countUnsentChanges` and `erase` hooks of
+`ScopedPersistenceLifecycle` for `DexieStore` databases. The lifecycle uses them to list and delete the
+data of [signed-out accounts](../data-contracts/README.md#data-of-signed-out-accounts). Pass `databaseName`
+when the `open` hook does not use `storeName` as it is. A product with its own Dexie schema writes the two
+hooks itself.
+
 ## Transaction model
 
 Nested transactions explicitly join the ambient transaction when they are

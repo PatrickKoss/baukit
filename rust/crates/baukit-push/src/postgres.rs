@@ -7,10 +7,11 @@ use sqlx::{PgConnection, PgExecutor, PgPool, Row as _, postgres::PgRow};
 use uuid::Uuid;
 
 use crate::{
-    ClaimToken, DEFAULT_DEVICES_PER_OWNER, DeliveryClaim, DeliveryClaimStore, DevicePlatform,
-    DeviceRegistration, DeviceRegistry, DeviceTimeZone, DeviceToken, PendingReceipt,
-    PendingReceiptStore, PushStoreError, PushTicketId, RECEIPT_RETENTION, RegisteredDevice,
-    RegistrationOutcome, TakeoverDecision, takeover_decision,
+    ClaimToken, DEFAULT_DEVICES_PER_OWNER, DeliveryClaim, DeliveryClaimStore, DeviceInstallSecret,
+    DevicePlatform, DeviceRegistration, DeviceRegistry, DeviceTimeZone, DeviceToken,
+    PendingReceipt, PendingReceiptStore, PushStoreError, PushTicketId, RECEIPT_RETENTION,
+    RegisteredDevice, RegistrationOutcome, TakeoverDecision, install_secret::digests_match,
+    takeover_decision,
 };
 
 /// A claim only has to outlive the local day it guards in every time zone.
@@ -112,6 +113,31 @@ impl PostgresDeviceRegistry {
             .map_err(PushStoreError::internal)
     }
 
+    async fn unregister_installed_device(
+        &self,
+        token: DeviceToken,
+        secret: DeviceInstallSecret,
+    ) -> Result<bool, PushStoreError> {
+        let mut transaction = self.pool.begin().await.map_err(PushStoreError::internal)?;
+        let Some((owner_id, Some(stored))) = stored_owner(&mut transaction, &token)
+            .await
+            .map_err(PushStoreError::internal)?
+        else {
+            return Ok(false);
+        };
+        if !digests_match(&stored, &secret.digest()) {
+            return Ok(false);
+        }
+        let deleted = delete_owned(&mut *transaction, owner_id, &token)
+            .await
+            .map_err(PushStoreError::internal)?;
+        transaction
+            .commit()
+            .await
+            .map_err(PushStoreError::internal)?;
+        Ok(deleted == 1)
+    }
+
     async fn list_devices(&self, owner_id: Uuid) -> Result<Vec<RegisteredDevice>, PushStoreError> {
         let rows = sqlx::query(
             "SELECT owner_id, token, platform, time_zone, created_at, last_registered_at
@@ -168,6 +194,14 @@ impl DeviceRegistry for PostgresDeviceRegistry {
         token: DeviceToken,
     ) -> impl Future<Output = Result<bool, PushStoreError>> + Send {
         self.unregister_device(owner_id, token)
+    }
+
+    fn unregister_installation(
+        &self,
+        token: DeviceToken,
+        secret: DeviceInstallSecret,
+    ) -> impl Future<Output = Result<bool, PushStoreError>> + Send {
+        self.unregister_installed_device(token, secret)
     }
 
     fn list_for_owner(

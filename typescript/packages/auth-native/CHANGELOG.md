@@ -11,6 +11,12 @@
   seconds. Before, a connection that hung blocked every later `accessToken` call until the app restarted. A
   refresh that times out fails as retryable and keeps the session. `NativeTokenProtocol.exchange` gets an
   optional `AbortSignal` as third argument.
+- `PushRegistration.signOff(api)` removes the device after its session ended without `unregister`, for example
+  when the provider rejected the refresh. It sends the token and the install secret to the server's sign-off
+  route, which takes no access token. A failed request keeps the stored token for the next call. Products with
+  push call it from `subscribeSessionExpired` and at each start that finds no session.
+- `PushRegistration.unregister` keeps the stored token when its request fails, so `signOff` removes the device
+  after an offline sign-out. Before, it forgot the token and the old account's notifications kept coming.
 
 ## 0.46.0
 

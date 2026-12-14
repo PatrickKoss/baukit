@@ -62,8 +62,9 @@ covers the rules for writing your own.
 
 ## Register devices from the app
 
-baukit ships no client helper for push registration. The app gets its Expo push token with
-`expo-notifications` and posts it to a product route with three more values:
+`PushRegistration` in `@baukit/auth-native/account` registers the device for one account at a time and
+remembers its token. The product supplies the Expo push token from `expo-notifications` and a
+`PushDeviceApi` that posts it to a product route with three more values:
 
 - the platform, `ios` or `android`
 - an IANA time zone name, if the product schedules by local time
@@ -91,6 +92,13 @@ app a new token, and `unregister` on sign-out. This step needs a tested snippet.
 `rust/crates/baukit-push/src/registry.rs` for the signatures. The route takes an owner from
 the authenticated principal, so it follows the usual rules: the rate limiter wraps it and a
 test shows a second principal cannot touch the first principal's devices.
+
+`unregister` needs the account's access token. When the provider rejects the session, the app has
+none left, and after an offline sign-out the device is still registered. Mount `push_sign_off_router` next to the API and call `PushRegistration.signOff` from
+`subscribeSessionExpired` and at each start without a session. The route takes the device token and
+the install secret instead of a login, and removes only that device.
+[The crate README](../../rust/crates/baukit-push/README.md#sign-off-without-a-session) has the
+answers and the limits.
 
 Each owner keeps at most `DEFAULT_DEVICES_PER_OWNER` (10) devices. A registration over the
 cap evicts the oldest ones and reports the count in `RegistrationOutcome::evicted`. Build

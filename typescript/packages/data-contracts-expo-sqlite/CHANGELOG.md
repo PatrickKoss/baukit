@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Minor Changes
+
+- `expoSqlitePartitionStorage` returns the lifecycle hooks that count unsent changes in a closed file and
+  delete it.
+- `deleteExpoSqliteDatabase` deletes a database with its `-wal` file and succeeds when it is already gone.
+  **Action:** use it in your `erase` hook instead of `SQLite.deleteDatabaseAsync`, which leaves the `-wal`
+  file of a crashed app on the device and rejects when the file is missing.
+
 ## 0.46.0
 
 ### Minor Changes

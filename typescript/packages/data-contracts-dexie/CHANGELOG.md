@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Minor Changes
+
+- `dexiePartitionStorage` returns the lifecycle hooks that count unsent changes in a closed database and
+  delete it.
+
 ## 0.46.0
 
 ### Minor Changes

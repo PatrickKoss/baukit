@@ -107,6 +107,13 @@ a small `eraseLocalPartition` adapter that awaits
 result. The lifecycle closes the store, resets user-scoped memory, deletes device
 data, and removes the registry entry in that order.
 
+Pass `erasureMarker` here and to the lifecycle, so a crash cannot leave the data on the
+device. The first lifecycle transition after a start finishes every marked erasure, whoever
+signs in or nobody, also when the partition has unsent changes. `erase` must succeed when the
+data is already gone, because any step can run twice. With a custom `resolveStore` the
+registry does not list the partition, and the erasure finishes only when the same subject is
+selected again.
+
 Logs may contain bounded operation state, stable error codes, request IDs, an
 opaque receipt ID, and the failed cleanup class. They must not contain email,
 provider subject, access tokens, request bodies, resource contents, exported

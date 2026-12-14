@@ -10,7 +10,7 @@ import {
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { type DexieStore, openDexieStore } from './index.js';
+import { type DexieStore, dexiePartitionStorage, openDexieStore } from './index.js';
 
 const stores: DexieStore<ContractTestRecord>[] = [];
 let nextDatabase = 0;
@@ -45,6 +45,16 @@ describeScopedPersistenceContract(() => {
       stores.push(store);
       return store;
     },
+    erase: (storeName) => {
+      const storage = dexiePartitionStorage({
+        indexedDB,
+        IDBKeyRange,
+        countUnsentChanges: () => Promise.resolve(0),
+      });
+      return storage.erase({ subject: 'any', storeName });
+    },
+    remaining: async (storeName) =>
+      (await indexedDB.databases()).flatMap(({ name }) => (name === storeName ? [name] : [])),
   };
 });
 
@@ -85,5 +95,26 @@ describe('DexieStore', () => {
         { id: 'b', label: 'second', payload: 2 },
       ],
     });
+  });
+});
+
+describe('dexiePartitionStorage', () => {
+  it('counts unsent changes in a closed database and deletes it, also twice', async () => {
+    const indexedDB = new IDBFactory();
+    const storage = dexiePartitionStorage<ContractTestRecord>({
+      indexedDB,
+      IDBKeyRange,
+      countUnsentChanges: async (store) => (await store.records.list()).items.length,
+    });
+    const context = { subject: 'account-a', storeName: 'partition' };
+    const store = await openDexieStore<ContractTestRecord>('partition', { indexedDB, IDBKeyRange });
+    await store.records.put({ id: 'one', label: 'unsent', payload: 1 });
+    await store.close();
+
+    expect(await storage.countUnsentChanges(context)).toBe(1);
+    await storage.erase(context);
+    await storage.erase(context);
+
+    expect(await indexedDB.databases()).toEqual([]);
   });
 });

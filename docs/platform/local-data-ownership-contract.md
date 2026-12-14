@@ -75,12 +75,23 @@ outcome and error. Other expiry reasons only close and block.
 
 A device that never receives `profile_erased` retains the old partition on disk.
 A new profile ID prevents that partition's data and outbox from being adopted,
-but physical removal needs a product cleanup policy for unknown profiles.
+but physical removal needs a product cleanup policy.
 `LocalDataRetention` is a policy type, not an automatic cleanup service. The
-registry retains entries for other IDs. Data-contracts can erase the active
-partition and remove a known entry, but offers no public enumeration or bulk
-cleanup API. Products need their own partition inventory and cleanup policy;
-removing an entry alone does not delete its database.
+registry retains entries for other IDs. The product calls
+`purgeSignedOutPartitions({ unusedForMs })` on the lifecycle with its own age, or
+`deleteSignedOutPartition(subject)` when a person asks for it. Removing a registry
+entry alone does not delete its database.
+
+Data of a signed-out account with unsent changes is never deleted without asking
+the person. `deleteSignedOutPartition` refuses until the caller passes
+`discardUnsentChanges: true`, and the purge always keeps such a partition. Both
+also keep a partition whose unsent changes cannot be counted and report the cause.
+The selected account is never a candidate.
+
+There is one exception. When a person deleted the account and the app stopped before the
+local data was gone, the next start deletes that partition with its unsent changes. The
+durable erasure marker tells it which one. See the
+[erasure contract](product-profile-erasure-contract.md).
 
 ## 5. Import safety
 
@@ -164,7 +175,9 @@ erase retained data.
 
 The adapter-parameterized `describeScopedPersistenceContract` Vitest suite is
 exported from the test-only `@baukit/data-contracts/vitest` subpath, not the
-production entry point.
+production entry point. Its adapter passes `open`, `erase` and `remaining`, so the suite
+also proves that a deleted account leaves nothing on the device and that other accounts
+keep their data.
 
 Browser and Node runtimes use `globalThis.crypto.subtle` for SHA-256. React
 Native must install a compatible Web Crypto polyfill before using the default
@@ -188,6 +201,9 @@ entry, including across namespaces.
 - Product repositories remain unmounted until migration and hydration succeed.
 - A server-subject mismatch blocks sync adoption and leaves local data unchanged.
 - Retain, delete, or quarantine behavior is tested for the product's declared logout policy.
+- Signed-out partitions with unsent or unreadable changes survive a purge and an unconfirmed
+  deletion. A confirmed deletion leaves no database, file or registry entry of that account and
+  leaves every other account unchanged.
 - Active-partition erasure closes and resets before physical deletion, removes
   the matching registry entry only after deletion succeeds, and returns local
   deletion or registry failures to the caller.

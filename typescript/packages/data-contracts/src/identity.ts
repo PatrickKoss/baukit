@@ -4,10 +4,17 @@ import {
   PersistenceIdentityMismatchError,
   requiredIdentityPart,
 } from './identity-error.js';
+import {
+  corruptRegistry,
+  findNamespace,
+  findRegistryEntry,
+  parseRegistry,
+  updateRegistry,
+  withRegistryLock,
+} from './registry-document.js';
 
 export { isPersistenceIdentityMismatchError, PersistenceIdentityMismatchError };
 
-const REGISTRY_VERSION = 1;
 const SCOPED_STORE_PREFIX = 'baukit-scoped-v1-';
 const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/u;
 
@@ -23,8 +30,6 @@ export interface ScopedPersistenceRegistryStore {
   /** Cross-context mutual exclusion, such as Web Locks, held around each registry update. */
   withLock?<TResult>(operation: () => Promise<TResult>): Promise<TResult>;
 }
-
-const MAX_REGISTRY_UPDATE_ATTEMPTS = 8;
 
 /** Runs `operation` under a Web Lock named `name` when `navigator.locks` exists. */
 export function withWebLock<TResult>(
@@ -62,21 +67,6 @@ export interface ResolvedScopedStore {
 
 /** Product-owned resolver that replaces the derived scoped store name. */
 export type ScopedPersistenceResolver = (subject: string) => MaybePromise<ResolvedScopedStore>;
-
-interface RegistryEntry {
-  readonly subject: string;
-  readonly storeName: string;
-}
-
-interface RegistryNamespace {
-  readonly namespace: string;
-  readonly subjects: RegistryEntry[];
-}
-
-interface PersistenceRegistry {
-  readonly version: typeof REGISTRY_VERSION;
-  readonly namespaces: RegistryNamespace[];
-}
 
 /** Small deterministic registry adapter for tests and non-persistent products. */
 export class InMemoryScopedPersistenceRegistryStore implements ScopedPersistenceRegistryStore {
@@ -177,150 +167,6 @@ export async function deriveScopedStoreName(
   return `${SCOPED_STORE_PREFIX}${hash}`;
 }
 
-function emptyRegistry(): PersistenceRegistry {
-  return { version: REGISTRY_VERSION, namespaces: [] };
-}
-
-function corruptRegistry(cause?: unknown): PersistenceIdentityMismatchError {
-  return new PersistenceIdentityMismatchError(
-    'Local account ownership metadata is invalid; local data was not opened.',
-    cause === undefined ? undefined : { cause },
-  );
-}
-
-function parseRegistry(serialized: string | null): PersistenceRegistry {
-  if (serialized === null) return emptyRegistry();
-  try {
-    const value: unknown = JSON.parse(serialized);
-    if (
-      typeof value !== 'object' ||
-      value === null ||
-      Reflect.get(value, 'version') !== REGISTRY_VERSION ||
-      !Array.isArray(Reflect.get(value, 'namespaces'))
-    ) {
-      throw new TypeError('invalid registry root');
-    }
-    const namespaces = Reflect.get(value, 'namespaces') as unknown[];
-    const namespaceNames = new Set<string>();
-    const storeNames = new Set<string>();
-    for (const candidate of namespaces) {
-      validateRegistryNamespace(candidate, namespaceNames, storeNames);
-    }
-    return value as PersistenceRegistry;
-  } catch (cause) {
-    if (isPersistenceIdentityMismatchError(cause)) throw cause;
-    throw corruptRegistry(cause);
-  }
-}
-
-function validateRegistryNamespace(
-  candidate: unknown,
-  names: Set<string>,
-  storeNames: Set<string>,
-): void {
-  if (typeof candidate !== 'object' || candidate === null) {
-    throw new TypeError('invalid namespace entry');
-  }
-  const namespace: unknown = Reflect.get(candidate, 'namespace');
-  const subjects: unknown = Reflect.get(candidate, 'subjects');
-  if (
-    typeof namespace !== 'string' ||
-    namespace.trim().length === 0 ||
-    names.has(namespace) ||
-    !Array.isArray(subjects)
-  ) {
-    throw new TypeError('invalid namespace metadata');
-  }
-  names.add(namespace);
-
-  const subjectNames = new Set<string>();
-  for (const entry of subjects) {
-    validateRegistrySubject(entry, subjectNames, storeNames);
-  }
-}
-
-function isBlank(value: unknown): boolean {
-  return typeof value !== 'string' || value.trim().length === 0;
-}
-
-function validateRegistrySubject(
-  entry: unknown,
-  subjectNames: Set<string>,
-  storeNames: Set<string>,
-): void {
-  if (typeof entry !== 'object' || entry === null) {
-    throw new TypeError('invalid subject entry');
-  }
-  const subject: unknown = Reflect.get(entry, 'subject');
-  const storeName: unknown = Reflect.get(entry, 'storeName');
-  if (
-    typeof subject !== 'string' ||
-    typeof storeName !== 'string' ||
-    isBlank(subject) ||
-    isBlank(storeName) ||
-    subjectNames.has(subject) ||
-    storeNames.has(storeName)
-  ) {
-    throw new TypeError('invalid subject metadata');
-  }
-  subjectNames.add(subject);
-  storeNames.add(storeName);
-}
-
-const registryQueues = new WeakMap<object, Promise<void>>();
-
-function withRegistryLock<TResult>(
-  registry: ScopedPersistenceRegistryStore,
-  operation: () => Promise<TResult>,
-): Promise<TResult> {
-  const previous = registryQueues.get(registry) ?? Promise.resolve();
-  const locked = (): Promise<TResult> =>
-    registry.withLock === undefined ? operation() : registry.withLock(operation);
-  const result = previous.then(locked);
-  registryQueues.set(
-    registry,
-    result.then(
-      () => undefined,
-      () => undefined,
-    ),
-  );
-  return result;
-}
-
-interface RegistryUpdate<TResult> {
-  readonly result: TResult;
-  readonly changed: boolean;
-}
-
-/** Re-reads, mutates and writes, retrying when another writer changed the document. */
-async function updateRegistry<TResult>(
-  store: ScopedPersistenceRegistryStore,
-  mutate: (registry: PersistenceRegistry) => RegistryUpdate<TResult>,
-): Promise<TResult> {
-  for (let attempt = 0; attempt < MAX_REGISTRY_UPDATE_ATTEMPTS; attempt += 1) {
-    const before = await store.read();
-    const registry = parseRegistry(before);
-    const { result, changed } = mutate(registry);
-    if (!changed) return result;
-    const next = JSON.stringify(registry);
-    if (store.compareAndSet === undefined) {
-      await store.write(next);
-      return result;
-    }
-    if (await store.compareAndSet(before, next)) return result;
-  }
-  throw new PersistenceIdentityMismatchError(
-    'Local account ownership metadata kept changing; local data was not opened.',
-  );
-}
-
-function findNamespace(
-  registry: PersistenceRegistry,
-  namespace: string,
-): RegistryNamespace | undefined {
-  return registry.namespaces.find((candidate) => candidate.namespace === namespace);
-}
-
 async function resolveScopedStoreLocked(
   options: ResolveScopedStoreOptions,
 ): Promise<ResolvedScopedStore> {
@@ -384,6 +230,57 @@ export function removeScopedPersistenceRegistryEntry(
 ): Promise<boolean> {
   return withRegistryLock(options.registry, () =>
     removeScopedPersistenceRegistryEntryLocked(options),
+  );
+}
+
+export interface ScopedPersistenceRegistryEntry extends ResolvedScopedStore {
+  readonly subject: string;
+  /** Milliseconds since the epoch. Missing when no lifecycle recorded a use yet. */
+  readonly lastUsedAt?: number;
+  /** The person deleted this account, and the deletion of its local data has not finished. */
+  readonly erasing?: true;
+}
+
+/** Lists every account of `namespace` that has a local partition on this device. */
+export function listScopedPersistenceRegistryEntries(
+  options: Pick<ResolveScopedStoreOptions, 'namespace' | 'registry'>,
+): Promise<readonly ScopedPersistenceRegistryEntry[]> {
+  return withRegistryLock(options.registry, async () => {
+    const registry = parseRegistry(await options.registry.read());
+    const subjects = findNamespace(registry, options.namespace)?.subjects ?? [];
+    return subjects.map(({ subject, storeName, lastUsedAt, erasing }) => ({
+      subject,
+      storeName,
+      ...(typeof lastUsedAt === 'number' ? { lastUsedAt } : {}),
+      ...(erasing === true ? { erasing } : {}),
+    }));
+  });
+}
+
+/** Records that `subject`'s partition was in use at `usedAt`. Never adds an account. */
+export function recordScopedPersistenceUse(
+  options: RemoveScopedPersistenceRegistryEntryOptions & { readonly usedAt: number },
+): Promise<void> {
+  return updateRegistryEntry(options, { lastUsedAt: options.usedAt });
+}
+
+/** Records that the deletion of `subject`'s local data started. Never adds an account. */
+export function recordScopedPersistenceErasure(
+  options: RemoveScopedPersistenceRegistryEntryOptions,
+): Promise<void> {
+  return updateRegistryEntry(options, { erasing: true });
+}
+
+function updateRegistryEntry(
+  { namespace, subject, registry }: RemoveScopedPersistenceRegistryEntryOptions,
+  change: { readonly lastUsedAt: number } | { readonly erasing: true },
+): Promise<void> {
+  return withRegistryLock(registry, () =>
+    updateRegistry(registry, (document) => {
+      const entry = findRegistryEntry(document, namespace, subject);
+      if (entry !== undefined) Object.assign(entry, change);
+      return { result: undefined, changed: entry !== undefined };
+    }),
   );
 }
 
