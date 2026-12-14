@@ -47,7 +47,7 @@ summary() {
 }
 
 fail() {
-    printf 'FAIL  %s/%s expected %s\n' "$1" "$2" "$3"
+    printf 'FAIL  %s/%s expected %s: %s\n' "$1" "$2" "$3" "$(summary "$(log_of "$2")")"
     tail -n 40 "$(log_of "$2")"
 }
 
