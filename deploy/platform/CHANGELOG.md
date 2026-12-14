@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `tests/redis-tls` no longer fails when the kubelet replaced a working container after a starved health check. A crash, a container that hangs, a new pod and a failover still fail it. A red run prints the events of its namespaces.
 - The admission suite fails when the API server's answer names another policy than the one of the case, and `validate.sh` checks offline that each deny manifest breaks one policy only.
 
 ## [0.47.1] - 2026-12-14
