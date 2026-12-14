@@ -11,6 +11,8 @@ serve         apply all migrations, print the DATABASE_URL and keep the containe
 from __future__ import annotations
 
 import argparse
+import os
+import signal
 import subprocess
 import sys
 import time
@@ -100,22 +102,24 @@ def docker(*args: str, stdin: str | None = None) -> subprocess.CompletedProcess[
 
 @contextmanager
 def postgres(image: str) -> Iterator[str]:
-    started = docker(
-        "run",
-        "-d",
-        "--rm",
-        "--label",
-        CONTAINER_LABEL,
-        "-e",
-        "POSTGRES_HOST_AUTH_METHOD=trust",
-        "-p",
-        "127.0.0.1::5432",
-        image,
-    )
-    if started.returncode != 0:
-        raise SystemExit(f"check-migrations: docker run failed: {started.stderr}")
-    container = started.stdout.strip()
+    container = f"baukit-check-migrations-{os.getpid()}"
     try:
+        started = docker(
+            "run",
+            "-d",
+            "--rm",
+            "--name",
+            container,
+            "--label",
+            CONTAINER_LABEL,
+            "-e",
+            "POSTGRES_HOST_AUTH_METHOD=trust",
+            "-p",
+            "127.0.0.1::5432",
+            image,
+        )
+        if started.returncode != 0:
+            raise SystemExit(f"check-migrations: docker run failed: {started.stderr}")
         for _ in range(READY_ATTEMPTS):
             if (
                 docker(
@@ -220,6 +224,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("command", choices=["order", "lint", "double-apply", "serve"])
     args = parser.parse_args(argv)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
     plan = load_plan()
     errors = order_errors(plan, ROOT / "rust" / "crates")
     if errors:

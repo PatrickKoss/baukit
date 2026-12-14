@@ -2,12 +2,14 @@ import http.server
 import json
 import os
 import shutil
+import signal
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
-from process_runner import run_process
+from process_runner import run_process, start_process
 
 SMOKE = Path(__file__).parents[1] / "templates/web/web/scripts/image-smoke.sh"
 DOCKER = """#!/bin/sh
@@ -19,6 +21,8 @@ case "$1 $2" in
   "ps "*) printf 'container\\n' ;;
 esac
 """
+HANGING_DOCKER = DOCKER.replace("printf '%s\\n' \"$SMOKE_ADDRESS\"", "exec sleep 60")
+WAIT_SECONDS = 20
 POLICY = "script-src 'self'; connect-src https://api.smoke.example.test; frame-ancestors 'none'"
 
 
@@ -53,40 +57,45 @@ def handler(asset: str) -> type[http.server.BaseHTTPRequestHandler]:
     return Image
 
 
+def write_product(root: Path, files: list[str], docker: str) -> dict[str, str]:
+    """Returns the environment that puts the fake docker on PATH."""
+    for file in files:
+        (root / file).parent.mkdir(parents=True, exist_ok=True)
+        (root / file).write_text("API_URL url required apiUrl\n")
+    (root / "web/scripts").mkdir(parents=True, exist_ok=True)
+    shutil.copy(SMOKE, root / "web/scripts/image-smoke.sh")
+    program = root / "bin/docker"
+    program.parent.mkdir()
+    program.write_text(docker)
+    program.chmod(0o755)
+    (root / "docker.log").touch()
+    return {
+        **os.environ,
+        "PATH": f"{program.parent}:{os.environ['PATH']}",
+        "SMOKE_DOCKER_LOG": str(root / "docker.log"),
+    }
+
+
 class WebImageSmokeTests(unittest.TestCase):
     def smoke(self, asset: str, files: list[str], *arguments: str) -> tuple[str, str]:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for file in files:
-                (root / file).parent.mkdir(parents=True, exist_ok=True)
-                (root / file).write_text("API_URL url required apiUrl\n")
-            script = root / "web/scripts/image-smoke.sh"
-            script.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(SMOKE, script)
-            docker = root / "bin/docker"
-            docker.parent.mkdir()
-            docker.write_text(DOCKER)
-            docker.chmod(0o755)
-            log = root / "docker.log"
-            log.touch()
+            environment = write_product(root, files, DOCKER)
             server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler(asset))
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
                 result = run_process(
-                    ["sh", str(script), *arguments],
+                    ["sh", "web/scripts/image-smoke.sh", *arguments],
+                    cwd=root,
                     capture_output=True,
                     text=True,
-                    env={
-                        **os.environ,
-                        "PATH": f"{docker.parent}:{os.environ['PATH']}",
-                        "SMOKE_ADDRESS": f"127.0.0.1:{server.server_port}",
-                        "SMOKE_DOCKER_LOG": str(log),
-                    },
+                    env={**environment, "SMOKE_ADDRESS": f"127.0.0.1:{server.server_port}"},
                 )
             finally:
                 server.shutdown()
                 server.server_close()
-            return result.stdout + result.stderr, log.read_text().replace(directory, "ROOT")
+            calls = (root / "docker.log").read_text()
+            return result.stdout + result.stderr, calls.replace(directory, "ROOT")
 
     def test_a_vite_build_passes_the_route_checks(self) -> None:
         output, docker = self.smoke(
@@ -106,6 +115,28 @@ class WebImageSmokeTests(unittest.TestCase):
         )
         self.assertIn("inline script hash(es) checked", output)
         self.assertIn("build -f ROOT/mobile/Dockerfile.web ", docker)
+
+    def test_a_stopped_run_removes_its_containers_and_image(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            files = ["web/package.json", "web/Dockerfile", "web/nginx/runtime-values.conf"]
+            environment = write_product(root, files, HANGING_DOCKER)
+            log = root / "docker.log"
+            with start_process(
+                ["sh", "web/scripts/image-smoke.sh"],
+                cwd=root,
+                env=environment,
+                start_new_session=True,
+            ) as process:
+                gives_up = time.monotonic() + WAIT_SECONDS
+                while "port container" not in log.read_text():
+                    self.assertLess(time.monotonic(), gives_up, "no container started")
+                    time.sleep(0.05)
+                os.killpg(process.pid, signal.SIGTERM)
+                self.assertEqual(process.wait(WAIT_SECONDS), 143)
+            calls = log.read_text()
+        self.assertIn("rm -f container\n", calls)
+        self.assertIn("image rm -f ", calls)
 
     def test_a_missing_file_is_named_before_the_build(self) -> None:
         output, docker = self.smoke("/assets/index-1.js", ["mobile/package.json"], "mobile")

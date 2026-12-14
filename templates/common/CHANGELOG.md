@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 {% if context.quality_strict %}- SIGTERM to a running gate lets each step finish its cleanup. Before, the gate also stopped the `docker rm` that a step ran on the way out, so containers such as the PostgreSQL server of the mutation tests stayed. Copy `scripts/gate.py` and `scripts/gate.test.py`.
+{% endif %}{% if context.web %}- `web/scripts/image-smoke.sh` removes its containers and image when it is stopped. Copy the file.
 {% endif %}
 ## [0.46.0] - 2026-12-14
 
