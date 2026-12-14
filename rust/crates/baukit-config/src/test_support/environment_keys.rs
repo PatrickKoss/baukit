@@ -462,3 +462,45 @@ fn walk_section<T: DeserializeOwned>(
 fn text_samples() -> Vec<Json> {
     TEXT_SAMPLES.iter().map(|text| json!(text)).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use config::Value;
+
+    use super::same_value;
+
+    fn table(entries: &[(&str, i64)]) -> Value {
+        entries
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), Value::from(*value)))
+            .collect::<HashMap<_, _>>()
+            .into()
+    }
+
+    fn list(items: &[i64]) -> Value {
+        Value::from(items.to_vec())
+    }
+
+    #[test]
+    fn values_are_the_same_when_every_scalar_has_the_same_text() {
+        for (left, right, same) in [
+            (Value::from(7), Value::from("7"), true),
+            (Value::from(7), Value::from("8"), false),
+            (
+                table(&[("a", 1), ("b", 2)]),
+                table(&[("b", 2), ("a", 1)]),
+                true,
+            ),
+            (table(&[("a", 1)]), table(&[("a", 2)]), false),
+            (table(&[("a", 1)]), table(&[("a", 1), ("b", 2)]), false),
+            (list(&[1, 2]), list(&[1, 2]), true),
+            (list(&[1, 2]), list(&[2, 1]), false),
+            (list(&[1]), list(&[1, 2]), false),
+        ] {
+            assert_eq!(same_value(&left, &right), same, "{left} and {right}");
+            assert_eq!(same_value(&right, &left), same, "{right} and {left}");
+        }
+    }
+}
