@@ -48,18 +48,27 @@ export class NetworkError extends Error {
   }
 }
 
-/** The origin is cooling down after a `Retry-After` or repeated network failures; no request was sent. */
+/** What a cooldown holds back: every call to the origin, or only one method and path on it. */
+export type UnavailableScope = 'origin' | 'route';
+
+/**
+ * The origin or the route is cooling down after a `Retry-After` or repeated network failures; no
+ * request was sent.
+ */
 export class ApiUnavailableError extends Error {
   readonly kind = 'unavailable' as const;
   readonly requestId: string;
-  /** Epoch milliseconds after which the origin may be called again. */
+  /** Epoch milliseconds after which the call may be sent again. */
   readonly retryAt: number;
+  /** Whether other routes of the origin are held too. Show an outage only for `origin`. */
+  readonly scope: UnavailableScope;
 
-  constructor(requestId: string, retryAt: number) {
+  constructor(requestId: string, retryAt: number, scope: UnavailableScope = 'origin') {
     super('API is temporarily unavailable');
     this.name = 'ApiUnavailableError';
     this.requestId = requestId;
     this.retryAt = retryAt;
+    this.scope = scope;
   }
 }
 

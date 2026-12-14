@@ -19,7 +19,7 @@ export {
   type SignInUser,
 } from './sign-in-session.js';
 
-export { IDEMPOTENCY_KEY_HEADER, REQUEST_ID_HEADER } from './headers.js';
+export { IDEMPOTENCY_KEY_HEADER, REQUEST_ID_HEADER, UNAVAILABLE_SCOPE_HEADER } from './headers.js';
 export { OriginCooldown, type CooldownOptions } from './cooldown.js';
 export {
   trackNetworkConnectivity,
@@ -40,6 +40,7 @@ export {
   parseApiErrorEnvelope,
   type ApiErrorEnvelope,
   type JsonValue,
+  type UnavailableScope,
 } from './errors.js';
 
 /** An explicitly selected API environment. */
