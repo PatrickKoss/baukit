@@ -118,6 +118,17 @@ class CiGateTests(unittest.TestCase):
         text = (ROOT / "deploy/platform/validate.sh").read_text()
         self.assertIn('unittest discover -s "$platform_dir/e2e"', text)
 
+    def test_steps_that_run_cargo_tests_count_the_tests_cargo_selects(self):
+        bodies = {
+            name: step_body(name)
+            for name in re.findall(r"^step_(\w+)\(\) \{$", GATE_SCRIPT.read_text(), re.M)
+        }
+        runners = {name: body for name, body in bodies.items() if "cargo test " in body}
+        self.assertTrue(runners)
+        for name, body in runners.items():
+            with self.subTest(step=name):
+                self.assertIn("count cargo-tests ", body)
+
     def test_every_step_function_exists_for_each_listed_step(self):
         functions = set(re.findall(r"^step_(\w+)\(\)", GATE_SCRIPT.read_text(), re.MULTILINE))
         for step in listed_steps():
