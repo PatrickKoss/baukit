@@ -625,7 +625,7 @@ testing retry and failure handling without a real upstream.
 queued status, header, body, or pending responses and records only a call count. It never retains
 request headers, paths, bodies, or credentials. Pass product-authored responses to
 `CredentialProbeConformanceCases`, then use `check_credential_probe_conformance` with a closure that
-builds the product adapter against the supplied loopback origin. Baukit does not need a provider name
+builds the product adapter against the supplied loopback origin with the supplied request timeout. Baukit does not need a provider name
 or a branch for provider-specific scope and response rules. Every case also requires an
 `egress.request` span, so an adapter that calls the provider with a raw `reqwest::Client` instead of
 `baukit_egress::GuardedClient` fails.

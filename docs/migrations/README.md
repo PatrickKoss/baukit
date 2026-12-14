@@ -7,6 +7,8 @@ crates and packages your product uses.
 
 1. Set `with_audiences` if your Clerk or WorkOS token template writes `aud`, and rename a custom `client_id`
    claim in a Clerk template. See [session-token-audience.md](session-token-audience.md).
+2. Take the request timeout as the second argument of the closure you pass to
+   `check_credential_probe_conformance` or `assert_credential_probe_conformance`, and build the adapter with it.
 
 ## Upgrading 0.45 to 0.46
 
