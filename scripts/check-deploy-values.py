@@ -4,15 +4,19 @@
 Usage: scripts/check-deploy-values.py [--external-release] <product root> <baukit-app directory>
 With --external-release, a product without overlays passes, and so does an overlay without a
 HelmRelease. The gate sets the flag for [gitops] released_by = "external".
+Fails as well when the target of a kustomize patch matches no resource, which kustomize ignores.
 Needs kustomize and helm on PATH. The product gate's deploy-values step runs it.
 """
 
 from __future__ import annotations
 
+import json
+import shutil
 import subprocess
 import sys
 import tempfile
 from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -27,7 +31,12 @@ ARGUMENT_COUNT = 3
 EXTERNAL_RELEASE_FLAG = "--external-release"
 SHARED_REDIS_URL_SUFFIX = "__RATE_LIMIT__REDIS_URL"
 USAGE_EXIT = 2
+KUSTOMIZATION_FILES = ("kustomization.yaml", "kustomization.yml", "Kustomization")
 EXTERNAL_RELEASE = "no overlay holds a HelmRelease, another repository holds the release"
+# kustomize applies it to every resource a target selects, so the build fails when there is one.
+PROBE_PATH = "/kind"
+PROBE = json.dumps([{"op": "test", "path": PROBE_PATH, "value": "matched-by-the-probe"}])
+PROBE_FAILURE = f"testing value {PROBE_PATH} failed"
 
 
 class RenderError(Exception):
@@ -168,13 +177,77 @@ def render_release(chart: Path, release: dict) -> list[dict]:
     return documents_of(rendered)
 
 
+def kustomization_file(directory: Path) -> Path | None:
+    files = (directory / name for name in KUSTOMIZATION_FILES)
+    return next((file for file in files if file.is_file()), None)
+
+
+def kustomizations(directory: Path, seen: set[Path]) -> Iterator[Path]:
+    """The kustomization files the build of a directory reads from local directories."""
+    file = kustomization_file(directory)
+    if file is None or file.resolve() in seen:
+        return
+    seen.add(file.resolve())
+    yield file
+    content = yaml.safe_load(file.read_text()) or {}
+    for key in ("resources", "components", "bases"):
+        for entry in content.get(key) or []:
+            yield from kustomizations(directory / entry, seen)
+
+
+def target_matches(overlay: Path, file: Path, index: int) -> bool:
+    """Builds the overlay with the probe in place of one patch, then restores the file."""
+    original = file.read_text()
+    content = yaml.safe_load(original)
+    content["patches"][index] = {"target": content["patches"][index]["target"], "patch": PROBE}
+    file.write_text(yaml.safe_dump(content))
+    try:
+        output_of(["kustomize", "build", str(overlay)])
+    except RenderError as error:
+        if PROBE_FAILURE in str(error):
+            return True
+        raise
+    finally:
+        file.write_text(original)
+    return False
+
+
+def scratch_product(root: Path, directory: Path) -> Path:
+    """A copy of deploy/ that the probe may edit, beside links to the rest of the product."""
+    for entry in root.iterdir():
+        if entry.name == "deploy":
+            shutil.copytree(entry, directory / entry.name, symlinks=True)
+        else:
+            (directory / entry.name).symlink_to(entry)
+    return directory
+
+
+def unmatched_patches(root: Path, overlay: Path) -> list[str]:
+    errors = []
+    with tempfile.TemporaryDirectory() as directory:
+        scratch = scratch_product(root, Path(directory).resolve())
+        copy = scratch / overlay.relative_to(root)
+        for file in kustomizations(copy, set()):
+            if not file.resolve().is_relative_to(scratch):
+                continue
+            patches = (yaml.safe_load(file.read_text()) or {}).get("patches") or []
+            for index, patch in enumerate(patches):
+                if patch.get("target") and not target_matches(copy, file, index):
+                    target = ", ".join(f"{key} {value}" for key, value in patch["target"].items())
+                    errors.append(
+                        f"a patch in {file.resolve().relative_to(scratch)} matches no resource "
+                        f"({target}), so kustomize drops it"
+                    )
+    return errors
+
+
 @dataclass(frozen=True)
 class Findings:
     releases: int
     errors: list[str]
 
 
-def check_overlay(chart: Path, overlay: Path, external_release: bool) -> Findings:
+def check_overlay(root: Path, chart: Path, overlay: Path, external_release: bool) -> Findings:
     try:
         documents = documents_of(output_of(["kustomize", "build", str(overlay)]))
         releases = chart_releases(documents)
@@ -182,7 +255,7 @@ def check_overlay(chart: Path, overlay: Path, external_release: bool) -> Finding
             missing = f"renders no HelmRelease of the {CHART_NAME} chart{other_charts(documents)}"
             return Findings(0, [missing])
         secrets = secret_keys(documents)
-        errors = [
+        errors = unmatched_patches(root, overlay) + [
             f"HelmRelease {release['metadata']['name']}: {error}"
             for release in releases
             for error in missing_shared_redis_url(release, secrets)
@@ -199,7 +272,7 @@ def check(root: Path, chart: Path, external_release: bool) -> Findings:
         return Findings(0, ["deploy/gitops has no overlay with a kustomization.yaml"])
     releases, errors = 0, []
     for overlay in found:
-        findings = check_overlay(chart, overlay, external_release)
+        findings = check_overlay(root, chart, overlay, external_release)
         releases += findings.releases
         errors += [f"{overlay.relative_to(root)}: {error}" for error in findings.errors]
     return Findings(releases, errors)

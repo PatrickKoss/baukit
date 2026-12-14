@@ -16,7 +16,7 @@ components: []
 {% endif %}patches:
   - path: environment.yaml
   - path: release.yaml
-  - target:
+{% if context.web or not context.platform %}  - target:
       group: gateway.networking.k8s.io
       version: v1
       kind: HTTPRoute
@@ -24,7 +24,7 @@ components: []
       - op: replace
         path: /spec/parentRefs/0/name
         value: {{ context.app_name }}-testing
-{% if not context.platform %}  - target:
+{% endif %}{% if not context.platform %}  - target:
       group: gateway.networking.k8s.io
       version: v1
       kind: HTTPRoute

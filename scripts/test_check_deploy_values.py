@@ -277,6 +277,33 @@ class DeployValuesTest(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("HelmRelease demo installs oci://registry.example/umbrella", stderr)
 
+    def test_a_patch_whose_target_matches_no_resource_fails(self) -> None:
+        patches = (
+            "  - target: {kind: HelmRelease, name: demo}\n"
+            '    patch: \'[{"op": "add", "path": "/spec/interval", "value": "5m"}]\'\n'
+            "  - target: {kind: HTTPRoute, name: demo}\n"
+            '    patch: \'[{"op": "add", "path": "/spec/timeout", "value": "5m"}]\'\n'
+        )
+        for place in ("testing", "shared"):
+            with self.subTest(place=place), tempfile.TemporaryDirectory() as directory:
+                root = product(Path(directory))
+                overlay = root / "deploy/gitops/testing/kustomization.yaml"
+                file = root / f"deploy/gitops/{place}/kustomization.yaml"
+                if place == "shared":
+                    overlay.write_text(overlay.read_text() + "components: [../shared]\n")
+                    file.write_text(file.read_text() + "patches:\n")
+                file.write_text(file.read_text() + patches)
+                before = file.read_text()
+                status, stderr = run_main(root)
+                self.assertEqual(file.read_text(), before)
+                self.assertEqual(status, 1)
+                self.assertEqual(stderr.count("deploy values:"), 1)
+                self.assertIn(
+                    f"a patch in deploy/gitops/{place}/kustomization.yaml matches no resource "
+                    "(kind HTTPRoute, name demo)",
+                    stderr,
+                )
+
     def test_duplicate_env_checks_init_containers_and_jobs(self) -> None:
         job = {
             "kind": "Job",
