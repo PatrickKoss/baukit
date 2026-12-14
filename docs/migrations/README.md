@@ -38,8 +38,8 @@ platform operators.
    `pagePassHorizon` of `@baukit/sync-client`.
 9. Set `with_audiences` if your Clerk or WorkOS token template writes `aud`, and rename a custom `client_id`
    claim in a Clerk template. If a Keycloak realm stands in for Clerk or WorkOS, take `aud` out of its tokens
-   before you deploy, or every signed-in request gets a 401. Verify OAuth access tokens with `ClerkOAuthVerifier` or `ClerkMcpVerifier`. See
-   [session-token-audience.md](session-token-audience.md).
+   before you deploy, or every signed-in request gets a 401. Verify OAuth access tokens with
+   `ClerkOAuthVerifier` or `ClerkMcpVerifier`. See [session-token-audience.md](session-token-audience.md).
 10. Check the pool of a backend with browser sessions. At most half of `max_connections` refresh at the same time
     in each process, and one that waits longer than a second answers `503` and keeps the session. Set another
     limit with `BrowserSessionConfig::with_max_concurrent_refreshes`.

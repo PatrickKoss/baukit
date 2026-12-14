@@ -58,8 +58,8 @@ environment.
 
 Do not commit a root key, also not one for tests. gitleaks reports it as `generic-api-key` in `.env.example`,
 compose files and scripts, and the step `secret-scan` fails. The one exception is the constant `LOCAL_ROOT_KEY` in
-the generated `data_keys.rs`. It is public, and the generated code falls back to
-it only as `local`.
+the generated `data_keys.rs`. It is public, and the generated code falls back
+to it only as `local`.
 
 - A stack that runs as `local` needs no root key. Leave the setting out.
 - A stack that runs as `testing` gets a new key when a script starts it:
