@@ -230,7 +230,7 @@ impl EnvironmentKeys {
 ///
 /// The sources show a secret's value, which the configuration redacts.
 struct Loaded {
-    settings: String,
+    settings: Vec<String>,
     sources: Value,
 }
 
@@ -245,7 +245,7 @@ impl Loaded {
     {
         let layers = isolated::<T>(loader, file, variables)?;
         Ok(Self {
-            settings: format!("{:?}", layers.load_unchecked::<T>()?),
+            settings: lines_in_any_order(&layers.load_unchecked::<T>()?),
             sources: layers.merged()?.cache,
         })
     }
@@ -260,6 +260,16 @@ impl Loaded {
         }
         Some(value.to_string())
     }
+}
+
+/// Equal for equal settings, also when a `HashMap` iterates in another order.
+fn lines_in_any_order(settings: &impl fmt::Debug) -> Vec<String> {
+    let mut lines: Vec<String> = format!("{settings:#?}")
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    lines.sort_unstable();
+    lines
 }
 
 fn merge(target: &mut Map<String, Json>, source: Map<String, Json>) {
