@@ -1,5 +1,5 @@
 use baukit_core::clock::Clock;
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use axum::{
     Extension, Json, Router,
@@ -340,6 +340,9 @@ fn not_found() -> ApiError {
     )
 }
 
+/// Retry hint for a 503 while PostgreSQL or its pool cannot serve the request.
+const DATABASE_RETRY_AFTER: Duration = Duration::from_secs(5);
+
 fn api_error(error: DataSubjectError) -> ApiError {
     match error {
         DataSubjectError::Conflict => ApiError::new(
@@ -357,10 +360,38 @@ fn api_error(error: DataSubjectError) -> ApiError {
             codes::EXPORT_EXPIRED,
             "The export part has expired",
         ),
+        DataSubjectError::Unavailable => ApiError::unavailable(DATABASE_RETRY_AFTER).service_wide(),
         _ => ApiError::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             "internal",
             "An internal error occurred",
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::header::RETRY_AFTER;
+    use baukit_http::X_BAUKIT_UNAVAILABLE_SCOPE;
+    use baukit_jobs::StoreError;
+
+    use super::*;
+
+    #[test]
+    fn a_database_outage_asks_the_client_to_retry() {
+        for error in [
+            DataSubjectError::from(sqlx::Error::PoolTimedOut),
+            DataSubjectError::from(StoreError::Database(sqlx::Error::PoolClosed)),
+        ] {
+            let response = api_error(error).into_response();
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(response.headers()[RETRY_AFTER], "5");
+            assert_eq!(response.headers()[X_BAUKIT_UNAVAILABLE_SCOPE], "service");
+        }
+        let refused = DataSubjectError::from(sqlx::Error::RowNotFound);
+        assert_eq!(
+            api_error(refused).into_response().status(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
     }
 }

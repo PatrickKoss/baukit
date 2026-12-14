@@ -7,8 +7,9 @@ spec:
   description: >-
     Every platform policy is ready, so Kyverno also reports on existing objects, ClusterRoles among them.
     Every Kyverno policy in Deny mode rejects its violating manifest with an error that names the policy
-    and admits its compliant one. Each cases/<policy>/ holds deny.yaml, admit.yaml, more
-    deny-*.yaml and admit-*.yaml for a policy with several rules, an optional
+    and no other one, and admits its compliant one. The API server returns the answer of one webhook, so
+    lint/ci-policies/test_admission_case_answers.py checks offline that no second policy rejects it.
+    Each cases/<policy>/ holds deny.yaml, admit.yaml, more deny-*.yaml and admit-*.yaml for a policy with several rules, an optional
     setup.yaml that is created first, an optional file as naming the user the manifests are
     sent as, and an optional file subresource naming the Pod subresource both manifests replace
     (ephemeralcontainers, on a Pod the setup's controller creates, waited for first). Manifests go through server-side dry run, so only setup objects
@@ -102,9 +103,12 @@ spec:
                   if output=$(kubectl "$verb" "$@" --dry-run=server -f "$manifest" 2>&1); then
                     echo "$manifest: violating manifest was admitted"
                     failed=1
-                  elif ! printf '%s\n' "$output" | grep -Fq "Policy $policy failed:"; then
-                    echo "$manifest: rejected, but not by this policy: $output"
-                    failed=1
+                  else
+                    denied_by=$(printf '%s\n' "$output" | grep -o 'Policy [a-z0-9-]* failed:' | sort -u)
+                    if [ "$denied_by" != "Policy $policy failed:" ]; then
+                      echo "$manifest: rejected, but not by this policy alone: $output"
+                      failed=1
+                    fi
                   fi
                 done
                 for manifest in "$dir"admit*.yaml; do

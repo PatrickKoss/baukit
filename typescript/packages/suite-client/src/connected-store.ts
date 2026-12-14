@@ -1,0 +1,204 @@
+import type { SuiteClient, SuiteLink, SuitePeer } from './api.js';
+import { suiteFailure, type SuiteFailure } from './failure.js';
+import type { SuiteNavigationStore } from './navigation.js';
+import type { SuiteSession } from './session.js';
+import { Snapshot } from './snapshot.js';
+
+export type SuiteLinkAction = 'updated' | 'tested' | 'reenabled' | 'replayed' | 'disconnected';
+
+/** What the last operation ended with. Products map `kind` to their own text. */
+export interface SuiteAppsNotice {
+  readonly kind: 'connected' | 'denied' | 'cancelled' | SuiteLinkAction;
+  /** `null` for a connection that a redirect completed. */
+  readonly peerApp: string | null;
+}
+
+export interface SuiteAppsError extends SuiteFailure {
+  /** A good load clears a `load` error. An `action` error stays until the next action. */
+  readonly source: 'load' | 'action';
+}
+
+export interface SuiteConnectedAppsSnapshot {
+  /** The last good list, also after a failed load or action. `null` before the first one. */
+  readonly peers: readonly SuitePeer[] | null;
+  readonly links: readonly SuiteLink[];
+  /** The server has no other apps configured. */
+  readonly standalone: boolean;
+  readonly loading: boolean;
+  /** The app of the running operation. It stays until the list behind it is fresh. */
+  readonly busyPeer: string | null;
+  readonly error: SuiteAppsError | null;
+  readonly notice: SuiteAppsNotice | null;
+}
+
+interface SuiteLists {
+  readonly peers: readonly SuitePeer[];
+  readonly links: readonly SuiteLink[];
+}
+
+interface StoreState extends Omit<SuiteConnectedAppsSnapshot, 'error'> {
+  readonly loadFailure: SuiteFailure | null;
+  readonly actionFailure: SuiteFailure | null;
+}
+
+const INITIAL: StoreState = {
+  peers: null,
+  links: [],
+  standalone: false,
+  loading: false,
+  busyPeer: null,
+  notice: null,
+  loadFailure: null,
+  actionFailure: null,
+};
+
+function snapshotOf({
+  loadFailure,
+  actionFailure,
+  ...state
+}: StoreState): SuiteConnectedAppsSnapshot {
+  if (actionFailure !== null)
+    return { ...state, error: { ...actionFailure, source: 'action' as const } };
+  if (loadFailure !== null) return { ...state, error: { ...loadFailure, source: 'load' as const } };
+  return { ...state, error: null };
+}
+
+async function fetchLists(client: SuiteClient): Promise<SuiteLists> {
+  const [peers, links] = await Promise.allSettled([client.peers(), client.list()]);
+  if (peers.status === 'rejected') throw peers.reason;
+  if (links.status === 'fulfilled') return { peers: peers.value, links: links.value };
+  if (peers.value.length === 0) return { peers: [], links: [] };
+  throw links.reason;
+}
+
+/**
+ * The connected apps of one account. Operations never reject: their failure is in the snapshot.
+ * Only the newest load publishes its list, and an operation makes every earlier load old.
+ */
+export class SuiteConnectedAppsStore {
+  #state = INITIAL;
+  readonly #snapshot = new Snapshot(snapshotOf(INITIAL));
+  #active = true;
+  #newestLoad = 0;
+  #activation = 0;
+  #announcement: SuiteAppsNotice | null = null;
+
+  public constructor(
+    private readonly client: SuiteClient,
+    private readonly session: SuiteSession,
+    private readonly navigation: SuiteNavigationStore,
+  ) {}
+
+  public readonly getSnapshot = this.#snapshot.get;
+  public readonly subscribe = this.#snapshot.subscribe;
+
+  public activate(): void {
+    this.#active = true;
+  }
+
+  /** Drops the results of everything in flight. */
+  public deactivate(): void {
+    this.#active = false;
+    this.#activation += 1;
+    this.#newestLoad += 1;
+    this.#publish({ loading: false, busyPeer: null });
+  }
+
+  public readonly load = async (): Promise<void> => {
+    if (!this.#active) return;
+    this.#newestLoad += 1;
+    const load = this.#newestLoad;
+    this.#publish({ loading: true });
+    try {
+      const { peers, links } = await fetchLists(this.client);
+      if (load !== this.#newestLoad) return;
+      this.#publish({
+        peers,
+        links,
+        standalone: peers.length === 0,
+        loading: false,
+        loadFailure: null,
+      });
+    } catch (error) {
+      if (load !== this.#newestLoad) return;
+      this.#publish({ loading: false, loadFailure: suiteFailure(error) });
+    }
+  };
+
+  /** Connects or reconnects an app. Does nothing while another operation runs. */
+  public readonly connect = (peerApp: string): Promise<void> =>
+    this.#perform(peerApp, async () => {
+      const result = await this.session.connect(peerApp);
+      if (result.type !== 'connected') return { kind: result.type, announce: false };
+      const announce = this.navigation.claimSuiteConnectionAnnouncement(result.requestId);
+      return { kind: 'connected', announce };
+    });
+
+  /** Runs one change of a link. Does nothing while another operation runs. */
+  public readonly run = (
+    peerApp: string,
+    action: SuiteLinkAction,
+    operation: (client: SuiteClient) => Promise<unknown>,
+  ): Promise<void> =>
+    this.#perform(peerApp, async () => {
+      await operation(this.client);
+      return { kind: action, announce: true };
+    });
+
+  /** Takes the one-time token that the linked page put into the settings URL. */
+  public readonly receiveNotice = (token: string): void => {
+    const received = this.navigation.consumeSuiteNotice(token);
+    if (received === null) return;
+    const { connected, errorCode, details } = received.notice;
+    const notice: SuiteAppsNotice | null = connected ? { kind: 'connected', peerApp: null } : null;
+    if (received.announce) this.#announcement = notice;
+    this.#publish({
+      notice,
+      actionFailure:
+        errorCode === null
+          ? null
+          : { code: errorCode, ...(details === undefined ? {} : { details }) },
+    });
+  };
+
+  /** Returns a success that assistive technology has to hear, once. */
+  public readonly takeAnnouncement = (): SuiteAppsNotice | null => {
+    const announcement = this.#announcement;
+    this.#announcement = null;
+    return announcement;
+  };
+
+  public readonly clearError = (): void => {
+    this.#publish({ loadFailure: null, actionFailure: null });
+  };
+
+  async #perform(
+    peerApp: string,
+    work: () => Promise<{
+      readonly kind: SuiteAppsNotice['kind'];
+      readonly announce: boolean;
+    }>,
+  ): Promise<void> {
+    if (!this.#active || this.#state.busyPeer !== null) return;
+    const activation = this.#activation;
+    this.#newestLoad += 1;
+    this.#publish({ busyPeer: peerApp, notice: null, actionFailure: null });
+    try {
+      const { kind, announce } = await work();
+      if (activation !== this.#activation) return;
+      const notice = { kind, peerApp };
+      if (announce) this.#announcement = notice;
+      this.#publish({ notice });
+    } catch (error) {
+      if (activation !== this.#activation) return;
+      this.#publish({ actionFailure: suiteFailure(error) });
+    }
+    await this.load();
+    if (activation === this.#activation) this.#publish({ busyPeer: null });
+  }
+
+  #publish(change: Partial<StoreState>): void {
+    this.#state = { ...this.#state, ...change };
+    this.#snapshot.update(snapshotOf(this.#state));
+  }
+}

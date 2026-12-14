@@ -288,6 +288,47 @@
         }
       },
       "additionalProperties": false
+    },
+    "existingSecretRefs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "optional": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "path": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*$"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "key",
+                "path"
+              ]
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ]
+      }
     }
   },
   "properties": {
@@ -383,7 +424,9 @@
             }
           },
           "if": {
-            "required": ["enabled"],
+            "required": [
+              "enabled"
+            ],
             "properties": {
               "enabled": {
                 "const": true
@@ -391,7 +434,9 @@
             }
           },
           "then": {
-            "required": ["audience"],
+            "required": [
+              "audience"
+            ],
             "properties": {
               "audience": {
                 "pattern": "^\\S+$"
@@ -490,45 +535,7 @@
           ]
         },
         "existingSecretRefs": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "name": {
-                "type": "string",
-                "minLength": 1
-              },
-              "optional": {
-                "type": "boolean"
-              },
-              "items": {
-                "type": "array",
-                "minItems": 1,
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "key": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "path": {
-                      "type": "string",
-                      "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*$"
-                    }
-                  },
-                  "additionalProperties": false,
-                  "required": [
-                    "key",
-                    "path"
-                  ]
-                }
-              }
-            },
-            "additionalProperties": false,
-            "required": [
-              "name"
-            ]
-          }
+          "$ref": "#/$defs/existingSecretRefs"
         }
       },
       "additionalProperties": false
@@ -655,6 +662,9 @@
         "env": {
           "$ref": "#/$defs/envList"
         },
+        "existingSecretRefs": {
+          "$ref": "#/$defs/existingSecretRefs"
+        },
         "volumes": {
           "type": "array",
           "items": {
@@ -776,6 +786,9 @@
         },
         "env": {
           "$ref": "#/$defs/envList"
+        },
+        "existingSecretRefs": {
+          "$ref": "#/$defs/existingSecretRefs"
         },
         "volumes": {
           "type": "array",
@@ -952,6 +965,9 @@
         "env": {
           "$ref": "#/$defs/envList"
         },
+        "existingSecretRefs": {
+          "$ref": "#/$defs/existingSecretRefs"
+        },
         "volumes": {
           "type": "array",
           "items": {
@@ -1004,6 +1020,9 @@
         "env": {
           "$ref": "#/$defs/envList"
         },
+        "existingSecretRefs": {
+          "$ref": "#/$defs/existingSecretRefs"
+        },
         "resources": {
           "$ref": "#/$defs/resources"
         },
@@ -1039,6 +1058,9 @@
         },
         "env": {
           "$ref": "#/$defs/envList"
+        },
+        "existingSecretRefs": {
+          "$ref": "#/$defs/existingSecretRefs"
         },
         "volumes": {
           "type": "array",

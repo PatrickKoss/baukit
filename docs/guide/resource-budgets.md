@@ -49,7 +49,7 @@ export function checkInterval(field: string, seconds: number): void {
 
 The backend returns these stable reason codes, and client checks use the same ones: `text_too_long`, `jsonb_too_large`, `too_many_elements`, `too_many_rows`, `body_too_large`, `batch_too_large`, and `out_of_range`. Products own the copy shown for each code.
 
-`check_text` and `check_json_document` also reject a NUL character, with the code `validation_failed` and the field name as the key in `details`. PostgreSQL cannot store the character, so text that skips the check fails in the database and answers 503.
+`check_text` and `check_json_document` also reject a NUL character, with the code `validation_failed` and the field name as the key in `details`. PostgreSQL cannot store the character, so text that skips the check fails in the database and answers 503. `baukit_http::refuse_nul()` is a layer that refuses the character in the path, the query and every `ApiJson` body before a handler runs.
 
 The OpenAPI document of the backend takes the maximum length of an item name from `limits.json`. After a change to `text.max_characters`, run `scripts/openapi.sh` and `scripts/openapi-client.sh`. A reader of `maxLength` counts the padding of a text too, so the API checks the name as the client sent it, with `check_sent_text`, and then stores it trimmed. Use `check_sent_text` for every request text whose schema has a `maxLength`.
 

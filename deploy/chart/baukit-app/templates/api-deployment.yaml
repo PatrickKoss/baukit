@@ -62,7 +62,7 @@ spec:
             {{- with .Values.api.env }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-          {{- with include "baukit-app.envFrom" . }}
+          {{- with include "baukit-app.envFrom" (dict "root" . "process" "api") }}
           {{- . | nindent 10 }}
           {{- end }}
           {{- if .Values.api.startupProbe.enabled }}

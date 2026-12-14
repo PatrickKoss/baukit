@@ -51,16 +51,24 @@
 {{- toYaml $entries -}}
 {{- end }}
 
-{{/* envFrom references to existing Secrets; never secret values. */}}
+{{/* Existing Secrets one process gets: those of every process, then its own: (dict "root" $ "process" <name>). */}}
+{{- define "baukit-app.existingSecretRefs" -}}
+{{- $section := eq .process "migrate" | ternary "migration" .process -}}
+{{- $refs := concat .root.Values.config.existingSecretRefs (index .root.Values $section).existingSecretRefs -}}
+{{- toYaml $refs -}}
+{{- end }}
+
+{{/* envFrom references to existing Secrets; never secret values: (dict "root" $ "process" <name>). */}}
 {{- define "baukit-app.envFrom" -}}
-{{- if and .Values.config.existingSecretRefs (not (include "baukit-app.secretFiles" .)) -}}
+{{- $refs := include "baukit-app.existingSecretRefs" . | fromYamlArray -}}
+{{- if and $refs (not (include "baukit-app.secretFiles" .root)) -}}
 envFrom:
-{{- range .Values.config.existingSecretRefs }}
+{{- range $refs }}
   {{- if .items }}
-  {{- fail (printf "config.existingSecretRefs entry %s has items, which need config.secretDelivery=files" .name) }}
+  {{- fail (printf "existingSecretRefs entry %s has items, which need config.secretDelivery=files" .name) }}
   {{- end }}
   - secretRef:
-      name: {{ required "config.existingSecretRefs[].name is required" .name }}
+      name: {{ required "existingSecretRefs[].name is required" .name }}
       {{- if hasKey . "optional" }}
       optional: {{ .optional }}
       {{- end }}
@@ -72,9 +80,9 @@ envFrom:
 {{- define "baukit-app.secretSources" -}}
 {{- if include "baukit-app.secretFiles" .root -}}
 {{- $prefix := include "baukit-app.envPrefix" .root -}}
-{{- range .root.Values.config.existingSecretRefs }}
+{{- range include "baukit-app.existingSecretRefs" . | fromYamlArray }}
 - secret:
-    name: {{ required "config.existingSecretRefs[].name is required" .name | quote }}
+    name: {{ required "existingSecretRefs[].name is required" .name | quote }}
     {{- if hasKey . "optional" }}
     optional: {{ .optional }}
     {{- end }}

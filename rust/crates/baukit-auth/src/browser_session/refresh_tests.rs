@@ -680,3 +680,15 @@ async fn a_refresh_limit_must_leave_a_connection() -> TestResult {
     assert!(RefreshLimit::new(None, 1).is_ok());
     Ok(())
 }
+
+#[tokio::test]
+async fn an_expired_session_gets_a_bearer_challenge() -> TestResult {
+    let harness = harness(FakeIdp::default()).await?;
+    let refused = send(&harness.app, request("refresh", None, None)?).await?;
+    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        refused.headers()[axum::http::header::WWW_AUTHENTICATE],
+        "Bearer"
+    );
+    Ok(())
+}

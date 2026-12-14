@@ -206,8 +206,11 @@ impl EnvironmentKeys {
             format!("does not load from its variable{hint} ({error})")
         })?;
         for (path, _) in values {
-            let (from_variable, from_file) = (actual.source(path), expected.source(path));
-            if from_variable.is_none() || from_variable != from_file {
+            let reached = actual
+                .source(path)
+                .zip(expected.source(path))
+                .is_some_and(|(from_variable, from_file)| same_value(from_variable, from_file));
+            if !reached {
                 return Err(format!("{} does not reach it", self.variable(path)));
             }
         }
@@ -250,7 +253,7 @@ impl Loaded {
         })
     }
 
-    fn source(&self, path: &str) -> Option<String> {
+    fn source(&self, path: &str) -> Option<&Value> {
         let mut value = &self.sources;
         for key in path.split('.') {
             let ValueKind::Table(table) = &value.kind else {
@@ -258,7 +261,28 @@ impl Loaded {
             };
             value = table.get(key)?;
         }
-        Some(value.to_string())
+        Some(value)
+    }
+}
+
+/// Equal for the same text of each scalar, because a variable holds `7` as text and a file as a
+/// number. The keys of a table have no order.
+fn same_value(left: &Value, right: &Value) -> bool {
+    match (&left.kind, &right.kind) {
+        (ValueKind::Table(left), ValueKind::Table(right)) => {
+            left.len() == right.len()
+                && left.iter().all(|(key, value)| {
+                    right.get(key).is_some_and(|other| same_value(value, other))
+                })
+        }
+        (ValueKind::Array(left), ValueKind::Array(right)) => {
+            left.len() == right.len()
+                && left
+                    .iter()
+                    .zip(right)
+                    .all(|(left, right)| same_value(left, right))
+        }
+        _ => left.to_string() == right.to_string(),
     }
 }
 

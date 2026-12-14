@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { useAppPreferences } from '../app-shell';
 import { APP_VERSION } from '../app-version';
 import type { LocalePreference } from '../localization/i18n';
+import { titledScreenStyles } from '../screen-styles';
 import { useTheme, type AppTheme } from '../theme';
 import { AnalyticsChoice } from './analytics-choice';
 import { ACCENT_PRESETS } from './accent-presets';
@@ -136,33 +137,32 @@ function AboutSettings(): ReactElement {
 }
 
 function createStyles(theme: AppTheme) {
-  return StyleSheet.create({
-    screen: { flex: 1, backgroundColor: theme.color.background },
-    page: { gap: theme.space.medium, padding: theme.space.large },
-    title: { color: theme.color.text, fontSize: 28, fontWeight: '700' },
-    group: {
-      gap: theme.space.medium,
-      padding: theme.space.medium,
-      borderColor: theme.color.border,
-      borderRadius: theme.radius.card,
-      borderWidth: 1,
-    },
-    groupTitle: { color: theme.color.text, fontSize: 18, fontWeight: '700' },
-    text: { color: theme.color.text },
-    link: { color: theme.color.accentText, paddingVertical: theme.space.small + 4 },
-    preview: {
-      gap: theme.space.small,
-      padding: theme.space.medium,
-      backgroundColor: theme.color.surface,
-      borderRadius: theme.radius.card,
-    },
-    previewTitle: { color: theme.color.accentText, fontWeight: '700' },
-    sample: {
-      borderRadius: theme.radius.button,
-      overflow: 'hidden',
-      padding: theme.space.small,
-    },
-    primarySample: { backgroundColor: theme.color.accent, color: theme.color.onAccent },
-    secondarySample: { backgroundColor: theme.color.secondary, color: theme.color.onSecondary },
-  });
+  return {
+    ...titledScreenStyles(theme),
+    ...StyleSheet.create({
+      group: {
+        gap: theme.space.medium,
+        padding: theme.space.medium,
+        borderColor: theme.color.border,
+        borderRadius: theme.radius.card,
+        borderWidth: 1,
+      },
+      groupTitle: { color: theme.color.text, fontSize: 18, fontWeight: '700' },
+      link: { color: theme.color.accentText, paddingVertical: theme.space.small + 4 },
+      preview: {
+        gap: theme.space.small,
+        padding: theme.space.medium,
+        backgroundColor: theme.color.surface,
+        borderRadius: theme.radius.card,
+      },
+      previewTitle: { color: theme.color.accentText, fontWeight: '700' },
+      sample: {
+        borderRadius: theme.radius.button,
+        overflow: 'hidden',
+        padding: theme.space.small,
+      },
+      primarySample: { backgroundColor: theme.color.accent, color: theme.color.onAccent },
+      secondarySample: { backgroundColor: theme.color.secondary, color: theme.color.onSecondary },
+    }),
+  };
 }

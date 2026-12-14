@@ -33,7 +33,7 @@ use baukit_erasure::{
 {% if context.auth_enabled %}use baukit_http::IdempotencyKeyRule;
 {% endif %}use baukit_http::{
     ApiError, ApiJson, ApiPath, ApiQuery, ErrorBody, ErrorEnvelope, HttpOptions, HttpOptionsError,
-    JsonRejectionCodes,
+    JsonRejectionCodes, refuse_nul,
 };
 {% if context.auth_enabled %}use baukit_openapi::idempotency_key_parameter;
 {% endif %}use baukit_openapi::{ErrorResponseRules, OpenApiMetadata, OperationCondition as When};
@@ -138,6 +138,8 @@ impl<P: ApiPorts> HasAuthState for ApiState<P> {
     finalize_api(routes(state), config, environment)
 }
 
+/// The product routes. `refuse_nul` sits here, inside the rate limiter, so a router merged outside
+/// `routes` adds the layer itself.
 pub fn routes<P: ApiPorts>(state: ApiState<P>) -> Router {
     let protected = Router::new()
         .route("/items", get(list_items::<P>).post(create_item::<P>))
@@ -156,8 +158,11 @@ pub fn routes<P: ApiPorts>(state: ApiState<P>) -> Router {
     let reconciliation = Router::new()
         .route("/me", delete(erase_current_user::<P>))
         .route("/me/erasures/{operationId}", get(erasure_status::<P>));
-    protected.merge(reconciliation).with_state(state)
-{% else %}    protected.with_state(state)
+    protected
+        .merge(reconciliation)
+        .layer(refuse_nul())
+        .with_state(state)
+{% else %}    protected.layer(refuse_nul()).with_state(state)
 {% endif %}}
 
 {% if context.auth_enabled %}/// Records the privacy signal and rejects erased accounts. Every route that serves an account
@@ -755,6 +760,7 @@ fn error_response_rules() -> ErrorResponseRules {
             400,
             "The request body is not valid JSON.",
         )
+        .status(When::Always, 400, "The URL holds a NUL character.")
         .status(
             When::Always,
             413,

@@ -111,3 +111,13 @@ fn a_failure_that_waiting_does_not_repair_is_internal() {
         );
     }
 }
+
+#[test]
+fn an_erased_profile_gets_a_bearer_challenge() {
+    let response = ErasureError::ProfileErased.into_response();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        response.headers()[axum::http::header::WWW_AUTHENTICATE],
+        "Bearer error=\"invalid_token\", error_description=\"profile erased\""
+    );
+}

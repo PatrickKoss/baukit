@@ -1,0 +1,224 @@
+import { useAsyncData } from '@baukit/async/react';
+import {
+  createContext,
+  createElement,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+import {
+  SuiteAuthorizeFlow,
+  type SuiteAuthorizeAuth,
+  type SuiteAuthorizeSnapshot,
+} from './authorize-flow.js';
+import { parseSuiteAuthorizeQuery } from './authorize.js';
+import type {
+  SuiteAppsNotice,
+  SuiteConnectedAppsSnapshot,
+  SuiteConnectedAppsStore,
+} from './connected-store.js';
+import { SuiteLinkedFlow, type SuiteLinkedState } from './linked-flow.js';
+import type { SuiteRuntime } from './runtime.js';
+
+export type { SuiteAuthorizeAuth, SuiteAuthorizeSnapshot } from './authorize-flow.js';
+export type { SuiteLinkedState } from './linked-flow.js';
+
+const SuiteRuntimeContext = createContext<SuiteRuntime | null>(null);
+
+export interface SuiteRuntimeProviderProps {
+  /** Build it in `useMemo` on the signed-in account. A replaced runtime is deactivated. */
+  readonly runtime: SuiteRuntime;
+  readonly children?: ReactNode;
+}
+
+export function SuiteRuntimeProvider({ runtime, children }: SuiteRuntimeProviderProps): ReactNode {
+  useLayoutEffect(() => {
+    runtime.activate();
+    return runtime.deactivate;
+  }, [runtime]);
+  return createElement(SuiteRuntimeContext.Provider, { value: runtime }, children);
+}
+
+export function useSuiteRuntime(): SuiteRuntime {
+  const runtime = useContext(SuiteRuntimeContext);
+  if (runtime === null) throw new Error('SuiteRuntimeProvider is missing.');
+  return runtime;
+}
+
+function useLatest<T>(value: T): RefObject<T> {
+  const latest = useRef(value);
+  useLayoutEffect(() => {
+    latest.current = value;
+  }, [value]);
+  return latest;
+}
+
+export interface ConnectedAppsModel
+  extends
+    SuiteConnectedAppsSnapshot,
+    Pick<SuiteConnectedAppsStore, 'load' | 'connect' | 'run' | 'clearError'> {}
+
+/** Loads the connected apps on mount. The actions never reject: read `error` and `notice`. */
+export function useConnectedApps(
+  options: {
+    /** The token from the URL that `useSuiteLinked` handed over. */
+    readonly noticeToken?: string | undefined;
+    /** Runs once per success, for a screen reader announcement. */
+    readonly onAnnounce?: ((notice: SuiteAppsNotice) => void) | undefined;
+  } = {},
+): ConnectedAppsModel {
+  const { noticeToken, onAnnounce } = options;
+  const { store } = useSuiteRuntime();
+  const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  useAsyncData(store.load);
+  useEffect(() => {
+    if (noticeToken !== undefined) store.receiveNotice(noticeToken);
+  }, [store, noticeToken]);
+  useEffect(() => {
+    if (onAnnounce === undefined) return;
+    const announcement = store.takeAnnouncement();
+    if (announcement !== null) onAnnounce(announcement);
+  }, [store, snapshot.notice, onAnnounce]);
+  const { load, connect, run, clearError } = store;
+  return { ...snapshot, load, connect, run, clearError };
+}
+
+/**
+ * Reloads the connected apps when `subscribe` reports that the user came back, for example from
+ * `AppState` or `visibilitychange`. Wrap `subscribe` in `useCallback`.
+ */
+export function useSuiteRefreshOnResume(subscribe: (onResume: () => void) => () => void): void {
+  const { store } = useSuiteRuntime();
+  useEffect(() => subscribe(() => void store.load()), [store, subscribe]);
+}
+
+export interface SuiteSignInState {
+  /** The product is still restoring its session. Nothing starts before that ends. */
+  readonly restoring: boolean;
+  readonly signedIn: boolean;
+}
+
+export interface SuiteAuthorizeModel extends SuiteAuthorizeSnapshot {
+  /** In the `redirect` state this follows the same URL again, for a user who came back. */
+  readonly approve: () => Promise<void>;
+  /** Does nothing in the `redirect` state. */
+  readonly deny: () => Promise<void>;
+  readonly switchAccount: () => Promise<void>;
+  /** Starts the request over, with a new sign-in when there is no session. */
+  readonly retry: () => void;
+}
+
+function pageIsFramed(runtime: SuiteRuntime): boolean {
+  return runtime.platform === 'web' && globalThis.top !== globalThis.self;
+}
+
+/** Runs the consent page for the query of its URL. The actions never reject: read `state`. */
+export function useSuiteAuthorize(
+  options: SuiteSignInState & {
+    readonly query: string;
+    readonly auth: SuiteAuthorizeAuth;
+  },
+): SuiteAuthorizeModel {
+  const { query, restoring, signedIn } = options;
+  const runtime = useSuiteRuntime();
+  const auth = useLatest(options.auth);
+  const [attempt, setAttempt] = useState(0);
+  const [switching, setSwitching] = useState<{
+    readonly flow: SuiteAuthorizeFlow;
+    readonly runtime: SuiteRuntime;
+  }>();
+
+  const { flow: nextFlow } = useMemo(
+    () => ({
+      attempt,
+      flow: new SuiteAuthorizeFlow({
+        runtime,
+        input: parseSuiteAuthorizeQuery(new URLSearchParams(query)),
+        framed: pageIsFramed(runtime),
+        signedIn,
+        auth: {
+          signIn: (returnPath) => auth.current.signIn(returnPath),
+          signOut: (returnPath) => auth.current.signOut(returnPath),
+          displayName: () => auth.current.displayName(),
+        },
+      }),
+    }),
+    [runtime, query, signedIn, auth, attempt],
+  );
+  const switched = signedIn && switching?.runtime !== runtime;
+  if (switched && switching !== undefined) {
+    setSwitching(undefined);
+  }
+  const flow = switching === undefined || switched ? nextFlow : switching.flow;
+
+  useEffect(() => (restoring ? undefined : flow.start()), [flow, restoring]);
+  const snapshot = useSyncExternalStore(flow.subscribe, flow.getSnapshot, flow.getSnapshot);
+
+  return {
+    ...snapshot,
+    approve: flow.approve,
+    deny: flow.deny,
+    switchAccount: () => {
+      setSwitching({ flow, runtime });
+      return flow.switchAccount();
+    },
+    retry: () => {
+      flow.allowLogin();
+      setSwitching(undefined);
+      setAttempt((previous) => previous + 1);
+    },
+  };
+}
+
+export interface SuiteLinkedModel {
+  readonly state: SuiteLinkedState;
+  /** Starts the sign-in again after it failed. */
+  readonly retry: () => void;
+}
+
+/** Completes the link of the callback URL, which it reads once and removes from the history. */
+export function useSuiteLinked(
+  options: SuiteSignInState & {
+    /** `location.href` on web, `suiteLinkedUrl` with the route parameters on native. */
+    readonly url: string;
+    readonly auth: Pick<SuiteAuthorizeAuth, 'signIn'>;
+    /** Opens the connected apps. Pass the token on to `useConnectedApps`. */
+    readonly onConnectedApps: (noticeToken: string | undefined) => void;
+  },
+): SuiteLinkedModel {
+  const { restoring, signedIn } = options;
+  const runtime = useSuiteRuntime();
+  const [url] = useState(options.url);
+  const latest = useLatest(options);
+  const [attempt, setAttempt] = useState(0);
+  const { flow } = useMemo(
+    () => ({
+      attempt,
+      flow: new SuiteLinkedFlow({
+        runtime,
+        url,
+        signedIn,
+        auth: { signIn: (returnPath) => latest.current.auth.signIn(returnPath) },
+        onConnectedApps: (noticeToken) => {
+          latest.current.onConnectedApps(noticeToken);
+        },
+      }),
+    }),
+    [runtime, url, signedIn, latest, attempt],
+  );
+  useEffect(() => flow.start(restoring), [flow, restoring]);
+  const { state } = useSyncExternalStore(flow.subscribe, flow.getSnapshot, flow.getSnapshot);
+  return {
+    state,
+    retry: () => {
+      flow.allowLogin();
+      setAttempt((previous) => previous + 1);
+    },
+  };
+}

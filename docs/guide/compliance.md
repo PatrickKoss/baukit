@@ -59,7 +59,8 @@ record of processing for a reviewer to judge.
 
 `[egress.<name>]` lists every outbound destination with its recipient, role (`subprocessor`,
 `own-infrastructure` or `third-party`), purpose, location and the data categories it receives.
-`callers` names the processes that open the connection, any of `api`, `worker` and `migration-job`:
+`callers` names the processes that open the connection, any of `api`, `worker` and `migration-job`, or
+`outside-chart` for a process that your chart does not deploy:
 
 ```toml
 [egress.bookkeeping]
@@ -92,8 +93,10 @@ fails when:
   `mobile/app.config.ts` does not pass it to Expo;
 - `[store].accessed_apis` names a category or reason code Apple does not define;
 - a mobile app with an `account-management` purpose has no `https://` `account_deletion_url`, or one on a
-  reserved name such as `example.com`, `localhost` or an IP address. The generated value is a note
-  until `[release] live = true`.
+  reserved name such as `example.com`, `localhost` or an IP address. The generated values are notes
+  until `[release] live = true`;
+- `baukit.toml` sets `[release] live = true` and `account_deletion_url.production` is empty or equals
+  `account_deletion_url.testing`. Before that it is a note.
 
 [Store readiness](store-readiness.md) covers the rest of an app store submission.
 

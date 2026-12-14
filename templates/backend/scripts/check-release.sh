@@ -4,6 +4,7 @@
 # Usage: scripts/check-release.sh [--overlay NAME] [--between-releases]
 # BAUKIT_ROOT names a Baukit checkout you reviewed. Without it the script keeps one per version in the
 # user cache, and runs it only when its commit is the one that published the crates in backend/Cargo.lock.
+# BAUKIT_REGISTRY_ADDRESS=HOST=ADDRESS looks up the images of HOST at another address, such as a tunnel.
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -39,4 +40,5 @@ export BAUKIT_TOOLS_DIR
 "$BAUKIT_ROOT/scripts/install-deploy-tools.sh" --only helm,kustomize >&2
 PATH="$BAUKIT_TOOLS_DIR/bin:$PATH" cargo run --quiet --locked \
   --manifest-path "$BAUKIT_ROOT/cli/Cargo.toml" --bin baukit -- \
-  release check --root "$repo_root" --baukit-root "$BAUKIT_ROOT" "$@"
+  release check --root "$repo_root" --baukit-root "$BAUKIT_ROOT" \
+  ${BAUKIT_REGISTRY_ADDRESS:+--registry-address "$BAUKIT_REGISTRY_ADDRESS"} "$@"

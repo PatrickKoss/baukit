@@ -2,8 +2,14 @@
 
 ## Meaning
 
-`falcosecurity_scap_n_drops_total` rose on a Falco pod for 10 minutes. The kernel ring buffer filled
-up before Falco read it, so the kernel threw syscall events away.
+A Falco pod lost more than 0.1 percent of its kernel events within 10 minutes. The kernel ring buffer
+filled up before Falco read it, so the kernel threw syscall events away.
+
+At an even event rate, 0.1 percent of 10 minutes is a gap of 0.6 seconds. One host under a heavy build
+lost 4 events while it saw about 180,000 per second, far below the limit. Buffers that were too small for such builds
+lost 3.3 percent. A flood that overflows the buffers raises lost and seen events together, so it crosses
+the limit even when it lasts seconds. A shorter gap on a busy node stays below it, and the panel "Kernel
+event drop rate" shows it.
 
 ## Impact
 
@@ -13,8 +19,9 @@ Rules never see the dropped events. An attacker who floods syscalls can hide act
 
 The alert's own signal first:
 
-```promql triage id=drops-by-pod expect="> 0"
+```promql triage id=drops-by-pod expect="> 0.001"
 sum by (namespace, pod) (increase(falcosecurity_scap_n_drops_total[<window>]))
+  / sum by (namespace, pod) (increase(falcosecurity_scap_n_evts_total[<window>]))
 ```
 
 ```promql

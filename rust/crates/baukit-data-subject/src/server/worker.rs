@@ -156,6 +156,17 @@ where
         mut operation: OperationResource,
         subjects: &[LocalSubject],
     ) -> Result<Option<Timestamp>, DataSubjectError> {
+        let authentication_subjects: Vec<&str> = subjects
+            .iter()
+            .filter_map(|subject| subject.authentication_subject.as_deref())
+            .collect();
+        self.store
+            .config
+            .erasure
+            .store()
+            .lock_subjects(transaction, &authentication_subjects)
+            .await
+            .map_err(|_| DataSubjectError::Database)?;
         let mut fenced = HashSet::new();
         let mut waiting = false;
         for subject in subjects {

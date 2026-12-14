@@ -6,7 +6,7 @@ use axum::{
     extract::{ConnectInfo, FromRequestParts, State},
     http::{
         HeaderMap, HeaderName, HeaderValue, StatusCode,
-        header::{CACHE_CONTROL, ORIGIN, SET_COOKIE},
+        header::{CACHE_CONTROL, ORIGIN, SET_COOKIE, WWW_AUTHENTICATE},
         request::Parts,
     },
     middleware,
@@ -498,11 +498,15 @@ impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Cloc
     }
 
     fn expired(&self) -> Response {
-        self.with_cleared_cookie(problem(
-            StatusCode::UNAUTHORIZED,
-            "session_expired",
-            "The browser session has expired.",
-        ))
+        self.with_cleared_cookie(
+            ApiError::new(
+                StatusCode::UNAUTHORIZED,
+                "session_expired",
+                "The browser session has expired.",
+            )
+            .with_header(WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"))
+            .into_response(),
+        )
     }
 
     fn with_cleared_cookie(&self, mut response: Response) -> Response {

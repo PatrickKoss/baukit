@@ -40,6 +40,10 @@ Every step of `scripts/ci-gate.sh` reports what it checked through `count` or `c
 `scripts/gate-count.sh`, and fails when it checked nothing. [Step counts](guide/quality-gates.md#step-counts)
 describes the rule. It is the same for this repository and for products.
 
+The step `template-duplicates` renders products with web and mobile apps and fails when jscpd finds a clone in
+one. A product's `ts-duplicates` step would report that clone at the next bump, so move the shared template
+code into one file.
+
 The step `test-inventory` maps each test file to its step through `scripts/test-inventory.toml`. A new test
 folder needs an entry there, and so does a template test that the fixture gate or a CLI test runs.
 `sh scripts/ci-gate.sh --step test-inventory` names the orphans.

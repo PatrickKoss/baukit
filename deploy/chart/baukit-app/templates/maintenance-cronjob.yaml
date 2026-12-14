@@ -52,7 +52,7 @@ spec:
                 {{- with .Values.maintenance.env }}
                 {{- toYaml . | nindent 16 }}
                 {{- end }}
-              {{- with include "baukit-app.envFrom" . }}
+              {{- with include "baukit-app.envFrom" (dict "root" . "process" "maintenance") }}
               {{- . | nindent 14 }}
               {{- end }}
               resources:

@@ -31,7 +31,10 @@ pub fn purges(pool: &PgPool) -> Purges {
             SYNCED_TABLES,
             TOMBSTONE_RETENTION,
         ))
-{% if context.auth_enabled or context.worker %}        .with_all(baukit_jobs::PostgresJobStore::new(pool.clone()).purges())
+{% if context.auth_enabled or context.worker %}        .with_all(
+            baukit_jobs::PostgresJobStore::new(pool.clone())
+                .purges(baukit_jobs::FINISHED_JOB_RETENTION),
+        )
 {% endif %}{% if context.auth_enabled %}        .with_all(baukit_audit::purges(
             baukit_audit::PostgresAuditLog::new(pool.clone()),
             baukit_audit::RetentionPolicy::default(),

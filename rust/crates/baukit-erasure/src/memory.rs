@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::hash::{
     ErasureHashKeys, KEY_DOMAIN, KeyedHash, SUBJECT_DOMAIN, active_hash, every_hash, lock_id,
-    on_request,
+    on_request, subject_lock_ids,
 };
 use crate::kernel::{FenceRow, fence_rejects};
 use crate::port::{ErasureAudit, ErasureStore, KeyReceipt, SagaStep};
@@ -425,8 +425,7 @@ impl<C: Clock> MemoryErasureStore<C> {
         rows
     }
 
-    async fn lock(&self, work: &mut MemoryUnitOfWork, domain: &[u8], value: &str) {
-        let id = lock_id(domain, value);
+    async fn lock(&self, work: &mut MemoryUnitOfWork, id: i64) {
         if work.held.contains(&id) {
             return;
         }
@@ -515,7 +514,7 @@ impl<C: Clock> ErasureStore for MemoryErasureStore<C> {
     }
 
     async fn lock_key(&self, work: &mut MemoryUnitOfWork, key: &str) -> Result<(), ErasureError> {
-        self.lock(work, KEY_DOMAIN, key).await;
+        self.lock(work, lock_id(KEY_DOMAIN, key)).await;
         Ok(())
     }
 
@@ -536,13 +535,42 @@ impl<C: Clock> ErasureStore for MemoryErasureStore<C> {
         self.receipt(&self.committed(), subject, key)
     }
 
+    async fn lock_subjects(
+        &self,
+        work: &mut MemoryUnitOfWork,
+        subjects: &[&str],
+    ) -> Result<(), ErasureError> {
+        for id in subject_lock_ids(subjects) {
+            self.lock(work, id).await;
+        }
+        Ok(())
+    }
+
+    async fn fence_subject(
+        &self,
+        work: &mut MemoryUnitOfWork,
+        subject: &str,
+    ) -> Result<(), ErasureError> {
+        let keys = self.opened_keys()?;
+        let KeyedHash { version, bytes } = active_hash(&keys, SUBJECT_DOMAIN, subject)?;
+        work.writes.push(Write::Fence {
+            subject_hash: bytes,
+            replaces: every_hash(&keys, SUBJECT_DOMAIN, subject),
+            fence: Fence {
+                key_version: version,
+                erased_at: self.clock.now(),
+            },
+        });
+        Ok(())
+    }
+
     async fn guard(
         &self,
         work: &mut MemoryUnitOfWork,
         subject: &str,
         authenticated_at: Option<Timestamp>,
     ) -> Result<(), ErasureError> {
-        self.lock(work, SUBJECT_DOMAIN, subject).await;
+        self.lock(work, lock_id(SUBJECT_DOMAIN, subject)).await;
         if self.fenced(&self.view(work), subject, authenticated_at)? {
             Err(ErasureError::ProfileErased)
         } else {
@@ -569,22 +597,14 @@ impl<C: Clock> ErasureStore for MemoryErasureStore<C> {
         let KeyedHash { version, bytes } = active_hash(&keys, SUBJECT_DOMAIN, subject)?;
         work.writes.push(Write::Insert(Operation {
             id: outcome.operation_id,
-            subject_hash: bytes.clone(),
+            subject_hash: bytes,
             key_hash: active_hash(&keys, KEY_DOMAIN, key)?.bytes,
             key_version: version,
             state: ErasureState::Pending,
             response: serde_json::to_value(outcome)?,
             completed_at: None,
         }));
-        work.writes.push(Write::Fence {
-            subject_hash: bytes,
-            replaces: every_hash(&keys, SUBJECT_DOMAIN, subject),
-            fence: Fence {
-                key_version: version,
-                erased_at: self.clock.now(),
-            },
-        });
-        Ok(())
+        self.fence_subject(work, subject).await
     }
 
     async fn complete(

@@ -333,7 +333,7 @@ data = ["user-id", "credential"]
 callers = ["api"]
 {% endif %}{% endif %}{% if context.mobile %}
 [store]
-account_deletion_url = "{% if context.auth_enabled %}{% if context.web %}https://example.com/?page=delete-profile (replace example.com with the web app origin){% elif context.pwa %}https://example.com/delete-profile (replace example.com with the PWA origin){% else %}https://example.com/account/delete (replace with a page that deletes an account without the app){% endif %}{% endif %}"
+account_deletion_url = {% if not context.auth_enabled %}{ testing = "", production = "" }{% elif context.web %}{ testing = "https://testing.example.com/?page=delete-profile (replace testing.example.com with the web app origin of testing)", production = "https://example.com/?page=delete-profile (replace example.com with the web app origin of production)" }{% elif context.pwa %}{ testing = "https://testing.example.com/delete-profile (replace testing.example.com with the PWA origin of testing)", production = "https://example.com/delete-profile (replace example.com with the PWA origin of production)" }{% else %}{ testing = "", production = "https://example.com/account/delete (replace with a page that deletes an account without the app)" }{% endif %}
 tracking = false
 accessed_apis = [
   { category = "NSPrivacyAccessedAPICategoryUserDefaults", reasons = ["CA92.1"] },

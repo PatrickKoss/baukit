@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, error::Error as StdError, fmt, time::Duration};
+use std::{collections::BTreeMap, error::Error as StdError, fmt, panic::Location, time::Duration};
 
 use axum::{
     Json,
@@ -58,6 +58,14 @@ pub struct ApiError {
     details: BTreeMap<String, Value>,
     headers: Option<Box<HeaderMap>>,
     cause: Option<Box<dyn StdError + Send + Sync>>,
+    outage: Option<Outage>,
+}
+
+/// What the log line of a `503 unavailable` says. It holds nothing of the request.
+#[derive(Clone, Copy)]
+struct Outage {
+    caller: &'static Location<'static>,
+    retry_after_seconds: u64,
 }
 
 impl ApiError {
@@ -82,6 +90,7 @@ impl ApiError {
             details: BTreeMap::new(),
             headers: None,
             cause: None,
+            outage: None,
         }
     }
 
@@ -222,7 +231,23 @@ impl ApiError {
     ///
     /// Clients hold back only the route that answered. When the cause hits every route, add
     /// [`Self::service_wide`].
+    ///
+    /// The response writes one log line at `warn` with the source location of the caller. Log the
+    /// cause where it is known, because this error does not carry it.
+    #[track_caller]
+    #[must_use]
     pub fn unavailable(retry_after: Duration) -> Self {
+        let mut error = Self::shed(retry_after);
+        error.outage = Some(Outage {
+            caller: Location::caller(),
+            retry_after_seconds: retry_after_seconds(retry_after),
+        });
+        error
+    }
+
+    /// The answer of [`Self::unavailable`] without its log line, for load that sheds requests by
+    /// the thousand and counts them in a metric.
+    pub(crate) fn shed(retry_after: Duration) -> Self {
         Self::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "unavailable",
@@ -416,6 +441,13 @@ impl IntoResponse for ApiError {
         let request_id = current_request_id();
         if let Some(cause) = self.cause.as_deref() {
             tracing::error!(error = %CauseChain(cause), "request failed with an internal error");
+        }
+        if let Some(outage) = self.outage {
+            tracing::warn!(
+                caller = %outage.caller,
+                retry_after_s = outage.retry_after_seconds,
+                "request answered as unavailable"
+            );
         }
 
         let envelope = ErrorEnvelope {

@@ -138,6 +138,25 @@ def shared_redis_product(root: Path, environment: str) -> Path:
     return root
 
 
+def use_chart_ref(root: Path, url: str = "oci://registry.example/charts/baukit-app") -> Path:
+    base = root / "deploy/gitops/base"
+    release = base / "helmrelease.yaml"
+    release.write_text(
+        release.read_text().replace(
+            "  chart:\n    spec:\n      chart: ./deploy/chart/baukit-app\n",
+            "  chartRef: {kind: OCIRepository, name: source}\n",
+        )
+    )
+    write(
+        base / "source.yaml",
+        "apiVersion: source.toolkit.fluxcd.io/v1\nkind: OCIRepository\n"
+        f"metadata: {{name: source}}\nspec: {{url: '{url}', ref: {{tag: 1.0.0}}}}\n",
+    )
+    kustomization = base / "kustomization.yaml"
+    kustomization.write_text(kustomization.read_text() + "  - source.yaml\n")
+    return root
+
+
 def run_main(root: Path, *flags: str) -> tuple[int, str]:
     stderr = io.StringIO()
     with contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(io.StringIO()):
@@ -188,6 +207,20 @@ class DeployValuesTest(unittest.TestCase):
             "deploy/gitops/testing: HelmRelease demo: backing.redis.mode is shared", stderr
         )
         self.assertIn("['demo-app', 'demo-testing-extra']", stderr)
+
+    def test_shared_redis_url_may_come_from_a_secret_of_the_api_alone(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = shared_redis_product(Path(directory), SHARED_REDIS_ENVIRONMENT)
+            write(
+                root / "deploy/gitops/backing/redis-shared/kustomization.yaml",
+                REDIS_SHARED_COMPONENT.replace(
+                    "path: /spec/values/config/existingSecretRefs/-\n"
+                    "        value:\n          name",
+                    "path: /spec/values/api\n        value:\n"
+                    "          existingSecretRefs:\n            - name",
+                ),
+            )
+            self.assertEqual(run_main(root), (0, ""))
 
     def test_shared_redis_url_may_come_from_a_mapped_key(self) -> None:
         for key, status in (("url", 0), ("other", 1)):
@@ -240,6 +273,50 @@ class DeployValuesTest(unittest.TestCase):
             status, stderr = run_main(root, "--external-release")
         self.assertEqual(status, 1)
         self.assertIn("deploy/gitops/testing: helm lint failed", stderr)
+
+    def test_a_release_with_a_chart_ref_is_rendered(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = use_chart_ref(product(Path(directory)))
+            self.assertEqual(run_main(root, "--external-release"), (0, ""))
+            environment = root / "deploy/gitops/testing/environment.yaml"
+            environment.write_text(ENVIRONMENT + "      unknownKey: true\n")
+            status, stderr = run_main(root, "--external-release")
+        self.assertEqual(status, 1)
+        self.assertIn("deploy/gitops/testing: helm lint failed", stderr)
+
+    def test_a_release_of_another_chart_fails_also_with_an_external_release(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = use_chart_ref(product(Path(directory)), "oci://registry.example/umbrella")
+            status, stderr = run_main(root, "--external-release")
+        self.assertEqual(status, 1)
+        self.assertIn("HelmRelease demo installs oci://registry.example/umbrella", stderr)
+
+    def test_a_patch_whose_target_matches_no_resource_fails(self) -> None:
+        patches = (
+            "  - target: {kind: HelmRelease, name: demo}\n"
+            '    patch: \'[{"op": "add", "path": "/spec/interval", "value": "5m"}]\'\n'
+            "  - target: {kind: HTTPRoute, name: demo}\n"
+            '    patch: \'[{"op": "add", "path": "/spec/timeout", "value": "5m"}]\'\n'
+        )
+        for place in ("testing", "shared"):
+            with self.subTest(place=place), tempfile.TemporaryDirectory() as directory:
+                root = product(Path(directory))
+                overlay = root / "deploy/gitops/testing/kustomization.yaml"
+                file = root / f"deploy/gitops/{place}/kustomization.yaml"
+                if place == "shared":
+                    overlay.write_text(overlay.read_text() + "components: [../shared]\n")
+                    file.write_text(file.read_text() + "patches:\n")
+                file.write_text(file.read_text() + patches)
+                before = file.read_text()
+                status, stderr = run_main(root)
+                self.assertEqual(file.read_text(), before)
+                self.assertEqual(status, 1)
+                self.assertEqual(stderr.count("deploy values:"), 1)
+                self.assertIn(
+                    f"a patch in deploy/gitops/{place}/kustomization.yaml matches no resource "
+                    "(kind HTTPRoute, name demo)",
+                    stderr,
+                )
 
     def test_duplicate_env_checks_init_containers_and_jobs(self) -> None:
         job = {

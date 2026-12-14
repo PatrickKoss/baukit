@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Breaking: `SuiteStoreError::Unavailable` is new. When PostgreSQL is down, has no free connection or refuses writes after a failover, the suite routes answer `503 suite_unavailable` with `Retry-After: 5` and `x-baukit-unavailable-scope: service`. They answered `500 internal_server_error` before. A statement timeout and a rate limiter that fails answer the same 503 without the scope header, and the job error of these failures is `suite_unavailable` instead of `internal_error`.
+- The OpenAPI document lists the 503 on every suite route.
+- `PlatformReceiver` sends `Retry-After: 5` with `503 platform_unavailable`.
+- `PostgresSuiteErasure` passes `ProductErasure::further_subjects` of the wrapped product on.
+
 ## [0.47.1] - 2026-12-14
 
 ## [0.47.0] - 2026-12-14

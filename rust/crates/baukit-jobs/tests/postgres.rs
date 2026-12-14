@@ -480,8 +480,8 @@ async fn the_maintenance_purge_keeps_failed_running_and_recent_jobs() -> Result<
 {
     let (fixture, pool, store) = fixture().await?;
     let now = Timestamp::now();
-    let old = now - SignedDuration::from_hours(24 * 31);
-    let recent = now - SignedDuration::from_hours(24 * 29);
+    let old = now - SignedDuration::from_hours(24 * 8);
+    let recent = now - SignedDuration::from_hours(24 * 6);
     let succeeded = terminal_job(&store, &pool, "purge.succeeded", "succeeded", old).await?;
     let cancelled = terminal_job(&store, &pool, "purge.cancelled", "cancelled", old).await?;
     let failed = terminal_job(&store, &pool, "purge.failed", "failed", old).await?;
@@ -496,7 +496,7 @@ async fn the_maintenance_purge_keeps_failed_running_and_recent_jobs() -> Result<
         .await?
         .ok_or("the running job was not claimed")?;
 
-    let purges = store.purges();
+    let purges = store.purges(SignedDuration::from_hours(24 * 7));
     let purge = purges.as_slice().first().ok_or("job_outbox has no purge")?;
     let batch = purge.batch(now).await.map_err(|error| error.to_string())?;
 

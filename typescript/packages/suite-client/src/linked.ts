@@ -1,5 +1,5 @@
 import { ignoreFailure } from '@baukit/async';
-import { suiteErrorCode } from './api.js';
+import { suiteFailure } from './failure.js';
 import type { SuiteSession } from './session.js';
 import type { SuiteNavigationStore } from './navigation.js';
 export type LinkedState =
@@ -48,9 +48,10 @@ export class SuiteLinkedMachine {
           : {}),
       };
     } catch (error) {
+      const { code, details } = suiteFailure(error);
       this.#state = {
         type: 'connected_apps',
-        noticeToken: this.options.navigation.createSuiteErrorNotice(suiteErrorCode(error)),
+        noticeToken: this.options.navigation.createSuiteErrorNotice(code, details),
       };
     }
     return this.#state;

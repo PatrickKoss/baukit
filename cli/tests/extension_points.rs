@@ -50,12 +50,6 @@ fn replace_in_manifest(root: &Path, from: &str, to: &str) -> Result<()> {
     Ok(fs::write(path, manifest.replacen(from, to, 1))?)
 }
 
-fn append_to_manifest(root: &Path, text: &str) -> Result<()> {
-    let path = root.join("baukit.toml");
-    let manifest = fs::read_to_string(&path)?;
-    Ok(fs::write(path, format!("{manifest}\n{text}"))?)
-}
-
 fn fake_tools(directory: &Path, names: &[&str], body: &str) -> Result<String> {
     fs::create_dir(directory)?;
     for name in names {
@@ -252,8 +246,9 @@ fn setup_writes_the_cache_prefix_from_the_manifest_or_the_environment() -> Resul
     )?;
     assert_eq!(run_setup(&root, None)?, "");
 
-    append_to_manifest(
+    replace_in_manifest(
         &root,
+        "[backend.image]\n",
         "[backend.image]\ntarget_cache_prefix = \"extended\"\n",
     )?;
     let path = fake_tools(

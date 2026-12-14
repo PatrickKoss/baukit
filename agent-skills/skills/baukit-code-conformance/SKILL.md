@@ -75,6 +75,10 @@ count drops, lower the max (see "Lowering the budget").
 - `rust-sql-unscoped-by-id`: a function that takes no owner and filters by `WHERE id = $1` alone. Add the
   owner: `WHERE owner_id = $1 AND id = $2`, and add a test where a second principal gets 404. A table
   without an owner goes into `[patterns.global-tables]` of `baukit-check.toml` with the reason.
+- `rust-sql-limited-lock-in-subquery`: `IN (SELECT id ... LIMIT $1 FOR UPDATE SKIP LOCKED)` in an `UPDATE` or
+  `DELETE`. PostgreSQL may run the subquery once per row and change more rows than the limit. Write
+  `WITH batch AS MATERIALIZED (SELECT id ... LIMIT $1 FOR UPDATE SKIP LOCKED) DELETE FROM notes WHERE id IN
+  (SELECT id FROM batch)`.
 - `rust-dyn-port`: `Arc<dyn Port>`, `Box<dyn Port>` or `&dyn Port` in a field, parameter, return type
   or alias. Make the consumer generic over `P: Port`. If config picks the adapter at runtime, write an enum
   that implements the port by matching (`ProviderVerifier` in baukit-auth, `SharedRateLimitStore` in

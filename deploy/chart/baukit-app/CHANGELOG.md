@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- The README shows how to turn `canary.enabled` on for a running release without the 404 gap, and says that a patch on the chart's HTTPRoute matches nothing after that.
+- `api`, `worker`, `migration`, `maintenance` and `seed` have their own `existingSecretRefs`, for a Secret that only that process may read. `config.existingSecretRefs` still goes to all of them.
+
 ## [0.47.1] - 2026-12-14
 
 ## [0.47.0] - 2026-12-14

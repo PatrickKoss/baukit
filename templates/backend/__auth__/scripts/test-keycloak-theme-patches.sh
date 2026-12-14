@@ -25,11 +25,20 @@ compose() {
 
 cleanup() {
   if [ -n "$theme_project" ]; then
-    compose down --volumes --remove-orphans >/dev/null
+    compose down --volumes --remove-orphans >/dev/null || return
     theme_project=
   fi
 }
-trap 'cleanup; rm -f "$theme_compose"' EXIT
+finish() {
+  status=$?
+  if ! cleanup; then
+    echo "Keycloak theme test: the compose project $theme_project was not removed" >&2
+    [ "$status" -ne 0 ] || status=1
+  fi
+  rm -f "$theme_compose"
+  exit "$status"
+}
+trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 

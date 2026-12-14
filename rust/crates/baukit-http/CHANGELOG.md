@@ -4,6 +4,9 @@ All notable changes to `baukit-http` are documented here.
 
 ## [Unreleased]
 
+- A response from `ApiError::unavailable` logs `request answered as unavailable` at `warn`, with the source location of the caller and the retry delay. Before, such a 503 left no log line. Shed requests stay at `debug` and in their metric.
+- `refuse_nul()` is a layer that answers `400 validation_failed` when the path, the query or the JSON body of `ApiJson` holds a NUL character. PostgreSQL cannot store it, so such a request failed in the database. The layer never reads a body itself. A route that accepts the character in its body adds `Extension(NulInJson::Allowed)`.
+
 ## [0.47.1] - 2026-12-14
 
 ## [0.47.0] - 2026-12-14

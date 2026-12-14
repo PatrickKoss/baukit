@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+- `baukit check maintenance` compares the columns of a table with the crate's migration, so a product's own `oauth_states` or `data_subject_export_parts` needs no entry. Remove entries under `[maintenance.unpurged-tables]` that the check now reports as unneeded.
+- `baukit check maintenance` finds `purges()` on a job store that a function in another file builds.
+- `baukit check maintenance` fails when values under `deploy/` set `maintenance.enabled: true` and the API image does not hold `/app/purge`, or the program `maintenance.command` names.
+- A new backend without a worker builds `purge` into its API image. Its `baukit.toml` had no `[backend.image]`, so the maintenance `CronJob` failed on every run.
+- Breaking: `baukit check patterns` has the new rule `rust-sql-limited-lock-in-subquery`. It fails for an `UPDATE` or `DELETE` with `IN (SELECT ... LIMIT ... FOR UPDATE)`, in Rust strings and `.sql` files. PostgreSQL may run that `SELECT` once per row and change more rows than the limit. Select the batch in `WITH batch AS MATERIALIZED (...)` and filter by `IN (SELECT id FROM batch)`.
+- `baukit doctor` follows an MCP router that you pass straight to a helper, as in `limited(platform, mcp_router(config).await?)`, and a helper that lists its routers in an array and merges each one. It reported a missing router merge for both.
+- `baukit release check --registry-address HOST=ADDRESS` looks up the images of a registry at another address, for example when a tunnel publishes it on another port. TLS and the digests are checked as before.
+- Breaking: `[store].account_deletion_url` in `data-inventory.toml` is a table with `testing` and `production`, and a plain string no longer loads. The Play Data safety answers carry the production link. With `[release] live = true` `baukit check data-inventory` fails when the production link is missing or equals the testing one, before that it prints a note.
+- `baukit doctor` fails on a `public/sw.js` or `src/sw.ts` that calls `createFetchHandler`, which `@baukit/pwa-web` 0.45 removed. Before, the worker threw in the browser and nothing in the product named the cause.
+- Breaking: the gate steps `deploy-values` and `deploy-config` fail for an overlay whose HelmRelease installs no `baukit-app` chart, also with `released_by = "external"`. They now follow `spec.chartRef` to the OCIRepository, so they check values that they skipped before without a message.
+- Breaking: `deploy-values` fails when the target of a kustomize patch matches no resource. kustomize ignores such a patch. Delete it or correct its target.
+- The overlays of a new platform product without a web app no longer patch an HTTPRoute that the chart does not render.
+- The gitops README of a platform product says that a patch on the API HTTPRoute matches nothing under a canary.
+- `deploy-values` also finds the shared Redis URL in a Secret that only `api.existingSecretRefs` names.
+- A new web product without a backend that signs in with Clerk or WorkOS no longer gets `web/e2e/faults` and `web/e2e/playwright.faults.config.ts`, which imported a config the product does not have. Delete both there.
+- `callers` in `data-inventory.toml` takes `outside-chart` for a process that the chart of the product does not deploy, such as a backup job. `docs/architecture.md` draws it in its own zone.
+
 ## [0.47.1] - 2026-12-14
 
 ## [0.47.0] - 2026-12-14

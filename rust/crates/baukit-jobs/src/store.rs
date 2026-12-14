@@ -28,6 +28,7 @@ mod validation;
 use claim::{ClaimRequest, claim_on};
 use enqueue::{enqueue_deduplicated_on, enqueue_on};
 pub use listener::{JOB_ENQUEUED_CHANNEL, spawn_enqueue_listener};
+pub use maintenance::FINISHED_JOB_RETENTION;
 #[cfg(feature = "test-support")]
 pub use memory::MemoryJobStore;
 pub use requeue::MAX_REQUEUE_BATCH_SIZE;

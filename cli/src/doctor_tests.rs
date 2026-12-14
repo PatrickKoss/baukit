@@ -236,6 +236,28 @@ fn pwa_worker_build_requires_supported_artifact_wiring() -> anyhow::Result<()> {
 }
 
 #[test]
+fn a_service_worker_that_calls_the_removed_fetch_handler_fails() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let worker = root.path().join("mobile/public/sw.js");
+    fs::create_dir_all(root.path().join("mobile/public"))?;
+    let removed = "mobile/public/sw.js calls `createFetchHandler`";
+    for (call, fails) in [("createFetchHandler", true), ("createFetchListener", false)] {
+        fs::write(
+            &worker,
+            format!("const answer = globalThis.BaukitPwa.{call}({{}});\n"),
+        )?;
+        let mut failures = Vec::new();
+        validate_pwa_worker_build(root.path(), "mobile", &mut Vec::new(), &mut failures)?;
+        assert_eq!(
+            failures.iter().any(|failure| failure.contains(removed)),
+            fails,
+            "{call}: {failures:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn makefile_defaults_and_immediate_assignments_follow_definition_order() {
     let source = r#"PORT ?= 8280 # API default
 PORT ?= 9999

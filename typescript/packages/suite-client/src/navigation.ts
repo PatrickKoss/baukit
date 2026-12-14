@@ -1,6 +1,9 @@
+import type { SuiteErrorDetails } from './api.js';
+
 export interface SuiteNavigationNotice {
   errorCode: string | null;
   connected: boolean;
+  details?: SuiteErrorDetails;
 }
 
 interface PendingNotice {
@@ -17,7 +20,7 @@ export interface ConsumedSuiteNotice {
 export interface SuiteNavigationStore {
   createSuiteConnectionNotice(requestId: string): string;
   claimSuiteConnectionAnnouncement(requestId: string): boolean;
-  createSuiteErrorNotice(code: string): string;
+  createSuiteErrorNotice(code: string, details?: SuiteErrorDetails): string;
   consumeSuiteNotice(token: unknown): ConsumedSuiteNotice | null;
 }
 
@@ -58,8 +61,12 @@ export function createSuiteNavigationStore(randomUUID: () => string): SuiteNavig
     return true;
   }
 
-  function createSuiteErrorNotice(code: string): string {
-    return createNotice({ connected: false, errorCode: code }).token;
+  function createSuiteErrorNotice(code: string, details?: SuiteErrorDetails): string {
+    return createNotice({
+      connected: false,
+      errorCode: code,
+      ...(details === undefined ? {} : { details }),
+    }).token;
   }
 
   function consumeSuiteNotice(token: unknown): ConsumedSuiteNotice | null {

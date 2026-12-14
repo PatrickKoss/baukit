@@ -235,10 +235,10 @@ class RustTestsScriptTests(unittest.TestCase):
             f'shared_postgres_image="postgres:{tag.group(1)}"',
             helper.read_text(encoding="utf-8"),
         )
-        product_gate = ROOT / "templates/common/__strict__/scripts/quality-gate.sh"
-        self.assertIn(
-            f'test_postgres_image="postgres:{tag.group(1)}"',
-            product_gate.read_text(encoding="utf-8"),
+        compose = (ROOT / "templates/backend/compose.yaml").read_text(encoding="utf-8")
+        self.assertEqual(
+            set(re.findall(r"^ +image: (postgres:.*)$", compose, re.M)),
+            {f"postgres:{tag.group(1)}"},
         )
 
 

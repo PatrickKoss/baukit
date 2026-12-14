@@ -120,7 +120,9 @@ impl ErrorResponseRules {
     }
 
     /// Adds the headers that `baukit-http` and `baukit-auth` send: `X-Request-Id` on every
-    /// response, `Retry-After` on 429, and `WWW-Authenticate` on 401.
+    /// response, `Retry-After` on 429, and `WWW-Authenticate` on the 401 of a secured operation. A
+    /// route without a security scheme, such as a webhook that checks an HMAC signature, answers
+    /// 401 without a challenge.
     #[must_use]
     pub fn standard_headers(self) -> Self {
         self.header(
@@ -136,7 +138,7 @@ impl ErrorResponseRules {
             retry_after_header(),
         )
         .header(
-            OperationCondition::Always,
+            OperationCondition::Secured,
             ResponseSelector::Status(STATUS_UNAUTHORIZED),
             WWW_AUTHENTICATE_HEADER,
             www_authenticate_header(),
@@ -552,6 +554,22 @@ mod tests {
                 .get(WWW_AUTHENTICATE_HEADER)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_signed_webhook_documents_no_bearer_challenge() {
+        let mut document = document(&json!({"/inbound": {"post": {"responses": {
+            "401": {"description": "Invalid signature"}
+        }}}}));
+
+        ErrorResponseRules::new()
+            .standard_headers()
+            .apply(&mut document);
+
+        let headers =
+            &to_json(&document)["paths"]["/inbound"]["post"]["responses"]["401"]["headers"];
+        assert!(headers[REQUEST_ID_HEADER].is_object());
+        assert!(headers.get(WWW_AUTHENTICATE_HEADER).is_none());
     }
 
     #[test]

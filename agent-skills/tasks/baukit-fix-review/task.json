@@ -31,7 +31,7 @@
     {
       "files": "backend/crates/shop-domain/src/lib.rs",
       "has": [
-        "let name = name\\.trim\\(\\);"
+        "let name = sent\\.trim\\(\\);"
       ]
     },
     {

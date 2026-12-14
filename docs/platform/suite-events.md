@@ -365,6 +365,10 @@ labels.
    redirect handler announce the connection once. A later `load()` clears
    `completed`. This additive state field keeps the list state and completion
    id together.
+   React products use `createSuiteRuntime` and the hooks in
+   `@baukit/suite-client/react` instead of wiring these classes. The
+   [suite guide](../guide/suite-and-platform.md#the-client-side) has an example
+   for web and one for Expo.
    Register `suiteMessages`; validate intents with
    `createSuiteNativeIntentValidator(scheme)` and use `openSuitePeer` for
    native-to-web fallback. Product UI supplies event labels and mapping controls.
