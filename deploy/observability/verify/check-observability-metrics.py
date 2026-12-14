@@ -151,7 +151,8 @@ def main() -> int:
         rule_documents.append((path, content))
         local_recordings.update(linter.RECORD_NAME.findall(content))
 
-    available = application_names | local_recordings | set(linter.PROMETHEUS_BUILTINS)
+    platform_names = {*linter.PROMETHEUS_BUILTINS, *linter.KUBE_STATE_METRICS}
+    available = application_names | local_recordings | platform_names
     unresolved: dict[str, set[str]] = {}
 
     def check(location: str, expression: str) -> None:

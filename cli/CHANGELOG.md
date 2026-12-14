@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- `baukit check observability` and `check-metric-names.py` accept the six `kube_cronjob_*` metrics that the maintenance alerts read, without an allowlist entry.
+- New backends get `scripts/baukit-commit.py`, which `scripts/check-release.sh` calls.
+
 ## [0.46.0] - 2026-12-14
 
 - `baukit check template-files` tells you to move a change of a skill into a skill of your own. It named `scripts/quality-gate.local.sh` for every file.

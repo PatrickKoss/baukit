@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- New alerts for the daily maintenance run. `BaukitMaintenanceStale` and `BaukitMaintenanceCronJobStale` fire when no run succeeded for about two days, `BaukitMaintenancePurgeFailed` and `BaukitMaintenanceCronJobFailed` when a purge failed and no retry succeeded. The CronJob alerts read kube-state-metrics, and the service dashboard shows the last success. Upgrade note: a kube-state-metrics of your own must export `cronjobs` and be scraped with `honorLabels: true`.
+
 ## [0.46.0] - 2026-12-14
 
 - The Kyverno policies no longer keep an object in `Terminating`. They skip the UPDATE of an object in deletion when only its `status` or metadata other than labels and annotations changed, so a controller can remove its finalizer. An edit to such an object is still checked. Upgrade note: a Deny policy of your own needs the same match condition, "Objects in deletion" in `kyverno-policies/README.md` explains it.
