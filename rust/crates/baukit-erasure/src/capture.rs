@@ -7,7 +7,8 @@ use baukit_http::capture::CaptureLayer;
 use crate::ProductErasure;
 
 /// Wraps a [`ProductErasure`] so erasing a subject also deletes the cassettes
-/// that `baukit_http::capture` recorded for it.
+/// that `baukit_http::capture` recorded for it and for the product's
+/// [`further_subjects`](ProductErasure::further_subjects).
 ///
 /// Pass the layer `CaptureLayer::from_config` returned; `None` means capture is
 /// off and only the product erasure runs. The cassettes go after the product
@@ -39,15 +40,27 @@ impl<E> CassetteErasure<E> {
 
 impl<U: Send + 'static, E: ProductErasure<U>> ProductErasure<U> for CassetteErasure<E> {
     async fn erase(&self, work: &mut U, subject: &str) -> Result<(), sqlx::Error> {
-        self.product.erase(work, subject).await?;
         let Some(capture) = self.capture.clone() else {
-            return Ok(());
+            return self.product.erase(work, subject).await;
         };
-        let subject = subject.to_owned();
-        tokio::task::spawn_blocking(move || capture.erase_subject(&subject))
-            .await
-            .map_err(|error| sqlx::Error::Io(io::Error::other(error)))?
-            .map_err(|error| sqlx::Error::Io(io::Error::other(error)))?;
-        Ok(())
+        let mut subjects = self.product.further_subjects(work, subject).await?;
+        subjects.push(subject.to_owned());
+        self.product.erase(work, subject).await?;
+        tokio::task::spawn_blocking(move || {
+            subjects
+                .iter()
+                .try_for_each(|subject| capture.erase_subject(subject).map(drop))
+        })
+        .await
+        .map_err(|error| sqlx::Error::Io(io::Error::other(error)))?
+        .map_err(|error| sqlx::Error::Io(io::Error::other(error)))
+    }
+
+    async fn further_subjects(
+        &self,
+        work: &mut U,
+        subject: &str,
+    ) -> Result<Vec<String>, sqlx::Error> {
+        self.product.further_subjects(work, subject).await
     }
 }

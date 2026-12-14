@@ -53,11 +53,13 @@ impl StoreError {
 const OUTAGE_CLASSES: [&str; 3] = ["08", "53", "57"];
 /// `read_only_sql_transaction`, the answer of a former primary after a failover.
 const READ_ONLY: &str = "25006";
+/// `query_canceled`, the answer to a statement over its `statement_timeout`.
+const QUERY_CANCELED: &str = "57014";
 
 /// Whether PostgreSQL or the pool cannot serve any request right now, so a later try can succeed.
 ///
 /// A route answers such a failure with 503 and `Retry-After`. A statement that PostgreSQL refuses
-/// for its own content is no outage.
+/// for its own content, or cancels at the statement timeout, is no outage.
 #[must_use]
 pub fn is_database_outage(error: &sqlx::Error) -> bool {
     match error {
@@ -67,7 +69,9 @@ pub fn is_database_outage(error: &sqlx::Error) -> bool {
         | sqlx::Error::PoolClosed
         | sqlx::Error::WorkerCrashed => true,
         sqlx::Error::Database(error) => error.code().is_some_and(|code| {
-            code == READ_ONLY || OUTAGE_CLASSES.iter().any(|class| code.starts_with(class))
+            code == READ_ONLY
+                || (code != QUERY_CANCELED
+                    && OUTAGE_CLASSES.iter().any(|class| code.starts_with(class)))
         }),
         _ => false,
     }

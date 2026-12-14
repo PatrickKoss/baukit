@@ -1,4 +1,4 @@
-use baukit_jobs::{StoreError, database_error_without_values};
+use baukit_jobs::{StoreError, database_error_without_values, is_database_outage};
 use baukit_test::PostgresTestOptions;
 use sqlx::PgPool;
 
@@ -49,6 +49,35 @@ async fn an_error_of_postgres_names_the_cause_and_no_value()
             .err()
             .ok_or(statement)?;
         assert_eq!(database_error_without_values(&error), text);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_statement_over_its_timeout_is_no_outage() -> Result<(), Box<dyn std::error::Error>> {
+    let database = PostgresTestOptions::new().start().await?;
+    let pool = PgPool::connect(database.connection_url()).await?;
+    for (script, sqlstate, outage) in [
+        (
+            "BEGIN; SET LOCAL statement_timeout = '50ms'; SELECT pg_sleep(30)",
+            "SQLSTATE 57014",
+            false,
+        ),
+        (
+            "DO $$ BEGIN RAISE SQLSTATE '57P03'; END $$",
+            "SQLSTATE 57P03",
+            true,
+        ),
+    ] {
+        let mut connection = pool.acquire().await?.detach();
+        let error = sqlx::raw_sql(script)
+            .execute(&mut connection)
+            .await
+            .err()
+            .ok_or(script)?;
+        assert_eq!(database_error_without_values(&error), sqlstate);
+        assert_eq!(is_database_outage(&error), outage, "{sqlstate}");
     }
     Ok(())
 }

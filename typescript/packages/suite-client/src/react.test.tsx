@@ -232,6 +232,12 @@ describe('useSuiteAuthorize', () => {
     await settled();
     expect(result.current).toMatchObject({ state: { type: 'consent' }, switching: false });
     expect(auth.signIn).toHaveBeenCalledTimes(1);
+
+    signInAs(null);
+    rerender();
+    await settled();
+    expect(result.current.state.type).toBe('login');
+    expect(auth.signIn).toHaveBeenCalledTimes(2);
   });
 
   it('shows a failed account switch and starts over on retry', async () => {

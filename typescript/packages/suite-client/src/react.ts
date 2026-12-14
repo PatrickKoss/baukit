@@ -152,6 +152,9 @@ export function useSuiteAuthorize(
     [runtime, query, signedIn, auth, attempt],
   );
   const switched = signedIn && switching?.runtime !== runtime;
+  if (switched && switching !== undefined) {
+    setSwitching(undefined);
+  }
   const flow = switching === undefined || switched ? nextFlow : switching.flow;
 
   useEffect(() => (restoring ? undefined : flow.start()), [flow, restoring]);
