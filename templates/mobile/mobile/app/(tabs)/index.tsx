@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { useAnalyticsConsent } from '../../src/app-shell';
 import { listItems, type Item } from '../../src/api';
 import { checkText } from '../../src/domain/limits';
+import { productScreenStyles } from '../../src/screen-styles';
 import { useTheme, type AppTheme } from '../../src/theme';
 import { AnalyticsChoice } from '../../src/settings/analytics-choice';
 
@@ -117,31 +118,20 @@ export default function TodayScreen(): ReactElement {
 }
 
 function createStyles(theme: AppTheme) {
-  return StyleSheet.create({
-    safeArea: { flex: 1, backgroundColor: theme.color.background },
-    page: { gap: theme.space.medium, padding: theme.space.large },
-    eyebrow: { color: theme.color.accentText, fontSize: 12, fontWeight: '700', letterSpacing: 1.5 },
-    title: { color: theme.color.text, fontSize: 34, fontWeight: '700' },
-    subtitle: { color: theme.color.muted, fontSize: 16 },
-    card: {
-      gap: theme.space.small,
-      padding: theme.space.medium,
-      backgroundColor: theme.color.surface,
-      borderRadius: theme.radius.card,
-    },
-    loading: { alignItems: 'center', flexDirection: 'row', gap: theme.space.small },
-    item: { gap: 3, paddingVertical: theme.space.small },
-    itemName: { color: theme.color.text, fontSize: 17, fontWeight: '600' },
-    itemId: { color: theme.color.muted, fontSize: 12 },
-    error: { color: theme.color.error },
-    muted: { color: theme.color.muted, lineHeight: 21 },
-    settings: {
-      gap: theme.space.small,
-      padding: theme.space.medium,
-      borderColor: theme.color.border,
-      borderRadius: theme.radius.card,
-      borderWidth: 1,
-    },
-    sectionTitle: { color: theme.color.text, fontSize: 18, fontWeight: '700' },
-  });
+  return {
+    ...productScreenStyles(theme),
+    ...StyleSheet.create({
+      loading: { alignItems: 'center', flexDirection: 'row', gap: theme.space.small },
+      item: { gap: 3, paddingVertical: theme.space.small },
+      itemName: { color: theme.color.text, fontSize: 17, fontWeight: '600' },
+      itemId: { color: theme.color.muted, fontSize: 12 },
+      settings: {
+        gap: theme.space.small,
+        padding: theme.space.medium,
+        borderColor: theme.color.border,
+        borderRadius: theme.radius.card,
+        borderWidth: 1,
+      },
+    }),
+  };
 }
