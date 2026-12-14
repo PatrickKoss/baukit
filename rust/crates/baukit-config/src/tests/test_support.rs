@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, net::IpAddr};
+use std::{
+    collections::{BTreeMap, HashMap},
+    net::IpAddr,
+};
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -357,4 +360,43 @@ fn a_reason_for_an_allow_setting_that_is_gone_fails() {
             .expect_err("stale"),
     );
     assert_eq!(found, ["suite.allow_everything: no such setting"]);
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(default)]
+struct Limits {
+    per_region: HashMap<String, u32>,
+    retries: u32,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            per_region: (0..16)
+                .map(|index| (format!("region{index}"), index))
+                .collect(),
+            retries: 3,
+        }
+    }
+}
+
+impl Validate for Limits {
+    fn validate(&self) -> Result<(), ValidationErrors> {
+        Ok(())
+    }
+}
+
+#[test]
+fn settings_in_a_hash_map_load_whatever_the_order_of_its_entries() {
+    let loader = ConfigLoader::new("probe-app", Environment::Local).expect("loader builds");
+
+    let loaded = EnvironmentKeys::new(loader)
+        .check::<Limits>()
+        .expect("every setting loads");
+
+    assert!(
+        loaded.contains(&"per_region.region7".to_owned()),
+        "{loaded:?}"
+    );
+    assert!(loaded.contains(&"retries".to_owned()), "{loaded:?}");
 }
