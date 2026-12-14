@@ -9,7 +9,7 @@ from helm_render import helm_template
 CHART = Path(__file__).resolve().parents[1] / "deploy/chart/baukit-app"
 ALL_OPTIONS = CHART / "tests/all-options-values.yaml"
 RELEASE = "security-test"
-WORKLOAD_KINDS = {"Deployment", "StatefulSet", "Job"}
+WORKLOAD_KINDS = {"Deployment", "StatefulSet", "Job", "CronJob"}
 
 
 def render(*args: str) -> list[dict]:
@@ -28,7 +28,8 @@ def workloads(docs: list[dict]) -> dict[str, dict]:
 
 
 def pod_spec(workload: dict) -> dict:
-    return workload["spec"]["template"]["spec"]
+    spec = workload["spec"]
+    return spec.get("jobTemplate", {"spec": spec})["spec"]["template"]["spec"]
 
 
 def containers(workload: dict) -> list[dict]:
@@ -66,7 +67,8 @@ class SecurityContextTest(unittest.TestCase):
     def test_every_container_meets_restricted(self) -> None:
         docs = render("--set", "redis.enabled=true")
         self.assertEqual(
-            set(workloads(docs)), {"api", "worker", "migrate", "seed", "web", "redis", "flagd"}
+            set(workloads(docs)),
+            {"api", "worker", "migrate", "seed", "maintenance", "web", "redis", "flagd"},
         )
         self.assert_restricted(docs)
 

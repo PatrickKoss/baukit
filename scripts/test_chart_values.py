@@ -80,6 +80,11 @@ class SchemaTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("/deploymentEnvironment", result.stderr)
 
+    def test_a_schedule_without_five_fields_fails(self) -> None:
+        result = render("--set", "maintenance.schedule=@daily")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("/maintenance/schedule", result.stderr)
+
 
 class ImageTest(unittest.TestCase):
     def test_latest_fails_the_schema(self) -> None:
