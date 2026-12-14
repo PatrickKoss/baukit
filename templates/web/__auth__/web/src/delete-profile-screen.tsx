@@ -6,6 +6,7 @@ import { ApiError } from '@baukit/api-runtime';
 import type { ProfileErasureOperation } from '@baukit/api-runtime/erasure';
 
 import { deleteProfileCopy, type ErasureCopy } from './delete-profile-copy';
+import { currentLocale } from './localization/language';
 
 type PollStatus = (operationId: string, signal: AbortSignal) => Promise<ProfileErasureOperation>;
 
@@ -193,9 +194,9 @@ export function DeleteProfileScreen({
   poll,
   available = true,
   onSignIn,
-  language = navigator.language,
+  language,
 }: DeleteProfileScreenProps): ReactElement {
-  const copy = deleteProfileCopy(language);
+  const copy = deleteProfileCopy(language ?? currentLocale());
   const { state, setConfirming, submit } = useErasure(erase);
   const status = useOperationStatus(poll, pendingOperationId(state));
   const heading = useRef<HTMLHeadingElement>(null);

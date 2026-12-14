@@ -21,6 +21,7 @@ with `TLA2TOOLS_JAR`. [ADR 0027](adr/0027-verification-strategy.md) says which t
 | `make fuzz-long` | `fuzz-nightly` | The same for `FUZZ_SECONDS` per target (default 1800), growing the corpus. |
 | `make contract-fuzz` | `contract-fuzz` | Schemathesis runs the stateless phases with every check and a fixed seed against the generated platform fixture backend, signed in as the Keycloak test user. `scripts/schemathesis/api.toml` configures the first run, which covers every operation except `DELETE /me` and `GET /me/erasures/{operationId}`. `scripts/schemathesis/erasure.toml` configures the second, which erases the account and fuzzes those two. The step fails when no valid request to an operation succeeds, for example because it answers only 401, 403 or 404, and when the second run can no longer erase the account because the first one lost the session. `api.toml` names the operations that this setup cannot reach, each with the reason. Needs Docker. Runs nightly. `BAUKIT_CONTRACT_FUZZ_SEED`, `BAUKIT_CONTRACT_FUZZ_EXAMPLES` and `BAUKIT_CONTRACT_FUZZ_PHASES` override the defaults, and the reports land in `.ci-gate/contract-fuzz/api/` and `.ci-gate/contract-fuzz/erasure/`. The access token lives 300 seconds, so a first run that takes longer fails the step. |
 | `make skill-evals` | `skill-evals` | Replays the `evals/` cases of the triage skills through `baukit observe` against a local server that plays the recorded Alertmanager, Prometheus, Loki and Tempo answers. Each report must name the planted cause and hold none of the planted personal data. Needs no cluster. Runs nightly. |
+| `make skill-tasks` | `skill-tasks` | `scripts/skill_tasks.py verify` proves each task under `agent-skills/tasks/`: its checks fail on the untouched product and pass on the reference solution. It starts no agent. Needs cargo with clippy and rustfmt, Node with Corepack, Java, git and make. Runs nightly. |
 | `make ui-explore` | `ui-explore` | Bombadil clicks and types at random in two generated web products, one of them signed out and signed in, and no property in `web/e2e/explore/` is violated. `BAUKIT_UI_EXPLORE_TIME` sets the time per product, `10m` by default. Traces land in `.ci-gate/ui-explore/`. Runs nightly. |
 | `make sim-long` | `sim-long` | The `baukit-sim` JobLease, ErasureSaga, SyncPull and KeyRotation simulations hold their invariants on `BAUKIT_SIM_SEEDS` seeds (100000 by default), and a failing seed prints the `BAUKIT_SIM_SEED` that replays it. Runs nightly. [Simulation](guide/simulation.md) shows how to write one. |
 | `make migrations-check` | `migrations` | New migrations pass squawk, cross-crate order matches `rust/migrations.toml`, every new file reruns cleanly, and the previous release's store tests pass on HEAD's schema. |
@@ -32,6 +33,16 @@ with `TLA2TOOLS_JAR`. [ADR 0027](adr/0027-verification-strategy.md) says which t
 | `make verify` | kani, models, vectors, migrations, workflows | The pre-push set. `make ci` includes it. |
 
 A proof covers only what its harness or model states. Read the bounds column before relying on one.
+
+## Step counts and the test inventory
+
+Every step of `scripts/ci-gate.sh` reports what it checked through `count` or `counted` in
+`scripts/gate-count.sh`, and fails when it checked nothing. [Step counts](guide/quality-gates.md#step-counts)
+describes the rule. It is the same for this repository and for products.
+
+The step `test-inventory` maps each test file to its step through `scripts/test-inventory.toml`. A new test
+folder needs an entry there, and so does a template test that the fixture gate or a CLI test runs.
+`sh scripts/ci-gate.sh --step test-inventory` names the orphans.
 
 ## Twin differential tests
 
@@ -173,6 +184,14 @@ mutant in code behind it is therefore never compiled, and cargo-mutants reports 
 mutant survives in a proof-guarded or `kernels/` file that has such code, the script tests that
 mutant again with the feature on, and the second result counts. It survives only when both runs miss it.
 
+Many crates are tested from the crates that use them. So the mutants that a package's own tests miss
+face the tests of every package in the workspace, in one more cargo-mutants call with the features
+of all packages on. cargo-mutants measures the test timeout of that call on those tests, so a slow
+workspace does not turn missed mutants into timeouts. Only a mutant that both calls miss survives.
+Within the budget of the `mutants` step these mutants go last. The step names each one it had no
+time for as `not tested against the workspace`, and the next run tests them. `cli/` is one
+package, so it has no second call.
+
 cargo-mutants runs in a copy of the repository under `<workspace>/target/mutants`, because tests
 read `fixtures/`, `models/` and `templates/` outside the Cargo workspace. The copy keeps symlinks
 and file modes, and the CLI's policy tests use the pinned tools of the checkout, which the step
@@ -241,7 +260,7 @@ or `baukit-ratelimit`, and moves weekly with each Verus release. The twin has it
 ### Running it
 
 `make verus` runs the gate step. Verus comes from `mise.toml` (`http:verus`, release zip pinned
-by sha256, z3 bundled inside it) and needs the pinned rust 1.100.0 toolchain. For the proofs alone:
+by sha256, z3 bundled inside it) and needs the pinned rust 1.100.1 toolchain. For the proofs alone:
 
 ```sh
 cargo verus verify --manifest-path rust/verus/Cargo.toml

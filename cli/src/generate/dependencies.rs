@@ -41,6 +41,9 @@ const FLAGS_PACKAGE: &str = "@baukit/flags-core";
 /// Client error reporting for each generated client.
 const WEB_TELEMETRY_PACKAGE: &str = "@baukit/telemetry-web";
 
+/// Appearance preferences and the settings contract. Doctor does not require it in web apps.
+const PREFERENCES_PACKAGE: &str = "@baukit/preferences-core";
+
 /// Guards the clients parse untrusted data with.
 const TYPE_GUARDS_PACKAGE: &str = "@baukit/type-guards";
 /// Hooks that keep the failure of a load or an action.
@@ -229,7 +232,7 @@ fn path_dependency_context(
         mobile_dev_typescript: render_leading_entries(&render_typescript(&packages.mobile_dev)),
         pnpm_overrides,
         manifest: format!("source = \"path\"\npath = \"{display}\""),
-        description: format!("local path `{}`", path.display()),
+        description: "the local path that `baukit.toml` names".to_owned(),
         typescript_description: format!("local path `{}`", typescript_root.display()),
     })
 }
@@ -307,6 +310,8 @@ pub(crate) fn typescript_packages(
         packages.extend(EXPECTED_MOBILE_TYPESCRIPT_DEPENDENCIES);
         packages.push("@baukit/analytics-posthog-native");
         packages.extend(MOBILE_PURCHASES_DEPENDENCIES);
+    } else {
+        packages.push(PREFERENCES_PACKAGE);
     }
     if mobile_auth {
         packages.extend(EXPECTED_MOBILE_AUTH_DEPENDENCIES);

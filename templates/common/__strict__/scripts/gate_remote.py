@@ -1,0 +1,789 @@
+#!/usr/bin/env python3
+"""Runs a gate step on another host over SSH while this one is busy.
+
+Off by default. A step leaves only when `[gate.remote.STEP]` in `baukit.toml` names it, a host file
+outside the repository lists a host, and the admission sample says this host is busy:
+
+    [gate.remote.playwright]
+    memory-gib = 10                        # the step's memory limit on the other host
+    shards = 2                             # at most this many hosts share the step
+    prepare = ["web-install", "web-build"] # runs there first; default: all it runs after
+    environment = ["E2E_WEB_PORT"]         # variables that go along
+
+    # $XDG_CONFIG_HOME/baukit/gate-hosts.toml, or the file BAUKIT_GATE_HOSTS names
+    [[host]]
+    name = "builder"               # the name the log shows
+    ssh = "builder"                # the destination for ssh
+    path = ["~/.local/share/mise/shims"]
+    environment = { DOCKER_HOST = "unix:///run/user/1000/docker.sock" }
+
+At the start of a run `connect` pushes the commit to each host and asks it for its tool versions.
+`gate_remote.py run REQUEST` then runs one step: it claims free hosts, streams their logs and ends
+with exit NO_HOST_EXIT when no host is free. A shard that fails, loses its host or reports no
+result fails the step.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import queue
+import re
+import shlex
+import subprocess
+import sys
+import tarfile
+import threading
+import time
+import tomllib
+from collections.abc import Collection, Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+import gate_counts
+from gate_counts import COUNTS_DIRECTORY, COUNTS_VARIABLE, CountError, Record, parse_record
+from gate_remote_host import EVENT_PREFIX, NO_STORE_SUFFIX, REF_ROOT
+from gate_results import (
+    Git,
+    ResultCache,
+    context_variables,
+    dirty_reason,
+    path_dependency_reason,
+    probe_commands,
+    repo_id,
+)
+from process_runner import run_process, start_process
+
+HOSTS_VARIABLE = "BAUKIT_GATE_HOSTS"
+SWITCH_VARIABLE = "BAUKIT_GATE_REMOTE"
+SILENCE_VARIABLE = "BAUKIT_GATE_REMOTE_SILENCE_SECONDS"
+SWITCHED_OFF = "off"
+NO_HOST_EXIT = 75
+REMOTE_DIRECTORY = "remote"
+DEFAULT_DIRECTORY = ".cache/baukit/gate-remote"
+DEFAULT_SILENCE_SECONDS = 60.0
+BEATS_PER_SILENCE = 12
+PREPARE_TIMEOUT_SECONDS = 60
+PUSH_TIMEOUT_SECONDS = 600
+READY_TIMEOUT_SECONDS = 60
+END_TIMEOUT_SECONDS = 120
+RUN_ID_LENGTH = 12
+STEP_KEYS = frozenset({"memory-gib", "shards", "prepare", "environment"})
+HOST_KEYS = frozenset({"name", "ssh", "directory", "lock", "path", "environment"})
+# These need an emulator or this host's Docker images, or they leave files that later steps read.
+LOCAL_STEPS = frozenset(
+    {
+        "android-build",
+        "android-boot",
+        "android-e2e",
+        "images",
+        "web-install",
+        "web-build",
+        "mobile-install",
+    }
+)
+VARIABLE = re.compile(r"[A-Z_][A-Z0-9_]*")
+SECRET_VARIABLE = re.compile(
+    r"TOKEN|SECRET|PASSW|CREDENTIAL|PRIVATE|AUTH|_KEY|APIKEY|DSN|DATABASE_URL|^DOCKER_|^SSH_|^GIT_"
+)
+SAFE_DESTINATION = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.@-]*")
+SAFE_DIRECTORY = re.compile(r"[A-Za-z0-9_.][A-Za-z0-9_./-]*")
+# ssh sees no other variable, so a SendEnv in the user's configuration has nothing to send.
+SSH_VARIABLES = ("PATH", "HOME", "USER", "LOGNAME", "SSH_AUTH_SOCK", "TMPDIR")
+SSH_OPTIONS = (
+    "BatchMode=yes",
+    "StrictHostKeyChecking=yes",
+    "UpdateHostKeys=no",
+    "ForwardAgent=no",
+    "ForwardX11=no",
+    "ClearAllForwardings=yes",
+    "PermitLocalCommand=no",
+    "RemoteCommand=none",
+    "RequestTTY=no",
+    "ControlMaster=no",
+    "ControlPath=none",
+    "ConnectTimeout=10",
+    "ServerAliveInterval=15",
+    "ServerAliveCountMax=4",
+)
+RUNNER_PREFIX = "BAUKIT_GATE_"
+# The gate's own variables that say what a step has to check.
+SCOPE_VARIABLES = (
+    "BAUKIT_GATE_MODE",
+    "BAUKIT_GATE_TOKENS",
+    "BAUKIT_GATE_RUST_PACKAGES",
+    "BAUKIT_GATE_RUN_ID",
+)
+RUSTC_WRAPPER_PROBE = "rustc-wrapper"
+RUSTC_WRAPPER_COMMAND = (
+    'if [ -z "${RUSTC_WRAPPER:-}" ]; then echo none; else '
+    'echo "$(basename "$RUSTC_WRAPPER") $("$RUSTC_WRAPPER" --version)"; fi'
+)
+PROGRAM_FILES = ("gate_remote_host.py",)
+
+
+class RemoteError(Exception):
+    """A host that cannot run a step."""
+
+
+@dataclass(frozen=True)
+class RemoteStep:
+    name: str
+    memory_gib: int
+    shards: int = 1
+    environment: tuple[str, ...] = ()
+    prepare: tuple[str, ...] | None = None
+
+
+@dataclass(frozen=True)
+class Host:
+    name: str
+    ssh: str
+    directory: str = DEFAULT_DIRECTORY
+    lock: str = ""
+    path: tuple[str, ...] = ()
+    environment: dict[str, str] = field(default_factory=dict, hash=False)
+
+    def request(self) -> dict:
+        return {
+            "lock": self.lock,
+            "path": list(self.path),
+            "environment": self.environment,
+        }
+
+
+@dataclass(frozen=True)
+class Run:
+    """The commit of one gate run on every host."""
+
+    name: str
+    repository: str
+    refs: dict[str, str]
+
+
+@dataclass(frozen=True)
+class GateFacts:
+    """What this gate run knows and a host needs. `after` maps each step to those it runs after."""
+
+    script: tuple[str, ...]
+    settings: str
+    after: Mapping[str, tuple[str, ...]]
+    workers: dict[str, int | None]
+    worker_memory_mb: int
+
+    def steps_for(self, step: RemoteStep) -> list[str]:
+        """The steps a host runs for this one, which comes last."""
+        if step.prepare is not None:
+            return [*step.prepare, step.name]
+        found: list[str] = []
+
+        def visit(name: str) -> None:
+            for earlier in self.after.get(name, ()):
+                visit(earlier)
+            if name not in found:
+                found.append(name)
+
+        visit(step.name)
+        return found
+
+
+@dataclass(frozen=True)
+class Remote:
+    """The steps that may leave and the hosts that answered, or none of either."""
+
+    steps: dict[str, RemoteStep] = field(default_factory=dict)
+    hosts: tuple[Host, ...] = ()
+    run: Run = Run("", "", {})
+    gate: GateFacts | None = None
+
+
+def remote_table(settings: Mapping) -> object:
+    gate = settings.get("gate", {})
+    return gate.get("remote", {}) if isinstance(gate, dict) else {}
+
+
+def positive(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+
+
+def environment_error(key: str, table: dict) -> str | None:
+    variables = table.get("environment", [])
+    if not isinstance(variables, list) or not all(
+        isinstance(variable, str) and VARIABLE.fullmatch(variable) for variable in variables
+    ):
+        return f"gate: {key}.environment must be a list of variable names"
+    if secrets := [variable for variable in variables if SECRET_VARIABLE.search(variable)]:
+        return (
+            f"gate: {key}.environment names {', '.join(secrets)}; a step that needs a secret or "
+            "this host's credentials can't run on another host"
+        )
+    return None
+
+
+def prepare_error(key: str, table: dict, steps: Collection[str]) -> str | None:
+    prepare = table.get("prepare", [])
+    if not isinstance(prepare, list) or not all(isinstance(step, str) for step in prepare):
+        return f"gate: {key}.prepare must be a list of step names"
+    if unknown := sorted(set(prepare) - set(steps)):
+        return f"gate: {key}.prepare names unknown steps: {', '.join(unknown)}"
+    return None
+
+
+def step_error(name: str, table: object, steps: Collection[str]) -> str | None:
+    key = f"gate.remote.{name}"
+    if not isinstance(table, dict):
+        return f"gate: {key} must be a table"
+    if unknown := sorted(set(table) - STEP_KEYS):
+        return f"gate: {key} has unknown keys: {', '.join(unknown)}"
+    if not positive(table.get("memory-gib")):
+        return f"gate: {key}.memory-gib must be a positive integer, the step's memory limit"
+    if not positive(table.get("shards", 1)):
+        return f"gate: {key}.shards must be a positive integer"
+    return environment_error(key, table) or prepare_error(key, table, steps)
+
+
+def remote_error(
+    settings: Mapping, steps: Collection[str], light_steps: Collection[str]
+) -> str | None:
+    """Why `[gate.remote]` is wrong."""
+    table = remote_table(settings)
+    if not isinstance(table, dict):
+        return "gate: gate.remote must be a table of step names"
+    if unknown := sorted(set(table) - set(steps)):
+        return f"gate: gate.remote names unknown steps: {', '.join(unknown)}"
+    if local := sorted(set(table) & LOCAL_STEPS):
+        return f"gate: gate.remote names steps that this host needs itself: {', '.join(local)}"
+    if light := sorted(set(table) & set(light_steps)):
+        return f"gate: gate.remote names light steps, which never leave: {', '.join(light)}"
+    errors = (step_error(name, entry, steps) for name, entry in table.items())
+    return next(filter(None, errors), None)
+
+
+def remote_steps(settings: Mapping) -> dict[str, RemoteStep]:
+    return {
+        name: RemoteStep(
+            name,
+            entry["memory-gib"],
+            entry.get("shards", 1),
+            tuple(entry.get("environment", [])),
+            tuple(entry["prepare"]) if "prepare" in entry else None,
+        )
+        for name, entry in dict(remote_table(settings)).items()
+    }
+
+
+def hosts_file(environment: Mapping[str, str]) -> Path:
+    named = environment.get(HOSTS_VARIABLE)
+    if named:
+        return Path(named).expanduser()
+    config = environment.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(config) / "baukit" / "gate-hosts.toml"
+
+
+def parse_host(entry: dict) -> Host:
+    if unknown := sorted(set(entry) - HOST_KEYS):
+        raise RemoteError(f"a host has unknown keys: {', '.join(unknown)}")
+    ssh, directory = str(entry.get("ssh", "")), str(entry.get("directory", DEFAULT_DIRECTORY))
+    if not SAFE_DESTINATION.fullmatch(ssh):
+        raise RemoteError(f"a host needs an ssh destination of letters, digits and _.@-: {ssh!r}")
+    if not SAFE_DIRECTORY.fullmatch(directory) or ".." in directory.split("/"):
+        raise RemoteError(f"directory of {ssh} must be a plain path below its home: {directory!r}")
+    return Host(
+        str(entry.get("name", ssh)),
+        ssh,
+        directory,
+        str(entry.get("lock", "")),
+        tuple(map(str, entry.get("path", []))),
+        {str(name): str(value) for name, value in dict(entry.get("environment", {})).items()},
+    )
+
+
+def read_hosts(path: Path, repository: Path) -> tuple[Host, ...]:
+    """The hosts of the host file. RemoteError when it is missing, wrong or in the repository."""
+    if path.resolve().is_relative_to(repository.resolve()):
+        raise RemoteError(f"{path} lies in the repository; host names stay out of it")
+    try:
+        entries = tomllib.loads(path.read_text(encoding="utf-8")).get("host", [])
+    except FileNotFoundError:
+        raise RemoteError(f"no host file at {path}") from None
+    except (OSError, ValueError) as error:
+        raise RemoteError(f"{path}: {error}") from None
+    hosts = tuple(map(parse_host, entries))
+    if not hosts:
+        raise RemoteError(f"{path} lists no [[host]]")
+    if len({host.name for host in hosts}) != len(hosts):
+        raise RemoteError(f"{path} gives two hosts the same name")
+    return hosts
+
+
+def ssh_command() -> list[str]:
+    return ["ssh", *(part for option in SSH_OPTIONS for part in ("-o", option))]
+
+
+def ssh_environment() -> dict[str, str]:
+    return {name: os.environ[name] for name in SSH_VARIABLES if name in os.environ}
+
+
+def on_host(host: Host, script: str) -> list[str]:
+    return [*ssh_command(), host.ssh, "--", shlex.join(["sh", "-c", script])]
+
+
+def last_line(text: str) -> str:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return lines[-1] if lines else "no message"
+
+
+def program_archive() -> bytes:
+    """The host program and the module it imports, as a tar file."""
+    runner = sys.modules[run_process.__module__].__file__ or ""
+    paths = [*(Path(__file__).with_name(name) for name in PROGRAM_FILES), Path(runner)]
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w") as files:
+        for path in paths:
+            files.add(path.resolve(), arcname=path.name)
+    return archive.getvalue()
+
+
+def program(host: Host, run: Run) -> str:
+    return f"{host.directory}/programs/{run.name}"
+
+
+def checked(
+    command: list[str],
+    timeout: float,
+    *,
+    environment: dict[str, str] | None = None,
+    stdin: bytes = b"",
+) -> subprocess.CompletedProcess:
+    try:
+        result = run_process(
+            command,
+            input=stdin,
+            capture_output=True,
+            timeout=timeout,
+            env=ssh_environment() if environment is None else environment,
+        )
+    except subprocess.TimeoutExpired:
+        raise RemoteError(f"no answer within {timeout:.0f} s") from None
+    if result.returncode:
+        raise RemoteError(last_line(result.stderr.decode(errors="replace")))
+    return result
+
+
+def prepare(host: Host, run: Run) -> None:
+    """Puts the host program and the commit on the host."""
+    target, checkout = program(host, run), f"{host.directory}/{run.repository}/checkout"
+    script = (
+        f"umask 077 && mkdir -p {target} {checkout} && tar -xf - -C {target} && "
+        f"git init --quiet {checkout}"
+    )
+    checked(on_host(host, script), PREPARE_TIMEOUT_SECONDS, stdin=program_archive())
+    refs = [f"{commit}:{REF_ROOT}/{run.name}/{name}" for name, commit in run.refs.items()]
+    options = ["--quiet", "--force", "--no-verify", "--no-follow-tags", "--recurse-submodules=no"]
+    push = ["git", "push", *options, f"{host.ssh}:{checkout}", *refs]
+    environment = {
+        **ssh_environment(),
+        "GIT_SSH_COMMAND": shlex.join(ssh_command()),
+        "GIT_SSH_VARIANT": "ssh",
+        "GIT_TERMINAL_PROMPT": "0",
+    }
+    checked(push, PUSH_TIMEOUT_SECONDS, environment=environment)
+
+
+def host_program(host: Host, run: Run, action: str) -> list[str]:
+    script = f"exec python3 -u {program(host, run)}/gate_remote_host.py {action} {host.directory}"
+    return on_host(host, script)
+
+
+def parse_event(line: str) -> dict | None:
+    if not line.startswith(EVENT_PREFIX):
+        return None
+    return json.loads(line[len(EVENT_PREFIX) :])
+
+
+def probe_host(host: Host, run: Run, probes: Mapping[str, str]) -> dict[str, str]:
+    """The host's output of every probe command, with its rustc wrapper."""
+    request = {
+        "host": host.request(),
+        "repository": run.repository,
+        "run": run.name,
+        "probes": {**probes, RUSTC_WRAPPER_PROBE: RUSTC_WRAPPER_COMMAND},
+    }
+    stdin = f"{json.dumps(request)}\n".encode()
+    result = checked(host_program(host, run, "probe"), PREPARE_TIMEOUT_SECONDS, stdin=stdin)
+    for line in result.stderr.decode(errors="replace").splitlines():
+        event = parse_event(line)
+        if event is not None and event["event"] == "probed":
+            return event["versions"]
+    raise RemoteError("it reported no tool versions")
+
+
+def connect(
+    hosts: Iterable[Host], run: Run, probes: Mapping[str, str]
+) -> tuple[dict[Host, dict[str, str]], list[str]]:
+    """Prepare every host at once. Returns the tool versions of those that answer, and a line for
+    each one that does not."""
+
+    def reach(host: Host) -> dict[str, str] | RemoteError:
+        try:
+            prepare(host, run)
+            return probe_host(host, run, probes)
+        except RemoteError as error:
+            return error
+
+    hosts = tuple(hosts)
+    with ThreadPoolExecutor(max_workers=max(1, len(hosts))) as pool:
+        answers = dict(zip([host.name for host in hosts], pool.map(reach, hosts), strict=True))
+    reached = {}
+    lines = []
+    for host in hosts:
+        answer = answers[host.name]
+        if isinstance(answer, RemoteError):
+            lines.append(f"remote: {host.name} left out: {answer}")
+        else:
+            reached[host] = answer
+    return reached, lines
+
+
+def write_request(
+    remote: Remote, gate: GateFacts, step: str, environment: Mapping[str, str], path: Path
+) -> None:
+    """What `gate_remote.py run` reads: everything about one step but the hosts it claims."""
+    settings = remote.steps[step]
+    steps = gate.steps_for(settings)
+    names = [*SCOPE_VARIABLES, *settings.environment]
+    request = {
+        "step": step,
+        "settings": gate.settings,
+        "run": asdict(remote.run),
+        "hosts": [asdict(host) for host in remote.hosts],
+        "shards": settings.shards,
+        "silence_seconds": float(environment.get(SILENCE_VARIABLE) or DEFAULT_SILENCE_SECONDS),
+        "host_request": {
+            "repository": remote.run.repository,
+            "run": remote.run.name,
+            "script": list(gate.script),
+            "steps": steps,
+            "memory_gib": settings.memory_gib,
+            "worker_memory_mb": gate.worker_memory_mb,
+            "workers": gate.workers,
+            "environment": {
+                **{name: environment[name] for name in names if name in environment},
+                "BAUKIT_GATE_BASE": remote.run.refs.get("base", ""),
+                "BAUKIT_GATE_STEPS": " ".join(steps),
+            },
+        },
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(request), encoding="utf-8")
+
+
+def request_file(log_directory: Path, step: str) -> Path:
+    return log_directory / REMOTE_DIRECTORY / f"{step}.request.json"
+
+
+def claim_file(log_directory: Path, step: str) -> Path:
+    """Exists from the moment hosts took the step. Holds their names."""
+    return log_directory / REMOTE_DIRECTORY / f"{step}.hosts.json"
+
+
+def claimed_hosts(log_directory: Path, step: str) -> list[str]:
+    try:
+        return json.loads(claim_file(log_directory, step).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+
+
+class Connection:
+    """One host that runs the step or a shard of it."""
+
+    def __init__(self, host: Host, run: Run, request: dict):
+        self.host = host
+        self.events: queue.Queue[dict | None] = queue.Queue()
+        self.prefix = b""
+        self.end: dict | None = None
+        self.process = start_process(
+            host_program(host, run, "run"),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=ssh_environment(),
+        )
+        self.readers = [
+            threading.Thread(target=self.read_events, daemon=True),
+            threading.Thread(target=self.read_log, daemon=True),
+        ]
+        for reader in self.readers:
+            reader.start()
+        self.send({**request, "host": host.request()})
+
+    def send(self, message: dict | None) -> None:
+        """Sends a request, or an empty line that only says the gate is alive."""
+        line = b"\n" if message is None else f"{json.dumps(message)}\n".encode()
+        stdin = self.process.stdin
+        if stdin is not None:
+            with suppress(OSError, ValueError):
+                stdin.write(line)
+                stdin.flush()
+
+    def read_events(self) -> None:
+        for raw in self.process.stderr or ():
+            line = raw.decode(errors="replace")
+            event = parse_event(line)
+            if event is None:
+                self.write(raw)
+            else:
+                self.events.put(event)
+        self.events.put(None)
+
+    def read_log(self) -> None:
+        for line in self.process.stdout or ():
+            self.write(line)
+
+    def write(self, line: bytes) -> None:
+        sys.stdout.buffer.write(self.prefix + line)
+        sys.stdout.buffer.flush()
+
+    def refusal(self) -> str | None:
+        """Why the host does not take the step, or None once it holds its lock for it."""
+        try:
+            event = self.events.get(timeout=READY_TIMEOUT_SECONDS)
+        except queue.Empty:
+            return f"no answer within {READY_TIMEOUT_SECONDS} s"
+        if event is None:
+            return f"the connection ended with exit {self.process.wait()}"
+        return None if event["event"] == "ready" else str(event.get("reason"))
+
+    def close(self) -> None:
+        if self.process.stdin is not None:
+            with suppress(OSError):
+                self.process.stdin.close()
+        try:
+            self.process.wait(END_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+
+    def failure(self) -> str | None:
+        """Waits for the end of the run. None when every step passed there."""
+        error = None
+        while (event := self.events.get()) is not None:
+            if event["event"] == "step":
+                self.write(f"==> {event['name']} on {self.host.name}\n".encode())
+            elif event["event"] == "end":
+                self.end = event
+            elif event["event"] == "error":
+                error = event["reason"]
+        self.close()
+        for reader in self.readers:
+            reader.join(END_TIMEOUT_SECONDS)
+        if error is not None:
+            return f"{self.host.name} failed: {error}"
+        if self.end is None or self.process.returncode:
+            return f"lost {self.host.name}: ssh ended with exit {self.process.returncode}"
+        if self.end["passed"]:
+            return None
+        if self.end["result"] == "oom-kill":
+            return f"{self.end['step']} went over its memory limit on {self.host.name}"
+        return (
+            f"{self.end['step']} failed on {self.host.name} with exit {self.end['exit']}, "
+            f"result {self.end['result']}"
+        )
+
+    def records(self) -> list[Record]:
+        return [parse_record(line) for line in (self.end or {}).get("records", [])]
+
+
+def claim(request: dict, hosts: list[Host], run: Run, claimed: list[Connection]) -> None:
+    """Fills `claimed` with one connection for each host that takes the step."""
+    host_request = {**request["host_request"], "silence_seconds": request["silence_seconds"]}
+    for host in hosts:
+        if len(claimed) == request["shards"]:
+            return
+        connection = Connection(host, run, host_request)
+        claimed.append(connection)
+        refusal = connection.refusal()
+        if refusal is None:
+            continue
+        claimed.remove(connection)
+        connection.close()
+        print(f"gate: {host.name} does not take {request['step']}: {refusal}", flush=True)
+
+
+def merged_records(step: str, shards: list[list[Record]]) -> list[Record]:
+    """The records of all shards as if one run had written them. CountError when their tests do not
+    add up to the whole list."""
+    if len(shards) == 1:
+        return shards[0]
+    if not all(any(record.kind == "shard" for record in records) for records in shards):
+        raise CountError(
+            f"{step} does not say how many tests its shard ran; set gate.remote.{step}.shards to 1"
+        )
+    records = [record for shard in shards for record in shard]
+    ran = gate_counts.merged(records, "shard")
+    if len(ran) != 1:
+        raise CountError(f"the shards of {step} listed different tests: {', '.join(ran)}")
+    ((listed, number),) = ran.items()
+    if not listed.startswith(f"of {number} "):
+        raise CountError(f"the shards of {step} ran {number} {listed}")
+    rest = [record for record in records if record.kind != "shard"]
+    checked = any(record.kind == "checked" and record.number for record in rest)
+    return [record for record in rest if not (checked and record.kind == "empty")]
+
+
+def finish_counts(step: str, settings: str, records: list[Record], log_directory: Path) -> int:
+    path = log_directory / COUNTS_DIRECTORY / step
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(f"{record.line()}\n" for record in records), encoding="utf-8")
+    os.environ[COUNTS_VARIABLE] = str(path)
+    return gate_counts.finish(step, settings)
+
+
+def keep_alive(connections: list[Connection], seconds: float, parent: int) -> None:
+    """Tells every host that the gate lives, and ends the process once the gate is gone."""
+    while os.getppid() == parent:
+        for connection in tuple(connections):
+            connection.send(None)
+        time.sleep(seconds)
+    for connection in tuple(connections):
+        connection.process.terminate()
+    os._exit(1)
+
+
+def watched(connections: list[Connection], silence: float, parent: int) -> None:
+    beat = silence / BEATS_PER_SILENCE
+    threading.Thread(target=keep_alive, args=(connections, beat, parent), daemon=True).start()
+
+
+def host_from(entry: dict) -> Host:
+    return Host(**{**entry, "path": tuple(entry["path"])})
+
+
+def run_request(path: Path, parent: int) -> int:
+    request = json.loads(path.read_text(encoding="utf-8"))
+    step, log_directory = request["step"], path.parents[1]
+    hosts, run = [host_from(entry) for entry in request["hosts"]], Run(**request["run"])
+    connections: list[Connection] = []
+    watched(connections, request["silence_seconds"], parent)
+    claim(request, hosts, run, connections)
+    if not connections:
+        return NO_HOST_EXIT
+    names = [connection.host.name for connection in connections]
+    claim_file(log_directory, step).write_text(json.dumps(names), encoding="utf-8")
+    total = len(connections)
+    for number, connection in enumerate(connections, start=1):
+        shard = f"{number}/{total}" if total > 1 else None
+        if shard:
+            connection.prefix = f"[{connection.host.name} {shard}] ".encode()
+        connection.send({"shard": shard})
+    with ThreadPoolExecutor(max_workers=total) as pool:
+        failures = [
+            failure for failure in pool.map(lambda one: one.failure(), connections) if failure
+        ]
+    if failures:
+        print("\n".join(f"gate: {failure}" for failure in failures), flush=True)
+        return 1
+    if any(connection.end["no_store"] for connection in connections if connection.end):
+        (log_directory / f"{step}{NO_STORE_SUFFIX}").touch()
+    try:
+        records = merged_records(step, [connection.records() for connection in connections])
+        return finish_counts(step, request["settings"], records, log_directory)
+    except CountError as error:
+        print(f"gate: {error}", flush=True)
+        return 1
+
+
+def commits(git: Git, base: str) -> dict[str, str]:
+    """The commits a step needs on the other host: the tree, main and the base it compares with."""
+    found = {
+        "head": git("rev-parse", "HEAD"),
+        "main": git("rev-parse", "--verify", "--quiet", "origin/main"),
+        "base": git("rev-parse", "--verify", "--quiet", base + "^{commit}") if base else None,
+    }
+    return {name: commit for name, commit in found.items() if commit}
+
+
+@dataclass(frozen=True)
+class OpenRequest:
+    """One gate run and what it knows."""
+
+    settings: dict
+    environment: Mapping[str, str]
+    repository: Path
+    gate: GateFacts
+    admission: bool
+    plan_only: bool
+
+
+def left_here(step: RemoteStep, environment: Mapping[str, str]) -> str | None:
+    """The line for a step that would run there without a setting it has here."""
+    settings = {
+        name for name in context_variables(environment) if not name.startswith(RUNNER_PREFIX)
+    }
+    unsent = sorted(settings - set(step.environment))
+    if not unsent:
+        return None
+    return (
+        f"remote: {step.name} stays here: gate.remote.{step.name}.environment does not name "
+        f"{', '.join(unsent)}"
+    )
+
+
+def usable_hosts(request: OpenRequest, git: Git) -> tuple[Host, ...]:
+    """The hosts this run may use, or a RemoteError with the reason for none."""
+    if request.environment.get(SWITCH_VARIABLE, "").lower() == SWITCHED_OFF:
+        raise RemoteError(f"{SWITCH_VARIABLE}={SWITCHED_OFF}")
+    if not request.admission:
+        raise RemoteError("admission is off, so nothing says that this host is busy")
+    if reason := path_dependency_reason(request.settings) or dirty_reason(git):
+        raise RemoteError(reason)
+    return read_hosts(hosts_file(request.environment), request.repository)
+
+
+def open_remote(
+    request: OpenRequest, steps: list[str], git: Git, cache: ResultCache | None
+) -> tuple[Remote, list[str]]:
+    """Finds the hosts for `steps`, those without a pass in the cache. Adds the keys of the hosts'
+    tool versions to the cache. Returns the lines for the plan as well."""
+    named = remote_steps(request.settings)
+    wanted = {name: named[name] for name in steps if name in named}
+    if not wanted:
+        return Remote(), []
+    try:
+        hosts = usable_hosts(request, git)
+    except RemoteError as error:
+        return Remote(), [f"remote: off ({error})"]
+    stays = {name: left_here(step, request.environment) for name, step in wanted.items()}
+    lines = [line for line in stays.values() if line]
+    leaving = {name: step for name, step in wanted.items() if stays[name] is None}
+    if not leaving:
+        return Remote(), lines
+    listed = ", ".join(leaving)
+    if request.plan_only:
+        names = ", ".join(host.name for host in hosts)
+        return Remote(), [*lines, f"remote: {listed} may run on {names}; --plan contacts no host"]
+    found = commits(git, request.environment.get("BAUKIT_GATE_BASE", ""))
+    name = run_name(request.environment["BAUKIT_GATE_RUN_ID"], time.time())
+    run = Run(name, repo_id(git), found)
+    reached, unreachable = connect(hosts, run, probe_commands(request.settings))
+    lines += unreachable
+    for host, versions in reached.items():
+        wrapper = versions.pop(RUSTC_WRAPPER_PROBE).partition(":")[2]
+        if cache is not None:
+            cache.add_host(host.name, leaving, versions, wrapper)
+    if not reached:
+        return Remote(), [*lines, "remote: no host answered; every step runs here"]
+    names = ", ".join(host.name for host in reached)
+    lines.append(f"remote: {listed} may run on {names} while this host is busy")
+    return Remote(leaving, tuple(reached), run, request.gate), lines
+
+
+def run_name(run_id: str, now: float) -> str:
+    """Starts with the time, so a host can drop the commits and programs of old runs."""
+    return f"{int(now)}-{run_id[:RUN_ID_LENGTH]}"
+
+
+if __name__ == "__main__":
+    sys.exit(run_request(Path(sys.argv[2]).resolve(), os.getppid()))

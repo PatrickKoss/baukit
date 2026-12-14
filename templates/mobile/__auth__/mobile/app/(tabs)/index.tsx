@@ -1,4 +1,4 @@
-import { type ReactElement, useCallback } from 'react';
+import { type ReactElement, useCallback, useEffect } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useAsyncData } from '@baukit/async/react';
 import {
@@ -7,20 +7,16 @@ import {
 } from '@baukit/data-contracts';
 import { CodedError, hasErrorCode } from '@baukit/type-guards';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'expo-router';
 
-import { ActionButton } from '../../src/action-button';
 import { loadAnalytics } from '../../src/analytics';
-import { useAnalyticsConsent, useAppPreferences } from '../../src/app-shell';
+import { useAnalyticsConsent } from '../../src/app-shell';
 import { apiSessionSubject } from '../../src/api-session';
 import { currentUser, listItems } from '../../src/api';
 import type { CurrentUser, Item } from '../../src/api';
 import { useAuth } from '../../src/auth';
 import { useAuthenticatedLocalData } from '../../src/local-data';
-import { signOutWithPreferenceReset } from '../../src/preference-sign-out';
 import { useTheme, type AppTheme } from '../../src/theme';
-import { ThemeModeControl } from '../../src/theme-mode-control';
-import type { ConsentState } from '@baukit/analytics-core';
+import { AnalyticsChoice } from '../../src/settings/analytics-choice';
 import { PRODUCT_NAME } from '../../src/product';
 
 type Styles = ReturnType<typeof createStyles>;
@@ -106,9 +102,7 @@ function IdentityCard({
   readonly user: CurrentUser | undefined;
   readonly styles: Styles;
 }): ReactElement {
-  const { t } = useTranslation(['home']);
   const auth = useAuth();
-  const { resetPreferenceIdentity } = useAppPreferences();
   return (
     <View style={styles.card}>
       <Text style={styles.sectionTitle}>Identity</Text>
@@ -128,19 +122,6 @@ function IdentityCard({
         {user?.id ?? 'loading…'}.
       </Text>
       <Text style={styles.muted}>Local data: {localData.state.status}.</Text>
-      <ActionButton
-        label="Sign out"
-        onPress={() =>
-          void signOutWithPreferenceReset({
-            resetPreferenceIdentity,
-            signOut: auth.signOut,
-          })
-        }
-        secondary
-      />
-      <Link href="/delete-profile" accessibilityRole="link" style={styles.muted}>
-        {t('erasure.title', { ns: 'home' })}
-      </Link>
     </View>
   );
 }
@@ -184,51 +165,6 @@ function ItemsCard({
   );
 }
 
-function AnalyticsPrivacy({
-  itemCount,
-  styles,
-}: {
-  readonly itemCount: number;
-  readonly styles: Styles;
-}): ReactElement {
-  const { analytics, consent, notice, setConsent } = useAnalyticsConsent();
-  const { t } = useTranslation('home');
-
-  async function chooseConsent(nextConsent: ConsentState): Promise<void> {
-    await setConsent(nextConsent);
-    if (nextConsent === 'granted') {
-      analytics?.capture({ name: 'items_viewed', properties: { count: itemCount } });
-    }
-  }
-
-  return (
-    <View style={styles.settings}>
-      <Text style={styles.sectionTitle}>Analytics privacy</Text>
-      <Text style={styles.muted}>Current consent: {consent}. No events leave the app.</Text>
-      {notice === undefined ? null : (
-        <Text accessibilityLiveRegion="polite" style={styles.muted}>
-          {t(`consentNotice.${notice}`)}
-        </Text>
-      )}
-      <View style={styles.actions}>
-        <ActionButton
-          label="Allow"
-          onPress={() => {
-            void chooseConsent('granted');
-          }}
-        />
-        <ActionButton
-          label="Deny"
-          onPress={() => {
-            void chooseConsent('denied');
-          }}
-          secondary
-        />
-      </View>
-    </View>
-  );
-}
-
 export default function TodayScreen(): ReactElement {
   const { theme } = useTheme();
   const styles = createStyles(theme);
@@ -239,6 +175,13 @@ export default function TodayScreen(): ReactElement {
       ? localData.state.partition
       : undefined;
   const data = useAuthenticatedItems(partition, localData.blockIdentityMismatch);
+  const { analytics, consent, loading } = useAnalyticsConsent();
+  const viewedCount = data.user === undefined ? undefined : data.items.length;
+
+  useEffect(() => {
+    if (consent !== 'granted' || viewedCount === undefined) return;
+    analytics?.capture({ name: 'items_viewed', properties: { count: viewedCount } });
+  }, [analytics, consent, viewedCount]);
 
   return (
     <View style={styles.safeArea}>
@@ -252,15 +195,14 @@ export default function TodayScreen(): ReactElement {
           data={data}
           localStatus={localData.state.status}
           styles={styles}
-          accent={theme.color.accent}
+          accent={theme.color.accentControl}
         />
 
-        <View style={styles.settings}>
-          <Text style={styles.sectionTitle}>Appearance</Text>
-          <ThemeModeControl />
-        </View>
-
-        <AnalyticsPrivacy itemCount={data.items.length} styles={styles} />
+        {consent === 'unknown' && loading !== true ? (
+          <View style={styles.settings}>
+            <AnalyticsChoice />
+          </View>
+        ) : null}
       </ScrollView>
     </View>
   );
@@ -270,7 +212,7 @@ function createStyles(theme: AppTheme) {
   return StyleSheet.create({
     safeArea: { flex: 1, backgroundColor: theme.color.background },
     page: { gap: theme.space.medium, padding: theme.space.large },
-    eyebrow: { color: theme.color.accent, fontSize: 12, fontWeight: '700', letterSpacing: 1.5 },
+    eyebrow: { color: theme.color.accentText, fontSize: 12, fontWeight: '700', letterSpacing: 1.5 },
     title: { color: theme.color.text, fontSize: 34, fontWeight: '700' },
     subtitle: { color: theme.color.muted, fontSize: 16 },
     card: {
@@ -293,6 +235,5 @@ function createStyles(theme: AppTheme) {
       borderWidth: 1,
     },
     sectionTitle: { color: theme.color.text, fontSize: 18, fontWeight: '700' },
-    actions: { flexDirection: 'row', gap: theme.space.small, marginTop: theme.space.small },
   });
 }

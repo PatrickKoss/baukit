@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-14
+
+- `maintenance.enabled` runs `/app/purge` of the API image as a daily CronJob, for a release without a worker. Runs never overlap, and a run whose purge fails ends in a failed Job. Off by default.
+
 ## [0.45.0] - 2026-12-13
 
 - Breaking: in `shared` mode with `backing.postgres.shared.directUrlSecretRef`, the worker gets `<PREFIX>__DATABASE__MAX_CONNECTIONS=5`, where it had the 10 of `baukit-config`. A product that sets its own pool in `config.overrides` or `worker.env` keeps it. Set `WORKER__CONCURRENCY` to at most 4 with the new pool. `deploy/platform/lint/connection_budget.py` tells you when a release needs more connections than its database admits.

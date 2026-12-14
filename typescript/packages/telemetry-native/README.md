@@ -27,7 +27,9 @@ Render `AppErrorBoundary` at the root of the app. It takes `telemetry`, the `cop
 and `retry`) and the `colors` of the screen it shows after a render error.
 
 `failOnUnexpectedConsole` from `@baukit/telemetry-native/testing` fails a Jest test that logs an
-error or a warning. Call it with `{ afterEach, afterAll }` in a `setupFilesAfterEnv` file.
+error or a warning. Call it with `{ afterEach, afterAll }` in a `setupFilesAfterEnv` file. It
+accepts React's `act` warning about `VirtualizedList`, which React Native updates from its own timer.
+Pass patterns for other messages that no test can prevent as the second argument.
 
 Hermes does not expose unhandled promise rejections through `ErrorUtils`. Catch rejected promises
 where you start them, or call `telemetry.captureError` yourself.

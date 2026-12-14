@@ -64,6 +64,10 @@ pub const POSTGRES_OPERATION_REQUEUE_MIGRATION_SQL: &str =
 /// configured secret that earlier releases hashed with.
 pub const POSTGRES_HASH_KEYS_MIGRATION_SQL: &str =
     include_str!("../migrations/0005_erasure_hash_keys.sql");
+/// Reference migration to copy after 0005. It creates the `erasure_job_failed` trigger on
+/// `job_outbox` again, for a product that dropped it. 0003 and 0004 replace only its function.
+pub const POSTGRES_JOB_TRIGGER_MIGRATION_SQL: &str =
+    include_str!("../migrations/0006_erasure_job_trigger.sql");
 /// Durable job identifier.
 pub const IDENTITY_DELETE_JOB_TYPE: &str = "identity.account.delete";
 

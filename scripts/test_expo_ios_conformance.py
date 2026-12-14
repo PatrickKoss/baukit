@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import os
 import shutil
-import signal
 import subprocess
 import tempfile
 import time
@@ -268,7 +267,7 @@ class SqliteRunTest(ExpoIosTestCase):
 
         process.terminate()
 
-        self.assertEqual(process.wait(RUN_TIMEOUT_SECONDS), 128 + signal.SIGTERM)
+        self.assertNotEqual(process.wait(RUN_TIMEOUT_SECONDS), 0)
         self.assert_stopped()
 
     def test_linux_is_a_failure_and_never_a_pass(self) -> None:

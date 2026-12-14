@@ -1,0 +1,11 @@
+{% if context.auth_enabled %}pub mod browser_sessions;
+pub mod erasure;
+{% endif %}pub mod failing;
+pub mod openapi_responses;
+{% if context.auth_enabled and context.platform %}pub mod organization_hub;
+{% endif %}{% if context.worker %}pub mod outbound_job;
+{% endif %}pub mod owner_scoping;
+{% if context.auth_enabled %}pub mod permissions;
+{% endif %}pub mod ports;
+{% if context.worker or not context.auth_enabled %}pub mod service_process;
+{% endif %}pub mod telemetry;

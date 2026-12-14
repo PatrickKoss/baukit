@@ -1,0 +1,21 @@
+# The snapshot Git server listens on the gateway of the k3d network, which lies in this range.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-snapshot-git-egress
+  namespace: flux-system
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+spec:
+  podSelector:
+    matchLabels:
+      app: source-controller
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 10.89.0.0/16
+      ports:
+        - protocol: TCP
+          port: 9418

@@ -109,6 +109,21 @@ class ConnectionBudgetTest(unittest.TestCase):
         found = connection_budget.findings(release, release, PASSWORDS)
         self.assert_over(found, "has no such login")
 
+    def test_the_maintenance_job_takes_the_place_of_the_worker(self) -> None:
+        worker = app(CERTIFICATE)
+        job = app(CERTIFICATE, "worker.enabled=false", "maintenance.enabled=true")
+        for state, old, new, needs in [
+            ("job only", job, job, (19, 2)),
+            ("worker to job", worker, job, (25, 8)),
+            ("job to worker", job, worker, (25, 8)),
+        ]:
+            with self.subTest(state=state):
+                self.assertEqual(connection_budget.findings(old, new, CERTIFICATES), [])
+                need = connection_budget.demand(old, new, CERTIFICATES.pooled)
+                self.assertEqual((need.total, need.certificate), needs)
+        both = app("maintenance.enabled=true")
+        self.assert_over(connection_budget.findings(both, both, PASSWORDS), "can open 31")
+
     def test_a_canary_runs_beside_the_primary_pods(self) -> None:
         canary = app("canary.enabled=true", "route.enabled=true", "serviceMonitor.enabled=true")
         self.assertEqual(canary.api.replicas + canary.api.surge, 9)
@@ -145,6 +160,11 @@ class ConnectionBudgetTest(unittest.TestCase):
             with self.subTest(path=path, pattern=pattern):
                 found = re.findall(pattern, (REPO / "rust/crates" / path).read_text())
                 self.assertEqual(found, [str(value)])
+
+    def test_the_purge_program_opens_one_connection(self) -> None:
+        purge = REPO / "templates/backend/backend/crates/__app__-bin/src/bin/purge.rs"
+        found = re.findall(r"database\.max_connections = (\d+);", purge.read_text())
+        self.assertEqual(found, [str(connection_budget.MAINTENANCE)])
 
     def test_the_command_exits_by_the_result(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

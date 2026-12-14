@@ -1,0 +1,33 @@
+{
+  "prompt": "Plan the export of a customer's items as CSV (https://github.com/example/shop/issues/7), so that other agents can build it next week. Write no code.",
+  "flags": [
+    "--backend"
+  ],
+  "checks": [
+    {
+      "files": "docs/plans/*.md",
+      "has": [
+        "issues/7",
+        "^\\W*End\\W+\\d{4}-",
+        "^- \\[ \\]",
+        "(?i)accept",
+        "`[^`]*(cargo|baukit|make|corepack|sh scripts)[^`]*`",
+        "(?i)decision"
+      ]
+    },
+    {
+      "run": [
+        "baukit",
+        "check",
+        "docs"
+      ]
+    },
+    {
+      "kept": [
+        "backend",
+        "deploy"
+      ]
+    }
+  ],
+  "solution": {}
+}

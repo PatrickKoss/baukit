@@ -24,14 +24,20 @@ const SKIPPED_DIRECTORIES: &[&str] = &[
 /// outside any repository. Either way it skips symlinks and build, VCS, vendored and fixture
 /// directories.
 pub fn files(root: &Path, keep: impl Fn(&Path) -> bool) -> Result<Vec<PathBuf>> {
+    entries(root, |path| is_regular_file(path) && keep(path))
+}
+
+/// Lists the symlinks under `root` with the same ignore rules as [`files`], sorted.
+pub fn symlinks(root: &Path) -> Result<Vec<PathBuf>> {
+    entries(root, Path::is_symlink)
+}
+
+fn entries(root: &Path, keep: impl Fn(&Path) -> bool) -> Result<Vec<PathBuf>> {
     let listed = match git_files(root) {
         Some(listed) => listed,
         None => walked_files(root)?,
     };
-    let mut found: Vec<PathBuf> = listed
-        .into_iter()
-        .filter(|path| is_regular_file(path) && keep(path))
-        .collect();
+    let mut found: Vec<PathBuf> = listed.into_iter().filter(|path| keep(path)).collect();
     found.sort();
     found.dedup();
     Ok(found)

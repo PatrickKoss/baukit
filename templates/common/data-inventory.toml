@@ -176,7 +176,7 @@ anchor_prev_hash = { category = "operational", personal = false }
 
 [tables.baukit_audit_entries]
 purpose = "audit"
-retention = "security and administration entries 400 days, privacy entries 3 years; the daily audit.maintenance job redacts expired payloads and deletes rows below the tenant's anchor"
+retention = "security and administration entries 400 days, privacy entries 3 years; the daily maintenance run redacts expired payloads and deletes rows below the tenant's anchor"
 legal_basis = "Art. 6(1)(f) GDPR"
 erasure = { exempt = "entries hold only pseudonym UUIDs; erasure deletes the pseudonym mapping in baukit_audit_subjects, so the entries no longer link to the person and the hash chain still verifies" }
 export = { exempt = "pseudonymous security records; the entries hold no data the user provided" }
@@ -253,7 +253,7 @@ trace_context = { category = "operational", personal = false }
 {% endif %}{% if context.backend and context.platform %}
 [tables.platform_inbound_receipts]
 purpose = "entitlements"
-retention = "at least 30 days, then purged by the daily receipt purge"
+retention = "at least 30 days, then purged by the daily maintenance run"
 legal_basis = "Art. 6(1)(f) GDPR"
 
 [tables.platform_inbound_receipts.columns]

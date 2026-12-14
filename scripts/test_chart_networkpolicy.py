@@ -86,6 +86,7 @@ class NetworkPolicyTest(unittest.TestCase):
             "worker-egress": "worker",
             "migrate-egress": "migrate",
             "seed-egress": "seed",
+            "maintenance-egress": "maintenance",
         }
         for name, process in expected.items():
             with self.subTest(policy=name):

@@ -1,4 +1,9 @@
-export type SessionExpiredReason = 'refresh_rejected' | 'signed_out' | 'profile_erased';
+/**
+ * `account_changed` ends the previous account's session in this tab. Another account is already signed
+ * in, so `getAccessToken()` resolves its token.
+ */
+export type SessionExpiredReason =
+  'refresh_rejected' | 'signed_out' | 'profile_erased' | 'account_changed';
 
 export interface ClearSessionOptions {
   readonly reason?: 'profile_erased';

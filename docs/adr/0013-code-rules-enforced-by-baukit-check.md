@@ -31,6 +31,7 @@ rules as baukit itself, or the templates would ship code that baukit's own gate 
 - `observability`: dashboards, alerts and recording rules use only catalog metric names.
 - `template-files`: template-owned files match their hashes.
 - `fuzz-lockfile`: a strict product does not commit `backend/fuzz/Cargo.lock`.
+- `test-programs`: a note, not a failure, for a crate with more than ten integration test programs.
 - `proofs`: proof headers match the code, Kani harnesses call the function they guard, and products
   stay within the proof caps of [ADR 0027](0027-verification-strategy.md).
 - `security`: `axum::serve` gets connect info, bin crate merges sit inside the rate limiter, the ops
@@ -47,7 +48,7 @@ rules as baukit itself, or the templates would ship code that baukit's own gate 
 - `cargo deny`, `osv-scanner` and actions pinned by SHA are gate steps, not `baukit check` rules.
 - Threat model upkeep and "never log a token" have no check.
 
-The `observability`, `template-files`, `fuzz-lockfile` and the ops, CORS, manifest and image parts of
+The `observability`, `template-files`, `fuzz-lockfile`, `test-programs` and the ops, CORS, manifest and image parts of
 `security` have no bullet in `lint/agent-rules.md`.
 
 ### Which access probes the check requires
@@ -97,3 +98,4 @@ remain in the prose list and can drift.
 - 2026-11-25, commit `a8dad46e`: `security`.
 - 2026-12-12, commit `95e0c184a`: `security` reads manifests and Dockerfiles and requires the access
   probes.
+- 2026-12-13: `test-programs`.

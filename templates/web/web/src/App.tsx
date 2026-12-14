@@ -1,4 +1,4 @@
-import type { ReactElement } from 'react';
+{% raw %}import type { ReactElement } from 'react';
 import { queryOptions, useQuery } from '@tanstack/react-query';
 import { useAriaHiddenInert } from '@baukit/a11y-core/web';
 
@@ -8,6 +8,10 @@ import { listItems } from './api';
 import { useItemsViewedEvent, useLocationSearch } from './app-hooks';
 import { ConsentPanel, ItemDetail, ItemList, ItemsFailure } from './app-panels';
 import { useConsent } from './consent';
+import { useLanguage } from './localization/language';
+import { settingsCopy } from './settings/copy';
+import { isSettingsAddress, SETTINGS_HREF, SETTINGS_PAGE } from './settings/page';
+import { SettingsPage } from './settings/settings-page';
 
 import { PRODUCT_NAME } from './product';
 
@@ -15,20 +19,54 @@ const itemsQuery = queryOptions({ queryKey: ['items'], queryFn: () => listItems(
 
 export function App(): ReactElement {
   useAriaHiddenInert();
-  const items = useQuery(itemsQuery);
   const { consent, choose } = useConsent();
   const [search, refreshSearch] = useLocationSearch();
+  const searchParams = new URLSearchParams(search);
+  const settingsOpen = searchParams.get('page') === SETTINGS_PAGE;
+  const items = useQuery({ ...itemsQuery, enabled: !settingsOpen });
   useItemsViewedEvent(items.data, consent);
+  const { menu } = settingsCopy[useLanguage()];
+  const navigation = (
+    <NavigationShell
+      onLocationChange={refreshSearch}
+      profile={{
+        label: menu.settings,
+        initials: 'A',
+        renderAvatar: ({ size }) => (
+          <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+            <path
+              d="M4 7h9m4 0h3M4 17h3m4 0h9M15 4v6M9 14v6"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+            />
+          </svg>
+        ),
+        href: SETTINGS_HREF,
+        matches: isSettingsAddress,
+      }}
+    />
+  );
+  if (settingsOpen) {
+    return (
+      <>
+        {navigation}
+        <main className="shell">
+          <SettingsPage analytics={{ consent, choose }} />
+        </main>
+      </>
+    );
+  }
 
   return (
     <>
-      <NavigationShell onLocationChange={refreshSearch} />
+      {navigation}
       <main className="shell">
         <p className="eyebrow">BAUKIT WEB</p>
         <h1>{PRODUCT_NAME}</h1>
         <p className="lede">A small Vite app reading the shared backend through TanStack Query.</p>
 
-        <ItemDetail detailId={new URLSearchParams(search).get('item')} items={items} />
+        <ItemDetail detailId={searchParams.get('item')} items={items} />
 
         <section className="panel" aria-labelledby="items-title">
           <h2 id="items-title">Items</h2>
@@ -48,3 +86,4 @@ export function App(): ReactElement {
     </>
   );
 }
+{% endraw -%}

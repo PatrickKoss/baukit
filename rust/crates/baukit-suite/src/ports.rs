@@ -286,6 +286,14 @@ pub trait SuiteLinkStore: Send + Sync + 'static {
         lease: &DeliveryLease,
         now: Timestamp,
     ) -> impl Future<Output = Result<(), SuiteStoreError>> + Send;
+    /// Finishes the leased job without a delivery and stores
+    /// [`crate::domain::SUITE_DELIVERY_WITHHELD`] on its row, in one transaction. The link stays
+    /// unchanged.
+    fn withhold_delivery(
+        &self,
+        lease: &DeliveryLease,
+        now: Timestamp,
+    ) -> impl Future<Output = Result<(), SuiteStoreError>> + Send;
     /// `EventIdConflict` when a stored event with this id differs in payload hash,
     /// event type or occurrence time.
     fn inbox_in_transaction(

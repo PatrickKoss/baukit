@@ -47,6 +47,7 @@ opted into:
 - `assert_request_matches_openapi`: a request body a test sends has a documented media type and
   validates against the operation's `requestBody` schema.
 - `check_product_profile_erasure_conformance`: a user-deletion path actually removes what it claims.
+- `check_subject_erased`: after an erasure, no column of any table holds the subject or the user id.
 - `check_limit_boundaries`: a validator accepts `limit - 1` and `limit`, then rejects `limit + 1`.
 - `check_update_at_capacity` and `check_soft_delete_capacity_reuse`: live-row caps allow updates and
   release capacity after soft deletion.
@@ -317,6 +318,27 @@ assert_eq!(clock.now().duration_since(before).as_secs(), 90);
 # });
 ```
 
+### App and database clocks that differ
+
+A repository that writes a time with SQL `now()` and compares it with the app's clock works on one host and
+fails when the two clocks differ: a job requeued by the database is not due yet for a worker whose clock is
+behind. `check_clock_skew` runs a test twice, with the app clock `CLOCK_SKEW` behind the database clock and
+then ahead of it. Give the `SkewedClock` to everything in the test that reads the time.
+
+```rust,no_run
+# use baukit_core::clock::Clock;
+# async fn example(pool: sqlx::PgPool) -> Result<(), Box<dyn std::error::Error>> {
+baukit_test::check_clock_skew(async |clock| {
+    let due = clock.now();
+    // Build the repository with `clock`, write a row and read it back at `due`.
+    # let _ = (due, &pool);
+    Ok::<(), sqlx::Error>(())
+})
+.await?;
+# Ok(())
+# }
+```
+
 `SeededSecretRng` is a repeatable `SecretRng` behind the `test-support` feature. Enable that
 feature only in `[dev-dependencies]`, so production code can only reach `OsSecretRng`.
 
@@ -452,6 +474,10 @@ or narrow those grants. The role name must match `[a-z_][a-z0-9_]*`, and the pas
 URL-unreserved characters because it ends up in the connection URL. When the role already exists,
 Baukit leaves its password alone and fails with `PostgresTestError::InvalidAppRole` if the role is a
 superuser or bypasses row-level security.
+
+With these grants a test passes although a migration forgot one. When the runtime role of the product does not own
+its tables, create it with `PostgresAppRole::new(..)?.with_migration_grants_only()`. It then has only the rights
+that your migrations grant.
 
 `create_database` gives one test its own database on a shared container, named
 `baukit_test_<uuid>`, with the same grants and migrations. `drop_database` drops it with
@@ -615,6 +641,43 @@ These APIs are additive. Existing connector and credential-probe tests need no m
 adopting the inbox check must use a uniqueness constraint over owner, source, and event ID. Products
 adopting the signature must version their signature header and retain the previous verification
 key for their documented rotation overlap.
+
+## Erased-subject scan
+
+`check_product_profile_erasure_conformance` counts the rows of the tables a product lists, so it
+cannot see a table nobody listed. `check_subject_erased` reads the tables from the database. Seed an
+account, then hand over the pool, the path of `data-inventory.toml`, the subject with every user or
+owner id, and a closure that runs the product's erasure:
+
+```rust,no_run
+use baukit_test::{SeededSubject, assert_subject_erased};
+
+# async fn erase_account(pool: &sqlx::PgPool, subject: &str) -> Result<(), sqlx::Error> { Ok(()) }
+# async fn example(pool: sqlx::PgPool, user_id: String) {
+let subject = "erased-subject";
+let kept = assert_subject_erased(
+    &pool,
+    "data-inventory.toml",
+    SeededSubject { subject, user_ids: &[&user_id] },
+    || erase_account(&pool, subject),
+)
+.await;
+assert!(kept.iter().all(|kept| kept.rows.table != "job_outbox"));
+# }
+```
+
+The scan runs one query per table and searches every string, uuid, json and jsonb column, with their
+arrays and composites. It finds an identifier inside a longer text or a JSON document and ignores
+case. A hash of the identifier does not match. It does not read `bytea` columns.
+
+- A table with `erasure = { exempt = "reason" }` in the inventory may keep the identifier. The check
+  returns those rows with the reason. Any other match fails, also in a table the inventory does not
+  name.
+- A table with `erasure = { delete = "..." }` must hold a row before the erasure, or the check fails:
+  an empty table proves nothing.
+- A failure names the table, the column and the number of rows, never the value.
+- Connect as the owner of the tables. When row security would hide rows from the role, the check
+  fails with a database error.
 
 ## Purge-horizon fixtures
 

@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeSet, VecDeque},
     fs, io,
-    path::{Component, Path, PathBuf},
+    path::Path,
 };
 
 use anyhow::{Context, Result};
@@ -11,14 +11,30 @@ use super::{
     config::{DocsFindingKind as Kind, DocsWaiver},
     relative, walk,
 };
-use crate::manifest::ReleaseManifest;
+use crate::{manifest::ReleaseManifest, security_txt::CivilDate};
+
+pub(in crate::check) mod links;
+mod plans;
+mod trackers;
+
+use links::{link_targets, resolve};
 
 const NAME: &str = "docs";
 const MANIFEST: &str = "baukit.toml";
 const DOCS_INDEX: &str = "docs/README.md";
 const ADR_DIRECTORY: &str = "docs/adr";
 const ADR_INDEX: &str = "docs/adr/README.md";
-const PLANS_DIRECTORY: &str = "docs/plans/";
+const NESTED_DOCS: &str = "docs";
+const OPENSPEC: &str = "openspec/";
+const ANIMATIONS: &str = "animations";
+/// Imported trees; their docs belong to the project they came from.
+const IMPORTED: &[&str] = &["upstream", "third_party"];
+const AGENT_DIRECTORIES: &[&str] = &[".claude", ".agents"];
+const CHANGELOG: &str = "CHANGELOG";
+const INCIDENTS: &str = "docs/incidents/";
+const PLANS: &str = "docs/plans/";
+const GENERATED: &str = "docs/architecture.md";
+const VERSION_PATTERN: &str = r"(?i)\bbaukit[ -]v?(\d+\.\d+\.\d+)\b";
 const THREAT_MODEL: &str = "docs/threat-model.md";
 const INDEX_FILE: &str = "README.md";
 const OWNER_TODO: &str = "TODO(owner)";
@@ -33,7 +49,8 @@ const DATE_LENGTH: usize = 10;
 const DATE_SEPARATORS: [usize; 2] = [4, 7];
 
 /// Product docs follow baukit's policy: every doc is indexed, ADRs carry their sections, plans
-/// live in `docs/plans/` until they are done, and trackers and machine paths do not exist.
+/// live in `docs/plans/` until they are done, and trackers, stale baukit versions and machine paths
+/// do not exist.
 pub struct Docs;
 
 impl Rule for Docs {
@@ -42,37 +59,52 @@ impl Rule for Docs {
     }
 
     fn run(&self, context: &CheckContext<'_>) -> Result<Vec<Finding>> {
-        let Some(release) = release_manifest(context.root)? else {
+        let Some(product) = Product::read(context.root)? else {
             return Ok(vec![Finding::note(
                 NAME,
                 MANIFEST,
                 "missing; the docs rule checks generated products only",
             )]);
         };
-        let problems = problems(context.root, release.live)?;
-        Ok(apply_waivers(problems, &context.config.docs.waivers))
+        let docs = &context.config.docs;
+        let problems = problems(context.root, &product, docs.max_lines, CivilDate::today()?)?;
+        Ok(apply_waivers(problems, &docs.waivers))
     }
 }
 
-fn release_manifest(root: &Path) -> Result<Option<ReleaseManifest>> {
-    let path = root.join(MANIFEST);
-    let source = match fs::read_to_string(&path) {
-        Ok(source) => source,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => {
-            return Err(error).with_context(|| format!("failed to read {}", path.display()));
-        }
-    };
-    let manifest: toml::Table =
-        toml::from_str(&source).with_context(|| format!("invalid {}", path.display()))?;
-    let Some(section) = manifest.get("release") else {
-        return Ok(Some(ReleaseManifest::default()));
-    };
-    let release = section
-        .clone()
-        .try_into::<ReleaseManifest>()
-        .with_context(|| format!("invalid `[release]` in {}", path.display()))?;
-    Ok(Some(release))
+struct Product {
+    live: bool,
+    template_version: Option<String>,
+}
+
+impl Product {
+    fn read(root: &Path) -> Result<Option<Self>> {
+        let path = root.join(MANIFEST);
+        let source = match fs::read_to_string(&path) {
+            Ok(source) => source,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => {
+                return Err(error).with_context(|| format!("failed to read {}", path.display()));
+            }
+        };
+        let manifest: toml::Table =
+            toml::from_str(&source).with_context(|| format!("invalid {}", path.display()))?;
+        let release = match manifest.get("release") {
+            Some(section) => section
+                .clone()
+                .try_into::<ReleaseManifest>()
+                .with_context(|| format!("invalid `[release]` in {}", path.display()))?,
+            None => ReleaseManifest::default(),
+        };
+        let template_version = manifest
+            .get("template_version")
+            .and_then(toml::Value::as_str)
+            .map(str::to_owned);
+        Ok(Some(Self {
+            live: release.live,
+            template_version,
+        }))
+    }
 }
 
 #[derive(Debug)]
@@ -158,28 +190,112 @@ fn apply_waivers(problems: Vec<Problem>, waivers: &[DocsWaiver]) -> Vec<Finding>
     findings
 }
 
-fn problems(root: &Path, live: bool) -> Result<Vec<Problem>> {
+fn problems(
+    root: &Path,
+    product: &Product,
+    max_lines: usize,
+    today: CivilDate,
+) -> Result<Vec<Problem>> {
     let markdown = markdown_files(root)?;
     let mut found = index_problems(root, &markdown)?;
     found.extend(adr_problems(root, &markdown)?);
-    found.extend(plan_problems(root, &markdown)?);
-    found.extend(tracker_problems(&markdown));
+    found.extend(plans::plan_problems(root, &markdown, today)?);
+    found.extend(plans::reference_problems(root)?);
+    found.extend(trackers::name_problems(&markdown)?);
+    found.extend(trackers::status_log_problems(root, &markdown)?);
     found.extend(home_path_problems(root, &markdown)?);
-    if live {
+    if let Some(version) = &product.template_version {
+        found.extend(version_problems(root, &markdown, version)?);
+    }
+    found.extend(length_problems(root, &markdown, max_lines)?);
+    if product.live {
         found.extend(threat_model_problems(root)?);
     }
     Ok(found)
 }
 
-/// Markdown files under `docs/` and at the repository root, as sorted relative paths.
+/// The docs a product keeps for people, as sorted relative paths: Markdown at the repository root,
+/// in any `docs/` directory, directly in `animations/` and under `openspec/`.
 fn markdown_files(root: &Path) -> Result<Vec<String>> {
     Ok(walk::files(root, |path| {
         path.extension().is_some_and(|extension| extension == "md")
     })?
     .iter()
     .map(|path| relative(root, path))
-    .filter(|path| path.starts_with("docs/") || !path.contains('/'))
+    .filter(|path| is_product_doc(path))
     .collect())
+}
+
+fn is_product_doc(path: &str) -> bool {
+    let Some((directory, _)) = path.rsplit_once('/') else {
+        return true;
+    };
+    let folders: Vec<&str> = directory.split('/').collect();
+    let foreign = folders
+        .iter()
+        .any(|folder| IMPORTED.contains(folder) || AGENT_DIRECTORIES.contains(folder));
+    !foreign
+        && (folders.contains(&NESTED_DOCS) || directory == ANIMATIONS || path.starts_with(OPENSPEC))
+}
+
+fn is_changelog(path: &str) -> bool {
+    walk::file_name(Path::new(path)).starts_with(CHANGELOG)
+}
+
+fn version_problems(root: &Path, markdown: &[String], expected: &str) -> Result<Vec<Problem>> {
+    let pattern = regex::Regex::new(VERSION_PATTERN)?;
+    let mut found = Vec::new();
+    let checked = markdown.iter().filter(|path| {
+        !is_changelog(path)
+            && !path.starts_with(&format!("{ADR_DIRECTORY}/"))
+            && !path.starts_with(INCIDENTS)
+            && !path.starts_with(PLANS)
+    });
+    for path in checked {
+        let text = read(root, path)?.unwrap_or_default();
+        let mut stale = text.lines().enumerate().filter_map(|(index, line)| {
+            pattern
+                .captures_iter(line)
+                .filter_map(|captures| captures.get(1))
+                .find(|version| version.as_str() != expected)
+                .map(|version| (index, version.as_str()))
+        });
+        if let Some((index, version)) = stale.next() {
+            let message = format!(
+                "names baukit {version}, but baukit.toml pins {expected}{}; drop the version or the sentence",
+                more_lines(stale.count())
+            );
+            found.push(Problem::new(Kind::StaleVersion, path, message).at_line(index + 1));
+        }
+    }
+    Ok(found)
+}
+
+/// One finding per file keeps a long log of old versions from hiding the other findings.
+fn more_lines(count: usize) -> String {
+    match count {
+        0 => String::new(),
+        1 => " (and 1 more line)".to_owned(),
+        more => format!(" (and {more} more lines)"),
+    }
+}
+
+fn length_problems(root: &Path, markdown: &[String], max_lines: usize) -> Result<Vec<Problem>> {
+    let mut found = Vec::new();
+    let checked = markdown
+        .iter()
+        .filter(|path| !is_changelog(path) && path.as_str() != GENERATED);
+    for path in checked {
+        let lines = read(root, path)?.unwrap_or_default().lines().count();
+        if lines > max_lines {
+            found.push(Problem::new(
+                Kind::Length,
+                path,
+                format!("{lines} lines, over the limit of {max_lines}; cut what the code already says or split it by reader"),
+            ));
+        }
+    }
+    Ok(found)
 }
 
 fn read(root: &Path, relative: &str) -> Result<Option<String>> {
@@ -204,7 +320,7 @@ fn index_problems(root: &Path, markdown: &[String]) -> Result<Vec<Problem>> {
         .filter(|path| {
             path.starts_with("docs/")
                 && path.as_str() != DOCS_INDEX
-                && !path.starts_with(PLANS_DIRECTORY)
+                && !plans::is_plan_path(path)
                 && !reached.contains(path.as_str())
         })
         .map(|path| {
@@ -263,60 +379,6 @@ fn link_pages(root: &Path, resolved: &str, markdown: &[String]) -> Vec<String> {
         })
         .cloned()
         .collect()
-}
-
-/// Local link targets in Markdown, inline and reference style, without anchors.
-fn link_targets(text: &str) -> Vec<&str> {
-    let mut targets = Vec::new();
-    for line in text.lines() {
-        let mut rest = line;
-        while let Some((_, after)) = rest.split_once("](") {
-            let (target, remainder) = after.split_once(')').unwrap_or((after, ""));
-            targets.push(target);
-            rest = remainder;
-        }
-        if let Some(definition) = reference_definition(line) {
-            targets.push(definition);
-        }
-    }
-    targets.into_iter().filter_map(clean_target).collect()
-}
-
-fn reference_definition(line: &str) -> Option<&str> {
-    let trimmed = line.trim_start();
-    let (_, target) = trimmed.strip_prefix('[')?.split_once("]:")?;
-    Some(target.trim())
-}
-
-fn clean_target(raw: &str) -> Option<&str> {
-    let target = raw.trim().trim_start_matches('<');
-    let target = target.split_whitespace().next()?;
-    let target = target.trim_end_matches('>');
-    let target = target.split('#').next()?;
-    let external = target.contains("://") || target.starts_with("mailto:");
-    (!target.is_empty() && !external).then_some(target)
-}
-
-/// Resolves `target` against the linking page's directory; `None` when it leaves the root.
-fn resolve(directory: &Path, target: &str) -> Option<String> {
-    let mut resolved = PathBuf::new();
-    let joined = if let Some(absolute) = target.strip_prefix('/') {
-        PathBuf::from(absolute)
-    } else {
-        directory.join(target)
-    };
-    for component in joined.components() {
-        match component {
-            Component::Normal(part) => resolved.push(part),
-            Component::ParentDir => {
-                if !resolved.pop() {
-                    return None;
-                }
-            }
-            Component::CurDir | Component::RootDir | Component::Prefix(_) => {}
-        }
-    }
-    Some(resolved.to_string_lossy().replace('\\', "/"))
 }
 
 fn adr_problems(root: &Path, markdown: &[String]) -> Result<Vec<Problem>> {
@@ -424,105 +486,23 @@ fn digits_then(text: &str, length: usize, valid: impl Fn(&str) -> bool) -> Optio
     valid(prefix).then_some(rest)
 }
 
-fn plan_problems(root: &Path, markdown: &[String]) -> Result<Vec<Problem>> {
-    let mut found = Vec::new();
-    for path in markdown {
-        let name = walk::file_name(Path::new(path.as_str()));
-        if path.starts_with(PLANS_DIRECTORY) {
-            if name == INDEX_FILE {
-                continue;
-            }
-            let text = read(root, path)?.unwrap_or_default();
-            if is_finished(&text) {
-                found.push(Problem::new(
-                    Kind::Plan,
-                    path,
-                    "every item is done `[x]` or dropped `[-]`; file what is left as issues, record decisions as ADRs, then delete the plan",
-                ));
-            }
-        } else if is_plan_name(name) && has_checklist(&read(root, path)?.unwrap_or_default()) {
-            found.push(Problem::new(
-                Kind::Plan,
-                path,
-                "a plan lives in docs/plans/<slug>.md while it is open; move it there or delete it",
-            ));
-        }
-    }
-    Ok(found)
-}
-
-fn is_plan_name(name: &str) -> bool {
-    let stem = name.strip_suffix(".md").unwrap_or(name).to_lowercase();
-    stem.split(['-', '_', '.', ' '])
-        .any(|token| token == "plan" || token == "plans")
-}
-
-/// A plan tracks items; a feature guide whose name says "plan", such as a weekly plan, has none.
-fn has_checklist(text: &str) -> bool {
-    text.lines().any(|line| checklist_mark(line).is_some())
-}
-
-fn is_finished(text: &str) -> bool {
-    let marks: Vec<char> = text.lines().filter_map(checklist_mark).collect();
-    !marks.is_empty() && marks.iter().all(|mark| matches!(mark, 'x' | 'X' | '-'))
-}
-
-fn checklist_mark(line: &str) -> Option<char> {
-    let item = line.trim_start();
-    let rest = item
-        .strip_prefix("- [")
-        .or_else(|| item.strip_prefix("* ["))
-        .or_else(|| item.strip_prefix("+ ["))?;
-    let mut chars = rest.chars();
-    let mark = chars.next()?;
-    (chars.next() == Some(']')).then_some(mark)
-}
-
-fn tracker_problems(markdown: &[String]) -> Vec<Problem> {
-    markdown
-        .iter()
-        .filter(|path| is_tracker_name(walk::file_name(Path::new(path.as_str()))))
-        .map(|path| {
-            Problem::new(
-                Kind::Tracker,
-                path,
-                "upgrade, adoption and audit trackers are not kept; file open items as issues, check findings against the code, then delete the file",
-            )
-        })
-        .collect()
-}
-
-fn is_tracker_name(name: &str) -> bool {
-    let upgrade = name
-        .strip_prefix("baukit-")
-        .and_then(|rest| rest.strip_suffix("-upgrade.md"))
-        .is_some_and(|middle| !middle.is_empty());
-    let adoption = name
-        .strip_suffix("-adoption.md")
-        .is_some_and(|stem| !stem.is_empty());
-    let audit = name.ends_with(".md") && name.contains("AUDIT");
-    upgrade || adoption || audit
-}
-
 fn home_path_problems(root: &Path, markdown: &[String]) -> Result<Vec<Problem>> {
     let pattern =
         regex::Regex::new(HOME_PATH_PATTERN).context("compiling the home path pattern")?;
     let mut found = Vec::new();
     for path in markdown {
         let text = read(root, path)?.unwrap_or_default();
-        found.extend(
-            text.lines()
-                .enumerate()
-                .filter(|(_, line)| names_home_directory(&pattern, line))
-                .map(|(index, _)| {
-                    Problem::new(
-                        Kind::HomePath,
-                        path,
-                        "names a home directory path; use a path relative to the repository",
-                    )
-                    .at_line(index + 1)
-                }),
-        );
+        let mut hits = text
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| names_home_directory(&pattern, line));
+        if let Some((index, _)) = hits.next() {
+            let message = format!(
+                "names a home directory path{}; use a path relative to the repository",
+                more_lines(hits.count())
+            );
+            found.push(Problem::new(Kind::HomePath, path, message).at_line(index + 1));
+        }
     }
     Ok(found)
 }

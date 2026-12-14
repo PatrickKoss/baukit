@@ -12,6 +12,7 @@ from pathlib import Path
 
 from cli_install import PREFIX, SUFFIX
 from release_packages import typescript_manifests
+from step_count import note
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE_TRAIN_GROUP = "baukit-release-train"
@@ -421,6 +422,9 @@ def main() -> None:
         if args.tag != expected_tag:
             fail(f"tag is {args.tag}, expected {expected_tag}")
 
+    note(f"checked {crate_count} crates")
+    note(f"checked {package_count} TypeScript packages")
+    note(f"checked {chart_count} charts")
     print(
         f"baukit release train {rust_version} is coherent "
         f"({crate_count} crates, CLI, {package_count} packages, "

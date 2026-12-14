@@ -1,0 +1,159 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import {
+  expectScreen,
+  expectStarted,
+  loadOtherSite,
+  note,
+  openFrame,
+  press,
+  writeNote,
+  type AppFrame,
+} from './test-support/frame.js';
+
+let app: AppFrame;
+
+const screens = {
+  '/': 'Today',
+  '/library': 'Library',
+  '/library/7': 'Item 7',
+  '/library/8': 'Item 8',
+  '/plans': 'Plans',
+  '/settings': 'Settings',
+} as const;
+type Path = keyof typeof screens;
+
+async function start(path: Path): Promise<void> {
+  app = openFrame(path);
+  await expectStarted(app, screens[path], path);
+}
+
+async function act(control: string, path: Path): Promise<void> {
+  press(app, control);
+  await expectScreen(app, screens[path], path);
+}
+
+async function browserBack(path: Path): Promise<void> {
+  app.window.history.back();
+  await expectScreen(app, screens[path], path);
+}
+
+async function browserForward(path: Path): Promise<void> {
+  app.window.history.forward();
+  await expectScreen(app, screens[path], path);
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
+
+afterEach(() => {
+  app.element.remove();
+});
+
+describe('a visit of four screens', () => {
+  beforeEach(async () => {
+    await start('/');
+    await act('Open /library', '/library');
+    await act('Open /', '/');
+    await act('Open /plans', '/plans');
+  });
+
+  it('walks back through the tabs the user saw after a replace on the third tab', async () => {
+    await act('Replace with /library', '/library');
+    await browserBack('/');
+    await browserBack('/library');
+    await browserBack('/');
+  });
+
+  it('takes the Back button of the app through the same screens', async () => {
+    await act('Replace with /library', '/library');
+    await act('Back', '/');
+    await act('Back', '/library');
+    await act('Back', '/');
+  });
+
+  it('goes forward again after Back and a replace', async () => {
+    await browserBack('/');
+    await browserBack('/library');
+    await act('Replace with /library/7', '/library/7');
+    await browserForward('/');
+    await browserForward('/plans');
+    await browserBack('/');
+    await browserBack('/library/7');
+  });
+
+  it('does not show a screen twice after a replace with the screen before it', async () => {
+    await act('Replace with /', '/');
+    await browserBack('/library');
+  });
+});
+
+describe('Back to the first page of a visit', () => {
+  it('keeps the screen of a deep link with its input', async () => {
+    await start('/library/7');
+    writeNote(app, 'half written');
+    await act('Open /plans', '/plans');
+    writeNote(app, 'on the plan');
+    await browserBack('/library/7');
+    expect(note(app)).toBe('half written');
+    await browserForward('/plans');
+    expect(note(app)).toBe('on the plan');
+  });
+
+  it('opens the right screen when the page was reloaded in between', async () => {
+    await start('/library/7');
+    await act('Open /plans', '/plans');
+    app.window.location.reload();
+    await settle();
+    await expectScreen(app, 'Plans', '/plans');
+    await act('Back', '/library/7');
+  });
+});
+
+describe('useGoBack', () => {
+  it('opens the parent after a cold deep link and stays in the app', async () => {
+    await start('/library/7');
+    await act('Back', '/library');
+  });
+
+  it('opens the fallback on a screen above the tabs', async () => {
+    await start('/settings');
+    await act('Back', '/');
+  });
+
+  it('stays in the app when another site is behind it', async () => {
+    app = openFrame('/');
+    await loadOtherSite(app);
+    app.element.src = '/library/7';
+    await expectScreen(app, 'Item 7', '/library/7');
+    await act('Back', '/library');
+  });
+
+  it('opens the fallback after Back left only a forward entry', async () => {
+    await start('/library/7');
+    await act('Open /plans', '/plans');
+    await browserBack('/library/7');
+    await act('Back', '/library');
+  });
+
+  it('returns to the screen that linked here, also across sections', async () => {
+    await start('/plans');
+    await act('Open /library/8', '/library/8');
+    await act('Back', '/plans');
+  });
+});
+
+describe('pressSection', () => {
+  it('opens a section as the user left it, and its first screen on a second press', async () => {
+    await start('/');
+    await act('Open /library', '/library');
+    await act('Open /library/7', '/library/7');
+    writeNote(app, 'kept');
+    await act('Section index', '/');
+    await act('Section library', '/library/7');
+    expect(note(app)).toBe('kept');
+
+    const entries = app.window.navigation.entries().length;
+    await act('Section library', '/library');
+    expect(app.window.navigation.entries().length).toBeLessThanOrEqual(entries);
+  });
+});

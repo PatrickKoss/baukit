@@ -8,6 +8,16 @@ use crate::check::{CheckConfig, CheckOptions};
 const ADR: &str = "# ADR 0001: Keep it small\n\n## Status\n\nAccepted, 2026-12-07.\n\n## Decision\n\nSmall.\n\n## Enforced by\n\nA test.\n\n## History\n\nNone.\n";
 const THREAT_ROW: &str = "| Items | content | TODO(owner) |\n";
 
+const DAYS_LEFT: i64 = 60;
+const TRACKER_NAME: &str = "tracker: the name says plan, audit, upgrade, adoption, results, validation, handover or a date; an open plan lives in docs/plans/<slug>.md, and finished work goes: file open items as issues, then delete the file";
+
+fn open_plan(days_left: i64) -> Result<String> {
+    let end = CivilDate::today()?.add_days(days_left);
+    Ok(format!(
+        "# Next\n\nIssue: https://example.com/team/app/issues/7\nEnd: {end}\n\n- [ ] open\n- [x] done\n"
+    ))
+}
+
 struct Product {
     root: tempfile::TempDir,
 }
@@ -64,7 +74,7 @@ fn an_indexed_product_passes() -> Result<()> {
     product.write(ADR_INDEX, "| 0001 | [Small](0001-small.md) | Accepted |\n")?;
     product.write("docs/adr/0001-small.md", ADR)?;
     product.write("docs/runbooks/api-down.md", "# ApiDown\n")?;
-    product.write("docs/plans/next.md", "- [ ] open\n- [x] done\n")?;
+    product.write("docs/plans/next.md", &open_plan(DAYS_LEFT)?)?;
     product.write("README.md", "# Product\n")?;
     assert_eq!(product.findings()?, Vec::<String>::new());
     Ok(())
@@ -214,7 +224,6 @@ fn a_finished_plan_fails() -> Result<()> {
         "docs/plans/done.md",
         "# Done\n\n- [x] shipped\n  * [-] dropped\n",
     )?;
-    product.write("docs/plans/empty.md", "# Notes without items\n")?;
     product.write("docs/plans/README.md", "- [x] not a plan\n")?;
     assert_eq!(
         product.findings()?,
@@ -226,53 +235,193 @@ fn a_finished_plan_fails() -> Result<()> {
 }
 
 #[test]
-fn a_plan_outside_the_plans_directory_fails() -> Result<()> {
+fn an_open_plan_needs_an_issue_and_an_end_date_within_sixty_days() -> Result<()> {
     let product = Product::new()?;
-    product.write("ADOPTION_PLAN.md", "- [ ] open\n")?;
-    product.write("docs/v2-plan.md", "- [ ] open\n")?;
-    product.write("docs/platform.md", "# Not a plan\n")?;
-    product.write(
-        "docs/weekly-plan.md",
-        "# Weekly plan\n\nThe worker writes a plan every Sunday.\n",
-    )?;
-    product.write(
-        DOCS_INDEX,
-        "- [Threat](threat-model.md)\n- [v2](v2-plan.md)\n- [Platform](platform.md)\n- [Weekly](weekly-plan.md)\n",
-    )?;
+    for (slug, text) in [
+        ("bare", "# Bare\n\n- [ ] open\n".to_owned()),
+        ("far", open_plan(DAYS_LEFT + 1)?),
+        ("fine", open_plan(0)?),
+        ("late", open_plan(-1)?),
+    ] {
+        product.write(&format!("docs/plans/{slug}.md"), &text)?;
+    }
     assert_eq!(
         product.findings()?,
         [
-            "docs: ADOPTION_PLAN.md: plan: a plan lives in docs/plans/<slug>.md while it is open; move it there or delete it",
-            "docs: docs/v2-plan.md: plan: a plan lives in docs/plans/<slug>.md while it is open; move it there or delete it",
+            "docs: docs/plans/bare.md: plan: no link to an issue; add `Issue: https://.../issues/N`",
+            "docs: docs/plans/bare.md: plan: no end date; add `End: YYYY-MM-DD`, at most 60 days from today",
+            "docs: docs/plans/far.md: plan: the end date is more than 60 days away",
+            "docs: docs/plans/late.md: plan: the end date has passed; finish and delete the plan, or set a new end date",
         ]
     );
     Ok(())
 }
 
 #[test]
-fn tracker_names_fail() -> Result<()> {
+fn code_that_reads_a_plan_fails() -> Result<()> {
     let product = Product::new()?;
-    for name in [
-        "baukit-0.30-upgrade.md",
-        "docs/baukit-0.10.2-adoption.md",
-        "QA_UX_AUDIT.md",
-    ] {
-        product.write(name, "# Tracker\n")?;
-    }
-    product.write("docs/audit-log.md", "# The audit log feature\n")?;
     product.write(
-        DOCS_INDEX,
-        "- [Threat](threat-model.md)\n- [A](baukit-0.10.2-adoption.md)\n- [Log](audit-log.md)\n",
+        "backend/tests/contract.rs",
+        "// see docs/plans/old.md\nconst PLAN: &str = include_str!(\"../../docs/plans/next.md\");\n",
     )?;
-    let message = "upgrade, adoption and audit trackers are not kept; file open items as issues, check findings against the code, then delete the file";
+    product.write("scripts/lint.sh", "grep -r x docs/plans/\n")?;
     assert_eq!(
         product.findings()?,
         [
-            format!("docs: QA_UX_AUDIT.md: tracker: {message}"),
-            format!("docs: baukit-0.30-upgrade.md: tracker: {message}"),
-            format!("docs: docs/baukit-0.10.2-adoption.md: tracker: {message}"),
+            "docs: backend/tests/contract.rs:2: plan-reference: code reads a file in docs/plans/, which goes when the plan is done; move what the code needs out of the plan"
         ]
     );
+    Ok(())
+}
+
+#[test]
+fn names_of_finished_work_fail() -> Result<()> {
+    let trackers = [
+        "ADOPTION_PLAN.md",
+        "QA_UX_AUDIT.md",
+        "backend/docs/load-results.md",
+        "baukit-0.30-upgrade.md",
+        "mobile/docs/release-validation.md",
+        "openspec/handover.md",
+        "web/docs/layout-2026-11-03.md",
+        "web/docs/layout-review-round-2.md",
+        "web/docs/night-M9-qa.md",
+    ];
+    let product = Product::new()?;
+    for name in trackers {
+        product.write(name, "# Title\n")?;
+    }
+    for name in [
+        "mobile/docs/audit-log.md",
+        "mobile/docs/weekly-plan.md",
+        "mobile/docs/native-qa.md",
+        "mobile/docs/plans/README.md",
+        "services/upstream/docs/old-plan.md",
+        "services/notes/handover.md",
+    ] {
+        product.write(name, "# Title\n")?;
+    }
+    product.write(
+        DOCS_INDEX,
+        "- [Threat](threat-model.md)\n- [Alert](runbooks/audit.md)\n- [Outage](incidents/2026-11-03-outage.md)\n",
+    )?;
+    product.write("docs/runbooks/audit.md", "# Audit\n")?;
+    product.write("docs/incidents/2026-11-03-outage.md", "# Outage\n")?;
+    assert_eq!(
+        product.findings()?,
+        trackers.map(|path| format!("docs: {path}: {TRACKER_NAME}"))
+    );
+    Ok(())
+}
+
+#[test]
+fn folders_for_records_of_work_fail() -> Result<()> {
+    let product = Product::new()?;
+    product.write("web/docs/evidence/login.md", "# Login\n")?;
+    product.write("web/fixtures/evidence/login.md", "# Fixture\n")?;
+    assert_eq!(
+        product.findings()?,
+        [
+            "docs: web/docs/evidence/login.md: tracker: `evidence/` holds records of finished work, which git keeps; move what is still true into a guide, an ADR or an issue, then delete the file"
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn text_that_tracks_work_fails() -> Result<()> {
+    let product = Product::new()?;
+    for (name, text) in [
+        (
+            "commits",
+            "Landed in `1a2b3c4`, `2b3c4d5` and `3c4d5e6f`.\n",
+        ),
+        (
+            "log",
+            "## Work log\n\n- 2026-11-01: started\n- 2026-11-02: stopped\n\n## Use\n",
+        ),
+        (
+            "milestones",
+            "## M8.1 Login\n\n## M8.2 Logout\n\n### M8.3 Reset\n",
+        ),
+        (
+            "status",
+            "| Task | Status |\n|---|---|\n| a | done |\n| b | **Landed** in main |\n| c | running |\n",
+        ),
+    ] {
+        product.write(&format!("web/docs/{name}.md"), text)?;
+    }
+    let finding = |name: &str, sign: &str| {
+        format!(
+            "docs: web/docs/{name}.md: status-log: tracks work instead of describing the product: {sign}; file open items as issues and keep only what is true today"
+        )
+    };
+    assert_eq!(
+        product.findings()?,
+        [
+            finding("commits", "commit hashes"),
+            finding("log", "a log with dated entries"),
+            finding("milestones", "milestone IDs in headings"),
+            finding("status", "a status column with running, done or landed"),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn docs_about_states_and_hashes_pass() -> Result<()> {
+    let product = Product::new()?;
+    product.write(
+        "web/docs/jobs.md",
+        "| Status | Meaning |\n|---|---|\n| `queued` | waits |\n| `running` | works |\n| `done` | ended |\n| `landed` | moved |\n\n## Audit log\n\nEach entry has a date.\n\n```text\n1a2b3c4 2b3c4d5 3c4d5e6\n```\n",
+    )?;
+    assert_eq!(product.findings()?, Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+fn a_baukit_version_other_than_the_pin_fails() -> Result<()> {
+    let product = Product::new()?;
+    product.write(MANIFEST, "template_version = \"0.40.1\"\n")?;
+    product.write(
+        "README.md",
+        "Built on baukit 0.40.1.\nUses baukit v0.39.0 for now.\nAnd baukit 0.38.0.\n",
+    )?;
+    product.write("CHANGELOG.md", "- Moved to baukit 0.39.0.\n")?;
+    product.write("docs/incidents/outage.md", "Ran baukit 0.39.0.\n")?;
+    product.write(
+        "docs/plans/sync.md",
+        &format!("{}- [ ] Leave baukit 0.39.0\n", open_plan(30)?),
+    )?;
+    product.write(
+        DOCS_INDEX,
+        "- [Threat](threat-model.md)\n- [Outage](incidents/outage.md)\n",
+    )?;
+    assert_eq!(
+        product.findings()?,
+        [
+            "docs: README.md:2: stale-version: names baukit 0.39.0, but baukit.toml pins 0.40.1 (and 1 more line); drop the version or the sentence"
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_doc_over_the_line_limit_fails_without_a_waiver() -> Result<()> {
+    let product = Product::new()?;
+    product.write("web/docs/fits.md", &"line\n".repeat(400))?;
+    product.write("web/docs/long.md", &"line\n".repeat(401))?;
+    product.write("CHANGELOG.md", &"line\n".repeat(401))?;
+    assert_eq!(
+        product.findings()?,
+        [
+            "docs: web/docs/long.md: length: 401 lines, over the limit of 400; cut what the code already says or split it by reader"
+        ]
+    );
+    let config = waivers(
+        "[[docs.waivers]]\npath = \"web/docs/long.md\"\nkind = \"length\"\nreason = \"the law's own text\"\n",
+    )?;
+    assert_eq!(product.findings_with(&config)?, Vec::<String>::new());
     Ok(())
 }
 

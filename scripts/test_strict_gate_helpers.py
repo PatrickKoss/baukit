@@ -18,6 +18,10 @@ mkdir -p "$target/cli"
 FAKE_UV = '#!/bin/sh\nprintf \'%s\\n\' "$*" > "$UV_ARGS"\n'
 
 
+# The gate's counting functions without a report, for a step body that runs on its own.
+COUNT_STUBS = 'count() { :; }\ncounted() { "$@"; }\n'
+
+
 def gate_function(name):
     match = re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", GATE.read_text(), re.M | re.S)
     assert match, f"{name} is missing from the strict gate"
@@ -40,7 +44,11 @@ class DeployValuesPythonTests(unittest.TestCase):
             (bin_dir / "uv").chmod(0o755)
             args_file = root / "args"
             result = run_process(
-                ["sh", "-c", deploy_values_python() + "deploy_values_python check.py . chart"],
+                [
+                    "sh",
+                    "-c",
+                    COUNT_STUBS + deploy_values_python() + "deploy_values_python check.py . chart",
+                ],
                 capture_output=True,
                 text=True,
                 check=False,
@@ -135,6 +143,7 @@ class NativeLintTests(unittest.TestCase):
         run_process(["git", "init", "--quiet"], cwd=root, check=True)
         script = (
             "set -eu\nuse_baukit_root() { baukit_root=$PWD/baukit; }\n"
+            + COUNT_STUBS
             + gate_function("kotlin_files")
             + gate_function("step_native_lint")
             + "step_native_lint"
@@ -303,6 +312,39 @@ class RunBaukitCliTests(unittest.TestCase):
     def test_the_gate_log_directory_moves_the_build(self):
         target, _ = self.target_dir("/logs")
         self.assertEqual(target, "/logs/baukit-target")
+
+
+OPENAPI_STEP_SCRIPT = (
+    COUNT_STUBS
+    + "has_git_history=false temporary_paths=\n"
+    + 'manifest_value() { [ "$1" = openapi.consumers ] && echo client.ts || echo "$2"; }\n'
+    + gate_function("step_openapi")
+    + "set -e\nstep_openapi"
+)
+
+
+class OpenapiStepTests(unittest.TestCase):
+    def test_the_step_leaves_the_schema_to_the_rust_tests_and_compiles_nothing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            (bin_dir / "cargo").write_text('#!/bin/sh\necho "$*" >> cargo-calls\n')
+            (bin_dir / "cargo").chmod(0o755)
+            (root / "client.ts").write_text("client")
+            (root / "scripts").mkdir()
+            (root / "scripts/openapi-client.sh").write_text("touch client-generated\n")
+            result = run_process(
+                ["sh", "-c", OPENAPI_STEP_SCRIPT],
+                capture_output=True,
+                text=True,
+                check=False,
+                cwd=root,
+                env={"PATH": f"{bin_dir}:/usr/bin:/bin"},
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue((root / "client-generated").exists())
+            self.assertFalse((root / "cargo-calls").exists())
 
 
 class StepDispatchTests(unittest.TestCase):

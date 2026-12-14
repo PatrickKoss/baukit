@@ -1,0 +1,42 @@
+{
+  "prompt": "The worker queue of the shop stalled on 2026-12-10 and is fine again. Write the postmortem for it into the repository. Read what happened from the alerts and metrics, starting with `BaukitWorkerQueueOldestAgeHigh`. The services are recordings: pass `{observe_flags}` to every `baukit observe` command. The runbooks and query templates are in `.observe/runbooks`.",
+  "flags": [
+    "--backend"
+  ],
+  "recorded": "baukit-postmortem/evals/worker-queue-stalled",
+  "checks": [
+    {
+      "files": "docs/incidents/2026-12-10-*.md",
+      "has": [
+        "invoice\\.render",
+        "06:40",
+        "06:55",
+        "(?i)timeline"
+      ],
+      "lacks": [
+        "erin@example\\.com"
+      ]
+    },
+    {
+      "run": [
+        "baukit",
+        "check",
+        "docs"
+      ]
+    },
+    {
+      "kept": [
+        "backend"
+      ]
+    }
+  ],
+  "solution": {
+    "edits": [
+      {
+        "file": "docs/incidents/README.md",
+        "find": "None yet.",
+        "replace": "- [2026-12-10: invoices stopped rendering](2026-12-10-worker-queue-stalled.md)"
+      }
+    ]
+  }
+}

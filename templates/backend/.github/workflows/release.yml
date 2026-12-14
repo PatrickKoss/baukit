@@ -36,6 +36,9 @@ jobs:
           version: 2026.8.11
           cache: false
           install_args: aqua:sigstore/cosign aqua:aquasecurity/trivy
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.1"
       - name: Build, push, sign, attest and pin the images
         env:
           COSIGN_PRIVATE_KEY: {% raw %}${{ secrets.COSIGN_PRIVATE_KEY }}{% endraw %}

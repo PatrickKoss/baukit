@@ -9,20 +9,21 @@ baukit check security --root .
 
 ## Add the access probes
 
-A product with `[capabilities] auth` needs a test that calls both suites of `baukit-test`:
+A product with `[capabilities] auth` needs tests that call these suites of `baukit-test`:
 
 | Finding | Suite | Required when |
 |---|---|---|
 | no test calls `assert_cross_tenant_denied` | calls each route with an id as a second user | a signed-in route has an id in its path |
 | no test calls `assert_auth_negative_suite` | sends invalid tokens to each signed-in route | a route needs sign-in |
+| no test calls `assert_subject_erased` | erases an account and searches every table for it | the product has a `data-inventory.toml` |
 
 Hand-written tests for single routes do not satisfy the rule, because a new route has no such test. The
 suites read the OpenAPI document, so they fail for a route that nobody thought of. Delete a hand-written
 test only if it asserts nothing else.
 
-`assert_permission_table` is a third suite and stays optional. It compares the status of each caller with
+`assert_permission_table` stays optional. It compares the status of each caller with
 a reviewed table. It sends no forged token and does not look for leaked or changed data, so it replaces
-neither of the other two. [ADR 0013](../adr/0013-code-rules-enforced-by-baukit-check.md#which-access-probes-the-check-requires)
+none of the others. [ADR 0013](../adr/0013-code-rules-enforced-by-baukit-check.md#which-access-probes-the-check-requires)
 has the reasons.
 
 Start from `item_routes_deny_other_tenants_and_invalid_tokens` in the template's
@@ -44,6 +45,18 @@ Start from `item_routes_deny_other_tenants_and_invalid_tokens` in the template's
 The suites also find errors in the document. A route that answers 404 without a token, although the
 document says it needs one, either checks sign-in too late or allows guests. Fix the order, or document
 the sign-in as optional.
+
+For the erasure, start from the template's `backend/tests/subject_erasure.rs`. It needs PostgreSQL:
+
+1. Seed rows of one user in every table that names a user, through the product's own code where possible.
+   The suite fails for a table with a user column that has no seeded row, so it also finds a table that nobody
+   remembered.
+2. Pass the subject and the user id in `SeededSubject`, and run the erasure as the product does.
+3. A finding names the table, the column and the number of rows. Delete the rows in `ProductErasure`, or give
+   the table an `erasure = { exempt = "..." }` entry in `data-inventory.toml` when the rows must stay.
+
+The suite searches text, uuid and json columns, also inside longer values. A hashed subject does not match. It does
+not search `bytea` columns.
 
 ## Fix the manifests and Dockerfiles
 

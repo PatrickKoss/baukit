@@ -33,6 +33,15 @@ pub enum QualityProfile {
     Strict,
 }
 
+/// Whether the gate and CI run `baukit check docs`.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DocsPolicy {
+    #[default]
+    Off,
+    Enforce,
+}
+
 /// Whether the strict gate compares the OpenAPI schema with the base revision.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -375,6 +384,8 @@ pub struct QualityManifest {
     pub full_stack_e2e: bool,
     #[serde(default)]
     pub openapi_compatibility: OpenApiCompatibility,
+    #[serde(default)]
+    pub docs_policy: DocsPolicy,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub android_emulator_port: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -411,6 +422,9 @@ pub struct QualityManifest {
     pub jobserver: bool,
     #[serde(default, skip_serializing_if = "is_default_tiers")]
     pub tiers: gate_settings::tiers::TierSettings,
+    /// Steps that may check nothing, each with the reason.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub allow_empty: BTreeMap<String, String>,
 }
 
 fn is_default_tiers(tiers: &gate_settings::tiers::TierSettings) -> bool {
@@ -435,6 +449,7 @@ impl Default for QualityManifest {
             webkit_config: None,
             full_stack_e2e: false,
             openapi_compatibility: OpenApiCompatibility::Off,
+            docs_policy: DocsPolicy::Off,
             android_emulator_port: None,
             android_emulators: None,
             android_wifi: false,
@@ -453,6 +468,7 @@ impl Default for QualityManifest {
             step_costs: BTreeMap::new(),
             jobserver: false,
             tiers: gate_settings::tiers::TierSettings::default(),
+            allow_empty: BTreeMap::new(),
         }
     }
 }

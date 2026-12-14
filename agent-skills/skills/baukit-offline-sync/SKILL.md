@@ -5,7 +5,7 @@ description: Add, change, or review product-owned offline sync using Baukit's cl
 
 # Build product offline sync
 
-Read `<baukit-repo>/docs/platform/offline-readiness-contract.md` and the
+Read `<baukit>/docs/platform/offline-readiness-contract.md`, `<baukit>/docs/guide/data-and-sync.md` and the
 `@baukit/sync-client` README before changing product code. Keep entity names, payload schemas,
 endpoint paths, conflict policy, storage, identity, and copy in the product.
 
@@ -34,6 +34,22 @@ moves backwards. Reject `hasMore` when the cursor did not advance. Apply a decod
 next cursor in one local transaction. Inject a failure after at least one staged row and prove the
 transaction leaves both data and cursor unchanged.
 
+## Serve the pull from one window
+
+The server decides whether a client can miss a row. In the pull handler:
+
+1. Call `baukit_sync::pull::open_pull_window` first in the transaction. It fixes the upper revision `hi` and
+   answers `resync_required` for a cursor below the purge horizon or above the owner's counter.
+2. Read each table with the owner in the `WHERE`, `revision <= hi`, `(revision, id) > (after.revision,
+   after.id)`, `ORDER BY revision, id` and one shared `LIMIT`. A cursor that holds only a revision skips rows,
+   because one push stamps the same revision on several rows.
+3. Build the response with `baukit_sync::pull::merge_pull_page`. Do not take the highest last row across the
+   tables as the cursor: a table that filled its limit earlier loses rows.
+
+Prove it with `baukit_test::check_pull_conformance` against PostgreSQL. It uses two tables, a limit of one per
+table and writes while it pages. `<baukit>/docs/migrations/sync-pull-window.md` has the SQL and the change for
+an endpoint with the old cursor.
+
 ## Make replay and deletion converge
 
 Give each local mutation a stable replay identity. The server must accept a repeated request
@@ -61,6 +77,9 @@ requires it, and include pull-only rows in the reset.
 After reset, reconcile pending work and pull from cursor zero. Keep a newer pending local edit over
 the rebuilt snapshot. If that cursor-zero request also returns `resync_required`, stop with a
 payload-compatibility failure. Never reset or retry in a loop.
+
+Purge old tombstones in the product's maintenance run, as `<baukit>/docs/guide/jobs.md` describes under "One
+run for every purge". `baukit check maintenance` fails on a synced table that no purge covers.
 
 ## Wire the conformance harness
 

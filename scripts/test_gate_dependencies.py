@@ -10,7 +10,7 @@ import re
 import tomllib
 import unittest
 from collections.abc import Iterable
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from process_runner import run_process
 from test_gate_template import REPOSITORY, load_module
@@ -33,6 +33,7 @@ INDIRECT_BUILDERS = {
         "fixture-3",
         "affected-fixture",
         "native-android",
+        "keycloak-browser",
     },
     # `cd rust/verus/equivalence && cargo kani` in step_verus, and scripts/proof-mutants.py.
     "rust/verus/equivalence/Cargo.toml": {"proof-mutants", "verus"},
@@ -52,12 +53,29 @@ LIBRARY_ONLY_STEPS = {
 TRACE_TESTS = re.compile(r'^trace_tests="([^"]*)"', re.MULTILINE)
 
 
+def trace_test_pairs(script: str) -> list[tuple[str, str]]:
+    listed = TRACE_TESTS.search(script)
+    pairs = (pair.partition(":") for pair in (listed.group(1).split() if listed else []))
+    return [(crate, target) for crate, _, target in pairs]
+
+
 def trace_test_packages(script: str) -> set[str]:
     """Crates whose tests/ targets model-traces builds. It names each paired target with --test, or
     --lib for a `crate:lib/filter` pair, so no other crate's tests/ files reach its build."""
-    listed = TRACE_TESTS.search(script)
-    pairs = (pair.split(":", 1) for pair in (listed.group(1).split() if listed else []))
-    return {f"rust/crates/{crate}" for crate, target in pairs if not target.startswith("lib/")}
+    return {
+        f"rust/crates/{crate}"
+        for crate, target in trace_test_pairs(script)
+        if not target.startswith("lib/")
+    }
+
+
+def trace_filter_matches(crate: Path, target: str) -> bool:
+    """Whether the sources of a `target/filter` pair declare the module or test of the filter.
+    nextest passes when one pair of many selects no test."""
+    name, _, selected = target.partition("/")
+    sources = (crate / "src").rglob("*.rs") if name == "lib" else [crate / f"tests/{name}.rs"]
+    declared = re.compile(rf"\b(?:fn|mod) {re.escape(selected)}\b")
+    return any(declared.search(source.read_text()) for source in sources)
 
 
 # Inputs that are not tracked repository files, with the reason they need no map entry.
@@ -241,6 +259,7 @@ class BuildInputTests(unittest.TestCase):
             for manifest, steps in manifest_builders(script).items()
         }
         cls.trace_packages = trace_test_packages(script)
+        cls.trace_pairs = trace_test_pairs(script)
 
     def steps_seeing(self, path: str) -> set[str]:
         classes = self.results.classify([path], self.inputs)
@@ -312,6 +331,16 @@ class BuildInputTests(unittest.TestCase):
                 with self.subTest(source=source, target=target):
                     exists = (REPOSITORY / target).exists()
                     self.assertTrue(exists, f"{source} includes {target}, which does not exist")
+
+    def test_every_trace_filter_selects_a_test(self):
+        filtered = [(crate, target) for crate, target in self.trace_pairs if "/" in target]
+        self.assertTrue(filtered)
+        for crate, target in filtered:
+            with self.subTest(pair=f"{crate}:{target}"):
+                directory = REPOSITORY / "rust/crates" / crate
+                self.assertTrue(
+                    trace_filter_matches(directory, target), "the filter names no test or module"
+                )
 
     def test_every_build_input_invalidates_its_builders(self):
         gaps = []

@@ -32,7 +32,14 @@ export interface QaRoute {
   readonly focusRingRole?: Parameters<Page['getByRole']>[0];
   readonly authenticated?: boolean;
   readonly apiStubs?: readonly QaApiStub[];
+  /**
+   * Why this page loads nothing from the API. The route state spec holds every API call open and
+   * expects the settled page anyway. A page that loads anything leaves this unset.
+   */
+  readonly loadsNothing?: string;
   readonly checkScroll?: boolean;
+  /** Set to false for a page without the elements that `geometry` names. */
+  readonly checkGeometry?: boolean;
   readonly screenSelector?: string;
 }
 
@@ -218,7 +225,18 @@ export const qaConfig: QaConfig = {
       apiStubs: ITEM_API_STUBS,
       authenticated: true,
     },
-{% endif %}  ],
+{% endif %}    {
+      name: 'settings',
+      path: '/?page=settings',
+      heading: 'App settings',
+      focusRingControl: 'Deny',
+      focusRingRole: 'button',
+      screenSelector: '.shell',
+      checkGeometry: false,
+{% if context.auth_enabled %}      authenticated: true,
+{% else %}      loadsNothing: 'The app has no accounts, so every choice is stored in this browser.',
+{% endif %}    },
+  ],
   overlays: [
     {
       name: 'accessible-dialog',
@@ -317,6 +335,19 @@ export const qaConfig: QaConfig = {
       name: 'home-mobile',
       path: '/',
       ready: 'Owner item',
+      viewport: 'mobile',
+{% if context.auth_enabled %}      authenticated: true,
+{% endif %}    },
+    {
+      name: 'settings',
+      path: '/?page=settings',
+      ready: 'Preview',
+{% if context.auth_enabled %}      authenticated: true,
+{% endif %}    },
+    {
+      name: 'settings-mobile',
+      path: '/?page=settings',
+      ready: 'Preview',
       viewport: 'mobile',
 {% if context.auth_enabled %}      authenticated: true,
 {% endif %}    },

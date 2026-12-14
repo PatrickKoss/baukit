@@ -16,6 +16,7 @@ use uuid::Uuid;
 mod cleanup;
 mod erasure;
 use cleanup::cleanup_in_transaction;
+mod lease;
 mod outbox;
 mod probe;
 #[cfg(feature = "runtime")]
@@ -742,18 +743,16 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
             .map_err(storage)?
             .rows_affected(),
         )?;
-        if !baukit_jobs::PostgresJobStore::new(self.pool.clone())
-            .complete_lease_in_transaction(
-                &mut tx,
-                &baukit_jobs::JobLease::new(lease.job_id, lease.worker_id.clone(), lease.attempt),
-                now,
-            )
-            .await
-            .map_err(storage)?
-        {
-            return Err(storage("suite delivery lease was lost"));
-        }
+        lease::complete(self, &mut tx, lease, now).await?;
         self.commit_transaction(tx).await
+    }
+    #[tracing::instrument(skip_all, err(level = "warn"))]
+    async fn withhold_delivery(
+        &self,
+        lease: &DeliveryLease,
+        now: Timestamp,
+    ) -> Result<(), SuiteStoreError> {
+        lease::withhold(self, lease, now).await
     }
     #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn inbox_in_transaction(

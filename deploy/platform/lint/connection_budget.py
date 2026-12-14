@@ -26,6 +26,7 @@ DEFAULT_POOL = 10
 DEFAULT_WORKER_CONCURRENCY = 4
 LISTENER = 1
 MIGRATION = 1
+MAINTENANCE = 1
 POOL = "__DATABASE__MAX_CONNECTIONS"
 METHOD = "__DATABASE__CREDENTIALS__METHOD"
 CONCURRENCY = "__WORKER__CONCURRENCY"
@@ -52,6 +53,7 @@ class Release:
     api: Process
     worker: Process | None
     migration: Process | None
+    maintenance: Process | None
     worker_pool: int
     worker_concurrency: int
 
@@ -70,11 +72,12 @@ class Demand:
     api: int
     worker: int
     migration: int
+    maintenance: int
     certificate: int
 
     @property
     def total(self) -> int:
-        return self.pooled + self.api + self.worker + self.migration
+        return self.pooled + self.api + self.worker + self.migration + self.maintenance
 
     @property
     def password(self) -> int:
@@ -144,6 +147,12 @@ def direct_process(docs: list[dict], deployment: dict, direct: int) -> Process:
     return Process(replicas, extra, direct, setting(deployment, METHOD) == CERTIFICATE)
 
 
+def direct_job(docs: list[dict], process: str, job: dict | None, direct: int) -> Process | None:
+    if job is None or uses_pooler(docs, process):
+        return None
+    return Process(1, 0, direct, setting(job, METHOD) == CERTIFICATE)
+
+
 def release(docs: list[dict], api_listens: bool) -> Release:
     api = for_process(docs, "Deployment", "api")
     if api is None:
@@ -158,15 +167,14 @@ def release(docs: list[dict], api_listens: bool) -> Release:
         concurrency = int(setting(worker, CONCURRENCY) or DEFAULT_WORKER_CONCURRENCY)
         if not uses_pooler(docs, "worker"):
             worker_process = direct_process(docs, worker, pool + LISTENER)
-    migration = for_process(docs, "Job", "migrate")
-    migration_process = None
-    if migration is not None and not uses_pooler(docs, "migrate"):
-        certificate = setting(migration, METHOD) == CERTIFICATE
-        migration_process = Process(1, 0, MIGRATION, certificate)
+    cron_job = for_process(docs, "CronJob", "maintenance")
     return Release(
         api=direct_process(docs, api, LISTENER if api_listens else 0),
         worker=worker_process,
-        migration=migration_process,
+        migration=direct_job(docs, "migrate", for_process(docs, "Job", "migrate"), MIGRATION),
+        maintenance=direct_job(
+            docs, "maintenance", cron_job and cron_job["spec"]["jobTemplate"], MAINTENANCE
+        ),
         worker_pool=pool,
         worker_concurrency=concurrency,
     )
@@ -192,13 +200,14 @@ def demand(old: Release, new: Release, pooled: int) -> Demand:
             pods * process.direct for pods, process in parts if process and process.certificate
         )
     migration = new.migration
-    if migration is not None and migration.certificate:
-        certificate += migration.direct
+    maintenance = new.maintenance or old.maintenance
+    certificate += sum(job.direct for job in (migration, maintenance) if job and job.certificate)
     return Demand(
         pooled=pooled,
         api=sums[0],
         worker=sums[1],
         migration=migration.direct if migration else 0,
+        maintenance=maintenance.direct if maintenance else 0,
         certificate=certificate,
     )
 
@@ -229,7 +238,8 @@ def findings(old: Release, new: Release, limit: Limits) -> list[str]:
         found.append(
             f"the database admits {limit.database} connections, the product can open {need.total}:"
             f" {need.pooled} through the pooler, {need.worker} from workers, {need.api} from API"
-            f" listeners, {need.migration} from the migration Job"
+            f" listeners, {need.migration} from the migration Job, {need.maintenance} from the"
+            " maintenance job"
         )
     for name, admitted in limit.password_logins.items():
         if need.password > admitted:
@@ -274,7 +284,8 @@ def main() -> int:
     need = demand(old, new, limit.pooled)
     print(
         f"connection budget: {need.total} of {limit.database} (pooler {need.pooled}, worker"
-        f" {need.worker}, API listeners {need.api}, migration {need.migration})"
+        f" {need.worker}, API listeners {need.api}, migration {need.migration},"
+        f" maintenance {need.maintenance})"
     )
     return 1 if found else 0
 

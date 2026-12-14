@@ -27,6 +27,7 @@ mod doctor_tests;
 mod doctor_walk;
 mod doctor_web_api;
 pub mod evidence;
+mod gate_remote;
 mod gate_settings;
 mod gate_worker_caps;
 mod generate;
@@ -39,6 +40,7 @@ mod openapi_client;
 pub mod policy;
 mod ports;
 mod release_age;
+pub mod release_check;
 mod rust_paths;
 pub mod security_txt;
 mod ts_aliases;
@@ -54,13 +56,13 @@ pub use dockerfile::{
 pub use doctor::doctor;
 pub use doctor_layout::{DoctorPaths, DoctorWaiver};
 pub use generate::{
-    NewOptions, RENDERED_SKILLS, SKILL_ROOTS, UNRENDERED_SKILL_DIRS, generate_flags,
-    generate_gitops, generate_new, generate_scaffolds, plan_new,
+    NewOptions, SKILL_ROOTS, UNRENDERED_SKILL_DIRS, generate_flags, generate_gitops, generate_new,
+    generate_scaffolds, plan_new, rendered_skills,
 };
 pub use manifest::{
     AnalyticsAdapter, AppManifest, AuthProvider, BaukitDependency, Capabilities, Dependencies,
-    MANIFEST_SCHEMA_VERSION, Manifest, OpenApiCompatibility, OpenApiPaths, PlatformManifest,
-    QualityManifest, QualityProfile, read_manifest,
+    DocsPolicy, MANIFEST_SCHEMA_VERSION, Manifest, OpenApiCompatibility, OpenApiPaths,
+    PlatformManifest, QualityManifest, QualityProfile, read_manifest,
 };
 pub use openapi_client::generate_openapi_client;
 pub use release_age::release_age_excludes;
@@ -81,8 +83,8 @@ pub const TEMPLATE_VERSION: &str = include_str!("../../templates/VERSION").trim_
 
 const OPENAPI_TYPESCRIPT_PACKAGE: &str = "openapi-typescript@7.13.0";
 const MAX_APPLICATION_NAME_LEN: usize = 41;
-const PLATFORM_MIGRATION_PATH: &str = "backend/migrations/0026_platform.sql";
-const LAST_TEMPLATE_MIGRATION_VERSION: u64 = 25;
+const PLATFORM_MIGRATION_PATH: &str = "backend/migrations/0027_platform.sql";
+const LAST_TEMPLATE_MIGRATION_VERSION: u64 = 26;
 
 const EXPECTED_BACKEND_FILES: &[&str] = &[
     "README.md",
@@ -109,6 +111,8 @@ const EXPECTED_COMMON_FILES: &[&str] = &[
     "scripts/osv-resolved-lock.test.py",
     "scripts/repo-lint.test.py",
     "scripts/rust-toolchain-pin.test.py",
+    "scripts/step_count.py",
+    "scripts/step_count.test.py",
     "docs/threat-model.md",
     "docs/README.md",
     "docs/adr/README.md",
@@ -120,18 +124,28 @@ const EXPECTED_STRICT_FILES: &[&str] = &[
     "scripts/gate.test.py",
     "scripts/gate_admission.py",
     "scripts/gate_admission.test.py",
+    "scripts/gate_compiler.py",
+    "scripts/gate_compiler.test.py",
+    "scripts/gate_counts.py",
+    "scripts/gate_counts.test.py",
     "scripts/gate_host.py",
     "scripts/gate_host.test.py",
     "scripts/gate_locks.py",
     "scripts/gate_locks.test.py",
     "scripts/gate_main_branch.py",
     "scripts/gate_main_branch.test.py",
+    "scripts/gate_remote.py",
+    "scripts/gate_remote.test.py",
+    "scripts/gate_remote_host.py",
     "scripts/gate_results.py",
     "scripts/gate_results.test.py",
     "scripts/gate_sched.py",
     "scripts/gate_sched.test.py",
     "scripts/gate_timing.py",
     "scripts/gate_timing.test.py",
+    "scripts/test-inventory.py",
+    "scripts/test-inventory.test.py",
+    "scripts/test-inventory.toml",
 ];
 
 const ENV_RECONCILIATION_FILES: &[&str] = &[

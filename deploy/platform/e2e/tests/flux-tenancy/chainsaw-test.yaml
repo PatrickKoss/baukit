@@ -789,7 +789,7 @@ spec:
               for resource in servicemonitors podmonitors prometheusrules; do
                 for namespace in $(kubectl get "$resource.monitoring.coreos.com" -A \
                   -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}' | sort -u); do
-                  case $namespace in chainsaw-*) continue ;; esac
+                  case $namespace in chainsaw-* | e2e-*) continue ;; esac
                   printf '%s\n' "$tenants" | grep -qx "$namespace" && continue
                   printf '%s\n' "$excluded" | grep -qx "$resource/$namespace" ||
                     missing="$missing $resource/$namespace"

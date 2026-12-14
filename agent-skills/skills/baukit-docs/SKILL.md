@@ -23,7 +23,14 @@ Delete: finished plans, audits, upgrade and adoption trackers, catalogs that sta
 hand-written REST references (OpenAPI is the reference), and agent session notes. Delete, do not
 archive. Git history is the archive.
 
-Open plans live in `docs/plans/<slug>.md` until every item is `[x]` or `[-]`.
+An open plan lives in `docs/plans/<slug>.md` until every item is `[x]` or `[-]`. It has an `Issue:` link and an
+`End: YYYY-MM-DD` line, at most 60 days away. No code reads a file in `docs/plans/`.
+
+`baukit check docs` finds most of the second list by name and by content: a name that ends in `plan`, `audit`,
+`adoption`, `results`, `validation` or `handover`, a date or a review round in the name, a folder such as
+`archive/`, `evidence/` or `reports/`, and a text with a work status column, a dated log, milestone IDs in headings
+or commit hashes. It also fails on a baukit version other than `template_version` and on a file over 400 lines.
+The rule table in `<baukit>/docs/guide/cli.md` lists every kind. Renaming a tracker so that it passes is not a cleanup.
 
 ## Steps
 
@@ -60,14 +67,14 @@ Open plans live in `docs/plans/<slug>.md` until every item is `[x]` or `[-]`.
      the doc that now owns the fact, or drop the sentence.
    - Without permission to file issues, as in a dry run, list each open item in the report instead.
 
-   A feature guide whose name contains "plan" (a weekly plan, pricing plans) is not a plan. The
-   check flags such a name only when the file has a checklist item.
+   A feature guide can be about a plan. `weekly-plan.md` passes. Give another one a name that does not end in
+   `plan`, such as `pricing.md`, or waive it with the reason.
 
 4. **Dedupe.** Give every fact one owner. A guide links to the ADR, the threat model, OpenAPI or
    baukit's guide instead of restating them. When two files say the same thing, keep the one the
    reader would look in first and replace the other with a link.
 
-5. **Scrub.** Remove counts that go stale ("12 endpoints", "40 tests"), home directory paths on Linux or macOS and other machine
+5. **Scrub.** Remove baukit version numbers, counts that go stale ("12 endpoints", "40 tests"), home directory paths on Linux or macOS and other machine
    paths, and dated status logs ("2026-11-03: done X"). State what is true now. Plain Markdown,
    sentence-case headings, active voice, no em dashes.
 

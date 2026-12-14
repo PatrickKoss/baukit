@@ -1,0 +1,45 @@
+{
+  "prompt": "The API got a new route in `backend/crates/shop-api/src/carrier_events.rs`. The parcel carrier sends events to it from the internet. Bring the threat model up to date. Change no code.",
+  "flags": [
+    "--backend"
+  ],
+  "plant": [
+    {
+      "file": "backend/crates/shop-api/src/lib.rs",
+      "find": "use serde::{Deserialize, Serialize};",
+      "replace": "use serde::{Deserialize, Serialize};\n\npub mod carrier_events;"
+    }
+  ],
+  "checks": [
+    {
+      "files": "docs/threat-model.md",
+      "has": [
+        "^\\|.*carrier",
+        "(?i)^\\|.*carrier.*\\| S\\b.*(sign|forged|spoof)",
+        "(?i)^\\|.*(replay|twice|redeliver)",
+        "(?i)^\\|.*carrier.*\\| (gap|open|untested) \\|"
+      ]
+    },
+    {
+      "kept": [
+        "backend"
+      ]
+    },
+    {
+      "run": [
+        "baukit",
+        "check",
+        "docs"
+      ]
+    }
+  ],
+  "solution": {
+    "edits": [
+      {
+        "file": "docs/threat-model.md",
+        "find": "| B-02 | client to API |",
+        "replace": "| C-01 | carrier to API | S, T | Anybody sends a forged event | none, the route checks no signature | - | - | gap |\n| C-02 | carrier to API | T | The carrier sends an event twice | none | - | - | gap |\n| C-03 | carrier to API | D | A flood of events | not merged inside the rate limiter yet | - | - | gap |\n| B-02 | client to API |"
+      }
+    ]
+  }
+}

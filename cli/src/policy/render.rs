@@ -13,7 +13,7 @@ use super::{
 const DEFAULT_RELEASE: &str = "product";
 const DEFAULT_NAMESPACE: &str = "product";
 /// A product release pins every image by digest; values files carry placeholder tags.
-const RELEASE_DIGEST: &str =
+pub const RELEASE_DIGEST: &str =
     "@sha256:0000000000000000000000000000000000000000000000000000000000000000";
 const POD_SPEC_POINTERS: [&str; 3] = [
     "/spec",
@@ -31,6 +31,8 @@ pub struct Profile {
     pub objects: Vec<Value>,
     /// The tenant policies select the namespace, and the bundle checks run.
     pub tenant: bool,
+    /// The backup check runs: a render shows every backup the product declares, a dump may not.
+    pub rendered: bool,
 }
 
 /// The profiles to check and the notes about what was left out.
@@ -62,6 +64,7 @@ pub fn profiles<T: Tools>(context: &OverlayContext<'_, T>) -> Result<Profiles> {
                 namespace: DEFAULT_NAMESPACE.to_owned(),
                 objects,
                 tenant: true,
+                rendered: true,
             });
         }
     }

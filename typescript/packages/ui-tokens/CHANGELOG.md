@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## 0.46.0
+
+### Minor Changes
+
+- Add `deriveAccentRoles`, which turns a chosen color into readable `fill`, `onFill`, `text` and `control` colors, and
+  `checkAccentPresets` and `checkAccentRoles`, which report every pair below its contrast limit.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.46.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/type-guards@0.46.0
+
 ## 0.45.0
 
 ### Minor Changes

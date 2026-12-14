@@ -235,6 +235,10 @@ check rejects them. So does the plural `http_requests_duration_seconds`,
 `service_name` in a Loki selector, and `job` instead of `job_kind` on worker
 metrics.
 
+The checks read these files. Nothing loads them into a cluster's Prometheus
+yet. The baukit platform accepts `PrometheusRule` objects only in its own namespaces, so the platform operator
+adds the product's rules and dashboards to the platform repository.
+
 Every alert gets a `runbook_url` and a runbook file. The runbook says what the
 alert means and what to check first.
 Set `runbooks = "docs/runbooks"` under `[observability]` (and on a pack) and
@@ -311,6 +315,21 @@ Change them there, then run `promtool check rules`.
 A product with its own objectives sets `slo:` in its baukit-app release instead of editing the pack.
 The chart then renders a PrometheusRule with availability and latency objectives, optional per route
 class, and burn-rate alerts that link the `slo-burn` runbook. The chart README lists the values.
+
+## Platform alerts that concern a product
+
+`deploy/observability-platform` alerts the platform operator. Some of its alerts name a product's workload:
+
+- `BaukitContainerOomKilled` fires when the kernel stops a container at its memory limit, and
+  `BaukitContainerMemoryNearLimit` when a container stays above 90 percent of it for 15 minutes. Label the pod
+  template with `baukit.dev/memory-alerts: "off"` when a build or browser workload fills its limit on purpose.
+- `BaukitCnpgBackupMissing` and `BaukitCnpgBackupStale` fire for a PostgreSQL cluster without a recent backup. See
+  [Backups of stored data](cli.md#backups-of-stored-data) for the annotation that silences them.
+- `BaukitCnpgWalRateHigh` fires when an instance writes more than 512 MiB of WAL per hour over 6 hours.
+
+`BaukitAlertmanagerNotDelivering` and `BaukitFluxWorkersBusy` concern the platform itself.
+The [chart README](../../deploy/observability-platform/README.md) describes the heartbeat receiver, and the
+[platform README](../../deploy/platform/README.md#flux-workers) the Flux workers.
 
 ## Scrape the service
 

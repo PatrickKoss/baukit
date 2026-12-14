@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# The fixtures' own gate scripts must not write into this step's counts.
+counts_file=${BAUKIT_GATE_COUNTS:-}
+unset BAUKIT_GATE_COUNTS
+flavors_run=0
+
 # Match the generated-fixture matrix in .github/workflows/ci.yml.
 export CI=true CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-6} VITEST_MAX_WORKERS=${VITEST_MAX_WORKERS:-4}
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
@@ -58,10 +63,10 @@ fixture_backend_tests() {
     fixture_cargo test --manifest-path "$fixture/backend/Cargo.toml" --workspace --doc
 }
 
-# The three branches below run at the same time. None writes a file another one reads: the
+# The branches below run at the same time. None writes a file another one reads: the
 # backend branch writes backend/target, generated/openapi.d.ts and baukit-rust/, the web and
-# mobile branches their own node_modules and build output, and the browser checks run in their
-# own loopback network namespaces.
+# mobile branches their own node_modules and build output, the image branch only Docker objects, and
+# the browser checks run in their own loopback network namespaces.
 backend_checks() {
     export CARGO_BUILD_JOBS=$backend_workers
     fixture_cargo fmt --manifest-path "$fixture/backend/Cargo.toml" --all --check
@@ -74,8 +79,13 @@ backend_checks() {
     python3 scripts/check-gitops-fixture.py "$fixture"
     (cd "$fixture" && "$repo_root/cli/target/debug/baukit" check architecture)
     python3 scripts/check-deploy-values.py "$fixture" deploy/chart/baukit-app
+    fixture_cargo build --manifest-path "$fixture/backend/Cargo.toml" -p "$name-bin" --bins
+    python3 scripts/check-deploy-config.py "$fixture" deploy/chart/baukit-app "$fixture/backend/target/debug"
     python3 "$fixture/scripts/gitops-pins.test.py"
     python3 "$fixture/scripts/release-dry-run.test.py"
+    python3 "$fixture/scripts/backend-image-inputs.test.py"
+    python3 "$fixture/scripts/backend-image-smoke.test.py"
+    python3 "$fixture/scripts/rust-builder.test.py"
     if [[ "$flavor" == platform* ]]; then
         cp "$fixture/generated/openapi.d.ts" "$fixture_parent/$flavor/openapi-before.d.ts"
         (cd "$fixture" && sh scripts/openapi-client.sh)
@@ -89,12 +99,13 @@ backend_checks() {
         BAUKIT_BIN="$repo_root/cli/target/debug/baukit" TLA2TOOLS_JAR="$tla2tools_jar" \
             scripts/trace-e2e.sh run "$fixture" "$fixture_parent/$flavor/traces" fixture-gate
     fi
-    if [[ "$flavor" == auth || "$flavor" == clerk || "$flavor" == workos ]]; then
-        fixture_cargo build --manifest-path "$fixture/backend/Cargo.toml" -p "$name-bin" --bins
-    fi
     if "$mcp"; then
         fixture_cargo test --manifest-path "$fixture/backend/Cargo.toml" -p "$name-mcp" --test tool_drift
     fi
+}
+
+image_checks() {
+    sh "$fixture/scripts/backend-image-smoke.sh" "$shared_postgres_container"
 }
 
 web_checks() {
@@ -129,11 +140,11 @@ mobile_checks() {
     corepack pnpm --dir "$fixture/mobile" lint
     if [[ -z "$tests_in" ]]; then
         corepack pnpm --dir "$fixture/mobile" run test:coverage --maxWorkers="$client_workers"
+        corepack pnpm --dir "$fixture/mobile" run test:scripts
     else
         corepack pnpm --dir "$fixture/mobile" exec jest src/privacy-manifest.test.ts
     fi
     if [[ "$flavor" == clerk || "$flavor" == workos ]]; then
-        (cd "$fixture/mobile" && node --test scripts/check-production-bundle.test.mjs)
         corepack pnpm --dir "$fixture/mobile" run check:bundle
     fi
     # The export writes only mobile/dist and mobile/.expo, which mobile/.gitignore keeps out of
@@ -187,6 +198,7 @@ for flavor in "${flavors[@]}"; do
     claim_fixture_flavor "$flavor" || continue
     report_flavor
     previous=$flavor
+    flavors_run=$((flavors_run + 1))
     flavor_started=$SECONDS
     backend=false mobile=false web=false mcp=false
     name=fixture
@@ -237,6 +249,9 @@ for flavor in "${flavors[@]}"; do
     if "$backend"; then start_fixture_branch backend backend_checks "$fixture_parent/$flavor"; fi
     if "$web"; then start_fixture_branch web web_checks "$fixture_parent/$flavor"; fi
     if "$mobile"; then start_fixture_branch mobile mobile_checks "$fixture_parent/$flavor"; fi
+    if [[ "$flavor" == auth ]]; then
+        start_fixture_branch image image_checks "$fixture_parent/$flavor"
+    fi
     wait_fixture_branches
     if "$web" || "$mobile"; then
         client=mobile
@@ -255,3 +270,10 @@ for flavor in "${flavors[@]}"; do
     fi
 done
 report_flavor
+if [[ -n "$counts_file" ]]; then
+    if ((flavors_run == 0)) && [[ -n "${BAUKIT_FIXTURE_QUEUE:-}" ]]; then
+        echo "empty the other fixture lanes took every flavor" >>"$counts_file"
+    else
+        echo "checked $flavors_run fixture flavors" >>"$counts_file"
+    fi
+fi

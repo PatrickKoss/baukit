@@ -4,6 +4,11 @@ All notable changes to `baukit-jobs` are documented here.
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-14
+
+- `PostgresJobStore::purges` lists the purge of succeeded and cancelled jobs for the maintenance run. Failed jobs and retained kinds stay.
+- `database_error_without_values` and `StoreError::without_values` describe a database error for a log: the SQLSTATE and the constraint, never a value of a row.
+
 ## [0.45.0] - 2026-12-13
 
 - Breaking: `WorkerConfig::default().concurrency` is 4, down from 5. Five handlers that each held a connection left the runner none of a pool of 5, so it could not renew the leases, and the jobs ran again. Keep the concurrency below the pool size, and one lower still when the enqueue listener shares the pool.

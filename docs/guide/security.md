@@ -39,7 +39,8 @@ The [`baukit-test` README](../../rust/crates/baukit-test/README.md) documents al
 
 `ConfigLoader` refuses to start in staging and production while a product setting whose name starts
 with `allow_` is true, such as `suite.allow_loopback`, `suite.allow_dev_scheme` or
-`platform_hub.allow_local_http`. `config_loader` in `crates/<product>-bin/src/config.rs` lists the
+`platform_hub.allow_local_http`. Outside local it also refuses a URL of PostgreSQL or Redis on
+localhost. `config_loader` in `crates/<product>-bin/src/config.rs` lists the
 exceptions with a reason. The template has one, `auth.allow_missing_azp`, in products with a mobile
 app. The snapshots in `backend/tests/snapshots/` show every setting per environment, so a default that
 turns weaker is a diff in review. See
@@ -138,8 +139,10 @@ when:
 
 - a signed-in route has an id in its path, and no Rust code calls `assert_cross_tenant_denied`
 - a route needs sign-in, and no Rust code calls `assert_auth_negative_suite`
+- the product has a `data-inventory.toml`, and no Rust code calls `assert_subject_erased`, which erases an
+  account and then searches every table for it. The [privacy guide](privacy.md) describes it.
 
-The `check_` variants of both count as well. `assert_permission_table` is optional and replaces neither.
+The `check_` variants count as well. `assert_permission_table` is optional and replaces none of them.
 [ADR 0013](../adr/0013-code-rules-enforced-by-baukit-check.md#which-access-probes-the-check-requires)
 compares the three. [The migration page](../migrations/security-check-rules.md) shows how to add the
 probes to an existing product.
@@ -403,26 +406,32 @@ mean none exists.
 ### TLA+ models
 
 `models/` holds protocol models that TLC checks over every interleaving of a small instance. Each
-`<Name>_current.cfg` reproduces a bug in the code before its fix and must still report it:
+`_current` config reproduces a bug in the code before its fix, or a rejected design, and must still
+report it:
 
 | Model | What the `_current` configs reproduce |
 |---|---|
 | SyncPull | a page cut inside one revision loses rows (F-06), and a cursor taken across tables under READ COMMITTED skips a row (F-07) |
 | JobLease | a stalled attempt whose lease expired still writes the job result |
-| BffSessionFamily | a refresh rolled back after the IdP rotated the token logs out an honest browser |
+| BffSessionFamily | a refresh rolled back after the IdP rotated the token logs out an honest browser, and a second sign-in leaves the first family alive |
 | ErasureSaga | an erasure completes while product rows survive (F-40), and a lock-free admission lets a fenced session write (F-42) |
-| ClientAccountSwitch | an erase signal deletes another account's partition (F-38), a push carries another subject's token (F-53), and a push leaves after erasure (F-54) |
+| ClientAccountSwitch | an erase signal deletes another account's partition (F-38), a push carries another subject's token (F-53), a push leaves after erasure (F-54), a late call leaves the store, push or analytics on the previous account, and a deletion or a sign-out reaches the next account |
 | MembershipCache | a Billing member passes a Member check, and a removed member stays cached after the removal event |
 | KeyRotation | designs that were rejected before the code was written: without the foreign key a row loses its data key, and without a database read on a cache miss an instance cannot open a new row |
+| SendOnce | a worker sends a notification without holding the delivery claim |
+| ClientSync | an answer settles a newer edit of the same row, a page or a late refusal replaces an edit, and a pulled row that the device skips while an edit is pending never shows up |
+| EntitlementReconcile | an event deletes the cached entitlement, so the row falls behind the event |
+| CreditSpend | a retry under a shared key gets a released hold back, and a worker runs the job although the settle failed |
 | SuiteLink, SuiteInbox | no `_current` config, only the fixed design |
 
 Each model checks small constants, such as three tabs or two replicas. A model is an abstraction,
-and it can drift from the code it describes. The `residual/` configs, which CI does not run, are
-an example. `BffSessionFamily/residual/LostResponse.cfg` reproduces a refresh response lost after
-commit. The model predates the fix in `baukit-auth`, which re-issues the unused session head when
-the browser returns within 5 minutes (`LOST_RESPONSE_CAP` in `browser_session/service.rs`), so
-only a browser that stays away longer is logged out. `MembershipCache/residual/NaiveEviction.cfg`
-is the other one. See [`models/README.md`](../../models/README.md).
+and it can drift from the code it describes. The trace tests compare the two: each records a run of
+the code, and `models/trace-check.sh` asks TLC whether the model allows it. The `residual/` configs,
+which CI does not run, show what remains or why a simpler fix fails.
+`BffSessionFamily/residual/LostResponse.cfg` logs out a browser that comes back more than 5 minutes
+after its cookie was replaced, when every refresh response since got lost.
+`MembershipCache/residual/NaiveEviction.cfg` shows an eviction that a running hub read undoes.
+See [`models/README.md`](../../models/README.md).
 
 ### Kani harnesses
 

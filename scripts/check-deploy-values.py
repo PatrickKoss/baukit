@@ -17,6 +17,7 @@ from pathlib import Path
 
 import yaml
 from process_runner import run_process
+from step_count import note
 
 CHART_NAME = "baukit-app"
 SKIPPED_OVERLAYS = {"base"}
@@ -169,6 +170,12 @@ def check(root: Path, chart: Path, external_release: bool) -> list[str]:
     ]
 
 
+def deploy_count(found: list[Path], external_release: bool) -> str:
+    if external_release and not found:
+        return "empty another repository holds the release"
+    return f"checked {len(found)} overlays"
+
+
 def main(argv: list[str]) -> int:
     external_release = EXTERNAL_RELEASE_FLAG in argv
     argv = [argument for argument in argv if argument != EXTERNAL_RELEASE_FLAG]
@@ -183,6 +190,7 @@ def main(argv: list[str]) -> int:
     for error in errors:
         print(f"deploy values: {error}", file=sys.stderr)
     if not errors:
+        note(deploy_count(overlays(root), external_release))
         print(f"deploy values: {len(overlays(root))} overlays render with {chart}")
     return 1 if errors else 0
 

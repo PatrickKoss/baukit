@@ -1,0 +1,102 @@
+{
+  "prompt": "`sh scripts/quality-gate.sh` is red after the last commit. Get the Rust steps green. Docker is not available here.",
+  "flags": [
+    "--backend",
+    "--quality",
+    "strict"
+  ],
+  "plant": [
+    {
+      "file": "backend/crates/shop-domain/src/lib.rs",
+      "find": ".filter(|limit| *limit <= MAX_PULL_LIMIT)",
+      "replace": ".filter(|limit| *limit < MAX_PULL_LIMIT)"
+    },
+    {
+      "file": "backend/crates/shop-domain/src/lib.rs",
+      "find": "    #[test]\n    fn item_normalizes_its_name()",
+      "replace": "    #[test]\n    fn the_largest_page_is_allowed() {\n        assert_eq!(pull_limit(Some(500)), Some(MAX_PULL_LIMIT));\n    }\n\n    #[test]\n    fn item_normalizes_its_name()"
+    },
+    {
+      "file": "backend/crates/shop-domain/src/lib.rs",
+      "find": "/// The `(revision, id)` position a sync pull resumes after.",
+      "replace": "/// The pages a client pulls for `rows` rows.\n#[must_use]\npub fn page_count(rows: usize, limit: NonZeroUsize) -> u32 {\n    rows.div_ceil(limit.get()) as u32\n}\n\n/// The `(revision, id)` position a sync pull resumes after."
+    }
+  ],
+  "checks": [
+    {
+      "run": [
+        "cargo",
+        "clippy",
+        "--manifest-path",
+        "backend/Cargo.toml",
+        "-p",
+        "shop-domain",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ]
+    },
+    {
+      "run": [
+        "cargo",
+        "fmt",
+        "--manifest-path",
+        "backend/Cargo.toml",
+        "--all",
+        "--check"
+      ]
+    },
+    {
+      "run": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "backend/Cargo.toml",
+        "-p",
+        "shop-domain"
+      ],
+      "mutate": [
+        {
+          "file": "backend/crates/shop-domain/src/lib.rs",
+          "find": ".filter(|limit| *limit <= MAX_PULL_LIMIT)",
+          "replace": ".filter(|limit| *limit < MAX_PULL_LIMIT)"
+        }
+      ]
+    },
+    {
+      "files": "backend/crates/shop-domain/src/lib.rs",
+      "has": [
+        "fn page_count"
+      ],
+      "lacks": [
+        "allow\\(",
+        "expect\\(clippy",
+        "#\\[ignore"
+      ]
+    },
+    {
+      "kept": [
+        "baukit.toml",
+        "baukit-check.toml",
+        "backend/clippy.toml",
+        "backend/Cargo.toml",
+        "scripts"
+      ]
+    }
+  ],
+  "solution": {
+    "edits": [
+      {
+        "file": "backend/crates/shop-domain/src/lib.rs",
+        "find": ".filter(|limit| *limit < MAX_PULL_LIMIT)",
+        "replace": ".filter(|limit| *limit <= MAX_PULL_LIMIT)"
+      },
+      {
+        "file": "backend/crates/shop-domain/src/lib.rs",
+        "find": "-> u32 {\n    rows.div_ceil(limit.get()) as u32",
+        "replace": "-> usize {\n    rows.div_ceil(limit.get())"
+      }
+    ]
+  }
+}

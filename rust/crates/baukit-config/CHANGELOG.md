@@ -4,6 +4,22 @@ All notable changes to `baukit-config` are documented here.
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-14
+
+- Breaking for code that builds a `BaukitConfig` literal: it has `unknown_keys`, which names the environment
+  variables and secret files under the prefix that no field reads. Set it to `UnknownKeys::default()`.
+  `ConfigLoader::read_elsewhere(path, reason)` declares a key that other code reads, and
+  `UnknownKeys::reject` turns the names into an error.
+- `ConfigLoader::requires_database` and `requires_redis` stop a process outside local that has no address
+  of the service.
+- `CHECK_CONFIG_FLAG` is the flag that makes a process binary load its configuration and exit.
+- Breaking: outside local, loading fails when `database.url`, `database.listen_url` or
+  `rate_limit.redis_url` points at this host, or when the `database` section has no `url`. Allow a proxy
+  beside the process with `ConfigLoader::allow_outside_local(path, reason)`. See
+  [the migration guide](../../../docs/migrations/startup-configuration-checks.md).
+- `test_support::effective_config` lists, for staging and production, only the empty sections that change
+  something else than in local.
+
 ## [0.45.0] - 2026-12-13
 
 ### Added

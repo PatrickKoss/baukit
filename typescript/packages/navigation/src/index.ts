@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 export * from './back-or-replace.js';
 export { createRouteGuard, type RouteOf } from './route-guard.js';
 export * from './route-state.js';
+export { startScrollHistory } from './scroll-history.js';
 
 export interface NavigationSubItem<Route extends string, Icon = unknown> {
   readonly id: string;
@@ -47,7 +48,11 @@ export type NavigationProfile<Route extends string> = {
   readonly imageUrl?: string;
   readonly renderAvatar?: (state: NavigationAvatarState) => ReactNode;
 } & (
-  | { readonly href: Route; readonly menu?: never }
+  | {
+      readonly href: Route;
+      readonly matches?: (pathname: string) => boolean;
+      readonly menu?: never;
+    }
   | { readonly menu: readonly NavigationProfileMenuEntry<Route>[]; readonly href?: never }
 );
 

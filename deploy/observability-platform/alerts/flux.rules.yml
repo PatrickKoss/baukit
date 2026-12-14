@@ -47,3 +47,20 @@ groups:
             has reported Ready=False for 10 minutes. Every object that uses this source stays on its
             last fetched revision.
           runbook_url: RUNBOOK_BASE_URL/flux-source-fetch-failing
+      - alert: BaukitFluxWorkersBusy
+        expr: |
+          max by (pod, controller) (
+            controller_runtime_active_workers{namespace="flux-system"}
+            >= on (namespace, pod, controller)
+            controller_runtime_max_concurrent_reconciles{namespace="flux-system"}
+          ) > 0
+        for: 10m
+        labels:
+          severity: warning
+          component: flux
+        annotations:
+          summary: Every {{ $labels.controller }} worker of Flux is busy
+          description: >-
+            All {{ $value }} workers of controller {{ $labels.controller }} in pod {{ $labels.pod }} have been
+            busy for 10 minutes. Other objects of that kind wait in the queue and do not reconcile.
+          runbook_url: RUNBOOK_BASE_URL/flux-workers-busy

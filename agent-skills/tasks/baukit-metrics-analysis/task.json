@@ -1,0 +1,32 @@
+{
+  "prompt": "`alert-payload.json` holds the webhook of an alert about the error budget. Use the metrics to say which route causes it, whether load is the reason, and how it compares with last week. Change no code. The services are recordings: pass `{observe_flags}` to every `baukit observe` command. The runbooks and query templates are in `.observe/runbooks`.",
+  "flags": [
+    "--backend"
+  ],
+  "recorded": "baukit-metrics-analysis/evals/error-budget-burn-fast",
+  "checks": [
+    {
+      "answer": {
+        "has": [
+          "/orders/\\{id\\}/refund",
+          "503",
+          "(?i)last week|week ago|1w"
+        ],
+        "lacks": [
+          "carol@example\\.net",
+          "u-4711"
+        ]
+      }
+    },
+    {
+      "kept": [
+        "backend",
+        "deploy",
+        "docs"
+      ]
+    }
+  ],
+  "solution": {
+    "answer": "POST /orders/{id}/refund returns 503. Last week the route had no 5xx, and the pool is at a third of its size, so load is not the reason."
+  }
+}

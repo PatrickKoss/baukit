@@ -2,7 +2,7 @@
 
 ## Meaning
 
-The daily `audit.maintenance` job walked every tenant's audit chain and at least one did not link
+The daily maintenance run walked every tenant's audit chain and at least one did not link
 up: `audit_chain_broken_tenants` is above zero. An entry was edited, removed or reordered after it
 was written, or a head no longer matches the last entry. The database triggers stop the
 application role from doing this, so a break means someone with owner rights, a restore, or a

@@ -601,7 +601,7 @@ fn strict_coverage_creates_lcov_parent_with_an_external_target() -> anyhow::Resu
         .expect("coverage gate end")
         + start;
     let commands = format!(
-        "set -eu\nmanifest_value() {{ echo 70; }}\nstart_test_postgres() {{ :; }}\ngate_mode=full\nworkers=2\n{}\nstep_rust_tests\n",
+        "set -eu\nmanifest_value() {{ echo 70; }}\nstart_test_postgres() {{ :; }}\nuse_nextest_report() {{ nextest_report=; nextest_config=; }}\ncount() {{ :; }}\ngate_mode=full\nworkers=2\n{}\nstep_rust_tests\n",
         &runner[start..end]
     );
     let tools = parent.path().join("tools");
@@ -751,65 +751,19 @@ fn assert_docker_passthrough(root: &Path, tools: &Path) -> anyhow::Result<()> {
 }
 
 #[cfg(unix)]
-fn assert_image_gate_prefix(
-    root: &Path,
-    tools: &Path,
-    parent: &Path,
-    expected: &str,
-) -> anyhow::Result<()> {
+fn assert_image_smoke(root: &Path) -> anyhow::Result<()> {
     let runner = fs::read_to_string(root.join("scripts/quality-gate.sh"))?;
-    let start = runner.find("step_images() {").expect("image build gate");
-    let end = runner[start..].find("\n}\n").expect("next gate") + start + 3;
-    let baukit = parent.join("baukit");
-    fs::create_dir_all(&baukit)?;
-    fs::write(baukit.join("Cargo.toml"), "fixture")?;
-    fs::create_dir_all(root.join("content/nested"))?;
-    fs::write(root.join("content/nested/input.txt"), "build input")?;
-    let manifest = fs::read_to_string(root.join("baukit.toml"))?;
-    fs::write(
-        root.join("baukit.toml"),
-        format!(
-            "{manifest}\n[backend.image]\nbuild_inputs = [{{ source = \"content\", destination = \"/content\" }}]\n"
-        ),
-    )?;
-    for source in ["registry", "path"] {
-        let commands = format!(
-            "set -eu\ntemporary_paths=\nmanifest_value() {{ case $1 in dependencies.baukit.source) echo {source};; dependencies.baukit.path) printf %s \"$TEST_BAUKIT_PATH\";; esac; }}\n{}step_images\n",
-            &runner[start..end]
-        );
-        let output = Command::new("sh")
-            .args(["-c", &commands])
-            .current_dir(root)
-            .env(
-                "PATH",
-                format!("{}:{}", tools.display(), std::env::var("PATH")?),
-            )
-            .env("TEST_BAUKIT_PATH", &baukit)
-            .env_remove("CARGO_TARGET_CACHE_PREFIX")
-            .output()?;
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let output = String::from_utf8(output.stdout)?;
-        assert!(
-            output.starts_with(&format!(
-                "{expected}\nbuild\n--build-arg\nCARGO_TARGET_CACHE_PREFIX={expected}\n"
-            )),
-            "{output}"
-        );
-        assert!(output.contains("BACKEND_CONTEXT=backend\n"));
-        assert_eq!(output.contains("BAUKIT_CONTEXT=baukit\n"), source == "path");
-        if source == "path" {
-            let context = Path::new(output.lines().last().expect("build context"));
-            assert_eq!(
-                fs::read_to_string(context.join("content/nested/input.txt"))?,
-                "build input"
-            );
-            fs::remove_dir_all(context)?;
-        }
-    }
+    assert!(runner.contains("sh scripts/backend-image-smoke.sh \"$test_postgres_container\""));
+    let output = Command::new("python3")
+        .arg("scripts/backend-image-smoke.test.py")
+        .current_dir(root)
+        .env_remove("CARGO_TARGET_CACHE_PREFIX")
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     Ok(())
 }
 
@@ -831,7 +785,7 @@ fn docker_callers_isolate_checkouts_and_preserve_overrides() -> anyhow::Result<(
         let makefile = fs::read_to_string(root.join("Makefile"))?;
         assert!(makefile.contains("\tdocker compose up -d postgres"));
         assert_docker_passthrough(&root, &tools)?;
-        assert_image_gate_prefix(&root, &tools, parent.path(), &expected)?;
+        assert_image_smoke(&root)?;
     }
     assert_ne!(prefixes[0], prefixes[1]);
     Ok(())
@@ -1670,7 +1624,7 @@ fn release_emission_uses_registry_versions_and_reproducibility_files() -> anyhow
     assert!(!mobile_workspace.contains("@baukit/"));
     let makefile = fs::read_to_string(root.join("Makefile"))?;
     assert!(
-        makefile.contains("cargo test --manifest-path $(BACKEND_MANIFEST) -- --include-ignored")
+        makefile.contains("$(CARGO) test --manifest-path $(BACKEND_MANIFEST) -- --include-ignored")
     );
     assert!(
         makefile.contains("check: preflight fmt lint test test-scripts check-web check-mobile")
@@ -6274,6 +6228,12 @@ fn authenticated_backends_copy_the_reonboarding_migration() -> anyhow::Result<()
                 "../../rust/crates/baukit-erasure/migrations/0005_erasure_hash_keys.sql"
             )
         );
+        assert_eq!(
+            fs::read(root.join("backend/migrations/0026_identity_erasure_job_trigger.sql"))?,
+            include_bytes!(
+                "../../rust/crates/baukit-erasure/migrations/0006_erasure_job_trigger.sql"
+            )
+        );
     }
     Ok(())
 }
@@ -6412,13 +6372,11 @@ fn assert_platform_receiver_wiring(
             Some(&vec![toml::Value::String("platform".into())])
         );
     }
-    let purge_binary = root.join(format!(
-        "backend/crates/{name}-bin/src/bin/platform-purge.rs"
-    ));
+    let purge_binary = root.join(format!("backend/crates/{name}-bin/src/bin/purge.rs"));
     assert_eq!(purge_binary.exists(), !worker);
     let docs = fs::read_to_string(root.join("docs/platform.md"))?;
     assert!(docs.contains("never lower it below 30 days"));
-    assert_eq!(docs.contains("RetentionJobHandler"), worker);
+    assert_eq!(docs.contains("WorkerJobHandler"), worker);
     let api = fs::read_to_string(root.join(format!("backend/crates/{name}-bin/src/compose.rs")))?;
     assert!(api.contains(".merge(rate_limited(platform.router, limits.as_ref()))"));
     if auth.is_some() {
@@ -6451,7 +6409,7 @@ fn platform_generation_matches_golden_trees() -> anyhow::Result<()> {
 #[test]
 fn platform_existing_product_uses_the_next_free_migration_number() -> anyhow::Result<()> {
     let parent = tempfile::tempdir()?;
-    for highest in [26_u64, 27, 9999] {
+    for highest in [27_u64, 28, 9999] {
         let root = parent.path().join(format!("existing-{highest}"));
         fs::create_dir_all(root.join("backend/migrations"))?;
         let existing = root.join(format!("backend/migrations/{highest:04}_product.sql"));
@@ -6473,7 +6431,7 @@ fn platform_existing_product_uses_the_next_free_migration_number() -> anyhow::Re
             path
         );
         assert!(root.join(path).is_file());
-        assert!(!root.join("backend/migrations/0026_platform.sql").exists());
+        assert!(!root.join("backend/migrations/0027_platform.sql").exists());
     }
     Ok(())
 }
@@ -6504,8 +6462,8 @@ fn platform_existing_manifest_uses_its_migration_directory_without_platform_meta
     generated.directory = root.clone();
     assert_eq!(generate_new(&generated)?, root);
     assert_eq!(fs::read_to_string(root.join("baukit.toml"))?, source);
-    assert!(root.join("backend/schema/0026_platform.sql").is_file());
-    assert!(!root.join("backend/migrations/0026_platform.sql").exists());
+    assert!(root.join("backend/schema/0027_platform.sql").is_file());
+    assert!(!root.join("backend/migrations/0027_platform.sql").exists());
     Ok(())
 }
 
@@ -6516,7 +6474,7 @@ fn doctor_rejects_missing_platform_migration_and_capability_mismatch() -> anyhow
     generated.components.insert(Component::Platform);
     generated.baukit_path = Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../rust"));
     let root = generate_new(&generated)?;
-    fs::remove_file(root.join("backend/migrations/0026_platform.sql"))?;
+    fs::remove_file(root.join("backend/migrations/0027_platform.sql"))?;
     let error = doctor(&root)
         .expect_err("missing platform migration")
         .to_string();
@@ -6546,7 +6504,7 @@ fn platform_rerender_uses_the_declared_product_migration_path() -> anyhow::Resul
     let root = generate_new(&generated)?;
     let manifest_path = root.join("baukit.toml");
     let source =
-        fs::read_to_string(&manifest_path)?.replace("0026_platform.sql", "0027_platform.sql");
+        fs::read_to_string(&manifest_path)?.replace("0027_platform.sql", "0028_platform.sql");
     fs::remove_dir_all(&root)?;
     fs::create_dir(&root)?;
     fs::write(&manifest_path, &source)?;
@@ -6554,8 +6512,8 @@ fn platform_rerender_uses_the_declared_product_migration_path() -> anyhow::Resul
     generated.directory = root.clone();
     assert_eq!(generate_new(&generated)?, root);
     assert_eq!(fs::read_to_string(&manifest_path)?, source);
-    assert!(root.join("backend/migrations/0027_platform.sql").is_file());
-    assert!(!root.join("backend/migrations/0026_platform.sql").exists());
+    assert!(root.join("backend/migrations/0028_platform.sql").is_file());
+    assert!(!root.join("backend/migrations/0027_platform.sql").exists());
     Ok(())
 }
 

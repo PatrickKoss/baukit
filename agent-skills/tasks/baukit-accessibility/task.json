@@ -1,0 +1,27 @@
+{
+  "prompt": "A customer who uses a keyboard and a screen reader cannot rename or delete an item. The row is `web/src/item-row.tsx`. Repair it, and keep its props.",
+  "flags": [
+    "--web"
+  ],
+  "checks": [
+    {
+      "files": "web/src/item-row.tsx",
+      "has": [
+        "<button",
+        "htmlFor=|<label|aria-label",
+        "aria-invalid",
+        "role=\"alert\"|role=\"status\"|aria-live"
+      ],
+      "lacks": [
+        "<(div|span|li)[^>]*onClick"
+      ]
+    },
+    {
+      "files": "web/src/item-row*.test.tsx",
+      "has": [
+        "getByRole|axe"
+      ]
+    }
+  ],
+  "solution": {}
+}

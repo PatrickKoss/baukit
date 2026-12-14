@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 INSTALLER = ROOT / "agent-skills" / "install.sh"
 SKILLS = ROOT / "agent-skills" / "skills"
 RENDERED = "baukit-plan"
+WITH_CASES = "baukit-alert-triage"
 
 
 def install(target: Path) -> subprocess.CompletedProcess[str]:
@@ -38,6 +39,17 @@ class InstallerTest(unittest.TestCase):
         self.assertFalse((self.skills / RENDERED).is_symlink())
         self.assertFalse((self.skills / RENDERED / ".baukit-agent-skill").exists())
         self.assertTrue((self.skills / "baukit-review").is_symlink())
+
+    def test_keeps_a_rendered_skill_without_its_recorded_cases(self) -> None:
+        self.assertTrue((SKILLS / WITH_CASES / "evals").is_dir())
+        shutil.copytree(
+            SKILLS / WITH_CASES, self.skills / WITH_CASES, ignore=shutil.ignore_patterns("evals")
+        )
+
+        result = install(self.target)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"kept {WITH_CASES}, rendered by baukit new", result.stdout)
 
     def test_refuses_a_rendered_skill_that_differs_from_the_checkout(self) -> None:
         shutil.copytree(SKILLS / RENDERED, self.skills / RENDERED)

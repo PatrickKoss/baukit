@@ -80,16 +80,93 @@ fn local_steps_run_on_demand_and_unknown_steps_exit_with_usage_status() -> anyho
     let root = generate_new(&strict_options(parent.path(), &[Component::Mobile], None))?;
     std::fs::write(
         root.join("scripts/quality-gate.local.sh"),
-        "step_extra_check() {\n  echo extra-check-ran\n}\n",
+        "step_extra_check() {\n  echo extra-check-ran\n  count checked 3 files\n}\n\
+         step_silent() {\n  echo silent-ran\n}\n\
+         step_nothing() {\n  count checked 0 files\n}\n",
     )?;
     let listing = String::from_utf8(gate(&root, &["--list-steps"])?.stdout)?;
     assert!(!listing.lines().any(|line| line.starts_with("extra-check ")));
     let local = gate(&root, &["--step", "extra-check"])?;
     assert_eq!(local.status.code(), Some(0), "{local:?}");
-    assert!(String::from_utf8(local.stdout)?.contains("extra-check-ran"));
+    let output = String::from_utf8(local.stdout)?;
+    assert!(output.contains("extra-check-ran"));
+    assert!(output.contains("gate: extra-check checked 3, skipped 0 (3 files)"));
+    for (step, problem) in [
+        ("silent", "gate: silent reported no count"),
+        ("nothing", "gate: nothing checked 0 files"),
+    ] {
+        let failed = gate(&root, &["--step", step])?;
+        assert_eq!(failed.status.code(), Some(1), "{failed:?}");
+        assert!(String::from_utf8(failed.stderr)?.contains(problem));
+    }
     let unknown = gate(&root, &["--step", "no-such-step"])?;
     assert_eq!(unknown.status.code(), Some(2));
     assert!(String::from_utf8(unknown.stderr)?.contains("gate: unknown step no-such-step"));
+    Ok(())
+}
+
+#[test]
+fn the_docs_rule_runs_only_when_the_manifest_enforces_it() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let mut options = strict_options(parent.path(), &[Component::Mobile], None);
+    options.baukit_path = Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("../rust"));
+    let root = generate_new(&options)?;
+    std::fs::write(
+        root.join("scripts/quality-gate.local.sh"),
+        "run_baukit_cli() {\n  echo \"baukit $*\"\n}\n",
+    )?;
+    let manifest = std::fs::read_to_string(root.join("baukit.toml"))?;
+    let switch = "docs_policy = \"enforce\"\n";
+    anyhow::ensure!(manifest.contains(switch), "{manifest}");
+    for (source, runs) in [
+        (manifest.clone(), true),
+        (manifest.replace(switch, "docs_policy = \"off\"\n"), false),
+        (manifest.replace(switch, ""), false),
+    ] {
+        std::fs::write(root.join("baukit.toml"), source)?;
+        let check = gate(&root, &["--step", "baukit-check"])?;
+        assert!(check.status.success(), "{check:?}");
+        let output = String::from_utf8(check.stdout)?;
+        assert_eq!(output.contains(" docs --root ."), runs, "{output}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_model_traces_step_costs_nothing_without_a_model_and_fails_on_an_unpaired_one()
+-> anyhow::Result<()> {
+    const STEP: [&str; 2] = ["--step", "model-traces"];
+    let parent = tempfile::tempdir()?;
+    let root = generate_new(&strict_options(parent.path(), &[Component::Mobile], None))?;
+    let local = root.join("scripts/quality-gate.local.sh");
+    std::fs::write(&local, "use_baukit_root() { exit 9; }\n")?;
+    let empty = gate(&root, &STEP)?;
+    assert_eq!(empty.status.code(), Some(0), "{empty:?}");
+    assert!(
+        String::from_utf8(empty.stdout)?.contains("no model under models/ has a trace spec"),
+        "the step does not say why it checked nothing"
+    );
+
+    std::fs::write(
+        &local,
+        format!(
+            "use_baukit_root() {{ :; }}\nrun_baukit_cli() {{ '{}' \"$@\"; }}\n",
+            env!("CARGO_BIN_EXE_baukit")
+        ),
+    )?;
+    let model = root.join("models/Lease");
+    std::fs::create_dir_all(&model)?;
+    std::fs::write(
+        model.join("LeaseTrace.tla"),
+        "---- MODULE LeaseTrace ----\n====\n",
+    )?;
+    std::fs::write(root.join("models/trace-check.sh"), "exit 0\n")?;
+    let unpaired = gate(&root, &STEP)?;
+    assert_eq!(unpaired.status.code(), Some(1), "{unpaired:?}");
+    assert!(
+        String::from_utf8(unpaired.stdout)?
+            .contains("Lease: models/verify.toml declares no paired test")
+    );
     Ok(())
 }
 
@@ -103,6 +180,10 @@ esac
 const FAKE_MUTANTS_CARGO: &str = r#"#!/bin/sh
 [ "$*" != "mutants --version" ] || exit 0
 echo "tests with $BAUKIT_TEST_POSTGRES_SERVER_URL" >> "$DOCKER_CALLS"
+while [ "$1" != --output ]; do shift; done
+mkdir -p "$2/mutants.out"
+echo '{"outcomes": [{"scenario": {"Mutant": {"name": "a"}}, "summary": "CaughtMutant"}]}' \
+  > "$2/mutants.out/outcomes.json"
 "#;
 
 #[test]

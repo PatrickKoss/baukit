@@ -1,0 +1,61 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: ClusterResource
+metadata:
+  name: gateways
+spec:
+  crds:
+    - ../restrict-tenant-client-certificates/crds/certificate.yaml
+    - ../restrict-tenant-client-certificates/crds/certificaterequest.yaml
+    - crds/gateway.yaml
+  resources:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: shop
+        labels:
+          baukit.dev/tenant: "true"
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: bare
+        labels:
+          baukit.dev/tenant: "true"
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: fresh
+        labels:
+          baukit.dev/tenant: "true"
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: platform
+    - apiVersion: gateway.networking.k8s.io/v1
+      kind: Gateway
+      metadata:
+        name: shop
+        namespace: traefik
+      spec:
+        listeners:
+          - name: api
+            hostname: "shop-api.example.com"
+          - name: web
+            hostname: "shop.example.com"
+    - apiVersion: gateway.networking.k8s.io/v1
+      kind: Gateway
+      metadata:
+        name: other
+        namespace: traefik
+      spec:
+        listeners:
+          - name: api
+            hostname: "other.example.com"
+    - apiVersion: gateway.networking.k8s.io/v1
+      kind: Gateway
+      metadata:
+        name: bare
+        namespace: traefik
+      spec:
+        listeners:
+          - name: web
+            hostname: "*.bare.example.com"

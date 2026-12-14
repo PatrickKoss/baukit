@@ -1,0 +1,321 @@
+gate = ["scripts/ci-gate.sh"]
+
+[[run]]
+step = "scripts-tests"
+files = ["scripts/test_*.py"]
+exclude = ["scripts/test_slow_*.py"]
+evidence = ["--start scripts --exclude 'test_slow_*.py'"]
+
+[[run]]
+step = "scripts-slow-tests"
+files = ["scripts/test_slow_*.py"]
+evidence = ["--start scripts --pattern 'test_slow_*.py'"]
+
+[[run]]
+step = "observability-tests"
+files = ["deploy/observability/lint/test_*.py"]
+evidence = ["count discover {dir} 'test_*.py'"]
+
+[[run]]
+step = "observability-tests"
+files = ["deploy/observability/lint/chart-slo/*.test.yml"]
+evidence = [{ file = "deploy/observability/lint/test_chart_slo.py", text = "{name}" }]
+
+[[run]]
+step = "observability-rules"
+files = ["deploy/{observability,observability-platform}/tests/*.test.yml"]
+evidence = [
+  "check-rules.sh deploy/observability deploy/observability-platform",
+  { file = "deploy/observability/lint/check-rules.sh", text = 'promtool test rules "${tests[@]}"' },
+]
+
+[[run]]
+step = "policy-smt"
+files = ["deploy/platform/lint/policy-smt/test_*.py"]
+evidence = ["count discover {dir} 'test_*.py'"]
+
+[[run]]
+step = "platform-validate"
+files = ["deploy/platform/{schemas,lint,falco,redis-ha,emulator-slots,netpol-ipset-check,e2e}/test_*.py"]
+evidence = [
+  "./deploy/platform/validate.sh",
+  { file = "deploy/platform/validate.sh", text = "discover -s \"$platform_dir/{dir:deploy/platform/}\" -p 'test_*.py'" },
+]
+
+[[run]]
+step = "platform-validate"
+files = ["deploy/platform/lint/ci-policies/test_*.py", "deploy/platform/e2e/tests/netpol/test_*.py"]
+evidence = [
+  "./deploy/platform/validate.sh",
+  { file = "deploy/platform/validate.sh", text = "discover -s \"$platform_dir/{dir:deploy/platform/}\" -p 'test_*.py'" },
+]
+
+[[run]]
+step = "kyverno-policies"
+files = [
+  "deploy/platform/kyverno-policies/tests/*/kyverno-test.yaml",
+  "deploy/platform/lint/ci-policies/tests/*/kyverno-test.yaml",
+]
+evidence = ["scripts/kyverno-policies.sh all"]
+
+[[run]]
+step = "platform-e2e"
+files = ["deploy/platform/e2e/tests/*/chainsaw-test.yaml"]
+evidence = [
+  "./deploy/platform/e2e/run.sh",
+  { file = "deploy/platform/e2e/run.sh", text = 'test_dirs=("$e2e_dir/tests")' },
+]
+
+[[run]]
+step = "media-grants"
+files = ["deploy/media-grants/njs/*.test.mjs"]
+evidence = ["make media-grants-test", { file = "Makefile", text = "node --test $(MEDIA_GRANTS_NJS)/{name}" }]
+
+[[run]]
+step = "baukit-check"
+files = ["lint/ast-grep/rule-tests/*-test.yml"]
+evidence = [
+  "ast-grep test -c lint/ast-grep/sgconfig.yml",
+  { file = "lint/ast-grep/sgconfig.yml", text = "testDir: rule-tests" },
+]
+
+[[run]]
+step = "ts-check"
+files = ["typescript/packages/*/src/**/*.test.{ts,tsx}"]
+exclude = ["**/*.browser.test.{ts,tsx}", "typescript/packages/navigation/**"]
+evidence = [
+  "turbo run build lint test",
+  { nearest = "package.json", text = "vitest run --config ../../vitest.config.ts" },
+  { file = "typescript/vitest.config.ts", text = "src/**/*.test.{ts,tsx}" },
+]
+
+[[run]]
+step = "ts-check"
+files = ["typescript/packages/navigation/src/**/*.test.ts", "typescript/packages/navigation/src/web.test.tsx"]
+evidence = [
+  "turbo run build lint test",
+  { nearest = "package.json", text = "vitest run --config vitest.config.ts" },
+  { nearest = "vitest.config.ts", text = "include: ['src/**/*.test.ts', 'src/web.test.tsx']" },
+]
+
+[[run]]
+step = "ts-check"
+files = ["typescript/packages/navigation/src/native.test.tsx"]
+evidence = [
+  "turbo run build lint test",
+  { nearest = "package.json", text = "jest --ci --config jest.config.cjs" },
+  { nearest = "jest.config.cjs", text = "testMatch: ['<rootDir>/src/{name}']" },
+]
+
+[[run]]
+step = "ts-check"
+files = ["typescript/packages/eslint-config/**/*.test.js"]
+evidence = ["turbo run build lint test", { nearest = "package.json", text = "node --test\"" }]
+
+[[run]]
+step = "ts-check"
+files = ["typescript/packages/*/scripts/*.test.cjs"]
+evidence = ["turbo run build lint test", { nearest = "package.json", text = "node --test scripts/{name}" }]
+
+[[run]]
+step = "ts-check"
+files = ["typescript/packages/pwa-web/scripts/test-*.mjs"]
+evidence = ["turbo run build lint test", { nearest = "package.json", text = "node scripts/{name}" }]
+
+[[run]]
+step = "ts-check"
+files = ["typescript/scripts/test-packed-exports.mjs"]
+evidence = ["turbo run build lint test", { file = "typescript/packages/csp/package.json", text = "node ../../scripts/{name}" }]
+
+[[run]]
+step = "ts-check"
+files = ["typescript/scripts/*.test.mjs"]
+evidence = ["run test:source-maps", { file = "typescript/package.json", text = "node --test scripts/{name}" }]
+
+[[run]]
+step = "ts-browser"
+files = ["typescript/packages/**/*.browser.test.{ts,tsx}"]
+evidence = [
+  "run_browser_suite {package}",
+  { nearest = "package.json", text = "vitest run --config vitest.browser.config.ts" },
+  { nearest = "vitest.browser.config.ts", text = "include: ['src/**/*.browser.test.ts" },
+]
+
+[[rust]]
+step = "rust-tests"
+manifest = "rust/Cargo.toml"
+features = "all"
+without_features = ["trace-validation"]
+evidence = [
+  "scripts/rust-tests.sh",
+  { file = "scripts/rust-tests.sh", text = "cargo nextest run --manifest-path {manifest}" },
+  { file = "scripts/rust-test-features.py", text = 'EXCLUDED = frozenset({"trace-validation"})' },
+]
+ignored = [{ file = "scripts/rust-tests.sh", text = "--run-ignored all" }]
+
+[[rust]]
+step = "cli-tests"
+manifest = "cli/Cargo.toml"
+evidence = ["sh scripts/cli-tests.sh -E 'not (test(policy_check_) | binary(keys_sops))'"]
+ignored = [{ file = "scripts/cli-tests.sh", text = "--run-ignored all" }]
+
+[[rust]]
+step = "examples-test"
+manifest = "examples/minimal-api/Cargo.toml"
+evidence = ["cargo test --locked --manifest-path {manifest}"]
+
+[[rust]]
+step = "verus"
+manifest = "rust/verus/equivalence/Cargo.toml"
+evidence = ["{manifest}"]
+
+[[run]]
+step = "cli-policy-tests"
+files = ["cli/tests/{policy_check,keys_sops}.rs"]
+evidence = ["cargo test --manifest-path cli/Cargo.toml", "--test {stem}", "--include-ignored"]
+
+[[run]]
+step = "model-traces"
+files = ["rust/crates/*/tests/*.rs"]
+evidence = [{ file = "scripts/ci-gate.sh", text = "{package}:{stem}" }]
+
+[[run]]
+step = "model-traces"
+files = ["rust/crates/baukit-auth/src/**/{trace_tests,session_family_model}.rs"]
+evidence = [{ file = "scripts/ci-gate.sh", text = "{package}:lib/{stem}" }]
+
+[[run]]
+step = "model-traces"
+files = ["rust/crates/baukit-suite/tests/support/link_trace.rs"]
+evidence = [{ file = "scripts/ci-gate.sh", text = "{package}:protocol/{stem}" }]
+
+# The cli test runs the script tests of a generated product through the step that products run.
+[[run]]
+step = "cli-tests"
+files = ["templates/{common,backend,web}/**/scripts/**/*.test.py", "templates/backend/__auth__/scripts/tests/*.test.mjs"]
+evidence = [
+  { file = "cli/tests/strict_gate_scripts.rs", text = '"--step", "scripts-tests"' },
+  { file = "templates/common/__strict__/scripts/quality-gate.sh", text = "{name}" },
+]
+
+[[run]]
+step = "cli-tests"
+files = ["templates/backend/__auth__/scripts/tests/test_*.py"]
+evidence = [{ file = "cli/tests/generator.rs", text = 'vec!["-m", "unittest", "discover", "-s", "scripts/tests"]' }]
+
+[[run]]
+step = "cli-tests"
+files = ["templates/common/__strict__/__backend__/scripts/check-migrations-immutable.test.sh"]
+evidence = [{ file = "cli/tests/generator.rs", text = '.arg("scripts/{name}")' }]
+
+[[run]]
+step = "cli-tests"
+files = ["templates/mobile/mobile/scripts/qa/test_android.py"]
+evidence = [{ file = "cli/tests/generator.rs", text = '.arg(root.join("mobile/scripts/qa/{name}"))' }]
+
+[[run]]
+step = "fixture-1"
+files = ["templates/*/**/*.rs"]
+evidence = [
+  "./scripts/generated-fixture-gate.sh",
+  { file = "scripts/generated-fixture-gate.sh", text = '/backend/Cargo.toml" --workspace --all-targets --run-ignored all' },
+]
+
+[[run]]
+step = "fixture-1"
+files = ["templates/web/**/web/{src,csp,e2e}/**/*.test.{ts,tsx}"]
+evidence = [
+  "./scripts/generated-fixture-gate.sh",
+  { file = "scripts/generated-fixture-gate.sh", text = '--dir "$fixture/web" run test:coverage' },
+]
+
+[[run]]
+step = "fixture-1"
+files = ["templates/web/**/web/scripts/*.test.mjs"]
+evidence = [
+  "./scripts/generated-fixture-gate.sh",
+  { file = "scripts/generated-fixture-gate.sh", text = '--dir "$fixture/web" run test:scripts' },
+  { file = "templates/web/web/package.json", text = "scripts/{name}" },
+]
+
+[[run]]
+step = "fixture-1"
+files = ["templates/web/**/web/e2e/tests/*.spec.ts"]
+evidence = [
+  "./scripts/generated-fixture-gate.sh",
+  { file = "scripts/generated-fixture-gate.sh", text = '--dir "$fixture/web" run test:e2e' },
+]
+
+[[run]]
+step = "fixture-1"
+files = ["templates/web/web/e2e/screenshots/*.spec.ts"]
+evidence = [
+  "./scripts/generated-fixture-gate.sh",
+  { file = "scripts/generated-fixture-gate.sh", text = "web/scripts/screenshots.sh" },
+]
+
+[[run]]
+step = "fixture-1"
+files = ["templates/web/__auth__/web/e2e/stack/*.spec.ts"]
+evidence = [
+  "./scripts/generated-fixture-gate.sh",
+  { file = "scripts/generated-fixture-gate.sh", text = "python3 scripts/web-session-stack.py" },
+  { file = "scripts/web-session-stack.py", text = "e2e/playwright.stack.config.ts" },
+]
+
+[[run]]
+step = "fixture-1"
+files = ["templates/mobile/**/mobile/src/**/*.test.{ts,tsx}"]
+evidence = [
+  "./scripts/generated-fixture-gate.sh",
+  { file = "scripts/generated-fixture-gate.sh", text = '--dir "$fixture/mobile" run test:coverage' },
+]
+
+[[run]]
+step = "fixture-1"
+files = ["templates/mobile/**/mobile/scripts/*.test.mjs"]
+evidence = [
+  "./scripts/generated-fixture-gate.sh",
+  { file = "scripts/generated-fixture-gate.sh", text = '--dir "$fixture/mobile" run test:scripts' },
+  { file = "templates/mobile/__auth__/mobile/package.json", text = "scripts/{name}" },
+]
+
+[[not_run]]
+files = ["templates/web/__auth__/web/e2e/faults/*.spec.ts"]
+reason = "only the trace-e2e.sh scenario refresh-cancel runs it, and no step calls that scenario"
+
+[[run]]
+step = "keycloak-browser"
+files = ["templates/backend/__auth__/scripts/test-keycloak-theme-patches.sh"]
+evidence = [
+  "scripts/keycloak-browser.sh",
+  { file = "scripts/keycloak-browser.sh", text = "sh scripts/{name}" },
+]
+
+[[run]]
+step = "keycloak-browser"
+files = ["templates/backend/__auth__/scripts/keycloak-theme.browser.mjs"]
+evidence = [
+  "scripts/keycloak-browser.sh",
+  { file = "templates/backend/__auth__/scripts/test-keycloak-theme-patches.sh", text = "node scripts/{name}" },
+]
+
+[[run]]
+step = "keycloak-browser"
+files = ["typescript/packages/auth-node/scripts/keycloak-conformance.mjs"]
+evidence = [
+  "scripts/keycloak-browser.sh",
+  { file = "scripts/keycloak-browser.sh", text = 'node "$auth_node/scripts/{name}"' },
+]
+
+[[not_run]]
+files = ["agent-skills/tasks/*/solution/**"]
+reason = "part of a reference solution; `scripts/skill_tasks.py verify` runs it in a rendered product when a task changes and before a release"
+
+[[run]]
+step = "suite-features"
+files = ["scripts/fixtures/suite-domain.rs"]
+evidence = [
+  "./scripts/check-suite-features.sh",
+  { file = "scripts/check-suite-features.sh", text = "cp {path}" },
+]

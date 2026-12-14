@@ -97,6 +97,15 @@ fn agent_docs_fix_makes_the_tree_pass() -> Result<()> {
     write(root.path(), "CLAUDE.md", "# Product\n")?;
     let (code, output) = baukit_check(root.path(), &["agent-docs"])?;
     ensure!(code == FINDINGS_EXIT, "{output}");
+    for skill in ["baukit-threat-model", "baukit-security-testing"] {
+        for folder in [".claude/skills", ".agents/skills"] {
+            write(
+                root.path(),
+                &format!("{folder}/{skill}/SKILL.md"),
+                "# Skill\n",
+            )?;
+        }
+    }
     let (code, output) = baukit_check(root.path(), &["agent-docs", "--fix"])?;
     ensure!(code == 0, "{output}");
     assert_eq!(output, "agent-docs: ok\n");

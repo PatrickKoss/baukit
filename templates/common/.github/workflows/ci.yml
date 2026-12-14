@@ -22,6 +22,9 @@ jobs:
       - run: python3 scripts/rust-toolchain-pin.test.py
 {% if context.backend %}      - run: python3 scripts/mutants.test.py
       - run: python3 scripts/contract-breaking.test.py
+      - run: python3 scripts/backend-image-inputs.test.py
+      - run: python3 scripts/rust-builder.test.py
+      - run: python3 scripts/backend-image-smoke.test.py
 {% endif %}{% if context.backend and not context.gitops.external_release %}      - run: python3 scripts/gitops-pins.test.py
       - run: python3 scripts/release-dry-run.test.py
 {% endif %}{% if context.quality_strict %}      - run: python3 scripts/check-markdown-links.test.py
@@ -35,7 +38,32 @@ jobs:
             "step_$(printf %s "$step" | tr - _)"
           done
 {% endif %}
-{% if not context.quality_strict %}  repository-lint:
+{% if context.backend and not context.gitops.external_release %}  release-digests:
+    name: Pinned image digests
+    runs-on: {% raw %}${{ fromJSON(vars.BAUKIT_RUNS_ON || '"ubuntu-latest"') }}{% endraw %}
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.1"
+      - name: Check the pinned image digests against the registry
+        env:
+          REGISTRY_TOKEN: {% raw %}${{ github.token }}{% endraw %}
+          REGISTRY_USER: {% raw %}${{ github.actor }}{% endraw %}
+        run: |
+          registry={{ context.gitops.registry }}
+          if [[ $registry == ghcr.io/* ]]; then
+            printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$REGISTRY_USER" --password-stdin ||
+              echo "::notice::cannot log in to ghcr.io; the check reads only what is public"
+          fi
+          bash scripts/check-release.sh --between-releases
+
+{% endif %}{% if not context.quality_strict %}  repository-lint:
     name: Supply chain and script lint
     runs-on: {% raw %}${{ fromJSON(vars.BAUKIT_RUNS_ON || '"ubuntu-latest"') }}{% endraw %}
     steps:
@@ -72,7 +100,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: "1.100.0"
+          toolchain: "1.100.1"
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
         with:
           version: 2026.8.11
@@ -88,8 +116,10 @@ jobs:
         run: |
           BAUKIT_TOOLS_DIR="$RUNNER_TEMP/deploy-tools" "$RUNNER_TEMP/baukit/scripts/install-deploy-tools.sh" --only helm,kustomize,kyverno
           echo "$RUNNER_TEMP/deploy-tools/bin" >> "$GITHUB_PATH"
-{% endif %}      - name: Check agent docs, file sizes, suppressions, lints, patterns, observability, template files, the fuzz lockfile, the chart policies, the data inventory, the product controls, the runbooks and the architecture description with baukit check
-        run: cargo run --quiet --locked --manifest-path "$RUNNER_TEMP/baukit/cli/Cargo.toml" --bin baukit -- check agent-docs file-size suppressions lints patterns operability observability template-files fuzz-lockfile security security-txt policy trace-build proofs data-inventory compliance runbooks architecture --root .
+{% endif %}      - name: Check agent docs, file sizes, suppressions, lints, patterns, observability, template files, the fuzz lockfile, the chart policies, the data inventory, the product controls, the runbooks, the architecture description and the docs with baukit check
+        run: |
+          docs_rule=$(python3 -c 'import tomllib; print("docs" if tomllib.load(open("baukit.toml", "rb")).get("quality", {}).get("docs_policy") == "enforce" else "")')
+          cargo run --quiet --locked --manifest-path "$RUNNER_TEMP/baukit/cli/Cargo.toml" --bin baukit -- check agent-docs file-size suppressions lints patterns operability observability template-files fuzz-lockfile security security-txt policy trace-build proofs data-inventory maintenance compliance runbooks architecture test-programs ${docs_rule:+"$docs_rule"} --root .
       - name: Check the TLA+ models and their golden traces
         run: |
           cargo run --quiet --locked --manifest-path "$RUNNER_TEMP/baukit/cli/Cargo.toml" --bin baukit -- models check
@@ -125,7 +155,7 @@ jobs:
           toolchain: nightly
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: "1.100.0"
+          toolchain: "1.100.1"
           components: rustfmt, clippy, llvm-tools-preview
       - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2.90.2
         with:
@@ -204,7 +234,7 @@ jobs:
           key: {% raw %}${{ secrets.PRODUCT_SETUP_KEY }}{% endraw %}
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: "1.100.0"
+          toolchain: "1.100.1"
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
@@ -214,7 +244,7 @@ jobs:
       - run: cargo test --manifest-path backend/Cargo.toml -- --include-ignored
 {% if context.worker %}      # Includes the generated worker's Docker PostgreSQL outbox test.
 {% endif %}
-      - run: cargo test --manifest-path backend/Cargo.toml -p {{ context.app_name }}-bin --test openapi_drift
+      - run: cargo test --manifest-path backend/Cargo.toml -p {{ context.app_name }}-bin --test integration openapi_drift
 {% if context.mcp %}      - run: cargo test --manifest-path backend/Cargo.toml -p {{ context.app_name }}-mcp --test tool_drift
 {% endif %}
   backend-msrv:
@@ -268,7 +298,7 @@ jobs:
           key: {% raw %}${{ secrets.PRODUCT_SETUP_KEY }}{% endraw %}
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: "1.100.0"
+          toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: backend -> target

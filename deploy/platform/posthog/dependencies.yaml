@@ -74,6 +74,9 @@ kind: StatefulSet
 metadata:
   name: posthog-clickhouse
   namespace: posthog
+  annotations:
+    baukit.dev/backup: none
+    baukit.dev/backup-reason: local analytics proof, see README.md; losing it loses recorded events
   labels:
     app.kubernetes.io/name: posthog-clickhouse
     app.kubernetes.io/part-of: baukit-platform
@@ -182,6 +185,9 @@ kind: StatefulSet
 metadata:
   name: posthog-postgresql
   namespace: posthog
+  annotations:
+    baukit.dev/backup: none
+    baukit.dev/backup-reason: local analytics proof, see README.md; losing it loses flags and dashboards
   labels:
     app.kubernetes.io/name: posthog-postgresql
     app.kubernetes.io/part-of: baukit-platform
@@ -396,6 +402,9 @@ kind: StatefulSet
 metadata:
   name: posthog-zookeeper
   namespace: posthog
+  annotations:
+    baukit.dev/backup: none
+    baukit.dev/backup-reason: holds replication state of the one ClickHouse replica, not events
   labels:
     app.kubernetes.io/name: posthog-zookeeper
     app.kubernetes.io/part-of: baukit-platform
@@ -497,6 +506,9 @@ kind: StatefulSet
 metadata:
   name: posthog-kafka
   namespace: posthog
+  annotations:
+    baukit.dev/backup: none
+    baukit.dev/backup-reason: a queue of events on their way to ClickHouse
   labels:
     app.kubernetes.io/name: posthog-kafka
     app.kubernetes.io/part-of: baukit-platform

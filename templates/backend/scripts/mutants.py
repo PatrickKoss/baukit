@@ -50,6 +50,7 @@ from pathlib import Path, PurePosixPath
 
 from process_runner import run_process, start_process
 from shared_postgres import URL_VARIABLE, SharedPostgres, remove_leftover_containers
+from step_count import environment_without_counts, note
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE = "backend"
@@ -286,7 +287,7 @@ def cargo_mutants(
     copy_repository(tree)
     shutil.rmtree(output, ignore_errors=True)
     command = ["cargo", "mutants", "--in-place", "--output", str(output), *extra]
-    environment = {**os.environ, "CARGO_TARGET_DIR": str(state / "target")}
+    environment = {**environment_without_counts(), "CARGO_TARGET_DIR": str(state / "target")}
     if (ROOT / GATE).is_file():
         address = database.url(deadline)
         if address is None:
@@ -446,6 +447,7 @@ def report_empty_run(run: BudgetedRun, seconds: float) -> int:
         )
     unfinished = "first mutant" if run.built else "build"
     print(f"mutants: 0 mutants tested, {unfinished} not finished after {seconds:.0f} s")
+    note("empty the budget ended before the first mutant")
     return int(failed)
 
 
@@ -453,6 +455,7 @@ def budgeted_diff(state: Path, changed: list[dict], budget: float, started: floa
     order = candidates(changed, listed_mutants(), ROOT)
     if not order:
         print("mutants: the workspace has no mutants")
+        note("checked 0 mutants")
         return 0
     progress = load_progress(state)
     progress.tested &= {candidate.key for candidate in order}
@@ -476,6 +479,8 @@ def budgeted_diff(state: Path, changed: list[dict], budget: float, started: floa
         f"mutants: tested {run.tested} in {seconds:.0f} s; {len(run.pending)} left, {left} of them "
         "in changed lines. Test every changed line by hand: make mutants-diff"
     )
+    note(f"checked {run.tested} mutants")
+    note(f"skipped {len(run.pending)} mutants left for the next run")
     return status
 
 
@@ -498,14 +503,18 @@ def diff(arguments: argparse.Namespace) -> int:
             return budgeted_diff(state, changed, first if cold(state) else later, started)
         if reason := deferral(mutants, seconds, later):
             print(f"mutants: {reason}; deferred to nightly. Run it by hand: make mutants-diff")
+            note(f"skipped {mutants} mutants that the nightly run tests")
+            note("empty the mutants take longer than the budget of this step")
             return 0
     if mutants == 0:
+        note("empty the branch changes no line that has mutants")
         return 0
     with shared_postgres() as database:
         status = cargo_mutants(database, state, state / "diff", ["--in-diff", str(patch)])
     print(f"mutants: ran in {time.monotonic() - started:.0f} s")
     if status not in CARGO_FINISHED:
         return 1
+    note(f"checked {mutants} mutants")
     return report(read_outcomes(state / "diff"), ROOT)
 
 
@@ -519,6 +528,7 @@ def full(arguments: argparse.Namespace) -> int:
         store_timing(state, measured)
     if status not in CARGO_FINISHED:
         return 1
+    note(f"checked {len(finished_mutants(outcomes)[0])} mutants")
     return report(outcomes, ROOT)
 
 

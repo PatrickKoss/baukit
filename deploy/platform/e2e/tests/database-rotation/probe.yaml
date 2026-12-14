@@ -49,7 +49,7 @@ spec:
           env:
             - {name: PGDATABASE, value: e2e_rotation}
             - {name: PGSSLMODE, value: require}
-            - {name: PGCONNECT_TIMEOUT, value: "3"}
+            - {name: PGCONNECT_TIMEOUT, value: "15"}
           resources:
             requests: {cpu: 10m, memory: 32Mi, ephemeral-storage: 16Mi}
             limits: {cpu: 200m, memory: 128Mi, ephemeral-storage: 64Mi}

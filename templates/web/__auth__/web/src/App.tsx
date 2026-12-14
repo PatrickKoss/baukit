@@ -10,7 +10,7 @@ import { ConsentPanel, ItemDetail, ItemList, ItemsFailure } from './app-panels';
 import { useConsent } from './consent';
 import { ConsentNoticeText } from './consent-notice';
 import { useAuthSession, type AuthSession } from './auth-session';
-import { IdentityPanel } from './identity-panel';
+import { IdentityPanel, SessionUnavailable, SignInError } from './identity-panel';
 import {
   DELETE_PROFILE_HREF,
   DELETE_PROFILE_PAGE,
@@ -18,7 +18,11 @@ import {
   takeSignInReturn,
 } from './account-deletion-link';
 import { DeleteProfileRoute } from './delete-profile-route';
-import { deleteProfileCopy } from './delete-profile-copy';
+import { useLanguage } from './localization/language';
+import { profileMenu } from './profile-menu';
+import { settingsCopy } from './settings/copy';
+import { SETTINGS_PAGE } from './settings/page';
+import { SettingsPage } from './settings/settings-page';
 
 import { PRODUCT_NAME } from './product';
 
@@ -59,29 +63,11 @@ function AccountNavigation({
   readonly onLocationChange: () => void;
 }): ReactElement {
   return (
-{% raw %}    <NavigationShell
+    <NavigationShell
       onLocationChange={onLocationChange}
-      profile={{
-        label: 'Account',
-        initials: 'A',
-        menu: [
-          { id: 'account', label: 'Profile', href: '/#identity-title' },
-          {
-            id: 'delete-profile',
-            label: deleteProfileCopy(navigator.language).title,
-            href: DELETE_PROFILE_HREF,
-          },
-          {
-            id: 'signout',
-            label: 'Sign out',
-            onSelect: () => {
-              void session.signOut();
-            },
-          },
-        ],
-      }}
+      profile={profileMenu(settingsCopy[useLanguage()].menu, session)}
     />
-{% endraw %}  );
+  );
 }
 
 const browserSessionStorage = (): Storage => window.sessionStorage;
@@ -96,30 +82,43 @@ function useSignInReturn(authenticated: boolean, refreshSearch: () => void): voi
   }, [authenticated, refreshSearch]);
 }
 
-const itemsQuery = (subject: string | undefined) =>
+const itemsQuery = (subject: string | undefined, shown: boolean) =>
   queryOptions({
     queryKey: ['items', subject],
     queryFn: () => listItems(),
-    enabled: subject !== undefined,
+    enabled: shown && subject !== undefined,
   });
 
 export function App(): ReactElement {
   useAriaHiddenInert();
   const session = useAuthSession(useQueryClient());
   const { partition, user } = session;
-  const items = useQuery(itemsQuery(partition?.subject));
-  const { consent, notice, choose, refresh } = useConsent(session.authenticated, user?.id);
+  const analyticsSetting = useConsent(session.authenticated, user?.id, session.sessionUnavailable);
+  const { consent, notice, loading, choose, refresh } = analyticsSetting;
   const [search, refreshSearch] = useLocationSearch();
   const searchParams = new URLSearchParams(search);
+  const settingsOpen = searchParams.get('page') === SETTINGS_PAGE;
+  const items = useQuery(itemsQuery(partition?.subject, !settingsOpen));
   useSignInReturn(session.authenticated, refreshSearch);
   useItemsViewedEvent(items.data, consent);
+
+  if (settingsOpen) {
+    return (
+      <main className="shell">
+        <AccountNavigation session={session} onLocationChange={refreshSearch} />
+        <SignInError message={session.authError} />
+        <SessionUnavailable session={session} />
+        <SettingsPage analytics={analyticsSetting} />
+      </main>
+    );
+  }
 
   return (
     <main className="shell">
       <AccountNavigation session={session} onLocationChange={refreshSearch} />
       <p className="eyebrow">BAUKIT WEB</p>
       <h1>{PRODUCT_NAME}</h1>
-      <p className="lede">Sign in to open your account.</p>
+      {session.authenticated ? null : <p className="lede">Sign in to open your account.</p>}
 
       {searchParams.get('page') === DELETE_PROFILE_PAGE ? (
         <DeleteProfileRoute
@@ -147,7 +146,9 @@ export function App(): ReactElement {
         onChoose={choose}
         notice={<ConsentNoticeText notice={notice} onRetry={refresh} />}
       >
-        Consent is {consent}. No events leave the app by default.
+        {loading
+          ? 'Loading your choice…'
+          : `Consent is ${consent}. No events leave the app by default.`}
       </ConsentPanel>
     </main>
   );

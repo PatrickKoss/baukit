@@ -34,6 +34,7 @@ use serde::{Deserialize, Serialize};
 mod compose;
 mod config;
 mod flags;
+mod maintenance;
 mod memory;
 {% if context.platform %}pub mod platform;
 {% endif %}mod probe;
@@ -46,6 +47,7 @@ pub use compose::{
 
 pub use config::config_loader;
 pub use flags::{FlagsConfig, feature_flags};
+pub use maintenance::{maintenance, purges};
 pub use memory::InMemoryItemRepository;
 pub use probe::{PROBE_READINESS_FLAG, probe_readiness};
 pub use rate_limits::{RateLimits, {% if context.auth_enabled %}protect_routes, {% endif %}rate_limited};

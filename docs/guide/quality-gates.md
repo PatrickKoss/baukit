@@ -65,6 +65,28 @@ under `[quality.cache] never`. The run prints how many steps came from the cache
 `cache-stats.json` next to the lane logs. The cache is off in CI and with
 `BAUKIT_GATE_CACHE=off`. `baukit doctor` requires `scripts/gate_results.py` and its test.
 
+## Step counts
+
+Every step ends with `gate: <step> checked N, skipped M` and what it counted. A step that checked
+nothing, or that reports no count, fails. The number comes from the tool's own report where it has one,
+such as a JUnit file, and from the files it gets otherwise. A step that cannot count, such as an
+install, says so, and the gate lists those steps at the end. A cached step shows the counts of the run
+that passed. `timings.json` holds them for every step.
+
+`[quality.allow_empty]` in `baukit.toml` names the steps that may check nothing, each with the reason.
+A run that has nothing to do, such as `--affected` on a change no spec depends on, passes with its
+reason and needs no entry. Your own steps report through `count`. See
+[the migration guide](../migrations/gate-step-counts.md#report-a-count-from-your-own-steps).
+
+## Test inventory
+
+The step `test-inventory` maps every test file to the step that runs it and fails on an orphan. That covers
+Rust tests behind a feature or `#[ignore]`, Vitest, Jest and Playwright files, `node --test` scripts, Python
+and shell tests, and test files of promtool, Kyverno and ast-grep. `scripts/test-inventory.toml` holds the
+template's entries and `scripts/test-inventory.local.toml` yours. `python3 scripts/test-inventory.py --list`
+prints each file with its step. See
+[the migration guide](../migrations/test-inventory.md#describe-your-own-test-files).
+
 ## Lanes
 
 Lanes run in parallel and split `BAUKIT_GATE_CORES` between them. A sample from a strict product
@@ -72,10 +94,10 @@ with a backend and web app:
 
 | Lane | Steps |
 | --- | --- |
-| fast | openapi, rust-fmt, migrations, scripts-tests, markdown-links, preflight, baukit-doctor, baukit-check, workflow-lint, secret-scan, osv, cargo-deny, deploy-values, python-lint, shell-lint, metric-names, spec-purposes |
-| backend | rust-clippy, rust-msrv, rust-tests, rust-doctests |
+| fast | openapi, rust-fmt, migrations, scripts-tests, test-inventory, markdown-links, preflight, baukit-doctor, baukit-check, models, models-inductive, workflow-lint, secret-scan, osv, cargo-deny, deploy-values, python-lint, shell-lint, metric-names, spec-purposes |
+| backend | rust-clippy, rust-msrv, rust-tests, rust-doctests, deploy-config, model-traces |
 | fuzz | the fuzz targets |
-| images | the production image builds |
+| images | builds the backend images and starts the API image until `/readyz` answers 200, when the Dockerfile, the lockfile or a file that `include_str!` names changed |
 | web | web-install, web-build, web-lint, web-unit, web-service-worker, playwright, webkit-repeats |
 | lint-audit | ts-format, ts-unused, ts-duplicates, lint-audit |
 
@@ -85,6 +107,11 @@ list. `baukit doctor` fails when it lacks a template step for a declared capabil
 
 `baukit-check` runs every `baukit check` rule. The [CLI reference](cli.md#baukit-check) lists
 them.
+
+`deploy-config` renders each overlay and runs every product binary in it with `--check-config` and
+placeholder secrets. `deploy/config-check.toml` replaces a placeholder that has the wrong format.
+`model-traces` runs [`baukit models verify`](cli.md#baukit-models-verify). `images` starts the API image with
+the settings in `backend/image-smoke.env`, when that file exists.
 
 ## Tune the gate
 
@@ -98,7 +125,12 @@ defaults.
   prints each skipped step with the reason. Run the release tier before a tag.
 - `[quality.gate_budget_minutes]` sets the `full` and `affected` budgets. Going over prints a
   warning.
-- `[gate.worker-caps]` caps a worker variable such as `E2E_WORKERS`.
+- `[gate] compiler-cache = true` builds Rust through kache when it is installed.
+  `--no-compiler-cache` runs the gate without it, for a nightly run that a wrong cache hit cannot
+  pass. `[gate] nextest-threads` sets how many Rust tests run at once, 8 by default.
+- `[gate.remote.STEP]` lets a step run on another host over SSH while yours is busy. The hosts are in
+  a file outside the repository. `docs/gate-remote-hosts.md` in a strict product has an example.
+- `[gate.worker-caps]` caps a worker variable. `E2E_WORKERS` is capped at 8 without an entry.
 - `quality.light` marks lanes that take no core share. `[quality.resources]` and its shared
   and creator variants lock host resources across concurrent gates when `BAUKIT_GATE_LOCK_DIR`
   is set.
@@ -187,12 +219,19 @@ statements, the changelog, `docs/architecture.md` and the `docs/README.md` index
 finished plans, audits, upgrade and adoption trackers, catalogs that state counts, hand-written REST
 references and agent session notes.
 
-A plan lives in `docs/plans/<slug>.md` while it has open items. Outside that directory, a file whose
-name has the word `plan` fails when it holds a checklist item. A feature guide named after a plan
-the product makes, such as a weekly plan, has no checklist and passes. Inside `docs/plans/`, the
-rule fails once every item is `[x]` or `[-]`, so the plan is deleted when it stops being a working
-document. The
-[rule table](cli.md#rules) lists every failure and the [`[docs]` waivers](cli.md#docs-waivers).
+A plan lives in `docs/plans/<slug>.md` while it has open items. It links an issue and has an end date at most
+60 days away, and no code reads it, so deleting it breaks nothing. The rule fails when the date passes and once
+every item is `[x]` or `[-]`. Everywhere else the rule finds trackers by name, by folder and by what they hold,
+such as a status column or a list of commit hashes. [Product docs](cli.md#product-docs) lists every failure,
+and [docs waivers](cli.md#docs-waivers) shows how to accept one.
+
+`docs_policy = "enforce"` under `[quality]` in `baukit.toml` adds the rule to the gate's `baukit-check` step and
+to CI. `baukit new` sets it. A product without the key keeps its gate, so clean up first and then turn it on:
+
+```sh
+baukit check docs
+```
+
 
 The pairing of alerts and runbooks is not part of this rule. The strict gate's `metric-names` step
 runs `check-metric-names.py --runbooks docs/runbooks --require-used`, which fails on an alert

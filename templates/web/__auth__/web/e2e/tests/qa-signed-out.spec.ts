@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import { qaConfig } from '../qa.config';
 import { openRoute, stubApi } from './qa';
 
-test.describe('signed-out deep link @logic', () => {
+test.describe('signed-out deep link', () => {
   for (const { name, path } of qaConfig.routeStates.filter(
     (state) => state.authenticated === true,
   )) {

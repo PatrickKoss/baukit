@@ -101,6 +101,8 @@ A client that loses the response to a push sends it again. Give push routes an `
 and store the first result in the same transaction as the effect. `baukit_http::IdempotencyKeyRule`
 parses the header, `baukit_test::check_replay_safe_mutation_conformance` tests the storage path,
 and the [replay-safe mutations contract](../platform/replay-safe-mutations.md) has the protocol.
+`baukit_test::assert_same_key_race` sends one keyed request twice and lets the second commit between the
+lookup and the write of the first.
 The replay table itself is product code.
 
 ### Cap live rows
@@ -164,7 +166,10 @@ children before parents. The
 [purging section](../../rust/crates/baukit-sync/README.md#purging) of the README has a parent and
 child example as a doctest.
 
-Run `purge_tombstones(pool, &tables, cutoff, limit)` from a recurring job. Each batch is one
+The generated `SYNCED_TABLES` in `backend/crates/<app>-postgres/src/lib.rs` lists them, and the daily
+[maintenance run](jobs.md#one-run-for-every-purge) purges tombstones older than 90 days with
+`tombstone_purges`. To run it yourself, call `purge_tombstones(pool, &tables, cutoff, limit)` from a
+recurring job. Each batch is one
 transaction that deletes at most `limit` rows and raises each affected owner's horizon. An owner
 that is mid-write, mid-pull or mid-purge is skipped and picked up next time. Derive the cutoff from
 the job's slot, not the wall clock, so a retried attempt purges the same rows. The README's
@@ -299,10 +304,12 @@ helper, and `tests/adapter_vs_fake.rs` holds it equal to the reference schema.
 On the client side, `createSyncConformanceTests` from `@baukit/sync-client/conformance` returns
 plain async cases for any test runner. Your adapter supplies two isolated clients, a fake server, and the wire and
 local-storage callbacks. The cases cover replay, rollback, cursor paging, stale pulls over pending
-writes, dependency order and two-client convergence with a tombstone. Set the optional
+writes, a page pulled before an accepted push, a push whose answer was lost, dependency order and
+two-client convergence with a tombstone. Set the optional
 `fullResync` field once you purge tombstones, and extra cases cover the horizon and the reset.
 The [conformance section](../../typescript/packages/sync-client/README.md#conformance-harness)
-lists every callback.
+lists every callback. `traceSyncConformance` wraps the adapter, so that every case writes a trace for the
+TLA+ model [ClientSync](../../models/ClientSync/README.md).
 
 ## Reference
 

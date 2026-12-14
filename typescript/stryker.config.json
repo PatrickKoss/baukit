@@ -9,6 +9,8 @@
     "src/**/*.tsx",
     "!src/**/*.test.ts",
     "!src/**/*.test.tsx",
+    "!src/test-support/**",
+    "!src/test-support.ts",
     "!src/**/*.d.ts"
   ],
   "incremental": true,

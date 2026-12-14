@@ -7,6 +7,7 @@ use baukit_jobs::{
     WorkerConfig, WorkerRunner,
 };
 use baukit_runtime::ShutdownToken;
+use baukit_test::SimClock;
 
 use serde_json::{Value, json};
 use sqlx::{PgPool, Row as _, postgres::PgPoolOptions};
@@ -143,7 +144,8 @@ async fn default_concurrency_leaves_the_runner_a_connection_of_the_chart_pool()
         started,
         commit: Semaphore::new(0),
     });
-    let runner = WorkerRunner::new(Arc::clone(&store), Arc::clone(&handler), config)?;
+    let runner = WorkerRunner::new(Arc::clone(&store), Arc::clone(&handler), config)?
+        .with_clock(SimClock::starting_at(Timestamp::now()));
     let task = tokio::spawn(runner.run(shutdown.clone()));
 
     for _ in 0..concurrency {

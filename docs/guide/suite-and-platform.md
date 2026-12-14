@@ -29,12 +29,12 @@ The platform receiver is the part a template generates. Run:
 baukit new my-product --backend --platform
 ```
 
-Add `--worker` to get a daily job that purges old receipts. Without it the product gets a `platform-purge` binary for an external scheduler. Add `--auth oidc` to get account erasure wired to the entitlement cache.
+The daily [maintenance run](jobs.md#one-run-for-every-purge) purges old receipts, in the worker with `--worker` and in a CronJob without it. Add `--auth oidc` to get account erasure wired to the entitlement cache.
 
 The generated product has these pieces, rendered from `templates/platform/`:
 
 - `backend/crates/<app>-ports/src/platform.rs` holds the `PlatformEvents` port your product implements.
-- `backend/crates/<app>-bin/src/platform.rs` holds `compose`, `compose_with` and `purge_receipts`.
+- `backend/crates/<app>-bin/src/platform.rs` holds `compose` and `compose_with`.
 - `backend/crates/<app>-api/src/platform.rs` and `<app>-postgres/src/platform.rs` hold the adapters.
 - `backend/tests/platform_integration.rs` tests the flow against PostgreSQL.
 - `docs/platform.md` lists every runtime setting.
@@ -88,13 +88,11 @@ On Kubernetes, the chart reads the receiver secret from `platform.receiverSecret
 
 ## Keep receipts and handle erasure
 
-The inbox stores a receipt per event to drop duplicates. Keep receipts for at least 30 days. The worker flavor registers a retention job on a daily `FixedUtcInterval` slot. Other flavors run:
+The inbox stores a receipt per event to drop duplicates. Keep receipts for at least 30 days. The [maintenance run](jobs.md#one-run-for-every-purge) deletes older ones daily through `baukit_suite::platform::purges`. With a worker it is a job. Without one, a CronJob runs the `purge` binary, which you can also run by hand:
 
 ```sh
-cargo run --manifest-path backend/Cargo.toml -p my-product-bin --bin platform-purge
+cargo run --manifest-path backend/Cargo.toml -p my-product-bin --bin purge
 ```
-
-That command comes from `templates/platform/docs/platform.md`. Both paths call `PostgresPlatformInbox::purge_received_before(cutoff, batch)`.
 
 When a user is erased, call `PostgresEntitlementCache::forget_in_transaction(subject, connection)` in the erasure transaction. With `--auth oidc` the generated `PostgresProfileErasure` does it for you. A late `entitlements.changed` can recreate the row, so filter events for unknown subjects before `EntitlementEventHandler` prepares them. A filter inside `PlatformEvents::handle` runs too late, because entitlement events bypass that handler. The [privacy guide](privacy.md) covers erasure.
 
@@ -168,7 +166,7 @@ Suite subjects have the form `{identity_domain}|{claim}`. Build them from the au
 
 ## Sell plans on mobile
 
-`@baukit/purchases-core` runs a store purchase flow in a mobile app. `PurchaseFlow` takes a `PurchasesPort` and a backend from `createAccountPlanBackend`. It never trusts the store receipt for access. After a purchase, the flow waits for the hub's refreshed ticket to show the entitlement. `@baukit/purchases-revenuecat` implements the port on `react-native-purchases`. Use `createNoopPurchasesPort()` for builds without a store key.
+`@baukit/purchases-core` runs a store purchase flow in a mobile app. `PurchaseFlow` takes a `PurchasesPort` and a backend from `createAccountPlanBackend`. It never trusts the store receipt for access. After a purchase, the flow waits for the hub's refreshed ticket to show the entitlement. `@baukit/purchases-revenuecat` implements the port on `react-native-purchases`. Use `createNoopPurchasesPort()` for builds without a store key. In an app with sign-in, use `PurchaseSession`. It identifies the store with the account that started last, also when accounts change during a request.
 
 The backend side of the account plan is the "Serve the account plan" section of the [platform receiver contract](../platform/platform-receiver.md#serve-the-account-plan).
 

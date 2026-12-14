@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from process_runner import run_process
+from step_count import note
 
 INLINE_LINK_START = re.compile(r"!?\[[^\]]*\]\(\s*")
 INLINE_LINK_END = re.compile(r"""(?:\s+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?\s*\)""")
@@ -120,6 +121,7 @@ def main() -> int:
     args = parser.parse_args()
     repository_root = Path(__file__).resolve().parent.parent
     missing = missing_links(repository_root, args.roots)
+    note(f"checked {len(markdown_files(repository_root, args.roots))} Markdown files")
     if missing:
         print("Missing local Markdown links:", file=sys.stderr)
         for item in missing:

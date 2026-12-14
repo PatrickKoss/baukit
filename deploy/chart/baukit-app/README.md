@@ -284,6 +284,15 @@ The pod and container security-context maps can be replaced when an image needs 
 | `migration.ttlSecondsAfterFinished` | `86400` | Delete a finished migration Job after a day. |
 | `migration.resources.requests.cpu` / `memory` / `ephemeral-storage` | `50m` / `128Mi` / `64Mi` | Requests. |
 | `migration.resources.limits.memory` / `ephemeral-storage` | `128Mi` / `256Mi` | Limits. Memory must equal the request and a CPU limit fails the schema. |
+| `maintenance.enabled` | `false` | Run the purge binary of the API image as a CronJob. Leave it off when `worker.enabled` is true, because the worker runs the same maintenance daily. |
+| `maintenance.schedule` | `17 3 * * *` | Cron expression in UTC. Runs never overlap. |
+| `maintenance.command` | `[/app/purge]` | Purge entrypoint. The image comes from `api.image`. |
+| `maintenance.env` | `[]` | Raw container environment entries. |
+| `maintenance.networkPolicy.additionalEgress` | `[]` | Egress rules added only for maintenance pods. |
+| `maintenance.backoffLimit` / `maintenance.activeDeadlineSeconds` | `1` / `1800` | Retry and deadline bounds of one run. |
+| `maintenance.ttlSecondsAfterFinished` | `86400` | Delete a finished run after a day. |
+| `maintenance.resources.requests.cpu` / `memory` / `ephemeral-storage` | `50m` / `128Mi` / `64Mi` | Requests. |
+| `maintenance.resources.limits.memory` / `ephemeral-storage` | `128Mi` / `256Mi` | Limits. Memory must equal the request and a CPU limit fails the schema. |
 | `seed.enabled` / `seed.allowProduction` | `false` / `false` | Enable post-release seeding; production also requires an explicit safety override. |
 | `seed.image.repository` / `tag` / `digest` / `pullPolicy` | `ghcr.io/example/minimal-seed` / `""` / `""` / `IfNotPresent` | Seed-only image settings. |
 | `seed.command` / `seed.args` | `[/app/seed]` / `[]` | Seed entrypoint and arguments. |
@@ -517,7 +526,8 @@ callback sends none. The frontend guide says what that gives up.
 `web.runtime.API_URL` is required, and rendering fails without it. The schema accepts names
 matching `^[A-Z][A-Z0-9_]*$` and non-empty string values. The names the template web app reads are
 `API_URL`, `OIDC_ISSUER`, `LOCAL_OIDC_ISSUER`, `POSTHOG_HOST`, `MEDIA_ORIGIN`, `SUITE_HUB_API_URL`,
-`POPUP_SIGN_IN` and `CLERK_PUBLISHABLE_KEY`; a product adds its own the same way.
+`POPUP_SIGN_IN`, `CLERK_PUBLISHABLE_KEY`, `IMPRINT_URL`, `PRIVACY_POLICY_URL`, `TERMS_URL` and
+`ACCESSIBILITY_URL`; a product adds its own the same way.
 
 The root filesystem is read-only. The pod gets two `emptyDir` volumes, `/tmp` (`tmpVolume.sizeLimit`)
 for everything the image renders at start and `/var/cache/nginx` (`web.cacheSizeLimit`).

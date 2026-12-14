@@ -1,0 +1,115 @@
+---
+source: tests/config_loader.rs
+expression: config.changes
+---
+# local
+
+## empty sections that change nothing
+
+[http]
+[ops]
+[rate_limit]
+[rate_limit.identity]
+[rate_limit.ip]
+[telemetry]
+[telemetry.resource]
+[shutdown]
+[startup]
+[flags]
+{% if context.auth_enabled %}[auth]
+[auth.browser_session]
+[consent]
+[data_keys]
+{% endif %}{% if context.mcp %}[mcp]
+{% endif %}{% if context.worker %}[worker]
+{% endif %}{% if context.platform %}[platform]
+[platform.standalone_default]
+[platform_hub]
+{% endif %}
+## empty [database]
+
+- database = None
++ database = DatabaseConfig
++ database.url = [redacted]
++ database.credentials = Url
++ database.listen_url = None
++ database.max_connections = 10
++ database.min_connections = 1
++ database.acquire_timeout = 5s
++ database.statement_timeout = 29s
++ database.lock_timeout = 5s
++ database.idle_in_transaction_session_timeout = 60s
++ database.max_lifetime = 1800s
++ database.idle_timeout = 600s
+
+## empty [database.credentials]
+
+fails to load: failed to load configuration: missing configuration field "database.credentials.method"
+
+## empty [rate_limit.redis_credentials]
+
+fails to load: failed to load configuration: missing configuration field "rate_limit.redis_credentials.method"
+
+{% if context.auth_enabled %}## empty [auth.identity_admin_client_auth]
+
+fails to load: failed to load configuration: missing configuration field "auth.identity_admin_client_auth.method"
+
+## empty [auth.browser_session.client_auth]
+
+fails to load: failed to load configuration: missing configuration field "auth.browser_session.client_auth.method"
+
+{% endif %}{% if context.mcp %}## empty [mcp.introspection_client_auth]
+
+fails to load: failed to load configuration: missing configuration field "mcp.introspection_client_auth.method"
+
+{% endif %}# staging, compared with local
+
+- environment = Local
+- http.hsts_max_age = None
++ environment = Staging
++ http.hsts_max_age = 31536000s
+
+Empty sections change the same as in local, except:
+
+## empty [database]
+
+- database = None
++ database = DatabaseConfig
++ database.url = [redacted]
++ database.credentials = Url
++ database.listen_url = None
++ database.max_connections = 10
++ database.min_connections = 1
++ database.acquire_timeout = 5s
++ database.statement_timeout = 29s
++ database.lock_timeout = 5s
++ database.idle_in_transaction_session_timeout = 60s
++ database.max_lifetime = 1800s
++ database.idle_timeout = 600s
++ refuses to start: database.url: must be set outside local, unless `allow_outside_local` gives a reason
+
+# production, compared with local
+
+- environment = Local
+- http.hsts_max_age = None
++ environment = Production
++ http.hsts_max_age = 31536000s
+
+Empty sections change the same as in local, except:
+
+## empty [database]
+
+- database = None
++ database = DatabaseConfig
++ database.url = [redacted]
++ database.credentials = Url
++ database.listen_url = None
++ database.max_connections = 10
++ database.min_connections = 1
++ database.acquire_timeout = 5s
++ database.statement_timeout = 29s
++ database.lock_timeout = 5s
++ database.idle_in_transaction_session_timeout = 60s
++ database.max_lifetime = 1800s
++ database.idle_timeout = 600s
++ refuses to start: database.url: must be set outside local, unless `allow_outside_local` gives a reason

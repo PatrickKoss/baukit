@@ -33,6 +33,7 @@ All policies use the Kyverno 1.20 CEL types (`ValidatingPolicy`, `ImageValidatin
 | `flux-tenant-alert-sources` | tenant Flux Alerts and Receivers: event sources and resources only in the same namespace (notification-controller runs without `--no-cross-namespace-refs`) | Deny |
 | `flux-tenant-service-account` | tenant Flux Kustomizations and HelmReleases | Deny |
 | `restrict-tenant-http-routes` | tenant HTTPRoutes: parent is the product Gateway `traefik/<namespace>` with a `sectionName`, own hostnames without wildcard, backends and mirrors only to Services in the same namespace, no `backendRequest` timeout, `request` timeout above 0s and at most 60s, extensions only to a Middleware | Deny |
+| `restrict-tenant-certificate-names` | tenant Certificates: only listener hostnames of the product Gateway `traefik/<namespace>` and Service names `<service>.<namespace>.svc`, no wildcard, IP address or other name, no CA from a cluster-wide issuer; only cert-manager sends a CertificateRequest | Deny |
 | `restrict-tenant-client-certificates` | tenant Certificates and CertificateRequests: client certificates come only from ClusterIssuer `redis-ca`, with the namespace as common name, client usages, no other name and a `duration` of at most 168h; only cert-manager sends requests to it | Deny |
 | `restrict-tenant-metric-templates` | tenant MetricTemplates: only the prometheus provider at `tenant-metrics-proxy` in the same namespace | Deny |
 | `restrict-tenant-canaries` | tenant Canaries: provider `gatewayapi:v1` on the product Gateway `traefik/<namespace>`, no inline metric query, no MetricTemplate from another namespace, no webhook URL and no AlertProvider outside the Canary's namespace, no single-instance Deployment as target | Deny |
@@ -72,6 +73,24 @@ All policies use the Kyverno 1.20 CEL types (`ValidatingPolicy`, `ImageValidatin
 
 `ValidatingPolicy` has one `validationActions` list per policy, so "Audit everywhere, Deny in
 tenants" is two policies with complementary namespace selectors.
+
+## Objects in deletion
+
+A controller removes its finalizer from an object with an UPDATE, and the API server sends that UPDATE
+to the policies like any other. An object that broke a policy before the policy existed, such as a Job
+without `ttlSecondsAfterFinished`, would then stay in `Terminating`. Every policy that checks updates
+therefore has the match condition `not-an-unchanged-object-in-deletion`. It skips an UPDATE when the old
+object has a `deletionTimestamp` and only `status` or the rest of `metadata` changed. A change to
+`spec`, `rules`, `data`, any other top-level field, a label or an annotation is still checked.
+
+- The condition reads `request.object` and `request.oldObject`, not `object` and `oldObject`. Kyverno
+  rewrites `object.spec` when it derives the rules for Deployments and Jobs from a Pod rule, which would
+  compare the wrong fields. Kyverno also copies a condition that the API server can compile into one
+  webhook per policy, and the API server cannot compile this one.
+- `prevent-bare-pods` judges no UPDATE. `protect-tenant-metrics-proxy` has no condition, because it also
+  protects the deletion of the proxy.
+- A new policy needs the same condition. `../lint/ci-policies/test_deletion_condition.py` fails without
+  it, and runs an unchanged and an edited object in deletion through three of the policies.
 
 ## Background scanning
 

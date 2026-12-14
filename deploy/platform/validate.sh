@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# The tests below run these scripts themselves and must not write into this step's counts.
+counts_file=${BAUKIT_GATE_COUNTS:-}
+unset BAUKIT_GATE_COUNTS
+
 platform_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo_root=$(cd -- "$platform_dir/../.." && pwd)
 cache_dir="$platform_dir/.helm-cache"
@@ -93,6 +97,11 @@ if [[ ${1:-} == --target ]]; then
   status=0
   printf '==> exclusive bases\n'
   PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_exclusive_bases.py" "$@" || status=1
+  printf '==> flux dependencies\n'
+  for overlay in "$@"; do
+    kustomize build "$overlay" |
+      PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_flux_depends.py" /dev/stdin || status=1
+  done
   if ((${#target_reconciliations[@]})); then
     printf '==> monitor CRD ordering\n'
     PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_monitor_order.py" \
@@ -613,6 +622,16 @@ if ! PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_exclusive_bases
   status=1
 fi
 
+printf '==> flux dependencies\n'
+for overlay in "${overlays[@]}"; do
+  overlay_render="$rendered_dir/overlay-${overlay##*/}"
+  cluster_files=("$overlay_render.yaml")
+  [[ ! -f $overlay_render-applied.yaml ]] || cluster_files+=("$overlay_render-applied.yaml")
+  PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_flux_depends.py" "${cluster_files[@]}" || status=1
+done
+PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_flux_depends.py" \
+  "$platform_dir/e2e/overlay/reconciliation.yaml" || status=1
+
 printf '==> monitor CRD ordering\n'
 if ! PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_monitor_order.py" --rendered "$rendered_dir" \
   "$platform_dir/overlays/local/reconciliation.yaml" "$platform_dir/overlays/baremetal/reconciliation.yaml" \
@@ -715,4 +734,8 @@ fi
 
 printf 'Platform validation: %d bases, %d charts, %d overlays rendered; %d objects schema-checked.\n' \
   "$rendered_bases" "$rendered_charts" "$rendered_overlays" "$checked_objects"
+if [[ -n "$counts_file" ]]; then
+  printf 'checked %d renders\nchecked %d objects\n' \
+    "$((rendered_bases + rendered_charts + rendered_overlays))" "$checked_objects" >>"$counts_file"
+fi
 exit "$status"

@@ -187,12 +187,20 @@ pub enum DataSubjectError {
 }
 
 impl From<sqlx::Error> for DataSubjectError {
-    fn from(_: sqlx::Error) -> Self {
+    fn from(error: sqlx::Error) -> Self {
+        tracing::warn!(
+            error = baukit_jobs::database_error_without_values(&error),
+            "data subject storage failed"
+        );
         Self::Database
     }
 }
 impl From<baukit_jobs::StoreError> for DataSubjectError {
-    fn from(_: baukit_jobs::StoreError) -> Self {
+    fn from(error: baukit_jobs::StoreError) -> Self {
+        tracing::warn!(
+            error = error.without_values(),
+            "data subject job storage failed"
+        );
         Self::Jobs
     }
 }

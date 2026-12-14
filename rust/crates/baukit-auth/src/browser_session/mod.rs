@@ -7,7 +7,8 @@
 //! `HttpOnly`, `SameSite=Strict` cookie holding `<session id>.<secret>`. The
 //! browser keeps only the short-lived access token in memory and gets a new
 //! one from `POST /auth/session/refresh`, which rotates the cookie. A rotated
-//! cookie presented after a 10 second grace window revokes the whole family.
+//! cookie works for 5 minutes while no newer one was used, because the browser
+//! may not have received them. After that it revokes the whole family.
 //! `POST /auth/session/logout` revokes the refresh token at the IdP and
 //! returns the IdP's end-session URL when it has one.
 //!
@@ -82,6 +83,7 @@ pub use router::{
     BROWSER_SESSION_HEADER, BROWSER_SESSION_PATH_PREFIX, BrowserSessionError, BrowserSessionState,
     router,
 };
+pub(crate) use store::purges;
 pub use store::{erase_subject_browser_sessions, purge_browser_sessions};
 pub use trace::{SessionTrace, SessionTraceError};
 

@@ -11,8 +11,8 @@ workspace = true
 [dependencies]
 baukit-core.workspace = true
 {% if context.platform %}baukit-suite = { workspace = true, features = ["platform", "postgres"] }
-{% endif %}{% if context.auth_enabled or context.platform %}jiff.workspace = true
-{% endif %}axum.workspace = true
+{% endif %}jiff.workspace = true
+axum.workspace = true
 {% if context.auth_enabled %}baukit-auth = { workspace = true, features = ["browser-session"] }
 baukit-credential-vault = { workspace = true, features = ["managed-keys"] }
 baukit-audit.workspace = true
@@ -26,7 +26,7 @@ baukit-ratelimit = { workspace = true{% if context.auth_enabled %}, features = [
 {{ context.app_crate }}-mcp.workspace = true
 {% endif %}baukit-config.workspace = true
 baukit-openapi.workspace = true
-baukit-ops = { workspace = true, features = ["sqlx-postgres", "log-level"{% if context.auth_enabled %}, "data-keys"{% endif %}{% if context.worker %}, "jobs"{% endif %}] }
+baukit-ops = { workspace = true, features = ["sqlx-postgres", "log-level", "maintenance"{% if context.auth_enabled %}, "data-keys"{% endif %}{% if context.worker %}, "jobs"{% endif %}] }
 baukit-runtime.workspace = true
 baukit-sync = { workspace = true, features = ["sqlx-postgres"] }
 baukit-telemetry.workspace = true
@@ -48,7 +48,6 @@ uuid.workspace = true
 {% if context.platform or context.auth_clerk or context.auth_workos %}base64 = "0.22.1"
 {% endif %}{% if context.platform %}ed25519-dalek = "3.0.0"
 {% endif %}{% if context.auth_enabled or context.platform %}jiff-sqlx.workspace = true
-{% endif %}{% if not context.auth_enabled and not context.platform %}jiff.workspace = true
 {% endif %}{% if context.auth_enabled %}baukit-erasure = { workspace = true, features = ["test-support"] }
 jsonschema = { version = "0.58.5", default-features = false }
 {% endif %}baukit-config = { workspace = true, features = ["test-support"] }
@@ -80,128 +79,12 @@ path = "src/bin/openapi.rs"
 [[bin]]
 name = "worker"
 path = "src/bin/worker.rs"
-{% endif %}
-
-[[test]]
-name = "config_loader"
-path = "../../tests/config_loader.rs"
-
-[[test]]
-name = "database_credentials"
-path = "../../tests/database_credentials.rs"
-
-[[test]]
-name = "composed"
-path = "../../tests/composed/main.rs"
-
-[[test]]
-name = "conformance"
-path = "../../tests/conformance.rs"
-
-[[test]]
-name = "openapi_drift"
-path = "../../tests/openapi_drift.rs"
-
-[[test]]
-name = "adapter_vs_fake"
-path = "../../tests/adapter_vs_fake.rs"
-
-[[test]]
-name = "simulation"
-path = "../../tests/simulation.rs"
-
-[[test]]
-name = "postgres_integration"
-path = "../../tests/postgres_integration.rs"
-
-[[test]]
-name = "postgres_outage"
-path = "../../tests/postgres_outage.rs"
-
-[[test]]
-name = "log_level_mount"
-path = "../../tests/log_level_mount.rs"
-{% if not context.auth_enabled %}
-[[test]]
-name = "api_process"
-path = "../../tests/api_process.rs"
-{% endif -%}
-{% if context.worker %}
-[[test]]
-name = "requeue_mount"
-path = "../../tests/requeue_mount.rs"
-
-[[test]]
-name = "worker_log_level_mount"
-path = "../../tests/worker_log_level_mount.rs"
-
-[[test]]
-name = "worker_drain"
-path = "../../tests/worker_drain.rs"
-
-[[test]]
-name = "worker_process"
-path = "../../tests/worker_process.rs"
-
-[[test]]
-name = "worker_integration"
-path = "../../tests/worker_integration.rs"
-
-[[test]]
-name = "replay"
-path = "../../tests/replay.rs"
-{% endif -%}
-{% if context.auth_enabled %}
-[[test]]
-name = "auth_conformance"
-path = "../../tests/auth_conformance.rs"
-
-[[test]]
-name = "consent_conformance"
-path = "../../tests/consent_conformance.rs"
-{% endif -%}
-{% if context.auth_enabled %}
-[[test]]
-name = "data_keys"
-path = "../../tests/data_keys.rs"
-
-[[test]]
-name = "browser_session_erasure"
-path = "../../tests/browser_session_erasure.rs"
-
-[[test]]
-name = "profile_erasure"
-path = "../../tests/profile_erasure.rs"
-
-[[test]]
-name = "identity_erasure_conformance"
-path = "../../tests/identity_erasure_conformance.rs"
-
-[[test]]
-name = "identity_readiness"
-path = "../../tests/identity_readiness.rs"
-{% endif %}{% if context.auth_enabled %}
-[[test]]
-name = "provider_config"
-path = "../../tests/provider_config.rs"
-{% endif -%}
-{% if context.auth_enabled %}
-[[test]]
-name = "local_realm"
-path = "../../tests/local_realm.rs"
-{% endif -%}
-{% if context.platform %}
-{% if not context.worker %}
+{% else %}
 [[bin]]
-name = "platform-purge"
-path = "src/bin/platform-purge.rs"
+name = "purge"
+path = "src/bin/purge.rs"
 {% endif %}
+
 [[test]]
-name = "platform_integration"
-path = "../../tests/platform_integration.rs"
-{% endif -%}
-{% if context.platform and context.auth_enabled %}
-[[test]]
-name = "organization_membership"
-path = "../../tests/organization_membership.rs"
-{% endif %}
+name = "integration"
+path = "../../tests/main.rs"

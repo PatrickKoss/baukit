@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds, pushes and signs the backend{% if context.web %} and web{% endif %} images for HEAD, attests a CycloneDX SBOM, an OpenVEX
-# document and a SLSA v1 provenance predicate onto each digest, then pins them in deploy/gitops/testing.
+# document and a SLSA v1 provenance predicate onto each digest, then pins them in deploy/gitops/testing
+# after scripts/check-release.sh found each digest in the registry.
 # Usage: scripts/release.sh [--dry-run]
 # A dry run builds and pushes nothing, invents digests and keeps the pin commit local.
 set -euo pipefail
@@ -25,7 +26,7 @@ attestations=$(mktemp -d)
 trap 'gitops_cleanup_key; rm -rf "$attestations"' EXIT
 
 required=(git python3)
-[[ $dry_run == true ]] || required+=(cosign docker trivy)
+[[ $dry_run == true ]] || required+=(cargo cosign docker trivy)
 for command_name in "${required[@]}"; do
   command -v "$command_name" >/dev/null 2>&1 || {
     printf 'required command not found: %s\n' "$command_name" >&2
@@ -83,6 +84,10 @@ for process in "${processes[@]}"; do
 {% endif %}done
 
 python3 "$repo_root/scripts/gitops-pins.py" set "$repo_root/$release_file" "${pins[@]}"
+run bash "$repo_root/scripts/check-release.sh" --overlay testing || {
+  git -C "$repo_root" restore -- "$release_file"
+  exit 1
+}
 if git -C "$repo_root" diff --quiet -- "$release_file"; then
   printf 'testing already pins %s; images were republished, no commit needed\n' "$tag"
   exit 0

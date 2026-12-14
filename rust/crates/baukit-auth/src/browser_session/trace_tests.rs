@@ -76,6 +76,10 @@ impl IdentityProvider for ReuseDetectingIdp {
         _code_verifier: &str,
         _redirect_uri: &str,
     ) -> impl Future<Output = Result<TokenSet, IdpError>> + Send {
+        if let Ok(mut serial) = self.serial.lock() {
+            *serial = 0;
+        }
+        self.revoked.store(false, Ordering::SeqCst);
         std::future::ready(Ok(Self::tokens(0)))
     }
 
@@ -383,20 +387,27 @@ impl Browser3 {
 /// The grace lapse paths, one per seed. Seed 1: a response is lost and the
 /// old cookie comes back after the grace window, so `rotate_unused_head`
 /// recovers the head. Seed 2: it comes back after `LOST_RESPONSE_CAP`, so the
-/// family is revoked. With `BAUKIT_TRACE_DIR` set, each seed writes
+/// family is revoked. Seed 3: the response of the recovery is lost too, the old
+/// cookie gets a grace replay and then recovers the next head. With `BAUKIT_TRACE_DIR` set, each seed writes
 /// `BffSessionFamily/bff_session_lapse-<seed>.ndjson`.
 #[tokio::test]
 async fn bff_session_grace_lapse_trace_matches_the_model() -> TestResult {
-    for (seed, wait, recovered) in [
-        (1, SignedDuration::from_secs(30), true),
-        (2, SignedDuration::from_mins(6), false),
+    for (seed, wait, losses, recovered) in [
+        (1, SignedDuration::from_secs(30), 1, true),
+        (2, SignedDuration::from_mins(6), 1, false),
+        (3, SignedDuration::from_secs(30), 2, true),
     ] {
         let sink = SelectedTraceSink::from_env(TraceRun::new("bff_session_lapse", seed)?);
         let trace = SessionTrace::from_sink(sink);
         let browser = Browser3::new(seed, trace.clone()).await?;
-        let lost = refreshed_with(&browser.app, &browser.jar).await?;
-        assert!(lost.set_cookie.is_some(), "the first refresh rotates");
-        browser.clock.advance(wait);
+        for _ in 0..losses {
+            let lost = refreshed_with(&browser.app, &browser.jar).await?;
+            assert!(lost.set_cookie.is_some(), "the refresh rotates");
+            let replayed = refreshed_with(&browser.app, &browser.jar).await?;
+            assert_eq!(replayed.status, StatusCode::OK);
+            assert!(replayed.set_cookie.is_none(), "the head is in its grace");
+            browser.clock.advance(wait);
+        }
         let retried = refreshed_with(&browser.app, &browser.jar).await?;
         if recovered {
             assert_eq!(retried.status, StatusCode::OK);
@@ -445,6 +456,135 @@ async fn bff_session_concurrent_refreshes_take_two_tabs() -> TestResult {
         .filter(|tab| lines.contains(tab))
         .collect();
     assert_eq!(tabs.len(), 2, "both tabs appear in {lines}");
+    Ok(())
+}
+
+/// Every way a browser leaves a family, one per seed: a logout, a logout with the cookie that a
+/// lost response left behind, the same one past the grace window, a second sign-in, a logout with
+/// an old cookie after the browser used its new one, and one past `LOST_RESPONSE_CAP`. With
+/// `BAUKIT_TRACE_DIR` set, each seed writes `BffSessionFamily/bff_session_end-<seed>.ndjson`.
+#[tokio::test]
+async fn bff_session_end_trace_matches_the_model() -> TestResult {
+    let browser = EndingBrowser::start(1).await?;
+    assert_eq!(browser.logout(&browser.head).await?, StatusCode::NO_CONTENT);
+    browser.assert_families(0, StatusCode::UNAUTHORIZED).await?;
+
+    let browser = EndingBrowser::start(2).await?;
+    browser.logout(&browser.predecessor).await?;
+    browser.assert_families(0, StatusCode::UNAUTHORIZED).await?;
+
+    let browser = EndingBrowser::start(3).await?;
+    browser.inner.clock.advance(SignedDuration::from_secs(30));
+    browser.logout(&browser.predecessor).await?;
+    browser.assert_families(0, StatusCode::UNAUTHORIZED).await?;
+
+    let browser = EndingBrowser::start(4).await?;
+    let second = sign_in(&browser.inner.app, Some(&browser.head)).await?;
+    let refreshed = refreshed_with(&browser.inner.app, &second).await?;
+    assert_eq!(refreshed.status, StatusCode::OK);
+    browser.assert_families(1, StatusCode::UNAUTHORIZED).await?;
+
+    let mut browser = EndingBrowser::start(5).await?;
+    let used = refreshed_with(&browser.inner.app, &browser.head).await?;
+    browser.head = cookie_pair(&used.set_cookie.ok_or("the second refresh rotates")?)?;
+    browser.inner.clock.advance(SignedDuration::from_secs(30));
+    browser.logout(&browser.predecessor).await?;
+    browser.assert_families(1, StatusCode::OK).await?;
+
+    let browser = EndingBrowser::start(6).await?;
+    browser.inner.clock.advance(SignedDuration::from_mins(6));
+    browser.logout(&browser.predecessor).await?;
+    browser.assert_families(1, StatusCode::OK).await
+}
+
+/// A browser whose family rotated once.
+struct EndingBrowser {
+    inner: Browser3,
+    trace: SessionTrace,
+    predecessor: String,
+    head: String,
+}
+
+impl EndingBrowser {
+    async fn start(seed: u64) -> Result<Self, TestError> {
+        let sink = SelectedTraceSink::from_env(TraceRun::new("bff_session_end", seed)?);
+        let trace = SessionTrace::from_sink(sink);
+        let inner = Browser3::new(seed, trace.clone()).await?;
+        let rotated = refreshed_with(&inner.app, &inner.jar).await?;
+        let head = cookie_pair(&rotated.set_cookie.ok_or("the first refresh rotates")?)?;
+        Ok(Self {
+            predecessor: inner.jar.clone(),
+            inner,
+            trace,
+            head,
+        })
+    }
+
+    async fn logout(&self, cookie: &str) -> Result<StatusCode, TestError> {
+        let response = send(&self.inner.app, request("logout", Some(cookie), None)?).await?;
+        Ok(response.status())
+    }
+
+    /// `live` families remain, and the first family's head answers a refresh with `status`.
+    async fn assert_families(&self, live: usize, status: StatusCode) -> TestResult {
+        let rows = self.inner.store.snapshot().await;
+        let families = rows
+            .values()
+            .filter(|row| row.revoked_at.is_none())
+            .map(|row| row.family_id)
+            .collect::<std::collections::HashSet<_>>();
+        assert_eq!(families.len(), live);
+        let refreshed = refreshed_with(&self.inner.app, &self.head).await?;
+        assert_eq!(refreshed.status, status);
+        self.trace.finish().await?;
+        Ok(())
+    }
+}
+
+/// Signs in with the browser's `previous` cookie and returns the new one.
+async fn sign_in(app: &Router, previous: Option<&str>) -> Result<String, TestError> {
+    let response = send(app, request("exchange", previous, Some(&exchange_body()))?).await?;
+    cookie_pair(&set_cookie(&response).ok_or("exchange set no cookie")?)
+}
+
+/// A second sign-in revokes the first family, and the purge then deletes that one and keeps the
+/// family the browser uses. Writes `BffSessionFamily/bff_session_purge-1.ndjson`.
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn bff_session_purge_trace_matches_the_model() -> TestResult {
+    let migrations = super::super::ring_tests::migrations()?;
+    let fixture = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let pool = sqlx::PgPool::connect(fixture.connection_url()).await?;
+    let sink = SelectedTraceSink::from_env(TraceRun::new("bff_session_purge", 1)?);
+    let trace = SessionTrace::from_sink(sink);
+    let clock = Arc::new(FakeClock::new());
+    let state = BrowserSessionState::from_parts(
+        local_config()?.with_insecure_local_cookie(true),
+        &http_options(&[WEB_ORIGIN])?,
+        Arc::new(super::super::ring_tests::postgres_store(&pool).await?),
+        Arc::new(ReuseDetectingIdp::default()),
+        Arc::clone(&clock),
+        Arc::new(RecordingLimiter::default()),
+    )?
+    .with_trace(trace.clone())?;
+    let app = router(state);
+    let first = sign_in(&app, None).await?;
+    let families = || async {
+        sqlx::query_scalar::<_, Uuid>("SELECT DISTINCT family_id FROM baukit_auth_browser_sessions")
+            .fetch_all(&pool)
+            .await
+    };
+    let ended = *families().await?.first().ok_or("no family")?;
+    let second = sign_in(&app, Some(&first)).await?;
+    clock.advance(SignedDuration::from_secs(1));
+    let limit = std::num::NonZeroU32::new(10).ok_or("a limit")?;
+    super::super::purge_browser_sessions(&pool, clock.now(), limit).await?;
+    let kept = families().await?;
+    trace.purged(ended, !kept.contains(&ended)).await;
+    trace.finish().await?;
+    assert_eq!(kept.len(), 1);
+    assert!(!kept.contains(&ended));
+    assert_eq!(refreshed_with(&app, &second).await?.status, StatusCode::OK);
     Ok(())
 }
 

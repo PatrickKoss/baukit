@@ -8,13 +8,15 @@ request and every Role the policies admit, not only for the test cases in kyvern
 
 Static queries read the RBAC objects committed under deploy/platform. Admission queries encode the
 Kyverno policies by hand. A Role passes a policy only when every rule passes and grants a request
-when one rule grants it, so a one-rule Role is a counterexample whenever any Role is. Each encoded
+when one rule grants it, so a one-rule Role is a counterexample whenever any Role is. The policies
+skip the update of a Role in deletion whose rules did not change. That admits no new grant, so the
+encoding leaves the match condition out. Each encoded
 policy pins the sha256 of its spec: an edit to the policy fails the check until the encoding is
 updated to match.
 
 Guards: deploy/platform/kyverno-policies/policies/restrict-rbac-escalation.yaml
 Mutant: deploy/platform/kyverno-policies/policies/restrict-rbac-escalation.yaml: `== ""` -> `!= ""`
-Synced: 9681784129fe6e70b71f73a3a0894abcea591a26
+Synced: 7b09f2d11fdbc857d5ce1e9803e693a51b23c414
 """
 
 from __future__ import annotations
@@ -65,7 +67,7 @@ ESCALATION_VERBS = ("escalate", "bind", "impersonate")
 IMPERSONATION_RESOURCES = ("users", "groups", "serviceaccounts", "userextras", "uids")
 ESCALATION_RESOURCES = ("roles", "clusterroles", *IMPERSONATION_RESOURCES)
 POLICY_PINS = {
-    "restrict-rbac-escalation": "3a895e377abb4458ed118adeb04c316e2fd19688321cfa755d563dcc67fbf00e",
+    "restrict-rbac-escalation": "9096946c311710b13f087190c237f26598ba3b8294505d94eced036275cfe020",
 }
 
 

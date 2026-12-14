@@ -378,6 +378,61 @@ and `kube-system`, so a per-namespace reconciler account is not possible. Tenant
 `serviceAccountName` from `components/tenant`, and Kyverno denies one without it. HelmReleases that
 use the `baukit` GitRepository live in `flux-system` with `targetNamespace` and `storageNamespace`.
 
+### Flux workers
+
+A Kustomization or HelmRelease with `wait` or health checks holds its worker until the objects are ready.
+When every worker waits, nothing else reconciles, also not the object they wait for. The component
+therefore sets `--concurrent=20` on kustomize-controller and `--concurrent=10` on helm-controller.
+
+- Give kustomize-controller more workers than the cluster has Kustomizations. Count them with
+  `kubectl get kustomizations.kustomize.toolkit.fluxcd.io -A --no-headers | wc -l`.
+- To raise a value, append a second `--concurrent` in your `flux-system/kustomization.yaml` after the
+  baukit patches. The controller takes the last one. `flux_lockdown_verify` does not check the value.
+- More workers need more memory. `BaukitContainerMemoryNearLimit` fires when a controller reaches 90
+  percent of its limit, and `BaukitFluxWorkersBusy` when no worker was free for 10 minutes.
+
+### Flux network policies
+
+`components/flux-lockdown/network-policy.yaml` denies all traffic of `flux-system` and opens what Flux
+needs. source-controller serves the rendered sources of every tenant over HTTP without a login, so only
+the Flux controllers reach it. Prometheus reaches the metrics port.
+
+| Direction | Allowed |
+|---|---|
+| ingress | Flux controllers to source-controller and notification-controller, Prometheus to `http-prom` |
+| egress | DNS, the API server, Flux controllers, public addresses on 22 and 443, Alertmanager from notification-controller |
+
+Add your own NetworkPolicy in `flux-system` for anything else:
+
+- a Git server, Helm repository, registry or bucket on a private address or another port,
+- ingress to the `webhook-receiver` port of notification-controller when you expose a Flux Receiver.
+
+`overlays/local/network-policy.yaml` is an example. It opens the local Git snapshot server.
+The GitOps repository of a bootstrapped cluster must carry a copy of `network-policy.yaml` next to its
+lockdown patches, for the same reason as the patches. It also needs the patch that deletes the policies
+`flux bootstrap` writes. Those open all egress and the webhook port, and a second policy cannot close
+what another one opens.
+
+### Flux dependencies
+
+A Kustomization whose `dependsOn` names a missing object, or itself through others, never reconciles.
+`lint/check_flux_depends.py` runs in `validate.sh` on every overlay and fails on both. With
+`validate.sh --target` it checks the overlay of your repository.
+
+### Memory alerts
+
+`BaukitContainerOomKilled` and `BaukitContainerMemoryNearLimit` cover every container with a memory
+limit. A build or browser pod that fills its limit on purpose opts out with a pod label:
+
+```yaml
+metadata:
+  labels:
+    baukit.dev/memory-alerts: "off"
+```
+
+Put it in the pod template. kube-state-metrics exports the label because
+`observability-stack/kube-prometheus-stack.yaml` lists it in `metricLabelsAllowlist`.
+
 ### Adapting the contract to a remote cluster
 
 Keep the GitOps repository, Flux entrypoint, SOPS secret name, and component
@@ -433,6 +488,12 @@ host tooling fills:
 | `K3S_NODE_IP` | `10.0.0.12` | `host.yaml` |
 | `K3S_API_ADDRESS` | `k3s.example.internal` | `host.yaml` |
 | `K3S_SYSTEM_RESERVED_MEMORY` | `10Gi` | `host.yaml` |
+
+`config.yaml` raises the kubelet's pod limit from 110 to 200 and sets its eviction thresholds. The
+kubelet evicts pods below 500Mi of free memory or 10 percent of free disk, and removes unused images from
+80 percent disk use. A node's pod range holds 254 addresses. `host.yaml` adds its reservation with
+`kubelet-arg+`. Use the same form in a drop-in of your own, because `kubelet-arg` without the plus
+replaces the list.
 
 `scripts/test_k3s_baremetal_config.py` checks every key against `k3s server --help`
 of the pinned k3s and keeps the API server flags equal to the local ones.

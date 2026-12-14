@@ -27,6 +27,7 @@ fn record(layer: &CaptureLayer, request_id: &str, subject: &str) -> Result<(), B
             request_id: request_id.to_owned(),
             subject_hash: Some(layer.redactor().keyed_hash(subject.as_bytes())),
             recorded_at: Timestamp::now(),
+            clock: Vec::new(),
         },
         entries: Vec::new(),
     })?;

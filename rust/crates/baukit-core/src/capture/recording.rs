@@ -2,10 +2,13 @@ use std::{
     future::Future,
     mem,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
+use jiff::Timestamp;
 use serde_json::Value;
+
+use crate::clock::{Clock, SystemClock};
 
 tokio::task_local! {
     static CURRENT: RecordingHandle;
@@ -56,6 +59,8 @@ pub struct Recording {
     pub jobs: Vec<RawJob>,
     /// The subject the request acted for, as the service named it.
     pub subject: Option<String>,
+    /// What each reading of a [`CapturedClock`] returned, in order.
+    pub clock: Vec<Timestamp>,
 }
 
 /// A shared recording for one captured request.
@@ -107,6 +112,25 @@ pub fn record_job(job: RawJob) {
 /// to find and delete the subject's cassettes.
 pub fn record_subject(subject: &str) {
     with_current(|recording| recording.subject = Some(subject.to_owned()));
+}
+
+/// A [`Clock`] that adds each wall-clock reading to the current recording.
+///
+/// Give it to the app in place of the clock it wraps. Outside a captured
+/// request it only passes the time through.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct CapturedClock<C = SystemClock>(pub C);
+
+impl<C: Clock> Clock for CapturedClock<C> {
+    fn now(&self) -> Timestamp {
+        let now = self.0.now();
+        with_current(|recording| recording.clock.push(now));
+        now
+    }
+
+    fn instant(&self) -> Instant {
+        self.0.instant()
+    }
 }
 
 fn with_current(change: impl FnOnce(&mut Recording)) {

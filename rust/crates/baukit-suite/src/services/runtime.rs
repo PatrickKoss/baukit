@@ -180,6 +180,7 @@ impl<P: SuitePorts> SuiteContext<P> {
             "unauthorized",
             "revoked",
             "disabled",
+            "withheld",
         ] {
             let outcome = MetricLabel::fixed(outcome);
             metrics::counter!(SUITE_DELIVERIES_TOTAL, "outcome" => outcome.as_label()).increment(0);
@@ -590,6 +591,13 @@ pub trait SuiteDeliveryRunner: Send + Sync + 'static {
         job: SuiteRevokeJobV1,
         now: Timestamp,
     ) -> impl Future<Output = Result<DeliveryAction, SuiteServiceError>> + Send;
+    /// Records a job whose action was [`DeliveryAction::Withheld`] and counts it. The job handler
+    /// calls it; a runner that wraps another one passes the call on.
+    fn withhold(
+        &self,
+        lease: &DeliveryLease,
+        now: Timestamp,
+    ) -> impl Future<Output = Result<(), SuiteServiceError>> + Send;
     fn cleanup(
         &self,
         now: Timestamp,
@@ -612,6 +620,10 @@ impl<P: SuitePorts> SuiteDeliveryRunner for SuiteDeliveryService<P> {
         n: Timestamp,
     ) -> Result<DeliveryAction, SuiteServiceError> {
         self.revoke(j, n).await
+    }
+    #[tracing::instrument(skip_all, err(level = "warn"))]
+    async fn withhold(&self, lease: &DeliveryLease, n: Timestamp) -> Result<(), SuiteServiceError> {
+        self.withhold(lease, n).await
     }
     #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn cleanup(&self, n: Timestamp) -> Result<SuiteCleanupOutcome, SuiteServiceError> {
@@ -642,6 +654,8 @@ mod metric_tests {
         metrics::with_local_recorder(&recorder, || {
             delivery_metric(DeliveryAction::Delivered);
             delivery_metric(DeliveryAction::LinkMissing);
+            delivery_metric(DeliveryAction::LinkRevoked);
+            delivery_metric(DeliveryAction::Withheld);
             ingest_metric("granted");
         });
         let mut samples = snapshotter
@@ -657,13 +671,18 @@ mod metric_tests {
                 (key.key().name().to_owned(), labels, value)
             })
             .collect::<Vec<_>>();
-        samples.sort_by(|left, right| left.0.cmp(&right.0));
+        samples.sort_by(|left, right| (&left.0, &left.1).cmp(&(&right.0, &right.1)));
         assert_eq!(
             samples,
             vec![
                 (
                     "suite_deliveries_total".to_owned(),
                     vec!["outcome=delivered".to_owned()],
+                    DebugValue::Counter(1)
+                ),
+                (
+                    "suite_deliveries_total".to_owned(),
+                    vec!["outcome=withheld".to_owned()],
                     DebugValue::Counter(1)
                 ),
                 (

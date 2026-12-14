@@ -101,9 +101,12 @@ The routes live under `/auth/session`:
 
 - `POST /auth/session/exchange` redeems the code.
 - `POST /auth/session/refresh` returns a new access token and rotates the cookie. A rotated cookie
-  presented after its 10 second grace window revokes the whole session family.
+  presented more than 10 seconds later revokes the whole session family once a newer cookie was used.
+  Until then the responses may have been lost, so for 5 minutes the old cookie still refreshes.
 - `POST /auth/session/logout` revokes the refresh token at the IdP and returns its end-session URL
-  when it has one.
+  when it has one. A rotated cookie past its grace window ends nothing, so a stolen old cookie cannot
+  sign the user out. The exception is the same as for a refresh: while no newer cookie was used, the
+  old one still ends the session for 5 minutes.
 
 Every route requires the `X-Baukit-Session: 1` header and an `Origin` from the CORS allowlist.
 
@@ -171,8 +174,7 @@ client IP, and 12 plus 4 per session. Only `config/local.toml` raises them, so e
 sign in many times from one address pass.
 
 Erasure and cleanup are wired too. `PostgresProfileErasure` deletes the subject's session rows, and
-with `--worker` the durable worker calls `purge_browser_sessions` daily. Without the worker, call
-`baukit_auth::browser_session::purge_browser_sessions` from a daily scheduled command.
+the daily [maintenance run](jobs.md#one-run-for-every-purge) deletes ended sessions and old API tokens.
 
 ### Chart values
 
@@ -223,7 +225,12 @@ new BrowserSessionClient({
 Call `handleCallback()` after the IdP redirect, `restore()` on load, and `getAccessToken()` before
 each API call. Only a 401 from refresh signs the browser out. Network errors, 429 and 5xx reject
 with a retryable error and keep the account hint, so an offline reload still opens the right local
-data. Session calls are the only requests sent with `credentials: 'include'`. The
+data. Session calls are the only requests sent with `credentials: 'include'`.
+
+When another tab signs in as another account, the client ends the old account's session in this tab and
+emits `onSessionExpired` with the reason `account_changed`. `getAccessToken()` resolves `undefined` for a
+call that began under the old account. `useSessionEvents` in the generated `web/src/auth-session.ts` closes
+the old account's data and loads the new account. The
 [auth-web README](../../typescript/packages/auth-web/README.md) documents tabs, storage keys and
 failure handling.
 
@@ -354,6 +361,16 @@ through `expo-auth-session`, keeps the session in `expo-secure-store`, rotates r
 takes the subject from UserInfo, never from an unverified ID token. Clerk and WorkOS have their own
 adapters in the same package. See the
 [auth-native README](../../typescript/packages/auth-native/README.md).
+
+Work that can outlive a sign-in needs `@baukit/auth-native/account`. `createAccountSession(client, subject)`
+returns a token only while its account is signed in, and signs out only that account. The generated app uses
+it to delete a profile. `PushRegistration` and `AccountAnalytics` do the same for push and analytics, and
+`PurchaseSession` from `@baukit/purchases-core` for the store. A call for an account that is gone rejects, and
+`isAccountChanged(error)` tells it from a failure.
+
+Lab builds of the mobile app sign in against a realm on the lab's identity provider. `LAB_REALM` in
+`mobile/src/product.ts` names it, and `buildVariantFrom` from `@baukit/api-runtime` takes it as `labRealm`. The
+realm is the one the lab API trusts, also when several products share it.
 
 Command-line tools and local agents use the device flow in `@baukit/auth-node`.
 `DeviceFlowClient` from `@baukit/auth-node/device-flow` shows a verification URL and user code,

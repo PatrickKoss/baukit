@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import os
 import re
 import sys
 from collections.abc import Sequence
@@ -82,6 +83,8 @@ SPEC_METRICS = (
     "readiness_check_status",
     "audit_chain_verifications_total",
     "audit_chain_broken_tenants",
+    "maintenance_deleted_rows_total",
+    "maintenance_purges_total",
     "background_loop_last_success_timestamp_seconds",
     "background_loop_started_timestamp_seconds",
     "background_loop_interval_seconds",
@@ -559,6 +562,9 @@ def main(argv: Sequence[str] = ()) -> int:
             print(f"- {problem}", file=sys.stderr)
         return 1
 
+    if counts := os.environ.get("BAUKIT_GATE_COUNTS"):
+        with Path(counts).open("a", encoding="utf-8") as output:
+            output.write(f"checked {len(dashboard_paths) + len(paths)} dashboards and rule files\n")
     print(
         f"Observability metric-name lint passed: "
         f"{len(dashboard_paths)} dashboard(s), {len(paths)} rule file(s), "

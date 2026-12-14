@@ -211,7 +211,9 @@ with the outcome when shutdown begins. Spawned tasks keep the span of the code
 that spawned them. Call `ServiceInfo::log_startup(&config)` once after
 telemetry is up: it logs the service, version, commit and the effective
 configuration through its `Debug` output, so keep every secret in a
-`baukit_config::Secret`, whose `Debug` redacts it.
+`baukit_config::Secret`, whose `Debug` redacts it. It also logs one warning that
+names the environment variables and secret files that the configuration does not
+read.
 
 ## Supervised loops
 

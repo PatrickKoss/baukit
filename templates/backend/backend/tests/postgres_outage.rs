@@ -1,10 +1,5 @@
 use baukit_core::{clock::SystemClock, rng::OsSecretRng};
-use std::{
-    error::Error,
-    path::PathBuf,
-    sync::{Arc, LazyLock},
-    time::Duration,
-};
+use std::{error::Error, path::PathBuf, sync::Arc, time::Duration};
 
 use axum::{
     Router,
@@ -13,11 +8,11 @@ use axum::{
 };
 use baukit_config::{DatabaseConfig, LiveSecret, Secret};
 use baukit_ops::TrafficGate;
-use baukit_runtime::{DeploymentEnvironment, ProcessKind, ServiceInfo, build_info};
-use baukit_telemetry::{PrometheusHandle, TelemetryBuilder};
 use baukit_test::{PostgresMigrationOwner, PostgresTestContainer, PostgresTestOptions};
 use sqlx::PgPool;
 use tower::ServiceExt as _;
+
+use crate::support::telemetry::{prometheus_handle, service_info};
 
 {% if not context.auth_enabled %}use {{ context.app_crate }}_api::{ApiPorts, ApiState, routes};
 {% endif %}use {{ context.app_crate }}_bin::operations_router;
@@ -62,28 +57,6 @@ fn database_config(postgres: &PostgresTestContainer) -> Result<DatabaseConfig, B
         acquire_timeout: ACQUIRE_TIMEOUT,
         ..DatabaseConfig::default()
     })
-}
-
-fn service_info() -> ServiceInfo {
-    ServiceInfo::new(
-        "{{ context.app_name }}",
-        ProcessKind::Api,
-        build_info!(),
-        DeploymentEnvironment::Local,
-    )
-}
-
-/// Telemetry installs process-global recorders, so every test in this binary shares one handle.
-static PROMETHEUS: LazyLock<Result<PrometheusHandle, String>> = LazyLock::new(|| {
-    TelemetryBuilder::new(service_info().telemetry_identity().clone())
-        .filter("off")
-        .init()
-        .map(|telemetry| telemetry.prometheus_handle().clone())
-        .map_err(|error| error.to_string())
-});
-
-fn prometheus_handle() -> Result<PrometheusHandle, Box<dyn Error>> {
-    Ok(PROMETHEUS.as_ref().map_err(Clone::clone)?.clone())
 }
 
 fn ops_router(pool: &PgPool) -> Result<Router, Box<dyn Error>> {

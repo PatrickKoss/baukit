@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+## 0.46.0
+
+### Minor Changes
+
+- The configs, `baukit-format` and the audit skip `playwright-report/`, `blob-report/`, `test-results/` and
+  `.stryker-tmp/` at any depth. Before, `eslint .` linted the trace viewer inside a Playwright report and the
+  sources in a sandbox that a stopped Stryker run left behind.
+- The new rule `baukit/no-text-instant-order` fails on `<`, `<=`, `>`, `>=` and `localeCompare` between two
+  strings when one is named like `created_at` or `readAt`. Text order is wrong when the offset or the
+  number of fraction digits differs. Use `compareInstants` from `@baukit/localization-core`. Two fields of
+  one record, such as `row.updated_at > row.pushed_at`, pass, because one writer fills both. A field that
+  its own file fills with `toISOString()` passes too.
+- `mobileApp` turns on `baukit/no-missing-hermes-api`, which fails on a call to an API that Hermes lacks,
+  such as `signal.throwIfAborted()`, `toSorted()` or `new Intl.PluralRules()`.
+- `mobileApp` turns on `baukit/secure-store-key`, which fails on a key with a character that SecureStore
+  rejects.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.46.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/ui-tokens@0.46.0
+
 ## 0.45.0
 
 ### Minor Changes
@@ -13,6 +39,10 @@
   `new Date().toISOString()`, direct or through a variable. `mobileApp` turns it on.
 - `webApp` reports `baukit/no-reloading-link`: an `<a>` to a page of the app without a click handler,
   which loads the whole document again.
+- `mobileApp` turns on three rules for Back. `baukit/no-bare-router-back` fails on a `router.back()` in a
+  function that never asks `canGoBack`. `baukit/tabs-back-behavior` fails on `Tabs` of Expo Router
+  without `backBehavior`. `baukit/no-hidden-parameter-tab` fails on a `Tabs.Screen` with a parameter in
+  its name and `href: null`.
 
 ### Minor Changes
 

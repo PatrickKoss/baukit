@@ -1,5 +1,6 @@
 import os
 import stat
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,6 +8,30 @@ from pathlib import Path
 from process_runner import run_process
 
 SCRIPT = Path(__file__).resolve().parent / "with-loopback-network.sh"
+OUTSIDE_PROBE = """
+import socket, sys, time
+
+started = time.monotonic()
+try:
+    socket.create_connection((sys.argv[1], 443), timeout=10)
+except OSError as error:
+    print(f"{time.monotonic() - started:.3f}")
+    sys.exit(0)
+sys.exit("connected")
+"""
+LOCALHOST_PROBE = """
+import socket
+
+with socket.create_server(("::1", 0), family=socket.AF_INET6) as server:
+    socket.create_connection(("::1", server.getsockname()[1]), timeout=10).close()
+"""
+FAILS_AT_ONCE_SECONDS = 2
+IP_WITHOUT_VETH = """#!/bin/sh
+case "$*" in
+  *veth*) echo 'RTNETLINK answers: Operation not supported' >&2; exit 2 ;;
+esac
+PATH=${PATH#*:} exec ip "$@"
+"""
 UNSHARE_UNAVAILABLE = "#!/bin/sh\nexit 1\n"
 
 
@@ -21,12 +46,33 @@ def run(*command, env=None):
 
 
 class WithLoopbackNetworkTest(unittest.TestCase):
-    def test_command_sees_only_an_active_loopback_interface(self):
-        result = run("ip", "-o", "link", "show")
+    def test_the_default_route_makes_a_browser_count_as_online(self):
+        result = run("ip", "route", "show", "default")
         self.assertEqual(result.returncode, 0, result.stderr)
-        links = [line.split(":")[1].strip() for line in result.stdout.splitlines()]
-        self.assertEqual(links, ["lo"])
-        self.assertIn("UP", result.stdout)
+        self.assertIn("default dev", result.stdout)
+
+    def test_outside_addresses_and_names_fail_at_once(self):
+        for outside in ("203.0.113.9", "192.0.2.77", "2001:db8::1", "example.com"):
+            with self.subTest(outside=outside):
+                result = run(sys.executable, "-c", OUTSIDE_PROBE, outside)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertLess(float(result.stdout), FAILS_AT_ONCE_SECONDS)
+
+    def test_localhost_works_over_ipv6(self):
+        result = run(sys.executable, "-c", LOCALHOST_PROBE)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_kernel_without_veth_exits_69_without_running_the_command(self):
+        with tempfile.TemporaryDirectory() as directory:
+            shim = Path(directory) / "ip"
+            shim.write_text(IP_WITHOUT_VETH, encoding="utf-8")
+            shim.chmod(0o755)
+            marker = Path(directory) / "ran"
+            env = {**os.environ, "PATH": f"{directory}:{os.environ['PATH']}"}
+            result = run("touch", str(marker), env=env)
+            self.assertEqual(result.returncode, 69, result.stderr)
+            self.assertIn("cannot create a veth interface", result.stderr)
+            self.assertFalse(marker.exists())
 
     def test_exit_status_and_arguments_pass_through(self):
         result = run("sh", "-c", 'printf "%s|" "$@"; exit 7', "probe", "a b", "c")

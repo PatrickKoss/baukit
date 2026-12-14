@@ -1,27 +1,31 @@
 use std::time::{Duration, Instant};
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 use axum::{
-    Json, Router,
+    Form, Json, Router,
     extract::State,
     http::{StatusCode, header},
     response::IntoResponse,
     routing::{get, post},
 };
-use baukit_egress::EgressError;
+use baukit_egress::{AddressPolicy, EgressError};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
 use crate::client_auth::{ClientAuth, ClientAuthError, OAuthClientError};
+use crate::test_discovery::{open_breaker, outage, within_time_limit};
 use baukit_config::{LiveSecret, Secret};
 
 use super::{
     BrowserSessionConfig, IdpDiscoveryError,
-    idp::{IdentityProvider, IdpError, OidcTokenClient},
+    idp::{IdentityProvider, IdpError, OidcTokenClient, client_with_own_breaker},
 };
 
 type TestError = Box<dyn std::error::Error + Send + Sync>;
@@ -121,6 +125,42 @@ async fn discovery_waits_for_an_idp_that_comes_up_late() -> Result<(), TestError
     assert!(client.is_ok());
     assert!(started.elapsed() >= IDP_COMES_UP_AFTER);
     Ok(())
+}
+
+#[tokio::test]
+async fn an_open_discovery_breaker_does_not_block_the_token_exchange() -> Result<(), TestError> {
+    within_time_limit(async {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let origin = format!("http://{}", listener.local_addr()?);
+        let issuer = format!("{origin}/realms/test");
+        let document = json!({
+            "issuer": issuer,
+            "jwks_uri": format!("{issuer}/protocol/openid-connect/certs"),
+            "token_endpoint": format!("{issuer}/protocol/openid-connect/token"),
+        });
+        let router = outage()
+            .route(
+                "/realms/test/.well-known/openid-configuration",
+                get(|| async { Json(document) }),
+            )
+            .route(
+                "/realms/test/protocol/openid-connect/token",
+                post(|| async { Json(json!({"access_token": "issued", "expires_in": 300})) }),
+            );
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        let config = config_for_issuer(&issuer, None)?;
+        let discovery = client_with_own_breaker(&config)?;
+        let client = OidcTokenClient::discover_through(&discovery, &config).await?;
+        open_breaker(&discovery, &origin).await;
+
+        let tokens = client
+            .exchange("code", "verifier", "http://localhost:5173/")
+            .await?;
+
+        assert_eq!(tokens.access_token.as_str(), "issued");
+        Ok(())
+    })
+    .await
 }
 
 async fn serve_root_discovery(issuer: &str) -> Result<String, TestError> {
@@ -325,5 +365,95 @@ async fn only_a_refused_grant_is_an_invalid_grant() -> Result<(), TestError> {
             ));
         }
     }
+    Ok(())
+}
+
+struct RevokingIdp {
+    origin: String,
+    revoked: Arc<Mutex<Vec<String>>>,
+}
+
+impl RevokingIdp {
+    fn revoked(&self) -> Vec<String> {
+        self.revoked.lock().expect("revoked tokens").clone()
+    }
+}
+
+/// An IdP that puts `revocation_endpoint` in its document and takes revocations at its own
+/// `/realms/test/protocol/openid-connect/revoke`.
+async fn serve_revoking_idp(revocation_endpoint: &str) -> Result<RevokingIdp, TestError> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let origin = format!("http://{}", listener.local_addr()?);
+    let revoked = Arc::<Mutex<Vec<String>>>::default();
+    let document = json!({
+        "issuer": PUBLIC_ISSUER,
+        "jwks_uri": format!("{origin}/realms/test/protocol/openid-connect/certs"),
+        "token_endpoint": format!("{origin}/realms/test/protocol/openid-connect/token"),
+        "revocation_endpoint": revocation_endpoint,
+        "end_session_endpoint": format!("{PUBLIC_ISSUER}/protocol/openid-connect/logout"),
+    });
+    let received = Arc::clone(&revoked);
+    let router = Router::new()
+        .route(
+            "/realms/test/.well-known/openid-configuration",
+            get(|| async { Json(document) }),
+        )
+        .route(
+            "/realms/test/protocol/openid-connect/revoke",
+            post(
+                move |Form(form): Form<HashMap<String, String>>| async move {
+                    let token = form.get("token").cloned().unwrap_or_default();
+                    received.lock().expect("revoked tokens").push(token);
+                },
+            ),
+        );
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    Ok(RevokingIdp { origin, revoked })
+}
+
+#[tokio::test]
+async fn revocation_uses_the_internal_address_and_logout_the_public_one() -> Result<(), TestError> {
+    let idp =
+        serve_revoking_idp(&format!("{PUBLIC_ISSUER}/protocol/openid-connect/revoke")).await?;
+    let client = OidcTokenClient::discover(&config(Some(&idp.origin))?).await?;
+
+    client.revoke("refresh-token").await?;
+
+    assert_eq!(idp.revoked(), ["refresh-token"]);
+    let logout = client.end_session_url(None).ok_or("no end session URL")?;
+    assert!(logout.starts_with(PUBLIC_ISSUER), "{logout}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn revocation_outside_the_issuer_keeps_its_own_address() -> Result<(), TestError> {
+    let elsewhere = serve_revoking_idp("http://localhost:1/unused").await?;
+    let other_host = format!(
+        "{}/realms/test/protocol/openid-connect/revoke",
+        elsewhere.origin
+    );
+    let idp = serve_revoking_idp(&other_host).await?;
+    let config = config(Some(&idp.origin))?.with_egress_policy(AddressPolicy::AllowLoopback);
+    let client = OidcTokenClient::discover(&config).await?;
+
+    client.revoke("refresh-token").await?;
+
+    assert_eq!(elsewhere.revoked(), ["refresh-token"]);
+    assert!(idp.revoked().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn revocation_in_a_realm_that_only_shares_a_prefix_is_not_redirected() -> Result<(), TestError>
+{
+    let idp =
+        serve_revoking_idp(&format!("{PUBLIC_ISSUER}-2/protocol/openid-connect/revoke")).await?;
+    let client = OidcTokenClient::discover(&config(Some(&idp.origin))?).await?;
+
+    assert!(matches!(
+        client.revoke("refresh-token").await,
+        Err(IdpError::Unavailable(EgressError::Destination(_)))
+    ));
+    assert!(idp.revoked().is_empty());
     Ok(())
 }

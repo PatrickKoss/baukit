@@ -94,7 +94,7 @@ class IosSetupTests(IosQaTests):
         self.tool("corepack", "echo 0.36.0")
         self.tool("java", "echo 'openjdk version \"25.0.5\" 2026-10-20' >&2")
         self.tool("maestro", f"echo {MAESTRO_PIN}")
-        self.tool("cargo", "echo 'cargo 1.100.0'")
+        self.tool("cargo", "echo 'cargo 1.100.1'")
         self.tool("docker", "exit 0")
         self.tool("brew", "exit 0")
         self.free_gib(100)

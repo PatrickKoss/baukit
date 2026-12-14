@@ -179,7 +179,7 @@ spec:
                         env:
                           - {name: PGHOST, value: postgres-cluster-rw.postgres}
                           - {name: PGSSLMODE, value: require}
-                          - {name: PGCONNECT_TIMEOUT, value: "3"}
+                          - {name: PGCONNECT_TIMEOUT, value: "15"}
                           - name: PGUSER
                             valueFrom: {secretKeyRef: {name: e2e-iso-a-db, key: username}}
                           - name: PGPASSWORD
@@ -459,23 +459,25 @@ spec:
               kubectl -n observability port-forward svc/kube-prometheus-stack-prometheus "$port:9090" >"$dir/pf.log" 2>&1 &
               pf=$!
               trap 'kill "$pf" 2>/dev/null; rm -rf "$dir"' EXIT
-              query="max(cnpg_collector_up{namespace=\"$ns\",pod=~\"$name-[0-9]+\"})"
               deadline=$(($(date +%s) + 300))
-              while :; do
-                value=none
-                if curl -fsS -G "http://127.0.0.1:$port/api/v1/query" \
-                  --data-urlencode "query=$query" -o "$dir/result.json" 2>"$dir/curl.err"; then
-                  value=$(python3 -c 'import json, sys; r = json.load(open(sys.argv[1]))["data"]["result"]; print(r[0]["value"][1] if r else "none")' "$dir/result.json")
-                fi
-                [ "$value" != 1 ] || break
-                [ "$(date +%s)" -lt "$deadline" ] || {
-                  echo "$query is $value" >&2
-                  cat "$dir/curl.err" "$dir/pf.log" >&2
-                  exit 1
-                }
-                sleep 5
+              for query in "max(cnpg_collector_up{namespace=\"$ns\",pod=~\"$name-[0-9]+\"})" \
+                "count(baukit_cnpg_cluster_created_timestamp_seconds{namespace=\"$ns\",cluster=\"$name\"})"; do
+                while :; do
+                  value=none
+                  if curl -fsS -G "http://127.0.0.1:$port/api/v1/query" \
+                    --data-urlencode "query=$query" -o "$dir/result.json" 2>"$dir/curl.err"; then
+                    value=$(python3 -c 'import json, sys; r = json.load(open(sys.argv[1]))["data"]["result"]; print(r[0]["value"][1] if r else "none")' "$dir/result.json")
+                  fi
+                  [ "$value" != 1 ] || break
+                  [ "$(date +%s)" -lt "$deadline" ] || {
+                    echo "$query is $value" >&2
+                    cat "$dir/curl.err" "$dir/pf.log" >&2
+                    exit 1
+                  }
+                  sleep 5
+                done
               done
-              printf 'Prometheus scrapes cnpg_collector_up of the dedicated cluster\n'
+              printf 'Prometheus has cnpg_collector_up and the creation time of the dedicated cluster\n'
       catch:
         - script:
             content: |

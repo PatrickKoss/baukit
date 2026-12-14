@@ -5,6 +5,7 @@ const mockRemoveKey = jest.fn((key: string) => {
   mockKeys.delete(key);
   return Promise.resolve();
 });
+let mockSubject = 'private-subject';
 const mockReadToken = jest.fn(() => Promise.resolve('token-before-deletion'));
 const mockClearSession = jest.fn<Promise<void>, [{ readonly reason?: 'profile_erased' }?]>(() =>
   Promise.resolve(),
@@ -14,6 +15,7 @@ const mockCloseDatabase = jest.fn(() => Promise.resolve());
 
 jest.mock('./auth', () => ({
   authClient: {
+    session: () => ({ subject: mockSubject }),
     accessToken: () => mockReadToken(),
     clearSession: (options?: { readonly reason?: 'profile_erased' }) => mockClearSession(options),
   },
@@ -52,6 +54,7 @@ let previousFetch: typeof globalThis.fetch;
 
 beforeEach(() => {
   mockKeys.clear();
+  mockSubject = 'private-subject';
   previousFetch = globalThis.fetch;
 });
 afterEach(() => {
@@ -68,6 +71,30 @@ function dependencies(client: Awaited<ReturnType<typeof createDeleteProfileClien
 }
 
 describe('delete profile service', () => {
+  it('sends nothing when another account signed in before the request', async () => {
+    mockReadToken.mockImplementationOnce(() => {
+      mockSubject = 'next-subject';
+      return Promise.resolve('token-of-next-subject');
+    });
+
+    await expect(createDeleteProfileClient('private-subject')).rejects.toMatchObject({
+      code: 'account_changed',
+    });
+  });
+
+  it('keeps an account that signed in during the deletion', async () => {
+    const fetch = new MockFetch().enqueueJson({ status: 'pending', operationId }, { status: 202 });
+    globalThis.fetch = fetch.fetch;
+    const deps = dependencies(await createDeleteProfileClient('private-subject'));
+    deps.eraseLocalPartition.mockImplementationOnce(() => {
+      mockSubject = 'next-subject';
+      return Promise.resolve();
+    });
+
+    await expect(deleteProfile(deps)).resolves.toMatchObject({ status: 'pending' });
+    expect(mockClearSession).not.toHaveBeenCalled();
+  });
+
   it.each([200, 202, 401])(
     'removes the durable key after a definitive %i response',
     async (status) => {

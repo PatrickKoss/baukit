@@ -71,6 +71,81 @@ and may have overlapping store writes. Callers that currently maintain their own
 set `updateMode: "serialized"`, read `pendingCount` from `getState()`, and remove that queue. Their
 UI must expect committed visibility while updates are pending.
 
+## Appearance
+
+`appearancePreferenceDefinitions` returns the definitions for the color mode and two accent colors. Spread them into
+the product's registry. An unknown mode becomes `system` and an unknown color becomes the product's default.
+
+```ts
+import {
+  appearancePreferenceDefinitions,
+  definePreferenceRegistry,
+} from '@baukit/preferences-core';
+
+const appearance = appearancePreferenceDefinitions({
+  presets: ['blue', 'plum', 'moss'],
+  defaults: { primary: 'blue', secondary: 'moss' },
+  scope: 'synced',
+});
+const definitions = definePreferenceRegistry<Preferences>({ ...appearance, language });
+```
+
+The stored value is a preset id. Set `customColors: true` to accept any `#rrggbb` color as well. Turn the color into
+readable roles with `deriveAccentRoles` from `@baukit/ui-tokens`.
+
+`createLastUsedAppearance` keeps the last mode and colors on the device, so the first paint and the sign-in page match
+the app before any account data loads. It writes these three values and drops every other field. The storage must be
+synchronous. A failed read gives the defaults and calls `onFailure`.
+
+```ts
+const lastUsed = createLastUsedAppearance({
+  storage: {
+    getItem: (key) => window.localStorage.getItem(key),
+    setItem: (key, value) => window.localStorage.setItem(key, value),
+  },
+  key: 'my-product:appearance',
+  definitions: appearance,
+  onFailure: reportError,
+});
+applyAppearance(lastUsed.read());
+```
+
+## Settings screen contract
+
+`@baukit/preferences-core/settings` holds what settings screens of all products have in common: the ids, the order and
+the English, German and Spanish names of the groups, and the texts of the profile menu and the shared fields. It
+renders nothing.
+
+The groups appear in this order. Product groups go between notifications and connections, under their own names.
+
+| Group           | Shown by                                       |
+| --------------- | ---------------------------------------------- |
+| `appearance`    | Every app                                      |
+| `language`      | Every app                                      |
+| `notifications` | Apps with reminders or push                    |
+| Product groups  | The product decides                            |
+| `connections`   | Apps that connect other apps, tokens or agents |
+| `privacy`       | Every app                                      |
+| `sync`          | Apps that keep data on the device and sync it  |
+| `about`         | Every app                                      |
+
+Check the product's list in a test, once per language. `checkSettingsGroups` returns each missing, renamed, repeated or
+misplaced group with a message. It needs no test framework and loads in Vitest and Jest.
+
+```ts
+import { checkSettingsGroups } from '@baukit/preferences-core/settings';
+
+expect(
+  checkSettingsGroups({
+    app: { notifies: true, connects: false, syncs: true },
+    locale: 'de',
+    groups: settingsGroups('de'),
+  }),
+).toEqual([]);
+```
+
+Sign out is the last entry of the profile menu. It does not belong in the settings.
+
 ## Storage adapter tests
 
 Adapters implement `PreferenceStore.read` and `PreferenceStore.patch`. Import

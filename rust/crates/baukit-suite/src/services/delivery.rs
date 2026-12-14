@@ -89,6 +89,23 @@ impl<P: SuitePorts> SuiteDeliveryService<P> {
         delivery_metric(action);
         Ok(action)
     }
+    /// Finishes the job of an event the product held back: the outbox row records
+    /// [`crate::domain::SUITE_DELIVERY_WITHHELD`], the `withheld` outcome is counted and the link
+    /// stays as it is.
+    ///
+    /// # Errors
+    ///
+    /// `Store` when the lease is no longer held or the transaction fails.
+    #[tracing::instrument(skip_all, err(level = "warn"))]
+    pub async fn withhold(
+        &self,
+        lease: &DeliveryLease,
+        now: Timestamp,
+    ) -> Result<(), SuiteServiceError> {
+        self.context.store.withhold_delivery(lease, now).await?;
+        delivery_metric(DeliveryAction::Withheld);
+        Ok(())
+    }
     /// # Errors
     ///
     /// `Store` when loading the link fails, `Protocol(Disabled | PeerUnknown)` when its peer is not

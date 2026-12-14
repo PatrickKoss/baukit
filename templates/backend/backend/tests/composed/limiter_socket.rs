@@ -7,7 +7,7 @@ use tokio::{
     net::{TcpListener, TcpSocket},
 };
 
-use crate::support::{self, Quota};
+use super::support::{self, Quota};
 
 const DRAIN: Duration = Duration::from_secs(1);
 const TOO_MANY_REQUESTS: u16 = 429;

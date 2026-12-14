@@ -1,6 +1,6 @@
 {
   "name": "@baukit/data-contracts-dexie",
-  "version": "0.45.0",
+  "version": "0.46.0",
   "description": "Dexie 4.x implementation of @baukit/data-contracts for web applications.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -35,9 +35,9 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "node ../../scripts/build-dist.mjs tsconfig.json",
     "prepare": "pnpm run build",
-    "test": "tsc -p tsconfig.test.json && vitest run --config ../../vitest.config.ts --exclude 'src/**/*.browser.test.ts' && node ../../scripts/test-packed-exports.mjs",
+    "test": "tsc -p tsconfig.test.json && vitest run --config ../../vitest.config.ts && node ../../scripts/test-packed-exports.mjs",
     "test:browser": "tsc -p tsconfig.browser.json && vitest run --config vitest.browser.config.ts",
     "check": "pnpm run build && pnpm run lint && pnpm run test && pnpm run format:check && pnpm run test:browser",
     "lint": "eslint . --max-warnings=0",
@@ -53,7 +53,7 @@
     "vitest": "5.0.5"
   },
   "peerDependencies": {
-    "@baukit/data-contracts": "^0.45.0",
+    "@baukit/data-contracts": "^0.46.0",
     "dexie": "^4.4.6"
   }
 }

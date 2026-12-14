@@ -6,6 +6,8 @@ import { LoadFailure } from './app-panels';
 import { authClient } from './auth';
 import type { AuthSession } from './auth-session';
 import { deleteProfileCopy } from './delete-profile-copy';
+import { useLanguage } from './localization/language';
+import { settingsCopy } from './settings/copy';
 
 function SignedInIdentity({ session }: { readonly session: AuthSession }): ReactElement {
   const { user, localData, signInSession } = session;
@@ -18,36 +20,45 @@ function SignedInIdentity({ session }: { readonly session: AuthSession }): React
       {signInSession?.organization === undefined ? null : (
         <p className="muted">Organization {signInSession.organization.id}</p>
       )}
-      <button
-        className="action secondary"
-        type="button"
-        onClick={() => {
-          void session.signOut();
-        }}
-      >
-        Sign out
-      </button>
       <AppLink className="action secondary" href={DELETE_PROFILE_HREF}>
-        {deleteProfileCopy(navigator.language).title}
+        {deleteProfileCopy(useLanguage()).title}
       </AppLink>
     </>
+  );
+}
+
+export function SignInError({
+  message,
+}: {
+  readonly message: string | undefined;
+}): ReactElement | null {
+  if (message === undefined) return null;
+  return (
+    <p className="error" role="alert">
+      {message}
+    </p>
+  );
+}
+
+export function SessionUnavailable({
+  session,
+}: {
+  readonly session: AuthSession;
+}): ReactElement | null {
+  if (!session.sessionUnavailable) return null;
+  return (
+    <LoadFailure onRetry={session.retrySession}>
+      Could not reach sign-in. You are still signed in.
+    </LoadFailure>
   );
 }
 
 export function IdentityPanel({ session }: { readonly session: AuthSession }): ReactElement {
   return (
     <section className="panel" aria-labelledby="identity-title">
-      <h2 id="identity-title">Identity</h2>
-      {session.authError === undefined ? null : (
-        <p className="error" role="alert">
-          {session.authError}
-        </p>
-      )}
-      {session.sessionUnavailable ? (
-        <LoadFailure onRetry={session.retrySession}>
-          Could not reach sign-in. You are still signed in.
-        </LoadFailure>
-      ) : null}
+      <h2 id="identity-title">{settingsCopy[useLanguage()].menu.profile}</h2>
+      <SignInError message={session.authError} />
+      <SessionUnavailable session={session} />
       {session.localData.state.status === 'blocked' ? (
         <p className="error" role="alert">
           Local account data is blocked. Sign in again or contact support before continuing.

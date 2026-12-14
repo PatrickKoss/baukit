@@ -8,7 +8,9 @@
 //!
 //! While a captured request runs, [`scope`] makes a [`RecordingHandle`] the
 //! current recording. Outbound clients call [`record_egress`] and job stores
-//! call [`record_job`]; outside a captured request both do nothing.
+//! call [`record_job`]; outside a captured request both do nothing. An app
+//! whose clock is a [`CapturedClock`] also records every wall-clock reading, so
+//! a replay gives the app the same times.
 
 mod recording;
 
@@ -16,8 +18,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use recording::{
-    RawExchange, RawJob, Recording, RecordingHandle, is_recording, record_egress, record_job,
-    record_subject, scope,
+    CapturedClock, RawExchange, RawJob, Recording, RecordingHandle, is_recording, record_egress,
+    record_job, record_subject, scope,
 };
 
 /// The cassette format this crate writes and reads.
@@ -61,6 +63,10 @@ pub struct CassetteHeader {
     pub subject_hash: Option<String>,
     /// When the request arrived.
     pub recorded_at: jiff::Timestamp,
+    /// What each reading of a [`CapturedClock`] returned, in order. Empty in
+    /// cassettes written before baukit 0.46 and for apps without that clock.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clock: Vec<jiff::Timestamp>,
 }
 
 /// One HTTP request and its response, redacted.

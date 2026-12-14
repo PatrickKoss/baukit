@@ -1,0 +1,197 @@
+use std::{
+    collections::BTreeSet,
+    error::Error,
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+
+use baukit_core::maintenance::PurgeBatch;
+use baukit_jobs::{JobLease, JobStatus, MemoryJobStore};
+use metrics_exporter_prometheus::PrometheusBuilder;
+
+use super::*;
+
+const BATCH: u64 = 10;
+const LEASE: Duration = Duration::from_secs(60);
+
+struct FakeTables(BTreeSet<&'static str>);
+
+impl Tables for FakeTables {
+    async fn has_table(&self, table: &str) -> Result<bool, PurgeError> {
+        Ok(self.0.contains(table))
+    }
+}
+
+struct FixedClock(Timestamp);
+
+impl Clock for FixedClock {
+    fn now(&self) -> Timestamp {
+        self.0
+    }
+
+    fn instant(&self) -> std::time::Instant {
+        std::time::Instant::now()
+    }
+}
+
+fn rows(table: &'static str, expired: u64) -> Purges {
+    let left = Arc::new(AtomicU64::new(expired));
+    Purges::new().with(table, move |_| {
+        let left = Arc::clone(&left);
+        async move {
+            let deleted = left.load(Ordering::SeqCst).min(BATCH);
+            left.fetch_sub(deleted, Ordering::SeqCst);
+            Ok::<_, std::io::Error>(PurgeBatch {
+                deleted,
+                more: deleted == BATCH,
+            })
+        }
+    })
+}
+
+fn broken(table: &'static str) -> Purges {
+    Purges::new().with(table, |_| async {
+        Err::<PurgeBatch, _>(std::io::Error::other("connection lost"))
+    })
+}
+
+fn maintenance(purges: Purges) -> Maintenance<FakeTables> {
+    let tables = FakeTables(["sessions", "broken", "tokens"].into());
+    Maintenance::new(tables, purges)
+}
+
+fn purged(table: &'static str, deleted: u64, outcome: PurgeOutcome) -> PurgedTable {
+    PurgedTable {
+        table,
+        deleted,
+        outcome,
+    }
+}
+
+#[tokio::test]
+async fn a_failed_purge_leaves_the_others_running() {
+    let maintenance = maintenance(
+        rows("sessions", 25)
+            .with_all(broken("broken"))
+            .with_all(rows("not_migrated", 5))
+            .with_all(rows("tokens", 3)),
+    );
+
+    let report = maintenance.run(&SystemClock, || false).await;
+
+    assert_eq!(
+        report.tables(),
+        [
+            purged("sessions", 25, PurgeOutcome::Success),
+            purged("broken", 0, PurgeOutcome::Failed),
+            purged("not_migrated", 0, PurgeOutcome::Absent),
+            purged("tokens", 3, PurgeOutcome::Success),
+        ]
+    );
+    assert!(!report.is_complete());
+}
+
+#[tokio::test]
+async fn a_second_run_deletes_nothing() {
+    let maintenance = maintenance(rows("sessions", 25));
+    maintenance.run(&SystemClock, || false).await;
+
+    let report = maintenance.run(&SystemClock, || false).await;
+
+    assert_eq!(
+        report.tables(),
+        [purged("sessions", 0, PurgeOutcome::Success)]
+    );
+    assert!(report.is_complete());
+}
+
+#[tokio::test]
+async fn cancellation_stops_between_batches() {
+    let asked = Mutex::new(0);
+    let report = maintenance(rows("sessions", 25).with_all(rows("tokens", 3)))
+        .run(&SystemClock, || {
+            let mut asked = asked.lock().unwrap();
+            *asked += 1;
+            *asked > 2
+        })
+        .await;
+
+    assert_eq!(
+        report.tables(),
+        [
+            purged("sessions", BATCH, PurgeOutcome::Cancelled),
+            purged("tokens", 0, PurgeOutcome::Cancelled),
+        ]
+    );
+    assert!(!report.is_complete());
+}
+
+#[test]
+fn each_table_reports_its_count_and_outcome() -> Result<(), Box<dyn Error>> {
+    let recorder = PrometheusBuilder::new().build_recorder();
+    let handle = recorder.handle();
+    let runtime = tokio::runtime::Builder::new_current_thread().build()?;
+    let maintenance = maintenance(rows("sessions", 25).with_all(broken("broken")));
+
+    metrics::with_local_recorder(&recorder, || {
+        runtime.block_on(maintenance.run(&SystemClock, || false));
+    });
+
+    let scrape = handle.render();
+    for line in [
+        r#"maintenance_deleted_rows_total{table="sessions"} 25"#,
+        r#"maintenance_purges_total{table="sessions",outcome="success"} 1"#,
+        r#"maintenance_purges_total{table="broken",outcome="failed"} 1"#,
+    ] {
+        assert!(scrape.contains(line), "{line} is missing in\n{scrape}");
+    }
+    Ok(())
+}
+
+async fn run_slot(
+    purges: Purges,
+) -> Result<(Result<(), JobError>, MemoryJobStore, Timestamp), Box<dyn Error>> {
+    let now: Timestamp = "2026-03-01T06:00:00Z".parse()?;
+    let store = MemoryJobStore::new();
+    let job = MaintenanceJob::new(maintenance(purges), store.clone())
+        .map_err(|error| format!("{error:?}"))?
+        .with_clock(FixedClock(now));
+    job.enqueue_initial(now).await?;
+    let claimed = store
+        .claim("worker", &[MAINTENANCE_JOB_TYPE], now, LEASE)
+        .await?
+        .ok_or("no maintenance slot was due")?;
+    let cancellation = JobCancellation::detached(JobLease::of(&claimed, "worker"));
+    let handled = job.handle(&claimed, cancellation).await;
+    if handled.is_ok() {
+        store
+            .complete(&JobLease::of(&claimed, "worker"), now)
+            .await?;
+    }
+    Ok((handled, store, now))
+}
+
+#[tokio::test]
+async fn a_complete_run_schedules_the_next_day() -> Result<(), Box<dyn Error>> {
+    let (handled, store, now) = run_slot(rows("sessions", 1)).await?;
+
+    assert!(handled.is_ok());
+    let tomorrow = now + Duration::from_secs(24 * 60 * 60);
+    let next = store
+        .claim("worker", &[MAINTENANCE_JOB_TYPE], tomorrow, LEASE)
+        .await?
+        .ok_or("no slot for the next day")?;
+    assert_eq!(next.status, JobStatus::Running);
+    assert_eq!(next.payload["slot"], "2026-03-02T00:00:00Z");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_with_a_failed_purge_is_retried() -> Result<(), Box<dyn Error>> {
+    let (handled, ..) = run_slot(broken("broken").with_all(rows("tokens", 1))).await?;
+
+    assert!(handled.is_err_and(|error| error.is_retryable()));
+    Ok(())
+}

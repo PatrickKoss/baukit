@@ -1,0 +1,60 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: restrict-tenant-certificate-names
+policies:
+  - ../../policies/restrict-tenant-certificate-names.yaml
+resources:
+  - resources.yaml
+clusterResources:
+  - cluster-resources.yaml
+results:
+  - isValidatingPolicy: true
+    policy: restrict-tenant-certificate-names
+    kind: Certificate
+    resources:
+      - gateway-host
+      - service-names
+      - client-certificate
+      - ca-of-own-issuer
+    result: pass
+  - isValidatingPolicy: true
+    policy: restrict-tenant-certificate-names
+    kind: Certificate
+    resources:
+      - foreign-host
+      - foreign-common-name
+      - subdomain-of-own-host
+      - wildcard
+      - wildcard-service
+      - service-of-other-tenant
+      - short-service-name
+      - ip-address
+      - ip-address-as-name
+      - literal-subject
+      - uri
+      - email-address
+      - other-name
+      - ca-of-cluster-issuer
+      - host-of-wildcard-listener
+      - no-gateway
+    result: fail
+  - isValidatingPolicy: true
+    policy: restrict-tenant-certificate-names
+    kind: Certificate
+    resources:
+      - platform-wildcard
+    result: skip
+  - isValidatingPolicy: true
+    policy: restrict-tenant-certificate-names
+    kind: CertificateRequest
+    resources:
+      - from-cert-manager
+    result: pass
+  - isValidatingPolicy: true
+    policy: restrict-tenant-certificate-names
+    kind: CertificateRequest
+    resources:
+      - from-tenant
+      - without-username
+    result: fail

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-14
+
+- Migration `0006_erasure_job_trigger.sql` (`POSTGRES_JOB_TRIGGER_MIGRATION_SQL`) creates the `erasure_job_failed` trigger again. `0003` and `0004` replace only its function, so a product that dropped the trigger kept failed deletions as `pending`.
+
 ## [0.45.0] - 2026-12-13
 
 - Breaking: `KeycloakDeletionConfig::client_auth` replaces `client_secret` and takes any `baukit_auth::client_auth::ClientAuth` but `none`. The old field sent the secret in the form, which is `client_secret_post`. The probe returns `IdentityDeletionError::Permanent` when the realm's discovery document does not list the method. The `keycloak` feature enables `baukit-auth/client-auth`. See `docs/migrations/oauth-client-auth.md`.

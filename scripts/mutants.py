@@ -27,6 +27,10 @@ with the features scripts/rust-test-features.py names for it. That list leaves o
 `trace-validation`, so a mutant behind it is never compiled. When a mutant survives in a proof or
 kernel file that has such code, a second call tests it with the feature on, and that result counts.
 
+What the package's own tests miss then faces the tests of every package in the workspace, in one
+last call with the test timeout that cargo-mutants measures on them. That result counts too. Within
+a budget these mutants go last, and a run names each one it had no time for.
+
 Every run ends with scripts/mutant-survivors.py, which fails on survivors in proof or kernel files.
 """
 
@@ -46,11 +50,12 @@ import sys
 import time
 import tomllib
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from functools import cache, partial
+from itertools import groupby
 from pathlib import Path
 from threading import Event
 from types import ModuleType
@@ -58,6 +63,7 @@ from types import ModuleType
 sys.path.append(str(Path(__file__).resolve().parents[1] / "templates/backend/scripts"))
 from process_runner import run_process, start_process
 from shared_postgres import URL_VARIABLE, SharedPostgres, remove_leftover_containers
+from step_count import environment_without_counts, note
 
 ROOT = Path(__file__).resolve().parents[1]
 SETTINGS = Path("scripts", "ci-gate.toml")
@@ -78,6 +84,7 @@ TYPESCRIPT = "typescript"
 PACKAGES = Path(TYPESCRIPT, "packages")
 # Its own lockfile: Stryker's Babel 8 would otherwise resolve the Babel 7 peers of React Native.
 STRYKER_TOOLS = Path(TYPESCRIPT, "tools", "mutation")
+STRYKER_SANDBOXES = Path(TYPESCRIPT, ".stryker-tmp")
 STATE = Path(".ci-gate", "mutants")
 TIMING = "timing.json"
 FULL_SHARDS = 2
@@ -89,7 +96,7 @@ NIGHT_LIMIT_SECONDS = 330 * 60
 # cargo-mutants: 0 all caught, 2 missed mutants, 3 timeouts. Survivors are the policy's call.
 CARGO_FINISHED = {0, 2, 3}
 TS_SOURCE = re.compile(r"^typescript/packages/(?P<package>[^/]+)/(?P<file>src/.+\.tsx?)$")
-TS_SKIPPED = re.compile(r"\.(?:test|browser\.test)\.tsx?$|\.d\.ts$")
+TS_SKIPPED = re.compile(r"\.test\.tsx?$|\.d\.ts$|/test-support(?:/|\.tsx?$)")
 # Package directory, then source file, to its changed line ranges.
 Ranges = dict[str, dict[str, list[tuple[int, int]]]]
 HUNK = re.compile(r"^@@ -\S+ \+(?P<start>\d+)(?:,(?P<count>\d+))? @@", re.MULTILINE)
@@ -117,6 +124,7 @@ class Candidate:
     blocks: bool
     package: str = ""
     file: str = ""
+    missed_by_package: bool = False
 
 
 @dataclass
@@ -124,13 +132,16 @@ class Batch:
     """What a batch left behind. `status` is None when the deadline stopped it.
 
     `retest` holds the finished keys whose survivors fail the run: the next run tests them again.
+    `missed` holds the keys that still need the tests of the whole workspace.
     """
 
     status: int | None
     finished: set[str] = field(default_factory=set)
     retest: set[str] = field(default_factory=set)
+    missed: set[str] = field(default_factory=set)
     seconds: list[float] = field(default_factory=list)
     tested: int = 0
+    tested_against_workspace: int = 0
     built: bool = False
     policy: list[str] = field(default_factory=list)
 
@@ -190,6 +201,8 @@ def defer(language: str, found: Estimate, budget: float, command: str) -> None:
         f"estimate {found.seconds:.0f} s for {found.mutants:.0f} mutants is over {budget:.0f} s"
     )
     print(f"{language} mutants: {reason}; deferred to nightly. Run it by hand: {command}")
+    note(f"skipped {found.mutants:.0f} mutants that the nightly run tests")
+    note("empty the mutants take longer than the budget of this step")
 
 
 def survivors(arguments: list[str]) -> int:
@@ -249,9 +262,25 @@ def load_progress(state: Path) -> dict:
     return json.loads(path.read_text()) if path.is_file() else {}
 
 
+def batch_key(item: Candidate) -> tuple[bool, bool, str, str]:
+    """One batch takes mutants of one package, or of any package against the whole workspace."""
+    package = "" if item.missed_by_package else item.package
+    return item.missed_by_package, item.blocks, item.group, package
+
+
+def report_untested(names: Iterable[str]) -> None:
+    """Say which mutants no verdict exists for: their package missed them and time ran out."""
+    for name in sorted(names):
+        print(f"not tested against the workspace, missed by its own package: {name}")
+
+
 @dataclass
 class BudgetedRun:
-    """Tests candidates batch by batch until a deadline and records each batch as it ends."""
+    """Tests candidates batch by batch until a deadline and records each batch as it ends.
+
+    A mutant that its own package misses goes to the end of the queue, for the tests of the whole
+    workspace.
+    """
 
     language: str
     pending: list[Candidate]
@@ -259,6 +288,7 @@ class BudgetedRun:
     command: str
     unit: str
     tested: int = 0
+    tested_against_workspace: int = 0
     built: bool = False
     failed: bool = False
     seconds: list[float] = field(default_factory=list)
@@ -274,8 +304,13 @@ class BudgetedRun:
         self.pending = [item for item in self.pending if item.key not in self.done]
         if not self.pending:
             print(f"{self.language} mutants: earlier runs tested every changed line")
+            note("empty earlier runs tested every changed line")
             return 0
-        self.pending.sort(key=lambda item: not item.blocks)
+        missed = set(stored.get("missed_by_package", []))
+        self.pending = [
+            replace(item, missed_by_package=item.key in missed) for item in self.pending
+        ]
+        self.pending.sort(key=lambda item: (item.missed_by_package, not item.blocks))
         timed = self.language in load_timing(state) and self.empty_runs == 0
         budget = override or budget_seconds()["later" if timed else "first_run"]
         print(
@@ -295,27 +330,31 @@ class BudgetedRun:
         first = self.pending[0]
         batch = []
         for item in self.pending[:BATCH_MUTANTS]:
-            if (item.blocks, item.group, item.package) != (
-                first.blocks,
-                first.group,
-                first.package,
-            ):
+            if batch_key(item) != batch_key(first):
                 break
             batch.append(item)
         return batch
 
     def record(self, batch: Batch) -> None:
         self.failed = batch.status is not None and (
-            batch.status not in CARGO_FINISHED or not batch.finished
+            batch.status not in CARGO_FINISHED or not batch.finished | batch.missed
         )
         self.built |= batch.built
         self.tested += batch.tested
+        self.tested_against_workspace += batch.tested_against_workspace
         self.seconds += batch.seconds
         self.policy += batch.policy
         self.done |= batch.finished - batch.retest
-        self.pending = [item for item in self.pending if item.key not in batch.finished]
+        again = [
+            replace(item, missed_by_package=True)
+            for item in self.pending
+            if item.key in batch.missed
+        ]
+        settled = batch.finished | batch.missed
+        self.pending = [item for item in self.pending if item.key not in settled] + again
         if self.tested:
             self.empty_runs = 0
+        if self.seconds:
             mean = sum(self.seconds) / len(self.seconds)
             entry = {"seconds_per_mutant": mean, "mutants": len(self.seconds), "scope": PARTIAL}
             store_timing(ROOT / STATE, self.language, entry)
@@ -324,7 +363,13 @@ class BudgetedRun:
     def store_progress(self) -> None:
         state = ROOT / STATE
         state.mkdir(parents=True, exist_ok=True)
-        entry = {"tested": sorted(self.done), "empty_runs": self.empty_runs}
+        entry = {
+            "tested": sorted(self.done),
+            "missed_by_package": sorted(
+                item.key for item in self.pending if item.missed_by_package
+            ),
+            "empty_runs": self.empty_runs,
+        }
         progress = {**load_progress(state), self.language: entry}
         staged = state / f"{PROGRESS}.{self.language}.tmp"
         staged.write_text(json.dumps(progress, indent=2, sort_keys=True) + "\n")
@@ -334,13 +379,23 @@ class BudgetedRun:
         status = survivors(self.policy) if self.policy else 0
         if self.failed:
             return 1
-        if self.tested == 0 and self.pending:
+        waiting = [item.name for item in self.pending if item.missed_by_package]
+        if self.tested == 0 and len(self.pending) > len(waiting):
             return self.report_empty_run(seconds)
+        report_untested(waiting)
+        again = ""
+        if self.tested_against_workspace:
+            again = f", and {self.tested_against_workspace} against the whole workspace"
         print(
-            f"{self.language} mutants: tested {self.tested} in {seconds:.0f} s; "
+            f"{self.language} mutants: tested {self.tested} in {seconds:.0f} s{again}; "
             f"{len(self.pending)} {self.unit} left in changed lines. "
             f"Test them all by hand: {self.command}"
         )
+        if tested := max(self.tested, self.tested_against_workspace):
+            note(f"checked {tested} mutants")
+        else:
+            note("empty the budget ended before the next batch finished")
+        note(f"skipped {len(self.pending)} {self.unit} left for the next run")
         return status
 
     def report_empty_run(self, seconds: float) -> int:
@@ -358,6 +413,8 @@ class BudgetedRun:
             f"{self.language} mutants: 0 mutants tested, {unfinished} not finished after "
             f"{seconds:.0f} s"
         )
+        note("empty the budget ended before the first mutant")
+        note(f"skipped {len(self.pending)} {self.unit} left for the next run")
         return int(failed)
 
 
@@ -414,26 +471,49 @@ def mutated_crates(mutants: list[dict]) -> list[str]:
     return sorted({mutant["package"] for mutant in mutants})
 
 
+def cargo_metadata(workspace: str) -> dict:
+    command = ["cargo", "metadata", "--format-version", "1", "--no-deps"]
+    found = run_process(command, cwd=ROOT / workspace, capture_output=True, text=True, check=True)
+    return json.loads(found.stdout)
+
+
 def test_features(workspace: str, package: str, left_out: tuple[str, ...] = ()) -> list[str]:
     """The cargo-mutants arguments that turn on the features rust-tests.sh tests `package` with.
 
     `left_out` adds features that rust-tests.sh leaves out.
     """
-    command = ["cargo", "metadata", "--format-version", "1", "--no-deps"]
-    found = run_process(command, cwd=ROOT / workspace, capture_output=True, text=True, check=True)
     features = load_script("rust-test-features.py").test_features(
-        json.loads(found.stdout), ["--package", package]
+        cargo_metadata(workspace), ["--package", package]
     )
     features += [f"{package}/{feature}" for feature in left_out]
     return ["--features", ",".join(features)] if features else []
 
 
+def has_other_packages(workspace: str) -> bool:
+    return len(cargo_metadata(workspace)["packages"]) > 1
+
+
+def workspace_test_arguments(workspace: str) -> list[str]:
+    """The arguments that give a mutant the tests of every package, with their features.
+
+    They go to the test command alone. cargo-mutants builds with only the mutated package selected,
+    where cargo rejects the features of another one. Its own `--test-workspace` would leave the
+    unmutated run, which sets the timeout, with the tests of the mutated packages.
+    """
+    features = load_script("rust-test-features.py").test_features(cargo_metadata(workspace), [])
+    return ["--", "--workspace", *(["--features", ",".join(features)] if features else [])]
+
+
 @dataclass(frozen=True)
 class CargoRun:
-    """One cargo-mutants call. It has one package, because cargo tests a mutant with only that."""
+    """One cargo-mutants call.
+
+    It has one package, because cargo tests a mutant with only that. Without a package it gives the
+    mutants that `filters` select the tests of the whole workspace.
+    """
 
     workspace: str
-    package: str
+    package: str | None
     label: str
     output: Path
     filters: list[str]
@@ -463,7 +543,7 @@ def run_cargo_mutants(
     sync_copy(copy)
     shutil.rmtree(run.output, ignore_errors=True)
     run.output.parent.mkdir(parents=True, exist_ok=True)
-    environment = {**os.environ, "CARGO_TARGET_DIR": str(copy.with_name("build"))}
+    environment = {**environment_without_counts(), "CARGO_TARGET_DIR": str(copy.with_name("build"))}
     if workspace == DATABASE_WORKSPACE:
         address = database.url(deadline)
         if address is None:
@@ -472,8 +552,11 @@ def run_cargo_mutants(
         environment[URL_VARIABLE] = address
     if workspace == POLICY_WORKSPACE:
         environment.update(policy_tools())
-    features = test_features(workspace, run.package, run.left_out)
-    selection = ["--package", run.package, *features, *run.filters]
+    if run.package is None:
+        selection = [*run.filters, *workspace_test_arguments(workspace)]
+    else:
+        features = test_features(workspace, run.package, run.left_out)
+        selection = ["--package", run.package, *features, *run.filters]
     command = ["cargo", "mutants", "--in-place", "--output", str(run.output), *selection]
     try:
         with start_process(command, cwd=copy / workspace, env=environment) as process:
@@ -482,7 +565,8 @@ def run_cargo_mutants(
         if workspace == DATABASE_WORKSPACE:
             remove_leftover_containers(copy)
     if status is not None and status not in CARGO_FINISHED:
-        print(f"mutants: cargo mutants for {run.package} exited {status}", file=sys.stderr)
+        tests = run.package or "the workspace"
+        print(f"mutants: cargo mutants for {tests} exited {status}", file=sys.stderr)
     return status
 
 
@@ -496,19 +580,35 @@ def left_out_features(text: str) -> tuple[str, ...]:
     return tuple(sorted(name for name in excluded if f'feature = "{name}"' in text))
 
 
+def missed_mutants(run: CargoRun) -> dict[str, str]:
+    """The name of each mutant `run` missed, with its file."""
+    path = cargo_outcomes(run.output)
+    if not path.is_file():
+        return {}
+    return {
+        outcome["scenario"]["Mutant"]["name"]: outcome["scenario"]["Mutant"]["file"]
+        for outcome in json.loads(path.read_text()).get("outcomes", [])
+        if outcome.get("summary") == "MissedMutant"
+    }
+
+
+def selected_by_name(mutants: dict[str, str]) -> list[str]:
+    """The cargo-mutants filters for these names, with their files.
+
+    cargo-mutants 27.1.0 applies no name filter to its "delete field" mutants.
+    """
+    return [
+        *(part for file in sorted(set(mutants.values())) for part in ("--file", file)),
+        *(part for name in mutants for part in ("--re", name_pattern(name))),
+    ]
+
+
 def survivors_behind_left_out_features(run: CargoRun) -> dict[str, tuple[str, tuple[str, ...]]]:
     """Survivors that fail the run, in files with code this run may not have compiled.
 
     Maps the mutant name to its file and the features to turn on.
     """
-    path = cargo_outcomes(run.output)
-    if not path.is_file():
-        return {}
-    missed = {
-        outcome["scenario"]["Mutant"]["name"]: outcome["scenario"]["Mutant"]["file"]
-        for outcome in json.loads(path.read_text()).get("outcomes", [])
-        if outcome.get("summary") == "MissedMutant"
-    }
+    missed = missed_mutants(run)
     if not missed:
         return {}
     guarded = survivor_policy().guarded_files(ROOT, [run.workspace])
@@ -542,6 +642,10 @@ def replace_outcomes(path: Path, names: set[str], second: Path) -> None:
     path.write_text(json.dumps({**report, "outcomes": outcomes}, indent=2) + "\n")
 
 
+def drop_outcomes(path: Path, names: set[str]) -> None:
+    replace_outcomes(path, names, Path())
+
+
 def run_with_every_feature(
     database: SharedPostgres, run: CargoRun, deadline: float | None = None
 ) -> int | None:
@@ -550,14 +654,10 @@ def run_with_every_feature(
     hidden = survivors_behind_left_out_features(run)
     if not hidden:
         return status
-    files = sorted({file for file, _ in hidden.values()})
     second = replace(
         run,
         output=run.output.with_name(f"{run.output.name}-left-out-features"),
-        filters=[
-            *(part for file in files for part in ("--file", file)),
-            *(part for name in hidden for part in ("--re", name_pattern(name))),
-        ],
+        filters=selected_by_name({name: file for name, (file, _) in hidden.items()}),
         left_out=tuple(sorted({name for _, features in hidden.values() for name in features})),
     )
     shutil.rmtree(second.output, ignore_errors=True)
@@ -571,6 +671,51 @@ def run_with_every_feature(
         status = status if again in CARGO_FINISHED else again
     replace_outcomes(cargo_outcomes(run.output), set(hidden), cargo_outcomes(second.output))
     return status
+
+
+def workspace_run(workspace: str, label: str, output: Path, mutants: dict[str, str]) -> CargoRun:
+    return CargoRun(workspace, None, label, output, selected_by_name(mutants))
+
+
+def test_missed_against_workspace(
+    database: SharedPostgres, runs: list[CargoRun], deadline: float | None = None
+) -> int | None:
+    """Give what the packages of one Cargo workspace missed the tests of all of them.
+
+    That result counts. A mutant the run did not get to loses its outcome and is reported.
+    """
+    missed = [(run, missed_mutants(run)) for run in runs]
+    names = {name: file for _, found in missed for name, file in found.items()}
+    workspace, label = runs[0].workspace, runs[0].label
+    if not names or not has_other_packages(workspace):
+        return 0
+    print(f"mutants: testing the {len(names)} missed above with the tests of all of {workspace}/")
+    output = ROOT / STATE / f"workspace-{workspace}-{label}"
+    second = workspace_run(workspace, label, output, names)
+    shutil.rmtree(output, ignore_errors=True)
+    in_time = deadline is None or time.monotonic() < deadline
+    status = run_cargo_mutants(database, second, deadline) if in_time else None
+    for run, found in missed:
+        if not found:
+            continue
+        replace_outcomes(cargo_outcomes(run.output), set(found), cargo_outcomes(output))
+    report_untested(names.keys() - mutants_in(output))
+    return status
+
+
+def mutants_in(output: Path) -> set[str]:
+    path = cargo_outcomes(output)
+    if not path.is_file():
+        return set()
+    return {
+        outcome["scenario"]["Mutant"]["name"]
+        for outcome in json.loads(path.read_text()).get("outcomes", [])
+        if isinstance(outcome.get("scenario"), dict)
+    }
+
+
+def note_tested(runs: list[CargoRun]) -> None:
+    note(f"checked {sum(len(mutants_in(run.output)) for run in runs)} mutants")
 
 
 def seconds_per_mutant(outcome_files: list[Path]) -> tuple[float, int] | None:
@@ -620,23 +765,36 @@ def rust_batch(
 ) -> None:
     workspace, package = candidates[0].group, candidates[0].package
     output = ROOT / STATE / f"budget-{workspace}-{number}"
-    patterns = [part for item in candidates for part in ("--re", name_pattern(item.name))]
-    # cargo-mutants 27.1.0 applies no name filter to its "delete field" mutants.
-    files = [
-        part for name in sorted({item.file for item in candidates}) for part in ("--file", name)
-    ]
-    diff = ["--in-diff", str(ROOT / STATE / "diff" / f"{workspace}.diff")]
-    run = CargoRun(workspace, package, "diff", output, [*diff, *files, *patterns])
+    selected = {item.name: item.file for item in candidates}
+    second = candidates[0].missed_by_package
+    if second:
+        run = workspace_run(workspace, "diff", output, selected)
+        test = run_cargo_mutants
+    else:
+        diff = ["--in-diff", str(ROOT / STATE / "diff" / f"{workspace}.diff")]
+        run = CargoRun(workspace, package, "diff", output, [*diff, *selected_by_name(selected)])
+        test = run_with_every_feature
     status = None
     try:
-        status = run_with_every_feature(database, run, deadline)
+        status = test(database, run, deadline)
     finally:
-        record(rust_results(candidates, workspace, output, status))
+        missed: set[str] = set()
+        if not second and has_other_packages(workspace):
+            missed = missed_mutants(run).keys() & selected.keys()
+        batch = rust_results(candidates, workspace, output, status, missed)
+        if missed:
+            drop_outcomes(cargo_outcomes(output), missed)
+        record(batch)
 
 
 def rust_results(
-    candidates: list[Candidate], workspace: str, output: Path, status: int | None
+    candidates: list[Candidate],
+    workspace: str,
+    output: Path,
+    status: int | None,
+    missed: set[str],
 ) -> Batch:
+    """What the batch tested. `missed` names the mutants that still face the whole workspace."""
     path = cargo_outcomes(output)
     if not path.is_file():
         return Batch(status)
@@ -653,7 +811,13 @@ def rust_results(
         batch.seconds.append(
             sum(phase.get("duration", 0) for phase in outcome.get("phase_results", []))
         )
-        batch.tested += summary not in UNTESTED
+        if candidate.missed_by_package:
+            batch.tested_against_workspace += 1
+        else:
+            batch.tested += summary not in UNTESTED
+        if candidate.name in missed:
+            batch.missed.add(candidate.key)
+            continue
         batch.finished.add(candidate.key)
         if candidate.blocks and summary == "MissedMutant":
             batch.retest.add(candidate.key)
@@ -676,6 +840,7 @@ def rust_diff(arguments: argparse.Namespace) -> int:
     found = estimate_packages(packages, full_timing(load_timing(state).get("rust", {})))
     print(f"rust mutants in the diff since {base[:12]}: {counts}")
     if found.mutants == 0:
+        note("empty the branch changes no line that has mutants")
         return 0
     if not arguments.no_budget:
         if found.seconds is None:
@@ -702,8 +867,14 @@ def rust_diff(arguments: argparse.Namespace) -> int:
     ]
     with shared_postgres() as database:
         statuses = [run_with_every_feature(database, run) for run in runs]
+        statuses += [test_missed_against_workspace(database, part) for part in by_workspace(runs)]
     print(f"rust mutants: ran in {time.monotonic() - started:.0f} s")
+    note_tested(runs)
     return rust_verdict(runs, statuses)
+
+
+def by_workspace(runs: list[CargoRun]) -> list[list[CargoRun]]:
+    return [list(part) for _, part in groupby(runs, key=lambda run: run.workspace)]
 
 
 def rust_verdict(runs: list[CargoRun], statuses: list[int | None]) -> int:
@@ -742,10 +913,11 @@ class ShardRun:
     shard: Shard
     runs: list[CargoRun]
     statuses: list[int | None] = field(default_factory=list)
+    finished: bool = False
 
     @property
     def covered(self) -> bool:
-        return len(self.statuses) == len(self.runs) and CARGO_FINISHED.issuperset(self.statuses)
+        return self.finished and CARGO_FINISHED.issuperset(self.statuses)
 
     def test(self, database: SharedPostgres, deadline: float | None, stopped: Event) -> None:
         for run in self.runs:
@@ -754,7 +926,12 @@ class ShardRun:
             status = run_with_every_feature(database, run, deadline)
             self.statuses.append(status)
             if status is None:
+                break
+        for runs in by_workspace(self.runs[: len(self.statuses)]):
+            if stopped.is_set():
                 return
+            self.statuses.append(test_missed_against_workspace(database, runs, deadline))
+        self.finished = True
 
     def delete_builds(self) -> None:
         """A build takes over ten gigabytes, and the next night has another shard."""
@@ -765,9 +942,7 @@ class ShardRun:
         if self.covered:
             print(f"rust mutants: {self.shard.name} is covered")
             return
-        reason = "was cut off" if len(self.statuses) < len(self.runs) else "failed"
-        if None in self.statuses:
-            reason = "was cut off"
+        reason = "failed" if self.finished and None not in self.statuses else "was cut off"
         again = ""
         if self.shard.total == NIGHT_SHARDS:
             again = f". Run it by hand: BAUKIT_MUTANTS_SHARD={self.shard.number} make mutants"
@@ -856,6 +1031,7 @@ def rust_full(arguments: argparse.Namespace) -> int:
         [status for shard_run in shard_runs for status in shard_run.statuses],
     )
     print(f"rust mutants: ran in {time.monotonic() - started:.0f} s")
+    note_tested([run for shard_run in shard_runs for run in shard_run.runs])
     return verdict
 
 
@@ -907,10 +1083,13 @@ def run_turbo_mutate(
     install_stryker()
     filters = [f"--filter=./packages/{package}" for package in packages]
     command = ["corepack", "pnpm", "exec", "turbo", "run", "mutate", "--concurrency=2", *filters]
-    with start_process(
-        [*command, "--", *stryker_args], cwd=ROOT / TYPESCRIPT, start_new_session=True
-    ) as process:
-        return wait_until(process, deadline)
+    try:
+        with start_process(
+            [*command, "--", *stryker_args], cwd=ROOT / TYPESCRIPT, start_new_session=True
+        ) as process:
+            return wait_until(process, deadline)
+    finally:
+        shutil.rmtree(ROOT / STRYKER_SANDBOXES, ignore_errors=True)
 
 
 def stryker_policy(packages: list[str]) -> list[str]:
@@ -970,7 +1149,7 @@ def ts_results(candidate: Candidate, number: int, status: int | None, seconds: f
         status,
         finished={candidate.key},
         retest={candidate.key} if candidate.blocks and survived else set(),
-        seconds=[seconds / len(statuses)] * len(statuses),
+        seconds=[seconds / len(statuses) for _ in statuses],
         tested=sum(status not in UNTESTED for status in statuses),
         built=True,
         policy=["--stryker", f"{PACKAGES / package}={kept}"],
@@ -991,6 +1170,7 @@ def ts_diff(arguments: argparse.Namespace) -> int:
     found = estimate(lines * timing.get("mutants_per_line", 0), timing)
     print(f"ts mutants: {lines} changed source lines in {sorted(changes)} since {base[:12]}")
     if lines == 0:
+        note("empty the branch changes no line that has mutants")
         return 0
     if not arguments.no_budget:
         if found.seconds is None:
@@ -1005,6 +1185,7 @@ def ts_diff(arguments: argparse.Namespace) -> int:
     for package, files in changes.items():
         failed |= run_turbo_mutate([package], ["--mutate", mutate_argument(files)]) != 0
     print(f"ts mutants: ran in {time.monotonic() - started:.0f} s")
+    note(f"checked {lines} changed source lines")
     return 1 if failed else survivors(stryker_policy(sorted(changes)))
 
 
@@ -1037,6 +1218,7 @@ def ts_full(arguments: argparse.Namespace) -> int:
             "mutants": mutants,
         }
         store_timing(ROOT / STATE, "ts", entry | ({"scope": PARTIAL} if arguments.package else {}))
+    note(f"checked {mutants} mutants")
     return 1 if status != 0 else survivors(stryker_policy(packages))
 
 

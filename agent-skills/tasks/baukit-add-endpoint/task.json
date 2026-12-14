@@ -1,0 +1,99 @@
+{
+  "prompt": "Add `GET /items/count` to the API. It answers `{\"count\": <number>}` with the number of items of the caller. Docker is not available here.",
+  "flags": [
+    "--backend"
+  ],
+  "checks": [
+    {
+      "files": "backend/openapi.json",
+      "has": [
+        "\"/items/count\""
+      ]
+    },
+    {
+      "files": "generated/openapi.d.ts",
+      "has": [
+        "\"/items/count\""
+      ]
+    },
+    {
+      "run": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "backend/Cargo.toml",
+        "-p",
+        "shop-bin",
+        "--test",
+        "integration",
+        "openapi_drift"
+      ]
+    },
+    {
+      "run": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "backend/Cargo.toml",
+        "-p",
+        "shop-bin",
+        "--test",
+        "integration",
+        "composed"
+      ]
+    },
+    {
+      "run": [
+        "cargo",
+        "clippy",
+        "--manifest-path",
+        "backend/Cargo.toml",
+        "-p",
+        "shop-api",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ]
+    }
+  ],
+  "solution": {
+    "edits": [
+      {
+        "file": "backend/crates/shop-api/src/lib.rs",
+        "find": "        .route(\n            \"/items/{id}\",",
+        "replace": "        .route(\"/items/count\", get(count_items::<P>))\n        .route(\n            \"/items/{id}\","
+      },
+      {
+        "file": "backend/crates/shop-api/src/lib.rs",
+        "find": "paths(list_items, get_item,",
+        "replace": "paths(list_items, count_items, get_item,"
+      },
+      {
+        "file": "backend/crates/shop-api/src/lib.rs",
+        "find": "schemas(ItemDto, ",
+        "replace": "schemas(ItemDto, ItemCountDto, "
+      },
+      {
+        "file": "backend/crates/shop-api/src/lib.rs",
+        "find": "impl From<ItemPullPage> for ItemPullPageDto {",
+        "replace": "#[derive(Debug, Serialize, ToSchema)]\npub struct ItemCountDto {\n    pub count: usize,\n}\n\nimpl From<ItemPullPage> for ItemPullPageDto {"
+      },
+      {
+        "file": "backend/crates/shop-api/src/lib.rs",
+        "find": "    Ok(Json(items))\n}\n",
+        "replace": "    Ok(Json(items))\n}\n\n#[utoipa::path(\n    get,\n    path = \"/items/count\",\n    responses(\n        (status = 200, description = \"Number of items\", body = ItemCountDto)\n    ),\n    tag = \"items\"\n)]\nasync fn count_items<P: ApiPorts>(\n    State(state): State<ApiState<P>>,\n) -> Result<Json<ItemCountDto>, ApiError> {\n    let count = state\n        .items\n        .list(LOCAL_OWNER)\n        .await\n        .map_err(map_service_error)?\n        .len();\n    Ok(Json(ItemCountDto { count }))\n}\n"
+      }
+    ],
+    "run": [
+      [
+        "sh",
+        "scripts/openapi.sh"
+      ],
+      [
+        "sh",
+        "scripts/openapi-client.sh"
+      ]
+    ]
+  }
+}

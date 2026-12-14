@@ -20,6 +20,7 @@ injection. baukit ships the same rules to every product.
 | `rust-sql-format-const` | error | `format!` with a captured `{IDENT}` and an uppercase `SELECT`, `FROM` or `WHERE` |
 | `rust-sql-unscoped-by-id` | error | a `SELECT` or `DELETE` literal that filters by `WHERE id = $1` alone, in a function that takes an id and neither an owner nor a transaction or connection. It skips updates, `FOR UPDATE` locks, a query that only returns the owner column, tests and the tables under `[patterns.global-tables]` in `baukit-check.toml` |
 | `rust-email-claim-unverified` | error | `profile_claim("email")`, `profile_claims().get("email")` or a local `claim("email")` in a function that never names `email_verified`, outside tests |
+| `rust-egress-error-catch-all` | error | a `match` with an `EgressError::` arm whose `_` or `Err(_)` arm returns another error, in a function that never names `CircuitOpen`. It skips arms that pass the error on or answer `None`, `true`, `false` or a `ReadinessError`, and tests. It misses `let ... else` on `EgressError` and a `match` on a product's own error |
 | `rust-async-trait` | error | `#[async_trait]` outside tests; declare `fn op(&self) -> impl Future<Output = T> + Send` |
 | `rust-dyn-port` | error | `Arc<dyn T>`, `Box<dyn T>`, `&dyn T` in fields, parameters, return types and type aliases; not `*Error`, `Any`, `Fn*`, `Future`, direct elements of a `Vec`, slice or map, or method signatures in `impl Trait for Type` |
 | `rust-boxed-future` | error | `Pin<Box<dyn Future>>` or `BoxFuture` outside a trait named `Dyn*`, its impls, and an impl's `type Future` |
@@ -52,26 +53,32 @@ ESLint runs the rules that need types or data flow. `@baukit/eslint-config` ship
 
 | Rule | Flags |
 |---|---|
+| `baukit/no-bare-router-back` | `router.back()` of Expo Router in a function that never asks `canGoBack`, in mobile apps only |
 | `baukit/no-cast-env` | `(process.env as Env).EXPO_PUBLIC_X`, in mobile apps only |
 | `baukit/no-catch-only-expect` | a test whose `expect` only runs when the code throws |
 | `baukit/no-deferred-set-state` | a state update that an effect puts in a microtask |
 | `baukit/no-discarded-error` | a `catch` that sets state or does nothing, without the error |
 | `baukit/no-empty-expect` | `expect(x)` without a matcher |
 | `baukit/no-error-message-text` | `error.message` as a text for users, in apps only |
+| `baukit/no-hidden-parameter-tab` | a `Tabs.Screen` with a parameter in its name and `href: null`, in mobile apps only |
 | `baukit/no-hook-result-prop` | a prop typed `ReturnType<typeof useX>` |
 | `baukit/no-local-type-guard` | a local copy of `isRecord` |
+| `baukit/no-missing-hermes-api` | a call to an API that Hermes lacks, such as `signal.throwIfAborted()`, `toSorted()` or `new Intl.PluralRules()`, without a test for it, in mobile apps only |
 | `baukit/no-number-fallback` | `Number(x) \|\| y`, which replaces a 0 |
 | `baukit/no-partial-fake` | `as unknown as T` in tests |
 | `baukit/no-react-mock` | a test that mocks `react` |
 | `baukit/no-setter-bag` | a type with 3 or more `Dispatch` fields |
 | `baukit/no-sticky-rejection` | `this.loading ??= load()` that keeps a failed load |
 | `baukit/no-test-branch` | `NODE_ENV === 'test'` |
+| `baukit/no-text-instant-order` | `a.created_at < b.created_at` and `localeCompare` between two strings, except two fields of one record and a field that its own file fills with `toISOString()` |
 | `baukit/no-unchecked-fixture` | `JSON.parse(...) as T` in tests |
 | `baukit/no-updater-side-effect` | a call with an unused result in a `useState` updater |
 | `baukit/no-utc-day` | `created_at.slice(0, 10)`; in mobile apps also the first 10 characters of `new Date().toISOString()`, direct or through a variable |
 | `baukit/prefer-async-action` | `setBusy(true)` with `finally { setBusy(false) }` |
 | `baukit/secure-store-accessible` | a `setItem` or `setItemAsync` of `expo-secure-store` whose options do not name `keychainAccessible`, or the whole module handed to other code |
+| `baukit/secure-store-key` | a SecureStore key with a character other than letters, digits, `.`, `-` and `_`, in mobile apps only |
 | `baukit/stable-async-load` | a load function that is new on every render |
+| `baukit/tabs-back-behavior` | `Tabs` of Expo Router without `backBehavior`, in mobile apps only |
 | `baukit/typed-error-code` | `new Error('some_code')` and comparing `error.message` |
 
 The [package README](../typescript/packages/eslint-config/README.md) names the helper each rule points
@@ -259,11 +266,12 @@ Lines marked `note:` never fail the run.
 | `suppressions` | Counts each suppression form against its `[suppressions.max]` key (see below). Flags a suppression without its reason, `@ts-ignore`, and every bulk suppression mechanism, including a nested ruff config that selects fewer rules than the root and a gitleaks allowlist with an unscoped pattern regex. Needs `ruff` for `# noqa` in `.py` files. |
 | `patterns` | Runs the ast-grep rules above with ast-grep 0.51.1, embedded in the CLI. `error` rules fail; `hint` rules print with `--verbose`. |
 | `operability` | Runs the `ob-` ast-grep rules (see "Operability rules" above) the same way, the domain crate `tracing` check (OB-L10), plus the product metric allowlist check from `[observability]`. |
-| `agent-docs` | `CLAUDE.md` holds exactly one managed block equal to `lint/agent-rules.md`, and `AGENTS.md` is a symlink to `CLAUDE.md`. |
+| `agent-docs` | `CLAUDE.md` holds exactly one managed block equal to `lint/agent-rules.md`, and `AGENTS.md` is a symlink to `CLAUDE.md`. Every skill that `CLAUDE.md` names exists in `.claude/skills` and `.agents/skills`, and no link in it and no symlink in the agent folders leaves the repository. |
 | `observability` | Dashboards, alerts and recording rules from `[observability]` in `baukit-check.toml`. See below. Without that table it prints a note and passes. |
 | `template-files` | Every file in `.baukit/template-files.toml` still has the SHA-256 that `baukit new` recorded. `--update` rewrites the hashes after a deliberate upgrade, drops rows whose file is gone, and adds a row for each file the current template owns for this product (rendered from `baukit.toml`) that the product holds with identical content. A template-owned file with different content is not added and is printed as `template-owned but diverged, not tracked`. Without the manifest it prints a note and passes. |
 | `proofs` | A proof breaks the [header grammar](../docs/verification.md#proof-headers), a `Guards:` or `Mutant:` line no longer matches the code, a Kani harness does not call a function it guards (directly or through a helper in the same file), a Verus twin has no equivalence proof, or Kani harnesses exist and no script or workflow runs `cargo kani`. A product also fails above 8 Kani harnesses, 2 Verus twins, 6 fuzz targets or 2 TLA+ models. |
 | `fuzz-lockfile` | In a product whose `baukit.toml` sets `[quality] profile = "strict"` and that has `backend/fuzz/Cargo.toml`, git must not track `backend/fuzz/Cargo.lock`. The gate's fuzz step copies `backend/Cargo.lock` over it, so a committed copy drifts from the backend pins. Other repositories pass. |
+| `test-programs` | Prints a note for a crate with more than ten integration test programs: `[[test]]` targets, plus `tests/*.rs` and `tests/*/main.rs` when Cargo discovers them. Each one links the crate and its dependencies again. Declare the files as modules of one `tests/main.rs`. A note does not fail the check. |
 | `security` | In non-test Rust code, every `axum::serve(` call passes `into_make_service_with_connect_info`, so the IP rate limiter sees the client address. In a crate whose directory ends in `-bin`, every `.merge(x)` wraps `x` in `rate_limited(`, `protect_routes(` or `baukit_ratelimit::layers(`, or calls a function of the same file whose tail expression is one of those calls. The Rust checks skip `tests.rs`, `*_tests.rs`, files under `tests`, `benches`, `examples`, `e2e` and `baukit-test` directories or a directory ending in `-test-support`, and everything after the first `#[cfg(test)]`. In YAML, `opsService.type` must be `ClusterIP`. In YAML and TOML, a CORS origin is a string under a key that, lowercased with non-alphanumerics dropped, contains `allowedorigin`, `corsorigin` or `apiorigin`. A bare `origin` key is not one. YAML files with a top-level `openapi`, `swagger` or `$schema` key are not checked for origins. A value can hold a JSON array or a comma-separated list, and the rule judges each element. `${VAR:-default}` resolves to its default. A value that is only `${VAR}` or `${VAR:?message}` is skipped, and inside a longer value such a reference resolves to nothing. An origin must not be `null` anywhere. It must start with `https://` unless the file path contains `local`. `http://` on `localhost`, `127.0.0.1` or `[::1]`, with or without a port, also passes in `compose*` and `docker-compose*` YAML files, under `.github/workflows/` and under an `e2e` directory. The rule also checks [manifests, image builds and access probes](../docs/guide/security.md#secrets-tokens-and-database-urls-in-manifests). |
 
 `target/`, `node_modules/`, `vendor/`, `.generated-fixture/` and `.git/` are never scanned.
@@ -301,6 +309,10 @@ sibling-values = ["suite"]
 # Namespaces of the deploy/gitops overlays that are no tenants. `baukit policy check` runs no tenant
 # policy there and prints a note for each.
 non-tenant-namespaces = ["devices"]
+
+# The longest product doc `baukit check docs` accepts, in lines.
+[docs]
+max-lines = 600
 
 # Accepted `baukit check docs` findings. Each one needs a reason.
 [[docs.waivers]]

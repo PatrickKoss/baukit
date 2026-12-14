@@ -1,27 +1,5 @@
-{% if context.auth_enabled %}#[path = "support/erasure.rs"]
-mod erasure;
-{% endif %}#[path = "support/failing.rs"]
-mod failing;
-#[path = "support/openapi_responses.rs"]
-mod openapi_responses;
-{% if context.auth_enabled and context.platform %}#[path = "support/organization_hub.rs"]
-mod organization_hub;
-{% endif %}{% if context.worker %}#[path = "support/outbound_job.rs"]
-mod outbound_job;
-{% endif %}#[path = "support/owner_scoping.rs"]
-mod owner_scoping;
-{% if context.auth_enabled %}#[path = "support/permissions.rs"]
-mod permissions;
-{% endif %}#[path = "support/ports.rs"]
-mod ports;
-
 use baukit_core::{clock::SystemClock, rng::OsSecretRng};
-use std::{
-    error::Error,
-    path::PathBuf,
-    sync::{Arc, LazyLock},
-    time::Duration,
-};
+use std::{error::Error, path::PathBuf, sync::Arc, time::Duration};
 
 use axum::{
     body::{Body, to_bytes},
@@ -32,8 +10,6 @@ use axum::{
 {% endif %}use baukit_config::HttpConfig;
 {% if context.auth_enabled %}use baukit_data_subject::consent::ConsentService;
 {% endif %}use baukit_ops::TrafficGate;
-use baukit_runtime::{DeploymentEnvironment, ProcessKind, ServiceInfo, build_info};
-use baukit_telemetry::{PrometheusHandle, TelemetryBuilder};
 use baukit_test::{
     DependencyReadinessCase, OperationFixtures, PostgresMigrationOwner, PostgresTestContainer,
     PostgresTestOptions, RouteObservabilityCase, TraceCapture,
@@ -41,11 +17,17 @@ use baukit_test::{
 use serde_json::Value;
 use tower::ServiceExt as _;
 
-use failing::{FailingItemRepository, FailingPorts};
-use openapi_responses::conforming;
-use ports::InMemoryPorts;
-{% if context.auth_enabled %}use ports::test_consent;
-{% endif %}
+{% if context.auth_enabled and context.platform %}use crate::support::organization_hub;
+{% endif %}{% if context.worker %}use crate::support::outbound_job;
+{% endif %}{% if context.auth_enabled %}use crate::support::{erasure, failing, permissions, ports::test_consent};
+{% endif %}use crate::support::{
+    failing::{FailingItemRepository, FailingPorts},
+    openapi_responses::conforming,
+    owner_scoping,
+    ports::{self, InMemoryPorts},
+    telemetry::{CAPTURE_LOCK, prometheus_handle, service_info},
+};
+
 use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_api::map_limit_error;
 use {{ context.app_crate }}_api::router;
@@ -64,32 +46,6 @@ use {{ context.app_crate }}_services::UserService;
 {% endif %}
 {% if context.auth_enabled %}const AUDIENCE: &str = "{{ context.app_name }}-backend";
 {% endif %}const ZERO_ID: &str = "00000000-0000-0000-0000-000000000000";
-
-fn service_info() -> ServiceInfo {
-    ServiceInfo::new(
-        "{{ context.app_name }}",
-        ProcessKind::Api,
-        build_info!(),
-        DeploymentEnvironment::Local,
-    )
-}
-
-/// Telemetry installs process-global recorders, so every test in this binary shares one handle.
-static PROMETHEUS: LazyLock<Result<PrometheusHandle, String>> = LazyLock::new(|| {
-    TelemetryBuilder::new(service_info().telemetry_identity().clone())
-        .filter("off")
-        .init()
-        .map(|telemetry| telemetry.prometheus_handle().clone())
-        .map_err(|error| error.to_string())
-});
-
-fn prometheus_handle() -> Result<PrometheusHandle, Box<dyn Error>> {
-    Ok(PROMETHEUS.as_ref().map_err(Clone::clone)?.clone())
-}
-
-/// Tracing caches callsite interest process-wide while each capture is thread-local, so tests
-/// that capture install the global telemetry first and run one at a time.
-static CAPTURE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[tokio::test]
 {% if context.auth_enabled %}#[ignore = "requires Docker PostgreSQL"]
@@ -547,7 +503,7 @@ fn plain_http_cors_origins_are_accepted_only_in_local() {
     assert!(http_options(&config, baukit_config::Environment::Production).is_err());
 }
 
-{% if context.auth_enabled or (context.worker and context.platform) %}/// No server listens on port 1, so a pool aimed there fails on refusal; a longer wait only retries.
+{% if context.auth_enabled or context.worker %}/// No server listens on port 1, so a pool aimed there fails on refusal; a longer wait only retries.
 const UNREACHABLE_POOL_ACQUIRE_TIMEOUT: Duration = Duration::from_millis(50);
 
 {% endif %}{% if context.auth_enabled %}/// No server listens on port 1, so the failing wiring's erasure store errors on every call.
@@ -747,9 +703,8 @@ async fn an_item_request_traces_into_its_job_and_the_outbound_call() -> Result<(
     use outbound_job::{OutboundJob, run_until_drained};
 
     use {{ context.app_crate }}_domain::ITEM_CREATED_JOB_TYPE;
-{% if context.platform or context.auth_enabled %}    use {{ context.app_crate }}_worker::retention::RetentionJobHandler;
-{% else %}    use {{ context.app_crate }}_worker::DemoJobHandler;
-{% endif %}
+    use {{ context.app_crate }}_worker::WorkerJobHandler;
+
     let _serial = CAPTURE_LOCK.lock().await;
     let prometheus = prometheus_handle()?;
     let capture = TraceCapture::install();
@@ -786,13 +741,15 @@ async fn an_item_request_traces_into_its_job_and_the_outbound_call() -> Result<(
         ))?;
     assert_eq!(api.oneshot(request).await?.status(), StatusCode::CREATED);
 
-{% if context.platform or context.auth_enabled %}    let handler = Arc::new(RetentionJobHandler::new(
-        pool.clone(),
+    let handler = Arc::new(WorkerJobHandler::new(
+        {{ context.app_crate }}_bin::maintenance(&pool),
         baukit_jobs::PostgresJobStore::new(pool.clone()),
     )?);
-    let _initial = handler.enqueue_initial(jiff::Timestamp::now()).await?;
-{% else %}    let handler = Arc::new(DemoJobHandler::new());
-{% endif %}    let job_types = handler.job_types();
+    let _initial = handler
+        .maintenance()
+        .enqueue_initial(jiff::Timestamp::now())
+        .await?;
+    let job_types = handler.job_types();
     let receiver = baukit_test::ScriptedWebhookReceiver::start().await?;
     run_until_drained(
         &pool,
@@ -820,21 +777,19 @@ async fn an_item_request_traces_into_its_job_and_the_outbound_call() -> Result<(
 /// The handler's own database is unreachable, so jobs that touch it fail; the span still counts.
 #[tokio::test]
 async fn every_job_kind_is_traced() -> Result<(), Box<dyn Error>> {
-{% if context.platform or context.auth_enabled %}    use {{ context.app_crate }}_worker::retention::RetentionJobHandler;
-{% else %}    use {{ context.app_crate }}_worker::DemoJobHandler;
-{% endif %}
+    use {{ context.app_crate }}_worker::WorkerJobHandler;
+
     let _serial = CAPTURE_LOCK.lock().await;
     let _global = prometheus_handle()?;
     let capture = TraceCapture::install();
-{% if context.platform or context.auth_enabled %}    let pool = sqlx::postgres::PgPoolOptions::new()
+    let pool = sqlx::postgres::PgPoolOptions::new()
         .acquire_timeout(UNREACHABLE_POOL_ACQUIRE_TIMEOUT)
         .connect_lazy("postgres://unused:unused@127.0.0.1:1/unused")?;
-    let handler = Arc::new(RetentionJobHandler::new(
-        pool.clone(),
+    let handler = Arc::new(WorkerJobHandler::new(
+        {{ context.app_crate }}_bin::maintenance(&pool),
         baukit_jobs::PostgresJobStore::new(pool),
     )?);
-{% else %}    let handler = Arc::new(DemoJobHandler::new());
-{% endif %}    let traced = baukit_test::assert_jobs_traced(handler, &[], &capture).await;
+    let traced = baukit_test::assert_jobs_traced(handler, &[], &capture).await;
     assert!(!traced.is_empty(), "the worker registers job kinds");
     Ok(())
 }

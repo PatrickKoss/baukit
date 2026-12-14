@@ -68,6 +68,9 @@ None.
 ```markdown
 # Offline attachments
 
+Issue: https://github.com/example/notes/issues/41
+End: 2026-02-28
+
 Goal: attachments open offline on mobile.
 
 - [x] Store attachment blobs in Expo SQLite, keyed by owner.
@@ -75,7 +78,7 @@ Goal: attachments open offline on mobile.
 - [-] Web support. Dropped: the web app stays online-only (ADR 0006).
 ```
 
-Delete it when the last `[ ]` turns into `[x]` or `[-]`.
+The end date is at most 60 days away. Delete the plan when the last `[ ]` turns into `[x]` or `[-]`.
 
 ## Runbook in `docs/runbooks/<alert-slug>.md`
 

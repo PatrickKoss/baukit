@@ -112,6 +112,9 @@ with open(os.environ["FAKE_CALLS"], "a") as calls:
     calls.write("start\\n")
 with open(os.environ["FAKE_SERVER"], "a") as server:
     server.write("tests with " + os.environ.get("BAUKIT_TEST_POSTGRES_SERVER_URL", "none") + "\\n")
+if counts := os.environ.get("BAUKIT_GATE_COUNTS"):
+    with open(counts, "a") as output:
+        output.write("checked 100 tests of a gate script\\n")
 built = Path(os.environ["CARGO_TARGET_DIR"], "steps")
 built.parent.mkdir(parents=True, exist_ok=True)
 done = int(built.read_text()) if built.exists() else 0
@@ -131,6 +134,10 @@ for entry in plan["mutants"]:
     ends = time.monotonic() + entry.get("seconds", 0)
     while time.monotonic() < ends and os.getppid() == parent:
         time.sleep(0.05)
+    if os.getppid() != parent:
+        with open(os.environ["FAKE_CALLS"], "a") as calls:
+            calls.write("orphaned\\n")
+        sys.exit(70)
     with open(os.environ["FAKE_CALLS"], "a") as calls:
         calls.write(entry["name"] + "\\n")
     outcomes.append(
@@ -187,7 +194,8 @@ class DiffStepTest(unittest.TestCase):
         scripts = self.root / "scripts"
         scripts.mkdir(parents=True)
         shutil.copy(mutants.__file__, scripts / "mutants.py")
-        shutil.copy(sys.modules["process_runner"].__file__, scripts)
+        for helper in ("process_runner.py", "step_count.py"):
+            shutil.copy(Path(sys.modules["process_runner"].__file__).with_name(helper), scripts)
         shutil.copy(sys.modules["shared_postgres"].__file__, scripts)
         (scripts / "quality-gate.sh").write_text(FAKE_GATE)
         for name in (KERNEL, ROUTES):
@@ -241,9 +249,11 @@ class DiffStepTest(unittest.TestCase):
             output, _ = process.communicate(timeout=120)
         return process.returncode, output
 
+    def calls(self) -> list[str]:
+        return (self.base / "calls").read_text().splitlines()
+
     def mutated(self) -> list[str]:
-        calls = (self.base / "calls").read_text().splitlines()
-        return [line.split()[2] for line in calls if line != "start"]
+        return [line.split()[2] for line in self.calls() if line != "start"]
 
     def server(self) -> list[str]:
         path = self.base / "server"
@@ -254,6 +264,15 @@ class DiffStepTest(unittest.TestCase):
 
     def not_stored(self) -> bool:
         return (self.logs / "mutants.no-store").exists()
+
+    def test_a_gate_script_that_the_tests_run_does_not_count_for_the_step(self) -> None:
+        counts = self.base / "counts"
+        self.environment["BAUKIT_GATE_COUNTS"] = str(counts)
+        self.plan(planned("caught", changed=True))
+        status, output = self.step()
+        self.assertEqual(status, 0, output)
+        self.assertIn("checked 1 mutants\n", counts.read_text())
+        self.assertNotIn("gate script", counts.read_text())
 
     def test_a_first_run_fails_on_a_survivor_in_a_kernel(self) -> None:
         self.plan(planned("caught"), planned("fee", KERNEL, "MissedMutant"))
@@ -398,6 +417,8 @@ class DiffStepTest(unittest.TestCase):
                     process.send_signal(stop)
                     process.wait(60)
                 self.wait_for(lambda: self.server()[-1] == "removed")
+                if stop is signal.SIGKILL:
+                    self.wait_for(lambda: "orphaned" in self.calls())
 
     def test_a_product_without_the_strict_gate_gets_no_shared_server(self) -> None:
         (self.root / "scripts/quality-gate.sh").unlink()

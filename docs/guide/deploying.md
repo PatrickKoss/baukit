@@ -69,6 +69,8 @@ released_by = "external"
 
 The template then leaves out the overlays, `release.yml`, `promote.yml` and the scripts they call. In an existing product, delete those workflows and scripts, copy `.github/workflows/ci.yml` from a fresh render, and for the strict profile also `scripts/quality-gate.sh` and `docs/quality-gate.md`. Then run `baukit check template-files --update`. Overlays you keep under `deploy/gitops/` belong to the product and stay. `baukit generate gitops` refuses to run until you remove the key.
 
+The repository that writes the pins into such an overlay runs [`baukit release check`](cli.md#baukit-release-check) with `--root` on the product before it commits them.
+
 ## Testing and production namespaces
 
 Both environments run in their own namespace on the same platform:
@@ -99,9 +101,11 @@ A product with the web component deploys its web app next to the API, from one i
 
 `POSTHOG_HOST`, `MEDIA_ORIGIN` and `SUITE_HUB_API_URL` are optional and left out. Add them to `web.runtime` when the app uses them. Replace each `REPLACE_ME` with the vendor value of that environment. The chart refuses to render without `API_URL`, and the image exits at start on a missing or invalid value, so a bad value stops the rollout.
 
-The API trusts the web origin of its own environment. OIDC products sign in through the API's browser session routes, so each overlay sets the chart's `browserSession` values to the web host: the CORS origin with credentials, the return URL the API accepts after sign-in and logout, and the API's public origin. Both overlays list `backing/redis-dedicated`, because browser sessions need the shared rate-limit store, and `runtime-secret.enc.yaml` carries a second Secret, `<app>-data-keys`, with the root key that wraps the data keys in PostgreSQL. Every product with sign-in has it, also without a web app. The session cookie is `__Host-<app>-session` with `SameSite=Strict` and no `Domain`. The web host and the API host both sit under `<domain>` and share its registrable domain, so the browser counts the web app's calls to the API as same-site and sends that cookie without a `Domain` attribute. The testing overlay of Clerk and WorkOS products has the same session setup. Their production overlay, and both overlays of products without auth, get only `HTTP__CORS_ALLOWED_ORIGINS` in `config.overrides`, because the API sets no cookie there.
+The API trusts the web origin of its own environment. OIDC products sign in through the API's browser session routes, so each overlay sets the chart's `browserSession` values to the web host: the CORS origin with credentials, the return URL the API accepts after sign-in and logout, and the API's public origin. Both overlays list `backing/redis-dedicated`, because the API of a product with sign-in does not start without its shared rate-limit store, and `runtime-secret.enc.yaml` carries a second Secret, `<app>-data-keys`, with the root key that wraps the data keys in PostgreSQL. Every product with sign-in has both, also without a web app. The session cookie is `__Host-<app>-session` with `SameSite=Strict` and no `Domain`. The web host and the API host both sit under `<domain>` and share its registrable domain, so the browser counts the web app's calls to the API as same-site and sends that cookie without a `Domain` attribute. The testing overlay of Clerk and WorkOS products has the same session setup. Their production overlay, and both overlays of products without auth, get only `HTTP__CORS_ALLOWED_ORIGINS` in `config.overrides`, because the API sets no cookie there.
 
-In production, the Clerk and WorkOS web images sign in with the vendor, so `<APP>__AUTH__ISSUER` holds `REPLACE_ME`, and WorkOS adds `<APP>__AUTH__CLIENT_ID` the same way. The Clerk overlay also sets `AUTH__AUTHORIZED_PARTIES` to the web origin, the `azp` the API accepts. A product without a web app keeps the issuer placeholders in testing too.
+In production, the Clerk and WorkOS web images sign in with the vendor, so `AUTH__ISSUER` in `config.overrides` holds `REPLACE_ME`, and WorkOS adds `AUTH__CLIENT_ID` the same way. The values are in `config.overrides` and not in `api.env`, because the migration Job and the worker check them too. The Clerk overlay also sets `AUTH__AUTHORIZED_PARTIES` to the web origin, the `azp` the API accepts. A product without a web app keeps the issuer placeholders in testing too.
+
+With MCP, `mcp.issuer` holds `REPLACE_ME` in the same overlays, and the testing overlay of a web product points `mcp.issuer` and `mcp.jwksUri` at the lab realm. The Clerk overlays also set `MCP__REQUIRED_SCOPES` in `config.overrides`, because the API refuses Clerk MCP without it or `MCP__OAUTH_CLIENT_ID`.
 
 ### Clerk and WorkOS products on a testing cluster
 
@@ -110,6 +114,14 @@ A testing cluster needs no Clerk instance or AuthKit environment. The testing ov
 Production refuses this twice. The chart passes `deploymentEnvironment` to the web container as `BAUKIT_WEB_ENVIRONMENT`, and the image exits at start when `BAUKIT_WEB_LOCAL_OIDC_ISSUER` is set and the environment is not `local` or `testing`. The app makes the same check on `/runtime-config.json` before it renders. Staging counts as production here, and so does an unset environment. `web.runtime.ENVIRONMENT` cannot override the value, because the chart refuses to render with it.
 
 The identity provider must allow the web host as a redirect target. The product's `deploy/gitops/README.md` lists the redirect URI, web origin and audience mapper for its flavor.
+
+## Certificates of your own
+
+The platform creates the certificates of the product Gateway. A `Certificate` in a product namespace may name
+only listener hostnames of the Gateway `traefik/<namespace>` and Services of its namespace, without a
+wildcard, an IP address, or a CA signed by a cluster-wide issuer. Kyverno denies any other. The same rule
+applies to a `Certificate` that cert-manager creates for an annotated Ingress. Ask the platform operator for a
+listener when a host is missing.
 
 ## Where the chart comes from
 
@@ -126,6 +138,13 @@ The chart renders `migration-job.yaml` as a Helm `pre-install,pre-upgrade` hook.
 The Job connects as the database owner. That is the tenant role on shared Postgres, or `app` on a dedicated cluster. Neither is a superuser. A migration that creates roles needs `owner_create_role = true` under `[postgres]` in `baukit.toml`, and that needs dedicated Postgres in every environment. `baukit doctor` fails otherwise. The product's `deploy/gitops/README.md` lists the role rules that follow from PostgreSQL 16.
 
 Locking and expand, migrate, contract ordering stay the application's job. See [ADR 0026](../adr/0026-reference-sql-migrations.md).
+
+## Daily maintenance
+
+A worker runs the daily purge of expired rows. For a product without a worker, `maintenance.enabled: true` in
+the chart values adds a CronJob that runs `/app/purge` of the API image. Its pod needs the database egress
+rules of the migration Job in `maintenance.networkPolicy.additionalEgress`, unless `backing.postgres` sets
+them. [One run for every purge](jobs.md#one-run-for-every-purge) describes the list.
 
 ## Secrets with SOPS
 
@@ -156,13 +175,17 @@ Source: `templates/backend/deploy/gitops/README.md`. `scripts/release.sh` and `s
 2. pushes `<registry>/<app>-<process>:<sha12>`,
 3. signs each image by digest with cosign,
 4. attests a CycloneDX SBOM (`trivy image`), an OpenVEX document and a SLSA v1 provenance predicate onto each digest with `cosign attest --type cyclonedx`, `--type openvex` and `--type slsaprovenance1`, signed with the same key, then verifies all three,
-5. commits the `<sha12>@sha256:<digest>` pins to `deploy/gitops/testing/release.yaml`.
+5. writes the `<sha12>@sha256:<digest>` pins to `deploy/gitops/testing/release.yaml`,
+6. runs `scripts/check-release.sh --overlay testing`, and
+7. commits the pins.
 
 Flux picks up the commit and upgrades the testing HelmRelease.
 
 With `lab_registry` set, the release also copies each image and its signature to the lab registry with `cosign copy`. The digest stays the same, so the pins and signatures hold in both registries.
 
-`promote.yml` is manual. It verifies the signatures with `deploy/cosign.pub` and copies the pins to `deploy/gitops/production/release.yaml`. Try either script locally first:
+`scripts/check-release.sh` runs [`baukit release check`](cli.md#baukit-release-check). It asks the registry for every digest the overlay pins and compares the Baukit version each product image was built with to the version of the chart. When it fails, or cannot reach the registry, the script puts the old pins back and commits nothing. The `release-digests` job of `ci.yml` runs the same check with `--between-releases`, which prints an unreachable registry instead of failing on it.
+
+`promote.yml` is manual. It verifies the signatures with `deploy/cosign.pub`, copies the pins to `deploy/gitops/production/release.yaml` and runs the same check for `production` before it commits. Try either script locally first:
 
 ```sh
 scripts/release.sh --dry-run

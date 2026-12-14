@@ -16,6 +16,8 @@ spec:
     table, which grows until the pod is OOMKilled. Flagger may scale the validate-hpa case's Deployment to
     zero on the main resource, and nobody else may. A Pod that runs with its token mounted when its
     namespace becomes a tenant can still be labelled, while its Deployment cannot be updated as it is.
+    A Job without a TTL from before then loses its finalizer and goes away, and an edit of it while it
+    is being deleted is denied.
     test_admission_cases.py checks that the case directories match the Deny policies.
   timeouts:
     exec: 5m
@@ -128,6 +130,22 @@ spec:
               sed "s/namespace: e2e-tenant/namespace: $ns/" cases/disallow-sa-token-automount/deny-workload.yaml |
                 kubectl apply -f -
               kubectl -n "$ns" wait --for=create --timeout=2m pod -l app=admission-automount
+              kubectl apply -f - <<JOB
+              apiVersion: batch/v1
+              kind: Job
+              metadata:
+                name: admission-in-deletion
+                namespace: $ns
+                finalizers: [e2e.baukit.dev/hold]
+              spec:
+                suspend: true
+                template:
+                  spec:
+                    restartPolicy: Never
+                    containers:
+                      - name: task
+                        image: localhost/baukit-e2e/echo:local
+              JOB
               kubectl label namespace "$ns" baukit.dev/tenant=true
 
               tries=30
@@ -138,6 +156,16 @@ spec:
               done
               printf '%s\n' "$output" | grep -F 'Policy disallow-sa-token-automount failed:'
               kubectl -n "$ns" label pod -l app=admission-automount e2e=updated --dry-run=server
+
+              kubectl -n "$ns" delete job admission-in-deletion --wait=false
+              if output=$(kubectl -n "$ns" patch job admission-in-deletion --type=merge \
+                --patch '{"metadata":{"finalizers":null},"spec":{"parallelism":2}}' 2>&1); then
+                echo "an edit of a Job in deletion was admitted" >&2
+                exit 1
+              fi
+              printf '%s\n' "$output" | grep -F 'Policy validate-jobs failed:'
+              kubectl -n "$ns" patch job admission-in-deletion --type=merge --patch '{"metadata":{"finalizers":null}}'
+              kubectl -n "$ns" wait --for=delete --timeout=1m job/admission-in-deletion
       finally:
         - script:
             content: |
@@ -145,4 +173,6 @@ spec:
               for setup in cases/*/setup.yaml; do
                 kubectl delete --ignore-not-found -f "$setup"
               done
+              kubectl -n e2e-late-tenant patch job admission-in-deletion --type=merge \
+                --patch '{"metadata":{"finalizers":null}}' 2>/dev/null || true
               kubectl delete --ignore-not-found namespace e2e-late-tenant

@@ -14,6 +14,10 @@ type starts.
 
 ## Delete old terminal jobs
 
+The daily `retention.purge` job deletes succeeded and cancelled jobs after 30
+days, together with every other purge in the binary crate's `maintenance` module.
+Failed jobs stay. Use the call below to delete those, or to keep other periods.
+
 Build one `TerminalJobCutoffs` value from application configuration and call
 `PostgresJobStore::cleanup_terminal_jobs`. The batch size must be nonzero and
 no larger than `MAX_TERMINAL_JOB_CLEANUP_BATCH_SIZE`.

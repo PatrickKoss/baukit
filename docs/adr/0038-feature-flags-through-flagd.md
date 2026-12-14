@@ -41,7 +41,7 @@ receives user ids. Flags that outlive their release pile up as dead branches.
 - `typescript/packages/flags-core/src/*.test.ts`: the in-memory store, the OFREP provider's
   defaults on failure, and `useFlag`.
 - `scripts/test_chart_networkpolicy.py`: flagd admits only the release's API and worker on the
-  OFREP port. Threat-model rows F-01 to F-03 list the controls.
+  OFREP port. Threat-model rows FL-01 to FL-03 list the controls.
 
 ## Consequences
 

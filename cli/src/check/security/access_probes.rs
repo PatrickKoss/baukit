@@ -1,17 +1,18 @@
-//! A product with user accounts runs the access probes of `baukit-test` over its API document.
+//! A product with user accounts runs the access probes of `baukit-test` over its API document, and
+//! searches its database for an erased account.
 
-use std::{fs, io, path::Path, sync::LazyLock};
+use std::{fs, io, path::Path};
 
 use anyhow::{Context, Result};
-use regex::Regex;
 use serde_json::Value;
 
 use super::NAME;
 use crate::{
     check::{Finding, walk},
+    compliance::inventory::INVENTORY_PATH,
     doctor_layout::{is_fixture_path, symbols},
     read_manifest,
-    rust_paths::Imports,
+    rust_paths::{Imports, calls},
 };
 
 const MANIFEST: &str = "baukit.toml";
@@ -20,8 +21,6 @@ const TEST_MODULE: &str = "#[cfg(test)]";
 const HTTP_METHODS: [&str; 8] = [
     "get", "put", "post", "delete", "patch", "head", "options", "trace",
 ];
-static CALL: LazyLock<Result<Regex, regex::Error>> =
-    LazyLock::new(|| Regex::new(r"(?P<keyword>\bfn\s+)?(?P<path>\b\w+(?:\s*::\s*\w+)*)\s*\("));
 
 struct Probe {
     assertion: &'static str,
@@ -38,6 +37,11 @@ const AUTH_NEGATIVE: Probe = Probe {
     assertion: "assert_auth_negative_suite",
     check: "check_auth_negative_suite",
     finding: "has signed-in routes, and no test calls `baukit_test::assert_auth_negative_suite`, which proves that each refuses expired, foreign and forged tokens",
+};
+const SUBJECT_ERASURE: Probe = Probe {
+    assertion: "assert_subject_erased",
+    check: "check_subject_erased",
+    finding: "the product has accounts, and no test calls `baukit_test::assert_subject_erased`, which proves that no table keeps the subject or the user id after an erasure",
 };
 
 /// What the API document says about its signed-in routes.
@@ -58,30 +62,47 @@ pub(super) fn findings(root: &Path) -> Result<Vec<Finding>> {
         return Ok(Vec::new());
     }
     let schema = &manifest.openapi.schema;
+    let mut missing: Vec<Probe> = Vec::new();
+    if root.join(INVENTORY_PATH).is_file() {
+        missing.push(SUBJECT_ERASURE);
+    }
+    let mut findings = Vec::new();
+    if let Some(routes) = read_secured_routes(root, schema)? {
+        let needed = [(routes.by_id, CROSS_TENANT), (routes.any, AUTH_NEGATIVE)];
+        missing.extend(
+            needed
+                .into_iter()
+                .filter_map(|(needed, probe)| needed.then_some(probe)),
+        );
+    } else {
+        findings.push(Finding::error(
+            NAME,
+            schema,
+            "missing; without the API document nothing says which routes need the access probes",
+        ));
+    }
+    remove_called(root, &mut missing)?;
+    findings.extend(missing.iter().map(|probe| {
+        let path = if probe.assertion == SUBJECT_ERASURE.assertion {
+            INVENTORY_PATH
+        } else {
+            schema
+        };
+        Finding::error(NAME, path, probe.finding)
+    }));
+    Ok(findings)
+}
+
+/// `None` when the product has no API document.
+fn read_secured_routes(root: &Path, schema: &str) -> Result<Option<SecuredRoutes>> {
     let text = match fs::read_to_string(root.join(schema)) {
         Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Ok(vec![Finding::error(
-                NAME,
-                schema,
-                "missing; without the API document nothing says which routes need the access probes",
-            )]);
-        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error).with_context(|| format!("failed to read {schema}")),
     };
     let document =
         serde_json::from_str(&text).with_context(|| format!("invalid JSON in {schema}"))?;
-    let routes = secured_routes(&document);
-    let needed = [(routes.by_id, CROSS_TENANT), (routes.any, AUTH_NEGATIVE)];
-    let mut missing: Vec<Probe> = needed
-        .into_iter()
-        .filter_map(|(needed, probe)| needed.then_some(probe))
-        .collect();
-    remove_called(root, &mut missing)?;
-    Ok(missing
-        .iter()
-        .map(|probe| Finding::error(NAME, schema, probe.finding))
-        .collect())
+    Ok(Some(secured_routes(&document)))
 }
 
 fn secured_routes(document: &Value) -> SecuredRoutes {
@@ -148,20 +169,17 @@ fn mentions(text: &str, probe: &Probe) -> bool {
 fn baukit_test_calls(text: &str) -> Result<Vec<String>> {
     let code = symbols(text, true).replace(TEST_MODULE, "");
     let imports = Imports::parse(&code);
-    let call = CALL.as_ref().map_err(Clone::clone)?;
-    Ok(call
-        .captures_iter(&code)
-        .filter(|found| found.name("keyword").is_none())
-        .filter_map(|found| {
-            let path: String = found.name("path")?.as_str().split_whitespace().collect();
-            let full = imports.expand(&path);
-            let from_crate = full.first().is_some_and(|first| first == PROBE_CRATE);
-            let from_glob = full.len() == 1
+    Ok(calls(&code, &imports)?
+        .into_iter()
+        .filter(|call| !call.method)
+        .filter_map(|call| {
+            let from_crate = call.path.first().is_some_and(|first| first == PROBE_CRATE);
+            let from_glob = call.path.len() == 1
                 && imports
                     .globs
                     .iter()
                     .any(|glob| glob.first().is_some_and(|first| first == PROBE_CRATE));
-            (from_crate || from_glob).then(|| full.last().cloned())?
+            (from_crate || from_glob).then(|| call.path.last().cloned())?
         })
         .collect())
 }

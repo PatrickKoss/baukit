@@ -12,6 +12,7 @@ from pathlib import Path
 
 from process_runner import run_process
 from release_packages import typescript_manifests
+from step_count import note
 
 ROOT = Path(__file__).resolve().parents[1]
 DEPENDENCY_GROUPS = ("dependencies", "peerDependencies", "optionalDependencies")
@@ -62,6 +63,7 @@ def main() -> None:
             check_package(directory.resolve())
         except (OSError, ValueError, subprocess.CalledProcessError, tarfile.TarError) as error:
             parser.exit(1, f"npm dependency check failed: {error}\n")
+    note(f"checked {len(directories)} packed packages")
     print(f"Checked npm dependency specifiers in {len(directories)} packed packages")
 
 

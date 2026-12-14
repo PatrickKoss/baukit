@@ -5,7 +5,7 @@ description: Select, configure, run, and diagnose a generated Baukit product's s
 
 # Work with Baukit quality gates
 
-Read `baukit.toml`, `CLAUDE.md`, `scripts/quality-gate.sh`, and `.github/workflows/ci.yml` before changing a gate. The manifest owns thresholds, OpenAPI consumers, critical paths, and the full-stack E2E opt-in. The generated guide states which commands apply to the selected capabilities.
+Read `baukit.toml`, `CLAUDE.md`, `scripts/quality-gate.sh` if the product is strict, and `.github/workflows/ci.yml` before changing a gate. The manifest owns thresholds, OpenAPI consumers, critical paths, and the full-stack E2E opt-in. The generated guide states which commands apply to the selected capabilities.
 
 ## Choose a profile
 
@@ -24,7 +24,26 @@ baukit doctor
 sh scripts/quality-gate.sh
 ```
 
-Set `BAUKIT_BASE_REVISION` to the pull request base commit when the local branch cannot resolve `origin/main`. The runner follows CI order and stops at the first failure.
+Set `BAUKIT_BASE_REVISION` to the pull request base commit when the local branch cannot resolve `origin/main`.
+
+The strict runner starts its lanes in parallel. A lane stops at its first failure and the others run on, so one run can report several failures. Each lane writes `.quality-gate/<lane>.log`. `sh scripts/quality-gate.sh --plan` prints what a run would do, and `docs/quality-gate.md` explains each step.
+
+Use the smallest run that answers the question:
+
+| Command | When |
+|---|---|
+| `sh scripts/quality-gate.sh --only rust-clippy,rust-tests` | Rerun failed steps. It runs the steps they depend on too, and a pass counts for the next full run. |
+| `sh scripts/quality-gate.sh --affected origin/main` | While working on a branch. It runs the steps that the changed files select. |
+| `sh scripts/quality-gate.sh` | Before a merge. It first fetches `main` and exits 2 when `HEAD` does not contain it. |
+| `sh scripts/quality-gate.sh --tier release` | Before a release. It adds the steps under `[quality.tiers] release_only`. |
+
+`sh scripts/quality-gate.sh --step NAME` runs one step alone and stores nothing. On a clean tree the gate skips a step that already passed on the same inputs and prints `cached (passed at <sha>, <age>)`. A wrong cached pass is a bug in the step's inputs, so fix `[quality.affected]` and do not reach for `--no-cache`.
+
+`[gate.remote.STEP]` in `baukit.toml` allows a step to run on another host while this one is busy. The log then says `passed on HOST` or `failed on HOST`, and the reports of a failed step stay on that host. `lost HOST` means the connection broke, so rerun the step with `--only`. `BAUKIT_GATE_REMOTE=off` runs everything here. Never write a host name into the repository.
+
+A run over `[quality.gate_budget_minutes]` prints a warning with the slowest lane and its steps, and still passes. A lane over `[quality.lane_budget_seconds]` fails only with `enforce = true`. Make the slow step faster before you raise a budget. When the `mutants` step prints `deferred to nightly`, it tested nothing: run `make mutants-diff` yourself.
+
+A standard product has no `scripts/quality-gate.sh`. With a backend, run `make check` there. Then run the other commands of `.github/workflows/ci.yml`.
 
 ## Read failures
 
@@ -38,7 +57,7 @@ Set `BAUKIT_BASE_REVISION` to the pull request base commit when the local branch
 
 - `baukit check`, clippy and eslint failures mean the code breaks a shared rule. Fix the code with the `baukit-code-conformance` skill. Do not add a suppression or raise a number in `baukit-check.toml` to get green.
 
-When a local machine lacks a required tool, use the generated CI job as the authoritative run and report the missing local prerequisite. Keep the gate blocking.
+When a tool is missing, install it with `mise install` and run the step again. If the step cannot run on this machine, as with iOS on Linux, say so in the report and name the CI job that covers it. Check with `gh run list --commit "$(git rev-parse HEAD)"` that this job ran. A step that ran nowhere did not pass.
 
 ## Bless snapshots only after reading every diff
 
@@ -50,7 +69,7 @@ A snapshot test fails when the output changed. Blessing it (accepting the new ou
 4. Accept only then: `cargo insta accept`, `jest --ci -u` for the named test file, `vitest run -u` for the named file. Never update every suite at once.
 5. Commit the snapshot with the code that changed it, and say in the commit message why the output changed.
 
-`cargo insta test --unreferenced=reject` fails on a snapshot no test reads anymore; delete those files instead of keeping them. `baukit check snapshots` fails a snapshot over 200 lines, one that holds an unredacted timestamp or UUID, `toMatchSnapshot` on a rendered component tree, and a Jest script without `--ci`. Split or narrow the snapshot; do not suppress the rule. The [snapshots and contracts guide](../../../docs/guide/snapshots-and-contracts.md) covers when to use a snapshot at all.
+`cargo insta test --unreferenced=reject` fails on a snapshot no test reads anymore; delete those files instead of keeping them. `baukit check snapshots` fails a snapshot over 200 lines, one that holds an unredacted timestamp or UUID, `toMatchSnapshot` on a rendered component tree, and a Jest script without `--ci`. Split or narrow the snapshot; do not suppress the rule. The guide page `<baukit>/docs/guide/snapshots-and-contracts.md` covers when to use a snapshot at all.
 
 ## Test stateful code against a model
 

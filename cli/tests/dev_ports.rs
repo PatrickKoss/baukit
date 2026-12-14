@@ -41,10 +41,9 @@ const RENDERED_FILES: &[&str] = &[
     "keycloak/reconcile.json",
     "backend/crates/dev-ports-product-bin/src/lib.rs",
     "backend/crates/dev-ports-product-bin/src/browser_session.rs",
-    "backend/tests/snapshots/config_loader__effective_settings.snap",
+    "backend/tests/snapshots/integration__config_loader__effective_settings.snap",
     "config/local.toml",
     "scripts/pkce-login.py",
-    "scripts/test-keycloak-theme-patches.sh",
 ];
 
 fn declared_product(root: &Path, declarations: &str) -> anyhow::Result<()> {
@@ -99,10 +98,6 @@ fn declared_dev_ports_render_all_consumers_and_pass_doctor() -> anyhow::Result<(
         (
             "scripts/pkce-login.py",
             "default=\"http://localhost:5673/\"",
-        ),
-        (
-            "scripts/test-keycloak-theme-patches.sh",
-            "http://localhost:5673/",
         ),
         ("web/README.md", "defaults to 5673"),
     ] {
@@ -370,7 +365,7 @@ fn web_extra_parses_and_every_declared_web_port_is_an_allowed_origin() -> anyhow
         "keycloak/reconcile.json",
         "config/local.toml",
         "backend/crates/dev-ports-product-bin/src/browser_session.rs",
-        "backend/tests/snapshots/config_loader__effective_settings.snap",
+        "backend/tests/snapshots/integration__config_loader__effective_settings.snap",
     ];
     for relative in origin_files {
         let baseline_source = fs::read_to_string(baseline.join(relative))?;

@@ -1,0 +1,148 @@
+id: rust-egress-error-catch-all
+snapshots:
+  "async fn send(&self, request: EgressRequest) -> Result<Vec<u8>, SendError> {\n    match self.client.execute(request).await {\n        Ok(response) => Ok(response.into_body()),\n        Err(baukit_egress::EgressError::Status { status, .. }) => Err(SendError::Status(status)),\n        Err(_) => Err(SendError::Unavailable),\n    }\n}\n":
+    labels:
+    - source: |-
+        match self.client.execute(request).await {
+                Ok(response) => Ok(response.into_body()),
+                Err(baukit_egress::EgressError::Status { status, .. }) => Err(SendError::Status(status)),
+                Err(_) => Err(SendError::Unavailable),
+            }
+      style: primary
+      start: 81
+      end: 324
+    - source: Err(baukit_egress::EgressError::Status { status, .. })
+      style: secondary
+      start: 182
+      end: 236
+    - source: >-
+        Err(baukit_egress::EgressError::Status { status, .. }) =>
+        Err(SendError::Status(status)),
+      style: secondary
+      start: 182
+      end: 271
+    - source: >-
+        Err(baukit_egress::EgressError::Status { status, .. }) =>
+        Err(SendError::Status(status)),
+      style: secondary
+      start: 182
+      end: 271
+    - source: Err(_)
+      style: secondary
+      start: 280
+      end: 286
+    - source: Err(_) => Err(SendError::Unavailable),
+      style: secondary
+      start: 280
+      end: 318
+    - source: Err(_) => Err(SendError::Unavailable),
+      style: secondary
+      start: 280
+      end: 318
+  "fn classify(error: &EgressError) -> FetchError {\n    match error {\n        EgressError::Timeout => FetchError::Timeout,\n        _ => FetchError::Unavailable,\n    }\n}\n":
+    labels:
+    - source: |-
+        match error {
+                EgressError::Timeout => FetchError::Timeout,
+                _ => FetchError::Unavailable,
+            }
+      style: primary
+      start: 53
+      end: 163
+    - source: EgressError::Timeout
+      style: secondary
+      start: 75
+      end: 95
+    - source: EgressError::Timeout => FetchError::Timeout,
+      style: secondary
+      start: 75
+      end: 119
+    - source: EgressError::Timeout => FetchError::Timeout,
+      style: secondary
+      start: 75
+      end: 119
+    - source: _
+      style: secondary
+      start: 128
+      end: 129
+    - source: _ => FetchError::Unavailable,
+      style: secondary
+      start: 128
+      end: 157
+    - source: _ => FetchError::Unavailable,
+      style: secondary
+      start: 128
+      end: 157
+  "fn classify(error: EgressError) -> BillingError {\n    let retry = BillingError::from(error.retry_class());\n    match error {\n        EgressError::Timeout => BillingError::Timeout,\n        _ => retry,\n    }\n}\n":
+    labels:
+    - source: |-
+        match error {
+                EgressError::Timeout => BillingError::Timeout,
+                _ => retry,
+            }
+      style: primary
+      start: 111
+      end: 205
+    - source: EgressError::Timeout
+      style: secondary
+      start: 133
+      end: 153
+    - source: EgressError::Timeout => BillingError::Timeout,
+      style: secondary
+      start: 133
+      end: 179
+    - source: EgressError::Timeout => BillingError::Timeout,
+      style: secondary
+      start: 133
+      end: 179
+    - source: _
+      style: secondary
+      start: 188
+      end: 189
+    - source: _ => retry,
+      style: secondary
+      start: 188
+      end: 199
+    - source: _ => retry,
+      style: secondary
+      start: 188
+      end: 199
+  "fn classify(error: EgressError, mutating: bool) -> TicketError {\n    match error {\n        EgressError::BlockedAddress | EgressError::Destination(_) => TicketError::Permanent,\n        _ if mutating && !is_connect_failure(&error) => TicketError::Ambiguous,\n        _ => TicketError::Retryable,\n    }\n}\n":
+    labels:
+    - source: |-
+        match error {
+                EgressError::BlockedAddress | EgressError::Destination(_) => TicketError::Permanent,
+                _ if mutating && !is_connect_failure(&error) => TicketError::Ambiguous,
+                _ => TicketError::Retryable,
+            }
+      style: primary
+      start: 69
+      end: 298
+    - source: EgressError::BlockedAddress | EgressError::Destination(_)
+      style: secondary
+      start: 91
+      end: 148
+    - source: >-
+        EgressError::BlockedAddress | EgressError::Destination(_) =>
+        TicketError::Permanent,
+      style: secondary
+      start: 91
+      end: 175
+    - source: >-
+        EgressError::BlockedAddress | EgressError::Destination(_) =>
+        TicketError::Permanent,
+      style: secondary
+      start: 91
+      end: 175
+    - source: _
+      style: secondary
+      start: 264
+      end: 265
+    - source: _ => TicketError::Retryable,
+      style: secondary
+      start: 264
+      end: 292
+    - source: _ => TicketError::Retryable,
+      style: secondary
+      start: 264
+      end: 292

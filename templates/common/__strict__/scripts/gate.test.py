@@ -299,6 +299,25 @@ class WorkerTests(unittest.TestCase):
         gate.worker_environment(environment, 0, {"E2E_WORKERS": 4})
         self.assertEqual(environment["E2E_WORKERS"], "1")
 
+    def test_nextest_threads_follow_their_setting_and_not_the_core_grant(self):
+        environment = {}
+        gate.worker_environment(environment, 2, nextest=6)
+        self.assertEqual(environment["NEXTEST_TEST_THREADS"], "6")
+        self.assertEqual(environment["RUST_TEST_THREADS"], "2")
+        gate.worker_environment(environment, 2, {"NEXTEST_TEST_THREADS": 3}, nextest=6)
+        self.assertEqual(environment["NEXTEST_TEST_THREADS"], "3")
+
+    def test_browser_workers_stop_at_the_default_cap_unless_the_product_sets_one(self):
+        default = gate.DEFAULT_WORKER_CAPS["E2E_WORKERS"]
+        environment = {}
+        gate.worker_environment(environment, default + 4)
+        self.assertEqual(environment["E2E_WORKERS"], str(default))
+        self.assertEqual(environment["VITEST_MAX_WORKERS"], str(default + 4))
+        gate.worker_environment(environment, default - 1)
+        self.assertEqual(environment["E2E_WORKERS"], str(default - 1))
+        gate.worker_environment(environment, default + 4, {"E2E_WORKERS": default + 2})
+        self.assertEqual(environment["E2E_WORKERS"], str(default + 2))
+
     def test_worker_caps_reject_unknown_names_and_non_positive_values(self):
         def error(caps):
             return gate.worker_caps_error({"gate": {"worker-caps": caps}})
@@ -314,33 +333,6 @@ class WorkerTests(unittest.TestCase):
             with self.subTest(settings=settings):
                 self.assertIn("must be a table", gate.worker_caps_error(settings))
                 self.assertEqual(gate.worker_caps(settings), {})
-
-
-class RustcWrapperTests(unittest.TestCase):
-    def test_an_unset_wrapper_is_pinned_empty_even_with_sccache_on_path(self):
-        environment = {}
-        with unittest.mock.patch("shutil.which", return_value="/usr/bin/sccache"):
-            line = gate.rustc_wrapper_line(environment)
-        self.assertEqual(environment["RUSTC_WRAPPER"], "")
-        self.assertEqual(line, "rustc wrapper none (set RUSTC_WRAPPER to use a compiler cache)")
-
-    def test_sccache_prints_its_cache_dir(self):
-        environment = {"RUSTC_WRAPPER": "/opt/bin/sccache", "SCCACHE_DIR": "/cache/sc"}
-        self.assertEqual(
-            gate.rustc_wrapper_line(environment),
-            "rustc wrapper /opt/bin/sccache, cache dir /cache/sc",
-        )
-
-    def test_kache_defaults_to_the_xdg_cache_home(self):
-        environment = {"RUSTC_WRAPPER": "kache", "XDG_CACHE_HOME": "/xdg"}
-        self.assertEqual(
-            gate.rustc_wrapper_line(environment), "rustc wrapper kache, cache dir /xdg/kache"
-        )
-
-    def test_an_unknown_wrapper_prints_only_its_name(self):
-        self.assertEqual(
-            gate.rustc_wrapper_line({"RUSTC_WRAPPER": "ccwrap"}), "rustc wrapper ccwrap"
-        )
 
 
 class BudgetTests(unittest.TestCase):
@@ -1020,8 +1012,8 @@ class WaitsForTests(unittest.TestCase):
     def waits(self, settings=None, steps=STEPS):
         return gate.step_waits(steps, gate.waits_for_settings(settings or {}))
 
-    def test_android_e2e_waits_for_the_compile_heavy_steps_by_default(self):
-        self.assertEqual(self.waits(), {"android-e2e": ("rust-clippy", "rust-tests")})
+    def test_android_e2e_waits_for_the_steps_that_starve_emulators_by_default(self):
+        self.assertEqual(self.waits(), {"android-e2e": ("rust-clippy", "rust-tests", "playwright")})
 
     def test_android_e2e_does_not_wait_for_images_or_light_backend_steps(self):
         steps = gate.parse_steps(
@@ -1032,12 +1024,13 @@ class WaitsForTests(unittest.TestCase):
             "fuzz fuzz - selected -\n"
             "kani kani - always -\n"
             "images images - selected -\n"
+            "web-build web - selected -\n"
+            "playwright web web-build selected -\n"
+            "webkit-repeats web playwright selected -\n"
             "android-e2e mobile - selected -\n"
         )
-        self.assertEqual(
-            self.waits(steps=steps),
-            {"android-e2e": ("rust-clippy", "rust-tests", "fuzz", "kani")},
-        )
+        waited = ("rust-clippy", "rust-tests", "fuzz", "kani", "playwright", "webkit-repeats")
+        self.assertEqual(self.waits(steps=steps), {"android-e2e": waited})
 
     def test_android_boot_waits_like_android_e2e(self):
         steps = gate.parse_steps(
@@ -1101,8 +1094,9 @@ class WaitsForTests(unittest.TestCase):
         runner.record("mobile-unit", 5, "passed")
         runner.record("rust-clippy", 5, "passed")
         runner.record("images", 5, "failed with exit 1")
-        self.assertEqual(runner.budget.reserved, 0)
         runner.record("rust-tests", 5, "passed")
+        self.assertEqual(runner.budget.reserved, 0)
+        runner.record("playwright", 5, "failed with exit 1")
         self.assertEqual(runner.budget.reserved, 8)
 
 
@@ -1760,7 +1754,7 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("gate: [web] b waits for the host: load", result.stdout)
         self.assertRegex(
             result.stdout,
-            r"gate: \[web\] b starts after the \d+ s maximum admission wait although the host",
+            r"gate: \[web\] b starts after \d+ s, past the maximum admission wait, although the host",
         )
         self.assertNotIn("a waits for the host", result.stdout)
         self.assertNotIn("c waits for the host", result.stdout)
@@ -1796,6 +1790,27 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("quality.waits_for.b names unknown lanes or steps: nope", result.stderr)
         self.assertEqual(ran, [])
 
+    def test_settings_of_each_table_are_checked_before_a_step_runs(self):
+        cases = {
+            "[gate]\ncompiler-cache = 1\n": "gate.compiler-cache must be true or false",
+            "[gate.remote.nope]\nmemory-gib = 1\n": "gate.remote names unknown steps: nope",
+            '[quality.allow_empty]\nnope = "none yet"\n': "allow_empty names unknown steps: nope",
+        }
+        for settings, problem in cases.items():
+            with self.subTest(settings=settings):
+                result, ran, _, _ = self.run_gate(["a fast - always -"], [], settings_text=settings)
+                self.assertEqual((result.returncode, ran), (2, []))
+                self.assertIn(problem, result.stderr)
+
+    def test_a_shard_of_the_caller_does_not_narrow_the_steps(self):
+        _, ran, _, _ = self.run_gate(
+            ["a fast - always -"],
+            [],
+            script_body='echo "shard ${BAUKIT_GATE_SHARD:-none}" >> "$(dirname "$0")/ran"\n',
+            env={"BAUKIT_GATE_SHARD": "1/2"},
+        )
+        self.assertEqual(ran, ["ran a", "shard none", ""])
+
     def test_worker_caps_reach_every_step(self):
         body = 'echo "env $2 $E2E_WORKERS" >> "$(dirname "$0")/ran"\n'
         result, ran, _, _ = self.run_gate(
@@ -1807,6 +1822,44 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("env a 1", ran)
         self.assertIn("env b 1", ran)
+
+    def test_the_nextest_thread_setting_reaches_every_step(self):
+        result, ran, _, _ = self.run_gate(
+            ["a fast - always -"],
+            [],
+            settings_text="[gate]\nnextest-threads = 3\n",
+            script_body='echo "threads $NEXTEST_TEST_THREADS" >> "$(dirname "$0")/ran"\n',
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("threads 3", ran)
+        self.assertIn("gate: workers: nextest runs 3 tests at once", result.stdout)
+
+    def test_the_compiler_cache_reaches_every_step_and_the_flag_turns_it_off(self):
+        body = 'echo "wrapper <$RUSTC_WRAPPER> $CARGO_INCREMENTAL" >> "$(dirname "$0")/ran"\n'
+        with tempfile.TemporaryDirectory() as directory:
+            kache = Path(directory) / "kache"
+            kache.write_text("#!/bin/sh\necho 1.2.3\n")
+            kache.chmod(0o755)
+            for extra, seen, line in (
+                ([], f"wrapper <{kache}> 0", f"gate: cache: rustc wrapper {kache}, cache dir"),
+                (
+                    ["--no-compiler-cache"],
+                    "wrapper <> ",
+                    "gate: cache: rustc wrapper none (--no-compiler-cache)",
+                ),
+            ):
+                with self.subTest(extra=extra):
+                    result, ran, _, _ = self.run_gate(
+                        ["a fast - always -"],
+                        [],
+                        *extra,
+                        settings_text="[gate]\ncompiler-cache = true\n",
+                        script_body=body,
+                        env={"PATH": f"{directory}:/usr/bin:/bin"},
+                    )
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertIn(seen, ran)
+                    self.assertIn(line, result.stdout)
 
     def test_unknown_worker_cap_fails(self):
         result, ran, _, _ = self.run_gate(

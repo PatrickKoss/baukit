@@ -118,6 +118,17 @@ class CiGateTests(unittest.TestCase):
         text = (ROOT / "deploy/platform/validate.sh").read_text()
         self.assertIn('unittest discover -s "$platform_dir/e2e"', text)
 
+    def test_steps_that_run_cargo_tests_count_the_tests_cargo_selects(self):
+        bodies = {
+            name: step_body(name)
+            for name in re.findall(r"^step_(\w+)\(\) \{$", GATE_SCRIPT.read_text(), re.M)
+        }
+        runners = {name: body for name, body in bodies.items() if "cargo test " in body}
+        self.assertTrue(runners)
+        for name, body in runners.items():
+            with self.subTest(step=name):
+                self.assertIn("count cargo-tests ", body)
+
     def test_every_step_function_exists_for_each_listed_step(self):
         functions = set(re.findall(r"^step_(\w+)\(\)", GATE_SCRIPT.read_text(), re.MULTILINE))
         for step in listed_steps():
@@ -184,7 +195,7 @@ class CiGateTests(unittest.TestCase):
         order = [step.name for step in listed_steps() if step.lane == "ts"]
         self.assertLess(order.index("fixture-ts-packages"), order.index("ts-check"))
         self.assertIn(
-            "step_fixture_ts_packages() { scripts/build-fixture-ts-packages.sh; }",
+            "step_fixture_ts_packages() {\n  scripts/build-fixture-ts-packages.sh\n",
             GATE_SCRIPT.read_text(),
         )
 
@@ -212,6 +223,7 @@ class CiGateTests(unittest.TestCase):
                 "affected-fixture",
                 "fixture-ts-packages",
                 "fixture-cli",
+                "keycloak-browser",
             },
         )
 
@@ -223,8 +235,8 @@ class CiGateTests(unittest.TestCase):
         self.assertEqual(cli_lane[0], "fixture-cli")
         text = GATE_SCRIPT.read_text()
         self.assertIn(
-            "step_fixture_cli() { cargo build --manifest-path cli/Cargo.toml --bin baukit "
-            "--target-dir cli/target; }",
+            "step_fixture_cli() {\n  cargo build --manifest-path cli/Cargo.toml --bin baukit "
+            "--target-dir cli/target\n",
             text,
         )
         run_fixture = re.search(
@@ -251,7 +263,7 @@ class CiGateTests(unittest.TestCase):
         self.assertIn("step_platform_e2e() {\n", text)
         self.assertIn(
             "--only chainsaw,flux,helm,k3d,kubectl,kustomize,tla2tools\n"
-            "  ./deploy/platform/e2e/run.sh\n}",
+            "  ./deploy/platform/e2e/run.sh\n",
             text,
         )
 

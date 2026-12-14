@@ -12,6 +12,13 @@ FAKE_WRAPPER = """#!/bin/sh
 touch "$(dirname "$0")/{name}.used"
 exec "$@"
 """
+ROOT = GATE_SCRIPT.parents[1]
+GATE_HELPERS = (
+    "scripts/ci-gate.toml",
+    "templates/common/__strict__/scripts/gate_counts.py",
+    "templates/common/scripts/process_runner.py",
+    "templates/common/scripts/step_count.py",
+)
 GATE_VARIABLES = ("RUSTC_WRAPPER", "CARGO_TARGET_DIR", "CARGO_BUILD_RUSTC_WRAPPER")
 
 
@@ -23,6 +30,9 @@ class RustcWrapperTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
         (self.root / "scripts").mkdir()
         shutil.copy(GATE_SCRIPT, self.root / "scripts/ci-gate.sh")
+        for helper in GATE_HELPERS:
+            (self.root / helper).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / helper, self.root / helper)
         crate = self.root / "rust"
         (crate / "src").mkdir(parents=True)
         (crate / "Cargo.toml").write_text(

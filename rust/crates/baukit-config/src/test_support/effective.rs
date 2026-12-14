@@ -66,7 +66,11 @@ where
     let local_loader = loader(Environment::Local)?;
     let local = describe::<T>(&local_loader, None)?;
     let local_sections = empty_sections::<T>(&local_loader, &local, &sections);
-    let mut text = format!("# local\n{local_sections}");
+    let mut text = format!(
+        "# local\n\n## empty sections that change nothing\n\n{}\n{}",
+        local_sections.unchanged().join("\n"),
+        changed_text(local_sections.changed())
+    );
     for environment in DEPLOYED {
         let loader = loader(environment)?;
         let deployed = describe::<T>(&loader, None)?;
@@ -75,11 +79,13 @@ where
             changes(&local, &deployed).join("\n")
         ));
         let deployed_sections = empty_sections::<T>(&loader, &deployed, &sections);
-        if deployed_sections == local_sections {
-            text.push_str("\nEmpty sections change the same as in local.\n");
+        let different: Vec<_> = deployed_sections.not_in(&local_sections).collect();
+        text.push_str(if different.is_empty() {
+            "\nEmpty sections change the same as in local.\n"
         } else {
-            text.push_str(&deployed_sections);
-        }
+            "\nEmpty sections change the same as in local, except:\n"
+        });
+        text.push_str(&changed_text(different.into_iter()));
     }
     Ok(EffectiveConfig {
         settings: local.join("\n"),
@@ -87,29 +93,57 @@ where
     })
 }
 
-fn empty_sections<T>(loader: &ConfigLoader, without: &[String], sections: &[String]) -> String
+/// What a section header without any key changes, for each section.
+struct EmptySections(Vec<(String, Vec<String>)>);
+
+impl EmptySections {
+    fn unchanged(&self) -> Vec<String> {
+        self.0
+            .iter()
+            .filter(|(_, changes)| changes.is_empty())
+            .map(|(section, _)| format!("[{section}]"))
+            .collect()
+    }
+
+    fn changed(&self) -> impl Iterator<Item = &(String, Vec<String>)> {
+        self.0.iter().filter(|(_, changes)| !changes.is_empty())
+    }
+
+    fn not_in(&self, other: &Self) -> impl Iterator<Item = &(String, Vec<String>)> {
+        self.0.iter().filter(|section| !other.0.contains(section))
+    }
+}
+
+fn changed_text<'a>(sections: impl Iterator<Item = &'a (String, Vec<String>)>) -> String {
+    sections
+        .map(|(section, changes)| {
+            let changes = if changes.is_empty() {
+                "changes nothing".to_owned()
+            } else {
+                changes.join("\n")
+            };
+            format!("\n## empty [{section}]\n\n{changes}\n")
+        })
+        .collect()
+}
+
+fn empty_sections<T>(
+    loader: &ConfigLoader,
+    without: &[String],
+    sections: &[String],
+) -> EmptySections
 where
     T: Default + Validate + Serialize + DeserializeOwned + fmt::Debug,
 {
-    let mut unchanged = Vec::new();
-    let mut changed = String::new();
-    for section in sections {
-        match describe::<T>(loader, Some(section)) {
-            Ok(with) if with == without => unchanged.push(format!("[{section}]")),
-            Ok(with) => changed.push_str(&format!(
-                "\n## empty [{section}]\n\n{}\n",
-                changes(without, &with).join("\n")
-            )),
-            Err(error) => {
-                changed.push_str(&format!(
-                    "\n## empty [{section}]\n\nfails to load: {error}\n"
-                ));
-            }
-        }
-    }
-    format!(
-        "\n## empty sections that change nothing\n\n{}\n{changed}",
-        unchanged.join("\n")
+    let changes_of = |section: &String| match describe::<T>(loader, Some(section)) {
+        Ok(with) => changes(without, &with),
+        Err(error) => vec![format!("fails to load: {error}")],
+    };
+    EmptySections(
+        sections
+            .iter()
+            .map(|section| (section.clone(), changes_of(section)))
+            .collect(),
     )
 }
 
@@ -122,6 +156,7 @@ where
     });
     let (config, problems) = isolated::<T>(loader, file, [])?.inspect::<T>()?;
     let mut lines = settings_lines(&config);
+    lines.retain(|line| !line.starts_with("unknown_keys"));
     lines.extend(
         problems
             .iter()

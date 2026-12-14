@@ -2,6 +2,40 @@
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-14
+
+- `baukit check template-files` tells you to move a change of a skill into a skill of your own. It named `scripts/quality-gate.local.sh` for every file.
+- `baukit check` has the new rule `test-programs`. It prints a note, and does not fail, for a crate with more than ten integration test programs.
+- `baukit check model-traces` finds a trace test that is a module of `tests/main.rs`.
+- New backends link their integration tests into one program, set how much debug info each profile keeps, and run cargo through `scripts/rust-builder.sh` with the pinned Rust version. See `docs/migrations/rust-builds.md`.
+- The manifest knows `[gate.remote.STEP]`, the gate steps that may run on another host. See `docs/migrations/gate-remote-steps.md`.
+- `baukit doctor` reports a `[gate] compiler-cache` that is no boolean and a `[gate] nextest-threads` below 1.
+- New products use Rust 1.100.1.
+- `baukit check model-traces` accepts TypeScript emission points outside `*.test.ts` files, for test kits. A test of the same package still has to create the `TraceRun`.
+- New `baukit models verify` runs the paired tests that `models/verify.toml` declares and fails when an event of a trace spec has no emission point, a test writes no trace line, or TLC rejects a trace. `--mutants` plants the bug each test declares and fails when its traces still pass. See `docs/migrations/model-traces-step.md`.
+- The gate of new products no longer keys its cached passes on the installed Playwright browsers, so a browser installation does not make every step run again. `playwright-browsers` is no default probe name anymore.
+- `baukit generate release-age-excludes` prints the version of the CLI. Before, it printed the version the product still pinned, so a run before the bump gave entries for the old release.
+- The auth template adds `0026_identity_erasure_job_trigger.sql`, so new platform products get `backend/migrations/0027_platform.sql`. Existing products keep the path recorded in `baukit.toml`.
+- The new rule `rust-egress-error-catch-all` fails `baukit check patterns` when a `_` arm on `EgressError` hides an open circuit breaker. See `docs/migrations/egress-error-arms.md`.
+- The PostgreSQL tests of new backends run with the app clock behind and ahead of the database clock, through `baukit_test::check_clock_skew`.
+- `baukit release check` asks the registry for every digest the GitOps overlays pin. It fails when one is missing, when a product image was built with another Baukit version than the `baukit-app` chart of its overlay, and when the registry cannot be reached. `--between-releases` prints the last two instead.
+- Breaking: `baukit generate dockerfile` writes the label `dev.baukit.version` into every image that runs, so `baukit generate dockerfile --check` fails until you generate the files again. See `docs/migrations/release-check-and-image-start.md`.
+- The default `[quality.affected]` table no longer selects `images` for `backend/crates/**` and `backend/Cargo.toml`. The `images` step of new products runs always and looks at the changed files itself.
+- `baukit new` renders every agent skill that fits the product's capabilities into `.claude/skills` and `.agents/skills`, and `baukit check template-files` owns them. See `docs/migrations/product-skills-and-docs-check.md`.
+- Breaking: `baukit check agent-docs` fails when `CLAUDE.md` names a skill that `.claude/skills` or `.agents/skills` lacks, and on a link that leaves the repository.
+- Breaking: `baukit check docs` finds trackers by folder, name and content. A plan needs an issue link and an end date at most 60 days away, and code may not read it. Docs longer than `[docs] max-lines`, home directory paths, other baukit versions and owner TODOs in the threat model of a live product fail too.
+- `docs_policy = "enforce"` under `[quality]` in `baukit.toml` adds the `docs` rule to the product's gate. New products have it.
+- New products stop outside local without the address of PostgreSQL, and with sign-in of Redis, or when it points at localhost. Every binary takes `--check-config`, and the new gate step `deploy-config` runs it for each process of each overlay. `baukit new` adds the step to `"deploy/**"` in `[quality.affected]`. See `docs/migrations/startup-configuration-checks.md`.
+- New products with sign-in list `backing/redis-dedicated` in both overlays. Before, a product without a web app, and production with Clerk or WorkOS, rendered an API without a Redis URL.
+- The overlays of new Clerk and WorkOS products set `AUTH__ISSUER`, `AUTH__JWKS_URI` and `AUTH__CLIENT_ID` in `config.overrides` instead of `api.env`. Before, the migration Job and the worker got no issuer and stopped at startup.
+- `baukit check maintenance` fails when a migration creates a table whose rows expire and no code purges it. `[maintenance.unpurged-tables]` in `baukit-check.toml` keeps a table, with a reason. See `docs/migrations/maintenance-purges.md`.
+- Breaking: `baukit check security` requires a call of `assert_subject_erased` in a product with sign-in.
+- Breaking: new backends purge every expiring table in one daily run, in the worker or through the `purge` binary and the chart's `maintenance` CronJob. `purge` replaces `platform-purge`.
+- `[quality.allow_empty]` in `baukit.toml` names the gate steps that may check nothing, each with a reason. New strict products get the entries of their empty steps, and `baukit doctor` reports a name that is no gate step.
+- `baukit doctor` expects the gate scripts `gate_counts.py`, `step_count.py` and `test-inventory.py` with their tests.
+- Breaking: `baukit policy check` and the `policy` rule fail for a CNPG Cluster without a running ScheduledBackup and for a PersistentVolumeClaim, a StatefulSet with claim templates or a bucket that names no backup CronJob. The annotations `baukit.dev/backup: none` and `baukit.dev/backup-reason` opt an object or a whole overlay out. See `docs/migrations/backup-check.md`.
+- `baukit policy check` accepts a Service that selects the pods of a CNPG Cluster in the same render. Before, every overlay with the template's `backing/postgres-dedicated` failed `bundle-service-selector` on its metrics Service.
+
 ## [0.45.0] - 2026-12-13
 
 - Generated mobile products check the Mac in `make qa-ios-setup`, boot the Simulator with Xcode 27, and fail `make e2e-ios` when the app crashed or a flow failed.

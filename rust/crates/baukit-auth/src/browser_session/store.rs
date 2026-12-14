@@ -1,9 +1,10 @@
 use std::fmt;
 
+use baukit_core::maintenance::{PURGE_BATCH, PurgeBatch, Purges, cutoff};
 use baukit_credential_vault::managed::{
     KeyRingStore, ManagedKeys, PostgresKeyRingStore, RingName, RowWriteError,
 };
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use sqlx::{Acquire as _, PgExecutor, PgPool, Postgres, Transaction};
 use uuid::Uuid;
@@ -12,6 +13,9 @@ use super::crypto::SealedTokens;
 
 /// The foreign key of the sealed tokens to their data key.
 const FOREIGN_KEY: &str = "baukit_auth_browser_sessions_data_key";
+
+/// How long an ended session family still detects the reuse of its cookies.
+const ENDED_SESSION_RETENTION: SignedDuration = SignedDuration::from_hours(24);
 
 /// One row of `baukit_auth_browser_sessions`.
 /// Debug output redacts the secret hash and the sealed tokens.
@@ -81,6 +85,14 @@ impl<S: SessionStore + ?Sized> SessionStore for std::sync::Arc<S> {
     }
 }
 
+impl SessionRow {
+    /// Whether a refresh with this row's cookie got an access token. `mark_presented` moves
+    /// `last_used_at` past `created_at`, and nothing else does.
+    pub(crate) fn was_presented(&self) -> bool {
+        self.last_used_at != self.created_at
+    }
+}
+
 /// One open session-store transaction. Dropping it without `commit` rolls back.
 pub trait SessionTransaction: Send {
     /// Loads a row and holds its lock until commit or drop.
@@ -98,6 +110,12 @@ pub trait SessionTransaction: Send {
         &mut self,
         id: Uuid,
         successor: Uuid,
+    ) -> impl Future<Output = Result<(), sqlx::Error>> + Send;
+    /// Records that a refresh with a row's cookie gets an access token, also when the clock
+    /// still reads the instant that created the row.
+    fn mark_presented(
+        &mut self,
+        id: Uuid,
         now: Timestamp,
     ) -> impl Future<Output = Result<(), sqlx::Error>> + Send;
     /// Revokes every live row of a family and drops their tokens.
@@ -275,15 +293,10 @@ impl SessionTransaction for PostgresSessionTransaction {
         savepoint.commit().await.map_err(refused)
     }
 
-    async fn mark_rotated(
-        &mut self,
-        id: Uuid,
-        successor: Uuid,
-        now: Timestamp,
-    ) -> Result<(), sqlx::Error> {
+    async fn mark_rotated(&mut self, id: Uuid, successor: Uuid) -> Result<(), sqlx::Error> {
         sqlx::query(
             "UPDATE baukit_auth_browser_sessions
-                 SET rotated_to = $2, last_used_at = $3,
+                 SET rotated_to = $2,
                      ring = NULL, key_version = NULL, record_id = NULL,
                      refresh_token = NULL, id_token = NULL,
                      grace_access_token = NULL, grace_expires_at = NULL, grace_until = NULL
@@ -291,6 +304,18 @@ impl SessionTransaction for PostgresSessionTransaction {
         )
         .bind(id)
         .bind(successor)
+        .execute(&mut *self.transaction)
+        .await?;
+        Ok(())
+    }
+
+    async fn mark_presented(&mut self, id: Uuid, now: Timestamp) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE baukit_auth_browser_sessions
+                 SET last_used_at = GREATEST($2, created_at + INTERVAL '1 microsecond')
+                 WHERE id = $1",
+        )
+        .bind(id)
         .bind(now.to_sqlx())
         .execute(&mut *self.transaction)
         .await?;
@@ -374,6 +399,19 @@ where
     .await?
     .rows_affected();
     Ok(deleted)
+}
+
+pub(crate) fn purges(pool: &PgPool) -> Purges {
+    let pool = pool.clone();
+    Purges::new().with("baukit_auth_browser_sessions", move |now| {
+        let pool = pool.clone();
+        async move {
+            let before = cutoff(now, ENDED_SESSION_RETENTION);
+            purge_browser_sessions(&pool, before, PURGE_BATCH)
+                .await
+                .map(|deleted| PurgeBatch::of(deleted, PURGE_BATCH))
+        }
+    })
 }
 
 /// Deletes every browser session of one subject.

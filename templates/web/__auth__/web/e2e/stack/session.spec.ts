@@ -84,7 +84,8 @@ test('signing out in one tab signs out the other', async ({ context, page }) => 
   await second.goto('/');
   await expect(signedIn(second, user)).toBeVisible();
 
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.getByRole('button', { name: 'Profile' }).click();
+  await page.getByRole('menuitem', { name: 'Sign out' }).click();
 
   await expect(signInButton(second)).toBeVisible();
   await expect(signedIn(second, user)).toHaveCount(0);

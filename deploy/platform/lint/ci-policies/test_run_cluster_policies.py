@@ -109,6 +109,24 @@ def policies_with(name: str, actions: str) -> str:
     return "\n---\n".join(documents)
 
 
+class BundleScopeTest(unittest.TestCase):
+    CLAIM = {"kind": "PersistentVolumeClaim", "metadata": {"name": "data"}}
+
+    def policies(self, name: str, *objects: dict) -> Path | None:
+        return rcl.bundle_policies(rcl.Universe(name, list(objects)))
+
+    def test_bases_and_overlays_with_storage_run_the_backup_check(self) -> None:
+        for name in ("base-posthog", "overlay-local"):
+            self.assertEqual(self.policies(name, self.CLAIM), rcl.bundle_checks.BACKUP_POLICY, name)
+
+    def test_storage_free_bases_and_charts_run_no_bundle_check(self) -> None:
+        self.assertIsNone(self.policies("base-traefik", {"kind": "Deployment"}))
+        self.assertIsNone(self.policies("chart-loki", self.CLAIM))
+
+    def test_app_profiles_run_every_bundle_check(self) -> None:
+        self.assertEqual(self.policies("app-default"), rcl.bundle_checks.BUNDLE_POLICIES)
+
+
 class PolicyModeTest(unittest.TestCase):
     def test_deny_and_enforce_block_admission(self) -> None:
         self.assertEqual(rcl.policy_mode(policy("p", ["Deny"])), "Deny")

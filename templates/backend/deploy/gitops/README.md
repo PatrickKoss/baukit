@@ -91,7 +91,7 @@ The realm needs the public client `{{ context.app_name }}-web` with:
 - the protocol mappers of the same client in `keycloak/realm.json`, which add the claims the API reads.
 
 To test against a real {{ "Clerk" if context.auth_clerk else "WorkOS" }} account instead, remove `LOCAL_OIDC_ISSUER`, `browserSession` and
-`AUTH__JWKS_URI` from `testing/environment.yaml` and copy the `AUTH__*`, `web.runtime` and
+`AUTH__JWKS_URI` from `testing/environment.yaml` and copy the `web.runtime` and
 `config.overrides` entries of `production/environment.yaml` with the testing hosts and keys.
 
 In production the overlay sets {% else %}Each overlay sets {% endif %}`HTTP__CORS_ALLOWED_ORIGINS` in `config.overrides` to its web origin, a JSON array such as
@@ -101,14 +101,20 @@ header and the API sets no cookie{% else %}The API sets no cookie{% endif %}, so
 In the production Clerk instance, allow `https://{{ context.app_name }}-web.{{ context.gitops.domain }}/` as a redirect URL for
 hosted sign-in. The API accepts only tokens whose `azp` is in `AUTH__AUTHORIZED_PARTIES`. That is the
 web origin in production and the realm client `{{ context.app_name }}-web` in testing. Add your native app's
-authorized parties there if it calls the API. Set the `REPLACE_ME` in `{{ context.app_env }}__AUTH__ISSUER` to the
+authorized parties there if it calls the API. Set the `REPLACE_ME` in `config.overrides.AUTH__ISSUER` to the
 Frontend API URL of the production Clerk instance. The API refuses to start with the placeholder.
-{% elif context.auth_workos %}
+{% if context.mcp %}
+Set the `REPLACE_ME` in `mcp.issuer` to the same URL. `config.overrides.MCP__REQUIRED_SCOPES` lists the scopes
+every MCP token must carry. To accept only one OAuth client, set `MCP__OAUTH_CLIENT_ID` there instead.
+{% endif %}{% elif context.auth_workos %}
 In the production AuthKit environment, add `https://{{ context.app_name }}-web.{{ context.gitops.domain }}/` as a redirect URI and
 the web origin without the trailing slash to the CORS origins. Set the `REPLACE_ME` in
-`{{ context.app_env }}__AUTH__ISSUER` to the production AuthKit issuer, `https://api.workos.com/` unless it has a
-custom one, and in `{{ context.app_env }}__AUTH__CLIENT_ID` to the same client ID as `WORKOS_CLIENT_ID`.
-{% endif %}{% endif %}{% endif %}
+`config.overrides.AUTH__ISSUER` to the production AuthKit issuer, `https://api.workos.com/` unless it has a
+custom one, and in `config.overrides.AUTH__CLIENT_ID` to the same client ID as `WORKOS_CLIENT_ID`.
+{% if context.mcp %}
+Set the `REPLACE_ME` in `mcp.issuer` to the OAuth issuer of the AuthKit domain, such as
+`https://example.authkit.app`.
+{% endif %}{% endif %}{% endif %}{% endif %}
 {% if context.auth_enabled %}## Root key
 
 Secret `{{ context.app_name }}-data-keys`, the second document of `runtime-secret.enc.yaml`, holds the root key:
@@ -134,11 +140,12 @@ between modes is that one entry plus a data migration.
 |---|---|---|---|
 | Postgres | shared (default) | none | `{{ context.app_env }}__DATABASE__URL` in `{{ context.app_name }}-runtime`, a database and role on the platform cluster `postgres/postgres-cluster` |
 | Postgres | dedicated | `backing/postgres-dedicated` | key `uri` of the CNPG Secret `{{ context.app_name }}-postgres-app` |
-| Redis | off (default{% if context.web and context.auth_enabled %} without browser sessions{% endif %}) | none | not set |
+| Redis | off{% if not context.auth_enabled %} (default){% endif %} | none | not set |
 | Redis | shared | `backing/redis-shared` | `{{ context.app_env }}__RATE_LIMIT__REDIS_URL` in Secret `{{ context.app_name }}-redis` |
-| Redis | dedicated{% if context.web and context.auth_enabled %} (default {{ "here" if context.auth_oidc else "in testing" }}){% endif %} | `backing/redis-dedicated` | the chart, pointing at its own Redis |
+| Redis | dedicated{% if context.auth_enabled %} (default){% endif %} | `backing/redis-dedicated` | the chart, pointing at its own Redis |
 
-With Redis on, the API keeps its keys under `{{ context.app_env }}__RATE_LIMIT__REDIS_KEY_NAMESPACE`,
+{% if context.auth_enabled %}The API needs Redis for its shared rate-limit store and does not start in a cluster without a Redis URL.
+{% endif %}With Redis on, the API keeps its keys under `{{ context.app_env }}__RATE_LIMIT__REDIS_KEY_NAMESPACE`,
 `{{ context.app_name }}-testing:` or `{{ context.app_name }}-production:`.
 {% if context.worker %}The worker gets Redis only when the HelmRelease sets `worker.redis.enabled: true`.
 It then gets the same URL, key namespace and network path as the API.
@@ -219,6 +226,17 @@ sops --config deploy/gitops/.sops.yaml --encrypt --in-place deploy/gitops/testin
 metadata. `scripts/promote.sh` also refuses while the production overlay, or a backing component its
 `kustomization.yaml` lists, still holds `REPLACE_ME`. It names each file, line and key. Replace the
 placeholders in a secret before you encrypt it, because the check cannot read encrypted values.
+
+## Check the pinned images
+
+`scripts/release.sh` and `scripts/promote.sh` run `scripts/check-release.sh` before they commit the
+pins. It fails when the registry lacks a pinned digest, when a product image was built with another
+Baukit version than the chart of the overlay, and when it cannot reach the registry. The scripts then
+restore the old pins. Run it by hand with:
+
+```sh
+scripts/check-release.sh --overlay testing
+```
 {% if context.platform %}
 ## Canary releases
 

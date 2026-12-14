@@ -107,3 +107,17 @@ spec:
           restartPolicy: Never
           containers:
             - {name: task, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: in-deletion
+  namespace: shop
+  deletionTimestamp: "2026-01-01T00:00:00Z"
+  finalizers: [example.com/cleanup]
+spec:
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - {name: task, image: ghcr.io/example/shop:1.0.0}

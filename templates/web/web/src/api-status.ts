@@ -8,15 +8,12 @@ import {
 } from './api-availability';
 import { germanCatalog } from './localization/de';
 import { englishCatalog } from './localization/en';
+import { catalogLanguage, currentLocale } from './localization/language';
 
 type StatusCopy = typeof englishCatalog.status | typeof germanCatalog.status;
 
-function currentLocale(): string {
-  return navigator.language;
-}
-
 export function statusCopy(locale: string = currentLocale()): StatusCopy {
-  return locale.toLowerCase().split('-')[0] === 'de' ? germanCatalog.status : englishCatalog.status;
+  return catalogLanguage(locale) === 'de' ? germanCatalog.status : englishCatalog.status;
 }
 
 /** Text of the root error boundary. */

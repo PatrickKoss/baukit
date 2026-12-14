@@ -225,7 +225,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "baukit-audit"
-version = "0.45.0"
+version = "0.46.0"
 dependencies = [
  "baukit-core",
  "jiff",
@@ -238,7 +238,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-auth"
-version = "0.45.0"
+version = "0.46.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -267,12 +267,13 @@ dependencies = [
 
 [[package]]
 name = "baukit-config"
-version = "0.45.0"
+version = "0.46.0"
 dependencies = [
  "baukit-core",
  "config",
  "dotenvy",
  "serde",
+ "serde_ignored",
  "serde_json",
  "thiserror",
  "url",
@@ -281,7 +282,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-core"
-version = "0.45.0"
+version = "0.46.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -296,7 +297,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-egress"
-version = "0.45.0"
+version = "0.46.0"
 dependencies = [
  "axum",
  "baukit-core",
@@ -314,7 +315,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-http"
-version = "0.45.0"
+version = "0.46.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -341,7 +342,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-openapi"
-version = "0.45.0"
+version = "0.46.0"
 dependencies = [
  "http",
  "serde",
@@ -352,7 +353,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-ratelimit"
-version = "0.45.0"
+version = "0.46.0"
 dependencies = [
  "axum",
  "baukit-auth",
@@ -372,7 +373,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-resilience"
-version = "0.45.0"
+version = "0.46.0"
 dependencies = [
  "baukit-core",
  "jiff",
@@ -381,8 +382,9 @@ dependencies = [
 
 [[package]]
 name = "baukit-sync"
-version = "0.45.0"
+version = "0.46.0"
 dependencies = [
+ "baukit-core",
  "baukit-trace",
  "jiff",
  "jiff-sqlx",
@@ -396,7 +398,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-telemetry"
-version = "0.45.0"
+version = "0.46.0"
 dependencies = [
  "baukit-core",
  "jiff",
@@ -417,7 +419,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-trace"
-version = "0.45.0"
+version = "0.46.0"
 dependencies = [
  "metrics",
  "thiserror",
@@ -2721,6 +2723,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_ignored"
+version = "0.1.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "115dffd5f3853e06e746965a20dcbae6ee747ae30b543d91b0e089668bb07798"
+dependencies = [
+ "serde",
+ "serde_core",
+]
+
+[[package]]
 name = "serde_json"
 version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3695,9 +3707,9 @@ checksum = "dd4bce6a5fe5fb9bfca2949a689a7b92e80d35f50e2ba3e9ba87dfb63f2337e1"
 
 [[package]]
 name = "verus_builtin_macros"
-version = "0.0.0-2026-11-22-0344"
+version = "0.0.0-2026-12-06-0432"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1aa86fd414dfa7694a49811c7b907a7500d129d2a5b4c3a6c0671af0defec2a0"
+checksum = "1b7ef02e15f48b4bbf69d20e5dfff51136d2dcab796246232ba033e38313e2c0"
 dependencies = [
  "convert_case 0.4.0",
  "proc-macro2",
@@ -3710,9 +3722,9 @@ dependencies = [
 
 [[package]]
 name = "verus_prettyplease"
-version = "0.0.0-2026-11-01-0251"
+version = "0.0.0-2026-12-06-0432"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b2cf0618d8d5ed0cde78122effaf56f5be0a0d0e0f9066735fa9f17d6ba6a4a"
+checksum = "7ceb3db079d913a9a224747286dffe254c6dcc0f23ec276270d936da83a7d934"
 dependencies = [
  "proc-macro2",
  "verus_syn",
@@ -3720,9 +3732,9 @@ dependencies = [
 
 [[package]]
 name = "verus_state_machines_macros"
-version = "0.0.0-2026-11-22-0344"
+version = "0.0.0-2026-12-06-0432"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eed47dcce51e4881a43825d2fab07089bf90a3df53ec887be86171a0114abb61"
+checksum = "fe4fb0a126d078e7c01dc674bff98d279d1e2215dec851d9c37f485324018449"
 dependencies = [
  "indexmap",
  "proc-macro2",
@@ -3732,9 +3744,9 @@ dependencies = [
 
 [[package]]
 name = "verus_syn"
-version = "0.0.0-2026-11-01-0251"
+version = "0.0.0-2026-12-06-0432"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "461620a5ec0fb547ba398e42fb25a017bd8764798a32099eed73c77dd979ac39"
+checksum = "46a4d2e73c507144124d1976f2371c49d5945c7a3172e7ce7c993a05c26d888e"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3743,9 +3755,9 @@ dependencies = [
 
 [[package]]
 name = "vstd"
-version = "0.0.0-2026-11-22-0344"
+version = "0.0.0-2026-12-06-0432"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "66760ffdbcefb8a21dd2fb99d72c4bad27b4bd3217bcab50f36dc9f6b7dbe330"
+checksum = "0cf92f9ef2160524aa16566d7c36ab966ff9fb4fa4b4f47019842adbbfc13d15"
 dependencies = [
  "verus_builtin",
  "verus_builtin_macros",

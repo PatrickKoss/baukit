@@ -19,31 +19,15 @@ spec:
     canary:
       analysis:
         stepWeights: [25, 50]
-{% endif %}{% if context.auth_enabled %}    api:
+{% endif %}{% if context.auth_oidc %}    api:
       env:
-{% if context.auth_oidc %}        - name: {{ context.app_env }}__AUTH__ISSUER
-          value: {{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}
-{% elif context.web %}        # The API and the web app trust the lab realm here instead of {{ "Clerk" if context.auth_clerk else "WorkOS" }} (README.md).
         - name: {{ context.app_env }}__AUTH__ISSUER
           value: {{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}
-        - name: {{ context.app_env }}__AUTH__JWKS_URI
-          value: {{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}/protocol/openid-connect/certs
-{% if context.auth_workos %}        - name: {{ context.app_env }}__AUTH__CLIENT_ID
-          value: client_{{ context.app_crate }}_local
-{% endif %}{% elif context.auth_clerk %}        # Placeholder: the Frontend API URL of the testing Clerk instance. The API refuses REPLACE_ME.
-        - name: {{ context.app_env }}__AUTH__ISSUER
-          value: REPLACE_ME
-{% else %}        # Placeholders: the testing AuthKit issuer, https://api.workos.com/ unless it has a custom one,
-        # and its client_ ID, which equals WORKOS_CLIENT_ID. The API refuses a REPLACE_ME issuer.
-        - name: {{ context.app_env }}__AUTH__ISSUER
-          value: REPLACE_ME
-        - name: {{ context.app_env }}__AUTH__CLIENT_ID
-          value: REPLACE_ME
-{% endif %}{% if context.auth_oidc %}        - name: {{ context.app_env }}__AUTH__AUDIENCE
+        - name: {{ context.app_env }}__AUTH__AUDIENCE
           value: {{ context.app_name }}-testing
 {% if context.web %}        - name: {{ context.app_env }}__AUTH__BROWSER_SESSION__CLIENT_ID
           value: {{ context.app_name }}-testing
-{% endif %}{% endif %}{% endif %}{% if context.web %}    web:
+{% endif %}{% endif %}{% if context.web %}    web:
       runtime:
         API_URL: https://{{ context.app_name }}-testing.{{ context.gitops.domain }}
 {% if context.auth_oidc %}        OIDC_ISSUER: {{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}
@@ -56,14 +40,37 @@ spec:
       redirectUris: [https://{{ context.app_name }}-web-testing.{{ context.gitops.domain }}/]
       postLogoutRedirectUri: https://{{ context.app_name }}-web-testing.{{ context.gitops.domain }}/
       publicApiOrigin: https://{{ context.app_name }}-testing.{{ context.gitops.domain }}
-{% if context.auth_clerk %}    config:
+{% if context.auth_clerk or context.auth_workos %}    config:
       overrides:
-        AUTH__AUTHORIZED_PARTIES: '["{{ context.app_name }}-web"]'
-{% endif %}{% else %}    config:
+        # Every process trusts the lab realm here instead of {{ "Clerk" if context.auth_clerk else "WorkOS" }} (README.md).
+        AUTH__ISSUER: {{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}
+        AUTH__JWKS_URI: {{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}/protocol/openid-connect/certs
+{% if context.auth_workos %}        AUTH__CLIENT_ID: client_{{ context.app_crate }}_local
+{% else %}        AUTH__AUTHORIZED_PARTIES: '["{{ context.app_name }}-web"]'
+{% if context.mcp %}        # The API refuses Clerk MCP without this or MCP__OAUTH_CLIENT_ID. Prefix the scope when products share the instance.
+        MCP__REQUIRED_SCOPES: '["items:read"]'
+{% endif %}{% endif %}{% endif %}{% else %}    config:
       overrides:
         HTTP__CORS_ALLOWED_ORIGINS: '["https://{{ context.app_name }}-web-testing.{{ context.gitops.domain }}"]'
-{% endif %}{% endif %}{% if context.mcp %}    mcp:
+{% endif %}{% elif context.auth_clerk %}    config:
+      overrides:
+        # Placeholder: the Frontend API URL of the testing Clerk instance. The API refuses REPLACE_ME.
+        AUTH__ISSUER: REPLACE_ME
+{% if context.mcp %}        # The API refuses Clerk MCP without this or MCP__OAUTH_CLIENT_ID. Prefix the scope when products share the instance.
+        MCP__REQUIRED_SCOPES: '["items:read"]'
+{% endif %}{% elif context.auth_workos %}    config:
+      overrides:
+        # Placeholders: the testing AuthKit issuer, https://api.workos.com/ unless it has a custom one,
+        # and its client_ ID, which equals WORKOS_CLIENT_ID. The API refuses a REPLACE_ME issuer.
+        AUTH__ISSUER: REPLACE_ME
+        AUTH__CLIENT_ID: REPLACE_ME
+{% endif %}{% if context.mcp %}    mcp:
       resourceUrl: https://{{ context.app_name }}-testing.{{ context.gitops.domain }}/mcp
-      issuer: {{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}
-      allowedHosts: [{{ context.app_name }}-testing.{{ context.gitops.domain }}]
+{% if (context.auth_clerk or context.auth_workos) and not context.web %}{% if context.auth_clerk %}      # Placeholder: the Frontend API URL of the testing Clerk instance.
+      issuer: REPLACE_ME
+{% else %}      # Placeholder: the OAuth issuer of the testing AuthKit domain, https://<name>.authkit.app.
+      issuer: REPLACE_ME
+{% endif %}{% else %}      issuer: {{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}
+{% if not context.auth_oidc %}      jwksUri: {{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}/protocol/openid-connect/certs
+{% endif %}{% endif %}      allowedHosts: [{{ context.app_name }}-testing.{{ context.gitops.domain }}]
 {% endif -%}

@@ -8,6 +8,7 @@ import {
 import type { NavigationItem, NavigationProfile } from '@baukit/navigation';
 import { englishCatalog } from './localization/en';
 import { germanCatalog } from './localization/de';
+import { useLanguage } from './localization/language';
 import { createRouteFocusController } from '@baukit/a11y-core/web';
 import type { AppRoute } from './routes';
 
@@ -21,6 +22,13 @@ const itemsIcon: NavigationIcon = ({ size }) => (
     <path d="M4 5h16M4 12h16M4 19h16" stroke="currentColor" strokeWidth="2" />
   </svg>
 );
+
+/** The address without the origin. Other pages than home differ only in the query. */
+function currentAddress(): string {
+  const { pathname, search, hash } = window.location;
+  return new URLSearchParams(search).has('page') ? pathname + search + hash : pathname + hash;
+}
+
 function navigationItems(copy: typeof englishCatalog.navigation | typeof germanCatalog.navigation) {
   const section: NavigationItem<AppRoute, NavigationIcon> = {
     id: 'workspace',
@@ -63,12 +71,9 @@ export function NavigationShell({
   readonly profile?: NavigationProfile<AppRoute>;
   readonly onLocationChange?: () => void;
 }): ReactElement {
-  const copy =
-    navigator.language.toLowerCase().split('-')[0] === 'de'
-      ? germanCatalog.navigation
-      : englishCatalog.navigation;
+  const copy = (useLanguage() === 'de' ? germanCatalog : englishCatalog).navigation;
   const { section, items } = navigationItems(copy);
-  const [pathname, setPathname] = useState(window.location.pathname + window.location.hash);
+  const [pathname, setPathname] = useState(currentAddress());
   const locationChanged = useRef(onLocationChange);
   useEffect(() => {
     locationChanged.current = onLocationChange;
@@ -78,7 +83,7 @@ export function NavigationShell({
     const controller = createRouteFocusController();
     routeFocus.current = controller;
     const update = () => {
-      setPathname(window.location.pathname + window.location.hash);
+      setPathname(currentAddress());
       locationChanged.current?.();
     };
     window.addEventListener('popstate', update);
@@ -105,7 +110,7 @@ export function NavigationShell({
   const navigate: Navigate<AppRoute> = (href, _event, options) => {
     if (options?.replace === true) window.history.replaceState(null, '', href);
     else window.history.pushState(null, '', href);
-    setPathname(window.location.pathname + window.location.hash);
+    setPathname(currentAddress());
     onLocationChange?.();
   };
   return (

@@ -4,6 +4,18 @@ All notable changes to `baukit-test` are documented here.
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-14
+
+- `PostgresAppRole::with_migration_grants_only` leaves out the fixture's grants on every table, so a test fails when a migration forgets a grant of the runtime role.
+- `check_same_key_race` and `assert_same_key_race` send one keyed request twice and let the second one commit
+  between the replay lookup and the write of the first. They fail when the write does not check the key
+  again. `SameKeyGate` holds the first request after its lookup.
+- `check_subject_erased` and `assert_subject_erased` run a product's erasure and then search every string, uuid, json and jsonb column of every table for the subject and the user ids. Tables that may keep them come from `data-inventory.toml`. A failure names the table, the column and the number of rows.
+- `check_clock_skew` runs a repository test with the app clock one minute behind the database clock and one
+  minute ahead of it. `SkewedClock` is the clock it hands to the test.
+- Breaking: `ReplaySetup::clock` is a `replay::ReplayClock`, which returns the readings a `baukit_core::capture::CapturedClock` recorded. It was a `SimClock` at the arrival time, so a response with a server timestamp never matched.
+- `check_credential_probe_conformance` counts an `egress.request` span that another test in the same process opened first. Under plain `cargo test` it could report that the adapter opened none.
+
 ## [0.45.0] - 2026-12-13
 
 ### Added

@@ -1,5 +1,6 @@
 use super::inbox_trace::pre_read_outcome;
 use super::*;
+use baukit_core::maintenance::{PURGE_BATCH, PurgeBatch, Purges, cutoff};
 use baukit_trace::{always, reachable};
 use jiff_sqlx::ToSqlx;
 use sqlx::{PgConnection, PgPool};
@@ -10,6 +11,26 @@ pub const PLATFORM_MIGRATION_SQL: &str = include_str!("../../migrations/004_plat
 const RECEIPT_HASH_SQL: &str = "SELECT body_hash FROM platform_inbound_receipts WHERE event_id=$1";
 const PURGE_SQL: &str = "DELETE FROM platform_inbound_receipts WHERE event_id IN (SELECT event_id FROM platform_inbound_receipts WHERE received_at < $1 ORDER BY received_at,event_id LIMIT $2 FOR UPDATE SKIP LOCKED)";
 const PURGE_RETURNING_SQL: &str = "DELETE FROM platform_inbound_receipts WHERE event_id IN (SELECT event_id FROM platform_inbound_receipts WHERE received_at < $1 ORDER BY received_at,event_id LIMIT $2 FOR UPDATE SKIP LOCKED) RETURNING event_id";
+
+/// The sender may redeliver an event for up to 30 days.
+const RECEIPT_RETENTION: jiff::SignedDuration = jiff::SignedDuration::from_hours(30 * 24);
+
+/// The purge of `platform_inbound_receipts` for the maintenance run.
+///
+/// It deletes receipts 30 days after they arrived.
+#[must_use]
+pub fn purges(pool: &PgPool) -> Purges {
+    let inbox = PostgresPlatformInbox::new(pool.clone());
+    Purges::new().with("platform_inbound_receipts", move |now| {
+        let inbox = inbox.clone();
+        async move {
+            inbox
+                .purge_received_before(cutoff(now, RECEIPT_RETENTION), PURGE_BATCH.get())
+                .await
+                .map(|deleted| PurgeBatch::of(deleted, PURGE_BATCH))
+        }
+    })
+}
 
 #[derive(Clone)]
 pub struct PostgresPlatformInbox {
@@ -34,6 +55,9 @@ impl PostgresPlatformInbox {
     }
     /// Purge a bounded batch. Keep receipts for at least 30 days before pruning.
     ///
+    /// The purge locks the rows with `FOR UPDATE`, so the database role needs SELECT, DELETE and
+    /// UPDATE on at least one column of `platform_inbound_receipts`.
+    ///
     /// # Errors
     ///
     /// `PlatformError::Invalid` when `batch` is 0. `Unavailable` when the database query fails.
@@ -53,7 +77,7 @@ impl PostgresPlatformInbox {
             .bind(i64::from(batch))
             .execute(&self.pool)
             .await
-            .map_err(storage)?
+            .map_err(|error| storage(&error))?
             .rows_affected())
     }
     /// The purge with one `Purge` line per deleted receipt, in its transaction.
@@ -62,20 +86,20 @@ impl PostgresPlatformInbox {
         cutoff: jiff::Timestamp,
         batch: u32,
     ) -> Result<u64, PlatformError> {
-        let mut tx = self.pool.begin().await.map_err(storage)?;
+        let mut tx = self.pool.begin().await.map_err(|error| storage(&error))?;
         let traced = self.trace.0.lock_exclusive(&mut tx).await;
         let purged: Vec<String> = sqlx::query_scalar(PURGE_RETURNING_SQL)
             .bind(cutoff.to_sqlx())
             .bind(i64::from(batch))
             .fetch_all(&mut *tx)
             .await
-            .map_err(storage)?;
+            .map_err(|error| storage(&error))?;
         if traced {
             for event_id in &purged {
                 self.trace.0.purged(&mut tx, event_id).await;
             }
         }
-        tx.commit().await.map_err(storage)?;
+        tx.commit().await.map_err(|error| storage(&error))?;
         u64::try_from(purged.len()).map_err(|_| PlatformError::Unavailable)
     }
 }
@@ -93,7 +117,7 @@ impl PlatformInbox for PostgresPlatformInbox {
         let previous = request
             .pre_read(&self.pool, RECEIPT_HASH_SQL, event_id, &body_hash)
             .await
-            .map_err(storage)?;
+            .map_err(|error| storage(&error))?;
         if let Some(previous) = previous {
             return receipt_outcome(&previous, &body_hash);
         }
@@ -103,23 +127,23 @@ impl PlatformInbox for PostgresPlatformInbox {
         } else {
             None
         };
-        let mut tx = self.pool.begin().await.map_err(storage)?;
+        let mut tx = self.pool.begin().await.map_err(|error| storage(&error))?;
         request.lock(&mut tx).await;
         let inserted = sqlx::query("INSERT INTO platform_inbound_receipts(event_id,body_hash) VALUES($1,$2) ON CONFLICT DO NOTHING")
             .bind(event_id).bind(body_hash.as_slice())
-            .execute(&mut *tx).await.map_err(storage)?.rows_affected();
+            .execute(&mut *tx).await.map_err(|error| storage(&error))?.rows_affected();
         if inserted == 0 {
             let previous: Vec<u8> = sqlx::query_scalar(RECEIPT_HASH_SQL)
                 .bind(event_id)
                 .fetch_one(&mut *tx)
                 .await
-                .map_err(storage)?;
+                .map_err(|error| storage(&error))?;
             let outcome = receipt_outcome(&previous, &body_hash);
             if request.active() {
                 request
                     .committing(&mut tx, pre_read_outcome(Some(&previous), &body_hash))
                     .await;
-                tx.commit().await.map_err(storage)?;
+                tx.commit().await.map_err(|error| storage(&error))?;
             }
             return outcome;
         }
@@ -130,7 +154,7 @@ impl PlatformInbox for PostgresPlatformInbox {
             handle_prepared(handler, prepared.as_ref(), event, &mut context).await?;
         }
         request.committing(&mut tx, "applied").await;
-        tx.commit().await.map_err(storage)?;
+        tx.commit().await.map_err(|error| storage(&error))?;
         Ok(ReceiptOutcome::Applied)
     }
 }
@@ -162,7 +186,7 @@ impl PostgresEntitlementCache {
             .bind(subject)
             .execute(connection)
             .await
-            .map_err(storage)?;
+            .map_err(|error| storage(&error))?;
         Ok(())
     }
     /// # Errors
@@ -179,7 +203,7 @@ impl PostgresEntitlementCache {
             .bind(&snapshot.subject).bind(&snapshot.product_id).bind(&snapshot.tier)
             .bind(sqlx::types::Json(&snapshot.features)).bind(i64::try_from(snapshot.revision).map_err(|_| PlatformError::Invalid)?)
             .bind(snapshot.valid_until).bind(snapshot.grace_until)
-            .execute(connection).await.map_err(storage)?;
+            .execute(connection).await.map_err(|error| storage(&error))?;
         Ok(())
     }
 }
@@ -214,7 +238,7 @@ impl EntitlementCache for PostgresEntitlementCache {
         now: i64,
     ) -> Result<Option<EntitlementSnapshot>, PlatformError> {
         let row: Option<SnapshotRow> = sqlx::query_as("SELECT subject,product_id,tier,features,revision,valid_until,grace_until FROM platform_entitlement_cache WHERE subject=$1 AND product_id=$2 AND valid_until>$3")
-            .bind(subject).bind(product_id).bind(now).fetch_optional(&self.pool).await.map_err(storage)?;
+            .bind(subject).bind(product_id).bind(now).fetch_optional(&self.pool).await.map_err(|error| storage(&error))?;
         row.map(SnapshotRow::into_snapshot).transpose()
     }
     async fn retained(
@@ -223,7 +247,7 @@ impl EntitlementCache for PostgresEntitlementCache {
         product_id: &str,
     ) -> Result<Option<EntitlementSnapshot>, PlatformError> {
         let row: Option<SnapshotRow> = sqlx::query_as("SELECT subject,product_id,tier,features,revision,valid_until,grace_until FROM platform_entitlement_cache WHERE subject=$1 AND product_id=$2")
-            .bind(subject).bind(product_id).fetch_optional(&self.pool).await.map_err(storage)?;
+            .bind(subject).bind(product_id).fetch_optional(&self.pool).await.map_err(|error| storage(&error))?;
         row.map(SnapshotRow::into_snapshot).transpose()
     }
     async fn revision(&self, subject: &str, product_id: &str) -> Result<u64, PlatformError> {
@@ -234,15 +258,15 @@ impl EntitlementCache for PostgresEntitlementCache {
         .bind(product_id)
         .fetch_optional(&self.pool)
         .await
-        .map_err(storage)?;
+        .map_err(|error| storage(&error))?;
         u64::try_from(revision.unwrap_or(0)).map_err(|_| PlatformError::Invalid)
     }
     async fn forget(&self, subject: &str) -> Result<(), PlatformError> {
-        let mut connection = self.pool.acquire().await.map_err(storage)?;
+        let mut connection = self.pool.acquire().await.map_err(|error| storage(&error))?;
         Self::forget_in_transaction(subject, &mut connection).await
     }
     async fn store(&self, snapshot: &EntitlementSnapshot) -> Result<(), PlatformError> {
-        let mut connection = self.pool.acquire().await.map_err(storage)?;
+        let mut connection = self.pool.acquire().await.map_err(|error| storage(&error))?;
         Self::store_in_transaction(snapshot, &mut connection).await
     }
     async fn store_in_context(
@@ -256,6 +280,10 @@ impl EntitlementCache for PostgresEntitlementCache {
         }
     }
 }
-fn storage(_: sqlx::Error) -> PlatformError {
+fn storage(error: &sqlx::Error) -> PlatformError {
+    tracing::warn!(
+        error = baukit_jobs::database_error_without_values(error),
+        "platform storage failed"
+    );
     PlatformError::Unavailable
 }

@@ -116,6 +116,26 @@ class KeyTests(unittest.TestCase):
         after = self.repository.keys()
         return {name for name in before if before[name] != after[name]}
 
+    def test_installing_a_browser_keeps_every_key(self):
+        with tempfile.TemporaryDirectory() as home:
+
+            def list_directories(command):
+                if "ls " not in command:
+                    return "0:1.0"
+                environment = {"HOME": home, "PATH": os.environ["PATH"]}
+                listing = subprocess.run(
+                    ["sh", "-c", command],
+                    capture_output=True,
+                    text=True,
+                    env=environment,
+                    check=False,
+                )
+                return f"{listing.returncode}:{listing.stdout}"
+
+            before = self.repository.keys(prober=list_directories)
+            (Path(home) / ".cache/ms-playwright/chromium-1").mkdir(parents=True)
+            self.assertEqual(before, self.repository.keys(prober=list_directories))
+
     def test_keys_are_stable(self):
         self.assertEqual(self.repository.keys(), self.repository.keys())
 
@@ -174,6 +194,22 @@ class KeyTests(unittest.TestCase):
         before = self.repository.keys()
         after = self.repository.keys(prober=lambda command: f"0:{command} 2.0")
         self.assertTrue(all(before[name] != after[name] for name in before))
+
+    def test_the_rustc_wrapper_keys_the_steps_that_probe_rust(self):
+        settings = {"quality": {"cache": {"step_probes": {"playwright": ["node"]}}}}
+        wrapper = Path(self.directory.name).parent / f"{Path(self.directory.name).name}-kache"
+        self.addCleanup(wrapper.unlink)
+
+        def keys_with(version):
+            wrapper.write_text(f"#!/bin/sh\necho {version}\n")
+            wrapper.chmod(0o755)
+            environment = {"RUSTC_WRAPPER": str(wrapper)}
+            return self.repository.keys(settings=settings, environment=environment)
+
+        plain, old, new = self.repository.keys(settings=settings), keys_with("1"), keys_with("2")
+        for before, after in ((plain, old), (old, new)):
+            changed = {name for name in before if before[name] != after[name]}
+            self.assertEqual(changed, {"rust-tests", "lint"})
 
     def test_a_missing_tool_is_part_of_the_key(self):
         before = self.repository.keys()
@@ -312,6 +348,18 @@ class SwitchTests(unittest.TestCase):
         off = {**environment, "BAUKIT_GATE_CACHE": "off"}
         self.assertIsNone(results.shared_history_file(off, git))
 
+    def test_ssh_and_https_addresses_name_the_same_repository(self):
+        for url in (
+            "https://code.example.invalid/owner/repo.git",
+            "https://user@code.example.invalid/owner/repo",
+            "ssh://git@Code.example.invalid:22/owner/repo.git",
+            "git@code.example.invalid:owner/repo.git",
+        ):
+            with self.subTest(url=url):
+                name = results.repository_name(url)
+                self.assertEqual(name, "code.example.invalid/owner/repo")
+        self.assertEqual(results.repository_name("/srv/repo.git"), "/srv/repo.git")
+
     def test_a_path_dependency_outside_the_repository(self):
         settings = {"dependencies": {"baukit": {"source": "path", "path": "../baukit/rust"}}}
         self.assert_off(
@@ -362,6 +410,18 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(cache.directory, self.cache.directory)
         self.assertIsNotNone(cache.lookup("lint"))
 
+    def test_a_pass_on_other_hosts_counts_with_their_tool_versions(self):
+        other = {name: "0:other 2.0" for name in results.probe_commands({})}
+        for host in ("builder", "twin"):
+            self.cache.add_host(host, ["rust-tests"], other, "")
+        self.cache.add_host("old", ["rust-tests"], {**other, "rustc": "0:old 1.0"}, "")
+        self.assertTrue(self.cache.store("rust-tests", 1, Path("log"), hosts=("builder", "twin")))
+        self.assertIn(" on builder, twin, ", self.cache.lookup("rust-tests").describe(self.now))
+        here = self.cache.entry_path("rust-tests", self.cache.keys["rust-tests"])
+        self.assertFalse(here.exists())
+        self.assertFalse(self.cache.store("rust-tests", 1, Path("log"), hosts=("builder", "old")))
+        self.assertIn("its hosts have different tool versions", self.cache.notes[-1])
+
     def test_a_tree_that_changed_during_the_run_is_not_stored(self):
         self.repository.write("backend/lib.rs", "edited")
         self.assertFalse(self.cache.store("rust-tests", 1, Path("log")))
@@ -375,7 +435,7 @@ class StoreTests(unittest.TestCase):
         self.assertFalse(self.cache.store("lint", 1, Path("log")))
 
     def test_a_corrupt_entry_is_a_miss(self):
-        path = self.cache.entry_path("lint")
+        path = self.cache.entry_path("lint", self.cache.keys["lint"])
         path.parent.mkdir(parents=True)
         path.write_text("{not json")
         self.assertIsNone(self.cache.lookup("lint"))
@@ -384,7 +444,7 @@ class StoreTests(unittest.TestCase):
         def write(seconds):
             for _ in range(20):
                 results.write_entry(
-                    self.cache.entry_path("lint"),
+                    self.cache.entry_path("lint", self.cache.keys["lint"]),
                     results.Entry("lint", self.cache.keys["lint"], "abc", 1.0, seconds, "log"),
                 )
 
@@ -393,7 +453,7 @@ class StoreTests(unittest.TestCase):
             thread.start()
         for thread in threads:
             thread.join()
-        data = json.loads(self.cache.entry_path("lint").read_text())
+        data = json.loads(self.cache.entry_path("lint", self.cache.keys["lint"]).read_text())
         self.assertIn(data["seconds"], range(8))
         self.assertEqual(list(self.cache.directory.glob(".*.tmp")), [])
 
@@ -593,6 +653,44 @@ class GateRunTests(unittest.TestCase):
         fourth, order = self.run_gate()
         self.assertEqual(order, ["install"])
         self.assertRegex(fourth.stdout, r"\[web\] build cached")
+
+    def test_a_cached_step_keeps_its_counts(self):
+        counter = f'{sys.executable} {SCRIPTS / "gate_counts.py"} "$@"'
+        counted = textwrap.dedent(f"""\
+            BAUKIT_GATE_COUNTS=$BAUKIT_GATE_LOG_DIR/counts/$2
+            export BAUKIT_GATE_COUNTS
+            mkdir -p "$BAUKIT_GATE_LOG_DIR/counts"
+            count() (
+              {counter}
+            )
+            case $2 in
+              install) count uncounted "installs packages" ;;
+              *) count checked 7 files; count skipped 2 "too large" ;;
+            esac
+            count finish "$2" settings.toml
+        """)
+        self.repository.write("steps.sh", self.script() + counted)
+        self.repository.commit()
+        first, _ = self.run_gate()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        self.assertRegex(first.stdout, r"unit passed in \d+ s; checked 7, skipped 2 \(7 files; ")
+        uncounted = "gate: steps that cannot count what they checked: install (installs packages)"
+        self.assertIn(uncounted, first.stdout)
+
+        second, order = self.run_gate()
+        self.assertEqual(order, [])
+        self.assertRegex(second.stdout, r"unit cached \(passed at .* ago; checked 7, skipped 2 ")
+        self.assertIn(uncounted, second.stdout)
+        timings = json.loads((self.repository.root / "logs/timings.json").read_text())
+        unit = next(step for step in timings["steps"] if step["name"] == "unit")
+        self.assertEqual((unit["counts"]["checked"], unit["counts"]["skipped"]), (7, 2))
+
+    def test_settings_cannot_allow_an_unknown_step_to_be_empty(self):
+        self.write_settings(backend='[quality.allow_empty]\nunti = "typo"\n')
+        self.repository.commit()
+        result, order = self.run_gate()
+        self.assertEqual((result.returncode, order), (2, []))
+        self.assertIn("quality.allow_empty names unknown steps: unti", result.stderr)
 
     def test_an_affected_pass_counts_for_the_next_full_run(self):
         self.write_settings(backend="")

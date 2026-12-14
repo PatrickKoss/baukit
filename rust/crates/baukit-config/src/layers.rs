@@ -9,10 +9,12 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use crate::{
     BaukitConfig, ConfigLoader, DatabaseConfig, Environment, HttpConfig, LoadError, OpsConfig,
     RateLimitConfig, STANDARD_KEYS, Secret, ShutdownConfig, StartupConfig, TelemetryConfig,
-    Validate, ValidationError, extend_validation, http, json_to_config_value,
+    Validate, ValidationError, backing_address, extend_validation, http, json_to_config_value,
     live_secret::{LiveSecret, handout, placeholder},
     product_defaults::ProductDefaults,
-    relaxation, validation_result,
+    relaxation,
+    unknown_keys::{self, UnknownKeys},
+    validation_result,
 };
 
 /// The configuration sources as startup read them.
@@ -29,6 +31,8 @@ pub(crate) struct Layers {
     prefix: String,
     files: BTreeMap<String, Secret<String>>,
     allowed_outside_local: BTreeMap<String, String>,
+    required: BTreeSet<String>,
+    read_elsewhere: BTreeMap<String, String>,
 }
 
 impl Layers {
@@ -82,6 +86,8 @@ impl Layers {
             prefix: loader.prefix.clone(),
             files,
             allowed_outside_local: loader.allowed_outside_local.clone(),
+            required: loader.required.clone(),
+            read_elsewhere: loader.read_elsewhere.clone(),
         })
     }
 
@@ -119,9 +125,8 @@ impl Layers {
         T: Default + Validate + DeserializeOwned,
     {
         let merged = self.merge(live.keys())?;
-        let relaxed = self.relaxed(&merged);
-        let loaded = handout(live, || from_merged::<T>(merged))?;
-        validation_result(problems(&loaded, relaxed))?;
+        let loaded = handout(live, || self.read_merged::<T>(&merged))?;
+        validation_result(self.problems(&loaded, &merged))?;
         Ok(loaded)
     }
 
@@ -132,9 +137,8 @@ impl Layers {
         T: Default + Validate + DeserializeOwned,
     {
         let merged = self.merged()?;
-        let relaxed = self.relaxed(&merged);
-        let loaded = from_merged::<T>(merged)?;
-        let problems = problems(&loaded, relaxed);
+        let loaded = self.read_merged::<T>(&merged)?;
+        let problems = self.problems(&loaded, &merged);
         Ok((loaded, problems))
     }
 
@@ -144,7 +148,7 @@ impl Layers {
     where
         T: Default + DeserializeOwned,
     {
-        from_merged(self.merged()?)
+        self.read_merged(&self.merged()?)
     }
 
     /// The sources in one tree, without live secrets.
@@ -153,8 +157,68 @@ impl Layers {
         self.merge(std::iter::empty())
     }
 
-    fn relaxed(&self, merged: &Config) -> Vec<ValidationError> {
-        relaxation::unexplained(&merged.cache, self.environment, &self.allowed_outside_local)
+    fn problems<T: Default + Validate>(
+        &self,
+        loaded: &BaukitConfig<T>,
+        merged: &Config,
+    ) -> Vec<ValidationError> {
+        let merged = &merged.cache;
+        let reasons = &self.allowed_outside_local;
+        let mut errors = relaxation::unexplained(merged, self.environment, reasons);
+        errors.extend(backing_address::refused(
+            loaded,
+            merged,
+            &self.required,
+            reasons,
+        ));
+        extend_validation(&mut errors, loaded.validate(), None);
+        errors
+    }
+
+    fn read_merged<T>(&self, merged: &Config) -> Result<BaukitConfig<T>, LoadError>
+    where
+        T: Default + DeserializeOwned,
+    {
+        let mut skipped = Vec::new();
+        let standard: StandardConfig = serde_ignored::deserialize(merged.cache.clone(), |path| {
+            let path = unknown_keys::dotted(&path);
+            let section = path.split('.').next().unwrap_or_default();
+            if STANDARD_KEYS.contains(&section) {
+                skipped.push(path);
+            }
+        })?;
+        let hsts_configured = http::hsts_configured(merged)?;
+        let product = deserialize_product_config::<T>(merged.cache.clone(), &mut skipped)?;
+        Ok(BaukitConfig {
+            environment: standard.environment,
+            http: standard
+                .http
+                .with_hsts_default(standard.environment, hsts_configured),
+            ops: standard.ops,
+            database: standard.database,
+            rate_limit: standard.rate_limit,
+            telemetry: standard.telemetry,
+            shutdown: standard.shutdown,
+            startup: standard.startup,
+            unknown_keys: self.unknown_keys(&skipped),
+            product,
+        })
+    }
+
+    fn unknown_keys(&self, skipped: &[String]) -> UnknownKeys {
+        let variables: Vec<String> = self
+            .variables
+            .0
+            .keys()
+            .map(|key| key.to_lowercase())
+            .collect();
+        let files: Vec<String> = self
+            .files
+            .keys()
+            .filter_map(|name| unknown_keys::key_of(&self.prefix, name))
+            .collect();
+        let keys = variables.iter().chain(&files).map(String::as_str);
+        unknown_keys::unknown(&self.prefix, keys, skipped, &self.read_elsewhere)
     }
 
     fn deserialize<T>(
@@ -165,7 +229,7 @@ impl Layers {
         T: Default + DeserializeOwned,
     {
         let merged = self.merge(live.keys())?;
-        handout(live, || from_merged(merged))
+        handout(live, || self.read_merged(&merged))
     }
 
     fn merge<'a>(&self, live: impl Iterator<Item = &'a String>) -> Result<Config, LoadError> {
@@ -192,14 +256,6 @@ impl Layers {
     }
 }
 
-fn problems<T: Default + Validate>(
-    loaded: &BaukitConfig<T>,
-    mut errors: Vec<ValidationError>,
-) -> Vec<ValidationError> {
-    extend_validation(&mut errors, loaded.validate(), None);
-    errors
-}
-
 fn environment_source(prefix: &str) -> config::Environment {
     config::Environment::with_prefix(prefix)
         .prefix_separator("__")
@@ -208,28 +264,6 @@ fn environment_source(prefix: &str) -> config::Environment {
         // `Secret<String>` cannot lose leading zeroes or exponent syntax.
         // `config` still converts strings when deserializing typed fields.
         .try_parsing(false)
-}
-
-fn from_merged<T>(merged: Config) -> Result<BaukitConfig<T>, LoadError>
-where
-    T: Default + DeserializeOwned,
-{
-    let standard = merged.clone().try_deserialize::<StandardConfig>()?;
-    let hsts_configured = http::hsts_configured(&merged)?;
-    let product = deserialize_product_config::<T>(merged.cache)?;
-    Ok(BaukitConfig {
-        environment: standard.environment,
-        http: standard
-            .http
-            .with_hsts_default(standard.environment, hsts_configured),
-        ops: standard.ops,
-        database: standard.database,
-        rate_limit: standard.rate_limit,
-        telemetry: standard.telemetry,
-        shutdown: standard.shutdown,
-        startup: standard.startup,
-        product,
-    })
 }
 
 /// Values collected from a source once. `Debug` omits them because they can hold secrets.
@@ -320,7 +354,10 @@ fn parse_json_array(value: &mut Value) {
     );
 }
 
-fn deserialize_product_config<T>(mut merged: Value) -> Result<T, config::ConfigError>
+fn deserialize_product_config<T>(
+    mut merged: Value,
+    skipped: &mut Vec<String>,
+) -> Result<T, config::ConfigError>
 where
     T: Default + serde::de::DeserializeOwned,
 {
@@ -328,9 +365,13 @@ where
         for standard_key in STANDARD_KEYS {
             table.remove(standard_key);
         }
-        if table.is_empty() {
+        let reads_nothing = size_of::<T>() == 0;
+        if reads_nothing {
+            skipped.extend(table.keys().cloned());
+        }
+        if reads_nothing || table.is_empty() {
             return Ok(T::default());
         }
     }
-    merged.try_deserialize()
+    serde_ignored::deserialize(merged, |path| skipped.push(unknown_keys::dotted(&path)))
 }

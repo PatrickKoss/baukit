@@ -7,7 +7,7 @@ operation store and a durable worker.
 
 ```toml
 [dependencies]
-baukit-data-subject = { version = "0.45", default-features = false }
+baukit-data-subject = { version = "0.46", default-features = false }
 serde_json = "1"
 ```
 
@@ -321,6 +321,11 @@ Layer `record_global_privacy_control` on the other authenticated routes so the s
 it arrives. When the store cannot record the opt-out, the middleware answers 503 instead of running the
 handler. Mount the routes inside the authentication and rate-limit layers and merge `ConsentOpenApi`
 into the product's OpenAPI document. Call `erase_consents` from the product's erasure transaction.
+
+Code that processes personal data checks the consent in its own transaction. `consent_permits` takes the
+connection, the policy, the purpose and every account name of one person, and the latest decision among
+them counts. `consent_permitted_subjects` does the same for many people in one query. A withdrawal that
+commits after the check does not stop the transaction that already passed it.
 
 The routes and the middleware record decisions at the system time. To run them on another clock, such as
 `baukit_test::SimClock` in a test, build the service with `ConsentService::with_clock` and mount

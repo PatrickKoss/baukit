@@ -43,6 +43,7 @@
 mod api_token;
 mod auth;
 mod auth_negative;
+mod clock_skew;
 mod connector;
 mod container_labels;
 mod container_start;
@@ -89,10 +90,13 @@ mod replay_safe_mutation;
 mod route_observability;
 #[cfg(feature = "observability")]
 mod route_tracing;
+mod same_key_race;
 mod security_probe;
 #[cfg(feature = "test-support")]
 mod seeded_secret_rng;
 mod sim_clock;
+#[cfg(feature = "sqlx-postgres")]
+mod subject_erasure;
 mod toxiproxy;
 #[cfg(feature = "observability")]
 mod trace_continuity;
@@ -115,6 +119,7 @@ pub use baukit_openapi::{
 /// Captures spans and JSON log lines on the current thread for the observability helpers.
 #[cfg(feature = "observability")]
 pub use baukit_telemetry::testing::TraceCapture;
+pub use clock_skew::{CLOCK_SKEW, ClockSkewError, SkewedClock, check_clock_skew};
 pub use connector::{
     FAKE_SIGNATURE_HEADER, FakeConnector, FakeConnectorResponse, FakeConnectorScenario,
     UnknownScenario,
@@ -255,10 +260,16 @@ pub use route_observability::{
 pub use route_tracing::{
     PLACEHOLDER_PATH_VALUE, RoutesTracedError, assert_routes_traced, check_routes_traced,
 };
+pub use same_key_race::{SameKeyGate, SameKeyRaceError, assert_same_key_race, check_same_key_race};
 pub use security_probe::{OperationFixtures, RouteExclusion, SecurityTarget};
 #[cfg(feature = "test-support")]
 pub use seeded_secret_rng::SeededSecretRng;
 pub use sim_clock::SimClock;
+#[cfg(feature = "sqlx-postgres")]
+pub use subject_erasure::{
+    KeptSubjectRows, SeededSubject, SubjectErasureError, SubjectRows, assert_subject_erased,
+    check_subject_erased,
+};
 pub use toxiproxy::{
     Toxic, ToxicDirection, Toxiproxy, ToxiproxyError, ToxiproxyProxy, start_toxiproxy,
 };

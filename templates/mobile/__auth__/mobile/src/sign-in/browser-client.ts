@@ -58,6 +58,7 @@ export function browserSignInClient(create: () => BrowserProviderClient): SignIn
   };
 
   return {
+    session: () => current,
     initialize: async () => {
       await provider().handleCallback();
       await accessToken();
@@ -80,7 +81,7 @@ export function browserSignInClient(create: () => BrowserProviderClient): SignIn
       await provider().login();
       const token = await accessToken();
       if (token === undefined || current === undefined) {
-        return { status: 'cancelled', reason: 'dismiss' };
+        return { status: 'redirecting' };
       }
       return { status: 'success', subject: current.subject };
     },

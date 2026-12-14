@@ -88,7 +88,7 @@ baukit's own releases are not signed and carry no provenance attestation. [`rele
 You need Docker, because `make test` runs the Docker-backed integration tests.
 
 ```bash
-cargo install --git https://github.com/PatrickKoss/baukit --tag v0.45.0 --locked baukit-cli
+cargo install --git https://github.com/PatrickKoss/baukit --tag v0.46.0 --locked baukit-cli
 baukit new orders --backend --web
 cd orders && make check
 ```
@@ -120,7 +120,7 @@ examples/    minimal-api and the Expo conformance apps
 ```
 
 ```bash
-make toolchain          # mise: Node 26.10.0, Temurin 25.0.4.1+1, Rust 1.100.0, Kani, Verus and the linters
+make toolchain          # mise: Node 26.10.0, Temurin 25.0.4.1+1, Rust 1.100.1, Kani, Verus and the linters
 mise exec -- make ci    # fmt, clippy, tests, the TypeScript gates and make verify
 mise exec -- sh scripts/ci-gate.sh    # every CI job in parallel lanes
 ```

@@ -10,7 +10,7 @@ import type {
 
 /** Why the auth client ended the session. */
 export type SessionEndReason =
-  'refresh_rejected' | 'refresh_unavailable' | 'signed_out' | 'profile_erased';
+  'refresh_rejected' | 'refresh_unavailable' | 'signed_out' | 'profile_erased' | 'account_changed';
 
 export interface PersistenceSession {
   /** The server profile that owns the data, once the server confirmed it. */
@@ -38,7 +38,11 @@ function followSession(
   if (sessionExpiredReason === undefined) {
     return profileId === undefined ? lifecycle.clear() : lifecycle.selectSubject(profileId);
   }
-  if (sessionExpiredReason === 'signed_out' || expiredProfileId === undefined) {
+  if (
+    sessionExpiredReason === 'signed_out' ||
+    sessionExpiredReason === 'account_changed' ||
+    expiredProfileId === undefined
+  ) {
     return lifecycle.clear();
   }
   return sessionExpiredReason === 'profile_erased'

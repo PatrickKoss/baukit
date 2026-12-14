@@ -208,12 +208,23 @@ async fn fetch_discovery(
     serde_json::from_slice(response.body()).map_err(|_| IdpDiscoveryError::InvalidDocument)
 }
 
+pub(crate) fn client_with_own_breaker(
+    config: &BrowserSessionConfig,
+) -> Result<GuardedClient, IdpDiscoveryError> {
+    GuardedClient::new("idp", config.egress_options()?).map_err(IdpDiscoveryError::Client)
+}
+
 impl OidcTokenClient {
     pub(crate) async fn discover(
         config: &BrowserSessionConfig,
     ) -> Result<Arc<Self>, IdpDiscoveryError> {
-        let client = GuardedClient::new("idp", config.egress_options()?)
-            .map_err(IdpDiscoveryError::Client)?;
+        Self::discover_through(&client_with_own_breaker(config)?, config).await
+    }
+
+    pub(crate) async fn discover_through(
+        discovery: &GuardedClient,
+        config: &BrowserSessionConfig,
+    ) -> Result<Arc<Self>, IdpDiscoveryError> {
         let idp_base = config.idp_base();
         let mut discovery_url = idp_base.clone();
         discovery_url.set_path(&format!(
@@ -224,7 +235,7 @@ impl OidcTokenClient {
             &discovery_url,
             config.startup_budget,
             IdpDiscoveryError::is_transient,
-            || fetch_discovery(&client, &discovery_url),
+            || fetch_discovery(discovery, &discovery_url),
         )
         .await
         .map_err(|failure| match failure {
@@ -253,11 +264,19 @@ impl OidcTokenClient {
             config.request_timeout,
         )?;
         Ok(Arc::new(Self {
-            client: OAuthClient::new(client, &config.client_id, config.client_auth.clone())?,
+            client: OAuthClient::new(
+                client_with_own_breaker(config)?,
+                &config.client_id,
+                config.client_auth.clone(),
+            )?,
             id_tokens,
             issuer: document.issuer,
             token_endpoint: parse(document.token_endpoint)?,
-            revocation_endpoint: document.revocation_endpoint.map(parse).transpose()?,
+            revocation_endpoint: document
+                .revocation_endpoint
+                .map(parse)
+                .transpose()?
+                .map(|endpoint| config.server_side(endpoint)),
             end_session_endpoint: document.end_session_endpoint.map(parse).transpose()?,
             post_logout_redirect_uri: config.post_logout_redirect_uri.clone(),
         }))

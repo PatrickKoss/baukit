@@ -32,6 +32,7 @@ critical_paths = []
 webkit_repeats = 3
 full_stack_e2e = false
 openapi_compatibility = "off"
+docs_policy = "enforce"
 shared = []
 
 [quality.gate_budget_minutes]
@@ -39,7 +40,7 @@ full = 10
 affected = 5
 
 [quality.affected]
-"backend/crates/**" = ["backend", "fuzz", "images"]
+"backend/crates/**" = ["backend", "fuzz"]
 "web/src/**" = ["web"]
 "docs/**" = []
 
@@ -144,6 +145,7 @@ The [quality gates guide](quality-gates.md) explains how the gate uses them.
 | `webkit_config` | string | `e2e/playwright.config.ts` | `e2e/*.config.ts` Playwright config under `web/` that `webkit-repeats` runs. When set, the step runs on the host network and the config starts its own stack. Needs `web`. |
 | `full_stack_e2e` | bool | `false` | Runs `scripts/full-stack-e2e.sh`, which must exist. |
 | `openapi_compatibility` | `"off"`, `"report"` or `"enforce"` | `"off"` | Compares the schema with the base revision. Needs strict and a backend. |
+| `docs_policy` | `"off"` or `"enforce"` | `"off"`; `baukit new` writes `"enforce"` | Adds `baukit check docs` to the gate and to CI. |
 | `android_emulator_port` | even integer 5556 to 5810 | picked from the name | First emulator console port. Mobile only. |
 | `android_emulators` | integer 1 to 4 | `2` | Emulators the gate boots. Mobile only. |
 | `android_wifi` | bool | `false` | Gives each emulator its own Wi-Fi network. Mobile only. |
@@ -191,6 +193,16 @@ a mutant, `later` after that. `later` is also the limit for the estimate from a 
 
 A lane that runs longer than the budget for the run's mode gets a warning next to the gate budget
 line. With `enforce = true` the gate also fails and lists `lane budget` among the failed lanes.
+
+### `[quality.allow_empty]`
+
+Maps a gate step to the reason why it may check nothing. Any other step that counts zero fails. The gate
+and `baukit doctor` reject a name that is no step and an empty reason.
+
+```toml
+[quality.allow_empty]
+models = "no model under models/ yet"
+```
 
 ### `[quality.step_costs]`
 
@@ -257,7 +269,7 @@ generated product describes when it skips a step.
 | --- | --- | --- |
 | `never` | list of step names | `[]` |
 | `scoped` | list of step names | `[]` |
-| `probes` | table of probe name to shell command | Python, rustc, cargo, nightly rustc, node, corepack, Docker, Playwright browsers, Android SDK |
+| `probes` | table of probe name to shell command | Python, rustc, cargo, nightly rustc, node, corepack, Docker, Android SDK |
 | `step_probes` | table of step name to list of probe names | `{}` |
 | `opt_in_probes` | list of probe names | `[]` |
 
@@ -297,10 +309,27 @@ past the cores they were granted, from Gradle daemons, emulators and cluster con
 
 ## `[gate]`
 
+| Key | Type | Default | Read by |
+| --- | --- | --- | --- |
+| `compiler-cache` | boolean | `false` | The strict gate. Builds Rust through kache when it is installed, without incremental compilation. `--no-compiler-cache` turns it off for one run. |
+| `nextest-threads` | integer | `8` | The strict gate. Tests nextest runs at once in `rust-tests`, as far as the host's memory allows. |
+
+### `[gate.remote.STEP]`
+
+Lets the strict gate run STEP on another host over SSH while this one is busy. The gate does so only
+when a host file outside the repository lists a host.
+
+| Key | Type | Default | Read by |
+| --- | --- | --- | --- |
+| `memory-gib` | integer | required | The strict gate. Memory limit of the step on the other host. |
+| `shards` | integer | `1` | The strict gate. Hosts the step may spread over. |
+| `prepare` | list of step names | the steps STEP starts after | The strict gate. Steps that run on the host first. |
+| `environment` | list of variable names | `[]` | The strict gate. Variables that go along. Names of secrets are refused. |
+
 ### `[gate.worker-caps]`
 
 Caps one worker variable the strict gate exports. The gate uses the smaller of its share and the
-cap. The keys are `BAUKIT_GATE_WORKERS`, `CARGO_BUILD_JOBS`, `NEXTEST_TEST_THREADS`,
+cap. `E2E_WORKERS` is capped at 8 without an entry, and an entry replaces that cap. The keys are `BAUKIT_GATE_WORKERS`, `CARGO_BUILD_JOBS`, `NEXTEST_TEST_THREADS`,
 `RUST_TEST_THREADS`, `VITEST_MAX_WORKERS`, `E2E_WORKERS`, `BAUKIT_QA_GRADLE_WORKERS` and
 `BAUKIT_QA_NATIVE_JOBS`. Values are integers of at least 1. Reading the manifest fails on an
 unknown key.

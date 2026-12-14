@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import unittest
 from pathlib import Path
 
@@ -37,6 +38,7 @@ FLUX_VIEW_GROUPS = {
 }
 
 Kind = tuple[str, str]
+LISTED = re.compile(r'resource\.List\("(?:([^"/]+)/)?[^"/]+",\s*"([^"]+)"')
 
 
 def background_kinds(policies: list[dict]) -> dict[Kind, set[str]]:
@@ -49,6 +51,9 @@ def background_kinds(policies: list[dict]) -> dict[Kind, set[str]]:
             for group in rule["apiGroups"]:
                 for resource in rule["resources"]:
                     kinds.setdefault((group, resource), set()).add(policy["metadata"]["name"])
+        for variable in spec.get("variables", []):
+            for group, resource in LISTED.findall(variable["expression"]):
+                kinds.setdefault((group, resource), set()).add(policy["metadata"]["name"])
     return kinds
 
 
@@ -84,7 +89,7 @@ class KyvernoBackgroundScanTest(unittest.TestCase):
         )
         self.roles = roles_with(rendered(PLATFORM / "kyverno"), REPORTS_LABEL)
 
-    def test_the_reports_controller_reads_every_kind_a_background_policy_matches(self) -> None:
+    def test_the_reports_controller_reads_every_kind_a_background_policy_reads(self) -> None:
         granted = granted_kinds(self.roles)
         unreadable = {
             kind: sorted(names)

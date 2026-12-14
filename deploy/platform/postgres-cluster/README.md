@@ -106,6 +106,10 @@ chart's surge of one pod:
 | Sum, limit 30 | 30 | 30 | 30 |
 | Of these with the certificate login, limit 13 | 0 | 7 | 13 |
 
+A product without a worker runs `maintenance.enabled` instead. Its daily Job opens one direct
+connection, so that release needs at most 19, and 25 while it replaces a release with a worker.
+A release with both needs 31 and fails the check.
+
 `lint/connection_budget.py` computes the sums from a rendered release and the
 built database component. The platform's lint runs it on the defaults. Run it on
 your own release when you set the pool, the surge, the replicas or the canary, and
@@ -180,6 +184,51 @@ configuration CNPG renders, it served its own tenant and refused every other
 certificate, and its key could not log in as another tenant. That costs a `Pooler`
 per tenant, so use client certificates only on direct connections to
 `postgres-cluster-rw`, as `components/tenant-database-certificate` does.
+
+## WAL volume
+
+The instance archives every WAL file, and the ObjectStore keeps the files for its `retentionPolicy`. A
+small database with a steady trickle of writes can fill the bucket with WAL long before its base
+backups do. Most of that WAL is full page images: after each checkpoint, PostgreSQL logs the whole 8 KiB
+page the first time it changes
+([WAL configuration](https://www.postgresql.org/docs/18/wal-configuration.html)). `cluster.yaml` sets
+three parameters against it:
+
+| Parameter | Default | Here | Why |
+|---|---|---|---|
+| `checkpoint_timeout` | `5min` | `30min` | A page that changes all the time is logged in full twice an hour instead of twelve times |
+| `max_wal_size` | `1GB` | `2GB` | With `checkpoint_completion_target` 0.9 a checkpoint starts after about 1 GiB of WAL, so the timeout decides up to 2 GiB per hour |
+| `wal_compression` | `off` | `zstd` | Shrinks the full page images in `pg_wal` and on the way to a standby |
+
+The price is crash recovery. PostgreSQL replays the WAL since the last checkpoint, at most about 1 GiB
+here instead of half of that, and decompresses the images. A failover to a standby does not wait for it.
+
+`max_wal_size` is a soft limit, and 2 GiB stays below the 30% of the 10 GiB volume at which
+`BaukitCnpgWalLarge` fires. Scale it with the volume: an overlay with a smaller volume lowers
+`max_wal_size` in the same patch.
+
+`scripts/measure-postgres-wal.py` compares the defaults with these values in throwaway containers of the
+catalog's image, over an idle phase, a light write load and a crash recovery. It reads the values from
+`cluster.yaml`, so run it after you change them. It needs Docker and takes about two hours:
+
+```bash
+python3 scripts/measure-postgres-wal.py
+```
+
+One run on a workstation, with 5 `pgbench` transactions per second as the light load, gave per hour:
+
+| Phase | Settings | WAL | Archive |
+|---|---|---|---|
+| idle, 30 minutes | PostgreSQL defaults | 0.8 MiB | 0.3 MiB |
+| idle, 30 minutes | `cluster.yaml` | 0.4 MiB | 0.3 MiB |
+| light writes, 60 minutes | PostgreSQL defaults | 173 MiB | 19 MiB |
+| light writes, 60 minutes | `cluster.yaml` without `wal_compression` | 109 MiB | 11 MiB |
+| light writes, 60 minutes | `cluster.yaml` | 19 MiB | 11 MiB |
+
+`wal_compression` shrinks `pg_wal` and the stream to a standby. It saves nothing in the bucket, because
+the archive is compressed anyway. The longer checkpoint interval is what saves there.
+
+`BaukitCnpgWalRateHigh` fires when an instance writes more than 512 MiB of WAL per hour over 6 hours.
 
 ## Synchronous replication
 

@@ -47,6 +47,12 @@ The worker must never cache `/runtime-config.json`, so add `'/runtime-config.jso
 Run `pnpm build:sw:check` in CI to reject a missing or stale copy. When PWA support remains disabled,
 the check verifies that no copied artifact is present.
 
+## Settings
+
+`/?page=settings` is the settings page. `src/settings/settings-page.tsx` lists its groups. Their order and names follow `@baukit/preferences-core/settings`, and `src/settings/settings-page.test.tsx` fails when a shared group is missing, renamed or out of order. Put groups of your own between notifications and connections. Set a line of `APP` in that test to `true` when the app gets notifications, connections or sync, and it asks for the group.
+
+A choice applies at once. The browser keeps the appearance and the language in `localStorage`, without any account data, and `src/main.tsx` applies them before the first paint. `ACCENT_PRESETS` in `src/settings/accent-presets.ts` lists the colors. The first one and `ACCENT_SURFACES` must match `src/tokens.css`, and a test compares them.
+
 ## Content Security Policy
 
 `vite build` writes `dist/csp-template.txt` with `@baukit/csp` from `csp/origins.ts`. It holds a `'sha256-...'` source for every inline script and an `@NAME@` slot for every runtime origin, such as `@API_URL@`. `node csp/check-build.ts dist` then fails the build if any inline script lacks its hash. Scripts never get `'unsafe-inline'`. CSS and fonts ship as files, so `style-src` is `'self'` and the build fails when a stylesheet embeds a font as a `data:` URL. `frame-ancestors` is `'none'`, so no other site can frame the app.
@@ -65,14 +71,18 @@ docker build -f web/Dockerfile .
 
 The image is the same in every environment. nginx serves `dist/` as uid 101 on port 8080 with a read-only root; only `/tmp` and `/var/cache/nginx` need to be writable. `nginx/30-baukit-runtime.sh` runs before nginx starts. It checks every value listed in `nginx/runtime-values.conf`, then writes `/runtime-config.json` and the CSP header. A missing required value or one that is not a plain absolute URL stops the start with the variable's name in the log. Values must use https unless `BAUKIT_WEB_ALLOW_HTTP=true`.
 
-| Variable                       | Required                                         | JSON key         |
-| ------------------------------ | ------------------------------------------------ | ---------------- |
-| `BAUKIT_WEB_API_URL`           | yes                                              | `apiUrl`         |
-| `BAUKIT_WEB_ENVIRONMENT`       | no, the chart sets it to `deploymentEnvironment` | `environment`    |
-| `BAUKIT_WEB_POSTHOG_HOST`      | no                                               | `posthogHost`    |
-| `BAUKIT_WEB_MEDIA_ORIGIN`      | no                                               | `mediaOrigin`    |
-| `BAUKIT_WEB_SUITE_HUB_API_URL` | no                                               | `suiteHubApiUrl` |
-| `BAUKIT_WEB_POPUP_SIGN_IN`     | no, `true` when the app signs in through a popup | `popupSignIn`    |
+| Variable                        | Required                                         | JSON key           |
+| ------------------------------- | ------------------------------------------------ | ------------------ |
+| `BAUKIT_WEB_API_URL`            | yes                                              | `apiUrl`           |
+| `BAUKIT_WEB_ENVIRONMENT`        | no, the chart sets it to `deploymentEnvironment` | `environment`      |
+| `BAUKIT_WEB_POSTHOG_HOST`       | no                                               | `posthogHost`      |
+| `BAUKIT_WEB_MEDIA_ORIGIN`       | no                                               | `mediaOrigin`      |
+| `BAUKIT_WEB_SUITE_HUB_API_URL`  | no                                               | `suiteHubApiUrl`   |
+| `BAUKIT_WEB_IMPRINT_URL`        | no, the settings hide the link without it        | `imprintUrl`       |
+| `BAUKIT_WEB_PRIVACY_POLICY_URL` | no, the settings hide the link without it        | `privacyPolicyUrl` |
+| `BAUKIT_WEB_TERMS_URL`          | no, the settings hide the link without it        | `termsUrl`         |
+| `BAUKIT_WEB_ACCESSIBILITY_URL`  | no, the settings hide the link without it        | `accessibilityUrl` |
+| `BAUKIT_WEB_POPUP_SIGN_IN`      | no, `true` when the app signs in through a popup | `popupSignIn`      |
 {% if context.auth_oidc %}| `BAUKIT_WEB_OIDC_ISSUER` | yes | `oidcIssuer` |
 | `BAUKIT_WEB_OIDC_CLIENT_ID` | no | `oidcClientId` |
 | `BAUKIT_WEB_OIDC_AUDIENCE` | no | `oidcAudience` |
@@ -130,6 +140,7 @@ When updating QA files generated before this template version, replace `field` a
 | `qa-submit-guards`   | A double activation produces one result; a failed submit keeps every input and focuses the configured invalid field                  |
 | `qa-api-failure`     | Each API call of a route fails with a 500 and with a dropped connection: an alert offers a button or link, and using it recovers     |
 | `qa-navigation`      | An internal link keeps the document, and a route change closes an open overlay                                                       |
+| `qa-back`            | Back and Forward show the screens of each visit in `e2e/navigation-back.json`, with their headings and scroll position               |
 | `qa-route-state`     | A deep link that cannot resolve renders a contextual state with a recovery control, never a blank page                               |
 | `qa-auth-expiry`     | An expired session removes private data and says so, and recovers when the session is valid again                                    |
 | `qa-auth-isolation`  | An account switch never leaks one account's records into another's view                                                              |
@@ -137,7 +148,7 @@ When updating QA files generated before this template version, replace `field` a
 | `qa-geometry`        | No horizontal overflow, fixed-navigation overlap, scroll-container clipping, or undersized targets at 320, 1023, and 1024 CSS pixels |
 | `qa-console`         | Every console warning matches an exact allowlist entry that records why the warning is safe                                          |
 
-`qa-api-failure` reads the calls from what each route sends, so there is no list to keep. The error must have `role="alert"` and contain a button or a link. If a call may fail without a message, such as a background refresh, add its path and the reason to `silentCalls`. If a link loads the document again on purpose, add its path and the reason to `reloadingLinks`.
+`qa-api-failure` reads the calls from what each route sends, so there is no list to keep. The error must have `role="alert"` and contain a button or a link. If a call may fail without a message, such as a background refresh, add its path and the reason to `silentCalls`. If a link loads the document again on purpose, add its path and the reason to `reloadingLinks`. If a page loads nothing from the API, set `loadsNothing` with the reason on its route. `qa-route-state` then holds every API call open and expects the settled page without loading text.
 
 The product-root `limits.json` is the resource policy that backend and client checks share. Read [resource budgets](https://github.com/PatrickKoss/baukit/blob/v{{ context.template_version }}/docs/guide/resource-budgets.md) in baukit's guide before replacing its example values.
 

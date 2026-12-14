@@ -2,7 +2,7 @@ use std::{
     error::Error,
     net::Ipv4Addr,
     sync::{
-        Arc, LazyLock,
+        Arc,
         atomic::{AtomicU16, AtomicUsize, Ordering},
     },
     time::Duration,
@@ -16,12 +16,13 @@ use axum::{
 use baukit_config::{Environment, LiveSecret, Secret};
 use baukit_erasure::{ErasureHashKeys, test_support::test_root_key};
 use baukit_ops::{OpsRouter, ReadinessRegistry};
-use baukit_runtime::{ProcessKind, ServiceInfo, ShutdownToken, TaskSupervisor, build_info};
-use baukit_telemetry::{PrometheusHandle, TelemetryBuilder};
+use baukit_runtime::{ShutdownToken, TaskSupervisor};
 use serde_json::Value;
 use sqlx::PgPool;
 use tokio::net::TcpListener;
 use tower::ServiceExt as _;
+
+use crate::support::telemetry::{prometheus_handle, service_info};
 
 use {{ context.app_crate }}_bin::AuthConfig;
 use {{ context.app_crate }}_bin::AuthProvider;
@@ -34,20 +35,6 @@ const PROBE_INTERVAL: Duration = Duration::from_millis(10);
 const WAIT: Duration = Duration::from_secs(10);
 const DRAIN: Duration = Duration::from_secs(5);
 const READYZ_CALLS: usize = 5;
-
-fn service_info() -> ServiceInfo {
-    let build = build_info!();
-    ServiceInfo::new("readiness", ProcessKind::Api, build, Environment::Local)
-}
-
-/// Telemetry installs process-global recorders, so every test in this binary shares one handle.
-static PROMETHEUS: LazyLock<Result<PrometheusHandle, String>> = LazyLock::new(|| {
-    TelemetryBuilder::new(service_info().telemetry_identity().clone())
-        .filter("off")
-        .init()
-        .map(|telemetry| telemetry.prometheus_handle().clone())
-        .map_err(|error| error.to_string())
-});
 
 /// An identity provider that answers every request with one status and counts the requests.
 #[derive(Clone)]
@@ -91,7 +78,7 @@ struct Process {
 
 impl Process {
     fn start(base_url: String, interval: Duration) -> Result<Self, TestError> {
-        let metrics = PROMETHEUS.as_ref().map_err(Clone::clone)?.clone();
+        let metrics = prometheus_handle()?;
         let config = AuthConfig {
             provider: AuthProvider::Clerk,
             identity_admin_base_url: base_url,

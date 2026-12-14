@@ -58,3 +58,11 @@ export function findVariable(sourceCode, identifier) {
   }
   return undefined;
 }
+
+/** The value of a `const`, or `undefined` for a loop variable, a parameter, an import or a `let`. */
+export function constantValue(sourceCode, identifier) {
+  const definition = findVariable(sourceCode, identifier)?.defs[0];
+  if (definition?.type !== 'Variable' || definition.parent.kind !== 'const') return undefined;
+  const { id, init } = definition.node;
+  return id.type === 'Identifier' && init !== null ? unwrap(init) : undefined;
+}

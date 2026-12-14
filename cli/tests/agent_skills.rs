@@ -6,8 +6,8 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use baukit_cli::{
-    Component, Components, NewOptions, QualityProfile, RENDERED_SKILLS, SKILL_ROOTS,
-    UNRENDERED_SKILL_DIRS, check::rule_names, cli::command, generate_new,
+    AuthProvider, Component, Components, NewOptions, QualityProfile, SKILL_ROOTS,
+    UNRENDERED_SKILL_DIRS, check::rule_names, cli::command, generate_new, rendered_skills,
 };
 
 const SKILL_FILE: &str = "SKILL.md";
@@ -48,11 +48,11 @@ fn files_under(root: &Path) -> Result<BTreeSet<PathBuf>> {
     Ok(files)
 }
 
-fn product_options(directory: &Path) -> NewOptions {
+fn product_options(directory: &Path, components: Components) -> NewOptions {
     NewOptions {
         name: "skills-app".to_owned(),
         directory: directory.to_path_buf(),
-        components: Components::from([Component::Web]),
+        components,
         auth: None,
         force: false,
         into_existing: false,
@@ -72,11 +72,91 @@ fn is_unrendered(file: &Path) -> bool {
 }
 
 #[test]
+fn a_product_receives_the_skills_of_its_capabilities_in_both_roots() -> Result<()> {
+    let client = [
+        "baukit-accessibility",
+        "baukit-localization",
+        "baukit-mirrored-domain-logic",
+        "qa",
+    ];
+    for (components, absent) in [
+        (
+            Components::from([Component::Backend]),
+            [client.as_slice(), &["baukit-offline-sync"]].concat(),
+        ),
+        (
+            Components::from([Component::Web]),
+            vec!["baukit-offline-sync"],
+        ),
+        (Components::from([Component::Mobile]), Vec::new()),
+    ] {
+        let parent = tempfile::tempdir()?;
+        let product = generate_new(&product_options(parent.path(), components))?;
+        let expected: BTreeSet<PathBuf> = skill_dirs()?
+            .iter()
+            .filter_map(|dir| dir.file_name())
+            .filter(|name| *name != "baukit-new-product")
+            .filter(|name| !absent.iter().any(|skipped| name == skipped))
+            .map(PathBuf::from)
+            .chain(
+                components
+                    .contains(Component::Backend)
+                    .then(|| PathBuf::from("baukit-backend")),
+            )
+            .collect();
+        for root in SKILL_ROOTS {
+            let rendered: BTreeSet<PathBuf> = fs::read_dir(product.join(root))?
+                .map(|entry| Ok(PathBuf::from(entry?.file_name())))
+                .collect::<Result<_>>()?;
+            assert_eq!(rendered, expected, "{root} with {components:?}");
+            let broken = broken_links(&product.join(root))?;
+            assert!(broken.is_empty(), "{root} with {components:?}: {broken:?}");
+        }
+        let manifest = fs::read_to_string(product.join(".baukit/template-files.toml"))?;
+        for skill in &expected {
+            for root in SKILL_ROOTS {
+                let path = format!("{root}/{}/{SKILL_FILE}", skill.display());
+                assert!(manifest.contains(&path), "{path} is not template-owned");
+            }
+        }
+        let check = std::process::Command::new(env!("CARGO_BIN_EXE_baukit"))
+            .args(["check", "agent-docs", "docs", "--root"])
+            .arg(&product)
+            .output()?;
+        assert!(check.status.success(), "{components:?}: {check:?}");
+    }
+    Ok(())
+}
+
+fn broken_links(root: &Path) -> Result<Vec<String>> {
+    let canonical = root.canonicalize()?;
+    let mut broken = Vec::new();
+    for file in files_under(root)? {
+        if file.extension().is_none_or(|extension| extension != "md") {
+            continue;
+        }
+        let path = root.join(&file);
+        let directory = path.parent().unwrap_or(root);
+        for target in relative_links(&fs::read_to_string(&path)?) {
+            let inside = directory
+                .join(&target)
+                .canonicalize()
+                .is_ok_and(|resolved| resolved.starts_with(&canonical));
+            if !inside {
+                broken.push(format!("{}: {target}", file.display()));
+            }
+        }
+    }
+    Ok(broken)
+}
+
+#[test]
 fn every_rendered_skill_matches_its_source_byte_for_byte() -> Result<()> {
     let parent = tempfile::tempdir()?;
-    let product = generate_new(&product_options(parent.path()))?;
+    let components = Components::from([Component::Mobile]);
+    let product = generate_new(&product_options(parent.path(), components))?;
     let mut differences = Vec::new();
-    for skill in RENDERED_SKILLS {
+    for skill in rendered_skills(components) {
         let source = skills_root().join(skill);
         let source_files: BTreeSet<PathBuf> = files_under(&source)?
             .into_iter()
@@ -322,4 +402,28 @@ fn check_invocation(arguments: &[&str], rules: &[&str]) -> Result<()> {
 
 fn is_word(token: &str) -> bool {
     !token.is_empty() && token.chars().all(|c| c.is_ascii_lowercase() || c == '-')
+}
+
+#[test]
+fn a_strict_product_with_every_capability_passes_the_docs_checks() -> Result<()> {
+    let parent = tempfile::tempdir()?;
+    let components = Components::from([
+        Component::Backend,
+        Component::Worker,
+        Component::Mobile,
+        Component::Web,
+        Component::Mcp,
+        Component::Platform,
+    ]);
+    let product = generate_new(&NewOptions {
+        auth: Some(AuthProvider::Oidc),
+        quality: QualityProfile::Strict,
+        ..product_options(parent.path(), components)
+    })?;
+    let check = std::process::Command::new(env!("CARGO_BIN_EXE_baukit"))
+        .args(["check", "agent-docs", "docs", "--root"])
+        .arg(&product)
+        .output()?;
+    assert!(check.status.success(), "{check:?}");
+    Ok(())
 }

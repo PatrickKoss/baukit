@@ -115,6 +115,12 @@ impl SessionTrace {
         self.0.finish().await
     }
 
+    /// The purge ran, and `gone` says whether it deleted `family`.
+    #[cfg(all(test, feature = "trace-validation"))]
+    pub(crate) async fn purged(&self, family: Uuid, gone: bool) {
+        self.0.purged(family, gone).await;
+    }
+
     /// Takes the refresh's tab now, then waits until no other refresh is
     /// logging, so a commit's line is written before the next `Begin`. Hold
     /// the turn for the whole refresh.
@@ -127,7 +133,7 @@ impl SessionTrace {
         self.0.first_row(family, row);
     }
 
-    /// `replay` served the successor's grace access token: `Begin`, `Replay`.
+    /// `replay` served the head's grace access token: `Begin`, `Replay`.
     pub(crate) fn grace_replay<'a>(
         &'a self,
         turn: &'a Turn<'_>,
@@ -149,9 +155,8 @@ impl SessionTrace {
         self.0.step(turn, family, presented, Step::IdpRotated)
     }
 
-    /// `rotate_unused_head` refreshed the presented row's successor at the
-    /// IdP after the successor's grace passed: `Begin`, `GraceLapse` of the
-    /// successor, `RecoverHead`.
+    /// `rotate_unused_head` refreshed the family's head at the IdP after the
+    /// head's grace passed: `Begin`, `GraceLapse` of the head, `RecoverHead`.
     pub(crate) fn head_recovered<'a>(
         &'a self,
         turn: &'a Turn<'_>,
@@ -164,8 +169,8 @@ impl SessionTrace {
 
     /// The family was revoked and that revocation committed: `Begin`, then
     /// `IdpRefresh` when the IdP refused the token, or `Replay` when a rotated
-    /// cookie came back, preceded by `GraceLapse` when its successor's grace
-    /// had passed.
+    /// cookie came back, preceded by `GraceLapse` when the head is unused
+    /// and its grace had passed.
     pub(crate) fn revoked<'a>(
         &'a self,
         turn: &'a Turn<'_>,
@@ -192,6 +197,32 @@ impl SessionTrace {
         protocol::commit_store();
         self.0.committed(turn, family, successor)
     }
+
+    /// The browser gave up the cookie of `presented`: `Logout` or `SignIn`, after the commit.
+    pub(crate) fn left<'a>(
+        &'a self,
+        turn: &'a Turn<'_>,
+        family: Uuid,
+        presented: Uuid,
+        left: Left,
+    ) -> impl Future<Output = ()> + Send + 'a {
+        protocol::left(left);
+        self.0.left(turn, family, presented, left)
+    }
+}
+
+/// How the browser left a family.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Left {
+    /// A logout deleted the family.
+    Logout,
+    /// A logout with a cookie before an unused head deleted the family.
+    LogoutAfterLostResponse,
+    /// A logout with a rotated cookie ended nothing. `lapsed` when the head is unused and its
+    /// grace had passed, so only `LOST_RESPONSE_CAP` or an expiry refused the cookie.
+    StaleLogout { lapsed: bool },
+    /// A sign-in with the family's cookie revoked it.
+    SignIn,
 }
 
 /// Why a refresh revoked the family.
@@ -199,7 +230,7 @@ impl SessionTrace {
 pub(crate) enum Revoke {
     /// The IdP answered `invalid_grant`.
     Idp,
-    /// A rotated row came back; `lapsed` when its successor's grace had passed.
+    /// A rotated row came back; `lapsed` when the head is unused and its grace had passed.
     Replay { lapsed: bool },
 }
 
@@ -220,10 +251,11 @@ enum Step {
 mod protocol {
     use baukit_trace::protocol_event;
 
-    use super::Step;
+    use super::{Left, Step};
 
     const MODEL: &str = "BffSessionFamily";
     const REFRESH: &str = "refresh";
+    const BROWSER: &str = "browser";
 
     pub(super) fn step(step: Step) {
         protocol_event!(MODEL, REFRESH, "Begin");
@@ -252,6 +284,27 @@ mod protocol {
         protocol_event!(MODEL, REFRESH, "CommitStore");
     }
 
+    pub(super) fn left(left: Left) {
+        match left {
+            Left::Logout => logout(true),
+            Left::LogoutAfterLostResponse => {
+                grace_lapse();
+                logout(true);
+            }
+            Left::StaleLogout { lapsed } => {
+                if lapsed {
+                    grace_lapse();
+                }
+                logout(false);
+            }
+            Left::SignIn => protocol_event!(MODEL, BROWSER, "SignIn"),
+        }
+    }
+
+    fn logout(gone: bool) {
+        protocol_event!(MODEL, BROWSER, "Logout", { gone: gone });
+    }
+
     fn replay(access: bool, logged_out: bool) {
         protocol_event!(MODEL, REFRESH, "Replay", { access: access, logged_out: logged_out });
     }
@@ -271,7 +324,7 @@ mod imp {
 
     use uuid::Uuid;
 
-    use super::{SessionTraceError, Step};
+    use super::{Left, SessionTraceError, Step};
 
     #[derive(Clone, Debug, Default)]
     pub(crate) struct Tracer;
@@ -312,6 +365,16 @@ mod imp {
         ) -> impl Future<Output = ()> + Send {
             ready(())
         }
+
+        pub(crate) fn left(
+            &self,
+            _turn: &Turn<'_>,
+            _family: Uuid,
+            _presented: Uuid,
+            _left: Left,
+        ) -> impl Future<Output = ()> + Send {
+            ready(())
+        }
     }
 }
 
@@ -325,7 +388,7 @@ mod imp {
     use baukit_trace::{SelectedTraceSink, TraceRun};
     use uuid::Uuid;
 
-    use super::{SessionTraceError, Step, lines};
+    use super::{Left, SessionTraceError, Step, lines};
 
     /// `Tabs` in `BffSessionFamilyTrace.cfg`.
     const TABS: [&str; 3] = ["t1", "t2", "t3"];
@@ -424,6 +487,13 @@ mod imp {
             }
         }
 
+        #[cfg(test)]
+        pub(crate) async fn purged(&self, family: Uuid, gone: bool) {
+            if let Some(inner) = self.0.as_ref() {
+                lines::purge(&inner.sink, family, gone).await;
+            }
+        }
+
         /// Takes the tab before waiting, so refreshes that wait hold tabs too.
         pub(crate) fn turn(&self) -> impl std::future::Future<Output = Turn<'_>> + Send {
             let slot = self.0.as_deref().map(|inner| (inner, inner.take_tab()));
@@ -467,10 +537,12 @@ mod imp {
             })
         }
 
-        /// Marks row `row`'s grace as lapsed. `false` when it already was.
-        fn lapse(&self, family: Uuid, row: i64) -> bool {
-            self.with_family(family, |family| Some(family.lapsed.insert(row)))
-                .unwrap_or(false)
+        /// Logs once that the grace of row `row` passed.
+        async fn lapse(&self, sink: &SelectedTraceSink, family: Uuid, row: i64) {
+            let first = self.with_family(family, |family| Some(family.lapsed.insert(row)));
+            if first.unwrap_or(false) {
+                lines::grace_lapse(sink, family, row).await;
+            }
         }
 
         pub(crate) async fn step(
@@ -486,22 +558,17 @@ mod imp {
             };
             let (sink, tab) = (&inner.sink, turn.tab());
             lines::begin(sink, tab, family, rows.cookie, rows.nrows).await;
-            let successor = rows.cookie + 1;
             match step {
                 Step::GraceReplay => lines::replay(sink, tab, family, true, false).await,
                 Step::RevokingReplay => lines::replay(sink, tab, family, false, true).await,
                 Step::LapsedReplay => {
-                    if self.lapse(family, successor) {
-                        lines::grace_lapse(sink, family, successor).await;
-                    }
+                    self.lapse(sink, family, rows.nrows).await;
                     lines::replay(sink, tab, family, false, true).await;
                 }
                 Step::IdpRotated => lines::idp_refresh(sink, tab, family, None, false).await,
                 Step::IdpRevoked => lines::idp_refresh(sink, tab, family, None, true).await,
                 Step::RecoverHead => {
-                    if self.lapse(family, successor) {
-                        lines::grace_lapse(sink, family, successor).await;
-                    }
+                    self.lapse(sink, family, rows.nrows).await;
                     lines::recover_head(sink, tab, family, None, false).await;
                 }
             }
@@ -516,6 +583,34 @@ mod imp {
             });
             if let Some(nrows) = nrows {
                 lines::commit_store(&inner.sink, turn.tab(), family, nrows, None).await;
+            }
+        }
+
+        pub(crate) async fn left(
+            &self,
+            turn: &Turn<'_>,
+            family: Uuid,
+            presented: Uuid,
+            left: Left,
+        ) {
+            let Some(inner) = self.0.as_ref() else { return };
+            let Some(rows) = self.rows(family, presented) else {
+                return;
+            };
+            let (sink, tab) = (&inner.sink, turn.tab());
+            match left {
+                Left::Logout => lines::logout(sink, tab, family, rows.cookie, true).await,
+                Left::LogoutAfterLostResponse => {
+                    self.lapse(sink, family, rows.nrows).await;
+                    lines::logout(sink, tab, family, rows.cookie, true).await;
+                }
+                Left::StaleLogout { lapsed } => {
+                    if lapsed {
+                        self.lapse(sink, family, rows.nrows).await;
+                    }
+                    lines::logout(sink, tab, family, rows.cookie, false).await;
+                }
+                Left::SignIn => lines::sign_in(sink, tab, family, rows.cookie, true).await,
             }
         }
     }
@@ -671,6 +766,54 @@ pub(crate) mod lines {
                 .await;
             }
         }
+    }
+
+    /// `Logout(tab)`; `gone` says whether it deleted the family.
+    pub(crate) async fn logout<S: TraceSink + Sync>(
+        sink: &S,
+        tab: &str,
+        family: Uuid,
+        cookie: i64,
+        gone: bool,
+    ) {
+        sink.emit(
+            TraceRecord::new(MODEL, tab, "Logout")
+                .arg("family", family.to_string())
+                .arg("tab", tab)
+                .state("cookie", cookie)
+                .state("gone", gone),
+        )
+        .await;
+    }
+
+    /// `SignIn(tab)` with the family's cookie; `revoked` says whether the sign-in ended it.
+    pub(crate) async fn sign_in<S: TraceSink + Sync>(
+        sink: &S,
+        tab: &str,
+        family: Uuid,
+        cookie: i64,
+        revoked: bool,
+    ) {
+        sink.emit(
+            TraceRecord::new(MODEL, tab, "SignIn")
+                .arg("family", family.to_string())
+                .arg("tab", tab)
+                .state("cookie", cookie)
+                .state("revoked", revoked),
+        )
+        .await;
+    }
+
+    /// `Purge`: the maintenance run deleted the family. Only a test that runs the purge and reads
+    /// the rows back knows which families went.
+    #[cfg(test)]
+    pub(crate) async fn purge<S: TraceSink + Sync>(sink: &S, family: Uuid, gone: bool) {
+        sink.emit(
+            TraceRecord::new(MODEL, "maintenance", "Purge")
+                .arg("family", family.to_string())
+                .state("gone", gone),
+        )
+        .await;
     }
 
     /// `CommitStore(tab, delivered)` with the family's row count afterwards.

@@ -51,14 +51,14 @@ describe('browserSignInClient', () => {
     expect(provider.handleCallback).toHaveBeenCalledTimes(1);
     expect(provider.accessToken).toHaveBeenLastCalledWith({ forceRefresh: true });
     expect(sessions).toEqual(['user_1']);
+    expect(client.session()?.subject).toBe('user_1');
   });
 
-  it('reports a redirect that has not completed as dismissed and a held session as success', async () => {
+  it('reports a started login as redirecting and a held session as success', async () => {
     const { provider } = fakeProvider();
     provider.accessToken.mockResolvedValue(undefined);
     await expect(browserSignInClient(() => provider).signIn()).resolves.toEqual({
-      status: 'cancelled',
-      reason: 'dismiss',
+      status: 'redirecting',
     });
     expect(provider.login).toHaveBeenCalledTimes(1);
 

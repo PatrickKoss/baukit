@@ -136,3 +136,7 @@ by the consuming overlay. Re-measure before using this base on another node or
 enabling excluded PostHog products. PostgreSQL, ClickHouse, Redpanda, and
 ZooKeeper PVCs are retained if the Flux Kustomization is removed; delete those
 claims only after following the consumer's disable/backup runbook.
+
+Nothing here backs up the analytics data. Each StatefulSet says so with `baukit.dev/backup: none` and
+its reason. A cluster that keeps this data for real adds a CronJob that copies it and patches
+the annotation to `baukit.dev/backup: cronjob/<name>`.

@@ -53,7 +53,7 @@ fn defaults_and_worker_follow_capabilities() -> Result<()> {
     assert!(output.contains("/workspace/crates/test-product-bin/Cargo.toml"));
     assert!(!output.contains("AS worker"));
     for (key, image) in [
-        ("RUST_IMAGE", "rust:1.100.0-trixie"),
+        ("RUST_IMAGE", "rust:1.100.1-trixie"),
         ("RUNTIME_IMAGE", "gcr.io/distroless/cc-debian13:nonroot"),
     ] {
         assert_image_pin(&output, key, image);
@@ -67,6 +67,21 @@ fn defaults_and_worker_follow_capabilities() -> Result<()> {
     assert!(output.contains("--bin api --bin migrate --bin worker"));
     assert!(output.contains("FROM ${RUNTIME_IMAGE} AS worker"));
     assert!(!toml::to_string(&manifest)?.contains("[backend"));
+    Ok(())
+}
+
+#[test]
+fn every_runtime_stage_names_the_baukit_version() -> Result<()> {
+    let mut manifest = manifest("variants = [{name = 'smoke', features = ['stack-fixtures']}]")?;
+    manifest.capabilities.components =
+        crate::Components::from([crate::Component::Backend, crate::Component::Worker]);
+    let output = render_dockerfile(&manifest)?;
+    for stage in ["api", "worker", "migrate", "api-smoke", "migrate-smoke"] {
+        assert!(
+            rendered_stage(&output, stage).contains("\nLABEL dev.baukit.version=\"0.10.8\"\n"),
+            "{stage}: {output}"
+        );
+    }
     Ok(())
 }
 
@@ -313,6 +328,7 @@ fn omitted_variants_preserve_previous_default_bytes() -> Result<()> {
     let previous = output
             .replace(TRACE_ARG, "")
             .replace(TRACE_FEATURE, "")
+            .replace("LABEL dev.baukit.version=\"0.10.8\"\n", "")
             .replace("ARG CARGO_TARGET_CACHE_PREFIX=test-product\n", "")
             .replace("${CARGO_TARGET_CACHE_PREFIX}-target", "test-product-target")
             .replace(
@@ -328,7 +344,7 @@ fn omitted_variants_preserve_previous_default_bytes() -> Result<()> {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>(),
-        "171e3e6342a70378df06da1cfcfa9d54d15a637bd55a32ab128dfb29bbe9bb85"
+        "61541cc473dadf586ca1627ab46bfc96462a9d0eeec0837e7d8577502bb4b9cf"
     );
     assert_eq!(output, render_dockerfile(&manifest("variants = []")?)?);
     Ok(())

@@ -57,6 +57,8 @@ render() {
 }
 
 breaking=0
+compared=0
+added=0
 {
   printf '# Breaking OpenAPI changes since %s\n\n' "$base"
   printf 'Workspace version %s. ' "$version"
@@ -71,8 +73,10 @@ for spec in $specs; do
   printf '\n## %s\n\n' "$spec" >>"$work/report.md"
   if ! git cat-file -e "$base:$spec" 2>/dev/null; then
     printf 'New since %s.\n' "$base" >>"$work/report.md"
+    added=$((added + 1))
     continue
   fi
+  compared=$((compared + 1))
   git show "$base:$spec" >"$work/base.raw"
   render "$work/base.raw" "$work/base.json"
   render "$spec" "$work/revision.json"
@@ -96,6 +100,10 @@ done
 mkdir -p "$(dirname -- "$report")"
 cp "$work/report.md" "$report"
 cat "$report"
+if [ -n "${BAUKIT_GATE_COUNTS:-}" ]; then
+  echo "checked $compared OpenAPI documents" >>"$BAUKIT_GATE_COUNTS"
+  [ "$added" -eq 0 ] || echo "skipped $added new since $base" >>"$BAUKIT_GATE_COUNTS"
+fi
 
 if [ "$breaking" -eq 1 ] && [ "$major" -ge 1 ]; then
   echo "ERROR: breaking OpenAPI changes since $base at version $version (see $report)" >&2

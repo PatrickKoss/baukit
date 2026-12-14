@@ -23,6 +23,7 @@ from datetime import date
 from pathlib import Path
 
 from process_runner import run_process
+from step_count import note
 
 ROOT = Path(__file__).resolve().parents[1]
 OASDIFF_VERSION = "1.43.0"
@@ -192,6 +193,7 @@ def main(argv: list[str] | None = None) -> int:
     base = arguments.base or last_tag()
     if not base:
         print("contract-breaking: no v* release tag below HEAD yet; nothing to compare")
+        note("empty no release tag below HEAD to compare with")
         return 0
     cargo = (ROOT / "backend" / "Cargo.toml").read_text(encoding="utf-8")
     version_match = VERSION.search(cargo)
@@ -202,6 +204,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     if exists.returncode != 0:
         print(f"contract-breaking: {schema} is new since {base}; nothing to compare")
+        note(f"empty the schema is new since {base}")
         return 0
     oasdiff = arguments.oasdiff or str(install_oasdiff(ROOT / ".tools"))
     with tempfile.TemporaryDirectory() as work:
@@ -212,6 +215,7 @@ def main(argv: list[str] | None = None) -> int:
             for change in breaking_changes(oasdiff, released, ROOT / schema)
         ]
     print(f"contract-breaking: {schema} since {base}")
+    note("checked 1 OpenAPI schemas")
     lines, status = verdict(changes, manifest, version_match["version"])
     for line in lines:
         print(line)

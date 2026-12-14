@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.46.0] - 2026-12-14
+
 ## [0.45.0] - 2026-12-13
 
 - A failed `/me` load, a failed consent load and a failed items load show a retry button. Retry after a

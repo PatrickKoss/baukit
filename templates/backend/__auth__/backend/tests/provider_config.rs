@@ -341,12 +341,7 @@ fn startup_rejects_unsupported_introspection_and_unbound_clerk_oauth() -> Result
     Ok(())
 }
 
-{% endif %}#[path = "support/erasure.rs"]
-mod erasure;
-#[path = "support/ports.rs"]
-mod ports;
-
-#[tokio::test]
+{% endif %}#[tokio::test]
 #[ignore = "requires Docker PostgreSQL for product erasure fences"]
 async fn configured_provider_authenticates_the_product_route_with_the_same_identity()
 -> Result<(), Box<dyn Error>> {
@@ -357,6 +352,8 @@ async fn configured_provider_authenticates_the_product_route_with_the_same_ident
     use baukit_auth::AuthState;
     use std::sync::Arc;
     use tower::ServiceExt as _;
+
+    use crate::support::{erasure, ports};
 
     use {{ context.app_crate }}_api::ApiState;
     use {{ context.app_crate }}_api::router;

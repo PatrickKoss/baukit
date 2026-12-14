@@ -32,6 +32,12 @@ authentication and the rate limiter around `routes(state)` from the API crate, t
 `finalize_api` adds the baukit HTTP layers last, so CORS, request IDs and
 `Cache-Control: private, no-store` cover 401 and 429 answers too.
 
+Merge every route inside `compose_api`, before `finalize`. axum applies a layer only to the routes
+that exist when it is added, so a route merged later has no HTTP metrics, no access log and no
+request ID, and a canary that watches `http_requests_total` does not see it. The generated test
+`every_route_is_limited_capped_and_hardened` fails for such a route when the OpenAPI document or
+`late_routes` lists it.
+
 `ConfigLoader::load::<ProductConfig>()` stacks three sources: the serialized
 `ProductConfig::default()`, then `config/local.toml`, then `<PREFIX>__*` environment variables. A
 key you leave unset keeps the product's own default at every level, so
@@ -43,16 +49,32 @@ field names snake_case.
 Two tests in `backend/tests/config_loader.rs` cover the configuration:
 
 - `effective_configuration` compares the settings with two snapshots in `backend/tests/snapshots/`.
-  `config_loader__effective_settings.snap` lists every setting in local.
-  `config_loader__effective_changes.snap` lists what staging and production change, and what each
-  section changes when it is present but empty. A changed default fails the test, whether you or a baukit release changed it. Run
-  it with `INSTA_UPDATE=always` and read the diff before you commit it. Secrets print as `[redacted]`.
+  `integration__config_loader__effective_settings.snap` lists every setting in local.
+  `integration__config_loader__effective_changes.snap` lists what staging and production change, and
+  what each section changes when it is present but empty. A changed default fails the test, whether
+  you or a baukit release changed it. Run it with `INSTA_UPDATE=always` and read the diff before you commit it. Secrets print as `[redacted]`.
 - `every_setting_loads_from_its_environment_variable` sets each key through its variable. A new list
   fails until `config_loader` registers it with `environment_collection`.
 
 A setting whose name starts with `allow_` turns a check off, so a process with one set to true refuses
 to start in staging and production. If you need it there, register it in `config_loader` with
 `allow_outside_local(path, reason)`.
+
+Outside local the process also stops when the URL of PostgreSQL or Redis is missing or points at
+localhost. Each binary says which one it needs with `requires_database()` and `requires_redis()`. A
+database proxy in the same pod needs `allow_outside_local("database.url", reason)`.
+
+A variable or secret file under the prefix that nothing reads, such as `NOTES__HTTP__PROT`, does not stop
+the process. The startup log has one warning with the names of these keys, never the values. If other code
+reads the variable, declare it with `read_elsewhere(path, reason)`. Every binary also takes
+`--check-config`, which loads the configuration, fails on such a key and exits without a connection. The
+gate's `deploy-config` step runs it for each process of each overlay, with placeholder secrets. A secret
+with a special format gets its placeholder in `deploy/config-check.toml`:
+
+```toml
+[placeholders]
+NOTES__PUSH__SENDER = "mailto:placeholder@example.com"
+```
 
 `serve_listener_pair` from `baukit-runtime` runs two listeners. The API listens on 8080. The ops
 listener on 9090 serves `/healthz`, `/readyz`, `/metrics` and `/buildinfo` and has none of the
@@ -114,7 +136,9 @@ pub fn api_router(
 Config comes from `config/*.toml` and environment variables with the product prefix, two
 underscores between levels: `NOTES__DATABASE__URL`. `NOTES_ENVIRONMENT` picks the environment
 and defaults to `local`. Without a database URL the API falls back to an in-memory repository.
-Migrations run only through `make migrate`, never at startup.
+Migrations run only through `make migrate`, never at startup. A variable or secret file under the prefix
+that no field reads is in `BaukitConfig::unknown_keys`, and the startup log names it. Declare a key that your
+own code reads with `ConfigLoader::read_elsewhere(path, reason)`.
 
 At startup the API retries PostgreSQL, Redis and the identity provider for `startup.budget`
 seconds, 60 by default, with jittered backoff, then fails. Keep it inside your startup probe
@@ -211,6 +235,43 @@ Follow the items resource. Each step names the template file to copy from.
 Every route that takes an id needs a test where a second principal is denied. The
 `baukit-add-endpoint` agent skill has the full checklist.
 
+## Build and test
+
+`make lint`, `make test` and `make run` call cargo through `scripts/rust-builder.sh`. The script
+prints the Rust version that `mise.toml` pins and runs cargo with it. In a shell without that
+version it goes through mise, then through rustup, and fails when neither is installed. Your own
+targets get the same with `$(CARGO)` from `make/baukit.mk`.
+
+The integration tests of `notes-bin` are modules of one program, `backend/tests/main.rs`. Cargo
+links each `[[test]]` target with every dependency of the crate, so a second program costs link time
+and disk space on every change. For a new test file, add a `mod` line to `main.rs`. Helpers that
+several files use go into `backend/tests/support/`, and a test imports them from `crate::support`.
+Run the tests of one file by its module name:
+
+```sh
+cargo test --manifest-path backend/Cargo.toml --test integration openapi_drift
+```
+
+All modules share one process under `cargo test`. Telemetry installs process-global recorders, so take
+the Prometheus handle from `support::telemetry` instead of a second `TelemetryBuilder`. The
+`test-programs` rule of `baukit check` prints a note when a crate links more than ten test programs.
+
+`backend/Cargo.toml` sets how much debug info each profile keeps:
+
+| Profile | Your crates | Dependencies |
+| --- | --- | --- |
+| `dev` | line tables, so a backtrace names file and line | none |
+| `test` | none | none |
+| `debugger` | all | all |
+
+A failing test still names the file and line of the panic, because the panic message holds them. For
+line numbers in the rest of a backtrace, or to step through a test in a debugger, use the third
+profile. It builds everything again into `backend/target/debugger`:
+
+```sh
+RUST_BACKTRACE=1 cargo test --manifest-path backend/Cargo.toml --profile debugger --test integration openapi_drift
+```
+
 ## Errors and the wire contract
 
 Handlers return `baukit_http::ApiError`: built with `validation`, `not_found`, `conflict`, `internal` and the
@@ -252,6 +313,13 @@ every object schema that does not set `additionalProperties`, so a field the doc
 declare fails the test. The composed suites in `backend/tests/composed/` and
 `backend/tests/conformance.rs` send their requests through it. Wrap the routers of your own API
 tests the same way; routes outside the document pass through.
+
+## The clock of the app and the clock of PostgreSQL
+
+The two clocks differ in a cluster. `baukit_test::check_clock_skew` runs a repository test with the app clock
+one minute behind the database clock and one minute ahead of it. The test takes the `SkewedClock` and builds
+its service with it. `backend/tests/postgres_integration.rs` shows it. Use it for every repository that
+compares a time from the app with `now()` in SQL.
 
 ## In-memory store against PostgreSQL
 

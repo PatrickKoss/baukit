@@ -4,6 +4,10 @@ All notable changes to `baukit-ops` are documented here.
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-14
+
+- The feature `maintenance` adds `Maintenance`, which runs every purge of a product in batches and goes on after a failed one, and `MaintenanceJob`, which runs it daily in a worker. It exports `maintenance_deleted_rows_total` and `maintenance_purges_total`.
+
 ## [0.45.0] - 2026-12-13
 
 ### Added

@@ -8,12 +8,13 @@ import {
   useMemo,
   useState,
 } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, useColorScheme, View } from 'react-native';
 import * as SQLite from 'expo-sqlite';
 import type { AnalyticsClient, ConsentState } from '@baukit/analytics-core';
 import type { ConsentNotice } from '@baukit/api-runtime/consent';
 import { ignoreFailure } from '@baukit/async';
 import { InMemoryRecordStore, type RecordStore } from '@baukit/data-contracts';
+import type { AppearanceValues, LastUsedAppearance } from '@baukit/preferences-core';
 import { PurchasesProvider } from '@baukit/purchases-core/react';
 import type { TelemetryClient } from '@baukit/telemetry-native';
 
@@ -26,12 +27,12 @@ import {
   defaultAppPreferences,
   type AppPreferenceRecord,
   type AppPreferences,
-  type ThemePreference,
 } from './app-preferences';
 import { initializeI18n } from './localization/i18n';
 import { purchaseFlow } from './purchases';
 import { createAppPreferenceRecordStore } from './record-store';
-import { AppThemeProvider, lightTheme } from './theme';
+import { createDeviceAppearance } from './settings/device-appearance';
+import { AppThemeProvider, createTheme, resolveThemeScheme } from './theme';
 import { PRODUCT_NAME } from './product';
 import { ScreenMarker } from './screen-marker';
 
@@ -41,6 +42,10 @@ export interface AnalyticsConsent {
   readonly analytics: AnalyticsClient<ProductEvent> | undefined;
   readonly consent: ConsentState;
   readonly notice?: ConsentNotice | undefined;
+  /** True until the choice of the account was read. */
+  readonly loading?: boolean;
+  /** Reads the choice of the account from the server again. */
+  readonly refresh?: (() => void) | undefined;
   readonly setConsent: (consent: ConsentState) => Promise<void>;
 }
 
@@ -103,6 +108,8 @@ function usePreferenceServices(): PreferenceServices {
 interface PreferenceRuntimeState {
   readonly runtime: AppPreferenceRuntime | undefined;
   readonly preferences: AppPreferences;
+  /** The colors on screen: the last used ones until the preferences of this subject are read. */
+  readonly appearance: AppearanceValues;
   readonly ready: boolean;
   readonly applyPreferences: (values: AppPreferences) => Promise<void>;
 }
@@ -111,13 +118,22 @@ function usePreferenceRuntime(
   { recordStore, analytics }: PreferenceServices,
   subjectId: string | null,
   consentFromPreferences: boolean,
+  lastUsed: LastUsedAppearance,
 ): PreferenceRuntimeState {
   const [preferences, setPreferences] = useState(defaultAppPreferences);
-  const [ready, setReady] = useState(false);
+  const [settledSubject, setSettledSubject] = useState<string | null>();
+  const { mode, primary, secondary } = preferences;
+  const settled = settledSubject === subjectId;
+  const appearance = useMemo(
+    () => (settled ? { mode, primary, secondary } : lastUsed.read()),
+    [lastUsed, mode, primary, secondary, settled],
+  );
   const runtime = useMemo(
     () =>
-      recordStore === undefined ? undefined : new AppPreferenceRuntime(recordStore, setPreferences),
-    [recordStore],
+      recordStore === undefined
+        ? undefined
+        : new AppPreferenceRuntime(recordStore, setPreferences, () => lastUsed.read()),
+    [lastUsed, recordStore],
   );
 
   useEffect(
@@ -143,42 +159,52 @@ function usePreferenceRuntime(
     const switched = runtime.switchIdentity(subjectId);
     void applyPreferences(runtime.preferences);
     void switched
-      .then(applyPreferences)
+      .then((values) => {
+        lastUsed.write(values);
+        return applyPreferences(values);
+      })
       .catch(() => applyPreferences(defaultAppPreferences))
       .finally(() => {
         if (active) {
-          setReady(true);
+          setSettledSubject(subjectId);
         }
       });
     return () => {
       active = false;
     };
-  }, [analytics, applyPreferences, runtime, subjectId]);
+  }, [analytics, applyPreferences, lastUsed, runtime, subjectId]);
 
-  return { runtime, preferences, ready, applyPreferences };
+  return {
+    runtime,
+    preferences,
+    appearance,
+    ready: settledSubject !== undefined,
+    applyPreferences,
+  };
 }
 
 interface PreferenceActions {
   readonly updatePreferences: AppPreferencesContextValue['updatePreferences'];
   readonly resetPreferenceIdentity: () => Promise<void>;
   readonly setConsent: (consent: ConsentState) => Promise<void>;
-  readonly persistThemeMode: (mode: ThemePreference) => Promise<void>;
+  readonly persistAppearance: (patch: Partial<AppearanceValues>) => Promise<void>;
 }
 
-function usePreferenceActions({
-  runtime,
-  applyPreferences,
-}: PreferenceRuntimeState): PreferenceActions {
+function usePreferenceActions(
+  { runtime, applyPreferences }: PreferenceRuntimeState,
+  lastUsed: LastUsedAppearance,
+): PreferenceActions {
   const updatePreferences = useCallback(
     async (patch: Partial<AppPreferences>): Promise<AppPreferences> => {
       if (runtime === undefined) {
         throw new Error('App preferences are not ready.');
       }
       const values = await runtime.update(patch);
+      lastUsed.write(values);
       await applyPreferences(values);
       return values;
     },
-    [applyPreferences, runtime],
+    [applyPreferences, lastUsed, runtime],
   );
 
   const resetPreferenceIdentity = useCallback(async (): Promise<void> => {
@@ -197,14 +223,14 @@ function usePreferenceActions({
     [updatePreferences],
   );
 
-  const persistThemeMode = useCallback(
-    async (mode: ThemePreference): Promise<void> => {
-      await updatePreferences({ theme: mode });
+  const persistAppearance = useCallback(
+    async (patch: Partial<AppearanceValues>): Promise<void> => {
+      await updatePreferences(patch);
     },
     [updatePreferences],
   );
 
-  return { updatePreferences, resetPreferenceIdentity, setConsent, persistThemeMode };
+  return { updatePreferences, resetPreferenceIdentity, setConsent, persistAppearance };
 }
 
 export function AppShell({
@@ -217,11 +243,13 @@ export function AppShell({
     preferenceSubjectId === undefined ? DEVICE_PREFERENCE_SUBJECT : preferenceSubjectId;
   const purchases = purchaseFlow();
   const services = usePreferenceServices();
-  const state = usePreferenceRuntime(services, subjectId, accountConsent === undefined);
-  const { preferences } = state;
+  const systemScheme = useColorScheme();
+  const [lastUsed] = useState(() => createDeviceAppearance(telemetry));
+  const state = usePreferenceRuntime(services, subjectId, accountConsent === undefined, lastUsed);
+  const { appearance, preferences } = state;
   const { analytics } = services;
-  const { resetPreferenceIdentity, setConsent, updatePreferences, persistThemeMode } =
-    usePreferenceActions(state);
+  const { resetPreferenceIdentity, setConsent, updatePreferences, persistAppearance } =
+    usePreferenceActions(state, lastUsed);
 
   useEffect(() => {
     if (preferenceSubjectId === null) {
@@ -250,16 +278,17 @@ export function AppShell({
   );
 
   if (!state.ready) {
+    const { color } = createTheme(resolveThemeScheme(appearance.mode, systemScheme), appearance);
     return (
-      <View style={styles.bootstrap}>
-        <ActivityIndicator color={lightTheme.color.accent} />
+      <View style={[styles.bootstrap, { backgroundColor: color.background }]}>
+        <ActivityIndicator color={color.accentControl} />
       </View>
     );
   }
 
   return (
     <AppPreferencesContext.Provider value={contextValue}>
-      <AppThemeProvider mode={preferences.theme} persistMode={persistThemeMode}>
+      <AppThemeProvider appearance={appearance} persistAppearance={persistAppearance}>
         <PurchasesProvider flow={purchases} productId={PRODUCT_NAME}>
           <ThemedErrorBoundary telemetry={telemetry}>
             <AppFlags>
@@ -291,6 +320,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     flex: 1,
-    backgroundColor: lightTheme.color.background,
   },
 });

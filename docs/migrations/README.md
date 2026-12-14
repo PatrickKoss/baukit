@@ -3,6 +3,170 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
+## Upgrading 0.45 to 0.46
+
+Do the steps in this order. [Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to
+render the fresh copy that the steps name. "Strict" means a product with `profile = "strict"` in `baukit.toml`.
+Steps 37 to 40 are for platform operators.
+
+Finish step 31 in every tenant before the operator applies the policy of step 38. Nothing else ties a product
+to the platform of the same release, so either can go first.
+[Roll out the upgrade](../guide/upgrading.md#roll-out-the-upgrade) has the order on the cluster.
+
+### Pins and generated files
+
+1. Install the 0.46 CLI and run `baukit generate release-age-excludes`. It prints the excludes of its own
+   release, also before your pins change, and refuses pins newer than itself. Then bump the pins.
+2. Move to Rust 1.100.1. Set it in `mise.toml` and run `mise install`. Steps 3 and 4 update the workflows and
+   the image. The other parts of [rust-builds.md](rust-builds.md) are step 33.
+3. Delete links to and hand-made copies of `baukit-*` and `qa` skills, because the template now owns the skills.
+   Then copy every template-owned file that changed, as
+   [Copy the template-owned files](../guide/upgrading.md#copy-the-template-owned-files) shows. Steps below do
+   not list these files again. [product-skills-and-docs-check.md](product-skills-and-docs-check.md) covers the
+   skills and the stricter `docs` and `agent-docs` rules of `baukit check`.
+4. Run `baukit generate dockerfile`. Every image that runs now carries the label `dev.baukit.version`. Remove
+   `images` from the `[quality.affected]` entries of `baukit.toml` and read
+   [release-check-and-image-start.md](release-check-and-image-start.md). Step 32 depends on it.
+
+### Backend
+
+5. Declare which binaries need PostgreSQL and Redis. Outside local the process stops when an address is missing
+   or points at this host, and it warns about keys that nothing reads. `ServiceInfo::log_startup` takes the
+   whole `BaukitConfig`. The strict gate checks every overlay in the new step `deploy-config`. See
+   [startup-configuration-checks.md](startup-configuration-checks.md), also for Redis in the overlays and the
+   issuer of Clerk and WorkOS.
+6. Pass the wait to `ApiError::rate_limited`, which sends it as `Retry-After`. See
+   [rate-limited-retry-after.md](rate-limited-retry-after.md).
+7. Give an open circuit breaker its own arm. `baukit check patterns` fails on a `_` arm that hides it. See
+   [egress-error-arms.md](egress-error-arms.md).
+8. Products that deliver suite events handle `DeliveryAction::Withheld` and implement
+   `SuiteDeliveryRunner::withhold`. See [withheld-suite-events.md](withheld-suite-events.md).
+9. Add `0006_erasure_job_trigger.sql` of `baukit-erasure` as the next migration of the product. It creates the
+   trigger `erasure_job_failed` again where a product dropped it, and changes nothing where the trigger exists.
+10. Replace your purge jobs with the one maintenance run, and delete queued `audit.maintenance` jobs. The
+    `platform-purge` binary is now `purge`, and a product without a worker enables `maintenance` in the chart.
+    `baukit check` fails for an expiring table without a purge. See
+    [maintenance-purges.md](maintenance-purges.md).
+11. `baukit check security` requires a call of `assert_subject_erased` in a product with sign-in and a
+    `data-inventory.toml`. Copy `backend/tests/subject_erasure.rs`, add it to the tests of the `-bin` crate and
+    seed your own tables. See [security-check-rules.md](security-check-rules.md#add-the-access-probes).
+12. `replay::ReplaySetup::clock` is a `ReplayClock`. Build the captured app with `CapturedClock(SystemClock)`,
+    and a replay answers with the recorded timestamps. Code that names the old type `SimClock` changes,
+    and code that builds a `CassetteHeader` adds the field `clock`.
+    Cassettes recorded before still load and keep their old limit. See [record and replay](../guide/replay.md).
+13. Copy `assert_finalized` from `backend/tests/composed/support.rs` and its call in `layer_coverage.rs`. The
+    test fails on a route that the composition root merges after `finalize`, because such a route has no request
+    id, no security headers and no HTTP metrics. Move the merge in front of `finalize`.
+
+### Web and mobile
+
+14. `SilentTokenBroker`, `SilentTokenError` and `completeSilentTokenCallback` are gone from `@baukit/auth-web`.
+    Use `BrowserSessionClient`, and delete the callback page of the broker.
+15. Handle the new reason `account_changed` of `BrowserSessionClient`, which ends the old account's session in a
+    tab when another tab signs in as another account. Add it to each `switch` over `SessionExpiredReason`, and
+    pass it to `useSessionPersistence`. Without a change, the app treats it as a sign-out and a reload shows the
+    new account. To switch at once, take `useSessionEvents`, `endSession` and `clearReason` from
+    `web/src/auth-session.ts` of the auth template.
+16. Pass `labRealm` to `buildVariantFrom`. It is the realm the product's lab API trusts. Add `LAB_REALM` to
+    `mobile/src/product.ts` and pass it in `mobile/app.config.ts`. A product that shares a realm with others
+    names that realm. Without `labRealm` and without `EXPO_PUBLIC_LAB_OIDC_ISSUER`, a lab or dev build fails.
+17. In a mobile app with sign-in whose web build has no separate web app, a login now returns to the page in
+    `returnTo`. Take `sign-in-return.ts`, `sign-in/port.ts`, `sign-in/browser-client.ts`, `auth.ts`,
+    `auth-feedback.ts` and `web-sign-in-return.test.tsx` from `mobile/src` of the auth template, and the
+    `rememberSignInReturn` call from `mobile/app/(auth)/sign-in.tsx`. `signIn()` resolves with
+    `{ status: 'redirecting' }` when the page leaves for the provider. It was `cancelled`. The route waits in
+    `sessionStorage`, so add its key `<product>.return-route` to your own list of browser storage keys if you
+    keep one.
+18. Add the new code `timeout` to each `switch` over `PurchaseErrorCode` of `@baukit/purchases-core`.
+    `identify()` and `signOut()` reject with it when the store does not answer within 30 seconds. Do not call
+    `identify()` again after it, because the flow goes on by itself when the store answers. `signOut()` resolves
+    after the store calls before it, also after an open purchase sheet, so do not make the user wait for it. The
+    state of the flow still changes at once.
+19. Adopt the settings page with a color mode and two accent colors. The web app follows the dark mode of the
+    system, the mobile preference `theme` is now `mode`, and sign out is the last entry of the profile menu. See
+    [settings-contract.md](settings-contract.md). Code or a test that builds an `AccountConsentSnapshot` of
+    `@baukit/api-runtime` itself adds the new field `loading`, `false` once the choice is known.
+20. Back in the browser stays in the app, tabs keep their history, and three lint rules check it.
+    `browserNavigation()` takes a window with `navigation` instead of `history.length`. See
+    [back-navigation.md](back-navigation.md). The mobile part needs `expo-router` 57.0.31 or a later 57.0 patch.
+21. Run the conformance suite of `@baukit/sync-client`. It has two new cases that a product's adapter can fail.
+    See [sync-conformance-cases.md](sync-conformance-cases.md).
+22. Fix the findings of `baukit/no-text-instant-order`. It fails on `<`, `>` and `localeCompare` between two
+    timestamp texts, unless both are fields of one record or the file that declares the field fills it with
+    `toISOString()`. Use `compareInstants` from `@baukit/localization-core`. It throws `RangeError` for a text
+    that is not a timestamp, so check untrusted text before the call.
+23. In mobile apps, fix the findings of `baukit/no-missing-hermes-api`, a call to an API that Hermes lacks, and
+    of `baukit/secure-store-key`, a key that SecureStore rejects. Each one throws on a device and passes in
+    Jest. Replace `signal.throwIfAborted()` with a check of `signal.aborted`, and `rows.toSorted()` with
+    `[...rows].sort()`. For `Intl.PluralRules` and `Intl.RelativeTimeFormat`, load a polyfill or fall back where
+    the class is missing. The [eslint-config README](../../typescript/packages/eslint-config/README.md) lists
+    what the rules accept.
+24. Remove overrides of `navigator.onLine` from the Playwright specs. Browsers behind
+    `scripts/with-loopback-network.sh` count as online, and a page that polls only while online now sends those
+    requests, so stub them. The script exits 69 on a kernel without the veth interface type. Strict products
+    also copy `qa-api-failure.spec.ts`, `qa-signed-out.spec.ts` and `qa-sign-in.spec.ts` from `web/e2e/tests`,
+    which lost the tag `@logic`.
+25. `web/scripts/image-smoke.sh` takes the app directory, the Dockerfile and the nginx directory. Adapt your own
+    calls. It also checks the image of an Expo web build:
+    `sh web/scripts/image-smoke.sh mobile mobile/Dockerfile.web web/nginx`.
+26. With Keycloak, copy `theme-preferences.js` of the theme `baukit-accessible`, which keeps text on a brand
+    color at 4.5:1 or more. The theme check reads the redirect address and the required registration fields from
+    the realm. It also needs the child theme `keycloak/themes/baukit-accessible-test`, so copy that directory if
+    your product has none.
+
+### Strict gate
+
+27. List the steps that are empty on purpose under `[quality.allow_empty]`, and report a count from your own
+    steps. A step that checked nothing fails. See [gate-step-counts.md](gate-step-counts.md).
+28. Run the new step `test-inventory`, which fails on a test file that no step runs. See
+    [test-inventory.md](test-inventory.md).
+29. The new step `model-traces` checks traces of the code against the models. A product with a trace spec under
+    `models/` declares its paired tests in `models/verify.toml`. See
+    [model-traces-step.md](model-traces-step.md).
+
+### Deployment
+
+30. Add a backup for each database, volume and bucket, or say in an annotation why the data needs none. Without
+    either, `baukit policy check` fails. See [backup-check.md](backup-check.md). Label the pod template of a
+    build or browser workload that fills its memory limit on purpose with `baukit.dev/memory-alerts: "off"`.
+31. A tenant `Certificate` may name only hosts of your product Gateway and Services of your namespace. List
+    yours with `kubectl get certificates -n <namespace>` and compare `dnsNames` with the listeners of Gateway
+    `traefik/<namespace>`. Ask the platform operator for a listener when a host is missing. cert-manager also
+    creates a `Certificate` for an annotated Ingress, and the same rule applies.
+32. Release to testing once before you promote. The release checks its pinned images in the registry, and a
+    promotion of images from before step 4 fails.
+
+### Optional
+
+33. Run cargo with the pinned version in every shell, build smaller tests, link one integration test program per
+    crate, and use a compiler cache in the strict gate. See [rust-builds.md](rust-builds.md).
+34. In a mobile app with sign-in, bind profile deletion, sign-out, store, push and analytics to the account they
+    belong to. See [account-session.md](account-session.md).
+35. Set `docs_policy = "enforce"` under `[quality]` once `baukit check docs` passes. The gate then runs the rule.
+36. In a strict product, gate steps can run on another host over SSH while this one is busy. See
+    [gate-remote-steps.md](gate-remote-steps.md).
+
+### Platform operators
+
+Make the changes of steps 37 to 40 in your overlay before you move the platform to 0.46, or in the same commit.
+
+37. Read the upgrade notes under the release in the
+    [platform changelog](../../deploy/platform/CHANGELOG.md). They cover overlays that replace
+    `kube-state-metrics.customResourceState` or `rbac.extraRules`, PostgreSQL volumes below 10Gi, your own Deny
+    policies, and the k3s files.
+38. Compare the `dnsNames` of the tenant Certificates with the listeners of the product Gateways before you apply
+    the policy `restrict-tenant-certificate-names`. One that does not match keeps its Secret but cannot change
+    any more.
+39. Copy `network-policy.yaml`, the patch that deletes the NetworkPolicies of `flux bootstrap` and the two
+    `--concurrent` patches of `deploy/platform/components/flux-lockdown` into `flux-system/` of your GitOps
+    repository. Before you apply the policies, add one of your own for each Git server, registry or bucket on a
+    private address or a port other than 22 and 443, and for a Flux Receiver you expose. Otherwise Flux stops
+    fetching from it. "Flux network policies" in `deploy/platform/README.md` has the details.
+40. Give the receiver of the `Watchdog` alert a name that ends in `heartbeat`, and send it at least every minute.
+    `BaukitAlertmanagerNotDelivering` reads the metrics of those receivers, also of one from an
+    `AlertmanagerConfig`, which the operator names `<namespace>/<config>/<receiver>`. Silences and dashboards
+    that match `BaukitCnpgBackupStale` get the new label `cluster`.
+
 ## Upgrading 0.44 to 0.45
 
 1. Code that matches on `StartupError::BudgetExhausted { first, .. }` gets `Option<Box<E>>` instead of
@@ -134,7 +298,7 @@ crates and packages your product uses.
     before the app. Then run `deploy/platform/lint/connection_budget.py` on the rendered release, with the
     live one as `--from-app`. See "Connection budget" in `deploy/platform/postgres-cluster/README.md`.
 
-## Upgrading 0.34 to the next release
+## Upgrading 0.34 to 0.44
 
 1. Add `baukit-jobs` `0009_baukit_jobs_trace_context.sql` after `0008` and apply it before deploying
    the new binary. It adds the nullable `job_outbox.trace_context` column, so it is expand-only and an

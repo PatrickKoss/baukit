@@ -1,4 +1,4 @@
-import { describe, expect, it } from '@jest/globals';
+import { describe, expect, it, jest } from '@jest/globals';
 import { InMemoryRecordStore } from '@baukit/data-contracts';
 
 import {
@@ -14,7 +14,9 @@ describe('app preferences', () => {
     await records.put({
       id: 'subject-a',
       language: 'de',
-      theme: 'dark',
+      mode: 'dark',
+      primary: 'plum',
+      secondary: 'green',
       analytics_consent: 'denied',
     });
     const visible: AppPreferences[] = [];
@@ -22,20 +24,26 @@ describe('app preferences', () => {
 
     await expect(runtime.switchIdentity('subject-a')).resolves.toEqual({
       language: 'de',
-      theme: 'dark',
+      mode: 'dark',
+      primary: 'plum',
+      secondary: 'green',
       analyticsConsent: 'denied',
     });
     await expect(
       runtime.update({ language: 'system', analyticsConsent: 'granted' }),
     ).resolves.toEqual({
       language: 'system',
-      theme: 'dark',
+      mode: 'dark',
+      primary: 'plum',
+      secondary: 'green',
       analyticsConsent: 'granted',
     });
     await expect(records.get('subject-a')).resolves.toEqual({
       id: 'subject-a',
       language: 'system',
-      theme: 'dark',
+      mode: 'dark',
+      primary: 'plum',
+      secondary: 'green',
       analytics_consent: 'granted',
     });
     expect(visible.at(-1)?.analyticsConsent).toBe('granted');
@@ -46,13 +54,17 @@ describe('app preferences', () => {
     await records.put({
       id: 'subject-a',
       language: 'de',
-      theme: 'dark',
+      mode: 'dark',
+      primary: 'plum',
+      secondary: 'green',
       analytics_consent: 'granted',
     });
     await records.put({
       id: 'subject-b',
       language: 'system',
-      theme: 'light',
+      mode: 'light',
+      primary: 'plum',
+      secondary: 'green',
       analytics_consent: 'denied',
     });
     const visible: AppPreferences[] = [];
@@ -63,7 +75,9 @@ describe('app preferences', () => {
     expect(visible.at(-1)).toEqual(defaultAppPreferences);
     await expect(switched).resolves.toEqual({
       language: 'system',
-      theme: 'light',
+      mode: 'light',
+      primary: 'plum',
+      secondary: 'green',
       analyticsConsent: 'denied',
     });
 
@@ -72,17 +86,19 @@ describe('app preferences', () => {
     await expect(reset).resolves.toEqual(defaultAppPreferences);
   });
 
-  it('publishes an optimistic theme and rolls it back when persistence fails', async () => {
+  it('publishes an optimistic appearance and rolls it back when persistence fails', async () => {
     let writesFail = false;
     const records = new InMemoryRecordStore<AppPreferenceRecord>(undefined, () => {
       if (writesFail) {
-        throw new Error('theme persistence failed');
+        throw new Error('appearance persistence failed');
       }
     });
     await records.put({
       id: 'subject-a',
       language: 'system',
-      theme: 'system',
+      mode: 'system',
+      primary: 'plum',
+      secondary: 'green',
       analytics_consent: 'unknown',
     });
     const visible: AppPreferences[] = [];
@@ -90,10 +106,22 @@ describe('app preferences', () => {
     await runtime.switchIdentity('subject-a');
     writesFail = true;
 
-    const update = runtime.update({ theme: 'dark' });
-    expect(visible.at(-1)?.theme).toBe('dark');
-    await expect(update).rejects.toThrow('theme persistence failed');
-    expect(visible.at(-1)?.theme).toBe('system');
-    expect(runtime.preferences.theme).toBe('system');
+    const update = runtime.update({ mode: 'dark', primary: 'red' });
+    expect(visible.at(-1)).toMatchObject({ mode: 'dark', primary: 'red' });
+    await expect(update).rejects.toThrow('appearance persistence failed');
+    expect(visible.at(-1)).toMatchObject({ mode: 'system', primary: 'plum' });
+    expect(runtime.preferences).toMatchObject({ mode: 'system', primary: 'plum' });
+  });
+
+  it('keeps the last used appearance while signed out and nothing else of the account', async () => {
+    const records = new InMemoryRecordStore<AppPreferenceRecord>();
+    const lastUsed = { mode: 'dark', primary: 'plum', secondary: 'green' } as const;
+    const runtime = new AppPreferenceRuntime(records, jest.fn(), () => lastUsed);
+
+    await expect(runtime.switchIdentity(null)).resolves.toEqual({
+      ...lastUsed,
+      language: 'system',
+      analyticsConsent: 'unknown',
+    });
   });
 });

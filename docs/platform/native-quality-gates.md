@@ -111,6 +111,13 @@ deprecation comes from a file Baukit owns. It counts lines of the generated
 `node_modules/` or inside AGP and the Kotlin Gradle plugin as third-party. Those
 third-party deprecations still block `--warning-mode fail`.
 
+`mobile/scripts/qa/build-android.sh` keeps Gradle's local build cache inside the
+checkout. A remote build cache is off until an init script in
+`$GRADLE_USER_HOME/init.d` configures one with `settings.buildCache.remote`. Once
+it does, `build-cache.init.gradle` turns caching off for the manifest merge, the
+resource tasks and the native symbol extraction, because their outputs hold
+absolute paths of the checkout that stored them. All other tasks use both caches.
+
 iOS requires macOS, Xcode 27.2, CocoaPods as selected by Expo, and available
 Simulator runtime capacity. The QA and conformance scripts also need bash 5,
 because macOS ships 3.2; `make qa-ios-setup` names each missing tool. The

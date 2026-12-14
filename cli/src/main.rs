@@ -11,6 +11,7 @@ use baukit_cli::{
     cli::{
         CheckCommand, Cli, Commands, ComplianceCommand, EvidenceCommand, GenerateCommand,
         InventoryCommand, ModelsCommand, NewCommand, PolicyCheckCommand, PolicyCommand,
+        ReleaseCheckCommand, ReleaseCommand,
     },
     compliance::{inventory::init as init_inventory, render as render_compliance, write_oscal},
     doctor,
@@ -18,12 +19,13 @@ use baukit_cli::{
     generate_dockerfile, generate_flags, generate_gitops, generate_new, generate_openapi_client,
     generate_scaffolds,
     models::{
-        CollectRequest, ModelCheckRequest, TlcSource, check as check_models, check_golden, collect,
-        tlc::CurlFetch,
+        CollectRequest, ModelCheckRequest, TlcSource, VerifyRequest, check as check_models,
+        check_golden, collect, tlc::CurlFetch, verify,
     },
     plan_new,
     policy::{PolicyCheckRequest, ProcessTools, run_policy_check},
     release_age_excludes,
+    release_check::{Moment, ReleaseCheckRequest, check_release},
 };
 use clap::Parser;
 
@@ -39,6 +41,9 @@ fn main() -> ExitCode {
         Commands::Policy {
             command: PolicyCommand::Check(command),
         } => policy_check(&command),
+        Commands::Release {
+            command: ReleaseCommand::Check(command),
+        } => release_check(command),
         Commands::Compliance {
             command: ComplianceCommand::Oscal { root, check },
         } => report(write_oscal(&root, check).map(|line| vec![line])),
@@ -63,6 +68,9 @@ fn main() -> ExitCode {
                     out,
                 },
         } => models_trace(dir, models, out),
+        Commands::Models {
+            command: ModelsCommand::Verify { root, mutants },
+        } => models_verify(root, mutants),
         Commands::Models {
             command: ModelsCommand::Stale { root },
         } => report(model_drift(&root, &GitHistory { root: &root })),
@@ -158,18 +166,43 @@ fn models_trace(dir: Option<PathBuf>, models: PathBuf, out: Option<PathBuf>) -> 
     findings_report(report.map(|report| (report.lines, report.failed)))
 }
 
+fn models_verify(root: PathBuf, mutants: bool) -> ExitCode {
+    let tlc = TlcSource {
+        tools: &tools_dir(&root.join("models")),
+        fetch: &CurlFetch,
+    };
+    findings_report(
+        verify(&VerifyRequest { root, mutants }, &tlc).map(|report| (report.lines, report.failed)),
+    )
+}
+
 fn policy_check(command: &PolicyCheckCommand) -> ExitCode {
     let request = PolicyCheckRequest {
         root: command.root.clone(),
-        baukit_root: command
-            .baukit_root
-            .clone()
-            .or_else(|| env::var_os("BAUKIT_ROOT").map(PathBuf::from)),
+        baukit_root: command.baukit_root.clone().or_else(baukit_root),
         resources: command.resources.clone(),
     };
     findings_report(
         run_policy_check(&request, &ProcessTools).map(|report| (report.lines, report.failed)),
     )
+}
+
+fn baukit_root() -> Option<PathBuf> {
+    env::var_os("BAUKIT_ROOT").map(PathBuf::from)
+}
+
+fn release_check(command: ReleaseCheckCommand) -> ExitCode {
+    let request = ReleaseCheckRequest {
+        root: command.root,
+        baukit_root: command.baukit_root.or_else(baukit_root),
+        overlay: command.overlay,
+        moment: if command.between_releases {
+            Moment::BetweenReleases
+        } else {
+            Moment::Release
+        },
+    };
+    findings_report(check_release(&request, &ProcessTools))
 }
 
 fn check(command: &CheckCommand) -> ExitCode {

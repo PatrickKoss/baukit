@@ -47,14 +47,43 @@ pub(crate) fn capture() -> (Captured, tracing::subscriber::DefaultGuard) {
     (captured, baukit_test::capture_default(subscriber))
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
 struct ProductConfig {
     port: u16,
+    #[serde(skip_serializing)]
     database_password: baukit_config::Secret<String>,
 }
 
-#[test]
-fn startup_line_carries_the_config_with_secrets_redacted() {
+impl Default for ProductConfig {
+    fn default() -> Self {
+        Self {
+            port: 0,
+            database_password: baukit_config::Secret::new(String::new()),
+        }
+    }
+}
+
+impl baukit_config::Validate for ProductConfig {
+    fn validate(&self) -> Result<(), baukit_config::ValidationErrors> {
+        Ok(())
+    }
+}
+
+/// Loads from secret files, because a test cannot set variables of its own process.
+fn startup_log(files: &[(&str, &str)]) -> String {
+    let directory = tempfile::tempdir().expect("secrets directory");
+    for (name, value) in files {
+        std::fs::write(directory.path().join(name), value).expect("write secret file");
+    }
+    let config: BaukitConfig<ProductConfig> =
+        baukit_config::ConfigLoader::new("orders", DeploymentEnvironment::Local)
+            .expect("loader")
+            .without_local_file()
+            .without_dotenv()
+            .secrets_dir(directory.path())
+            .load()
+            .expect("configuration");
     let (captured, _guard) = capture();
     let service = ServiceInfo::new(
         "orders",
@@ -62,17 +91,35 @@ fn startup_line_carries_the_config_with_secrets_redacted() {
         BuildInfo::new("1.2.3", "abc1234", RUST_VERSION),
         DeploymentEnvironment::Local,
     );
-    let config = ProductConfig {
-        port: 8080,
-        database_password: baukit_config::Secret::new("hunter2-test-only".to_owned()),
-    };
     service.log_startup(&config);
-    assert_eq!(config.port, 8080);
-    assert_eq!(config.database_password.expose(), "hunter2-test-only");
-    let text = captured.text();
+    captured.text()
+}
+
+#[test]
+fn startup_line_carries_the_config_with_secrets_redacted() {
+    let text = startup_log(&[
+        ("ORDERS__PORT", "8080"),
+        ("ORDERS__DATABASE_PASSWORD", "hunter2-test-only"),
+    ]);
     assert!(text.contains("service starting"), "{text}");
     assert!(text.contains("orders-api"), "{text}");
     assert!(text.contains("port: 8080"), "{text}");
+    assert!(!text.contains("hunter2-test-only"), "{text}");
+    assert!(!text.contains("WARN"), "{text}");
+}
+
+#[test]
+fn one_startup_warning_names_the_keys_nothing_reads_without_their_values() {
+    let text = startup_log(&[
+        ("ORDERS__PROT", "hunter2-test-only"),
+        ("ORDERS__OPS__TOKEN", "hunter2-test-only"),
+    ]);
+    let warnings: Vec<&str> = text.lines().filter(|line| line.contains("WARN")).collect();
+    assert_eq!(warnings.len(), 1, "{text}");
+    assert!(
+        warnings[0].contains("ORDERS__OPS__TOKEN, ORDERS__PROT"),
+        "{text}"
+    );
     assert!(!text.contains("hunter2-test-only"), "{text}");
 }
 

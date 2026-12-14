@@ -34,3 +34,21 @@ results:
     kind: Job
     resources: [platform-job]
     result: skip
+  - isValidatingPolicy: true
+    policy: validate-jobs
+    kind: Job
+    operation: CREATE
+    resources: [in-deletion]
+    result: fail
+  - isValidatingPolicy: true
+    policy: validate-jobs
+    kind: Job
+    operation: UPDATE
+    resources: [in-deletion]
+    result: skip
+  - isValidatingPolicy: true
+    policy: validate-jobs
+    kind: Job
+    operation: DELETE
+    resources: [in-deletion]
+    result: skip

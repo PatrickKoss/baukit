@@ -71,8 +71,8 @@ Set backend `auth.audience` to the audience issued for the application.
 See [Authentik OAuth configuration](https://docs.goauthentik.io/add-secure-apps/providers/oauth2/).
 
 Remove the `keycloak` service, its volume and `keycloak/` tree when using an
-external issuer. Remove `backend/tests/local_realm.rs` too, with its `[[test]]`
-entry and its override in `backend/.config/nextest.toml`.
+external issuer. Remove `backend/tests/local_realm.rs` too, with its `mod`
+line in `backend/tests/main.rs` and its override in `backend/.config/nextest.toml`.
 If you use the optional Compose backend profile, also remove
 its Keycloak dependency and set `AUTH__JWKS_URI` and `MCP__JWKS_URI` under the
 product prefix to that provider's key endpoints. Keep both issuers public.

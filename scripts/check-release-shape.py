@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 import yaml
+from step_count import note
 
 BUILD_COMMAND = re.compile(
     r"\b(?:pnpm\s+(?:install|i|build)\b|npm\s+ci\b|cargo\s+build\b"
@@ -80,6 +81,7 @@ def main(argv: list[str] | None = None) -> int:
     for path in files:
         workflow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         violations.extend(job_violations(workflow, str(path)))
+    note(f"checked {len(files)} workflows")
     for violation in violations:
         print(f"ERROR: {violation}", file=sys.stderr)
     return 1 if violations else 0

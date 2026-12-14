@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from process_runner import run_process
+from test_strict_gate_helpers import COUNT_STUBS
 
 ROOT = Path(__file__).resolve().parents[1]
 FAKE_CARGO = """#!/bin/sh
@@ -207,7 +208,11 @@ class TemplateParallelFuzzTests(ParallelFuzzCase):
             env["BAUKIT_FUZZ_SECONDS"] = budget.seconds
         if log_dir is not None:
             env["BAUKIT_GATE_LOG_DIR"] = str(log_dir)
-        script = "set -eu\nworkers=1\n" + "".join(map(template_function, TEMPLATE_FUZZ_FUNCTIONS))
+        script = (
+            "set -eu\nworkers=1\n"
+            + COUNT_STUBS
+            + "".join(map(template_function, TEMPLATE_FUZZ_FUNCTIONS))
+        )
         result = run_process(
             ["sh", "-c", script + "step_fuzz"],
             capture_output=True,

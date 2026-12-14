@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 
 use super::{CheckContext, Finding, Rule};
 use crate::{
-    TEMPLATE_VERSION,
+    SKILL_ROOTS, TEMPLATE_VERSION,
     generate::{render_template_owned, render_template_owned_at},
     manifest::read_manifest,
 };
@@ -133,7 +133,32 @@ fn current_hash(root: &Path, path: &str) -> Result<Option<String>> {
 }
 
 const MISSING: &str = "template-owned file is missing; restore it from the template";
-const STALE: &str = "template-owned file differs from the template render; restore it from the template and move product changes into scripts/quality-gate.local.sh";
+
+/// Where a product puts its change instead of the owned file at `path`.
+fn home_of_changes(path: &str) -> &'static str {
+    if SKILL_ROOTS
+        .iter()
+        .any(|root| Path::new(path).starts_with(root))
+    {
+        "a skill of your own with another name"
+    } else {
+        "scripts/quality-gate.local.sh"
+    }
+}
+
+fn changed(path: &str) -> String {
+    let home = home_of_changes(path);
+    format!(
+        "template-owned file differs from the template; move the change into {home} and restore the file"
+    )
+}
+
+fn stale(path: &str) -> String {
+    let home = home_of_changes(path);
+    format!(
+        "template-owned file differs from the template render; restore it from the template and move product changes into {home}"
+    )
+}
 
 /// Compares the product's files with the recorded hashes and, when `rendered` holds the owned files
 /// rendered at the product's template version, with that render. A rendered file must exist, and a
@@ -148,10 +173,8 @@ fn check(
     let mut reported = BTreeSet::new();
     for (path, expected) in &manifest.files {
         let message = match current_hash(root, path)? {
-            None => MISSING,
-            Some(actual) if &actual != expected => {
-                "template-owned file differs from the template; move the change into scripts/quality-gate.local.sh and restore the file"
-            }
+            None => MISSING.to_owned(),
+            Some(actual) if &actual != expected => changed(path),
             Some(_) => continue,
         };
         reported.insert(path.as_str());
@@ -162,9 +185,9 @@ fn check(
             continue;
         }
         let message = match current_hash(root, path)? {
-            None => MISSING,
+            None => MISSING.to_owned(),
             Some(actual) if manifest.files.contains_key(path) && actual != sha256_hex(contents) => {
-                STALE
+                stale(path)
             }
             Some(_) => continue,
         };
@@ -199,7 +222,10 @@ fn update(
                 findings.push(Finding::error(
                     NAME,
                     path.as_str(),
-                    format!("{STALE}; --update records only the rendered content"),
+                    format!(
+                        "{}; --update records only the rendered content",
+                        stale(path)
+                    ),
                 ));
             }
             (Some(actual), _) => {
@@ -316,6 +342,21 @@ mod tests {
             ]
         );
         Ok(())
+    }
+
+    #[test]
+    fn an_edited_skill_is_sent_to_a_skill_of_the_product() {
+        for path in [
+            ".claude/skills/baukit-upgrade/SKILL.md",
+            ".agents/skills/qa/references/native-mobile.md",
+        ] {
+            for message in [changed(path), stale(path)] {
+                assert!(
+                    message.contains("a skill of your own with another name"),
+                    "{message}"
+                );
+            }
+        }
     }
 
     fn owned(entries: &[(&str, &str)]) -> BTreeMap<String, Vec<u8>> {
@@ -476,7 +517,10 @@ mod tests {
         assert!(messages(root.path())?.is_empty());
         assert_eq!(
             rendered_messages(root.path(), &rendered)?,
-            vec![format!("template-files: scripts/gate.sh: {STALE}")]
+            vec![format!(
+                "template-files: scripts/gate.sh: {}",
+                stale("scripts/gate.sh")
+            )]
         );
         Ok(())
     }
@@ -517,7 +561,8 @@ mod tests {
         assert_eq!(
             findings.iter().map(ToString::to_string).collect::<Vec<_>>(),
             vec![format!(
-                "template-files: scripts/gate.sh: {STALE}; --update records only the rendered content"
+                "template-files: scripts/gate.sh: {}; --update records only the rendered content",
+                stale("scripts/gate.sh")
             )]
         );
         assert_eq!(

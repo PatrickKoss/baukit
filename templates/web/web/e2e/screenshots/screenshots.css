@@ -3,3 +3,8 @@ h1 {
   visibility: hidden;
   block-size: 1lh;
 }
+
+/* The version changes with every release. */
+[data-settings-group='about'] > p {
+  visibility: hidden;
+}

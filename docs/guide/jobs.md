@@ -280,14 +280,49 @@ cancelled. Running jobs get a cancellation request, which the runner sees throug
 `PostgresJobStore::cleanup_terminal_jobs` takes a `TerminalJobCutoffs` with separate cutoffs for
 succeeded, cancelled and failed jobs, plus a batch size up to
 `MAX_TERMINAL_JOB_CLEANUP_BATCH_SIZE`. One call deletes one batch and returns counts per status.
-It never touches pending or running rows. The product picks the retention and how often to call
-it. The snippet is in `templates/worker/docs/durable-jobs.md`.
+It never touches pending or running rows. The daily maintenance run calls it for succeeded and
+cancelled jobs after 30 days. Failed jobs stay until you repair or delete them. The snippet for your
+own call is in `templates/worker/docs/durable-jobs.md`.
 
 Two builders on the store keep jobs out of cleanup:
 
 - `retain_kinds` keeps every terminal job of those kinds. Use it when another component owns their
   cleanup. A `baukit-suite` product passes `&baukit_suite::SUITE_JOB_TYPES`.
 - `retain_failed_kinds` keeps only the failed ones, for repair.
+
+## One run for every purge
+
+Every baukit crate with expiring tables exports `purges`, a list with one entry per table. The generated
+`backend/crates/<app>-bin/src/maintenance.rs` merges the lists of the crates a product uses:
+
+```rust,ignore
+Purges::new()
+    .with_all(baukit_auth::purges(pool))
+    .with_all(PostgresJobStore::new(pool.clone()).purges())
+    .with("exports", move |now| delete_old_exports(exports.clone(), now))
+```
+
+`baukit_ops::maintenance::Maintenance` runs the list. Each entry deletes one batch of 1000 rows and returns a
+`PurgeBatch`, and the run repeats it until
+none are left. When one fails, the others still run and the run reports a failure. A repeated run finds
+nothing to delete.
+
+With a worker, `WorkerJobHandler` runs the list as the daily job `retention.purge`, and a failed purge makes the
+job retry. Without a worker, the chart's `maintenance` CronJob runs the `purge` binary, which prints one line
+per table and exits with an error after a failed purge. The run counts
+`maintenance_deleted_rows_total` and `maintenance_purges_total` by table. Prometheus does not scrape the
+CronJob, so read its counts in the log.
+
+`without("table")` drops an entry, for example to add one with another retention. `baukit check
+maintenance` fails for a table that expires and has no purge. To keep such a table, write the reason in
+`baukit-check.toml`:
+
+```toml
+[maintenance.unpurged-tables]
+api_tokens = "Support looks up revoked tokens for as long as the account exists."
+```
+
+Erasure operations and fences have no purge. A fence keeps an erased account from returning.
 
 ## Identity deletion jobs
 

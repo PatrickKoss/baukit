@@ -289,6 +289,24 @@ impl BrowserSessionConfig {
         self.internal_issuer.as_ref().unwrap_or(&self.issuer)
     }
 
+    /// Moves an endpoint under the issuer to [`Self::idp_base`], for a call the server makes
+    /// itself. An endpoint elsewhere stays as it is.
+    pub(crate) fn server_side(&self, endpoint: Url) -> Url {
+        let issuer_path = self.issuer.path().trim_end_matches('/');
+        let below_issuer = endpoint
+            .path()
+            .strip_prefix(issuer_path)
+            .filter(|path| path.starts_with('/') && endpoint.origin() == self.issuer.origin());
+        let Some(path) = below_issuer else {
+            return endpoint;
+        };
+        let base = self.idp_base();
+        let mut url = base.clone();
+        url.set_path(&format!("{}{path}", base.path().trim_end_matches('/')));
+        url.set_query(endpoint.query());
+        url
+    }
+
     /// Returns the cookie name the browser sees, with `__Host-` in production mode.
     #[must_use]
     pub fn cookie_name(&self) -> String {

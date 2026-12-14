@@ -4,7 +4,7 @@ use std::{collections::BTreeSet, fs, path::Path};
 use baukit_cli::{
     AuthProvider, Component,
     compliance::{inventory, inventory::product::CRATE_DESTINATIONS, render},
-    generate_new,
+    doctor, generate_new,
 };
 use regex::Regex;
 
@@ -61,6 +61,23 @@ fn platform_product(parent: &Path) -> anyhow::Result<std::path::PathBuf> {
         .map(|(_, options)| options)
         .ok_or_else(|| anyhow::anyhow!("platform flavor"))?;
     generate_new(&options)
+}
+
+#[test]
+fn doctor_names_a_platform_product_that_keeps_its_receipts_forever() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = platform_product(parent.path())?;
+    let maintenance = root.join("backend/crates/snapshot-app-bin/src/maintenance.rs");
+    let source = fs::read_to_string(&maintenance)?;
+    let purge = ".with_all(baukit_suite::platform::purges(pool))";
+    assert!(source.contains(purge), "{source}");
+    fs::write(&maintenance, source.replace(purge, ""))?;
+    let error = doctor(&root).expect_err("no receipt purge").to_string();
+    assert!(
+        error.contains("missing the purge of platform receipts in declared backend crates"),
+        "{error}"
+    );
+    Ok(())
 }
 
 #[test]

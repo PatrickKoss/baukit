@@ -3,6 +3,7 @@ set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
+python3 -B scripts/cargo_target.py "$repo_root/rust/target"
 
 tree=$(cargo tree --manifest-path rust/Cargo.toml -p baukit-suite --no-default-features -e normal --prefix none)
 if grep -E '^(sqlx(-[^ ]+)?|tokio(-[^ ]+)?|reqwest|axum(-[^ ]+)?|utoipa(-[^ ]+)?|baukit-(jobs|http|egress|ratelimit|runtime|erasure|credential-vault)) v' <<< "$tree"; then
@@ -10,7 +11,8 @@ if grep -E '^(sqlx(-[^ ]+)?|tokio(-[^ ]+)?|reqwest|axum(-[^ ]+)?|utoipa(-[^ ]+)?
   exit 1
 fi
 
-for feature in none postgres runtime delivery http jobs platform all; do
+combinations=(none postgres runtime delivery http jobs platform all)
+for feature in "${combinations[@]}"; do
   args=(--manifest-path rust/Cargo.toml -p baukit-suite --lib --no-default-features)
   case "$feature" in
     none) ;;
@@ -49,3 +51,4 @@ PYTHON
 cp rust/Cargo.lock "$consumer/Cargo.lock"
 cargo test --manifest-path "$consumer/Cargo.toml" --target-dir "$repo_root/rust/target" --offline
 cargo clippy --manifest-path "$consumer/Cargo.toml" --target-dir "$repo_root/rust/target" --offline --all-targets -- -D warnings
+[[ -z "${BAUKIT_GATE_COUNTS:-}" ]] || echo "checked ${#combinations[@]} feature sets" >>"$BAUKIT_GATE_COUNTS"

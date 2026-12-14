@@ -365,6 +365,11 @@ fn rust_crate(root: &Path, path: PathBuf) -> Result<RustCrate> {
                 if let Some(relative) = target.get("path").and_then(toml::Value::as_str) {
                     let path = cargo_path(root, directory, relative)?;
                     if path.is_file() {
+                        if key == "test"
+                            && let Some(modules) = module_directory(&path)
+                        {
+                            output.extend(files(&modules, "rs")?);
+                        }
                         output.push(path);
                     }
                 }
@@ -382,6 +387,15 @@ fn rust_crate(root: &Path, path: PathBuf) -> Result<RustCrate> {
         sources,
         tests,
     })
+}
+
+/// The directory that holds the modules of a Cargo target: the one `main.rs` lies in, or the one
+/// named after any other target file.
+pub(super) fn module_directory(target: &Path) -> Option<PathBuf> {
+    if target.file_name()? == "main.rs" {
+        return target.parent().map(Path::to_path_buf);
+    }
+    Some(target.with_extension(""))
 }
 
 pub(super) fn symbols(source: &str, rust: bool) -> String {
@@ -952,6 +966,28 @@ mod tests {
             files(&root.path().join("src"), "py")?,
             vec![root.path().join("src/tracked.py")]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn the_modules_beside_a_shared_test_target_count_as_tests_of_the_crate() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let krate = root.path().join("crates/api");
+        fs::create_dir_all(&krate)?;
+        fs::create_dir(root.path().join("tests"))?;
+        fs::write(root.path().join("tests/main.rs"), "mod auth;\n")?;
+        fs::write(root.path().join("tests/auth.rs"), "")?;
+        let manifest = krate.join("Cargo.toml");
+        fs::write(
+            &manifest,
+            "[package]\nname = \"api\"\n\n[[test]]\nname = \"it\"\npath = \"../../tests/main.rs\"\n",
+        )?;
+        let names: Vec<_> = rust_crate(root.path(), manifest)?
+            .tests
+            .iter()
+            .filter_map(|path| path.file_name().map(ToOwned::to_owned))
+            .collect();
+        assert_eq!(names, ["auth.rs", "main.rs"]);
         Ok(())
     }
 }

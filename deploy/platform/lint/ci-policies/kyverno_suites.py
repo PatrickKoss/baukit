@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
@@ -124,6 +125,9 @@ def check_suite(suite: Path, run: Runner) -> list[str]:
     found = expectations(suite)
     problems += [f"{suite}: {problem}" for problem in unmatched(rows or [], found.skips)]
     problems += found.problems(suite)
+    if counts := os.environ.get("BAUKIT_GATE_COUNTS"):
+        with Path(counts).open("a", encoding="utf-8") as output:
+            output.write(f"checked {len(rows or [])} policy test results\n")
     print(
         f"{suite}: {len(rows or [])} results checked, expected "
         f"pass {found.counts['pass']}, fail {found.counts['fail']}, skip {found.counts['skip']}"

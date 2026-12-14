@@ -11,7 +11,15 @@ GATE = ROOT / "templates/common/__strict__/scripts/quality-gate.sh"
 CI = ROOT / "templates/common/.github/workflows/ci.yml"
 HELPER = ROOT / "templates/web/scripts/with-loopback-network.sh"
 HELPER_TEST = ROOT / "templates/web/scripts/with-loopback-network.test.py"
+BAUKIT_WORKFLOWS = ROOT / ".github/workflows"
+BAUKIT_LOOPBACK_COMMANDS = re.compile(
+    r"--step (?:cli-tests|scripts-tests)\b|with-loopback-network\.sh"
+)
 SYSCTL = "kernel.apparmor_restrict_unprivileged_userns=0"
+
+
+def jobs(workflow: str) -> list[str]:
+    return re.split(r"^  (?=[a-z][a-z0-9-]*:\n)", workflow, flags=re.M)
 
 
 def function_body(source: str, name: str) -> str:
@@ -44,10 +52,8 @@ class WebNetnsTemplateTest(unittest.TestCase):
         )
 
     def test_every_job_running_the_helper_enables_user_namespaces(self):
-        ci = CI.read_text()
-        jobs = re.split(r"^  (?=[a-z][a-z0-9-]*:\n)", ci, flags=re.M)
         checked = 0
-        for job in jobs:
+        for job in jobs(CI.read_text()):
             if "scripts/quality-gate.sh" in job or "with-loopback-network.sh" in job:
                 checked += 1
                 self.assertIn(SYSCTL, job, job.splitlines()[0])
@@ -59,6 +65,19 @@ class WebNetnsTemplateTest(unittest.TestCase):
                 )
                 self.assertLess(before, after)
         self.assertGreaterEqual(checked, 2)
+
+    def test_baukit_jobs_running_the_helper_enable_user_namespaces(self):
+        checked = []
+        for workflow in sorted(BAUKIT_WORKFLOWS.glob("*.yml")):
+            for job in jobs(workflow.read_text()):
+                command = BAUKIT_LOOPBACK_COMMANDS.search(job)
+                if command is None:
+                    continue
+                name = f"{workflow.name}: {job.splitlines()[0]}"
+                with self.subTest(job=name):
+                    self.assertIn(SYSCTL, job[: command.start()])
+                checked.append(name)
+        self.assertIn("ci.yml: cli:", checked)
 
     def test_helper_suite_passes(self):
         with tempfile.TemporaryDirectory() as directory:

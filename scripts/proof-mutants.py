@@ -29,8 +29,10 @@ from pathlib import Path
 
 import proof_headers
 import proof_kani
+from cargo_target import create_target_dir
 from process_runner import run_process, start_process
 from proof_headers import Mutant, Proof
+from step_count import environment_without_counts, note
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_TIMEOUT_SECONDS = 1800
@@ -69,13 +71,6 @@ class Output:
             reason = "does not compile"
         lines = (self.stdout + self.stderr).splitlines()[-ERROR_LINES:]
         return Outcome(Verdict.ERROR, "\n".join([reason, *lines]))
-
-
-CARGO_CACHEDIR_TAG = (
-    "Signature: 8a477f597d28d172789f06886806bc55\n"
-    "# This file is a cache directory tag created by cargo.\n"
-    "# For information about cache directory tags see https://bford.info/cachedir/\n"
-)
 
 
 def git(root: Path, *args: str) -> list[str]:
@@ -135,7 +130,7 @@ class Runner:
         self.traces = work / "traces"
         self.timeout = timeout
         self.environment = {
-            **os.environ,
+            **environment_without_counts(),
             "BAUKIT_TRACE_DIR": str(self.traces),
             "CARGO_TARGET_DIR": str(work / "build"),
             "CARGO_TERM_COLOR": "never",
@@ -299,16 +294,6 @@ def select(arguments: argparse.Namespace, proofs: list[Proof], copy: ScratchCopy
     return [proof for proof in proofs if not wanted or wanted & {proof.name, proof.plan_id}]
 
 
-def cargo_target_dir(workspace: Path) -> Path:
-    """Create the workspace's target dir as cargo would, so `cargo clean` still accepts it."""
-    target = workspace / "target"
-    target.mkdir(parents=True, exist_ok=True)
-    tag = target / "CACHEDIR.TAG"
-    if not tag.exists():
-        tag.write_text(CARGO_CACHEDIR_TAG, encoding="utf-8")
-    return target
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("proofs", nargs="*", help="proof names or plan ids, default every proof")
@@ -325,7 +310,7 @@ def main(argv: list[str] | None = None) -> int:
     if arguments.proofs and arguments.changed_since:
         parser.error("name proofs or pass --changed-since, not both")
     arguments.root = arguments.root.resolve()
-    work = cargo_target_dir(arguments.root) / "proof-mutants"
+    work = create_target_dir(arguments.root / "target") / "proof-mutants"
     work.mkdir(parents=True, exist_ok=True)
     with (work / "lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -338,6 +323,10 @@ def main(argv: list[str] | None = None) -> int:
         proofs = select(arguments, copied, copy)
         failures = run_proofs(Runner(copy, work, arguments.timeout), proofs)
         copy.restore()
+    if proofs or not arguments.changed_since:
+        note(f"checked {len(proofs)} proofs")
+    else:
+        note("empty the branch touches no proof and no guarded file")
     print(f"proof-mutants: {len(proofs)} proofs, {failures} failures")
     return 1 if failures else 0
 

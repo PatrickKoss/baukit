@@ -1,4 +1,4 @@
-import { ignoreFailure } from '@baukit/async';
+import { createCallQueue, ignoreFailure } from '@baukit/async';
 import type {
   CreditBalanceSnapshot,
   EntitlementBackend,
@@ -10,6 +10,7 @@ import type { PurchaseOfferings, PurchasePackage, PurchasesPort } from './port.j
 
 export const DEFAULT_REFRESH_ATTEMPTS = 5;
 export const DEFAULT_REFRESH_INTERVAL_MS = 2_000;
+export const DEFAULT_IDENTITY_TIMEOUT_MS = 30_000;
 const NO_REVISION = -1;
 
 /**
@@ -45,6 +46,8 @@ export interface PurchaseFlowOptions {
   readonly refreshAttempts?: number;
   readonly refreshIntervalMs?: number;
   readonly sleep?: (milliseconds: number) => Promise<void>;
+  /** How long `identify` and `signOut` wait for the store, earlier calls included. Default 30 seconds. */
+  readonly identityTimeoutMs?: number;
 }
 
 interface Identity {
@@ -77,7 +80,9 @@ export class PurchaseFlow {
   readonly #attempts: number;
   readonly #interval: number;
   readonly #sleep: (milliseconds: number) => Promise<void>;
+  readonly #identityTimeout: number;
   readonly #listeners = new Set<() => void>();
+  readonly #inStoreOrder = createCallQueue();
   readonly #stopCustomerUpdates: () => void;
   #state: PurchaseState = SIGNED_OUT;
   #generation = 0;
@@ -90,6 +95,7 @@ export class PurchaseFlow {
     this.#attempts = Math.max(1, options.refreshAttempts ?? DEFAULT_REFRESH_ATTEMPTS);
     this.#interval = options.refreshIntervalMs ?? DEFAULT_REFRESH_INTERVAL_MS;
     this.#sleep = options.sleep ?? wait;
+    this.#identityTimeout = options.identityTimeoutMs ?? DEFAULT_IDENTITY_TIMEOUT_MS;
     this.#stopCustomerUpdates = this.#port.onCustomerUpdate(() => {
       this.#refreshQuietly();
     });
@@ -104,18 +110,28 @@ export class PurchaseFlow {
     };
   };
 
-  /** Purchases stay refused until the store has finished identifying this suite subject. */
+  /**
+   * Purchases stay refused until the store has finished identifying this suite subject. Waits for
+   * earlier store calls. Rejects with `identity_changed` when a newer `identify` or `signOut`
+   * replaces it, and skips the store if it had not started yet. Rejects with `timeout` after
+   * `identityTimeoutMs`. The flow still identifies this subject once the store answers.
+   */
   async identify(suiteSubject: string): Promise<void> {
     if (suiteSubject.trim() === '') throw new PurchaseError('invalid_subject');
     const generation = this.#restart();
-    await this.#port.identify(suiteSubject);
-    this.#assertGeneration(generation);
-    this.#setState({ ...SIGNED_OUT, suiteSubject, entitlementStatus: 'loading' });
+    const identifying = this.#identifyInStore(generation, suiteSubject);
+    await this.#withinTimeout(identifying, () => {
+      this.#refreshQuietly();
+    });
   }
 
+  /**
+   * Clears the state at once. Resolves when the store has finished earlier calls and the reset.
+   * Rejects with `timeout` after `identityTimeoutMs`. The reset still follows once the store answers.
+   */
   async signOut(): Promise<void> {
     this.#restart();
-    await this.#port.reset();
+    await this.#withinTimeout(this.#inStoreOrder(() => this.#port.reset()));
   }
 
   offerings(): Promise<PurchaseOfferings> {
@@ -170,7 +186,7 @@ export class PurchaseFlow {
   purchase(item: PurchasePackage): Promise<PurchaseOutcome> {
     return this.#exclusive(async (identity) => {
       const baseline = await this.#entitlementBaseline();
-      await this.#storeCall(identity, () => this.#port.purchase(item));
+      await this.#sell(identity, () => this.#port.purchase(item));
       const entitlement = await this.#poll(identity, baseline, () => this.refreshEntitlement());
       return entitlement
         ? { status: 'granted', entitlement }
@@ -181,7 +197,7 @@ export class PurchaseFlow {
   restore(): Promise<RestoreOutcome> {
     return this.#exclusive(async (identity) => {
       const baseline = await this.#entitlementBaseline();
-      await this.#storeCall(identity, () => this.#port.restore());
+      await this.#sell(identity, () => this.#port.restore());
       const entitlement = await this.#poll(identity, baseline, () => this.refreshEntitlement());
       return entitlement
         ? { status: 'granted', entitlement }
@@ -193,7 +209,7 @@ export class PurchaseFlow {
     if (item.kind !== 'one_time') return Promise.reject(new PurchaseError('not_credit_pack'));
     return this.#exclusive(async (identity) => {
       const baseline = (await this.refreshCreditBalance())?.revision;
-      await this.#storeCall(identity, () => this.#port.purchase(item));
+      await this.#sell(identity, () => this.#port.purchase(item));
       const balance = await this.#poll(identity, baseline ?? NO_REVISION, () =>
         this.refreshCreditBalance(),
       );
@@ -209,18 +225,46 @@ export class PurchaseFlow {
     this.#listeners.clear();
   }
 
+  async #identifyInStore(generation: number, suiteSubject: string): Promise<void> {
+    await this.#storeCall(generation, () => this.#port.identify(suiteSubject));
+    this.#setState({ ...SIGNED_OUT, suiteSubject, entitlementStatus: 'loading' });
+  }
+
+  /** Stops waiting after the limit. The work goes on, and `onLate` runs if it succeeds after all. */
+  async #withinTimeout(work: Promise<void>, onLate?: () => void): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limit = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        reject(new PurchaseError('timeout'));
+        void ignoreFailure(work.then(onLate), 'the caller already has the timeout');
+      }, this.#identityTimeout);
+    });
+    try {
+      await Promise.race([work, limit]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async #entitlementBaseline(): Promise<number> {
     const entitlement = await this.refreshEntitlement();
     return entitlement?.revision ?? NO_REVISION;
   }
 
-  async #storeCall(identity: Identity, call: () => Promise<void>): Promise<void> {
+  async #sell(identity: Identity, call: () => Promise<void>): Promise<void> {
     try {
-      await call();
+      await this.#storeCall(identity.generation, call);
     } catch (error) {
       throw storeError(error);
     }
-    this.#assertGeneration(identity.generation);
+  }
+
+  async #storeCall(generation: number, call: () => Promise<void>): Promise<void> {
+    await this.#inStoreOrder(() => {
+      this.#assertGeneration(generation);
+      return call();
+    });
+    this.#assertGeneration(generation);
   }
 
   async #poll<T extends Revisioned>(
@@ -290,7 +334,7 @@ export class PurchaseFlow {
   }
 
   #refreshQuietly(): void {
-    if (this.#state.suiteSubject === null) return;
+    if (this.#disposed || this.#state.suiteSubject === null) return;
     void ignoreFailure(this.refreshEntitlement(), 'the next refresh tries again');
   }
 

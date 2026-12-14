@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+## 0.46.0
+
+### Minor Changes
+
+- The conformance kit has two new cases: a page pulled before an accepted push must not bring the old row
+  back, and a newer server row must arrive when the answer to a push was lost. See
+  `docs/migrations/sync-conformance-cases.md`.
+- `traceSyncConformance` wraps a conformance adapter so that every case writes a trace for the TLA+ model
+  `ClientSync`.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.46.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.46.0
+
 ## 0.45.0
 
 ### Minor Changes

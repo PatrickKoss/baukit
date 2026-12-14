@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.46.0
+
+### Minor Changes
+
+- Add `appearancePreferenceDefinitions` for the color mode and two accent colors, and `createLastUsedAppearance` for the
+  first paint.
+- Add `@baukit/preferences-core/settings` with the groups, order and names of a settings screen and
+  `checkSettingsGroups`.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.46.0 train.
+
 ## 0.45.0
 
 ### Minor Changes

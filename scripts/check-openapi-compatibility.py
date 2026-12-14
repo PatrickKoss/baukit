@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from process_runner import run_process
+from step_count import note
 
 METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
 PATH_PARAMETER = re.compile(r"\{[^}/]+\}")
@@ -742,6 +743,7 @@ def main(argv: Sequence[str] = ()) -> int:
                 f"{arguments.current}."
             )
             return 0
+        note("checked 1 OpenAPI documents")
         breaks = Comparison(base, current, arguments.path_prefix).run()
     except ConfigurationError as error:
         print(f"OpenAPI compatibility check cannot run: {error}", file=sys.stderr)

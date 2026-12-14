@@ -58,6 +58,17 @@ that was waiting for the lock takes that token instead of refreshing. Sign-out, 
 `onSessionExpired`. Without Web Locks each tab refreshes on its own and the backend's 10-second
 grace window answers the loser. Call `dispose()` to close the channel.
 
+When another tab signs in as another account, this tab takes the new token and emits
+`onSessionExpired` with the reason `account_changed`. The old account's session is over here and the
+new one is active. Close the old account's data, then load the user again or show the sign-in screen.
+A `getAccessToken()` call that began under the old account resolves `undefined`, so its request never
+carries the new account's token. A refresh for the same account emits nothing. This tab's own
+sign-in emits nothing either, because `handleCallback()` resolves `true`.
+
+A 401 can still arrive for a request that used the old token. Give `@baukit/api-runtime` a
+`sessionSubject` and clear it in the listener. The runtime then ignores that answer. Without it, the
+runtime refreshes the new session and repeats the old request with the new account's token.
+
 ### Failures and offline
 
 | Refresh outcome                               | Result                                                                                          |
@@ -70,7 +81,7 @@ Only a 401 signs the browser out. Queue sync and API calls while `getAccessToken
 retryable error and open local data from the account hint.
 
 `onSessionExpired()` (alias `subscribeSessionExpired()`) reports `refresh_rejected`,
-`profile_erased`, or `signed_out` when another tab logged out or cleared the session. This tab's
+`profile_erased`, `account_changed`, or `signed_out` when another tab logged out or cleared the session. This tab's
 own `logout()` and plain `clearSession()` emit nothing. `accessToken()` is an alias of
 `getAccessToken()`, so the client fits the same provider contract as the Clerk and WorkOS
 adapters.
@@ -87,127 +98,6 @@ token content.
 issuer is normalized and resolved only through `/.well-known/openid-configuration`. Pass a unique
 `storageKeyPrefix` when more than one client for the same issuer and client ID shares an origin.
 `offlineAccess` (default `false`) adds `offline_access`; `openid` is always included.
-
-## Silent tokens for several products
-
-`SilentTokenBroker` gets access tokens for several configured OIDC products without
-leaving the current page. Each product can use its own issuer, public client ID,
-redirect URI, scopes and API audience. The broker uses a hidden iframe with
-`prompt=none` and S256 PKCE. It defaults to `openid` and always includes it.
-
-```ts
-import { SilentTokenBroker } from '@baukit/auth-web';
-
-const broker = new SilentTokenBroker(
-  [
-    {
-      id: 'documents',
-      issuer: 'https://identity.example.com/realms/documents',
-      clientId: 'portal-documents',
-      redirectUri: `${window.location.origin}/token-callback.html`,
-      scopes: ['openid', 'documents:read'],
-      audience: 'documents-api',
-    },
-  ],
-  { accountBinding: { claim: 'account_id', value: verifiedSessionSubject } },
-);
-
-const result = await broker.getToken('documents');
-if (result.status === 'ok') {
-  // Send result.accessToken only to the configured product API.
-}
-
-// Call directly from a click handler. The popup opens synchronously.
-signInButton.onclick = () => {
-  void broker.login('documents').then(renderTokenResult);
-};
-
-// After a product API rejects the token:
-broker.invalidate('documents');
-// Allow a deliberate silent retry after a remembered failure:
-broker.resetFailure('documents');
-// Before logout, session expiry or switching accounts:
-broker.dispose();
-```
-
-Create one broker per authenticated session and share it across callers.
-`accountBinding.claim` names a signed access token claim that must equal
-`accountBinding.value`, taken from the active verified session. A provider must
-protect this claim against user edits. The broker also requires matching ID and
-access token subjects. Both tokens must be JWTs signed with RS256. The access
-token must have an `azp` claim equal to the configured client ID. The broker
-verifies signatures through the issuer's JWKS, token expiry, issuer, audience and
-ID token nonce. Discovery endpoints must share the configured issuer's origin.
-HTTPS is required except for HTTP loopback addresses used during development.
-
-Optional per-product `authorizationParams` pass provider options such as an identity
-provider hint. They cannot replace the broker's OIDC parameters. The broker has no
-default provider hint. `getToken(productId, audience?)` accepts only the product's
-configured audience when the optional audience is supplied.
-
-`SilentTokenResult` has these outcomes:
-
-| Status             | Fields and next step                                                                                     |
-| ------------------ | -------------------------------------------------------------------------------------------------------- |
-| `ok`               | `accessToken`, `expiresAt` in epoch milliseconds and `productId`                                         |
-| `login_required`   | `productId` and `reason`: `login_required`, `interaction_required`, `interaction_cancelled` or `timeout` |
-| `consent_required` | `productId`; offer explicit login                                                                        |
-| `account_mismatch` | `productId`; the verified account or authorized client did not match                                     |
-| `error`            | `productId` and a sanitized `SilentTokenError` with a library-owned `code`                               |
-
-Every failed result stays remembered until `resetFailure(productId)` or a
-successful `login(productId)`. `invalidate()` clears only the cached token.
-Repeated requests for one product share a promise, including calls to `login()`
-while authorization is already in flight. Call `login()` directly from a user
-gesture after the pending flow finishes. Popup blocking returns an `error` result
-with code `popup_blocked`, while `getToken()` keeps any earlier remembered
-failure. Closing the popup returns `login_required` with reason
-`interaction_cancelled` and lets the next click start a new login. The broker
-checks for closure every 250 milliseconds, including during discovery and token
-exchange. Custom environments can expose the live popup state through
-`SilentAuthorizationWindow.closed`. Silent flows time out after 15 seconds;
-interactive flows time out after three minutes. Provider descriptions and
-response bodies never appear in results. Invalid configuration, unknown
-products, a different requested audience and calls after disposal throw
-synchronously. Constructing a broker outside a browser without an explicit
-environment throws `SilentTokenError` with code `unsupported_environment`.
-
-Tokens, failures, state, nonce and PKCE verifiers remain in memory. The broker
-never reads or writes browser storage and discards refresh tokens. It renews by
-starting another code flow with a 30-second expiry margin capped at half the
-remaining lifetime. Expiry uses the earlier of the signed access token expiry and
-the token response lifetime measured at receipt. `dispose()` aborts pending work,
-closes its frames or popups and clears the cache. Pending calls resolve to an
-`error` result with code `disposed`, even if the injected environment ignores
-abort signals. A disposed broker cannot be reused.
-
-Host a dedicated callback page at each configured redirect URI on the application's
-origin. Its only script should call the helper below. It strips the query from
-history and posts the callback URL to its same-origin parent or opener. The broker
-accepts messages only from its own frame or popup on that origin, then checks the
-callback path, state, issuer and code before token exchange. Providers must return
-the authorization response `iss` parameter.
-
-```ts
-// Bundle as the only script on /token-callback.html.
-import { completeSilentTokenCallback } from '@baukit/auth-web';
-
-completeSilentTokenCallback();
-```
-
-`CALLBACK_MESSAGE` is also exported from `@baukit/auth-web`. Its value is
-`"baukit-silent-token-callback"`. When generating an unbundled callback page,
-import this constant in the code that generates the page and inject its value as
-the message's `type`. Post `{ type: CALLBACK_MESSAGE, url: callbackUrl }` to the
-same-origin parent or opener with `location.origin` as the target origin. Capture
-`location.href` before stripping the callback query with `history.replaceState`.
-
-Keep the callback page free of application startup and third-party assets. Set a
-`no-referrer` policy and a content security policy that permits only its script.
-Providers must permit framing and public-client token endpoint CORS. Third-party
-cookie restrictions can prevent silent authorization; offer the explicit login
-button when the broker returns a remembered failure. The broker never redirects
-the main page or changes cookie policy.
 
 ## Boundaries
 

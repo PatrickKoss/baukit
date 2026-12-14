@@ -85,6 +85,25 @@ fn a_product_with_sign_in_calls_both_access_probes() -> Result<()> {
 }
 
 #[test]
+fn a_product_with_accounts_searches_its_database_after_an_erasure() -> Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = generated(WITH_SIGN_IN, parent.path())?;
+    let path = root.join("backend/tests/subject_erasure.rs");
+    let original = fs::read_to_string(&path)?;
+    ensure!(original.contains("assert_subject_erased("));
+    fs::write(
+        &path,
+        original.replace("assert_subject_erased(", "skipped("),
+    )?;
+    fails_once(
+        &root,
+        "data-inventory.toml: the product has accounts, and no test calls `baukit_test::assert_subject_erased`",
+    )?;
+    fs::write(&path, original)?;
+    passes(&root)
+}
+
+#[test]
 fn a_product_with_sign_in_needs_its_api_document() -> Result<()> {
     let parent = tempfile::tempdir()?;
     let root = generated(WITH_SIGN_IN, parent.path())?;

@@ -11,6 +11,9 @@ theme_compose=$(mktemp)
 cat > "$theme_compose" <<'YAML'
 services:
   keycloak:
+    environment:
+      KC_HOSTNAME: !reset null
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: !reset null
     ports: !override
       - "127.0.0.1::8080"
 YAML
@@ -50,7 +53,6 @@ if theme is None or theme["RW"]:
   KEYCLOAK_BASE_URL="http://$keycloak_binding" \
   KEYCLOAK_REALM="{{ context.app_name }}" \
   KEYCLOAK_CLIENT_ID="{{ context.app_name }}-web" \
-  KEYCLOAK_REDIRECT_URI="http://localhost:{{ context.web_port }}/" \
   KEYCLOAK_LOGIN_THEME="{{ context.login_theme }}" \
   node scripts/keycloak-theme.browser.mjs
   printf 'PASS Keycloak %s browser suite\n' "$keycloak_version"

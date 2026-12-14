@@ -1,35 +1,10 @@
 import type { SyncConformanceTestCase } from './conformance.js';
-import type { SyncConformanceKit } from './conformance-kit.js';
-import {
-  assert,
-  change,
-  childChange,
-  expectFailure,
-  parentChange,
-  sameRows,
-  tombstone,
-} from './conformance-support.js';
+import { convergenceCases } from './conformance-convergence-cases.js';
+import type { SyncConformanceKit, SyncConformanceTypes } from './conformance-kit.js';
+import { assert, change, expectFailure, sameRows } from './conformance-support.js';
 
-export function coreSyncConformanceCases<
-  TClient,
-  TServer,
-  TPending,
-  TPushRequest,
-  TPushResponse,
-  TPullResponse,
-  TRemoteChange,
-  TCursor,
->(
-  kit: SyncConformanceKit<
-    TClient,
-    TServer,
-    TPending,
-    TPushRequest,
-    TPushResponse,
-    TPullResponse,
-    TRemoteChange,
-    TCursor
-  >,
+export function coreSyncConformanceCases<T extends SyncConformanceTypes>(
+  kit: SyncConformanceKit<T>,
 ): SyncConformanceTestCase[] {
   return [
     ...replayCases(kit),
@@ -42,26 +17,8 @@ export function coreSyncConformanceCases<
   ];
 }
 
-function replayCases<
-  TClient,
-  TServer,
-  TPending,
-  TPushRequest,
-  TPushResponse,
-  TPullResponse,
-  TRemoteChange,
-  TCursor,
->(
-  kit: SyncConformanceKit<
-    TClient,
-    TServer,
-    TPending,
-    TPushRequest,
-    TPushResponse,
-    TPullResponse,
-    TRemoteChange,
-    TCursor
-  >,
+function replayCases<T extends SyncConformanceTypes>(
+  kit: SyncConformanceKit<T>,
 ): SyncConformanceTestCase[] {
   const { adapter, inScenario, pending } = kit;
   return [
@@ -85,26 +42,8 @@ function replayCases<
   ];
 }
 
-function cursorCases<
-  TClient,
-  TServer,
-  TPending,
-  TPushRequest,
-  TPushResponse,
-  TPullResponse,
-  TRemoteChange,
-  TCursor,
->(
-  kit: SyncConformanceKit<
-    TClient,
-    TServer,
-    TPending,
-    TPushRequest,
-    TPushResponse,
-    TPullResponse,
-    TRemoteChange,
-    TCursor
-  >,
+function cursorCases<T extends SyncConformanceTypes>(
+  kit: SyncConformanceKit<T>,
 ): SyncConformanceTestCase[] {
   const { adapter, inScenario, assertPendingState, pullPage, pullAll } = kit;
   return [
@@ -151,26 +90,8 @@ function cursorCases<
   ];
 }
 
-function pullValidationCases<
-  TClient,
-  TServer,
-  TPending,
-  TPushRequest,
-  TPushResponse,
-  TPullResponse,
-  TRemoteChange,
-  TCursor,
->(
-  kit: SyncConformanceKit<
-    TClient,
-    TServer,
-    TPending,
-    TPushRequest,
-    TPushResponse,
-    TPullResponse,
-    TRemoteChange,
-    TCursor
-  >,
+function pullValidationCases<T extends SyncConformanceTypes>(
+  kit: SyncConformanceKit<T>,
 ): SyncConformanceTestCase[] {
   const { adapter, inScenario, assertPendingState, push, pullPage, pullAll } = kit;
   return [
@@ -227,26 +148,8 @@ function pullValidationCases<
   ];
 }
 
-function submissionOrderingCases<
-  TClient,
-  TServer,
-  TPending,
-  TPushRequest,
-  TPushResponse,
-  TPullResponse,
-  TRemoteChange,
-  TCursor,
->(
-  kit: SyncConformanceKit<
-    TClient,
-    TServer,
-    TPending,
-    TPushRequest,
-    TPushResponse,
-    TPullResponse,
-    TRemoteChange,
-    TCursor
-  >,
+function submissionOrderingCases<T extends SyncConformanceTypes>(
+  kit: SyncConformanceKit<T>,
 ): SyncConformanceTestCase[] {
   const { adapter, inScenario, pending, assertPendingState, submit, applySubmittedBatchOutcome } =
     kit;
@@ -311,26 +214,8 @@ function submissionOrderingCases<
   ];
 }
 
-function failureCases<
-  TClient,
-  TServer,
-  TPending,
-  TPushRequest,
-  TPushResponse,
-  TPullResponse,
-  TRemoteChange,
-  TCursor,
->(
-  kit: SyncConformanceKit<
-    TClient,
-    TServer,
-    TPending,
-    TPushRequest,
-    TPushResponse,
-    TPullResponse,
-    TRemoteChange,
-    TCursor
-  >,
+function failureCases<T extends SyncConformanceTypes>(
+  kit: SyncConformanceKit<T>,
 ): SyncConformanceTestCase[] {
   const { adapter, inScenario, assertPendingState, push, pullPage } = kit;
   return [
@@ -373,26 +258,8 @@ function failureCases<
   ];
 }
 
-function rejectionCases<
-  TClient,
-  TServer,
-  TPending,
-  TPushRequest,
-  TPushResponse,
-  TPullResponse,
-  TRemoteChange,
-  TCursor,
->(
-  kit: SyncConformanceKit<
-    TClient,
-    TServer,
-    TPending,
-    TPushRequest,
-    TPushResponse,
-    TPullResponse,
-    TRemoteChange,
-    TCursor
-  >,
+function rejectionCases<T extends SyncConformanceTypes>(
+  kit: SyncConformanceKit<T>,
 ): SyncConformanceTestCase[] {
   const { adapter, inScenario, assertPendingState, push } = kit;
   return [
@@ -417,79 +284,6 @@ function rejectionCases<
           const rejected = await adapter.outbox.listRejected(clientA);
           assert(rejected.length === 1, 'actionable rejection was not recorded');
           assert(rejected[0]?.entityId === 'rejected', 'wrong rejection was recorded');
-        }),
-    },
-  ];
-}
-
-function convergenceCases<
-  TClient,
-  TServer,
-  TPending,
-  TPushRequest,
-  TPushResponse,
-  TPullResponse,
-  TRemoteChange,
-  TCursor,
->(
-  kit: SyncConformanceKit<
-    TClient,
-    TServer,
-    TPending,
-    TPushRequest,
-    TPushResponse,
-    TPullResponse,
-    TRemoteChange,
-    TCursor
-  >,
-): SyncConformanceTestCase[] {
-  const { adapter, inScenario, assertPendingState, push, pullAll } = kit;
-  return [
-    {
-      name: 'pushes referenced records before dependent records',
-      run: () =>
-        inScenario(async ({ clientA, server }) => {
-          await adapter.outbox.enqueue(clientA, childChange);
-          await adapter.outbox.enqueue(clientA, parentChange);
-          await push(clientA, server);
-          await assertPendingState(clientA, 0);
-          const rows = await adapter.server.snapshot(server);
-          assert(
-            rows.some((row) => row.entityType === 'container' && row.entityId === 'parent'),
-            'referenced record did not reach the server',
-          );
-          assert(
-            rows.some((row) => row.entityType === 'item' && row.entityId === 'child'),
-            'dependent record was rejected because push order was unsafe',
-          );
-        }),
-    },
-    {
-      name: 'two clients converge after alternating sync, including a tombstone',
-      run: () =>
-        inScenario(async ({ clientA, clientB, server }) => {
-          await adapter.outbox.enqueue(clientA, change('change-a', 'alpha', 10, 'from A'));
-          await adapter.outbox.enqueue(clientB, change('change-b', 'beta', 20, 'from B'));
-          await push(clientA, server);
-          await pullAll(clientB, server);
-          await push(clientB, server);
-          await pullAll(clientA, server);
-          await adapter.outbox.enqueue(clientB, tombstone('change-delete', 'alpha', 30));
-          await push(clientB, server);
-          await pullAll(clientA, server);
-          await pullAll(clientB, server);
-
-          const rowsA = await adapter.local.snapshot(clientA);
-          const rowsB = await adapter.local.snapshot(clientB);
-          const serverRows = await adapter.server.snapshot(server);
-          assert(sameRows(rowsA, rowsB), 'clients did not converge to the same state');
-          assert(sameRows(rowsA, serverRows), 'clients did not converge to server state');
-          const deleted = rowsA.find(
-            (row) => row.entityType === 'record' && row.entityId === 'alpha',
-          );
-          assert(deleted?.deleted === true, 'tombstone did not converge');
-          await assertPendingState(clientA, 0);
-          await assertPendingState(clientB, 0);
         }),
     },
   ];

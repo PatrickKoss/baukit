@@ -19,6 +19,7 @@ pub const fn default_android_emulators() -> u8 {
     DEFAULT_ANDROID_EMULATORS
 }
 const DEPLOY_VALUES_STEP: &str = "deploy-values";
+const DEPLOY_CONFIG_STEP: &str = "deploy-config";
 const STRICT_GATE_TEMPLATE: &str = "templates/common/__strict__/scripts/quality-gate.sh";
 const DEPLOY_VALUES_PROBE: &str = "deploy/gitops/base/helmrelease.yaml";
 const FNV_OFFSET: u32 = 0x811c_9dc5;
@@ -115,11 +116,10 @@ pub fn default_affected(capabilities: &Capabilities) -> BTreeMap<String, Vec<Str
         add(document, &[]);
     }
     if capabilities.components.backend() {
-        // backend/fuzz path-depends on the crates, and the image builds them from source.
-        add("backend/crates/**", &["backend", "fuzz", "images"]);
-        add("backend/Cargo.toml", &["backend", "fuzz", "images"]);
+        add("backend/crates/**", &["backend", "fuzz"]);
+        add("backend/Cargo.toml", &["backend", "fuzz"]);
         add("backend/Dockerfile", &["images"]);
-        add("deploy/**", &[DEPLOY_VALUES_STEP]);
+        add("deploy/**", &[DEPLOY_VALUES_STEP, DEPLOY_CONFIG_STEP]);
     }
     if capabilities.components.web() {
         add("web/src/**", &["web"]);
@@ -155,7 +155,9 @@ pub fn render_quality_extras(name: &str, capabilities: &Capabilities, strict: bo
         "\n[quality.gate_budget_minutes]\nfull = {}\naffected = {}\n\n{}\n[quality.affected]\n",
         budget.full,
         budget.affected,
-        mutants_budget::render_mutants_budget(capabilities) + &cache::render_cache(capabilities)
+        mutants_budget::render_mutants_budget(capabilities)
+            + &allow_empty::render_allow_empty(capabilities)
+            + &cache::render_cache(capabilities)
     ));
     for (glob, tokens) in default_affected(capabilities) {
         let list = tokens
@@ -294,10 +296,14 @@ fn known_tokens(capabilities: &Capabilities, quality: &QualityManifest) -> Vec<&
     let mut tokens = vec![
         "fast",
         "scripts-tests",
+        "test-inventory",
         "markdown-links",
         "preflight",
         "baukit-doctor",
         "baukit-check",
+        "models",
+        "models-inductive",
+        "model-traces",
         "workflow-lint",
         "secret-scan",
         "osv",
@@ -317,6 +323,7 @@ fn known_tokens(capabilities: &Capabilities, quality: &QualityManifest) -> Vec<&
             "rust-doctests",
             "cargo-deny",
             DEPLOY_VALUES_STEP,
+            DEPLOY_CONFIG_STEP,
             "fuzz",
             "images",
             "kani",
@@ -503,6 +510,7 @@ pub fn validate(
         failures,
     );
     admission::validate_admission(&quality.admission, failures);
+    allow_empty::validate_allow_empty(quality, gate.map_or(&known, |gate| &gate.steps), failures);
     tiers::validate_tiers(quality, gate.map_or(&known, |gate| &gate.steps), failures);
     step_costs::validate_step_costs(quality, gate.map_or(&known, |gate| &gate.steps), failures);
     deploy_values::validate_deploy_glob(quality, capabilities, gate, failures);
@@ -533,6 +541,7 @@ pub fn validate(
 }
 
 mod admission;
+mod allow_empty;
 mod cache;
 mod ci;
 mod deploy_values;
@@ -652,11 +661,11 @@ mod tests {
     #[test]
     fn default_table_follows_capabilities() {
         let backend_only = default_affected(&capabilities(true, false, false));
+        assert_eq!(backend_only["backend/crates/**"], ["backend", "fuzz"]);
         assert_eq!(
-            backend_only["backend/crates/**"],
-            ["backend", "fuzz", "images"]
+            backend_only["deploy/**"],
+            ["deploy-values", "deploy-config"]
         );
-        assert_eq!(backend_only["deploy/**"], ["deploy-values"]);
         assert!(!backend_only.contains_key("web/src/**"));
         assert!(!default_affected(&capabilities(false, true, false)).contains_key("deploy/**"));
         let all = default_affected(&capabilities(true, true, true));

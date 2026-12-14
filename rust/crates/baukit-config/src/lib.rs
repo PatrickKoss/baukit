@@ -15,6 +15,9 @@
 //! `http.cors_allowed_origins` is registered automatically; product collection
 //! fields must be declared with [`ConfigLoader::environment_collection`].
 //!
+//! An environment variable or secret file under the prefix that no field reads does not stop the
+//! process. [`BaukitConfig::unknown_keys`] names it.
+//!
 //! A [`LiveSecret`] field loaded with [`ConfigLoader::load_reloadable`] follows its
 //! secret file while the process runs. Every other setting needs a restart.
 //!
@@ -66,6 +69,13 @@ use config::{Value, ValueKind};
 use serde::{Deserialize, Deserializer};
 use thiserror::Error;
 use zeroize::Zeroize;
+
+/// Flag that makes a process binary load its configuration and exit.
+///
+/// The binary fails when the configuration does not load or [`BaukitConfig::unknown_keys`] has
+/// entries. It connects to nothing, so a pipeline can run it with the environment of a deployment
+/// and placeholder secrets.
+pub const CHECK_CONFIG_FLAG: &str = "--check-config";
 
 const DEFAULT_LOCAL_FILE: &str = "config/local.toml";
 const DEFAULT_DOTENV_FILE: &str = ".env";
@@ -297,6 +307,9 @@ pub struct BaukitConfig<T: Default> {
     pub shutdown: ShutdownConfig,
     /// Dependency wait budget at startup.
     pub startup: StartupConfig,
+    /// Environment variables and secret files under the prefix that nothing reads.
+    #[serde(skip)]
+    pub unknown_keys: UnknownKeys,
     /// Product-owned extension fields, flattened into the top-level document.
     #[serde(flatten)]
     pub product: T,
@@ -313,6 +326,7 @@ impl<T: Default> Default for BaukitConfig<T> {
             telemetry: TelemetryConfig::default(),
             shutdown: ShutdownConfig::default(),
             startup: StartupConfig::default(),
+            unknown_keys: UnknownKeys::default(),
             product: T::default(),
         }
     }
@@ -444,6 +458,8 @@ pub struct ConfigLoader {
     dotenv_file: Option<PathBuf>,
     environment_collections: BTreeSet<String>,
     allowed_outside_local: BTreeMap<String, String>,
+    read_elsewhere: BTreeMap<String, String>,
+    required: BTreeSet<String>,
     secrets_dir: Option<PathBuf>,
 }
 
@@ -466,6 +482,8 @@ impl ConfigLoader {
             dotenv_file: Some(PathBuf::from(DEFAULT_DOTENV_FILE)),
             environment_collections: BTreeSet::from(["http.cors_allowed_origins".to_owned()]),
             allowed_outside_local: BTreeMap::new(),
+            read_elsewhere: BTreeMap::new(),
+            required: BTreeSet::new(),
             secrets_dir: None,
         })
     }
@@ -526,10 +544,12 @@ impl ConfigLoader {
         self
     }
 
-    /// Accepts an `allow_` setting that is true in staging and production.
+    /// Accepts in staging and production a setting that is safe only in local.
     ///
     /// A setting whose name starts with `allow_` turns a check off. Outside the local
-    /// environment, loading fails when one is true. `path` is the configuration path, such as
+    /// environment, loading fails when one is true. It also fails when `database.url`,
+    /// `database.listen_url` or `rate_limit.redis_url` points at this host, which is right only
+    /// for a proxy beside the process. `path` is the configuration path, such as
     /// `auth.allow_missing_azp`, and `reason` says why a deployment may run with it. A blank
     /// reason is refused.
     #[must_use]
@@ -540,6 +560,38 @@ impl ConfigLoader {
     ) -> Self {
         self.allowed_outside_local
             .insert(path.into().to_lowercase(), reason.into());
+        self
+    }
+
+    /// Declares a key that other code reads, so it does not count as unknown.
+    ///
+    /// Several processes can share one prefix, and code can read a variable without this loader.
+    /// `path` is the configuration path of the key, such as `content.seed_on_start`, or of a
+    /// section. `reason` says who reads it. With a blank reason the key stays unknown.
+    #[must_use]
+    pub fn read_elsewhere(mut self, path: impl Into<String>, reason: impl Into<String>) -> Self {
+        self.read_elsewhere
+            .insert(path.into().to_lowercase(), reason.into());
+        self
+    }
+
+    /// Refuses to load outside local unless a source sets `database.url`.
+    ///
+    /// Call it in each process that uses PostgreSQL.
+    #[must_use]
+    pub fn requires_database(mut self) -> Self {
+        self.required
+            .insert(backing_address::DATABASE_URL.to_owned());
+        self
+    }
+
+    /// Refuses to load outside local unless a source sets `rate_limit.redis_url`.
+    ///
+    /// Call it in each process that uses the Redis rate-limit store. Without it, such a process
+    /// falls back to the default address on localhost.
+    #[must_use]
+    pub fn requires_redis(mut self) -> Self {
+        self.required.insert(backing_address::REDIS_URL.to_owned());
         self
     }
 
@@ -571,8 +623,9 @@ impl ConfigLoader {
     /// parsed, [`LoadError::ProductDefaults`] when `T::default()` does not
     /// serialize or writes the same key twice, [`LoadError::Configuration`] when a secret file cannot be read, the sources cannot be merged or
     /// do not deserialize into the standard or product fields, and
-    /// [`LoadError::Validation`] when the loaded configuration fails validation, or when an
-    /// `allow_` setting is true outside local without [`ConfigLoader::allow_outside_local`].
+    /// [`LoadError::Validation`] when the loaded configuration fails validation, when a setting
+    /// needs [`ConfigLoader::allow_outside_local`], or when a required address is missing outside
+    /// local. Keys that nothing reads are no error. [`BaukitConfig::unknown_keys`] names them.
     pub fn load<T>(&self) -> Result<BaukitConfig<T>, LoadError>
     where
         T: Default + Validate + serde::Serialize + serde::de::DeserializeOwned,
@@ -761,6 +814,7 @@ fn extend_validation(
     }
 }
 
+mod backing_address;
 mod database;
 mod http;
 mod layers;
@@ -788,6 +842,8 @@ mod rate_limit;
 pub use rate_limit::{RateLimitConfig, RateLimitFailMode, RateLimitScopeConfig, RedisCredentials};
 mod redis_namespace;
 pub use redis_namespace::validate_redis_key_namespace;
+mod unknown_keys;
+pub use unknown_keys::{UnknownKeys, UnknownKeysError};
 
 mod duration_seconds {
     use std::time::Duration;

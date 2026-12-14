@@ -60,6 +60,8 @@ The generated `.maestro/smoke.yaml` signs in with the local test account{% if no
 
 `.maestro/screens.yaml` signs in and opens every static screen through its deep link. `pnpm run screens` writes it from the route types, and `pnpm run typecheck` fails when it is out of date. Each step waits for the route that `<ScreenMarker />` reports, so a screen that throws or redirects fails the run. A blank screen passes. Screens in `app/(auth)` open before sign-in. `.maestro/shared/` holds the sign-in steps, the deep-link scheme and the text of the error screen. Change them there when the product changes them.
 
+`.maestro/navigation-back.json` lists visits: where one starts, what the user presses, and the screens Back then shows. `pnpm run back-flow` writes `.maestro/navigation-back.yaml` from it, and `pnpm run typecheck` fails when the two differ. On Android the flow presses the system's Back button through each visit and expects the app to close at the end. `src/navigation-back.test.tsx` walks the same visits in Jest. Add a row for each new way through the app.
+
 The Baukit packages come from {{ context.baukit_typescript_dependency_description }} and the generated lockfile makes the first install reproducible. Native compilation is outside the portable CI gates; run `corepack pnpm typecheck`, `corepack pnpm lint`, and `corepack pnpm test`.
 
 ## Build variants
@@ -68,19 +70,19 @@ The Baukit packages come from {{ context.baukit_typescript_dependency_descriptio
 
 - `APP_VARIANT=dev` installs next to the plain app as `<package>.dev`, named "{{ context.app_name }} Dev" with a dot on the launcher icon. It registers the scheme `{{ context.app_name }}-dev` and talks to `https://{{ context.app_name }}-testing.<BAUKIT_LAB_DOMAIN>`.
 - `APP_VARIANT=lab` keeps the plain package, name and scheme and needs `EXPO_PUBLIC_API_URL`, an https origin.
-{% if context.auth_enabled %}- Both sign in against `https://id.<BAUKIT_LAB_DOMAIN>/realms/{{ context.app_name }}` with the client `{{ context.mobile_client_id }}` and ask for `offline_access`, so a phone keeps its session past the realm's SSO idle timeout. `EXPO_PUBLIC_LAB_OIDC_ISSUER` and `EXPO_PUBLIC_LAB_OIDC_CLIENT_ID` override the issuer and client. The realm's mobile client must allow the redirect URIs `{{ context.app_name }}://{{ context.mobile_redirect_path }}` (lab) and `{{ context.app_name }}-dev://{{ context.mobile_redirect_path }}` (dev), and the client's users need the `offline_access` role, which Keycloak's default roles include.
+{% if context.auth_enabled %}- Both sign in against `https://id.<BAUKIT_LAB_DOMAIN>/realms/<LAB_REALM>` with the client `{{ context.mobile_client_id }}` and ask for `offline_access`, so a phone keeps its session past the realm's SSO idle timeout. `LAB_REALM` in `src/product.ts` is the realm the lab API trusts. Change it when the product shares a realm with other products, or the API refuses every token of the build. `EXPO_PUBLIC_LAB_OIDC_ISSUER` and `EXPO_PUBLIC_LAB_OIDC_CLIENT_ID` override the issuer and client. The realm's mobile client must allow the redirect URIs `{{ context.app_name }}://{{ context.mobile_redirect_path }}` (lab) and `{{ context.app_name }}-dev://{{ context.mobile_redirect_path }}` (dev), and the client's users need the `offline_access` role, which Keycloak's default roles include.
 {% endif %}- `BAUKIT_VERSION_CODE`, else `GITHUB_RUN_NUMBER`, sets the Android `versionCode` and iOS build number; a local build uses 1.
 
 A variant cannot be combined with `BAUKIT_QA_BUILD=1`.
 
 ## Purchases
 
-`src/purchases.ts` builds one `PurchaseFlow` from `@baukit/purchases-core`. With `EXPO_PUBLIC_REVENUECAT_IOS_API_KEY` or `EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY` set it uses RevenueCat. Without them it uses the no-op port and the app behaves as before. `AppShell` provides the flow and resets it on sign-out. Call `purchaseFlow().identify(suiteSubject)` after sign-in and replace the standalone entitlement backend when the product joins the suite. The `@baukit/purchases-core` README has the full order.
+`src/purchases.ts` builds one `PurchaseFlow` from `@baukit/purchases-core`. With `EXPO_PUBLIC_REVENUECAT_IOS_API_KEY` or `EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY` set it uses RevenueCat. Without them it uses the no-op port and the app behaves as before. `AppShell` provides the flow and resets it on sign-out. When the product joins the suite, replace the flow and its standalone entitlement backend with a `PurchaseSession` from the same package. Call `start(backend)` after sign-in and `end(backend)` on sign-out, with one backend per sign-in that reads its token from `createAccountSession` in `@baukit/auth-native/account`. The `@baukit/purchases-core` README has the full order.
 
 ## Delete profile
 
-The Profile tab and the Identity section link to `/delete-profile`.
-`src/account-deletion-path.test.tsx` checks that it stays two taps from the start page. A
+The profile links to `/delete-profile`.
+`src/account-deletion-path.test.tsx` checks the way there from the start page through the menu. A
 signed-out visitor sees a sign-in button there. `docs/store-checklist.md` lists what the app
 stores ask about deletion. The screen requires a second explicit
 confirmation to delete the profile data and sign-in account. Its service uses

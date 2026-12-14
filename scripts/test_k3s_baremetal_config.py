@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 import subprocess
@@ -16,6 +17,15 @@ BAREMETAL = K3S / "baremetal"
 HELPER = PLATFORM / "local-git-http.sh"
 CONFIG_MOUNT = "/etc/baukit/k3s/"
 PLACEHOLDER = re.compile(r"\$\{([A-Z0-9_]+)\}")
+KUBELET_DEFAULT_MAX_PODS = 110
+NODE_POD_RANGE = ipaddress.ip_network("10.42.0.0/24")
+EVICTION_SIGNALS = {
+    "memory.available",
+    "nodefs.available",
+    "nodefs.inodesFree",
+    "imagefs.available",
+    "imagefs.inodesFree",
+}
 HOST_PARAMETERS = {
     "K3S_INIT_SERVER",
     "K3S_NODE_NAME",
@@ -69,6 +79,30 @@ class BaremetalK3sConfigTest(unittest.TestCase):
             with self.subTest(flag=flag):
                 self.assertIn(f"--{flag}", local)
                 self.assertIs(config[flag], True)
+
+    def kubelet_args(self) -> dict[str, str]:
+        return dict(arg.split("=", 1) for arg in load("config.yaml")["kubelet-arg"])
+
+    def test_a_node_runs_out_of_pod_slots_before_pod_addresses(self) -> None:
+        max_pods = int(self.kubelet_args()["max-pods"])
+        self.assertGreater(max_pods, KUBELET_DEFAULT_MAX_PODS)
+        self.assertLess(max_pods, NODE_POD_RANGE.num_addresses - 2)
+
+    def test_eviction_names_every_signal_the_kubelet_would_default(self) -> None:
+        thresholds = dict(
+            entry.split("<", 1) for entry in self.kubelet_args()["eviction-hard"].split(",")
+        )
+        self.assertEqual(set(thresholds), EVICTION_SIGNALS)
+
+    def test_images_are_collected_before_the_node_evicts_pods(self) -> None:
+        args = self.kubelet_args()
+        imagefs_free = int(re.search(r"imagefs\.available<(\d+)%", args["eviction-hard"])[1])
+        self.assertLess(int(args["image-gc-high-threshold"]), 100 - imagefs_free)
+        self.assertLess(int(args["image-gc-low-threshold"]), int(args["image-gc-high-threshold"]))
+
+    def test_the_host_file_appends_its_kubelet_args(self) -> None:
+        self.assertNotIn("kubelet-arg", load("host.yaml"))
+        self.assertIn("kubelet-arg+", load("host.yaml"))
 
     def test_referenced_policy_files_ship_in_k3s(self) -> None:
         text = (BAREMETAL / "config.yaml").read_text()

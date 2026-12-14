@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createSyncConformanceTests } from '@baukit/sync-client/conformance';
+import { TraceRun, traceSinkFromEnv } from '@baukit/trace-validation';
 
 import {
   type SyncConformanceAdapter,
@@ -9,6 +10,8 @@ import {
   type SyncConformancePushFailure,
   type SyncConformanceRejection,
   type SyncConformanceRow,
+  type SyncConformanceTraceRecord,
+  traceSyncConformance,
 } from './conformance.js';
 import { SyncNetworkError, SyncServerError } from './error.js';
 import { checkPassCursor, pagePassHorizon } from './pull-pass.js';
@@ -124,6 +127,22 @@ function applyLocalChange(rows: Map<string, SyncConformanceRow>, row: SyncConfor
   }
 }
 
+type FakeDefect =
+  | 'answer settles every edit of the row'
+  | 'refusal replaces a newer edit'
+  | 'old page replaces a newer row'
+  | 'pending edit hides a newer row';
+
+function mergeServerRow(
+  rows: Map<string, SyncConformanceRow>,
+  row: SyncConformanceRow,
+  pending: boolean,
+): void {
+  const existing = rows.get(key(row));
+  if (pending && existing !== undefined && row.logicalTime <= existing.logicalTime) return;
+  applyLocalChange(rows, row);
+}
+
 function dependencyOrder(changes: readonly SyncConformanceChange[]): SyncConformanceChange[] {
   const remaining = [...changes];
   const ordered: SyncConformanceChange[] = [];
@@ -168,7 +187,7 @@ function applyServerChange(server: FakeServer, change: SyncConformanceChange): F
   return { entityType: change.entityType, entityId: change.entityId, status: 'accepted' };
 }
 
-const adapter: SyncConformanceAdapter<
+type FakeAdapter = SyncConformanceAdapter<
   FakeClient,
   FakeServer,
   SyncConformanceChange,
@@ -177,7 +196,9 @@ const adapter: SyncConformanceAdapter<
   FakePullResponse,
   SyncConformanceRow,
   FakeCursor
-> = {
+>;
+
+const adapterWith = (defect?: FakeDefect): FakeAdapter => ({
   createScenario: () => ({ clients: [createClient(), createClient()], server: createServer() }),
   outbox: {
     enqueue(client, change) {
@@ -197,7 +218,11 @@ const adapter: SyncConformanceAdapter<
         const hasPending = client.outbox.some(
           (pending) => pending.entityType === row.entityType && pending.entityId === row.entityId,
         );
-        if (!hasPending) applyLocalChange(staged, row);
+        if (defect === 'old page replaces a newer row' && !hasPending) {
+          staged.set(key(row), clone(row));
+        } else if (defect !== 'pending edit hides a newer row' || !hasPending) {
+          mergeServerRow(staged, row, hasPending);
+        }
         applied += 1;
         if (applied === options?.failAfterChanges) {
           throw new Error('injected local transaction failure');
@@ -213,14 +238,20 @@ const adapter: SyncConformanceAdapter<
     }),
     applySubmittedBatchOutcome(client, outcome) {
       const acknowledged = new Set(outcome.acknowledged.map(({ changeId }) => changeId));
-      const outbox = client.outbox.filter(({ changeId }) => !acknowledged.has(changeId));
+      const answered = new Set(outcome.acknowledged.map(key));
+      const outbox = client.outbox.filter((pending) =>
+        defect === 'answer settles every edit of the row'
+          ? !answered.has(key(pending))
+          : !acknowledged.has(pending.changeId),
+      );
       const rejected = [...client.rejected, ...clone(outcome.rejected)];
       const rows = new Map([...client.rows].map(([rowKey, row]) => [rowKey, clone(row)]));
       for (const row of outcome.rejectedRows ?? []) {
         const hasPending = outbox.some(
           (pending) => pending.entityType === row.entityType && pending.entityId === row.entityId,
         );
-        if (!hasPending) applyLocalChange(rows, row);
+        if (defect === 'refusal replaces a newer edit') rows.set(key(row), clone(row));
+        else mergeServerRow(rows, row, hasPending);
       }
       client.outbox = outbox;
       client.rejected = rejected;
@@ -359,19 +390,85 @@ const adapter: SyncConformanceAdapter<
       server.rejectNextZeroHorizon = horizon.revision;
     },
   },
-};
+});
+
+const adapter = adapterWith();
+
+async function failingCases(defect: FakeDefect): Promise<string[]> {
+  const failed: string[] = [];
+  for (const testCase of createSyncConformanceTests(adapterWith(defect))) {
+    await testCase.run().catch(() => failed.push(testCase.name));
+  }
+  return failed;
+}
 
 describe('sync conformance harness', () => {
-  for (const testCase of createSyncConformanceTests(adapter)) {
+  const traced = traceSyncConformance(adapter, (scenario) =>
+    traceSinkFromEnv(new TraceRun('sync_conformance', scenario)),
+  );
+  for (const testCase of createSyncConformanceTests(traced)) {
     it(testCase.name, () => testCase.run());
   }
+
+  it.each<[FakeDefect, string]>([
+    [
+      'answer settles every edit of the row',
+      'an older accepted submission settles only its exact pending rows',
+    ],
+    [
+      'refusal replaces a newer edit',
+      'an older rejected submission cannot replace a newer pending value',
+    ],
+    [
+      'old page replaces a newer row',
+      'a page pulled before an accepted push does not bring the old row back',
+    ],
+    [
+      'pending edit hides a newer row',
+      'a newer server row arrives when the answer to a push was lost',
+    ],
+  ])('rejects an adapter where an %s', async (defect, caseName) => {
+    expect(await failingCases(defect)).toContain(caseName);
+  });
+
+  it('traces what every device shows after each step', async () => {
+    const lines: SyncConformanceTraceRecord[] = [];
+    let finished = 0;
+    const recording = traceSyncConformance(adapter, () => ({
+      emit: (record) => lines.push(record),
+      finish: () => (finished += 1),
+    }));
+    const lostAnswer = createSyncConformanceTests(recording).find(
+      ({ name }) => name === 'a newer server row arrives when the answer to a push was lost',
+    );
+    await lostAnswer?.run();
+
+    expect(finished).toBe(1);
+    expect(
+      lines
+        .filter(({ node }) => node === 'a')
+        .map(({ event, state }) => [event, state['local'] ?? state['server'], state['pending']]),
+    ).toEqual([
+      ['Edit', 'local', ['change-lost']],
+      ['Submit', 'local', undefined],
+      ['ServerWrite', undefined, undefined],
+      ['ApplyPage', 'server', ['change-lost']],
+      ['Submit', 'server', undefined],
+      ['Settle', 'server', []],
+      ['ApplyPage', 'server', []],
+    ]);
+    expect(lines.filter(({ node }) => node === 'b').map(({ event }) => event)).toEqual([
+      'ServerWrite',
+      'ServerWrite',
+    ]);
+  });
 
   it('keeps the full-resync callbacks optional for existing adapters', async () => {
     const existingAdapter = { ...adapter };
     delete existingAdapter.fullResync;
     const existingCases = createSyncConformanceTests(existingAdapter);
 
-    expect(existingCases).toHaveLength(14);
+    expect(existingCases).toHaveLength(16);
     for (const testCase of existingCases) await testCase.run();
   });
 });

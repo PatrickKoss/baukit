@@ -16,6 +16,8 @@ mod port;
 mod postgres;
 #[cfg(feature = "postgres")]
 mod postgres_events;
+#[cfg(feature = "maintenance")]
+mod purge;
 #[cfg(feature = "test-support")]
 mod recording;
 mod retention;
@@ -44,6 +46,8 @@ pub use port::AuditLog;
 pub use postgres::{PostgresAuditLog, append_in_transaction};
 #[cfg(feature = "postgres")]
 pub use postgres_events::PostgresAuditEvents;
+#[cfg(feature = "maintenance")]
+pub use purge::purges;
 #[cfg(feature = "test-support")]
 pub use recording::{RecordedAction, RecordingAuditEvents};
 pub use retention::{RetentionOutcome, RetentionPolicy};

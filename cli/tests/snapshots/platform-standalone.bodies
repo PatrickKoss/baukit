@@ -10,6 +10,79 @@ Keep domain logic in `backend/crates/snapshot-app-domain`, boundary traits in po
 
 Run `make check` after changes. Run `make openapi` and commit `backend/openapi.json` when the API contract changes. Never run migrations from API startup; use `make migrate`.
 
+=== 1650 .agents/skills/baukit-code-conformance/references/typescript.md
+# TypeScript fixes
+
+## `@typescript-eslint/strict-boolean-expressions`
+
+```ts
+// before
+if (user.name) render(user.name);
+if (items.length) flush(items);
+// after
+if (user.name !== undefined && user.name !== '') render(user.name);
+if (items.length > 0) flush(items);
+```
+
+## `max-params` (4)
+
+```ts
+// before
+export function schedule(id: string, at: Date, tz: string, repeat: boolean, label: string): Job {
+// after
+export interface ScheduleRequest {
+  id: string;
+  at: Date;
+  timeZone: string;
+  repeat: boolean;
+  label: string;
+}
+export function schedule(request: ScheduleRequest): Job {
+```
+
+## `max-depth` (4) and `complexity` (15)
+
+Return early and extract the inner loop body.
+
+```ts
+// before
+for (const row of rows) {
+  if (row.active) {
+    if (row.owner === owner) {
+      if (row.items.length > 0) {
+        for (const item of row.items) { /* ... */ }
+      }
+    }
+  }
+}
+// after
+for (const row of rows.filter((candidate) => isOwnedActive(candidate, owner))) {
+  applyItems(row.items);
+}
+```
+
+## `consistent-type-assertions` and `ts-double-cast`
+
+```ts
+// before
+const body = (await response.json()) as unknown as Session;
+// after
+const body: unknown = await response.json();
+if (!isSession(body)) throw new ApiContractError('session');
+```
+
+`isSession` is built from `@baukit/type-guards` combinators. Object literal assertions such as
+`{} as Settings` become `const settings: Settings = { ... }` or `{ ... } satisfies Settings`.
+
+## `explicit-module-boundary-types`
+
+```ts
+// before
+export function formatAmount(cents: number, currency: string) {
+// after
+export function formatAmount(cents: number, currency: string): string {
+```
+
 === 1551 .agents/skills/baukit-correct/sources.md
 # Where corrections live
 
@@ -55,7 +128,7 @@ real mistake that step 4 of the skill replays.
 
 Agent transcripts, chat exports and memory files. They hold private data and do not name a fix.
 
-=== 3364 .agents/skills/baukit-docs/examples.md
+=== 3475 .agents/skills/baukit-docs/examples.md
 # What good looks like
 
 One short example per doc type. Copy the shape, not the words.
@@ -126,6 +199,9 @@ None.
 ```markdown
 # Offline attachments
 
+Issue: https://github.com/example/notes/issues/41
+End: 2026-02-28
+
 Goal: attachments open offline on mobile.
 
 - [x] Store attachment blobs in Expo SQLite, keyed by owner.
@@ -133,7 +209,7 @@ Goal: attachments open offline on mobile.
 - [-] Web support. Dropped: the web app stays online-only (ADR 0006).
 ```
 
-Delete it when the last `[ ]` turns into `[x]` or `[-]`.
+The end date is at most 60 days away. Delete the plan when the last `[ ]` turns into `[x]` or `[-]`.
 
 ## Runbook in `docs/runbooks/<alert-slug>.md`
 
@@ -311,6 +387,133 @@ another review round.
 - Never mark a finding fixed because the agent says so. The evidence command decides.
 - A finding the agent disputes goes to the refuter brief of `baukit-review` again, not straight to `[-]`.
 
+=== 3850 .agents/skills/baukit-flags/SKILL.md
+---
+name: baukit-flags
+description: Add a feature flag to a Baukit product, flip a kill switch or release flag through flagd, and delete a flag at its expiry, keeping `flags.toml`, the generated code and `baukit check flags` in step. Use when someone wants to ship code dark, turn a feature off in an incident, run an experiment behind a flag, or when `baukit check flags` reports an expired, unused or undeclared flag.
+---
+
+# Work with feature flags
+
+Read `docs/guide/feature-flags.md` in the Baukit checkout the product pins first. Flags live in `flags.toml` at the product root; everything else is generated from it.
+
+## Arguments
+
+Read them from `$ARGUMENTS` (Claude Code passes the text after `/baukit-flags`; in Codex, take them from the request).
+
+| Argument | Default | Meaning |
+|---|---|---|
+| action | none | `add <key>`, `flip <key> <value>` or `delete <key>`. |
+| `--kind KIND` | `release` | For `add`: `release`, `ops-killswitch`, `experiment` or `permission`. |
+
+## Add a flag
+
+1. Pick the kind. `release` hides unfinished code and goes away after launch. `ops-killswitch` turns a working feature off in an incident and stays. `experiment` compares variants and ends. `permission` gates a feature by plan or role and stays.
+2. Add a `[[flag]]` entry: `key`, `type`, `default`, `owner`, `kind`, `description`, and for `release` and `experiment` an `expires` date at most three months out. The `default` is what users get when flagd is down, so make it the safe value: off for a new feature, on for a kill switch.
+3. Run `baukit generate flags` and commit the generated files with `flags.toml`.
+4. Read the flag through the generated constant: `flags.flag(flags::NEW_CHECKOUT, &context).await.value` in Rust, `useFlag('new-checkout', FLAG_DEFAULTS['new-checkout'])` in React. Evaluate once per request or screen and pass the value down; do not read the same flag in many layers.
+5. Test both values. In Rust, build `Flags::Static(StaticFlags::new().with_value("new-checkout", true))` and the default; in TypeScript, `createFlagStore` with each value. A flag with only the on path tested hides a broken off path, which is the one an incident needs.
+6. Run `baukit check flags`.
+
+Never put a flag value, or a user attribute used for targeting, in browser storage. The evaluation context goes to flagd only, in the cluster.
+
+## Flip a flag
+
+Follow `docs/guide/feature-flag-flip.md` in the Baukit checkout:
+
+1. Change `value`, never `default`, in `flags.toml`.
+2. Run `baukit generate flags` and commit.
+3. Roll the regenerated flagd file out as the environment's `flags.config`. Through Git by default; in an incident a person may edit the `<release>-flagd` ConfigMap first and land the same change in Git right after.
+4. Check `baukit_feature_flag_evaluations_total` for the new variant. A `reason` of `ERROR` means the services do not reach flagd and serve the default.
+
+An agent proposes the ConfigMap edit; a person runs it.
+
+## Delete a flag at expiry
+
+`baukit check flags` fails once a `release` flag passes its `expires` date, and notes it for other kinds.
+
+1. Decide the outcome with the owner: keep the new path (usual), or keep the old one.
+2. Remove the losing branch and the flag read from the code, in Rust and TypeScript. Remove the tests of the losing path, keep those of the winner.
+3. Remove the `[[flag]]` entry and run `baukit generate flags`.
+4. Run `baukit check flags`; it fails on any read of the key that is left.
+5. Roll out the new `flags.config` after the code that no longer reads the flag is live, never before: an old pod still reading the key would get its default.
+
+Moving `expires` instead is a decision for the owner, with a reason in the commit message.
+
+## Verify
+
+- `baukit generate flags --check` and `baukit check flags` pass.
+- Both values of every new flag have a test.
+- The product's gate passes.
+
+=== 2764 .agents/skills/baukit-localization/SKILL.md
+---
+name: baukit-localization
+description: Add, extend, or review localization in a Baukit web or native product while preserving safe preference resolution, local-first persistence, Metro resource loading, catalog parity, backend-code coverage, accessible document language, and localized formatting. Use when adding locales, translating catalogs or stable API/reason codes, changing language settings, or diagnosing locale fallback and persistence behavior.
+---
+
+# Localize a Baukit product
+
+Read `<baukit>/docs/platform/localization-contract.md` before changing product code. Keep the product's localization library, languages, copy, namespace layout, settings schema, and UI product-owned.
+
+## Inventory the contract surface
+
+1. Find the locale preference type, device/browser resolution, bootstrap resources, persistence setting, sync DTO, web root, Metro resource registry, formatter helpers, catalog IDs, and backend-emitted code sets.
+2. Define the supported locale allowlist and English fallback. Normalize only `system` or allowlisted tags; test hostile non-string and path-like input.
+3. Resolve regional tags to an exact supported tag or supported base language without constructing dynamic resource paths.
+
+## Implement one locale end to end
+
+1. Add literal static imports for every Metro namespace.
+2. Match English's complete recursive key set for ordinary namespaces. For domain catalogs, match the immutable ID set instead of translating English names.
+3. Cover every stable API error, warning, and recommendation reason code with non-empty localized text.
+4. Route dates, numbers, currencies, relative time, and units through locale-aware formatters.
+5. Set `document.documentElement.lang` on web whenever the resolved locale changes.
+6. Persist the preference to the active local identity partition before enqueueing its backward-compatible optional sync field. Roll visible state/resources back if persistence fails.
+
+For `@baukit/api-runtime` errors, use `ApiError.code` and structured `ApiError.details` as the localization input. Use `ApiError.message` only as safe fallback text; never parse it or treat it as a stable key.
+
+## Verify
+
+Add focused tests for preference normalization, exact/base regional resolution, English per-key fallback, bootstrap copy, key-set and immutable-ID parity, emitted-code coverage, web `lang`, static Metro resources, formatting, persistence rollback, and no sync enqueue on failed persistence. Run at least one non-English E2E path through cold start, selection, restart, a coded backend error, and localized formatting.
+
+Run the product's required format, typecheck, lint, unit, and E2E commands. Do not add a shared localization runtime or copy another product's languages, copy, IDs, or settings schema.
+
+=== 2940 .agents/skills/baukit-mirrored-domain-logic/SKILL.md
+---
+name: baukit-mirrored-domain-logic
+description: Add, change, or review deterministic product domain logic implemented in both Rust and TypeScript using one versioned JSON fixture corpus as the executable contract. Use when offline clients and servers must make identical decisions, when parity drifts between languages, or when stable reason, warning, or validation codes cross generated API clients.
+---
+
+# Mirror domain logic across Rust and TypeScript
+
+Read `<baukit>/docs/platform/mirrored-domain-logic.md`. Mirror only deterministic rules that must run offline and server-side; keep algorithms, thresholds, schemas, codes, and fixtures in the product.
+
+## Establish the fixture contract
+
+1. Put one committed, versioned JSON corpus at a neutral path consumed directly by both test suites.
+2. Give every case a diagnostic name, canonical input, and exact expected output. Include invalid input, boundaries on both sides, every branch/code, ordering and tie cases.
+3. Specify timestamps/time zones, decimal and rounding behavior, integer range, `null` versus absence, enum strings, duplicate handling, list order, and tie-breakers.
+4. Emit stable machine codes plus structured parameters. Keep English explanation text out of the equality contract.
+
+## Implement and gate both sides
+
+Call the production Rust and TypeScript functions from their fixture tests. Assert the supported schema/algorithm version, contract constants, and complete serialized output. Do not maintain separate expected-output copies or weaken one harness with language-specific normalization.
+
+Add the fixture to both required CI jobs. Before fixing a parity bug, add a shared regression case that fails both implementations as applicable. If constants/types are generated, regenerate deterministically and add a drift check.
+
+Generated clients may transport typed inputs, outputs, stable codes, and parameters. They must not reimplement or own the rules; the server stays authoritative for persisted outcomes.
+
+## Cover sequences with a model
+
+A fixture corpus pins single decisions. When the rule keeps state across calls (a quota, a sync cursor, a session family), the two implementations can agree on every fixture and still diverge after a sequence. Write a reference model once with the `baukit-model-based-testing` skill and run it in both languages: `proptest-state-machine` in Rust, `fc.commands` with `fc.asyncModelRun` in TypeScript. Turn each shrunk failing sequence into a shared fixture case.
+
+## Verify
+
+Run both languages' format, lint, type/check, and test commands. Deliberately perturb one Rust result and one TypeScript result during test development to prove each required suite fails against the same case, then restore them. Confirm localized clients map codes outside the domain implementation.
+
+Do not extract a Baukit rules engine, copy product fixtures into Baukit, or mirror logic that has no offline/client execution requirement.
+
 === 2949 .agents/skills/baukit-orchestrate/brief-common.md
 # Common brief template
 
@@ -452,10 +655,13 @@ the file, the line and what done looks like.
 - [ ] Docs and changelog describe what changed, in the repo's style.
 - [ ] Nothing private (internal repo names, hosts, local paths) in a public repo.
 
-=== 2223 .agents/skills/baukit-plan/plan-template.md
+=== 2312 .agents/skills/baukit-plan/plan-template.md
 # <Title>: <what the plan ends in>
 
 Status: draft, <YYYY-MM-DD>. Base: `<branch>` at `<short sha>`. Integration branch: `task/<slug>`.
+
+Issue: <https://github.com/owner/repo/issues/N>
+End: <YYYY-MM-DD, at most 60 days away>
 
 Status markers: `[ ]` open, `[~]` in progress (agent name), `[x]` done and verified by the orchestrator,
 `[-]` dropped (reason in the Log).
@@ -613,6 +819,56 @@ One of:
 Add a better evidence or acceptance command if the given one is weak.
 ```
 
+=== 3610 .agents/skills/qa/references/native-mobile.md
+# Native mobile QA
+
+Use the application's native release build when the audit covers Android or iOS. A responsive browser viewport does not exercise native navigation, storage, permissions, keyboards, safe areas, deep links, or accessibility services.
+
+## Prefer repository targets
+
+Inspect the repository's Makefile and mobile documentation first. In a Baukit-generated product, use the platform-specific targets from the repository root:
+
+```sh
+make qa-android
+make e2e-android-live
+make qa-android-down
+
+make qa-ios
+make e2e-ios-live
+make qa-ios-down
+```
+
+`qa-android` and `qa-ios` leave the device and disposable services running for exploratory work. `e2e-android-live` and `e2e-ios-live` run the repository's Maestro flows against that device. Use `e2e-android` or `e2e-ios` when one automated run with cleanup is enough. Mobile-only products expose the targets through `make -C mobile`.
+
+Do not replace project targets with ad hoc Expo commands unless the targets are broken or absent. They encode the expected build type, service ports, package identifiers, native configuration, test accounts, and cleanup behavior.
+
+## Platform requirements
+
+Android emulator testing works on Linux and macOS when hardware virtualization, Java, and the Android SDK are available. Baukit's setup target installs its pinned SDK components and creates a dedicated QA AVD.
+
+The default is a stock `pixel_6` AVD with no `config.ini` edits. Set `BAUKIT_QA_AVD_CONFIG` to whitespace-separated `key=value` overrides, such as `hw.ramSize=4096 hw.cpu.ncore=4`, if the host needs custom settings.
+
+iOS Simulator testing requires macOS, Xcode, an installed iOS Simulator runtime, CocoaPods, and Node.js with Corepack. It does not require EAS. A local Simulator build is free apart from the Mac and developer time. Do not report iOS as passed when the audit ran only on Linux, Android, Expo web, or a browser's mobile viewport.
+
+Maestro must be installed for automated flows. The interactive targets still support manual testing without it.
+
+## Test sequence
+
+1. Record the host OS, Xcode or Android API version, simulator or emulator model, app build type, and commit.
+2. Start the platform environment and run the existing Maestro smoke flow before exploratory work. Treat a failed baseline as a finding or blocker, not as skipped coverage.
+3. Exercise platform Back behavior, app termination and relaunch, direct deep links, offline transitions, permission denial, keyboard avoidance, safe areas, rotation where supported, and persistence.
+4. Repeat critical workflows after a cold launch. Check both the UI result and stored or server state.
+5. Capture screenshots and platform logs for findings. Keep generated artifacts out of version control unless the user asks to commit them.
+6. Stop the platform environment when the audit ends. Confirm that the target did not stop an unrelated emulator or remove normal development data.
+
+The generated release build embeds its JavaScript, so Metro is not part of the result. Do not leave Metro running and assume the installed app is using it.
+
+## Accessibility limits
+
+Use TalkBack on Android and VoiceOver on iOS for important workflows when the environment supports them. Verify spoken names, traversal order, focus after navigation and overlays, announcements, adjustable controls, and keyboard or switch access where applicable.
+
+Simulator and emulator checks are useful, but they do not replace the project's physical-device release protocol. Record screen-reader checks on a simulator separately from physical-device evidence, and state the remaining gap in the audit report.
+
 === 32 .cargo/config.toml
 [net]
 git-fetch-with-cli = true
@@ -628,6 +884,79 @@ description: Work safely in the generated snapshot-app Baukit backend.
 Keep domain logic in `backend/crates/snapshot-app-domain`, boundary traits in ports, use cases in services, and concrete integrations in adapters. HTTP DTOs and Utoipa annotations belong in the API crate; process wiring belongs in the bin crate.
 
 Run `make check` after changes. Run `make openapi` and commit `backend/openapi.json` when the API contract changes. Never run migrations from API startup; use `make migrate`.
+
+=== 1650 .claude/skills/baukit-code-conformance/references/typescript.md
+# TypeScript fixes
+
+## `@typescript-eslint/strict-boolean-expressions`
+
+```ts
+// before
+if (user.name) render(user.name);
+if (items.length) flush(items);
+// after
+if (user.name !== undefined && user.name !== '') render(user.name);
+if (items.length > 0) flush(items);
+```
+
+## `max-params` (4)
+
+```ts
+// before
+export function schedule(id: string, at: Date, tz: string, repeat: boolean, label: string): Job {
+// after
+export interface ScheduleRequest {
+  id: string;
+  at: Date;
+  timeZone: string;
+  repeat: boolean;
+  label: string;
+}
+export function schedule(request: ScheduleRequest): Job {
+```
+
+## `max-depth` (4) and `complexity` (15)
+
+Return early and extract the inner loop body.
+
+```ts
+// before
+for (const row of rows) {
+  if (row.active) {
+    if (row.owner === owner) {
+      if (row.items.length > 0) {
+        for (const item of row.items) { /* ... */ }
+      }
+    }
+  }
+}
+// after
+for (const row of rows.filter((candidate) => isOwnedActive(candidate, owner))) {
+  applyItems(row.items);
+}
+```
+
+## `consistent-type-assertions` and `ts-double-cast`
+
+```ts
+// before
+const body = (await response.json()) as unknown as Session;
+// after
+const body: unknown = await response.json();
+if (!isSession(body)) throw new ApiContractError('session');
+```
+
+`isSession` is built from `@baukit/type-guards` combinators. Object literal assertions such as
+`{} as Settings` become `const settings: Settings = { ... }` or `{ ... } satisfies Settings`.
+
+## `explicit-module-boundary-types`
+
+```ts
+// before
+export function formatAmount(cents: number, currency: string) {
+// after
+export function formatAmount(cents: number, currency: string): string {
+```
 
 === 1551 .claude/skills/baukit-correct/sources.md
 # Where corrections live
@@ -674,7 +1003,7 @@ real mistake that step 4 of the skill replays.
 
 Agent transcripts, chat exports and memory files. They hold private data and do not name a fix.
 
-=== 3364 .claude/skills/baukit-docs/examples.md
+=== 3475 .claude/skills/baukit-docs/examples.md
 # What good looks like
 
 One short example per doc type. Copy the shape, not the words.
@@ -745,6 +1074,9 @@ None.
 ```markdown
 # Offline attachments
 
+Issue: https://github.com/example/notes/issues/41
+End: 2026-02-28
+
 Goal: attachments open offline on mobile.
 
 - [x] Store attachment blobs in Expo SQLite, keyed by owner.
@@ -752,7 +1084,7 @@ Goal: attachments open offline on mobile.
 - [-] Web support. Dropped: the web app stays online-only (ADR 0006).
 ```
 
-Delete it when the last `[ ]` turns into `[x]` or `[-]`.
+The end date is at most 60 days away. Delete the plan when the last `[ ]` turns into `[x]` or `[-]`.
 
 ## Runbook in `docs/runbooks/<alert-slug>.md`
 
@@ -930,6 +1262,133 @@ another review round.
 - Never mark a finding fixed because the agent says so. The evidence command decides.
 - A finding the agent disputes goes to the refuter brief of `baukit-review` again, not straight to `[-]`.
 
+=== 3850 .claude/skills/baukit-flags/SKILL.md
+---
+name: baukit-flags
+description: Add a feature flag to a Baukit product, flip a kill switch or release flag through flagd, and delete a flag at its expiry, keeping `flags.toml`, the generated code and `baukit check flags` in step. Use when someone wants to ship code dark, turn a feature off in an incident, run an experiment behind a flag, or when `baukit check flags` reports an expired, unused or undeclared flag.
+---
+
+# Work with feature flags
+
+Read `docs/guide/feature-flags.md` in the Baukit checkout the product pins first. Flags live in `flags.toml` at the product root; everything else is generated from it.
+
+## Arguments
+
+Read them from `$ARGUMENTS` (Claude Code passes the text after `/baukit-flags`; in Codex, take them from the request).
+
+| Argument | Default | Meaning |
+|---|---|---|
+| action | none | `add <key>`, `flip <key> <value>` or `delete <key>`. |
+| `--kind KIND` | `release` | For `add`: `release`, `ops-killswitch`, `experiment` or `permission`. |
+
+## Add a flag
+
+1. Pick the kind. `release` hides unfinished code and goes away after launch. `ops-killswitch` turns a working feature off in an incident and stays. `experiment` compares variants and ends. `permission` gates a feature by plan or role and stays.
+2. Add a `[[flag]]` entry: `key`, `type`, `default`, `owner`, `kind`, `description`, and for `release` and `experiment` an `expires` date at most three months out. The `default` is what users get when flagd is down, so make it the safe value: off for a new feature, on for a kill switch.
+3. Run `baukit generate flags` and commit the generated files with `flags.toml`.
+4. Read the flag through the generated constant: `flags.flag(flags::NEW_CHECKOUT, &context).await.value` in Rust, `useFlag('new-checkout', FLAG_DEFAULTS['new-checkout'])` in React. Evaluate once per request or screen and pass the value down; do not read the same flag in many layers.
+5. Test both values. In Rust, build `Flags::Static(StaticFlags::new().with_value("new-checkout", true))` and the default; in TypeScript, `createFlagStore` with each value. A flag with only the on path tested hides a broken off path, which is the one an incident needs.
+6. Run `baukit check flags`.
+
+Never put a flag value, or a user attribute used for targeting, in browser storage. The evaluation context goes to flagd only, in the cluster.
+
+## Flip a flag
+
+Follow `docs/guide/feature-flag-flip.md` in the Baukit checkout:
+
+1. Change `value`, never `default`, in `flags.toml`.
+2. Run `baukit generate flags` and commit.
+3. Roll the regenerated flagd file out as the environment's `flags.config`. Through Git by default; in an incident a person may edit the `<release>-flagd` ConfigMap first and land the same change in Git right after.
+4. Check `baukit_feature_flag_evaluations_total` for the new variant. A `reason` of `ERROR` means the services do not reach flagd and serve the default.
+
+An agent proposes the ConfigMap edit; a person runs it.
+
+## Delete a flag at expiry
+
+`baukit check flags` fails once a `release` flag passes its `expires` date, and notes it for other kinds.
+
+1. Decide the outcome with the owner: keep the new path (usual), or keep the old one.
+2. Remove the losing branch and the flag read from the code, in Rust and TypeScript. Remove the tests of the losing path, keep those of the winner.
+3. Remove the `[[flag]]` entry and run `baukit generate flags`.
+4. Run `baukit check flags`; it fails on any read of the key that is left.
+5. Roll out the new `flags.config` after the code that no longer reads the flag is live, never before: an old pod still reading the key would get its default.
+
+Moving `expires` instead is a decision for the owner, with a reason in the commit message.
+
+## Verify
+
+- `baukit generate flags --check` and `baukit check flags` pass.
+- Both values of every new flag have a test.
+- The product's gate passes.
+
+=== 2764 .claude/skills/baukit-localization/SKILL.md
+---
+name: baukit-localization
+description: Add, extend, or review localization in a Baukit web or native product while preserving safe preference resolution, local-first persistence, Metro resource loading, catalog parity, backend-code coverage, accessible document language, and localized formatting. Use when adding locales, translating catalogs or stable API/reason codes, changing language settings, or diagnosing locale fallback and persistence behavior.
+---
+
+# Localize a Baukit product
+
+Read `<baukit>/docs/platform/localization-contract.md` before changing product code. Keep the product's localization library, languages, copy, namespace layout, settings schema, and UI product-owned.
+
+## Inventory the contract surface
+
+1. Find the locale preference type, device/browser resolution, bootstrap resources, persistence setting, sync DTO, web root, Metro resource registry, formatter helpers, catalog IDs, and backend-emitted code sets.
+2. Define the supported locale allowlist and English fallback. Normalize only `system` or allowlisted tags; test hostile non-string and path-like input.
+3. Resolve regional tags to an exact supported tag or supported base language without constructing dynamic resource paths.
+
+## Implement one locale end to end
+
+1. Add literal static imports for every Metro namespace.
+2. Match English's complete recursive key set for ordinary namespaces. For domain catalogs, match the immutable ID set instead of translating English names.
+3. Cover every stable API error, warning, and recommendation reason code with non-empty localized text.
+4. Route dates, numbers, currencies, relative time, and units through locale-aware formatters.
+5. Set `document.documentElement.lang` on web whenever the resolved locale changes.
+6. Persist the preference to the active local identity partition before enqueueing its backward-compatible optional sync field. Roll visible state/resources back if persistence fails.
+
+For `@baukit/api-runtime` errors, use `ApiError.code` and structured `ApiError.details` as the localization input. Use `ApiError.message` only as safe fallback text; never parse it or treat it as a stable key.
+
+## Verify
+
+Add focused tests for preference normalization, exact/base regional resolution, English per-key fallback, bootstrap copy, key-set and immutable-ID parity, emitted-code coverage, web `lang`, static Metro resources, formatting, persistence rollback, and no sync enqueue on failed persistence. Run at least one non-English E2E path through cold start, selection, restart, a coded backend error, and localized formatting.
+
+Run the product's required format, typecheck, lint, unit, and E2E commands. Do not add a shared localization runtime or copy another product's languages, copy, IDs, or settings schema.
+
+=== 2940 .claude/skills/baukit-mirrored-domain-logic/SKILL.md
+---
+name: baukit-mirrored-domain-logic
+description: Add, change, or review deterministic product domain logic implemented in both Rust and TypeScript using one versioned JSON fixture corpus as the executable contract. Use when offline clients and servers must make identical decisions, when parity drifts between languages, or when stable reason, warning, or validation codes cross generated API clients.
+---
+
+# Mirror domain logic across Rust and TypeScript
+
+Read `<baukit>/docs/platform/mirrored-domain-logic.md`. Mirror only deterministic rules that must run offline and server-side; keep algorithms, thresholds, schemas, codes, and fixtures in the product.
+
+## Establish the fixture contract
+
+1. Put one committed, versioned JSON corpus at a neutral path consumed directly by both test suites.
+2. Give every case a diagnostic name, canonical input, and exact expected output. Include invalid input, boundaries on both sides, every branch/code, ordering and tie cases.
+3. Specify timestamps/time zones, decimal and rounding behavior, integer range, `null` versus absence, enum strings, duplicate handling, list order, and tie-breakers.
+4. Emit stable machine codes plus structured parameters. Keep English explanation text out of the equality contract.
+
+## Implement and gate both sides
+
+Call the production Rust and TypeScript functions from their fixture tests. Assert the supported schema/algorithm version, contract constants, and complete serialized output. Do not maintain separate expected-output copies or weaken one harness with language-specific normalization.
+
+Add the fixture to both required CI jobs. Before fixing a parity bug, add a shared regression case that fails both implementations as applicable. If constants/types are generated, regenerate deterministically and add a drift check.
+
+Generated clients may transport typed inputs, outputs, stable codes, and parameters. They must not reimplement or own the rules; the server stays authoritative for persisted outcomes.
+
+## Cover sequences with a model
+
+A fixture corpus pins single decisions. When the rule keeps state across calls (a quota, a sync cursor, a session family), the two implementations can agree on every fixture and still diverge after a sequence. Write a reference model once with the `baukit-model-based-testing` skill and run it in both languages: `proptest-state-machine` in Rust, `fc.commands` with `fc.asyncModelRun` in TypeScript. Turn each shrunk failing sequence into a shared fixture case.
+
+## Verify
+
+Run both languages' format, lint, type/check, and test commands. Deliberately perturb one Rust result and one TypeScript result during test development to prove each required suite fails against the same case, then restore them. Confirm localized clients map codes outside the domain implementation.
+
+Do not extract a Baukit rules engine, copy product fixtures into Baukit, or mirror logic that has no offline/client execution requirement.
+
 === 2949 .claude/skills/baukit-orchestrate/brief-common.md
 # Common brief template
 
@@ -1071,10 +1530,13 @@ the file, the line and what done looks like.
 - [ ] Docs and changelog describe what changed, in the repo's style.
 - [ ] Nothing private (internal repo names, hosts, local paths) in a public repo.
 
-=== 2223 .claude/skills/baukit-plan/plan-template.md
+=== 2312 .claude/skills/baukit-plan/plan-template.md
 # <Title>: <what the plan ends in>
 
 Status: draft, <YYYY-MM-DD>. Base: `<branch>` at `<short sha>`. Integration branch: `task/<slug>`.
+
+Issue: <https://github.com/owner/repo/issues/N>
+End: <YYYY-MM-DD, at most 60 days away>
 
 Status markers: `[ ]` open, `[~]` in progress (agent name), `[x]` done and verified by the orchestrator,
 `[-]` dropped (reason in the Log).
@@ -1232,6 +1694,56 @@ One of:
 Add a better evidence or acceptance command if the given one is weak.
 ```
 
+=== 3610 .claude/skills/qa/references/native-mobile.md
+# Native mobile QA
+
+Use the application's native release build when the audit covers Android or iOS. A responsive browser viewport does not exercise native navigation, storage, permissions, keyboards, safe areas, deep links, or accessibility services.
+
+## Prefer repository targets
+
+Inspect the repository's Makefile and mobile documentation first. In a Baukit-generated product, use the platform-specific targets from the repository root:
+
+```sh
+make qa-android
+make e2e-android-live
+make qa-android-down
+
+make qa-ios
+make e2e-ios-live
+make qa-ios-down
+```
+
+`qa-android` and `qa-ios` leave the device and disposable services running for exploratory work. `e2e-android-live` and `e2e-ios-live` run the repository's Maestro flows against that device. Use `e2e-android` or `e2e-ios` when one automated run with cleanup is enough. Mobile-only products expose the targets through `make -C mobile`.
+
+Do not replace project targets with ad hoc Expo commands unless the targets are broken or absent. They encode the expected build type, service ports, package identifiers, native configuration, test accounts, and cleanup behavior.
+
+## Platform requirements
+
+Android emulator testing works on Linux and macOS when hardware virtualization, Java, and the Android SDK are available. Baukit's setup target installs its pinned SDK components and creates a dedicated QA AVD.
+
+The default is a stock `pixel_6` AVD with no `config.ini` edits. Set `BAUKIT_QA_AVD_CONFIG` to whitespace-separated `key=value` overrides, such as `hw.ramSize=4096 hw.cpu.ncore=4`, if the host needs custom settings.
+
+iOS Simulator testing requires macOS, Xcode, an installed iOS Simulator runtime, CocoaPods, and Node.js with Corepack. It does not require EAS. A local Simulator build is free apart from the Mac and developer time. Do not report iOS as passed when the audit ran only on Linux, Android, Expo web, or a browser's mobile viewport.
+
+Maestro must be installed for automated flows. The interactive targets still support manual testing without it.
+
+## Test sequence
+
+1. Record the host OS, Xcode or Android API version, simulator or emulator model, app build type, and commit.
+2. Start the platform environment and run the existing Maestro smoke flow before exploratory work. Treat a failed baseline as a finding or blocker, not as skipped coverage.
+3. Exercise platform Back behavior, app termination and relaunch, direct deep links, offline transitions, permission denial, keyboard avoidance, safe areas, rotation where supported, and persistence.
+4. Repeat critical workflows after a cold launch. Check both the UI result and stored or server state.
+5. Capture screenshots and platform logs for findings. Keep generated artifacts out of version control unless the user asks to commit them.
+6. Stop the platform environment when the audit ends. Confirm that the target did not stop an unrelated emulator or remove normal development data.
+
+The generated release build embeds its JavaScript, so Metro is not part of the result. Do not leave Metro running and assume the installed app is using it.
+
+## Accessibility limits
+
+Use TalkBack on Android and VoiceOver on iOS for important workflows when the environment supports them. Verify spoken names, traversal order, focus after navigation and overlays, announcements, adjustable controls, and keyboard or switch access where applicable.
+
+Simulator and emulator checks are useful, but they do not replace the project's physical-device release protocol. Record screen-reader checks on a simulator separately from physical-device evidence, and state the remaining gap in the audit report.
+
 === 168 .dockerignore
 .git
 backend/target
@@ -1324,7 +1836,7 @@ jobs:
           echo "Regenerate or upgrade with mobile support before running native gates." >&2
           exit 1
 
-=== 1477 .github/workflows/promote.yml
+=== 1609 .github/workflows/promote.yml
 name: Promote
 
 # Copies the signed testing pins to deploy/gitops/production. The production environment's
@@ -1364,6 +1876,9 @@ jobs:
           version: 2026.8.11
           cache: false
           install_args: aqua:sigstore/cosign
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.1"
       - name: Verify the testing images and pin them in production
         env:
           GITOPS_DEPLOY_KEY: ${{ secrets.GITOPS_DEPLOY_KEY }}
@@ -1372,7 +1887,7 @@ jobs:
           PROMOTE_TAG: ${{ inputs.tag }}
         run: bash scripts/promote.sh "$PROMOTE_TAG"
 
-=== 1632 .github/workflows/release.yml
+=== 1764 .github/workflows/release.yml
 name: Release
 
 # Pushes the backend and web images for main, signs them by digest, attests their SBOM, VEX and SLSA provenance and pins them in deploy/gitops/testing.
@@ -1411,6 +1926,9 @@ jobs:
           version: 2026.8.11
           cache: false
           install_args: aqua:sigstore/cosign aqua:aquasecurity/trivy
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.1"
       - name: Build, push, sign, attest and pin the images
         env:
           COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
@@ -1493,7 +2011,7 @@ paths = ['''^\.baukit/template-files\.toml$''']
 external-sources=true
 source-path=SCRIPTDIR
 
-=== 2350 Makefile
+=== 2524 Makefile
 .PHONY: setup preflight fmt lint test test-scripts check check-web lockfiles sim sim-long mutants mutants-diff ts-mutants models-inductive contract-breaking run migrate openapi openapi-client db-up db-down
 
 BACKEND_MANIFEST := backend/Cargo.toml
@@ -1507,19 +2025,22 @@ preflight:
 	sh scripts/preflight.sh
 
 fmt: preflight
-	cargo fmt --manifest-path $(BACKEND_MANIFEST) --all --check
+	$(CARGO) fmt --manifest-path $(BACKEND_MANIFEST) --all --check
 
 lint: preflight
-	cargo clippy --manifest-path $(BACKEND_MANIFEST) --all-targets -- -D warnings
+	$(CARGO) clippy --manifest-path $(BACKEND_MANIFEST) --all-targets -- -D warnings
 
 test: preflight
-	cargo test --manifest-path $(BACKEND_MANIFEST) -- --include-ignored
+	$(CARGO) test --manifest-path $(BACKEND_MANIFEST) -- --include-ignored
 
 test-scripts:
 	python3 scripts/reconcile-env.test.py
 	python3 scripts/lockfiles.test.py
 	python3 scripts/mutants.test.py
 	python3 scripts/contract-breaking.test.py
+	python3 scripts/backend-image-inputs.test.py
+	python3 scripts/backend-image-smoke.test.py
+	python3 scripts/rust-builder.test.py
 
 check: preflight fmt lint test test-scripts check-web
 
@@ -1530,11 +2051,11 @@ check-web: preflight
 	cd web && corepack pnpm test
 
 run: preflight
-	cargo run --manifest-path $(BACKEND_MANIFEST) -p snapshot-app-bin --bin api
+	$(CARGO) run --manifest-path $(BACKEND_MANIFEST) -p snapshot-app-bin --bin api
 
 
 migrate: preflight
-	cargo run --manifest-path $(BACKEND_MANIFEST) -p snapshot-app-bin --bin migrate
+	$(CARGO) run --manifest-path $(BACKEND_MANIFEST) -p snapshot-app-bin --bin migrate
 
 openapi: preflight
 	sh scripts/openapi.sh
@@ -1550,11 +2071,11 @@ db-down:
 	docker compose down
 
 sim: preflight
-	cargo test --manifest-path $(BACKEND_MANIFEST) -p snapshot-app-bin --test simulation
+	$(CARGO) test --manifest-path $(BACKEND_MANIFEST) -p snapshot-app-bin --test integration simulation
 
 sim-long: preflight
-	BAUKIT_SIM_SEEDS="$${BAUKIT_SIM_SEEDS:-100000}" cargo test --locked --release \
-	  --manifest-path $(BACKEND_MANIFEST) -p snapshot-app-bin --test simulation
+	BAUKIT_SIM_SEEDS="$${BAUKIT_SIM_SEEDS:-100000}" $(CARGO) test --locked --release \
+	  --manifest-path $(BACKEND_MANIFEST) -p snapshot-app-bin --test integration simulation
 
 lockfiles: preflight
 	sh scripts/lockfiles.sh
@@ -1629,16 +2150,16 @@ timeout_multiplier = 3.0
 # the unmutated run, which sets the timeout, with the tests of the mutated crate alone.
 additional_cargo_test_args = ["--workspace", "--run-ignored=all"]
 
-=== 101 backend/.config/nextest.toml
+=== 96 backend/.config/nextest.toml
 [[profile.default.overrides]]
-filter = 'binary(postgres_outage) | binary(conformance)'
+filter = 'test(/^(postgres_outage|conformance)::/)'
 priority = 50
 
 === 12 backend/.dockerignore
 target
 .git
 
-=== 2800 backend/Cargo.toml
+=== 3012 backend/Cargo.toml
 [workspace]
 resolver = "2"
 members = [
@@ -1661,21 +2182,21 @@ publish = false
 axum = "0.8.9"
 jiff = { version = "1.0.0", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
-baukit-core = "0.45.0"
-baukit-config = "0.45.0"
-baukit-egress = "0.45.0"
-baukit-flags = "0.45.0"
-baukit-http = "0.45.0"
-baukit-openapi = "0.45.0"
-baukit-ops = "0.45.0"
-baukit-ratelimit = "0.45.0"
-baukit-runtime = "0.45.0"
-baukit-sim = "0.45.0"
-baukit-sync = "0.45.0"
-baukit-telemetry = "0.45.0"
-baukit-test = "0.45.0"
-baukit-trace = "0.45.0"
-baukit-suite = "0.45.0"
+baukit-core = "0.46.0"
+baukit-config = "0.46.0"
+baukit-egress = "0.46.0"
+baukit-flags = "0.46.0"
+baukit-http = "0.46.0"
+baukit-openapi = "0.46.0"
+baukit-ops = "0.46.0"
+baukit-ratelimit = "0.46.0"
+baukit-runtime = "0.46.0"
+baukit-sim = "0.46.0"
+baukit-sync = "0.46.0"
+baukit-telemetry = "0.46.0"
+baukit-test = "0.46.0"
+baukit-trace = "0.46.0"
+baukit-suite = "0.46.0"
 url = "2.5.8"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -1737,11 +2258,27 @@ unnecessary_box_returns = "warn"
 rc_buffer = "warn"
 rc_mutex = "warn"
 
-=== 2166 backend/Dockerfile
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.test]
+debug = false
+
+[profile.debugger]
+inherits = "dev"
+debug = "full"
+
+[profile.debugger.package."*"]
+debug = "full"
+
+=== 2234 backend/Dockerfile
 # syntax=docker/dockerfile:1.29.0
 # Generated by Baukit. Edit backend.image in baukit.toml, then run baukit generate dockerfile.
 
-ARG RUST_IMAGE=rust:1.100.0-trixie@sha256:e19840879045c951c905d0eaa9887f3439c62000e429963371b376bac8d38c31
+ARG RUST_IMAGE=rust:1.100.1-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2
 ARG RUNTIME_IMAGE=gcr.io/distroless/cc-debian13:nonroot@sha256:cb87acc574abe719b6e5c547384defa2f7b1f24af9605d3f618cf852495d8be2
 
 FROM ${RUST_IMAGE} AS builder
@@ -1775,6 +2312,7 @@ RUN --mount=type=cache,id=snapshot-app-cargo-registry,target=/usr/local/cargo/re
 FROM ${RUNTIME_IMAGE} AS api
 WORKDIR /app
 COPY --from=builder /out/api /app/api
+LABEL dev.baukit.version="0.46.0"
 ENTRYPOINT ["/app/api"]
 
 FROM ${RUNTIME_IMAGE} AS migrate
@@ -1783,6 +2321,7 @@ COPY --from=builder /out/migrate /app/migrate
 # Preserve the migrator's compile-time crate and migrations paths.
 COPY --from=builder /workspace/migrations /workspace/migrations
 COPY --from=builder /workspace/crates/snapshot-app-bin/Cargo.toml /workspace/crates/snapshot-app-bin/Cargo.toml
+LABEL dev.baukit.version="0.46.0"
 ENTRYPOINT ["/app/migrate"]
 
 === 918 backend/clippy.toml
@@ -1830,7 +2369,7 @@ tracing.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
 
-=== 2807 backend/crates/snapshot-app-bin/Cargo.toml
+=== 1976 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -1852,7 +2391,7 @@ baukit-http.workspace = true
 baukit-ratelimit = { workspace = true }
 baukit-config.workspace = true
 baukit-openapi.workspace = true
-baukit-ops = { workspace = true, features = ["sqlx-postgres", "log-level"] }
+baukit-ops = { workspace = true, features = ["sqlx-postgres", "log-level", "maintenance"] }
 baukit-runtime.workspace = true
 baukit-sync = { workspace = true, features = ["sqlx-postgres"] }
 baukit-telemetry.workspace = true
@@ -1897,61 +2436,16 @@ path = "src/bin/migrate.rs"
 name = "openapi"
 path = "src/bin/openapi.rs"
 
-
-[[test]]
-name = "config_loader"
-path = "../../tests/config_loader.rs"
-
-[[test]]
-name = "database_credentials"
-path = "../../tests/database_credentials.rs"
-
-[[test]]
-name = "composed"
-path = "../../tests/composed/main.rs"
-
-[[test]]
-name = "conformance"
-path = "../../tests/conformance.rs"
-
-[[test]]
-name = "openapi_drift"
-path = "../../tests/openapi_drift.rs"
-
-[[test]]
-name = "adapter_vs_fake"
-path = "../../tests/adapter_vs_fake.rs"
-
-[[test]]
-name = "simulation"
-path = "../../tests/simulation.rs"
-
-[[test]]
-name = "postgres_integration"
-path = "../../tests/postgres_integration.rs"
-
-[[test]]
-name = "postgres_outage"
-path = "../../tests/postgres_outage.rs"
-
-[[test]]
-name = "log_level_mount"
-path = "../../tests/log_level_mount.rs"
-
-[[test]]
-name = "api_process"
-path = "../../tests/api_process.rs"
-
-
 [[bin]]
-name = "platform-purge"
-path = "src/bin/platform-purge.rs"
+name = "purge"
+path = "src/bin/purge.rs"
+
 
 [[test]]
-name = "platform_integration"
-path = "../../tests/platform_integration.rs"
+name = "integration"
+path = "../../tests/main.rs"
 
-=== 1223 backend/crates/snapshot-app-bin/src/bin/migrate.rs
+=== 1606 backend/crates/snapshot-app-bin/src/bin/migrate.rs
 use std::{
     env,
     error::Error,
@@ -1959,7 +2453,7 @@ use std::{
     path::PathBuf,
 };
 
-use baukit_config::{BaukitConfig, Environment};
+use baukit_config::{BaukitConfig, CHECK_CONFIG_FLAG, Environment};
 
 use snapshot_app_bin::{ProductConfig, config_loader};
 
@@ -1972,7 +2466,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .map(|value| value.parse())
         .transpose()?
         .unwrap_or(Environment::Local);
-    let config: BaukitConfig<ProductConfig> = config_loader(environment)?.load()?;
+    let config: BaukitConfig<ProductConfig> =
+        config_loader(environment)?.requires_database().load()?;
+    if env::args().any(|argument| argument == CHECK_CONFIG_FLAG) {
+        return Ok(config.unknown_keys.reject()?);
+    }
+    if !config.unknown_keys.is_empty() {
+        writeln!(
+            io::stderr().lock(),
+            "warning: the configuration does not read these keys: {}",
+            config.unknown_keys
+        )?;
+    }
     let database = config.database.ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -2007,12 +2512,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-=== 1010 backend/crates/snapshot-app-bin/src/bin/platform-purge.rs
-use std::{env, error::Error, io::Write as _};
+=== 1506 backend/crates/snapshot-app-bin/src/bin/purge.rs
+use std::{
+    env,
+    error::Error,
+    io::{self, Write as _},
+};
 
-use baukit_config::Environment;
+use baukit_config::{CHECK_CONFIG_FLAG, Environment};
+use baukit_core::clock::SystemClock;
 
-use snapshot_app_bin::{ProductConfig, config_loader, platform::purge_receipts};
+use snapshot_app_bin::{ProductConfig, config_loader, maintenance};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -2021,21 +2531,35 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .map(|value| value.parse())
         .transpose()?
         .unwrap_or(Environment::Local);
-    let config = config_loader(environment)?.load::<ProductConfig>()?;
-    let database = config
+    let config = config_loader(environment)?
+        .requires_database()
+        .load::<ProductConfig>()?;
+    if env::args().any(|argument| argument == CHECK_CONFIG_FLAG) {
+        return Ok(config.unknown_keys.reject()?);
+    }
+    if !config.unknown_keys.is_empty() {
+        writeln!(
+            io::stderr().lock(),
+            "warning: the configuration does not read these keys: {}",
+            config.unknown_keys
+        )?;
+    }
+    let mut database = config
         .database
-        .as_ref()
-        .ok_or("receipt purge requires database configuration")?;
-    let mut purge_database = database.clone();
-    purge_database.max_connections = 1;
-    purge_database.min_connections = 0;
-    let pool = baukit_ops::connect_with_backoff(&purge_database, config.startup.budget).await?;
-    let removed = purge_receipts(pool.clone()).await?;
+        .clone()
+        .ok_or("the purge requires database configuration")?;
+    database.max_connections = 1;
+    database.min_connections = 0;
+    let pool = baukit_ops::connect_with_backoff(&database, config.startup.budget).await?;
+    let report = maintenance(&pool).run(&SystemClock, || false).await;
     pool.close().await;
-    writeln!(
-        std::io::stdout().lock(),
-        "purged {removed} platform receipts"
-    )?;
+    let mut stdout = io::stdout().lock();
+    for purged in report.tables() {
+        writeln!(stdout, "{purged}")?;
+    }
+    if !report.is_complete() {
+        return Err("a purge failed".into());
+    }
     Ok(())
 }
 
@@ -2218,6 +2742,39 @@ mod tests {
         assert!(matches!(feature_flags(&config, [])?, Flags::Flagd(_)));
         Ok(())
     }
+}
+
+=== 1017 backend/crates/snapshot-app-bin/src/maintenance.rs
+use baukit_core::maintenance::Purges;
+use baukit_ops::maintenance::Maintenance;
+use jiff::SignedDuration;
+use sqlx::PgPool;
+
+use snapshot_app_postgres::SYNCED_TABLES;
+
+/// A device that pulls less often than this gets a full resync.
+const TOMBSTONE_RETENTION: SignedDuration = SignedDuration::from_hours(90 * 24);
+
+/// The maintenance run of this product, which the `purge` binary starts.
+#[must_use]
+pub fn maintenance(pool: &PgPool) -> Maintenance {
+    baukit_ops::maintenance::describe_metrics();
+    Maintenance::new(pool.clone(), purges(pool))
+}
+
+/// Every purge of this product. Add one for each table whose rows expire.
+///
+/// `baukit check` fails when a migration creates a baukit table that expires and no purge here
+/// covers it.
+#[must_use]
+pub fn purges(pool: &PgPool) -> Purges {
+    Purges::new()
+        .with_all(baukit_suite::platform::purges(pool))
+        .with_all(baukit_sync::purge::tombstone_purges(
+            pool,
+            SYNCED_TABLES,
+            TOMBSTONE_RETENTION,
+        ))
 }
 
 === 3172 backend/crates/snapshot-app-bin/src/probe.rs
@@ -2994,7 +3551,7 @@ CREATE TABLE platform_erasures (
 CREATE INDEX platform_erasures_subject_digest ON platform_erasures (subject_digest);
 CREATE INDEX platform_erasures_unreported ON platform_erasures (erased_at) WHERE reported_at IS NULL;
 
-=== 828 backend/migrations/0026_platform.sql
+=== 828 backend/migrations/0027_platform.sql
 -- Independent of peer-link tables. Copy into the product's forward migrations.
 CREATE TABLE platform_inbound_receipts (
     event_id text PRIMARY KEY,
@@ -3017,15 +3574,12 @@ CREATE TABLE platform_entitlement_cache (
     PRIMARY KEY (subject, product_id)
 );
 
-=== 1722 backend/tests/api_process.rs
-#[path = "support/service_process.rs"]
-mod service_process;
-
+=== 1677 backend/tests/api_process.rs
 use std::{error::Error, path::PathBuf, time::Duration};
 
 use baukit_config::ShutdownConfig;
 
-use service_process::{ServiceProcess, config_env, free_loopback_address};
+use crate::support::service_process::{ServiceProcess, config_env, free_loopback_address};
 
 const EXIT_MARGIN: Duration = Duration::from_secs(10);
 
@@ -3071,7 +3625,7 @@ use std::{
 use axum::http::{Method, StatusCode};
 use serde_json::json;
 
-use crate::support::{self, Quota};
+use super::support::{self, Quota};
 
 const ROUTE: &str = "/telemetry/v1/logs";
 
@@ -3113,7 +3667,7 @@ async fn rejects_a_body_that_is_not_otlp_json() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-=== 2068 backend/tests/composed/layer_coverage.rs
+=== 2137 backend/tests/composed/layer_coverage.rs
 use std::{
     error::Error,
     net::{IpAddr, Ipv4Addr, SocketAddr},
@@ -3121,7 +3675,7 @@ use std::{
 
 use axum::http::StatusCode;
 
-use crate::support::{self, BODY_LIMIT, Quota};
+use super::support::{self, BODY_LIMIT, Quota};
 
 const PEER_PORT: u16 = 40_000;
 
@@ -3134,7 +3688,7 @@ fn peer(index: usize, salt: u8) -> Result<SocketAddr, Box<dyn Error>> {
     ))
 }
 
-/// G-03: every served route is limited, body-capped and carries the security headers.
+/// G-03: every served route is limited, body-capped, measured and carries the security headers.
 #[tokio::test]
 async fn every_route_is_limited_capped_and_hardened() -> Result<(), Box<dyn Error>> {
     let composed = support::compose(&Quota::ONE)?;
@@ -3150,6 +3704,7 @@ async fn every_route_is_limited_capped_and_hardened() -> Result<(), Box<dyn Erro
             support::request(method.clone(), path, client, None, Vec::new())?,
         )
         .await?;
+        support::assert_finalized(&label, &first.headers);
         support::assert_security_headers(&label, &first.headers);
         let second = support::send(
             router,
@@ -3189,7 +3744,7 @@ use tokio::{
     net::{TcpListener, TcpSocket},
 };
 
-use crate::support::{self, Quota};
+use super::support::{self, Quota};
 
 const DRAIN: Duration = Duration::from_secs(1);
 const TOO_MANY_REQUESTS: u16 = 429;
@@ -3243,15 +3798,11 @@ async fn status_from(local: &str, server: SocketAddr) -> Result<u16, Box<dyn Err
     Ok(status.parse()?)
 }
 
-=== 227 backend/tests/composed/main.rs
+=== 117 backend/tests/composed/mod.rs
 mod client_telemetry;
 mod layer_coverage;
 mod limiter_socket;
-#[path = "../support/openapi_responses.rs"]
-mod openapi_responses;
 mod operator_routes;
-#[path = "../support/ports.rs"]
-mod ports;
 mod router_proptest;
 mod support;
 
@@ -3267,7 +3818,7 @@ use axum::{
 };
 use baukit_ops::log_level::LOG_LEVEL_PATH;
 
-use crate::support::{self, Quota};
+use super::support::{self, Quota};
 
 const PEER: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 40_000);
 
@@ -3295,7 +3846,7 @@ use proptest::{
     test_runner::{Config, TestRunner},
 };
 
-use crate::support::{self, Quota};
+use super::support::{self, Quota};
 
 const CASES: u32 = 256;
 const METHODS: [Method; 7] = [
@@ -3506,6 +4057,23 @@ async fn a_rotated_database_password_works_without_a_restart() -> Result<(), Box
   }
 }
 
+=== 323 backend/tests/main.rs
+//! The integration tests of this crate, linked into one program.
+
+mod adapter_vs_fake;
+mod api_process;
+mod composed;
+mod config_loader;
+mod conformance;
+mod database_credentials;
+mod log_level_mount;
+mod openapi_drift;
+mod platform_integration;
+mod postgres_integration;
+mod postgres_outage;
+mod simulation;
+mod support;
+
 === 546 backend/tests/openapi_drift.rs
 use snapshot_app_api::openapi_document;
 
@@ -3526,7 +4094,7 @@ fn openapi_names_are_camel_case() {
     baukit_test::assert_openapi_camel_case(&document, STANDARD_DEFINED_NAMES);
 }
 
-=== 1387 backend/tests/snapshots/config_loader__effective_changes.snap
+=== 2471 backend/tests/snapshots/integration__config_loader__effective_changes.snap
 ---
 source: tests/config_loader.rs
 expression: config.changes
@@ -3580,7 +4148,24 @@ fails to load: failed to load configuration: missing configuration field "rate_l
 + environment = Staging
 + http.hsts_max_age = 31536000s
 
-Empty sections change the same as in local.
+Empty sections change the same as in local, except:
+
+## empty [database]
+
+- database = None
++ database = DatabaseConfig
++ database.url = [redacted]
++ database.credentials = Url
++ database.listen_url = None
++ database.max_connections = 10
++ database.min_connections = 1
++ database.acquire_timeout = 5s
++ database.statement_timeout = 29s
++ database.lock_timeout = 5s
++ database.idle_in_transaction_session_timeout = 60s
++ database.max_lifetime = 1800s
++ database.idle_timeout = 600s
++ refuses to start: database.url: must be set outside local, unless `allow_outside_local` gives a reason
 
 # production, compared with local
 
@@ -3589,9 +4174,26 @@ Empty sections change the same as in local.
 + environment = Production
 + http.hsts_max_age = 31536000s
 
-Empty sections change the same as in local.
+Empty sections change the same as in local, except:
 
-=== 2201 backend/tests/snapshots/config_loader__effective_settings.snap
+## empty [database]
+
+- database = None
++ database = DatabaseConfig
++ database.url = [redacted]
++ database.credentials = Url
++ database.listen_url = None
++ database.max_connections = 10
++ database.min_connections = 1
++ database.acquire_timeout = 5s
++ database.statement_timeout = 29s
++ database.lock_timeout = 5s
++ database.idle_in_transaction_session_timeout = 60s
++ database.max_lifetime = 1800s
++ database.idle_timeout = 600s
++ refuses to start: database.url: must be set outside local, unless `allow_outside_local` gives a reason
+
+=== 2201 backend/tests/snapshots/integration__config_loader__effective_settings.snap
 ---
 source: tests/config_loader.rs
 expression: config.settings
@@ -3722,6 +4324,14 @@ impl ItemRepository for FailingItemRepository {
         Err(outage())
     }
 }
+
+=== 126 backend/tests/support/mod.rs
+pub mod failing;
+pub mod openapi_responses;
+pub mod owner_scoping;
+pub mod ports;
+pub mod service_process;
+pub mod telemetry;
 
 === 3317 backend/tests/support/openapi_responses.rs
 use std::sync::Arc;
@@ -4006,6 +4616,38 @@ impl ApiPorts for InMemoryPorts {
     type SecretRng = SeededSecretRng;
 }
 
+=== 1160 backend/tests/support/telemetry.rs
+use std::{error::Error, sync::LazyLock};
+
+use baukit_runtime::{DeploymentEnvironment, ProcessKind, ServiceInfo, build_info};
+use baukit_telemetry::{PrometheusHandle, TelemetryBuilder};
+
+pub fn service_info() -> ServiceInfo {
+    ServiceInfo::new(
+        "snapshot-app",
+        ProcessKind::Api,
+        build_info!(),
+        DeploymentEnvironment::Local,
+    )
+}
+
+/// Telemetry installs process-global recorders, so every test in this binary shares one handle.
+static PROMETHEUS: LazyLock<Result<PrometheusHandle, String>> = LazyLock::new(|| {
+    TelemetryBuilder::new(service_info().telemetry_identity().clone())
+        .filter("off")
+        .init()
+        .map(|telemetry| telemetry.prometheus_handle().clone())
+        .map_err(|error| error.to_string())
+});
+
+pub fn prometheus_handle() -> Result<PrometheusHandle, Box<dyn Error>> {
+    Ok(PROMETHEUS.as_ref().map_err(Clone::clone)?.clone())
+}
+
+/// Tracing caches callsite interest process-wide while each capture is thread-local, so tests
+/// that capture install the global telemetry first and run one at a time.
+pub static CAPTURE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 === 916 baukit-check.toml
 # Settings for `baukit check`. Limits may only go down.
 
@@ -4040,9 +4682,9 @@ metric-prefix = "snapshot_app_"
 # `baukit check runbooks`: every alert has a runbook here, and each runbook has a tagged triage block.
 runbooks = "docs/runbooks"
 
-=== 831 baukit.toml
+=== 855 baukit.toml
 schema_version = 1
-template_version = "0.45.0"
+template_version = "0.46.0"
 
 [app]
 name = "snapshot-app"
@@ -4054,6 +4696,7 @@ critical_paths = []
 webkit_repeats = 3
 full_stack_e2e = false
 openapi_compatibility = "off"
+docs_policy = "enforce"
 
 [capabilities]
 analytics = "posthog"
@@ -4066,14 +4709,14 @@ platform = true
 
 [dependencies.baukit]
 source = "registry"
-version = "0.45.0"
+version = "0.46.0"
 
 [openapi]
 schema = "backend/openapi.json"
 consumers = ["generated/openapi.d.ts"]
 
 [platform]
-migration = "backend/migrations/0026_platform.sql"
+migration = "backend/migrations/0027_platform.sql"
 
 [gitops]
 domain = "lab.example.com"
@@ -4123,7 +4766,7 @@ spec:
   timeout: 2m
   url: https://github.com/PatrickKoss/baukit.git
   ref:
-    tag: v0.45.0
+    tag: v0.46.0
   ignore: |
     /*
     !/deploy/chart/baukit-app/
@@ -4151,7 +4794,7 @@ spec:
         - name: snapshot-app-web
           port: 80
 
-=== 2841 deploy/gitops/base/helmrelease.yaml
+=== 2933 deploy/gitops/base/helmrelease.yaml
 # Environment identity, hosts, auth and image pins come from the testing and production overlays.
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
@@ -4219,6 +4862,10 @@ spec:
               - {protocol: TCP, port: 4317}
     worker:
       enabled: false
+    maintenance:
+      enabled: true
+      networkPolicy:
+        additionalEgress: *egress
     migration:
       enabled: true
       image:
@@ -4623,7 +5270,7 @@ groups:
           description: The 5xx share of snapshot-app API requests has stayed above 5% for 10 minutes.
           runbook_url: docs/runbooks/api-high-error-ratio.md
 
-=== 2018 deploy/values.yaml
+=== 2124 deploy/values.yaml
 product: snapshot-app
 deploymentEnvironment: staging
 
@@ -4655,6 +5302,10 @@ migration:
 
 worker:
   enabled: false
+
+# Without a worker, a daily CronJob runs the purge binary of the API image.
+maintenance:
+  enabled: true
 
 
 platform:
@@ -4688,13 +5339,13 @@ platform:
 serviceMonitor:
   enabled: false
 
-=== 2899 docs/README.md
+=== 2953 docs/README.md
 # snapshot-app docs
 
 Every file under `docs/` is linked from this page or from an index it links to. `baukit check docs`
 fails on a doc that is not. Add a link here when you add a doc, and delete the doc when nobody
-needs it any more. Plans live in `docs/plans/<slug>.md` while they are open and go when they are
-done.
+needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, with an `Issue:` link and an
+`End: YYYY-MM-DD` line, and go when they are done.
 
 ## Operators
 
@@ -4724,12 +5375,12 @@ done.
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
-- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
-- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
-- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.46.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.46.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
+- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.46.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
+- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.46.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
+- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.46.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.46.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1079 docs/adr/0001-backend-boundaries.md
 # ADR 0001: Enforce hexagonal backend boundaries with Cargo crates
@@ -5085,7 +5736,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.45.0 --depth 1 \
+git clone --branch v0.46.0 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -5342,11 +5993,14 @@ export default library({
   }
 }
 
-=== 585 make/baukit.mk
+=== 708 make/baukit.mk
 # Baukit's make targets. Baukit owns this file and replaces it on upgrade, so product targets
 # belong in the Makefile that includes it. Point BAUKIT at another binary to override it, for
 # example `make architecture BAUKIT="cargo run --manifest-path ../baukit/cli/Cargo.toml --bin baukit --"`.
 BAUKIT ?= baukit
+
+# Runs cargo with the Rust version that mise.toml pins, also in a shell without mise.
+CARGO := sh scripts/rust-builder.sh
 
 .PHONY: architecture ui-explore
 
@@ -5359,7 +6013,7 @@ ui-explore: ; node web/scripts/ui-explore.mjs --time-limit $(UI_EXPLORE_TIME)
 === 569 mise.toml
 # Repository lint tools. CI installs the same versions with jdx/mise-action; run `mise install` locally.
 [tools]
-rust = { version = "1.100.0", components = "clippy,rustfmt" }
+rust = { version = "1.100.1", components = "clippy,rustfmt" }
 "aqua:rhysd/actionlint" = "1.7.12"
 "aqua:zizmorcore/zizmor" = "1.32.0"
 "aqua:gitleaks/gitleaks" = "8.30.1"
@@ -5372,7 +6026,7 @@ rust = { version = "1.100.0", components = "clippy,rustfmt" }
 "aqua:sigstore/cosign" = "3.1.4"
 "aqua:aquasecurity/trivy" = "0.76.2"
 
-=== 3018 models/README.md
+=== 3816 models/README.md
 # TLA+ protocol models
 
 A model describes a protocol of this product that spans transactions, processes or devices and
@@ -5401,6 +6055,7 @@ Add one row per model directory.
 | `<Name>/<Name>_<case>_fixed.cfg` | more settings of the fixed design | no error |
 | `<Name>/<Name>_current.cfg`, `<Name>/<Name>_<finding>_current.cfg` | today's code with a known bug | a violated invariant or property |
 | `<Name>/<Name>Trace.tla`, `<Name>/<Name>Trace.cfg` | the trace spec that maps logged events to model actions | |
+| `verify.toml` | the paired test of each model with a trace spec, run by `baukit models verify` | every trace it writes accepted |
 | `<Name>/<Name>Trace.project` | optional: the `args` key that splits a trace per entity, such as `job` | |
 | `<Name>/traces/*.ndjson` | golden traces | accepted |
 | `<Name>/traces/*_rejected_at_<N>.ndjson` | golden traces the spec must refuse | rejected, line N first unmatched |
@@ -5416,7 +6071,21 @@ baukit models check                # every model; does nothing while this README
 baukit models check Payment        # one model
 baukit models trace                # golden traces
 baukit models trace --collect .traces
+baukit models verify               # event names, paired tests, their traces and the golden traces
+baukit models verify --mutants     # the bug each paired test declares must be rejected
 ```
+
+Every model with a trace spec needs an entry in `verify.toml`. Its test drives the production code and
+writes the trace into `$BAUKIT_TRACE_DIR/<Name>/`:
+
+```toml
+[[paired]]
+model = "Payment"
+command = ["cargo", "test", "--manifest-path", "backend/Cargo.toml", "--test", "integration", "payment_trace", "--", "--include-ignored"]
+mutant = { file = "backend/crates/app/src/payment.rs", old = "AND attempt = $2", new = "" }
+```
+
+`docs/guide/cli.md` in baukit describes every key.
 
 The CLI installs the TLC jar Baukit pins, checked by sha256, into `.tools/bin` (or
 `$BAUKIT_TOOLS_DIR/bin`) and needs Java 11 or later. `TLA2TOOLS_JAR` points it at another jar.
@@ -5464,6 +6133,37 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "S", "PL"]
 # redirects Keycloak returns; every URL comes from the developer's command line or that server.
 "**/scripts/pkce-login.py" = ["S310"]
 "**/scripts/reconcile_keycloak.py" = ["S310"]
+
+=== 1378 scripts/check-release.sh
+#!/usr/bin/env bash
+# Asks the registry for every image digest a deploy/gitops overlay pins, and fails when one is
+# missing or a product image was built with another Baukit version than the chart of the overlay.
+# Usage: scripts/check-release.sh [--overlay NAME] [--between-releases]
+# BAUKIT_ROOT names a Baukit checkout. Without it the script keeps one per version in the user cache.
+set -euo pipefail
+
+repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+version=v0.46.0
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/baukit
+
+if [[ -z ${BAUKIT_ROOT:-} ]]; then
+  BAUKIT_ROOT=$cache/checkouts/$version
+  if [[ ! -d $BAUKIT_ROOT ]]; then
+    mkdir -p "$cache/checkouts"
+    staging=$(mktemp -d "$BAUKIT_ROOT.tmp.XXXXXX")
+    trap 'rm -rf "$staging"' EXIT
+    git clone --quiet --branch "$version" --depth 1 https://github.com/PatrickKoss/baukit.git "$staging/checkout"
+    python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$staging/checkout" "$BAUKIT_ROOT" 2>/dev/null ||
+      [[ -d $BAUKIT_ROOT ]]
+  fi
+fi
+
+BAUKIT_TOOLS_DIR=${BAUKIT_TOOLS_DIR:-$cache/tools}
+export BAUKIT_TOOLS_DIR
+"$BAUKIT_ROOT/scripts/install-deploy-tools.sh" --only helm,kustomize >&2
+PATH="$BAUKIT_TOOLS_DIR/bin:$PATH" cargo run --quiet --locked \
+  --manifest-path "$BAUKIT_ROOT/cli/Cargo.toml" --bin baukit -- \
+  release check --root "$repo_root" --baukit-root "$BAUKIT_ROOT" "$@"
 
 === 3230 scripts/contract-breaking.test.py
 #!/usr/bin/env python3
@@ -5770,124 +6470,6 @@ class LockfilesTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 3929 scripts/models-inductive.sh
-#!/bin/sh
-# Proves with Apalache that the IndInv of each model under models/ is inductive, so its safety
-# invariants hold for traces of any length at the constants of its CInit. It does nothing until a
-# model declares IndInv; then it installs the pinned Apalache jar into .tools/bin on first use.
-# A model that declares IndInv must also define
-#   CInit            the constants, as in <Name>.cfg
-#   IndInit          every typed state that satisfies IndInv
-#   Safety           the invariants of <Name>.cfg
-#   IndInitIsEmpty   a predicate some IndInit state violates, so the proof is not about no states
-# and the script checks Init => IndInv, IndInv /\ Next => IndInv', IndInv => Safety, and that
-# Apalache finds an IndInit state that violates IndInitIsEmpty.
-# Usage: sh scripts/models-inductive.sh [Name ...]
-set -eu
-
-repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-models=${MODELS_DIR:-$repository_root/models}
-tools=${MODELS_TOOLS_DIR:-$repository_root/.tools}
-apalache_version=0.63.0
-apalache_sha256=a756e96af249bf33cd7629667a49472cb26ac8227c48583da139b414834d59df
-apalache_url=https://github.com/apalache-mc/apalache/releases/download/v$apalache_version/apalache-$apalache_version.tgz
-jar=${APALACHE_JAR:-$tools/bin/apalache-$apalache_version.jar}
-violation_exit=12
-
-defines() {
-  grep -q "^$2 ==" "$1"
-}
-
-sha256_of() {
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$1" | cut -d ' ' -f 1
-  else
-    shasum -a 256 "$1" | cut -d ' ' -f 1
-  fi
-}
-
-install_apalache() {
-  [ -f "$jar" ] && return 0
-  download=$(mktemp -d)
-  curl --fail --silent --show-error --location --output "$download/apalache.tgz" "$apalache_url"
-  actual=$(sha256_of "$download/apalache.tgz")
-  if [ "$actual" != "$apalache_sha256" ]; then
-    rm -rf "$download"
-    echo "models-inductive: apalache $apalache_version has sha256 $actual, expected $apalache_sha256" >&2
-    exit 1
-  fi
-  tar -xzf "$download/apalache.tgz" -C "$download" "apalache-$apalache_version/lib/apalache.jar"
-  mkdir -p "$(dirname -- "$jar")"
-  mv "$download/apalache-$apalache_version/lib/apalache.jar" "$jar"
-  rm -rf "$download"
-}
-
-scratch=
-prepare() {
-  [ -z "$scratch" ] || return 0
-  install_apalache
-  scratch=$(mktemp -d)
-  trap 'rm -rf "$scratch"' EXIT INT TERM
-}
-failures=0
-checked=0
-
-check() {
-  spec=$1
-  label=$2
-  expect=$3
-  shift 3
-  log="$scratch/$spec-$label.log"
-  status=0
-  (
-    cd "$models/$spec"
-    java -Xmx"${APALACHE_HEAP:-4g}" -jar "$jar" check --out-dir="$scratch/out" --cinit=CInit "$@" "$spec.tla"
-  ) >"$log" 2>&1 || status=$?
-  if [ "$expect" = pass ] && [ "$status" -eq 0 ]; then
-    printf 'ok    %s %s\n' "$spec" "$label"
-  elif [ "$expect" = violation ] && [ "$status" -eq "$violation_exit" ]; then
-    printf 'ok    %s %s (expected counterexample)\n' "$spec" "$label"
-  else
-    printf 'FAIL  %s %s expected %s, apalache exited %s\n' "$spec" "$label" "$expect" "$status"
-    tail -n 40 "$log"
-    failures=$((failures + 1))
-  fi
-}
-
-check_model() {
-  spec=$1
-  file="$models/$spec/$spec.tla"
-  if [ ! -f "$file" ] || ! defines "$file" IndInv; then
-    printf 'FAIL  %s: %s defines no IndInv\n' "$spec" "$file"
-    failures=$((failures + 1))
-    return
-  fi
-  prepare
-  checked=$((checked + 1))
-  check "$spec" initiation pass --init=Init --inv=IndInv --length=0
-  check "$spec" consecution pass --init=IndInit --next=Next --inv=IndInv --length=1
-  check "$spec" safety pass --init=IndInit --inv=Safety --length=0
-  check "$spec" non-empty violation --init=IndInit --inv=IndInitIsEmpty --length=0
-}
-
-if [ "$#" -gt 0 ]; then
-  for spec in "$@"; do
-    check_model "$spec"
-  done
-else
-  for dir in "$models"/*/; do
-    name=$(basename "$dir")
-    if [ -f "$dir/$name.tla" ] && defines "$dir/$name.tla" IndInv; then
-      check_model "$name"
-    fi
-  done
-fi
-if [ "$checked" -eq 0 ] && [ "$failures" -eq 0 ]; then
-  echo "models-inductive: no model under models/ declares IndInv"
-fi
-
-[ "$failures" -eq 0 ]
-
 === 1285 scripts/openapi-client.sh
 #!/bin/sh
 set -eu
@@ -5937,7 +6519,7 @@ for output in $consumers; do
   rm "$marked"
 done
 
-=== 307 scripts/openapi.sh
+=== 328 scripts/openapi.sh
 #!/bin/sh
 set -eu
 
@@ -5945,7 +6527,7 @@ repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$repository_root"
 
 schema=$(python3 -c 'import tomllib; print(tomllib.load(open("baukit.toml", "rb"))["openapi"]["schema"])')
-cargo run --manifest-path backend/Cargo.toml -p snapshot-app-bin --bin openapi -- "$schema"
+sh scripts/rust-builder.sh run --manifest-path backend/Cargo.toml -p snapshot-app-bin --bin openapi -- "$schema"
 
 === 2524 scripts/osv-resolved-lock.py
 #!/usr/bin/env python3
@@ -6377,9 +6959,10 @@ class StartProcessTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 2473 scripts/promote.sh
+=== 2701 scripts/promote.sh
 #!/usr/bin/env bash
-# Copies the signed testing pins to deploy/gitops/production after verifying every signature.
+# Copies the signed testing pins to deploy/gitops/production after verifying every signature and,
+# with scripts/check-release.sh, every digest the production overlay pins.
 # Usage: scripts/promote.sh [--dry-run] [TAG]
 # TAG, when given, must be the tag testing pins, so a stale dispatch cannot promote by accident.
 # It refuses while the production overlay or a component it lists still holds REPLACE_ME.
@@ -6403,7 +6986,7 @@ source "$repo_root/scripts/gitops-git.sh"
 trap gitops_cleanup_key EXIT
 
 required=(git python3)
-[[ $dry_run == true ]] || required+=(cosign)
+[[ $dry_run == true ]] || required+=(cargo cosign docker)
 for command_name in "${required[@]}"; do
   command -v "$command_name" >/dev/null 2>&1 || {
     printf 'required command not found: %s\n' "$command_name" >&2
@@ -6434,6 +7017,10 @@ while IFS='=' read -r process pin; do
 done < <(python3 "$repo_root/scripts/gitops-pins.py" list "$repo_root/$testing_file")
 
 python3 "$repo_root/scripts/gitops-pins.py" copy "$repo_root/$testing_file" "$repo_root/$production_file"
+run bash "$repo_root/scripts/check-release.sh" --overlay production || {
+  git -C "$repo_root" restore -- "$production_file"
+  exit 1
+}
 if git -C "$repo_root" diff --quiet -- "$production_file"; then
   printf 'production already pins %s\n' "$tag"
   exit 0
@@ -6535,10 +7122,11 @@ def main() -> None:
 if __name__ == "__main__":
     main()
 
-=== 3083 scripts/release.sh
+=== 3286 scripts/release.sh
 #!/usr/bin/env bash
 # Builds, pushes and signs the backend and web images for HEAD, attests a CycloneDX SBOM, an OpenVEX
-# document and a SLSA v1 provenance predicate onto each digest, then pins them in deploy/gitops/testing.
+# document and a SLSA v1 provenance predicate onto each digest, then pins them in deploy/gitops/testing
+# after scripts/check-release.sh found each digest in the registry.
 # Usage: scripts/release.sh [--dry-run]
 # A dry run builds and pushes nothing, invents digests and keeps the pin commit local.
 set -euo pipefail
@@ -6562,7 +7150,7 @@ attestations=$(mktemp -d)
 trap 'gitops_cleanup_key; rm -rf "$attestations"' EXIT
 
 required=(git python3)
-[[ $dry_run == true ]] || required+=(cosign docker trivy)
+[[ $dry_run == true ]] || required+=(cargo cosign docker trivy)
 for command_name in "${required[@]}"; do
   command -v "$command_name" >/dev/null 2>&1 || {
     printf 'required command not found: %s\n' "$command_name" >&2
@@ -6612,12 +7200,145 @@ for process in "${processes[@]}"; do
 done
 
 python3 "$repo_root/scripts/gitops-pins.py" set "$repo_root/$release_file" "${pins[@]}"
+run bash "$repo_root/scripts/check-release.sh" --overlay testing || {
+  git -C "$repo_root" restore -- "$release_file"
+  exit 1
+}
 if git -C "$repo_root" diff --quiet -- "$release_file"; then
   printf 'testing already pins %s; images were republished, no commit needed\n' "$tag"
   exit 0
 fi
 gitops_commit_and_push "$repo_root" "chore(release): pin ${tag} in testing" "$release_file"
 printf 'Released %s to testing.\n' "$tag"
+
+=== 1047 scripts/rust-builder.sh
+#!/bin/sh
+# Runs cargo with the Rust version that mise.toml pins, also in a shell without mise.
+# Usage: scripts/rust-builder.sh CARGO_ARGUMENT...
+set -eu
+
+repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+pinned=$(python3 - "$repository_root/mise.toml" <<'PY'
+import sys
+import tomllib
+
+with open(sys.argv[1], "rb") as file:
+    rust = tomllib.load(file)["tools"]["rust"]
+print(rust["version"] if isinstance(rust, dict) else rust)
+PY
+)
+
+active=$(rustc --version 2>/dev/null || true)
+case "$active" in
+  "rustc $pinned "*)
+    echo "rust-builder: cargo with Rust $pinned" >&2
+    exec cargo "$@"
+    ;;
+esac
+if command -v mise >/dev/null 2>&1; then
+  echo "rust-builder: cargo with Rust $pinned through mise" >&2
+  exec mise exec "rust@$pinned" -- cargo "$@"
+fi
+if command -v rustup >/dev/null 2>&1; then
+  echo "rust-builder: cargo with Rust $pinned through rustup" >&2
+  RUSTUP_TOOLCHAIN=$pinned exec cargo "$@"
+fi
+echo "rust-builder: mise.toml pins Rust $pinned, found '${active:-no rustc}'. Install mise or rustup." >&2
+exit 1
+
+=== 3262 scripts/rust-builder.test.py
+#!/usr/bin/env python3
+
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+SCRIPT = Path(__file__).with_name("rust-builder.sh")
+SYSTEM_TOOLS = ("sh", "basename", "dirname", "python3")
+PINNED = "1.2.3"
+CALLED = '#!/bin/sh\necho "$(basename "$0") $* toolchain=${RUSTUP_TOOLCHAIN:-}"\n'
+
+
+class RustBuilderTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        (self.root / "scripts").mkdir()
+        shutil.copy(SCRIPT, self.root / "scripts" / SCRIPT.name)
+        self.pin('rust = { version = "1.2.3", components = "clippy" }')
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        for tool in SYSTEM_TOOLS:
+            found = sys.executable if tool == "python3" else shutil.which(tool)
+            self.assertIsNotNone(found, tool)
+            (self.bin / tool).symlink_to(found)
+        self.tool("cargo", CALLED)
+
+    def pin(self, line: str) -> None:
+        (self.root / "mise.toml").write_text(f"[tools]\n{line}\n")
+
+    def tool(self, name: str, script: str) -> None:
+        path = self.bin / name
+        path.write_text(script)
+        path.chmod(0o755)
+
+    def rustc(self, version: str) -> None:
+        self.tool("rustc", f'#!/bin/sh\necho "rustc {version} (0123456 2026-01-01)"\n')
+
+    def build(self) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["sh", "scripts/rust-builder.sh", "test", "--workspace"],
+            cwd=self.root,
+            env={"PATH": str(self.bin)},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def assert_built(self, stdout: str, stderr: str) -> None:
+        result = self.build()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), stdout)
+        self.assertEqual(result.stderr.strip(), stderr)
+
+    def test_the_pinned_compiler_on_the_path_runs_cargo_directly(self) -> None:
+        self.rustc(PINNED)
+        self.tool("mise", CALLED)
+        self.assert_built(
+            "cargo test --workspace toolchain=", "rust-builder: cargo with Rust 1.2.3"
+        )
+
+    def test_another_compiler_on_the_path_goes_through_mise(self) -> None:
+        self.rustc("1.2.30")
+        self.tool("mise", CALLED)
+        self.assert_built(
+            "mise exec rust@1.2.3 -- cargo test --workspace toolchain=",
+            "rust-builder: cargo with Rust 1.2.3 through mise",
+        )
+
+    def test_without_mise_rustup_selects_the_pinned_toolchain(self) -> None:
+        self.pin(f'rust = "{PINNED}"')
+        self.rustc("1.0.0")
+        self.tool("rustup", CALLED)
+        self.assert_built(
+            "cargo test --workspace toolchain=1.2.3",
+            "rust-builder: cargo with Rust 1.2.3 through rustup",
+        )
+
+    def test_without_a_way_to_the_pinned_compiler_nothing_builds(self) -> None:
+        self.rustc("1.0.0")
+        result = self.build()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("mise.toml pins Rust 1.2.3, found 'rustc 1.0.0", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
 
 === 1044 scripts/rust-toolchain-pin.test.py
 #!/usr/bin/env python3
@@ -6789,7 +7510,62 @@ def remove_leftover_containers(directory: Path) -> None:
             command = ["docker", "rm", "--force", "--volumes", container["Id"]]
             run_process(command, capture_output=True)
 
-=== 406 scripts/with-loopback-network.sh
+=== 678 scripts/step_count.py
+"""Tells the gate what a step checked. Outside a gate step it does nothing."""
+
+import os
+from pathlib import Path
+
+COUNTS_VARIABLE = "BAUKIT_GATE_COUNTS"
+
+
+def note(record: str) -> None:
+    """Writes one record such as `checked 12 files`; gate_counts.py lists the kinds."""
+    path = os.environ.get(COUNTS_VARIABLE)
+    if path:
+        with Path(path).open("a", encoding="utf-8") as output:
+            output.write(f"{record}\n")
+
+
+def environment_without_counts() -> dict[str, str]:
+    """The environment for tests that may run gate scripts, which must not count for this step."""
+    return {name: value for name, value in os.environ.items() if name != COUNTS_VARIABLE}
+
+=== 1058 scripts/step_count.test.py
+#!/usr/bin/env python3
+
+import importlib
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+step_count = importlib.import_module("step_count")
+
+
+class NoteTest(unittest.TestCase):
+    def test_records_join_the_file_of_the_step(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            counts = Path(work) / "counts"
+            with mock.patch.dict(os.environ, {step_count.COUNTS_VARIABLE: str(counts)}):
+                step_count.note("checked 2 files")
+                step_count.note("skipped 1 too large")
+            self.assertEqual(counts.read_text(), "checked 2 files\nskipped 1 too large\n")
+
+    def test_outside_a_gate_step_nothing_is_written(self) -> None:
+        environment = step_count.environment_without_counts()
+        with mock.patch.dict(os.environ, environment, clear=True):
+            step_count.note("checked 2 files")
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+=== 882 scripts/with-loopback-network.sh
 #!/bin/sh
 set -eu
 
@@ -6803,11 +7579,28 @@ if ! unshare --user --map-root-user --net true 2>/dev/null; then
   exit 69
 fi
 
-exec unshare --user --map-root-user --net sh -c 'ip link set lo up && exec "$@"' with-loopback-network "$@"
+exec unshare --user --map-root-user --net sh -c '
+  set -e
+  ip link set lo up
+  if ! ip link add online0 type veth peer name online1; then
+    echo "with-loopback-network.sh: the kernel cannot create a veth interface; load the veth module" >&2
+    exit 69
+  fi
+  ip link set online0 addrgenmode none
+  ip link set online1 addrgenmode none
+  ip link set online1 up
+  ip link set online0 up
+  ip address add 192.0.2.1/32 dev online0
+  ip route add default dev online0
+  ip route add unreachable 0.0.0.0/1
+  ip route add unreachable 128.0.0.0/1
+  exec "$@"
+' with-loopback-network "$@"
 
-=== 1910 scripts/with-loopback-network.test.py
+=== 3672 scripts/with-loopback-network.test.py
 import os
 import stat
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -6815,6 +7608,30 @@ from pathlib import Path
 from process_runner import run_process
 
 SCRIPT = Path(__file__).resolve().parent / "with-loopback-network.sh"
+OUTSIDE_PROBE = """
+import socket, sys, time
+
+started = time.monotonic()
+try:
+    socket.create_connection((sys.argv[1], 443), timeout=10)
+except OSError as error:
+    print(f"{time.monotonic() - started:.3f}")
+    sys.exit(0)
+sys.exit("connected")
+"""
+LOCALHOST_PROBE = """
+import socket
+
+with socket.create_server(("::1", 0), family=socket.AF_INET6) as server:
+    socket.create_connection(("::1", server.getsockname()[1]), timeout=10).close()
+"""
+FAILS_AT_ONCE_SECONDS = 2
+IP_WITHOUT_VETH = """#!/bin/sh
+case "$*" in
+  *veth*) echo 'RTNETLINK answers: Operation not supported' >&2; exit 2 ;;
+esac
+PATH=${PATH#*:} exec ip "$@"
+"""
 UNSHARE_UNAVAILABLE = "#!/bin/sh\nexit 1\n"
 
 
@@ -6829,12 +7646,33 @@ def run(*command, env=None):
 
 
 class WithLoopbackNetworkTest(unittest.TestCase):
-    def test_command_sees_only_an_active_loopback_interface(self):
-        result = run("ip", "-o", "link", "show")
+    def test_the_default_route_makes_a_browser_count_as_online(self):
+        result = run("ip", "route", "show", "default")
         self.assertEqual(result.returncode, 0, result.stderr)
-        links = [line.split(":")[1].strip() for line in result.stdout.splitlines()]
-        self.assertEqual(links, ["lo"])
-        self.assertIn("UP", result.stdout)
+        self.assertIn("default dev", result.stdout)
+
+    def test_outside_addresses_and_names_fail_at_once(self):
+        for outside in ("203.0.113.9", "192.0.2.77", "2001:db8::1", "example.com"):
+            with self.subTest(outside=outside):
+                result = run(sys.executable, "-c", OUTSIDE_PROBE, outside)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertLess(float(result.stdout), FAILS_AT_ONCE_SECONDS)
+
+    def test_localhost_works_over_ipv6(self):
+        result = run(sys.executable, "-c", LOCALHOST_PROBE)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_kernel_without_veth_exits_69_without_running_the_command(self):
+        with tempfile.TemporaryDirectory() as directory:
+            shim = Path(directory) / "ip"
+            shim.write_text(IP_WITHOUT_VETH, encoding="utf-8")
+            shim.chmod(0o755)
+            marker = Path(directory) / "ran"
+            env = {**os.environ, "PATH": f"{directory}:{os.environ['PATH']}"}
+            result = run("touch", str(marker), env=env)
+            self.assertEqual(result.returncode, 69, result.stderr)
+            self.assertIn("cannot create a veth interface", result.stderr)
+            self.assertFalse(marker.exists())
 
     def test_exit_status_and_arguments_pass_through(self):
         result = run("sh", "-c", 'printf "%s|" "$@"; exit 7', "probe", "a b", "c")
@@ -6862,10 +7700,16 @@ class WithLoopbackNetworkTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 197 web/.env.example
+=== 391 web/.env.example
 # vite dev and vite preview serve /runtime-config.json from these values. The image reads the same
 # names at start. The older VITE_ names still work here.
 BAUKIT_WEB_API_URL=http://localhost:8080
+
+# Legal pages. The settings show a link only for an address that is set here.
+# BAUKIT_WEB_IMPRINT_URL=
+# BAUKIT_WEB_PRIVACY_POLICY_URL=
+# BAUKIT_WEB_TERMS_URL=
+# BAUKIT_WEB_ACCESSIBILITY_URL=
 
 === 148 web/.gitignore
 node_modules/
@@ -6881,7 +7725,7 @@ test-results/
 reports/
 .stryker-tmp/
 
-=== 2222 web/Dockerfile
+=== 2256 web/Dockerfile
 # syntax=docker/dockerfile:1.29.0
 # Generated by Baukit. Edit web.image in baukit.toml, then run baukit generate dockerfile.
 # Build from the repository root: docker build -f web/Dockerfile .
@@ -6926,6 +7770,7 @@ COPY --from=build ${BAUKIT_WORKSPACE}/web/dist/ /usr/share/nginx/html/
 RUN mv /usr/share/nginx/html/csp-template.txt /etc/nginx/baukit-web/csp-template.txt
 USER 101
 EXPOSE 8080
+LABEL dev.baukit.version="0.46.0"
 
 === 272 web/Dockerfile.dockerignore
 # Generated by Baukit with web/Dockerfile. The image build reads only these paths.
@@ -7349,6 +8194,48 @@ const apiStubs: Plugin = {
 
 export default mergeConfig(base, defineConfig({ plugins: [apiStubs] }));
 
+=== 1084 web/e2e/navigation-back.json
+[
+  {
+    "name": "between two sections",
+    "start": "/",
+    "steps": [
+      { "press": "App settings", "screen": "/?page=settings" },
+      { "press": "Home", "screen": "/" }
+    ],
+    "back": ["/?page=settings", "/"]
+  },
+  {
+    "name": "between two screens of a section after a reload",
+    "start": "/",
+    "steps": [
+      { "open": "/#items-title", "screen": "/#items-title" },
+      { "open": "/#privacy-title", "screen": "/#privacy-title" }
+    ],
+    "reload": true,
+    "back": ["/#items-title", "/"]
+  },
+  {
+    "name": "from a detail that a link opened",
+    "start": "/#items-title",
+    "steps": [
+      {
+        "open": "/?item=3f2a1b0c-4d5e-4f60-8a91-2b3c4d5e6f70",
+        "screen": "/?item=3f2a1b0c-4d5e-4f60-8a91-2b3c4d5e6f70"
+      }
+    ],
+    "back": ["/#items-title"],
+    "button": { "press": "Back to items", "screen": "/#items-title" }
+  },
+  {
+    "name": "from a detail as the first page",
+    "start": "/?item=3f2a1b0c-4d5e-4f60-8a91-2b3c4d5e6f70",
+    "steps": [],
+    "back": [],
+    "button": { "press": "Back to items", "screen": "/" }
+  }
+]
+
 === 2416 web/e2e/playwright.config.ts
 import { defineConfig, devices } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
@@ -7444,11 +8331,16 @@ export default defineConfig({
   },
 });
 
-=== 149 web/e2e/screenshots/screenshots.css
+=== 256 web/e2e/screenshots/screenshots.css
 /* The template's heading is the name of the product. Remove this rule to cover your own heading. */
 h1 {
   visibility: hidden;
   block-size: 1lh;
+}
+
+/* The version changes with every release. */
+[data-settings-group='about'] > p {
+  visibility: hidden;
 }
 
 === 3472 web/e2e/screenshots/screenshots.spec.ts
@@ -7871,7 +8763,7 @@ for (const control of [
   });
 }
 
-=== 1985 web/e2e/tests/qa-geometry.spec.ts
+=== 2040 web/e2e/tests/qa-geometry.spec.ts
 import { expect, test } from '@playwright/test';
 
 import { qaConfig } from '../qa.config';
@@ -7894,7 +8786,7 @@ test.describe('geometry', () => {
     await stubApi(page, qaConfig.apiStubs);
   });
 
-  for (const route of qaConfig.routes) {
+  for (const route of qaConfig.routes.filter(({ checkGeometry }) => checkGeometry !== false)) {
     test(`${route.name} clears fixed navigation at breakpoint boundaries`, async ({ page }) => {
       await stubApi(page, route.apiStubs ?? []);
       await openRoute(page, route.path, route.authenticated);
@@ -7994,11 +8886,13 @@ test.describe('overlay dismissal', () => {
   }
 });
 
-=== 2216 web/e2e/tests/qa-route-state.spec.ts
+=== 3079 web/e2e/tests/qa-route-state.spec.ts
 import { expect, test } from '@playwright/test';
 
 import { qaConfig } from '../qa.config';
 import { openRoute, stubApi } from './qa';
+
+const RUNTIME_CONFIG_PATH = '/runtime-config.json';
 
 /**
  * A deep link that cannot resolve must land in a contextual state with a way
@@ -8027,7 +8921,21 @@ test.describe('route state', () => {
     });
   }
 
-  for (const route of qaConfig.routes) {
+  for (const route of qaConfig.routes.filter(({ loadsNothing }) => loadsNothing !== undefined)) {
+    test(`${route.name} shows its settled state without waiting for the API`, async ({ page }) => {
+      await page.route('**/*', async (call) => {
+        const request = call.request();
+        const startsTheApp = new URL(request.url()).pathname === RUNTIME_CONFIG_PATH;
+        if (!startsTheApp && ['fetch', 'xhr'].includes(request.resourceType())) return;
+        await call.fallback();
+      });
+      await openRoute(page, route.path, route.authenticated);
+      await expect(page.getByRole('heading', { name: route.heading, level: 1 })).toBeVisible();
+      await expect(page.getByText('Loading', { exact: false })).toHaveCount(0);
+    });
+  }
+
+  for (const route of qaConfig.routes.filter(({ loadsNothing }) => loadsNothing === undefined)) {
     test(`${route.name} withholds its settled state until the first load resolves`, async ({
       page,
     }) => {
@@ -8248,10 +9156,13 @@ test.describe('submit guards', () => {
   "include": ["."]
 }
 
-=== 103 web/eslint.config.js
+=== 192 web/eslint.config.js
 import { webApp } from '@baukit/eslint-config';
 
-export default webApp({ root: import.meta.dirname });
+export default webApp({
+  root: import.meta.dirname,
+  tokenFiles: ['src/tokens.css', 'src/styles.css', 'src/settings/accent-presets.ts'],
+});
 
 === 349 web/index.html
 <!doctype html>
@@ -8297,7 +9208,7 @@ export default webApp({ root: import.meta.dirname });
 === 80 web/nginx/product.d/.gitkeep
 Product nginx server snippets (*.conf) and runtime values (*.values) live here.
 
-=== 654 web/nginx/runtime-values.conf
+=== 819 web/nginx/runtime-values.conf
 # Runtime values the web image reads from BAUKIT_WEB_<NAME> at start.
 # Columns: NAME KIND REQUIRED JSON_KEY
 # REQUIRED is required, optional or required-unless:<NAME>, where NAME is on an earlier line.
@@ -8308,6 +9219,10 @@ ENVIRONMENT pattern:local|testing|staging|production optional environment
 POSTHOG_HOST url optional posthogHost
 MEDIA_ORIGIN url optional mediaOrigin
 SUITE_HUB_API_URL url optional suiteHubApiUrl
+IMPRINT_URL url optional imprintUrl
+PRIVACY_POLICY_URL url optional privacyPolicyUrl
+TERMS_URL url optional termsUrl
+ACCESSIBILITY_URL url optional accessibilityUrl
 POPUP_SIGN_IN bool optional popupSignIn
 
 === 347 web/nginx/security-headers.conf
@@ -8318,7 +9233,7 @@ add_header Cross-Origin-Resource-Policy "same-origin" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "no-referrer" always;
 
-=== 2393 web/package.json
+=== 2435 web/package.json
 {
   "name": "snapshot-app-web",
   "version": "0.1.0",
@@ -8342,22 +9257,23 @@ add_header Referrer-Policy "no-referrer" always;
     "test:screenshots:update": "pnpm run build:e2e && sh scripts/screenshots.sh --update"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.45.0",
-    "@baukit/analytics-core": "0.45.0",
-    "@baukit/api-runtime": "0.45.0",
-    "@baukit/data-contracts": "0.45.0",
-    "@baukit/navigation": "0.45.0",
-    "@baukit/ui-tokens": "0.45.0",
-    "@baukit/telemetry-web": "0.45.0",
-    "@baukit/type-guards": "0.45.0",
-    "@baukit/flags-core": "0.45.0",
+    "@baukit/a11y-core": "0.46.0",
+    "@baukit/analytics-core": "0.46.0",
+    "@baukit/api-runtime": "0.46.0",
+    "@baukit/data-contracts": "0.46.0",
+    "@baukit/navigation": "0.46.0",
+    "@baukit/ui-tokens": "0.46.0",
+    "@baukit/preferences-core": "0.46.0",
+    "@baukit/telemetry-web": "0.46.0",
+    "@baukit/type-guards": "0.46.0",
+    "@baukit/flags-core": "0.46.0",
     "@tanstack/react-query": "5.104.1",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
   "devDependencies": {
-    "@baukit/csp": "0.45.0",
-    "@baukit/eslint-config": "0.45.0",
+    "@baukit/csp": "0.46.0",
+    "@baukit/eslint-config": "0.46.0",
     "@antithesishq/bombadil": "0.8.1",
     "@axe-core/playwright": "4.13.0",
     "@playwright/test": "1.63.0",
@@ -8751,7 +9667,7 @@ exec docker run --rm --init --ipc=host --network none --platform linux/amd64 \
   node node_modules/@playwright/test/cli.js test \
   --config e2e/playwright.screenshots.config.ts --update-snapshots="$mode"
 
-=== 1972 web/src/App.tsx
+=== 3125 web/src/App.tsx
 import type { ReactElement } from 'react';
 import { queryOptions, useQuery } from '@tanstack/react-query';
 import { useAriaHiddenInert } from '@baukit/a11y-core/web';
@@ -8762,6 +9678,10 @@ import { listItems } from './api';
 import { useItemsViewedEvent, useLocationSearch } from './app-hooks';
 import { ConsentPanel, ItemDetail, ItemList, ItemsFailure } from './app-panels';
 import { useConsent } from './consent';
+import { useLanguage } from './localization/language';
+import { settingsCopy } from './settings/copy';
+import { isSettingsAddress, SETTINGS_HREF, SETTINGS_PAGE } from './settings/page';
+import { SettingsPage } from './settings/settings-page';
 
 import { PRODUCT_NAME } from './product';
 
@@ -8769,20 +9689,54 @@ const itemsQuery = queryOptions({ queryKey: ['items'], queryFn: () => listItems(
 
 export function App(): ReactElement {
   useAriaHiddenInert();
-  const items = useQuery(itemsQuery);
   const { consent, choose } = useConsent();
   const [search, refreshSearch] = useLocationSearch();
+  const searchParams = new URLSearchParams(search);
+  const settingsOpen = searchParams.get('page') === SETTINGS_PAGE;
+  const items = useQuery({ ...itemsQuery, enabled: !settingsOpen });
   useItemsViewedEvent(items.data, consent);
+  const { menu } = settingsCopy[useLanguage()];
+  const navigation = (
+    <NavigationShell
+      onLocationChange={refreshSearch}
+      profile={{
+        label: menu.settings,
+        initials: 'A',
+        renderAvatar: ({ size }) => (
+          <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+            <path
+              d="M4 7h9m4 0h3M4 17h3m4 0h9M15 4v6M9 14v6"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+            />
+          </svg>
+        ),
+        href: SETTINGS_HREF,
+        matches: isSettingsAddress,
+      }}
+    />
+  );
+  if (settingsOpen) {
+    return (
+      <>
+        {navigation}
+        <main className="shell">
+          <SettingsPage analytics={{ consent, choose }} />
+        </main>
+      </>
+    );
+  }
 
   return (
     <>
-      <NavigationShell onLocationChange={refreshSearch} />
+      {navigation}
       <main className="shell">
         <p className="eyebrow">BAUKIT WEB</p>
         <h1>{PRODUCT_NAME}</h1>
         <p className="lede">A small Vite app reading the shared backend through TanStack Query.</p>
 
-        <ItemDetail detailId={new URLSearchParams(search).get('item')} items={items} />
+        <ItemDetail detailId={searchParams.get('item')} items={items} />
 
         <section className="panel" aria-labelledby="items-title">
           <h2 id="items-title">Items</h2>
@@ -8937,11 +9891,13 @@ describe('AccessibleDialogExample', () => {
   });
 });
 
-=== 1249 web/src/analytics.ts
+=== 1348 web/src/analytics.ts
 import { AnalyticsClient, NoopTransport } from '@baukit/analytics-core';
 import type { AnalyticsStorage, EventAllowlist } from '@baukit/analytics-core';
 
+import { currentLocale } from './localization/language';
 import { PRODUCT_NAME } from './product';
+import { APP_VERSION } from './version';
 
 export interface ProductEvent {
   readonly name: 'items_viewed';
@@ -8980,10 +9936,10 @@ export const analytics = new AnalyticsClient<ProductEvent>({
   context: {
     schema_version: 1,
     app: PRODUCT_NAME,
-    app_version: '0.1.0',
+    app_version: APP_VERSION,
     platform: 'web',
     environment: import.meta.env.MODE,
-    locale: navigator.language,
+    locale: currentLocale(),
   },
   allowlist,
   storage,
@@ -9148,7 +10104,7 @@ export function trackApiAvailability(
 
 export const apiAvailability = createApiAvailabilityStore();
 
-=== 1314 web/src/api-status.ts
+=== 1310 web/src/api-status.ts
 import type { FailureScreenProps } from '@baukit/telemetry-web';
 import { useSyncExternalStore } from 'react';
 
@@ -9159,15 +10115,12 @@ import {
 } from './api-availability';
 import { germanCatalog } from './localization/de';
 import { englishCatalog } from './localization/en';
+import { catalogLanguage, currentLocale } from './localization/language';
 
 type StatusCopy = typeof englishCatalog.status | typeof germanCatalog.status;
 
-function currentLocale(): string {
-  return navigator.language;
-}
-
 export function statusCopy(locale: string = currentLocale()): StatusCopy {
-  return locale.toLowerCase().split('-')[0] === 'de' ? germanCatalog.status : englishCatalog.status;
+  return catalogLanguage(locale) === 'de' ? germanCatalog.status : englishCatalog.status;
 }
 
 /** Text of the root error boundary. */
@@ -9575,11 +10528,12 @@ describe('query client', () => {
   });
 });
 
-=== 1021 web/src/app-status.tsx
+=== 1093 web/src/app-status.tsx
 import type { ReactElement } from 'react';
 import { FailureScreen } from '@baukit/telemetry-web';
 
 import { apiAvailability, type ApiAvailabilityStore } from './api-availability';
+import { useLanguage } from './localization/language';
 import { statusCopy, unavailableMessage, useApiAvailability } from './api-status';
 
 /** Announces the API cooldown politely; renders nothing while the API is reachable. */
@@ -9588,6 +10542,7 @@ export function ApiUnavailableBanner({
 }: {
   readonly store?: ApiAvailabilityStore;
 }): ReactElement {
+  useLanguage();
   const retryAt = useApiAvailability(store);
   return (
     <div role="status">
@@ -9610,10 +10565,11 @@ export function RuntimeConfigFailure(): ReactElement {
   );
 }
 
-=== 1026 web/src/bootstrap.tsx
+=== 1107 web/src/bootstrap.tsx
 import { StrictMode } from 'react';
 import type { Root } from 'react-dom/client';
 import { QueryClientProvider } from '@tanstack/react-query';
+import { startScrollHistory } from '@baukit/navigation';
 import { AppErrorBoundary, installWebErrorHandlers } from '@baukit/telemetry-web';
 
 import { App } from './App';
@@ -9626,6 +10582,7 @@ import { createAppQueryClient } from './query-client';
 /** Renders the app. `main.tsx` imports this only after the runtime config loaded. */
 export function renderApp(root: Root): void {
   installWebErrorHandlers(telemetry);
+  startScrollHistory();
   const queryClient = createAppQueryClient();
   root.render(
     <StrictMode>
@@ -9660,6 +10617,33 @@ export function useConsent(): Consent {
     choose: (next) => {
       analytics.setConsent(next);
       setConsent(next);
+    },
+  };
+}
+
+=== 710 web/src/device-value.ts
+export interface DeviceValue<T> {
+  readonly get: () => T;
+  readonly set: (value: T) => void;
+  readonly subscribe: (listener: () => void) => () => void;
+}
+
+/** A value that this browser keeps. `save` runs on every change, before the listeners. */
+export function createDeviceValue<T>(initial: T, save: (value: T) => void): DeviceValue<T> {
+  const listeners = new Set<() => void>();
+  let current = initial;
+  return {
+    get: () => current,
+    set: (value) => {
+      current = value;
+      save(value);
+      for (const listener of listeners) listener();
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
   };
 }
@@ -9776,12 +10760,62 @@ export const englishCatalog = {
   },
 } as const;
 
-=== 823 web/src/main.tsx
+=== 1623 web/src/localization/language.ts
+import { useSyncExternalStore } from 'react';
+
+import { createDeviceValue } from '../device-value';
+import { PRODUCT_NAME } from '../product';
+
+export type Language = 'en' | 'de';
+export type LanguageChoice = 'system' | Language;
+
+export const LANGUAGE_NAMES: readonly { readonly value: Language; readonly label: string }[] = [
+  { value: 'en', label: 'English' },
+  { value: 'de', label: 'Deutsch' },
+];
+
+const STORAGE_KEY = `${PRODUCT_NAME}:language:v1`;
+
+function storedChoice(): LanguageChoice {
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY);
+    return LANGUAGE_NAMES.find(({ value }) => value === stored)?.value ?? 'system';
+  } catch {
+    return 'system';
+  }
+}
+
+export const languageChoice = createDeviceValue<LanguageChoice>(storedChoice(), (choice) => {
+  try {
+    localStorage.setItem(STORAGE_KEY, choice);
+  } catch {
+    // Blocked storage only costs the saved choice. The page still changes its language.
+  }
+});
+
+/** The chosen language, or the browser's locale while the choice is `system`. */
+export function currentLocale(): string {
+  const choice = languageChoice.get();
+  return choice === 'system' ? navigator.language : choice;
+}
+
+/** The catalog language for a locale. English stands in for every language without a catalog. */
+export function catalogLanguage(locale: string = currentLocale()): Language {
+  return locale.toLowerCase().split('-')[0] === 'de' ? 'de' : 'en';
+}
+
+/** Renders the caller again when the person picks another language. */
+export function useLanguage(): Language {
+  return catalogLanguage(useSyncExternalStore(languageChoice.subscribe, currentLocale));
+}
+
+=== 977 web/src/main.tsx
 import { createApiFetch } from '@baukit/api-runtime';
 import { createRoot, type Root } from 'react-dom/client';
 
 import { RuntimeConfigFailure } from './app-status';
 import { loadRuntimeConfig, setRuntimeConfig } from './runtime-config';
+import { followSettings } from './settings/follow-settings';
 import './styles.css';
 
 const element = document.querySelector<HTMLDivElement>('#root');
@@ -9804,6 +10838,7 @@ async function start(root: Root): Promise<void> {
   renderApp(root);
 }
 
+followSettings(document.documentElement, window.matchMedia('(prefers-color-scheme: dark)'));
 void start(createRoot(element));
 
 === 44 web/src/product.ts
@@ -9903,7 +10938,7 @@ export const STATIC_ROUTES = ['/'] as const;
 /** A link inside this app. Every page is `/` with a query or a hash. */
 export type AppRoute = RouteOf<(typeof STATIC_ROUTES)[number]>;
 
-=== 2606 web/src/runtime-config.test.ts
+=== 2799 web/src/runtime-config.test.ts
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { loadRuntimeConfig, parseRuntimeConfig, RuntimeConfigError } from './runtime-config';
@@ -9911,6 +10946,7 @@ import { loadRuntimeConfig, parseRuntimeConfig, RuntimeConfigError } from './run
 const VALID = {
   apiUrl: 'https://api.example.test',
   posthogHost: 'https://eu.posthog.example.test',
+  imprintUrl: 'https://example.test/imprint',
 };
 
 function jsonResponse(body: string, status = 200): Response {
@@ -9929,6 +10965,10 @@ describe('parseRuntimeConfig', () => {
       posthogHost: 'https://eu.posthog.example.test',
       mediaOrigin: undefined,
       suiteHubApiUrl: undefined,
+      imprintUrl: 'https://example.test/imprint',
+      privacyPolicyUrl: undefined,
+      termsUrl: undefined,
+      accessibilityUrl: undefined,
     });
   });
 
@@ -9981,7 +11021,7 @@ describe('runtimeConfig', () => {
   });
 });
 
-=== 3181 web/src/runtime-config.ts
+=== 3583 web/src/runtime-config.ts
 import { isNonEmptyString, isRecord } from '@baukit/type-guards';
 
 /** The environment-specific values the web image serves at `/runtime-config.json`. */
@@ -9990,6 +11030,10 @@ export interface RuntimeConfig {
   readonly posthogHost: string | undefined;
   readonly mediaOrigin: string | undefined;
   readonly suiteHubApiUrl: string | undefined;
+  readonly imprintUrl: string | undefined;
+  readonly privacyPolicyUrl: string | undefined;
+  readonly termsUrl: string | undefined;
+  readonly accessibilityUrl: string | undefined;
 }
 
 export const RUNTIME_CONFIG_PATH = '/runtime-config.json';
@@ -10049,6 +11093,10 @@ export function parseRuntimeConfig(value: unknown): RuntimeConfig {
     posthogHost: optionalUrl(value, 'posthogHost'),
     mediaOrigin: optionalUrl(value, 'mediaOrigin'),
     suiteHubApiUrl: optionalUrl(value, 'suiteHubApiUrl'),
+    imprintUrl: optionalUrl(value, 'imprintUrl'),
+    privacyPolicyUrl: optionalUrl(value, 'privacyPolicyUrl'),
+    termsUrl: optionalUrl(value, 'termsUrl'),
+    accessibilityUrl: optionalUrl(value, 'accessibilityUrl'),
   };
 }
 
@@ -10083,6 +11131,472 @@ export async function loadRuntimeConfig(fetch: ConfigFetch): Promise<RuntimeConf
   }
   return parseRuntimeConfig(body);
 }
+
+=== 1467 web/src/settings/accent-presets.ts
+import type { AccentPreset } from '@baukit/ui-tokens';
+
+export type AccentPresetId =
+  'product' | 'teal' | 'green' | 'plum' | 'pink' | 'red' | 'orange' | 'graphite';
+export type Scheme = 'light' | 'dark';
+
+/** The page background of each mode in `tokens.css`. */
+export const ACCENT_SURFACES: Readonly<Record<Scheme, readonly string[]>> = {
+  light: ['#ffffff'],
+  dark: ['#111111'],
+};
+
+export const PRODUCT_COLOR: AccentPreset['color'] = { light: '#005fcc', dark: '#66aaff' };
+
+/** The colors the settings offer. The first one is the accent in `tokens.css`. */
+export const ACCENT_PRESETS: readonly (AccentPreset & { readonly id: AccentPresetId })[] = [
+  { id: 'product', color: PRODUCT_COLOR },
+  { id: 'teal', color: '#0f766e' },
+  { id: 'green', color: '#2e7d32' },
+  { id: 'plum', color: '#7b2d8b' },
+  { id: 'pink', color: '#be185d' },
+  { id: 'red', color: '#b3261e' },
+  { id: 'orange', color: '#c2410c' },
+  { id: 'graphite', color: '#475569' },
+];
+
+/** The name of each color in the languages of the app. */
+export const COLOR_NAMES = {
+  en: {
+    product: 'Blue',
+    teal: 'Teal',
+    green: 'Green',
+    plum: 'Plum',
+    pink: 'Pink',
+    red: 'Red',
+    orange: 'Orange',
+    graphite: 'Graphite',
+  },
+  de: {
+    product: 'Blau',
+    teal: 'Petrol',
+    green: 'Grün',
+    plum: 'Pflaume',
+    pink: 'Pink',
+    red: 'Rot',
+    orange: 'Orange',
+    graphite: 'Graphit',
+  },
+} as const satisfies Record<string, Record<AccentPresetId, string>>;
+
+=== 3107 web/src/settings/appearance.test.ts
+// @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { checkAccentPresets } from '@baukit/ui-tokens';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import { languageChoice } from '../localization/language';
+import { ACCENT_PRESETS, ACCENT_SURFACES } from './accent-presets';
+import { appearance, DEFAULT_APPEARANCE, presetColor } from './appearance';
+import { followSettings } from './follow-settings';
+
+const root = document.documentElement;
+
+function systemMode(dark: boolean) {
+  const listeners: (() => void)[] = [];
+  const query = {
+    matches: dark,
+    addEventListener: (_type: string, listener: () => void) => {
+      listeners.push(listener);
+    },
+  };
+  return {
+    query,
+    change: (next: boolean) => {
+      query.matches = next;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+beforeEach(() => {
+  localStorage.clear();
+});
+
+afterEach(() => {
+  appearance.set(DEFAULT_APPEARANCE);
+  languageChoice.set('system');
+});
+
+it('offers only colors that read on the page background', () => {
+  expect(checkAccentPresets({ presets: ACCENT_PRESETS, surfaces: ACCENT_SURFACES })).toEqual([]);
+});
+
+it.each(['light', 'dark'] as const)(
+  'has the accent and background of tokens.css in %s',
+  (scheme) => {
+    const css = readFileSync(join(import.meta.dirname, '../tokens.css'), 'utf8');
+    const block = css.split('[data-theme="dark"]')[scheme === 'light' ? 0 : 1];
+    expect(block).toContain(`--bk-color-background-accent: ${presetColor('product', scheme)};`);
+    expect(block).toContain(
+      `--bk-color-background-primary: ${String(ACCENT_SURFACES[scheme][0])};`,
+    );
+  },
+);
+
+it('follows the system mode and keeps the product colors of the stylesheet', () => {
+  const system = systemMode(false);
+  followSettings(root, system.query);
+  expect(root.dataset['theme']).toBe('light');
+
+  system.change(true);
+  expect(root.dataset['theme']).toBe('dark');
+  expect(root.getAttribute('style') ?? '').toBe('');
+});
+
+it('applies a chosen mode and color at once and removes them for the product color', () => {
+  followSettings(root, systemMode(true).query);
+  appearance.set({ mode: 'light', primary: 'plum', secondary: 'green' });
+
+  expect(root.dataset['theme']).toBe('light');
+  expect(root.style.getPropertyValue('--bk-color-background-accent')).toBe('#7b2d8b');
+  expect(root.style.getPropertyValue('--app-color-secondary')).toBe('#2e7d32');
+
+  appearance.set(DEFAULT_APPEARANCE);
+  expect(root.style.getPropertyValue('--bk-color-background-accent')).toBe('');
+});
+
+it('starts the next visit with the last used appearance and language', async () => {
+  appearance.set({ mode: 'dark', primary: 'plum', secondary: 'green' });
+  languageChoice.set('de');
+  vi.resetModules();
+  const nextVisit = await import('./follow-settings');
+  root.removeAttribute('style');
+  nextVisit.followSettings(root, systemMode(false).query);
+
+  expect(root.dataset['theme']).toBe('dark');
+  expect(root.lang).toBe('de');
+  expect(root.style.getPropertyValue('--bk-color-background-accent')).toBe('#7b2d8b');
+});
+
+=== 2819 web/src/settings/appearance.ts
+import {
+  appearancePreferenceDefinitions,
+  createLastUsedAppearance,
+  type AppearanceValues,
+} from '@baukit/preferences-core';
+import { deriveAccentRoles, type AccentRoles } from '@baukit/ui-tokens';
+
+import { createDeviceValue } from '../device-value';
+import { PRODUCT_NAME } from '../product';
+import { ACCENT_PRESETS, ACCENT_SURFACES, PRODUCT_COLOR, type Scheme } from './accent-presets';
+
+export const DEFAULT_APPEARANCE: AppearanceValues = {
+  mode: 'system',
+  primary: 'product',
+  secondary: 'product',
+};
+
+const lastUsed = createLastUsedAppearance({
+  storage: {
+    getItem: (key) => localStorage.getItem(key),
+    setItem: (key, value) => {
+      localStorage.setItem(key, value);
+    },
+  },
+  key: `${PRODUCT_NAME}:appearance:v1`,
+  definitions: appearancePreferenceDefinitions({
+    presets: ACCENT_PRESETS.map(({ id }) => id),
+    defaults: DEFAULT_APPEARANCE,
+    scope: 'device',
+  }),
+  onFailure: () => undefined,
+});
+
+/** This browser's appearance. It holds no account data, so it also applies while signed out. */
+export const appearance = createDeviceValue(lastUsed.read(), (values) => {
+  lastUsed.write(values);
+});
+
+/** The color behind a preset id in one mode. */
+export function presetColor(id: string, scheme: Scheme): string {
+  const color = ACCENT_PRESETS.find((preset) => preset.id === id)?.color ?? PRODUCT_COLOR;
+  return typeof color === 'string' ? color : color[scheme];
+}
+
+function accentVariables(values: AppearanceValues, scheme: Scheme): Record<string, string> {
+  const roles = (id: string): AccentRoles =>
+    deriveAccentRoles({
+      color: presetColor(id, scheme),
+      mode: scheme,
+      surfaces: ACCENT_SURFACES[scheme],
+    });
+  const primary = roles(values.primary);
+  const secondary = roles(values.secondary);
+  return {
+    '--bk-color-background-accent': primary.fill,
+    '--bk-color-text-on-accent': primary.onFill,
+    '--app-color-accent-text': primary.text,
+    '--app-color-accent-control': primary.control,
+    '--app-color-secondary': secondary.fill,
+    '--app-color-on-secondary': secondary.onFill,
+    '--app-color-secondary-control': secondary.control,
+  };
+}
+
+/** Sets the mode and the accent colors on the page. The product's own colors stay in the CSS. */
+export function applyAppearance(root: HTMLElement, values: AppearanceValues, dark: boolean): void {
+  const systemScheme = dark ? 'dark' : 'light';
+  const scheme = values.mode === 'system' ? systemScheme : values.mode;
+  root.dataset['theme'] = scheme;
+  const keepsProductColors =
+    values.primary === DEFAULT_APPEARANCE.primary &&
+    values.secondary === DEFAULT_APPEARANCE.secondary;
+  for (const [name, value] of Object.entries(accentVariables(values, scheme))) {
+    if (keepsProductColors) root.style.removeProperty(name);
+    else root.style.setProperty(name, value);
+  }
+}
+
+=== 1205 web/src/settings/choice-group.tsx
+import { useId, type ReactElement } from 'react';
+
+export interface Choice<T extends string> {
+  readonly value: T;
+  readonly label: string;
+  /** Shown as a colored dot before the label. */
+  readonly color?: string;
+}
+
+/** A list of choices that applies on selection, without a save button. */
+export function ChoiceGroup<T extends string>({
+  label,
+  choices,
+  selected,
+  onSelect,
+}: {
+  readonly label: string;
+  readonly choices: readonly Choice<T>[];
+  readonly selected: string;
+  readonly onSelect: (value: T) => void;
+}): ReactElement {
+  const name = useId();
+  return (
+    <fieldset className="choice-group">
+      <legend>{label}</legend>
+      {choices.map((choice) => (
+        <label className="choice" key={choice.value}>
+          <input
+            checked={choice.value === selected}
+            name={name}
+            onChange={() => {
+              onSelect(choice.value);
+            }}
+            type="radio"
+          />
+          {choice.color === undefined ? null : (
+            <span aria-hidden="true" className="swatch" style={{ backgroundColor: choice.color }} />
+          )}
+          <span>{choice.label}</span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+=== 1711 web/src/settings/copy.ts
+import { SETTINGS_LABELS } from '@baukit/preferences-core/settings';
+
+import type { Language } from '../localization/language';
+import { COLOR_NAMES } from './accent-presets';
+
+const english = {
+  ...SETTINGS_LABELS.en,
+  colors: COLOR_NAMES.en,
+  analytics: {
+    title: 'Usage analytics',
+    loading: 'Loading your choice…',
+    state: {
+      unknown: 'You have not chosen yet. The app sends no usage data.',
+      granted: 'Usage analytics is on.',
+      denied: 'Usage analytics is off.',
+    },
+    allow: 'Allow',
+    deny: 'Deny',
+    checkAgain: 'Check again',
+    notice: {
+      policy_changed: 'The privacy policy changed. Please choose again.',
+      global_privacy_control: 'Your browser asks sites not to track you, so analytics is off.',
+      not_saved: 'We could not confirm your choice with the server.',
+    },
+  },
+} as const;
+
+const german = {
+  ...SETTINGS_LABELS.de,
+  colors: COLOR_NAMES.de,
+  analytics: {
+    title: 'Nutzungsanalyse',
+    loading: 'Deine Auswahl wird geladen…',
+    state: {
+      unknown: 'Du hast noch nicht gewählt. Die App sendet keine Nutzungsdaten.',
+      granted: 'Die Nutzungsanalyse ist an.',
+      denied: 'Die Nutzungsanalyse ist aus.',
+    },
+    allow: 'Erlauben',
+    deny: 'Ablehnen',
+    checkAgain: 'Erneut prüfen',
+    notice: {
+      policy_changed: 'Die Datenschutzerklärung hat sich geändert. Bitte wähle erneut.',
+      global_privacy_control:
+        'Dein Browser hat dem Tracking widersprochen, deshalb ist die Analyse aus.',
+      not_saved: 'Wir konnten deine Auswahl nicht mit dem Server abgleichen.',
+    },
+  },
+} as const;
+
+export const settingsCopy = { en: english, de: german } as const satisfies Record<Language, object>;
+
+=== 803 web/src/settings/follow-settings.ts
+import { catalogLanguage, languageChoice } from '../localization/language';
+import { appearance, applyAppearance } from './appearance';
+
+interface SystemMode {
+  readonly matches: boolean;
+  addEventListener(type: 'change', listener: () => void): void;
+}
+
+/** Applies the saved appearance and language before the first paint, and every later change. */
+export function followSettings(root: HTMLElement, prefersDark: SystemMode): void {
+  const showAppearance = (): void => {
+    applyAppearance(root, appearance.get(), prefersDark.matches);
+  };
+  const showLanguage = (): void => {
+    root.lang = catalogLanguage();
+  };
+  showAppearance();
+  showLanguage();
+  appearance.subscribe(showAppearance);
+  languageChoice.subscribe(showLanguage);
+  prefersDark.addEventListener('change', showAppearance);
+}
+
+=== 726 web/src/settings/legal-links.ts
+import type { RuntimeConfig } from '../runtime-config';
+
+export type LegalPage = 'imprint' | 'privacyPolicy' | 'terms' | 'accessibility';
+
+export interface LegalLink {
+  readonly page: LegalPage;
+  readonly url: string;
+}
+
+/** The legal pages that the runtime config has an address for. A page without one is not shown. */
+export function legalLinks(config: RuntimeConfig): readonly LegalLink[] {
+  const pages: readonly (readonly [LegalPage, string | undefined])[] = [
+    ['imprint', config.imprintUrl],
+    ['privacyPolicy', config.privacyPolicyUrl],
+    ['terms', config.termsUrl],
+    ['accessibility', config.accessibilityUrl],
+  ];
+  return pages.flatMap(([page, url]) => (url === undefined ? [] : [{ page, url }]));
+}
+
+=== 224 web/src/settings/page.ts
+export const SETTINGS_PAGE = 'settings';
+export const SETTINGS_HREF = `/?page=${SETTINGS_PAGE}` as const;
+
+export function isSettingsAddress(address: string): boolean {
+  return address.split('#', 1)[0] === SETTINGS_HREF;
+}
+
+=== 3498 web/src/settings/settings-page.test.tsx
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { checkSettingsGroups, type SettingsApp } from '@baukit/preferences-core/settings';
+import axe from 'axe-core';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import packageJson from '../../package.json';
+import { languageChoice } from '../localization/language';
+import * as runtime from '../runtime-config';
+import { TEST_RUNTIME_CONFIG } from '../test-runtime-config';
+import { appearance, DEFAULT_APPEARANCE } from './appearance';
+import { SettingsPage } from './settings-page';
+
+/** What this app does. The test requires a group for each line that is true. */
+const APP: SettingsApp = { notifies: false, connects: false, syncs: false };
+
+const choose = vi.fn();
+
+beforeEach(() => {
+  appearance.set(DEFAULT_APPEARANCE);
+  languageChoice.set('en');
+});
+
+afterEach(() => {
+  cleanup();
+  choose.mockReset();
+  languageChoice.set('system');
+  runtime.setRuntimeConfig(TEST_RUNTIME_CONFIG);
+});
+
+function renderSettings() {
+  return render(<SettingsPage analytics={{ consent: 'unknown', choose }} />);
+}
+
+it.each(['en', 'de'] as const)('shows the groups of the settings contract in %s', (locale) => {
+  languageChoice.set(locale);
+  const { container } = renderSettings();
+  const groups = [...container.querySelectorAll<HTMLElement>('[data-settings-group]')].map(
+    (group) => ({
+      id: group.dataset['settingsGroup'] ?? '',
+      label: within(group).getByRole('heading', { level: 2 }).textContent,
+    }),
+  );
+  expect(checkSettingsGroups({ app: APP, locale, groups })).toEqual([]);
+});
+
+it('applies the mode, both colors and the language on selection', () => {
+  renderSettings();
+  fireEvent.click(screen.getByRole('radio', { name: 'Dark' }));
+  const color = (group: string) =>
+    within(screen.getByRole('group', { name: group })).getByRole('radio', { name: 'Plum' });
+  fireEvent.click(color('Primary color'));
+  expect(appearance.get()).toEqual({ mode: 'dark', primary: 'plum', secondary: 'product' });
+  fireEvent.click(color('Secondary color'));
+  expect(appearance.get()).toEqual({ mode: 'dark', primary: 'plum', secondary: 'plum' });
+
+  fireEvent.click(screen.getByRole('radio', { name: 'Deutsch' }));
+  expect(screen.getByRole('heading', { level: 1, name: 'App-Einstellungen' })).toBeTruthy();
+});
+
+it('asks for usage analytics in the privacy group', () => {
+  renderSettings();
+  fireEvent.click(screen.getByRole('button', { name: 'Deny' }));
+  expect(choose).toHaveBeenCalledWith('denied');
+});
+
+it('shows the version of the build, only configured legal pages and no sign out', () => {
+  runtime.setRuntimeConfig({
+    ...TEST_RUNTIME_CONFIG,
+    imprintUrl: 'https://example.test/imprint',
+    accessibilityUrl: 'https://example.test/accessibility',
+  });
+  renderSettings();
+  expect(screen.getByText(`Version ${packageJson.version}`)).toBeTruthy();
+  expect(screen.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
+    'https://example.test/imprint',
+    'https://example.test/accessibility',
+  ]);
+  expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
+});
+
+it('has no serious or critical axe violations', async () => {
+  const { container } = renderSettings();
+  const { violations } = await axe.run(container, {
+    rules: { 'color-contrast': { enabled: false } },
+  });
+  expect(violations.filter(({ impact }) => impact === 'serious' || impact === 'critical')).toEqual(
+    [],
+  );
+});
 
 === 528 web/src/styles.test.ts
 import { readFileSync } from 'node:fs';
@@ -10184,13 +11698,14 @@ describe('client telemetry', () => {
   });
 });
 
-=== 635 web/src/telemetry.ts
+=== 648 web/src/telemetry.ts
 import { createTelemetryClient } from '@baukit/telemetry-web';
 import type { TelemetryClient, TelemetryFetch } from '@baukit/telemetry-web';
 
+import { APP_VERSION } from './version';
+
 /** The relay route `baukit-http` serves on the API. */
 export const TELEMETRY_PATH = '/telemetry/v1/logs';
-const APP_VERSION = '0.1.0';
 
 /** Reports unhandled errors to the API relay. Pass `fetch` only in tests. */
 export function createAppTelemetry(baseUrl: string, fetch?: TelemetryFetch): TelemetryClient {
@@ -10201,7 +11716,7 @@ export function createAppTelemetry(baseUrl: string, fetch?: TelemetryFetch): Tel
   });
 }
 
-=== 304 web/src/test-runtime-config.ts
+=== 414 web/src/test-runtime-config.ts
 import type { RuntimeConfig } from './runtime-config';
 
 /** The config every unit test starts with: the local development values. */
@@ -10210,6 +11725,10 @@ export const TEST_RUNTIME_CONFIG: RuntimeConfig = {
   posthogHost: undefined,
   mediaOrigin: undefined,
   suiteHubApiUrl: undefined,
+  imprintUrl: undefined,
+  privacyPolicyUrl: undefined,
+  termsUrl: undefined,
+  accessibilityUrl: undefined,
 };
 
 === 637 web/src/test-setup.ts
@@ -10358,6 +11877,12 @@ export function validationAccessibilityProps({
     'aria-invalid': error === undefined ? undefined : true,
   };
 }
+
+=== 183 web/src/version.ts
+import { version } from '../package.json';
+
+/** The version in `package.json`. The settings, telemetry and analytics all show this one. */
+export const APP_VERSION: string = version;
 
 === 580 web/stryker.config.json
 {

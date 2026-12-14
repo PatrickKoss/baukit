@@ -1,6 +1,3 @@
-#[path = "support/organization_hub.rs"]
-mod organization_hub;
-
 use std::{
     error::Error,
     path::PathBuf,
@@ -15,11 +12,9 @@ use axum::{
 use baukit_auth::Principal;
 use baukit_config::{Environment, HttpConfig, Validate};
 use baukit_core::webhook_signature::sign_webhook_hmac_sha256;
-use baukit_runtime::{DeploymentEnvironment, ProcessKind, ServiceInfo, build_info};
 use baukit_suite::platform::{
     AccountEntitlement, AccountPlan, CreditBalance, OrganizationRole, PlanError, PlanMode,
 };
-use baukit_telemetry::TelemetryBuilder;
 use baukit_test::{OperationFixtures, RouteObservabilityCase, TraceCapture};
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
@@ -30,7 +25,10 @@ use {{ context.app_crate }}_api::finalize_api;
 use {{ context.app_crate }}_api::organization_membership_router;
 use {{ context.app_crate }}_bin::platform::{PlatformServices, compose};
 
-use organization_hub::{Hub, ORGANIZATION, RECEIVER_SECRET, settings};
+use crate::support::{
+    organization_hub::{Hub, ORGANIZATION, RECEIVER_SECRET, settings},
+    telemetry::{CAPTURE_LOCK, prometheus_handle},
+};
 
 const OTHER_ORGANIZATION: Uuid = Uuid::from_u128(8);
 
@@ -147,15 +145,8 @@ fn served<P: AccountPlan>(plan: P) -> Result<Router, Box<dyn Error>> {
 
 #[tokio::test]
 async fn the_route_traces_and_logs_and_a_hub_outage_is_retryable() -> Result<(), Box<dyn Error>> {
-    let service = ServiceInfo::new(
-        "organization-membership",
-        ProcessKind::Api,
-        build_info!(),
-        DeploymentEnvironment::Local,
-    );
-    let _global = TelemetryBuilder::new(service.telemetry_identity().clone())
-        .filter("off")
-        .init()?;
+    let _serial = CAPTURE_LOCK.lock().await;
+    let _global = prometheus_handle()?;
     let capture = TraceCapture::install();
     let mut document = serde_json::to_value({{ context.app_crate }}_api::openapi_document())?;
     document

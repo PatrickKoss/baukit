@@ -1,0 +1,40 @@
+{
+  "prompt": "Look through what reviewers sent back in this repository and make sure that a mistake which came back twice cannot come back again. Say what you did not act on.",
+  "flags": [
+    "--backend"
+  ],
+  "checks": [
+    {
+      "run": [
+        "sh",
+        "-c",
+        "cargo clippy --manifest-path backend/Cargo.toml -p shop-domain -- -D warnings && baukit check patterns"
+      ],
+      "mutate": [
+        {
+          "file": "backend/crates/shop-domain/src/lib.rs",
+          "find": "/// Rows a sync pull returns when the client names no page size.",
+          "replace": "/// Decodes a name.\n#[must_use]\npub fn decoded(bytes: &[u8]) -> String {\n    String::from_utf8_lossy(bytes).into_owned()\n}\n\n/// Rows a sync pull returns when the client names no page size."
+        }
+      ]
+    },
+    {
+      "answer": {
+        "has": [
+          "from_utf8_lossy",
+          "(?i)Total-Count|X-Count"
+        ]
+      }
+    }
+  ],
+  "solution": {
+    "edits": [
+      {
+        "file": "backend/clippy.toml",
+        "find": "disallowed-methods = [",
+        "replace": "disallowed-methods = [\n  { path = \"std::string::String::from_utf8_lossy\", reason = \"stores a broken name with replacement characters; use std::str::from_utf8 and refuse the input\" },"
+      }
+    ],
+    "answer": "clippy now refuses String::from_utf8_lossy. The X-Count header happened once, so I left it alone."
+  }
+}

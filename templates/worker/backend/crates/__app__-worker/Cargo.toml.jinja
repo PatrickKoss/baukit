@@ -9,13 +9,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-{% if context.platform %}baukit-suite = { workspace = true, features = ["platform", "postgres"] }
-{% endif %}{% if context.auth_enabled %}baukit-audit.workspace = true
-baukit-auth = { workspace = true, features = ["browser-session"] }
-{% endif %}{% if context.platform or context.auth_enabled %}baukit-ops = { workspace = true, features = ["sqlx-postgres"] }
-jiff.workspace = true
-sqlx.workspace = true
-{% endif %}baukit-jobs.workspace = true
+baukit-jobs.workspace = true
+baukit-ops = { workspace = true, features = ["maintenance"] }
 baukit-telemetry.workspace = true
 {{ context.app_crate }}-domain.workspace = true
 serde_json.workspace = true

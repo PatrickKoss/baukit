@@ -55,18 +55,49 @@ groups:
       - alert: BaukitCnpgBackupStale
         expr: |
           (
-            time() - max by (namespace) (barman_cloud_cloudnative_pg_io_last_available_backup_timestamp)
+            time() - max by (namespace, cluster) (
+              label_replace(
+                barman_cloud_cloudnative_pg_io_last_available_backup_timestamp > 0,
+                "cluster", "$1", "pod", "(.+)-[0-9]+"
+              )
+            )
           ) > 26 * 3600
+          unless on (namespace, cluster)
+          baukit_cnpg_cluster_created_timestamp_seconds{backup="none"}
         for: 15m
         labels:
           severity: critical
           component: cnpg
         annotations:
-          summary: The last PostgreSQL backup in {{ $labels.namespace }} is older than 26 hours
+          summary: The last backup of PostgreSQL cluster {{ $labels.namespace }}/{{ $labels.cluster }} is older than 26 hours
           description: >-
-            The newest base backup in the object store for namespace {{ $labels.namespace }} is
-            {{ $value | humanizeDuration }} old. The daily ScheduledBackup has missed a run.
+            The newest base backup of CNPG cluster {{ $labels.namespace }}/{{ $labels.cluster }} in the
+            object store is {{ $value | humanizeDuration }} old. The daily ScheduledBackup has missed
+            a run.
           runbook_url: RUNBOOK_BASE_URL/cnpg-backup-stale
+      - alert: BaukitCnpgBackupMissing
+        expr: |
+          (
+            time() - max by (namespace, cluster) (
+              baukit_cnpg_cluster_created_timestamp_seconds{backup!="none"}
+            )
+          ) > 26 * 3600
+          unless on (namespace, cluster)
+          label_replace(
+            max_over_time(barman_cloud_cloudnative_pg_io_last_available_backup_timestamp[26h]) > 0,
+            "cluster", "$1", "pod", "(.+)-[0-9]+"
+          )
+        for: 15m
+        labels:
+          severity: critical
+          component: cnpg
+        annotations:
+          summary: PostgreSQL cluster {{ $labels.namespace }}/{{ $labels.cluster }} has no backup
+          description: >-
+            CNPG cluster {{ $labels.namespace }}/{{ $labels.cluster }} is {{ $value | humanizeDuration }}
+            old, and in the last 26 hours none of its instances reported a base backup. Losing its
+            volume loses the database.
+          runbook_url: RUNBOOK_BASE_URL/cnpg-backup-missing
       - alert: BaukitCnpgConnectionsSaturated
         expr: |
           sum by (namespace, pod) (cnpg_backends_total)
@@ -282,6 +313,21 @@ groups:
             {{ $value | humanizePercentage }} of the volume that stores it. WAL grows like this when
             archiving fails or a replication slot holds segments.
           runbook_url: RUNBOOK_BASE_URL/cnpg-wal-large
+      - alert: BaukitCnpgWalRateHigh
+        expr: |
+          sum by (namespace, pod) (increase(cnpg_collector_wal_bytes[6h])) / 6 > 512 * 1024 * 1024
+        for: 1h
+        labels:
+          severity: warning
+          component: cnpg
+        annotations:
+          summary: PostgreSQL {{ $labels.namespace }}/{{ $labels.pod }} writes over 512 MiB of WAL per hour
+          description: >-
+            CNPG instance {{ $labels.namespace }}/{{ $labels.pod }} has written
+            {{ $value | humanize1024 }}B of WAL per hour over the last 6 hours. The archive keeps
+            every byte, compressed, until the retention of the base backups ends, so the backup
+            bucket and each copy of it grow at that rate.
+          runbook_url: RUNBOOK_BASE_URL/cnpg-wal-rate-high
       - alert: BaukitCnpgXidAgeHigh
         expr: |
           max by (namespace, pod, datname) (cnpg_pg_database_xid_age) > 1e9

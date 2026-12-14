@@ -37,6 +37,9 @@ jobs:
           version: 2026.8.11
           cache: false
           install_args: aqua:sigstore/cosign
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.1"
       - name: Verify the testing images and pin them in production
         env:
           GITOPS_DEPLOY_KEY: {% raw %}${{ secrets.GITOPS_DEPLOY_KEY }}{% endraw %}

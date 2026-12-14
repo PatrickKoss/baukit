@@ -13,7 +13,7 @@ pub use product::{
     NoExport,
 };
 pub use router::{authenticated_routes, discovery_routes};
-pub use store::PostgresDataSubjectStore;
+pub use store::{PostgresDataSubjectStore, purges};
 pub use worker::DataSubjectHandler;
 
 /// Copy after the jobs and erasure migrations in the product's migration sequence.

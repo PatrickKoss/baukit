@@ -251,8 +251,8 @@ Copy `POSTGRES_OPERATION_ID_GUARD_MIGRATION_SQL` after 0002. It makes the
 The trigger is required. It alone sets an operation to `failed`, in the
 transaction that fails the identity job. Without it the operation stays
 `pending` after its job failed. 0003 and 0004 replace only the trigger's
-function, so a product that dropped the trigger recreates it as the crate README
-shows.
+function. `POSTGRES_JOB_TRIGGER_MIGRATION_SQL` after 0005 creates the trigger again
+in a product that dropped it.
 
 Copy `POSTGRES_OPERATION_REQUEUE_MIGRATION_SQL` after 0003. A failed operation
 is one that no job will retry, and nothing completes it. With this migration,

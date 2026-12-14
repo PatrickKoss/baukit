@@ -101,7 +101,7 @@ is_rendered_copy() {
     local source=$2
 
     [[ -d $destination && ! -L $destination ]] &&
-        diff -rq -- "$source" "$destination" >/dev/null 2>&1
+        diff -rq --exclude=evals -- "$source" "$destination" >/dev/null 2>&1
 }
 
 # Refuse all collisions before modifying any harness directory.

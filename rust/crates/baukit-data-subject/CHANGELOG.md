@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-14
+
+- A failed query logs the database error as `data subject storage failed` at `warn`, and a failed job query as `data subject job storage failed`. The cause was dropped before. The text has the SQLSTATE and the constraint, never a value of a row.
+- `purges` lists the purges of finished operations and expired export parts for the maintenance run. A pending operation stays.
+- `consent_permits` and `consent_permitted_subjects` check the consent for a purpose on the caller's connection or transaction, so a product needs no SQL on `consent_records`.
+
 ## [0.45.0] - 2026-12-13
 
 - Breaking: `ValidationError::IdentifierNul` is new. An identifier with a NUL character answers 422 `request_invalid`. Before, it reached the product's database lookup, which failed.

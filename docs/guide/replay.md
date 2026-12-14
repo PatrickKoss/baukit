@@ -2,7 +2,7 @@
 
 A captured request becomes a cassette: one NDJSON file with the redacted request, every outbound
 call it made through `baukit-egress`, and every job it enqueued. A test replays the cassette against
-the app without the network, with the clock pinned to the recorded time, and checks that the
+the app without the network, with the clock readings of the recorded request, and checks that the
 response matches. Use it to turn a bug seen on testing or staging into a failing test.
 
 ## Turn capture on
@@ -36,10 +36,23 @@ if let Some(capture) = capture.clone() {
 
 A request body over `max_body_bytes` gets 413 and no cassette.
 
+Build the app with `CapturedClock` in place of `SystemClock`. It returns the same time, and while a
+captured request runs it also puts each reading into the cassette:
+
+```rust,ignore
+use baukit_core::{capture::CapturedClock, clock::SystemClock};
+
+let items = ItemService::new(repository, CapturedClock(SystemClock), OsSecretRng);
+```
+
+Without it the replay knows only when the request arrived, and a response with a server timestamp
+never matches.
+
 ## What a cassette holds
 
 The first line is a header with the format, the baukit version, the id of the redaction key, the
-request id, the keyed hash of the subject and the time the request arrived. Each further line is
+request id, the keyed hash of the subject, the time the request arrived and the readings of the
+`CapturedClock`. Each further line is
 the inbound exchange, an egress call or a job, in that order.
 
 - `authorization`, `cookie`, `set-cookie` and `proxy-authorization` values become `[redacted]`, and
@@ -109,7 +122,20 @@ assert!(outcome.matches(), "{outcome:?}");
 
 `setup.transport` answers the app's egress calls from the cassette in recorded order. A call that
 does not match the next recording fails with `EgressError::Unrecorded` and never reaches the
-network. `setup.clock` is a `SimClock` that starts at the recorded time.
+network.
+
+`setup.clock` is a `ReplayClock`. Put it where the captured app had `CapturedClock`. The code that
+handles the request gets the recorded readings in order. Startup code, spawned tasks and readings
+after the last recorded one get a time that runs on from the recorded one.
+
+A response still differs on replay in these cases:
+
+- It holds a time from the database (`now()`), from `Timestamp::now()` or from another clock than the
+  `CapturedClock`.
+- It holds a random value, such as a new UUID.
+- A spawned task read the clock for it. The recording follows only the task of the request.
+- The code under test reads the clock more or less often than when the cassette was recorded. The
+  readings after the difference shift by one.
 
 The recorded request goes out without its `[redacted]` headers, so the app under replay needs a
 test verifier that accepts the request without a bearer token. Listed JSON fields go out as their

@@ -11,8 +11,8 @@ The CHANGELOGs record what each release changed. This page records only the curr
 
 | Tool | Tested baseline | Notes |
 |---|---|---|
-| Baukit | 0.45.0 | Crates, packages, templates and the chart release together at this version |
-| Rust | 1.95.0 MSRV | CI-enforced with Rust 1.95; CI and the local gate pin 1.100.0 from `mise.toml` |
+| Baukit | 0.46.0 | Crates, packages, templates and the chart release together at this version |
+| Rust | 1.95.0 MSRV | CI-enforced with Rust 1.95; CI and the local gate pin 1.100.1 from `mise.toml` |
 | Node | 26.10.0 | pinned via `mise.toml` and `typescript/.nvmrc`; Node types use major 26. Package engines still accept Node 24 and later. |
 | Corepack | 0.36.0 | installed through mise locally and npm in CI; Node 26 does not bundle it |
 | Java | Temurin 25.0.4.1+1 | `mise.toml`, every Android CI job and the TLA+ models job pin the same build as `25.0.4+101.0.LTS`, the Adoptium API version. Generated builds and Expo conformance builds grant native access to Android's Prefab tool. |
@@ -22,7 +22,7 @@ The CHANGELOGs record what each release changed. This page records only the curr
 | Turbo | 2 | |
 | cargo-fuzz | 0.13.2 | pinned via `mise.toml`; the `fuzz` gate step runs each target with its oracle on nightly |
 | Kani | 0.68.0 | pinned via `mise.toml`; `kani` runs on pull requests, `kani-full` nightly |
-| Verus | 0.2026.11.22.1ce6a59 | pinned via `mise.toml` with its bundled z3 |
+| Verus | 0.2026.12.06.d8ac11a | pinned via `mise.toml` with its bundled z3 |
 | TLC | 1.7.4 | `tla2tools.jar` pinned in `deploy/tools.toml`; 1.8.0 is a pre-release |
 
 ## Backend (Rust)

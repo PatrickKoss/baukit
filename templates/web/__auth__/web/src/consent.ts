@@ -31,12 +31,22 @@ export const consentNoticeText: Readonly<Record<ConsentNotice, string>> = {
 
 export interface Consent extends AccountConsentSnapshot {
   readonly choose: (next: ConsentState) => void;
-  /** Reads the account's choice from the server again. */
-  readonly refresh: () => void;
+  /** Reads the account's choice from the server again. Missing while there is no confirmed account. */
+  readonly refresh: (() => void) | undefined;
 }
 
+const UNCONFIRMED: AccountConsentSnapshot = {
+  consent: 'unknown',
+  notice: 'not_saved',
+  loading: false,
+};
+
 /** The analytics choice of the signed-in account, or of this browser while signed out. */
-export function useConsent(signedIn: boolean, accountId: string | undefined): Consent {
+export function useConsent(
+  signedIn: boolean,
+  accountId: string | undefined,
+  sessionUnavailable = false,
+): Consent {
   useEffect(() => {
     void accountConsent.follow(consentSubject(signedIn, accountId));
   }, [accountId, signedIn]);
@@ -50,13 +60,16 @@ export function useConsent(signedIn: boolean, accountId: string | undefined): Co
     };
   }, []);
   const snapshot = useSyncExternalStore(accountConsent.subscribe, accountConsent.getSnapshot);
+  const unreachable = sessionUnavailable && accountId === undefined;
   return {
-    ...snapshot,
+    ...(unreachable && snapshot.loading ? UNCONFIRMED : snapshot),
     choose: (next) => {
       void accountConsent.choose(next);
     },
-    refresh: () => {
-      void accountConsent.refresh();
-    },
+    refresh: unreachable
+      ? undefined
+      : () => {
+          void accountConsent.refresh();
+        },
   };
 }

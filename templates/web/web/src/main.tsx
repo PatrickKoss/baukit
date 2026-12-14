@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 
 import { RuntimeConfigFailure } from './app-status';
 import { loadRuntimeConfig, setRuntimeConfig } from './runtime-config';
+import { followSettings } from './settings/follow-settings';
 import './styles.css';
 
 const element = document.querySelector<HTMLDivElement>('#root');
@@ -25,4 +26,5 @@ async function start(root: Root): Promise<void> {
   renderApp(root);
 }
 
+followSettings(document.documentElement, window.matchMedia('(prefers-color-scheme: dark)'));
 void start(createRoot(element));

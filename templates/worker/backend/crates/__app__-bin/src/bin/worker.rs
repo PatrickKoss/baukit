@@ -1,6 +1,6 @@
 use std::{env, error::Error, io, net::SocketAddr, sync::Arc, time::Duration};
 
-use baukit_config::{BaukitConfig, DatabaseConfig, Environment, SecretReloader};
+use baukit_config::{BaukitConfig, CHECK_CONFIG_FLAG, DatabaseConfig, Environment, SecretReloader};
 use baukit_jobs::{JobHandler, JobTrace, PostgresJobStore, WorkerRunner};
 use baukit_ops::{TrafficGate, spawn_pool_metrics_sampler};
 use baukit_runtime::{
@@ -17,17 +17,16 @@ use tokio::net::TcpListener;
 {% endif %}use {{ context.app_crate }}_bin::config_loader;
 use {{ context.app_crate }}_bin::connect_database;
 use {{ context.app_crate }}_bin::job_trace;
+use {{ context.app_crate }}_bin::maintenance;
 use {{ context.app_crate }}_bin::mount_log_level_route;
 use {{ context.app_crate }}_bin::mount_requeue_route;
 use {{ context.app_crate }}_bin::spawn_secret_reload;
 use {{ context.app_crate }}_bin::worker_drain_budget;
 use {{ context.app_crate }}_bin::worker_operations_router;
-{% if context.platform or context.auth_enabled %}use {{ context.app_crate }}_worker::retention::RetentionJobHandler;
-{% else %}use {{ context.app_crate }}_worker::DemoJobHandler;
-{% endif %}
-{% if context.platform or context.auth_enabled %}type AppWorkerRunner = WorkerRunner<RetentionJobHandler>;
-{% else %}type AppWorkerRunner = WorkerRunner<DemoJobHandler>;
-{% endif %}
+use {{ context.app_crate }}_worker::WorkerJobHandler;
+
+type AppWorkerRunner = WorkerRunner<WorkerJobHandler>;
+
 const PRODUCT: &str = "{{ context.app_name }}";
 const POOL_METRICS_INTERVAL: Duration = Duration::from_secs(15);
 
@@ -38,7 +37,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .map(|value| value.parse())
         .transpose()?
         .unwrap_or(Environment::Local);
-    let (config, secrets) = config_loader(environment)?.load_reloadable()?;
+    let (config, secrets) = config_loader(environment)?
+        .requires_database()
+        .load_reloadable()?;
+    if env::args().any(|argument| argument == CHECK_CONFIG_FLAG) {
+        return Ok(config.unknown_keys.reject()?);
+    }
     run(config, secrets).await
 }
 
@@ -73,7 +77,7 @@ async fn run(
         DataKeys::start(pool.clone(), &config.product.data_keys, config.environment).await?;
     data_keys.spawn(&mut tasks, &shutdown);
 {% endif %}    let trace = job_trace("worker")?;
-    let (runner, job_types) = build_runner(&config, &pool, &trace){% if context.platform or context.auth_enabled %}.await{% endif %}?;
+    let (runner, job_types) = build_runner(&config, &pool, &trace).await?;
 
     let traffic_gate = TrafficGate::new();
     shutdown.on_drain({
@@ -149,27 +153,27 @@ fn init_telemetry(
     Ok(Arc::new(builder.init()?))
 }
 
-{% if context.platform or context.auth_enabled %}async {% endif %}fn build_runner(
+async fn build_runner(
     config: &BaukitConfig<ProductConfig>,
     pool: &PgPool,
     trace: &JobTrace,
 ) -> Result<(AppWorkerRunner, &'static [&'static str]), Box<dyn Error>> {
-{% if context.platform or context.auth_enabled %}    let handler = Arc::new(RetentionJobHandler::new(
-        pool.clone(),
+    let handler = Arc::new(WorkerJobHandler::new(
+        maintenance(pool),
         job_store(pool, trace),
     )?);
-    handler.enqueue_initial(jiff::Timestamp::now()).await?;
-    let recurring = handler.recurring();
-{% if context.auth_enabled %}    let audit_recurring = handler.audit_recurring();
-{% endif %}{% else %}    let handler = Arc::new(DemoJobHandler::new());
-{% endif %}    let job_types = handler.job_types();
+    handler
+        .maintenance()
+        .enqueue_initial(jiff::Timestamp::now())
+        .await?;
+    let recurring = handler.maintenance().recurring();
+    let job_types = handler.job_types();
     let runner = WorkerRunner::new(
         Arc::new(job_store(pool, trace)),
         handler,
         config.product.worker.worker_config(),
-    )?{% if context.platform or context.auth_enabled %}
-    .with_recurring(recurring)?{% endif %}{% if context.auth_enabled %}
-    .with_recurring(audit_recurring)?{% endif %};
+    )?
+    .with_recurring(recurring)?;
     Ok((runner, job_types))
 }
 

@@ -219,6 +219,26 @@ it.each([320, 1024])('keeps profile last at width %i', (width) => {
   expect(links.at(-1)?.getAttribute('data-active')).toBe('page');
   expect(links.at(-1)?.getAttribute('aria-current')).toBe('page');
 });
+it.each([
+  ['/', null],
+  ['/?page=settings', 'page'],
+])('marks a profile page that differs only in the query at %s', (pathname, current) => {
+  render(
+    <AppNavigation
+      {...labels}
+      items={items}
+      profile={{
+        label: 'Settings',
+        initials: 'S',
+        href: '/?page=settings',
+        matches: (address) => address === '/?page=settings',
+      }}
+      width={1024}
+      pathname={pathname}
+    />,
+  );
+  expect(screen.getByRole('link', { name: 'Settings' }).getAttribute('aria-current')).toBe(current);
+});
 it('handles profile menu focus, disabled items, actions, Escape and outside clicks', () => {
   const action = vi.fn(() => {
     expect(screen.queryByRole('menu')).toBeNull();

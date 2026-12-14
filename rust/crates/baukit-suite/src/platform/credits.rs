@@ -155,6 +155,8 @@ pub trait Credits: Send + Sync + 'static {
         reservation_id: Uuid,
         actual_amount: u64,
     ) -> impl Future<Output = Result<CreditReservation, CreditsError>> + Send;
+    /// Gives the held amount back. A hold that expired before holds nothing, so
+    /// its release succeeds with the status `Expired`.
     fn release(
         &self,
         reservation_id: Uuid,
@@ -402,11 +404,13 @@ fn checked_settlement(
     Ok(reservation)
 }
 
-/// A release answer must be released and charge nothing.
+/// A release answer must hold nothing any more and charge nothing.
 fn checked_release(reservation: CreditReservation) -> Result<CreditReservation, CreditsError> {
-    if reservation.status != ReservationStatus::Released
-        || reservation.charged.is_some_and(|charged| charged > 0)
-    {
+    let over = matches!(
+        reservation.status,
+        ReservationStatus::Released | ReservationStatus::Expired
+    );
+    if !over || reservation.charged.is_some_and(|charged| charged > 0) {
         return Err(invalid_response());
     }
     Ok(reservation)

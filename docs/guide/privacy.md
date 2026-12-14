@@ -96,7 +96,12 @@ what it must cover, and other crates' tables belong in it. For push, see
 The service works on an `ErasureStore`. `PostgresErasureStore` is the default, and
 `MemoryErasureStore` (feature `test-support`) runs the same erasure without a database. The
 template's `backend/tests/profile_erasure.rs` runs one set of assertions on both. Add your
-tables to its `seed` and `rows` and to both `ProductErasure` implementations. To move an
+tables to its `seed` and `rows` and to both `ProductErasure` implementations.
+
+`backend/tests/subject_erasure.rs` catches a table you forgot. `baukit_test::assert_subject_erased` erases a
+seeded account and then searches every text, uuid and json column of every table for its subject and user id,
+also inside longer values. It names the table, the column and the number of rows. A table whose rows must stay has
+`erasure = { exempt = "reason" }` in `data-inventory.toml`. `baukit check security` requires the call. To move an
 existing product to the port, see
 [the migration guide](../migrations/erasure-store-port.md).
 
@@ -137,7 +142,7 @@ The steps:
    `establish_principal` and merge `discovery_routes` outside it.
 5. Run a `WorkerRunner` with `DataSubjectHandler`. In delete mode, also register
    `IdentityDeletionHandler`.
-6. Call `store.purge_expired(now, limit)` from a recurring job.
+6. Merge `baukit_data_subject::purges(pool)` into the [maintenance run](jobs.md#one-run-for-every-purge).
 
 The full `mount` function is a compiled doctest in the "Mounting the erasure server"
 section of `rust/crates/baukit-data-subject/README.md`. Copy it from there.
@@ -187,7 +192,8 @@ in `after`. For privacy, the order is:
 1. `baukit-jobs`, `0001` to `0004`. `0001_erasure.sql` adds a trigger on `job_outbox`.
 2. `baukit-erasure`, `0001_erasure.sql` (`POSTGRES_MIGRATION_SQL`) and
    `0002_erasure_reonboarding.sql` (`POSTGRES_REONBOARDING_MIGRATION_SQL`) to
-   `0005_erasure_hash_keys.sql` (`POSTGRES_HASH_KEYS_MIGRATION_SQL`). `0005` references the
+   `0006_erasure_job_trigger.sql` (`POSTGRES_JOB_TRIGGER_MIGRATION_SQL`).
+   `0005_erasure_hash_keys.sql` (`POSTGRES_HASH_KEYS_MIGRATION_SQL`) references the
    tables of `baukit-credential-vault`'s `0001_baukit_data_keys.sql`, so that comes first.
 3. `baukit-data-subject`, `0001_data_subject.sql` (`POSTGRES_MIGRATION_SQL`) and
    `0002_data_subject_exports.sql` (`POSTGRES_EXPORTS_MIGRATION_SQL`). `0001` adds a
@@ -231,8 +237,8 @@ that deletes the profile.
 
 Retention runs per data class (security and administration 400 days, privacy 3 years by default).
 Expired payloads are redacted, and the expired start of the chain is deleted behind an anchor, so
-what remains still verifies. The worker's daily `audit.maintenance` job verifies every chain first
-and applies retention second. A break raises `BaukitAuditChainBroken`; follow the
+what remains still verifies. The daily [maintenance run](jobs.md#one-run-for-every-purge) verifies every
+chain first and applies retention second. A break raises `BaukitAuditChainBroken`; follow the
 [audit chain runbook](../runbooks/app/audit-chain-broken.md).
 
 `data-inventory.toml` in a product with sign-in classifies the three audit tables.

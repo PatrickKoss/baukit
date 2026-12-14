@@ -12,15 +12,21 @@ IMAGES = CHART / "tests/images-values.yaml"
 
 def pods(*settings: str) -> dict[str, dict]:
     command = ["helm", "template", "env-test", str(CHART), "-f", str(IMAGES)]
-    for setting in ["worker.enabled=true", "seed.enabled=true", *settings]:
+    for setting in [
+        "worker.enabled=true",
+        "seed.enabled=true",
+        "maintenance.enabled=true",
+        *settings,
+    ]:
         command.extend(["--set", setting])
     result = run_process(command, capture_output=True, text=True, check=False)
     if result.returncode != 0:
         raise AssertionError(result.stderr)
     found = {}
     for doc in yaml.safe_load_all(result.stdout):
-        if doc and doc["kind"] in {"Deployment", "Job"}:
-            spec = doc["spec"]["template"]["spec"]
+        if doc and doc["kind"] in {"Deployment", "Job", "CronJob"}:
+            workload = doc["spec"].get("jobTemplate", doc)
+            spec = workload["spec"]["template"]["spec"]
             for container in spec["containers"]:
                 found[container["name"]] = spec
     return found
@@ -63,7 +69,7 @@ class SecretFilesTest(unittest.TestCase):
 
     def test_every_process_mounts_its_secrets_and_gets_none_through_env(self) -> None:
         found = pods(*self.SETTINGS)
-        self.assertEqual(set(found), {"api", "worker", "migrate", "seed"})
+        self.assertEqual(set(found), {"api", "worker", "migrate", "seed", "maintenance"})
         for process, spec in found.items():
             with self.subTest(process=process):
                 container = own(spec, process)
@@ -121,7 +127,7 @@ class SecretFilesTest(unittest.TestCase):
 
     def test_items_map_secret_keys_to_file_names_in_every_process(self) -> None:
         found = pods(*self.CLIENT_CERTIFICATE)
-        self.assertEqual(set(found), {"api", "worker", "migrate", "seed"})
+        self.assertEqual(set(found), {"api", "worker", "migrate", "seed", "maintenance"})
         for process, spec in found.items():
             with self.subTest(process=process):
                 self.assertEqual(

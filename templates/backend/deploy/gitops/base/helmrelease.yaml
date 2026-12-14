@@ -81,6 +81,10 @@ spec:
       command: [/app/worker]
       networkPolicy:
         additionalEgress: *egress
+{% else %}    maintenance:
+      enabled: true
+      networkPolicy:
+        additionalEgress: *egress
 {% endif %}    migration:
       enabled: true
       image:

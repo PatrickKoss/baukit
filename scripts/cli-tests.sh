@@ -3,6 +3,10 @@
 # JUnit report, then the doctests nextest does not run. Arguments go to `cargo nextest run`.
 set -eu
 
+# The tests run gate scripts of their own, which must not write into this step's counts.
+counts_file=${BAUKIT_GATE_COUNTS:-}
+unset BAUKIT_GATE_COUNTS
+
 repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$repository_root"
 
@@ -15,6 +19,8 @@ fi
 
 # shellcheck source=scripts/insta-snapshots.sh
 . scripts/insta-snapshots.sh
+# shellcheck source=scripts/gate-count.sh
+. scripts/gate-count.sh
 trap insta_end EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -23,11 +29,13 @@ insta_begin
 status=0
 cargo nextest run --manifest-path cli/Cargo.toml --profile gate --run-ignored all "$@" || status=$?
 
+target_directory=$(cargo metadata --manifest-path cli/Cargo.toml --format-version 1 --no-deps |
+  python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
+junit="$target_directory/nextest/gate/junit.xml"
 if [ -n "${BAUKIT_GATE_TEST_REPORT_DIR:-}" ]; then
-  target_directory=$(cargo metadata --manifest-path cli/Cargo.toml --format-version 1 --no-deps |
-    python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
-  cp "$target_directory/nextest/gate/junit.xml" "$BAUKIT_GATE_TEST_REPORT_DIR/cli-tests.xml" || status=1
+  cp "$junit" "$BAUKIT_GATE_TEST_REPORT_DIR/cli-tests.xml" || status=1
 fi
+gate_count "$counts_file" junit "$junit" || status=1
 
 cargo test --manifest-path cli/Cargo.toml --doc -- --include-ignored || status=1
 # The caller sets BAUKIT_INSTA_UNREFERENCED=reject when its filter runs every snapshot test.

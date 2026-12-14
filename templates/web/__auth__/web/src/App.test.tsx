@@ -2,6 +2,7 @@
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { OidcError, type SessionExpiredEvent } from '@baukit/auth-web';
+import type { NavigationProfile } from '@baukit/navigation';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -17,6 +18,8 @@ const mocks = vi.hoisted(() => ({
   deleteProfile: vi.fn(),
   hasSession: vi.fn(() => true),
   signIn: vi.fn(() => Promise.resolve()),
+  signOut: vi.fn(() => Promise.resolve()),
+  navigation: vi.fn<(profile: NavigationProfile<string>) => void>(),
 }));
 vi.mock('./api', () => ({
   currentUser: mocks.currentUser,
@@ -33,7 +36,7 @@ vi.mock('./auth', () => ({
     session: mocks.session,
     clearSession: mocks.clearSession,
     signIn: mocks.signIn,
-    signOut: vi.fn(),
+    signOut: mocks.signOut,
   },
 }));
 vi.mock('./delete-profile', () => ({
@@ -49,10 +52,16 @@ vi.mock('./analytics', () => ({
     capture: vi.fn(),
   },
 }));
-vi.mock('./navigation-shell', () => ({ NavigationShell: () => null }));
+vi.mock('./navigation-shell', () => ({
+  NavigationShell: ({ profile }: { readonly profile: NavigationProfile<string> }) => {
+    mocks.navigation(profile);
+    return null;
+  },
+}));
 vi.mock('./accessible-dialog', () => ({ AccessibleDialogExample: () => null }));
 
 import { App } from './App';
+import { apiSessionSubject } from './api-session';
 
 let expired: ((event: SessionExpiredEvent) => void) | undefined;
 beforeEach(() => {
@@ -116,6 +125,25 @@ it('passes the expiry reason through and erases the active profile', async () =>
     expect(localStorage.getItem(registry ?? '')).not.toContain('erased-profile');
   });
   expect(queryClient.getQueryData(['private'])).toBeUndefined();
+});
+
+it('closes the old account and loads the new one when another tab signs in as someone else', async () => {
+  const { queryClient } = await renderProfile('alice-profile');
+  queryClient.setQueryData(['private'], 'content of alice');
+  mocks.currentUser.mockResolvedValue({ id: 'bob-profile', subject: 'bob' });
+
+  act(() => {
+    expired?.({ type: 'session-expired', reason: 'account_changed' });
+    expect(apiSessionSubject()).toBeUndefined();
+  });
+
+  await screen.findByText(/Signed in as bob/u);
+  await waitFor(() => {
+    expect(mocks.identify).toHaveBeenLastCalledWith('bob-profile');
+  });
+  expect(queryClient.getQueryData(['private'])).toBeUndefined();
+  expect(apiSessionSubject()).toBe('bob-profile');
+  expect(mocks.clearSession).not.toHaveBeenCalled();
 });
 
 it('keeps the account and offers a retry when the session is temporarily unreachable', async () => {
@@ -216,6 +244,71 @@ it('keeps the deletion result on screen after erasure signs the user out', async
   await screen.findByText(/have been deleted. You are signed out/u);
   expect(screen.getByRole('button', { name: 'Sign in with local Keycloak' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Sign in to delete your account' })).toBeNull();
+});
+
+it('shows the analytics choice of the account in the settings, without sign out', async () => {
+  window.history.replaceState(null, '', '/?page=settings');
+  await renderProfile('profile-settings');
+  fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
+
+  expect(await screen.findByText('We could not confirm your choice with the server.')).toBeTruthy();
+  expect(screen.getByRole('heading', { level: 1, name: 'App settings' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
+});
+
+it('shows no analytics choice in the settings until the server answered', async () => {
+  window.history.replaceState(null, '', '/?page=settings');
+  let answer: (response: Response) => void = () => undefined;
+  mocks.apiFetch.mockReturnValue(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
+  await renderProfile('profile-loading-choice');
+  expect(screen.getByText('Usage analytics: Loading your choice…')).toBeTruthy();
+  expect(screen.queryByText(/You have not chosen yet/u)).toBeNull();
+
+  act(() => {
+    answer(
+      Response.json({ policyVersion: '1', purposes: ['analytics'], exempt: [], consents: [] }),
+    );
+  });
+  expect(await screen.findByText(/You have not chosen yet/u)).toBeTruthy();
+  expect(mocks.listItems).not.toHaveBeenCalled();
+});
+
+it('offers a retry in the settings when the account cannot be loaded', async () => {
+  window.history.replaceState(null, '', '/?page=settings');
+  mocks.currentUser.mockRejectedValueOnce(new Error('upstream detail'));
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <App />
+    </QueryClientProvider>,
+  );
+  const retry = await screen.findByRole('button', { name: 'Retry' });
+  expect(screen.getByText('We could not confirm your choice with the server.')).toBeTruthy();
+  expect(screen.queryByText(/Loading|You have not chosen yet/u)).toBeNull();
+
+  mocks.currentUser.mockResolvedValue({ id: 'late-settings', subject: 'late-subject' });
+  mocks.apiFetch.mockResolvedValue(
+    Response.json({ policyVersion: '1', purposes: ['analytics'], exempt: [], consents: [] }),
+  );
+  fireEvent.click(retry);
+
+  expect(await screen.findByText(/You have not chosen yet/u)).toBeTruthy();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('shows a failed sign out on the settings page', async () => {
+  window.history.replaceState(null, '', '/?page=settings');
+  mocks.signOut.mockRejectedValueOnce(new Error('offline'));
+  await renderProfile('profile-sign-out');
+
+  act(() => {
+    mocks.navigation.mock.lastCall?.[0].menu?.at(-1)?.onSelect?.();
+  });
+
+  expect(await screen.findByText('Could not close local account data.')).toBeTruthy();
 });
 
 it('tells the user when the server has not confirmed the analytics choice', async () => {

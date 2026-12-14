@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use baukit_integrations::oauth_state::{
     OAuthStateError, OAuthStateService, Pkce, StartOAuthFlow,
-    postgres::{OAUTH_STATE_MIGRATION_SQL, PostgresOAuthStateStore},
+    postgres::{OAUTH_STATE_MIGRATION_SQL, PostgresOAuthStateStore, purges},
 };
 use sqlx::{PgPool, postgres::PgPoolOptions};
 
@@ -103,5 +103,27 @@ async fn postgres_store_reports_each_failure() -> TestResult {
         .complete_at(&third.state, &third.binding, now)
         .await?;
     assert_eq!(done.provider, "google");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn the_purges_delete_only_expired_states() -> TestResult {
+    let container = baukit_test::start_postgres().await?;
+    let pool = pool(container.connection_url()).await?;
+    let service = OAuthStateService::new(Arc::new(PostgresOAuthStateStore::new(pool.clone())));
+    let now = jiff::Timestamp::now();
+    let old = now - SignedDuration::from_hours(1);
+    let used = service.start_at(input(), old).await?;
+    service.complete_at(&used.state, &used.binding, old).await?;
+    service.start_at(input(), old).await?;
+    let live = service.start_at(input(), now).await?;
+
+    for purge in purges(&pool).as_slice() {
+        let batch = purge.batch(now).await.map_err(|error| error.to_string())?;
+        assert_eq!(batch.deleted, 1, "{}", purge.table());
+    }
+
+    service.complete_at(&live.state, &live.binding, now).await?;
     Ok(())
 }

@@ -16,8 +16,10 @@ mod flags;
 mod fuzz_lockfile;
 mod hash_comments;
 mod lints;
+mod maintenance;
 mod markup_comments;
 mod models;
+pub(crate) use models::trace_spec_events;
 mod mutants;
 mod observability;
 mod operability;
@@ -31,6 +33,7 @@ mod security_txt;
 mod snapshots;
 mod suppressions;
 mod template_files;
+mod test_programs;
 mod trace_build;
 mod unused_noqa;
 mod walk;
@@ -142,6 +145,7 @@ fn all_rules() -> Vec<Box<dyn Rule>> {
         Box::new(policy::Policy),
         Box::new(compliance::Compliance),
         Box::new(data_inventory::DataInventory),
+        Box::new(maintenance::Maintenance),
         Box::new(replay_redaction::ReplayRedaction),
         Box::new(continuity::Continuity),
         Box::new(trace_build::TraceBuild),
@@ -152,6 +156,7 @@ fn all_rules() -> Vec<Box<dyn Rule>> {
         Box::new(flags::Flags),
         Box::new(mutants::Mutants),
         Box::new(snapshots::Snapshots),
+        Box::new(test_programs::TestPrograms),
     ]
 }
 
