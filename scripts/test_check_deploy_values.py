@@ -138,6 +138,25 @@ def shared_redis_product(root: Path, environment: str) -> Path:
     return root
 
 
+def use_chart_ref(root: Path, url: str = "oci://registry.example/charts/baukit-app") -> Path:
+    base = root / "deploy/gitops/base"
+    release = base / "helmrelease.yaml"
+    release.write_text(
+        release.read_text().replace(
+            "  chart:\n    spec:\n      chart: ./deploy/chart/baukit-app\n",
+            "  chartRef: {kind: OCIRepository, name: source}\n",
+        )
+    )
+    write(
+        base / "source.yaml",
+        "apiVersion: source.toolkit.fluxcd.io/v1\nkind: OCIRepository\n"
+        f"metadata: {{name: source}}\nspec: {{url: '{url}', ref: {{tag: 1.0.0}}}}\n",
+    )
+    kustomization = base / "kustomization.yaml"
+    kustomization.write_text(kustomization.read_text() + "  - source.yaml\n")
+    return root
+
+
 def run_main(root: Path, *flags: str) -> tuple[int, str]:
     stderr = io.StringIO()
     with contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(io.StringIO()):
@@ -240,6 +259,23 @@ class DeployValuesTest(unittest.TestCase):
             status, stderr = run_main(root, "--external-release")
         self.assertEqual(status, 1)
         self.assertIn("deploy/gitops/testing: helm lint failed", stderr)
+
+    def test_a_release_with_a_chart_ref_is_rendered(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = use_chart_ref(product(Path(directory)))
+            self.assertEqual(run_main(root, "--external-release"), (0, ""))
+            environment = root / "deploy/gitops/testing/environment.yaml"
+            environment.write_text(ENVIRONMENT + "      unknownKey: true\n")
+            status, stderr = run_main(root, "--external-release")
+        self.assertEqual(status, 1)
+        self.assertIn("deploy/gitops/testing: helm lint failed", stderr)
+
+    def test_a_release_of_another_chart_fails_also_with_an_external_release(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = use_chart_ref(product(Path(directory)), "oci://registry.example/umbrella")
+            status, stderr = run_main(root, "--external-release")
+        self.assertEqual(status, 1)
+        self.assertIn("HelmRelease demo installs oci://registry.example/umbrella", stderr)
 
     def test_duplicate_env_checks_init_containers_and_jobs(self) -> None:
         job = {

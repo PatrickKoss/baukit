@@ -3,7 +3,7 @@
 
 Usage: scripts/check-deploy-values.py [--external-release] <product root> <baukit-app directory>
 With --external-release, a product without overlays passes, and so does an overlay without a
-baukit-app HelmRelease. The gate sets the flag for [gitops] released_by = "external".
+HelmRelease. The gate sets the flag for [gitops] released_by = "external".
 Needs kustomize and helm on PATH. The product gate's deploy-values step runs it.
 """
 
@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
@@ -26,6 +27,7 @@ ARGUMENT_COUNT = 3
 EXTERNAL_RELEASE_FLAG = "--external-release"
 SHARED_REDIS_URL_SUFFIX = "__RATE_LIMIT__REDIS_URL"
 USAGE_EXIT = 2
+EXTERNAL_RELEASE = "no overlay holds a HelmRelease, another repository holds the release"
 
 
 class RenderError(Exception):
@@ -57,16 +59,40 @@ def overlays(root: Path) -> list[Path]:
     ]
 
 
-def chart_of(release: dict) -> str:
-    return release.get("spec", {}).get("chart", {}).get("spec", {}).get("chart", "")
+def helm_releases(documents: list[dict]) -> list[dict]:
+    return [document for document in documents if document.get("kind") == "HelmRelease"]
+
+
+def chart_of(release: dict, documents: list[dict]) -> str:
+    """The chart path or name, or the URL of the source that spec.chartRef names."""
+    spec = release.get("spec", {})
+    reference = spec.get("chartRef")
+    if reference is None:
+        return spec.get("chart", {}).get("spec", {}).get("chart", "")
+    for document in documents:
+        if (document.get("kind"), document.get("metadata", {}).get("name")) == (
+            reference.get("kind"),
+            reference.get("name"),
+        ):
+            source = document.get("spec", {})
+            return source.get("url") or source.get("chart", "")
+    return reference.get("name", "")
 
 
 def chart_releases(documents: list[dict]) -> list[dict]:
     return [
-        document
-        for document in documents
-        if document.get("kind") == "HelmRelease" and Path(chart_of(document)).name == CHART_NAME
+        release
+        for release in helm_releases(documents)
+        if Path(chart_of(release, documents)).name == CHART_NAME
     ]
+
+
+def other_charts(documents: list[dict]) -> str:
+    """Names the releases of an overlay that installs no baukit-app chart."""
+    return "".join(
+        f"; HelmRelease {release['metadata']['name']} installs {chart_of(release, documents)}"
+        for release in helm_releases(documents)
+    )
 
 
 def pod_spec(document: dict) -> dict | None:
@@ -142,32 +168,41 @@ def render_release(chart: Path, release: dict) -> list[dict]:
     return documents_of(rendered)
 
 
-def check_overlay(chart: Path, overlay: Path, external_release: bool) -> list[str]:
+@dataclass(frozen=True)
+class Findings:
+    releases: int
+    errors: list[str]
+
+
+def check_overlay(chart: Path, overlay: Path, external_release: bool) -> Findings:
     try:
         documents = documents_of(output_of(["kustomize", "build", str(overlay)]))
         releases = chart_releases(documents)
-        if not releases and not external_release:
-            return [f"renders no HelmRelease of the {CHART_NAME} chart"]
+        if not releases and (helm_releases(documents) or not external_release):
+            missing = f"renders no HelmRelease of the {CHART_NAME} chart{other_charts(documents)}"
+            return Findings(0, [missing])
         secrets = secret_keys(documents)
-        return [
+        errors = [
             f"HelmRelease {release['metadata']['name']}: {error}"
             for release in releases
             for error in missing_shared_redis_url(release, secrets)
             + duplicate_env(render_release(chart, release))
         ]
+        return Findings(len(releases), errors)
     except RenderError as error:
-        return [str(error)]
+        return Findings(0, [str(error)])
 
 
-def check(root: Path, chart: Path, external_release: bool) -> list[str]:
+def check(root: Path, chart: Path, external_release: bool) -> Findings:
     found = overlays(root)
     if not found and not external_release:
-        return ["deploy/gitops has no overlay with a kustomization.yaml"]
-    return [
-        f"{overlay.relative_to(root)}: {error}"
-        for overlay in found
-        for error in check_overlay(chart, overlay, external_release)
-    ]
+        return Findings(0, ["deploy/gitops has no overlay with a kustomization.yaml"])
+    releases, errors = 0, []
+    for overlay in found:
+        findings = check_overlay(chart, overlay, external_release)
+        releases += findings.releases
+        errors += [f"{overlay.relative_to(root)}: {error}" for error in findings.errors]
+    return Findings(releases, errors)
 
 
 def deploy_count(found: list[Path], external_release: bool) -> str:
@@ -184,15 +219,16 @@ def main(argv: list[str]) -> int:
         return USAGE_EXIT
     root, chart = Path(argv[1]).resolve(), Path(argv[2]).resolve()
     try:
-        errors = check(root, chart, external_release)
+        findings = check(root, chart, external_release)
     except (OSError, subprocess.SubprocessError, yaml.YAMLError) as error:
-        errors = [str(error)]
-    for error in errors:
+        findings = Findings(0, [str(error)])
+    for error in findings.errors:
         print(f"deploy values: {error}", file=sys.stderr)
-    if not errors:
+    if not findings.errors:
         note(deploy_count(overlays(root), external_release))
-        print(f"deploy values: {len(overlays(root))} overlays render with {chart}")
-    return 1 if errors else 0
+        rendered = f"{len(overlays(root))} overlays render with {chart}"
+        print(f"deploy values: {rendered if findings.releases else EXTERNAL_RELEASE}")
+    return 1 if findings.errors else 0
 
 
 if __name__ == "__main__":

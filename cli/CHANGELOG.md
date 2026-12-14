@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Breaking: the gate steps `deploy-values` and `deploy-config` fail for an overlay whose HelmRelease installs no `baukit-app` chart, also with `released_by = "external"`. They now follow `spec.chartRef` to the OCIRepository, so they check values that they skipped before without a message.
+
 ## [0.47.1] - 2026-12-14
 
 ## [0.47.0] - 2026-12-14
