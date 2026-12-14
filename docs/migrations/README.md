@@ -37,7 +37,8 @@ platform operators.
    `open_pull_window` does this for you. A server in TypeScript passes the position to `checkPassCursor` and
    `pagePassHorizon` of `@baukit/sync-client`.
 9. Set `with_audiences` if your Clerk or WorkOS token template writes `aud`, and rename a custom `client_id`
-   claim in a Clerk template. Verify OAuth access tokens with `ClerkOAuthVerifier` or `ClerkMcpVerifier`. See
+   claim in a Clerk template. If a Keycloak realm stands in for Clerk or WorkOS, take `aud` out of its tokens
+   before you deploy, or every signed-in request gets a 401. Verify OAuth access tokens with `ClerkOAuthVerifier` or `ClerkMcpVerifier`. See
    [session-token-audience.md](session-token-audience.md).
 10. Check the pool of a backend with browser sessions. At most half of `max_connections` refresh at the same time
     in each process, and one that waits longer than a second answers `503` and keeps the session. Set another
@@ -183,6 +184,10 @@ to the platform of the same release, so either can go first.
     await flow.identify(nextSubject);
     ```
 
+    If your app switches to another purchase port at sign-out, such as one for guests, keep the old port until its
+    `reset()` has run. The flow calls it after `signOut()` returns, so a port that you replace in the same tick
+    leaves the old account in the store SDK.
+
     `ignoreFailure` comes from `@baukit/async`. `identify()` rejects with `timeout` too. Do not call it again,
     because the flow goes on when the store answers. Add `timeout` to each `switch` over `PurchaseErrorCode`.
 19. Adopt the settings page with a color mode and two accent colors. The web app follows the dark mode of the
@@ -282,6 +287,8 @@ Make the changes of steps 37 to 40 in your overlay before you move the platform 
    [secrets-reload.md](secrets-reload.md).
 3. Replace the client secret settings of the browser session, Keycloak deletion, MCP introspection and
    the hub client with a client authentication method. See [oauth-client-auth.md](oauth-client-auth.md).
+   Delete every blank secret from `.env`, `.env.example`, compose files and Secrets, such as
+   `<PREFIX>__PLATFORM_CLIENT__TOKEN=""`. A blank one now stops each process at startup.
 4. Add `callers` to every `[egress.*]` entry of `data-inventory.toml`, with the processes that make the
    call: `api`, `worker` or `migration-job`. The template's `oidc`, `idp`, `keycloak-admin`,
    `mcp-introspection` and `hub` entries take `callers = ["api"]`. Until an entry has it,

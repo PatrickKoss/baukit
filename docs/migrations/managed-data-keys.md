@@ -57,7 +57,9 @@ same value as `current`, so that a later change needs no restart. Use a differen
 environment.
 
 Do not commit a root key, also not one for tests. gitleaks reports it as `generic-api-key` in `.env.example`,
-compose files and scripts, and the step `secret-scan` fails.
+compose files and scripts, and the step `secret-scan` fails. The one exception is the constant `LOCAL_ROOT_KEY` in
+the generated `data_keys.rs`. It is public, and the generated code falls back to
+it only as `local`.
 
 - A stack that runs as `local` needs no root key. Leave the setting out.
 - A stack that runs as `testing` gets a new key when a script starts it:
@@ -124,6 +126,9 @@ migration as `0025`. The index migrations of sessions and suite links run outsid
    `subject_hashes` sorts by key version and does not say which hash is under the active key. The last one is
    not always it, because a rotation adds the next key before that key is active. Search with
    `subject_hash = ANY($1)`.
+
+   When a subject erases again after a rotation, baukit deletes its fence under the old key and writes one under
+   the active key. Do not reference `erasure_fences (subject_hash)` with a foreign key of your own.
 
 4. A product with suite links or credentials runs one `KeyRotation` per ring, with `SuiteSecretRows` or
    the vault as its rows. Give each ring its own name and reuse the root key. `SUITE_SECRET_RING` of

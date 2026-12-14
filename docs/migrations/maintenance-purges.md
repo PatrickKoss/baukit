@@ -46,6 +46,10 @@ baukit_push::purges(pool)
 slot from running twice, so retain the kind of a job that recurs less often than that. Failed jobs stay. A suite
 product passes `SUITE_JOB_TYPES` to `retain_kinds`.
 
+A job that runs every few seconds leaves hundreds of thousands of rows in 30 days. Replace the entry `job_outbox` as
+shown above, with a closure that calls `PostgresJobStore::cleanup_terminal_jobs` and earlier cutoffs. Keep them longer
+than the longest interval of your recurring jobs.
+
 ### Database rights
 
 The role that runs the purges needs SELECT and DELETE on every table in the list, and UPDATE on at least one
