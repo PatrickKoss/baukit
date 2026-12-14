@@ -18,6 +18,13 @@ const COUNT_SQL: &str = "SELECT key_version, count(*) FROM (
     SELECT secret_key_version FROM suite_link_requests WHERE secret_ring = $1
 ) AS sealed GROUP BY key_version";
 
+/// The name of the key ring of the suite secrets, for
+/// [`RingName::new`](baukit_credential_vault::managed::RingName::new).
+///
+/// Every sealed row stores the name of its ring. A product whose rows name another ring keeps that
+/// name, because [`SuiteSecretRows`] counts and seals only the rows of the ring that rotates.
+pub const SUITE_SECRET_RING: &str = "suite";
+
 /// The [`SealedRows`] of `suite_links` and `suite_link_requests`, for the
 /// [`KeyRotation`](baukit_credential_vault::managed::KeyRotation) of the suite ring.
 #[derive(Clone, Copy, Debug, Default)]

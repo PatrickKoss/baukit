@@ -23,7 +23,7 @@ mod probe;
 mod secret_rows;
 pub use erasure::{PostgresSuiteErasure, SuiteErasureOwnerLookup};
 #[cfg(feature = "runtime")]
-pub use secret_rows::{SuiteSecretKind, SuiteSecretRows};
+pub use secret_rows::{SUITE_SECRET_RING, SuiteSecretKind, SuiteSecretRows};
 mod rows;
 pub use outbox::PostgresSuiteEventOutbox;
 use rows::{CodeRow, DeliveryRow, InboxRow, LinkRow, RequestRow, same_microsecond};

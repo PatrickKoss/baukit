@@ -9,6 +9,7 @@ use baukit_credential_vault::managed::{
     ManagedKeys, PassTime, PostgresKeyRingStep, PostgresKeyRingStore, ResealBatch, RingKeys,
     RingName, RootKey, RotationSchedule, SealedRows,
 };
+use baukit_suite::adapters::postgres::SUITE_SECRET_RING;
 use sqlx::PgPool;
 
 const MIGRATIONS: [&str; 7] = [
@@ -59,7 +60,11 @@ impl SealedRows<PostgresKeyRingStep> for NoRows {
 /// Keys of the suite ring on `store`, with a cache of their own.
 pub fn keys<S: KeyRingStore>(store: S) -> Result<ManagedKeys<S>, ManagedKeyError> {
     let root = RootKey::new(LiveSecret::fixed(Secret::new(STANDARD.encode([9_u8; 32]))));
-    Ok(ManagedKeys::new(store, RingName::new("suite")?, root))
+    Ok(ManagedKeys::new(
+        store,
+        RingName::new(SUITE_SECRET_RING)?,
+        root,
+    ))
 }
 
 pub fn postgres_keys(pool: &PgPool) -> Result<ManagedKeys<PostgresKeyRingStore>, ManagedKeyError> {
