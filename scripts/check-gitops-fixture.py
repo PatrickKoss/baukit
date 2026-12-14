@@ -193,9 +193,10 @@ def check_vendor_mcp(values: dict, manifest: dict, environment: str) -> list[str
     errors = []
     issuer = mcp.get("issuer", "")
     lab = lab_identity_url(manifest)
+    realms = f"{lab}/realms/"
     if signs_in_locally(values, manifest, environment):
-        if not issuer.startswith(f"{lab}/realms/"):
-            errors.append(f"{environment}: MCP issuer is {issuer}, want a realm under {lab}/realms/")
+        if not issuer.startswith(realms):
+            errors.append(f"{environment}: MCP issuer is {issuer}, want a realm under {realms}")
         elif mcp.get("jwksUri") != f"{issuer}/protocol/openid-connect/certs":
             errors.append(f"{environment}: MCP JWKS URI is not the keys of {issuer}")
     elif issuer != PLACEHOLDER and (not issuer.startswith("https://") or issuer.startswith(lab)):
