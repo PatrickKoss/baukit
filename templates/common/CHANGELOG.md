@@ -22,6 +22,9 @@
 - `mobile/scripts/qa/run-maestro.sh` opens the Android keyboard once on every device before the first flow, and fails when it does not open in 120 seconds. Maestro's text arrived with doubled characters when the keyboard started slowly. Copy it with `android-adb.py` and `test_android.py`.
 {% endif %}{% if context.backend %}- The first migration names its guide in baukit in a comment. Leave the file as it is in a database that has applied it, because sqlx refuses a changed checksum.
 {% endif %}{% if context.backend and not context.worker %}- The `purge` binary logs like the API and fails when {% if context.auth_enabled %}an audit chain is broken{% else %}a purge reports a problem it cannot repair{% endif %}. Before, it wrote no log line, so a failed purge gave no reason{% if context.auth_enabled %} and a broken audit chain gave no sign at all{% endif %}. Copy `backend/crates/<app>-bin/src/bin/purge.rs`{% if context.auth_enabled %}, `backend/tests/purge_process.rs` and its line in `backend/tests/main.rs`, and the `pub` items of `backend/tests/config_loader.rs`{% endif %}.
+{% endif %}{% if context.backend %}- The API refuses an item name that is longer than `maxLength` of the schema before trimming. It accepted one whose padding made it longer, so schema and API disagreed. Copy `check_sent_text` from `limits.rs` of the domain crate and use it for each text whose schema has a `maxLength`.
+- `openapi_drift.rs` fails on a path parameter that its path does not contain. Add `#[into_params(parameter_in = Query)]` to a query struct behind `ApiQuery`, then run `scripts/openapi.sh` and `scripts/openapi-client.sh`.
+{% endif %}{% if context.mobile %}- `press` in `mobile/.maestro/navigation-back.json` takes the labels of one control in several languages as a list in the list: `[["Inbox", "Eingang"]]`. Copy `mobile/scripts/back-flow{,.test}.mjs` and `mobile/src/navigation-back.test.tsx`.
 {% endif %}
 ## [0.46.0] - 2026-12-14
 

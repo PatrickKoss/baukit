@@ -4,6 +4,8 @@ All notable changes to `baukit-openapi` are documented here.
 
 ## [Unreleased]
 
+- `check_no_drift` and `assert_no_drift` fail on a path parameter that its path has no `{placeholder}` for. utoipa documents the fields of an `IntoParams` struct that way when a handler takes them through `ApiQuery`. Add `#[into_params(parameter_in = Query)]` to the struct, then write `openapi.json` and the clients again.
+
 ## [0.46.0] - 2026-12-14
 
 ## [0.45.0] - 2026-12-13

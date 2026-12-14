@@ -346,7 +346,11 @@ impl<C: Clock> MemoryErasureStore<C> {
         &self.keys
     }
 
-    /// The hash of `subject` under every key of the ring.
+    /// The hash of `subject` under every key of the ring, in ascending order of the key version.
+    ///
+    /// Compare a row with all of them. The result does not say which one is under the active key,
+    /// and the last one is not always it, because a rotation adds the next key before that key is
+    /// active.
     ///
     /// # Errors
     ///

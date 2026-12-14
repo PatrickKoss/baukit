@@ -55,6 +55,15 @@ test('a step presses each control on the way to its screen', () => {
   );
 });
 
+test('a control with a label per language matches each label and no other text', () => {
+  const steps = [{ press: ['Menu', ['Items (2)', 'Einträge|alle']], screen: '/items' }];
+  const taps = linesOf(backFlow([{ ...ROW, steps }])).filter((line) => line.startsWith('- tapOn'));
+  assert.deepEqual(taps.slice(0, 2), [
+    '- tapOn: "Menu"',
+    '- tapOn: "Items \\\\(2\\\\)|Einträge\\\\|alle"',
+  ]);
+});
+
 test('a step opens a link in the running app', () => {
   const flow = backFlow([{ ...ROW, steps: [{ open: '/items/7', screen: '/items/7' }] }]);
   assert.match(flow, /SCREEN: \/\n[\s\S]*SCREEN: \/items\/7\n/);

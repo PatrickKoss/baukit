@@ -100,8 +100,13 @@ migration as `0025`. The index migrations of sessions and suite links run outsid
    | `PostgresErasureStore::with_retired_keys`, `rehash_subjects` | rotation by hand | gone, see [rotate early](#rotate-early) |
    | `SuiteSettings::new`, `SuiteSettings::with_catalog`, `SuiteConfig::validate_for` | `Option<CredentialCipher>` | `Option<ManagedKeys<_>>` |
 
+   `subject_hashes` sorts by key version and does not say which hash is under the active key. The last one is
+   not always it, because a rotation adds the next key before that key is active. Search with
+   `subject_hash = ANY($1)`.
+
 4. A product with suite links or credentials runs one `KeyRotation` per ring, with `SuiteSecretRows` or
-   the vault as its rows. Give each ring its own name and reuse the root key.
+   the vault as its rows. Give each ring its own name and reuse the root key. `SUITE_SECRET_RING` of
+   `baukit-suite` is the name for the suite ring. Keep another name that your rows already use.
 5. Remove calls of `SuiteDeliveryService::reseal_legacy_secrets` and reads of `resealed_secrets` and
    `unreadable_secrets`. The rotation seals the rows of every older key again.
 

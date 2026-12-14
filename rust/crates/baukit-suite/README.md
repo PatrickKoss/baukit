@@ -93,7 +93,7 @@ port implementations and catalog constants:
 # use baukit_jobs::PostgresJobStore;
 # use baukit_ratelimit::SharedRateLimitStore;
 # use baukit_suite::{
-#     adapters::postgres::SuiteErasureOwnerLookup,
+#     adapters::postgres::{SUITE_SECRET_RING, SuiteErasureOwnerLookup},
 #     compose::{PostgresSuite, SuiteSettings},
 #     config::SuiteConfig,
 #     domain::SuiteEvent,
@@ -181,7 +181,7 @@ port implementations and catalog constants:
 #     job_store: PostgresJobStore,
 # ) -> Result<(), Box<dyn std::error::Error>> {
 let root = RootKey::with_previous(config.root_key, config.previous_root_key)?;
-let keys = ManagedKeys::new(PostgresKeyRingStore::new(pool.clone()), RingName::new("suite")?, root);
+let keys = ManagedKeys::new(PostgresKeyRingStore::new(pool.clone()), RingName::new(SUITE_SECRET_RING)?, root);
 let settings = SuiteSettings::new(APP_ID, PEERS_JSON, CATALOG_JSON, &config.suite, Some(keys))?;
 let suite = PostgresSuite::builder(pool.clone(), settings, limiter)
     .identity(Arc::new(ProductSuiteIdentitySource::new(pool.clone())))

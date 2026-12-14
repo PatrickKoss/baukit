@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `baukit check maintenance` says for a synced table that every client must rebuild on a 409 `resync_required` before you purge tombstones, and that the rows can stay instead.
+- The gaps section of `docs/architecture.md` has plainer sentences. Run `make architecture` after the CLI bump, because `baukit check architecture` compares the text.
 - `baukit check observability` and `check-metric-names.py` accept the six `kube_cronjob_*` metrics that the maintenance alerts read, without an allowlist entry.
 - New backends get `scripts/baukit-commit.py`, which `scripts/check-release.sh` calls.
 - `baukit.toml` takes `[quality.tiers] release_run_only`, and doctor rejects a name in it that `release_only` does not list.

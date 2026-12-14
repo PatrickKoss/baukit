@@ -32,7 +32,19 @@ skip every row up to `hi`, so the type rejects it.
 Test the endpoint with `baukit_test::check_pull_conformance` (two tables,
 per-table limit 1, writes during paging).
 
-`open_pull_window` returns `resync_required` for a cursor above the owner's
-counter. That covers a deleted and recreated owner only until new writes pass
-the old cursor. If an owner id can return, keep its counter and raise its purge
-horizon instead of deleting the `sync_revisions` row.
+## Answer resync_required
+
+`guard_pull_cursor` refused only a cursor below the purge horizon. Since 0.31
+`open_pull_window` also returns `resync_required` for a cursor above the owner's
+counter. A client gets there after its account was deleted and created again, or
+after a restore of an older database. Before, it pulled nothing until new writes
+passed its cursor.
+
+Every client must handle the 409 `resync_required`, or it stays stuck on this
+answer. Clear the server-backed rows and write the zero cursor in one local
+transaction, keep the pending writes, and pull from zero.
+[Data and sync](../guide/data-and-sync.md) has the rule.
+
+The check helps a recreated owner only until new writes pass the old cursor. If
+an owner id can return, keep its counter and raise its purge horizon instead of
+deleting the `sync_revisions` row.

@@ -15,6 +15,12 @@ crates and packages your product uses.
    `open_pull_window` does this for you.
 4. Set `with_audiences` if your Clerk or WorkOS token template writes `aud`, and rename a custom `client_id`
    claim in a Clerk template. See [session-token-audience.md](session-token-audience.md).
+5. Run the OpenAPI drift test. It fails on a path parameter that its path does not contain. utoipa documents
+   the fields of an `IntoParams` struct that way when the handler takes them through `ApiQuery`. Add
+   `#[into_params(parameter_in = Query)]` to the struct, then run `scripts/openapi.sh` and
+   `scripts/openapi-client.sh`. `quality.openapi_compatibility` can report the corrected parameters as breaks.
+6. Run `make architecture` after the CLI bump, because some sentences of `docs/architecture.md` changed and
+   `baukit check architecture` compares the text.
 
 ## Upgrading 0.45 to 0.46
 
@@ -59,7 +65,11 @@ to the platform of the same release, so either can go first.
 10. Replace your purge jobs with the one maintenance run, and delete queued `audit.maintenance` jobs. The
     `platform-purge` binary is now `purge`, and a product without a worker enables `maintenance` in the chart.
     `baukit check` fails for an expiring table without a purge. See
-    [maintenance-purges.md](maintenance-purges.md).
+    [maintenance-purges.md](maintenance-purges.md). Before you purge tombstones of synced tables, pull through
+    `open_pull_window` and make every client rebuild on a 409 `resync_required`. See
+    [sync-pull-window.md](sync-pull-window.md#answer-resync_required).
+    If you run `verify-observability.sh`, its known gaps need `maintenance_deleted_rows_total` and
+    `maintenance_purges_total` when it runs before the first purge.
 11. `baukit check security` requires a call of `assert_subject_erased` in a product with sign-in and a
     `data-inventory.toml`. Copy `backend/tests/subject_erasure.rs`, add it to the tests of the `-bin` crate and
     seed your own tables. See [security-check-rules.md](security-check-rules.md#add-the-access-probes).
@@ -90,11 +100,18 @@ to the platform of the same release, so either can go first.
     `{ status: 'redirecting' }` when the page leaves for the provider. It was `cancelled`. The route waits in
     `sessionStorage`, so add its key `<product>.return-route` to your own list of browser storage keys if you
     keep one.
-18. Add the new code `timeout` to each `switch` over `PurchaseErrorCode` of `@baukit/purchases-core`.
-    `identify()` and `signOut()` reject with it when the store does not answer within 30 seconds. Do not call
-    `identify()` again after it, because the flow goes on by itself when the store answers. `signOut()` resolves
-    after the store calls before it, also after an open purchase sheet, so do not make the user wait for it. The
-    state of the flow still changes at once.
+18. Search for every `signOut()` on a `PurchaseFlow` of `@baukit/purchases-core`, also inside an account switch.
+    It now rejects with the code `timeout` when the store does not answer within 30 seconds, so code after an
+    `await` never runs and the next account gets no plan. Do not wait for it. The state of the flow changes at
+    once, and the flow runs the store calls in order by itself:
+
+    ```ts
+    void ignoreFailure(flow.signOut(), 'the next sign-in replaces the store user');
+    await flow.identify(nextSubject);
+    ```
+
+    `ignoreFailure` comes from `@baukit/async`. `identify()` rejects with `timeout` too. Do not call it again,
+    because the flow goes on when the store answers. Add `timeout` to each `switch` over `PurchaseErrorCode`.
 19. Adopt the settings page with a color mode and two accent colors. The web app follows the dark mode of the
     system, the mobile preference `theme` is now `mode`, and sign out is the last entry of the profile menu. See
     [settings-contract.md](settings-contract.md). Code or a test that builds an `AccountConsentSnapshot` of
@@ -322,6 +339,11 @@ Make the changes of steps 37 to 40 in your overlay before you move the platform 
     kubectl -n <namespace> delete job <cluster>-1-initdb
     ```
 
+29. If you run `verify-observability.sh`, update your file of known gaps. Add the `credential_*_timestamp_seconds`
+    metrics when no client uses a key or certificate with a lifetime, the `data_key_*` metrics without managed
+    data keys, and the `secret_reload*` metrics in a product that does not call `reload_secrets`. A failed run
+    prints the names it found.
+
 ## Upgrading 0.34 to 0.44
 
 1. Add `baukit-jobs` `0009_baukit_jobs_trace_context.sql` after `0008` and apply it before deploying
@@ -345,6 +367,11 @@ Make the changes of steps 37 to 40 in your overlay before you move the platform 
    new binary, then change `ProductErasure::erase` to take `&mut PgUnitOfWork`. The auth template ships the
    migration as `0020_identity_erasure_operation_requeue.sql`. Look for failed erasure operations first. See
    [erasure-store-port.md](erasure-store-port.md).
+8. If you run `verify-observability.sh` or `check-observability-metrics.py`, update your file of known gaps. It
+   must list exactly the charted metrics that your product does not export, and the dashboard now charts every
+   metric of baukit. Add `baukit_assertion_failures_total`, which appears when an assertion fails, and
+   `baukit_feature_flag_evaluations_total`, which appears when a flag is read, unless the run does either. Also
+   add the metrics of baukit crates you do not use. A failed run prints the names it found.
 
 ## Upgrading 0.33 to 0.34
 
@@ -551,7 +578,7 @@ new schema.
 2. Change the code that the new Rust and TypeScript APIs break:
    - [job-lease-attempt.md](job-lease-attempt.md): `complete`, `record_failure` and `cancel` take a `&JobLease`.
    - [sync-pull-window.md](sync-pull-window.md): pull with a window, a `(revision, id)` cursor and a
-     non-zero limit.
+     non-zero limit. A cursor above the owner's counter now gets `resync_required`.
    - [suite-correctness-hardening.md](suite-correctness-hardening.md): the standalone plan takes a membership
      port, and v2 return URL signing has a deploy order.
    - [client-identity-signals.md](client-identity-signals.md): subject-scoped sign-out and erasure signals,

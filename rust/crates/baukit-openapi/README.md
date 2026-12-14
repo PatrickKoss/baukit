@@ -51,6 +51,11 @@ fn openapi_schema_is_current() {
 `write_schema` regenerates the committed file. A missing file is treated as empty, so the first
 run reports the whole document as drift rather than quietly passing.
 
+The check also fails on a path parameter that its path has no `{placeholder}` for. utoipa documents
+the fields of an `IntoParams` struct as path parameters unless the handler takes them through a type
+named `Query`, so a struct behind `baukit_http::ApiQuery` needs
+`#[into_params(parameter_in = Query)]`.
+
 ## camelCase names
 
 Every property and every path and query parameter in a Baukit API is lower camelCase: a lowercase
