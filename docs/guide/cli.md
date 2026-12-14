@@ -145,6 +145,12 @@ Doctor looks for wiring by content, so files can move. Point a check at a specif
 `[doctor] waive`. A waived file prints `note: waived missing expected ... file`. Both are
 described in the [`[doctor]` section of the manifest reference](manifest.md#doctor).
 
+### Notes
+
+A line that starts with `note: warning:` never fails doctor. One of them names each file under
+`mobile/app` and `mobile/src` that still shows the template label `BAUKIT MOBILE`. Put the name of
+your product there.
+
 ## `baukit generate`
 
 All four run from the product root.

@@ -4,6 +4,7 @@
 
 - The nightly workflow of new strict products opens an issue when a scheduled run is red and closes it after a green one. `baukit doctor` expects `scripts/nightly-issue.py` and its test.
 - Breaking: `baukit check data-inventory` fails when `account_deletion_url` names `example.com` or another reserved name, `localhost` or an IP address. The value `baukit new` wrote gives a note and fails once `baukit.toml` sets `[release] live = true`. Set the public page where a user deletes the account.
+- `baukit doctor` warns, and does not fail, about each mobile screen that still shows the template label `BAUKIT MOBILE`. Put the name of your product there.
 ## [0.46.0] - 2026-12-14
 
 - `baukit check template-files` tells you to move a change of a skill into a skill of your own. It named `scripts/quality-gate.local.sh` for every file.

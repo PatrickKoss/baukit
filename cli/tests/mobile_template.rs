@@ -337,7 +337,7 @@ fn doctor_warns_about_qa_ports_pinned_to_the_old_template_defaults() -> anyhow::
     )?;
     let notes = baukit_cli::doctor(&root)?
         .into_iter()
-        .filter(|finding| finding.starts_with("note: warning:"))
+        .filter(|finding| finding.starts_with("note: warning:") && finding.contains(" pins `"))
         .collect::<Vec<_>>();
     assert_eq!(notes.len(), 2, "{notes:?}");
     assert!(notes.iter().any(
@@ -346,6 +346,40 @@ fn doctor_warns_about_qa_ports_pinned_to_the_old_template_defaults() -> anyhow::
     assert!(notes.iter().any(
         |note| note.contains("pins `keycloak_port` to 18081") && note.contains("default 18481")
     ));
+    Ok(())
+}
+
+#[test]
+fn doctor_warns_about_the_template_label_until_the_product_replaces_it() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let options = mobile_options(parent.path(), "label", Some(AuthProvider::Clerk));
+    let root = generate_new(&options)?;
+    let screens = [
+        "mobile/app/(auth)/sign-in.tsx",
+        "mobile/app/(tabs)/index.tsx",
+    ];
+    let labels = |results: Vec<String>| {
+        results
+            .into_iter()
+            .filter(|finding| finding.contains("template label"))
+            .collect::<Vec<_>>()
+    };
+    let notes = labels(baukit_cli::doctor(&root)?);
+    assert_eq!(notes.len(), screens.len(), "{notes:?}");
+    for screen in screens {
+        assert!(
+            notes
+                .iter()
+                .any(|note| note.starts_with("note: warning:") && note.contains(screen)),
+            "{notes:?}"
+        );
+        let path = root.join(screen);
+        fs::write(
+            &path,
+            fs::read_to_string(&path)?.replace("BAUKIT MOBILE", "ACME"),
+        )?;
+    }
+    assert!(labels(baukit_cli::doctor(&root)?).is_empty());
     Ok(())
 }
 
