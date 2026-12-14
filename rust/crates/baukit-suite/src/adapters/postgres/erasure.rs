@@ -64,6 +64,13 @@ impl<O: SuiteErasureOwnerLookup, E: ProductErasure> ProductErasure for PostgresS
         }
         self.product.erase(work, subject).await
     }
+    async fn further_subjects(
+        &self,
+        work: &mut PgUnitOfWork,
+        subject: &str,
+    ) -> Result<Vec<String>, sqlx::Error> {
+        self.product.further_subjects(work, subject).await
+    }
 }
 impl<O: SuiteErasureOwnerLookup, E: ProductErasure> SuiteErasureLinks
     for PostgresSuiteErasure<O, E>

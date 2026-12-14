@@ -1,5 +1,7 @@
 //! Keyed hashes of subjects and idempotency keys. Stores keep hashes, never the values.
 
+use std::collections::BTreeSet;
+
 use aws_lc_rs::{digest, hmac};
 use baukit_credential_vault::managed::{
     KeyChangeLog, KeyRotation, ManagedKeyError, ManagedKeys, PostgresKeyRingStep,
@@ -129,6 +131,14 @@ pub(crate) fn lock_id(domain: &[u8], input: &str) -> i64 {
         *target = *byte;
     }
     i64::from_be_bytes(id)
+}
+
+/// The locks on `subjects` in the order every transaction takes them: ascending lock id, each once.
+pub(crate) fn subject_lock_ids(subjects: &[&str]) -> BTreeSet<i64> {
+    subjects
+        .iter()
+        .map(|subject| lock_id(SUBJECT_DOMAIN, subject))
+        .collect()
 }
 
 fn keyed_hash(key: &[u8], domain: &[u8], input: &str) -> Vec<u8> {

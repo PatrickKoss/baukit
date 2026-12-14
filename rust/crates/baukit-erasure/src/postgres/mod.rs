@@ -17,8 +17,10 @@ pub use hash_rows::ErasureHashRows;
 pub use port::PgUnitOfWork;
 
 use crate::hash::{
-    ERASURE_HASH_RING, ErasureHashKeys, KeyedHash, SUBJECT_DOMAIN, active_hash, every_hash, lock_id,
+    ERASURE_HASH_RING, ErasureHashKeys, KeyedHash, SUBJECT_DOMAIN, active_hash, every_hash,
+    lock_id, subject_lock_ids,
 };
+use crate::store::validate_subject;
 use crate::trace::{ErasureTrace, Event};
 use crate::{ErasureError, ErasureOutcome, ErasureState};
 
@@ -90,6 +92,15 @@ impl<C: Clock> PostgresErasureStore<C> {
             .bind(ERASURE_HASH_RING).bind(key_hash.version)
             .bind(serde_json::to_value(outcome)?)
             .execute(&mut *connection).await?;
+        self.insert_fence(connection, keys, subject).await
+    }
+    async fn insert_fence(
+        &self,
+        connection: &mut PgConnection,
+        keys: &RingKeys,
+        subject: &str,
+    ) -> Result<(), ErasureError> {
+        let subject_hash = active_hash(keys, SUBJECT_DOMAIN, subject)?;
         sqlx::query(
             "DELETE FROM erasure_fences WHERE subject_hash = ANY($1) AND subject_hash <> $2",
         )
@@ -143,6 +154,46 @@ impl<C: Clock> PostgresErasureStore<C> {
     /// Every key of the ring as `connection` sees it. Take the lock on the value first.
     async fn opened_keys(&self, connection: &mut PgConnection) -> Result<RingKeys, ErasureError> {
         Ok(self.keys.managed().lookup_keys_on(connection).await?)
+    }
+    /// Locks every one of `subjects` until the transaction of `connection` ends, in the order that
+    /// every caller of this method shares. A transaction that fences or erases more than one
+    /// subject calls this once, before any other subject lock and before it locks a row. Otherwise
+    /// two transactions that name the same subjects can wait for each other.
+    ///
+    /// # Errors
+    ///
+    /// [`ErasureError::Database`] when a lock query fails.
+    pub async fn lock_subjects(
+        &self,
+        connection: &mut PgConnection,
+        subjects: &[&str],
+    ) -> Result<(), ErasureError> {
+        for id in subject_lock_ids(subjects) {
+            lock_id_on(connection, id).await?;
+        }
+        Ok(())
+    }
+    /// Fences `subject` at the clock's now, in the transaction of `connection`. Every session that
+    /// signed in until then is rejected, as after an erasure, and nothing else is erased.
+    ///
+    /// Use it for a further subject in a transaction that the product runs itself, such as an
+    /// operator erasure. Call [`Self::lock_subjects`] with all its subjects first.
+    /// [`crate::ErasureService::erase`] does both for [`crate::ProductErasure::further_subjects`].
+    ///
+    /// # Errors
+    ///
+    /// [`ErasureError::Configuration`] for an empty subject, [`ErasureError::InvalidSubject`]
+    /// for any other subject the kernel rejects, [`ErasureError::HashKeys`] when the hash keys do
+    /// not load, and [`ErasureError::Database`] when locking or writing the fence fails.
+    pub async fn fence_subject(
+        &self,
+        connection: &mut PgConnection,
+        subject: &str,
+    ) -> Result<(), ErasureError> {
+        validate_subject(subject)?;
+        self.lock_subject(connection, subject).await?;
+        let keys = self.opened_keys(connection).await?;
+        self.insert_fence(connection, &keys, subject).await
     }
     async fn lock_subject(
         &self,
@@ -359,8 +410,11 @@ async fn lock_value(
     domain: &[u8],
     value: &str,
 ) -> Result<(), ErasureError> {
+    lock_id_on(connection, lock_id(domain, value)).await
+}
+async fn lock_id_on(connection: &mut PgConnection, id: i64) -> Result<(), ErasureError> {
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
-        .bind(lock_id(domain, value))
+        .bind(id)
         .execute(connection)
         .await?;
     Ok(())

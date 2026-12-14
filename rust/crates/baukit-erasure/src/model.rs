@@ -1,6 +1,10 @@
 //! The receipts, states and errors every erasure store shares, and the product callback.
 
-use std::{future::Future, pin::Pin, time::Duration};
+use std::{
+    future::{Future, ready},
+    pin::Pin,
+    time::Duration,
+};
 
 use axum::{
     http::{HeaderValue, StatusCode, header::WWW_AUTHENTICATE},
@@ -96,6 +100,10 @@ pub enum ErasureError {
     /// The operation already failed. It can complete only after an operator requeued its job.
     #[error("erasure operation already failed")]
     OperationFailed,
+    /// [`ProductErasure::further_subjects`] named a subject that it did not name before the
+    /// subjects were locked. The erasure rolled back, and the same request can run again.
+    #[error("the subjects of the erasure changed while it waited for their locks")]
+    SubjectsChanged,
 }
 impl ErasureError {
     pub(crate) fn class(&self) -> &'static str {
@@ -111,6 +119,7 @@ impl ErasureError {
             Self::Receipt(_) => "receipt",
             Self::Audit(_) => "audit",
             Self::OperationFailed => "operation_failed",
+            Self::SubjectsChanged => "subjects_changed",
         }
     }
 
@@ -129,6 +138,8 @@ impl ErasureError {
 
 /// Retry hint for a 503 while PostgreSQL or its pool cannot serve the request.
 const DATABASE_RETRY_AFTER: Duration = Duration::from_secs(5);
+/// Retry hint after another transaction changed the subjects of an erasure. It has committed.
+const SUBJECTS_RETRY_AFTER: Duration = Duration::from_secs(1);
 
 /// The token is genuine, so the challenge says why no token of this session works.
 const ERASED_CHALLENGE: HeaderValue = HeaderValue::from_static(
@@ -167,6 +178,7 @@ impl IntoResponse for ErasureError {
             )
             .with_header(WWW_AUTHENTICATE, ERASED_CHALLENGE)
             .into_response(),
+            Self::SubjectsChanged => ApiError::unavailable(SUBJECTS_RETRY_AFTER).into_response(),
             error => ApiError::internal(error).into_response(),
         }
     }
@@ -183,6 +195,24 @@ pub trait ProductErasure<U = PgUnitOfWork>: Send + Sync + 'static {
         work: &'a mut U,
         subject: &'a str,
     ) -> impl Future<Output = Result<(), sqlx::Error>> + Send + 'a;
+
+    /// Names the other authentication subjects of the same account, for example a linked login.
+    /// The service locks them together with `subject` before [`Self::erase`] and fences them in
+    /// the same unit of work, so none of their sessions can bring the profile back. It writes no
+    /// receipt, no audit entry and no identity deletion job for them.
+    ///
+    /// Read them without a row lock and without a write. The service calls this again under the
+    /// subject locks and returns [`ErasureError::SubjectsChanged`] when a new one appeared. Link
+    /// a subject in a guarded write of the account's subject, so that the erasure sees it.
+    ///
+    /// An erasure that wraps another one has to pass this call on.
+    fn further_subjects<'a>(
+        &'a self,
+        _work: &'a mut U,
+        _subject: &'a str,
+    ) -> impl Future<Output = Result<Vec<String>, sqlx::Error>> + Send + 'a {
+        ready(Ok(Vec::new()))
+    }
 }
 
 /// Object-safe form of [`ProductErasure`] for a holder that stores
@@ -194,6 +224,12 @@ pub trait DynProductErasure<U = PgUnitOfWork>: Send + Sync + 'static {
         work: &'a mut U,
         subject: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<(), sqlx::Error>> + Send + 'a>>;
+    /// Boxed [`ProductErasure::further_subjects`].
+    fn further_subjects_boxed<'a>(
+        &'a self,
+        work: &'a mut U,
+        subject: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<String>, sqlx::Error>> + Send + 'a>>;
 }
 
 impl<U, T: ProductErasure<U>> DynProductErasure<U> for T {
@@ -204,6 +240,13 @@ impl<U, T: ProductErasure<U>> DynProductErasure<U> for T {
     ) -> Pin<Box<dyn Future<Output = Result<(), sqlx::Error>> + Send + 'a>> {
         Box::pin(self.erase(work, subject))
     }
+    fn further_subjects_boxed<'a>(
+        &'a self,
+        work: &'a mut U,
+        subject: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<String>, sqlx::Error>> + Send + 'a>> {
+        Box::pin(self.further_subjects(work, subject))
+    }
 }
 
 impl<U: 'static> ProductErasure<U> for dyn DynProductErasure<U> {
@@ -213,6 +256,13 @@ impl<U: 'static> ProductErasure<U> for dyn DynProductErasure<U> {
         subject: &'a str,
     ) -> impl Future<Output = Result<(), sqlx::Error>> + Send + 'a {
         self.erase_boxed(work, subject)
+    }
+    fn further_subjects<'a>(
+        &'a self,
+        work: &'a mut U,
+        subject: &'a str,
+    ) -> impl Future<Output = Result<Vec<String>, sqlx::Error>> + Send + 'a {
+        self.further_subjects_boxed(work, subject)
     }
 }
 

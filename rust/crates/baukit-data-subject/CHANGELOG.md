@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Breaking: `DataSubjectError::Unavailable` is new. When PostgreSQL is down, has no free connection or refuses writes after a failover, the routes answer `503 unavailable` with `Retry-After: 5` and `x-baukit-unavailable-scope: service`. They answered `500 internal` before.
+- A data subject erasure locks all authentication subjects of an account in the order of `PostgresErasureStore::lock_subjects` before it erases the first one, so it cannot deadlock with a profile erasure of the same account.
 
 ## [0.47.1] - 2026-12-14
 

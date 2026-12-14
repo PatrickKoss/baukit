@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 - Fix: the 401 `profile_erased` sends `WWW-Authenticate: Bearer` with the error `invalid_token`, as every other 401 does.
+- `ProductErasure::further_subjects` names the other authentication subjects of an account, for example a linked login. `ErasureService::erase` locks them together with the erased subject, in one order for every erasure, and fences them in the same unit of work. The default names none. An erasure that wraps another one has to pass the call on.
+- `PostgresErasureStore::lock_subjects` and `fence_subject` do the same in a transaction of the product, such as an operator erasure. A product no longer copies the hash domain and the lock formula.
+- Breaking: `ErasureError::SubjectsChanged` is new. It answers `503 unavailable` with `Retry-After: 1` when a further subject was linked while the erasure waited for its locks.
+- Breaking: the `ErasureStore` port has `lock_subjects` and `fence_subject`.
 
 ## [0.47.1] - 2026-12-14
 
