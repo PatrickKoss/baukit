@@ -137,6 +137,14 @@ class BackendImageSmokeTest(unittest.TestCase):
         self.assertIn("__DATABASE__URL=postgres://image_smoke_", self.recorded("env"))
         self.assertIn("PRODUCT_SETTING=1\n", self.recorded("env"))
 
+    def test_a_second_database_setting_gets_the_url_of_the_fresh_database(self) -> None:
+        self.write("backend/image-smoke.env", "APP_DATABASE__URL=@DATABASE_URL@\n")
+        self.assertEqual(self.smoke().returncode, 0)
+        settings = dict(line.split("=", 1) for line in self.recorded("env").splitlines())
+        second = settings.pop("APP_DATABASE__URL")
+        self.assertRegex(second, r"^postgres://(image_smoke_\d+):\w+@127\.0\.0\.1:5432/\1$")
+        self.assertIn(second, settings.values())
+
     def test_sign_in_and_redis_settings_come_from_the_product_only(self) -> None:
         self.assertEqual(self.smoke().returncode, 0)
         for setting in ("__AUTH__", "__RATE_LIMIT__"):

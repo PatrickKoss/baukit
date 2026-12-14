@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+{% if context.backend %}- `scripts/backend-image-smoke.sh` replaces `@DATABASE_URL@` in `backend/image-smoke.env` with the URL of its fresh database. Before, an API with a second database setting never started, because the database has a random name. Copy the script with its test, and write for example `{{ context.app_env }}__APP_DATABASE__URL=@DATABASE_URL@`.
+{% endif %}
 ## [0.48.0] - 2026-12-14
 
 {% if context.web %}- With `BAUKIT_WEB_POPUP_SIGN_IN=true`, `/sign-in-popup.html` sends no opener policy, so a sign-in popup can start on that page of your app. Copy `web/nginx/default.conf` and `web/scripts/image-smoke.sh`, and drop a location of your own for that page.
