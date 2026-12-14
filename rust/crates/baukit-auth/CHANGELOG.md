@@ -4,6 +4,9 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+- Fix: the browser session revokes refresh tokens through the internal issuer URL when the IdP's `revocation_endpoint` lies under the public issuer. Before, the call went to the public address, which egress rules may refuse. An endpoint on another host and the `end_session_endpoint` stay as discovered.
+- The log line of a failed refresh token revocation names the cause. Before, it said only that the IdP is unavailable.
+
 ## [0.46.0] - 2026-12-14
 
 - Fix: a logout ends the session when the response of the last refresh got lost. Before, a logout more than 10 seconds after that refresh answered `204` and left the session and its IdP token valid until the idle expiry. It works for 5 minutes after the refresh, like the recovery of a lost refresh.

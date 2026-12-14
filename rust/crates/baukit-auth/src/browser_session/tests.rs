@@ -194,6 +194,7 @@ pub(super) struct FakeIdp {
     revoked: StdMutex<Vec<String>>,
     refresh_delay: Option<Duration>,
     unavailable: bool,
+    revocation_failure: Option<&'static str>,
     id_tokens: Option<IdTokenVerifier>,
     exchange_id_token: Option<String>,
 }
@@ -262,7 +263,10 @@ impl IdentityProvider for FakeIdp {
         if let Ok(mut revoked) = self.revoked.lock() {
             revoked.push(refresh_token.to_owned());
         }
-        std::future::ready(Ok(()))
+        std::future::ready(match self.revocation_failure {
+            Some(cause) => Err(IdpError::Unavailable(EgressError::Transport(cause.into()))),
+            None => Ok(()),
+        })
     }
 
     async fn subject(&self, id_token: &str) -> Result<String, IdpError> {

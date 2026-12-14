@@ -272,7 +272,11 @@ impl OidcTokenClient {
             id_tokens,
             issuer: document.issuer,
             token_endpoint: parse(document.token_endpoint)?,
-            revocation_endpoint: document.revocation_endpoint.map(parse).transpose()?,
+            revocation_endpoint: document
+                .revocation_endpoint
+                .map(parse)
+                .transpose()?
+                .map(|endpoint| config.server_side(endpoint)),
             end_session_endpoint: document.end_session_endpoint.map(parse).transpose()?,
             post_logout_redirect_uri: config.post_logout_redirect_uri.clone(),
         }))

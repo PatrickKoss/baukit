@@ -10,6 +10,7 @@ use tracing::Instrument as _;
 
 use aws_lc_rs::rand::SystemRandom;
 use baukit_credential_vault::{CredentialCipher, managed::ManagedKeyError};
+use baukit_resilience::startup::ErrorChain;
 use jiff::{SignedDuration, Timestamp};
 use tokio::sync::Mutex;
 use uuid::Uuid;
@@ -577,7 +578,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         if let Some(refresh_token) = refresh_token
             && let Err(error) = self.idp.revoke(&refresh_token).await
         {
-            tracing::warn!(error = %error, "IdP refresh token revocation failed");
+            tracing::warn!(error = %ErrorChain(&error), "IdP refresh token revocation failed");
         }
     }
 

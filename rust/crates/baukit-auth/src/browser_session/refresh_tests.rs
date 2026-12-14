@@ -172,3 +172,50 @@ async fn previous_cookie_after_the_head_was_used_still_revokes_the_family() -> T
     );
     Ok(())
 }
+
+#[derive(Clone, Default)]
+struct CapturedLogs(Arc<StdMutex<Vec<u8>>>);
+
+impl std::io::Write for CapturedLogs {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().expect("captured logs").write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_failed_revocation_logs_its_cause_without_the_token() -> TestResult {
+    let harness = harness(FakeIdp {
+        revocation_failure: Some("connection refused"),
+        ..FakeIdp::default()
+    })
+    .await?;
+    let cookie = signed_in(&harness).await?;
+    let logs = CapturedLogs::default();
+    let writer = logs.clone();
+    let guard = baukit_test::capture_default(
+        tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish(),
+    );
+
+    let response = send(&harness.app, request("logout", Some(&cookie), None)?).await?;
+
+    drop(guard);
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(harness.idp.revoked(), ["refresh-0"]);
+    let logs = String::from_utf8(logs.0.lock().expect("captured logs").clone())?;
+    assert!(
+        logs.contains(
+            "error=the IdP is unavailable: egress request failed before a complete response \
+             arrived: connection refused"
+        ),
+        "{logs}"
+    );
+    assert!(!logs.contains("refresh-0"), "{logs}");
+    Ok(())
+}
