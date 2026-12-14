@@ -58,6 +58,61 @@ def validate(*rules_files: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
+REFUSING_REGISTRY_DOCKER = """#!/usr/bin/env bash
+case "$*" in
+*falcoctl@*)
+  printf 'attempt\\n' >>"$FAKE_DOCKER_DIR/attempts"
+  (($(wc -l <"$FAKE_DOCKER_DIR/attempts") > REFUSED_DOWNLOADS)) || {
+    echo 'response status code 429: toomanyrequests' >&2
+    exit 1
+  }
+  for argument in "$@"; do
+    [[ $argument != *:/plugins ]] || touch "${argument%:/plugins}/libk8saudit.so"
+  done
+  ;;
+*) echo 'rules: Ok' ;;
+esac
+"""
+
+
+class PluginDownloadTest(unittest.TestCase):
+    def validate_with_refusals(self, refused: int) -> tuple[subprocess.CompletedProcess[str], int]:
+        with tempfile.TemporaryDirectory() as directory:
+            docker = Path(directory) / "docker"
+            docker.write_text(REFUSING_REGISTRY_DOCKER, encoding="utf-8")
+            docker.chmod(0o755)
+            result = PROCESS_RUNNER.run_process(
+                [str(SCRIPT), "--k8saudit", str(K8SAUDIT_RULES)],
+                capture_output=True,
+                text=True,
+                env={
+                    **os.environ,
+                    "PATH": f"{directory}:{os.environ['PATH']}",
+                    "XDG_CACHE_HOME": f"{directory}/cache",
+                    "FAKE_DOCKER_DIR": directory,
+                    "REFUSED_DOWNLOADS": str(refused),
+                    "BAUKIT_FALCO_PLUGIN_ATTEMPTS": "3",
+                    "BAUKIT_FALCO_PLUGIN_BACKOFF_SECONDS": "0",
+                },
+            )
+            attempts = len((Path(directory) / "attempts").read_text(encoding="utf-8").splitlines())
+            return result, attempts
+
+    def test_a_refused_download_is_tried_again(self) -> None:
+        result, attempts = self.validate_with_refusals(2)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(attempts, 3)
+
+    def test_a_registry_that_keeps_refusing_fails_the_check(self) -> None:
+        result, attempts = self.validate_with_refusals(99)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(attempts, 3)
+        self.assertIn("plugin/k8saudit@sha256:", result.stderr)
+        self.assertIn("in 3 attempts", result.stderr)
+
+
 class ValidateRulesTest(unittest.TestCase):
     def test_shipped_rules_validate(self) -> None:
         result = validate()
