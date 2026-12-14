@@ -5,7 +5,7 @@
 # Docker network and publishes no port. It removes its containers and its database, also on failure
 # or interrupt, and keeps the images and the build cache.
 # NAME=VALUE lines in backend/image-smoke.env reach both containers, for values the product needs to
-# start. Usage: sh scripts/backend-image-smoke.sh POSTGRES_CONTAINER
+# start. Redis starts when one of them names redis://127.0.0.1:6379. Usage: sh scripts/backend-image-smoke.sh POSTGRES_CONTAINER
 set -eu
 
 postgres=${1:?usage: backend-image-smoke.sh POSTGRES_CONTAINER}
@@ -24,7 +24,7 @@ on_server() {
 }
 
 cleanup() {
-  docker rm --force --volumes "$run-migrate" "$run-api"{% if context.auth_enabled %} "$run-redis"{% endif %} >/dev/null 2>&1 || true
+  docker rm --force --volumes "$run-migrate" "$run-api" "$run-redis" >/dev/null 2>&1 || true
   on_server --command "DROP DATABASE IF EXISTS $database WITH (FORCE)" \
     --command "DROP ROLE IF EXISTS $database" >/dev/null 2>&1 || true
   rm -rf "$work"
@@ -122,8 +122,7 @@ ${env_prefix}__DATABASE__URL=postgres://$database:$password@127.0.0.1:5432/$data
 ${env_prefix}__HTTP__BIND_ADDRESS=127.0.0.1
 ${env_prefix}__OPS__BIND_ADDRESS=127.0.0.1
 ${env_prefix}__OPS__PORT=$ops_port
-{% if context.auth_enabled %}${env_prefix}__RATE_LIMIT__REDIS_URL=redis://127.0.0.1:6379/
-{% endif %}ENV
+ENV
   [ ! -f backend/image-smoke.env ] || cat backend/image-smoke.env >>"$work/env"
 }
 
@@ -131,7 +130,7 @@ has_stage() {
   printf '%s\n' "$stages" | grep -qx "$1"
 }
 
-{% if context.auth_enabled %}start_redis() {
+start_redis() {
   redis_image=$(sed -n 's/^ *image: \(redis:[^ ]*\)$/\1/p' compose.yaml | head -n 1)
   [ -n "$redis_image" ] || fail "compose.yaml names no redis image"
   start redis --detach "$redis_image" redis-server --bind 127.0.0.1 --save '' >/dev/null
@@ -143,9 +142,24 @@ has_stage() {
   done
 }
 
-{% endif %}wait_ready() {
+# Debian based PostgreSQL images have bash but no wget.
+answers_ready() {
+  docker exec -i "$postgres" sh -s "$ops_port" 2>/dev/null <<'PROBE'
+if command -v wget >/dev/null; then
+  exec wget -q -O /dev/null "http://127.0.0.1:$1/readyz"
+fi
+exec bash -c '
+  exec 3<>"/dev/tcp/127.0.0.1/$1"
+  printf "GET /readyz HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n" >&3
+  read -r _ status _ <&3
+  [ "$status" = 200 ]
+' bash "$1"
+PROBE
+}
+
+wait_ready() {
   attempt=0
-  until docker exec "$postgres" wget -q -O /dev/null "http://127.0.0.1:$ops_port/readyz" 2>/dev/null; do
+  until answers_ready; do
     attempt=$((attempt + 1))
     if [ "$(docker inspect --format '{% raw %}{{.State.Running}}{% endraw %}' "$run-api")" != true ]; then
       docker logs "$run-api" >&2
@@ -153,7 +167,6 @@ has_stage() {
     fi
     if [ "$attempt" -ge "$ready_attempts" ]; then
       docker logs "$run-api" >&2
-      docker exec "$postgres" wget -q -S -O - "http://127.0.0.1:$ops_port/readyz" >&2 || true
       fail "/readyz did not answer 200 in time"
     fi
     sleep 0.5
@@ -177,8 +190,10 @@ if ! has_stage api; then
   echo "backend image smoke: built $built; no api stage to start"
   exit 0
 fi
-{% if context.auth_enabled %}start_redis
-{% endif %}set -- --detach
+if grep -q '=redis://127\.0\.0\.1:6379' "$work/env"; then
+  start_redis
+fi
+set -- --detach
 [ ! -d config ] || set -- "$@" --volume "$root/config:/app/config:ro"
 start_backend api "$@" >/dev/null
 wait_ready

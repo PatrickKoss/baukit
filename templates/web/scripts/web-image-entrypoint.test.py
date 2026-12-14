@@ -4,6 +4,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from html.parser import HTMLParser
 from pathlib import Path
 
 from process_runner import run_process
@@ -24,6 +25,7 @@ img-src @POSTHOG_HOST@
 frame-ancestors 'none'
 upgrade-insecure-requests
 """
+PAGE = "<!doctype html>\n<title>App</title>\n"
 API = "https://api.example.test/v1"
 LOCAL_ISSUER = "https://id.lab.example.test/realms/lab"
 
@@ -39,6 +41,8 @@ class EntrypointTest(unittest.TestCase):
         self.spec.write_text(SPEC)
         self.template = self.root / "csp-template.txt"
         self.template.write_text(TEMPLATE)
+        self.page = self.root / "index.html"
+        self.page.write_text(PAGE)
         self.out = self.root / "out"
 
     def start(self, spec=None, **values):
@@ -51,6 +55,7 @@ class EntrypointTest(unittest.TestCase):
             BAUKIT_RUNTIME_SPEC=str(spec or self.spec),
             BAUKIT_PRODUCT_DIR=str(self.product),
             BAUKIT_CSP_TEMPLATE=str(self.template),
+            BAUKIT_HTML_FILE=str(self.page),
             BAUKIT_RUNTIME_DIR=str(self.out),
         )
         env.update({f"BAUKIT_WEB_{key}": value for key, value in values.items()})
@@ -80,6 +85,7 @@ class EntrypointTest(unittest.TestCase):
         self.assertIn(message, result.stderr)
         self.assertFalse((self.out / "csp.conf").exists())
         self.assertFalse((self.out / "runtime-config.json").exists())
+        self.assertFalse((self.out / "index.html").exists())
 
     def test_set_values_fill_the_json_and_the_policy(self):
         config, policy, _ = self.started(
@@ -314,6 +320,52 @@ class EntrypointTest(unittest.TestCase):
             with self.subTest(line=line):
                 self.spec.write_text(SPEC + line + "\n")
                 self.assert_refused(message, API_URL=API)
+
+    def served_page(self, page, **values):
+        self.page.write_text(page)
+        self.started(API_URL=API, **values)
+        return (self.out / "index.html").read_text()
+
+    def test_a_page_without_slots_is_served_unchanged(self):
+        page = "<!DOCTYPE html>\n<style>a{}</style><p>a@b.example &amp; \\n ü @me@</p>\n"
+        self.assertEqual(self.served_page(page), page)
+
+    def test_runtime_values_fill_the_page(self):
+        page = '<meta property="og:image" content="@POSTHOG_HOST@/og.png">\n'
+        self.assertEqual(
+            self.served_page(page, POSTHOG_HOST="https://app.example.test/a?b&c"),
+            '<meta property="og:image" content="https://app.example.test/a?b&amp;c/og.png">\n',
+        )
+        self.assertEqual(self.served_page(page), '<meta property="og:image" content="/og.png">\n')
+
+    def test_a_value_cannot_add_markup_to_the_page(self):
+        (self.product / "notes.values").write_text("NOTE pattern:.+ optional note\n")
+        note = "'><script>alert(`1`)</script> onload=x @API_URL@ &amp;"
+        page = self.served_page("<a title='@NOTE@' rel=@NOTE@ id=x>@NOTE@</a>\n", NOTE=note)
+        parsed = []
+        parser = HTMLParser()
+        parser.handle_starttag = lambda tag, attributes: parsed.append((tag, attributes))
+        parser.handle_data = parsed.append
+        parser.feed(page)
+        parser.close()
+        self.assertEqual(parsed, [("a", [("title", note), ("rel", note), ("id", "x")]), note, "\n"])
+
+    def test_scripts_and_styles_keep_the_text_their_hash_covers(self):
+        page = (
+            "<script>const a = '@API_URL@';\n</script><p>@API_URL@</p>"
+            "<STYLE media=all>@API_URL@</STYLE><script type=module>'@OTHER@'</script>\n"
+        )
+        self.assertEqual(self.served_page(page), page.replace("<p>@API_URL@", f"<p>{API}"))
+
+    def test_a_page_slot_without_a_runtime_value_is_refused(self):
+        self.page.write_text("<p>@UNKNOWN@</p>\n")
+        self.assert_refused(
+            "index.html uses @UNKNOWN@, which no runtime value declares", API_URL=API
+        )
+
+    def test_a_missing_page_is_refused(self):
+        self.page.unlink()
+        self.assert_refused("missing page", API_URL=API)
 
     def test_a_missing_template_is_refused(self):
         self.template.unlink()

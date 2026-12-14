@@ -234,7 +234,13 @@ fn the_stack_config_checks_traces_in_global_teardown() -> Result<()> {
         &[Component::Web],
         Some(AuthProvider::Clerk),
     ))?;
-    ensure!(!root.join("web/e2e/stack").exists());
+    for path in [
+        "web/e2e/stack",
+        "web/e2e/faults",
+        "web/e2e/playwright.faults.config.ts",
+    ] {
+        ensure!(!root.join(path).exists(), "{path} needs the stack specs");
+    }
     let vitest = fs::read_to_string(root.join("web/vitest.config.ts"))?;
     ensure!(
         !vitest.contains("stack"),

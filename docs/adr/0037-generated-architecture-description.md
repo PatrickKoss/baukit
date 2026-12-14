@@ -27,7 +27,8 @@ OpenAPI document and the TLA+ models.
   with the control on each edge, hosts, network policies, interfaces per
   OpenAPI tag and auth scheme, and the protocol models with their check
   status. The container view's subgraphs are the trust zones: Clients,
-  Application, Data and External services.
+  Application, Data and External services, plus Outside the app chart when a
+  caller runs there.
 - A missing input becomes a line under `## Gaps`, never a guess.
 - Each `[egress.*]` entry names its calling processes in `callers`. An edge to
   a recipient starts at such a process and carries only the data classes of the
@@ -67,3 +68,5 @@ networks and firewalls stay outside it.
   rule of `baukit check`.
 - 2026-12-12: external calls start at the processes `callers` names, no longer
   always at the API.
+- 2026-12-14: `callers` takes `outside-chart` for a process that the product's
+  chart does not deploy.

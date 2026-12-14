@@ -715,7 +715,9 @@ data flows, hosts, network policies, interfaces and protocols. Runtime traces st
 inputs always give the same bytes.
 
 An external call starts at the processes that `callers` names in its `[egress.*]` entry: `api`,
-`worker` or `migration-job`. Entries with the same recipient and caller share one edge, and the edge
+`worker`, `migration-job` or `outside-chart`. The last one is for a process that the product's chart does
+not deploy, such as a backup job of the cluster. The container view draws it in its own zone, and the data
+flow table names no protocol, identity or control for it, because baukit does not run it. Entries with the same recipient and caller share one edge, and the edge
 carries only their data classes. An entry without `callers`, or with a process the product does not
 run, gets no edge for it and a line under `## Gaps`. Any other value fails the render and
 `baukit check data-inventory`.

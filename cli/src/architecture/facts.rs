@@ -304,6 +304,7 @@ fn runs(components: Components, caller: Caller) -> bool {
     match caller {
         Caller::Api | Caller::MigrationJob => components.backend(),
         Caller::Worker => components.backend() && components.worker(),
+        Caller::OutsideChart => true,
     }
 }
 

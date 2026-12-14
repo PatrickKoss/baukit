@@ -94,7 +94,7 @@ The image is the same in every environment. nginx serves `dist/` as uid 101 on p
 {% elif context.auth_workos %}| `BAUKIT_WEB_WORKOS_CLIENT_ID` | unless `BAUKIT_WEB_LOCAL_OIDC_ISSUER` is set | `workosClientId` |
 | `BAUKIT_WEB_LOCAL_OIDC_ISSUER` | no, refused unless the environment is `local` or `testing` | `localOidcIssuer` |
 {% endif %}
-`/healthz` answers 200, `/runtime-config.json` is `no-store`, `/assets/*` is `public, max-age=31536000, immutable`, and every other path falls back to `index.html` with `no-cache`. Every response carries the CSP and the headers above. Custom routes and headers go in `nginx/product.d/*.conf`, which nginx includes inside the server block. Product runtime values go in `nginx/product.d/*.values`, in the `runtime-values.conf` format. The chart's `web` component sets the variables from `web.runtime`.
+`/healthz` answers 200, `/runtime-config.json` is `no-store`, `/assets/*` is `public, max-age=31536000, immutable`, and every other path falls back to `index.html` with `no-cache`. Every response carries the CSP and the headers above. Custom routes and headers go in `nginx/product.d/*.conf`, which nginx includes inside the server block. Product runtime values go in `nginx/product.d/*.values`, in the `runtime-values.conf` format. A slot `@NAME@` in `index.html`, outside `<script>` and `<style>`, gets the value of `BAUKIT_WEB_NAME` at start, escaped for HTML. The chart's `web` component sets the variables from `web.runtime`.
 
 `sh scripts/image-smoke.sh` builds the image, runs it the way the chart does and checks the routes, the headers and two refused starts. It needs Docker.
 

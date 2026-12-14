@@ -203,6 +203,8 @@ pub enum Caller {
     Api,
     Worker,
     MigrationJob,
+    /// A process that the product's chart does not deploy, such as a backup job of the cluster.
+    OutsideChart,
 }
 
 impl Caller {
@@ -213,6 +215,7 @@ impl Caller {
             Self::Api => "api",
             Self::Worker => "worker",
             Self::MigrationJob => "migration-job",
+            Self::OutsideChart => "outside-chart",
         }
     }
 }

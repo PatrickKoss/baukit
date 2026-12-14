@@ -114,7 +114,9 @@ Like `deploy-values`, it follows `spec.chartRef` of a HelmRelease to its OCIRepo
 an overlay whose HelmRelease installs another chart than `baukit-app`. With `released_by = "external"`
 under `[gitops]`, an overlay without a HelmRelease passes.
 `model-traces` runs [`baukit models verify`](cli.md#baukit-models-verify). `images` starts the API image with
-the settings in `backend/image-smoke.env`, when that file exists.
+the settings in `backend/image-smoke.env`, when that file exists. A value with `redis://127.0.0.1:6379`
+starts a Redis beside it. `images` and `rust-tests` run the image that the `postgres` service of your
+`compose.yaml` names, so a product with database extensions changes the image there.
 
 ## Tune the gate
 
