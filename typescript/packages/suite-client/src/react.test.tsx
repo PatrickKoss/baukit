@@ -15,6 +15,7 @@ import {
   AUTHORIZE_QUERY,
   FakeSuiteServer,
   link,
+  memoryOAuthStorage,
   ORIGIN,
   preview,
   runtimeFixture,
@@ -34,6 +35,7 @@ async function settled(): Promise<void> {
 function renderPage<T>(useHook: (signedIn: boolean, restoring: boolean) => T, strict = false) {
   const server = new FakeSuiteServer();
   const navigate = vi.fn<(url: string) => void>();
+  const storage = memoryOAuthStorage();
   let subject: string | null = null;
   let runtime: SuiteRuntime;
   let restoring = false;
@@ -42,6 +44,7 @@ function renderPage<T>(useHook: (signedIn: boolean, restoring: boolean) => T, st
     runtime = runtimeFixture(server, {
       isCurrentIdentity: () => next !== null && subject === next,
       navigate,
+      storage,
     });
   }
   signInAs(null);
@@ -52,6 +55,7 @@ function renderPage<T>(useHook: (signedIn: boolean, restoring: boolean) => T, st
   return {
     server,
     navigate,
+    storage,
     signInAs,
     runtime: () => runtime,
     setRestoring: (value: boolean) => {
@@ -410,6 +414,41 @@ describe('useConnectedApps', () => {
     expect(result.current.links).toEqual([]);
     unmount();
     expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('frees the app when Back restores the page from the back/forward cache', async () => {
+    const { mount, navigate, signInAs, storage } = renderPage(() => useConnectedApps());
+    signInAs('a');
+    const { result } = mount();
+    await settled();
+    const pageShow = async (persisted: boolean) => {
+      act(() => {
+        globalThis.dispatchEvent(new PageTransitionEvent('pageshow', { persisted }));
+      });
+      await settled();
+    };
+    act(() => void result.current.connect('beta'));
+    await settled();
+    expect(navigate).toHaveBeenCalledTimes(1);
+
+    await pageShow(false);
+    expect(result.current).toMatchObject({ busyPeer: 'beta', notice: null });
+    expect(storage.current()).not.toBeNull();
+
+    await pageShow(true);
+    expect(result.current).toMatchObject({
+      busyPeer: null,
+      notice: { kind: 'cancelled', peerApp: 'beta' },
+      error: null,
+    });
+    expect(storage.current()).toBeNull();
+
+    act(() => void result.current.connect('beta'));
+    await settled();
+    expect(navigate).toHaveBeenCalledTimes(2);
+    expect(storage.current()).not.toBeNull();
+    await pageShow(true);
+    expect(result.current.busyPeer).toBeNull();
   });
 
   it('needs a provider', () => {

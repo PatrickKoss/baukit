@@ -46,6 +46,20 @@ describe('SuiteAuthorizeFlow', () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
+  it('follows the approval again for a user who came back, and never on a denial', async () => {
+    const { server, navigate, flowOf } = fixture();
+    const flow = flowOf(true);
+    flow.start();
+    await settle();
+    await flow.approve();
+    await flow.deny();
+    expect(navigate).toHaveBeenCalledTimes(1);
+    await flow.approve();
+    const approved = 'https://beta.example/approved';
+    expect(navigate.mock.calls).toEqual([[approved], [approved]]);
+    expect(server.requests.filter((request) => request.startsWith('POST'))).toHaveLength(1);
+  });
+
   it('switches the account with one sign-in when the sign-out remounts the page', async () => {
     let finishSignOut = (): void => undefined;
     const { signIn, flowOf } = fixture({

@@ -92,6 +92,8 @@ await run('beta', 'disconnected', (client) => client.disconnect(linkId));
 - `useSuiteRefreshOnResume(subscribe)` reloads when the user comes back to the app.
 - `useSuiteAuthorize({ query, restoring, signedIn, auth })` runs the consent page. `auth` has
   `signIn`, `signOut` and `displayName`. Reject from `signIn` when the sign-in fails.
+  Show a button that calls `approve` in the `redirect` state. A browser can restore this page
+  when the user presses Back, and the button then follows the same URL again.
 - `useSuiteLinked({ url, restoring, signedIn, auth, onConnectedApps })` completes the
   callback. On native, build `url` with `suiteLinkedUrl(runtime, params)`.
 

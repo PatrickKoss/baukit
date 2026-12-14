@@ -1,4 +1,8 @@
-import type { NativeAuthSessionRunner, OAuthSessionStorage } from '@baukit/integrations-client';
+import type {
+  NativeAuthSessionRunner,
+  OAuthSessionResult,
+  OAuthSessionStorage,
+} from '@baukit/integrations-client';
 import { SuiteClient, SuiteFlowError, type SuiteTransport } from './api.js';
 import { ConnectedApps } from './connected.js';
 import { SuiteConnectedAppsStore } from './connected-store.js';
@@ -63,6 +67,18 @@ function scheduleTimeout(callback: () => void, timeoutMs: number): () => void {
   };
 }
 
+/** Ends a redirect when Back restores this page, with its memory, from the back/forward cache. */
+function pageRestored(): Promise<OAuthSessionResult> {
+  return new Promise((resolve) => {
+    const onPageShow = (event: PageTransitionEvent): void => {
+      if (!event.persisted) return;
+      globalThis.removeEventListener('pageshow', onPageShow);
+      resolve({ type: 'cancelled' });
+    };
+    globalThis.addEventListener('pageshow', onPageShow);
+  });
+}
+
 /** Builds one runtime per account. A runtime is active until `deactivate` is called. */
 export function createSuiteRuntime(options: SuiteRuntimeOptions): SuiteRuntime {
   const { platform, origin, native, authorizeUrlPolicy } = options;
@@ -89,8 +105,9 @@ export function createSuiteRuntime(options: SuiteRuntimeOptions): SuiteRuntime {
       clock: { now: () => Date.now(), schedule: scheduleTimeout },
       redirect: {
         authorize: ({ authorizationUrl }) => {
+          const returned = pageRestored();
           navigate(authorizationUrl);
-          return new Promise<never>(() => undefined);
+          return returned;
         },
       },
       ...(native === undefined ? {} : { native }),

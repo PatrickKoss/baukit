@@ -78,9 +78,13 @@ export class SuiteAuthorizeFlow {
     };
   }
 
+  /** In the `redirect` state this follows the same URL again. */
   public readonly approve = (): Promise<void> => this.#submit(() => this.#machine.approve());
 
-  public readonly deny = (): Promise<void> => this.#submit(() => this.#machine.deny());
+  /** Does nothing in the `redirect` state, whose URL can carry an approval. */
+  public readonly deny = async (): Promise<void> => {
+    if (this.#machine.state.type !== 'redirect') await this.#submit(() => this.#machine.deny());
+  };
 
   /** Finishes also when the sign-out unmounts the page. */
   public readonly switchAccount = async (): Promise<void> => {

@@ -105,7 +105,9 @@ export interface SuiteSignInState {
 }
 
 export interface SuiteAuthorizeModel extends SuiteAuthorizeSnapshot {
+  /** In the `redirect` state this follows the same URL again, for a user who came back. */
   readonly approve: () => Promise<void>;
+  /** Does nothing in the `redirect` state. */
   readonly deny: () => Promise<void>;
   readonly switchAccount: () => Promise<void>;
   /** Starts the request over, with a new sign-in when there is no session. */
