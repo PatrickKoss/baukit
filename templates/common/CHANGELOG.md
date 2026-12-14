@@ -6,6 +6,7 @@
 {% endif %}{% if context.quality_strict %}- A `[[not_run]]` entry in `scripts/test-inventory.toml` takes `optional = true`. It then passes when your product has no such file or runs it in a step of its own. The entries for the stack specs, the fault specs and the Keycloak theme set it. Copy `scripts/test-inventory.py`, `scripts/test-inventory.test.py`, `scripts/test-inventory.toml` and `docs/quality-gate.md`.
 {% endif %}{% if context.mobile %}- `mobile/scripts/variant-environment.test.mjs` takes its values from `mobile/.env.example` and `VARIANT_PUBLIC_INPUTS`, and runs beside the folders that your app config reads. Copy it and drop your own version.
 {% endif %}{% if context.mobile %}- The screens of the mobile app share their styles through `mobile/src/screen-styles.ts`, so `ts-duplicates` finds no clone in template code. Nothing looks different. Copy the file with `mobile/app/(tabs)/index.tsx`{% if context.auth_enabled %}, `mobile/app/(tabs)/profile.tsx`, `mobile/app/(auth)/sign-in.tsx`{% endif %} and `mobile/src/settings/settings-screen.tsx`.
+{% endif %}{% if context.backend and context.auth_enabled %}- `scripts/test-keycloak-theme-patches.sh` deletes its temporary file and keeps the exit status of the failed test when `docker compose down` fails, and names the compose project it left. Copy the file.
 {% endif %}
 
 ## [0.47.1] - 2026-12-14

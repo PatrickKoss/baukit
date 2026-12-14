@@ -148,8 +148,13 @@ compose() {
 }
 
 remove_stack() {
-  compose down --volumes --remove-orphans
+  status=$?
+  if ! compose down --volumes --remove-orphans; then
+    echo "schemathesis-nightly: the compose project $project was not removed" >&2
+    [ "$status" -ne 0 ] || status=1
+  fi
   rm -f "$override"
+  exit "$status"
 }
 
 run() {
