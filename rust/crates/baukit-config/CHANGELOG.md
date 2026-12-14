@@ -4,6 +4,8 @@ All notable changes to `baukit-config` are documented here.
 
 ## [Unreleased]
 
+## [0.48.0] - 2026-12-14
+
 ### Fixed
 
 - `EnvironmentKeys::check` no longer fails at random for a configuration with a `HashMap` of two or more

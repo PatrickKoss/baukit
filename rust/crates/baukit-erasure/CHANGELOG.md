@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.48.0] - 2026-12-14
+
 - Fix: the 401 `profile_erased` sends `WWW-Authenticate: Bearer` with the error `invalid_token`, as every other 401 does.
 - `ProductErasure::further_subjects` names the other authentication subjects of an account, for example a linked login. `ErasureService::erase` locks them together with the erased subject, in one order for every erasure, and fences them in the same unit of work. The default names none. An erasure that wraps another one has to pass the call on. `CassetteErasure` does, and also deletes the cassettes of these subjects.
 - A statement that PostgreSQL cancels at its `statement_timeout` answers `500 internal` again. Since 0.47.1 it answered `503` for the whole service, so one slow query opened the outage banner.

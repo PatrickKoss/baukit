@@ -1824,20 +1824,20 @@ publish = false
 [workspace.dependencies]
 axum = "0.8.9"
 jiff = { version = "1.0.0", features = ["serde"] }
-baukit-core = "0.47.1"
-baukit-config = "0.47.1"
-baukit-egress = "0.47.1"
-baukit-flags = "0.47.1"
-baukit-http = "0.47.1"
-baukit-openapi = "0.47.1"
-baukit-ops = "0.47.1"
-baukit-ratelimit = "0.47.1"
-baukit-runtime = "0.47.1"
-baukit-sim = "0.47.1"
-baukit-sync = "0.47.1"
-baukit-telemetry = "0.47.1"
-baukit-test = "0.47.1"
-baukit-trace = "0.47.1"
+baukit-core = "0.48.0"
+baukit-config = "0.48.0"
+baukit-egress = "0.48.0"
+baukit-flags = "0.48.0"
+baukit-http = "0.48.0"
+baukit-openapi = "0.48.0"
+baukit-ops = "0.48.0"
+baukit-ratelimit = "0.48.0"
+baukit-runtime = "0.48.0"
+baukit-sim = "0.48.0"
+baukit-sync = "0.48.0"
+baukit-telemetry = "0.48.0"
+baukit-test = "0.48.0"
+baukit-trace = "0.48.0"
 url = "2.5.8"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -1954,13 +1954,13 @@ FROM ${RUNTIME_IMAGE} AS api
 WORKDIR /app
 COPY --from=builder /out/api /app/api
 COPY --from=builder /out/purge /app/purge
-LABEL dev.baukit.version="0.47.1"
+LABEL dev.baukit.version="0.48.0"
 ENTRYPOINT ["/app/api"]
 
 FROM ${RUNTIME_IMAGE} AS purge
 WORKDIR /app
 COPY --from=builder /out/purge /app/purge
-LABEL dev.baukit.version="0.47.1"
+LABEL dev.baukit.version="0.48.0"
 ENTRYPOINT ["/app/purge"]
 
 FROM ${RUNTIME_IMAGE} AS migrate
@@ -1969,7 +1969,7 @@ COPY --from=builder /out/migrate /app/migrate
 # Preserve the migrator's compile-time crate and migrations paths.
 COPY --from=builder /workspace/migrations /workspace/migrations
 COPY --from=builder /workspace/crates/snapshot-app-bin/Cargo.toml /workspace/crates/snapshot-app-bin/Cargo.toml
-LABEL dev.baukit.version="0.47.1"
+LABEL dev.baukit.version="0.48.0"
 ENTRYPOINT ["/app/migrate"]
 
 === 918 backend/clippy.toml
@@ -4271,7 +4271,7 @@ runbooks = "docs/runbooks"
 
 === 890 baukit.toml
 schema_version = 1
-template_version = "0.47.1"
+template_version = "0.48.0"
 
 [app]
 name = "snapshot-app"
@@ -4299,7 +4299,7 @@ runtime_binaries = [{ stage = "api", binary = "purge" }]
 
 [dependencies.baukit]
 source = "registry"
-version = "0.47.1"
+version = "0.48.0"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -4407,7 +4407,7 @@ spec:
   timeout: 2m
   url: https://github.com/PatrickKoss/baukit.git
   ref:
-    tag: v0.47.1
+    tag: v0.48.0
   ignore: |
     /*
     !/deploy/chart/baukit-app/
@@ -4928,11 +4928,11 @@ needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, wit
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.47.1/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.47.1/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
-- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.47.1/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
-- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.47.1/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.47.1/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.48.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.48.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
+- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.48.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
+- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.48.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.48.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1079 docs/adr/0001-backend-boundaries.md
 # ADR 0001: Enforce hexagonal backend boundaries with Cargo crates
@@ -5270,7 +5270,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.47.1 --depth 1 \
+git clone --branch v0.48.0 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -5781,7 +5781,7 @@ if __name__ == "__main__":
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-version=v0.47.1
+version=v0.48.0
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/baukit
 
 require_commit() {

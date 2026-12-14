@@ -1,6 +1,6 @@
 {
   "name": "@baukit/localization-core",
-  "version": "0.47.1",
+  "version": "0.48.0",
   "description": "Dependency-free locale resolution, catalog key comparison, stable-code localization, and explicit-locale Intl formatter factories.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -48,7 +48,7 @@
     "mutate": "../../tools/mutation/node_modules/.bin/stryker run ../../stryker.config.json"
   },
   "devDependencies": {
-    "@baukit/type-guards": "^0.47.1",
+    "@baukit/type-guards": "^0.48.0",
     "@types/node": "26.6.4",
     "fast-check": "catalog:",
     "typescript": "6.0.3",

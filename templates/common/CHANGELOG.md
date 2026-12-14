@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.48.0] - 2026-12-14
+
 {% if context.web %}- With `BAUKIT_WEB_POPUP_SIGN_IN=true`, `/sign-in-popup.html` sends no opener policy, so a sign-in popup can start on that page of your app. Copy `web/nginx/default.conf` and `web/scripts/image-smoke.sh`, and drop a location of your own for that page.
 {% endif %}{% if context.web %}- `make ui-explore` prints the last answer of the preview server when it does not start in 30 seconds, or says that the server ended. Copy `web/scripts/ui-explore.mjs`.
 {% endif %}{% if context.backend %}- nextest ends a backend test after 15 minutes and reports it as a timeout. Before, a test that hung held the gate forever. The slowest test measured in a full gate took 78 seconds, and an image pull on a cold host may take 10 minutes. Copy `[profile.default]` from `backend/.config/nextest.toml`.

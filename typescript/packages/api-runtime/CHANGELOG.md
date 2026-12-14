@@ -2,8 +2,20 @@
 
 ## [Unreleased]
 
+## 0.48.0
+
 - Breaking: a `429` or `503` with a `Retry-After` longer than `maxRetryAfterMs` (30 s by default) is not retried. The call fails at once, and the cooldown holds the route for the whole time the server named. Before, the client cut the time to `maxRetryAfterMs` and asked again too early.
 - Breaking: `maxCooldownMs` caps only the cooldown after network failures. The new `maxRetryAfterHoldMs` in `CooldownOptions`, one hour by default, caps the hold of a `Retry-After`.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.48.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.48.0
+  - @baukit/type-guards@0.48.0
 
 ## 0.47.1
 
