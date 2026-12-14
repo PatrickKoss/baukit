@@ -155,6 +155,17 @@ describe('useConnectedApps', () => {
     await settled();
   });
 
+  it('clears the result also under the fake timers of a product test', async () => {
+    const { store } = runtimeFixture(new FakeSuiteServer());
+    await store.run('beta', 'tested', () => Promise.resolve());
+    const leave = store.showResult();
+    vi.useFakeTimers({ toFake: ['queueMicrotask'] });
+    leave();
+    await Promise.resolve();
+    vi.useRealTimers();
+    expect(store.getSnapshot().notice).toBeNull();
+  });
+
   it('does not show the last result again on a return to the screen', async () => {
     const { mount, server, signInAs } = renderPage(() => useConnectedApps());
     signInAs('a');

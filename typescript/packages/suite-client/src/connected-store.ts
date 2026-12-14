@@ -191,7 +191,7 @@ export class SuiteConnectedAppsStore {
     this.#screens += 1;
     return () => {
       this.#screens -= 1;
-      queueMicrotask(() => {
+      void Promise.resolve().then(() => {
         if (this.#screens === 0) this.#publish({ notice: null, actionFailure: null });
       });
     };
