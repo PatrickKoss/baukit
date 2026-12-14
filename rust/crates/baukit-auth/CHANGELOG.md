@@ -4,14 +4,13 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-14
+
 - Fix: lost refresh responses in a row no longer end the session. Until a newer cookie is used, the old one keeps working for 5 minutes after it was replaced. Before, the second recovery revoked the family as reuse. A copied old cookie can refresh for as long, where its second use more than 10 seconds later used to revoke the family.
 - A logout with an old cookie ends the session under the same rule, also after several lost responses.
 - Fix: a recovered cookie that reaches the browser late still works, unless a newer cookie was used.
 - Fix: the browser session revokes refresh tokens through the internal issuer URL when the IdP's `revocation_endpoint` lies under the public issuer. Before, the call went to the public address, which egress rules may refuse. An endpoint on another host and the `end_session_endpoint` stay as discovered.
 - The log line of a failed refresh token revocation names the cause. Before, it said only that the IdP is unavailable.
-
-## [0.46.0] - 2026-12-14
-
 - Fix: a logout ends the session when the response of the last refresh got lost. Before, a logout more than 10 seconds after that refresh answered `204` and left the session and its IdP token valid until the idle expiry. It works for 5 minutes after the refresh, like the recovery of a lost refresh.
 - `SessionTrace` writes `Logout` and `SignIn` lines, and `models/BffSessionFamily` checks logout, a second sign-in and the purge.
 - `purges` lists the purges of `api_tokens` and, with `browser-session`, of `baukit_auth_browser_sessions` for the maintenance run.
