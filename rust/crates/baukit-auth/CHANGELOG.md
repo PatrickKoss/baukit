@@ -4,6 +4,8 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+- Behavior change: a logout with a replaced session cookie revokes the whole session and its refresh token at the IdP. It still answers `204` and clears the cookie. Before, it ended nothing once a newer cookie was used or 5 minutes had passed, so a user whose session was taken over could not end it. A refresh with the same old cookie already ended the session.
+
 ## [0.46.0] - 2026-12-14
 
 - Fix: lost refresh responses in a row no longer end the session. Until a newer cookie is used, the old one keeps working for 5 minutes after it was replaced. Before, the second recovery revoked the family as reuse. A copied old cookie can refresh for as long, where its second use more than 10 seconds later used to revoke the family.

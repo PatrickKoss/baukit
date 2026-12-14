@@ -454,10 +454,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
                     .await;
             }
         }
-        let head = transaction.family_head(row.family_id).await?;
-        let refresh_token = self.token_to_revoke(head.as_ref()).await;
-        transaction.revoke_family(row.family_id, now).await?;
-        transaction.commit().await?;
+        let refresh_token = self.revoke_reused(transaction, row, now).await?;
         self.trace
             .revoked(
                 turn,
@@ -468,9 +465,24 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
                 },
             )
             .await;
-        tracing::warn!(family_id = %row.family_id, "rotated browser session reused; family revoked");
         self.revoke_at_idp(refresh_token).await;
         Err(SessionError::SessionExpired)
+    }
+
+    /// Revokes the family of a replaced cookie that came back, and returns the token that the IdP
+    /// still has to revoke.
+    async fn revoke_reused(
+        &self,
+        mut transaction: S::Transaction,
+        row: &SessionRow,
+        now: Timestamp,
+    ) -> Result<Option<Zeroizing<String>>, SessionError> {
+        let head = transaction.family_head(row.family_id).await?;
+        let refresh_token = self.token_to_revoke(head.as_ref()).await;
+        transaction.revoke_family(row.family_id, now).await?;
+        transaction.commit().await?;
+        tracing::warn!(family_id = %row.family_id, "rotated browser session reused; family revoked");
+        Ok(refresh_token)
     }
 
     /// Serves the head's access token without a cookie, as another tab may hold the head's.
@@ -533,9 +545,8 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         Ok(issued)
     }
 
-    /// Deletes the presented session's family and returns the end-session URL.
-    /// A replaced cookie ends nothing, unless no newer cookie was used and so
-    /// none may have reached the browser.
+    /// Ends the presented session's family and returns the end-session URL. A cookie that a
+    /// refresh would treat as reuse revokes the family too, without a URL.
     pub(crate) async fn logout(
         &self,
         credential: Option<&SessionCredential>,
@@ -550,13 +561,16 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
             Err(SessionError::SessionExpired) => return Ok(None),
             Err(error) => return Err(error),
         };
-        let left = match self.presented(&mut transaction, &row).await? {
+        let now = self.clock.now();
+        let left = match presented(&mut transaction, &row, now).await? {
             Presented::Current => Left::Logout,
             Presented::BeforeUnusedHead => Left::LogoutAfterLostResponse,
             Presented::Replaced { lapsed } => {
+                let refresh_token = self.revoke_reused(transaction, &row, now).await?;
                 self.trace
-                    .left(&turn, row.family_id, row.id, Left::StaleLogout { lapsed })
+                    .left(&turn, row.family_id, row.id, Left::ReusedLogout { lapsed })
                     .await;
+                self.revoke_at_idp(refresh_token).await;
                 return Ok(None);
             }
         };
@@ -580,27 +594,6 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         Ok(self
             .idp
             .end_session_url(id_token.as_ref().map(|token| token.as_str())))
-    }
-
-    async fn presented(
-        &self,
-        transaction: &mut S::Transaction,
-        row: &SessionRow,
-    ) -> Result<Presented, SessionError> {
-        let Some(successor) = row.rotated_to else {
-            return Ok(Presented::Current);
-        };
-        let now = self.clock.now();
-        let Some(unused) = unused_head(transaction, successor).await? else {
-            return Ok(Presented::Replaced { lapsed: false });
-        };
-        Ok(if unused.grace(now).is_some() {
-            Presented::Current
-        } else if unused.may_recover(now) {
-            Presented::BeforeUnusedHead
-        } else {
-            Presented::Replaced { lapsed: true }
-        })
     }
 
     /// Opens the refresh token of a family that is about to end. Its row goes first, and its data
@@ -718,6 +711,26 @@ async fn locked_match(
         return Err(SessionError::SessionExpired);
     }
     Ok(row)
+}
+
+async fn presented(
+    transaction: &mut impl SessionTransaction,
+    row: &SessionRow,
+    now: Timestamp,
+) -> Result<Presented, sqlx::Error> {
+    let Some(successor) = row.rotated_to else {
+        return Ok(Presented::Current);
+    };
+    let Some(unused) = unused_head(transaction, successor).await? else {
+        return Ok(Presented::Replaced { lapsed: false });
+    };
+    Ok(if unused.grace(now).is_some() {
+        Presented::Current
+    } else if unused.may_recover(now) {
+        Presented::BeforeUnusedHead
+    } else {
+        Presented::Replaced { lapsed: true }
+    })
 }
 
 /// Follows the chain from the presented row's `successor` to the head. `None` once a cookie on the

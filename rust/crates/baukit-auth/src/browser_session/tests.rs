@@ -427,7 +427,7 @@ fn http_options(origins: &[&str]) -> Result<HttpOptions, TestError> {
 }
 
 pub(super) struct Harness {
-    app: Router,
+    pub(super) app: Router,
     store: Arc<MemoryStore>,
     idp: Arc<FakeIdp>,
     pub(super) clock: Arc<FakeClock>,
@@ -471,7 +471,7 @@ pub(super) async fn harness(idp: FakeIdp) -> Result<Harness, TestError> {
     .await
 }
 
-fn request(
+pub(super) fn request(
     path: &str,
     cookie: Option<&str>,
     body: Option<&Value>,
@@ -521,7 +521,7 @@ async fn json(response: Response) -> Result<Value, TestError> {
     Ok(serde_json::from_slice(&bytes)?)
 }
 
-async fn send(app: &Router, request: Request<Body>) -> Result<Response, TestError> {
+pub(super) async fn send(app: &Router, request: Request<Body>) -> Result<Response, TestError> {
     Ok(app.clone().oneshot(request).await?)
 }
 

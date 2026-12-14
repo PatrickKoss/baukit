@@ -5,7 +5,9 @@ use baukit_telemetry::testing::TraceCapture;
 use jiff::SignedDuration;
 use tracing::Instrument as _;
 
-use super::tests::{FakeIdp, TestResult, harness, refreshed, rotated_cookie, signed_in};
+use super::tests::{
+    FakeIdp, TestResult, harness, refreshed, request, rotated_cookie, send, signed_in,
+};
 
 fn event(model: &str, node: &str, name: &str, otel: &[(&str, &str)]) -> Vec<(String, String)> {
     let mut attributes = vec![
@@ -99,5 +101,31 @@ async fn a_lost_rotation_recovers_the_unused_head() -> TestResult {
         family("refresh", "CommitStore", &[]),
     ];
     assert_eq!(capture.protocol_events(), expected);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_logout_with_a_replaced_cookie_exports_the_revocation() -> TestResult {
+    let capture = TraceCapture::install();
+    let harness = harness(FakeIdp::default()).await?;
+    async {
+        let first = signed_in(&harness).await?;
+        let second = rotated_cookie(&harness, &first).await?;
+        rotated_cookie(&harness, &second).await?;
+        send(&harness.app, request("logout", Some(&first), None)?).await?;
+        TestResult::Ok(())
+    }
+    .instrument(tracing::info_span!("browser"))
+    .await?;
+
+    let events = capture.protocol_events();
+    assert_eq!(
+        events.last(),
+        Some(&family(
+            "browser",
+            "Logout",
+            &[("gone", "false"), ("revoked", "true")]
+        ))
+    );
     Ok(())
 }

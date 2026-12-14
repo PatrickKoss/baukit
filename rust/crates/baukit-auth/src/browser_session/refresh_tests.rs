@@ -88,18 +88,18 @@ async fn exchange_ends_the_previous_cookie_family() -> TestResult {
 }
 
 #[tokio::test]
-async fn logout_with_a_stale_rotated_cookie_keeps_the_live_family() -> TestResult {
+async fn logout_with_a_replaced_cookie_revokes_the_live_family() -> TestResult {
     let harness = harness(FakeIdp::default()).await?;
     let first = signed_in(&harness).await?;
     let second = rotated_cookie(&harness, &first).await?;
     let third = rotated_cookie(&harness, &second).await?;
-    harness.clock.advance(SignedDuration::from_secs(11));
-    let response = send(&harness.app, request("logout", Some(&first), None)?).await?;
-    assert_eq!(response.status(), StatusCode::NO_CONTENT);
-    assert_eq!(harness.store.snapshot().await.len(), 3);
-    assert!(harness.idp.revoked().is_empty());
-    assert_eq!(refreshed(&harness, &third).await?.status, StatusCode::OK);
-
+    harness.clock.advance(PAST_GRACE);
+    harness.assert_reused_logout(&first).await?;
+    assert_eq!(harness.idp.revoked(), ["refresh-2"]);
+    assert_eq!(
+        refreshed(&harness, &third).await?.status,
+        StatusCode::UNAUTHORIZED
+    );
     Ok(())
 }
 
@@ -121,15 +121,17 @@ async fn logout_after_a_lost_refresh_response_ends_the_family() -> TestResult {
 }
 
 #[tokio::test]
-async fn logout_past_the_lost_response_cap_keeps_the_family() -> TestResult {
+async fn logout_past_the_lost_response_cap_revokes_the_family() -> TestResult {
     let harness = harness(FakeIdp::default()).await?;
     let first = signed_in(&harness).await?;
     let second = rotated_cookie(&harness, &first).await?;
     harness.clock.advance(SignedDuration::from_secs(301));
-    let response = send(&harness.app, request("logout", Some(&first), None)?).await?;
-    assert_eq!(response.status(), StatusCode::NO_CONTENT);
-    assert!(harness.idp.revoked().is_empty());
-    assert_eq!(refreshed(&harness, &second).await?.status, StatusCode::OK);
+    harness.assert_reused_logout(&first).await?;
+    assert_eq!(harness.idp.revoked(), ["refresh-1"]);
+    assert_eq!(
+        refreshed(&harness, &second).await?.status,
+        StatusCode::UNAUTHORIZED
+    );
     Ok(())
 }
 
@@ -192,6 +194,16 @@ impl Harness {
         let rows = self.store.snapshot().await;
         assert!(rows.values().all(|row| row.revoked_at.is_some()));
         assert_eq!(self.idp.revoked().len(), 1);
+    }
+
+    /// Logs out with a replaced cookie: the caller learns nothing, and the family is revoked.
+    async fn assert_reused_logout(&self, cookie: &str) -> TestResult {
+        let response = send(&self.app, request("logout", Some(cookie), None)?).await?;
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        let cleared = set_cookie(&response).ok_or("logout cleared no cookie")?;
+        assert!(cleared.contains("Max-Age=0"), "{cleared}");
+        self.assert_family_revoked().await;
+        Ok(())
     }
 }
 
@@ -352,16 +364,72 @@ async fn logout_after_two_lost_refresh_responses_ends_the_family() -> TestResult
 }
 
 #[tokio::test]
-async fn logout_with_an_old_cookie_keeps_a_family_whose_later_cookie_was_used() -> TestResult {
+async fn logout_ends_a_session_that_a_copied_cookie_took_over() -> TestResult {
+    let harness = harness(FakeIdp::default()).await?;
+    let victim = signed_in(&harness).await?;
+    let thief = rotated_cookie(&harness, &victim).await?;
+    let thief = harness.reissued(&thief).await?;
+    harness.clock.advance(PAST_GRACE);
+    harness.assert_reused_logout(&victim).await?;
+    assert_eq!(
+        refreshed(&harness, &thief).await?.status,
+        StatusCode::UNAUTHORIZED
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_logout_during_a_refresh_in_another_tab_ends_the_session() -> TestResult {
+    for later_refreshes in 0..3 {
+        let harness = harness(FakeIdp {
+            refresh_delay: Some(Duration::from_millis(20)),
+            ..FakeIdp::default()
+        })
+        .await?;
+        let shared = signed_in(&harness).await?;
+        let refresh = async {
+            let mut cookie = rotated_cookie(&harness, &shared).await?;
+            for _ in 0..later_refreshes {
+                cookie = rotated_cookie(&harness, &cookie).await?;
+            }
+            Ok::<_, TestError>(cookie)
+        };
+        let logout = async {
+            while harness.idp.refresh_count() <= later_refreshes {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            send(&harness.app, request("logout", Some(&shared), None)?).await
+        };
+        let (other_tab, logout) = tokio::join!(refresh, logout);
+        assert!(logout?.status().is_success());
+        assert_eq!(
+            refreshed(&harness, &other_tab?).await?.status,
+            StatusCode::UNAUTHORIZED,
+            "{later_refreshes} later refreshes"
+        );
+        assert_eq!(harness.idp.revoked().len(), 1);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_late_logout_of_the_previous_session_keeps_the_new_one() -> TestResult {
     let harness = harness(FakeIdp::default()).await?;
     let first = signed_in(&harness).await?;
     let second = rotated_cookie(&harness, &first).await?;
-    harness.reissued(&first).await?;
-    let head = harness.reissued(&second).await?;
-    let response = send(&harness.app, request("logout", Some(&first), None)?).await?;
-    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let signed_in_again = send(
+        &harness.app,
+        request("exchange", Some(&second), Some(&exchange_body()))?,
+    )
+    .await?;
+    let mut current = cookie_pair(&set_cookie(&signed_in_again).ok_or("exchange set no cookie")?)?;
+    for late in [&first, &second] {
+        harness.clock.advance(PAST_GRACE);
+        let response = send(&harness.app, request("logout", Some(late), None)?).await?;
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        current = rotated_cookie(&harness, &current).await?;
+    }
     assert!(harness.idp.revoked().is_empty());
-    assert_eq!(refreshed(&harness, &head).await?.status, StatusCode::OK);
     Ok(())
 }
 

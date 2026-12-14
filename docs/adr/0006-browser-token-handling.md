@@ -43,8 +43,9 @@ The product backend is a narrow backend-for-frontend for token issuance only. AP
   of the family got an access token. Inside the newest row's 10-second `GRACE_WINDOW` it gets that row's
   grace access token and no new cookie. After it, the old secret rotates the newest row, for up to
   5 minutes after its own replacement (`LOST_RESPONSE_CAP`). This recovers responses lost after commit,
-  also several in a row. Any other reuse revokes the family and the IdP refresh token. Logout follows the
-  same rule: a rotated secret that could not refresh ends nothing.
+  also several in a row. Any other reuse revokes the family and the IdP refresh token. A
+  logout with any secret of the family ends it, here and at the IdP. When the secret is a reuse, the
+  answer is 204 without an end-session URL.
 - `exchange` and `refresh` pass two buckets behind the `BrowserSessionRateLimiter` port. They are
   `auth-session-ip` with 30 per minute and burst 10, and `auth-session-id` with 12 per minute and
   burst 4. Logout uses the IP bucket only. `StoreBrowserSessionRateLimiter` in `baukit-ratelimit`
@@ -111,3 +112,6 @@ API must share a registrable domain. A reload costs one refresh round trip.
 - 2026-12-13: logout also ends a family whose last refresh response was lost.
 - 2026-12-14: a replaced cookie recovers any number of lost responses in a row, until a newer cookie is
   used or 5 minutes after its replacement.
+- 2026-12-14: a logout with a reused secret revokes the family. Since `fc8e89c7` it ended nothing, to keep a
+  copied old cookie from signing the user out. A refresh with the same copy already did that, and a user
+  whose session was taken over could not end it.

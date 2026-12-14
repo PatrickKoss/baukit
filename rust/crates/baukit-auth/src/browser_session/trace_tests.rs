@@ -489,12 +489,12 @@ async fn bff_session_end_trace_matches_the_model() -> TestResult {
     browser.head = cookie_pair(&used.set_cookie.ok_or("the second refresh rotates")?)?;
     browser.inner.clock.advance(SignedDuration::from_secs(30));
     browser.logout(&browser.predecessor).await?;
-    browser.assert_families(1, StatusCode::OK).await?;
+    browser.assert_families(0, StatusCode::UNAUTHORIZED).await?;
 
     let browser = EndingBrowser::start(6).await?;
     browser.inner.clock.advance(SignedDuration::from_mins(6));
     browser.logout(&browser.predecessor).await?;
-    browser.assert_families(1, StatusCode::OK).await
+    browser.assert_families(0, StatusCode::UNAUTHORIZED).await
 }
 
 /// A browser whose family rotated once.

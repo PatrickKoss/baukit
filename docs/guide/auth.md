@@ -104,9 +104,8 @@ The routes live under `/auth/session`:
   presented more than 10 seconds later revokes the whole session family once a newer cookie was used.
   Until then the responses may have been lost, so for 5 minutes the old cookie still refreshes.
 - `POST /auth/session/logout` revokes the refresh token at the IdP and returns its end-session URL
-  when it has one. A rotated cookie past its grace window ends nothing, so a stolen old cookie cannot
-  sign the user out. The exception is the same as for a refresh: while no newer cookie was used, the
-  old one still ends the session for 5 minutes.
+  when it has one. Every cookie of the session ends it, also one that a newer cookie replaced. If that
+  old cookie could not refresh any more, the answer is `204` without the URL.
 
 Every route requires the `X-Baukit-Session: 1` header and an `Origin` from the CORS allowlist.
 
