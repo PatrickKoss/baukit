@@ -4,6 +4,8 @@ All notable changes to `baukit-test` are documented here.
 
 ## [Unreleased]
 
+- `AuthNegativeCase::sessions_only` also sends an OAuth access token with `client_id` and `scope`, which a verifier for session tokens such as `ClerkVerifier` must refuse. It is off by default, because OIDC and WorkOS access tokens may carry a `client_id`.
+
 ## [0.46.0] - 2026-12-14
 
 - `PostgresAppRole::with_migration_grants_only` leaves out the fixture's grants on every table, so a test fails when a migration forgets a grant of the runtime role.

@@ -105,11 +105,17 @@ pub(super) fn validate_token_profile(
         TokenProfile::Clerk {
             authorized_parties,
             allow_missing_azp,
-        } => validate_clerk_authorized_party(
-            claims.extra.get("azp"),
-            authorized_parties,
-            *allow_missing_azp,
-        ),
+        } => {
+            validate_clerk_authorized_party(
+                claims.extra.get("azp"),
+                authorized_parties,
+                *allow_missing_azp,
+            )?;
+            if claims.extra.contains_key("client_id") {
+                return Err(VerificationError::WrongTokenType);
+            }
+            Ok(())
+        }
         TokenProfile::ClientBound { client_id } => {
             validate_client_id(claims.extra.get("client_id"), Some(client_id.as_str()))
         }

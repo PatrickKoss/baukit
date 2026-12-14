@@ -4,6 +4,12 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+### Security
+
+- `ClerkVerifier` refuses every token with a `client_id` claim with `WrongTokenType`, with or without `azp`. Before, a Clerk OAuth access token without `azp` counted as a full session when `allow_missing_authorized_party()` was set, whatever its `scope`. A product that sends OAuth access tokens to its API verifies them with `ClerkOAuthVerifier` or `ClerkMcpVerifier`. A product whose Clerk session token template adds a `client_id` claim must rename that claim.
+
+### Changed
+
 - Behavior change: a logout with a replaced session cookie revokes the whole session and its refresh token at the IdP. It still answers `204` and clears the cookie. Before, it ended nothing once a newer cookie was used or 5 minutes had passed, so a user whose session was taken over could not end it. A refresh with the same old cookie already ended the session.
 - Fix: a refresh keeps the session while the new ID token cannot be verified, because the key set is unreachable or does not list the signing key yet. It stores the new refresh token, keeps the previous ID token for the end-session URL and logs a warning. Before, the new refresh token got lost and the next refresh ended the session. An ID token with a bad signature or another subject still fails.
 - Fix: when the IdP refuses the refresh token while an old cookie recovers a lost response, the backend revokes the session, clears the cookie and answers `401 session_expired`, as any other refused refresh does. Before, it answered `400` and kept the dead session.
