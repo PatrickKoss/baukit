@@ -1,6 +1,6 @@
 //! The receipts, states and errors every erasure store shares, and the product callback.
 
-use std::{future::Future, pin::Pin};
+use std::{future::Future, pin::Pin, time::Duration};
 
 use axum::{
     http::StatusCode,
@@ -9,6 +9,7 @@ use axum::{
 use baukit_audit::AuditError;
 use baukit_credential_vault::managed::ManagedKeyError;
 use baukit_http::ApiError;
+use baukit_jobs::{StoreError, database_error_without_values};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -112,9 +113,54 @@ impl ErasureError {
             Self::OperationFailed => "operation_failed",
         }
     }
+
+    /// The database error behind this failure when it means that PostgreSQL cannot serve any
+    /// request right now. A refused statement of one product is not one.
+    fn outage(&self) -> Option<&sqlx::Error> {
+        let error = match self {
+            Self::Database(error) | Self::Jobs(StoreError::Database(error)) => error,
+            Self::HashKeys(ManagedKeyError::Storage(source))
+            | Self::Audit(AuditError::Store(source)) => source.downcast_ref()?,
+            _ => return None,
+        };
+        is_outage(error).then_some(error)
+    }
+}
+
+/// Retry hint for a 503 while PostgreSQL or its pool cannot serve the request.
+const DATABASE_RETRY_AFTER: Duration = Duration::from_secs(5);
+
+/// SQLSTATE classes of a server that refuses every statement: connection exceptions, insufficient
+/// resources and operator intervention.
+const OUTAGE_CLASSES: [&str; 3] = ["08", "53", "57"];
+/// `read_only_sql_transaction`, the answer of a former primary after a failover.
+const READ_ONLY: &str = "25006";
+
+fn is_outage(error: &sqlx::Error) -> bool {
+    match error {
+        sqlx::Error::Io(_)
+        | sqlx::Error::Tls(_)
+        | sqlx::Error::PoolTimedOut
+        | sqlx::Error::PoolClosed
+        | sqlx::Error::WorkerCrashed => true,
+        sqlx::Error::Database(error) => error.code().is_some_and(|code| {
+            code == READ_ONLY || OUTAGE_CLASSES.iter().any(|class| code.starts_with(class))
+        }),
+        _ => false,
+    }
 }
 impl IntoResponse for ErasureError {
     fn into_response(self) -> Response {
+        if let Some(error) = self.outage() {
+            tracing::error!(
+                class = self.class(),
+                error = database_error_without_values(error),
+                "erasure store unavailable"
+            );
+            return ApiError::unavailable(DATABASE_RETRY_AFTER)
+                .service_wide()
+                .into_response();
+        }
         match self {
             Self::InvalidKey => ApiError::new(
                 StatusCode::BAD_REQUEST,

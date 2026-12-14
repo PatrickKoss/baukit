@@ -14,7 +14,7 @@ use axum::{
     routing::post,
 };
 use baukit_audit::{AuditAction, AuditEvents, LoginMethod, NoAuditEvents, Outcome};
-use baukit_credential_vault::managed::{ManagedKeys, PostgresKeyRingStore};
+use baukit_credential_vault::managed::{ManagedKeyError, ManagedKeys, PostgresKeyRingStore};
 use baukit_http::{ApiError, RetryClass};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -38,6 +38,9 @@ pub const BROWSER_SESSION_PATH_PREFIX: &str = "/auth/session";
 /// `Retry-After` for an IdP outage that carries no hint of its own, matching the API's
 /// identity-unavailable answer.
 const IDP_UNAVAILABLE_RETRY_AFTER: Duration = Duration::from_secs(5);
+
+/// `Retry-After` while PostgreSQL or its pool cannot serve a session route.
+const STORE_RETRY_AFTER: Duration = Duration::from_secs(5);
 
 /// `Retry-After` for a refresh that found every turn taken.
 const REFRESH_LIMIT_RETRY_AFTER: Duration = Duration::from_secs(1);
@@ -539,10 +542,16 @@ impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Cloc
                     "The identity provider returned an invalid response.",
                 )
             }
-            SessionError::Store(_)
-            | SessionError::Crypto(_)
-            | SessionError::Keys(_)
-            | SessionError::Interrupted => ApiError::internal(error).into_response(),
+            SessionError::Store(_) | SessionError::Keys(ManagedKeyError::Storage(_)) => {
+                tracing::error!(
+                    error = &error as &dyn std::error::Error,
+                    "browser session store unavailable"
+                );
+                ApiError::unavailable(STORE_RETRY_AFTER).into_response()
+            }
+            SessionError::Crypto(_) | SessionError::Keys(_) | SessionError::Interrupted => {
+                ApiError::internal(error).into_response()
+            }
         }
     }
 }

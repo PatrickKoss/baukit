@@ -4,6 +4,8 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+- The browser-session routes answer `503 unavailable` with `Retry-After: 5` instead of `500 internal` when PostgreSQL cannot serve them. The cookie and the session stay.
+
 ## [0.47.0] - 2026-12-14
 
 ### Security

@@ -39,6 +39,8 @@ holds it. When the code changes, the code wins and this page is wrong; fix the p
 | Suite service unavailable | `503`, `Retry-After: 300` | route | `baukit-suite/src/domain/mod.rs` `SUITE_UNAVAILABLE_RETRY_SECONDS` |
 | Failed-job requeue store error on the ops port | `503`, `Retry-After: 5` | route | `baukit-ops/src/jobs_admin.rs` `STORE_RETRY_AFTER` |
 | Key rotation request store error on the ops port | `503`, `Retry-After: 5` | route | `baukit-ops/src/keys_admin.rs` `STORE_RETRY_AFTER` |
+| Check for an erased profile before every signed-in route: database or pool cannot serve | `503`, `Retry-After: 5` | service | `baukit-erasure/src/model.rs` `DATABASE_RETRY_AFTER` |
+| Browser-session route: database or pool cannot serve | `503`, `Retry-After: 5`; session kept | route | `baukit-auth/src/browser_session/router.rs` `STORE_RETRY_AFTER` |
 | Generated API: database or pool cannot serve | `503`, `Retry-After: 5` | service | `templates/backend/backend/crates/__app__-api/src/lib.rs` `REPOSITORY_RETRY_AFTER` |
 
 "Holds" says what a client holds back until `Retry-After` has passed. A `service` answer also sends

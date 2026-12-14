@@ -45,7 +45,8 @@ platform operators.
     limit with `BrowserSessionConfig::with_max_concurrent_refreshes`.
 11. Add `.service_wide()` to the `ApiError::unavailable` of your database error, and copy the check in
     `postgres_outage.rs`. A `503` without it holds back only the route that answered, so a database outage would
-    no longer open the outage banner. Do not add it to a `503` of one feature. See
+    no longer open the outage banner. Do not add it to a `503` of one feature. With sign-in, go to 0.47.1:
+    the check for an erased profile in 0.47.0 answers `500` in a database outage. See
     [who returns 503](../platform/resilience-contract.md#who-returns-503).
 12. Run the OpenAPI drift test. It fails on a path parameter that its path does not contain. utoipa documents
     the fields of an `IntoParams` struct that way when the handler takes them through `ApiQuery`. Add
