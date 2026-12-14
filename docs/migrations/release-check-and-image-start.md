@@ -16,7 +16,10 @@ This guide is for products with a backend. It covers three changes of the genera
   changed since the base.
 
 The gate also gives Playwright at most 8 workers. Set `E2E_WORKERS` under `[gate.worker-caps]` in
-`baukit.toml` for another number.
+`baukit.toml` for another number. A browser step of your own that passes the gate's whole share gets past the
+cap. Search `scripts/quality-gate.local.sh` for `E2E_WORKERS=` and `--workers=`, and use
+`${E2E_WORKERS:-$workers}` there. With 13 and more workers, browser tests of a product ran into their 30-second
+limit.
 
 ## What to do
 

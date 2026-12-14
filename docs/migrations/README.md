@@ -222,7 +222,9 @@ to the platform of the same release, so either can go first.
 27. List the steps that are empty on purpose under `[quality.allow_empty]`, and report a count from your own
     steps. A step that checked nothing fails. See [gate-step-counts.md](gate-step-counts.md).
 28. Run the new step `test-inventory`, which fails on a test file that no step runs. See
-    [test-inventory.md](test-inventory.md).
+    [test-inventory.md](test-inventory.md). Let browser steps in `scripts/quality-gate.local.sh` take
+    `E2E_WORKERS` from the gate, which caps it at 8. See
+    [release-check-and-image-start.md](release-check-and-image-start.md).
 29. The new step `model-traces` checks traces of the code against the models. A product with a trace spec under
     `models/` declares its paired tests in `models/verify.toml`. See
     [model-traces-step.md](model-traces-step.md).
