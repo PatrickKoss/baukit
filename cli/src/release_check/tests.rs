@@ -142,6 +142,7 @@ impl Case {
                 baukit_root: Some(root.join("baukit")),
                 overlay: self.only.map(str::to_owned),
                 moment: self.moment,
+                registry_addresses: Vec::new(),
             },
             &Renders {
                 overlay: self.overlay,

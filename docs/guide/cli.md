@@ -432,6 +432,7 @@ forms. The [quality gates guide](quality-gates.md) shows where the gate runs the
 
 ```sh
 baukit release check [--root DIR] [--baukit-root DIR] [--overlay NAME] [--between-releases]
+                     [--registry-address HOST=ADDRESS]...
 ```
 
 It renders the overlays under `deploy/gitops/`, or only the one `--overlay` names, and looks up every
@@ -451,6 +452,13 @@ from an older Dockerfile. Generate the file again and release.
 cannot reach skips the check and prints that it did. A missing pin and an image that is older than the
 chart are printed too, because a Baukit upgrade changes the chart version before the next release
 builds the images. A digest that the registry does not have still fails.
+
+`--registry-address registry.example.com=registry.example.com:8443` looks up the images of
+`registry.example.com` at another address, for example when a tunnel publishes the registry on another
+port. The pins and the output keep the pinned name. The certificate has to fit the address, so it is a
+name that resolves to the tunnel. `localhost` and loopback addresses are refused, because Docker talks to
+them without TLS. Run `docker login` for the address when the registry needs credentials.
+`scripts/check-release.sh` passes the option on.
 
 Products call it through `scripts/check-release.sh`, which fetches the pinned Baukit version and its
 tools, and refuses a tag that moved. See [Release and promote](deploying.md#release-and-promote).
