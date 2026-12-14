@@ -10,6 +10,7 @@ import tempfile
 import textwrap
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -824,6 +825,61 @@ class ContainerTests(unittest.TestCase):
             host_side.Containers(root / "checkout", {"PATH": f"{root}:{os.defpath}"}).remove()
             left = json.loads((root / "containers.json").read_text())
         self.assertEqual(set(left), {"live-fixture", "older-fixture", "other-service", "database"})
+
+
+class LostGateTests(unittest.TestCase):
+    """A gate that goes away before systemd knows the scope of the step."""
+
+    def run_step(self, lost):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_program(root / "bin/systemd-run", SYSTEMD_RUN)
+            write_program(root / "bin/systemctl", SYSTEMCTL)
+            checkout = root / "repository/checkout"
+            checkout.mkdir(parents=True)
+            (checkout / "step.sh").write_text("touch $HOME/started; exec sleep 20\n")
+            request = {
+                "repository": "repository",
+                "host": {"path": [], "environment": {}},
+                "script": ["sh", "step.sh"],
+                "memory_gib": 1,
+                "worker_memory_mb": 1024,
+                "workers": {},
+                "environment": {},
+            }
+            listings = []
+
+            def systemctl(*arguments):
+                if arguments[0] == "list-units":
+                    listings.append(arguments)
+                    if len(listings) == 1:
+                        return ""
+                return real_systemctl(*arguments)
+
+            real_systemctl = host_side.systemctl
+            host = {
+                "HOME": str(root),
+                "PATH": f"{root}/bin:{os.environ['PATH']}",
+                "XDG_RUNTIME_DIR": directory,
+            }
+            with (
+                unittest.mock.patch.dict(os.environ, host),
+                unittest.mock.patch.object(host_side, "systemctl", systemctl),
+            ):
+                link = unittest.mock.Mock(lost=lost)
+                started = time.monotonic()
+                outcome = host_side.StepRun(request, root, link, "unit").run_step("unit")
+            return outcome, time.monotonic() - started, (root / "started").exists()
+
+    def test_a_step_does_not_start_after_the_gate_went_away(self):
+        outcome, _, started = self.run_step(lambda: True)
+        self.assertEqual((outcome, started), ((None, "lost"), False))
+
+    def test_a_scope_that_systemd_did_not_list_yet_is_stopped_later(self):
+        answers = iter([False])
+        outcome, seconds, _ = self.run_step(lambda: next(answers, True))
+        self.assertEqual(outcome, (None, "lost"))
+        self.assertLess(seconds, 10)
 
 
 def user_manager_runs():

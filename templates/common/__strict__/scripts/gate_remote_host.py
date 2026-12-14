@@ -372,6 +372,9 @@ class StepRun:
 
     def run_step(self, name: str) -> tuple[int | None, str]:
         """The exit code of one step, None when the gate went away, and systemd's result."""
+        if self.link.lost():
+            return None, "lost"
+        unit = f"{self.unit}-{name}.scope"
         process = start_process(
             [*self.scope(name), *self.request["script"], "--step", name],
             cwd=self.repository.checkout,
@@ -383,12 +386,11 @@ class StepRun:
         while process.poll() is None:
             if self.link.lost():
                 lost = True
-                break
+                # systemd lists a new scope a moment after its start, so one stop may miss it.
+                stop_units(unit)
             time.sleep(POLL_SECONDS)
-        unit = f"{self.unit}-{name}.scope"
         result = "lost" if lost else unit_result(unit)
         stop_units(unit)
-        process.wait()
         return None if lost else process.returncode, result
 
     def records(self, name: str) -> list[str]:
