@@ -153,19 +153,22 @@ probes to an existing product.
 runs a `SELECT` or `DELETE` with `WHERE id = $1` as its only filter. Take the owner and write
 `WHERE owner_id = $1 AND id = $2`.
 
-Some tables have no owner: a catalog that every account reads, or a queue that only the worker reads.
+Some tables have no owner, such as a catalog that every account reads.
 List them in `baukit-check.toml` with the reason:
 
 ```toml
 [patterns.global-tables]
 countries = "Reference data that every account reads."
-revocation_queue = "Only the worker reads it, with the id from the job it runs."
 ```
 
 The reason says why no caller can reach the row of another owner. The check fails on an entry without a
 reason and on an entry that no query needs. The entry exempts every query on the table, so do not list a
 table with an owner column because one query is safe. Put `// ast-grep-ignore: rust-sql-unscoped-by-id --
 <reason>` on that query instead.
+
+A queue that only the worker reads has an owner column when an erasure has to find its rows. A job that gets
+only the id looks up the owner first, with `SELECT owner_id FROM revocation_queue WHERE id = $1`, and filters
+every later query by both. The rule accepts that lookup.
 
 The rule does not see an `UPDATE`, a `FOR UPDATE` lock, SQL in a constant or a function that takes the
 owner and leaves it out of the query. The cross-tenant suite covers those.

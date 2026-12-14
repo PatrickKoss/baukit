@@ -198,10 +198,16 @@ type FakeAdapter = SyncConformanceAdapter<
   FakeCursor
 >;
 
-const adapterWith = (defect?: FakeDefect): FakeAdapter => ({
+/** A server that `checksRevisions` refuses a change to a row the client had not read. */
+const adapterWith = (
+  defect?: FakeDefect,
+  checksRevisions = false,
+  blindChangeIds = new Set<string>(),
+): FakeAdapter => ({
   createScenario: () => ({ clients: [createClient(), createClient()], server: createServer() }),
   outbox: {
     enqueue(client, change) {
+      if (!client.rows.has(key(change))) blindChangeIds.add(change.changeId);
       client.outbox.push(clone(change));
       applyLocalChange(client.rows, rowFromChange(change));
     },
@@ -290,7 +296,13 @@ const adapterWith = (defect?: FakeDefect): FakeAdapter => ({
       server.nextPushFailure = null;
       if (failure === 'network') throw new SyncNetworkError('offline');
       if (failure === 'server') throw new SyncServerError('unavailable', true);
-      const outcomes = request.changes.map((change) => applyServerChange(server, change));
+      const outcomes = request.changes.map((change): FakePushOutcome => {
+        const { changeId, entityType, entityId } = change;
+        const isBlind = blindChangeIds.has(changeId) && !server.appliedChangeIds.has(changeId);
+        return checksRevisions && isBlind && server.rows.has(key(change))
+          ? { entityType, entityId, status: 'rejected', reason: 'revision_conflict' }
+          : applyServerChange(server, change);
+      });
       if (server.omitOutcome) {
         server.omitOutcome = false;
         outcomes.pop();
@@ -394,9 +406,9 @@ const adapterWith = (defect?: FakeDefect): FakeAdapter => ({
 
 const adapter = adapterWith();
 
-async function failingCases(defect: FakeDefect): Promise<string[]> {
+async function failingCases(tested: FakeAdapter): Promise<string[]> {
   const failed: string[] = [];
-  for (const testCase of createSyncConformanceTests(adapterWith(defect))) {
+  for (const testCase of createSyncConformanceTests(tested)) {
     await testCase.run().catch(() => failed.push(testCase.name));
   }
   return failed;
@@ -428,7 +440,11 @@ describe('sync conformance harness', () => {
       'a newer server row arrives when the answer to a push was lost',
     ],
   ])('rejects an adapter where an %s', async (defect, caseName) => {
-    expect(await failingCases(defect)).toContain(caseName);
+    expect(await failingCases(adapterWith(defect))).toContain(caseName);
+  });
+
+  it('accepts a server that refuses a change to a row the client had not read', async () => {
+    expect(await failingCases(adapterWith(undefined, true))).toEqual([]);
   });
 
   it('traces what every device shows after each step', async () => {
