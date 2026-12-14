@@ -103,12 +103,18 @@ hosted sign-in. The API accepts only tokens whose `azp` is in `AUTH__AUTHORIZED_
 web origin in production and the realm client `{{ context.app_name }}-web` in testing. Add your native app's
 authorized parties there if it calls the API. Set the `REPLACE_ME` in `config.overrides.AUTH__ISSUER` to the
 Frontend API URL of the production Clerk instance. The API refuses to start with the placeholder.
-{% elif context.auth_workos %}
+{% if context.mcp %}
+Set the `REPLACE_ME` in `mcp.issuer` to the same URL. `config.overrides.MCP__REQUIRED_SCOPES` lists the scopes
+every MCP token must carry. To accept only one OAuth client, set `MCP__OAUTH_CLIENT_ID` there instead.
+{% endif %}{% elif context.auth_workos %}
 In the production AuthKit environment, add `https://{{ context.app_name }}-web.{{ context.gitops.domain }}/` as a redirect URI and
 the web origin without the trailing slash to the CORS origins. Set the `REPLACE_ME` in
 `config.overrides.AUTH__ISSUER` to the production AuthKit issuer, `https://api.workos.com/` unless it has a
 custom one, and in `config.overrides.AUTH__CLIENT_ID` to the same client ID as `WORKOS_CLIENT_ID`.
-{% endif %}{% endif %}{% endif %}
+{% if context.mcp %}
+Set the `REPLACE_ME` in `mcp.issuer` to the OAuth issuer of the AuthKit domain, such as
+`https://example.authkit.app`.
+{% endif %}{% endif %}{% endif %}{% endif %}
 {% if context.auth_enabled %}## Root key
 
 Secret `{{ context.app_name }}-data-keys`, the second document of `runtime-secret.enc.yaml`, holds the root key:

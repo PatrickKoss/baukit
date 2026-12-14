@@ -57,12 +57,18 @@ spec:
 {% if context.auth_clerk %}        AUTH__AUTHORIZED_PARTIES: '["https://{{ context.app_name }}-web.{{ context.gitops.domain }}"]'
 {% endif %}{% endif %}{% if context.auth_clerk %}        # Placeholder: the Frontend API URL of the production Clerk instance. scripts/promote.sh refuses REPLACE_ME.
         AUTH__ISSUER: REPLACE_ME
-{% elif context.auth_workos %}        # Placeholders: the production AuthKit issuer, https://api.workos.com/ unless it has a custom one,
+{% if context.mcp %}        # The API refuses Clerk MCP without this or MCP__OAUTH_CLIENT_ID. Prefix the scope when products share the instance.
+        MCP__REQUIRED_SCOPES: '["items:read"]'
+{% endif %}{% elif context.auth_workos %}        # Placeholders: the production AuthKit issuer, https://api.workos.com/ unless it has a custom one,
         # and its client_ ID, which equals WORKOS_CLIENT_ID. scripts/promote.sh refuses REPLACE_ME.
         AUTH__ISSUER: REPLACE_ME
         AUTH__CLIENT_ID: REPLACE_ME
 {% endif %}{% endif %}{% if context.mcp %}    mcp:
       resourceUrl: https://{{ context.app_name }}.{{ context.gitops.domain }}/mcp
-      issuer: {{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}
-      allowedHosts: [{{ context.app_name }}.{{ context.gitops.domain }}]
+{% if context.auth_clerk or context.auth_workos %}{% if context.auth_clerk %}      # Placeholder: the Frontend API URL of the production Clerk instance.
+      issuer: REPLACE_ME
+{% else %}      # Placeholder: the OAuth issuer of the production AuthKit domain, https://<name>.authkit.app.
+      issuer: REPLACE_ME
+{% endif %}{% else %}      issuer: {{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}
+{% endif %}      allowedHosts: [{{ context.app_name }}.{{ context.gitops.domain }}]
 {% endif -%}

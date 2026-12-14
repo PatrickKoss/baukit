@@ -6075,7 +6075,7 @@ patches:
         value:
           name: snapshot-app-redis
 
-=== 1013 deploy/gitops/production/environment.yaml
+=== 1077 deploy/gitops/production/environment.yaml
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
@@ -6102,7 +6102,8 @@ spec:
         AUTH__CLIENT_ID: REPLACE_ME
     mcp:
       resourceUrl: https://snapshot-app.lab.example.com/mcp
-      issuer: https://id.lab.example.com/realms/snapshot-app
+      # Placeholder: the OAuth issuer of the production AuthKit domain, https://<name>.authkit.app.
+      issuer: REPLACE_ME
       allowedHosts: [snapshot-app.lab.example.com]
 
 === 371 deploy/gitops/production/ghcr-pull-secret.enc.yaml
@@ -6265,7 +6266,7 @@ patches:
         value:
           name: snapshot-app-redis
 
-=== 1211 deploy/gitops/testing/environment.yaml
+=== 1303 deploy/gitops/testing/environment.yaml
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
@@ -6294,6 +6295,7 @@ spec:
     mcp:
       resourceUrl: https://snapshot-app-testing.lab.example.com/mcp
       issuer: https://id.lab.example.com/realms/snapshot-app
+      jwksUri: https://id.lab.example.com/realms/snapshot-app/protocol/openid-connect/certs
       allowedHosts: [snapshot-app-testing.lab.example.com]
 
 === 368 deploy/gitops/testing/ghcr-pull-secret.enc.yaml

@@ -2,7 +2,8 @@
 
 ## [Unreleased]
 
-{% if context.backend %}- Rust is 1.100.1 in `mise.toml`, `backend/Dockerfile` and the workflows.
+{% if context.mcp and (context.auth_clerk or context.auth_workos) %}- `deploy/gitops` sets up MCP for {{ "Clerk" if context.auth_clerk else "WorkOS" }}. In production `mcp.issuer` is a `REPLACE_ME` placeholder for your {{ "Clerk Frontend API URL" if context.auth_clerk else "AuthKit domain" }} instead of the lab realm{% if context.web %}, and testing sets `mcp.jwksUri` to the realm's keys{% endif %}. {% if context.auth_clerk %}`config.overrides.MCP__REQUIRED_SCOPES` is set, because the API does not start without it or `MCP__OAUTH_CLIENT_ID`. {% endif %}Copy these values from both `environment.yaml` files.
+{% endif %}{% if context.backend %}- Rust is 1.100.1 in `mise.toml`, `backend/Dockerfile` and the workflows.
 - `make lint`, `make test` and the other Rust targets call cargo through the new `scripts/rust-builder.sh`, which prints the Rust version of `mise.toml` and runs cargo with it, also in a shell without mise. Copy the script with its test, `scripts/openapi.sh` and `make/baukit.mk`, and use `$(CARGO)` in your `Makefile`.
 - The integration tests of the `-bin` crate link into one program, `backend/tests/main.rs`. `cargo test --test integration openapi_drift` runs the tests of one file. The new rule `baukit check test-programs` prints a note for a crate with more than ten test programs.
 - `backend/Cargo.toml` keeps line tables in `dev` and no debug info in `test`. `cargo test --profile debugger` builds with all of it. See `docs/migrations/rust-builds.md` in baukit.

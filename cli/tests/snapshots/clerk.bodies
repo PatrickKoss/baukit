@@ -6088,7 +6088,7 @@ patches:
         value:
           name: snapshot-app-redis
 
-=== 997 deploy/gitops/production/environment.yaml
+=== 1209 deploy/gitops/production/environment.yaml
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
@@ -6112,9 +6112,12 @@ spec:
         AUTH__AUTHORIZED_PARTIES: '["https://snapshot-app-web.lab.example.com"]'
         # Placeholder: the Frontend API URL of the production Clerk instance. scripts/promote.sh refuses REPLACE_ME.
         AUTH__ISSUER: REPLACE_ME
+        # The API refuses Clerk MCP without this or MCP__OAUTH_CLIENT_ID. Prefix the scope when products share the instance.
+        MCP__REQUIRED_SCOPES: '["items:read"]'
     mcp:
       resourceUrl: https://snapshot-app.lab.example.com/mcp
-      issuer: https://id.lab.example.com/realms/snapshot-app
+      # Placeholder: the Frontend API URL of the production Clerk instance.
+      issuer: REPLACE_ME
       allowedHosts: [snapshot-app.lab.example.com]
 
 === 371 deploy/gitops/production/ghcr-pull-secret.enc.yaml
@@ -6277,7 +6280,7 @@ patches:
         value:
           name: snapshot-app-redis
 
-=== 1216 deploy/gitops/testing/environment.yaml
+=== 1480 deploy/gitops/testing/environment.yaml
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
@@ -6303,9 +6306,12 @@ spec:
         AUTH__ISSUER: https://id.lab.example.com/realms/snapshot-app
         AUTH__JWKS_URI: https://id.lab.example.com/realms/snapshot-app/protocol/openid-connect/certs
         AUTH__AUTHORIZED_PARTIES: '["snapshot-app-web"]'
+        # The API refuses Clerk MCP without this or MCP__OAUTH_CLIENT_ID. Prefix the scope when products share the instance.
+        MCP__REQUIRED_SCOPES: '["items:read"]'
     mcp:
       resourceUrl: https://snapshot-app-testing.lab.example.com/mcp
       issuer: https://id.lab.example.com/realms/snapshot-app
+      jwksUri: https://id.lab.example.com/realms/snapshot-app/protocol/openid-connect/certs
       allowedHosts: [snapshot-app-testing.lab.example.com]
 
 === 368 deploy/gitops/testing/ghcr-pull-secret.enc.yaml

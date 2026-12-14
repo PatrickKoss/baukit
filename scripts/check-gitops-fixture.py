@@ -159,6 +159,8 @@ def placeholders(values: dict, environment: str) -> list[str]:
         for name, value in overrides(values).items()
         if value == PLACEHOLDER
     ]
+    if values.get("mcp", {}).get("issuer") == PLACEHOLDER:
+        left.append("mcp.issuer")
     return [f"{environment}: {name} is still {PLACEHOLDER}" for name in sorted(left)]
 
 
@@ -179,6 +181,25 @@ def check_local_auth(values: dict, manifest: dict, environment: str) -> list[str
         errors.append(f"{environment}: API JWKS URI is {jwks}, want the keys of {issuer}")
     if manifest["capabilities"]["auth"] == "workos" and not api_setting(values, "AUTH__CLIENT_ID"):
         errors.append(f"{environment}: API client ID is unset")
+    return errors
+
+
+def check_vendor_mcp(values: dict, manifest: dict, environment: str) -> list[str]:
+    """MCP takes its tokens from the identity provider that the API trusts."""
+    auth = manifest["capabilities"].get("auth")
+    mcp = values.get("mcp", {})
+    if auth not in VENDOR_KEYS or not mcp.get("enabled"):
+        return []
+    errors = []
+    issuer = mcp.get("issuer", "")
+    lab = lab_identity_url(manifest)
+    if signs_in_locally(values, manifest, environment):
+        if not issuer.startswith(f"{lab}/realms/"):
+            errors.append(f"{environment}: MCP issuer is {issuer}, want a realm under {lab}/realms/")
+        elif mcp.get("jwksUri") != f"{issuer}/protocol/openid-connect/certs":
+            errors.append(f"{environment}: MCP JWKS URI is not the keys of {issuer}")
+    elif issuer != PLACEHOLDER and (not issuer.startswith("https://") or issuer.startswith(lab)):
+        errors.append(f"{environment}: MCP issuer is {issuer}, want the {auth} issuer")
     return errors
 
 
@@ -368,6 +389,7 @@ def check_environment(root: Path, manifest: dict, environment: str) -> tuple[lis
     errors.extend(check_api_origins(values, rendered, manifest, environment))
     errors.extend(check_root_key(documents, rendered, manifest, environment))
     errors.extend(check_vendor_auth(values, manifest, environment))
+    errors.extend(check_vendor_mcp(values, manifest, environment))
     if canary:
         errors.extend(check_canary(app, rendered, environment, expected_host, listener))
     errors.extend(check_replicas(app, rendered, environment, canary))

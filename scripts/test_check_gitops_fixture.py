@@ -220,6 +220,7 @@ class PlaceholderTest(unittest.TestCase):
                 ]
             },
             "config": {"overrides": {"AUTH__JWKS_URI": "REPLACE_ME", "HTTP__PORT": "8080"}},
+            "mcp": {"issuer": "REPLACE_ME"},
             "web": {
                 "runtime": {
                     "API_URL": "https://demo.lab.example.com",
@@ -235,6 +236,7 @@ class PlaceholderTest(unittest.TestCase):
                     [
                         f"{environment}: api env DEMO__AUTH__ISSUER is still REPLACE_ME",
                         f"{environment}: config.overrides.AUTH__JWKS_URI is still REPLACE_ME",
+                        f"{environment}: mcp.issuer is still REPLACE_ME",
                         f"{environment}: web.runtime.CLERK_PUBLISHABLE_KEY is still REPLACE_ME",
                         f"{environment}: web.runtime.WORKOS_CLIENT_ID is still REPLACE_ME",
                     ],
@@ -364,6 +366,26 @@ class LocalSignInTest(unittest.TestCase):
                 errors = check.check_vendor_auth(values, product, "testing")
                 self.assertEqual(len(errors), 1)
                 self.assertIn(message, errors[0])
+
+    def test_mcp_takes_tokens_of_the_provider_the_api_trusts(self) -> None:
+        lab = {
+            "issuer": VendorAuthTest.LAB,
+            "jwksUri": f"{VendorAuthTest.LAB}/protocol/openid-connect/certs",
+        }
+        vendor = {"issuer": "https://clerk.demo.example.com"}
+        for environment, mcp, error in [
+            ("testing", lab, None),
+            ("testing", {"issuer": VendorAuthTest.LAB}, "MCP JWKS URI"),
+            ("testing", vendor, "want a realm under"),
+            ("production", vendor, None),
+            ("production", {"issuer": "REPLACE_ME"}, None),
+            ("production", lab, "want the clerk issuer"),
+        ]:
+            with self.subTest(environment=environment, mcp=mcp):
+                values = {**local_values("clerk"), "mcp": {"enabled": True, **mcp}}
+                errors = check.check_vendor_mcp(values, manifest(auth="clerk"), environment)
+                self.assertEqual(len(errors), 0 if error is None else 1, errors)
+                self.assertIn(error or "", "".join(errors))
 
     def test_the_web_env_names_the_issuer_the_api_trusts_and_no_vendor_key(self) -> None:
         routes = {"demo-web": web_route()}
