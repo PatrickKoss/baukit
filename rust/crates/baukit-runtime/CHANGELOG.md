@@ -4,6 +4,8 @@ All notable changes to `baukit-runtime` are documented here.
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-14
+
 ### Changed
 
 - Breaking: `ServiceInfo::log_startup` takes a `baukit_config::BaukitConfig`. It logs one warning that

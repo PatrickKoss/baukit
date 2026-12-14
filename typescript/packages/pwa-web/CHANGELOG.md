@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.46.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.46.0 train.
+
 ## 0.45.0
 
 - Breaking: `createFetchListener` replaces `createFetchHandler`. It takes the same options, returns the listener for the worker's `fetch` event and calls `event.respondWith` itself. It answers GET requests and leaves every other method to the browser. Before, the worker sent such a request again, the browser dropped the content type of a CSP report, and the server answered 415. Replace `self.addEventListener('fetch', (event) => event.respondWith(handleFetch(event.request)))` with `self.addEventListener('fetch', fetchListener)`, and copy the new worker artifact. An old `sw.js` with the new artifact throws when the browser installs it, so the previous worker stays active.

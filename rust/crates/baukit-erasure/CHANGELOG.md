@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-14
+
 - Migration `0006_erasure_job_trigger.sql` (`POSTGRES_JOB_TRIGGER_MIGRATION_SQL`) creates the `erasure_job_failed` trigger again. `0003` and `0004` replace only its function, so a product that dropped the trigger kept failed deletions as `pending`.
 
 ## [0.45.0] - 2026-12-13

@@ -4,6 +4,8 @@ All notable changes to `baukit-jobs` are documented here.
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-14
+
 - `PostgresJobStore::purges` lists the purge of succeeded and cancelled jobs for the maintenance run. Failed jobs and retained kinds stay.
 - `database_error_without_values` and `StoreError::without_values` describe a database error for a log: the SQLSTATE and the constraint, never a value of a row.
 

@@ -4,6 +4,8 @@ All notable changes to `baukit-core` are documented here.
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-14
+
 - `maintenance::Purges` is a list of purges by table. Crates with expiring tables export one, and `baukit_ops::maintenance` runs them.
 - `capture::CapturedClock` records each wall-clock reading of a captured request, and `CassetteHeader::clock` keeps them. Breaking for code that builds a `CassetteHeader`: add `clock`. Cassettes in format 1 without the field still load.
 

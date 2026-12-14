@@ -2,8 +2,20 @@
 
 ## [Unreleased]
 
+## 0.46.0
+
 - Breaking for code that builds an `AccountConsentSnapshot` itself: it has `loading`, which is true until the first read of a signed-in account's choice ends. Before, a page could not tell an unread choice from one nobody made.
 - Breaking: `buildVariantFrom` needs `labRealm`, the realm the product's lab API trusts. Before, a lab build of a product that shares a realm signed in against a realm named after the product, and the API refused every token. A build without `labRealm` and without `EXPO_PUBLIC_LAB_OIDC_ISSUER` fails and names both.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.46.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.46.0
+  - @baukit/type-guards@0.46.0
 
 ## 0.45.0
 

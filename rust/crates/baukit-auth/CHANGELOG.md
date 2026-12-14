@@ -4,6 +4,8 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-14
+
 - Fix: a logout ends the session when the response of the last refresh got lost. Before, a logout more than 10 seconds after that refresh answered `204` and left the session and its IdP token valid until the idle expiry. It works for 5 minutes after the refresh, like the recovery of a lost refresh.
 - `SessionTrace` writes `Logout` and `SignIn` lines, and `models/BffSessionFamily` checks logout, a second sign-in and the purge.
 - `purges` lists the purges of `api_tokens` and, with `browser-session`, of `baukit_auth_browser_sessions` for the maintenance run.

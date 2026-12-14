@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-14
+
 - The Kyverno policies no longer keep an object in `Terminating`. They skip the UPDATE of an object in deletion when only its `status` or metadata other than labels and annotations changed, so a controller can remove its finalizer. An edit to such an object is still checked. Upgrade note: a Deny policy of your own needs the same match condition, "Objects in deletion" in `kyverno-policies/README.md` explains it.
 - `validate.sh` fails when a Flux Kustomization or HelmRelease depends on one that no file declares, or on itself through others. `validate.sh --target` checks your overlay too.
 - New alerts `BaukitContainerOomKilled` and `BaukitContainerMemoryNearLimit` (90 percent of the limit for 15 minutes). A pod with the label `baukit.dev/memory-alerts: "off"` raises neither. New alert `BaukitAlertmanagerNotDelivering` fires when the Watchdog heartbeat fails or stops. Upgrade note: the name of your `Watchdog` receiver must end in `heartbeat`, and `lint/check_alertmanager_config.py` checks the name. Alertmanager runs with the feature `receiver-name-in-metrics`, which adds a label to `alertmanager_notifications_total` and its failure counter; adapt your own queries that match on all labels.

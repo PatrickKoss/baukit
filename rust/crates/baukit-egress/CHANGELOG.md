@@ -4,6 +4,8 @@ All notable changes to `baukit-egress` are documented here.
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-14
+
 ## [0.45.0] - 2026-12-13
 
 - The `grpc` feature adds `GuardedGrpcChannel`, a gRPC channel over TCP for generated `tonic` clients. Every connection and reconnect resolves and checks the host like `GuardedClient`. Calls get the request timeout, the circuit breaker, the in-flight cap, an `egress.request` span and an `egress_requests_total` sample. `streaming()` returns a channel for calls that outlive the request timeout, and `with_client_identity_pem` presents a client certificate. A dropped call has the new `outcome` label `canceled`. The feature turns on HTTP/2 in `reqwest`.

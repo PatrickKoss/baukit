@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## 0.46.0
+
 - Breaking: `browserNavigation()` goes back only to a page of the app. It reads the Navigation API of
   the window it gets, not `history.length`. Without that API it opens the fallback.
 - The new entry `@baukit/navigation/expo-router` has `useGoBack(fallback)`, `pressSection`,
@@ -11,6 +13,16 @@
   another page only in its query.
 - `startScrollHistory()` opens a new page at the top and restores the position on Back and Forward in an
   app that writes `history.pushState` itself.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.46.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/a11y-core@0.46.0
+  - @baukit/ui-tokens@0.46.0
 
 ## 0.45.0
 

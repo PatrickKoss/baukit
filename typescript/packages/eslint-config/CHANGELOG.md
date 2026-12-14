@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.46.0
+
 ### Minor Changes
 
 - The configs, `baukit-format` and the audit skip `playwright-report/`, `blob-report/`, `test-results/` and
@@ -16,6 +18,15 @@
   such as `signal.throwIfAborted()`, `toSorted()` or `new Intl.PluralRules()`.
 - `mobileApp` turns on `baukit/secure-store-key`, which fails on a key with a character that SecureStore
   rejects.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.46.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/ui-tokens@0.46.0
 
 ## 0.45.0
 

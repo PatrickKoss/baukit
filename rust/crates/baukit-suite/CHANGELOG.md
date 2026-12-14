@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-14
+
 - `PostgresPlatformInbox` and `PostgresEntitlementCache` log the database error as `platform storage failed` at `warn`. They returned `platform_unavailable` before and dropped the cause. The text has the SQLSTATE and the constraint, never a value of a row.
 - The README names the rights that `purge_received_before` needs: SELECT, DELETE, and UPDATE on one column.
 - `HubCredits::release` succeeds for a hold that expired before. The hub answers with the status `expired`, which was read as an invalid answer, so a caller that retried never finished.

@@ -4,6 +4,8 @@ All notable changes to `baukit-config` are documented here.
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-14
+
 - Breaking for code that builds a `BaukitConfig` literal: it has `unknown_keys`, which names the environment
   variables and secret files under the prefix that no field reads. Set it to `UnknownKeys::default()`.
   `ConfigLoader::read_elsewhere(path, reason)` declares a key that other code reads, and

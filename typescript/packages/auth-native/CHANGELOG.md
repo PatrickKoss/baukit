@@ -2,9 +2,21 @@
 
 ## Unreleased
 
+## 0.46.0
+
 - `@baukit/auth-native/account` binds work to one account. `createAccountSession` returns a token only while
   its account is signed in, also after a refresh, and signs out only that account. `PushRegistration` and
   `AccountAnalytics` run one call at a time, and the last account wins.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.46.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.46.0
+  - @baukit/type-guards@0.46.0
 
 ## 0.45.0
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.46.0
+
 ### Minor Changes
 
 - `compareInstants(left, right)` orders two RFC 3339 timestamps by the instant they name, with any offset
@@ -11,6 +13,10 @@
 
 - `isCivilDate`, `parseCivilDate` and `addCivilDays` accept a year below 100, such as the zero time
   `0001-01-01` that some servers send.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.46.0 train.
 
 ## 0.45.0
 

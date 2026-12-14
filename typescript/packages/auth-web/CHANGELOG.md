@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.46.0
+
 ### Minor Changes
 
 - Breaking: `SilentTokenBroker`, `SilentTokenError`, `completeSilentTokenCallback`, `CALLBACK_MESSAGE` and
@@ -10,6 +12,16 @@
 - `BrowserSessionClient` emits `onSessionExpired` with the new reason `account_changed` when another tab
   signs in as another account. Before, the tab took the new token and kept showing the old account.
   `getAccessToken()` resolves `undefined` for a call that began under the old account.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.46.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.46.0
+  - @baukit/type-guards@0.46.0
 
 ## 0.45.0
 

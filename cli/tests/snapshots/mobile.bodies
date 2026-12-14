@@ -1840,7 +1840,7 @@ nolint = 0
 
 === 554 baukit.toml
 schema_version = 1
-template_version = "0.45.0"
+template_version = "0.46.0"
 
 [app]
 name = "snapshot-app"
@@ -1866,7 +1866,7 @@ pwa = false
 
 [dependencies.baukit]
 source = "registry"
-version = "0.45.0"
+version = "0.46.0"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -1939,9 +1939,9 @@ needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, wit
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.45.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.46.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.46.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.46.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1671 docs/adr/README.md
 # Architecture decision records
@@ -2166,7 +2166,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.45.0 --depth 1 \
+git clone --branch v0.46.0 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -2890,22 +2890,22 @@ export default config;
     "test:coverage": "jest --ci --coverage"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.45.0",
-    "@baukit/analytics-core": "0.45.0",
-    "@baukit/api-runtime": "0.45.0",
-    "@baukit/data-contracts": "0.45.0",
-    "@baukit/navigation": "0.45.0",
-    "@baukit/ui-tokens": "0.45.0",
-    "@baukit/data-contracts-expo-sqlite": "0.45.0",
-    "@baukit/localization-core": "0.45.0",
-    "@baukit/preferences-core": "0.45.0",
-    "@baukit/analytics-posthog-native": "0.45.0",
-    "@baukit/purchases-core": "0.45.0",
-    "@baukit/purchases-revenuecat": "0.45.0",
-    "@baukit/telemetry-native": "0.45.0",
-    "@baukit/async": "0.45.0",
-    "@baukit/type-guards": "0.45.0",
-    "@baukit/flags-core": "0.45.0",
+    "@baukit/a11y-core": "0.46.0",
+    "@baukit/analytics-core": "0.46.0",
+    "@baukit/api-runtime": "0.46.0",
+    "@baukit/data-contracts": "0.46.0",
+    "@baukit/navigation": "0.46.0",
+    "@baukit/ui-tokens": "0.46.0",
+    "@baukit/data-contracts-expo-sqlite": "0.46.0",
+    "@baukit/localization-core": "0.46.0",
+    "@baukit/preferences-core": "0.46.0",
+    "@baukit/analytics-posthog-native": "0.46.0",
+    "@baukit/purchases-core": "0.46.0",
+    "@baukit/purchases-revenuecat": "0.46.0",
+    "@baukit/telemetry-native": "0.46.0",
+    "@baukit/async": "0.46.0",
+    "@baukit/type-guards": "0.46.0",
+    "@baukit/flags-core": "0.46.0",
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "57.0.33",
     "expo-build-properties": "57.0.23",
@@ -2929,8 +2929,8 @@ export default config;
     "react-native-worklets": "0.10.1"
   },
   "devDependencies": {
-    "@baukit/csp": "0.45.0",
-    "@baukit/eslint-config": "0.45.0",
+    "@baukit/csp": "0.46.0",
+    "@baukit/eslint-config": "0.46.0",
     "@jest/globals": "29.7.0",
     "@testing-library/react-native": "14.0.1",
     "@types/node": "26.6.4",

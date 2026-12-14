@@ -4,6 +4,8 @@ All notable changes to `baukit-audit` are documented here.
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-14
+
 - `purges` verifies every chain and applies retention as part of the maintenance run. Use it instead of `AuditMaintenanceJob`.
 
 ## [0.45.0] - 2026-12-13

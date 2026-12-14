@@ -2,7 +2,13 @@
 
 ## [Unreleased]
 
+## 0.46.0
+
 - `createCallQueue` runs calls one at a time, in the order they were requested. A failed call does not stop the next.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.46.0 train.
 
 ## 0.45.0
 

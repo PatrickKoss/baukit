@@ -2,7 +2,18 @@
 
 ## [Unreleased]
 
+## 0.46.0
+
 - Fix: `failOnUnexpectedConsole` accepts React's `act` warning about `VirtualizedList`. React Native updates that list from its own timer, so a random suite failed under load. The function also takes `allowed`, a list of patterns, like the one in `@baukit/telemetry-web/testing`.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.46.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/telemetry-web@0.46.0
 
 ## 0.45.0
 
