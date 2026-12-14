@@ -173,6 +173,9 @@ moves the anchor past the walk, the walk starts again from the new anchor. It re
 | `audit_chain_verifications_total` | counter | `outcome`: `intact`, `broken`, `error` |
 | `audit_chain_broken_tenants` | gauge | none |
 
+It returns an error when it could not read a chain. It verifies the others first, and the gauge does
+not fall to zero in that case.
+
 `AuditMaintenanceJob` is a `baukit-jobs` handler for the daily `audit.maintenance` job. It verifies
 first and applies retention second, so retention never deletes rows before a break in them is
 counted. Register it with `WorkerRunner::with_recurring(job.recurring())` and call

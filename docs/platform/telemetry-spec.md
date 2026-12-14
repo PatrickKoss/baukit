@@ -247,7 +247,7 @@ one, is older than three intervals plus five minutes. A failed iteration logs `b
 | `audit_chain_broken_tenants` | gauge | none |
 
 `ChainVerification::verify_all` adds one sample per tenant and then sets the gauge to the number of
-broken chains. A break logs `audit chain broken` at `error` with the reason and the first failing
+broken chains. If it could not read a chain, it returns an error and does not set the gauge to zero. A break logs `audit chain broken` at `error` with the reason and the first failing
 `seq`; the tenant id goes to `debug`. Tenant ids are never labels.
 
 ### 2.19 Runtime assertions (owned by `baukit-trace`)

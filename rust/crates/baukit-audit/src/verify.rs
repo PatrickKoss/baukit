@@ -24,6 +24,15 @@ pub struct VerificationSummary {
     pub broken: u64,
 }
 
+impl VerificationSummary {
+    fn publish(&self, every_chain_read: bool) {
+        if every_chain_read || self.broken > 0 {
+            let broken = u32::try_from(self.broken).unwrap_or(u32::MAX);
+            metrics::gauge!(BROKEN_TENANTS_METRIC).set(f64::from(broken));
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Outcome {
     Intact,
@@ -140,9 +149,12 @@ impl<L: AuditLog> ChainVerification<L> {
     ///
     /// # Errors
     ///
-    /// [`AuditError`] when listing tenants fails. A tenant whose read fails counts as `error`.
+    /// [`AuditError`] when listing tenants fails, or when a chain could not be read. The other
+    /// chains are verified in that case, and the gauge then only ever reports a break. An unread
+    /// chain does not set it to zero.
     pub async fn verify_all(&self) -> Result<VerificationSummary, AuditError> {
         let mut summary = VerificationSummary::default();
+        let mut unread = None;
         let mut after: Option<TenantId> = None;
         loop {
             let tenants = self.log.tenants(after.as_ref(), PAGE).await?;
@@ -150,17 +162,23 @@ impl<L: AuditLog> ChainVerification<L> {
                 break;
             };
             for tenant in &tenants {
-                self.record(tenant, &mut summary).await;
+                if let Err(error) = self.record(tenant, &mut summary).await {
+                    unread.get_or_insert(error);
+                }
             }
             after = Some(last);
         }
-        let broken = u32::try_from(summary.broken).unwrap_or(u32::MAX);
-        metrics::gauge!(BROKEN_TENANTS_METRIC).set(f64::from(broken));
-        Ok(summary)
+        summary.publish(unread.is_none());
+        unread.map_or(Ok(summary), Err)
     }
 
-    async fn record(&self, tenant: &TenantId, summary: &mut VerificationSummary) {
-        let outcome = match self.verify_tenant(tenant).await {
+    async fn record(
+        &self,
+        tenant: &TenantId,
+        summary: &mut VerificationSummary,
+    ) -> Result<(), AuditError> {
+        let verified = self.verify_tenant(tenant).await;
+        let outcome = match &verified {
             Ok(TenantVerification::Intact(_)) => {
                 summary.intact = summary.intact.saturating_add(1);
                 Outcome::Intact
@@ -177,5 +195,6 @@ impl<L: AuditLog> ChainVerification<L> {
             }
         };
         metrics::counter!(VERIFICATIONS_METRIC, "outcome" => outcome.as_str()).increment(1);
+        verified.map(drop)
     }
 }

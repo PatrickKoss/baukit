@@ -10,11 +10,13 @@ use std::{
 };
 
 use baukit_audit::{
-    AuditError, AuditEvent, AuditLog, ChainBreak, ChainHead, ChainVerification, LoginMethod,
-    MemoryAuditLog, Outcome, RetentionOutcome, RetentionPolicy, StoredEntry, SubjectRef, TenantId,
-    TenantVerification,
+    AuditError, AuditEvent, AuditLog, BROKEN_TENANTS_METRIC, ChainBreak, ChainHead,
+    ChainVerification, LoginMethod, MemoryAuditLog, Outcome, RetentionOutcome, RetentionPolicy,
+    StoredEntry, SubjectRef, TenantId, TenantVerification,
 };
+use baukit_telemetry::metrics;
 use jiff::{SignedDuration, Timestamp};
+use metrics_util::debugging::{DebugValue, DebuggingRecorder};
 use uuid::Uuid;
 
 const START_SECOND: i64 = 1_800_000_000;
@@ -34,6 +36,7 @@ struct BusyLog {
     change: Arc<Mutex<Option<(usize, Change)>>>,
     edit: Edit,
     head: Option<ChainHead>,
+    unreadable: Option<&'static str>,
 }
 
 impl BusyLog {
@@ -44,11 +47,17 @@ impl BusyLog {
             change: Arc::default(),
             edit,
             head: None,
+            unreadable: None,
         }
     }
 
     fn with_head(mut self, head: ChainHead) -> Self {
         self.head = Some(head);
+        self
+    }
+
+    fn unreadable(mut self, tenant: &'static str) -> Self {
+        self.unreadable = Some(tenant);
         self
     }
 
@@ -92,6 +101,9 @@ impl AuditLog for BusyLog {
         limit: u32,
     ) -> Result<Vec<StoredEntry>, AuditError> {
         self.read().await;
+        if self.unreadable == Some(tenant.as_str()) {
+            return Err(AuditError::Corrupt("unreadable row"));
+        }
         let page = self.log.entries(tenant, after_seq, limit).await?;
         Ok((self.edit)(page))
     }
@@ -141,8 +153,11 @@ impl AuditLog for BusyLog {
 const FIRST_PAGE: usize = 1;
 const SECOND_PAGE: usize = 2;
 
+const TENANT: &str = "tenant-a";
+const OTHER_TENANT: &str = "tenant-b";
+
 fn tenant() -> Result<TenantId, AuditError> {
-    TenantId::new("tenant-a")
+    TenantId::new(TENANT)
 }
 
 /// Entry `seq` is written `seq` hours after the start.
@@ -159,13 +174,23 @@ fn expiring(expired: u64) -> Result<Timestamp, TestError> {
 }
 
 async fn append(log: &MemoryAuditLog, first: u64, last: u64) -> Result<(), TestError> {
+    append_to(log, TENANT, first, last).await
+}
+
+async fn append_to(
+    log: &MemoryAuditLog,
+    tenant: &str,
+    first: u64,
+    last: u64,
+) -> Result<(), TestError> {
+    let tenant = TenantId::new(tenant)?;
     for seq in first..=last {
         let event = AuditEvent::Login {
             subject: SubjectRef::from_uuid(Uuid::from_u128(1)),
             method: LoginMethod::Oidc,
             outcome: Outcome::Succeeded,
         };
-        log.append(&tenant()?, &event, written(seq)?).await?;
+        log.append(&tenant, &event, written(seq)?).await?;
     }
     Ok(())
 }
@@ -339,5 +364,40 @@ async fn an_entry_behind_the_head_is_a_break() -> Result<(), TestError> {
             last_seq: 4
         })
     );
+    Ok(())
+}
+
+fn broken_tenants(recorder: &DebuggingRecorder) -> Option<f64> {
+    recorder
+        .snapshotter()
+        .snapshot()
+        .into_vec()
+        .into_iter()
+        .find(|(key, ..)| key.key().name() == BROKEN_TENANTS_METRIC)
+        .and_then(|(.., value)| match value {
+            DebugValue::Gauge(gauge) => Some(gauge.into_inner()),
+            DebugValue::Counter(_) | DebugValue::Histogram(_) => None,
+        })
+}
+
+#[tokio::test]
+async fn an_unreadable_chain_fails_the_pass_and_keeps_the_alert() -> Result<(), TestError> {
+    let recorder = DebuggingRecorder::new();
+    let _guard = metrics::set_default_local_recorder(&recorder);
+    let log = log_of(3).await?;
+    append_to(&log, OTHER_TENANT, 1, 3).await?;
+
+    let unreadable = BusyLog::new(&log, unedited).unreadable(TENANT);
+    let pass = ChainVerification::new(unreadable).verify_all().await;
+    assert!(matches!(pass, Err(AuditError::Corrupt("unreadable row"))));
+    assert_eq!(broken_tenants(&recorder), None, "nobody knows");
+
+    let also_broken = BusyLog::new(&log, tampered::<2>).unreadable(TENANT);
+    let pass = ChainVerification::new(also_broken).verify_all().await;
+    assert!(pass.is_err());
+    assert_eq!(broken_tenants(&recorder), Some(1.0), "the other tenant");
+
+    ChainVerification::new(log).verify_all().await?;
+    assert_eq!(broken_tenants(&recorder), Some(0.0));
     Ok(())
 }
