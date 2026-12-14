@@ -36,7 +36,7 @@ expect "$crate_plan" "gate: mode affected against HEAD^"
 expect "$crate_plan" "gate: rust packages: fixture-"
 expect "$crate_plan" "backend/rust-tests (selected by backend)"
 expect "$crate_plan" "(fast check)"
-expect "$crate_plan" "images/images (selected by images)"
+expect "$crate_plan" "images/images (fast check)"
 expect "$crate_plan" "fuzz/fuzz (selected by fuzz)"
 refuse "$crate_plan" "(full gate)"
 
