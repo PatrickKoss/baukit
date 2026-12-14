@@ -153,6 +153,13 @@ run_counted_step() {
   "step_$(printf %s "$1" | tr - _)"
   count finish "$1" baukit.toml
 }
+use_playwright_report() {
+  playwright_report=$gate_log_dir/counts/$1.playwright.json
+  rm -f "$playwright_report"
+  PLAYWRIGHT_HTML_OPEN=never
+  PLAYWRIGHT_JSON_OUTPUT_FILE=$playwright_report
+  export PLAYWRIGHT_HTML_OPEN PLAYWRIGHT_JSON_OUTPUT_FILE
+}
 {% if context.web or context.mobile or (context.backend and context.auth_enabled) %}
 # Runs a `node --test` command and counts its tests. $1 names the report.
 run_node_tests() {
@@ -914,14 +921,6 @@ run_on_loopback() {
     return
   fi
   sh scripts/with-loopback-network.sh "$@"
-}
-
-use_playwright_report() {
-  playwright_report=$gate_log_dir/counts/$1.playwright.json
-  rm -f "$playwright_report"
-  PLAYWRIGHT_HTML_OPEN=never
-  PLAYWRIGHT_JSON_OUTPUT_FILE=$playwright_report
-  export PLAYWRIGHT_HTML_OPEN PLAYWRIGHT_JSON_OUTPUT_FILE
 }
 
 # With BAUKIT_GATE_SHARD=1/2 the step runs one of two shards. gate_remote.py sets it and adds up the
