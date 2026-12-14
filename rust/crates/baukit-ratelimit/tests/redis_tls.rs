@@ -263,16 +263,18 @@ impl TlsSentinel {
         }
     }
 
+    /// Waits for the `SENTINEL MASTER` view, because the client reads `SENTINEL MASTERS`.
+    /// Sentinel answers `get-master-addr-by-name` with the new address before it updates that view:
+    /// <https://github.com/redis/redis/blob/8.12.2/src/sentinel.c>.
     async fn fail_over(&self) -> TestResult {
         self.poll_sentinel(&["sentinel", "failover", MASTER_NAME], |reply| {
             reply.trim() == "OK"
         })
         .await?;
         let replica_port = self.replica_port.to_string();
-        self.poll_sentinel(
-            &["sentinel", "get-master-addr-by-name", MASTER_NAME],
-            |reply| reply.lines().any(|line| line.trim() == replica_port),
-        )
+        self.poll_sentinel(&["sentinel", "master", MASTER_NAME], |reply| {
+            reply.lines().any(|line| line.trim() == replica_port)
+        })
         .await?;
         self.redis_cli(self.master_port, &["shutdown", "nosave"])
             .await?;
