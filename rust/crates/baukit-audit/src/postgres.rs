@@ -213,14 +213,15 @@ async fn redact(
     limit: NonZeroU32,
 ) -> Result<u64, AuditError> {
     Ok(sqlx::query(
-        "UPDATE baukit_audit_entries SET payload = NULL \
-         WHERE tenant_id = $1 AND payload IS NOT NULL AND seq IN ( \
+        "WITH batch AS MATERIALIZED ( \
            SELECT seq FROM baukit_audit_entries \
            WHERE tenant_id = $1 AND payload IS NOT NULL AND ( \
              (data_class = 'security' AND occurred_at < $2) OR \
              (data_class = 'privacy' AND occurred_at < $3) OR \
              (data_class = 'administration' AND occurred_at < $4)) \
-           ORDER BY seq LIMIT $5 FOR UPDATE)",
+           ORDER BY seq LIMIT $5 FOR UPDATE) \
+         UPDATE baukit_audit_entries SET payload = NULL \
+         WHERE tenant_id = $1 AND payload IS NOT NULL AND seq IN (SELECT seq FROM batch)",
     )
     .bind(tenant.as_str())
     .bind(security)

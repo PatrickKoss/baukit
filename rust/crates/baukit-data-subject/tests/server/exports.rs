@@ -901,3 +901,39 @@ async fn completed_export_records_one_data_exported_action_per_subject() -> Test
     );
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn the_part_purge_keeps_its_batch_size_under_a_nested_loop() -> TestResult {
+    let f = Fixture::with_exports(|_| {}).await?;
+    let token = f.token("privacy", "data-subject.export")?;
+    let (_, pending) = post_export(
+        &f,
+        &token,
+        "nested-loop-export-1",
+        &["erase@example.invalid"],
+    )
+    .await?;
+    f.run_until(pending.operation_id).await?;
+    let copied = sqlx::query(
+        "INSERT INTO data_subject_export_parts (operation_id, part_number, json_bytes, sha256, bytes, expires_at)
+         SELECT operation_id, 1000 + n, json_bytes, sha256, bytes, now() - interval '1 day'
+         FROM data_subject_export_parts, generate_series(1, 1001) AS n WHERE part_number = 1",
+    )
+    .execute(&f.pool)
+    .await?
+    .rows_affected();
+    assert_eq!(copied, 1001);
+    let options = baukit_test::nested_loop_connect_options(f.container.connection_url())?;
+    let purges = purges(&sqlx::PgPool::connect_with(options).await?);
+    let parts = purges
+        .as_slice()
+        .iter()
+        .find(|purge| purge.table() == "data_subject_export_parts")
+        .ok_or("the part purge")?;
+    for expected in [1000, 1] {
+        let batch = parts.batch(Timestamp::now()).await;
+        assert_eq!(batch.map_err(|error| error.to_string())?.deleted, expected);
+    }
+    Ok(())
+}

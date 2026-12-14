@@ -486,3 +486,29 @@ async fn a_closed_postgres_pool_returns_503_without_an_oauth_challenge() -> Resu
     assert!(!body.to_string().contains(&issued.secret));
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_purge_keeps_its_limit_under_a_nested_loop() -> Result<(), TestError> {
+    let (container, pool) = fixture().await?;
+    let tokens = service(&pool);
+    let owner_id = owner(&pool).await?;
+    for name in ["First", "Second", "Third"] {
+        let token = tokens
+            .issue_at(owner_id, NewApiToken::new(name), instant())
+            .await?;
+        tokens
+            .revoke_at(owner_id, token.token.id, instant())
+            .await?;
+    }
+    let options = baukit_test::nested_loop_connect_options(container.connection_url())?;
+    let nested = PgPool::connect_with(options).await?;
+    let cutoff = instant() + SignedDuration::from_hours(1);
+    for expected in [1, 1, 1, 0] {
+        assert_eq!(
+            purge_inactive_api_tokens(&nested, cutoff, PURGE_BATCH).await?,
+            expected
+        );
+    }
+    Ok(())
+}

@@ -21,6 +21,7 @@ All notable changes to `baukit-auth` are documented here.
 - Fix: a refresh keeps the session while the new ID token cannot be verified, because the key set is unreachable or does not list the signing key yet. It stores the new refresh token, keeps the previous ID token for the end-session URL and logs a warning. Before, the new refresh token got lost and the next refresh ended the session. An ID token with a bad signature or another subject still fails.
 - Fix: when the IdP refuses the refresh token while an old cookie recovers a lost response, the backend revokes the session, clears the cookie and answers `401 session_expired`, as any other refused refresh does. Before, it answered `400` and kept the dead session.
 - Fix: an access token served to an old cookie reports an expiry of at most 5 minutes after the cookie was replaced. Before, a browser that missed the new cookie and got a longer access token refreshed too late and was signed out.
+- Fix: `purge_inactive_api_tokens` deletes at most `limit` tokens. PostgreSQL could run the limited `SELECT` inside `IN (...)` once per row, and one batch then deleted every inactive token.
 
 ## [0.46.0] - 2026-12-14
 

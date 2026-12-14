@@ -127,3 +127,31 @@ async fn the_purges_delete_only_expired_states() -> TestResult {
     service.complete_at(&live.state, &live.binding, now).await?;
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn the_purges_keep_their_limit_under_a_nested_loop() -> TestResult {
+    let container = baukit_test::start_postgres().await?;
+    let options = baukit_test::nested_loop_connect_options(container.connection_url())?;
+    let pool = PgPool::connect_with(options).await?;
+    sqlx::raw_sql(OAUTH_STATE_MIGRATION_SQL)
+        .execute(&pool)
+        .await?;
+    sqlx::raw_sql(
+        "INSERT INTO oauth_states (state_hash, binding_hash, user_id, provider, redirect, expires_at)
+         SELECT sha256(n::text::bytea), sha256(n::text::bytea), 'u', 'p', '/', now() - interval '1 day'
+         FROM generate_series(1, 1001) AS n;
+         INSERT INTO oauth_states_used (state_hash, expires_at)
+         SELECT state_hash, expires_at FROM oauth_states;",
+    )
+    .execute(&pool)
+    .await?;
+    let now = jiff::Timestamp::now();
+    for purge in purges(&pool).as_slice() {
+        for expected in [1000, 1] {
+            let batch = purge.batch(now).await.map_err(|error| error.to_string())?;
+            assert_eq!(batch.deleted, expected, "{}", purge.table());
+        }
+    }
+    Ok(())
+}

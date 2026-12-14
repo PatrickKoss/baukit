@@ -493,6 +493,37 @@ pub async fn start_postgres_with_owner_migrations(
         .await
 }
 
+/// Settings that leave the planner a nested loop as the cheapest join.
+#[cfg(feature = "sqlx-postgres")]
+const NESTED_LOOP_SETTINGS: [(&str, &str); 7] = [
+    ("enable_hashjoin", "off"),
+    ("enable_mergejoin", "off"),
+    ("enable_hashagg", "off"),
+    ("enable_sort", "off"),
+    ("enable_material", "off"),
+    ("enable_indexscan", "off"),
+    ("enable_bitmapscan", "off"),
+];
+
+/// Connect options for `url` under which PostgreSQL joins with nested loops.
+///
+/// A statement such as `DELETE ... WHERE id IN (SELECT id ... LIMIT $1 FOR UPDATE SKIP LOCKED)`
+/// runs its `SELECT` again for each row under that plan and changes more rows than the limit.
+/// PostgreSQL picks the plan on its own for some table sizes. Run a batch statement over a pool
+/// with these options to test that it keeps its limit.
+///
+/// # Errors
+///
+/// Returns [`sqlx::Error::Configuration`] when `url` is not a PostgreSQL URL.
+#[cfg(feature = "sqlx-postgres")]
+pub fn nested_loop_connect_options(
+    url: &str,
+) -> Result<sqlx::postgres::PgConnectOptions, sqlx::Error> {
+    Ok(url
+        .parse::<sqlx::postgres::PgConnectOptions>()?
+        .options(NESTED_LOOP_SETTINGS))
+}
+
 /// Lists direct foreign keys to `user_root_table` that violate declared cleanup.
 ///
 /// Registry names may be unqualified table names or schema-qualified names.

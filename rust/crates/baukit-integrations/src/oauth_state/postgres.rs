@@ -88,12 +88,14 @@ impl PostgresOAuthStateStore {
     }
 }
 
-const PURGE_PENDING_SQL: &str = "DELETE FROM oauth_states WHERE state_hash IN (
+const PURGE_PENDING_SQL: &str = "WITH batch AS MATERIALIZED (
     SELECT state_hash FROM oauth_states WHERE expires_at <= $1
-    ORDER BY expires_at, state_hash LIMIT $2 FOR UPDATE SKIP LOCKED)";
-const PURGE_USED_SQL: &str = "DELETE FROM oauth_states_used WHERE state_hash IN (
+    ORDER BY expires_at, state_hash LIMIT $2 FOR UPDATE SKIP LOCKED)
+    DELETE FROM oauth_states WHERE state_hash IN (SELECT state_hash FROM batch)";
+const PURGE_USED_SQL: &str = "WITH batch AS MATERIALIZED (
     SELECT state_hash FROM oauth_states_used WHERE expires_at <= $1
-    ORDER BY expires_at, state_hash LIMIT $2 FOR UPDATE SKIP LOCKED)";
+    ORDER BY expires_at, state_hash LIMIT $2 FOR UPDATE SKIP LOCKED)
+    DELETE FROM oauth_states_used WHERE state_hash IN (SELECT state_hash FROM batch)";
 
 /// The purges of `oauth_states` and `oauth_states_used` for the maintenance run.
 #[must_use]

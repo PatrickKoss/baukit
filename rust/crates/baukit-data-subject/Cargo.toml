@@ -50,7 +50,7 @@ jsonschema.workspace = true
 baukit-audit = { path = "../baukit-audit", default-features = false, features = ["postgres", "test-support"] }
 metrics-util.workspace = true
 baukit-runtime = { path = "../baukit-runtime" }
-baukit-test = { path = "../baukit-test", features = ["data-subject"] }
+baukit-test = { path = "../baukit-test", features = ["data-subject", "sqlx-postgres"] }
 reqwest.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tower = { workspace = true, features = ["util"] }
