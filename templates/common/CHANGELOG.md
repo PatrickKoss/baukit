@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+{% if context.backend %}- The root `.dockerignore` leaves out every path a `.gitignore` of the product ignores. Before, the backend image build took `.mutants`, the gate output folders, `web/.env` and `mobile/.env` into its context and the BuildKit cache, because the Dockerfile copies the whole context when `BAUKIT_CONTEXT` is `.`. One run put 31 GB of `.mutants` into the cache. Copy the root `.dockerignore`, and keep your own lines for paths only your product ignores.
+{% endif %}
 ## [0.49.0] - 2026-12-15
 
 {% if context.web %}- Playwright moves from 1.63.0 to 1.66.0, in `web/package.json` and in the image of `web/scripts/playwright-image.sh`. Update both together, then run `corepack pnpm install` and refresh your screenshot baselines, because Chromium and WebKit changed.

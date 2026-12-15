@@ -498,6 +498,68 @@ fn shared_builder() -> Result<()> {
 }
 
 #[test]
+fn image_context_leaves_out_every_path_git_ignores() -> Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = product_with(
+        parent.path(),
+        Components::from([Component::Backend, Component::Web, Component::Mobile]),
+    )?;
+    let dockerignore = fs::read_to_string(root.join(".dockerignore"))?;
+    let excluded: Vec<&str> = dockerignore.lines().collect();
+    let mut missing = Vec::new();
+    for gitignore in gitignore_files(&root)? {
+        let directory = gitignore
+            .parent()
+            .context("a .gitignore has a parent")?
+            .strip_prefix(&root)?
+            .to_string_lossy()
+            .into_owned();
+        for entry in fs::read_to_string(&gitignore)?
+            .lines()
+            .filter(|line| !line.is_empty())
+        {
+            let pattern = dockerignore_line_for(&directory, entry);
+            if !excluded.contains(&pattern.as_str()) {
+                missing.push(pattern);
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "the image build context (.dockerignore) takes paths git ignores: {missing:?}"
+    );
+    Ok(())
+}
+
+fn gitignore_files(directory: &Path) -> Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(directory)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            found.extend(gitignore_files(&path)?);
+        } else if path.file_name().is_some_and(|name| name == ".gitignore") {
+            found.push(path);
+        }
+    }
+    Ok(found)
+}
+
+fn dockerignore_line_for(gitignore_directory: &str, entry: &str) -> String {
+    let (negation, entry) = entry
+        .strip_prefix('!')
+        .map_or(("", entry), |rest| ("!", rest));
+    let anchored = entry.starts_with('/');
+    let name = entry.trim_start_matches('/').trim_end_matches('/');
+    let prefix = if gitignore_directory.is_empty() {
+        String::new()
+    } else {
+        format!("{gitignore_directory}/")
+    };
+    let any_depth = if anchored { "" } else { "**/" };
+    format!("{negation}{prefix}{any_depth}{name}")
+}
+
+#[test]
 #[ignore = "requires Docker"]
 fn buildkit_checks_and_builds_every_binary_with_stage_specific_files() -> Result<()> {
     let parent = tempfile::tempdir()?;
