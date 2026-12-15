@@ -3,16 +3,89 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
-## Unreleased
+## Upgrading 0.48 to 0.49
+
+[Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that
+the steps name. "Strict" means a product with `profile = "strict"` in `baukit.toml`. Step 20 is for platform
+operators.
+
+### Pins and generated files
+
+1. Bump the pins and install the 0.49 CLI and skills. Copy every template-owned file that changed, as
+   [Copy the template-owned files](../guide/upgrading.md#copy-the-template-owned-files) shows. The
+   [template changelog](../../templates/common/CHANGELOG.md) names them.
+2. Web: move `@playwright/test` in `web/package.json` and the image in `web/scripts/playwright-image.sh` to 1.66.0
+   together, run `corepack pnpm install`, and record your screenshot baselines again, because Chromium and WebKit
+   changed. `playwright-image.sh` refuses an image whose version differs from the installed package. The
+   Playwright images ship without Python since 1.66.0, so a compose service of your own that runs Python in
+   one needs an image that adds `python3`.
+3. Remove your override of `typescript-eslint`. `@baukit/eslint-config` brings 8.75.0, and the lock then holds
+   one version.
+4. Mobile: copy `.github/actionlint.yaml` and run `baukit check template-files --update`. Move a runner label of
+   your own into a workflow of your own.
 
 ### Backend
 
-1. Replace `HubClient::report_erasure_completed(erasure_id)` with
+5. Replace `HubClient::report_erasure_completed(erasure_id)` with
    `report_erasure(erasure_id, ErasureReport::Completed)`, and report an erasure your product cannot finish with
    `ErasureReport::Failed { error_code }`. The old method posted to `/completion`, which the hub does not have, so
    the hub answered every report with 404 and the erasures stayed pending. Without sign-in, copy
    `HubErasureCompletions` in `backend/crates/<product>-api/src/platform.rs` and the hub mock in
    `backend/tests/platform_integration.rs`. The pending reports go out on the next run.
+6. Write `@DATABASE_URL@` for a second database setting in `backend/image-smoke.env`, for example
+   `<APP>__APP_DATABASE__URL=@DATABASE_URL@`. The image check fills in the URL of its fresh database. A setting
+   of your own that turns on browser sessions or needs a keyring also goes there, for example
+   `<APP>__CREDENTIAL_VAULT__KEYRING=1:<32 bytes in base64>`, because the check starts the API without an
+   identity provider.
+7. With sign-in: list each client scope binding that you added by hand in `keycloak/realm.json` before you copy
+   `scripts/reconcile_keycloak.py`. The script now removes a binding that the realm file does not list.
+8. Pass `LLVM_PROFILE_FILE` to a command that your own tests start after `env_clear()`, as `configured_command`
+   in `backend/tests/config_loader.rs` does. Otherwise a coverage run leaves `default_*.profraw` files in the
+   crate folder.
+9. Strict: drop the entries for names that end in `KEYRING` from `[placeholders]` in
+   `deploy/config-check.toml`. The check gives such a secret a placeholder in the `version:key` form itself.
+
+### Web and mobile
+
+10. Copy `web/e2e/tests/qa-back.spec.ts`. With `@baukit/navigation` 0.49, `startScrollHistory` returns a reload
+    at the bottom of a page to that position also when the page grows shorter while it unloads, as Chrome's
+    switch of the generic `monospace` font does in the Playwright image.
+11. Copy `web/scripts/ui-explore.mjs`. It starts `vite preview` on 127.0.0.1, so it also works where
+    `/etc/hosts` lists `::1` for `localhost`, as on GitHub's Ubuntu runners.
+12. WorkOS: copy `web/scripts/image-smoke.sh` and drop `BAUKIT_WEB_WORKOS_CLIENT_ID` from
+    `scripts/quality-gate.local.sh`.
+13. Type a fake of `RevenueCatModule` with `RevenueCatPackage`, `RevenueCatOffering` and `RevenueCatOfferings`
+    from `@baukit/purchases-revenuecat`, and drop the deprecated SDK fields it set.
+14. Mobile with `BAUKIT_QA_DEVICE_BROKER`: copy `mobile/scripts/qa/android-env.sh` and
+    `mobile/scripts/qa/android-broker.sh`. When the broker has no free device, the scripts boot the AVDs in
+    `ANDROID_AVD_HOME` instead of failing with exit 3.
+
+### Strict gate
+
+15. Copy `scripts/quality-gate.sh`. `rust-tests` builds its test binaries before it starts PostgreSQL. Drop a
+    definition of `use_playwright_report` from `scripts/quality-gate.local.sh`, because every product now has
+    one.
+16. Copy `scripts/mutants.py`. It links each installed `node_modules` into its copy of the repository, so a Rust
+    test that runs node on your TypeScript passes the unmutated baseline.
+17. With `[gate.remote]`: copy `scripts/gate_remote.py`, `scripts/gate_remote_host.py`,
+    `scripts/gate_remote.test.py` and `docs/gate-remote-hosts.md`, then check each host against that guide.
+    Only a rootless Docker daemon of the gate's user, with `cgroup-parent` set to the host's slice, keeps a step's
+    containers inside its memory limit. A run now holds a host's slot from its first step there until it ends,
+    and pushes the commits of private git dependencies that `Cargo.lock` locks, so the host needs no
+    credentials for them.
+18. Optional: cap a remote step's workers with `workers = N` in `[gate.remote.STEP]`. An 8 GiB `rust-tests`
+    step builds with 5 cargo jobs without it.
+19. Optional, web: give a host `playwright-image = true` in `gate-hosts.toml` when it lacks Playwright's system
+    packages, as Arch does. `playwright` and `webkit-repeats` then run in the pinned image without a network.
+    Copy `web/scripts/playwright-image.sh`, `web/scripts/screenshots.sh` and `web/e2e/playwright.config.ts`
+    with it.
+
+### Platform operators
+
+20. List the PriorityClasses of your own cluster, one per line, under the key `classes` of the ConfigMap
+    `kyverno/baukit-priority-classes`, and drop an exception from `require-priorityclass` that only allowed
+    them. Kyverno's reports controller gets 256Mi of memory, and its background scan runs every 4 hours.
+    `BaukitFalcoEventsDropped` now names the syscall kind and direction that lost the most events.
 
 ## Upgrading 0.47 to 0.48
 
