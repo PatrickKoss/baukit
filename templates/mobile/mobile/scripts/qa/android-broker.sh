@@ -27,7 +27,7 @@ local_fallback="${state_dir:?}/android-local"
 
 broker_enabled() { [[ -n "${BAUKIT_QA_DEVICE_BROKER:-}" && ! -f "$local_fallback" ]]; }
 
-local_emulators_installed() { [[ -n "$avd_home" && -x "$emulator" ]]; }
+local_emulators_installed() { [[ -n "${avd_home:-}" && -x "${emulator:-}" ]]; }
 
 broker_cli() {
   PRUEFSTAND_URL="$BAUKIT_QA_DEVICE_BROKER" pruefstand "$@"
