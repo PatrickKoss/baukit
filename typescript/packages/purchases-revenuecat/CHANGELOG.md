@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `RevenueCatModule` takes and returns the new `RevenueCatPackage`, `RevenueCatOffering` and `RevenueCatOfferings` types, which hold only the fields the adapter reads. The `react-native-purchases` default export still fits, and test fakes no longer set deprecated SDK fields.
+
 ## 0.48.0
 
 ### Minor Changes

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Update typescript-eslint from 8.71.2 to 8.75.0, so the lock holds the one version that `@eslint-react` 5.30.8 needs. Products drop their typescript-eslint override.
+
 ## 0.48.0
 
 - Update typescript-eslint from 8.71.0 to 8.71.2. `@typescript-eslint/no-unsafe-enum-assignment` no longer walks every nested type, which exhausted the heap of Node in packages with many zod schemas.
