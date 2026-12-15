@@ -564,6 +564,39 @@ class RunTests(RemoteGateCase):
         os.utime(slot / "owner", (idle, idle))
         self.assertTrue(host_side.take_slot(slot, "gate in /root for run b", "gate in /root"))
 
+    def test_a_git_dependency_goes_along_and_the_host_fetches_it_from_there(self):
+        work = self.root / "dependency"
+        work.mkdir()
+        (work / "lib.rs").write_text("pub fn f() {}\n")
+        for command in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "dependency"]):
+            subprocess.run(
+                ["git", "-c", "user.name=a", "-c", "user.email=a@b", *command],
+                cwd=work,
+                check=True,
+                capture_output=True,
+            )
+        commit = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=work, check=True, capture_output=True, text=True
+        ).stdout.strip()
+        database = self.home / ".cargo/git/db/dependency-1"
+        subprocess.run(["git", "clone", "-q", "--bare", str(work), str(database)], check=True)
+        private, missing = "ssh://git@private.invalid/org/dependency.git", "f" * 40
+        self.write(
+            "Cargo.lock",
+            f'source = "git+{private}?branch=main#{commit}"\n'
+            f'source = "git+https://example.invalid/other#{missing}"\n',
+        )
+        fetch = f'git ls-remote {private} HEAD > "$HOME/fetched"\n'
+        self.write(
+            "rust-tests.sh",
+            TESTS + fetch + 'echo "$CARGO_NET_GIT_FETCH_WITH_CLI" >> "$HOME/fetched"\n',
+        )
+        self.commit()
+        output = self.passing_run()
+        self.assertIn(f"remote: hosts fetch {missing[:12]} themselves", output)
+        fetched = (self.root / "hosts/builder/fetched").read_text().split()
+        self.assertEqual(fetched, [commit, "HEAD", "true"])
+
     def test_a_step_whose_checkout_moved_fails(self):
         self.write("rust-tests.sh", TESTS + "git checkout --quiet --detach HEAD^\n")
         self.commit()

@@ -83,3 +83,6 @@ Copy `scripts/gate*.py` with their tests, and then:
 2. Copy `docs/gate-remote-hosts.md`. A gate run now keeps the slot it takes on a host from its first step
    there until the run ends, also when other steps run on your machine in between. A run that dies between
    two steps leaves the slot for two hours. Delete the folder by hand if you need the host sooner.
+3. Build once on your machine when the product has a private `git` dependency in Cargo, so that
+   `$CARGO_HOME/git/db` holds the commit that `Cargo.lock` locks. The gate pushes it from there to the
+   host, which then needs no credentials for it.

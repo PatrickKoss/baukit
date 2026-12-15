@@ -35,6 +35,7 @@ from process_runner import run_process, start_process
 
 EVENT_PREFIX = "baukit-gate-remote: "
 REF_ROOT = "refs/baukit-gate"
+DEPENDENCY_DIRECTORY = "git-dependencies"
 SHARD_VARIABLE = "BAUKIT_GATE_SHARD"
 KEPT_VARIABLES = ("HOME", "USER", "LOGNAME", "SHELL", "LANG", "PATH", "DBUS_SESSION_BUS_ADDRESS")
 REGULAR_FILE = "100"
@@ -492,6 +493,19 @@ def worker_variables(request: dict) -> dict[str, str]:
     }
 
 
+def dependency_variables(directory: Path, dependencies: dict[str, str]) -> dict[str, str]:
+    """Points git at the repositories that the gate pushed for each git dependency, and has cargo
+    fetch with git, because its own fetcher reads no `insteadOf` from the environment."""
+    if not dependencies:
+        return {}
+    variables = {"CARGO_NET_GIT_FETCH_WITH_CLI": "true", "GIT_CONFIG_COUNT": str(len(dependencies))}
+    for number, (key, url) in enumerate(sorted(dependencies.items())):
+        repository = directory / DEPENDENCY_DIRECTORY / f"{key}.git"
+        variables[f"GIT_CONFIG_KEY_{number}"] = f"url.{repository}.insteadOf"
+        variables[f"GIT_CONFIG_VALUE_{number}"] = url
+    return variables
+
+
 class StepRun:
     def __init__(self, request: dict, root: Path, link: Link, unit: str):
         self.request = request
@@ -502,6 +516,7 @@ class StepRun:
         self.log_directory = self.directory / "gate"
         self.env = {
             **environment(request["host"], self.repository.checkout),
+            **dependency_variables(self.directory, request.get("git_dependencies", {})),
             **worker_variables(request),
             **request["environment"],
             "BAUKIT_GATE_LOG_DIR": str(self.log_directory),
