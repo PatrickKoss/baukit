@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Test with Playwright 1.66.0.
+
 ## 0.48.0
 
 ### Minor Changes

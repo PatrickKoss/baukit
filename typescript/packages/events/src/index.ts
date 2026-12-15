@@ -47,7 +47,7 @@ export const EventPayloadValueSchema: z.ZodType<EventPayloadValue> = z.lazy(() =
 export const EventPayloadSchema = z
   .record(z.string().refine(matchesWhole(PAYLOAD_KEY_PATTERN)), EventPayloadValueSchema)
   .refine((payload) => Object.keys(payload).length <= MAX_EVENT_PAYLOAD_KEYS, {
-    message: `payload must contain at most ${String(MAX_EVENT_PAYLOAD_KEYS)} keys`,
+    error: `payload must contain at most ${String(MAX_EVENT_PAYLOAD_KEYS)} keys`,
   });
 
 export const EventEnvelopeSchema = buildWithoutEval(() =>

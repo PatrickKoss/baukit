@@ -1,92 +1,41 @@
 import { PurchaseFlow, type PurchaseOffering, type PurchasePackage } from '@baukit/purchases-core';
-import type {
-  PurchasesOffering,
-  PurchasesOfferings,
-  PurchasesPackage,
-} from 'react-native-purchases';
+import type Purchases from 'react-native-purchases';
 import { PURCHASES_ERROR_CODE } from 'react-native-purchases/dist/errors.js';
-import {
-  PACKAGE_TYPE,
-  PRODUCT_CATEGORY,
-  PRODUCT_TYPE,
-} from 'react-native-purchases/dist/offerings.js';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PRODUCT_CATEGORY } from 'react-native-purchases/dist/offerings.js';
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 
-import { createRevenueCatPurchasesPort } from './index.js';
+import {
+  createRevenueCatPurchasesPort,
+  type RevenueCatModule,
+  type RevenueCatOffering,
+  type RevenueCatOfferings,
+  type RevenueCatPackage,
+} from './index.js';
 
 const SUBJECT = 'suite|person-1';
 const API_KEY = 'appl_public_key';
 
-function nativePackage(
-  offering: string,
-  id: string,
-  product: string,
-  category: PRODUCT_CATEGORY,
-): PurchasesPackage {
-  const context = {
-    offeringIdentifier: offering,
-    placementIdentifier: null,
-    targetingContext: null,
-  };
+function nativePackage(id: string, product: string, category: PRODUCT_CATEGORY): RevenueCatPackage {
   return {
     identifier: id,
-    packageType: PACKAGE_TYPE.CUSTOM,
-    offeringIdentifier: offering,
-    presentedOfferingContext: context,
-    webCheckoutUrl: null,
     product: {
       identifier: product,
       title: `${product} title`,
       description: `${product} description`,
-      price: 4.99,
       priceString: '€4.99',
-      pricePerWeek: null,
-      pricePerMonth: null,
-      pricePerYear: null,
-      pricePerWeekString: null,
-      pricePerMonthString: null,
-      pricePerYearString: null,
-      currencyCode: 'EUR',
-      introPrice: null,
-      discounts: null,
       productCategory: category,
-      productType: PRODUCT_TYPE.UNKNOWN,
-      subscriptionPeriod: null,
-      defaultOption: null,
-      subscriptionOptions: null,
-      presentedOfferingIdentifier: offering,
-      presentedOfferingContext: context,
-      installmentsInfo: null,
     },
   };
 }
 
-function nativeOffering(identifier: string, item: PurchasesPackage): PurchasesOffering {
-  return {
-    identifier,
-    serverDescription: identifier,
-    metadata: {},
-    availablePackages: [item],
-    lifetime: null,
-    annual: null,
-    sixMonth: null,
-    threeMonth: null,
-    twoMonth: null,
-    monthly: null,
-    weekly: null,
-    webCheckoutUrl: null,
-  };
+function nativeOffering(identifier: string, item: RevenueCatPackage): RevenueCatOffering {
+  return { identifier, availablePackages: [item] };
 }
 
-const monthly = nativePackage(
-  'default',
-  '$rc_monthly',
-  'app.premium.monthly',
-  PRODUCT_CATEGORY.SUBSCRIPTION,
-);
-const small = nativePackage('packs', 'small', 'app.pack.small', PRODUCT_CATEGORY.NON_SUBSCRIPTION);
+const monthly = nativePackage('$rc_monthly', 'app.premium.monthly', PRODUCT_CATEGORY.SUBSCRIPTION);
+const small = nativePackage('small', 'app.pack.small', PRODUCT_CATEGORY.NON_SUBSCRIPTION);
 const DEFAULT_OFFERING = nativeOffering('default', monthly);
-const OFFERINGS: PurchasesOfferings = {
+const OFFERINGS: RevenueCatOfferings = {
   current: DEFAULT_OFFERING,
   all: { default: DEFAULT_OFFERING, packs: nativeOffering('packs', small) },
 };
@@ -124,7 +73,7 @@ function mockPurchases() {
     ),
     isAnonymous: vi.fn(() => Promise.resolve(anonymous)),
     getOfferings: vi.fn(record('getOfferings', () => Promise.resolve(OFFERINGS))),
-    purchasePackage: vi.fn((item: PurchasesPackage) => {
+    purchasePackage: vi.fn((item: RevenueCatPackage) => {
       calls.push(`purchasePackage:${item.identifier}`);
       return Promise.resolve({});
     }),
@@ -145,6 +94,10 @@ function mockPurchases() {
 }
 
 describe('createRevenueCatPurchasesPort', () => {
+  it('accepts the react-native-purchases default export', () => {
+    expectTypeOf<typeof Purchases.default>().toExtend<RevenueCatModule>();
+  });
+
   it('configures once with the platform key and no app user ID', () => {
     const { module, raw } = mockPurchases();
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `EventPayloadSchema` passes its key-count text as zod's `error` instead of the deprecated `message`.
+
 ## 0.48.0
 
 ### Minor Changes
