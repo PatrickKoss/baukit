@@ -77,6 +77,7 @@ def load_values_check() -> ModuleType:
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load {VALUES_CHECK}")
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
