@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Kyverno's reports controller has 256Mi of memory instead of 192Mi. A lab cluster with twelve tenants peaked at 186 MiB.
+- Kyverno's background scan runs every 4 hours instead of every hour (`features.backgroundScan.backgroundScanInterval`). A changed resource or policy is still scanned at once.
+
 ## [0.48.0] - 2026-12-14
 
 - `BaukitFalcoEventsDropped` compares lost with seen kernel events. It fires when a Falco pod lost more than 0.1 percent within 10 minutes, after 5 minutes instead of 10, so one short flood still raises it. Before, one lost event was enough.
