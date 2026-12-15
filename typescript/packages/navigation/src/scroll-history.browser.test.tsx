@@ -70,6 +70,27 @@ it('returns to the position when the page was reloaded before Back', async () =>
   await expect.poll(scrollY).toBe(POSITION);
 });
 
+it('returns to the position the user saw when the page reflows as it unloads', async () => {
+  await push('/scroll/detail');
+  const scrolled = new Promise((resolve) => {
+    app.window.addEventListener('scroll', resolve, { once: true });
+  });
+  await scrollTo(700);
+  await scrolled;
+  app.window.addEventListener(
+    'pagehide',
+    () => {
+      app.window.document.body.style.display = 'none';
+    },
+    { capture: true },
+  );
+  const before = app.window.document;
+  app.window.location.reload();
+  await expect.poll(() => app.window.document !== before).toBe(true);
+  await expectPage('/scroll/detail');
+  await expect.poll(scrollY).toBe(700);
+});
+
 it('keeps the position of a page that the user leaves before it scrolled back', async () => {
   await push('/scroll/detail');
   await scrollTo(700);

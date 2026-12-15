@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Test with Playwright 1.66.0.
+- `startScrollHistory` keeps the position of the last scroll when the page reflows to a shorter height while it unloads, so a reload at the bottom of a page returns there.
 
 ## 0.48.0
 
