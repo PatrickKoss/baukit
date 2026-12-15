@@ -37,9 +37,10 @@ class WebNetnsTemplateTest(unittest.TestCase):
     def test_playwright_steps_run_through_the_helper(self):
         gate = GATE.read_text()
         for step in ("step_playwright", "step_webkit_repeats"):
-            body = function_body(gate, step)
-            self.assertIn("run_on_loopback ", body, step)
-            self.assertRegex(body, r"run_on_loopback (env \S+ )?corepack .* playwright test", step)
+            self.assertIn("playwright_test ", function_body(gate, step), step)
+        self.assertRegex(
+            function_body(gate, "playwright_test"), r"run_on_loopback corepack .* playwright test"
+        )
 
     def test_helper_is_never_silently_skipped(self):
         body = function_body(GATE.read_text(), "run_on_loopback")
