@@ -20,6 +20,8 @@ rules as baukit itself, or the templates would ship code that baukit's own gate 
   `disallowed-methods`. ESLint configs import `@baukit/eslint-config`.
 - `file-size`: Rust files stay at 1000 lines or less, TypeScript at 500. The allowlist in
   `baukit-check.toml` may not grow.
+- `portable-paths`: no path component is a Windows device name such as `nul.rs`, ends in a space
+  or a dot, or holds a character Windows forbids. go-git, and so Flux, refuses to clone such a repo.
 - `suppressions`: every suppression names a reason, `@ts-ignore` is forbidden, and the counts in
   `[suppressions.max]` only go down. It rejects bulk suppression: `eslint-suppressions.json`,
   `--suppress-all`, clippy `-A` or `--cap-lints` in gate scripts, lints set to `allow`, ESLint rules
@@ -48,7 +50,7 @@ rules as baukit itself, or the templates would ship code that baukit's own gate 
 - `cargo deny`, `osv-scanner` and actions pinned by SHA are gate steps, not `baukit check` rules.
 - Threat model upkeep and "never log a token" have no check.
 
-The `observability`, `template-files`, `fuzz-lockfile`, `test-programs` and the ops, CORS, manifest and image parts of
+The `observability`, `template-files`, `fuzz-lockfile`, `test-programs`, `portable-paths` and the ops, CORS, manifest and image parts of
 `security` have no bullet in `lint/agent-rules.md`.
 
 ### Which access probes the check requires
@@ -99,3 +101,4 @@ remain in the prose list and can drift.
 - 2026-12-12, commit `95e0c184a`: `security` reads manifests and Dockerfiles and requires the access
   probes.
 - 2026-12-13: `test-programs`.
+- 2026-12-15: `portable-paths`.

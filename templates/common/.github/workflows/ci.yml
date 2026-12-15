@@ -119,7 +119,7 @@ jobs:
 {% endif %}      - name: Check agent docs, file sizes, suppressions, lints, patterns, observability, template files, the fuzz lockfile, the chart policies, the data inventory, the product controls, the runbooks, the architecture description and the docs with baukit check
         run: |
           docs_rule=$(python3 -c 'import tomllib; print("docs" if tomllib.load(open("baukit.toml", "rb")).get("quality", {}).get("docs_policy") == "enforce" else "")')
-          cargo run --quiet --locked --manifest-path "$RUNNER_TEMP/baukit/cli/Cargo.toml" --bin baukit -- check agent-docs file-size suppressions lints patterns operability observability template-files fuzz-lockfile security security-txt policy trace-build proofs data-inventory maintenance compliance runbooks architecture test-programs ${docs_rule:+"$docs_rule"} --root .
+          cargo run --quiet --locked --manifest-path "$RUNNER_TEMP/baukit/cli/Cargo.toml" --bin baukit -- check agent-docs file-size portable-paths suppressions lints patterns operability observability template-files fuzz-lockfile security security-txt policy trace-build proofs data-inventory maintenance compliance runbooks architecture test-programs ${docs_rule:+"$docs_rule"} --root .
       - name: Check the TLA+ models and their golden traces
         run: |
           cargo run --quiet --locked --manifest-path "$RUNNER_TEMP/baukit/cli/Cargo.toml" --bin baukit -- models check

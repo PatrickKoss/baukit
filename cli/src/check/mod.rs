@@ -25,6 +25,7 @@ mod observability;
 mod operability;
 mod patterns;
 mod policy;
+mod portable_paths;
 mod proofs;
 mod replay_redaction;
 mod runbooks;
@@ -132,6 +133,7 @@ fn all_rules() -> Vec<Box<dyn Rule>> {
     vec![
         Box::new(lints::Lints),
         Box::new(file_size::FileSize),
+        Box::new(portable_paths::PortablePaths),
         Box::new(suppressions::Suppressions),
         Box::new(patterns::Patterns),
         Box::new(operability::Operability),
