@@ -79,6 +79,30 @@ class FixtureBuildDirTests(unittest.TestCase):
         self.assertEqual(output, str((self.root / ".generated-fixture/target/fixture-2").resolve()))
 
 
+    def cargo_wrapper(self, environment):
+        return run_process(
+            [
+                "bash",
+                "-c",
+                '. scripts/fixture-cargo.sh && cargo() { echo "wrapper <${RUSTC_WRAPPER-unset}>"; } '
+                "&& fixture_cargo build",
+            ],
+            cwd=self.root,
+            env=environment,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    def test_an_unset_rustc_wrapper_means_no_wrapper_like_the_gate(self):
+        environment = {k: v for k, v in os.environ.items() if k != "RUSTC_WRAPPER"}
+        self.assertEqual(self.cargo_wrapper(environment), "wrapper <>")
+
+    def test_a_named_rustc_wrapper_stays(self):
+        environment = {**os.environ, "RUSTC_WRAPPER": "sccache"}
+        self.assertEqual(self.cargo_wrapper(environment), "wrapper <sccache>")
+
+
 FLAVORS = ["clerk", "workos", "auth", "platform", "combined", "mcp", "web", "mobile", "backend"]
 LANE = """
 set -euo pipefail
