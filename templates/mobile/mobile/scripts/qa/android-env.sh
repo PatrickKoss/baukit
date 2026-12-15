@@ -111,7 +111,7 @@ stop_emulator() {
 }
 
 clear_ownership() {
-  rm -f "$state_dir/android-owned" "$state_dir/android-serial" "$state_dir/android-avd-name"
+  rm -f "$state_dir/android-owned" "$state_dir/android-serial" "$state_dir/android-avd-name" "$local_fallback"
   rm -f "$state_dir"/android-emulator-*.pid
   rm -rf "$state_dir/renderer"
 }
@@ -142,7 +142,7 @@ if [[ "$action" == stop ]]; then
   echo "qa: Android environment stopped"
   exit 0
 fi
-[[ "$action" =~ ^(start|boot|check|prepare|reverse)$ ]] || { echo "usage: $0 [start|boot|check|prepare|reverse DEVICE|stop]" >&2; exit 2; }
+[[ "$action" =~ ^(start|boot|check|prepare|reverse|lease)$ ]] || { echo "usage: $0 [start|boot|check|prepare|reverse DEVICE|stop]" >&2; exit 2; }
 sdk_configured() { [[ -n "$sdk_root" ]] && { broker_enabled || [[ -n "$avd_home" ]]; }; }
 sdk_complete() { [[ -x "$adb" ]] && { broker_enabled || [[ -x "$emulator" ]]; }; }
 sdk_configured || {
@@ -565,9 +565,19 @@ admit_gate_emulators() {
 }
 
 acquire_devices() {
+  rm -f "$local_fallback"
   if broker_enabled; then
-    lease_devices
-    return
+    local status=0
+    BAUKIT_QA_DEVICE_OWNER_PID="${BAUKIT_QA_DEVICE_OWNER_PID:-$PPID}" bash "${BASH_SOURCE[0]}" lease || status=$?
+    if ((status == 0)); then
+      trap release_leases_on_failure EXIT
+      mapfile -t serials <"$state_dir/android-serial"
+      serial="${serials[0]}"
+      return
+    fi
+    local_emulators_installed || exit "$status"
+    echo "qa: the device broker gave no ready emulators; booting local emulators instead" >&2
+    : >"$local_fallback"
   fi
   reject_foreign_emulators
   if ! admit_gate_emulators; then
@@ -596,6 +606,9 @@ case "$action" in
   prepare)
     booted_serials
     prepare_android
+    ;;
+  lease)
+    lease_devices
     ;;
   reverse)
     [[ "${2:-}" =~ ^(emulator-[0-9]+|[A-Za-z0-9.-]+:[0-9]+)$ ]] || { echo "usage: $0 reverse emulator-<port>|<host>:<port>" >&2; exit 2; }
