@@ -23,6 +23,9 @@ The host needs:
   `playwright` needs the browsers and their system packages, which Playwright installs on Ubuntu and Debian
   only, or `playwright-image = true` for the host and Docker, which runs the browsers in the pinned
   Playwright image. `docs/gate-remote-hosts.md` in your product has the details.
+- its own rootless Docker daemon with `"cgroup-parent"` set to the host's slice, when the step's containers
+  should count against that slice. Containers of a shared or rootful daemon run outside every limit of the
+  gate.
 
 ## Turn it on
 
