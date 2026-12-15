@@ -70,6 +70,7 @@ SETTINGS = Path("scripts", "ci-gate.toml")
 BUDGET_KEY = "mutants_budget_seconds"
 PARTIAL = "partial"
 PROGRESS = "progress.json"
+NODE_MODULES = "node_modules"
 # One cargo-mutants call tests at most this many mutants; each call first runs the unmutated tests.
 BATCH_MUTANTS = 200
 STOP_GRACE_SECONDS = 10
@@ -429,8 +430,8 @@ def sync_copy(copy: Path) -> None:
     names = git("ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0")
     wanted = {name for name in names if name and is_file_or_link(ROOT / name)}
     if copy.is_dir():
-        for path in copy.rglob("*"):
-            if is_file_or_link(path) and path.relative_to(copy).as_posix() not in wanted:
+        for path in copied_entries(copy):
+            if path.relative_to(copy).as_posix() not in wanted:
                 path.unlink()
     for name in wanted:
         source, target = ROOT / name, copy / name
@@ -439,6 +440,28 @@ def sync_copy(copy: Path) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.unlink(missing_ok=True)
         shutil.copy(source, target, follow_symlinks=False)
+    link_node_modules(copy, wanted)
+
+
+def copied_entries(tree: Path) -> list[Path]:
+    """Files and links in `tree`, without the linked `node_modules` folders and what they hold."""
+    entries = []
+    for directory, folders, files in os.walk(tree):
+        here = Path(directory)
+        entries += [here / name for name in files]
+        entries += [here / name for name in folders if name != NODE_MODULES and (here / name).is_symlink()]
+    return entries
+
+
+def link_node_modules(tree: Path, wanted: set[str]) -> None:
+    """Link each installed `node_modules` next to a listed package.json, so tests can run node."""
+    for name in wanted:
+        if Path(name).name != "package.json":
+            continue
+        installed = (ROOT / name).parent / NODE_MODULES
+        link = (tree / name).parent / NODE_MODULES
+        if installed.is_dir() and not link.is_symlink():
+            link.symlink_to(installed, target_is_directory=True)
 
 
 def is_file_or_link(path: Path) -> bool:

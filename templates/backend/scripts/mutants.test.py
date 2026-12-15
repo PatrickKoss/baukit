@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -80,6 +81,23 @@ class SurvivorPolicyTest(unittest.TestCase):
             ["backend/crates/app-api/src/routes.rs"],
         )
         self.assertEqual(mutants.report(outcomes, self.root), 0)
+
+
+class NodeModulesTest(unittest.TestCase):
+    def test_the_copy_links_installed_node_modules_and_keeps_them_on_the_next_sync(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory, "repo")
+            (root / "web/node_modules/tool").mkdir(parents=True)
+            (root / "web/node_modules/tool/index.js").write_text("ok")
+            (root / "web/package.json").write_text("{}")
+            (root / ".gitignore").write_text("node_modules/\n")
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            tree = Path(directory, "tree")
+            with unittest.mock.patch.object(mutants, "ROOT", root):
+                mutants.copy_repository(tree)
+                mutants.copy_repository(tree)
+            self.assertEqual((tree / "web/node_modules/tool/index.js").read_text(), "ok")
+            self.assertTrue((root / "web/node_modules/tool/index.js").exists())
 
 
 FAKE_CARGO = """#!INTERPRETER
