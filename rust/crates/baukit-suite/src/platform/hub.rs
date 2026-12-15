@@ -1,4 +1,4 @@
-use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use baukit_auth::client_auth::{ClientAuth, OAuthClient};
 use baukit_config::{LiveSecret, Secret, Validate, ValidationError, ValidationErrors};
 use baukit_egress::{EgressError, EgressRequest, EgressResponse, GuardedClient};
@@ -357,10 +357,11 @@ impl<K: Clock> HubClient<K> {
         serde_json::from_slice(response.body()).map_err(|_| HubError::InvalidResponse)
     }
     /// `POST <api_url>/platform/v1/erasures/{erasureId}/receipts` with
-    /// `{"state", "errorCode"}` and the erasure id as `Idempotency-Key`. Tells
+    /// `{"state", "errorCode"}`. Tells
     /// the hub that this product finished or failed the erasure it requested.
     /// The hub treats a repeated report of the same erasure as one report, so
-    /// a retry after a lost answer is safe.
+    /// a retry after a lost answer is safe, and a client-credentials token is
+    /// refreshed once after a 401.
     ///
     /// # Errors
     ///
@@ -374,11 +375,10 @@ impl<K: Clock> HubClient<K> {
         report: ErasureReport<'_>,
     ) -> Result<ErasureReceipt, HubError> {
         let id = erasure_id.to_string();
-        let request = HubRequest::post(
+        let request = HubRequest::idempotent(
             &[ERASURES_SEGMENT, &id, RECEIPTS_SEGMENT],
             &ErasureReceiptRequest::from(report),
-        )?
-        .with_idempotency_key(&id)?;
+        )?;
         let receipt: ErasureReceipt = self.send_json(request).await?;
         if receipt.product_id != self.product_id {
             return Err(HubError::InvalidResponse);
@@ -411,12 +411,13 @@ impl<K: Clock> HubClient<K> {
         if let Some(key) = request.idempotency_key() {
             headers.insert(IDEMPOTENCY_KEY, key.clone());
         }
-        let egress = match request.body() {
-            Some(body) => {
+        let egress = match (request.method() == Method::POST, request.body()) {
+            (true, Some(body)) => {
                 headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(JSON));
                 EgressRequest::post(url).with_body(body.to_vec())
             }
-            None => EgressRequest::get(url),
+            (true, None) => EgressRequest::post(url),
+            (false, _) => EgressRequest::get(url),
         };
         Ok(egress.with_headers(headers))
     }

@@ -274,7 +274,6 @@ The product sends this once the erasure transaction committed:
 ```text
 POST <api_url>/platform/v1/erasures/{erasureId}/receipts
 Authorization: Bearer <service token>
-Idempotency-Key: <erasureId>
 Content-Type: application/json
 
 {"state": "completed"}
@@ -294,8 +293,8 @@ The hub answers:
   "reportedAt"}`. `report_erasure` returns it as `ErasureReceipt`. A repeated report of
   the same erasure gets 200 too, so a retry after a lost answer is safe.
 - 401 when the token is missing or invalid. `HubClient` refreshes a
-  client-credentials token once and retries, because the request carries an
-  `Idempotency-Key`.
+  client-credentials token once and retries, because the contract makes the
+  report idempotent.
 - 403 when the token lacks `erasure:report` or the erasure belongs to another product,
   404 when the erasure id is unknown, and 409 when the hub already finalized the erasure
   or holds a different report. These are permanent `HubError::Rejected`, so stop

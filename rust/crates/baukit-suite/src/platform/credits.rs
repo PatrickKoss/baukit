@@ -265,8 +265,9 @@ struct ReserveRequest<'a> {
 struct SettleRequest {
     actual_amount: u64,
 }
-#[derive(Serialize)]
-struct ReleaseRequest {}
+fn reservation_path<'a>(id: &'a str, action: &'a str) -> [&'a str; 4] {
+    ["credits", "reservations", id, action]
+}
 
 /// Hub credits through `/platform/v1/credits`. Requires the `credits:read`
 /// and `credits:spend` scopes. Responses for another wallet or subject are
@@ -294,17 +295,9 @@ impl<K: Clock + 'static> HubCredits<K> {
     async fn finish(
         &self,
         reservation_id: Uuid,
-        action: &str,
-        body: &(impl Serialize + Sync),
+        request: HubRequest,
     ) -> Result<CreditReservation, CreditsError> {
-        let id = reservation_id.to_string();
-        let reservation = self
-            .hub
-            .send_json(HubRequest::post(
-                &["credits", "reservations", &id, action],
-                body,
-            )?)
-            .await?;
+        let reservation = self.hub.send_json(request).await?;
         let reservation = self.owned(reservation)?;
         if reservation.id != reservation_id {
             return Err(CreditsError::Hub(HubError::InvalidResponse));
@@ -332,10 +325,10 @@ impl<K: Clock + 'static> Credits for HubCredits<K> {
         };
         let reservation = self
             .hub
-            .send_json(
-                HubRequest::post(&["credits", "reservations"], &request)?
-                    .with_idempotency_key(idempotency_key)?,
-            )
+            .send_json(HubRequest::idempotent(
+                &["credits", "reservations"],
+                &request,
+            )?)
             .await?;
         let reservation = checked_reservation(self.owned(reservation)?, amount)?;
         Ok(CreditHold::Reserved(reservation))
@@ -349,13 +342,22 @@ impl<K: Clock + 'static> Credits for HubCredits<K> {
             return Err(CreditsError::AmountInvalid);
         }
         let reservation = self
-            .finish(reservation_id, "settle", &SettleRequest { actual_amount })
+            .finish(
+                reservation_id,
+                HubRequest::post(
+                    &reservation_path(&reservation_id.to_string(), "settle"),
+                    &SettleRequest { actual_amount },
+                )?,
+            )
             .await?;
         checked_settlement(reservation, actual_amount)
     }
     async fn release(&self, reservation_id: Uuid) -> Result<CreditReservation, CreditsError> {
         let reservation = self
-            .finish(reservation_id, "release", &ReleaseRequest {})
+            .finish(
+                reservation_id,
+                HubRequest::post_empty(&reservation_path(&reservation_id.to_string(), "release")),
+            )
             .await?;
         checked_release(reservation)
     }

@@ -32,8 +32,11 @@ struct Recorded {
     method: String,
     path: String,
     query: Vec<String>,
+    headers: Vec<String>,
     body: Option<Value>,
 }
+
+const UNDECLARED_HEADERS: [&str; 1] = ["idempotency-key"];
 
 async fn record(State(requests): State<Arc<Mutex<Vec<Recorded>>>>, request: Request) -> Response {
     let (parts, body) = request.into_parts();
@@ -50,6 +53,12 @@ async fn record(State(requests): State<Arc<Mutex<Vec<Recorded>>>>, request: Requ
                     .collect()
             })
             .unwrap_or_default(),
+        headers: parts
+            .headers
+            .keys()
+            .map(|name| name.as_str().to_owned())
+            .filter(|name| UNDECLARED_HEADERS.contains(&name.as_str()))
+            .collect(),
         body: (!bytes.is_empty()).then(|| serde_json::from_slice(&bytes).unwrap_or(Value::Null)),
     });
     (
@@ -146,32 +155,40 @@ fn operation<'a>(document: &'a Value, request: &Recorded) -> Result<&'a Value, S
         .ok_or_else(|| format!("the contract has no {} {path}", request.method))
 }
 
-fn check_query(operation: &Value, request: &Recorded) -> Result<(), String> {
-    let declared = operation["parameters"]
+fn declared(operation: &Value, location: &str) -> Vec<String> {
+    operation["parameters"]
         .as_array()
         .map(|parameters| {
             parameters
                 .iter()
-                .filter(|parameter| parameter["in"] == "query")
+                .filter(|parameter| parameter["in"] == location)
                 .filter_map(|parameter| parameter["name"].as_str())
-                .collect::<Vec<_>>()
+                .map(str::to_ascii_lowercase)
+                .collect()
         })
-        .unwrap_or_default();
-    match request
-        .query
-        .iter()
-        .find(|name| !declared.contains(&name.as_str()))
-    {
-        Some(name) => Err(format!("{} sends undeclared query {name}", request.path)),
-        None => Ok(()),
+        .unwrap_or_default()
+}
+
+fn check_parameters(operation: &Value, request: &Recorded) -> Result<(), String> {
+    for (location, sent) in [("query", &request.query), ("header", &request.headers)] {
+        let declared = declared(operation, location);
+        if let Some(name) = sent
+            .iter()
+            .find(|name| !declared.contains(&name.to_ascii_lowercase()))
+        {
+            return Err(format!(
+                "{} sends undeclared {location} {name}",
+                request.path
+            ));
+        }
     }
+    Ok(())
 }
 
 fn check_body(document: &Value, operation: &Value, request: &Recorded) -> Result<(), String> {
     let schema = &operation["requestBody"]["content"]["application/json"]["schema"];
     let body = match (&request.body, schema.is_null()) {
         (None, true) => return Ok(()),
-        (Some(body), true) if body == &json!({}) => return Ok(()),
         (None, false) if operation["requestBody"]["required"] != true => return Ok(()),
         (None, false) => return Err(format!("{} sends no body", request.path)),
         (Some(_), true) => return Err(format!("{} sends a body", request.path)),
@@ -207,7 +224,7 @@ async fn every_hub_request_matches_the_pinned_platform_contract() -> TestResult 
         .filter_map(|request| {
             operation(&document, request)
                 .and_then(|operation| {
-                    check_query(operation, request)?;
+                    check_parameters(operation, request)?;
                     check_body(&document, operation, request)
                 })
                 .err()
@@ -218,12 +235,13 @@ async fn every_hub_request_matches_the_pinned_platform_contract() -> TestResult 
 }
 
 #[test]
-fn the_contract_check_refuses_an_unknown_path_and_an_extra_field() -> TestResult {
+fn the_contract_check_refuses_an_unknown_path_an_extra_field_a_header_and_a_body() -> TestResult {
     let document: Value = serde_json::from_str(OPENAPI)?;
     let completion = Recorded {
         method: "post".to_owned(),
         path: format!("{API_PREFIX}/platform/v1/erasures/{ID}/completion"),
         query: Vec::new(),
+        headers: vec!["idempotency-key".to_owned()],
         body: Some(json!({"productId": PRODUCT})),
     };
     assert!(operation(&document, &completion).is_err());
@@ -233,5 +251,14 @@ fn the_contract_check_refuses_an_unknown_path_and_an_extra_field() -> TestResult
     };
     let receipt_operation = operation(&document, &receipt)?;
     assert!(check_body(&document, receipt_operation, &receipt).is_err());
+    assert!(check_parameters(receipt_operation, &receipt).is_err());
+    let release = Recorded {
+        path: format!("{API_PREFIX}/platform/v1/credits/reservations/{ID}/release"),
+        headers: Vec::new(),
+        body: Some(json!({})),
+        ..receipt
+    };
+    let release_operation = operation(&document, &release)?;
+    assert!(check_body(&document, release_operation, &release).is_err());
     Ok(())
 }

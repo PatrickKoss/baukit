@@ -183,7 +183,7 @@ async fn erasure_reports_post_the_contract_receipt() -> TestResult {
         method: "POST".to_owned(),
         path: format!("/api/platform/v1/erasures/{ERASURE}/receipts"),
         authorization: Some(format!("Bearer {token}")),
-        idempotency_key: Some(ERASURE.to_owned()),
+        idempotency_key: None,
         body,
     };
     assert_eq!(
@@ -197,7 +197,7 @@ async fn erasure_reports_post_the_contract_receipt() -> TestResult {
 }
 
 #[tokio::test]
-async fn a_repeated_erasure_report_sends_the_same_idempotency_key() -> TestResult {
+async fn a_repeated_erasure_report_sends_the_same_request() -> TestResult {
     let hub = MockHub::start(&[200, 200]).await?;
     let client = hub.client(&service_token())?;
     client

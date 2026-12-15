@@ -395,7 +395,7 @@ async fn signed_erasure_event_forgets_only_that_subject_and_reports_completion()
         reports,
         [(
             format!("/platform/v1/erasures/{ERASURE_ID}/receipts"),
-            Some(ERASURE_ID.to_owned()),
+            None,
             json!({"state": "completed"})
         )]
     );
