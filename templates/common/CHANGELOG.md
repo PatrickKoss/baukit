@@ -2,7 +2,8 @@
 
 ## [Unreleased]
 
-{% if context.backend %}- `make mutants` links each installed `node_modules` next to a tracked `package.json` into its copy of the repository. Before, a Rust test that runs node on the product's TypeScript failed the unmutated baseline. Copy `scripts/mutants.py`.
+{% if context.web %}- Playwright moves from 1.63.0 to 1.66.0, in `web/package.json` and in the image of `web/scripts/playwright-image.sh`. Update both together, then run `corepack pnpm install` and refresh your screenshot baselines, because Chromium and WebKit changed.
+{% endif %}{% if context.backend %}- `make mutants` links each installed `node_modules` next to a tracked `package.json` into its copy of the repository. Before, a Rust test that runs node on the product's TypeScript failed the unmutated baseline. Copy `scripts/mutants.py`.
 {% endif %}{% if context.web %}- `make ui-explore` starts `vite preview` on 127.0.0.1 and waits for that address. Before, on a host whose `/etc/hosts` lists `::1` for `localhost`, as GitHub's Ubuntu runners do, the server listened on `::1` while the wait asked 127.0.0.1, and the run failed after 30 s with `ECONNREFUSED`. Copy `web/scripts/ui-explore.mjs`.
 {% endif %}{% if context.quality_strict and not context.web %}- `scripts/quality-gate.sh` defines `use_playwright_report` in every product. Before, a product step that ran Playwright outside `web/` ended with exit 127. Copy the file, and drop a definition of your own from `scripts/quality-gate.local.sh`.
 {% endif %}{% if context.backend %}- `scripts/backend-image-smoke.sh` replaces `@DATABASE_URL@` in `backend/image-smoke.env` with the URL of its fresh database. Before, an API with a second database setting never started, because the database has a random name. Copy the script with its test, and write for example `{{ context.app_env }}__APP_DATABASE__URL=@DATABASE_URL@`.

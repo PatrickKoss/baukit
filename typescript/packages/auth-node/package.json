@@ -55,7 +55,7 @@
     "mutate": "../../tools/mutation/node_modules/.bin/stryker run ../../stryker.config.json"
   },
   "devDependencies": {
-    "@playwright/test": "1.63.0",
+    "@playwright/test": "1.66.0",
     "@types/node": "26.6.4",
     "fast-check": "catalog:",
     "typescript": "6.0.3"

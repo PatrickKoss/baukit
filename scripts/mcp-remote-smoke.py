@@ -401,7 +401,7 @@ def run(fixture: Path, repository: Path) -> None:
     cpus: 2
     mem_limit: 1g
   smoke:
-    image: mcr.microsoft.com/playwright:v1.63.0-noble
+    image: mcr.microsoft.com/playwright:v1.66.0-noble
     command: [sleep, infinity]
     user: \"{os.getuid()}:{os.getgid()}\"
     working_dir: {json.dumps(str(repository))}

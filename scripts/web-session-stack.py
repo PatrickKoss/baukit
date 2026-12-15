@@ -17,7 +17,7 @@ from pathlib import Path
 from fixture_ports import FixturePorts, fixture_ports
 from process_runner import run_process, start_process
 
-PLAYWRIGHT_IMAGE = "mcr.microsoft.com/playwright:v1.63.0-noble"
+PLAYWRIGHT_IMAGE = "mcr.microsoft.com/playwright:v1.66.0-noble"
 READY_TIMEOUT_SECONDS = 120
 STOP_TIMEOUT_SECONDS = 30
 WEB_PORT = 5173

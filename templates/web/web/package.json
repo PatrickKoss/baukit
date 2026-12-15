@@ -32,7 +32,7 @@
   "devDependencies": {
 {{ context.baukit_web_typescript_dev_dependencies }}    "@antithesishq/bombadil": "0.8.1",
     "@axe-core/playwright": "4.13.0",
-    "@playwright/test": "1.63.0",
+    "@playwright/test": "1.66.0",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
     "@types/node": "26.6.4",
