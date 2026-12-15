@@ -5,13 +5,13 @@ import io
 import json
 import os
 import re
-import subprocess
 import tempfile
 import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
+from process_runner import run_process
 from test_verification_scripts import load
 
 mutants = load("mutants")
@@ -477,7 +477,7 @@ class NodeModulesTest(unittest.TestCase):
             (root / "web/node_modules/tool/index.js").write_text("ok")
             (root / "web/package.json").write_text("{}")
             (root / ".gitignore").write_text("node_modules/\n")
-            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            run_process(["git", "init", "-q"], cwd=root, check=True)
             tree = Path(directory, "tree")
             with mock.patch.object(mutants, "ROOT", root):
                 mutants.sync_copy(tree)

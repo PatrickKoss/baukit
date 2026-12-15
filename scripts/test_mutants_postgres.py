@@ -91,7 +91,9 @@ run = {
     "url": os.environ.get("BAUKIT_TEST_POSTGRES_SERVER_URL"),
     "servers": len(list(state.glob("server-*"))),
 }
-tasks = arguments[arguments.index("--jobserver-tasks") + 1] if "--jobserver-tasks" in arguments else "none"
+tasks = "none"
+if "--jobserver-tasks" in arguments:
+    tasks = arguments[arguments.index("--jobserver-tasks") + 1]
 (state / "jobserver-tasks").write_text(tasks)
 with (state / "runs").open("a") as runs:
     runs.write(json.dumps(run) + "\\n")

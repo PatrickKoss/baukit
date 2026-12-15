@@ -260,8 +260,8 @@ def copied_entries(tree: Path) -> list[Path]:
     entries = []
     for directory, folders, files in os.walk(tree):
         here = Path(directory)
-        entries += [here / name for name in files]
-        entries += [here / name for name in folders if name != NODE_MODULES and (here / name).is_symlink()]
+        links = [name for name in folders if name != NODE_MODULES and (here / name).is_symlink()]
+        entries += [here / name for name in files + links]
     return entries
 
 
