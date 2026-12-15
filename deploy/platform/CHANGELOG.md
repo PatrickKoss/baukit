@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `require-priorityclass` accepts the PriorityClasses that a cluster lists in the optional ConfigMap `kyverno/baukit-priority-classes` (key `classes`, one per line), besides the platform classes.
 - Kyverno's reports controller has 256Mi of memory instead of 192Mi. A lab cluster with twelve tenants peaked at 186 MiB.
 - Kyverno's background scan runs every 4 hours instead of every hour (`features.backgroundScan.backgroundScanInterval`). A changed resource or policy is still scanned at once.
 
