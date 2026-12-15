@@ -524,7 +524,6 @@ use_nextest_report() {
 
 step_rust_tests() {
   nextest_threads=${NEXTEST_TEST_THREADS:-$(manifest_value gate.nextest-threads 8)}
-  start_test_postgres
   use_nextest_report
   if [ "$gate_mode" = affected ]; then
     set --
@@ -534,6 +533,8 @@ step_rust_tests() {
     if [ "$#" -eq 0 ]; then
       set -- --workspace
     fi
+    cargo nextest run --manifest-path backend/Cargo.toml "$@" --all-targets --no-run
+    start_test_postgres
     cargo nextest run --manifest-path backend/Cargo.toml "$@" --all-targets \
       --run-ignored all --no-fail-fast --test-threads "$nextest_threads" \
       --tool-config-file "baukit:$nextest_config"
@@ -541,11 +542,16 @@ step_rust_tests() {
     return
   fi
   coverage_lines=$(manifest_value quality.backend_coverage_lines)
-  cargo llvm-cov nextest --manifest-path backend/Cargo.toml --workspace --all-targets \
-    --fail-under-lines "$coverage_lines" --ignore-filename-regex 'src/bin/' \
+  eval "$(cargo llvm-cov show-env --sh)"
+  cargo llvm-cov clean --workspace --manifest-path backend/Cargo.toml
+  cargo nextest run --manifest-path backend/Cargo.toml --workspace --all-targets --no-run
+  start_test_postgres
+  cargo nextest run --manifest-path backend/Cargo.toml --workspace --all-targets \
     --run-ignored all --no-fail-fast --test-threads "$nextest_threads" \
     --tool-config-file "baukit:$nextest_config"
   count junit "$nextest_report"
+  cargo llvm-cov report --manifest-path backend/Cargo.toml \
+    --fail-under-lines "$coverage_lines" --ignore-filename-regex 'src/bin/'
   cargo llvm-cov report --manifest-path backend/Cargo.toml \
     --ignore-filename-regex 'src/bin/' --html
   mkdir -p backend/target/llvm-cov

@@ -966,6 +966,21 @@ class SettingsTests(unittest.TestCase):
                 self.assertIsNone(self.error({"webkit-repeats": {"memory-gib": 8, **table}}))
 
 
+class WorkerTests(unittest.TestCase):
+    def test_each_cargo_job_gets_its_share_of_the_memory_limit(self):
+        workers = {"CARGO_BUILD_JOBS": None, "BAUKIT_GATE_WORKERS": None, "NEXTEST_TEST_THREADS": 6}
+        for memory_gib, jobs in ((8, "5"), (1, "1"), (64, "8")):
+            request = {"memory_gib": memory_gib, "worker_memory_mb": 1024, "workers": workers}
+            with (
+                self.subTest(memory_gib=memory_gib),
+                unittest.mock.patch.object(host_side.os, "cpu_count", return_value=8),
+            ):
+                variables = host_side.worker_variables(request)
+                self.assertEqual(variables["CARGO_BUILD_JOBS"], jobs)
+                self.assertEqual(variables["BAUKIT_GATE_WORKERS"], str(min(8, memory_gib)))
+                self.assertEqual(variables["NEXTEST_TEST_THREADS"], str(min(6, memory_gib)))
+
+
 class HostFileTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()

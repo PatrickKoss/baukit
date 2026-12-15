@@ -209,7 +209,7 @@ A heavy step can run on another host over SSH while this one is busy. [Gate step
 
 ## Single runs
 
-Each suite runs once. nextest runs every Rust test, including ignored ones, under `cargo llvm-cov`, and the coverage floor comes from that run. `rust-doctests` runs `cargo test --doc` because nextest can't run doctests. `rust-tests` starts one PostgreSQL container, exports its URL as `BAUKIT_TEST_POSTGRES_SERVER_URL`, and removes it when the step ends; each `baukit-test` PostgreSQL fixture creates its own database there instead of starting a container. A fixture that stops, pauses or networks its server, or creates roles, calls `with_own_container()`. Jest and Vitest coverage come from the only unit test run. `android-build` builds the debug and release APKs from one prebuild, and `android-e2e` installs that release APK for Maestro.
+Each suite runs once. nextest runs every Rust test, including ignored ones, under `cargo llvm-cov`, and the coverage floor comes from that run. `rust-doctests` runs `cargo test --doc` because nextest can't run doctests. `rust-tests` builds its test binaries first, with `cargo nextest run --no-run`, so the linker and Docker never need memory at the same time. It then starts one PostgreSQL container, exports its URL as `BAUKIT_TEST_POSTGRES_SERVER_URL`, and removes it when the step ends; each `baukit-test` PostgreSQL fixture creates its own database there instead of starting a container. A fixture that stops, pauses or networks its server, or creates roles, calls `with_own_container()`. Jest and Vitest coverage come from the only unit test run. `android-build` builds the debug and release APKs from one prebuild, and `android-e2e` installs that release APK for Maestro.
 
 ## Caches
 

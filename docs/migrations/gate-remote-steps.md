@@ -86,3 +86,7 @@ Copy `scripts/gate*.py` with their tests, and then:
 3. Build once on your machine when the product has a private `git` dependency in Cargo, so that
    `$CARGO_HOME/git/db` holds the commit that `Cargo.lock` locks. The gate pushes it from there to the
    host, which then needs no credentials for it.
+4. Copy `scripts/quality-gate.sh` and `scripts/test-inventory.toml`. `rust-tests` builds its test binaries
+   before it starts PostgreSQL, and on a host each cargo job gets 1.5 GiB of `memory-gib`, so 8 GiB build
+   with 5 jobs. If you changed the evidence of the `rust-tests` entry in your `scripts/test-inventory.toml`,
+   name `cargo nextest run` there in place of `cargo llvm-cov nextest`.

@@ -49,6 +49,8 @@ DOCKER_TIMEOUT_SECONDS = 30
 CLEANUP_SECONDS = 90
 KIB_PER_GIB = 1024 * 1024
 MB_PER_GIB = 1024
+CARGO_JOB_MEMORY_MB = 1536
+CARGO_JOBS_VARIABLE = "CARGO_BUILD_JOBS"
 LOST_EXIT = 1
 LOCK_FILE = "host.lock"
 SLOT_OWNER_FILE = "owner"
@@ -485,12 +487,20 @@ def disk_shortage(root: Path, floor_gb: int, env: dict[str, str], link: Link) ->
 
 def worker_variables(request: dict) -> dict[str, str]:
     """The gate's worker variables for this host's cores and the memory limit of the step."""
-    by_memory = request["memory_gib"] * MB_PER_GIB // max(1, request["worker_memory_mb"])
-    cores = max(1, min(os.cpu_count() or 1, by_memory))
+    memory_mb = request["memory_gib"] * MB_PER_GIB
+    cores = max(1, min(os.cpu_count() or 1, memory_mb // max(1, request["worker_memory_mb"])))
     return {
-        name: str(cores if limit is None else min(cores, limit))
+        name: str(min(worker_count(name, cores, memory_mb), limit or cores))
         for name, limit in request["workers"].items()
     }
+
+
+def worker_count(name: str, cores: int, memory_mb: int) -> int:
+    """Linking test binaries takes more memory than running a test, so each cargo job gets
+    CARGO_JOB_MEMORY_MB of the step's limit."""
+    if name != CARGO_JOBS_VARIABLE:
+        return cores
+    return max(1, min(cores, memory_mb // CARGO_JOB_MEMORY_MB))
 
 
 def dependency_variables(directory: Path, dependencies: dict[str, str]) -> dict[str, str]:
