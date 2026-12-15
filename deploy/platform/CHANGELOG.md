@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.49.0] - 2026-12-15
+
 - `BaukitFalcoEventsDropped` names the syscall kind and direction that lost the most events to a full ring buffer (labels `drop` and `dir` of `falcosecurity_scap_n_drops_buffer_total`), or says that no ring buffer drop was counted.
 - `require-priorityclass` accepts the PriorityClasses that a cluster lists in the optional ConfigMap `kyverno/baukit-priority-classes` (key `classes`, one per line), besides the platform classes.
 - Kyverno's reports controller has 256Mi of memory instead of 192Mi. A lab cluster with twelve tenants peaked at 186 MiB.

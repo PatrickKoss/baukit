@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.49.0] - 2026-12-15
+
 - `[gate.remote.STEP]` in `baukit.toml` takes `workers`, the most workers the step gets on another host.
 
 ## [0.48.0] - 2026-12-14

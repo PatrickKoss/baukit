@@ -2,7 +2,18 @@
 
 ## Unreleased
 
+## 0.49.0
+
 - Update typescript-eslint from 8.71.2 to 8.75.0, so the lock holds the one version that `@eslint-react` 5.30.8 needs. Products drop their typescript-eslint override.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.49.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/ui-tokens@0.49.0
 
 ## 0.48.0
 

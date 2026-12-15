@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.49.0] - 2026-12-15
+
 {% if context.web %}- Playwright moves from 1.63.0 to 1.66.0, in `web/package.json` and in the image of `web/scripts/playwright-image.sh`. Update both together, then run `corepack pnpm install` and refresh your screenshot baselines, because Chromium and WebKit changed.
 {% endif %}{% if context.backend %}- `make mutants` links each installed `node_modules` next to a tracked `package.json` into its copy of the repository. Before, a Rust test that runs node on the product's TypeScript failed the unmutated baseline. Copy `scripts/mutants.py`.
 {% endif %}{% if context.web %}- `make ui-explore` starts `vite preview` on 127.0.0.1 and waits for that address. Before, on a host whose `/etc/hosts` lists `::1` for `localhost`, as GitHub's Ubuntu runners do, the server listened on `::1` while the wait asked 127.0.0.1, and the run failed after 30 s with `ECONNREFUSED`. Copy `web/scripts/ui-explore.mjs`.

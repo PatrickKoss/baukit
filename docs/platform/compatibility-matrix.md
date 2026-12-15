@@ -11,7 +11,7 @@ The CHANGELOGs record what each release changed. This page records only the curr
 
 | Tool | Tested baseline | Notes |
 |---|---|---|
-| Baukit | 0.48.0 | Crates, packages, templates and the chart release together at this version |
+| Baukit | 0.49.0 | Crates, packages, templates and the chart release together at this version |
 | Rust | 1.95.0 MSRV | CI-enforced with Rust 1.95; CI and the local gate pin 1.100.1 from `mise.toml` |
 | Node | 26.10.0 | pinned via `mise.toml` and `typescript/.nvmrc`; Node types use major 26. Package engines still accept Node 24 and later. |
 | Corepack | 0.37.0 | installed through mise locally and npm in CI; Node 26 does not bundle it |
@@ -107,7 +107,7 @@ releases.
 
 | Dependency | Available stable release | Reason for the current line |
 |---|---|---|
-| TypeScript | 7.0.2 | typescript-eslint 8.71.2 accepts TypeScript below 6.1. |
+| TypeScript | 7.0.2 | typescript-eslint 8.75.0 accepts TypeScript below 6.1. |
 | Expo SDK | 57.0.33 | SDK 57 is the latest stable SDK. Its native package versions remain together. |
 | React Native | 0.87.1 | Expo SDK 57 uses 0.86.3, including the Babel and Jest presets. |
 | React on mobile | 19.3.0 | Expo SDK 57 uses 19.2.3. Web uses 19.3.0. |

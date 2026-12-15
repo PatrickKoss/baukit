@@ -2068,26 +2068,26 @@ publish = false
 axum = "0.8.9"
 jiff = { version = "1.0.0", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
-baukit-core = "0.48.0"
-baukit-config = "0.48.0"
-baukit-egress = "0.48.0"
-baukit-flags = "0.48.0"
-baukit-http = "0.48.0"
-baukit-openapi = "0.48.0"
-baukit-ops = "0.48.0"
-baukit-ratelimit = "0.48.0"
-baukit-runtime = "0.48.0"
-baukit-sim = "0.48.0"
-baukit-sync = "0.48.0"
-baukit-telemetry = "0.48.0"
-baukit-test = "0.48.0"
-baukit-trace = "0.48.0"
-baukit-audit = "0.48.0"
-baukit-auth = "0.48.0"
-baukit-credential-vault = "0.48.0"
-baukit-data-subject = "0.48.0"
-baukit-erasure = "0.48.0"
-baukit-jobs = "0.48.0"
+baukit-core = "0.49.0"
+baukit-config = "0.49.0"
+baukit-egress = "0.49.0"
+baukit-flags = "0.49.0"
+baukit-http = "0.49.0"
+baukit-openapi = "0.49.0"
+baukit-ops = "0.49.0"
+baukit-ratelimit = "0.49.0"
+baukit-runtime = "0.49.0"
+baukit-sim = "0.49.0"
+baukit-sync = "0.49.0"
+baukit-telemetry = "0.49.0"
+baukit-test = "0.49.0"
+baukit-trace = "0.49.0"
+baukit-audit = "0.49.0"
+baukit-auth = "0.49.0"
+baukit-credential-vault = "0.49.0"
+baukit-data-subject = "0.49.0"
+baukit-erasure = "0.49.0"
+baukit-jobs = "0.49.0"
 url = "2.5.8"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -2204,13 +2204,13 @@ FROM ${RUNTIME_IMAGE} AS api
 WORKDIR /app
 COPY --from=builder /out/api /app/api
 COPY --from=builder /out/purge /app/purge
-LABEL dev.baukit.version="0.48.0"
+LABEL dev.baukit.version="0.49.0"
 ENTRYPOINT ["/app/api"]
 
 FROM ${RUNTIME_IMAGE} AS purge
 WORKDIR /app
 COPY --from=builder /out/purge /app/purge
-LABEL dev.baukit.version="0.48.0"
+LABEL dev.baukit.version="0.49.0"
 ENTRYPOINT ["/app/purge"]
 
 FROM ${RUNTIME_IMAGE} AS migrate
@@ -2219,7 +2219,7 @@ COPY --from=builder /out/migrate /app/migrate
 # Preserve the migrator's compile-time crate and migrations paths.
 COPY --from=builder /workspace/migrations /workspace/migrations
 COPY --from=builder /workspace/crates/snapshot-app-bin/Cargo.toml /workspace/crates/snapshot-app-bin/Cargo.toml
-LABEL dev.baukit.version="0.48.0"
+LABEL dev.baukit.version="0.49.0"
 ENTRYPOINT ["/app/migrate"]
 
 === 918 backend/clippy.toml
@@ -5872,7 +5872,7 @@ runbooks = "docs/runbooks"
 
 === 953 baukit.toml
 schema_version = 1
-template_version = "0.48.0"
+template_version = "0.49.0"
 
 [app]
 name = "snapshot-app"
@@ -5903,7 +5903,7 @@ runtime_binaries = [{ stage = "api", binary = "purge" }]
 
 [dependencies.baukit]
 source = "registry"
-version = "0.48.0"
+version = "0.49.0"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -5981,7 +5981,7 @@ spec:
   timeout: 2m
   url: https://github.com/PatrickKoss/baukit.git
   ref:
-    tag: v0.48.0
+    tag: v0.49.0
   ignore: |
     /*
     !/deploy/chart/baukit-app/
@@ -6640,12 +6640,12 @@ needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, wit
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.48.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.48.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
-- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.48.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
-- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.48.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
-- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.48.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.48.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.49.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.49.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
+- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.49.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
+- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.49.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
+- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.49.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.49.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1079 docs/adr/0001-backend-boundaries.md
 # ADR 0001: Enforce hexagonal backend boundaries with Cargo crates
@@ -7009,7 +7009,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.48.0 --depth 1 \
+git clone --branch v0.49.0 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -8512,23 +8512,23 @@ export default config;
     "test:coverage": "jest --ci --coverage"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.48.0",
-    "@baukit/analytics-core": "0.48.0",
-    "@baukit/api-runtime": "0.48.0",
-    "@baukit/data-contracts": "0.48.0",
-    "@baukit/navigation": "0.48.0",
-    "@baukit/ui-tokens": "0.48.0",
-    "@baukit/data-contracts-expo-sqlite": "0.48.0",
-    "@baukit/localization-core": "0.48.0",
-    "@baukit/preferences-core": "0.48.0",
-    "@baukit/analytics-posthog-native": "0.48.0",
-    "@baukit/purchases-core": "0.48.0",
-    "@baukit/purchases-revenuecat": "0.48.0",
-    "@baukit/auth-native": "0.48.0",
-    "@baukit/telemetry-native": "0.48.0",
-    "@baukit/async": "0.48.0",
-    "@baukit/type-guards": "0.48.0",
-    "@baukit/flags-core": "0.48.0",
+    "@baukit/a11y-core": "0.49.0",
+    "@baukit/analytics-core": "0.49.0",
+    "@baukit/api-runtime": "0.49.0",
+    "@baukit/data-contracts": "0.49.0",
+    "@baukit/navigation": "0.49.0",
+    "@baukit/ui-tokens": "0.49.0",
+    "@baukit/data-contracts-expo-sqlite": "0.49.0",
+    "@baukit/localization-core": "0.49.0",
+    "@baukit/preferences-core": "0.49.0",
+    "@baukit/analytics-posthog-native": "0.49.0",
+    "@baukit/purchases-core": "0.49.0",
+    "@baukit/purchases-revenuecat": "0.49.0",
+    "@baukit/auth-native": "0.49.0",
+    "@baukit/telemetry-native": "0.49.0",
+    "@baukit/async": "0.49.0",
+    "@baukit/type-guards": "0.49.0",
+    "@baukit/flags-core": "0.49.0",
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "57.0.33",
     "expo-auth-session": "57.0.17",
@@ -8555,8 +8555,8 @@ export default config;
     "react-native-worklets": "0.10.1"
   },
   "devDependencies": {
-    "@baukit/csp": "0.48.0",
-    "@baukit/eslint-config": "0.48.0",
+    "@baukit/csp": "0.49.0",
+    "@baukit/eslint-config": "0.49.0",
     "@jest/globals": "29.7.0",
     "@testing-library/react-native": "14.0.1",
     "@types/node": "26.6.4",
@@ -13895,7 +13895,7 @@ if __name__ == "__main__":
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-version=v0.48.0
+version=v0.49.0
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/baukit
 
 require_commit() {
@@ -15889,7 +15889,7 @@ COPY --from=build ${BAUKIT_WORKSPACE}/web/dist/ /usr/share/nginx/html/
 RUN mv /usr/share/nginx/html/csp-template.txt /etc/nginx/baukit-web/csp-template.txt
 USER 101
 EXPOSE 8080
-LABEL dev.baukit.version="0.48.0"
+LABEL dev.baukit.version="0.49.0"
 
 === 272 web/Dockerfile.dockerignore
 # Generated by Baukit with web/Dockerfile. The image build reads only these paths.
@@ -17799,26 +17799,26 @@ add_header Referrer-Policy "no-referrer" always;
     "test:screenshots:update": "pnpm run build:e2e && sh scripts/screenshots.sh --update"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.48.0",
-    "@baukit/analytics-core": "0.48.0",
-    "@baukit/api-runtime": "0.48.0",
-    "@baukit/data-contracts": "0.48.0",
-    "@baukit/navigation": "0.48.0",
-    "@baukit/ui-tokens": "0.48.0",
-    "@baukit/preferences-core": "0.48.0",
-    "@baukit/auth-web": "0.48.0",
-    "@baukit/telemetry-web": "0.48.0",
-    "@baukit/type-guards": "0.48.0",
-    "@baukit/flags-core": "0.48.0",
-    "@baukit/async": "0.48.0",
+    "@baukit/a11y-core": "0.49.0",
+    "@baukit/analytics-core": "0.49.0",
+    "@baukit/api-runtime": "0.49.0",
+    "@baukit/data-contracts": "0.49.0",
+    "@baukit/navigation": "0.49.0",
+    "@baukit/ui-tokens": "0.49.0",
+    "@baukit/preferences-core": "0.49.0",
+    "@baukit/auth-web": "0.49.0",
+    "@baukit/telemetry-web": "0.49.0",
+    "@baukit/type-guards": "0.49.0",
+    "@baukit/flags-core": "0.49.0",
+    "@baukit/async": "0.49.0",
     "@tanstack/react-query": "5.104.1",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
   "devDependencies": {
-    "@baukit/csp": "0.48.0",
-    "@baukit/eslint-config": "0.48.0",
-    "@baukit/auth-node": "0.48.0",
+    "@baukit/csp": "0.49.0",
+    "@baukit/eslint-config": "0.49.0",
+    "@baukit/auth-node": "0.49.0",
     "@antithesishq/bombadil": "0.8.1",
     "@axe-core/playwright": "4.13.0",
     "@playwright/test": "1.66.0",

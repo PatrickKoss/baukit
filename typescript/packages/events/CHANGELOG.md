@@ -2,7 +2,13 @@
 
 ## Unreleased
 
+## 0.49.0
+
 - `EventPayloadSchema` passes its key-count text as zod's `error` instead of the deprecated `message`.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.49.0 train.
 
 ## 0.48.0
 
