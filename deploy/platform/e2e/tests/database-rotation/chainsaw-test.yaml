@@ -116,6 +116,7 @@ spec:
                 until lines | grep -Fx "$1" | head -n 1 | grep .; do
                   [ "$(date +%s)" -lt "$deadline" ] || {
                     echo "the probe never printed: $1" >&2
+                    lines | grep -F ' failed: ' | head -n 10 >&2
                     lines | tail -n 20 >&2
                     exit 1
                   }
@@ -128,6 +129,7 @@ spec:
                 seen "$1 migration ok"
               }
               works e2e_rotation_owner_b
+              lines | grep -F ' failed: ' | head -n 10 || true
               before=$(lines | wc -l)
               # Both passwords are new, so the shipped duration would leave b as the one that expires last.
               kubectl -n postgres patch databaserole e2e-rotation-owner-a --type merge \

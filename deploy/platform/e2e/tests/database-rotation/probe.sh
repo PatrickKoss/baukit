@@ -1,6 +1,7 @@
 #!/bin/sh
 # Logs in with the mounted files on every path, again and again, and names the user but never the
-# password. For each new user it also migrates one table, which every earlier user altered before.
+# password. For each new user it also migrates one table, which every earlier user altered before,
+# and tries again on the next round until the migration succeeds.
 set -u
 migrated=
 while true; do
@@ -21,14 +22,14 @@ while true; do
 set client_min_messages = warning;
 set role e2e_rotation;
 create table if not exists migrated (id int);
-alter table migrated add column by_$PGUSER int;
+alter table migrated add column if not exists by_$PGUSER int;
 SQL
     ); then
       echo "$PGUSER migration ok"
+      migrated=$PGUSER
     else
       echo "$PGUSER migration failed: $(printf '%s' "$out" | tr '\n' ' ')"
     fi
-    migrated=$PGUSER
   fi
   sleep 1
 done
