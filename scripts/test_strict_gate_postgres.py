@@ -28,8 +28,17 @@ SCRIPT = (
 )
 
 
-FAKE_CARGO = """#!/bin/sh
-echo "cargo $*" >>calls
+PROFILE_FILE = "backend/target/backend-%p.profraw"
+FAKE_CARGO = f"""#!/bin/sh
+echo "cargo $* profile=${{LLVM_PROFILE_FILE:-}}" >>calls
+case "$*" in
+  "llvm-cov show-env"*)
+    case "$*" in
+      *"--manifest-path backend/Cargo.toml"*) echo "export LLVM_PROFILE_FILE='{PROFILE_FILE}'" ;;
+      *) [ -f Cargo.toml ] || {{ echo "error: could not find Cargo.toml" >&2; exit 101; }} ;;
+    esac
+    ;;
+esac
 """
 RUST_TESTS = (
     "set -eu\nmanifest_value() { echo 70; }\nstart_test_postgres() { echo postgres >>calls; }\n"
@@ -70,6 +79,11 @@ class StrictGateRustTestsOrderTests(unittest.TestCase):
                 self.assertTrue(built)
                 self.assertLess(max(built), database)
                 self.assertGreater(min(runs), database)
+
+    def test_the_coverage_run_takes_the_environment_of_the_backend_workspace(self):
+        runs = [call for call in self.calls("full") if "--run-ignored all" in call]
+        self.assertEqual(len(runs), 1)
+        self.assertTrue(runs[0].endswith(f" profile={PROFILE_FILE}"), runs[0])
 
 
 class StrictGatePostgresTests(unittest.TestCase):

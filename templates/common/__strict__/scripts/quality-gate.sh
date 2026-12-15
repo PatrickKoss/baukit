@@ -542,7 +542,8 @@ step_rust_tests() {
     return
   fi
   coverage_lines=$(manifest_value quality.backend_coverage_lines)
-  eval "$(cargo llvm-cov show-env --sh)"
+  coverage_env=$(cargo llvm-cov show-env --manifest-path backend/Cargo.toml --sh)
+  eval "$coverage_env"
   cargo llvm-cov clean --workspace --manifest-path backend/Cargo.toml
   cargo nextest run --manifest-path backend/Cargo.toml --workspace --all-targets --no-run
   start_test_postgres
