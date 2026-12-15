@@ -86,6 +86,7 @@ HOST_KEYS = frozenset(
         "environment",
         "slice",
         "reserve-gib",
+        "playwright-image",
     }
 )
 DEFAULT_SLICE = "agents.slice"
@@ -172,6 +173,7 @@ class Host:
     environment: dict[str, str] = field(default_factory=dict, hash=False)
     slice: str = DEFAULT_SLICE
     reserve_gib: int = 0
+    playwright_image: bool = False
 
     def request(self) -> dict:
         return {
@@ -181,6 +183,7 @@ class Host:
             "environment": self.environment,
             "slice": self.slice,
             "reserve_gib": self.reserve_gib,
+            "playwright_image": self.playwright_image,
         }
 
 
@@ -369,6 +372,9 @@ def parse_host(entry: dict) -> Host:
     reserve = entry.get("reserve-gib", 0)
     if not isinstance(reserve, int) or isinstance(reserve, bool) or reserve < 0:
         raise RemoteError(f"reserve-gib of {ssh} must be an integer of 0 or more")
+    playwright_image = entry.get("playwright-image", False)
+    if not isinstance(playwright_image, bool):
+        raise RemoteError(f"playwright-image of {ssh} must be true or false")
     variables = {str(name): str(value) for name, value in entry.get("environment", {}).items()}
     if unkeyed := sorted(name for name in variables if name.startswith(SETTING_PREFIX)):
         raise RemoteError(
@@ -385,6 +391,7 @@ def parse_host(entry: dict) -> Host:
         variables,
         slice_name,
         reserve,
+        playwright_image,
     )
 
 

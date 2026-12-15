@@ -37,6 +37,7 @@ EVENT_PREFIX = "baukit-gate-remote: "
 REF_ROOT = "refs/baukit-gate"
 DEPENDENCY_DIRECTORY = "git-dependencies"
 SHARD_VARIABLE = "BAUKIT_GATE_SHARD"
+PLAYWRIGHT_IMAGE_VARIABLE = "BAUKIT_PLAYWRIGHT_IMAGE"
 KEPT_VARIABLES = ("HOME", "USER", "LOGNAME", "SHELL", "LANG", "PATH", "DBUS_SESSION_BUS_ADDRESS")
 REGULAR_FILE = "100"
 SECONDS_PER_DAY = 86_400
@@ -119,6 +120,8 @@ def environment(host: dict, trusted: Path) -> dict[str, str]:
     }
     kept.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path={kept['XDG_RUNTIME_DIR']}/bus")
     kept["PATH"] = os.pathsep.join([*map(expanded, host["path"]), kept.get("PATH", os.defpath)])
+    if host.get("playwright_image"):
+        kept[PLAYWRIGHT_IMAGE_VARIABLE] = "1"
     return {**kept, "MISE_TRUSTED_CONFIG_PATHS": str(trusted), **host["environment"]}
 
 

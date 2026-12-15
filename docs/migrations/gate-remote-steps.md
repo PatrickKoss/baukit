@@ -21,7 +21,8 @@ The host needs:
 - systemd 253 or newer with a user session that runs without a login: `loginctl enable-linger`.
 - Python 3.11.4 or newer, git and the tools of the step. `rust-tests` needs cargo-nextest and Docker,
   `playwright` needs the browsers and their system packages, which Playwright installs on Ubuntu and Debian
-  only. `docs/gate-remote-hosts.md` in your product has the details.
+  only, or `playwright-image = true` for the host and Docker, which runs the browsers in the pinned
+  Playwright image. `docs/gate-remote-hosts.md` in your product has the details.
 
 ## Turn it on
 

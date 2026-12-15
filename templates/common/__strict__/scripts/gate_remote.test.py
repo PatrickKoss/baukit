@@ -1025,6 +1025,16 @@ class HostFileTests(unittest.TestCase):
         (host,) = self.read('[[host]]\nssh = "a"\nslice = "big-compute.slice"\nreserve-gib = 8\n')
         self.assertEqual((host.slice, host.reserve_gib), ("big-compute.slice", 8))
 
+    def test_a_host_with_playwright_image_runs_playwright_in_the_image(self):
+        (host,) = self.read('[[host]]\nssh = "a"\nplaywright-image = true\n')
+        with unittest.mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": "/run/user/1"}):
+            variables = host_side.environment(host.request(), self.repository)
+            self.assertEqual(variables.get("BAUKIT_PLAYWRIGHT_IMAGE"), "1")
+            (plain,) = self.read('[[host]]\nssh = "a"\n')
+            self.assertNotIn("BAUKIT_PLAYWRIGHT_IMAGE", host_side.environment(plain.request(), self.repository))
+        with self.assertRaisesRegex(remote.RemoteError, "playwright-image of a must be true or false"):
+            self.read('[[host]]\nssh = "a"\nplaywright-image = "yes"\n')
+
     def test_a_slice_that_is_no_plain_name_is_refused(self):
         for name in (
             "",
