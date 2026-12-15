@@ -10,7 +10,7 @@ use serde_json::value::RawValue;
 
 use crate::{
     ApiError, JsonRejectionCodes, NulInJson,
-    nul::{holds_escaped_nul, refused},
+    nul_refusal::{holds_escaped_nul, refused},
 };
 
 /// A JSON body extractor whose rejections use Baukit's standard error envelope.
