@@ -537,6 +537,66 @@ class RunTests(RemoteGateCase):
         self.assertIn("rust-tests passed on builder", self.passing_run())
         self.assertFalse(slot.exists())
 
+    def test_the_run_keeps_its_slot_between_its_steps_and_gives_it_back_at_its_end(self):
+        slot = self.root / "slot"
+        self.hosts_file("builder", slots=[str(slot)])
+        steps = STEPS.replace("LIST\n", "later web rust-tests selected -\nLIST\n").replace(
+            "  *) count",
+            f'  later) cat {slot}/owner > "$HOME/held"; count uncounted "reads" ;;\n  *) count',
+        )
+        self.write("steps.sh", steps.replace("CHECKER", CHECKER))
+        self.commit()
+        self.assertIn("rust-tests passed on builder", self.passing_run())
+        self.assertIn("baukit gate: remote steps in ", (self.home / "held").read_text())
+        self.assertFalse(slot.exists())
+        (self.root / "hosts/builder/fail").touch()
+        self.failing_run("--no-cache")
+        self.assertFalse(slot.exists())
+
+    def test_a_slot_another_run_holds_is_taken_only_once_it_stayed_idle(self):
+        slot = self.root / "slot"
+        held = host_side.take_slot(slot, "gate in /root for run a", "gate in /root")
+        self.assertTrue(held)
+        self.assertTrue(host_side.take_slot(slot, "gate in /root for run a", "gate in /root"))
+        self.assertFalse(host_side.take_slot(slot, "gate in /root for run b", "gate in /root"))
+        self.assertFalse(host_side.take_slot(slot, "gate in /other for run b", "gate in /other"))
+        idle = time.time() - host_side.SLOT_IDLE_SECONDS - 1
+        os.utime(slot / "owner", (idle, idle))
+        self.assertTrue(host_side.take_slot(slot, "gate in /root for run b", "gate in /root"))
+
+    def test_a_git_dependency_goes_along_and_the_host_fetches_it_from_there(self):
+        work = self.root / "dependency"
+        work.mkdir()
+        (work / "lib.rs").write_text("pub fn f() {}\n")
+        for command in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "dependency"]):
+            subprocess.run(
+                ["git", "-c", "user.name=a", "-c", "user.email=a@b", *command],
+                cwd=work,
+                check=True,
+                capture_output=True,
+            )
+        commit = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=work, check=True, capture_output=True, text=True
+        ).stdout.strip()
+        database = self.home / ".cargo/git/db/dependency-1"
+        subprocess.run(["git", "clone", "-q", "--bare", str(work), str(database)], check=True)
+        private, missing = "ssh://git@private.invalid/org/dependency.git", "f" * 40
+        self.write(
+            "Cargo.lock",
+            f'source = "git+{private}?branch=main#{commit}"\n'
+            f'source = "git+https://example.invalid/other#{missing}"\n',
+        )
+        fetch = f'git ls-remote {private} HEAD > "$HOME/fetched"\n'
+        self.write(
+            "rust-tests.sh",
+            TESTS + fetch + 'echo "$CARGO_NET_GIT_FETCH_WITH_CLI" >> "$HOME/fetched"\n',
+        )
+        self.commit()
+        output = self.passing_run()
+        self.assertIn(f"remote: hosts fetch {missing[:12]} themselves", output)
+        fetched = (self.root / "hosts/builder/fetched").read_text().split()
+        self.assertEqual(fetched, [commit, "HEAD", "true"])
+
     def test_a_step_whose_checkout_moved_fails(self):
         self.write("rust-tests.sh", TESTS + "git checkout --quiet --detach HEAD^\n")
         self.commit()
@@ -635,6 +695,16 @@ class StopTests(RemoteGateCase):
         gate.kill()
         gate.wait()
         self.assert_gone(pids)
+
+    def test_a_killed_gate_gives_the_slot_back(self):
+        slot = self.root / "slot"
+        self.hosts_file("builder", slots=[str(slot)])
+        gate, pids = self.running_gate(BAUKIT_GATE_REMOTE_SILENCE_SECONDS="2")
+        self.assertTrue(slot.exists())
+        gate.kill()
+        gate.wait()
+        self.assert_gone(pids)
+        self.assertFalse(slot.exists())
 
     def test_a_broken_connection_stops_the_step_there_and_fails_it_here(self):
         builder = self.root / "hosts/builder"
@@ -844,6 +914,43 @@ class SettingsTests(unittest.TestCase):
             with self.subTest(table=table):
                 self.assertIn(message, self.error(table) or "accepted")
 
+    def test_a_secret_name_is_refused_and_a_plain_one_goes_along(self):
+        secrets = [
+            "NPM_TOKEN",
+            "GH_AUTH",
+            "OAUTH_CLIENT",
+            "AUTH_HEADER",
+            "HTTP_AUTHORIZATION",
+            "S3_KEY",
+            "KEY",
+            "SIGNING_KEY_FILE",
+            "KEYS_JSON",
+            "OPENAI_APIKEY",
+            "DB_PASSWORD",
+            "SENTRY_DSN",
+            "DATABASE_URL",
+            "AWS_CREDENTIALS",
+            "PRIVATE_PEM",
+            "APP_SECRET",
+        ]
+        plain = [
+            "BAUKIT_KEYCLOAK_URL",
+            "KEYCLOAK_REALM",
+            "KEYBOARD_LAYOUT",
+            "MONKEY_SEED",
+            "OIDC_AUTHORITY",
+            "AUTHOR_NAME",
+            "E2E_WEB_PORT",
+        ]
+        for name in secrets:
+            with self.subTest(name=name):
+                error = remote.environment_error("unit", {"environment": [name]})
+                self.assertIn("can't run on another host", error or "accepted")
+        for name in plain:
+            with self.subTest(name=name):
+                error = remote.environment_error("unit", {"environment": [name]})
+                self.assertIsNone(error)
+
     def test_prepare_names_every_step_whose_files_the_step_reads(self):
         for step, prepare, missing in (
             ("playwright", [], "must run web-install, web-build before playwright"),
@@ -857,6 +964,44 @@ class SettingsTests(unittest.TestCase):
         for table in ({}, {"prepare": ["web-install", "web-build"]}):
             with self.subTest(table=table):
                 self.assertIsNone(self.error({"webkit-repeats": {"memory-gib": 8, **table}}))
+
+
+class WorkerTests(unittest.TestCase):
+    def test_each_cargo_job_gets_its_share_of_the_memory_limit(self):
+        workers = {"CARGO_BUILD_JOBS": None, "BAUKIT_GATE_WORKERS": None, "NEXTEST_TEST_THREADS": 6}
+        for memory_gib, jobs in ((8, "5"), (1, "1"), (64, "8")):
+            request = {"memory_gib": memory_gib, "worker_memory_mb": 1024, "workers": workers}
+            with (
+                self.subTest(memory_gib=memory_gib),
+                unittest.mock.patch.object(host_side.os, "cpu_count", return_value=8),
+            ):
+                variables = host_side.worker_variables(request)
+                self.assertEqual(variables["CARGO_BUILD_JOBS"], jobs)
+                self.assertEqual(variables["BAUKIT_GATE_WORKERS"], str(min(8, memory_gib)))
+                self.assertEqual(variables["NEXTEST_TEST_THREADS"], str(min(6, memory_gib)))
+
+    def test_the_steps_worker_limit_caps_every_worker_variable_on_the_host(self):
+        workers = {"CARGO_BUILD_JOBS": None, "BAUKIT_GATE_WORKERS": None, "E2E_WORKERS": 8}
+        request = {"memory_gib": 64, "worker_memory_mb": 1024, "workers": workers, "max_workers": 3}
+        with unittest.mock.patch.object(host_side.os, "cpu_count", return_value=16):
+            variables = host_side.worker_variables(request)
+        self.assertEqual(set(variables.values()), {"3"})
+
+    def test_the_worker_limit_goes_from_baukit_toml_to_the_host_request(self):
+        settings = {"gate": {"remote": {"rust-tests": {"memory-gib": 8, "workers": 3}}}}
+        self.assertIsNone(remote.remote_error(settings, {"rust-tests": ()}, []))
+        steps = remote.remote_steps(settings)
+        gate = remote.GateFacts(("gate",), "baukit.toml", {"rust-tests": ()}, {}, 1024, {})
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "request.json"
+            remote.write_request(remote.Remote(steps), gate, "rust-tests", {}, path)
+            request = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(request["host_request"]["max_workers"], 3)
+        for workers in (0, "3", True):
+            settings = {"gate": {"remote": {"rust-tests": {"memory-gib": 8, "workers": workers}}}}
+            with self.subTest(workers=workers):
+                error = remote.remote_error(settings, {"rust-tests": ()}, [])
+                self.assertIn("workers must be a positive integer", error or "accepted")
 
 
 class HostFileTests(unittest.TestCase):
@@ -879,6 +1024,20 @@ class HostFileTests(unittest.TestCase):
     def test_a_host_names_its_slice_and_reserve(self):
         (host,) = self.read('[[host]]\nssh = "a"\nslice = "big-compute.slice"\nreserve-gib = 8\n')
         self.assertEqual((host.slice, host.reserve_gib), ("big-compute.slice", 8))
+
+    def test_a_host_with_playwright_image_runs_playwright_in_the_image(self):
+        (host,) = self.read('[[host]]\nssh = "a"\nplaywright-image = true\n')
+        with unittest.mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": "/run/user/1"}):
+            variables = host_side.environment(host.request(), self.repository)
+            self.assertEqual(variables.get("BAUKIT_PLAYWRIGHT_IMAGE"), "1")
+            (plain,) = self.read('[[host]]\nssh = "a"\n')
+            self.assertNotIn(
+                "BAUKIT_PLAYWRIGHT_IMAGE", host_side.environment(plain.request(), self.repository)
+            )
+        with self.assertRaisesRegex(
+            remote.RemoteError, "playwright-image of a must be true or false"
+        ):
+            self.read('[[host]]\nssh = "a"\nplaywright-image = "yes"\n')
 
     def test_a_slice_that_is_no_plain_name_is_refused(self):
         for name in (

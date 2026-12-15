@@ -15,9 +15,9 @@ from http import HTTPStatus
 from pathlib import Path
 
 from fixture_ports import FixturePorts, fixture_ports
+from playwright_stack import container_user, stack_image_yaml
 from process_runner import run_process, start_process
 
-PLAYWRIGHT_IMAGE = "mcr.microsoft.com/playwright:v1.63.0-noble"
 READY_TIMEOUT_SECONDS = 120
 STOP_TIMEOUT_SECONDS = 30
 WEB_PORT = 5173
@@ -181,9 +181,8 @@ def compose_override(repository: Path, fixture: Path, binaries: Path, keycloak_p
     cpus: 2
     mem_limit: 1g
   stack:
-    image: {PLAYWRIGHT_IMAGE}
-    command: [sleep, infinity]
-    user: \"{os.getuid()}:{os.getgid()}\"
+{stack_image_yaml()}    command: [sleep, infinity]
+    user: \"{container_user()}\"
     working_dir: {json.dumps(str(fixture))}
     environment:
       CI: \"true\"

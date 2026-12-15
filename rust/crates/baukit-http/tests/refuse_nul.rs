@@ -2,18 +2,24 @@
 
 #![cfg(test)]
 
-use std::{convert::Infallible, error::Error};
+use std::{
+    convert::Infallible,
+    error::Error,
+    future::{Ready, ready},
+    task::{Context, Poll},
+};
 
 use axum::{
     Extension, Router,
     body::{Body, Bytes, to_bytes},
     http::{Request, StatusCode, header::CONTENT_TYPE},
+    response::Response,
     routing::post,
 };
 use baukit_http::{ApiJson, HttpOptions, NulInJson, finalize, refuse_nul};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tower::ServiceExt as _;
+use tower::{Layer as _, Service, ServiceExt as _};
 
 const BODY_LIMIT: usize = 1024;
 const NO_NUL: &str = "must not contain a NUL character";
@@ -159,5 +165,29 @@ async fn a_body_that_never_ends_is_not_read() -> Result<(), Box<dyn Error>> {
     let streamed = answer(app(true), "/stream", "application/json", endless);
     let (status, _) = tokio::time::timeout(std::time::Duration::from_secs(5), streamed).await??;
     assert_eq!(status, StatusCode::OK);
+    Ok(())
+}
+
+struct Overloaded;
+
+impl Service<Request<Body>> for Overloaded {
+    type Response = Response;
+    type Error = &'static str;
+    type Future = Ready<Result<Response, Self::Error>>;
+
+    fn poll_ready(&mut self, _context: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        Poll::Ready(Err("overloaded"))
+    }
+
+    fn call(&mut self, _request: Request<Body>) -> Self::Future {
+        ready(Ok(Response::default()))
+    }
+}
+
+#[tokio::test]
+async fn a_service_that_is_not_ready_gets_no_request() -> Result<(), Box<dyn Error>> {
+    let request = Request::post("/notes").body(Body::empty())?;
+    let refused = refuse_nul().layer(Overloaded).oneshot(request).await;
+    assert_eq!(refused.err(), Some("overloaded"));
     Ok(())
 }

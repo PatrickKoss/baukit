@@ -32,10 +32,14 @@ function pnpmCommand() {
 
 function pack(destination) {
   const [command, prefix] = pnpmCommand();
-  execFileSync(command, [...prefix, 'pack', '--pack-destination', destination], {
-    cwd: packageRoot,
-    stdio: 'pipe',
-  });
+  execFileSync(
+    command,
+    [...prefix, 'pack', '--ignore-scripts', '--pack-destination', destination],
+    {
+      cwd: packageRoot,
+      stdio: 'pipe',
+    },
+  );
 }
 
 // Unreleased `@baukit/*` siblings are not on npm yet, so install them from the workspace.

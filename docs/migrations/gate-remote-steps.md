@@ -21,7 +21,11 @@ The host needs:
 - systemd 253 or newer with a user session that runs without a login: `loginctl enable-linger`.
 - Python 3.11.4 or newer, git and the tools of the step. `rust-tests` needs cargo-nextest and Docker,
   `playwright` needs the browsers and their system packages, which Playwright installs on Ubuntu and Debian
-  only. `docs/gate-remote-hosts.md` in your product has the details.
+  only, or `playwright-image = true` for the host and Docker, which runs the browsers in the pinned
+  Playwright image. `docs/gate-remote-hosts.md` in your product has the details.
+- its own rootless Docker daemon with `"cgroup-parent"` set to the host's slice, when the step's containers
+  should count against that slice. Containers of a shared or rootful daemon run outside every limit of the
+  gate.
 
 ## Turn it on
 
@@ -48,6 +52,9 @@ path = ["~/.local/share/mise/shims", "~/.cargo/bin"]
 environment = { DOCKER_HOST = "unix:///run/user/1000/docker.sock" }
 ```
 
+`workers = N` in `[gate.remote.STEP]` caps the workers of that step on a host. Without it the host's cores
+and `memory-gib` set them.
+
 A step over its memory limit fails, so start high and lower the limit after you watched the step in
 `systemd-cgtop` on the host. `sh scripts/quality-gate.sh --plan` prints the steps that may leave and
 contacts no host.
@@ -72,3 +79,21 @@ Do nothing when you have no `[gate.remote]` table. Otherwise copy `scripts/gate*
 5. Set `slots` in the host file when programs on that host create a folder before a heavy run.
 6. Set `slice` when `agents.slice` on that host holds your own sessions, and `reserve-gib` to keep memory free
    beside the step. Both are optional.
+
+## Upgrade from 0.47.1
+
+Copy `scripts/gate*.py` with their tests, and then:
+
+1. Name variables such as `BAUKIT_KEYCLOAK_URL` or `OIDC_AUTHORITY` in `environment` of
+   `[gate.remote.STEP]` if the step needs them. The gate counts `KEY`, `KEYS`, `AUTH`, `OAUTH` and
+   `AUTHORIZATION` as a secret only as a whole word between underscores, so it no longer refuses them.
+2. Copy `docs/gate-remote-hosts.md`. A gate run now keeps the slot it takes on a host from its first step
+   there until the run ends, also when other steps run on your machine in between. A run that dies between
+   two steps leaves the slot for two hours. Delete the folder by hand if you need the host sooner.
+3. Build once on your machine when the product has a private `git` dependency in Cargo, so that
+   `$CARGO_HOME/git/db` holds the commit that `Cargo.lock` locks. The gate pushes it from there to the
+   host, which then needs no credentials for it.
+4. Copy `scripts/quality-gate.sh` and `scripts/test-inventory.toml`. `rust-tests` builds its test binaries
+   before it starts PostgreSQL, and on a host each cargo job gets 1.5 GiB of `memory-gib`, so 8 GiB build
+   with 5 jobs. If you changed the evidence of the `rust-tests` entry in your `scripts/test-inventory.toml`,
+   name `cargo nextest run` there in place of `cargo llvm-cov nextest`.

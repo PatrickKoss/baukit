@@ -1,4 +1,4 @@
-use axum::http::HeaderValue;
+use axum::http::{HeaderValue, Method};
 use serde::Serialize;
 
 use super::HubError;
@@ -17,6 +17,7 @@ pub(super) enum Replay {
 /// never replayed: the hub may already have applied it.
 #[derive(Clone, Debug)]
 pub struct HubRequest {
+    method: Method,
     segments: Vec<String>,
     query: Vec<(String, String)>,
     body: Option<Vec<u8>>,
@@ -35,6 +36,7 @@ impl HubRequest {
     #[must_use]
     pub fn get_with_query(segments: &[&str], query: &[(&str, &str)]) -> Self {
         Self {
+            method: Method::GET,
             segments: owned(segments),
             query: query
                 .iter()
@@ -65,6 +67,20 @@ impl HubRequest {
         Self::post_with(segments, body, Replay::Forbidden)
     }
 
+    /// A POST without a body for a route whose contract has no request body.
+    /// It is not replayed after a 401.
+    #[must_use]
+    pub fn post_empty(segments: &[&str]) -> Self {
+        Self {
+            method: Method::POST,
+            segments: owned(segments),
+            query: Vec::new(),
+            body: None,
+            idempotency_key: None,
+            replay: Replay::Forbidden,
+        }
+    }
+
     /// Sends `key` as `Idempotency-Key`, which makes the request replayable.
     ///
     /// # Errors
@@ -86,12 +102,17 @@ impl HubRequest {
         replay: Replay,
     ) -> Result<Self, HubError> {
         Ok(Self {
+            method: Method::POST,
             segments: owned(segments),
             query: Vec::new(),
             body: Some(serde_json::to_vec(body).map_err(|_| HubError::InvalidResponse)?),
             idempotency_key: None,
             replay,
         })
+    }
+
+    pub(super) fn method(&self) -> &Method {
+        &self.method
     }
 
     pub(super) fn replay(&self) -> Replay {

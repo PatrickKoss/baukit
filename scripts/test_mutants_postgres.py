@@ -91,6 +91,10 @@ run = {
     "url": os.environ.get("BAUKIT_TEST_POSTGRES_SERVER_URL"),
     "servers": len(list(state.glob("server-*"))),
 }
+tasks = "none"
+if "--jobserver-tasks" in arguments:
+    tasks = arguments[arguments.index("--jobserver-tasks") + 1]
+(state / "jobserver-tasks").write_text(tasks)
 with (state / "runs").open("a") as runs:
     runs.write(json.dumps(run) + "\\n")
 if (state / "hangs").exists() or (package is None and (state / "hangs-workspace").exists()):
@@ -258,6 +262,12 @@ class SharedServerTest(MutationRun):
         status, output = self.step("rust-full", "--shard", "1")
         self.assertEqual(status, 0, output)
         self.assert_one_server_for_every_package()
+
+    def test_cargo_mutants_shares_the_gate_workers_grant_through_its_jobserver(self) -> None:
+        self.environment["BAUKIT_GATE_WORKERS"] = "3"
+        status, output = self.step()
+        self.assertEqual(status, 0, output)
+        self.assertEqual((self.state / "jobserver-tasks").read_text(), "3")
 
     def test_the_timing_of_one_package_does_not_count_as_a_full_run(self) -> None:
         estimated = "no timing from a full run yet"

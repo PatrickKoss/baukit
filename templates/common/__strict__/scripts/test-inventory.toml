@@ -19,7 +19,7 @@ evidence = ["count discover scripts/tests 'test_*.py'"]
 [[rust]]
 step = "rust-tests"
 manifest = "backend/Cargo.toml"
-evidence = ["cargo llvm-cov nextest --manifest-path {manifest} --workspace --all-targets"]
+evidence = ["cargo nextest run --manifest-path {manifest} --workspace --all-targets"]
 ignored = ["--run-ignored all"]
 {% endif %}{% if context.web %}
 [[run]]

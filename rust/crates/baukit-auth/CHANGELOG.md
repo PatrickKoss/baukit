@@ -4,6 +4,8 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+## [0.49.0] - 2026-12-15
+
 ## [0.48.0] - 2026-12-14
 
 - Fix: the 401 `session_expired` of the browser session routes sends `WWW-Authenticate: Bearer`, as every other 401 does.

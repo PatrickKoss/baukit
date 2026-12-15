@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.49.0] - 2026-12-15
+
+- The README waits for the Canary to exist before it waits for `Initialized` when a running release turns `canary.enabled` on. Under Flux the first `kubectl wait` failed at once on the missing Canary.
+
 ## [0.48.0] - 2026-12-14
 
 - The README shows how to turn `canary.enabled` on for a running release without the 404 gap, and says that a patch on the chart's HTTPRoute matches nothing after that.

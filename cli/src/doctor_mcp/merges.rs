@@ -292,4 +292,35 @@ mod tests {
             ));
         }
     }
+
+    #[test]
+    fn a_helper_merges_only_the_collection_it_was_given() {
+        let caller = "fnrun(){letmcp=baukit_mcp::router(config);merge_rate_limited(api,vec![mcp])}";
+        for helper in [
+            "fnmerge_rate_limited(mutapi:Router,routers:Vec<Router>)->Router{forrouterinrouters{log(router);}api}",
+            "fnmerge_rate_limited(api:Router,routers:Vec<Router>)->Router{other_routers.into_iter().fold(api,|api,router|api.merge(router))}",
+        ] {
+            assert!(!router_merged(caller, helper), "{helper}");
+        }
+    }
+
+    #[test]
+    fn a_router_changed_before_it_is_passed_on_does_not_count() {
+        let graph = "fnlimited(platform:Router,mcp:Router)->Router{[platform,mcp].into_iter().fold(Router::new(),|routes,router|routes.merge(router))}";
+        assert!(called_result_merged(
+            "asyncfnrun(){letlate=limited(platform,mcp_router(config));}",
+            "mcp_router",
+            graph
+        ));
+        assert!(!called_result_merged(
+            "asyncfnrun(){letlate=limited(platform,mcp_router(config).route_layer(deny));}",
+            "mcp_router",
+            graph
+        ));
+        assert!(!called_result_merged(
+            "asyncfnrun(){api.merge(mcp_router(config).route_layer(deny))}",
+            "mcp_router",
+            ""
+        ));
+    }
 }

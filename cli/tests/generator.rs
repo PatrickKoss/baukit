@@ -890,7 +890,7 @@ fn strict_generation_is_capability_driven_and_matches_golden_tree() -> anyhow::R
         let runner = fs::read_to_string(root.join("scripts/quality-gate.sh"))?;
         assert!(runner.contains("check-markdown-links.test.py"));
         assert!(runner.contains("check-markdown-links.py README.md CLAUDE.md AGENTS.md docs"));
-        assert_eq!(runner.contains("cargo llvm-cov nextest"), backend);
+        assert_eq!(runner.contains("cargo llvm-cov show-env"), backend);
         assert_eq!(runner.contains("check-migrations-immutable.sh"), backend);
         assert_eq!(runner.contains("playwright test"), web);
         assert_eq!(runner.contains("--repeat-each"), web);
@@ -4167,7 +4167,7 @@ fn generated_preview_binds_the_declared_local_origin() -> anyhow::Result<()> {
     ))?;
     let config = fs::read_to_string(root.join("web/e2e/playwright.config.ts"))?;
     assert!(config.contains("http://localhost:"));
-    assert!(config.contains("vite preview --host localhost --port"));
+    assert!(config.contains("vite.js preview --host localhost --port"));
     Ok(())
 }
 

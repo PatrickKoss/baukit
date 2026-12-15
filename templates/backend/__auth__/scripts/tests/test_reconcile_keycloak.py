@@ -114,6 +114,11 @@ class FakeApi:
         self.bindings.setdefault((collection, client), []).append(copy.deepcopy(self.scopes[scope]))
         self.updates.append(("scope-binding", collection, client, scope))
 
+    def remove_scope_binding(self, realm, collection, scope, client=None):
+        bound = self.bindings[(collection, client)]
+        self.bindings[(collection, client)] = [value for value in bound if value["id"] != scope]
+        self.updates.append(("remove-scope-binding", collection, client, scope))
+
     def reset_password(self, realm, user_id, credential):
         self.password_resets.append((user_id, copy.deepcopy(credential)))
 
@@ -278,8 +283,38 @@ class RealmReconcilerTests(unittest.TestCase):
         api = FakeApi({"realm": "fixture"})
         with self.assertRaisesRegex(reconcile_keycloak.ReconcileError, "absent or ambiguous"):
             reconcile_keycloak.RealmReconciler(api).reconcile_scope_bindings(
-                "fixture", "optional-client-scopes", ["missing"], "client"
+                "fixture", {"optional-client-scopes": ["missing"]}, "client"
             )
+
+    def test_scope_bindings_converge_and_move_between_default_and_optional(self):
+        scopes = {
+            identity: {"id": identity, "name": identity.removeprefix("scope-")}
+            for identity in ("scope-basic", "scope-read", "scope-stale")
+        }
+        api = FakeApi({"realm": "fixture"}, scopes=scopes)
+        api.bindings = {
+            ("default-client-scopes", "client"): [scopes["scope-basic"], scopes["scope-read"]],
+            ("optional-client-scopes", "client"): [scopes["scope-stale"]],
+        }
+        desired = {"default-client-scopes": ["basic"], "optional-client-scopes": ["read"]}
+        reconciler = reconcile_keycloak.RealmReconciler(api)
+        reconciler.reconcile_scope_bindings("fixture", desired, "client")
+        self.assertEqual(
+            {
+                collection: [scope["name"] for scope in bound]
+                for (collection, _), bound in api.bindings.items()
+            },
+            {"default-client-scopes": ["basic"], "optional-client-scopes": ["read"]},
+        )
+        self.assertLess(
+            api.updates.index(
+                ("remove-scope-binding", "default-client-scopes", "client", "scope-read")
+            ),
+            api.updates.index(("scope-binding", "optional-client-scopes", "client", "scope-read")),
+        )
+        api.updates.clear()
+        reconciler.reconcile_scope_bindings("fixture", desired, "client")
+        self.assertEqual(api.updates, [])
 
     def test_scope_mapper_updates_preserve_server_ids_and_unowned_mappers(self):
         existing = {

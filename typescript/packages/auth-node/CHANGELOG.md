@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 0.49.0
+
+- Test with Playwright 1.66.0.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.49.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.49.0
+  - @baukit/type-guards@0.49.0
+
 ## 0.48.0
 
 ### Minor Changes

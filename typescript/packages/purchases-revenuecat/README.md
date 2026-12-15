@@ -5,11 +5,12 @@ imports only types from `react-native-purchases`. The app passes the module in.
 
 ## Exports
 
-| Export                                              | What it is                                                                  |
-| --------------------------------------------------- | --------------------------------------------------------------------------- |
-| `createRevenueCatPurchasesPort(purchases, options)` | Configures RevenueCat and returns a `PurchasesPort`.                        |
-| `RevenueCatModule`                                  | The calls the adapter makes on the `react-native-purchases` default export. |
-| `RevenueCatPurchasesOptions`                        | `{ apiKey }`, the public SDK key for the running platform.                  |
+| Export                                                           | What it is                                                                  |
+| ---------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `createRevenueCatPurchasesPort(purchases, options)`              | Configures RevenueCat and returns a `PurchasesPort`.                        |
+| `RevenueCatModule`                                               | The calls the adapter makes on the `react-native-purchases` default export. |
+| `RevenueCatPackage`, `RevenueCatOffering`, `RevenueCatOfferings` | The package and offering fields the adapter reads.                          |
+| `RevenueCatPurchasesOptions`                                     | `{ apiKey }`, the public SDK key for the running platform.                  |
 
 ## Example
 

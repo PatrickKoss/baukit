@@ -5,7 +5,8 @@
 # Docker network and publishes no port. It removes its containers and its database, also on failure
 # or interrupt, and keeps the images and the build cache.
 # NAME=VALUE lines in backend/image-smoke.env reach both containers, for values the product needs to
-# start. Redis starts when one of them names redis://127.0.0.1:6379. Usage: sh scripts/backend-image-smoke.sh POSTGRES_CONTAINER
+# start. @DATABASE_URL@ in a value becomes the URL of the fresh database. Redis starts when a value names
+# redis://127.0.0.1:6379. Usage: sh scripts/backend-image-smoke.sh POSTGRES_CONTAINER
 set -eu
 
 postgres=${1:?usage: backend-image-smoke.sh POSTGRES_CONTAINER}
@@ -116,14 +117,15 @@ create_database() {
 CREATE ROLE $database LOGIN PASSWORD '$password' NOSUPERUSER NOCREATEDB NOREPLICATION NOBYPASSRLS{% if context.postgres_owner_create_role %} CREATEROLE{% endif %};
 CREATE DATABASE $database OWNER $database;
 SQL
+  database_url=postgres://$database:$password@127.0.0.1:5432/$database
   (umask 077 && : >"$work/env")
   cat >"$work/env" <<ENV
-${env_prefix}__DATABASE__URL=postgres://$database:$password@127.0.0.1:5432/$database
+${env_prefix}__DATABASE__URL=$database_url
 ${env_prefix}__HTTP__BIND_ADDRESS=127.0.0.1
 ${env_prefix}__OPS__BIND_ADDRESS=127.0.0.1
 ${env_prefix}__OPS__PORT=$ops_port
 ENV
-  [ ! -f backend/image-smoke.env ] || cat backend/image-smoke.env >>"$work/env"
+  [ ! -f backend/image-smoke.env ] || sed "s|@DATABASE_URL@|$database_url|g" backend/image-smoke.env >>"$work/env"
 }
 
 has_stage() {

@@ -28,6 +28,64 @@ SCRIPT = (
 )
 
 
+PROFILE_FILE = "backend/target/backend-%p.profraw"
+FAKE_CARGO = f"""#!/bin/sh
+echo "cargo $* profile=${{LLVM_PROFILE_FILE:-}}" >>calls
+case "$*" in
+  "llvm-cov show-env"*)
+    case "$*" in
+      *"--manifest-path backend/Cargo.toml"*) echo "export LLVM_PROFILE_FILE='{PROFILE_FILE}'" ;;
+      *) [ -f Cargo.toml ] || {{ echo "error: could not find Cargo.toml" >&2; exit 101; }} ;;
+    esac
+    ;;
+esac
+"""
+RUST_TESTS = (
+    "set -eu\nmanifest_value() { echo 70; }\nstart_test_postgres() { echo postgres >>calls; }\n"
+    "use_nextest_report() { nextest_report=; nextest_config=; }\ncount() { :; }\n"
+    + gate_function("step_rust_tests")
+    + "step_rust_tests"
+)
+
+
+class StrictGateRustTestsOrderTests(unittest.TestCase):
+    def calls(self, mode):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "cargo").write_text(FAKE_CARGO)
+            (root / "cargo").chmod(0o755)
+            result = run_process(
+                ["sh", "-c", f"gate_mode={mode}\n{RUST_TESTS}"],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                check=False,
+                env={"PATH": f"{root}:/usr/bin:/bin"},
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return (root / "calls").read_text().splitlines()
+
+    def test_the_test_binaries_are_built_before_the_database_starts(self):
+        for mode in ("full", "affected"):
+            with self.subTest(mode=mode):
+                calls = self.calls(mode)
+                database = calls.index("postgres")
+                built = [number for number, call in enumerate(calls) if "--no-run" in call]
+                runs = [
+                    number
+                    for number, call in enumerate(calls)
+                    if "--run-ignored all" in call or call.startswith("cargo llvm-cov report")
+                ]
+                self.assertTrue(built)
+                self.assertLess(max(built), database)
+                self.assertGreater(min(runs), database)
+
+    def test_the_coverage_run_takes_the_environment_of_the_backend_workspace(self):
+        runs = [call for call in self.calls("full") if "--run-ignored all" in call]
+        self.assertEqual(len(runs), 1)
+        self.assertTrue(runs[0].endswith(f" profile={PROFILE_FILE}"), runs[0])
+
+
 class StrictGatePostgresTests(unittest.TestCase):
     def start(self, compose):
         directory = tempfile.TemporaryDirectory()

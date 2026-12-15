@@ -35,7 +35,9 @@ from process_runner import run_process, start_process
 
 EVENT_PREFIX = "baukit-gate-remote: "
 REF_ROOT = "refs/baukit-gate"
+DEPENDENCY_DIRECTORY = "git-dependencies"
 SHARD_VARIABLE = "BAUKIT_GATE_SHARD"
+PLAYWRIGHT_IMAGE_VARIABLE = "BAUKIT_PLAYWRIGHT_IMAGE"
 KEPT_VARIABLES = ("HOME", "USER", "LOGNAME", "SHELL", "LANG", "PATH", "DBUS_SESSION_BUS_ADDRESS")
 REGULAR_FILE = "100"
 SECONDS_PER_DAY = 86_400
@@ -48,9 +50,12 @@ DOCKER_TIMEOUT_SECONDS = 30
 CLEANUP_SECONDS = 90
 KIB_PER_GIB = 1024 * 1024
 MB_PER_GIB = 1024
+CARGO_JOB_MEMORY_MB = 1536
+CARGO_JOBS_VARIABLE = "CARGO_BUILD_JOBS"
 LOST_EXIT = 1
 LOCK_FILE = "host.lock"
 SLOT_OWNER_FILE = "owner"
+SLOT_IDLE_SECONDS = 2 * 3600
 UNFINISHED_FILE = "unfinished"
 CLAIM_FILE = "containers-since"
 USED_FILE = "last-used"
@@ -115,6 +120,8 @@ def environment(host: dict, trusted: Path) -> dict[str, str]:
     }
     kept.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path={kept['XDG_RUNTIME_DIR']}/bus")
     kept["PATH"] = os.pathsep.join([*map(expanded, host["path"]), kept.get("PATH", os.defpath)])
+    if host.get("playwright_image"):
+        kept[PLAYWRIGHT_IMAGE_VARIABLE] = "1"
     return {**kept, "MISE_TRUSTED_CONFIG_PATHS": str(trusted), **host["environment"]}
 
 
@@ -251,12 +258,12 @@ def host_locks(root: Path, shared: str) -> Iterator[bool]:
         )
 
 
-def take_slot(slot: Path, owner: str) -> bool:
+def take_slot(slot: Path, owner: str, family: str) -> bool:
     slot.parent.mkdir(parents=True, exist_ok=True)
     try:
         slot.mkdir()
     except FileExistsError:
-        if not owns_slot(slot, owner):
+        if not (owns_slot(slot, owner) or left_behind(slot, family)):
             return False
     started = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     (slot / SLOT_OWNER_FILE).write_text(f"{owner}\n{started}\n", encoding="utf-8")
@@ -270,20 +277,45 @@ def owns_slot(slot: Path, owner: str) -> bool:
         return False
 
 
-@contextlib.contextmanager
-def host_slot(slots: list[str], root: Path) -> Iterator[bool]:
-    """One of the folders that programs on this host create before a heavy run. The caller holds
-    the lock of `root`, so a slot with its name is left from a host program that died."""
-    owner = f"baukit gate: remote steps in {root}"
-    paths = [Path(expanded(slot)) for slot in slots]
-    taken = next((path for path in paths if take_slot(path, owner)), None)
+def left_behind(slot: Path, family: str) -> bool:
+    """Whether a host program of `root` that died holds the slot, or a gate run that kept it
+    between its steps and stayed idle too long, so it died without giving the slot back. The
+    caller holds the lock of `root`."""
+    owner = slot / SLOT_OWNER_FILE
     try:
-        yield taken is not None or not slots
-    finally:
-        if taken is not None and owns_slot(taken, owner):
-            (taken / SLOT_OWNER_FILE).unlink()
-            with contextlib.suppress(OSError):
-                taken.rmdir()
+        first = owner.read_text(encoding="utf-8").partition("\n")[0]
+        idle = time.time() - owner.stat().st_mtime
+    except OSError:
+        return False
+    return first == family or (first.startswith(f"{family} for run ") and idle > SLOT_IDLE_SECONDS)
+
+
+class HostSlot:
+    """One of the folders that programs on this host create before a heavy run. A gate run keeps
+    it from its first step on this host until it gives it back after its last one."""
+
+    def __init__(self, slots: list[str], root: Path, run: str):
+        self.paths = [Path(expanded(slot)) for slot in slots]
+        self.family = f"baukit gate: remote steps in {root}"
+        self.owner = f"{self.family} for run {run}"
+
+    def take(self) -> bool:
+        return not self.paths or any(
+            take_slot(path, self.owner, self.family) for path in self.paths
+        )
+
+    def keep(self) -> None:
+        """Starts the idle time of the slot anew, at the end of a step."""
+        for path in self.paths:
+            if owns_slot(path, self.owner):
+                (path / SLOT_OWNER_FILE).touch()
+
+    def give_back(self) -> None:
+        for path in self.paths:
+            if owns_slot(path, self.owner):
+                (path / SLOT_OWNER_FILE).unlink()
+                with contextlib.suppress(OSError):
+                    path.rmdir()
 
 
 def available_gib() -> float:
@@ -458,12 +490,34 @@ def disk_shortage(root: Path, floor_gb: int, env: dict[str, str], link: Link) ->
 
 def worker_variables(request: dict) -> dict[str, str]:
     """The gate's worker variables for this host's cores and the memory limit of the step."""
-    by_memory = request["memory_gib"] * MB_PER_GIB // max(1, request["worker_memory_mb"])
-    cores = max(1, min(os.cpu_count() or 1, by_memory))
+    memory_mb = request["memory_gib"] * MB_PER_GIB
+    cores = min(os.cpu_count() or 1, memory_mb // max(1, request["worker_memory_mb"]))
+    cores = max(1, min(cores, request.get("max_workers") or cores))
     return {
-        name: str(cores if limit is None else min(cores, limit))
+        name: str(min(worker_count(name, cores, memory_mb), limit or cores))
         for name, limit in request["workers"].items()
     }
+
+
+def worker_count(name: str, cores: int, memory_mb: int) -> int:
+    """Linking test binaries takes more memory than running a test, so each cargo job gets
+    CARGO_JOB_MEMORY_MB of the step's limit."""
+    if name != CARGO_JOBS_VARIABLE:
+        return cores
+    return max(1, min(cores, memory_mb // CARGO_JOB_MEMORY_MB))
+
+
+def dependency_variables(directory: Path, dependencies: dict[str, str]) -> dict[str, str]:
+    """Points git at the repositories that the gate pushed for each git dependency, and has cargo
+    fetch with git, because its own fetcher reads no `insteadOf` from the environment."""
+    if not dependencies:
+        return {}
+    variables = {"CARGO_NET_GIT_FETCH_WITH_CLI": "true", "GIT_CONFIG_COUNT": str(len(dependencies))}
+    for number, (key, url) in enumerate(sorted(dependencies.items())):
+        repository = directory / DEPENDENCY_DIRECTORY / f"{key}.git"
+        variables[f"GIT_CONFIG_KEY_{number}"] = f"url.{repository}.insteadOf"
+        variables[f"GIT_CONFIG_VALUE_{number}"] = url
+    return variables
 
 
 class StepRun:
@@ -476,6 +530,7 @@ class StepRun:
         self.log_directory = self.directory / "gate"
         self.env = {
             **environment(request["host"], self.repository.checkout),
+            **dependency_variables(self.directory, request.get("git_dependencies", {})),
             **worker_variables(request),
             **request["environment"],
             "BAUKIT_GATE_LOG_DIR": str(self.log_directory),
@@ -573,11 +628,7 @@ def run(request: dict, root: Path, link: Link) -> int:
         if not held:
             emit("busy", reason="another step runs there")
             return 0
-        with host_slot(host["slots"], root) as free:
-            if not free:
-                emit("busy", reason="all its slots are taken")
-                return 0
-            return run_claimed(request, root, link)
+        return run_claimed(request, root, link)
 
 
 def run_claimed(request: dict, root: Path, link: Link) -> int:
@@ -587,6 +638,23 @@ def run_claimed(request: dict, root: Path, link: Link) -> int:
     if reason := refusal(request, root, step_run.env, link):
         emit("busy", reason=reason)
         return 0
+    slot = HostSlot(request["host"]["slots"], root, request["run"])
+    if not slot.take():
+        emit("busy", reason="all its slots are taken")
+        return 0
+    lost = True
+    try:
+        code = run_started(request, step_run, link)
+        lost = code == LOST_EXIT
+        return code
+    finally:
+        if lost:
+            slot.give_back()
+        else:
+            slot.keep()
+
+
+def run_started(request: dict, step_run: StepRun, link: Link) -> int:
     step_run.repository.require_commit(request["run"])
     emit("ready")
     start = link.receive()
@@ -609,6 +677,9 @@ def main(argv: list[str]) -> int:
     try:
         if action == "probe":
             return probe(first, root)
+        if action == "release":
+            HostSlot(first["host"]["slots"], root, first["run"]).give_back()
+            return 0
         return run(first, root, Link(first["silence_seconds"]))
     except (RuntimeError, OSError, subprocess.SubprocessError) as error:
         emit("error", reason=str(error))

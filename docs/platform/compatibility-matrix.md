@@ -11,7 +11,7 @@ The CHANGELOGs record what each release changed. This page records only the curr
 
 | Tool | Tested baseline | Notes |
 |---|---|---|
-| Baukit | 0.48.0 | Crates, packages, templates and the chart release together at this version |
+| Baukit | 0.49.0 | Crates, packages, templates and the chart release together at this version |
 | Rust | 1.95.0 MSRV | CI-enforced with Rust 1.95; CI and the local gate pin 1.100.1 from `mise.toml` |
 | Node | 26.10.0 | pinned via `mise.toml` and `typescript/.nvmrc`; Node types use major 26. Package engines still accept Node 24 and later. |
 | Corepack | 0.37.0 | installed through mise locally and npm in CI; Node 26 does not bundle it |
@@ -95,7 +95,7 @@ columns. See the [PostgreSQL 18 release notes](https://www.postgresql.org/docs/1
 | Native scoped persistence digest | `expo-crypto` | 57.0.4 | Expo adapter injected into the identity-scoping contract |
 | Native accessibility lint | `eslint-plugin-react-native-a11y` + `@eslint/compat` | 3.5.1 + 2.1.1 | Generated mobile template lint baseline on ESLint 10; the plugin declares an ESLint 8 peer, so the template allows ESLint 10 through `peerDependencyRules` |
 | Web accessibility checks | axe-core | 4.13.0 | Serious/critical jsdom scan seam; contrast remains a real-browser check |
-| Web e2e | Playwright | 1.63.0 | Chromium 153.0.8010.12 (revision 1243) and WebKit 26.6 (revision 2359) |
+| Web e2e | Playwright | 1.66.0 | Chromium 160.0.8195.19 (revision 1259) and WebKit 27.2 (revision 2405) |
 | Android native compile | Expo prebuild + Gradle | API 36, build-tools 36.0.0, Temurin 25.0.4.1+1 | Blocking for relevant generated-product and Baukit fixture changes |
 | Native e2e | Maestro | 2.13.0 | Pinned in the generated `mobile/scripts/qa/install-maestro.sh`. Configurable for product-owned critical paths; scheduled/manual in products, not part of the universal pull-request promise |
 | iOS native compile | Xcode + iOS Simulator | Xcode 27.2, hosted image `xcode-27` | Scheduled/manual in products. Baukit's CI builds the generated app and runs its Maestro flows without sign-in, and the SQLite and notifications conformance apps, the last one on iOS 26.5 with Xcode 26.6 and the `macos-26` image. Sign-in and API flows need a Mac with Docker. Linux is recorded as blocked, never as a passing skip. |
@@ -107,7 +107,7 @@ releases.
 
 | Dependency | Available stable release | Reason for the current line |
 |---|---|---|
-| TypeScript | 7.0.2 | typescript-eslint 8.71.2 accepts TypeScript below 6.1. |
+| TypeScript | 7.0.2 | typescript-eslint 8.75.0 accepts TypeScript below 6.1. |
 | Expo SDK | 57.0.33 | SDK 57 is the latest stable SDK. Its native package versions remain together. |
 | React Native | 0.87.1 | Expo SDK 57 uses 0.86.3, including the Babel and Jest presets. |
 | React on mobile | 19.3.0 | Expo SDK 57 uses 19.2.3. Web uses 19.3.0. |

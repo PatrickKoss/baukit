@@ -16,6 +16,11 @@ PORTS = STACK.FixturePorts(api=8180, ops=9190, keycloak=8181)
 
 
 class WebSessionStackTest(unittest.TestCase):
+    def setUp(self) -> None:
+        user = patch.object(STACK, "container_user", return_value="1000:1000")
+        user.start()
+        self.addCleanup(user.stop)
+
     def test_override_publishes_no_host_ports_and_shares_the_keycloak_network(self) -> None:
         override = STACK.compose_override(
             Path("/repo"), Path("/repo/fixture"), Path("/cargo/target/debug"), PORTS.keycloak
@@ -33,6 +38,15 @@ class WebSessionStackTest(unittest.TestCase):
         )
         stack = override.split("  stack:\n", 1)[1]
         self.assertIn("    shm_size: 1g\n", stack)
+
+    def test_stack_builds_python_onto_the_pinned_playwright_image(self) -> None:
+        override = STACK.compose_override(
+            Path("/repo"), Path("/repo/fixture"), Path("/cargo/target/debug"), PORTS.keycloak
+        )
+        stack = override.split("  stack:\n", 1)[1]
+        self.assertIn("    image: localhost/baukit-playwright-python:", stack)
+        self.assertIn("        FROM mcr.microsoft.com/playwright:v1.66.0-noble@sha256:", stack)
+        self.assertIn("--no-install-recommends python3", stack)
 
     def test_binaries_follow_the_cargo_target_directory(self) -> None:
         fixture = Path("/repo/fixture")

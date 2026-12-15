@@ -54,7 +54,6 @@ struct Recorded {
     path: String,
     query: Option<String>,
     authorization: Option<String>,
-    idempotency_key: Option<String>,
     body: Option<Value>,
 }
 
@@ -113,11 +112,6 @@ async fn platform(State(state): State<Arc<HubState>>, request: Request) -> Respo
         authorization: parts
             .headers
             .get(header::AUTHORIZATION)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned),
-        idempotency_key: parts
-            .headers
-            .get("idempotency-key")
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned),
         body: (!body.is_empty()).then(|| serde_json::from_slice(&body).expect("json body")),
@@ -321,7 +315,7 @@ fn assert_recorded_credit_calls(hub: &MockHub) {
             (
                 "POST",
                 "/api/platform/v1/credits/reservations/018f1234-5678-7abc-8def-012345678902/release",
-                Some(json!({}))
+                None
             ),
         ]
     );
@@ -472,7 +466,7 @@ async fn non_idempotent_posts_are_not_replayed_after_401() -> TestResult {
 }
 
 #[tokio::test]
-async fn posts_with_an_idempotency_key_are_replayed_once_after_401() -> TestResult {
+async fn reservations_are_replayed_once_after_401_with_the_key_in_the_body() -> TestResult {
     let hub = MockHub::start().await?;
     let credits = HubCredits::new(hub.client("hebkit")?);
     hub.state.script(&["unauthenticated", "reservationPending"]);
@@ -482,9 +476,10 @@ async fn posts_with_an_idempotency_key_are_replayed_once_after_401() -> TestResu
     ));
     let requests = hub.state.requests();
     assert_eq!(requests.len(), 2);
-    for request in &requests {
-        assert_eq!(request.idempotency_key.as_deref(), Some("job-1"));
-    }
+    assert_eq!(
+        requests[0].body.as_ref().ok_or("body")?["idempotencyKey"],
+        "job-1"
+    );
     assert_eq!(requests[0].body, requests[1].body);
     assert_eq!(hub.state.token_calls(), 2);
     Ok(())

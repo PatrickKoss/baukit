@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## 0.49.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.49.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.49.0
+  - @baukit/integrations-client@0.49.0
+  - @baukit/localization-core@0.49.0
+  - @baukit/type-guards@0.49.0
+
 ## 0.48.0
 
 - Add `createSuiteRuntime`, which builds the client, session, navigation store and connected apps store for one account. Requests of a replaced account fail with `unauthenticated` and their results reach no store.

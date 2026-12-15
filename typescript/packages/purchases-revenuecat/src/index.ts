@@ -11,10 +11,29 @@ import type {
   PURCHASES_ERROR_CODE,
   PurchasesConfiguration,
   PurchasesError,
-  PurchasesOffering,
-  PurchasesOfferings,
   PurchasesPackage,
+  PurchasesStoreProduct,
 } from 'react-native-purchases';
+
+/** The fields of a RevenueCat package that the adapter reads. */
+export interface RevenueCatPackage extends Pick<PurchasesPackage, 'identifier'> {
+  readonly product: Pick<
+    PurchasesStoreProduct,
+    'identifier' | 'title' | 'description' | 'priceString' | 'productCategory'
+  >;
+}
+
+/** The fields of a RevenueCat offering that the adapter reads. */
+export interface RevenueCatOffering {
+  readonly identifier: string;
+  readonly availablePackages: readonly RevenueCatPackage[];
+}
+
+/** The fields of the RevenueCat offerings that the adapter reads. */
+export interface RevenueCatOfferings {
+  readonly all: Readonly<Record<string, RevenueCatOffering>>;
+  readonly current: Pick<RevenueCatOffering, 'identifier'> | null;
+}
 
 /** The calls this adapter makes on the `react-native-purchases` default export. */
 export interface RevenueCatModule {
@@ -23,8 +42,8 @@ export interface RevenueCatModule {
   logIn(appUserID: string): Promise<unknown>;
   logOut(): Promise<unknown>;
   isAnonymous(): Promise<boolean>;
-  getOfferings(): Promise<PurchasesOfferings>;
-  purchasePackage(aPackage: PurchasesPackage): Promise<unknown>;
+  getOfferings(): Promise<RevenueCatOfferings>;
+  purchasePackage(aPackage: RevenueCatPackage): Promise<unknown>;
   restorePurchases(): Promise<unknown>;
   addCustomerInfoUpdateListener(listener: CustomerInfoUpdateListener): void;
   removeCustomerInfoUpdateListener(listener: CustomerInfoUpdateListener): boolean;
@@ -56,7 +75,7 @@ function translate(codes: ErrorCodes, error: unknown): PurchaseError {
 
 const NON_SUBSCRIPTION = 'NON_SUBSCRIPTION';
 
-function mapPackage(offeringId: string, item: PurchasesPackage): PurchasePackage {
+function mapPackage(offeringId: string, item: RevenueCatPackage): PurchasePackage {
   const category: string | null = item.product.productCategory;
   return {
     id: item.identifier,
@@ -70,9 +89,9 @@ function mapPackage(offeringId: string, item: PurchasesPackage): PurchasePackage
 }
 
 class PackageCatalog {
-  readonly #packages = new Map<string, PurchasesPackage>();
+  readonly #packages = new Map<string, RevenueCatPackage>();
 
-  replace(offerings: PurchasesOfferings): PurchaseOfferings {
+  replace(offerings: RevenueCatOfferings): PurchaseOfferings {
     this.#packages.clear();
     const all: Record<string, PurchaseOffering> = {};
     for (const [id, offering] of Object.entries(offerings.all)) all[id] = this.#offering(offering);
@@ -80,7 +99,7 @@ class PackageCatalog {
     return { current, all };
   }
 
-  find(item: PurchasePackage): PurchasesPackage {
+  find(item: PurchasePackage): RevenueCatPackage {
     const found = this.#packages.get(packageKey(item.offeringId, item.id));
     if (found === undefined) throw new PurchaseError('store');
     return found;
@@ -90,7 +109,7 @@ class PackageCatalog {
     this.#packages.clear();
   }
 
-  #offering(offering: PurchasesOffering): PurchaseOffering {
+  #offering(offering: RevenueCatOffering): PurchaseOffering {
     const packages = offering.availablePackages.map((item) => {
       this.#packages.set(packageKey(offering.identifier, item.identifier), item);
       return mapPackage(offering.identifier, item);

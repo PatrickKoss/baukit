@@ -1,4 +1,4 @@
-use std::{cell::RefCell, fs};
+use std::{cell::RefCell, fs, time::Duration};
 
 use anyhow::bail;
 
@@ -7,6 +7,7 @@ use crate::policy::ToolOutput;
 
 const CHART_VERSION: &str = "0.46.0";
 const DATABASE: &str = "ghcr.io/example/postgres:18@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+const TUNNEL: &str = "tunnel.example.com:8443/";
 const MANIFEST: &str = r#"
 schema_version = 1
 template_version = "0.46.0"
@@ -62,6 +63,20 @@ impl Tools for Renders {
             stdout,
             stderr: String::new(),
         })
+    }
+}
+
+/// Knows every image, but only behind the tunnel.
+impl TimeLimitedTools for Renders {
+    fn run_within(&self, _: &str, args: &[String], _: Duration) -> Result<Option<ToolOutput>> {
+        let success = args.iter().any(|argument| argument.starts_with(TUNNEL));
+        Ok(Some(ToolOutput {
+            success,
+            stdout: format!(
+                r#"{{"architecture":"amd64","config":{{"Labels":{{"{VERSION_LABEL}":"{CHART_VERSION}"}}}}}}"#
+            ),
+            stderr: "ERROR: image: not found".to_owned(),
+        }))
     }
 }
 
@@ -125,6 +140,13 @@ impl Default for Case {
 
 impl Case {
     fn run(self, registry: &InMemoryRegistry) -> Result<ReleaseCheckReport> {
+        self.check(|request, tools| run_release_check(request, tools, registry))
+    }
+
+    fn check<T>(
+        self,
+        check: impl FnOnce(&ReleaseCheckRequest, &Renders) -> Result<T>,
+    ) -> Result<T> {
         let product = tempfile::tempdir()?;
         let root = product.path();
         fs::write(root.join("baukit.toml"), MANIFEST)?;
@@ -136,7 +158,7 @@ impl Case {
         let chart = root.join("baukit/deploy/chart/baukit-app");
         fs::create_dir_all(&chart)?;
         fs::write(chart.join("Chart.yaml"), "name: baukit-app\n")?;
-        run_release_check(
+        check(
             &ReleaseCheckRequest {
                 root: root.to_owned(),
                 baukit_root: Some(root.join("baukit")),
@@ -148,7 +170,6 @@ impl Case {
                 overlay: self.overlay,
                 images: self.images,
             },
-            registry,
         )
     }
 }
@@ -165,6 +186,29 @@ fn assert_line(report: &ReleaseCheckReport, expected: &str) {
         "no line with {expected:?} in {:#?}",
         report.lines
     );
+}
+
+#[test]
+fn docker_answers_for_the_registry_at_the_requested_address() -> Result<()> {
+    for (registry_addresses, expected, failed) in [
+        (vec!["ghcr.io=tunnel.example.com:8443".parse()?], 2, false),
+        (Vec::new(), 0, true),
+    ] {
+        let (lines, has_failed) = Case::default().check(|request, tools| {
+            let request = ReleaseCheckRequest {
+                registry_addresses,
+                ..request.clone()
+            };
+            check_release(&request, tools)
+        })?;
+        let report = ReleaseCheckReport {
+            lines,
+            failed: has_failed,
+        };
+        assert_eq!(report.failed, failed, "{:#?}", report.lines);
+        assert_line(&report, &format!("the registry has {expected} of 2 images"));
+    }
+    Ok(())
 }
 
 #[test]

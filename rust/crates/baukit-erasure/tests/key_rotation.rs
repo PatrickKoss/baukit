@@ -370,6 +370,19 @@ async fn fence(store: &MemoryErasureStore, subject: &str, key: &str) -> TestResu
 }
 
 #[tokio::test]
+async fn a_locked_erase_key_holds_back_only_itself_in_memory() -> TestResult {
+    let store = started_memory_store(MemoryJobStore::new()).await?;
+    let mut holder = store.begin().await?;
+    store.lock_key(&mut holder, ERASE_KEY).await?;
+    let mut other = store.begin().await?;
+    tokio::time::timeout(LOCK_WAIT, store.lock_key(&mut other, SECOND_KEY)).await??;
+    let mut waiting = store.begin().await?;
+    let same_key = store.lock_key(&mut waiting, ERASE_KEY);
+    assert!(tokio::time::timeout(LOCK_WAIT, same_key).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_ring_that_does_not_open_is_an_error_and_never_an_open_fence() -> TestResult {
     let ring = MemoryKeyRingStore::new();
     let keys = ErasureHashKeys::in_memory(ring.clone(), test_root_key())?;

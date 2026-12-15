@@ -49,6 +49,19 @@ function restore(browser: Window, top: number, signal: AbortSignal, onEnd: () =>
   attempt();
 }
 
+function isAtBottom(browser: Window): boolean {
+  const root = browser.document.documentElement;
+  return browser.scrollY >= root.scrollHeight - root.clientHeight - 1;
+}
+
+/**
+ * The position to keep when the page unloads. A page that reflows while it unloads can only pull the
+ * position up to its new bottom, so there the position of the last scroll event wins.
+ */
+function unloadTop(browser: Window, scrolledTop: number): number {
+  return isAtBottom(browser) ? Math.max(browser.scrollY, scrolledTop) : browser.scrollY;
+}
+
 function pageOf(entry: NavigationHistoryEntry | null): string {
   const { pathname, search } = new URL(entry?.url ?? 'about:blank');
   return pathname + search;
@@ -69,9 +82,10 @@ export function startScrollHistory(browser: Window = window): () => void {
   let restoring = new AbortController();
   let unfinishedTop: number | undefined;
   let openKey = navigation.currentEntry?.key;
+  let scrolledTop = browser.scrollY;
 
-  const savePosition = () => {
-    if (openKey !== undefined) positions.set(openKey, unfinishedTop ?? browser.scrollY);
+  const savePosition = (top: number) => {
+    if (openKey !== undefined) positions.set(openKey, unfinishedTop ?? top);
   };
   const moveTo = (top: number) => {
     restoring = new AbortController();
@@ -87,19 +101,23 @@ export function startScrollHistory(browser: Window = window): () => void {
   const onEntryChange = ({ navigationType, from }: NavigationCurrentEntryChangeEvent) => {
     const entry = navigation.currentEntry;
     if (navigationType !== 'push' && navigationType !== 'traverse') return;
-    savePosition();
+    savePosition(browser.scrollY);
     stopRestoring();
     openKey = entry?.key;
     if (navigationType === 'traverse') moveTo(positions.get(openKey ?? '') ?? 0);
     else if (pageOf(entry) !== pageOf(from)) browser.scrollTo({ top: 0, behavior: 'instant' });
   };
+  const onScroll = () => {
+    scrolledTop = browser.scrollY;
+  };
   const onPageHide = () => {
-    savePosition();
+    savePosition(unloadTop(browser, scrolledTop));
     storage?.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(positions)));
   };
 
   const { signal } = listening;
   navigation.addEventListener('currententrychange', onEntryChange, { signal });
+  browser.addEventListener('scroll', onScroll, { signal, passive: true });
   browser.addEventListener('pagehide', onPageHide, { signal });
   for (const input of USER_INPUT) {
     browser.addEventListener(input, stopRestoring, { signal, passive: true, capture: true });

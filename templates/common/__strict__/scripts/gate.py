@@ -72,6 +72,7 @@ from gate_remote import (
     OpenRequest,
     Remote,
     claimed_hosts,
+    give_back_slots,
     open_remote,
     remote_error,
     request_file,
@@ -2421,7 +2422,10 @@ def run_command(arguments: argparse.Namespace) -> int:
             light=light,
             sharing=sharing,
         )
-        failures = run_interruptible(runner)
+        try:
+            failures = run_interruptible(runner)
+        finally:
+            give_back_slots(remote, log_directory)
     wall = round(time.monotonic() - started)
     save_run_record(runner, mode, arguments.affected, wall)
     if failures is None:

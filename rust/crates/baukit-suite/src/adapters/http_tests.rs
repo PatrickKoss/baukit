@@ -1,4 +1,7 @@
 use super::*;
+use crate::ports::SuiteStoreError;
+use crate::services::SuiteServiceError;
+use baukit_credential_vault::managed::ManagedKeyError;
 use utoipa::OpenApi;
 #[test]
 fn delivery_error_codes_preserve_every_protocol_code() {
@@ -68,5 +71,42 @@ fn openapi_documents_the_outage_answer_on_every_route() {
         for (method, operation) in item.as_object().expect("path item") {
             assert!(operation["responses"]["503"].is_object(), "{method} {path}");
         }
+    }
+}
+#[test]
+fn only_a_lost_database_holds_back_every_route() {
+    let keys = |source: sqlx::Error| SuiteServiceError::Keys(ManagedKeyError::from(source));
+    let sealed = SuiteStoreError::Unavailable("connection refused".to_owned());
+    let cases = [
+        (keys(sqlx::Error::PoolTimedOut), 503, Some("service")),
+        (
+            SuiteServiceError::Keys(ManagedKeyError::Storage(Box::new(sealed.clone()))),
+            503,
+            Some("service"),
+        ),
+        (SuiteServiceError::Store(sealed), 503, Some("service")),
+        (
+            SuiteServiceError::Store(SuiteStoreError::Timeout),
+            503,
+            None,
+        ),
+        (SuiteServiceError::RateLimiter, 503, None),
+        (keys(sqlx::Error::RowNotFound), 500, None),
+    ];
+    for (error, status, scope) in cases {
+        let name = format!("{error:?}");
+        let code = error.code();
+        let response = HttpError::from(error).into_response();
+        let headers = response.headers();
+        assert_eq!(response.status(), status, "{name}");
+        assert_eq!(code == "suite_unavailable", status == 503, "{name}");
+        assert_eq!(headers.contains_key("retry-after"), status == 503, "{name}");
+        assert_eq!(
+            headers
+                .get(baukit_http::X_BAUKIT_UNAVAILABLE_SCOPE)
+                .map(|value| value.as_bytes()),
+            scope.map(str::as_bytes),
+            "{name}"
+        );
     }
 }

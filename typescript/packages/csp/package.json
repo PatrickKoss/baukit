@@ -1,6 +1,6 @@
 {
   "name": "@baukit/csp",
-  "version": "0.48.0",
+  "version": "0.49.0",
   "description": "Content Security Policy builder and security headers for Baukit web builds.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -45,7 +45,7 @@
   },
   "devDependencies": {
     "@types/node": "26.6.4",
-    "playwright": "1.63.0",
+    "playwright": "1.66.0",
     "typescript": "6.0.3",
     "vitest": "5.0.5"
   }

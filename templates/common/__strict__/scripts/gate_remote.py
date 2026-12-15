@@ -9,6 +9,7 @@ outside the repository lists a host, and the admission sample says this host is 
     shards = 2                             # at most this many hosts share the step
     prepare = ["web-install", "web-build"] # runs there first; default: all it runs after
     environment = ["E2E_WEB_PORT"]         # variables that go along
+    workers = 4                            # at most this many workers on the other host
 
     # $XDG_CONFIG_HOME/baukit/gate-hosts.toml, or the file BAUKIT_GATE_HOSTS names
     [[host]]
@@ -25,6 +26,7 @@ result fails the step.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -46,7 +48,7 @@ from pathlib import Path
 import gate_counts
 from gate_counts import COUNTS_DIRECTORY, COUNTS_VARIABLE, CountError, Record, parse_record
 from gate_disk import required_floor_gb
-from gate_remote_host import EVENT_PREFIX, NO_STORE_SUFFIX, REF_ROOT
+from gate_remote_host import DEPENDENCY_DIRECTORY, EVENT_PREFIX, NO_STORE_SUFFIX, REF_ROOT
 from gate_results import (
     Git,
     ResultCache,
@@ -72,7 +74,7 @@ PUSH_TIMEOUT_SECONDS = 600
 READY_TIMEOUT_SECONDS = 60
 END_TIMEOUT_SECONDS = 120
 RUN_ID_LENGTH = 12
-STEP_KEYS = frozenset({"memory-gib", "shards", "prepare", "environment"})
+STEP_KEYS = frozenset({"memory-gib", "shards", "prepare", "environment", "workers"})
 HOST_KEYS = frozenset(
     {
         "name",
@@ -84,6 +86,7 @@ HOST_KEYS = frozenset(
         "environment",
         "slice",
         "reserve-gib",
+        "playwright-image",
     }
 )
 DEFAULT_SLICE = "agents.slice"
@@ -102,8 +105,12 @@ LOCAL_STEPS = frozenset(
 )
 VARIABLE = re.compile(r"[A-Z_][A-Z0-9_]*")
 SECRET_VARIABLE = re.compile(
-    r"TOKEN|SECRET|PASSW|CREDENTIAL|PRIVATE|AUTH|_KEY|APIKEY|DSN|DATABASE_URL|^DOCKER_|^SSH_|^GIT_"
+    r"TOKEN|SECRET|PASSW|CREDENTIAL|PRIVATE|APIKEY|DSN|DATABASE_URL|^DOCKER_|^SSH_|^GIT_"
+    r"|(?:^|_)(?:O?AUTH|AUTHORIZATION|KEYS?)(?:_|$)"
 )
+LOCKED_GIT_SOURCE = re.compile(r'^source = "git\+([^?#"]+)[^#"]*#([0-9a-f]{40})"$', re.MULTILINE)
+URL_PASSWORD = re.compile(r"//[^/@]*:[^/@]*@")
+DEPENDENCY_KEY_LENGTH = 16
 SAFE_DESTINATION = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.@-]*")
 SAFE_DIRECTORY = re.compile(r"[A-Za-z0-9_.][A-Za-z0-9_./-]*")
 # ssh sees no other variable, so a SendEnv in the user's configuration has nothing to send.
@@ -152,6 +159,7 @@ class RemoteStep:
     shards: int = 1
     environment: tuple[str, ...] = ()
     prepare: tuple[str, ...] | None = None
+    workers: int | None = None
 
 
 @dataclass(frozen=True)
@@ -165,6 +173,7 @@ class Host:
     environment: dict[str, str] = field(default_factory=dict, hash=False)
     slice: str = DEFAULT_SLICE
     reserve_gib: int = 0
+    playwright_image: bool = False
 
     def request(self) -> dict:
         return {
@@ -174,16 +183,31 @@ class Host:
             "environment": self.environment,
             "slice": self.slice,
             "reserve_gib": self.reserve_gib,
+            "playwright_image": self.playwright_image,
         }
 
 
 @dataclass(frozen=True)
+class GitDependency:
+    """A commit that a Cargo.lock of the run takes from a git repository, and the repository in this
+    host's cargo cache that holds it."""
+
+    url: str
+    commit: str
+    database: Path
+
+    def key(self) -> str:
+        return hashlib.sha256(self.url.encode()).hexdigest()[:DEPENDENCY_KEY_LENGTH]
+
+
+@dataclass(frozen=True)
 class Run:
-    """The commit of one gate run on every host."""
+    """The commit of one gate run on every host, and the URL of each git dependency by its key."""
 
     name: str
     repository: str
     refs: dict[str, str]
+    dependencies: dict[str, str] = field(default_factory=dict)
 
 
 def earlier_steps(step: str, after: Mapping[str, tuple[str, ...]]) -> list[str]:
@@ -285,6 +309,8 @@ def step_error(name: str, table: object, after: Mapping[str, tuple[str, ...]]) -
         return f"gate: {key}.memory-gib must be a positive integer, the step's memory limit"
     if not positive(table.get("shards", 1)):
         return f"gate: {key}.shards must be a positive integer"
+    if "workers" in table and not positive(table["workers"]):
+        return f"gate: {key}.workers must be a positive integer, the most workers on a host"
     return environment_error(key, table) or prepare_error(name, key, table, after)
 
 
@@ -313,6 +339,7 @@ def remote_steps(settings: Mapping) -> dict[str, RemoteStep]:
             entry.get("shards", 1),
             tuple(entry.get("environment", [])),
             tuple(entry["prepare"]) if "prepare" in entry else None,
+            entry.get("workers"),
         )
         for name, entry in dict(remote_table(settings)).items()
     }
@@ -345,6 +372,9 @@ def parse_host(entry: dict) -> Host:
     reserve = entry.get("reserve-gib", 0)
     if not isinstance(reserve, int) or isinstance(reserve, bool) or reserve < 0:
         raise RemoteError(f"reserve-gib of {ssh} must be an integer of 0 or more")
+    playwright_image = entry.get("playwright-image", False)
+    if not isinstance(playwright_image, bool):
+        raise RemoteError(f"playwright-image of {ssh} must be true or false")
     variables = {str(name): str(value) for name, value in entry.get("environment", {}).items()}
     if unkeyed := sorted(name for name in variables if name.startswith(SETTING_PREFIX)):
         raise RemoteError(
@@ -361,6 +391,7 @@ def parse_host(entry: dict) -> Host:
         variables,
         slice_name,
         reserve,
+        playwright_image,
     )
 
 
@@ -436,17 +467,37 @@ def checked(
     return result
 
 
-def prepare(host: Host, run: Run) -> None:
-    """Puts the host program and the commit on the host."""
+def dependency_repositories(host: Host, run: Run, sources: Iterable[GitDependency]) -> str:
+    """The script that creates a bare repository on the host for each git dependency. Its HEAD
+    names the locked commit, because cargo fetches HEAD with it."""
+    repositories = {}
+    for source in sources:
+        path = f"{host.directory}/{run.repository}/{DEPENDENCY_DIRECTORY}/{source.key()}.git"
+        repositories.setdefault(path, f"refs/heads/{source.commit}")
+    return "".join(
+        f" && git init --quiet --bare {path} && git -C {path} symbolic-ref HEAD {ref}"
+        for path, ref in repositories.items()
+    )
+
+
+def prepare(host: Host, run: Run, sources: tuple[GitDependency, ...] = ()) -> None:
+    """Puts the host program, the commit and the commits of its git dependencies on the host."""
     target, checkout = program(host, run), f"{host.directory}/{run.repository}/checkout"
     script = (
         f"umask 077 && mkdir -p {target} {checkout} && tar -xf - -C {target} && "
-        f"git init --quiet {checkout}"
+        f"git init --quiet {checkout}{dependency_repositories(host, run, sources)}"
     )
     checked(on_host(host, script), PREPARE_TIMEOUT_SECONDS, stdin=program_archive())
     refs = [f"{commit}:{REF_ROOT}/{run.name}/{name}" for name, commit in run.refs.items()]
+    pushed(Path(), host, checkout, refs)
+    for source in sources:
+        target = f"{host.directory}/{run.repository}/{DEPENDENCY_DIRECTORY}/{source.key()}.git"
+        pushed(source.database, host, target, [f"{source.commit}:refs/heads/{source.commit}"])
+
+
+def pushed(repository: Path, host: Host, target: str, refs: list[str]) -> None:
     options = ["--quiet", "--force", "--no-verify", "--no-follow-tags", "--recurse-submodules=no"]
-    push = ["git", "push", *options, f"{host.ssh}:{checkout}", *refs]
+    push = ["git", "-C", str(repository), "push", *options, f"{host.ssh}:{target}", *refs]
     environment = {
         **ssh_environment(),
         "GIT_SSH_COMMAND": shlex.join(ssh_command()),
@@ -485,14 +536,17 @@ def probe_host(host: Host, run: Run, probes: Mapping[str, str]) -> dict[str, str
 
 
 def connect(
-    hosts: Iterable[Host], run: Run, probes: Mapping[str, str]
+    hosts: Iterable[Host],
+    run: Run,
+    probes: Mapping[str, str],
+    sources: tuple[GitDependency, ...] = (),
 ) -> tuple[dict[Host, dict[str, str]], list[str]]:
     """Prepare every host at once. Returns the tool versions of those that answer, and a line for
     each one that does not."""
 
     def reach(host: Host) -> dict[str, str] | RemoteError:
         try:
-            prepare(host, run)
+            prepare(host, run, sources)
             return probe_host(host, run, probes)
         except RemoteError as error:
             return error
@@ -528,6 +582,7 @@ def write_request(
         "host_request": {
             "repository": remote.run.repository,
             "run": remote.run.name,
+            "git_dependencies": remote.run.dependencies,
             "script": list(gate.script),
             "steps": steps,
             "memory_gib": settings.memory_gib,
@@ -535,6 +590,7 @@ def write_request(
             "disk_floor_gb": required_floor_gb(gate.manifest, steps, {}),
             "worker_memory_mb": gate.worker_memory_mb,
             "workers": gate.workers,
+            "max_workers": settings.workers,
             "environment": {
                 **{name: environment[name] for name in names if name in environment},
                 "BAUKIT_GATE_BASE": remote.run.refs.get("base", ""),
@@ -770,6 +826,54 @@ def run_request(path: Path, parent: int) -> int:
         return 1
 
 
+def give_back_slots(remote: Remote, log_directory: Path) -> None:
+    """Frees the slots that this run kept on the hosts that took its steps."""
+    names = {name for step in remote.steps for name in claimed_hosts(log_directory, step)}
+    for host in remote.hosts:
+        if host.name not in names or not host.slots:
+            continue
+        request = {"host": host.request(), "run": remote.run.name}
+        stdin = f"{json.dumps(request)}\n".encode()
+        try:
+            checked(host_program(host, remote.run, "release"), PREPARE_TIMEOUT_SECONDS, stdin=stdin)
+        except RemoteError as error:
+            print(f"gate: {host.name} keeps the slot of this run: {error}", flush=True)
+
+
+def locked_git_commits(git: Git) -> set[tuple[str, str]]:
+    """The URL and commit of each git source in the Cargo.lock files of HEAD."""
+    found = set()
+    for path in (git("ls-files", "--", "Cargo.lock", "**/Cargo.lock") or "").splitlines():
+        text = git("show", f"HEAD:{path}") or ""
+        found.update(LOCKED_GIT_SOURCE.findall(text))
+    return found
+
+
+def cargo_database(cargo_home: Path, commit: str) -> Path | None:
+    """The repository in cargo's git cache of this host that holds the commit."""
+    for database in sorted(cargo_home.glob("git/db/*")):
+        command = ["git", "-C", str(database), "cat-file", "-e", commit + "^{commit}"]
+        if run_process(command, capture_output=True, check=False).returncode == 0:
+            return database
+    return None
+
+
+def git_dependencies(
+    git: Git, environment: Mapping[str, str]
+) -> tuple[tuple[GitDependency, ...], list[str]]:
+    """The git dependencies that go along with the commit, so a host builds them without
+    credentials, and a line for each one it has to fetch itself."""
+    cargo_home = Path(environment.get("CARGO_HOME") or Path.home() / ".cargo")
+    found, lines = [], []
+    for url, commit in sorted(locked_git_commits(git)):
+        database = None if URL_PASSWORD.search(url) else cargo_database(cargo_home, commit)
+        if database is None:
+            lines.append(f"remote: hosts fetch {commit[:12]} themselves, {cargo_home} lacks it")
+        else:
+            found.append(GitDependency(url, commit, database))
+    return tuple(found), lines
+
+
 def commits(git: Git, base: str) -> dict[str, str]:
     """The commits a step needs on the other host: the tree, main and the base it compares with."""
     found = {
@@ -841,9 +945,11 @@ def open_remote(
         return Remote(), [*lines, f"remote: {listed} may run on {names}; --plan contacts no host"]
     found = commits(git, request.environment.get("BAUKIT_GATE_BASE", ""))
     name = run_name(request.environment["BAUKIT_GATE_RUN_ID"], time.time())
-    run = Run(name, repo_id(git), found)
-    reached, unreachable = connect(hosts, run, probe_commands(request.settings))
-    lines += unreachable
+    sources, missing = git_dependencies(git, request.environment)
+    dependencies = {source.key(): source.url for source in sources}
+    run = Run(name, repo_id(git), found, dependencies)
+    reached, unreachable = connect(hosts, run, probe_commands(request.settings), sources)
+    lines += [*missing, *unreachable]
     for host, versions in reached.items():
         wrapper = versions.pop(RUSTC_WRAPPER_PROBE).partition(":")[2]
         if cache is not None:

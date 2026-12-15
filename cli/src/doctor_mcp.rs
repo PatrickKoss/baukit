@@ -290,9 +290,6 @@ fn called_result_merged(code: &str, name: &str, graph: &str) -> bool {
         passed_as_argument(body, &call, graph)
             || body.match_indices(&call).any(|(index, _)| {
                 let prefix = &body[..index];
-                if prefix.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_' || c == ':') {
-                    return false;
-                }
                 let Some(suffix) = after_call(&body[index + call.len()..]) else {
                     return false;
                 };

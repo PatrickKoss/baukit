@@ -1,6 +1,6 @@
 {
   "name": "@baukit/data-contracts-dexie",
-  "version": "0.48.0",
+  "version": "0.49.0",
   "description": "Dexie 4.x implementation of @baukit/data-contracts for web applications.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -48,12 +48,12 @@
     "@vitest/browser-playwright": "5.0.5",
     "dexie": "4.4.6",
     "fake-indexeddb": "6.2.5",
-    "playwright": "1.63.0",
+    "playwright": "1.66.0",
     "typescript": "6.0.3",
     "vitest": "5.0.5"
   },
   "peerDependencies": {
-    "@baukit/data-contracts": "^0.48.0",
+    "@baukit/data-contracts": "^0.49.0",
     "dexie": "^4.4.6"
   }
 }
