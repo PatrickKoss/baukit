@@ -14,6 +14,8 @@ const LOOPBACK = resolve(WEB, '../scripts/with-loopback-network.sh');
 const ISOLATED = 'BAUKIT_UI_EXPLORE_ISOLATED';
 const PORT = process.env.E2E_WEB_PORT ?? '4173';
 const ORIGIN = `http://localhost:${PORT}`;
+const SERVER_HOST = '127.0.0.1';
+const SERVER_URL = `http://${SERVER_HOST}:${PORT}`;
 const TRACE = 'reports/ui-explore/trace';
 const SERVER_START_MS = Number(process.env.UI_EXPLORE_START_MS ?? 30_000);
 const POLL_MS = 100;
@@ -105,7 +107,7 @@ function startServer() {
     process.env[`BAUKIT_WEB_${name}`] = ORIGIN;
   }
   const config = ['--config', 'e2e/explore/vite.config.ts'];
-  const address = ['--host', 'localhost', '--port', PORT, '--strictPort'];
+  const address = ['--host', SERVER_HOST, '--port', PORT, '--strictPort'];
   return start(
     'node_modules/.bin/vite',
     ['preview', ...config, ...address],
@@ -119,7 +121,7 @@ async function waitForServer(server) {
   const deadline = Date.now() + SERVER_START_MS;
   let answer = 'nothing';
   while (Date.now() < deadline && !abort.signal.aborted) {
-    const response = await fetch(ORIGIN).catch(({ message, cause }) => {
+    const response = await fetch(SERVER_URL).catch(({ message, cause }) => {
       answer = [message, cause?.message || cause?.code].filter(Boolean).join(', ');
     });
     if (response?.ok && !abort.signal.aborted) return;

@@ -29,7 +29,9 @@ if (process.env.FAKE_VITE === 'fails') process.exit(1);
 writeFileSync('vite.pid', String(process.pid));
 const port = Number(process.argv[process.argv.indexOf('--port') + 1]);
 const reply = (response) => response.writeHead(process.env.FAKE_VITE === 'refuses' ? 503 : 200).end('ok');
-createServer((_request, response) => reply(response)).listen(port, 'localhost');
+const host = process.argv[process.argv.indexOf('--host') + 1];
+const hostsFileRanksIpv6First = host === 'localhost' ? '::1' : host;
+createServer((_request, response) => reply(response)).listen(port, hostsFileRanksIpv6First);
 `;
 // Like Bombadil, it starts Chrome in a process group of its own and leaves it running on SIGTERM.
 const BOMBADIL = `
