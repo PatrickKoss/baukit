@@ -13809,7 +13809,7 @@ add_header Referrer-Policy "no-referrer" always;
     "@baukit/eslint-config": "0.48.0",
     "@antithesishq/bombadil": "0.8.1",
     "@axe-core/playwright": "4.13.0",
-    "@playwright/test": "1.63.0",
+    "@playwright/test": "1.66.0",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
     "@types/node": "26.6.4",
@@ -14163,7 +14163,7 @@ test('design-tokens.json that misses WCAG contrast fails without writing output'
 # browsers' system libraries are the same on every machine. The container has no network.
 set -eu
 
-image=mcr.microsoft.com/playwright:v1.63.0-noble@sha256:eff16c30e6f3f4af0a03fa4b706120d5e9b0891c344a27d64559aff5900a4a27
+image=mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
 
 web=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 root=$(dirname -- "$web")
@@ -14213,7 +14213,7 @@ import { test } from 'node:test';
 
 const script = new URL('./playwright-image.sh', import.meta.url);
 
-async function checkout(t, { version = '1.63.0', securityOptions = '["name=seccomp"]' } = {}) {
+async function checkout(t, { version = '1.66.0', securityOptions = '["name=seccomp"]' } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'baukit-playwright-image-'));
   t.after(() => rm(root, { recursive: true }));
   const web = join(root, 'web');
@@ -14246,7 +14246,7 @@ test('runs the Playwright CLI in the pinned image without a network', async (t) 
   run(['test', '--grep', 'two words'], { PLAYWRIGHT_JSON_OUTPUT_FILE: report });
   const args = await dockerArguments();
   const image = args.findIndex((arg) =>
-    arg.startsWith('mcr.microsoft.com/playwright:v1.63.0-noble@sha256:'),
+    arg.startsWith('mcr.microsoft.com/playwright:v1.66.0-noble@sha256:'),
   );
   assert.deepEqual(args.slice(image + 1), [
     'node',
