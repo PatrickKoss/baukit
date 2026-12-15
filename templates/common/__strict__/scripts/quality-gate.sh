@@ -153,6 +153,13 @@ run_counted_step() {
   "step_$(printf %s "$1" | tr - _)"
   count finish "$1" baukit.toml
 }
+use_playwright_report() {
+  playwright_report=$gate_log_dir/counts/$1.playwright.json
+  rm -f "$playwright_report"
+  PLAYWRIGHT_HTML_OPEN=never
+  PLAYWRIGHT_JSON_OUTPUT_FILE=$playwright_report
+  export PLAYWRIGHT_HTML_OPEN PLAYWRIGHT_JSON_OUTPUT_FILE
+}
 {% if context.web or context.mobile or (context.backend and context.auth_enabled) %}
 # Runs a `node --test` command and counts its tests. $1 names the report.
 run_node_tests() {
@@ -315,7 +322,7 @@ step_baukit_check() {
   if [ -f deploy/values.yaml ] || [ -d deploy/gitops ]; then
     BAUKIT_TOOLS_DIR=$deploy_tools "$baukit_root/scripts/install-deploy-tools.sh" --only helm,kustomize,kyverno
   fi
-  set -- agent-docs file-size suppressions lints patterns operability observability template-files fuzz-lockfile security security-txt policy trace-build proofs data-inventory maintenance compliance runbooks test-programs
+  set -- agent-docs file-size portable-paths suppressions lints patterns operability observability template-files fuzz-lockfile security security-txt policy trace-build proofs data-inventory maintenance compliance runbooks test-programs
   docs_policy=$(manifest_value quality.docs_policy off)
   if [ "$docs_policy" = enforce ]; then
     set -- "$@" docs
@@ -517,7 +524,6 @@ use_nextest_report() {
 
 step_rust_tests() {
   nextest_threads=${NEXTEST_TEST_THREADS:-$(manifest_value gate.nextest-threads 8)}
-  start_test_postgres
   use_nextest_report
   if [ "$gate_mode" = affected ]; then
     set --
@@ -527,6 +533,8 @@ step_rust_tests() {
     if [ "$#" -eq 0 ]; then
       set -- --workspace
     fi
+    cargo nextest run --manifest-path backend/Cargo.toml "$@" --all-targets --no-run
+    start_test_postgres
     cargo nextest run --manifest-path backend/Cargo.toml "$@" --all-targets \
       --run-ignored all --no-fail-fast --test-threads "$nextest_threads" \
       --tool-config-file "baukit:$nextest_config"
@@ -534,11 +542,16 @@ step_rust_tests() {
     return
   fi
   coverage_lines=$(manifest_value quality.backend_coverage_lines)
-  cargo llvm-cov nextest --manifest-path backend/Cargo.toml --workspace --all-targets \
-    --fail-under-lines "$coverage_lines" --ignore-filename-regex 'src/bin/' \
+  eval "$(cargo llvm-cov show-env --sh)"
+  cargo llvm-cov clean --workspace --manifest-path backend/Cargo.toml
+  cargo nextest run --manifest-path backend/Cargo.toml --workspace --all-targets --no-run
+  start_test_postgres
+  cargo nextest run --manifest-path backend/Cargo.toml --workspace --all-targets \
     --run-ignored all --no-fail-fast --test-threads "$nextest_threads" \
     --tool-config-file "baukit:$nextest_config"
   count junit "$nextest_report"
+  cargo llvm-cov report --manifest-path backend/Cargo.toml \
+    --fail-under-lines "$coverage_lines" --ignore-filename-regex 'src/bin/'
   cargo llvm-cov report --manifest-path backend/Cargo.toml \
     --ignore-filename-regex 'src/bin/' --html
   mkdir -p backend/target/llvm-cov
@@ -914,14 +927,6 @@ run_on_loopback() {
     return
   fi
   sh scripts/with-loopback-network.sh "$@"
-}
-
-use_playwright_report() {
-  playwright_report=$gate_log_dir/counts/$1.playwright.json
-  rm -f "$playwright_report"
-  PLAYWRIGHT_HTML_OPEN=never
-  PLAYWRIGHT_JSON_OUTPUT_FILE=$playwright_report
-  export PLAYWRIGHT_HTML_OPEN PLAYWRIGHT_JSON_OUTPUT_FILE
 }
 
 # With BAUKIT_GATE_SHARD=1/2 the step runs one of two shards. gate_remote.py sets it and adds up the

@@ -8,6 +8,7 @@ use jiff::Timestamp;
 use sqlx::PgConnection;
 
 const SUBJECT: &str = "stable-provider-subject";
+const LINKED_SUBJECT: &str = "linked-provider-subject";
 const FIRST_KEY: &str = "suite-first-erasure-01";
 const NEW_KEY: &str = "suite-new-erasure-key-01";
 
@@ -59,6 +60,14 @@ impl ProductErasure for SubjectDeletion {
             .execute(connection)
             .await?;
         Ok(())
+    }
+
+    async fn further_subjects(
+        &self,
+        _work: &mut baukit_erasure::PgUnitOfWork,
+        _subject: &str,
+    ) -> Result<Vec<String>, sqlx::Error> {
+        Ok(vec![LINKED_SUBJECT.to_owned()])
     }
 }
 
@@ -309,5 +318,24 @@ async fn first_erasure_notifies_once_and_deletes_the_current_profile_and_links()
     let remaining: (i64, i64) = sqlx::query_as("SELECT (SELECT count(*) FROM users WHERE subject=$1), (SELECT count(*) FROM suite_links WHERE user_id=$2)")
         .bind(SUBJECT).bind(link.user_id).fetch_one(&fixture.db.pool).await?;
     assert_eq!(remaining, (0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_linked_login_of_the_product_cannot_bring_the_profile_back() -> TestResult {
+    let fixture = Fixture::new().await?;
+    fixture.onboard(SUBJECT, None).await?;
+    fixture
+        .peer
+        .push_response(ScriptedWebhookResponse::new(200));
+    fixture.erase(SUBJECT, None, FIRST_KEY).await?;
+    let mut transaction = fixture.db.pool.begin().await?;
+    let guarded = fixture
+        .service
+        .store()
+        .guard_subject(&mut transaction, LINKED_SUBJECT, None)
+        .await;
+    assert!(matches!(guarded, Err(ErasureError::ProfileErased)));
     Ok(())
 }

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the web image, runs it read-only as uid 101 without capabilities and checks its routes,
 # headers and runtime config. Then checks that a missing or unsafe BAUKIT_WEB_API_URL stops the
-# start. Required values other than URLs and Clerk keys come from BAUKIT_WEB_<NAME> in the caller's
+# start. Required values other than URLs, Clerk keys and the WorkOS client id come from BAUKIT_WEB_<NAME> in the caller's
 # environment. Works for a Vite build and for an Expo web export behind the same nginx files.
 # Usage: sh web/scripts/image-smoke.sh [APP_DIR [DOCKERFILE [NGINX_DIR]]]
 # The paths are relative to the product root and default to web, APP_DIR/Dockerfile and APP_DIR/nginx.
@@ -75,6 +75,7 @@ start_env() {
                 API_URL:*) value=$api_url ;;
                 *:url) value="https://$(printf '%s' "$name" | tr 'A-Z_' 'a-z-').smoke.example.test" ;;
                 *:clerk-key) value=$(clerk_key) ;;
+                WORKOS_CLIENT_ID:*) value=client_smoke ;;
                 *) fail "set BAUKIT_WEB_$name for the smoke run" ;;
             esac
         fi

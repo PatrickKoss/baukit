@@ -72,3 +72,21 @@ Do nothing when you have no `[gate.remote]` table. Otherwise copy `scripts/gate*
 5. Set `slots` in the host file when programs on that host create a folder before a heavy run.
 6. Set `slice` when `agents.slice` on that host holds your own sessions, and `reserve-gib` to keep memory free
    beside the step. Both are optional.
+
+## Upgrade from 0.47.1
+
+Copy `scripts/gate*.py` with their tests, and then:
+
+1. Name variables such as `BAUKIT_KEYCLOAK_URL` or `OIDC_AUTHORITY` in `environment` of
+   `[gate.remote.STEP]` if the step needs them. The gate counts `KEY`, `KEYS`, `AUTH`, `OAUTH` and
+   `AUTHORIZATION` as a secret only as a whole word between underscores, so it no longer refuses them.
+2. Copy `docs/gate-remote-hosts.md`. A gate run now keeps the slot it takes on a host from its first step
+   there until the run ends, also when other steps run on your machine in between. A run that dies between
+   two steps leaves the slot for two hours. Delete the folder by hand if you need the host sooner.
+3. Build once on your machine when the product has a private `git` dependency in Cargo, so that
+   `$CARGO_HOME/git/db` holds the commit that `Cargo.lock` locks. The gate pushes it from there to the
+   host, which then needs no credentials for it.
+4. Copy `scripts/quality-gate.sh` and `scripts/test-inventory.toml`. `rust-tests` builds its test binaries
+   before it starts PostgreSQL, and on a host each cargo job gets 1.5 GiB of `memory-gib`, so 8 GiB build
+   with 5 jobs. If you changed the evidence of the `rust-tests` entry in your `scripts/test-inventory.toml`,
+   name `cargo nextest run` there in place of `cargo llvm-cov nextest`.

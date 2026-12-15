@@ -432,3 +432,41 @@ fn a_list_of_objects_loads_whatever_the_order_of_their_keys() {
 
     assert!(loaded.contains(&"upstreams".to_owned()), "{loaded:?}");
 }
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(untagged)]
+enum Amount {
+    Count(u32),
+    Label(String),
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(default)]
+struct Budget {
+    amount: Amount,
+}
+
+impl Default for Budget {
+    fn default() -> Self {
+        Self {
+            amount: Amount::Count(5),
+        }
+    }
+}
+
+#[test]
+fn a_setting_that_reads_text_and_numbers_differently_fails() {
+    let loader = ConfigLoader::new("probe-app", Environment::Local).expect("loader builds");
+
+    let found = problems(
+        EnvironmentKeys::new(loader)
+            .sample("amount", json!(7))
+            .check::<Budget>()
+            .expect_err("the variable gives a label and the file a count"),
+    );
+
+    assert_eq!(
+        found,
+        ["amount: reads a different value from its variable than from a file"]
+    );
+}

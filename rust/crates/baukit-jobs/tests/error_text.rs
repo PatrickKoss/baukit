@@ -22,6 +22,22 @@ fn a_value_the_client_or_the_store_rejects_stays_out_of_the_text() {
     );
 }
 
+#[test]
+fn a_lost_or_full_connection_is_an_outage_and_a_rejected_value_is_none() {
+    let refused = || sqlx::Error::Io(std::io::ErrorKind::ConnectionRefused.into());
+    for error in [
+        refused(),
+        sqlx::Error::PoolTimedOut,
+        sqlx::Error::PoolClosed,
+    ] {
+        assert!(is_database_outage(&error), "{error}");
+    }
+    assert!(!is_database_outage(&sqlx::Error::RowNotFound));
+    assert!(StoreError::Database(refused()).is_database_outage());
+    assert!(!StoreError::Database(sqlx::Error::RowNotFound).is_database_outage());
+    assert!(!StoreError::InvalidInput(SUBJECT.to_owned()).is_database_outage());
+}
+
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
 async fn an_error_of_postgres_names_the_cause_and_no_value()

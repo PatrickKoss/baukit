@@ -115,7 +115,8 @@ an overlay whose HelmRelease installs another chart than `baukit-app`. With `rel
 under `[gitops]`, an overlay without a HelmRelease passes.
 `model-traces` runs [`baukit models verify`](cli.md#baukit-models-verify). `images` starts the API image with
 the settings in `backend/image-smoke.env`, when that file exists. A value with `redis://127.0.0.1:6379`
-starts a Redis beside it. `images` and `rust-tests` run the image that the `postgres` service of your
+starts a Redis beside it, and `@DATABASE_URL@` in a value becomes the URL of the test database, for an API with a
+second database setting. `images` and `rust-tests` run the image that the `postgres` service of your
 `compose.yaml` names, so a product with database extensions changes the image there.
 
 ## Tune the gate
@@ -155,9 +156,10 @@ a fork. `docs/quality-gate.md` in a strict product describes every extension poi
 
 ## Coverage and thresholds
 
-The backend coverage step runs `cargo llvm-cov nextest --run-ignored all` and fails below
-`quality.backend_coverage_lines`. It writes HTML and LCOV under `backend/target/llvm-cov/`, and CI
-uploads both. The step runs the tests against one PostgreSQL container that it starts and removes, and
+The backend coverage step builds the test binaries with the environment of `cargo llvm-cov show-env`,
+then runs `cargo nextest run --run-ignored all` and fails below `quality.backend_coverage_lines`. It
+writes HTML and LCOV under `backend/target/llvm-cov/`, and CI uploads both. The step runs the tests
+against one PostgreSQL container that it starts once the build is done and removes, and
 each `baukit-test` PostgreSQL fixture gets its own database there unless it calls
 `with_own_container()`. `quality.critical_paths` names Playwright specs the gate repeats
 `quality.webkit_repeats` times on WebKit, through `quality.webkit_config` when they need a running

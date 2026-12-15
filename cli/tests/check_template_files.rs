@@ -134,6 +134,34 @@ fn a_new_owned_file_the_product_never_copied_fails_check_and_update() -> Result<
 }
 
 #[test]
+fn a_missing_actionlint_config_of_the_owned_workflows_fails() -> Result<()> {
+    const ACTIONLINT: &str = ".github/actionlint.yaml";
+    let parent = tempfile::tempdir()?;
+    let root = generate_new(&NewOptions {
+        name: "missing-actionlint".to_owned(),
+        directory: parent.path().to_path_buf(),
+        components: Components::from([Component::Mobile]),
+        auth: None,
+        force: false,
+        into_existing: false,
+        resolve_lockfiles: false,
+        baukit_path: None,
+        port_offset: 0,
+        quality: QualityProfile::Strict,
+        issued_on: None,
+    })?;
+    forget_owned_file(&root, ACTIONLINT)?;
+
+    let (code, output) = check_template_files(&root, &[])?;
+    ensure!(code == FINDINGS_EXIT, "{output}");
+    assert_eq!(
+        output,
+        format!("template-files: {ACTIONLINT}: {MISSING}\ntemplate-files: 1 finding\n")
+    );
+    Ok(())
+}
+
+#[test]
 fn a_stale_copy_an_older_cli_update_recorded_fails() -> Result<()> {
     let parent = tempfile::tempdir()?;
     let root = backend_product(parent.path(), "stale-owned")?;

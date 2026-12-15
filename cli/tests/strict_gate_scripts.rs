@@ -150,3 +150,22 @@ fn a_test_file_that_no_gate_step_runs_fails_the_product_gate() -> anyhow::Result
     }
     Ok(())
 }
+
+#[test]
+fn a_product_without_a_web_app_counts_the_playwright_tests_of_its_own_step() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = strict_product(parent.path(), "reader", &[Component::Mobile], None)?;
+    fs::write(
+        root.join("scripts/quality-gate.local.sh"),
+        r#"step_reader_browsers() {
+  use_playwright_report reader-browsers
+  echo '{"stats":{"expected":7,"unexpected":0,"flaky":0,"skipped":0}}' >"$PLAYWRIGHT_JSON_OUTPUT_FILE"
+  count playwright "$playwright_report"
+}
+"#,
+    )?;
+    let output = gate_step(&root, ["--step", "reader-browsers"])?;
+    assert!(output.status.success(), "{}", text(&output));
+    assert!(text(&output).contains("checked 7"), "{}", text(&output));
+    Ok(())
+}

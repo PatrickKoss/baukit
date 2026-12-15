@@ -12311,7 +12311,7 @@ class NoteTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 3095 scripts/test-inventory.toml
+=== 3090 scripts/test-inventory.toml
 # The template owns this file. Put entries of your own into scripts/test-inventory.local.toml.
 gate = ["scripts/quality-gate.sh", "scripts/quality-gate.local.sh"]
 
@@ -12328,7 +12328,7 @@ evidence = ["{path}"]
 [[rust]]
 step = "rust-tests"
 manifest = "backend/Cargo.toml"
-evidence = ["cargo llvm-cov nextest --manifest-path {manifest} --workspace --all-targets"]
+evidence = ["cargo nextest run --manifest-path {manifest} --workspace --all-targets"]
 ignored = ["--run-ignored all"]
 
 [[run]]

@@ -227,12 +227,13 @@ migrations = 30
 # TypeScript manifests: every lane that installs or builds the workspace packages. fixtures build
 # them through build-fixture-ts-packages.sh, the android lane links them into
 # the native fixture and the Expo examples, and trace-e2e.sh (platform-e2e) builds them.
-# scripts-tests reads typescript/node_modules and runs in the fast lane. The root package.json
-# pins pnpm for every lane and stays shared.
-"typescript/package.json" = ["ts", "fixtures", "android", "platform-e2e"]
+# scripts-tests reads typescript/node_modules and runs in the fast lane, and test_release_train.py
+# builds its fixture from these manifests. The root package.json pins pnpm for every lane and stays
+# shared.
+"typescript/package.json" = ["ts", "fixtures", "android", "platform-e2e", "scripts-tests"]
 "typescript/pnpm-lock.yaml" = ["ts", "cli", "fixtures", "android", "platform-e2e"]
 "typescript/pnpm-workspace.yaml" = ["ts", "fixtures", "android", "platform-e2e"]
-"typescript/packages/*/package.json" = ["ts", "cli", "fixtures", "android", "platform-e2e"]
+"typescript/packages/*/package.json" = ["ts", "cli", "fixtures", "android", "platform-e2e", "scripts-tests"]
 "examples/expo-sqlite-conformance/package.json" = ["ts", "expo-sqlite"]
 "examples/expo-sqlite-conformance/pnpm-lock.yaml" = ["ts", "expo-sqlite"]
 "examples/expo-sqlite-conformance/pnpm-workspace.yaml" = ["ts", "expo-sqlite"]

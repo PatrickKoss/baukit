@@ -551,6 +551,8 @@ Make the changes of steps 37 to 40 in your overlay before you move the platform 
     metrics when no client uses a key or certificate with a lifetime, the `data_key_*` metrics without managed
     data keys, and the `secret_reload*` metrics in a product that does not call `reload_secrets`. A failed run
     prints the names it found.
+    Name the `loop` label in every test and alert that reads `background_loop_last_success_timestamp_seconds`.
+    The loops `secret_reload` and `database_credentials` now write it too.
 30. Replace `createFetchHandler` of `@baukit/pwa-web` in `web/public/sw.js` or `src/sw.ts` with
     `createFetchListener({...})`, which takes the same options. Register it with
     `self.addEventListener('fetch', fetchListener)` in place of
