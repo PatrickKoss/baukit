@@ -17,6 +17,8 @@ PRODUCT_SCRIPTS = (
 BAUKIT = """#!{python}
 import pathlib, shutil, sys
 name, parent = sys.argv[2], sys.argv[sys.argv.index("--dir") + 1]
+if sys.argv[sys.argv.index("--baukit-path") + 1] != "{crates}":
+    sys.exit("baukit-core: no published version matches")
 root = pathlib.Path(parent, name)
 (root / "scripts").mkdir(parents=True)
 for script in {scripts}:
@@ -37,7 +39,12 @@ class TemplateDuplicatesTests(unittest.TestCase):
             baukit = Path(directory, "baukit")
             scripts = [str(path) for path in PRODUCT_SCRIPTS]
             baukit.write_text(
-                BAUKIT.format(python=sys.executable, scripts=scripts, copies=list(copies))
+                BAUKIT.format(
+                    python=sys.executable,
+                    scripts=scripts,
+                    copies=list(copies),
+                    crates=ROOT / "rust",
+                )
             )
             baukit.chmod(0o755)
             return run_process(

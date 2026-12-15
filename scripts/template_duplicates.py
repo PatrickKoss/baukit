@@ -4,7 +4,8 @@ Usage: template_duplicates.py BAUKIT JSCPD
 
 A product's `ts-duplicates` step blames the product for every clone that a template brings. So this
 renders products and runs their own `scripts/new-clones.py` against an empty commit, which makes
-every clone a new one.
+every clone a new one. The products build on the crates of this checkout, which crates.io may not
+have yet.
 """
 
 import sys
@@ -21,13 +22,25 @@ FLAVORS = {
     "workos": (*CLIENTS, "--auth", "workos"),
     "pwa": ("--backend", "--mobile", "--pwa", "--auth", "oidc"),
 }
+LOCAL_CRATES = Path(__file__).resolve().parents[1] / "rust"
 GIT = ("git", "-c", "user.name=gate", "-c", "user.email=gate@example.com")
 EMPTY_COMMIT = (*GIT, "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty")
 
 
 def render(baukit: str, parent: Path, flavor: str) -> Path:
     name = f"clones-{flavor}"
-    command = [baukit, "new", name, *FLAVORS[flavor], "--quality", "strict", "--dir", str(parent)]
+    command = [
+        baukit,
+        "new",
+        name,
+        *FLAVORS[flavor],
+        "--quality",
+        "strict",
+        "--dir",
+        str(parent),
+        "--baukit-path",
+        str(LOCAL_CRATES),
+    ]
     result = run_process(command, capture_output=True, text=True)
     if result.returncode != 0:
         sys.exit(f"template-duplicates: {flavor} does not render\n{result.stdout}{result.stderr}")
