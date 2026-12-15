@@ -21,7 +21,11 @@ The host needs:
 - systemd 253 or newer with a user session that runs without a login: `loginctl enable-linger`.
 - Python 3.11.4 or newer, git and the tools of the step. `rust-tests` needs cargo-nextest and Docker,
   `playwright` needs the browsers and their system packages, which Playwright installs on Ubuntu and Debian
-  only. `docs/gate-remote-hosts.md` in your product has the details.
+  only, or `playwright-image = true` for the host and Docker, which runs the browsers in the pinned
+  Playwright image. `docs/gate-remote-hosts.md` in your product has the details.
+- its own rootless Docker daemon with `"cgroup-parent"` set to the host's slice, when the step's containers
+  should count against that slice. Containers of a shared or rootful daemon run outside every limit of the
+  gate.
 
 ## Turn it on
 
@@ -47,6 +51,9 @@ ssh = "builder"
 path = ["~/.local/share/mise/shims", "~/.cargo/bin"]
 environment = { DOCKER_HOST = "unix:///run/user/1000/docker.sock" }
 ```
+
+`workers = N` in `[gate.remote.STEP]` caps the workers of that step on a host. Without it the host's cores
+and `memory-gib` set them.
 
 A step over its memory limit fails, so start high and lower the limit after you watched the step in
 `systemd-cgtop` on the host. `sh scripts/quality-gate.sh --plan` prints the steps that may leave and

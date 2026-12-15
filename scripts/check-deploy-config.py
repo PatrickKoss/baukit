@@ -51,6 +51,8 @@ NO_PROCESS = (
 )
 USAGE_EXIT = 2
 TIMEOUT_SECONDS = 30
+# 32 bytes in base64, so it also passes as a key and as a long enough secret.
+DEFAULT_PLACEHOLDER = base64.b64encode(b"placeholder".ljust(32, b"-")).decode()
 PLACEHOLDERS = (
     ("REDIS_URL", "redis://redis.example:6379"),
     ("DATABASE__URL", "postgres://placeholder:placeholder@postgres.example:5432/placeholder"),
@@ -63,9 +65,8 @@ PLACEHOLDERS = (
     ("ISSUER", "https://placeholder.example"),
     ("ENDPOINT", "https://placeholder.example"),
     ("ORIGIN", "https://placeholder.example"),
+    ("KEYRING", f"1:{DEFAULT_PLACEHOLDER}"),
 )
-# 32 bytes in base64, so it also passes as a key and as a long enough secret.
-DEFAULT_PLACEHOLDER = base64.b64encode(b"placeholder".ljust(32, b"-")).decode()
 
 
 class ConfigCheckError(Exception):

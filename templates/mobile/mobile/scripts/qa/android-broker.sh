@@ -3,7 +3,9 @@
 # environment leases emulators from the broker instead of booting local AVDs. With
 # BAUKIT_QA_DEVICE_PORT_FORWARD set to a kube context, the lease runs in the background with
 # --port-forward and releases its leases when it gets SIGTERM. A watchdog sends the lease client
-# SIGTERM when the owner exits, or when this script dies before the lease completed.
+# SIGTERM when the owner exits, or when this script dies before the lease completed. When the broker
+# has no free emulators in time, or a leased one does not get ready, and local AVDs are installed,
+# the environment boots local emulators instead.
 
 broker_leases="${state_dir:?}/android-leases"
 broker_heartbeat_pid="${state_dir:?}/android-heartbeat.pid"
@@ -21,7 +23,11 @@ forward_release_seconds=60
 seconds_per_minute=60
 seconds_per_hour=3600
 
-broker_enabled() { [[ -n "${BAUKIT_QA_DEVICE_BROKER:-}" ]]; }
+local_fallback="${state_dir:?}/android-local"
+
+broker_enabled() { [[ -n "${BAUKIT_QA_DEVICE_BROKER:-}" && ! -f "$local_fallback" ]]; }
+
+local_emulators_installed() { [[ -n "$avd_home" && -x "$emulator" ]]; }
 
 broker_cli() {
   PRUEFSTAND_URL="$BAUKIT_QA_DEVICE_BROKER" pruefstand "$@"

@@ -25,10 +25,13 @@ Settings that matter:
   ServiceMonitor and cert-manager kinds that background policies match. Kyverno checks these rights when a policy
   changes and not when a role does (`pkg/controllers/policystatus/controller.go`), so a role that a
   later base installs would leave the policy not ready. It grants no access to Secrets.
-- the reports controller has 192Mi. Its background scan compiles every matching `ValidatingPolicy`
+- the reports controller has 256Mi. A lab cluster with twelve tenants measured a peak of 186 MiB. Its background scan compiles every matching `ValidatingPolicy`
   and its exceptions again for each resource it scans (`ScanResource` in Kyverno's
   `pkg/controllers/report/utils/scanner.go`), and two workers do that at once. A heap profile showed
   93% of its allocations there, with a live heap near 40 MiB.
+- the background scan runs every 4 hours instead of every hour. A scan held two cores for minutes on
+  the lab cluster. Kyverno scans a resource again when the resource or a policy changes, so the
+  timed scan only catches results that depend on other objects, such as a missing NetworkPolicy.
 - the admission and reports controllers run with `GODEBUG=memprofilerate=0`. Go's heap profiler keeps
   one entry for each allocating call stack and never drops one. On a cluster with twelve tenants that
   table grew to 80 MiB in 11 hours. It counts toward `GOMEMLIMIT`, so the GC ran up to 2600 times a

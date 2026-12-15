@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `[gate.remote.STEP]` in `baukit.toml` takes `workers`, the most workers the step gets on another host.
+
 ## [0.48.0] - 2026-12-14
 
 - `baukit check maintenance` compares the columns of a table with the crate's migration, so a product's own `oauth_states` or `data_subject_export_parts` needs no entry. Remove entries under `[maintenance.unpurged-tables]` that the check now reports as unneeded.

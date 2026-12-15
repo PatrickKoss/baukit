@@ -135,6 +135,34 @@ class AndroidBrokerTests(BrokerTestCase):
         self.assertEqual(self.broker_calls("release"), [])
         self.assertNotIn("install -r", self.events.read_text())
 
+    def fall_back(self, **environment):
+        self.prepare_start()
+        self.executable(self.tools / "pruefstand", FAKE_PRUEFSTAND)
+        result = self.run_script(
+            "android-env.sh", "start", BAUKIT_QA_DEVICE_BROKER=BROKER, **environment
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("booting local emulators instead", result.stderr)
+        self.assertEqual((self.state / "android-serial").read_text().split()[0], "emulator-5556")
+        self.assertIn("adb -s emulator-5556 install -r", self.events.read_text())
+        self.attached.touch()
+        checked = self.run_script("android-env.sh", "check", BAUKIT_QA_DEVICE_BROKER=BROKER)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        stopped = self.stop()
+        self.assertEqual(stopped.returncode, 0, stopped.stderr)
+        self.assertIn("emu kill", self.events.read_text())
+        self.assertFalse((self.state / "android-local").exists())
+
+    def test_no_capacity_boots_local_emulators_when_avds_are_installed(self):
+        self.fall_back(LEASE_STATUS="3")
+        self.assertEqual(self.broker_calls("release"), [])
+
+    def test_a_leased_device_that_does_not_boot_is_released_for_a_local_emulator(self):
+        self.fall_back(BAUKIT_QA_BOOT_TIMEOUT_SECONDS="0.5")
+        self.assertEqual(
+            self.broker_calls("release"), [f"pruefstand release lease-1 lease-2 url={BROKER}"]
+        )
+
     def test_a_failed_release_keeps_the_stop_failing(self):
         self.assertEqual(self.start().returncode, 0)
         stopped = self.run_script(

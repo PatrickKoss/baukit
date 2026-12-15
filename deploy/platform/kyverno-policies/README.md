@@ -54,7 +54,7 @@ All policies use the Kyverno 1.20 CEL types (`ValidatingPolicy`, `ImageValidatin
 | `validate-hpa` | tenant HPAs and the workloads they target: `spec.replicas` neither server-side applied nor changed outside the scale subresource except by Flagger, `minReplicas` at least 1, no HPA on a single-instance Deployment | Deny |
 | `require-startup-probe` | tenant Pods: a liveness probe needs a startup probe and differs from the readiness probe | Deny |
 | `require-graceful-shutdown` | tenant Deployments, StatefulSets, DaemonSets: grace period covers the `preStop` sleep plus 20 s; containers with ports behind a Service sleep in `preStop` | Deny |
-| `require-priorityclass` | all Pods: a platform class, `tenant-standard`, or a system class in `kube-system` | Audit |
+| `require-priorityclass` | all Pods: a platform class, `tenant-standard`, a class from `kyverno/baukit-priority-classes`, or a system class in `kube-system` | Audit |
 | `require-priorityclass-production` | Pods in production tenants: `tenant-standard` (`platform-standard` only for `tenant-metrics-proxy`) | Deny |
 | `validate-rollout` | tenant Deployments, StatefulSets, DaemonSets: `revisionHistoryLimit` at most 5, selector matches the template, RollingUpdate that never takes every pod down, or `Recreate` with at most one replica for a Deployment annotated `baukit.dev/single-instance` | Deny |
 | `validate-jobs` | tenant Jobs and CronJobs: `ttlSecondsAfterFinished`, `backoffLimit`, `startingDeadlineSeconds`, `concurrencyPolicy` Forbid or Replace | Deny |
@@ -175,6 +175,10 @@ A deleted or evicted pod is replaced while it still terminates, a pod on an unre
 keep running, and `kubectl scale` uses the `scale` subresource, which no admission policy here
 matches. A process whose correctness depends on running alone also needs a lease or a fenced write,
 such as the job leases of `baukit-jobs` (`docs/guide/jobs.md`, "Leases and side effects").
+
+`require-priorityclass` also accepts the classes listed in the optional ConfigMap
+`kyverno/baukit-priority-classes`, key `classes`, one name per line. The cluster overlay owns it.
+Without it only the platform classes pass.
 
 `require-priorityclass-production` lets only the platform's `tenant-metrics-proxy` run at
 `platform-standard` in a tenant. A tenant cannot create objects with that name or label

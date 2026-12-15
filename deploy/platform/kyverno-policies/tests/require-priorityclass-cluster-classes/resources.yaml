@@ -1,0 +1,23 @@
+apiVersion: v1
+kind: Pod
+metadata: {name: cluster-class, namespace: shop}
+spec:
+  priorityClassName: tenant-high
+  containers:
+    - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: platform-class, namespace: shop}
+spec:
+  priorityClassName: tenant-standard
+  containers:
+    - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: unlisted-class, namespace: shop}
+spec:
+  priorityClassName: batch-high
+  containers:
+    - {name: api, image: ghcr.io/example/shop:1.0.0}

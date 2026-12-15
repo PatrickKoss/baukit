@@ -929,13 +929,23 @@ run_on_loopback() {
   sh scripts/with-loopback-network.sh "$@"
 }
 
+# With BAUKIT_PLAYWRIGHT_IMAGE=1, as a remote host of `playwright-image = true` sets, the browsers
+# run in the pinned Playwright image, whose network namespace has no way out either.
+playwright_test() {
+  if [ "${BAUKIT_PLAYWRIGHT_IMAGE:-0}" = 1 ]; then
+    sh web/scripts/playwright-image.sh test "$@"
+    return
+  fi
+  run_on_loopback corepack "$pnpm_package" --dir web exec playwright test "$@"
+}
+
 # With BAUKIT_GATE_SHARD=1/2 the step runs one of two shards. gate_remote.py sets it and adds up the
 # tests of all shards.
 run_playwright_shard() {
   shard_list=$gate_log_dir/counts/playwright-list.json
   PLAYWRIGHT_JSON_OUTPUT_FILE=$shard_list \
     corepack "$pnpm_package" --dir web exec playwright test "$@" --list --reporter=json
-  run_on_loopback corepack "$pnpm_package" --dir web exec playwright test "$@" \
+  playwright_test "$@" \
     --shard="$BAUKIT_GATE_SHARD" --pass-with-no-tests --reporter=line,html,json
   count playwright-shard "$shard_list" "$playwright_report"
 }
@@ -959,7 +969,7 @@ step_playwright() {
   if [ -n "${BAUKIT_GATE_SHARD:-}" ]; then
     run_playwright_shard "$@"
   else
-    run_on_loopback corepack "$pnpm_package" --dir web exec playwright test "$@" --reporter=line,html,json
+    playwright_test "$@" --reporter=line,html,json
   fi
   if [ "$gate_mode" = affected ] && ! has_token web; then
     count --or-empty "no spec depends on the change" playwright "$playwright_report"
@@ -994,8 +1004,11 @@ step_webkit_repeats() {
     count playwright "$playwright_report"
     return
   fi
-  run_on_loopback env E2E_ALL_PURPOSES=1 corepack "$pnpm_package" --dir web exec playwright test "$@" \
-    --config e2e/playwright.config.ts
+  (
+    E2E_ALL_PURPOSES=1
+    export E2E_ALL_PURPOSES
+    playwright_test "$@" --config e2e/playwright.config.ts
+  )
   count playwright "$playwright_report"
 }
 {% endif %}{% if context.mobile %}

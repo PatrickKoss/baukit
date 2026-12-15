@@ -100,6 +100,8 @@ spec:
       policyExceptions:
         enabled: true
         namespace: kyverno
+      backgroundScan:
+        backgroundScanInterval: 4h
     admissionController:
       # The GC lets the heap grow to GOMEMLIMIT, so the working set sits near the ratio below. The live
       # heap is 175 MiB, two thirds compiled policies.
@@ -190,9 +192,9 @@ spec:
       resources:
         requests:
           cpu: 25m
-          memory: 192Mi
+          memory: 256Mi
         limits:
-          memory: 192Mi
+          memory: 256Mi
   postRenderers:
     - kustomize:
         patches:

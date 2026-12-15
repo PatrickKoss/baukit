@@ -495,7 +495,13 @@ primary.
    ```
 
 2. Release `canary.enabled: true`.
-3. Wait for `kubectl -n <namespace> wait canary/<fullname>-api --for=jsonpath='{.status.phase}'=Initialized --timeout=15m`.
+3. Wait until the Canary exists and is `Initialized`. Under Flux the release lands later than the
+   commit, and `kubectl wait` fails at once on an object that does not exist yet:
+
+   ```sh
+   kubectl -n <namespace> wait canary/<fullname>-api --for=create --timeout=15m
+   kubectl -n <namespace> wait canary/<fullname>-api --for=jsonpath='{.status.phase}'=Initialized --timeout=15m
+   ```
 
 Flagger sets no owner on a route it did not create. When you turn the canary off or delete the Canary for
 good, run `kubectl -n <namespace> delete httproute <fullname>-api` too, or the old route keeps sending

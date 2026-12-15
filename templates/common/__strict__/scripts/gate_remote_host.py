@@ -37,6 +37,7 @@ EVENT_PREFIX = "baukit-gate-remote: "
 REF_ROOT = "refs/baukit-gate"
 DEPENDENCY_DIRECTORY = "git-dependencies"
 SHARD_VARIABLE = "BAUKIT_GATE_SHARD"
+PLAYWRIGHT_IMAGE_VARIABLE = "BAUKIT_PLAYWRIGHT_IMAGE"
 KEPT_VARIABLES = ("HOME", "USER", "LOGNAME", "SHELL", "LANG", "PATH", "DBUS_SESSION_BUS_ADDRESS")
 REGULAR_FILE = "100"
 SECONDS_PER_DAY = 86_400
@@ -119,6 +120,8 @@ def environment(host: dict, trusted: Path) -> dict[str, str]:
     }
     kept.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path={kept['XDG_RUNTIME_DIR']}/bus")
     kept["PATH"] = os.pathsep.join([*map(expanded, host["path"]), kept.get("PATH", os.defpath)])
+    if host.get("playwright_image"):
+        kept[PLAYWRIGHT_IMAGE_VARIABLE] = "1"
     return {**kept, "MISE_TRUSTED_CONFIG_PATHS": str(trusted), **host["environment"]}
 
 
@@ -488,7 +491,8 @@ def disk_shortage(root: Path, floor_gb: int, env: dict[str, str], link: Link) ->
 def worker_variables(request: dict) -> dict[str, str]:
     """The gate's worker variables for this host's cores and the memory limit of the step."""
     memory_mb = request["memory_gib"] * MB_PER_GIB
-    cores = max(1, min(os.cpu_count() or 1, memory_mb // max(1, request["worker_memory_mb"])))
+    cores = min(os.cpu_count() or 1, memory_mb // max(1, request["worker_memory_mb"]))
+    cores = max(1, min(cores, request.get("max_workers") or cores))
     return {
         name: str(min(worker_count(name, cores, memory_mb), limit or cores))
         for name, limit in request["workers"].items()

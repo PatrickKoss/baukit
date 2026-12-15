@@ -9,6 +9,7 @@ outside the repository lists a host, and the admission sample says this host is 
     shards = 2                             # at most this many hosts share the step
     prepare = ["web-install", "web-build"] # runs there first; default: all it runs after
     environment = ["E2E_WEB_PORT"]         # variables that go along
+    workers = 4                            # at most this many workers on the other host
 
     # $XDG_CONFIG_HOME/baukit/gate-hosts.toml, or the file BAUKIT_GATE_HOSTS names
     [[host]]
@@ -73,7 +74,7 @@ PUSH_TIMEOUT_SECONDS = 600
 READY_TIMEOUT_SECONDS = 60
 END_TIMEOUT_SECONDS = 120
 RUN_ID_LENGTH = 12
-STEP_KEYS = frozenset({"memory-gib", "shards", "prepare", "environment"})
+STEP_KEYS = frozenset({"memory-gib", "shards", "prepare", "environment", "workers"})
 HOST_KEYS = frozenset(
     {
         "name",
@@ -85,6 +86,7 @@ HOST_KEYS = frozenset(
         "environment",
         "slice",
         "reserve-gib",
+        "playwright-image",
     }
 )
 DEFAULT_SLICE = "agents.slice"
@@ -157,6 +159,7 @@ class RemoteStep:
     shards: int = 1
     environment: tuple[str, ...] = ()
     prepare: tuple[str, ...] | None = None
+    workers: int | None = None
 
 
 @dataclass(frozen=True)
@@ -170,6 +173,7 @@ class Host:
     environment: dict[str, str] = field(default_factory=dict, hash=False)
     slice: str = DEFAULT_SLICE
     reserve_gib: int = 0
+    playwright_image: bool = False
 
     def request(self) -> dict:
         return {
@@ -179,6 +183,7 @@ class Host:
             "environment": self.environment,
             "slice": self.slice,
             "reserve_gib": self.reserve_gib,
+            "playwright_image": self.playwright_image,
         }
 
 
@@ -304,6 +309,8 @@ def step_error(name: str, table: object, after: Mapping[str, tuple[str, ...]]) -
         return f"gate: {key}.memory-gib must be a positive integer, the step's memory limit"
     if not positive(table.get("shards", 1)):
         return f"gate: {key}.shards must be a positive integer"
+    if "workers" in table and not positive(table["workers"]):
+        return f"gate: {key}.workers must be a positive integer, the most workers on a host"
     return environment_error(key, table) or prepare_error(name, key, table, after)
 
 
@@ -332,6 +339,7 @@ def remote_steps(settings: Mapping) -> dict[str, RemoteStep]:
             entry.get("shards", 1),
             tuple(entry.get("environment", [])),
             tuple(entry["prepare"]) if "prepare" in entry else None,
+            entry.get("workers"),
         )
         for name, entry in dict(remote_table(settings)).items()
     }
@@ -364,6 +372,9 @@ def parse_host(entry: dict) -> Host:
     reserve = entry.get("reserve-gib", 0)
     if not isinstance(reserve, int) or isinstance(reserve, bool) or reserve < 0:
         raise RemoteError(f"reserve-gib of {ssh} must be an integer of 0 or more")
+    playwright_image = entry.get("playwright-image", False)
+    if not isinstance(playwright_image, bool):
+        raise RemoteError(f"playwright-image of {ssh} must be true or false")
     variables = {str(name): str(value) for name, value in entry.get("environment", {}).items()}
     if unkeyed := sorted(name for name in variables if name.startswith(SETTING_PREFIX)):
         raise RemoteError(
@@ -380,6 +391,7 @@ def parse_host(entry: dict) -> Host:
         variables,
         slice_name,
         reserve,
+        playwright_image,
     )
 
 
@@ -578,6 +590,7 @@ def write_request(
             "disk_floor_gb": required_floor_gb(gate.manifest, steps, {}),
             "worker_memory_mb": gate.worker_memory_mb,
             "workers": gate.workers,
+            "max_workers": settings.workers,
             "environment": {
                 **{name: environment[name] for name in names if name in environment},
                 "BAUKIT_GATE_BASE": remote.run.refs.get("base", ""),

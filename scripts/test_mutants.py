@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from process_runner import run_process
 from test_verification_scripts import load
 
 mutants = load("mutants")
@@ -466,6 +467,23 @@ class TimingTest(unittest.TestCase):
             ]
             path.write_text(json.dumps({"outcomes": outcomes}))
             self.assertEqual(mutants.seconds_per_mutant([path]), (3.0, 2))
+
+
+class NodeModulesTest(unittest.TestCase):
+    def test_the_copy_links_installed_node_modules_and_keeps_them_on_the_next_sync(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory, "repo")
+            (root / "web/node_modules/tool").mkdir(parents=True)
+            (root / "web/node_modules/tool/index.js").write_text("ok")
+            (root / "web/package.json").write_text("{}")
+            (root / ".gitignore").write_text("node_modules/\n")
+            run_process(["git", "init", "-q"], cwd=root, check=True)
+            tree = Path(directory, "tree")
+            with mock.patch.object(mutants, "ROOT", root):
+                mutants.sync_copy(tree)
+                mutants.sync_copy(tree)
+            self.assertEqual((tree / "web/node_modules/tool/index.js").read_text(), "ok")
+            self.assertTrue((root / "web/node_modules/tool/index.js").exists())
 
 
 if __name__ == "__main__":

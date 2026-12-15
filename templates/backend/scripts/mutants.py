@@ -56,6 +56,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE = "backend"
 GATE = Path("scripts", "quality-gate.sh")
 STATE = Path(".mutants")
+NODE_MODULES = "node_modules"
 TIMING = "timing.json"
 PROGRESS = "progress.json"
 SETTINGS = "baukit.toml"
@@ -241,8 +242,8 @@ def copy_repository(tree: Path) -> None:
     listed = git("ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0")
     wanted = {name for name in listed if name and (ROOT / name).is_file()}
     if tree.is_dir():
-        for path in tree.rglob("*"):
-            if path.is_file() and path.relative_to(tree).as_posix() not in wanted:
+        for path in copied_entries(tree):
+            if path.relative_to(tree).as_posix() not in wanted:
                 path.unlink()
     for name in wanted:
         source, target = ROOT / name, tree / name
@@ -251,6 +252,28 @@ def copy_repository(tree: Path) -> None:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content)
         shutil.copymode(source, target)
+    link_node_modules(tree, wanted)
+
+
+def copied_entries(tree: Path) -> list[Path]:
+    """Files and links in `tree`, without the linked `node_modules` folders and what they hold."""
+    entries = []
+    for directory, folders, files in os.walk(tree):
+        here = Path(directory)
+        links = [name for name in folders if name != NODE_MODULES and (here / name).is_symlink()]
+        entries += [here / name for name in files + links]
+    return entries
+
+
+def link_node_modules(tree: Path, wanted: set[str]) -> None:
+    """Link each installed `node_modules` next to a listed package.json, so tests can run node."""
+    for name in wanted:
+        if Path(name).name != "package.json":
+            continue
+        installed = (ROOT / name).parent / NODE_MODULES
+        link = (tree / name).parent / NODE_MODULES
+        if installed.is_dir() and not link.is_symlink():
+            link.symlink_to(installed, target_is_directory=True)
 
 
 def wait_until(process: subprocess.Popen, deadline: float | None) -> int | None:

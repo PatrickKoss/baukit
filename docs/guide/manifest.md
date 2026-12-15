@@ -328,6 +328,7 @@ when a host file outside the repository lists a host.
 | `shards` | integer | `1` | The strict gate. Hosts the step may spread over. |
 | `prepare` | list of step names | the steps STEP starts after | The strict gate. Steps that run on the host first. A list without an install or build step that STEP starts after is refused. |
 | `environment` | list of variable names | `[]` | The strict gate. Variables that go along. Names of secrets are refused. |
+| `workers` | integer | the host's cores and memory | The strict gate. Most workers the step gets on a host. Caps every worker variable there, `CARGO_BUILD_JOBS` included. |
 
 ### `[gate.worker-caps]`
 

@@ -5,6 +5,11 @@
 # dependencies compile once. Cargo locks a build dir for the whole build, so lanes that run in
 # parallel need different names. A new toolchain or rust/Cargo.lock clears it.
 
+# Like scripts/ci-gate.sh: an unset RUSTC_WRAPPER means no wrapper, so a wrapper that
+# ~/.cargo/config.toml names (kache) never shares a target dir with a run through the gate.
+RUSTC_WRAPPER=${RUSTC_WRAPPER-}
+export RUSTC_WRAPPER
+
 fixture_repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 fixture_build_dir="$fixture_repo_root/.generated-fixture/target/${BAUKIT_FIXTURE_BUILD_NAME:-flavors}"
 
