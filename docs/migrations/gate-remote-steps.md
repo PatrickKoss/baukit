@@ -72,3 +72,11 @@ Do nothing when you have no `[gate.remote]` table. Otherwise copy `scripts/gate*
 5. Set `slots` in the host file when programs on that host create a folder before a heavy run.
 6. Set `slice` when `agents.slice` on that host holds your own sessions, and `reserve-gib` to keep memory free
    beside the step. Both are optional.
+
+## Upgrade from 0.47.1
+
+Copy `scripts/gate*.py` with their tests, and then:
+
+1. Name variables such as `BAUKIT_KEYCLOAK_URL` or `OIDC_AUTHORITY` in `environment` of
+   `[gate.remote.STEP]` if the step needs them. The gate counts `KEY`, `KEYS`, `AUTH`, `OAUTH` and
+   `AUTHORIZATION` as a secret only as a whole word between underscores, so it no longer refuses them.

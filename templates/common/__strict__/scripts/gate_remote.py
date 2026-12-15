@@ -102,7 +102,8 @@ LOCAL_STEPS = frozenset(
 )
 VARIABLE = re.compile(r"[A-Z_][A-Z0-9_]*")
 SECRET_VARIABLE = re.compile(
-    r"TOKEN|SECRET|PASSW|CREDENTIAL|PRIVATE|AUTH|_KEY|APIKEY|DSN|DATABASE_URL|^DOCKER_|^SSH_|^GIT_"
+    r"TOKEN|SECRET|PASSW|CREDENTIAL|PRIVATE|APIKEY|DSN|DATABASE_URL|^DOCKER_|^SSH_|^GIT_"
+    r"|(?:^|_)(?:O?AUTH|AUTHORIZATION|KEYS?)(?:_|$)"
 )
 SAFE_DESTINATION = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.@-]*")
 SAFE_DIRECTORY = re.compile(r"[A-Za-z0-9_.][A-Za-z0-9_./-]*")

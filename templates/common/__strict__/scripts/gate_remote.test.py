@@ -844,6 +844,43 @@ class SettingsTests(unittest.TestCase):
             with self.subTest(table=table):
                 self.assertIn(message, self.error(table) or "accepted")
 
+    def test_a_secret_name_is_refused_and_a_plain_one_goes_along(self):
+        secrets = [
+            "NPM_TOKEN",
+            "GH_AUTH",
+            "OAUTH_CLIENT",
+            "AUTH_HEADER",
+            "HTTP_AUTHORIZATION",
+            "S3_KEY",
+            "KEY",
+            "SIGNING_KEY_FILE",
+            "KEYS_JSON",
+            "OPENAI_APIKEY",
+            "DB_PASSWORD",
+            "SENTRY_DSN",
+            "DATABASE_URL",
+            "AWS_CREDENTIALS",
+            "PRIVATE_PEM",
+            "APP_SECRET",
+        ]
+        plain = [
+            "BAUKIT_KEYCLOAK_URL",
+            "KEYCLOAK_REALM",
+            "KEYBOARD_LAYOUT",
+            "MONKEY_SEED",
+            "OIDC_AUTHORITY",
+            "AUTHOR_NAME",
+            "E2E_WEB_PORT",
+        ]
+        for name in secrets:
+            with self.subTest(name=name):
+                error = remote.environment_error("unit", {"environment": [name]})
+                self.assertIn("can't run on another host", error or "accepted")
+        for name in plain:
+            with self.subTest(name=name):
+                error = remote.environment_error("unit", {"environment": [name]})
+                self.assertIsNone(error)
+
     def test_prepare_names_every_step_whose_files_the_step_reads(self):
         for step, prepare, missing in (
             ("playwright", [], "must run web-install, web-build before playwright"),
