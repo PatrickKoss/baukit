@@ -580,7 +580,10 @@ def run_cargo_mutants(
     else:
         features = test_features(workspace, run.package, run.left_out)
         selection = ["--package", run.package, *features, *run.filters]
-    command = ["cargo", "mutants", "--in-place", "--output", str(run.output), *selection]
+    command = [
+        "cargo", "mutants", "--in-place", "--jobserver-tasks", jobserver_tasks(),
+        "--output", str(run.output), *selection,
+    ]
     try:
         with start_process(command, cwd=copy / workspace, env=environment) as process:
             status = wait_until(process, deadline)
@@ -591,6 +594,11 @@ def run_cargo_mutants(
         tests = run.package or "the workspace"
         print(f"mutants: cargo mutants for {tests} exited {status}", file=sys.stderr)
     return status
+
+
+def jobserver_tasks() -> str:
+    """The step's grant of the gate's workers, or every online core outside the gate."""
+    return os.environ.get("BAUKIT_GATE_WORKERS") or str(os.cpu_count() or 1)
 
 
 def cargo_outcomes(output: Path) -> Path:
