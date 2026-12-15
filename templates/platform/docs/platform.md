@@ -31,7 +31,7 @@ source settings as `ProductConfig.platform_hub`. All environment keys start with
 | `PLATFORM_HUB__SERVICE_TOKEN` | Server-side bearer token with entitlement-read scope. |
 {% if context.auth_enabled %}| `PLATFORM_HUB__API_URL` | Hub API base URL. Turns on organization membership reads from `<api_url>/platform/v1/accounts/{suiteSubject}/organizations`. Optional. |
 | `PLATFORM_HUB__IDENTITY_DOMAIN` | The hub's identity domain. The caller's suite subject is `<identity_domain>\|<sub>`. Set it exactly when `API_URL` is set. |
-{% endif %}{% if not context.auth_enabled %}| `PLATFORM_HUB__API_URL` | Hub API base URL. Erasure completion reports go to `<api_url>/platform/v1/erasures/{erasureId}/completion`. Required in hub mode. |
+{% endif %}{% if not context.auth_enabled %}| `PLATFORM_HUB__API_URL` | Hub API base URL. Erasure reports go to `<api_url>/platform/v1/erasures/{erasureId}/receipts`. Required in hub mode. |
 {% endif %}| `PLATFORM_HUB__ALLOW_LOCAL_HTTP` | Allow loopback HTTP for tests and local development, initially `false`. |
 
 With no hub settings, `platform::compose` exposes an `Entitlements` service that
@@ -134,10 +134,10 @@ bypass the receiver: call `PostgresPlatformErasures::is_erased(subject)` before
 `entitlements.current(subject, now)` in product handlers.
 
 In hub mode the API process runs `platform::spawn_erasure_reports`. Every
-60 seconds it calls `HubClient::report_erasure_completed` for each pending
+60 seconds it calls `HubClient::report_erasure` with `ErasureReport::Completed` for each pending
 erasure, oldest first. That sends
-`POST <api_url>/platform/v1/erasures/{erasureId}/completion` with the service
-token and the erasure ID as `Idempotency-Key`. The row is marked reported after
+`POST <api_url>/platform/v1/erasures/{erasureId}/receipts` with `{"state": "completed"}` and the service
+token. The row is marked reported after
 a 2xx answer. A failed report stays pending for the next run. Replicas can report
 the same erasure twice, and the hub treats a repeat as one report. The Baukit
 guide `docs/platform/platform-receiver.md` has the full hub contract. Reported rows are deleted 30 days later. The

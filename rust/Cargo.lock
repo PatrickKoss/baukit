@@ -898,6 +898,7 @@ dependencies = [
  "baukit-trace",
  "jiff 1.0.0",
  "jiff-sqlx",
+ "jsonschema",
  "metrics",
  "metrics-util",
  "proptest",

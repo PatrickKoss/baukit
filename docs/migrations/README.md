@@ -3,6 +3,17 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
+## Unreleased
+
+### Backend
+
+1. Replace `HubClient::report_erasure_completed(erasure_id)` with
+   `report_erasure(erasure_id, ErasureReport::Completed)`, and report an erasure your product cannot finish with
+   `ErasureReport::Failed { error_code }`. The old method posted to `/completion`, which the hub does not have, so
+   the hub answered every report with 404 and the erasures stayed pending. Without sign-in, copy
+   `HubErasureCompletions` in `backend/crates/<product>-api/src/platform.rs` and the hub mock in
+   `backend/tests/platform_integration.rs`. The pending reports go out on the next run.
+
 ## Upgrading 0.47 to 0.48
 
 [Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that
@@ -162,7 +173,11 @@ platform operators.
     limit with `BrowserSessionConfig::with_max_concurrent_refreshes`.
 11. Add `.service_wide()` to the `ApiError::unavailable` of your database error, and copy the check in
     `postgres_outage.rs`. A `503` without it holds back only the route that answered, so a database outage would
-    no longer open the outage banner. Do not add it to a `503` of one feature. With sign-in, go to 0.47.1:
+    no longer open the outage banner. Do not add it to a `503` of one feature. Baukit sends
+    `x-baukit-unavailable-scope: service` on the `503` of a failed identity verification, of a server without a
+    free concurrency permit, of a rate limit store that fails closed in `layers`, and since 0.47.1 of the erased
+    profile check in a database outage. `@baukit/api-runtime` holds back every route of the origin until
+    `Retry-After` for a `503` with the header, and only the route that answered for one without it. With sign-in, go to 0.47.1:
     the check for an erased profile in 0.47.0 answers `500` in a database outage. See
     [who returns 503](../platform/resilience-contract.md#who-returns-503).
 12. Run the OpenAPI drift test. It fails on a path parameter that its path does not contain. utoipa documents

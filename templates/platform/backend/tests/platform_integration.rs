@@ -65,7 +65,7 @@ impl Drop for Hub {
             }),
         ){% if not context.auth_enabled %}
         .route(
-            "/platform/v1/erasures/{erasure_id}/completion",
+            "/platform/v1/erasures/{erasure_id}/receipts",
             post(
                 move |uri: axum::http::Uri, headers: HeaderMap, Json(body): Json<Value>| {
                     let recorded = Arc::clone(&recorded);
@@ -74,7 +74,7 @@ impl Drop for Hub {
             ),
         )
         .route(
-            "/down/platform/v1/erasures/{erasure_id}/completion",
+            "/down/platform/v1/erasures/{erasure_id}/receipts",
             post(|| async { StatusCode::SERVICE_UNAVAILABLE }),
         ){% endif %};
     let task = tokio::spawn(async move { axum::serve(listener, app).await });
@@ -91,13 +91,13 @@ impl Drop for Hub {
     path: &str,
     headers: &HeaderMap,
     body: Value,
-) -> StatusCode {
+) -> Result<Json<Value>, StatusCode> {
     if headers
         .get("authorization")
         .and_then(|value| value.to_str().ok())
         != Some("Bearer fixture-service-token")
     {
-        return StatusCode::UNAUTHORIZED;
+        return Err(StatusCode::UNAUTHORIZED);
     }
     let key = headers
         .get("idempotency-key")
@@ -106,9 +106,11 @@ impl Drop for Hub {
     match recorded.lock() {
         Ok(mut reports) => {
             reports.push((path.to_owned(), key, body));
-            StatusCode::NO_CONTENT
+            Ok(Json(
+                json!({"productId": PRODUCT, "state": "completed", "errorCode": null, "reportedAt": 1_800_000_000}),
+            ))
         }
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        Err(_) => Err(StatusCode::INTERNAL_SERVER_ERROR),
     }
 }
 
@@ -392,9 +394,9 @@ async fn signed_erasure_event_forgets_only_that_subject_and_reports_completion()
     assert_eq!(
         reports,
         [(
-            format!("/platform/v1/erasures/{ERASURE_ID}/completion"),
-            Some(ERASURE_ID.to_owned()),
-            json!({"productId": PRODUCT})
+            format!("/platform/v1/erasures/{ERASURE_ID}/receipts"),
+            None,
+            json!({"state": "completed"})
         )]
     );
 
