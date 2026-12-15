@@ -3,6 +3,14 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
+## Unreleased
+
+1. Copy the template's root `.dockerignore`. It leaves out every path a `.gitignore` of the product ignores, so
+   the backend image build no longer sends `.mutants`, the gate output folders or `web/.env` and `mobile/.env`
+   into its context and the BuildKit cache. Add a line for each path your own `.gitignore` files add. An image
+   that copied git-ignored build output now fails with a `not found` error; build that output in a
+   `[backend.image] pre_build` step instead.
+
 ## Upgrading 0.48 to 0.49
 
 [Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that

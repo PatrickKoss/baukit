@@ -1508,18 +1508,48 @@ One of:
 Add a better evidence or acceptance command if the given one is weak.
 ```
 
-=== 168 .dockerignore
+=== 739 .dockerignore
 .git
+.env
+.quality-gate
+**/__pycache__
+.traces
+.tools
+.mutants
 backend/target
-mobile/node_modules
-mobile/android
-mobile/ios
-mobile/dist
-web/node_modules
-web/.playwright-browsers
-web/dist
-web/playwright-report
-web/test-results
+backend/fuzz/**/target
+backend/fuzz/**/artifacts
+backend/fuzz/**/coverage
+backend/fuzz/**/Cargo.lock
+mobile/**/node_modules
+mobile/**/.expo
+mobile/**/expo-env.d.ts
+mobile/**/android
+mobile/**/ios
+mobile/**/ios-build
+mobile/**/.qa
+mobile/**/maestro-debug
+mobile/**/maestro-debug-ios
+mobile/**/dist
+mobile/**/coverage
+mobile/**/*.tsbuildinfo
+mobile/**/.env
+mobile/**/.env.*
+!mobile/**/.env.example
+mobile/**/reports
+mobile/**/.stryker-tmp
+web/**/node_modules
+web/**/.playwright-browsers
+web/**/dist
+web/**/coverage
+web/**/*.tsbuildinfo
+web/**/.env
+web/**/.env.*
+!web/**/.env.example
+web/**/playwright-report
+web/**/test-results
+web/**/reports
+web/**/.stryker-tmp
 
 === 441 .github/workflows/native.yml
 name: Native quality unavailable
