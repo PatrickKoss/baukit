@@ -21,7 +21,7 @@ arguments=$#
 user="$(id -u):$(id -g)"
 # Rootless Docker maps root in the container to the user who runs it; another user there could not
 # write the checkout.
-case "$(docker info --format '{{json .SecurityOptions}}')" in
+case "$(docker info --format '{% raw %}{{json .SecurityOptions}}{% endraw %}')" in
   *rootless*) user=0:0 ;;
 esac
 set -- "$@" --rm --init --ipc=host --network none --platform linux/amd64 \
