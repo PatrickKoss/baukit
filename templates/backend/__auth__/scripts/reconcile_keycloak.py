@@ -415,6 +415,14 @@ class KeycloakApi:
             prefix += f"/clients/{quote(client, safe='')}"
         self.request("PUT", f"{prefix}/{collection}/{quote(scope, safe='')}")
 
+    def remove_scope_binding(
+        self, realm: str, collection: str, scope: str, client: str | None = None
+    ) -> None:
+        prefix = f"/admin/realms/{quote(realm, safe='')}"
+        if client is not None:
+            prefix += f"/clients/{quote(client, safe='')}"
+        self.request("DELETE", f"{prefix}/{collection}/{quote(scope, safe='')}")
+
     def reset_password(self, realm: str, user_id: str, credential: dict[str, Any]) -> None:
         self.request(
             "PUT",
@@ -504,11 +512,14 @@ class RealmReconciler:
             for scope in scopes.values():
                 self.reconcile_scope(realm_name, scope)
         self.reconcile_realm(realm_name, desired, config["realmFields"])
-        for field, collection in REALM_SCOPE_BINDINGS:
-            if field in config["realmFields"]:
-                self.reconcile_scope_bindings(
-                    realm_name, collection, scope_names(desired.get(field), field)
-                )
+        self.reconcile_scope_bindings(
+            realm_name,
+            {
+                collection: scope_names(desired.get(field), field)
+                for field, collection in REALM_SCOPE_BINDINGS
+                if field in config["realmFields"]
+            },
+        )
         for selection in config["clients"]:
             self.reconcile_client(realm_name, desired_clients[selection["clientId"]], selection)
             client = desired_clients[selection["clientId"]]
@@ -516,13 +527,14 @@ class RealmReconciler:
                 matches = self.api.find(realm_name, "clients", "clientId", client["clientId"])
                 if len(matches) != 1 or not isinstance(matches[0].get("id"), str):
                     fail("client scope binding requires a unique client")
-                for field, collection in CLIENT_SCOPE_BINDINGS:
-                    self.reconcile_scope_bindings(
-                        realm_name,
-                        collection,
-                        scope_names(client.get(field, []), field),
-                        matches[0]["id"],
-                    )
+                self.reconcile_scope_bindings(
+                    realm_name,
+                    {
+                        collection: scope_names(client.get(field, []), field)
+                        for field, collection in CLIENT_SCOPE_BINDINGS
+                    },
+                    matches[0]["id"],
+                )
         for client_id, roles in config.get("serviceAccountRoles", {}).items():
             self.reconcile_service_account_roles(realm_name, client_id, roles)
         for username in config["users"]:
@@ -576,18 +588,32 @@ class RealmReconciler:
                 self.api.update_scope_mapper(realm, scope, identity, merged)
 
     def reconcile_scope_bindings(
-        self, realm: str, collection: str, names: list[str], client: str | None = None
+        self, realm: str, desired: dict[str, list[str]], client: str | None = None
     ) -> None:
+        """Makes each binding collection hold exactly its desired scopes.
+
+        Removals run before additions, so a scope moves between default and optional.
+        """
         existing = {
-            scope.get("name") for scope in self.api.scope_bindings(realm, collection, client)
+            collection: self.api.scope_bindings(realm, collection, client) for collection in desired
         }
-        for name in names:
-            if name in existing:
-                continue
-            matches = self.api.find(realm, "client-scopes", "name", name)
-            if len(matches) != 1 or not isinstance(matches[0].get("id"), str):
-                fail(f"client scope {name!r} is absent or ambiguous")
-            self.api.add_scope_binding(realm, collection, matches[0]["id"], client)
+        for collection, bound in existing.items():
+            for scope in bound:
+                if scope.get("name") in desired[collection]:
+                    continue
+                identity = scope.get("id")
+                if not isinstance(identity, str) or not identity:
+                    fail("Keycloak client scope binding has no id")
+                self.api.remove_scope_binding(realm, collection, identity, client)
+        for collection, names in desired.items():
+            bound_names = {scope.get("name") for scope in existing[collection]}
+            for name in names:
+                if name in bound_names:
+                    continue
+                matches = self.api.find(realm, "client-scopes", "name", name)
+                if len(matches) != 1 or not isinstance(matches[0].get("id"), str):
+                    fail(f"client scope {name!r} is absent or ambiguous")
+                self.api.add_scope_binding(realm, collection, matches[0]["id"], client)
 
     def reconcile_service_account_roles(self, realm: str, client_id: str, roles: list[str]) -> None:
         clients = self.api.find(realm, "clients", "clientId", client_id)
