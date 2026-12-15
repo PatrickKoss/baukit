@@ -34,6 +34,15 @@ class WebSessionStackTest(unittest.TestCase):
         stack = override.split("  stack:\n", 1)[1]
         self.assertIn("    shm_size: 1g\n", stack)
 
+    def test_stack_builds_python_onto_the_pinned_playwright_image(self) -> None:
+        override = STACK.compose_override(
+            Path("/repo"), Path("/repo/fixture"), Path("/cargo/target/debug"), PORTS.keycloak
+        )
+        stack = override.split("  stack:\n", 1)[1]
+        self.assertIn("    image: localhost/baukit-playwright-python:", stack)
+        self.assertIn("        FROM mcr.microsoft.com/playwright:v1.66.0-noble@sha256:", stack)
+        self.assertIn("--no-install-recommends python3", stack)
+
     def test_binaries_follow_the_cargo_target_directory(self) -> None:
         fixture = Path("/repo/fixture")
         with patch.dict(STACK.os.environ, {"CARGO_TARGET_DIR": "/cargo/target"}):
