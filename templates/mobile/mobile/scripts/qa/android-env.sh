@@ -564,11 +564,29 @@ admit_gate_emulators() {
   echo "qa: the gate granted $granted cores for emulators; starting $emulator_count"
 }
 
+stop_lease_script() {
+  kill -TERM "$1" 2>/dev/null || true
+  wait "$1" 2>/dev/null || true
+  exit "$2"
+}
+
+lease_in_child() {
+  local child status=0
+  BAUKIT_QA_DEVICE_OWNER_PID="${BAUKIT_QA_DEVICE_OWNER_PID:-$PPID}" BAUKIT_QA_DEVICE_LEASE_SCRIPT_PID="$$" \
+    bash "${BASH_SOURCE[0]}" lease &
+  child=$!
+  trap 'stop_lease_script "$child" 130' INT
+  trap 'stop_lease_script "$child" 143' TERM
+  wait "$child" || status=$?
+  trap - INT TERM
+  return "$status"
+}
+
 acquire_devices() {
   rm -f "$local_fallback"
   if broker_enabled; then
     local status=0
-    BAUKIT_QA_DEVICE_OWNER_PID="${BAUKIT_QA_DEVICE_OWNER_PID:-$PPID}" bash "${BASH_SOURCE[0]}" lease || status=$?
+    lease_in_child || status=$?
     if ((status == 0)); then
       trap release_leases_on_failure EXIT
       mapfile -t serials <"$state_dir/android-serial"

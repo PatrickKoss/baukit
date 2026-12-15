@@ -185,7 +185,7 @@ start_broker_heartbeat() {
 }
 
 start_lease_watchdog() {
-  local owner="${BAUKIT_QA_DEVICE_OWNER_PID:-$PPID}" lease="$1" script="$$"
+  local owner="${BAUKIT_QA_DEVICE_OWNER_PID:-$PPID}" lease="$1" script="${BAUKIT_QA_DEVICE_LEASE_SCRIPT_PID:-$$}"
   : >"$lease_pending"
   (
     close_inherited_fds

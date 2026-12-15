@@ -4167,7 +4167,7 @@ fn generated_preview_binds_the_declared_local_origin() -> anyhow::Result<()> {
     ))?;
     let config = fs::read_to_string(root.join("web/e2e/playwright.config.ts"))?;
     assert!(config.contains("http://localhost:"));
-    assert!(config.contains("vite preview --host localhost --port"));
+    assert!(config.contains("vite.js preview --host localhost --port"));
     Ok(())
 }
 
