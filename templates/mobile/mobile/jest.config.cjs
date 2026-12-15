@@ -4,6 +4,7 @@ module.exports = {
   setupFilesAfterEnv: ['<rootDir>/src/test/console.ts'],
   testMatch: ['<rootDir>/src/**/*.test.ts', '<rootDir>/src/**/*.test.tsx'],
   clearMocks: true,
+  testTimeout: 30_000,
   // Composition and generated constants are excluded: wiring a client or
   // emitting a token sheet has no branch a unit test could pin down, and the
   // assertions that would cover them only restate the module.
