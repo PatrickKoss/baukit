@@ -43,6 +43,9 @@ groups:
           summary: Falco pod {{ $labels.pod }} drops kernel events
           description: >-
             Falco pod {{ $labels.pod }} dropped {{ $value | humanizePercentage }} of its kernel events in the last 10 minutes.
+            {{ with printf "topk(1, sum by (drop, dir) (increase(falcosecurity_scap_n_drops_buffer_total{namespace=%q,pod=%q}[10m])) > 0)" $labels.namespace $labels.pod | query -}}
+            {{ range . }}Most were {{ .Labels.drop }} {{ .Labels.dir }} events lost to a full ring buffer.{{ end -}}
+            {{ else }}No ring buffer drop, so the cause is a drop counter outside falcosecurity_scap_n_drops_buffer_total.{{ end }}
             Rules do not see dropped events.
           runbook_url: RUNBOOK_BASE_URL/falco-events-dropped
       - alert: BaukitFalcoCriticalEvent
