@@ -81,6 +81,12 @@ tests:
         values: '0x10 200000x20'
       - series: 'falcosecurity_scap_n_evts_total{namespace="falco",pod="falco-abcde"}'
         values: '0+120000x10 2320000+120000x19'
+      - series: 'falcosecurity_scap_n_drops_buffer_total{namespace="falco",pod="falco-abcde",drop="clone_fork",dir="exit"}'
+        values: '0x10 20000x20'
+      - series: 'falcosecurity_scap_n_drops_buffer_total{namespace="falco",pod="falco-abcde",drop="open",dir="exit"}'
+        values: '0x10 180000x20'
+      - series: 'falcosecurity_scap_n_drops_buffer_total{namespace="falco",pod="falco-other",drop="execve",dir="exit"}'
+        values: '0x10 900000x20'
     alert_rule_test:
       - eval_time: 18m
         alertname: BaukitFalcoEventsDropped
@@ -94,6 +100,7 @@ tests:
               summary: Falco pod falco-abcde drops kernel events
               description: >-
                 Falco pod falco-abcde dropped 8.654% of its kernel events in the last 10 minutes.
+                Most were open exit events lost to a full ring buffer.
                 Rules do not see dropped events.
               runbook_url: RUNBOOK_BASE_URL/falco-events-dropped
   - name: a busy node that loses a few of many events stays quiet
