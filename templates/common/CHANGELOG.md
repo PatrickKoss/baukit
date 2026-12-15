@@ -2,7 +2,8 @@
 
 ## [Unreleased]
 
-## [0.48.0] - 2026-12-14
+{% if context.platform and not context.auth_enabled %}- `HubErasureCompletions` reports a finished erasure with `HubClient::report_erasure(erasure_id, ErasureReport::Completed)` at `POST /platform/v1/erasures/{erasureId}/receipts`. Before, it posted to `/completion`, which the hub does not have, and every report failed with 404 and stayed pending. Copy `backend/crates/<product>-api/src/platform.rs` and `backend/tests/platform_integration.rs`.
+{% endif %}## [0.48.0] - 2026-12-14
 
 {% if context.mobile and context.auth_enabled %}- The mobile app stays on the opened screen while it restores the session. Before, a reload in the browser or a link that started the app ended on the start screen, because the route guard dropped the address until the session was back. Only routes in `LINKABLE_ROUTES` of `mobile/src/routes.ts` come back, without their query, so add your own screens there. Copy `mobile/src/sign-in-return.ts` and `mobile/src/session-restore.test.tsx`, and call `useSignInReturn(signedIn, authReady)` in `mobile/app/_layout.tsx` and your tests.
 {% endif %}{% if context.web %}- With `BAUKIT_WEB_POPUP_SIGN_IN=true`, `/sign-in-popup.html` sends no opener policy, so a sign-in popup can start on that page of your app. Copy `web/nginx/default.conf` and `web/scripts/image-smoke.sh`, and drop a location of your own for that page.

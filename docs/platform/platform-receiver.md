@@ -45,8 +45,10 @@ before forwarding to `EntitlementEventHandler::prepare_at`, and acknowledge even
 for unknown or erased subjects without refreshing. A filter inside the wrapped
 product handler runs too late because entitlement events bypass it. Apply the
 same existence check before read-through entitlement calls. The product owns
-this check and its suite-subject mapping. Report completed erasure through the hub
-API after product erasure finishes, with `HubClient::report_erasure_completed(erasure_id)`.
+this check and its suite-subject mapping. Report the erasure through the hub
+API after product erasure finishes, with
+`HubClient::report_erasure(erasure_id, ErasureReport::Completed)`, or
+`ErasureReport::Failed { error_code }` when it cannot finish.
 See [Erasure completion](#erasure-completion).
 
 Call `settings.platform.receiver(inbox, handler)?`. If it returns `Some(receiver)`,
@@ -270,13 +272,17 @@ return `Rejected { status, code }` with the Baukit error envelope code.
 The product sends this once the erasure transaction committed:
 
 ```text
-POST <api_url>/platform/v1/erasures/{erasureId}/completion
+POST <api_url>/platform/v1/erasures/{erasureId}/receipts
 Authorization: Bearer <service token>
 Idempotency-Key: <erasureId>
 Content-Type: application/json
 
-{"productId": "<product id>"}
+{"state": "completed"}
 ```
+
+A product that cannot erase the data sends `{"state": "failed", "errorCode": "<code>"}`
+instead, with `ErasureReport::Failed { error_code }`. The body has no other fields. The
+service token names the product, and the route requires the `erasure:report` scope.
 
 `erasureId` is the `erasure_id` of the `erasure.requested` event. The path carries no
 suite subject, because the product no longer holds it once the erasure ran. The hub
@@ -284,14 +290,19 @@ resolves the subject from the erasure id it issued.
 
 The hub answers:
 
-- 204 when it recorded the completion. A repeated report for the same erasure and
-  product also gets 204, so a retry after a lost answer is safe.
+- 200 with the receipt it holds for this product, `{"productId", "state", "errorCode",
+  "reportedAt"}`. `report_erasure` returns it as `ErasureReceipt`. A repeated report of
+  the same erasure gets 200 too, so a retry after a lost answer is safe.
 - 401 when the token is missing or invalid. `HubClient` refreshes a
   client-credentials token once and retries, because the request carries an
   `Idempotency-Key`.
-- 404 when the erasure id is unknown or belongs to another product. This is a
-  permanent `HubError::Rejected`, so stop retrying and alert.
+- 403 when the token lacks `erasure:report` or the erasure belongs to another product,
+  404 when the erasure id is unknown, and 409 when the hub already finalized the erasure
+  or holds a different report. These are permanent `HubError::Rejected`, so stop
+  retrying and alert.
 - 429 or 5xx when it cannot accept the report now. `HubError::Unavailable`; retry later.
+
+The pinned contract is `fixtures/platform-api/v1/openapi.json`, operation `erasure_receipt`.
 
 ### Credits
 

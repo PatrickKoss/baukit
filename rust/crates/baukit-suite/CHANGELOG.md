@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Breaking: `HubClient::report_erasure(erasure_id, report)` replaces `report_erasure_completed(erasure_id)`. It sends `POST /platform/v1/erasures/{erasureId}/receipts` with `{"state": "completed"}` for `ErasureReport::Completed` or `{"state": "failed", "errorCode"}` for `ErasureReport::Failed { error_code }`, and returns the hub's `ErasureReceipt`. The old method posted to `/completion`, which the hub does not have, so every report got 404. A test now checks every `HubClient` request path, method, query and body against `fixtures/platform-api/v1/openapi.json`.
+
 ## [0.48.0] - 2026-12-14
 
 - Breaking: `SuiteStoreError::Unavailable` is new. When PostgreSQL is down, has no free connection or refuses writes after a failover, the suite routes answer `503 suite_unavailable` with `Retry-After: 5` and `x-baukit-unavailable-scope: service`. They answered `500 internal_server_error` before. A statement timeout and a rate limiter that fails answer the same 503 without the scope header, and the job error of these failures is `suite_unavailable` instead of `internal_error`.

@@ -207,7 +207,7 @@ impl EntitlementSource for HubTicketSource {
     }
 }
 
-{% if not context.auth_enabled %}/// Reports finished erasures through `HubClient::report_erasure_completed`, with the
+{% if not context.auth_enabled %}/// Reports finished erasures through `HubClient::report_erasure`, with the
 /// hub service token as the bearer.
 pub struct HubErasureCompletions {
     client: HubClient,
@@ -237,8 +237,9 @@ impl {{ context.app_crate }}_ports::ErasureCompletions for HubErasureCompletions
         erasure_id: uuid::Uuid,
     ) -> Result<(), baukit_suite::platform::PlatformError> {
         self.client
-            .report_erasure_completed(erasure_id)
+            .report_erasure(erasure_id, baukit_suite::platform::ErasureReport::Completed)
             .await
+            .map(|_| ())
             .map_err(|error| {
                 tracing::warn!(error = %error, message = "hub erasure completion report failed");
                 baukit_suite::platform::PlatformError::Unavailable

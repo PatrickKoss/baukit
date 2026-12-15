@@ -17,12 +17,46 @@ const CLIENT_ID_PREFIX: &str = "platform-";
 const IDEMPOTENCY_KEY: HeaderName = HeaderName::from_static("idempotency-key");
 const JSON: &str = "application/json";
 const ERASURES_SEGMENT: &str = "erasures";
-const COMPLETION_SEGMENT: &str = "completion";
+const RECEIPTS_SEGMENT: &str = "receipts";
+
+/// What this product reports to the hub for an erasure it was asked to run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErasureReport<'a> {
+    /// The product erased the subject's data.
+    Completed,
+    /// The product could not erase the subject's data. `error_code` names the
+    /// reason for the hub's operators.
+    Failed { error_code: &'a str },
+}
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase", tag = "state")]
+enum ErasureReceiptRequest<'a> {
+    Completed,
+    Failed {
+        #[serde(rename = "errorCode")]
+        error_code: &'a str,
+    },
+}
+impl<'a> From<ErasureReport<'a>> for ErasureReceiptRequest<'a> {
+    fn from(report: ErasureReport<'a>) -> Self {
+        match report {
+            ErasureReport::Completed => Self::Completed,
+            ErasureReport::Failed { error_code } => Self::Failed { error_code },
+        }
+    }
+}
+
+/// The hub's record of one product's erasure report.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-struct ErasureCompletion<'a> {
-    product_id: &'a str,
+pub struct ErasureReceipt {
+    pub product_id: String,
+    /// The hub's state for this product, such as `completed` or `failed`.
+    pub state: String,
+    pub error_code: Option<String>,
+    /// Unix seconds when the hub recorded the report.
+    pub reported_at: Option<i64>,
 }
 
 /// Service credentials for the hub's `/platform/v1` API. Embed it next to
@@ -322,26 +356,34 @@ impl<K: Clock> HubClient<K> {
         let response = self.send(&request).await?;
         serde_json::from_slice(response.body()).map_err(|_| HubError::InvalidResponse)
     }
-    /// `POST <api_url>/platform/v1/erasures/{erasureId}/completion` with
-    /// `{"productId"}` and the erasure id as `Idempotency-Key`. Tells the hub
-    /// that this product finished the erasure it requested. The hub answers
-    /// 204 for the first and every repeated report of the same erasure, so a
-    /// retry after a lost answer is safe. Any 2xx counts as reported.
+    /// `POST <api_url>/platform/v1/erasures/{erasureId}/receipts` with
+    /// `{"state", "errorCode"}` and the erasure id as `Idempotency-Key`. Tells
+    /// the hub that this product finished or failed the erasure it requested.
+    /// The hub treats a repeated report of the same erasure as one report, so
+    /// a retry after a lost answer is safe.
     ///
     /// # Errors
     ///
-    /// The transport and status errors of [`Self::send_json`]. `Rejected`
-    /// with status 404 when the hub does not know the erasure for this product.
-    pub async fn report_erasure_completed(&self, erasure_id: Uuid) -> Result<(), HubError> {
+    /// The errors of [`Self::send_json`]. `Rejected` with status 404 when the
+    /// hub does not know the erasure, 403 when it belongs to another product,
+    /// and 409 when the hub already finalized it or holds a different report.
+    /// `InvalidResponse` when the receipt names another product.
+    pub async fn report_erasure(
+        &self,
+        erasure_id: Uuid,
+        report: ErasureReport<'_>,
+    ) -> Result<ErasureReceipt, HubError> {
         let id = erasure_id.to_string();
         let request = HubRequest::post(
-            &[ERASURES_SEGMENT, &id, COMPLETION_SEGMENT],
-            &ErasureCompletion {
-                product_id: &self.product_id,
-            },
+            &[ERASURES_SEGMENT, &id, RECEIPTS_SEGMENT],
+            &ErasureReceiptRequest::from(report),
         )?
         .with_idempotency_key(&id)?;
-        self.send(&request).await.map(|_| ())
+        let receipt: ErasureReceipt = self.send_json(request).await?;
+        if receipt.product_id != self.product_id {
+            return Err(HubError::InvalidResponse);
+        }
+        Ok(receipt)
     }
     async fn send(&self, request: &HubRequest) -> Result<EgressResponse, HubError> {
         let egress = self.egress_request(request)?;

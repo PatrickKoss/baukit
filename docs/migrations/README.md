@@ -3,6 +3,17 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
+## Unreleased
+
+### Backend
+
+1. Replace `HubClient::report_erasure_completed(erasure_id)` with
+   `report_erasure(erasure_id, ErasureReport::Completed)`, and report an erasure your product cannot finish with
+   `ErasureReport::Failed { error_code }`. The old method posted to `/completion`, which the hub does not have, so
+   the hub answered every report with 404 and the erasures stayed pending. Without sign-in, copy
+   `HubErasureCompletions` in `backend/crates/<product>-api/src/platform.rs` and the hub mock in
+   `backend/tests/platform_integration.rs`. The pending reports go out on the next run.
+
 ## Upgrading 0.47 to 0.48
 
 [Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that
